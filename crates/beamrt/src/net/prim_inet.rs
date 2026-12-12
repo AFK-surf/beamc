@@ -63,19 +63,33 @@ const DELAY_SEND: u8 = 31;
 
 static NEXT_DRIVER_SERIAL: AtomicU64 = AtomicU64::new(1);
 
-/// The ports to end after an active close with `exit_on_close`, as `(port, driver serial,
-/// exit reason)`: ended by one long-lived thread, off the driver's locks. `None` if it could
-/// not start (the drivers then only answer as closed ports).
-fn port_exits() -> Option<&'static std::sync::mpsc::Sender<(Eterm, u64, Eterm)>> {
-    static EXITS: std::sync::OnceLock<Option<std::sync::mpsc::Sender<(Eterm, u64, Eterm)>>> = std::sync::OnceLock::new();
+/// A port to end after an active close with `exit_on_close`.
+enum PortExit {
+    /// `(port, driver serial, exit reason)`: `driver_exit` as in ERTS.
+    Port(Eterm, u64, Eterm),
+    /// A flushing driver, already out of the port table: ERTS's `driver_failure_term`
+    /// terminates a `ERTS_PORT_SFLG_CLOSING` port at once, its queue unwritten.
+    Flushing(Arc<Driver>),
+}
+
+/// The ports to end after an active close with `exit_on_close`: ended by one long-lived
+/// thread, off the driver's locks. `None` if it could not start (the drivers then only
+/// answer as closed ports).
+fn port_exits() -> Option<&'static std::sync::mpsc::Sender<PortExit>> {
+    static EXITS: std::sync::OnceLock<Option<std::sync::mpsc::Sender<PortExit>>> = std::sync::OnceLock::new();
     EXITS
         .get_or_init(|| {
-            let (tx, rx) = std::sync::mpsc::channel::<(Eterm, u64, Eterm)>();
+            let (tx, rx) = std::sync::mpsc::channel::<PortExit>();
             crate::sys::thread::Builder::new()
                 .name("inet-exit".into())
                 .spawn(move || {
-                    for (port, serial, reason) in rx {
-                        crate::port::driver_exit(port, serial, reason);
+                    for exit in rx {
+                        match exit {
+                            PortExit::Port(port, serial, reason) => {
+                                crate::port::driver_exit(port, serial, reason)
+                            }
+                            PortExit::Flushing(driver) => driver.close(),
+                        }
                     }
                 })
                 .ok()
@@ -605,6 +619,10 @@ struct WriteState {
     /// `shutdown(2)` asked for while output was queued: made when the queue empties, as
     /// ERTS's `TCP_ADDF_PENDING_SHUT_WR` / `_RDWR`, so queued data still goes out first.
     pending_shutdown: Option<i32>,
+    /// The port ended with output still queued ([`Driver::flush_then_close`]): the driver
+    /// keeps itself alive here, writes the queue out and closes when it is empty (ERTS
+    /// `ERTS_PORT_SFLG_CLOSING` after `flush_port`).
+    flushing: Option<Arc<Driver>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -843,6 +861,7 @@ impl Driver {
                 sendfile: None,
                 flush_waiters: Vec::new(),
                 pending_shutdown: None,
+                flushing: None,
                 send_stat: Counters::default(),
             }),
         })
@@ -952,6 +971,57 @@ impl Driver {
         }
     }
 
+    /// The port ends (its owner or a linked process exited, `port_close`, `driver_exit`)
+    /// while TCP output is still queued: as ERTS's `erts_deliver_port_exit`, for any reason
+    /// but `kill` the port flushes first (`flush_port`, `tcp_inet_flush`) and its descriptor
+    /// closes only once the queue is written out (or a write fails). `tcp_inet_flush`
+    /// discards the queue instead when the socket is not waiting to write (OTP-7615), with
+    /// `{linger, {true, 0}}`, and during a `sendfile`; then this returns `false` and the
+    /// caller closes now. Data a send has answered `ok` for is therefore never dropped by
+    /// the end of its owner. The caller has already taken the port out of the port table
+    /// and told its links, as ERTS does before flushing.
+    ///
+    /// Nothing else of the socket changes while it flushes, as nothing does for a
+    /// `ERTS_PORT_SFLG_CLOSING` port in ERTS: an active socket goes on reading (what it
+    /// reads goes to the owner, which is gone), so data the peer sends meanwhile does not
+    /// make the final close a reset; a passive one reads nothing, as in OTP 29.1.2. A
+    /// `send_timeout` armed by a busy send still runs and, with `send_timeout_close`,
+    /// closes the socket (`tcp_inet_send_timeout`), which bounds a flush to a peer that
+    /// stops reading.
+    pub(crate) fn flush_then_close(self: &Arc<Self>) -> bool {
+        {
+            let mut st = self.state();
+            let mut wr = self.wr();
+            if self.protocol != Protocol::Tcp
+                || wr.closed
+                || wr.flushing.is_some()
+                || wr.fd.is_none()
+                || wr.out.is_empty()
+                || wr.sending_file()
+                || wr.armed.is_none()
+                || (st.opts.linger.0 != 0 && st.opts.linger.1 == 0)
+            {
+                return false;
+            }
+            wr.flushing = Some(Arc::clone(self));
+            Self::disconnect_distribution(&mut st);
+        }
+        // The queue may have drained (or failed) between the caller's decision and here.
+        self.finish_flush();
+        true
+    }
+
+    /// Closes a flushing port once its queue is empty ([`Self::flush_then_close`]).
+    fn finish_flush(&self) {
+        let done = {
+            let wr = self.wr();
+            wr.flushing.is_some() && wr.out.is_empty() && !wr.sending_file()
+        };
+        if done {
+            self.close();
+        }
+    }
+
     pub(crate) fn close(&self) {
         // Strict lock order: `state` -> `wr`; `read_arm_lock` is NEVER nested with `state`/`wr`.
         // Drain all pending operations in this first lock acquisition so concurrent `timed_out()`
@@ -985,9 +1055,11 @@ impl Driver {
         wr.busy = false;
         let send_timer = wr.send_timer.take();
         wr.flush_waiters.clear();
+        let flushing = wr.flushing.take();
         drop(wr);
         drop(send_timer);
         drop(st);
+        drop(flushing);
         if let Some(fd_arc) = fd_arc {
             let _arm_guard = self.read_arm_lock.lock().unwrap_or_else(|e| e.into_inner());
             match Arc::try_unwrap(fd_arc) {
@@ -2053,6 +2125,7 @@ impl Driver {
                 let mut st = self.state();
                 Self::disconnect_distribution(&mut st);
             }
+            self.finish_flush();
         }
     }
 
@@ -2120,6 +2193,7 @@ impl Driver {
                 read_watch
             };
             let _ = self.apply_read_watch(read_watch, ReadWatchFailure::Async);
+            self.finish_flush();
             return;
         }
         wr.armed = None;
@@ -2137,6 +2211,7 @@ impl Driver {
             let mut st = self.state();
             Self::disconnect_distribution(&mut st);
         }
+        self.finish_flush();
     }
 
     fn accept_ready(&self, st: &mut State) {
@@ -2779,7 +2854,11 @@ impl Driver {
             // Ending the port takes this driver's locks, which the caller holds: one shared
             // thread ends it. Until then the driver answers as a closed port.
             if let Some(exits) = port_exits() {
-                let _ = exits.send((self.port, self.serial, reason));
+                let exit = match self.wr().flushing.clone() {
+                    Some(driver) => PortExit::Flushing(driver),
+                    None => PortExit::Port(self.port, self.serial, reason),
+                };
+                let _ = exits.send(exit);
             }
         }
     }
@@ -3259,7 +3338,9 @@ impl Driver {
                 }
                 self.exiting.load(Ordering::Acquire)
             };
-            if !ended {
+            // A flushing port is out of the port table: `driver_exit` cannot end it, so it
+            // closes here as well.
+            if !ended || self.wr().flushing.is_some() {
                 self.close();
             }
         }

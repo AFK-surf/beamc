@@ -1177,3 +1177,300 @@ fn process_info_for_an_unnamed_process_matches_otp() {
     );
     assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
 }
+
+/// How the owner of a TCP port with queued output ends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OwnerEnd {
+    /// The owner returns (exits `normal`).
+    Normal,
+    /// Another process exits the owner with `shutdown`.
+    Shutdown,
+    /// The owner sends the port `exit(Port, kill)`.
+    KillPort,
+}
+
+/// The scenario of [`queued_output_after_owner_end`].
+#[derive(Clone, Copy, Debug)]
+struct Flush {
+    end: OwnerEnd,
+    /// `{active, true}` on the server socket.
+    active: bool,
+    /// The peer sends data the server never reads itself: some before the server sends,
+    /// more after the owner is gone (while the port flushes).
+    peer_sends: bool,
+    /// Send through `port_command` with the default watermarks (the port goes busy) and
+    /// `{send_timeout, 200}`, `{send_timeout_close, true}`, instead of `prim_inet:send`
+    /// below a 64 MiB high watermark.
+    busy_send_timeout_close: bool,
+    /// The peer shuts down its sending side once the owner is gone, before it reads.
+    peer_shutdown_write: bool,
+    /// How long the peer waits after the owner ended before it reads.
+    read_after: Duration,
+}
+
+impl Flush {
+    fn new(end: OwnerEnd) -> Self {
+        Flush {
+            end,
+            active: false,
+            peer_sends: false,
+            busy_send_timeout_close: false,
+            peer_shutdown_write: false,
+            read_after: Duration::from_millis(200),
+        }
+    }
+}
+
+const QUEUED_TOTAL: usize = 32 << 20;
+
+/// What the peer read, and how its stream ended (`Ok` at end of stream, else the error).
+struct PeerRead {
+    got: Vec<u8>,
+    end: std::io::Result<()>,
+}
+
+/// Accepts one connection, sends `QUEUED_TOTAL` bytes, far more than the socket buffers
+/// hold, so most of it is still in the driver queue after the send is answered (or, with
+/// `busy_send_timeout_close`, while it waits), ends the owner as `f.end` says, and only
+/// then lets the peer read to the end of the stream.
+fn queued_output_after_owner_end(f: Flush) -> PeerRead {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (ended_tx, ended_rx) = std::sync::mpsc::channel::<()>();
+    let peer = std::thread::spawn(move || {
+        use std::io::Read as _;
+        let port = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut stream = TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).unwrap();
+        if f.peer_sends {
+            stream.write_all(&[b'r'; 1000]).unwrap();
+        }
+        ended_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+        if f.peer_sends {
+            stream.write_all(b"late").unwrap();
+        }
+        if f.peer_shutdown_write {
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+        }
+        std::thread::sleep(f.read_after);
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut got = Vec::with_capacity(QUEUED_TOTAL);
+        let end = stream.read_to_end(&mut got).map(|_| ());
+        PeerRead { got, end }
+    });
+    let owner_body = move |p: &mut Proc| {
+        let protocol = p.binary(b"tcp_inet");
+        let name = p.tuple(&[atom("spawn_driver"), protocol]);
+        let listener = p
+            .call_bif("erlang", "open_port", &[name, Eterm::NIL])
+            .unwrap();
+        assert_eq!(control(p, listener, 1, &[1, 1, 1]), [1]);
+        let addr = control(p, listener, 6, &[4, 0, 0]);
+        let port = u16::from_be_bytes([addr[1], addr[2]]);
+        assert_eq!(control(p, listener, 27, &16u16.to_be_bytes()), [1]);
+        tx.send(port).unwrap();
+        let accept = control(p, listener, 26, &5000u32.to_be_bytes());
+        let result = expect_inet(p, listener, u16::from_be_bytes([accept[1], accept[2]]));
+        assert_eq!(result.tuple_elems()[0], Eterm::OK);
+        let session = result.tuple_elems()[1];
+        if f.active {
+            assert_eq!(control(p, session, 7, &[22, 0, 0, 0, 1]), [1]);
+        }
+        if f.peer_sends {
+            // The peer's first bytes are in before the owner sends.
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let data: Vec<u8> = (0..QUEUED_TOTAL).map(|i| (i % 251) as u8).collect();
+        if f.busy_send_timeout_close {
+            // `{send_timeout, 200}`, `{send_timeout_close, true}`.
+            assert_eq!(control(p, session, 7, &[30, 0, 0, 0, 200, 35, 0, 0, 0, 1]), [1]);
+            // Two `prim_inet:send/3` commands (a 16-bit header size, the reference in
+            // external format, the data). The first is written in part and queued; the
+            // second finds the queue above the high watermark (`tcp_sendv`): the port goes
+            // busy, its answer waits and its `send_timeout` starts.
+            let (first, last) = data.split_at(QUEUED_TOTAL - 5);
+            for part in [first, last] {
+                let reference = p.call_bif("erlang", "make_ref", &[]).unwrap();
+                let header = p.call_bif("erlang", "term_to_binary", &[reference]).unwrap();
+                let header = beamrt::binary::as_bytes(header).unwrap().to_vec();
+                let mut command = (header.len() as u16).to_be_bytes().to_vec();
+                command.extend_from_slice(&header);
+                command.extend_from_slice(part);
+                let command = p.binary(&command);
+                assert_eq!(
+                    p.call_bif("erlang", "port_command", &[session, command]).unwrap(),
+                    Eterm::TRUE
+                );
+            }
+        } else {
+            // `{high_watermark, 64 MiB}`, `{low_watermark, 32 MiB}`: the send is queued
+            // without making the port busy, so it answers `ok` at once (as in OTP).
+            assert_eq!(control(p, session, 7, &[27, 4, 0, 0, 0, 28, 2, 0, 0, 0]), [1]);
+            let data = p.binary(&data);
+            assert_eq!(
+                p.call_bif("prim_inet", "send", &[session, data]).unwrap(),
+                Eterm::OK
+            );
+        }
+        session
+    };
+    let end = f.end;
+    match end {
+        OwnerEnd::Normal | OwnerEnd::KillPort => {
+            let result = scheduler::spawn_and_wait(
+                move |p| {
+                    if end == OwnerEnd::KillPort {
+                        // The port's `killed` exit signal must not end the owner here.
+                        p.call_bif("erlang", "process_flag", &[atom("trap_exit"), Eterm::TRUE])
+                            .unwrap();
+                    }
+                    let session = owner_body(p);
+                    if end == OwnerEnd::KillPort {
+                        p.call_bif("erlang", "exit", &[session, atom("kill")])
+                            .unwrap();
+                    }
+                },
+                SpawnOpts::default(),
+            );
+            assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
+        }
+        OwnerEnd::Shutdown => {
+            let result = scheduler::spawn_and_wait(
+                move |p| {
+                    let parent = p.pid();
+                    let owner = p.spawn(
+                        move |q| {
+                            owner_body(q);
+                            let me = q.pid();
+                            let sent = q.tuple(&[atom("sent"), me]);
+                            q.call_bif("erlang", "send", &[parent, sent]).unwrap();
+                            // Returns once the exit signal is pending; the body then ends with it.
+                            while q.receive_any_or_exit().is_some() {}
+                        },
+                    );
+                    p.call_bif("erlang", "monitor", &[atom("process"), owner])
+                        .unwrap();
+                    p.receive(
+                        |m| m.is_tuple() && m.tuple_elems() == [atom("sent"), owner],
+                        Some(Duration::from_secs(10)),
+                    )
+                    .expect("the owner sent");
+                    p.call_bif("erlang", "exit", &[owner, atom("shutdown")])
+                        .unwrap();
+                    let down = p
+                        .receive(
+                            |m| {
+                                // A reference is boxed: match the DOWN by its pid.
+                                m.is_tuple()
+                                    && m.tuple_elems().len() == 5
+                                    && m.tuple_elems()[0] == atom("DOWN")
+                                    && m.tuple_elems()[3] == owner
+                            },
+                            Some(Duration::from_secs(10)),
+                        )
+                        .expect("the owner exits");
+                    assert_eq!(down.tuple_elems()[4], atom("shutdown"));
+                },
+                SpawnOpts::default(),
+            );
+            assert_eq!(result.term, Eterm::NORMAL, "{}", result.term);
+        }
+    }
+    ended_tx.send(()).unwrap();
+    peer.join().unwrap()
+}
+
+fn assert_all_queued_output(read: &PeerRead) {
+    assert!(read.end.is_ok(), "the stream ends with a FIN: {:?}", read.end);
+    assert_eq!(read.got.len(), QUEUED_TOTAL, "bytes the peer read before end of stream");
+    assert!(
+        read.got.iter().enumerate().all(|(i, b)| *b == (i % 251) as u8),
+        "the stream is the bytes sent, in order"
+    );
+}
+
+/// OTP 29.1.2 (`erts_deliver_port_exit`, `flush_port`, `tcp_inet_flush`): a TCP port whose
+/// owner exits with output still queued writes the queue out before the socket closes, so
+/// data `gen_tcp:send` answered `ok` for reaches the peer (Weft: the last chunk of a
+/// chunked HTTP response, sent just before the connection process stopped, was lost).
+#[test]
+fn queued_tcp_output_is_flushed_when_the_owner_exits_normally() {
+    assert_all_queued_output(&queued_output_after_owner_end(Flush::new(OwnerEnd::Normal)));
+}
+
+/// The same when the owner is exited by another process (any reason but `kill`).
+#[test]
+fn queued_tcp_output_is_flushed_when_the_owner_is_exited() {
+    assert_all_queued_output(&queued_output_after_owner_end(Flush::new(OwnerEnd::Shutdown)));
+}
+
+/// `exit(Port, kill)` ends the port at once: the queue is discarded (`erts_deliver_port_exit`
+/// terminates without flushing for `kill`).
+#[test]
+fn queued_tcp_output_is_discarded_when_the_port_is_killed() {
+    let read = queued_output_after_owner_end(Flush::new(OwnerEnd::KillPort));
+    assert!(read.got.len() < QUEUED_TOTAL, "read {} of {QUEUED_TOTAL}", read.got.len());
+}
+
+/// An active socket goes on reading while it flushes (nothing changes for a closing port
+/// in ERTS), so what the peer sends meanwhile does not turn the final close into a reset:
+/// the peer reads everything and then a FIN. OTP 29.1.2 gives 33,554,437 of 33,554,437
+/// bytes and `closed` here; with `{active, false}` or `once` it reads nothing and resets.
+#[test]
+fn queued_tcp_output_of_an_active_socket_is_flushed_while_the_peer_sends() {
+    let mut f = Flush::new(OwnerEnd::Normal);
+    f.active = true;
+    f.peer_sends = true;
+    assert_all_queued_output(&queued_output_after_owner_end(f));
+}
+
+/// A busy send's `send_timeout` still runs while the port flushes and, with
+/// `send_timeout_close`, closes the socket (`tcp_inet_send_timeout`): a peer that stops
+/// reading cannot keep the port and its descriptor forever.
+#[test]
+fn flushing_tcp_port_closes_on_send_timeout_close() {
+    let mut f = Flush::new(OwnerEnd::Normal);
+    f.busy_send_timeout_close = true;
+    f.read_after = Duration::from_millis(1500);
+    let read = queued_output_after_owner_end(f);
+    assert!(
+        read.got.len() < QUEUED_TOTAL,
+        "the send timeout closed the socket before the queue was written: read {} of {QUEUED_TOTAL}",
+        read.got.len()
+    );
+    if let Err(e) = &read.end {
+        assert!(
+            !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
+            "the stream ends (FIN or reset), it does not stall: {e}"
+        );
+    }
+}
+
+/// The end of the peer's stream reaches a flushing active socket with `exit_on_close`:
+/// ERTS's `driver_exit` (`tcp_recv_closed`) on a `ERTS_PORT_SFLG_CLOSING` port terminates
+/// it at once, its queue unwritten (`driver_failure_term`). OTP 29.1.2: the peer, which
+/// shut down writing and reads later, gets 2,614,080 of 33,554,437 bytes and `closed`.
+#[test]
+fn flushing_active_tcp_port_ends_when_the_peer_shuts_down_writing() {
+    let mut f = Flush::new(OwnerEnd::Normal);
+    f.active = true;
+    f.peer_shutdown_write = true;
+    f.read_after = Duration::from_millis(500);
+    let read = queued_output_after_owner_end(f);
+    assert!(read.got.len() < QUEUED_TOTAL, "read {} of {QUEUED_TOTAL}", read.got.len());
+    if let Err(e) = &read.end {
+        assert!(
+            !matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut),
+            "the stream ends (FIN or reset), it does not stall: {e}"
+        );
+    }
+}
+
+/// A passive socket does not read the peer's end of stream while it flushes, so it writes
+/// its queue out (OTP 29.1.2: 33,554,437 of 33,554,437 bytes, then `closed`).
+#[test]
+fn flushing_passive_tcp_port_writes_out_after_the_peer_shuts_down_writing() {
+    let mut f = Flush::new(OwnerEnd::Normal);
+    f.peer_shutdown_write = true;
+    assert_all_queued_output(&queued_output_after_owner_end(f));
+}
