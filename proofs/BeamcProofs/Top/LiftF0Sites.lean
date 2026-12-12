@@ -265,11 +265,13 @@ the X bank (`compute_layout` raises `mx` to `implicit_x`, the arity for the call
 def CallArityBelow : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
-    (ins : beam.BeamInstr) (n i : U64),
-    Setting runtime core real lifted folded →
+    (ins : beam.BeamInstr) (n i : U64) (stop : Usize),
+    Setting runtime core real lifted folded → F0Only real →
     (site : FramePlacement core s t) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 78 →
-    ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ site.state.lay.nx.val
+    ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255 →
+    site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+    n.val ≤ site.state.lay.nx.val
 
 /-- **Named input (Front C, `IMPORT-RESOLVES-F0`):** the import a placed `call_ext_only` names
 resolves the same way in the lifter, the source exports and the target exports: a builtin or an
@@ -937,8 +939,8 @@ theorem call_ext_f0 (inputs : F0Inputs)
   have width : values.length = n.val := by
     rw [mapM_some_length sourceRead]
     simp
-  have arity := inputs.arity runtime core real lifted folded s.frame t.frame ins n i setting site found opcode
-    operands
+  have arity := inputs.arity runtime core real lifted folded s.frame t.frame ins n i stop setting allowed site found
+    opcode operands byte stopAt within
   have sameModule : s.currentModule = t.currentModule :=
     site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
   have projected := setting.links
