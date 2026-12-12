@@ -1,6 +1,7 @@
 import BeamcProofs.Top.NativeRunPlanX86
 import BeamcProofs.Top.NativeEnvX86
 import BeamcProofs.Top.ThunkReturn
+import BeamcProofs.Top.NativeGrowX86
 import BeamcProofs.Sim.MachToIsa.X86GrowMachEv
 
 /-!
@@ -17,7 +18,7 @@ import BeamcProofs.Sim.MachToIsa.X86GrowMachEv
 * calls (`callFuncGen_plan`, `callIndGen_plan`), tail jumps (`tailFuncGen_plan`, `tailIndGen_plan`),
   `beamc_xret` (`xretTop_plan`, `xretNested_plan`), returns to a caller (`retNested_plan`);
 * the runtime-call sites (`calleeAt = some _`): `rtSite_plan` by `THUNK-RETURN`, the lane of a
-  direct `call` (`directCall_lane`) or of the grow step (`growLane`, E4).
+  direct `call` (`directCall_lane`) or of the grow step (`growLane_x86`, E4's bytes `growAt`).
 
 The engine-side facts of each op (`X86OpFacts`) come from ENC-IN (layout, site clause), `LocalPlain`
 and the instance's frame fields; their bridge from `stepAddr` to `opAddrOf` is separate.
@@ -143,6 +144,15 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
     X86BytesAt code (prog.xret.toNat + 4) retBytes ∧
     X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5) ∧
     mabi.ctxOff (.xReg 0) = 104
+  /-- `GrowStack fr` (E4 `X86GrowCallAt`, `x86_grow_stack`): `mov r10, fr` then `call rel32`
+  relocated to the grow thunk, the next op after them. -/
+  growAt : ∀ f k fr, prog.opAt f k = some (.GrowStack fr) → ∃ (bs : List Std.U8) (d : BitVec 32)
+    (v : Std.U64), X86BytesAt code (opAddrOf prog f k) (bs ++ call32Bytes d) ∧ 0 < bs.length ∧
+    BlockInX86 bs (effOp (.MovRI 10#u8 v)) ∧ v.bv = BitVec.ofNat 64 fr.val ∧
+    X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + bs.length) ∧
+    RelocAtX86 relocs (opAddrOf prog f k + bs.length + 1) (sym .grow) ∧
+    costs (opAddrOf prog f k + bs.length) = none ∧
+    opAddrOf prog f (k + 1) = opAddrOf prog f k + bs.length + 5
   /-- `TailJmpInd r`: `jmp r64`. -/
   tailIndAt : ∀ f k r, prog.opAt f k = some (.TailJmpInd r) → r.val < 16 ∧ ∃ bs,
     X86BytesAt code (opAddrOf prog f k) bs ∧
@@ -237,9 +247,6 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
       (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
-    (growLane : ∀ (ms : State W) (x : X86St) fr, prog.opAt ms.func ms.m.pc = some (.GrowStack fr) →
-      IsaMachEvRelX86 mabi prog ms x → ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
-        RelocAtX86 relocs off (sym .grow) ∧ u.pc = externPc off ∧ X86RtEnter prog [10] ms u)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
@@ -268,7 +275,10 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
-    · obtain ⟨n, u, off, run, hr, upc, enter⟩ := growLane ms x fr hop rel
+    · obtain ⟨bs, d, v, hb, hne, hmov, hv, zone, hr0, noSite, next⟩ := F.growAt _ _ _ hop
+      rw [← rel.match_.1] at hb zone hr0 noSite next
+      obtain ⟨n, u, off, run, hr, upc, enter⟩ := growLane_x86 (reds := reds) (abi := abi) quiet pcOf
+        hop rel hb hne hmov hv zone hr0 noSite next
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)

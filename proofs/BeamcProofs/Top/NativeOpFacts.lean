@@ -303,6 +303,13 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
       ∃ d, X86BytesAt code (opAddrOf prog f k) (call32Bytes d) ∧
       RelocAtX86 relocs (opAddrOf prog f k + 1) (sym (.thunk kk)) ∧ costs (opAddrOf prog f k) = none ∧
       opAddrOf prog f (k + 1) = opAddrOf prog f k + 5)
+    (growAt : ∀ f k fr, prog.opAt f k = some (.GrowStack fr) → ∃ (bs : List Std.U8) (d : BitVec 32)
+      (v : Std.U64), X86BytesAt code (opAddrOf prog f k) (bs ++ call32Bytes d) ∧ 0 < bs.length ∧
+      BlockInX86 bs (effOp (.MovRI 10#u8 v)) ∧ v.bv = BitVec.ofNat 64 fr.val ∧
+      X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + bs.length) ∧
+      RelocAtX86 relocs (opAddrOf prog f k + bs.length + 1) (sym .grow) ∧
+      costs (opAddrOf prog f k + bs.length) = none ∧
+      opAddrOf prog f (k + 1) = opAddrOf prog f k + bs.length + 5)
     (xretStub : X86BytesAt code prog.xret.toNat xretLoadBytes ∧
       X86BytesAt code (prog.xret.toNat + 4) retBytes ∧
       X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5) ∧
@@ -324,7 +331,8 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
       movesEnc := movesEnc, movesJump := movesJump, saved := saved, frame := frame,
       enter := ?_, exit := ?_, retAt := ?_, trapAt := ?_, trapNoSite := trapNoSite,
       landing := landing, callAt := ?_, tailAt := ?_, funcEntry := funcEntry, callIndAt := ?_,
-      rtCallAt := rtCallAt, thunkCallAt := thunkCallAt, xretStub := xretStub, tailIndAt := ?_ }
+      rtCallAt := rtCallAt, thunkCallAt := thunkCallAt, growAt := growAt, xretStub := xretStub,
+      tailIndAt := ?_ }
   · intro f k fr h
     have hn := nonLocal_frameEnter fr
     have fok := frame f k fr (.inl h)
