@@ -86,12 +86,13 @@ set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
 theorem srcWith_exports (b : Nat → Nat → Nat → Bool) (m n a : Nat) :
     (srcWith b).tables.exports m n a =
-      if m = 31 then
+      if b m n a then .builtin
+      else if m = 31 then
         match (#[((33, 1), 15), ((33, 0), 9), ((32, 0), 3)] : Array ((Nat × Nat) × Nat)).findSome?
             (fun (key, pc) => if key = (n, a) then some pc else none) with
         | some pc => .function pc
-        | none => if b m n a then .builtin else .undefined
-      else if b m n a then .builtin else .undefined := rfl
+        | none => .undefined
+      else .undefined := rfl
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
@@ -99,6 +100,8 @@ theorem srcWith_exportsAgree (b : Nat → Nat → Nat → Bool) (n a pc : Nat)
     (h : (srcWith b).tables.exports 31 n a = .function pc) :
     (pc = 3 ∧ n = 32) ∨ (pc = 9 ∧ n = 33) ∨ (pc = 15 ∧ n = 33) := by
   rw [srcWith_exports] at h
+  split at h
+  · cases h
   simp only [↓reduceIte] at h
   by_cases e1 : (33, 1) = (n, a)
   · simp [e1] at h; cases e1; simp_all
@@ -107,7 +110,7 @@ theorem srcWith_exportsAgree (b : Nat → Nat → Nat → Bool) (n a pc : Nat)
   by_cases e3 : (32, 0) = (n, a)
   · simp [e1, e2, e3] at h; cases e3; simp_all
   simp [e1, e2, e3] at h
-  split at h <;> cases h
+  all_goals (split at h <;> cases h)
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
@@ -115,6 +118,8 @@ theorem srcWith_shape (b : Nat → Nat → Nat → Bool) : F0Shape (srcWith b) 3
   entry := by
     intro m n a pc h
     rw [srcWith_exports] at h
+    split at h
+    · cases h
     by_cases hm : m = 31
     · subst hm
       refine ⟨rfl, ?_⟩
@@ -126,14 +131,16 @@ theorem srcWith_shape (b : Nat → Nat → Nat → Bool) : F0Shape (srcWith b) 3
       by_cases e3 : (32, 0) = (n, a)
       · simp [e1, e2, e3] at h; cases e3; simp_all
       simp [e1, e2, e3] at h
-      split at h <;> cases h
-    · simp only [hm, ↓reduceIte] at h
-      split at h <;> cases h
+      all_goals (split at h <;> cases h)
+    · rw [if_neg hm] at h
+      cases h
   builtin := by
     intro k pc h
     rw [srcWith_exports] at h
-    simp only [show (25 : Nat) ≠ 31 by decide, ↓reduceIte] at h
-    split at h <;> cases h
+    split at h
+    · cases h
+    rw [if_neg (show (25 : Nat) ≠ 31 by decide)] at h
+    cases h
   r3 := rfl
   r4 := rfl
   r5 := rfl
@@ -147,11 +154,14 @@ theorem srcWith_shape (b : Nat → Nat → Nat → Bool) : F0Shape (srcWith b) 3
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in
-/-- The three exports of `f0` are there, under any registry. -/
-theorem srcWith_entries (b : Nat → Nat → Nat → Bool) :
+/-- The three exports of `f0` are there, under a registry that registers none of them as a
+builtin (`own`: builtins come first). -/
+theorem srcWith_entries (b : Nat → Nat → Nat → Bool)
+    (own : b 31 32 0 = false ∧ b 31 33 0 = false ∧ b 31 33 1 = false) :
     (srcWith b).tables.exports 31 32 0 = .function 3 ∧ (srcWith b).tables.exports 31 33 0 = .function 9 ∧
       (srcWith b).tables.exports 31 33 1 = .function 15 := by
-  refine ⟨?_, ?_, ?_⟩ <;> rw [srcWith_exports] <;> rfl
+  obtain ⟨o1, o2, o3⟩ := own
+  refine ⟨?_, ?_, ?_⟩ <;> rw [srcWith_exports] <;> simp only [o1, o2, o3] <;> rfl
 
 /-- The F0 module has no literals under any registry. -/
 theorem moduleLiterals_with (b : Nat → Nat → Nat → Bool) :
@@ -260,7 +270,8 @@ theorem facts_with (b : Nat → Nat → Nat → Bool) (b1 : b 25 34 1 = true) (b
 
 /-- Under `linkWith b`, the projection of the run's plan is `rawWith b`, and module `f0` of it has
 its three exports. -/
-theorem entries_with (b : Nat → Nat → Nat → Bool) {raw : SourceProgram}
+theorem entries_with (b : Nat → Nat → Nat → Bool)
+    (own : b 31 32 0 = false ∧ b 31 33 0 = false ∧ b 31 33 1 = false) {raw : SourceProgram}
     {names : LiftSourceNames.ModuleNames}
     (proj : LiftSourceNames.projectModules (linkWith b) F0.RunData.planF0 (fun _ => []) =
       some (raw, names)) :
@@ -275,7 +286,7 @@ theorem entries_with (b : Nat → Nat → Nat → Bool) {raw : SourceProgram}
     plan_context (named_with b) (projectSource_with b)
     (by rw [f0_closureNames]; exact List.nodup_nil) (by rw [f0_closureNames]; exact List.nodup_nil)
   have ex : (rawWith b).tables.exports 31 = (srcWith b).tables.exports 31 := ex
-  obtain ⟨e1, e2, e3⟩ := srcWith_entries b
+  obtain ⟨e1, e2, e3⟩ := srcWith_entries b own
   refine ⟨rfl, rfl, ?_, ?_, ?_⟩ <;> rw [LiftSourceNames.canonical_exports, ex] <;> assumption
 
 /-! ### F0 row 4 -/
@@ -296,13 +307,16 @@ private theorem run_plan {link : Frontend.Linkage}
   exact moduleLiterals_with _
 
 /-- **F0 row 4.** For a linkage with the run's atom table (`linkTable`) whose registry makes
-`erlang:get_module_info/1,2` builtins (`linkBuiltins`), under the `F0-RUN-TRACE` field `prepared`:
+`erlang:get_module_info/1,2` builtins (`linkBuiltins`) and none of `f0`'s three exports
+(`linkOwn`: a builtin comes before a module's export), under the `F0-RUN-TRACE` field `prepared`:
 the run's plan projects to `rawWith link.builtin` (`namesWith`), which has the F0 source facts
 (`F0Shape … 31 25 34`, module `f0` exports only `f/0` at 3, `module_info/0` at 9,
 `module_info/1` at 15, the builtins) and those three exports. -/
 theorem f0_source {link : Frontend.Linkage}
     (linkTable : link.names = F0.RunData.stF0.core.atom_table.val)
     (linkBuiltins : link.builtin 25 34 1 = true ∧ link.builtin 25 34 2 = true)
+    (linkOwn : link.builtin 31 32 0 = false ∧ link.builtin 31 33 0 = false ∧
+      link.builtin 31 33 1 = false)
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare F0.RunData.stF0.beam =
       ok (.Ok F0.RunData.planF0)) :
     ∀ plan raw names,
@@ -317,7 +331,7 @@ theorem f0_source {link : Frontend.Linkage}
   intro plan raw names prep proj
   obtain ⟨rfl, lits⟩ := run_plan linkTable prepared prep
   rw [lits, linkWith_of linkTable] at proj
-  obtain ⟨r, n, e⟩ := entries_with link.builtin proj
+  obtain ⟨r, n, e⟩ := entries_with link.builtin linkOwn proj
   exact ⟨r, n, facts_with link.builtin linkBuiltins.1 linkBuiltins.2 proj, e⟩
 
 /-- `SourceProgramOf` on the F0 run, for a linkage with the run's atom table, under `prepared`. -/
@@ -358,8 +372,11 @@ theorem f0_runSourceOf {link : Frontend.Linkage}
     (linkBuiltins : link.builtin 25 34 1 = true ∧ link.builtin 25 34 2 = true)
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare F0.RunData.stF0.beam =
       ok (.Ok F0.RunData.planF0)) :
-    SourceFacts.F0RunSource link := fun plan raw names prep proj =>
-  (f0_source linkTable linkBuiltins prepared plan raw names prep proj).2.2.1
+    SourceFacts.F0RunSource link := by
+  intro plan raw names prep proj
+  obtain ⟨rfl, lits⟩ := run_plan linkTable prepared prep
+  rw [lits, linkWith_of linkTable] at proj
+  exact facts_with link.builtin linkBuiltins.1 linkBuiltins.2 proj
 
 /-- `F0RunSource` for the run's own linkage `f0Link`. -/
 theorem f0_runSource
