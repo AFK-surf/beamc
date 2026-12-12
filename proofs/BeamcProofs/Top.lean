@@ -100,6 +100,9 @@ no listed group stays under `DECODE-PROJ`.
 * **Open steps**: `EndToEndObligations` / `OpenObligations` (`Top/Obligations.lean`), one field
   per step that is not proved on `main`, with its owner. `proofs/scripts/top-obligations.sh` counts them.
 
+Default build: the closure of `BeamcProofs.Top` is 905 modules since the boot premise states G1
+(#1210: `Sim.MachEv`, `FullRepr`, `Sim.MachToIsa.BootEntered` / `AbiReal`; 900 before).
+
 Targets: `beamc_core::Target` has three constructors (Linux x86-64, Linux AArch64, macOS AArch64),
 all covered; the OpenBSD and Wasm targets of `AGENTS.md` are outside `compile_program`'s `Target`.
 
@@ -117,9 +120,18 @@ Aeneas extraction and the Lean kernel.
 checked against `beamrt`. These choices would make it say less than it seems to:
 * `boot` is empty: the statement is vacuous. The premise `BootsAtExports` (`Top/Boot.lean`)
   ties `boot` to the image's export table: a process starts only at an entry of it, with the
-  target's pc there, and every entry can be started (the conclusion's first clause). An empty
-  table still boots nothing; that every export of the source has an entry is the open obligation
-  `BOOT-ENTRY`;
+  target's pc there, and every entry can be started with arguments that are values of the
+  program (the conclusion's first clause). An empty table still boots nothing; that every export
+  of the source has an entry is the open obligation `BOOT-ENTRY`;
+* `funs` (`BootsAtExports`) is not the program's signature table: the arguments a process starts
+  with are then checked against other functions; hence the premise `FunsAgree`;
+* `literals` (`BootsAtExports`'s G1, `BootEnteredX86` / `BootEnteredA64 abiReal literals`) is a
+  universally quantified binder: what the premise says depends on the value chosen, and a value
+  other than the object's constant area makes G1 describe another heap. `Image` does not carry the
+  constant area yet; once it does, the theorems pass it instead (`BOOT-LITERALS`, with
+  `IMAGE-DATA`). The `ProcessCtx` layout is fixed: `abiReal` (`Sim/MachToIsa/AbiReal.lean`);
+* `bootRet` lies inside the object's text: a return from the entry would land in compiled code.
+  `BootsAtExports` requires `text.length ≤ bootRet` (`R-RT-BOOT-RET`);
 * `boot` misses real start states (a `beamrt` spawn path it does not model): those processes are
   not covered (`META-LOAD`; closure starts are `BOOT-CLOSURE`);
 * `abi` declares arbitrary states final (`EventFinal`): `progress` holds trivially there, and
@@ -144,6 +156,8 @@ else.
 import BeamcProofs.Top.Obligations
 import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
+import BeamcProofs.Sim.MachToIsa.BootEntered
+import BeamcProofs.Sim.MachToIsa.AbiReal
 
 namespace BeamcProofs.Top
 
@@ -181,6 +195,19 @@ and the derivation of `BOOT-EXPORT` (E1) will use it. -/
 def LinkAgrees (link : Frontend.Linkage) (raw : List (Slice Std.U8)) (target : Target)
     (witness : witness.ProgramWitness) : Prop :=
   ∀ mode extra st, CompileSpec mode raw target witness extra st → link.names = st.core.atom_table.val
+
+/-- **The runtime's function signatures are the compiled program's** (explicit premise, like
+`LinkAgrees`): `funs`, the table `BootsAtExports` checks a booted process's arguments against
+(`ExportBoot.entered_valid`), is `funSignatures` of the lifter output in full form, the program a
+booted call is valid for (`OpenObligations.entries`, `ExportedCall.ValidFor`). Satisfiable for
+every `extra` at once as `LinkAgrees` is: `st.core` does not depend on `extra`; and for every `mode`
+at once, since `programExt st.core` depends only on the lifter output (`CompileSpec.lifted`,
+`Top/Pipeline.lean:95`), which `mode` does not enter. The proof does not use it yet; `OPT-ENTRY`
+(E1) will. -/
+def FunsAgree (link : Frontend.Linkage) (funs : FunSignatures) (raw : List (Slice Std.U8))
+    (target : Target) (witness : witness.ProgramWitness) : Prop :=
+  ∀ mode extra st, CompileSpec mode raw target witness extra st → ∀ input,
+    Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal link) = some input → funSignatures input.funs = funs
 
 /-- **The program lies in the modelled fragment.** Every module the compiler decodes satisfies
 `Fragment.InFragment`: its instructions lower under the reference front end and its tables are
@@ -260,17 +287,21 @@ function, and every execution of `obj.text` on the x86-64 semantics over the obj
 (`x86LTSR`: branches to external symbols go to the runtime's `externPc`, other relocated
 instructions are stuck; reduction checks by `x86RedsBackend`) under the runtime model refines the source from the same entry, whenever the
 source has defined behavior there. -/
-theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
+theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSignatures}
+    {bootRet : BitVec 64} {literals : Mem}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (interned : model.InternedAtomsAgree)
-    (booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
+    (agreesFuns : FunsAgree model.link funs (prod.canonicalOrder raw) .LinuxX86_64 witness)
+    (booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
+      (∀ value ∈ call.args, ValidEntryValue funs value) →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -280,16 +311,17 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image}
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefines (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
-  ⟨fun _ process _ accepted found => by
-      obtain ⟨b, booted⟩ := booting
+  ⟨fun _ process _ accepted valid found => by
+      obtain ⟨⟨b, booted⟩, _⟩ := booting
       rw [booted]
-      exact b.boot_nonempty process accepted found,
+      exact b.boot_nonempty process accepted valid found,
     compile_program_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod ran
       coherent linked fragment interned obligations⟩
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
 semantics over the object's relocations (`a64LTSR`, reduction checks by `a64RedsBackend`). -/
-theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
+theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSignatures}
+    {bootRet : BitVec 64} {literals : Mem}
     (model : NativeModel (a64LTSR obj.text obj.relocs).St World) (prod : Production)
     {raw : List (Slice Std.U8)} {target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64}}
     {witness : witness.ProgramWitness}
@@ -297,10 +329,13 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) target.1 witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target.1 witness)
     (interned : model.InternedAtomsAgree)
-    (booting : model.BootsAtExports (a64RedsBackend obj.text).pc)
+    (agreesFuns : FunsAgree model.link funs (prod.canonicalOrder raw) target.1 witness)
+    (booting : model.BootsAtExports (a64RedsBackend obj.text).pc a64BootRet funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     (obligations : EndToEndObligations (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
+      (∀ value ∈ call.args, ValidEntryValue funs value) →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -310,10 +345,10 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image}
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefines (NativeEdge (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj) model.abi
             native (resumeStep (LiftGuard.sourceStep model.runtime source)) start :=
-  ⟨fun _ process _ accepted found => by
-      obtain ⟨b, booted⟩ := booting
+  ⟨fun _ process _ accepted valid found => by
+      obtain ⟨⟨b, booted⟩, _⟩ := booting
       rw [booted]
-      exact b.boot_nonempty process accepted found,
+      exact b.boot_nonempty process accepted valid found,
     compile_program_sound (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block prod ran
       coherent linked fragment interned obligations⟩
 
