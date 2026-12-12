@@ -113,6 +113,61 @@ pub fn list_items(ar: &Arena, mut l: u32, out: &mut Vec<u32>) -> bool {
     }
     true
 }
+/// Inlinable BIFs (`ssa::InlineBif`) as value operations: `OP_BIF + bif_code(b)`, segment
+/// `[OP_BIF, OP_BIF + 100)` (Front K, 12-11: single codes `< 100`, `OP_TYPE_TEST` `[100, 200)`,
+/// `OP_CMP` `[200, 300)`, `OP_BIF` `[300, 400)`). G3 table T: a `CallBif` of an inlinable BIF
+/// and its `Prim(Bif)` form denote the same node.
+pub const OP_BIF: u16 = 300;
+
+/// G3 table T, pairing key: a `CallBif mod:fun(args)` and its inline form `Prim Bif { mod,
+/// fun }` (`opt::fold`) call the same BIF (the inline fast path is the BIF's own result, its
+/// other inputs call the BIF on a cold path), so both give the key `(mod_atom, fun_atom, arity,
+/// exception edge)` and a checker pairs two barriers with equal keys and equal argument
+/// symbols. `None` for any other row.
+pub fn bif_call_key(ins: &crate::ssa::SsaInstr) -> Option<(u32, u32, usize, Option<crate::ssa::BlockId>)> {
+    use crate::ssa::{PrimOp, SsaInstr};
+    match ins {
+        SsaInstr::CallBif { mod_atom, fun_atom, args, exc, .. } => Some((*mod_atom, *fun_atom, args.len(), *exc)),
+        SsaInstr::Prim {
+            dsts,
+            op: PrimOp::Bif { mod_atom, fun_atom, .. },
+            args,
+            fail,
+        } => {
+            if dsts.len() == 1 {
+                Some((*mod_atom, *fun_atom, args.len(), *fail))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Row of an inlinable BIF in G3 table T (order: band bor bxor bnot bsl bsr div rem element hd
+/// tl tuple_size byte_size bit_size trunc math:sqrt).
+pub fn bif_code(b: crate::ssa::InlineBif) -> u16 {
+    use crate::ssa::InlineBif as B;
+    match b {
+        B::Band => 0,
+        B::Bor => 1,
+        B::Bxor => 2,
+        B::Bnot => 3,
+        B::Bsl => 4,
+        B::Bsr => 5,
+        B::Div => 6,
+        B::Rem => 7,
+        B::Element => 8,
+        B::Hd => 9,
+        B::Tl => 10,
+        B::TupleSize => 11,
+        B::ByteSize => 12,
+        B::BitSize => 13,
+        B::Trunc => 14,
+        B::MathSqrt => 15,
+    }
+}
+
 pub const OP_MUL_TERM: u16 = 13;
 /// Wrapping (two's-complement, never failing) I64 arithmetic: the SSA forms without an
 /// overflow exit (`Prim.wrapI64`). Distinct from the checked `OP_*_I64` so that hash-consing
