@@ -857,8 +857,8 @@ theorem new_val (self : FnLift) (ty : ssa.ValType) {floor : Nat} {origin : FnLif
     exact Nat.mod_le _ _
   change (UScalar.cast .U32 last).val < max floor types.val.length ∧ _ ∧ count self ≤ types.val.length ∧
     rows self ≤ rows self
-  obtain ⟨lay, values, rows, names, frame⟩ := held
-  refine ⟨by omega, ⟨lay, ?_, rows, fun i id bound => ?_, frame⟩, by omega, le_refl _⟩
+  obtain ⟨lay, values, rows, ⟨names, width⟩, frame⟩ := held
+  refine ⟨by omega, ⟨lay, ?_, rows, ⟨fun i id bound => ?_, width⟩, frame⟩, by omega, le_refl _⟩
   · change count origin ≤ types.val.length
     omega
   · have below := names i id bound
