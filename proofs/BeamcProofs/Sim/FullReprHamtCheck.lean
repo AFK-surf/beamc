@@ -2,9 +2,8 @@
 **A checker for HAMT representations** (E4b witness). `HamtCheck.root` reads a HAMT map from a
 word memory, with small-integer keys and values taken from a list of candidate bindings, and
 returns its bindings; `HamtCheck.root_sound` proves that whatever it accepts is a `FullRepr.hamt`
-of the sorted bindings. Collision nodes are not accepted (a real one needs a 60-bit hash
-collision). A concrete witness is then one `decide` of the checker on concrete words
-(`Sim/Witness/Hamt.lean`).
+of the sorted bindings, collision nodes included. A concrete witness is then one `decide` of the
+checker on concrete words (`Sim/Witness/Hamt.lean`, `Sim/Witness/HamtColl.lean`).
 -/
 import BeamcProofs.Sim.FullReprHamt
 
@@ -86,6 +85,17 @@ theorem lowBitOk_sound {bm i : Nat} (h : lowBitOk bm i = true) : LowBit bm i := 
   simp only [lowBitOk, Bool.and_eq_true, List.all_eq_true, List.mem_range, Bool.not_eq_true'] at h
   exact ⟨h.1, h.2⟩
 
+/-- The `n` key / value pairs of a collision node from `a`. -/
+def pairsAt (m : Mem) (cands : List (Int × Int)) : Nat → Nat → Option (List (Int × Int))
+  | 0, _ => some []
+  | n + 1, a =>
+    match m a, m (a + 8) with
+    | some kw, some vw =>
+      match leafPair cands kw vw, pairsAt m cands n (a + 16) with
+      | some kv, some rest => some (kv :: rest)
+      | _, _ => none
+    | _, _ => none
+
 mutual
 
 /-- The leaves of a level-`d` child word. -/
@@ -107,6 +117,15 @@ def child (m : Mem) (hash : FullVal → UInt64) (cands : List (Int × Int)) :
           match children m hash cands fuel (d + 1) bm (q + 16) with
           | some (c, bs) => if m q = some (makeHeader hdrMap (1 + c)) ∧ 1 + c < 2 ^ 58 then some bs else none
           | none => none
+        else none
+      | none => none
+    else if w.toNat % 8 = 2 ∧ d + 1 = hamtMaxDepth then
+      let q := w.toNat - 2
+      match m (q + 8) with
+      | some mw =>
+        let n := (mw.toNat / 16 - 3) / 4
+        if mw = mapMeta n 3 ∧ 2 ≤ n ∧ n < 2 ^ 57 ∧ m q = some (makeHeader hdrMap (1 + 2 * n)) then
+          pairsAt m cands n (q + 16)
         else none
       | none => none
     else none
@@ -163,6 +182,23 @@ theorem small_repr {h : HeapView} {n : Int} {x : UInt64} (e : encodeSmall n = x)
     FullRepr h (BitVec.ofNat 64 x.toNat) (.int n) := by
   subst e; exact fullRepr_small hn
 
+theorem pairsAt_sound {h : HeapView} {cands : List (Int × Int)} :
+    ∀ {n a : Nat} {bs : List (Int × Int)}, pairsAt h.stable cands n a = some bs →
+      bs.length = n ∧ HamtPairs h a (bs.map toFull)
+  | 0, _, bs, e => by simp only [pairsAt, Option.some.injEq] at e; subst e; exact ⟨rfl, .nil⟩
+  | n + 1, a, bs, e => by
+    unfold pairsAt at e
+    split at e
+    · next kw vw hk hv =>
+      split at e
+      · next kv rest hp hr =>
+        simp only [Option.some.injEq] at e; subst e
+        obtain ⟨ek, ev, fk, fv⟩ := leafPair_sound hp
+        obtain ⟨hl, hr'⟩ := pairsAt_sound hr
+        exact ⟨by simp [hl], .cons hk hv (small_repr ek fk) (small_repr ev fv) hr'⟩
+      · simp at e
+    · simp at e
+
 mutual
 
 theorem child_sound {h : HeapView} {cands : List (Int × Int)} :
@@ -205,7 +241,23 @@ theorem child_sound {h : HeapView} {cands : List (Int × Int)} :
             · simp at e
           · simp at e
         · simp at e
-      · simp at e
+      · split at e
+        · next h3 =>
+          split at e
+          · next mw hm =>
+            split at e
+            · next hb =>
+              obtain ⟨hmw, l2, ln, hd⟩ := hb
+              obtain ⟨hl, hp⟩ := pairsAt_sound e
+              have hq : w = UInt64.ofNat (w.toNat - 2 + 2) := by
+                rw [show w.toNat - 2 + 2 = w.toNat by omega]; simp
+              rw [hq]
+              refine .coll h3.2 (by omega) (by have := w.toNat_lt; omega) (by simp [hl]; omega)
+                (by simp [hl]; omega) (by simpa [hl] using hd)
+                (by rw [hm, hmw]; simp [hl]) hp
+            · simp at e
+          · simp at e
+        · simp at e
 
 theorem children_sound {h : HeapView} {cands : List (Int × Int)} :
     ∀ {fuel d bm a : Nat} {c : Nat} {bs : List (Int × Int)},
