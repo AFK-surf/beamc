@@ -56,6 +56,80 @@ fn main() {
             std::process::exit(1)
         }
     };
+    if let Ok(path) = std::env::var("CUT_CALLGRAPH") {
+        // One row per function: index, name, exported (0/1), static callees (indices),
+        // BIF / remote calls left unresolved (`mod:fun/arity`), dynamic call kinds.
+        use beamc_core::ssa::{SsaInstr, SsaTerm};
+        use std::fmt::Write as _;
+        let low = &s.low;
+        let atom = |a: u32| low.atom_table.get(a as usize).cloned().unwrap_or_default();
+        let mut out = String::new();
+        for (i, l) in low.functions.iter().enumerate() {
+            let f = &l.ssa;
+            let exported = low.exports.iter().any(|e| e.3 .0 as usize == i);
+            let (mut callees, mut bifs, mut dynk): (Vec<u32>, Vec<String>, Vec<&str>) =
+                (Vec::new(), Vec::new(), Vec::new());
+            for b in &f.blocks {
+                for ins in &b.instrs {
+                    match ins {
+                        SsaInstr::CallDirect { callee, .. } => callees.push(callee.0),
+                        SsaInstr::MakeFun { callee, .. } => callees.push(callee.0),
+                        SsaInstr::CallBif {
+                            mod_atom,
+                            fun_atom,
+                            args,
+                            ..
+                        } => bifs.push(format!(
+                            "{}:{}/{}",
+                            atom(*mod_atom),
+                            atom(*fun_atom),
+                            args.len()
+                        )),
+                        SsaInstr::CallApply { .. } => dynk.push("CallApply"),
+                        SsaInstr::CallFun { .. } => dynk.push("CallFun"),
+                        _ => {}
+                    }
+                }
+                match &b.term {
+                    SsaTerm::TailCallDirect { callee, .. } => callees.push(callee.0),
+                    SsaTerm::TailCallBif {
+                        mod_atom,
+                        fun_atom,
+                        args,
+                    } => bifs.push(format!(
+                        "{}:{}/{}",
+                        atom(*mod_atom),
+                        atom(*fun_atom),
+                        args.len()
+                    )),
+                    SsaTerm::TailCallApply { .. } => dynk.push("TailCallApply"),
+                    SsaTerm::TailCallFun { .. } => dynk.push("TailCallFun"),
+                    _ => {}
+                }
+            }
+            callees.sort_unstable();
+            callees.dedup();
+            bifs.sort();
+            bifs.dedup();
+            dynk.sort_unstable();
+            dynk.dedup();
+            let _ = writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}",
+                i,
+                c.names.get(i).cloned().unwrap_or_default(),
+                exported as u8,
+                callees
+                    .iter()
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+                bifs.join(","),
+                dynk.join(",")
+            );
+        }
+        let _ = std::fs::write(&path, out);
+    }
     let sigs: Vec<(u32, u32)> = s
         .mach
         .functions
