@@ -1765,7 +1765,8 @@ fn depth(fx: &Fx, q: u32, kc: u32, k: usize) -> bool {
     fx.frame != 0 && q != NONE && k > q as usize && !in_grow && !after_exit
 }
 
-/// The local conditions of `FrameDepth` at every op, for `depth`.
+/// The local conditions of `FrameDepth` at every op, for `depth`; every `FrameEnter` /
+/// `FrameExit` carries the function's frame (`FrameOk`).
 fn frame_depth_ok(fx: &Fx) -> bool {
     let q = first_frame_enter(&fx.mf.ops);
     let kc = grow_label(fx);
@@ -1776,8 +1777,8 @@ fn frame_depth_ok(fx: &Fx) -> bool {
         let d1 = depth(fx, q, kc, k + 1);
         let op = &fx.mf.ops[k];
         let here = match op {
-            MachOp::FrameEnter { .. } => !d && d1,
-            MachOp::FrameExit { .. } => d && !d1,
+            MachOp::FrameEnter { frame } => *frame as u64 == fx.frame && !d && d1,
+            MachOp::FrameExit { frame } => *frame as u64 == fx.frame && d && !d1,
             MachOp::Ret | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. } => !d,
             MachOp::CallFunc { .. } | MachOp::CallInd { .. } => d,
             _ => true,
