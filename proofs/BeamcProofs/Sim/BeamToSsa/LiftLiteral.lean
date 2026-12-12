@@ -3020,94 +3020,139 @@ theorem handler_stack_relocated {base delta : U32} {source shifted after movedAf
 atom names after the arena grows. The prepared list must be closed under
 its head and tail indices. -/
 theorem bitstring_flags_relocated {source shifted : FnLift} {input shiftedInput : LiftInput}
-    {operand : beam.BeamArg} {extra : List ssa.LitNode} {flags movedFlags : U32}
+    {operand : beam.BeamArg} {pos : Usize} {extra : List ssa.LitNode} {flags movedFlags : U32}
     (sameContext : input.mc = shiftedInput.mc) (sameAtoms : input.atoms = shiftedInput.atoms)
     (prefixEq : shiftedInput.lits.val = input.lits.val ++ extra)
     (rootInside : ∀ i root, FnLift.lit_root source input i = ok root → root.val < input.lits.val.length)
     (childrenInside : ∀ cur head tail, cur.val < input.lits.val.length →
       FnLift.literal_cons source input cur = ok (some (head, tail)) →
       head.val < input.lits.val.length ∧ tail.val < input.lits.val.length)
-    (run : FnLift.bs_flags source input operand = ok flags)
-    (shiftedRun : FnLift.bs_flags shifted shiftedInput operand = ok movedFlags) : movedFlags = flags := by
-  cases operand <;> try exact Result.ok_injective (shiftedRun.symm.trans run)
+    (run : FnLift.bs_flags source input operand pos = ok (.Ok flags))
+    (shiftedRun : FnLift.bs_flags shifted shiftedInput operand pos = ok (.Ok movedFlags)) :
+    movedFlags = flags := by
+  cases operand
   case LiteralRef i =>
     simp only [FnLift.bs_flags] at run shiftedRun
     obtain ⟨root, readRoot, run⟩ := (bind_eq_ok _ _ _).mp run
     have rootAfter : FnLift.lit_root shifted shiftedInput i = ok root := by
       simpa only [FnLift.lit_root, ← sameContext] using readRoot
     rw [rootAfter, bind_ok] at shiftedRun
-    let left (state : U32 × U32 × I32) := FnLift.bs_flags_loop.body source
-      input.atoms input.extra input.m input.mc input.lits state.1 state.2.1 state.2.2
-    let right (state : U32 × U32 × I32) := FnLift.bs_flags_loop.body shifted
+    obtain ⟨out, looped, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨movedOut, movedLooped, shiftedRun⟩ := (bind_eq_ok _ _ _).mp shiftedRun
+    let left (state : U32 × U32 × I32 × Bool) := FnLift.bs_flags_loop.body source
+      input.atoms input.extra input.m input.mc input.lits state.1 state.2.1 state.2.2.1 state.2.2.2
+    let right (state : U32 × U32 × I32 × Bool) := FnLift.bs_flags_loop.body shifted
       shiftedInput.atoms shiftedInput.extra shiftedInput.m shiftedInput.mc shiftedInput.lits
-      state.1 state.2.1 state.2.2
-    change loop left (0#u32, root, 0#i32) = ok flags at run
-    change loop right (0#u32, root, 0#i32) = ok movedFlags at shiftedRun
-    let inv (state : U32 × U32 × I32) := state.2.1.val < input.lits.val.length ∧
-      loop right state = ok movedFlags
+      state.1 state.2.1 state.2.2.1 state.2.2.2
+    change loop left (0#u32, root, 0#i32, false) = ok out at looped
+    change loop right (0#u32, root, 0#i32, false) = ok movedOut at movedLooped
+    let inv (state : U32 × U32 × I32 × Bool) := state.2.1.val < input.lits.val.length ∧
+      loop right state = ok movedOut
     have consEq (cur : U32) (inside : cur.val < input.lits.val.length) :
         FnLift.literal_cons shifted shiftedInput cur = FnLift.literal_cons source input cur := by
       rw [FnLift.literal_cons, FnLift.literal_cons, prepared_literal_lookup source shifted input shiftedInput prefixEq inside]
+    have nilEq (cur : U32) (inside : cur.val < input.lits.val.length) :
+        FnLift.literal_is_nil shifted shiftedInput cur = FnLift.literal_is_nil source input cur := by
+      rw [FnLift.literal_is_nil, FnLift.literal_is_nil, prepared_literal_lookup source shifted input shiftedInput prefixEq inside]
     have flagEq (head : U32) (inside : head.val < input.lits.val.length) :
         FnLift.literal_flag shifted shiftedInput head = FnLift.literal_flag source input head := by
       simp only [FnLift.literal_flag, FnLift.lit_atom_name, ← sameAtoms,
         prepared_literal_lookup source shifted input shiftedInput prefixEq inside]
-    refine loop_success left inv (fun value => movedFlags = value) ?_ ?_ _ flags
-      ⟨rootInside i root readRoot, shiftedRun⟩ run
-    · rintro ⟨bits, cur, guard⟩ next ⟨inside, other⟩ one
-      change cur.val < input.lits.val.length at inside
-      simp only [left, FnLift.bs_flags_loop.body] at one
-      by_cases within : guard < 64#i32
-      · rw [ite_eq_left within] at one
-        obtain ⟨guard', advance, one⟩ := (bind_eq_ok _ _ _).mp one
-        obtain ⟨cell, fetched, one⟩ := (bind_eq_ok _ _ _).mp one
-        have coll : FnLift.literal_cons source input cur = ok cell := fetched
-        have movedCell := (consEq cur inside).trans coll
-        have nextStep : right (bits, cur, guard) = ok (.cont next) := by
-          simp only [right, FnLift.bs_flags_loop.body, ite_eq_left within, advance, bind_ok, movedCell]
-          cases cell with
-          | none => exact one
-          | some pair =>
-            obtain ⟨head, tail⟩ := pair
-            change (do
-              let flag ← FnLift.literal_flag shifted shiftedInput head
-              let value ← lift (bits ||| flag)
-              ok (ControlFlow.cont (β := U32) (value, tail, guard'))) = _
-            rw [flagEq head (childrenInside cur head tail inside fetched).1]
-            exact one
-        rw [loop.eq_1, nextStep, bind_ok] at other
-        refine ⟨?_, other⟩
-        cases cell with
-        | none =>
-          obtain rfl := ControlFlow.cont.inj (Result.ok_injective one)
-          exact inside
-        | some pair =>
-          obtain ⟨head, tail⟩ := pair
-          obtain ⟨flag, _, one⟩ := (bind_eq_ok _ _ _).mp one
-          simp only [lift, bind_ok] at one
-          obtain rfl := ControlFlow.cont.inj (Result.ok_injective one)
-          exact (childrenInside cur head tail inside fetched).2
-      · rw [ite_eq_right within] at one
-        cases Result.ok_injective one
-    · rintro ⟨bits, cur, guard⟩ result ⟨_, other⟩ one
-      simp only [left, FnLift.bs_flags_loop.body] at one
-      by_cases within : guard < 64#i32
-      · rw [ite_eq_left within] at one
-        obtain ⟨_, _, one⟩ := (bind_eq_ok _ _ _).mp one
-        obtain ⟨cell, _, one⟩ := (bind_eq_ok _ _ _).mp one
-        cases cell with
-        | none => cases Result.ok_injective one
-        | some pair =>
-          obtain ⟨_, _⟩ := pair
-          obtain ⟨_, _, one⟩ := (bind_eq_ok _ _ _).mp one
-          simp only [lift, bind_ok] at one
+    have same : movedOut = out := by
+      refine loop_success left inv (fun value => movedOut = value) ?_ ?_ _ out
+        ⟨rootInside i root readRoot, movedLooped⟩ looped
+      · rintro ⟨bits, cur, guard, closed⟩ next ⟨inside, other⟩ one
+        change cur.val < input.lits.val.length at inside
+        have one0 := one
+        simp only [left, FnLift.bs_flags_loop.body] at one
+        by_cases within : guard < 64#i32
+        · rw [ite_eq_left within] at one
+          obtain ⟨guard', advance, one⟩ := (bind_eq_ok _ _ _).mp one
+          obtain ⟨cell, fetched, one⟩ := (bind_eq_ok _ _ _).mp one
+          have coll : FnLift.literal_cons source input cur = ok cell := fetched
+          have movedCell := (consEq cur inside).trans coll
+          have bodyEq : right (bits, cur, guard, closed) = left (bits, cur, guard, closed) := by
+            simp only [left, right, FnLift.bs_flags_loop.body, ite_eq_left within, advance, bind_ok,
+              movedCell, coll]
+            rcases cell with _ | ⟨head, tail⟩
+            · simp only [nilEq cur inside]
+            · change (do
+                  let o1 ← FnLift.literal_flag shifted shiftedInput head
+                  match o1 with
+                  | none => ok (ControlFlow.cont (β := U32 × Bool) (bits, cur, 64#i32, closed))
+                  | some flag => do
+                    let flags1 ← lift (bits ||| flag)
+                    ok (ControlFlow.cont (β := U32 × Bool) (flags1, tail, guard', closed))) =
+                (do
+                  let o1 ← FnLift.literal_flag source input head
+                  match o1 with
+                  | none => ok (ControlFlow.cont (β := U32 × Bool) (bits, cur, 64#i32, closed))
+                  | some flag => do
+                    let flags1 ← lift (bits ||| flag)
+                    ok (ControlFlow.cont (β := U32 × Bool) (flags1, tail, guard', closed)))
+              rw [flagEq head (childrenInside cur head tail inside coll).1]
+              rfl
+          rw [loop.eq_1, bodyEq.trans one0, bind_ok] at other
+          refine ⟨?_, other⟩
+          rcases cell with _ | ⟨head, tail⟩
+          · obtain ⟨_, _, one⟩ := (bind_eq_ok _ _ _).mp one
+            obtain rfl := ControlFlow.cont.inj (Result.ok_injective one)
+            exact inside
+          · obtain ⟨o1, _, one⟩ := (bind_eq_ok _ _ _).mp one
+            rcases o1 with _ | flag
+            · obtain rfl := ControlFlow.cont.inj (Result.ok_injective one)
+              exact inside
+            · obtain ⟨_, _, one⟩ := (bind_eq_ok _ _ _).mp one
+              obtain rfl := ControlFlow.cont.inj (Result.ok_injective one)
+              exact (childrenInside cur head tail inside coll).2
+        · rw [ite_eq_right within] at one
           cases Result.ok_injective one
-      · have finished : right (bits, cur, guard) = ok (.done bits) := by
-          simp only [right, FnLift.bs_flags_loop.body, ite_eq_right within]
-        rw [loop.eq_1, finished, bind_ok] at other
-        rw [ite_eq_right within] at one
-        have bitsEq := Result.ok_injective other
-        exact bitsEq.symm.trans (ControlFlow.done.inj (Result.ok_injective one))
+      · rintro ⟨bits, cur, guard, closed⟩ result ⟨_, other⟩ one
+        simp only [left, FnLift.bs_flags_loop.body] at one
+        by_cases within : guard < 64#i32
+        · rw [ite_eq_left within] at one
+          obtain ⟨_, _, one⟩ := (bind_eq_ok _ _ _).mp one
+          obtain ⟨cell, _, one⟩ := (bind_eq_ok _ _ _).mp one
+          rcases cell with _ | ⟨_, _⟩
+          · obtain ⟨_, _, one⟩ := (bind_eq_ok _ _ _).mp one
+            cases Result.ok_injective one
+          · obtain ⟨o1, _, one⟩ := (bind_eq_ok _ _ _).mp one
+            rcases o1 with _ | _
+            · cases Result.ok_injective one
+            · obtain ⟨_, _, one⟩ := (bind_eq_ok _ _ _).mp one
+              cases Result.ok_injective one
+        · have finished : right (bits, cur, guard, closed) = ok (.done (bits, closed)) := by
+            simp only [right, FnLift.bs_flags_loop.body, ite_eq_right within]
+          rw [loop.eq_1, finished, bind_ok] at other
+          rw [ite_eq_right within] at one
+          exact (Result.ok_injective other).symm.trans (ControlFlow.done.inj (Result.ok_injective one))
+    subst same
+    obtain ⟨bits, closed⟩ := movedOut
+    cases closed
+    · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    · have e1 := core.result.Result.Ok.inj (Result.ok_injective run)
+      have e2 := core.result.Result.Ok.inj (Result.ok_injective shiftedRun)
+      exact e2.symm.trans e1
+  case Unsigned v =>
+    simp only [FnLift.bs_flags] at run shiftedRun
+    by_cases wide : v > 4294967295#u64
+    · rw [ite_eq_left wide] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+    · rw [ite_eq_right wide] at run shiftedRun
+      simp only [lift, bind_ok] at run shiftedRun
+      exact (core.result.Result.Ok.inj (Result.ok_injective run)).symm.trans
+        (core.result.Result.Ok.inj (Result.ok_injective shiftedRun)) |>.symm
+  case Nil =>
+    simp only [FnLift.bs_flags] at run shiftedRun
+    exact (core.result.Result.Ok.inj (Result.ok_injective run)).symm.trans
+      (core.result.Result.Ok.inj (Result.ok_injective shiftedRun)) |>.symm
+  -- Every other operand form is rejected, so `run` cannot be `Ok`.
+  all_goals
+    simp only [FnLift.bs_flags] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
 
 private theorem terminate_fields {state after : FnLift} {term : ssa.SsaTerm}
     {current : U32} (active : state.cur = some current)

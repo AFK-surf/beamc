@@ -172,24 +172,24 @@ private def readSegment (state : FnLift) (input : LiftInput) (entries : Slice be
   let unitArg ← offsetArg entries k 2#usize
   continueSegment (checkedStep (FnLift.uarg state input unitArg index) state) args fun unit _ => do
     let flagArg ← offsetArg entries k 3#usize
-    let flags ← FnLift.bs_flags state input flagArg
-    -- Every kind but a string or an appended-to binary also takes the default-size flag of operand 5.
-    let notString ← core.cmp.PartialEq.ne.trait_default
-      BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .String
-    if notString then do
-      let notAppend ← core.cmp.PartialEq.ne.trait_default
-        BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .Append
-      if notAppend then do
-        let notPrivate ← core.cmp.PartialEq.ne.trait_default
-          BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .PrivateAppend
-        if notPrivate then do
-          let sizeSlot ← k + 5#usize
-          let sizeArg ← Slice.index_usize entries sizeSlot
-          let sizeFlag ← FnLift.bs_default_size_flag state input sizeArg
-          readSegmentKind state input entries k kind unit (flags ||| sizeFlag) (ok sizeSlot) args index
+    continueSegment (checkedStep (FnLift.bs_flags state input flagArg index) state) args fun flags _ => do
+      -- Every kind but a string or an appended-to binary also takes the default-size flag of operand 5.
+      let notString ← core.cmp.PartialEq.ne.trait_default
+        BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .String
+      if notString then do
+        let notAppend ← core.cmp.PartialEq.ne.trait_default
+          BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .Append
+        if notAppend then do
+          let notPrivate ← core.cmp.PartialEq.ne.trait_default
+            BeamcCore.Lift.ssa.BsKind.Insts.CoreCmpPartialEqBsKind kind .PrivateAppend
+          if notPrivate then do
+            let sizeSlot ← k + 5#usize
+            let sizeArg ← Slice.index_usize entries sizeSlot
+            let sizeFlag ← FnLift.bs_default_size_flag state input sizeArg
+            readSegmentKind state input entries k kind unit (flags ||| sizeFlag) (ok sizeSlot) args index
+          else readSegmentKind state input entries k kind unit flags (k + 5#usize) args index
         else readSegmentKind state input entries k kind unit flags (k + 5#usize) args index
       else readSegmentKind state input entries k kind unit flags (k + 5#usize) args index
-    else readSegmentKind state input entries k kind unit flags (k + 5#usize) args index
 
 private def liftSegment (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg)
     (k : Usize) (args : SegmentArgs) (index : Usize) : SegmentResult := do
@@ -347,9 +347,10 @@ private theorem one_segment_relocated {base delta : U32} {state moved after move
     subst movedUnit
     obtain ⟨_, flagAt, run⟩ := (bind_eq_ok _ _ _).mp run
     rw [flagAt, bind_ok] at movedRun
-    obtain ⟨flags, decoded, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨movedFlags, movedDecoded, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
-    have flagsEq := prepared_bs_flags_relocated sameContext sameAtoms pool (prepared _) decoded movedDecoded
+    obtain ⟨flags, _, decoded, run⟩ := continue_segment_success run
+    obtain ⟨movedFlags, _, movedDecoded, movedRun⟩ := continue_segment_success movedRun
+    have flagsEq := prepared_bs_flags_relocated sameContext sameAtoms pool (prepared _)
+      (checked_step_value decoded) (checked_step_value movedDecoded)
     subst movedFlags
     have plain := @read_segment_kind_relocated base delta state moved after movedAfter input shiftedInput
       entries k index kind unit flags (k + 5#usize) left right args leftArgs rightArgs
@@ -672,16 +673,16 @@ private theorem relocating_size_flag {base delta : U32} {input shiftedInput : Li
 private def runGet (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (k : Usize)
     (kind : ssa.BsKind) (ctx : ssa.ValId) (index : Usize) (next : FnLift → LiftResult α) : LiftResult α := do
   let flagArg ← offsetArg entries k 2#usize
-  let flags ← FnLift.bs_flags state input flagArg
-  let sizeSlot ← k + 3#usize
-  let sizeArg ← Slice.index_usize entries sizeSlot
-  let sizeFlag ← FnLift.bs_default_size_flag state input sizeArg
-  let readArg ← Slice.index_usize entries sizeSlot
-  continueLift (FnLift.read state input readArg index) fun size ready => do
-    let unitArg ← offsetArg entries k 4#usize
-    continueLift (checkedStep (FnLift.uarg ready input unitArg index) ready) fun unit ready =>
-      commandWrite ready input entries k 5#usize (.BsGet kind (UScalar.cast .U32 unit) (flags ||| sizeFlag))
-        (twoValues ctx size) index next
+  continueLift (checkedStep (FnLift.bs_flags state input flagArg index) state) fun flags state => do
+    let sizeSlot ← k + 3#usize
+    let sizeArg ← Slice.index_usize entries sizeSlot
+    let sizeFlag ← FnLift.bs_default_size_flag state input sizeArg
+    let readArg ← Slice.index_usize entries sizeSlot
+    continueLift (FnLift.read state input readArg index) fun size ready => do
+      let unitArg ← offsetArg entries k 4#usize
+      continueLift (checkedStep (FnLift.uarg ready input unitArg index) ready) fun unit ready =>
+        commandWrite ready input entries k 5#usize (.BsGet kind (UScalar.cast .U32 unit) (flags ||| sizeFlag))
+          (twoValues ctx size) index next
 
 private theorem run_get_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
@@ -692,12 +693,10 @@ private theorem run_get_relocates {base delta : U32} {input shiftedInput : LiftI
     RelocatingStep base delta (fun s => runGet s input entries k kind ctx index next)
       (fun s => runGet s shiftedInput entries k kind ctx index movedNext) := by
   unfold runGet
-  apply relocating_bind
-  intro flagArg _ _ _ _ _ _ paired run movedRun
-  obtain ⟨flags, decoded, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨movedFlags, movedDecoded, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
-  have flagsEq := prepared_bs_flags_relocated sameContext sameAtoms pool (prepared _) decoded movedDecoded
-  subst movedFlags
+  apply relocating_bind; intro flagArg
+  apply relocating_continue (relocating_checked fun {source _ _ _} _ decoded movedDecoded =>
+    prepared_bs_flags_relocated sameContext sameAtoms pool (prepared source) decoded movedDecoded)
+  intro flags
   exact (relocating_bind (k + 3#usize) fun sizeSlot =>
     relocating_bind (Slice.index_usize entries sizeSlot) fun sizeArg =>
       relocating_size_flag sameCode sizeArg fun sizeFlag =>
@@ -707,7 +706,7 @@ private theorem run_get_relocates {base delta : U32} {input shiftedInput : LiftI
               relocating_continue (checked_unsigned_relocates sameCode unitArg index) fun unit =>
                 command_write_relocates entries k 5#usize
                   (.BsGet kind (UScalar.cast .U32 unit) (flags ||| sizeFlag))
-                  (twoValues ctx size) index rest) paired run movedRun
+                  (twoValues ctx size) index rest)
 
 private def runEqual (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (k : Usize)
     (ctx : ssa.ValId) (label : U32) (index : Usize) (next : FnLift → LiftResult α) : LiftResult α := do
