@@ -71,10 +71,11 @@ private theorem done_cont {α β : Type} {a : α} {b : β} :
 theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
     op.val ∈ F0Opcodes := by
   unfold ssa.program.opcode_allowed ssa.program.opcode_allowed_loop at h
-  refine loop_success _ (fun (found, _) => found = true → op.val ∈ F0Opcodes)
+  refine loop_success _ (fun ((found, _) : Bool × Usize) => found = true → op.val ∈ F0Opcodes)
     (fun r => r = true → op.val ∈ F0Opcodes) ?_ ?_ _ _ (by simp) h rfl
   · rintro ⟨found, k⟩ ⟨found', k'⟩ inv step
     try simp only at inv ⊢
+    try dsimp only at step
     unfold ssa.program.opcode_allowed_loop.body at step
     simp only [lift, bind_ok] at step
     by_cases lt : k < Slice.len (Array.to_slice ssa.program.CERTIFIED_OPCODES)
@@ -105,6 +106,7 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
       exact absurd step done_cont
   · rintro ⟨found, k⟩ r inv step
     try simp only at inv
+    try dsimp only at step
     unfold ssa.program.opcode_allowed_loop.body at step
     simp only [lift, bind_ok] at step
     by_cases lt : k < Slice.len (Array.to_slice ssa.program.CERTIFIED_OPCODES)
@@ -129,16 +131,17 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
     ∀ a ∈ args.val, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg a := by
   unfold ssa.program.narrow_args ssa.program.narrow_args_loop at h
   have q := loop_success _
-    (fun (all, k) => all = true → ∀ j (hj : j < args.val.length), j < UScalar.val k →
+    (fun ((all, k) : Bool × Usize) => all = true → ∀ j (hj : j < args.val.length), j < UScalar.val k →
       BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j])
     (fun r : Bool => r = true → ∀ j (hj : j < args.val.length),
       BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j]) ?_ ?_ _ _
-    (by (try dsimp only); exact fun _ j _ h2 => absurd h2 (by simp)) h rfl
+    (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) h rfl
   · intro a mem
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
     exact q j hj
   · rintro ⟨all, k⟩ ⟨all', k'⟩ inv step
     try simp only at inv ⊢
+    try dsimp only at step
     unfold ssa.program.narrow_args_loop.body at step
     by_cases lt : k < Slice.len args
     · simp only [lt, ↓reduceIte] at step
@@ -166,6 +169,7 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
       exact absurd step done_cont
   · rintro ⟨all, k⟩ y inv step
     try simp only at inv
+    try dsimp only at step
     unfold ssa.program.narrow_args_loop.body at step
     by_cases lt : k < Slice.len args
     · simp only [lt, ↓reduceIte] at step
@@ -258,7 +262,7 @@ private theorem inner_loop (v : alloc.vec.Vec beam.BeamModule) (i : Usize)
   intro bad j r hbad run
   unfold ssa.program.first_wide_module_loop0_loop0 at run
   refine loop_success _
-    (fun (b, k) => UScalar.val b ≤ v.val.length ∧ (UScalar.val b = v.val.length →
+    (fun ((b, k) : Usize × Usize) => UScalar.val b ≤ v.val.length ∧ (UScalar.val b = v.val.length →
       bad.val = v.val.length ∧ ∀ j' (hj : j' < code.val.length), j.val ≤ j' → j' < UScalar.val k →
         ssa.program.narrow_instr code.val[j'] = ok true))
     (fun r : Usize => r.val ≤ v.val.length ∧ (r.val = v.val.length → bad.val = v.val.length ∧
@@ -267,9 +271,10 @@ private theorem inner_loop (v : alloc.vec.Vec beam.BeamModule) (i : Usize)
     (by (try dsimp only); exact ⟨hbad, fun e => ⟨e, fun j' _ h1 h2 => absurd h2 (by omega)⟩⟩) run
   · rintro ⟨b, k⟩ ⟨b', k'⟩ ⟨hb, inv⟩ step
     try simp only at hb inv ⊢
+    try dsimp only at step
     unfold ssa.program.first_wide_module_loop0_loop0.body at step
     by_cases same : b = alloc.vec.Vec.len v
-    · rw [ite_cond_eq_true _ _ (eq_true same)] at step
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true same)] at step
       have same' : b.val = v.val.length := by rw [same, vlen]
       by_cases lt : k < alloc.vec.Vec.len code
       · simp only [lt, ↓reduceIte] at step
@@ -296,13 +301,14 @@ private theorem inner_loop (v : alloc.vec.Vec beam.BeamModule) (i : Usize)
             exact hok
       · simp only [lt, ↓reduceIte] at step
         exact absurd step done_cont
-    · rw [ite_cond_eq_false _ _ (eq_false same)] at step
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false same)] at step
       exact absurd step done_cont
   · rintro ⟨b, k⟩ y ⟨hb, inv⟩ step
     try simp only at hb inv
+    try dsimp only at step
     unfold ssa.program.first_wide_module_loop0_loop0.body at step
     by_cases same : b = alloc.vec.Vec.len v
-    · rw [ite_cond_eq_true _ _ (eq_true same)] at step
+    · rw [ite_eq_left_of_eq_true _ _ (eq_true same)] at step
       by_cases lt : k < alloc.vec.Vec.len code
       · simp only [lt, ↓reduceIte] at step
         rw [vidx_eq (vlt.mp lt), bind_ok] at step
@@ -318,7 +324,7 @@ private theorem inner_loop (v : alloc.vec.Vec beam.BeamModule) (i : Usize)
         have e := ControlFlow.done.inj (Result.ok_injective step)
         subst e
         exact ⟨hb, fun e => ⟨(inv e).1, fun j' hj h1 => (inv e).2 j' hj h1 (by omega)⟩⟩
-    · rw [ite_cond_eq_false _ _ (eq_false same)] at step
+    · rw [ite_eq_right_of_eq_false _ _ (eq_false same)] at step
       have e := ControlFlow.done.inj (Result.ok_injective step)
       subst e
       refine ⟨hb, fun e => absurd ?_ same⟩
@@ -329,17 +335,18 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
     ∀ m ∈ prog.modules.val, NarrowModule m := by
   unfold ssa.program.first_wide_module ssa.program.first_wide_module_loop0 at h
   have done := loop_success _
-    (fun (b, i) => UScalar.val b ≤ prog.modules.val.length ∧
+    (fun ((b, i) : Usize × Usize) => UScalar.val b ≤ prog.modules.val.length ∧
       (UScalar.val b = prog.modules.val.length → ∀ i' (hi : i' < prog.modules.val.length),
         i' < UScalar.val i → NarrowModule prog.modules.val[i']))
     (fun r : Usize => r.val ≤ prog.modules.val.length ∧ (r.val = prog.modules.val.length →
       ∀ i' (hi : i' < prog.modules.val.length), NarrowModule prog.modules.val[i'])) ?_ ?_ _ _
-    (by (try dsimp only); exact ⟨by rw [vlen], fun _ i' _ h2 => absurd h2 (by simp)⟩) h
+    (by (try dsimp only); exact ⟨by rw [vlen], fun _ i' _ h2 => by simp at h2⟩) h
   · intro m mem
     obtain ⟨i', hi, rfl⟩ := List.getElem_of_mem mem
     exact (done.2 (by have := done.1; omega)) i' hi
   · rintro ⟨b, i⟩ ⟨b', i'⟩ ⟨hb, inv⟩ step
     try simp only at hb inv ⊢
+    try dsimp only at step
     unfold ssa.program.first_wide_module_loop0.body at step
     by_cases lt : i < alloc.vec.Vec.len prog.modules
     · simp only [lt, ↓reduceIte] at step
@@ -392,6 +399,7 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
       exact absurd step done_cont
   · rintro ⟨b, i⟩ y ⟨hb, inv⟩ step
     try simp only at hb inv
+    try dsimp only at step
     unfold ssa.program.first_wide_module_loop0.body at step
     by_cases lt : i < alloc.vec.Vec.len prog.modules
     · simp only [lt, ↓reduceIte] at step
@@ -432,16 +440,18 @@ private theorem block_loop_true (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.S
     (k : Usize) (r : Bool) (run : ssa.program.refused_block_loop core v true k = ok r) :
     r = true := by
   unfold ssa.program.refused_block_loop at run
-  refine loop_success _ (fun (b, _) => b = true) (fun r : Bool => r = true) ?_ ?_ _ _ rfl run
+  refine loop_success _ (fun ((b, _) : Bool × Usize) => b = true) (fun r : Bool => r = true) ?_ ?_ _ _ rfl run
   · rintro ⟨b, i⟩ x' hb step
     try simp only at hb
     subst hb
+    try dsimp only at step
     unfold ssa.program.refused_block_loop.body at step
     simp only [↓reduceIte] at step
     exact absurd step done_cont
   · rintro ⟨b, i⟩ y hb step
     try simp only at hb
     subst hb
+    try dsimp only at step
     unfold ssa.program.refused_block_loop.body at step
     simp only [↓reduceIte] at step
     exact (ControlFlow.done.inj (Result.ok_injective step)).symm
@@ -452,12 +462,13 @@ private theorem block_loop (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaIns
   intro k r run hr
   unfold ssa.program.refused_block_loop at run
   refine (loop_success _
-    (fun (b, i) => b = false → ∀ j (hj : j < v.val.length), k.val ≤ j → j < UScalar.val i →
+    (fun ((b, i) : Bool × Usize) => b = false → ∀ j (hj : j < v.val.length), k.val ≤ j → j < UScalar.val i →
         Kept core v.val[j])
     (fun r : Bool => r = false → ∀ j (hj : j < v.val.length), k.val ≤ j → Kept core v.val[j])
     ?_ ?_ _ _ (by (try dsimp only); exact fun _ j _ h1 h2 => absurd h2 (by omega)) run) hr
   · rintro ⟨b, i⟩ ⟨b', i'⟩ inv step
     try simp only at inv ⊢
+    try dsimp only at step
     unfold ssa.program.refused_block_loop.body at step
     cases b
     · simp only [Bool.false_eq_true, ↓reduceIte] at step
@@ -484,6 +495,7 @@ private theorem block_loop (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaIns
       exact absurd step done_cont
   · rintro ⟨b, i⟩ y inv step
     try simp only at inv
+    try dsimp only at step
     unfold ssa.program.refused_block_loop.body at step
     cases b
     · simp only [Bool.false_eq_true, ↓reduceIte] at step
@@ -530,15 +542,16 @@ private theorem blocks_loop (core : ssa.SsaProgram) (blocks : alloc.vec.Vec ssa.
   intro r run hr
   unfold ssa.program.first_refused_function_loop0_loop0 at run
   have q := loop_success _
-    (fun (f, i) => f = false → ∀ j (hj : j < blocks.val.length), j < UScalar.val i →
+    (fun ((f, i) : Bool × Usize) => f = false → ∀ j (hj : j < blocks.val.length), j < UScalar.val i →
         KeptBlock core blocks.val[j])
     (fun r : Bool => r = false → ∀ j (hj : j < blocks.val.length), KeptBlock core blocks.val[j])
-    ?_ ?_ _ _ (by (try dsimp only); exact fun _ j _ h2 => absurd h2 (by simp)) run hr
+    ?_ ?_ _ _ (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) run hr
   · intro b mem
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
     exact q j hj
   · rintro ⟨f, i⟩ ⟨f', i'⟩ inv step
     try simp only at inv ⊢
+    try dsimp only at step
     unfold ssa.program.first_refused_function_loop0_loop0.body at step
     cases f
     · simp only [Bool.false_eq_true, ↓reduceIte] at step
@@ -565,6 +578,7 @@ private theorem blocks_loop (core : ssa.SsaProgram) (blocks : alloc.vec.Vec ssa.
       exact absurd step done_cont
   · rintro ⟨f, i⟩ y inv step
     try simp only at inv
+    try dsimp only at step
     unfold ssa.program.first_refused_function_loop0_loop0.body at step
     cases f
     · simp only [Bool.false_eq_true, ↓reduceIte] at step
@@ -590,18 +604,19 @@ theorem first_refused_function_ok {core : ssa.SsaProgram} {r : Usize}
     KeptProgram core := by
   unfold ssa.program.first_refused_function ssa.program.first_refused_function_loop0 at h
   have done := loop_success _
-    (fun (b, i) => UScalar.val b ≤ core.functions.val.length ∧
+    (fun ((b, i) : Usize × Usize) => UScalar.val b ≤ core.functions.val.length ∧
       (UScalar.val b = core.functions.val.length → ∀ i' (hi : i' < core.functions.val.length),
         i' < UScalar.val i → ∀ b ∈ core.functions.val[i'].blocks.val, KeptBlock core b))
     (fun r : Usize => r.val ≤ core.functions.val.length ∧ (r.val = core.functions.val.length →
       ∀ i' (hi : i' < core.functions.val.length), ∀ b ∈ core.functions.val[i'].blocks.val,
         KeptBlock core b)) ?_ ?_ _ _
-    (by (try dsimp only); exact ⟨by rw [vlen], fun _ i' _ h2 => absurd h2 (by simp)⟩) h
+    (by (try dsimp only); exact ⟨by rw [vlen], fun _ i' _ h2 => by simp at h2⟩) h
   · intro f mem
     obtain ⟨i', hi, rfl⟩ := List.getElem_of_mem mem
     exact (done.2 (by have := done.1; omega)) i' hi
   · rintro ⟨b, i⟩ ⟨b', i'⟩ ⟨hb, inv⟩ step
     try simp only at hb inv ⊢
+    try dsimp only at step
     unfold ssa.program.first_refused_function_loop0.body at step
     by_cases lt : i < alloc.vec.Vec.len core.functions
     · simp only [lt, ↓reduceIte] at step
@@ -631,6 +646,7 @@ theorem first_refused_function_ok {core : ssa.SsaProgram} {r : Usize}
       exact absurd step done_cont
   · rintro ⟨b, i⟩ y ⟨hb, inv⟩ step
     try simp only at hb inv
+    try dsimp only at step
     unfold ssa.program.first_refused_function_loop0.body at step
     by_cases lt : i < alloc.vec.Vec.len core.functions
     · simp only [lt, ↓reduceIte] at step
