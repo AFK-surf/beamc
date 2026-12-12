@@ -212,6 +212,11 @@ theorem legacy_vs {h : HeapView} :
     rcases legacy_ptr_inv r al lt (.inr rfl) e.symm with ⟨h1, _⟩ | ⟨_, st, ar, hs, ha, hd⟩
     · omega
     exact absurd (some_eq_of hd hd') (legacy_hdr_ne hs (.inr (.inr (.inr rfl))) ha cl)
+  | _, _, r, _, _, .flat al lt nl _ _ hd' .., e => by
+    rw [wordU_ptr al lt (by decide)] at e
+    rcases legacy_ptr_inv r al lt (.inr rfl) e.symm with ⟨h1, _⟩ | ⟨_, st, ar, hs, ha, hd⟩
+    · omega
+    exact absurd (some_eq_of hd hd') (legacy_hdr_ne hs (.inr (.inr (.inr rfl))) ha (by omega))
   | _, _, r, _, _, .cons al' lt' hh' ht' rh' rt', e =>
     match r, e with
     | .cons al lt hh ht rh rt, e => by
@@ -354,6 +359,10 @@ theorem FullRepr.functional' {h : HeapView} :
       obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
       obtain ⟨st, ar, hs, ha, hd⟩ := b.hdr
       rcases hs with rfl | rfl <;> exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
+    | .flat al' lt' nl' _ _ hd' .., e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      obtain ⟨st, ar, hs, ha, hd⟩ := b.hdr
+      rcases hs with rfl | rfl <;> exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
   | _, _, _, _, .subBinary al lt ql qt sz of hd hs ho hq b ex, r', e =>
     match r', e with
     | .legacy ⟨o, r, rfl⟩, e =>
@@ -381,6 +390,9 @@ theorem FullRepr.functional' {h : HeapView} :
     | .hamt al' lt' _ _ cl' hd' .., e => by
       obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
       exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
+    | .flat al' lt' nl' _ _ hd' .., e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
   | _, _, _, _, .cons al lt hh ht rh rt, r', e =>
     match r', e with
     | .legacy ⟨o, r, rfl⟩, e => legacy_vs r (.cons al lt hh ht rh rt) (by rw [e])
@@ -389,7 +401,8 @@ theorem FullRepr.functional' {h : HeapView} :
       obtain rfl := some_eq_of hh hh'
       obtain rfl := some_eq_of ht ht'
       rw [FullRepr.functional' rh rh' rfl, FullRepr.functional' rt rt' rfl]
-    | .binary al' lt' _, e | .subBinary al' lt' .., e | .tuple al' lt' .., e | .hamt al' lt' .., e =>
+    | .binary al' lt' _, e | .subBinary al' lt' .., e | .tuple al' lt' .., e | .hamt al' lt' .., e
+    | .flat al' lt' .., e =>
       absurd e (bv_ptr_class al lt al' lt' (by decide) (by decide) (by decide))
   | _, _, _, _, .tuple al lt ln hd es, r', e =>
     match r', e with
@@ -408,6 +421,9 @@ theorem FullRepr.functional' {h : HeapView} :
     | .hamt al' lt' _ _ cl' hd' .., e => by
       obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
       exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
+    | .flat al' lt' nl' _ _ hd' .., e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
     | .cons al' lt' .., e => absurd e (bv_ptr_class al lt al' lt' (by decide) (by decide) (by decide))
   | _, _, _, _, .hamt al lt bl bn cl hd hm hn cs asc mem len, r', e =>
     match r', e with
@@ -417,6 +433,34 @@ theorem FullRepr.functional' {h : HeapView} :
       obtain rfl := mapMeta_inj bl bl' (by decide) (some_eq_of hm hm')
       obtain rfl := HamtChildren.functional cs cs'
       rw [keysAsc_eq_of_mem asc asc' (fun x => (mem x).trans (mem' x).symm)]
+    | .flat al' lt' nl' _ _ _ hm' .., e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      have := mapMeta_kind bl (by omega) (by decide) (by decide) (some_eq_of hm hm')
+      omega
+    | .binary al' lt' b', e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      obtain ⟨st, ar, hs, ha, hd'⟩ := b'.hdr
+      rcases hs with rfl | rfl <;> exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
+    | .subBinary al' lt' _ _ _ _ hd' .., e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
+    | .tuple al' lt' ln' hd' _, e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      exact (hdr_clash hd hd' (by decide) (by decide) (by omega) (by omega) (by decide)).elim
+    | .cons al' lt' .., e => absurd e (bv_ptr_class al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .flat al lt nl kl vl hd hm ks vs asc mem len, r', e =>
+    match r', e with
+    | .legacy ⟨o, r, rfl⟩, e => legacy_vs r (.flat al lt nl kl vl hd hm ks vs asc mem len) (by rw [e])
+    | .flat al' lt' nl' kl' vl' hd' hm' ks' vs' asc' mem' len', e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      obtain rfl := mapMeta_inj (by omega) (by omega) (by decide) (some_eq_of hm hm')
+      obtain rfl := ElemsRepr.functional ks ks' (by omega)
+      obtain rfl := ElemsRepr.functional vs vs' (by omega)
+      rw [keysAsc_eq_of_mem asc asc' (fun x => (mem x).trans (mem' x).symm)]
+    | .hamt al' lt' bl' _ _ _ hm' .., e => by
+      obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+      have := mapMeta_kind (by omega) bl' (by decide) (by decide) (some_eq_of hm hm')
+      omega
     | .binary al' lt' b', e => by
       obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
       obtain ⟨st, ar, hs, ha, hd'⟩ := b'.hdr
@@ -516,7 +560,7 @@ theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
   | legacy r =>
     obtain ⟨o, ro, -⟩ := r
     exact ro.ne_theNonValue (by rw [e]; exact wordU_theNonValue)
-  | binary al lt | subBinary al lt | tuple al lt | hamt al lt =>
+  | binary al lt | subBinary al lt | tuple al lt | flat al lt | hamt al lt =>
     have := congrArg BitVec.toNat e
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega

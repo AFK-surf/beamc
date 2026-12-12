@@ -162,6 +162,18 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
       p % 8 = 0 → p < 2 ^ 64 → es.length < 2 ^ 58 →
       h.stable p = some (makeHeader hdrTuple es.length) → ElemsRepr h (p + 8) es →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.tuple es)
+  /-- A flatmap `[hdr(MAP, 1 + 2n)][meta n<<2|0][k0 .. k(n-1)][v0 .. v(n-1)]` with `n ≤ 32`
+  (`FLAT_MAX`, `alloc_flat`, `map.rs:5`): the map whose bindings, in the canonical `keyCmp`
+  order, are exactly the stored pairs `(kᵢ, vᵢ)`. The stored order is not assumed: runtime
+  flatmaps are sorted by the runtime's key order, beamc literal flatmaps keep the order of the
+  serialized entries (`has_ordered_flat_parts`, `map.rs:128`). -/
+  | flat {p n : Nat} {ks vs : List FullVal} {es : List (FullVal × FullVal)} :
+      p % 8 = 0 → p < 2 ^ 64 → n ≤ 32 → ks.length = n → vs.length = n →
+      h.stable p = some (makeHeader hdrMap (1 + 2 * n)) →
+      h.stable (p + 8) = some (mapMeta n 0) →
+      ElemsRepr h (p + 16) ks → ElemsRepr h (p + 16 + 8 * n) vs →
+      FullVal.KeysAsc es → (∀ kv, kv ∈ es ↔ kv ∈ ks.zip vs) → n = es.length →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.map es)
   /-- A HAMT root at `p` with bitmap `bm` and `n` bindings: the map whose bindings, in the
   canonical `keyCmp` order (`FullVal.KeysAsc`), are exactly the trie's leaves. -/
   | hamt {p bm c n : Nat} {leaves es : List (FullVal × FullVal)} :
@@ -291,6 +303,9 @@ theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
   | _, _, .cons al lt hh ht rh rt =>
     .cons al lt (le.1 _ _ hh) (le.1 _ _ ht) (FullRepr.mono le rh) (FullRepr.mono le rt)
   | _, _, .tuple al lt ln hd es => .tuple al lt ln (le.1 _ _ hd) (ElemsRepr.mono le es)
+  | _, _, .flat al lt nl kl vl hd hm ks vs asc mem len =>
+    .flat al lt nl kl vl (le.1 _ _ hd) (le.1 _ _ hm) (ElemsRepr.mono le ks) (ElemsRepr.mono le vs)
+      asc mem len
   | _, _, .hamt al lt bl bn cl hd hm hn cs asc mem len =>
     .hamt al lt bl bn cl (le.1 _ _ hd) (le.1 _ _ hm) (le.1 _ _ hn) (HamtChildren.mono le cs) asc
       mem len

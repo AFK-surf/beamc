@@ -135,6 +135,10 @@ theorem FullRepr.hamt_root {h : HeapView} {p : Nat} {es : List (FullVal × FullV
     generalize wordU w = u at rv
     cases rv
   | binary | subBinary | cons | tuple => cases hv
+  | flat al' lt' nl _ _ _ hm =>
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) hw.symm
+    have := mapMeta_kind (by omega) bl (by decide) (by decide) (some_eq_of hm hmeta)
+    omega
   | hamt al' lt' bl' bn cl hd hm hn cs asc mem len =>
     simp only [FullVal.map.injEq] at hv; subst hv
     obtain rfl := bv_ptr_inj al' lt' al lt (by decide) hw.symm
@@ -281,8 +285,11 @@ theorem HamtGetAt.complete {h : HeapView} {k v : FullVal} {d : Nat} {w : UInt64}
 termination_by hamtMaxDepth - d
 decreasing_by omega
 
+/-- The root of a map that is not a flatmap (its meta word is not a `FLAT` meta) is a HAMT
+bitmap node. -/
 theorem FullRepr.hamt_meta {h : HeapView} {p : Nat} {es : List (FullVal × FullVal)}
-    (al : p % 8 = 0) (lt : p < 2 ^ 64) (r : FullRepr h (BitVec.ofNat 64 (p + 2)) (.map es)) :
+    (al : p % 8 = 0) (lt : p < 2 ^ 64) (r : FullRepr h (BitVec.ofNat 64 (p + 2)) (.map es))
+    (nf : ∀ n, h.stable (p + 8) ≠ some (mapMeta n 0)) :
     ∃ bm, bm < 2 ^ 32 ∧ h.stable (p + 8) = some (mapMeta bm 2) := by
   generalize hw : BitVec.ofNat 64 (p + 2) = w at r
   generalize hv : FullVal.map es = v at r
@@ -293,16 +300,20 @@ theorem FullRepr.hamt_meta {h : HeapView} {p : Nat} {es : List (FullVal × FullV
     generalize wordU w = u at rv
     cases rv
   | binary | subBinary | cons | tuple => cases hv
+  | flat al' lt' _ _ _ _ hm =>
+    obtain rfl := bv_ptr_inj al' lt' al lt (by decide) hw.symm
+    exact (nf _ hm).elim
   | hamt al' lt' bl' _ _ _ hm =>
     obtain rfl := bv_ptr_inj al' lt' al lt (by decide) hw.symm
     exact ⟨_, bl', hm⟩
 
-/-- **The lookup.** On a HAMT map, the walk of `hamt_get` for `k` reaches `v` exactly when
+/-- **The lookup.** On a HAMT map (one whose root meta is not a flatmap meta), the walk of `hamt_get` for `k` reaches `v` exactly when
 `(k, v)` is a binding of the map; in particular it fails exactly when `k` is unbound. -/
 theorem FullRepr.hamt_get_iff {h : HeapView} {p : Nat} {es : List (FullVal × FullVal)}
     (al : p % 8 = 0) (lt : p < 2 ^ 64) (r : FullRepr h (BitVec.ofNat 64 (p + 2)) (.map es))
+    (nf : ∀ n, h.stable (p + 8) ≠ some (mapMeta n 0))
     {k v : FullVal} : HamtGet h p k v ↔ (k, v) ∈ es := by
-  obtain ⟨bm, bl, hmeta⟩ := FullRepr.hamt_meta al lt r
+  obtain ⟨bm, bl, hmeta⟩ := FullRepr.hamt_meta al lt r nf
   obtain ⟨c, leaves, cs, mem⟩ := FullRepr.hamt_root al lt bl r hmeta
   rw [mem]
   constructor
