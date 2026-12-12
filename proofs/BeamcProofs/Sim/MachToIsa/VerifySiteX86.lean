@@ -217,9 +217,10 @@ theorem prepare_step_gen {prog : mach.PhysMachProgram} {prims : encode.prim_tabl
 /-- The emitter state an op of a function whose prologue saved `m` is emitted under. -/
 def x86StMask (m : Std.U8) : encode.x86_64.OpsState := { x86OpsState0 with saved_csr_mask := m }
 
-/-- The plain site ops: no field, no safepoint, the emitter state unchanged. -/
+/-- The plain site ops: no field, no safepoint, the emitter state unchanged (`ret`, `ud2`, the
+prologue, the epilogue and `jmp r64`). -/
 def PlainSite : mach.MachOp → Prop
-  | .Ret | .Trap | .FrameEnter _ | .FrameExit _ => True
+  | .Ret | .Trap | .FrameEnter _ | .FrameExit _ | .TailJmpInd _ => True
   | _ => False
 
 /-- The bytes `emit_op` appends for a plain site op under mask `m`. -/
@@ -228,6 +229,7 @@ def plainSiteBytes (m : Nat) : mach.MachOp → List Std.U8
   | .Trap => [15#u8, 11#u8]
   | .FrameEnter fr => frameEnterBytes fr.val m
   | .FrameExit fr => frameExitBytes fr.val m
+  | .TailJmpInd r => rexBytes false 4#u8 0#u8 r false ++ ([255#u8] ++ [⟨modrmRR 4#u8 r⟩])
   | _ => []
 
 theorem emit_plainSite (e : Em) (st : encode.x86_64.OpsState) (ops : Slice mach.MachOp)
@@ -242,6 +244,10 @@ theorem emit_plainSite (e : Em) (st : encode.x86_64.OpsState) (ops : Slice mach.
   | Trap => exact x86_emit_trap e st ops i pb hop (by omega)
   | FrameEnter fr => exact x86_emit_frameEnter e st ops i pb fr hop hm (hfr fr (.inl rfl)) h
   | FrameExit fr => exact x86_emit_frameExit e st ops i pb fr hop hm (hfr fr (.inr rfl)) h
+  | TailJmpInd r =>
+    obtain ⟨e', he, hb⟩ := op_rr1_emits e false 255#u8 4#u8 r false (by omega)
+    refine ⟨e', ?_, hb⟩
+    simp only [encode.x86_64.emit_op, slice_index_ok' ops i _ hop, bind_ok, lift, he]
   | _ => exact hp.elim
 
 theorem plainSite_nonLabel {op : mach.MachOp} (hp : PlainSite op) : ∀ l, op ≠ .Label l := by
