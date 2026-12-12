@@ -40,10 +40,13 @@ macro "qok " hr:ident v:ident : tactic => `(tactic| (
     obtain ⟨rr, $hr, h⟩ := (bind_eq_ok _ _ _).mp h
     qbr rr $v))
 
-/-- `meta::check` accepting: its `check_atoms` accepted. -/
-theorem meta_check_atoms (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram)
+/-- `meta::check` accepting: the expected StackMap rows `sm` it built were each found at their pc
+(`sm_rows_found`), the function ranges are disjoint (`funcs_disjoint`) and `check_atoms`
+accepted. -/
+theorem meta_check_parts (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram)
     (a : Slice Std.U32) (b : Slice Std.Usize) (e : BeamcCore.Verify.encode.verify.Entries)
     (h : BeamcCore.Verify.encode.verify.meta.check prog out a b e = ok (.Ok ())) :
+    BeamcCore.Verify.encode.verify.meta.funcs_disjoint out = ok true ∧
     BeamcCore.Verify.encode.verify.meta.check_atoms prog out = ok (.Ok ()) := by
   unfold BeamcCore.Verify.encode.verify.meta.check at h
   try dsimp only at h
@@ -53,7 +56,20 @@ theorem meta_check_atoms (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.e
   · exfalso
     cases Result.ok_injective h
   · qok h1 v1
+    try dsimp only at h
+    obtain ⟨bs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases bs
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
     qok h2 v2
+    try dsimp only at h
+    obtain ⟨bd, hbd, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases bd
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    refine ⟨hbd, ?_⟩
     qok h3 v3
     qok h4 v4
     try dsimp only at h
@@ -68,6 +84,13 @@ theorem meta_check_atoms (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.e
     | Ok u =>
       cases u
       exact hr
+
+/-- `meta::check` accepting: its `check_atoms` accepted. -/
+theorem meta_check_atoms (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram)
+    (a : Slice Std.U32) (b : Slice Std.Usize) (e : BeamcCore.Verify.encode.verify.Entries)
+    (h : BeamcCore.Verify.encode.verify.meta.check prog out a b e = ok (.Ok ())) :
+    BeamcCore.Verify.encode.verify.meta.check_atoms prog out = ok (.Ok ()) :=
+  (meta_check_parts prog out a b e h).2
 
 /-- `finish_walk_sites` accepting: it ran `meta::check`, which accepted. -/
 theorem finish_walk_sites_meta (prog : mach.PhysMachProgram)
