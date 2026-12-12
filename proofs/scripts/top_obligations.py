@@ -286,7 +286,7 @@ def fragment_fields(root):
     body = re.search(r"^structure InFragment .*?where\n(.*?)\n(?:end|\S)", src, re.S | re.M)
     if not body:
         fail("structure InFragment not found in Top/Fragment.lean")
-    fields = re.findall(r"^  (\w+) :", body.group(1), re.M)
+    fields = re.findall(r"^\s+(\w+)\s*:(?!=)", body.group(1), re.M)
     missing = sorted(set(fields) - set(SCOPE_FRAGMENT_OWNERS))
     stale = sorted(set(SCOPE_FRAGMENT_OWNERS) - set(fields))
     if missing or stale:
@@ -297,7 +297,7 @@ def fragment_fields(root):
     rest_body = re.search(r"^structure InFragmentRest .*?where\n(.*?)\n(?:end|\S)", decide, re.S | re.M)
     if not rest_body:
         fail("structure InFragmentRest not found in Top/FragmentDecide.lean")
-    rest = re.findall(r"^  (\w+) :", rest_body.group(1), re.M)
+    rest = re.findall(r"^\s+(\w+)\s*:(?!=)", rest_body.group(1), re.M)
     if sorted(set(rest) - set(fields)):
         fail("InFragmentRest fields not in InFragment: %s" % sorted(set(rest) - set(fields)))
     top = open(root + "/BeamcProofs/Top.lean").read()
@@ -306,7 +306,19 @@ def fragment_fields(root):
         fail("def InFragmentAll not found in Top.lean")
     if "InFragmentRest link m" not in premise.group(0):
         return fields, []
-    return rest, [f for f in fields if f not in rest]
+    decided = [f for f in fields if f not in rest]
+    # Cross-check against the proof (fail closed): inFragment_of_rest rebuilds InFragment field by
+    # field; exactly the fields taken from `rest` (`r.<field>`) are counted, the others are the
+    # ones inFragment_decided gives. A field the regexes above missed would show up here.
+    proof = re.search(r"^theorem CompileSpec\.inFragment_of_rest .*?exact \{(.*?)\}", decide, re.S | re.M)
+    if not proof:
+        fail("CompileSpec.inFragment_of_rest's structure literal not found in Top/FragmentDecide.lean")
+    built = dict(re.findall(r"(\w+)\s*:=\s*([\w.]+)", proof.group(1)))
+    from_rest = sorted(k for k, v in built.items() if v == "r." + k)
+    if sorted(built) != sorted(fields) or from_rest != sorted(rest):
+        fail("InFragment fields out of sync with inFragment_of_rest: built %s, from rest %s, "
+             "InFragment %s, InFragmentRest %s" % (sorted(built), from_rest, sorted(fields), sorted(rest)))
+    return rest, decided
 
 
 def theorem_binders(root):
