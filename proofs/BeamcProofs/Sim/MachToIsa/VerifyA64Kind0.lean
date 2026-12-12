@@ -88,8 +88,6 @@ theorem emit_op_one_nofuse {e e' : encode.aarch64.A64Emitter} {st st' : encode.a
 
 /-! ## `rule_op` / `a64_rule` on a kind-0 effect step -/
 
-/-- `a64_rule` on a kind-0 effect step is `emit_op` from the given emitter; when it consumed one
-op, it appended a block of the op and left the rest of the state alone. -/
 /-- The first element of an accepted range index `v[a..b]` with `a < b` is `v[a]`. -/
 theorem range_get0 {α : Type} {v : alloc.vec.Vec α} {a b : Std.Usize} {sub : Slice α} {x : α}
     (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice α) v
@@ -98,14 +96,15 @@ theorem range_get0 {α : Type} {v : alloc.vec.Vec α} {a b : Std.Usize} {sub : S
   simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeUsizeSlice.index] at h
   split at h
   · rename_i hc
-    have hb : b.val ≤ v.val.length := by
+    have hb : b.val ≤ v.slice.val.length := by
       have := hc.2; simpa [Slice.length, alloc.vec.Vec.deref] using this
     have h' := Result.ok_injective h
-    rw [← h', Slice.from_val]
-    rw [List.getElem?_slice _ _ _ _ ⟨by simpa [alloc.vec.Vec.deref] using hb, by omega⟩]
-    simpa [alloc.vec.Vec.deref] using hx
+    rw [← h', Slice.from_val, List.getElem?_slice _ _ _ _ ⟨hb, by omega⟩]
+    exact hx
   · simp at h
 
+/-- `a64_rule` on a kind-0 effect step is `emit_op` from the given emitter; when it consumed one
+op, it appended a block of the op and left the rest of the state alone. -/
 theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
     {em em' : encode.verify.a64.A64Em} {state state' : encode.verify.a64.State} {wide : Bool}
     {r : core.result.Result Std.Usize BeamcCore.Opt.CompileError} {op : mach.MachOp}
