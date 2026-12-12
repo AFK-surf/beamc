@@ -78,7 +78,7 @@ theorem x86_yield_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
   have h4 : s.r 4 = ms.m.regs 4 := hreg 4 (by decide)
   have hgpr7 : IsGpr 7#u8 := by unfold IsGpr; decide
   have hgpr15 : IsGpr 15#u8 := by unfold IsGpr; decide
-  refine ⟨MachEvStep.localOp hrun hfn (MachStep.movRR hi hgpr7 hgpr15), ?_⟩
+  refine ⟨MachEvStep.localOp hrun hfn (MachStep.movRR hi hgpr7 hgpr15) (.of_mem rfl), ?_⟩
   -- The production stub with no spill stores (`sps := []`).
   obtain ⟨t, hts, tpc, tr_, tmem, -⟩ :=
     F0SiteWitness.f0_x86_yield_site (sps := []) hs ht (by simp) hl hl2 hstub hrel
