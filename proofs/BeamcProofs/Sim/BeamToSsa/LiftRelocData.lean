@@ -397,7 +397,8 @@ private theorem lift_map_put_eq (input : LiftInput) (operands : Slice beam.BeamA
   cases exact <;> simp only [Bool.false_eq_true, ite_false, ite_true] <;>
     unfold FnLift.lift_map_or_record <;> beamc_lift_reduce_head <;>
     simp only [mapPut, constructWrite, writeResult, continueLift, LiftGuard.singletonArgument,
-      bind_ok, lift, alloc.boxed.Box.new_uninit, alloc.boxed.BoxMaybeUninit.write]
+      bind_ok, lift, alloc.boxed.Box.new_uninit, alloc.boxed.BoxMaybeUninit.write,
+      beam.opcodes.OP_PUT_MAP_EXACT]
   all_goals repeat' first
     | rfl
     | (apply bind_cont_congr; intro value)
