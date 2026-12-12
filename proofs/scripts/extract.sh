@@ -40,6 +40,9 @@
 # and fails, naming the slice to regenerate, when a Rust change reached an extracted item but
 # the models were not regenerated.
 set -euo pipefail
+# No extracted file comes near 8 GiB: a runaway start set fails here instead of filling the disk.
+lim="$(ulimit -f)" # 512-byte blocks; only ever lowered
+if [ "$lim" = unlimited ] || [ "$lim" -gt 16777216 ]; then ulimit -f 16777216; fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
@@ -76,10 +79,6 @@ if [ "$CHECK" -eq 1 ]; then export AENEAS_OUTPUT_CACHE=; fi
 impl_methods() { # <file> <Ty> <path prefix>
   awk -v ty="$2" '$0 ~ "^impl " ty " \\{" {f=1; next} f && /^}/ {f=0} f && /^    pub fn / {
     sub(/^    pub fn /, ""); sub(/[(<].*/, ""); print }' "$1" | sed "s|^|$3::$2::|"
-}
-# Free `pub fn` items of <file>.
-free_fns() { # <file> <path prefix>
-  awk '/^pub fn / { sub(/^pub fn /, ""); sub(/[(<].*/, ""); print }' "$1" | sed "s|^|$2::|"
 }
 
 slice_dir() {
@@ -120,7 +119,16 @@ slice_starts() {
       # The per-op "ops to bytes" core (`emit_ops` -> `emit_op`; names and errors stay outside).
       echo "crate::encode::x86_64::emit_ops"
       impl_methods "$a64" A64Emitter crate::encode::aarch64
-      free_fns "$a64" crate::encode::aarch64 | grep -vE '::(encode|encode_witness|encode_function_code|assemble_code)$'
+      # The free emitters, listed (a new `pub fn` there, e.g. a driver, must not become a start:
+      # #1323's `encode_witness_with` pulled the whole encoder in and Charon wrote 144 GB).
+      for f in \
+        cond_code movz movn movk addsub_imm addsub_reg add_ext logic_reg logic_imm_enc madd msub \
+        smulh sdiv ubfm sbfm fmov_d_x fmov_x_d fmov_d_d fneg ldr_d_uimm str_d_uimm ldur_d stur_d \
+        ldr_d_reg str_d_reg fp_dp2 fsqrt fcmp fcvtzs scvtf cset b bl b_cond ldr_uimm str_uimm \
+        ldur stur ldr_reg ldr_reg_sized rev ror_imm str_reg stp_pre stp_off ldp_post ldp_off adr \
+        adrp mov_reg decode_bitmask encode_bitmask blr br emit_op emit_ops; do
+        echo "crate::encode::aarch64::$f"
+      done
       echo "crate::encode::aarch64::RET"
       echo "crate::encode::aarch64::BRK0"
       echo "crate::encode::aarch64::NOP"
@@ -519,6 +527,7 @@ extract_orch() {
     --opaque crate::mach::match_read::facts::compute_match_ctx_params_with_external \
     --opaque crate::mach_verify::linear::check_program_strict \
     --opaque crate::encode::verify::verify_encoded_layout \
+    --opaque crate::encode::verify::verify_encoded_layout_certified \
     --opaque crate::encode::verify::export_table_offset \
     --opaque crate::module_reflection::link_reflection \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
@@ -671,7 +680,7 @@ extract_mach() {
 extract_verify() {
   local raw="$WORK/out-verify" llbc="$WORK/verify.llbc" log="$WORK/verify.log"
   local generated="$WORK/verify" dst="$HERE/BeamcCore/Verify" item
-  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables --start-from crate::encode::verify::export_table_offset)
+  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables --start-from crate::encode::verify::export_table_offset --start-from crate::encode::verify::verify_encoded_layout_certified)
   while IFS= read -r item; do args+=(--opaque "$item"); done < <(
     awk '/^OPAQUE=\(/{f=1; next} f && /^\)/{f=0} f {gsub(/[ \t]/, ""); if ($0 != "") print}' \
       "$REPO/scripts/check-verify-extractable.sh")

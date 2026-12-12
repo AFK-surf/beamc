@@ -409,10 +409,11 @@ open VerifyA64 in
 theorem a64_rule_emit {f : mach.PhysMachFunction} {s : encode.verify.Step}
     {em em' : encode.verify.a64.A64Em} {state state' : encode.verify.a64.State} {wide : Bool}
     {r : core.result.Result Std.Usize BeamcCore.Opt.CompileError}
-    (hk : s.kind = encode.verify.STEP_OP)
+    (hk : s.kind = encode.verify.STEP_OP) (hc : s.count = 1#u32) {op : mach.MachOp}
+    (hop : f.ops.val[s.first.val]? = some op)
     {Q : List (BitVec 32) → Prop}
-    (hemit : ∃ e' ws, encode.aarch64.emit_op em.e em.st (alloc.vec.Vec.deref f.ops)
-      (UScalar.cast .Usize s.first) 0#u32 = ok (1#usize, e', em.st) ∧
+    (hemit : ∃ e' ws, encode.aarch64.emit_op em.e em.st (slice1 op) 0#usize 0#u32 =
+      ok (1#usize, e', em.st) ∧
       e'.buf.val = em.e.buf.val ++ (ws.map le32).flatten ∧ Q ws)
     (hr : encode.verify.a64.a64_rule f s em state wide = ok (r, em', state'))
     (h1 : r = .Ok 1#usize) :
@@ -423,6 +424,7 @@ theorem a64_rule_emit {f : mach.PhysMachFunction} {s : encode.verify.Step}
     intro k hk' h; apply hk'; rw [← h, hk]; simp [encode.verify.STEP_OP]
   unfold encode.verify.a64.a64_rule at hr
   rw [if_neg (hne encode.verify.STEP_GROW (by simp [encode.verify.STEP_GROW])),
+    if_neg (hne encode.verify.STEP_GROW_CALL (by simp [encode.verify.STEP_GROW_CALL])),
     if_neg (hne encode.verify.STEP_A64_PRIM_SITE (by simp [encode.verify.STEP_A64_PRIM_SITE])),
     if_neg (hne encode.verify.STEP_PRIM (by simp [encode.verify.STEP_PRIM])),
     if_neg (hne encode.verify.STEP_A64_SETUP (by simp [encode.verify.STEP_A64_SETUP])),
@@ -432,6 +434,11 @@ theorem a64_rule_emit {f : mach.PhysMachFunction} {s : encode.verify.Step}
     if_neg (hne encode.verify.STEP_TABLE (by simp [encode.verify.STEP_TABLE])), if_pos hk] at hr
   unfold encode.verify.a64.rule_op at hr
   simp only [lift, bind_ok] at hr
+  obtain ⟨en, hen, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have ven := uadd_val hen
+  obtain ⟨sub, hsub, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have hs1 : sub = slice1 op := range_one hsub (by rw [ven, hc]; simp) (by simpa using hop)
+  subst hs1
   obtain ⟨⟨n, ae, os⟩, hrun, hr⟩ := (bind_eq_ok _ _ _).mp hr
   have hr' := Result.ok_injective hr
   simp only [Prod.mk.injEq] at hr'
@@ -458,7 +465,7 @@ theorem expect_a64_emit {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction
     (hop : f.ops.val[s.first.val]? = some op) (hE : EnvEffectOp op) {Q : List (BitVec 32) → Prop}
     (hemit : ∀ (e : encode.aarch64.A64Emitter) (st : encode.aarch64.OpsState),
       e.buf.val.length + 20 ≤ U32.max → ∃ e' ws,
-        encode.aarch64.emit_op e st (alloc.vec.Vec.deref f.ops) (UScalar.cast .Usize s.first) 0#u32 =
+        encode.aarch64.emit_op e st (slice1 op) 0#usize 0#u32 =
           ok (1#usize, e', st) ∧ e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ Q ws)
     (h : encode.verify.a64.expect_step prog f s state = ok (.Ok ex, state')) :
     ∃ ws, ex.bytes.val = (ws.map le32).flatten ∧ ex.fields.val = [] ∧ ex.sps.val = [] ∧
@@ -494,7 +501,7 @@ theorem expect_a64_emit {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction
   · rw [if_pos (by simpa using hv1)] at h; verr_absurd
   subst hv1
   rw [if_neg (by simp)] at h
-  obtain ⟨hst, hrel, hpf, htbz, hfl, ws, hbuf, hblk⟩ := a64_rule_emit hk
+  obtain ⟨hst, hrel, hpf, htbz, hfl, ws, hbuf, hblk⟩ := a64_rule_emit hk hc hop
     (hemit _ _ (by simp [alloc.vec.Vec.new, U32.max_eq])) hr rfl
   vsplit
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -513,7 +520,7 @@ theorem expect_a64_emit {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction
   rw [step_loop2_nil _ (by rw [hst]; rfl)] at hfl2
   cases Result.ok_injective hfl2
   obtain ⟨⟨fl3, ok1⟩, hfl3, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [step_loop3_nil _ _ (by rw [hst]; rfl)] at hfl3
+  rw [step_loop3_nil _ _ _ (by rw [hst]; rfl)] at hfl3
   have e3 := Result.ok_injective hfl3
   simp only [Prod.mk.injEq] at e3
   obtain ⟨rfl, rfl⟩ := e3
@@ -647,9 +654,9 @@ theorem verify_encoded_layout_divrem_a64 {prog : mach.PhysMachProgram}
     (Q := fun ws => BlockA64 ws (effOp (.DivRem rem))
       (fun m => EffPre (.DivRem rem) m ∧ m.env.div = some ⟨17, 15, false⟩)) hk hc hop
     trivial (fun e s hl => by
-      obtain ⟨e', w1, w2, h1, h2, d1, d2⟩ := a64_emit_divrem e s (alloc.vec.Vec.deref f.ops)
-        (UScalar.cast .Usize st.first) 0#u32 rem
-        (by simpa [alloc.vec.Vec.deref] using hop) (by omega)
+      obtain ⟨e', w1, w2, h1, h2, d1, d2⟩ := a64_emit_divrem e s (VerifyA64.slice1 (mach.MachOp.DivRem rem))
+        0#usize 0#u32 rem
+        (by simp) (by omega)
       exact ⟨e', [w1, w2], h1, h2, a64_divrem_block rem d1 d2⟩) hex
   obtain ⟨w0, n, w1, hcb⟩ := hpl ex hpre
   obtain ⟨hle, hpfx⟩ := VerifyA64.check_step_plain hfields hsps hcb
@@ -675,9 +682,9 @@ theorem verify_encoded_layout_floatNeg_a64 {prog : mach.PhysMachProgram}
     (Q := fun ws => BlockA64 ws (effOp (.FloatNeg d a))
       (fun m => EffPre (.FloatNeg d a) m ∧ m.env.fneg = some ⟨none⟩)) hk hc hop
     trivial (fun e s hl => by
-      obtain ⟨e', w, h1, h2, hb⟩ := a64_emit_floatNeg e s (alloc.vec.Vec.deref f.ops)
-        (UScalar.cast .Usize st.first) 0#u32 d a
-        (by simpa [alloc.vec.Vec.deref] using hop) hd ha (by omega)
+      obtain ⟨e', w, h1, h2, hb⟩ := a64_emit_floatNeg e s (VerifyA64.slice1 (mach.MachOp.FloatNeg d a))
+        0#usize 0#u32 d a
+        (by simp) hd ha (by omega)
       exact ⟨e', [w], h1, by rw [h2]; simp, hb⟩) hex
   obtain ⟨w0, n, w1, hcb⟩ := hpl ex hpre
   obtain ⟨hle, hpfx⟩ := VerifyA64.check_step_plain hfields hsps hcb

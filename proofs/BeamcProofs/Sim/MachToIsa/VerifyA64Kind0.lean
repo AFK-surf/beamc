@@ -88,12 +88,51 @@ theorem emit_op_one_nofuse {e e' : encode.aarch64.A64Emitter} {st st' : encode.a
 
 /-! ## `rule_op` / `a64_rule` on a kind-0 effect step -/
 
+/-- The first element of an accepted range index `v[a..b]` with `a < b` is `v[a]`. -/
+theorem range_get0 {α : Type} {v : alloc.vec.Vec α} {a b : Std.Usize} {sub : Slice α} {x : α}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice α) v
+      { start := a, «end» := b } = ok sub)
+    (hab : a.val < b.val) (hx : v.val[a.val]? = some x) : sub.val[0]? = some x := by
+  simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeUsizeSlice.index] at h
+  split at h
+  · rename_i hc
+    have hb : b.val ≤ v.slice.val.length := by
+      have := hc.2; simpa [Slice.length, alloc.vec.Vec.deref] using this
+    have h' := Result.ok_injective h
+    rw [← h', Slice.from_val, List.getElem?_slice _ _ _ _ ⟨hb, by omega⟩]
+    exact hx
+  · simp at h
+
+/-- The one-element slice `[x]`. -/
+def slice1 {α : Type} (x : α) : Slice α := Slice.from [x] (by scalar_tac)
+
+@[simp] theorem slice1_val {α : Type} (x : α) : (slice1 x).val = [x] := by simp [slice1]
+
+/-- An accepted range index `v[a..a+1]` is the one-element slice `[v[a]]`. -/
+theorem range_one {α : Type} {v : alloc.vec.Vec α} {a b : Std.Usize} {sub : Slice α} {x : α}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice α) v
+      { start := a, «end» := b } = ok sub)
+    (hab : b.val = a.val + 1) (hx : v.val[a.val]? = some x) : sub = slice1 x := by
+  have h0 := range_get0 h (by omega) hx
+  simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeUsizeSlice.index] at h
+  split at h
+  · rename_i hc
+    have hb : b.val ≤ v.slice.val.length := by
+      have := hc.2; simpa [Slice.length, alloc.vec.Vec.deref] using this
+    have h' := Result.ok_injective h
+    have hl : sub.val.length = 1 := by
+      rw [← h', Slice.from_val, List.slice_length]; omega
+    rw [Slice.eq_iff, slice1_val]
+    match hs : sub.val, hl with
+    | [y], _ => rw [hs] at h0; simpa using h0
+  · simp at h
+
 /-- `a64_rule` on a kind-0 effect step is `emit_op` from the given emitter; when it consumed one
 op, it appended a block of the op and left the rest of the state alone. -/
 theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
     {em em' : encode.verify.a64.A64Em} {state state' : encode.verify.a64.State} {wide : Bool}
     {r : core.result.Result Std.Usize BeamcCore.Opt.CompileError} {op : mach.MachOp}
-    (hk : s.kind = encode.verify.STEP_OP)
+    (hk : s.kind = encode.verify.STEP_OP) (hc : s.count = 1#u32)
     (hop : f.ops.val[s.first.val]? = some op) (hE : EffectOp op) (hF : EncodedA64 op)
     (hb : em.e.buf.val.length + 20 ≤ U32.max)
     (hr : encode.verify.a64.a64_rule f s em state wide = ok (r, em', state'))
@@ -108,6 +147,7 @@ theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
     intro k hk' h; apply hk'; rw [← h, hk]; simp [encode.verify.STEP_OP]
   unfold encode.verify.a64.a64_rule at hr
   rw [if_neg (hne encode.verify.STEP_GROW (by simp [encode.verify.STEP_GROW])),
+    if_neg (hne encode.verify.STEP_GROW_CALL (by simp [encode.verify.STEP_GROW_CALL])),
     if_neg (hne encode.verify.STEP_A64_PRIM_SITE (by simp [encode.verify.STEP_A64_PRIM_SITE])),
     if_neg (hne encode.verify.STEP_PRIM (by simp [encode.verify.STEP_PRIM])),
     if_neg (hne encode.verify.STEP_A64_SETUP (by simp [encode.verify.STEP_A64_SETUP])),
@@ -117,6 +157,11 @@ theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
     if_neg (hne encode.verify.STEP_TABLE (by simp [encode.verify.STEP_TABLE])), if_pos hk] at hr
   unfold encode.verify.a64.rule_op at hr
   simp only [lift, bind_ok] at hr
+  obtain ⟨en, hen, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have ven := uadd_val hen
+  obtain ⟨sub, hsub, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have hop0 : sub.val[(0#usize : Std.Usize).val]? = some op :=
+    range_get0 hsub (by rw [ven, hc]; simp) (by simpa using hop)
   obtain ⟨⟨n, ae, os⟩, hrun, hr⟩ := (bind_eq_ok _ _ _).mp hr
   have hr' := Result.ok_injective hr
   simp only [Prod.mk.injEq] at hr'
@@ -125,9 +170,9 @@ theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
   rw [h1] at hr1
   have hn : n = 1#usize := by injection hr1
   subst hn
-  have hnf := emit_op_one_nofuse hop' hrun
-  obtain ⟨e'', ws, run, buf, blk⟩ := a64_emit_op_block em.e em.st (alloc.vec.Vec.deref f.ops)
-    (UScalar.cast .Usize s.first) 0#u32 op hop' (straight_of_effectOp hE) hF hnf hb
+  have hnf := emit_op_one_nofuse hop0 hrun
+  obtain ⟨e'', ws, run, buf, blk⟩ := a64_emit_op_block em.e em.st sub
+    0#usize 0#u32 op hop0 (straight_of_effectOp hE) hF hnf hb
   rw [run] at hrun
   have he := Result.ok_injective hrun
   simp only [Prod.mk.injEq] at he
@@ -160,9 +205,9 @@ theorem step_loop2_nil (v : alloc.vec.Vec encode.FuncFixup) (hv : v.val = [])
     intro hc; have : (0#usize : Std.Usize).val < v.val.length := hc; simp [hv] at this
   simp only [encode.verify.a64.expect_step_loop2.body, bind_ok, this, ite_false]
 
-theorem step_loop3_nil (prog : mach.PhysMachProgram) (v : alloc.vec.Vec encode.aarch64.RelocReq)
+theorem step_loop3_nil (prog : mach.PhysMachProgram) (i : Std.U8) (v : alloc.vec.Vec encode.aarch64.RelocReq)
     (hv : v.val = []) (fields : alloc.vec.Vec encode.verify.a64.Field) (b : Bool) :
-    encode.verify.a64.expect_step_loop3 prog v fields 0#usize b = ok (fields, b) := by
+    encode.verify.a64.expect_step_loop3 prog i v fields 0#usize b = ok (fields, b) := by
   unfold encode.verify.a64.expect_step_loop3; rw [loop]
   have : ¬ ((0#usize : Std.Usize) < alloc.vec.Vec.len v) := by
     intro hc; have : (0#usize : Std.Usize).val < v.val.length := hc; simp [hv] at this
@@ -228,7 +273,7 @@ theorem expect_a64_kind0 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunctio
   · rw [if_pos (by simpa using hv1)] at h; verr_absurd
   subst hv1
   rw [if_neg (by simp)] at h
-  obtain ⟨hst, hrel, hpf, htbz, hfl, ws, hbuf, hblk⟩ := a64_rule_kind0 hk hop hE hF
+  obtain ⟨hst, hrel, hpf, htbz, hfl, ws, hbuf, hblk⟩ := a64_rule_kind0 hk hc hop hE hF
     (by simp [alloc.vec.Vec.new, U32.max_eq]) hr rfl
   vsplit
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -247,7 +292,7 @@ theorem expect_a64_kind0 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunctio
   rw [step_loop2_nil _ (by rw [hst]; rfl)] at hfl2
   cases Result.ok_injective hfl2
   obtain ⟨⟨fl3, ok1⟩, hfl3, h⟩ := (bind_eq_ok _ _ _).mp h
-  rw [step_loop3_nil _ _ (by rw [hst]; rfl)] at hfl3
+  rw [step_loop3_nil _ _ _ (by rw [hst]; rfl)] at hfl3
   have e3 := Result.ok_injective hfl3
   simp only [Prod.mk.injEq] at e3
   obtain ⟨rfl, rfl⟩ := e3
