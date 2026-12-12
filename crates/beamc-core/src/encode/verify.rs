@@ -1982,6 +1982,7 @@ pub fn walk_chunk(
         return Err(verr("one witness per function expected"));
     }
     let (label_bases, sp_bases) = walk_bases_of(prog);
+    let mut fi = lo;
     let (xret, prim_base, prim_rows) = walk_bases(out)?;
     let mut cov = Vec::new();
     cov.resize(out.text.len(), 0u8);
@@ -2005,7 +2006,6 @@ pub fn walk_chunk(
     w.stub_at.resize(64, (0, 0));
     let mut run_ok = true;
     let mut run_err = verr("");
-    let mut fi = lo;
     while fi < hi && run_ok {
         match walk_one(prog, out, prims, &mut w, &mut o, fi, steps, label_bases[fi], sp_bases[fi], &mut sp_pcs, is_a64, &pre[fi]) {
             Ok(_) => {}
