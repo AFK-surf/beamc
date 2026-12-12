@@ -154,12 +154,12 @@ theorem init_flight {tails : Prop}
       exact ⟨0, MFlight.atEnter (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert (s0.m.regs arch.spReg) runtime code) (stop := stop)
         (s := t0) (owed := []) pre.running hop nz noExit (fun h => (h rfl).elim)
-        (hEnter u fr hf hfr) (by rw [hfr]; exact pre.fits) (a := 4) (fun m' post =>
+        (hEnter u fr hf hfr) (by rw [hfr]; have := pre.fits; omega) (a := 4) (fun m' post =>
           fromBoundary (.inr ⟨hf, rfl, fr, hfr, hfe, post⟩))⟩
   rcases entry with ⟨leaf, bok⟩ | ⟨probe, bok⟩
   · -- The stack check elided.
     have pc0 : s0.m.pc = 0 := init.2.1
-    obtain ⟨b, h⟩ := body s0 (preFrame_leaf init.entry leaf) (by rw [pc0]; exact bok)
+    obtain ⟨b, h⟩ := body s0 (preFrame_leaf init.entry leaf (by have := ok.archOk.raPush_le; omega)) (by rw [pc0]; exact bok)
     exact ⟨_, h⟩
   · -- The probe, and `cold_grow` for every grow post-state.
     rcases entry_probe runtime ok.archOk ok.pok init.entry hops probe with

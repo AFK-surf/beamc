@@ -208,7 +208,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     simp [AbiTable.calleeAt, callAt]
   have siteOk : CallSiteOk arch abi prog (tbl.row (.rt .Yield)) (.rt .Yield) sc :=
     machRel_callSiteOk rel parity (pin1 _ spP) (pin1 _ ctxP) (by rw [pcC]; exact hcc)
-      (by intro fr h; rw [top] at h; cases h)
+      (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
   refine ⟨sc, by simpa only [List.nil_append] using (Run.single eLab deLab).trans run1, callee, siteOk, ?_⟩
   intro trY sy sat
   obtain ⟨cr, w₁, holds, hw⟩ :=

@@ -164,7 +164,7 @@ structure GrowRow (arch : Arch) (abi : Abi) (prog : Prog) (s s' : MachEv.State W
   limit : ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
     (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
       (ctxWord abi s .stackLimit).toNat ∧
-    s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s' .stackLimit).toNat
+    s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
 
 /-- The `GrowStack` row of the concrete table. -/
 theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}

@@ -198,12 +198,12 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
       exact .inr ⟨0, MFlight.atEnter' (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop)
         (s := t) (owed := []) pre.running hop nz noExit (fun h => (h rfl).elim)
-        (hEnter u fr hf hfr) (by rw [hfr]; exact pre.fits) (a := 1) (fun m' post =>
+        (hEnter u fr hf hfr) (by rw [hfr]; have := pre.fits; omega) (a := 1) (fun m' post =>
           fromBoundary (.inr ⟨hf, rfl, fr, hfr, hfe, post⟩))⟩
   rcases entry with ⟨leaf, bok⟩ | ⟨probe, bok⟩
   · -- The stack check elided.
     have pc0 : u0.m.pc = 0 := init.2.1
-    rcases body u0 (preFrame_leaf init leaf) (by rw [pc0]; exact bok) with c | ⟨b, h⟩
+    rcases body u0 (preFrame_leaf init leaf (by have := ok.archOk.raPush_le; omega)) (by rw [pc0]; exact bok) with c | ⟨b, h⟩
     · exact .inl c
     · exact .inr ⟨0, Flight.mono h (rlt_left (by decide))⟩
   · -- The probe, and `cold_grow` for every grow post-state.

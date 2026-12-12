@@ -115,7 +115,7 @@ theorem x86_yield_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
         | _ => none) = _
       simp [Prog.opAt, hfn, hcall]
     · simp only [CallSiteOk, Arch.x86]
-      refine ⟨by rw [m1sp]; exact Nat.le_trans (Nat.le_add_right _ 8) hlo, by rw [m1sp]; exact htop, by rw [m1sp]; exact halign, ?_,
+      refine ⟨by rw [m1sp]; exact hlo, by rw [m1sp]; exact htop, by rw [m1sp]; exact halign, ?_,
         hentered, fun _ => hmap⟩
       rw [m1regs]; simp [Function.update, hctx]
       rfl

@@ -79,7 +79,7 @@ over the pre-link text, so the ISA side of the first hop is `x86LTSR code relocs
 
 **Boot (P2's G2)**: `isaMachEvRel_boot`, to be stated with G1 (the ISA-level `ExportBoot.entered`
 clauses, drafted alongside: SP in `[stackLo + guard, stackTop]` and 16-aligned at entry,
-`stack_limit` in `[stackLo + stackGuard, SP]`, the return address `entryRet` (x86: at SP;
+`stack_limit` in `[stackLo + stackGuard + 16, SP]`, the return address `entryRet` (x86: at SP;
 AArch64: in x30), ctx register = `ctxAddr`, arguments in `cArgs` with `FullRepr`, `Separated`):
 from them the relation holds of the entry state with `MachEv.Init` and an empty frame list.
 Against P2's `BootNative` (`Top/F0/BootEntry.lean`): `outer.related native s0 []` and `Init` are
