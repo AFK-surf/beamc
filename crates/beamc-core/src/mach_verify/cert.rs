@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 58 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 63 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -137,6 +137,11 @@ pub fn why_text(why: u16) -> &'static str {
         56 => "entry",
         57 => "frame fits",
         58 => "ops fit",
+        59 => "module",
+        60 => "rows fit",
+        61 => "frame depth",
+        62 => "pinned dst",
+        63 => "jump distance",
         _ => "unknown",
     }
 }
@@ -989,7 +994,11 @@ fn jump_row(fx: &Fx, i: usize, target: usize, args: &[ValId]) -> Result<(), u16>
     if target >= fx.f.blocks.len() {
         return Err(10);
     }
-    if fx.f.blocks[target].params.len() != args.len() || !nodup(&fx.f.blocks[target].params) {
+    // `index_of` stores a parameter position as a `u32` below `NONE`: the parameters fit.
+    if fx.f.blocks[target].params.len() != args.len()
+        || fx.f.blocks[target].params.len() >= NONE as usize
+        || !nodup(&fx.f.blocks[target].params)
+    {
         return Err(11);
     }
     // `Forall₂` typed edge: each argument has its parameter's type.
@@ -1345,7 +1354,8 @@ fn entry_body(fx: &Fx, q: usize) -> bool {
         return false;
     }
     let entry = &fx.f.blocks[0].params;
-    if !nodup(entry) {
+    // `index_of` stores a parameter position as a `u32` below `NONE`: the parameters fit.
+    if entry.len() >= NONE as usize || !nodup(entry) {
         return false;
     }
     let r0 = match fx.row(0) {
@@ -1507,6 +1517,16 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
 }
 
 /// The certified build's verdict on function `fi` (`Ok`: the certificate proves every row).
+/// One block's rows added to the row count `n`: the new count and whether it stays a `u32` of at
+/// most `NONE` (`n` unchanged when it would not).
+fn row_step(n: u32, add: usize) -> (u32, bool) {
+    if add < (NONE - n) as usize {
+        (n + add as u32 + 1, true)
+    } else {
+        (n, false)
+    }
+}
+
 pub fn check_func_cert(
     prog: &LowProgram,
     fi: usize,
@@ -1521,15 +1541,26 @@ pub fn check_func_cert(
     if mf.id != f.id || f.blocks.is_empty() {
         return Err(CertReject { why: 52, row: 0 });
     }
+    // The Mach function belongs to the SSA function's module.
+    if mf.mod_atom != f.mod_atom {
+        return Err(CertReject { why: 59, row: 0 });
+    }
     let a = arch_of(target);
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
     let mut n = 0u32;
     let mut b = 0;
-    while b < f.blocks.len() {
+    let mut rows_ok = true;
+    while b < f.blocks.len() && rows_ok {
         block_row.push(n);
-        n += f.blocks[b].instrs.len() as u32 + 1;
+        // The row count stays a `u32` of at most `NONE` (no wrap-around).
+        let (n2, fits) = row_step(n, f.blocks[b].instrs.len());
+        rows_ok = fits;
+        n = n2;
         b += 1;
+    }
+    if !rows_ok {
+        return Err(CertReject { why: 60, row: 0 });
     }
     if cert.rows.len() != n as usize {
         return Err(CertReject { why: 53, row: 0 });
@@ -1585,7 +1616,190 @@ pub fn check_func_cert(
         res = check_block(&fx, prog, b);
         b += 1;
     }
+    if res.is_ok() && !frame_depth_ok(&fx) {
+        return Err(CertReject { why: 61, row: 0 });
+    }
+    if res.is_ok() && !pinned_safe_ok(&fx) {
+        return Err(CertReject { why: 62, row: 0 });
+    }
+    if res.is_ok() && !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
+        return Err(CertReject { why: 63, row: 0 });
+    }
     res
+}
+
+/// The register a local op (`MachStep`) writes, from its operands (`NO_REG`: none). `DivRem`
+/// and `FloatNeg` also write registers of the target's configuration (`divCfg`, the `FloatNeg`
+/// scratch), not of the op: `pinned_safe_ok` refuses them.
+fn local_dst(op: &MachOp) -> u8 {
+    match op {
+        MachOp::MovRR { dst, .. }
+        | MachOp::MovRI { dst, .. }
+        | MachOp::Load { dst, .. }
+        | MachOp::Lea { dst, .. }
+        | MachOp::AluRR { dst, .. }
+        | MachOp::AluRI { dst, .. }
+        | MachOp::MulOvf { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::SetCC { dst, .. }
+        | MachOp::LeaSym { dst, .. }
+        | MachOp::PrimDesc { dst, .. }
+        | MachOp::LoadIdx { dst, .. }
+        | MachOp::Bswap { dst, .. }
+        | MachOp::RorRI { dst, .. }
+        | MachOp::FloatBin { dst, .. }
+        | MachOp::FloatSqrt { dst, .. }
+        | MachOp::IntToFloat { dst, .. }
+        | MachOp::FloatToInt { dst, .. } => *dst,
+        _ => NO_REG,
+    }
+}
+
+/// `PINNED-SAFE`: no local op writes a pinned register (SP, `ctx`, the heap top, the
+/// return-address register: `pinned`), and none writes a configuration register.
+fn pinned_safe_ok(fx: &Fx) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let d = local_dst(&fx.mf.ops[k]);
+        let cfg = writes_config(&fx.mf.ops[k]);
+        if cfg || (d != NO_REG && pinned(&fx.a, d)) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// `matches!(op, Label(_))`.
+fn is_label(op: &MachOp) -> bool {
+    matches!(op, MachOp::Label(_))
+}
+
+/// `DivRem` / `FloatNeg`: they write configuration registers.
+fn writes_config(op: &MachOp) -> bool {
+    matches!(op, MachOp::DivRem { .. } | MachOp::FloatNeg { .. })
+}
+
+/// The label a `Jmp` / `Jcc` jumps to (`NONE`: another op).
+fn jump_label(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Jmp { label } => *label,
+        MachOp::Jcc { label, .. } => *label,
+        _ => NONE,
+    }
+}
+
+/// Every `Jmp` / `Jcc` lands at another address than its own: a backward target `Label` at `j`
+/// has a non-`Label` op between it and the jump (`Label` is the only zero-byte op), so
+/// `nl[k] > nl[j + 1]` with `nl[i]` the non-`Label` ops before `i`.
+fn jump_distance_ok(ops: &[MachOp], label_at: &[u32]) -> bool {
+    let mut nl: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+    nl.push(0);
+    let mut k = 0;
+    let mut c = 0u32;
+    while k < ops.len() {
+        if !is_label(&ops[k]) {
+            c += 1;
+        }
+        nl.push(c);
+        k += 1;
+    }
+    let mut k = 0;
+    let mut ok = true;
+    while k < ops.len() {
+        let l = jump_label(&ops[k]);
+        if l != NONE && (l as usize) < label_at.len() {
+            let j = label_at[l as usize];
+            if j != NONE && (j as usize) < k && nl[k] <= nl[j as usize + 1] {
+                ok = false;
+            }
+        }
+        k += 1;
+    }
+    ok
+}
+
+// ---------------------------------------------------------------------------------------------
+// `FRAME-DEPTH` (`Top/NativeFrameDepth.lean`): the checker computes the frame-depth table by a
+// fixed formula (`depth`) and checks the table's local conditions at every op.
+// ---------------------------------------------------------------------------------------------
+
+/// `DepthKeeping op`: the function goes on at the next op with the same frame depth.
+fn depth_keeping(op: &MachOp) -> bool {
+    !matches!(
+        op,
+        MachOp::FrameEnter { .. }
+            | MachOp::FrameExit { .. }
+            | MachOp::Ret
+            | MachOp::Trap
+            | MachOp::Jmp { .. }
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+    )
+}
+
+/// The first `FrameEnter` (`NONE`: none).
+fn first_frame_enter(ops: &[MachOp]) -> u32 {
+    let mut k = 0;
+    let mut q = NONE;
+    while k < ops.len() {
+        if q == NONE && matches!(ops[k], MachOp::FrameEnter { .. }) {
+            q = k as u32;
+        }
+        k += 1;
+    }
+    q
+}
+
+/// The stack check's `cold_grow` label (op 3 `Jcc Ult -> cold_grow`; `NONE`: none).
+fn grow_label(fx: &Fx) -> u32 {
+    match fx.op(3) {
+        Some(MachOp::Jcc { cond: Cond::Ult, label }) => fx.label_pos(label),
+        _ => NONE,
+    }
+}
+
+/// The frame depth at op `k`: up iff the frame is nonzero, `k` is past the first `FrameEnter`
+/// (`q`), outside `cold_grow` (`kc..kc+3`), and not right after a `FrameExit`.
+fn depth(fx: &Fx, q: u32, kc: u32, k: usize) -> bool {
+    let after_exit = k > 0 && matches!(fx.op(k - 1), Some(MachOp::FrameExit { .. }));
+    let in_grow = kc != NONE && k >= kc as usize && k < kc as usize + 3;
+    fx.frame != 0 && q != NONE && k > q as usize && !in_grow && !after_exit
+}
+
+/// The local conditions of `FrameDepth` at every op, for `depth`; every `FrameEnter` /
+/// `FrameExit` carries the function's frame (`FrameOk`).
+fn frame_depth_ok(fx: &Fx) -> bool {
+    let q = first_frame_enter(&fx.mf.ops);
+    let kc = grow_label(fx);
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let d = depth(fx, q, kc, k);
+        let d1 = depth(fx, q, kc, k + 1);
+        let op = &fx.mf.ops[k];
+        let here = match op {
+            MachOp::FrameEnter { frame } => *frame as u64 == fx.frame && !d && d1,
+            MachOp::FrameExit { frame } => *frame as u64 == fx.frame && d && !d1,
+            MachOp::Ret | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. } => !d,
+            MachOp::CallFunc { .. } | MachOp::CallInd { .. } => d,
+            _ => true,
+        };
+        let keep = !depth_keeping(op) || d1 == d;
+        let target = match op {
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
+                let j = fx.label_pos(*label);
+                j == NONE || depth(fx, q, kc, j as usize) == d
+            }
+            _ => true,
+        };
+        if !(here && keep && target) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// The rows of block `b`, in order; the first rejected row.
