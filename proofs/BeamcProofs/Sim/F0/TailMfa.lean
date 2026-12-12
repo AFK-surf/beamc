@@ -5,8 +5,8 @@ Table entries `tail_mfa: Moves; CallFunc ApplyMfaPacked sp; CmpRI CRET,0; Jcc Eq
 FrameExit FRAME (iff FRAME != 0); TailJmpInd CRET; Trap* | at call: A(1)=packed(m,f,n), X(i) ~ arg
 i, roots; at jump: CRET = result, X(i) ~ arg i` and `cold_propagate: Moves; FrameExit FRAME (iff
 FRAME != 0); Ret [R(0) = THE_NON_VALUE]; Trap*` (`table.rs`), for the entry function and an F0
-builtin (`F0ApplyBifOnly`: the resolver runs the BIF itself and returns `beamc_xret`, or `0` with a
-pending exception).
+builtin (`RowSem.applyMfa` resolves a builtin before the exports: the resolver runs the BIF itself
+and returns `beamc_xret`, or `0` with a pending exception).
 
 The lowered row of `TailCallBif m f args` is `callImport m f args .tail` (`termExt`). At the top
 level, with `m:f/n` a builtin of the program's exports, the source charges a reduction, calls the
@@ -22,8 +22,7 @@ arguments and `FullRepr` is functional (`FullReprFunctional`, B3's `FullRepr.fun
 
 **Named premises** (see `Moves.lean`): `FullReprFunctional`, `HeapViewWriteOutside`, `AbiOk`;
 `modAgree` and `builtin` (assembly, from `Cert.WellFormed` and the `programExt` link), `f0`
-(the certificate), `bifOnly` (`R-RT-ApplyMfaPacked` with `LinkAgrees`), `xretNe` (the layout
-witness, B2).
+(the certificate), `xretNe` (the layout witness, B2).
 -/
 import BeamcProofs.Sim.F0.Shared
 import BeamcProofs.Sim.F0.Raise
@@ -125,7 +124,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
-    (modAgree : prog.modAtom s.func = fc.modAtom) (bifOnly : F0ApplyBifOnly prog exportOf)
+    (modAgree : prog.modAtom s.func = fc.modAtom)
     (xretNe : prog.xret ≠ 0)
     {m f : Nat} {args : List ssa.ValId}
     (ok : TailMfaRowOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
@@ -202,8 +201,8 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   rw [arg1, hunpack] at hun
   obtain ⟨rfl, rfl, rfl⟩ : m = mA ∧ f = fA ∧ args.length = nA := by
     simp only [Option.some.injEq, Prod.mk.injEq] at hun; exact ⟨hun.1, hun.2.1, hun.2.2⟩
-  rw [bifOnly _ _ _ f0] at branch
-  obtain ⟨-, mvals, mout, argsRepr, hinv, htr, hres⟩ := branch
+  rw [if_pos f0] at branch
+  obtain ⟨mvals, mout, argsRepr, hinv, htr, hres⟩ := branch
   -- The source's argument values are the resolver's.
   have lenVals : vals.length = args.length := by
     have := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq

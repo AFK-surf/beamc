@@ -305,7 +305,6 @@ theorem frameFitsS : (progS er).FrameFits Arch.x86 := by
     simp [progS, mfs, stF0, Prog.saved, savedCsrs, Arch.x86]
   | f + 3 => left; simp [progS, mfs, stF0]
 
-theorem bifOnlyS : F0ApplyBifOnly (progS er) exportOfS := fun _ _ _ _ => rfl
 
 
 /-- Every frame-slot root of every safepoint lies in its function's slot area (a check run on the
@@ -1003,7 +1002,6 @@ theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
   certWf := certWfS
   rows := rowsS
   entries := entriesS
-  bifOnly := bifOnlyS
   xretNe := by er_decide
 
 end BeamcProofs.Sim.F0.WitnessStF0

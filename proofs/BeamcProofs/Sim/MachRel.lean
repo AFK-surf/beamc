@@ -64,7 +64,8 @@ registers (`MachEv.Init` does not fix them), an empty mailbox and equal worlds a
 its continuation (the call's destination is written only on return).
 
 **F0 restrictions this relation relies on, open items:** `ApplyMfaPacked` resolves the F0
-builtins to the BIF branch only (`F0ApplyBifOnly`): the x-entry branch needs `MachEv`'s
+builtins to the BIF branch (`RowSem.applyMfa` resolves a builtin before the exports, as
+beamrt's resolver does): the x-entry branch needs `MachEv`'s
 indirect entry to load `ctx.x_regs` into the argument registers (R-RT-XENTRY), which comes with
 F1. The uncaught exit after `Raise` is matched up to the stack trace: by Front C's ruling
 (2026-12-10) `evExit`'s `stacktrace` is erased by the observation relation (V5, `Top/Pipeline.lean`),
@@ -240,11 +241,6 @@ def FramesRel (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bi
   | d, fr :: frs, c :: cs =>
     FrameRel arch abi prog cert bootSp s d fr c ∧ FramesRel arch abi prog cert bootSp s (d + 1) frs cs
   | _, _, _ => False
-
-/-- The F0 builtins have no compiled export, so `ApplyMfaPacked` resolves them to its BIF branch
-only (decidable from `F0Builtin` and the table's `exportOf`). -/
-def F0ApplyBifOnly (prog : Prog) (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop :=
-  ∀ m f n, F0Builtin (prog.atomName m) (prog.atomName f) n → exportOf m f n = none
 
 end MachRel
 

@@ -31,8 +31,8 @@ sub-obligation each goes to:
 * `tail_mfa_top`'s `modAgree` (`Cert.WellFormed.modAtom`) and `builtin` (the lowered program's
   exports for an F0 builtin): the assembly of `simulates`, from the certificate and the
   `programExt` link; `f0` (`F0Builtin`): the certificate (`VERIFY-LINEAR-ROWS`,
-  `SCOPE-VERIFY-F0-BUILTINS`); `bifOnly` (`F0ApplyBifOnly`, the resolver runs the BIF itself):
-  the runtime contract `R-RT-ApplyMfaPacked` with the link premise `LinkAgrees`; `xretNe`
+  `SCOPE-VERIFY-F0-BUILTINS`) (the resolver runs a builtin before the exports, `RowSem.applyMfa`,
+  as `R-RT-ApplyMfaPacked` states); `xretNe`
   (`beamc_xret` is not at address 0): the layout witness of the ISA hop (B2);
 * `raise_top` ends for every trace the recorded words denote (`Abi.traceRepr` is opaque);
   progress needs one such trace: an `Abi` premise (`R-RT-Raise`), open for the assembly;
