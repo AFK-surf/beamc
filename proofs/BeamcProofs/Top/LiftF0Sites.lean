@@ -320,7 +320,7 @@ structure F0Inputs : Prop where
 
 /-- **The narrow `move` site from an X register.** At a placement whose source instruction is an
 `arith`-family instruction of an F0 program, when the `move` reads an X register. -/
-theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodes)
+theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} {instruction : LiftGuard.SourceInstruction}

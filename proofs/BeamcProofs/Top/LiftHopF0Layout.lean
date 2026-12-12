@@ -18,7 +18,6 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 open scoped BeamcProofs.Sim.BeamToSsa.LiftF0Rows
-open private collected_args collected_bindings from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 
 /-- An operand `compute_layout` reads only into the X area, if at all. -/
 def SimpleArg : beamc_core.beam.BeamArg → Prop
@@ -301,7 +300,7 @@ theorem call_ext_only_regs {s after : FnLift} {input : LiftInput} {idx b skip : 
       simp [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch,
         Aeneas.Std.core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at callRun
     | Ok args =>
-      obtain ⟨len, bound⟩ := collected_bindings (collected_args xRun)
+      obtain ⟨len, bound⟩ := LiftReachableFrames.collected_bindings (LiftReachableFrames.collected_args xRun)
       by_cases zero : (UScalar.cast .U32 n).val = 0
       · omega
       · obtain ⟨id, hid⟩ : ∃ id, args.val[(UScalar.cast .U32 n).val - 1]? = some id :=
