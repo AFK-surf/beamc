@@ -269,9 +269,9 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     (P : mach.PhysMachProgram) (fa : Nat → Nat) (maskU8 : Nat → Std.U8)
     (lay : ∀ f ops, prog.funcs[f]? = some ops →
       X86LocalLayout ops code (opAddrOf prog f) (NotEnvAt ops))
-    (site : ∀ f ops k op, prog.funcs[f]? = some ops → ops[k]? = some op → NonLocalOp op →
+    (site : ∀ f ops k op, prog.funcs[f]? = some ops → ops[k]? = some op → SiteOp op →
       X86SiteAt P code relocs fa (opAddrOf prog f k) op (maskU8 f))
-    (next : ∀ f ops k op, prog.funcs[f]? = some ops → ops[k]? = some op → NonLocalOp op →
+    (next : ∀ f ops k op, prog.funcs[f]? = some ops → ops[k]? = some op → SiteOp op →
       SiteNext op (maskU8 f) (opAddrOf prog f k) (opAddrOf prog f (k + 1)))
     (envL : ∀ f ops, prog.funcs[f]? = some ops →
       X86EnvLayout ops code relocs (opAddrOf prog f) (envOk f) symName xsym)
@@ -308,10 +308,10 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
       X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5) ∧
       mabi.ctxOff (.xReg 0) = 104) :
     X86OpFacts code relocs costs mabi prog ret mask thunkOf sym envOk symName xsym := by
-  have siteAt : ∀ f k op, prog.opAt f k = some op → NonLocalOp op →
+  have siteAt : ∀ f k op, prog.opAt f k = some op → SiteOp op →
       X86SiteAt P code relocs fa (opAddrOf prog f k) op (maskU8 f) := fun f k op h hn => by
     obtain ⟨ops, fn, hop⟩ := opAt_split h; exact site f ops k op fn hop hn
-  have nextAt : ∀ f k op, prog.opAt f k = some op → NonLocalOp op →
+  have nextAt : ∀ f k op, prog.opAt f k = some op → SiteOp op →
       SiteNext op (maskU8 f) (opAddrOf prog f k) (opAddrOf prog f (k + 1)) := fun f k op h hn => by
     obtain ⟨ops, fn, hop⟩ := opAt_split h; exact next f ops k op fn hop hn
   have zone1 : ∀ f k op, prog.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
@@ -328,8 +328,8 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
   · intro f k fr h
     have hn := nonLocal_frameEnter fr
     have fok := frame f k fr (.inl h)
-    have hb := site_frameEnter (siteAt f k _ h hn) (maskLt f) fok.2.1
-    have hnx := siteNext_frameEnter (nextAt f k _ h hn) (maskLt f) fok.2.1
+    have hb := site_frameEnter (siteAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩) (maskLt f) fok.2.1
+    have hnx := siteNext_frameEnter (nextAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩) (maskLt f) fok.2.1
     have pos := frameEnterBytes_pos (m := (maskU8 f).val) fok.1
     have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ _ h => by cases h)
@@ -338,8 +338,8 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
   · intro f k fr h
     have hn := nonLocal_frameExit fr
     have fok := frame f k fr (.inr h)
-    have hb := site_frameExit (siteAt f k _ h hn) (maskLt f) fok.2.1
-    have hnx := siteNext_frameExit (nextAt f k _ h hn) (maskLt f) fok.2.1
+    have hb := site_frameExit (siteAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩) (maskLt f) fok.2.1
+    have hnx := siteNext_frameExit (nextAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩) (maskLt f) fok.2.1
     have pos := frameExitBytes_pos (m := (maskU8 f).val) fok.1
     have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ _ h => by cases h)
@@ -350,29 +350,29 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     have z := zone1 f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ _ h => by cases h)
     obtain ⟨c, e, r⟩ := z.2 _ (Nat.le_refl _) (by omega)
-    exact ⟨site_ret (siteAt f k _ h hn), e, r, c⟩
+    exact ⟨site_ret (siteAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩), e, r, c⟩
   · intro f k h
     have hn := nonLocal_trap
-    exact site_trap (siteAt f k _ h hn)
+    exact site_trap (siteAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩)
   · intro f k g n h hth
     have hn := nonLocal_callFunc g n
-    obtain ⟨d, hb, ht⟩ := site_callFunc (siteAt f k _ h hn) (thunkNone g hth)
+    obtain ⟨d, hb, ht⟩ := site_callFunc (siteAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩) (thunkNone g hth)
     refine ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h hn (fun _ _ h => by cases h)
       (fun _ h => by cases h) (fun g' n' h' => by cases h'; exact hth),
-      siteNext_callFunc (nextAt f k _ h hn)⟩
+      siteNext_callFunc (nextAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩)⟩
   · intro f k g h hth
     have hn := nonLocal_tailJmpFunc g
-    obtain ⟨d, hb, ht⟩ := site_tailJmpFunc (siteAt f k _ h hn) (thunkNone g hth)
+    obtain ⟨d, hb, ht⟩ := site_tailJmpFunc (siteAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩) (thunkNone g hth)
     exact ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h hn (fun _ _ h => by cases h)
       (fun _ h => by cases h) (fun _ _ h => by cases h)⟩
   · intro f k r n h
     have hn := nonLocal_callInd r n
-    obtain ⟨bs, hb, hd, hnx⟩ := site_callInd_next (siteAt f k _ h hn) (nextAt f k _ h hn)
+    obtain ⟨bs, hb, hd, hnx⟩ := site_callInd_next (siteAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩) (nextAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩)
     exact ⟨regLt f k r (.inl ⟨n, h⟩), bs, hb, hd, zone1 f k _ h hn (fun _ _ h => by cases h)
       (fun _ h => by cases h) (fun _ _ h => by cases h), hnx⟩
   · intro f k r h
     have hn := nonLocal_tailJmpInd r
-    obtain ⟨bs, hb, hd⟩ := site_tailJmpInd (siteAt f k _ h hn)
+    obtain ⟨bs, hb, hd⟩ := site_tailJmpInd (siteAt f k _ h ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩)
     exact ⟨regLt f k r (.inr h), bs, hb, hd, zone1 f k _ h hn (fun _ _ h => by cases h)
       (fun _ h => by cases h) (fun _ _ h => by cases h)⟩
 

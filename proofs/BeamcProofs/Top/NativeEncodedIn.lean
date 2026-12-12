@@ -165,6 +165,11 @@ def A64SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List 
 def NonLocalOp (op : mach.MachOp) : Prop :=
   ¬ LocalStraight op ∧ (∀ l, op ≠ .Label l) ∧ (∀ l, op ≠ .Jmp l) ∧ (∀ c l, op ≠ .Jcc c l)
 
+/-- The ops ENC-IN's site clause covers: the non-local ops but the runtime-call sites (`CallRt`,
+`GrowStack`: E4's `X86RtCallAt` / `X86GrowCallAt`, the RT / GROW_CALL steps). -/
+def SiteOp (op : mach.MachOp) : Prop :=
+  NonLocalOp op ∧ (∀ s n, op ≠ .CallRt s n) ∧ ∀ f, op ≠ .GrowStack f
+
 /-- Function `i`'s saved-CSR mask (`PhysMachFunction.saved_csr_mask`), which the emitter replays
 its frame ops under. -/
 def fnMask (prog : mach.PhysMachProgram) (i : Nat) : Std.U8 :=
@@ -233,10 +238,10 @@ def EncodedInX86 : Prop :=
     encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)) →
     ∀ i < prog.functions.val.length,
       X86LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (NotEnvAt (fnOps prog i)) ∧
-      (∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
+      (∀ k op, (fnOps prog i)[k]? = some op → SiteOp op →
         X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (encAddr out addrs i k) op
           (fnMask prog i)) ∧
-      (∀ k op r, (fnOps prog i)[k]? = some op → NonLocalOp op →
+      (∀ k op r, (fnOps prog i)[k]? = some op → SiteOp op →
         encode.x86_64.emit_op ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask (fnMask prog i)) (oneOp op)
           0#usize 0#u32 = .ok r →
         encAddr out addrs i (k + 1) = encAddr out addrs i k + r.2.1.buf.val.length) ∧
