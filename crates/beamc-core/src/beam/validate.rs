@@ -6,6 +6,7 @@
 //! - labels are unique, in `1..label_count`, and every referenced label is defined;
 //! - X/Y/F registers are below `MAX_REG`; atom, literal, import, lambda, line and string-table
 //!   indices are in range;
+//! - every `u` operand the lifter narrows to `u32` fits in 32 bits (`narrowed_positions`);
 //! - function structure: `label; [line]*; func_info M F A; label Entry` with `M` = module name,
 //!   one `func_info` per declared function, `int_code_end` only at the end;
 //! - export/local/lambda table labels are function entry labels with matching arity;
@@ -199,7 +200,7 @@ fn check_spec(
 }
 
 fn label_of(m: &BeamModule, idx: usize) -> Option<u32> {
-    if idx < m.code.len() && m.code[idx].opcode == OP_LABEL {
+    if idx < m.code.len() && m.code[idx].opcode == OP_LABEL && !m.code[idx].args.is_empty() {
         if let BeamArg::Unsigned(l) = m.code[idx].args[0] {
             return Some(l as u32);
         }
@@ -225,9 +226,165 @@ fn preceded_by_label(m: &BeamModule, i: usize) -> bool {
     found
 }
 
-/// Bounds on immediate operands that size register windows or stack frames.
-fn check_bounds(ins: &super::BeamInstr) -> Result<(), CompileError> {
+/// No position: a sentinel above every operand count.
+const NO_POSITION: usize = 255;
+
+/// The positions of `opcode`'s operands that the lifter (`ssa::lift`) narrows to `u32` with
+/// `as u32` and that no other check bounds: arities, tuple indices, units, flags, record sizes
+/// and heap needs. At most two per opcode; `NO_POSITION` for none. The call, frame and `trim`
+/// operands it also narrows are bounded by `check_bounds`, labels by `label_def`;
+/// `bs_test_unit`, which it also narrows, is not loadable by OTP 29 and rejected as such.
+fn narrowed_positions(opcode: u16) -> (usize, usize) {
+    if opcode == opcodes::OP_TEST_ARITY
+        || opcode == opcodes::OP_IS_TAGGED_TUPLE
+        || opcode == opcodes::OP_SET_TUPLE_ELEMENT
+    {
+        (2, NO_POSITION)
+    } else if opcode == opcodes::OP_GET_TUPLE_ELEMENT
+        || opcode == OP_ALLOCATE_HEAP
+        || opcode == opcodes::OP_UPDATE_RECORD
+    {
+        (1, NO_POSITION)
+    } else if opcode == OP_TEST_HEAP {
+        (0, NO_POSITION)
+    } else if opcode == opcodes::OP_BS_GET_INTEGER2
+        || opcode == opcodes::OP_BS_GET_FLOAT2
+        || opcode == opcodes::OP_BS_GET_BINARY2
+    {
+        (4, 5)
+    } else if opcode == opcodes::OP_BS_SKIP_BITS2 {
+        (3, 4)
+    } else if opcode == opcodes::OP_BS_GET_UTF8
+        || opcode == opcodes::OP_BS_SKIP_UTF8
+        || opcode == opcodes::OP_BS_GET_UTF16
+        || opcode == opcodes::OP_BS_SKIP_UTF16
+        || opcode == opcodes::OP_BS_GET_UTF32
+        || opcode == opcodes::OP_BS_SKIP_UTF32
+        || opcode == opcodes::OP_BS_CREATE_BIN
+    {
+        (3, NO_POSITION)
+    } else {
+        (NO_POSITION, NO_POSITION)
+    }
+}
+
+/// Operand `pos` of `args` is not an integer above `u32::MAX` (or there is no such operand).
+/// Inside lists the lifter also reads non-negative `LiteralInt`s as unsigned (`uarg`).
+fn fits_u32_at(args: &[BeamArg], pos: usize) -> bool {
+    if pos >= args.len() {
+        return true;
+    }
+    match &args[pos] {
+        BeamArg::Unsigned(v) => *v <= u32::MAX as u64,
+        BeamArg::LiteralInt(v) => *v <= u32::MAX as i64,
+        _ => true,
+    }
+}
+
+/// In list `l`, read in groups of `group`, the elements at offsets `p` and `q` of each group
+/// fit in 32 bits.
+fn groups_fit_u32(l: &[BeamArg], group: usize, p: usize, q: usize) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < l.len() {
+        if fits_u32_at(l, k + p) && fits_u32_at(l, k + q) {
+            k += group;
+        } else {
+            ok = false;
+            k = l.len();
+        }
+    }
+    ok
+}
+
+/// Atom `a` is the atom named `name` (false for a non-atom or an atom outside the table).
+fn atom_named(m: &BeamModule, a: &BeamArg, name: &str) -> bool {
+    match a {
+        BeamArg::Atom(i) => (*i as usize) < m.atoms.len() && m.atoms[*i as usize] == name,
+        _ => false,
+    }
+}
+
+/// A `bs_match` command as the lifter reads it (`ssa::lift`, `bs_cmd_len` and
+/// `lift_bs_match_command`): the number of operands after the command atom, and the offsets
+/// (from the atom) of the operands it narrows to `u32`. Length 0: not a command (the lifter
+/// rejects it).
+fn bs_match_command(m: &BeamModule, a: &BeamArg) -> (usize, usize, usize) {
+    if atom_named(m, a, "ensure_at_least") {
+        (2, 2, NO_POSITION)
+    } else if atom_named(m, a, "ensure_exactly") || atom_named(m, a, "skip") {
+        (1, NO_POSITION, NO_POSITION)
+    } else if atom_named(m, a, "integer") || atom_named(m, a, "binary") {
+        (5, 2, 4)
+    } else if atom_named(m, a, "get_tail") || atom_named(m, a, "=:=") {
+        (3, NO_POSITION, NO_POSITION)
+    } else {
+        (0, NO_POSITION, NO_POSITION)
+    }
+}
+
+/// The units and flags of `bs_match` commands fit in 32 bits, walking the command list as the
+/// lifter does. The walk stops at the first command the lifter rejects.
+fn bs_match_fits_u32(m: &BeamModule, l: &[BeamArg]) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < l.len() {
+        let (n, p, q) = bs_match_command(m, &l[k]);
+        if n == 0 || k + n >= l.len() {
+            k = l.len();
+        } else if fits_u32_at(l, k + p) && fits_u32_at(l, k + q) {
+            k += n + 1;
+        } else {
+            ok = false;
+            k = l.len();
+        }
+    }
+    ok
+}
+
+/// The list operands whose elements the lifter narrows to `u32` fit: `bs_create_bin` segment
+/// units and flags (groups of 6, offsets 2 and 3), `update_record` field positions (groups of
+/// 2, offset 0), `bs_match` command units and flags, and the length of the `make_fun3`
+/// environment (compared as a `u32` with the FunT `num_free`).
+fn lists_fit_u32(m: &BeamModule, ins: &super::BeamInstr) -> bool {
     let op = ins.opcode;
+    let (pos, group, p, q) = if op == opcodes::OP_BS_CREATE_BIN {
+        (5, 6, 2, 3)
+    } else if op == opcodes::OP_UPDATE_RECORD {
+        (4, 2, 0, NO_POSITION)
+    } else if op == opcodes::OP_BS_MATCH || op == opcodes::OP_MAKE_FUN3 {
+        (2, 0, NO_POSITION, NO_POSITION)
+    } else {
+        return true;
+    };
+    if pos >= ins.args.len() {
+        return true;
+    }
+    match &ins.args[pos] {
+        BeamArg::List(l) => {
+            if op == opcodes::OP_BS_MATCH {
+                bs_match_fits_u32(m, l)
+            } else if op == opcodes::OP_MAKE_FUN3 {
+                l.len() as u64 <= u32::MAX as u64
+            } else {
+                groups_fit_u32(l, group, p, q)
+            }
+        }
+        _ => true,
+    }
+}
+
+/// Bounds on immediate operands: the ones the lifter narrows to `u32` fit in 32 bits (so the
+/// narrowing keeps their value), and the ones that size register windows or stack frames.
+fn check_bounds(m: &BeamModule, ins: &super::BeamInstr) -> Result<(), CompileError> {
+    let op = ins.opcode;
+    let (p, q) = narrowed_positions(op);
+    if !(fits_u32_at(&ins.args, p) && fits_u32_at(&ins.args, q) && lists_fit_u32(m, ins)) {
+        return Err(derr_n(
+            "operand does not fit in 32 bits for opcode",
+            op as u64,
+        ));
+    }
     let (pos, max): (usize, u64) = if op == opcodes::OP_CALL
         || op == opcodes::OP_CALL_LAST
         || op == opcodes::OP_CALL_ONLY
@@ -347,7 +504,7 @@ fn check_instr_operands(
     }
     check_spec(m, ins.opcode, info.spec.as_bytes(), &ins.args)?;
     check_args_ranges(m, defined, &ins.args, 0)?;
-    check_bounds(ins)?;
+    check_bounds(m, ins)?;
     check_loader_shape(m, ins)
 }
 
@@ -657,10 +814,16 @@ fn atom_is_underscore(m: &BeamModule, i: usize) -> bool {
 }
 
 /// Record `r` of `Recs` is named by the same atom text as atom `i` (a separate function so that
-/// the caller's loop holds no loan into `m.atoms`).
+/// the caller's loop holds no loan into `m.atoms`). A record name outside the atom table names
+/// nothing (the decoder never builds one; `validate_module` is also called on modules built by
+/// hand, and must reject, not panic).
 fn record_named(m: &BeamModule, r: usize, i: usize) -> bool {
+    let a = m.records[r].name_atom as usize;
+    if a >= m.atoms.len() {
+        return false;
+    }
     let name: &str = &m.atoms[i];
-    m.atoms[m.records[r].name_atom as usize] == name
+    m.atoms[a] == name
 }
 
 /// The heap need of `allocate_heap` / `test_heap` is one the loader accepts.
@@ -701,6 +864,10 @@ fn label_def(
     label_count: u32,
     defined: &[bool],
 ) -> Result<u64, CompileError> {
+    // Pass 1 runs before the operand counts are checked (pass 2).
+    if ins.args.is_empty() {
+        return Err(derr("label operand must be unsigned"));
+    }
     let l = match ins.args[0] {
         BeamArg::Unsigned(v) => v,
         _ => return Err(derr("label operand must be unsigned")),
@@ -1338,6 +1505,213 @@ mod tests {
         let i = position(&m, OP_TEST_HEAP);
         m.code[i].args[0] = BeamArg::AllocList(vec![(0, 6), (1, 1), (2, 1)]);
         assert!(validate_module(&m).is_ok());
+    }
+
+    const NARROW: &str = "operand does not fit in 32 bits";
+
+    /// Every `u` operand the lifter narrows to `u32` (`narrowed_positions`) is rejected above
+    /// `u32::MAX` and accepted at it: `2^32 + 1` used to reach the lifter and be truncated to 1
+    /// (`test_arity` of 2^32 + 1 compiled as a test of arity 1).
+    #[test]
+    fn operands_narrowed_to_u32_must_fit() {
+        use super::super::BeamInstr;
+        let x = |r| BeamArg::XReg(r);
+        let u = BeamArg::Unsigned;
+        let cases: Vec<(u16, Vec<usize>)> = vec![
+            (opcodes::OP_TEST_ARITY, vec![2]),
+            (opcodes::OP_GET_TUPLE_ELEMENT, vec![1]),
+            (opcodes::OP_SET_TUPLE_ELEMENT, vec![2]),
+            (opcodes::OP_BS_GET_INTEGER2, vec![4, 5]),
+            (opcodes::OP_BS_SKIP_BITS2, vec![3, 4]),
+            (opcodes::OP_BS_GET_UTF8, vec![3]),
+            (opcodes::OP_BS_SKIP_UTF8, vec![3]),
+            (opcodes::OP_BS_CREATE_BIN, vec![3]),
+            (opcodes::OP_UPDATE_RECORD, vec![1]),
+            (OP_ALLOCATE_HEAP, vec![1]),
+        ];
+        for (opcode, positions) in cases {
+            for pos in positions {
+                for (value, rejected) in [(u32::MAX as u64 + 2, true), (u32::MAX as u64, false)] {
+                    let mut m = shapes();
+                    let i = position(&m, 45);
+                    let fail = m.code[i].args[0].clone();
+                    let mut args = match opcode {
+                        opcodes::OP_TEST_ARITY => vec![fail, x(0), u(1)],
+                        opcodes::OP_GET_TUPLE_ELEMENT => vec![x(0), u(1), x(1)],
+                        opcodes::OP_SET_TUPLE_ELEMENT => vec![x(0), x(1), u(1)],
+                        opcodes::OP_BS_GET_INTEGER2 => {
+                            vec![fail, x(0), u(2), x(1), u(1), u(0), x(2)]
+                        }
+                        opcodes::OP_BS_SKIP_BITS2 => vec![fail, x(0), x(1), u(1), u(0)],
+                        opcodes::OP_BS_GET_UTF8 => vec![fail, x(0), u(2), u(0), x(1)],
+                        opcodes::OP_BS_SKIP_UTF8 => vec![fail, x(0), u(2), u(0)],
+                        opcodes::OP_BS_CREATE_BIN => {
+                            vec![fail, u(0), u(0), u(1), x(0), BeamArg::List(vec![])]
+                        }
+                        opcodes::OP_UPDATE_RECORD => {
+                            vec![BeamArg::Atom(0), u(1), x(0), x(1), BeamArg::List(vec![])]
+                        }
+                        _ => vec![u(0), u(1), u(0)],
+                    };
+                    args[pos] = u(value);
+                    m.code[i] = BeamInstr { opcode, args };
+                    assert_eq!(
+                        rejected_with(&m, NARROW),
+                        rejected,
+                        "opcode {opcode} operand {pos}"
+                    );
+                }
+            }
+        }
+        // The two operands `check_loader_shape` reads first: the tagged-tuple arity and the
+        // heap need.
+        for (opcode, pos) in [(opcodes::OP_IS_TAGGED_TUPLE, 2), (OP_TEST_HEAP, 0)] {
+            let mut m = shapes();
+            let i = position(&m, opcode);
+            m.code[i].args[pos] = u(u32::MAX as u64 + 2);
+            assert!(rejected_with(&m, NARROW), "opcode {opcode}");
+        }
+    }
+
+    /// The list elements the lifter narrows to `u32`: `bs_create_bin` segment unit and flags,
+    /// `update_record` field positions, `bs_match` command units and flags (also as
+    /// `LiteralInt`s, which the lifter reads as unsigned).
+    #[test]
+    fn list_elements_narrowed_to_u32_must_fit() {
+        let big = u32::MAX as u64 + 2;
+        let fail = {
+            let m = shapes();
+            m.code[position(&m, 45)].args[0].clone()
+        };
+        let atom = |m: &mut BeamModule, name: &str| -> BeamArg {
+            let id = match m.atoms.iter().position(|s| s == name) {
+                Some(i) => i as u32,
+                None => {
+                    m.atoms.push(name.into());
+                    (m.atoms.len() - 1) as u32
+                }
+            };
+            BeamArg::Atom(id)
+        };
+        let u = BeamArg::Unsigned;
+        let x = BeamArg::XReg;
+        // bs_create_bin: [type, segment, unit, flags, source, size] per segment.
+        for (at, value, rejected) in [(2, big, true), (3, big, true), (2, 8, false)] {
+            let mut m = shapes();
+            let integer = atom(&mut m, "integer");
+            let mut seg = vec![integer, u(1), u(1), u(0), x(0), u(8)];
+            seg[at] = u(value);
+            insert_in_body(
+                &mut m,
+                opcodes::OP_BS_CREATE_BIN,
+                vec![fail.clone(), u(0), u(1), u(1), x(0), BeamArg::List(seg)],
+            );
+            assert_eq!(
+                rejected_with(&m, NARROW),
+                rejected,
+                "bs_create_bin offset {at}"
+            );
+        }
+        // update_record: [position, value] pairs.
+        for (value, rejected) in [(big, true), (1, false)] {
+            let mut m = shapes();
+            let name = atom(&mut m, "r");
+            insert_in_body(
+                &mut m,
+                opcodes::OP_UPDATE_RECORD,
+                vec![name, u(2), x(0), x(1), BeamArg::List(vec![u(value), x(0)])],
+            );
+            assert_eq!(
+                rejected_with(&m, NARROW),
+                rejected,
+                "update_record position {value}"
+            );
+        }
+        // bs_match: ensure_at_least size unit; integer live flags size unit dst.
+        let cases: Vec<(Vec<BeamArg>, bool)> = vec![
+            (vec![u(8), u(big)], true),
+            (vec![u(8), BeamArg::LiteralInt(big as i64)], true),
+            (vec![u(8), u(8)], false),
+        ];
+        for (tail, rejected) in cases {
+            let mut m = shapes();
+            let ensure = atom(&mut m, "ensure_at_least");
+            let mut cmds = vec![ensure];
+            cmds.extend(tail);
+            insert_in_body(
+                &mut m,
+                opcodes::OP_BS_MATCH,
+                vec![fail.clone(), x(0), BeamArg::List(cmds)],
+            );
+            assert_eq!(
+                rejected_with(&m, NARROW),
+                rejected,
+                "bs_match ensure_at_least"
+            );
+        }
+        for (at, rejected) in [(2, true), (4, true)] {
+            let mut m = shapes();
+            let ensure = atom(&mut m, "ensure_exactly");
+            let integer = atom(&mut m, "integer");
+            let mut cmd = vec![integer, u(1), u(0), u(8), u(1), x(1)];
+            cmd[at] = u(big);
+            let mut cmds = vec![ensure, u(8)];
+            cmds.extend(cmd);
+            insert_in_body(
+                &mut m,
+                opcodes::OP_BS_MATCH,
+                vec![fail.clone(), x(0), BeamArg::List(cmds)],
+            );
+            assert_eq!(
+                rejected_with(&m, NARROW),
+                rejected,
+                "bs_match integer offset {at}"
+            );
+        }
+        // The `=:=` value is a 64-bit pattern, not narrowed.
+        let mut m = shapes();
+        let eq = atom(&mut m, "=:=");
+        insert_in_body(
+            &mut m,
+            opcodes::OP_BS_MATCH,
+            vec![
+                fail,
+                x(0),
+                BeamArg::List(vec![eq, BeamArg::Nil, u(64), u(u64::MAX)]),
+            ],
+        );
+        assert!(!rejected_with(&m, NARROW));
+    }
+
+    /// `validate_module` is public and also sees modules built by hand: a `label` without an
+    /// operand and a record named outside the atom table are rejected, not a panic.
+    #[test]
+    fn hand_built_modules_are_rejected_not_a_panic() {
+        let mut m = shapes();
+        let i = position(&m, OP_LABEL);
+        m.code[i].args.clear();
+        assert!(rejected_with(&m, "label operand must be unsigned"));
+
+        let mut m = shapes();
+        m.records.push(super::super::NativeRecordDef {
+            name_atom: m.atoms.len() as u32 + 7,
+            exported: false,
+            field_atoms: vec![],
+            field_defaults: vec![],
+        });
+        let i = position(&m, 45);
+        m.code[i] = super::super::BeamInstr {
+            opcode: opcodes::OP_PUT_RECORD,
+            args: vec![
+                BeamArg::Label(0),
+                BeamArg::Atom(1),
+                BeamArg::Nil,
+                BeamArg::XReg(0),
+                BeamArg::Unsigned(0),
+                BeamArg::List(vec![]),
+            ],
+        };
+        assert!(validate_module(&m).is_err());
     }
 
     #[test]

@@ -128,6 +128,9 @@ theorem label_def_ok {ins : BeamInstr} {lc : U32} {d : Slice Bool} {v : U64}
     (h : beam.validate.label_def ins lc d = ok (.Ok v)) :
     ins.args.val[0]? = some (.Unsigned v) ∧ v.val < lc.val := by
   unfold beam.validate.label_def at h
+  obtain ⟨e, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  split at h
+  · obtain ⟨_, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h; simp at h
   obtain ⟨a, ha, h⟩ := (bind_tc_ok_iff _ _ _).mp h
   have ha' := vec_index_some ha
   cases a
