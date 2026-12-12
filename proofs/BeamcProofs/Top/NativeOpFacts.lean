@@ -224,4 +224,158 @@ theorem site_callInd_next {prog : mach.PhysMachProgram} {code : List Std.U8} {re
     (by show 0 + 3 ≤ U32.max; scalar_tac)
   exact ⟨bs, site_bytes' h emit (by rw [buf]; rfl) rfl rfl rfl, hd, by rw [hn _ emit, buf]; rfl⟩
 
+/-! ## `X86OpFacts` from ENC-IN -/
+
+theorem X86PlainZone.mono {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
+    {lo hi lo' hi' : Nat} (h : X86PlainZone code relocs costs lo hi) (hl : lo ≤ lo') (hh : hi' ≤ hi) :
+    X86PlainZone code relocs costs lo' hi' :=
+  ⟨by have := h.1; omega, fun p h1 h2 => h.2 p (by omega) (by omega)⟩
+
+/-- An op no local step runs (and no label or branch) is not local. -/
+theorem nonLocalOp_of {op : mach.MachOp}
+    (h : ∀ (ops : List mach.MachOp) (m m' : MState), ops[m.pc]? = some op → MachStep ops m m' → False)
+    (hl : ∀ l, op ≠ .Label l) (hj : ∀ l, op ≠ .Jmp l) (hc : ∀ c l, op ≠ .Jcc c l) : NonLocalOp op :=
+  ⟨fun ⟨_, ops, m, m', hop, st⟩ => h ops m m' hop st, hl, hj, hc⟩
+
+macro "nonlocal_tac" : tactic =>
+  `(tactic| exact nonLocalOp_of (fun _ _ _ hop st => by cases st <;> simp_all)
+    (fun _ h => by cases h) (fun _ h => by cases h) (fun _ _ h => by cases h))
+
+theorem nonLocal_frameEnter (fr : Std.U32) : NonLocalOp (.FrameEnter fr) := by nonlocal_tac
+theorem nonLocal_frameExit (fr : Std.U32) : NonLocalOp (.FrameExit fr) := by nonlocal_tac
+theorem nonLocal_ret : NonLocalOp .Ret := by nonlocal_tac
+theorem nonLocal_trap : NonLocalOp .Trap := by nonlocal_tac
+theorem nonLocal_callFunc (g n : Std.U32) : NonLocalOp (.CallFunc g n) := by nonlocal_tac
+theorem nonLocal_tailJmpFunc (g : Std.U32) : NonLocalOp (.TailJmpFunc g) := by nonlocal_tac
+theorem nonLocal_callInd (r : Std.U8) (n : Std.U32) : NonLocalOp (.CallInd r n) := by nonlocal_tac
+theorem nonLocal_tailJmpInd (r : Std.U8) : NonLocalOp (.TailJmpInd r) := by nonlocal_tac
+
+theorem opAt_split {prog : Prog} {f k : Nat} {op : mach.MachOp} (h : prog.opAt f k = some op) :
+    ∃ ops, prog.funcs[f]? = some ops ∧ ops[k]? = some op := by
+  simp only [Prog.opAt] at h
+  cases hf : prog.funcs[f]? with
+  | none => rw [hf] at h; cases h
+  | some ops => rw [hf] at h; exact ⟨ops, rfl, h⟩
+
+variable {W : Type} in
+/-- **The engine's op facts from ENC-IN-X86** at the instance's op addresses (`opAddrOf prog f`
+is ENC-IN's `encAddr`), the function addresses its op 0, the masks its `saved_csr_mask`: the
+bytes, sizes and targets of each op come from the local layout, the site clause and the step
+size; the plain zones (`LocalPlain`, `SitePlain`), the address moves, the frame facts, the entry
+table, the runtime-call sites and the stubs stay named. -/
+theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
+    {mabi : Abi} {prog : Prog} {ret : Nat} {mask : Nat → Nat} {thunkOf : Nat → Option ThunkKind}
+    {sym : Callee → String} {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String}
+    (P : mach.PhysMachProgram) (fa : Nat → Nat) (maskU8 : Nat → Std.U8)
+    (lay : ∀ f ops, prog.funcs[f]? = some ops →
+      X86LocalLayout ops code (opAddrOf prog f) (NotEnvAt ops))
+    (site : ∀ f ops k op, prog.funcs[f]? = some ops → ops[k]? = some op → NonLocalOp op →
+      X86SiteAt P code relocs fa (opAddrOf prog f k) op (maskU8 f))
+    (next : ∀ f ops k op, prog.funcs[f]? = some ops → ops[k]? = some op → NonLocalOp op →
+      SiteNext op (maskU8 f) (opAddrOf prog f k) (opAddrOf prog f (k + 1)))
+    (envL : ∀ f ops, prog.funcs[f]? = some ops →
+      X86EnvLayout ops code relocs (opAddrOf prog f) (envOk f) symName)
+    (envConsts : ∀ f, envOk f (prog.consts f))
+    (maskEq : ∀ f, mask f = (maskU8 f).val) (maskLt : ∀ f, (maskU8 f).val < 8)
+    (funcAddr : ∀ g, fa g = opAddrOf prog g 0)
+    (thunkNone : ∀ g : Std.U32, thunkOf g.val = none →
+      abi_names.native_thunk.thunk_symbol g = .ok none)
+    (plain : ∀ f ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
+      (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
+      X86PlainZone code relocs costs (opAddrOf prog f m.pc) (localEnd (opAddrOf prog f) m.pc))
+    (sitePlain : ∀ f k op, prog.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
+      (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
+      X86PlainZone code relocs costs (opAddrOf prog f k) (localEnd (opAddrOf prog f) k))
+    (movesEnc : MovesEnc (opAddrOf prog) prog) (movesJump : MovesJump (opAddrOf prog) prog)
+    (saved : ∀ f, prog.saved Arch.x86 f = savedCsrs Arch.x86.csrs (mask f))
+    (frame : ∀ f k fr, (prog.opAt f k = some (.FrameEnter fr) ∨ prog.opAt f k = some (.FrameExit fr)) →
+      FrameOk prog mask f fr)
+    (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none)
+    (landing : prog.entryRet.toNat = ret)
+    (funcEntry : ∀ a f, prog.funcAt a = some f → ∃ de, X86BytesAt code a.toNat (jmp32Bytes de) ∧
+      x86Target a.toNat 5 de = some (opAddrOf prog f 0) ∧
+      X86PlainZone code relocs costs a.toNat (a.toNat + 1))
+    (regLt : ∀ f k r, (∃ n, prog.opAt f k = some (.CallInd r n)) ∨
+      prog.opAt f k = some (.TailJmpInd r) → r.val < 16)
+    (rtCallAt : ∀ f k s n, prog.opAt f k = some (.CallRt s n) →
+      X86BytesAt code (opAddrOf prog f k) (call32Bytes 0) ∧
+      RelocAtX86 relocs (opAddrOf prog f k + 1) (sym (.rt s)) ∧ costs (opAddrOf prog f k) = none ∧
+      opAddrOf prog f (k + 1) = opAddrOf prog f k + 5)
+    (thunkCallAt : ∀ f k g n kk, prog.opAt f k = some (.CallFunc g n) → thunkOf g.val = some kk →
+      ∃ d, X86BytesAt code (opAddrOf prog f k) (call32Bytes d) ∧
+      RelocAtX86 relocs (opAddrOf prog f k + 1) (sym (.thunk kk)) ∧ costs (opAddrOf prog f k) = none ∧
+      opAddrOf prog f (k + 1) = opAddrOf prog f k + 5)
+    (xretStub : X86BytesAt code prog.xret.toNat xretLoadBytes ∧
+      X86BytesAt code (prog.xret.toNat + 4) retBytes ∧
+      X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5) ∧
+      mabi.ctxOff (.xReg 0) = 104) :
+    X86OpFacts code relocs costs mabi prog ret mask thunkOf sym envOk symName := by
+  have siteAt : ∀ f k op, prog.opAt f k = some op → NonLocalOp op →
+      X86SiteAt P code relocs fa (opAddrOf prog f k) op (maskU8 f) := fun f k op h hn => by
+    obtain ⟨ops, fn, hop⟩ := opAt_split h; exact site f ops k op fn hop hn
+  have nextAt : ∀ f k op, prog.opAt f k = some op → NonLocalOp op →
+      SiteNext op (maskU8 f) (opAddrOf prog f k) (opAddrOf prog f (k + 1)) := fun f k op h hn => by
+    obtain ⟨ops, fn, hop⟩ := opAt_split h; exact next f ops k op fn hop hn
+  have zone1 : ∀ f k op, prog.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
+      (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
+      X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1) :=
+    fun f k op h hn h1 h2 h3 => X86PlainZone.mono (sitePlain f k op h hn h1 h2 h3) (Nat.le_refl _)
+      (by unfold localEnd; omega)
+  refine
+    { layout := lay, envLayout := envL, envConsts := envConsts, plain := plain,
+      movesEnc := movesEnc, movesJump := movesJump, saved := saved, frame := frame,
+      enter := ?_, exit := ?_, retAt := ?_, trapAt := ?_, trapNoSite := trapNoSite,
+      landing := landing, callAt := ?_, tailAt := ?_, funcEntry := funcEntry, callIndAt := ?_,
+      rtCallAt := rtCallAt, thunkCallAt := thunkCallAt, xretStub := xretStub, tailIndAt := ?_ }
+  · intro f k fr h
+    have hn := nonLocal_frameEnter fr
+    have fok := frame f k fr (.inl h)
+    have hb := site_frameEnter (siteAt f k _ h hn) (maskLt f) fok.2.1
+    have hnx := siteNext_frameEnter (nextAt f k _ h hn) (maskLt f) fok.2.1
+    have pos := frameEnterBytes_pos (m := (maskU8 f).val) fok.1
+    have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
+      (fun _ _ h => by cases h)
+    rw [maskEq]
+    refine ⟨hb, X86PlainZone.mono z (Nat.le_refl _) (by unfold localEnd; omega), hnx⟩
+  · intro f k fr h
+    have hn := nonLocal_frameExit fr
+    have fok := frame f k fr (.inr h)
+    have hb := site_frameExit (siteAt f k _ h hn) (maskLt f) fok.2.1
+    have hnx := siteNext_frameExit (nextAt f k _ h hn) (maskLt f) fok.2.1
+    have pos := frameExitBytes_pos (m := (maskU8 f).val) fok.1
+    have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
+      (fun _ _ h => by cases h)
+    rw [maskEq]
+    refine ⟨hb, X86PlainZone.mono z (Nat.le_refl _) (by unfold localEnd; omega), hnx⟩
+  · intro f k h
+    have hn := nonLocal_ret
+    have z := zone1 f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
+      (fun _ _ h => by cases h)
+    obtain ⟨c, e, r⟩ := z.2 _ (Nat.le_refl _) (by omega)
+    exact ⟨site_ret (siteAt f k _ h hn), e, r, c⟩
+  · intro f k h
+    have hn := nonLocal_trap
+    exact site_trap (siteAt f k _ h hn)
+  · intro f k g n h hth
+    have hn := nonLocal_callFunc g n
+    obtain ⟨d, hb, ht⟩ := site_callFunc (siteAt f k _ h hn) (thunkNone g hth)
+    refine ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h hn (fun _ _ h => by cases h)
+      (fun _ h => by cases h) (fun g' n' h' => by cases h'; exact hth),
+      siteNext_callFunc (nextAt f k _ h hn)⟩
+  · intro f k g h hth
+    have hn := nonLocal_tailJmpFunc g
+    obtain ⟨d, hb, ht⟩ := site_tailJmpFunc (siteAt f k _ h hn) (thunkNone g hth)
+    exact ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h hn (fun _ _ h => by cases h)
+      (fun _ h => by cases h) (fun _ _ h => by cases h)⟩
+  · intro f k r n h
+    have hn := nonLocal_callInd r n
+    obtain ⟨bs, hb, hd, hnx⟩ := site_callInd_next (siteAt f k _ h hn) (nextAt f k _ h hn)
+    exact ⟨regLt f k r (.inl ⟨n, h⟩), bs, hb, hd, zone1 f k _ h hn (fun _ _ h => by cases h)
+      (fun _ h => by cases h) (fun _ _ h => by cases h), hnx⟩
+  · intro f k r h
+    have hn := nonLocal_tailJmpInd r
+    obtain ⟨bs, hb, hd⟩ := site_tailJmpInd (siteAt f k _ h hn)
+    exact ⟨regLt f k r (.inr h), bs, hb, hd, zone1 f k _ h hn (fun _ _ h => by cases h)
+      (fun _ h => by cases h) (fun _ _ h => by cases h)⟩
+
 end BeamcProofs.Top
