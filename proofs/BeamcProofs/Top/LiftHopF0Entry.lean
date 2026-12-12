@@ -158,7 +158,7 @@ theorem LinkedLift.entry_compacted {core : ssa.SsaProgram} [ProgOf core] {f : ss
       entryRow.term = .Jump pad args' := by
   obtain ⟨info, prepared⟩ := lifted.prepared
   obtain ⟨_, _, _, _, blocksEmpty, numbersEmpty, _⟩ := LiftF0Split.prepared_frame prepared
-  obtain ⟨_, startCur, fresh, target, args', row, rowAt, rowInstrs, rowTerm⟩ :=
+  obtain ⟨_, startCur, fresh, target, args', row, rowAt, rowInstrs, rowTerm, -⟩ :=
     LiftF0Rows.entry_row_start blocksEmpty numbersEmpty allocated arguments installed planned jump
   have noneVal : ssa.verify.NONE.val = 2 ^ 32 - 1 := by
     rw [BeamcProofs.Ssa.none_val]; simp [U32.max, U32.rMax, U32.numBits]

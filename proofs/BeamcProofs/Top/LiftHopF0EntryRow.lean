@@ -28,7 +28,15 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
     (start.blocks.val.length < 2 ^ 32 →
       ∀ (b : Nat) (id : U32), start.ssa_of.val[b]? = some id → id ≠ ssa.program.NONE → 1 ≤ id.val) ∧
     ∃ (target : U32) (args' : alloc.vec.Vec ssa.ValId) (row : ssa.SsaBlock),
-      start.blocks.val[0]? = some row ∧ row.instrs.val = [.RedsCheck 1#u32] ∧ row.term = .Jump target args' := by
+      start.blocks.val[0]? = some row ∧ row.instrs.val = [.RedsCheck 1#u32] ∧ row.term = .Jump target args' ∧
+      ∃ (blocks' : Slice ssa.SsaBlock) (regs' : Slice (Option ssa.ValId)) (cur' : Option U32) (label : U32),
+        ssa.lift.start_entry (alloc.vec.Vec.deref scheduled.blocks) (alloc.vec.Vec.deref scheduled.regs)
+          scheduled.cur entry (alloc.vec.Vec.deref args) = ok (blocks', regs', cur') ∧
+        LiftLiteral.readEntryLabel input scheduled.fi.info_idx = ok label ∧
+        FnLift.target (LiftLiteral.entryWithRegisters scheduled blocks' regs' cur') input label
+          scheduled.fi.info_idx = ok (.Ok (target, args')) ∧
+        scheduled.fi.info_idx = ready.fi.info_idx ∧ start.ssa_of = scheduled.ssa_of ∧
+        start.label_block = scheduled.label_block := by
   -- the synthetic entry row
   unfold LiftLiteral.allocateEntryBlock at allocated
   obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
@@ -111,6 +119,8 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
   obtain ⟨schedBlank, _, schedWidth, _, schedFresh, schedFi⟩ := schedule
   -- the entry jump
   obtain ⟨blocks', regs', cur', label, target, args', started, labelRun, targetRun, finished⟩ := jump
+  have startedRun := started
+  have targetRun' := targetRun
   simp only [ssa.lift.start_entry, lift, bind_ok] at started
   obtain ⟨⟨erow, eput⟩, eopened, started⟩ := (bind_eq_ok _ _ _).mp started
   obtain ⟨einstrs, epushed, started⟩ := (bind_eq_ok _ _ _).mp started
@@ -153,7 +163,8 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
   rw [termRun] at ended'
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ended')
   refine ⟨entryZero, rfl, ?_, target, args', { picked with instrs := einstrs, term := .Jump target args' }, ?_,
-    einstrsEq, rfl⟩
+    einstrsEq, rfl, _, _, _, label, startedRun, labelRun, targetRun', by rw [schedFi]; exact paramsInfo,
+    startShape.1, startShape.2⟩
   · intro small b id found present
     have sameLength : (Slice.set (alloc.vec.Vec.deref scheduled.blocks) (UScalar.cast .Usize (UScalar.cast .U32
         (alloc.vec.Vec.len ready.blocks))) { picked with instrs := einstrs }).val.length =
