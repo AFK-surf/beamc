@@ -630,8 +630,17 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   (match row.resumes with
     | .next => s'.m.pc = k ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.entered = s.entered ∧
         s'.m.regs arch.spReg = s.m.regs arch.spReg
+    -- From a fresh stack (`R-RT-RESTART-SP`): the runtime re-enters through Rust frames
+    -- (`apply_entry` → `call_xentry`) whose size rustc decides, so SP is not a fixed value; it
+    -- guarantees exactly `Init`'s stack inequalities (`scheduler.rs:2572-2585`,
+    -- `asm_ctx.rs:331-366`, `exports.rs:994-1012`).
     | .restart => s'.m.pc = 0 ∧ s'.frames = [] ∧ s'.entered = false ∧
-        s'.func < prog.funcs.length ∧ raOf arch s'.m = prog.entryRet) ∧
+        s'.func < prog.funcs.length ∧ raOf arch s'.m = prog.entryRet ∧
+        s'.stackLo.toNat ≤ (s'.m.regs arch.spReg).toNat ∧
+        (s'.m.regs arch.spReg).toNat + arch.raPush ≤ s'.stackTop.toNat ∧
+        ((s'.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
+        s'.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s' .stackLimit).toNat ∧
+        (ctxWord abi s' .stackLimit).toNat ≤ (s'.m.regs arch.spReg).toNat) ∧
   s'.outcome = .running ∧ s'.stackTop = s.stackTop ∧ s'.stackLo = s.stackLo ∧
   s'.m.env = prog.consts s'.func ∧
   s'.m.flags = none ∧ s'.m.mulOverflow = none ∧ s'.m.xflags = none ∧
@@ -641,8 +650,10 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   -- `ctx` frame rule.
   (∀ f, CtxReal abi f → row.ctxWrites f = false → ctxWord abi s' f = ctxWord abi s f ∨
     (row.collects = true ∧ (f = .excReason ∨ f = .excTrace ∨ ∃ i, f = .xReg i))) ∧
-  -- The stack: written slots, else unchanged, else (collecting) a relocated root.
-  (∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
+  -- The stack: written slots, else unchanged, else (collecting) a relocated root. Only for a row
+  -- that resumes at the next op: a restart writes its synthetic and Rust frames over the old
+  -- stack, which keeps nothing once `frames = []`.
+  (row.resumes = .next → ∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
     s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
     (row.collects = true ∧
       Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s k (row.liveX s.m))) ∧
