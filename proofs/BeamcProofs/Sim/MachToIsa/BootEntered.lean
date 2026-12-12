@@ -76,7 +76,8 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
   `Arc<ProcCell>` are further live allocations (`heap.rs:78-98`, `memory.rs:97-110`,
   `scheduler.rs:3028`): simultaneously live allocations are disjoint, so no word of one overlaps
   another (`fresh` is the per-address form of the same fact, used by E4c). `offMem`,
-  `literalsMem` and `offSep` give `MachEv.Init` its `OffInMem` and `OffSeparated`.
+  `literalsMem` and `offSep` give `MachEv.Init` its `OffInMem` and `OffSeparated`
+  (`offInMem_of_boot`, `offSeparated_of_boot`).
 * `limitHi` (`stack_limit ≤ sp`) is **not** guaranteed today: `stack_limit` starts at the stack top
   less 2048 (`process.rs:848`, `scheduler.rs:2602`) and nothing bounds the frames pushed before the
   x-entry. It is kept because `MachRel.EntryOk` (every activation, the boot one included) and the
@@ -184,5 +185,45 @@ def BootEnteredA64 (abi : Abi) (literals : Mem) (args : List FullVal) (process :
   ∃ (proc : Proc W) (stackLo stackTop : BitVec 64),
     BootEnteredCore Arch.a64 abi literals (a64Regs x Arch.a64.ctxReg)
       (a64Regs x Arch.a64.heapReg) (a64Regs x Arch.a64.spReg) x.mem args process proc stackLo stackTop
+
+/-- **`OffInMem` at the boot** (for `MachEv.Init`): any state with the boot memory and ghost
+process, under a program whose constant area is the boot's, has the heap outside the young
+generation in memory. -/
+theorem offInMem_of_boot {arch : Arch} {abi : Abi} {literals : Mem} {ctxV heapV spV : BitVec 64}
+    {mem : Memory} {args : List FullVal} {process : Process W} {proc : Proc W}
+    {stackLo stackTop : BitVec 64}
+    (b : BootEnteredCore arch abi literals ctxV heapV spV mem args process proc stackLo stackTop)
+    {prog : Prog} (hl : prog.literals = literals) {s : State W} (hm : s.m.mem = mem)
+    (hp : s.proc = proc) : OffInMem prog s := by
+  intro a x hx
+  rw [hm]
+  rw [hp, hl] at hx
+  cases ho : proc.off a with
+  | some y =>
+    rw [ho] at hx
+    simp only [Option.orElse_some, Option.some.injEq] at hx
+    subst hx
+    exact b.offMem a y ho
+  | none =>
+    rw [ho] at hx
+    simp only [Option.orElse_none] at hx
+    exact b.literalsMem a x hx
+
+/-- **`OffSeparated` at the boot** (for `MachEv.Init`): any state with the boot memory, ghost
+process and stack bounds, under a program whose constant area is the boot's. -/
+theorem offSeparated_of_boot {arch : Arch} {abi : Abi} {literals : Mem}
+    {ctxV heapV spV : BitVec 64} {mem : Memory} {args : List FullVal} {process : Process W}
+    {proc : Proc W} {stackLo stackTop : BitVec 64}
+    (b : BootEnteredCore arch abi literals ctxV heapV spV mem args process proc stackLo stackTop)
+    {prog : Prog} (hl : prog.literals = literals) {s : State W} (hm : s.m.mem = mem)
+    (hp : s.proc = proc) (hlo : s.stackLo = stackLo) (hhi : s.stackTop = stackTop) :
+    OffSeparated abi prog s := by
+  intro a ha
+  have hlim : ctxWord abi s .heapLimit =
+      ctxWord abi (bootView heapV mem proc stackLo stackTop) .heapLimit := by
+    simp only [ctxWord, bootView, hm, hp]
+  rw [hp, hl] at ha
+  rw [hlim, hp, hlo, hhi]
+  exact b.offSep a ha
 
 end BeamcProofs.Sim.BootEntered
