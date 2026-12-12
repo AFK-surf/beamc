@@ -12,9 +12,10 @@ open Aeneas Aeneas.Std Result ControlFlow
 
 namespace BeamcProofs.Sim.VerifyLocalX86
 
-open beamc_core
+open beamc_core BeamcCore.Mach BeamcCore.Verify
 
-open VerifyLocalX86 (relocWidth NoRelocAt)
+/-- A relocation's patch window. -/
+def relocWidth (r : encode.Relocation) : Nat := if r.kind = .Abs64 then 8 else 4
 
 /-- No relocation's window holds byte `p`. -/
 def NoRelocAt (relocs : List encode.Relocation) (p : Nat) : Prop :=
@@ -49,7 +50,7 @@ theorem vimut {α} {v : alloc.vec.Vec α} {i : Std.Usize} {p : α × (α → all
 
 
 /-- Byte `j` of `cov` is marked code. -/
-def Code (cov : alloc.vec.Vec Std.U8) (j : Nat) : Prop := 2 ≤ (cov.val.getD j 0).val
+def Code (cov : alloc.vec.Vec Std.U8) (j : Nat) : Prop := 2 ≤ (cov.val.getD j 0#u8).val
 
 /-- `b` has `a`'s length and keeps every code mark of `a` (stated `b ⊒ a`, the direction of the
 keep lemmas). -/
@@ -68,11 +69,11 @@ theorem code_lt {cov : alloc.vec.Vec Std.U8} {j : Nat} (h : Code cov j) : j < co
   simp at h
 
 theorem getD_set_ne {l : List Std.U8} {i j : Nat} {y : Std.U8} (h : i ≠ j) :
-    (l.set i y).getD j 0 = l.getD j 0 := by
+    (l.set i y).getD j 0#u8 = l.getD j 0#u8 := by
   simp [List.getD_eq_getElem?_getD, List.getElem?_set_ne h]
 
 theorem getD_set_eq {l : List Std.U8} {i : Nat} {y : Std.U8} (h : i < l.length) :
-    (l.set i y).getD i 0 = y := by
+    (l.set i y).getD i 0#u8 = y := by
   simp [List.getD_eq_getElem?_getD, List.getElem?_set_self h]
 
 /-- Writing a byte `≥ 2` keeps every code mark and marks it. -/
@@ -96,18 +97,18 @@ theorem cover_loop_spec (v : Std.U8) («end» : Std.Usize) :
     ∀ (c : alloc.vec.Vec Std.U8) (i : Std.Usize) (r : alloc.vec.Vec Std.U8),
       encode.verify.cover_loop c v i «end» = ok r →
       r.val.length = c.val.length ∧
-      (∀ j, (c.val.getD j 0).val ≤ (r.val.getD j 0).val) ∧
-      (∀ j, i.val ≤ j → j < «end».val → «end».val ≤ c.val.length → v.val ≤ (r.val.getD j 0).val) := by
+      (∀ j, (c.val.getD j 0#u8).val ≤ (r.val.getD j 0#u8).val) ∧
+      (∀ j, i.val ≤ j → j < «end».val → «end».val ≤ c.val.length → v.val ≤ (r.val.getD j 0#u8).val) := by
   intro c i r h
   unfold encode.verify.cover_loop at h
   refine BeamcProofs.Opt.Escape.loop_success _
     (fun x => x.1.val.length = c.val.length ∧
-      (∀ j, (c.val.getD j 0).val ≤ (x.1.val.getD j 0).val) ∧
-      (∀ j, i.val ≤ j → j < x.2.val → «end».val ≤ c.val.length → v.val ≤ (x.1.val.getD j 0).val) ∧
+      (∀ j, (c.val.getD j 0#u8).val ≤ (x.1.val.getD j 0#u8).val) ∧
+      (∀ j, i.val ≤ j → j < x.2.val → «end».val ≤ c.val.length → v.val ≤ (x.1.val.getD j 0#u8).val) ∧
       i.val ≤ x.2.val)
     (fun r => r.val.length = c.val.length ∧
-      (∀ j, (c.val.getD j 0).val ≤ (r.val.getD j 0).val) ∧
-      (∀ j, i.val ≤ j → j < «end».val → «end».val ≤ c.val.length → v.val ≤ (r.val.getD j 0).val))
+      (∀ j, (c.val.getD j 0#u8).val ≤ (r.val.getD j 0#u8).val) ∧
+      (∀ j, i.val ≤ j → j < «end».val → «end».val ≤ c.val.length → v.val ≤ (r.val.getD j 0#u8).val))
     ?_ ?_ _ _ ⟨rfl, fun _ => le_rfl, fun j h1 h2 _ => absurd h2 (by omega), le_rfl⟩ h
   · rintro ⟨x, k⟩ ⟨y, k'⟩ ⟨hl, hm, hs, hik⟩ hb
     unfold encode.verify.cover_loop.body at hb
@@ -122,7 +123,7 @@ theorem cover_loop_spec (v : Std.U8) («end» : Std.Usize) :
     have vk1 := BeamcProofs.Sim.VerifyX86.uadd_val hk1
     simp only [ok.injEq, cont.injEq, Prod.mk.injEq] at hb
     obtain ⟨rfl, rfl⟩ := hb
-    have hkx : (x.val.getD k.val 0) = x.val[k.val] := by
+    have hkx : (x.val.getD k.val 0#u8) = x.val[k.val] := by
       simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hix]
     split at hy'
     · rename_i hlt
@@ -180,7 +181,7 @@ theorem kc_cover {prog out prims w s l v res}
 /-- An accepted `cover` raises `[s, s + l)` to at least `v`. -/
 theorem cover_sets {prog out prims w s l v w'}
     (h : encode.verify.cover prog out prims w s l v = ok (true, w')) :
-    ∀ j, s.val ≤ j → j < s.val + l.val → v.val ≤ (w'.cov.val.getD j 0).val := by
+    ∀ j, s.val ≤ j → j < s.val + l.val → v.val ≤ (w'.cov.val.getD j 0#u8).val := by
   unfold encode.verify.cover at h
   simp only [lift, bind_ok] at h
   obtain ⟨e, he, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1959,14 +1960,14 @@ theorem check_bytes_marks {prog : mach.PhysMachProgram} {out : encode.CompiledPr
 theorem code_any_loop_spec (cov : Slice Std.U8) (start width : Std.Usize) :
     ∀ (any : Bool) (b : Std.Usize), encode.verify.code_any_loop cov start width any b = ok false →
       ∀ j, b.val ≤ j → j < width.val → start.val + j < cov.val.length →
-        (cov.val.getD (start.val + j) 0).val < 2 := by
+        (cov.val.getD (start.val + j) 0#u8).val < 2 := by
   intro any b h
   unfold encode.verify.code_any_loop at h
   refine BeamcProofs.Opt.Escape.loop_success (β := Bool) _
     (fun x => x.1 = false → ∀ j, b.val ≤ j → j < x.2.val → start.val + j < cov.val.length →
-        (cov.val.getD (start.val + j) 0).val < 2)
+        (cov.val.getD (start.val + j) 0#u8).val < 2)
     (fun r => r = false → ∀ j, b.val ≤ j → j < width.val → start.val + j < cov.val.length →
-        (cov.val.getD (start.val + j) 0).val < 2)
+        (cov.val.getD (start.val + j) 0#u8).val < 2)
     ?_ ?_ _ _ (fun _ j h1 h2 _ => absurd h2 (by omega)) h rfl
   · rintro ⟨a, k⟩ ⟨a', k'⟩ hI hb
     unfold encode.verify.code_any_loop.body at hb
