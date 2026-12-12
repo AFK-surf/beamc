@@ -59,9 +59,14 @@ def x86OpsStateMask (mask : Std.U8) : encode.x86_64.OpsState :=
 /-- Byte `k` of the emitted buffer lies in a 4-byte field the image fills in later. -/
 def X86InField (fields : List Nat) (k : Nat) : Prop := ∃ p ∈ fields, p ≤ k ∧ k < p + 4
 
-/-- The symbol an x86-64 emitter relocation request names, as the verifier checks it
-(`claim_reloc`): left abstract here, pinned by Front B to the encoder's naming function. -/
-opaque x86ReqSymbol : encode.x86_64.RelocReq → String
+/-- The linker symbol of a `SymLit` reference (Front B, E5b: `sym_ref_name prog sym`); this
+signature is the interface until that definition lands. -/
+opaque x86SymLitName : mach.PhysMachProgram → mach.SymRef → String
+
+/-- An x86-64 data relocation (`X86Pc32`, addend −4) to `S` at field `off`, as `claim_reloc`
+checks for a `SymLit`. -/
+def RelocAtX86Pc32 (relocs : List Reloc) (off : Nat) (S : String) : Prop :=
+  ∃ r ∈ relocs, r.offset.val = off ∧ r.symbol = S ∧ r.kind = .X86Pc32 ∧ r.addend.val = -4
 
 /-- The field offset of an x86-64 relocation request. -/
 def x86ReqPos : encode.x86_64.RelocReq → Nat
@@ -70,9 +75,12 @@ def x86ReqPos : encode.x86_64.RelocReq → Nat
   | .SymLit p _ => p.val
 
 /-- **`SITE-X86`**: the bytes at `addr` are op `op`'s emitted bytes under mask `mask`, with the
-fields resolved: `funcAddr g` is function `g`'s text offset. -/
-def X86SiteAt (code : List Std.U8) (relocs : List Reloc) (funcAddr : Nat → Nat) (addr : Nat)
-    (op : mach.MachOp) (mask : Std.U8) : Prop :=
+fields resolved (`field_func`, `claim_reloc`): a fixup to a native thunk is an `X86PcRel32`
+relocation to the thunk's symbol, any other fixup's `rel32` reaches `funcAddr g` (function `g`'s
+text offset); the emitter's relocation requests are `SymLit` data relocations (`expect_x86`
+rejects inline runtime relocations); no relocation touches the op's other bytes. -/
+def X86SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List Reloc)
+    (funcAddr : Nat → Nat) (addr : Nat) (op : mach.MachOp) (mask : Std.U8) : Prop :=
   ∃ r, encode.x86_64.emit_op ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp op) 0#usize 0#u32
       = .ok r ∧
     let bs := r.2.1.buf.val
@@ -81,10 +89,15 @@ def X86SiteAt (code : List Std.U8) (relocs : List Reloc) (funcAddr : Nat → Nat
     let symPos := r.2.2.sym_fixups.val.map (fun x => x.1.val)
     addr + bs.length ≤ code.length ∧
     (∀ k < bs.length, ¬ X86InField (fixPos ++ relPos ++ symPos) k → code[addr + k]? = bs[k]?) ∧
-    (∀ x ∈ r.2.2.func_fixups.val, ∃ d : BitVec 32, X86BytesAt code (addr + x.pos.val) (le32 d) ∧
-      x86Target (addr + x.pos.val) 4 d = some (funcAddr x.func.val)) ∧
-    (∀ q ∈ r.2.2.relocs.val, RelocAtX86 relocs (addr + x86ReqPos q) (x86ReqSymbol q)) ∧
-    (∀ k < bs.length, ¬ X86InField relPos k → ∀ rr ∈ relocs, rr.offset.val ≠ addr + k)
+    (∀ x ∈ r.2.2.func_fixups.val,
+      (∀ S, abi_names.native_thunk.thunk_symbol x.func = .ok (some S) →
+        RelocAtX86 relocs (addr + x.pos.val) S) ∧
+      (abi_names.native_thunk.thunk_symbol x.func = .ok none →
+        ∃ d : BitVec 32, X86BytesAt code (addr + x.pos.val) (le32 d) ∧
+          x86Target (addr + x.pos.val) 4 d = some (funcAddr x.func.val))) ∧
+    (∀ q ∈ r.2.2.relocs.val, ∃ p sym, q = .SymLit p sym ∧
+      RelocAtX86Pc32 relocs (addr + p.val) (x86SymLitName prog sym)) ∧
+    (∀ k < bs.length, ¬ X86InField (fixPos ++ relPos) k → ∀ rr ∈ relocs, rr.offset.val ≠ addr + k)
 
 /-- The ops the local layout does not cover: neither a local straight op nor `Label` / `Jmp` /
 `Jcc`. -/
@@ -106,7 +119,7 @@ def EncodedInX86 : Prop :=
     ∀ i < prog.functions.val.length,
       X86LocalLayout (fnOps prog i) out.text.val (stepAddr addrs i) (fun _ => True) ∧
       ∃ mask : Std.U8, ∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
-        X86SiteAt out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op mask
+        X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (stepAddr addrs i k) op mask
 
 /-- **`ENC-IN-A64`**: as `EncodedInX86`, AArch64 (Linux, macOS), no deferred moves. -/
 def EncodedInA64 : Prop :=
