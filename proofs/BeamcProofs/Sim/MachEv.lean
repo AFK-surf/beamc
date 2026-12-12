@@ -196,6 +196,9 @@ structure Prog where
   /-- The linked atom table: the name of each atom id. Its agreement with the runtime's atom
   table is the existing link premise `LinkAgrees`, not a new trusted item. -/
   atomName : Nat → String
+  /-- The number of BEAM parameters of each function (`PhysMachFunction.nparams`): how many
+  `ctx` x registers its x-entry stub loads (`XEntryPost`, MACHEV-XENTRY-ARGS). -/
+  nparams : Nat → Nat
 
 def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=
   p.funcs[f]? >>= fun ops => ops[pc]?
@@ -335,6 +338,21 @@ def TailPost (arch : Arch) (m : MState) (env : MachConsts) (m' : MState) : Prop 
   (∀ r, r ∉ arch.havoc → m'.regs r = m.regs r) ∧
   m'.mem = m.mem ∧ m'.pc = 0 ∧ m'.env = env ∧
   m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
+
+/-- **The x-entry stub** (MACHEV-XENTRY-ARGS; `encode_xentry`, `encode/x86_64.rs:1475-1507`,
+`encode/aarch64.rs:1765`): an indirect call or tail jump to a compiled function enters through its
+x-entry, which loads the first `n = nparams` BEAM arguments from the `ctx` x registers (`xWords i`,
+read before the edge) into the argument registers `cArgs` (`mach::X86_ARGS` / `A64_ARGS`) and
+jumps to op 0. Nothing else changes: the stub touches no other register, flag or memory word.
+Only `n ≤ cArgs.length` is modelled: beyond the argument registers the stub also shifts the
+x registers through scratch registers and `ctx.x_extra`, which has no behaviour here yet (the
+strict selection checker rejects such functions, `ParamsBeyondArgRegs`). -/
+def XEntryPost (arch : Arch) (xWords : Nat → BitVec 64) (n : Nat) (m m' : MState) : Prop :=
+  n ≤ arch.cArgs.length ∧
+  (∀ i r, i < n → arch.cArgs[i]? = some r → m'.regs r = xWords i) ∧
+  (∀ r, r ∉ arch.cArgs.take n → m'.regs r = m.regs r) ∧
+  m'.pc = m.pc ∧ m'.mem = m.mem ∧ m'.env = m.env ∧ m'.flags = m.flags ∧
+  m'.mulOverflow = m.mulOverflow ∧ m'.xflags = m.xflags
 
 /-- A tail post-state exists (keep every register and the memory). -/
 theorem tailPost_exists (arch : Arch) (m : MState) (env : MachConsts) :
@@ -868,11 +886,12 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       MachEvStep arch abi prog tbl runtime s []
         { s with m := m', func := f.val, entered := false,
                  frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames }
-  | callInd {s r sp f m'} : s.outcome = .running →
+  | callInd {s r sp f m₁ m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.CallInd r sp) → prog.funcAt (s.m.regs r.val) = some f →
       f < prog.funcs.length →
       s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat →
-      CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m' →
+      CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m₁ →
+      XEntryPost arch (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
       MachEvStep arch abi prog tbl runtime s []
         { s with m := m', func := f, entered := false,
                  frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames }
@@ -893,9 +912,10 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       f.val < prog.funcs.length →
       TailPost arch s.m (prog.consts f.val) m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m', func := f.val, entered := false }
-  | tailInd {s r f m'} : s.outcome = .running →
+  | tailInd {s r f m₁ m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.funcAt (s.m.regs r.val) = some f →
-      f < prog.funcs.length → TailPost arch s.m (prog.consts f) m' →
+      f < prog.funcs.length → TailPost arch s.m (prog.consts f) m₁ →
+      XEntryPost arch (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m', func := f, entered := false }
   /-- A tail jump to `beamc_xret` (R-RT-XENTRY): returns `x_regs[0]` to the caller, as `Ret`. -/
   | xret {s r fr rest m'} : s.outcome = .running →
@@ -964,11 +984,11 @@ theorem MachEvStep.retarget {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {
   | localOp a b c d => exact .localOp a b c d
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc a b c d e g => exact .callFunc a b c d e g
-  | callInd a b c d e g => exact .callInd a b c d e g
+  | callInd a b c d e g h => exact .callInd a b c d e g h
   | ret a b c d e f => exact .ret a b c d e f
   | retTop a b c d => exact .retTop a b c d
   | tailFunc a b c d e => exact .tailFunc a b c d e
-  | tailInd a b c d e => exact .tailInd a b c d e
+  | tailInd a b c d e g => exact .tailInd a b c d e g
   | xret a b c d e f g => exact .xret a b c d e f g
   | xretTop a b c d e => exact .xretTop a b c d e
   | frameNop a b c => exact .frameNop a b c

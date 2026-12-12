@@ -50,6 +50,7 @@ the contract). -/
   modAtom _ := 0
   bifOfKey _ := none
   atomName _ := ""
+  nparams _ := 0
 
 theorem progWA_yield : progWA.opAt 2 16 = some (.CallRt .Yield 0#u32) := by
   unfold progWA; simp only [Prog.opAt]; rfl

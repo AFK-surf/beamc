@@ -109,6 +109,7 @@ def progS (er : BitVec 64) : Prog where
   modAtom g := ((mfs[g]?).map (·.mod_atom.val)).getD 0
   bifOfKey _ := none
   atomName n := pS.atom_table.val.getD n ""
+  nparams g := ((mfs[g]?).map (·.nparams.val)).getD 0
 
 /-- `decide`; where `er` occurs in the goal (which `decide` refuses), first unfold
 `progS er` (its fields but `entryRet` do not mention `er`, and no decided fact reads that one). -/
