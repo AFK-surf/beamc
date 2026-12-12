@@ -802,6 +802,19 @@ fn stutter_edge(g: &SsaFunction, eg: &Edges, c: &CutCert, path: &PathCert) -> (u
     (a, b)
 }
 
+/// Per path, the cut it ends at (`Block`: the cut of `g`'s end edge target; `SelfTail`: the
+/// entry cut; `NONE` otherwise).
+pub fn path_end_cuts(g: &SsaFunction, c: &CutCert) -> Vec<u32> {
+    let eg = edges_of(g);
+    let mut out: Vec<u32> = Vec::with_capacity(c.paths.len());
+    let mut p = 0;
+    while p < c.paths.len() {
+        out.push(rank_end(g, &eg, c, &c.paths[p]));
+        p += 1;
+    }
+    out
+}
+
 /// The cut a stutter path ends at for `cut_rank` (`NONE`: none).
 fn rank_end(g: &SsaFunction, eg: &Edges, c: &CutCert, path: &PathCert) -> u32 {
     let self_tail = path.end == PathEnd::SelfTail;

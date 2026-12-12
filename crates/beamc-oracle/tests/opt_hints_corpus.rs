@@ -78,6 +78,17 @@ impl Eplus {
             }
             None => (e, u8::MAX),
         };
+        if k.1 != 0 && k.1 != u8::MAX {
+            let few = |d: &str| std::fs::read_dir(d).map(|r| r.count() < 12).unwrap_or(false);
+            if let Some(dir) = std::env::var("EPLUS_DUMP").ok().filter(|d| few(d)) {
+                let p = std::path::Path::new(&dir).join(format!("cc{}_{}_{}.txt", k.1, module.replace('/', "_"), f.fun_atom));
+                if let Ok(mut out) = std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+                    use std::io::Write;
+                    let (_, cert) = beamc_core::opt_verify::emit::emit_cert(f, g, c);
+                    let _ = writeln!(out, "F {f:#?}\nG {g:#?}\nCERT {cert:#?}");
+                }
+            }
+        }
         if k != (0, 0) && self.misses.len() < 8 {
             self.misses.push(format!("{module} fun_atom {} emit {} checker {}", f.fun_atom, k.0, k.1));
         }

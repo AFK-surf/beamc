@@ -2041,8 +2041,180 @@ pub fn check_paths_trace_frames(
     let sf = env_new(f);
     let sg = env_new(g);
     let live = live_at_cuts(g, &sg, c);
-    let frames = cut_frames(f, &sf, c, live);
+    let mut frames = cut_frames(f, &sf, c, live);
+    if d.code == VALID {
+        if let Some(av) = avail_info(f) {
+            avail_closure(f, g, &sf, c, &av, &mut frames);
+        }
+    }
     (d, t, m, frames)
+}
+
+/// Mark `u` available at cut `s` (`f` block `fb`): `u` itself when available there, else the
+/// root of its copy chain when that is (`f_sym` reads an unset value as its copy root).
+fn mark_avail(f: &SsaFunction, av: &AvailInfo, sf: &Env, fb: usize, u: u32, mark: &mut [bool]) -> bool {
+    let mut v = u;
+    let mut steps = 0;
+    let mut ok = f_avail(f, av, sf, fb, v);
+    while !ok && steps < sf.copy.len() && sf.copy[v as usize] != NONE {
+        v = sf.copy[v as usize];
+        ok = f_avail(f, av, sf, fb, v);
+        steps += 1;
+    }
+    let fresh = ok && !mark[v as usize];
+    if ok {
+        mark[v as usize] = true;
+    }
+    fresh
+}
+
+/// `avail` closure (E⁺, P1 checker): every `f` value a path reads before its walk defines it is
+/// listed at the path's start cut, and every value listed at a path's end cut that the walk
+/// does not define is listed at its start cut (least fixpoint; in SSA such a value dominates
+/// the start, so it is available there). Over-approximates the reads (every row and the whole
+/// terminator of each walked block): each read is dominated by its definition, so a read value
+/// not defined on the walk is available at the start.
+fn avail_closure(f: &SsaFunction, g: &SsaFunction, sf: &Env, c: &CutCert, av: &AvailInfo, frames: &mut [CutFrame]) {
+    let n = f.val_types.len();
+    let nc = c.cuts.len();
+    let entry = find_cut(&c.cuts, 0);
+    let ends = super::cut::path_end_cuts(g, c);
+    let mut mark: Vec<Vec<bool>> = Vec::with_capacity(nc);
+    let mut i = 0;
+    while i < nc {
+        let mut m: Vec<bool> = Vec::new();
+        m.resize(n, false);
+        let mut k = 0;
+        while k < frames[i].1.len() {
+            if (frames[i].1[k] as usize) < n {
+                m[frames[i].1[k] as usize] = true;
+            }
+            k += 1;
+        }
+        mark.push(m);
+        i += 1;
+    }
+    let mut defined: Vec<Vec<bool>> = Vec::with_capacity(c.paths.len());
+    let mut starts: Vec<u32> = Vec::with_capacity(c.paths.len());
+    let mut p = 0;
+    while p < c.paths.len() {
+        let path = &c.paths[p];
+        let s = if path.g_blocks.is_empty() { NONE } else { find_cut(&c.cuts, path.g_blocks[0]) };
+        starts.push(s);
+        let mut def: Vec<bool> = Vec::new();
+        def.resize(n, false);
+        let mut uses: Vec<ValId> = Vec::new();
+        let mut k = 0;
+        while k < path.f_blocks.len() {
+            let b = path.f_blocks[k] as usize;
+            if b < f.blocks.len() {
+                let blk = &f.blocks[b];
+                if k > 0 {
+                    let mut q = 0;
+                    while q < blk.params.len() {
+                        if (blk.params[q].0 as usize) < n {
+                            def[blk.params[q].0 as usize] = true;
+                        }
+                        q += 1;
+                    }
+                }
+                let mut r = 0;
+                while r < blk.instrs.len() {
+                    let mut us: Vec<ValId> = Vec::new();
+                    instr_uses(&blk.instrs[r], &mut us);
+                    let mut q = 0;
+                    while q < us.len() {
+                        if (us[q].0 as usize) < n && !def[us[q].0 as usize] {
+                            uses.push(us[q]);
+                        }
+                        q += 1;
+                    }
+                    let mut ds: Vec<ValId> = Vec::new();
+                    instr_defs(&blk.instrs[r], &mut ds);
+                    q = 0;
+                    while q < ds.len() {
+                        if (ds[q].0 as usize) < n {
+                            def[ds[q].0 as usize] = true;
+                        }
+                        q += 1;
+                    }
+                    r += 1;
+                }
+                let mut us: Vec<ValId> = Vec::new();
+                term_uses(&blk.term, &mut us);
+                let mut q = 0;
+                while q < us.len() {
+                    if (us[q].0 as usize) < n && !def[us[q].0 as usize] {
+                        uses.push(us[q]);
+                    }
+                    q += 1;
+                }
+            }
+            k += 1;
+        }
+        // The end edge binds the end block's parameters (`SelfTail`: block 0's).
+        let eb = match path.end {
+            PathEnd::Block(b) => b as usize,
+            PathEnd::SelfTail => 0,
+            _ => f.blocks.len(),
+        };
+        if eb < f.blocks.len() {
+            let ps = &f.blocks[eb].params;
+            let mut q = 0;
+            while q < ps.len() {
+                if (ps[q].0 as usize) < n {
+                    def[ps[q].0 as usize] = true;
+                }
+                q += 1;
+            }
+        }
+        if s != NONE && s != entry {
+            let fb = c.cuts[s as usize].1 as usize;
+            let mut q = 0;
+            while q < uses.len() {
+                let u = uses[q].0;
+                if !is_konst(sf, u) {
+                    mark_avail(f, av, sf, fb, u, &mut mark[s as usize]);
+                }
+                q += 1;
+            }
+        }
+        defined.push(def);
+        p += 1;
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let mut p = 0;
+        while p < c.paths.len() {
+            let s = starts[p];
+            let e = ends[p];
+            if s != NONE && s != entry && e != NONE && (e as usize) < nc {
+                let fb = c.cuts[s as usize].1 as usize;
+                let mut v = 0;
+                while v < n {
+                    if mark[e as usize][v] && !defined[p][v] && !mark[s as usize][v] && !is_konst(sf, v as u32) && mark_avail(f, av, sf, fb, v as u32, &mut mark[s as usize]) {
+                        changed = true;
+                    }
+                    v += 1;
+                }
+            }
+            p += 1;
+        }
+    }
+    i = 0;
+    while i < nc {
+        let mut out: Vec<u32> = Vec::new();
+        let mut v = 0;
+        while v < n {
+            if mark[i][v] {
+                out.push(v as u32);
+            }
+            v += 1;
+        }
+        frames[i].1 = out;
+        i += 1;
+    }
 }
 
 /// One cut's `(live g values, f values its relation reads)`, both sorted.
