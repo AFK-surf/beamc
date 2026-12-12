@@ -43,9 +43,17 @@ structure EntryLiftFacts {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf
     {f : BeamcCore.Opt.ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f) : Prop where
   fits : lifted.emitted.blocks.val.length < BeamcCore.Opt.ssa.verify.NONE.val
   width : lifted.start.bstart.val.length ≤ U32.max
-  sized : ∀ blockIn b start,
-    LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, b) →
-    LiftLiteral.BlockStarts blockIn b start → LiftFrame.RegistersSized start.1
+  sized : ∀ (entry : U32) (initialized params : FnLift) (args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+      (before scheduled : FnLift) (total : U32),
+    LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) →
+    FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity BeamcCore.Opt.ssa.ValId
+      (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args) →
+    LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before →
+    LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
+      ok (LiftLiteral.entryScheduleFields scheduled) →
+    LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start →
+    ∀ blockIn b start, LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, b) →
+      LiftLiteral.BlockStarts blockIn b start → LiftFrame.RegistersSized start.1
   paramsDistinct : ∀ (r : Nat) row, lifted.emitted.blocks.val[r]? = some row → row.params.val.Nodup
   entryBlock : (∃ ins : beamc_core.beam.BeamInstr, lifted.input.m.code.val[lifted.ready.fi.info_idx.val + 1]? =
       some ins ∧ ins.opcode = beamc_core.beam.opcodes.OP_LABEL) →
@@ -123,7 +131,8 @@ theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique 
       rw [setting.prog] at named
       obtain rfl := Option.some.inj named
       exact ⟨info.module.val, modAt, ctxRun⟩)
-    (by rw [readyFi]; exact labelPc) nextPc (shape.entryBlock (by rw [readyFi]; exact entryLabelOp)) shape.width shape.sized shape.paramsDistinct
+    (by rw [readyFi]; exact labelPc) nextPc (shape.entryBlock (by rw [readyFi]; exact entryLabelOp)) shape.width
+    (shape.sized _ _ _ _ _ _ _ allocated arguments installed planned jump) shape.paramsDistinct
     argsWidth regsEmpty call.args (by rw [argsLen, readyFi, arity])
   obtain ⟨events, landed, steps, quiet, frameEq, stackEq, processEq⟩ :=
     landing.run runtime (State.initial ⟨call.modAtom, tpc⟩ process call.args) (by
