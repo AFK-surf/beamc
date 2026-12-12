@@ -71,7 +71,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
     · exact h
     · cases h
   · intro a inStack aligned
-    rcases stack a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
+    rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
     · simp [osBodyRow] at hmem
     · exact h
     · cases h
@@ -131,7 +131,7 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
       · exact absurd h h7
       · exact absurd h (notX i)
   · intro a inStack aligned
-    rcases stack a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨-, h⟩
+    rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨-, h⟩
     · simp [osBodyRow] at hmem
     · exact .inl h
     · exact .inr h
@@ -184,7 +184,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg, kept,
     ?_, repr.1, by rw [hw, hw₁], mail, ?_, sep, limit⟩, htr⟩
   · intro a inStack aligned
-    rcases stack a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
+    rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
     · simp [abiTable] at hmem
     · exact h
     · cases h
