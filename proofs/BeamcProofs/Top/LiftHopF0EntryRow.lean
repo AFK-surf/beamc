@@ -36,7 +36,8 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
         FnLift.target (LiftLiteral.entryWithRegisters scheduled blocks' regs' cur') input label
           scheduled.fi.info_idx = ok (.Ok (target, args')) ∧
         scheduled.fi.info_idx = ready.fi.info_idx ∧ start.ssa_of = scheduled.ssa_of ∧
-        start.label_block = scheduled.label_block := by
+        start.label_block = scheduled.label_block ∧
+        ∀ (r : Nat) (blk : ssa.SsaBlock), r ≠ 0 → start.blocks.val[r]? = some blk → blk.instrs.val = [] := by
   -- the synthetic entry row
   unfold LiftLiteral.allocateEntryBlock at allocated
   obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
@@ -164,7 +165,16 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ended')
   refine ⟨entryZero, rfl, ?_, target, args', { picked with instrs := einstrs, term := .Jump target args' }, ?_,
     einstrsEq, rfl, _, _, _, label, startedRun, labelRun, targetRun', by rw [schedFi]; exact paramsInfo,
-    startShape.1, startShape.2⟩
+    startShape.1, startShape.2, ?_⟩
+  rotate_left 2
+  · intro r blk ne at'
+    change out.val[r]? = some blk at at'
+    have idx0 : (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks)).val = 0 := entryZero
+    rw [outShape, List.getElem?_set_ne (by omega), Slice.set_val_eq,
+      List.getElem?_set_ne (by rw [BeamcProofs.Ssa.cast_usize]; omega)] at at'
+    have member : blk ∈ (alloc.vec.Vec.deref scheduled.blocks).val := List.mem_of_getElem? at'
+    simp only [BeamcProofs.Ssa.deref_val] at member
+    exact (schedBlank blk member).1
   · intro small b id found present
     have sameLength : (Slice.set (alloc.vec.Vec.deref scheduled.blocks) (UScalar.cast .Usize (UScalar.cast .U32
         (alloc.vec.Vec.len ready.blocks))) { picked with instrs := einstrs }).val.length =
