@@ -1811,9 +1811,249 @@ theorem moves_ok_ok (ar : ArchRel x.a arch) {a b : Usize} {r : Bool}
   unfold movesOkB
   congr 1
 
+theorem sext_bv {off : I32} {s : U64} (h : mach_verify.cert.sext off = .ok s) :
+    s.bv = off.bv.signExtend 64 := by
+  unfold mach_verify.cert.sext at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [lift_ok hi] at h
+  have e := (Result.ok_injective h).symm
+  subst e
+  show (off.bv.signExtend 64).signExtend 64 = _
+  rw [BitVec.signExtend_eq]
+
+theorem apart_ok {o o2 : U64} {b : Bool} (h : mach_verify.cert.apart o o2 = .ok b) :
+    b = apart o.bv o2.bv := by
+  unfold mach_verify.cert.apart at h
+  obtain ⟨m, hm, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hmv := (usub_val hm).2
+  rw [u64_max_val] at hmv
+  have e8 : (8#u64 : U64).val = 8 := rfl
+  rw [e8] at hmv
+  have ho := o.hBounds
+  have ho2 := o2.hBounds
+  simp only [UScalarTy.U64_numBits_eq] at ho ho2
+  unfold apart
+  have tv : ∀ u : U64, u.bv.toNat = u.val := fun _ => rfl
+  rw [tv, tv]
+  split at h
+  · rename_i c1
+    have c1' := (UScalar.le_equiv _ _).mp c1
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi1v := (uadd_val hi1).1
+    rw [e8] at hi1v
+    split at h
+    · rename_i c2
+      have c2' := (UScalar.le_equiv _ _).mp c2
+      have e := (Result.ok_injective h).symm; rw [e]
+      symm; simp only [decide_eq_true_eq]; omega
+    · rename_i c2
+      have c2' : ¬ i1.val ≤ o2.val := fun q => c2 ((UScalar.le_equiv _ _).mpr q)
+      split at h
+      · rename_i c3
+        have c3' := (UScalar.le_equiv _ _).mp c3
+        obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hi2v := (uadd_val hi2).1
+        rw [e8] at hi2v
+        have e := (Result.ok_injective h).symm; rw [e]
+        apply Bool.eq_iff_iff.mpr
+        simp only [decide_eq_true_eq, UScalar.le_equiv]
+        omega
+      · rename_i c3
+        have c3' : ¬ o2.val ≤ m.val := fun q => c3 ((UScalar.le_equiv _ _).mpr q)
+        have e := (Result.ok_injective h).symm; rw [e]
+        symm; simp only [decide_eq_false_iff_not]; omega
+  · rename_i c1
+    have c1' : ¬ o.val ≤ m.val := fun q => c1 ((UScalar.le_equiv _ _).mpr q)
+    split at h
+    · rename_i c3
+      have c3' := (UScalar.le_equiv _ _).mp c3
+      obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi2v := (uadd_val hi2).1
+      rw [e8] at hi2v
+      have e := (Result.ok_injective h).symm; rw [e]
+      apply Bool.eq_iff_iff.mpr
+      simp only [decide_eq_true_eq, UScalar.le_equiv]
+      omega
+    · rename_i c3
+      have c3' : ¬ o2.val ≤ m.val := fun q => c3 ((UScalar.le_equiv _ _).mpr q)
+      have e := (Result.ok_injective h).symm; rw [e]
+      symm; simp only [decide_eq_false_iff_not]; omega
+
+theorem u8_eq_iff {p q : U8} : p = q ↔ p.val = q.val := UScalar.eq_equiv p q
+theorem u64_eq_iff {p q : U64} : p = q ↔ p.bv = q.bv := by
+  rw [UScalar.eq_equiv]
+  exact ⟨fun h => BitVec.eq_of_toNat_eq h, fun h => by show p.bv.toNat = q.bv.toNat; rw [h]⟩
+
+theorem back_ok {a : RArch} (ar : ArchRel a arch) {op : mach.MachOp} {l s : RSrc}
+    (h : mach_verify.cert.back a op l = .ok s) :
+    srcAbs s = BeamcProofs.Sim.F0.back arch op (srcAbs l) := by
+  have hsp := ar.sp
+  cases op
+  case MovRR d sr =>
+    cases l <;> simp only [mach_verify.cert.back] at h
+    case Reg r =>
+      split at h
+      · rename_i e
+        have e' := (Result.ok_injective h).symm; subst e'
+        have : d.val = r.val := u8_eq_iff.mp e
+        simp [srcAbs, BeamcProofs.Sim.F0.back, this]
+      · rename_i e
+        have e' := (Result.ok_injective h).symm; subst e'
+        have : d.val ≠ r.val := fun q => e (u8_eq_iff.mpr q)
+        simp [srcAbs, BeamcProofs.Sim.F0.back, this]
+    all_goals (have e' := (Result.ok_injective h).symm; subst e'; rfl)
+  case MovRI d imm =>
+    cases l <;> simp only [mach_verify.cert.back] at h
+    case Reg r =>
+      split at h
+      · rename_i e
+        have e' := (Result.ok_injective h).symm; subst e'
+        have : d.val = r.val := u8_eq_iff.mp e
+        simp [srcAbs, BeamcProofs.Sim.F0.back, this]
+      · rename_i e
+        have e' := (Result.ok_injective h).symm; subst e'
+        have : d.val ≠ r.val := fun q => e (u8_eq_iff.mpr q)
+        simp [srcAbs, BeamcProofs.Sim.F0.back, this]
+    all_goals (have e' := (Result.ok_injective h).symm; subst e'; rfl)
+  case Load d base off =>
+    cases l <;> simp only [mach_verify.cert.back] at h
+    case Reg r =>
+      split at h
+      · rename_i e
+        have hdr : d.val = r.val := u8_eq_iff.mp e
+        split at h
+        · rename_i eb
+          have hb : base.val = arch.spReg := by rw [← hsp]; exact u8_eq_iff.mp eb
+          obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hiv := sext_bv hi
+          have e' := (Result.ok_injective h).symm; subst e'
+          simp [srcAbs, BeamcProofs.Sim.F0.back, hdr, hb, hiv]
+        · rename_i eb
+          have hb : base.val ≠ arch.spReg := fun q => eb (u8_eq_iff.mpr (by rw [q, hsp]))
+          obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hiv := sext_bv hi
+          have e' := (Result.ok_injective h).symm; subst e'
+          simp [srcAbs, BeamcProofs.Sim.F0.back, hdr, hb, hiv]
+      · rename_i e
+        have e' := (Result.ok_injective h).symm; subst e'
+        have : d.val ≠ r.val := fun q => e (u8_eq_iff.mpr q)
+        simp [srcAbs, BeamcProofs.Sim.F0.back, this]
+    all_goals (have e' := (Result.ok_injective h).symm; subst e'; rfl)
+  case Store sr base off =>
+    cases l <;> simp only [mach_verify.cert.back] at h
+    case Slot o =>
+      split at h
+      · rename_i eb
+        have hb : base.val = arch.spReg := by rw [← hsp]; exact u8_eq_iff.mp eb
+        obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hiv := sext_bv hi
+        split at h
+        · rename_i eo
+          have e' := (Result.ok_injective h).symm; subst e'
+          have : o.bv = off.bv.signExtend 64 := by rw [← hiv]; exact u64_eq_iff.mp eo
+          simp [srcAbs, BeamcProofs.Sim.F0.back, hb, this]
+        · rename_i eo
+          have hne : o.bv ≠ off.bv.signExtend 64 := fun q => eo (u64_eq_iff.mpr (by rw [q, hiv]))
+          obtain ⟨ap, hap, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hap' := apart_ok hap
+          rw [hiv] at hap'
+          split at h
+          · rename_i t
+            have e' := (Result.ok_injective h).symm; subst e'
+            simp [srcAbs, BeamcProofs.Sim.F0.back, hb, hne, ← hap', t]
+          · rename_i t
+            have e' := (Result.ok_injective h).symm; subst e'
+            have : ap = false := by simpa using t
+            simp [srcAbs, BeamcProofs.Sim.F0.back, hb, hne, ← hap', this]
+      · rename_i eb
+        have hb : base.val ≠ arch.spReg := fun q => eb (u8_eq_iff.mpr (by rw [q, hsp]))
+        have e' := (Result.ok_injective h).symm; subst e'
+        simp [srcAbs, BeamcProofs.Sim.F0.back, hb]
+    case Ctxw o =>
+      split at h
+      · rename_i eb
+        have hb : base.val = arch.spReg := by rw [← hsp]; exact u8_eq_iff.mp eb
+        have e' := (Result.ok_injective h).symm; subst e'
+        simp [srcAbs, BeamcProofs.Sim.F0.back, hb]
+      · rename_i eb
+        have hb : base.val ≠ arch.spReg := fun q => eb (u8_eq_iff.mpr (by rw [q, hsp]))
+        obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hiv := sext_bv hi
+        split at h
+        · rename_i eo
+          have e' := (Result.ok_injective h).symm; subst e'
+          have : o.bv = off.bv.signExtend 64 := by rw [← hiv]; exact u64_eq_iff.mp eo
+          simp [srcAbs, BeamcProofs.Sim.F0.back, hb, this]
+        · rename_i eo
+          have hne : o.bv ≠ off.bv.signExtend 64 := fun q => eo (u64_eq_iff.mpr (by rw [q, hiv]))
+          obtain ⟨ap, hap, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hap' := apart_ok hap
+          rw [hiv] at hap'
+          split at h
+          · rename_i t
+            have e' := (Result.ok_injective h).symm; subst e'
+            simp [srcAbs, BeamcProofs.Sim.F0.back, hb, hne, ← hap', t]
+          · rename_i t
+            have e' := (Result.ok_injective h).symm; subst e'
+            have : ap = false := by simpa using t
+            simp [srcAbs, BeamcProofs.Sim.F0.back, hb, hne, ← hap', this]
+    all_goals (have e' := (Result.ok_injective h).symm; subst e'; rfl)
+  all_goals
+    simp only [mach_verify.cert.back] at h
+    have e' := (Result.ok_injective h).symm; subst e'
+    first | (cases s <;> rfl) | (cases l <;> rfl)
+
+theorem moves_src_loop_ok {a : RArch} (ar : ArchRel a arch) {ops : Slice mach.MachOp} {fr : Usize} :
+    ∀ n (i : Usize) (l r : RSrc), i.val - fr.val = n →
+      mach_verify.cert.moves_src_loop a ops fr l i = .ok r →
+      srcAbs r = (seg ops.val fr.val i.val).foldr (BeamcProofs.Sim.F0.back arch) (srcAbs l) := by
+  intro n
+  induction n with
+  | zero =>
+    intro i l r hn h
+    rw [mach_verify.cert.moves_src_loop] at h
+    split at h
+    · rename_i hgt; have : fr.val < i.val := (UScalar.lt_equiv _ _).mp hgt
+      omega
+    · have e := (Result.ok_injective h).symm; subst e
+      simp [seg, show i.val - fr.val = 0 by omega]
+  | succ n ih =>
+    intro i l r hn h
+    rw [mach_verify.cert.moves_src_loop] at h
+    split at h
+    · rename_i hgt
+      have hgt' : fr.val < i.val := (UScalar.lt_equiv _ _).mp hgt
+      obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hi1v := (usub_val hi1).2
+      have e1 : (1#usize : Usize).val = 1 := rfl
+      rw [e1] at hi1v
+      obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨hml, hmo'⟩ := sidx_ok _ _ _ hmo
+      obtain ⟨s1, hs1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hb := back_ok ar hs1
+      have r' := ih i1 s1 r (by omega) h
+      rw [r', hb, hmo']
+      have split_seg : seg ops.val fr.val i.val =
+          seg ops.val fr.val i1.val ++ [ops.val[i1.val]] := by
+        unfold seg
+        rw [show i.val - fr.val = (i1.val - fr.val) + 1 by omega, List.take_succ]
+        congr 1
+        rw [List.getElem?_drop, show fr.val + (i1.val - fr.val) = i1.val by omega,
+          List.getElem?_eq_getElem hml]
+        rfl
+      rw [split_seg, List.foldr_append]
+      rfl
+    · rename_i hgt
+      have : ¬ fr.val < i.val := fun q => hgt ((UScalar.lt_equiv _ _).mpr q)
+      omega
+
 theorem msrc_ok (ar : ArchRel x.a arch) {a b : Usize} {l s : RSrc}
     (h : mach_verify.cert.Fx.msrc x a b l = .ok s) :
     srcAbs s = (absFx x arch).msrc a.val b.val (srcAbs l) := by
-  sorry
+  unfold mach_verify.cert.Fx.msrc mach_verify.cert.moves_src at h
+  dsimp only at h
+  rw [moves_src_loop_ok ar _ b l s rfl h]
+  simp only [BeamcProofs.Ssa.deref_val]
+  rfl
 
 end BeamcProofs.Sim.F0.CertBridge
