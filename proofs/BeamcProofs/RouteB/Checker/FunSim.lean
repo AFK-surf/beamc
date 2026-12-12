@@ -43,16 +43,27 @@ def frameSem (runtime : Runtime World) (target source : FullSsa.Program) : Sem w
 
 variable {runtime : Runtime World} {target source : FullSsa.Program}
 
-theorem srcSteps_fseg {s s' : Frame × Process World} {evs : List Event}
-    (h : (frameSem runtime target source).SrcSteps s evs s') :
-    ∃ n, FSeg runtime source s.1 s.2 n evs s'.1 s'.2 := by
+/-- Induction on `SrcSteps` for any `Sem`, stated with `S` abstract (an `induction` on the
+instance `frameSem …` trips `mkElimApp`: its indices unfold to `Frame × Process`). -/
+theorem srcSteps_rec {S : Sem} {P : S.Src → List S.Ev → S.Src → Prop}
+    (hrefl : ∀ s, P s [] s)
+    (hstep : ∀ {s s' s'' : S.Src} {e es : List S.Ev}, S.srcStep s e s' → P s' es s'' →
+      P s (e ++ es) s'')
+    {s s' : S.Src} {evs : List S.Ev} (h : S.SrcSteps s evs s') : P s evs s' := by
   induction h with
-  | refl s => exact ⟨0, .nil _ _⟩
-  | step hs _ ih =>
-    obtain ⟨n, seg⟩ := ih
-    exact ⟨n + 1, .cons hs seg⟩
+  | refl s => exact hrefl s
+  | step hs _ ih => exact hstep hs ih
 
-theorem srcPlus_fseg {s s' : Frame × Process World} {evs : List Event}
+theorem srcSteps_fseg {s s' : (frameSem runtime target source).Src}
+    {evs : List (frameSem runtime target source).Ev}
+    (h : (frameSem runtime target source).SrcSteps s evs s') :
+    ∃ n, FSeg runtime source s.1 s.2 n evs s'.1 s'.2 :=
+  srcSteps_rec (S := frameSem runtime target source)
+    (P := fun s evs s' => ∃ n, FSeg runtime source s.1 s.2 n evs s'.1 s'.2)
+    (fun _ => ⟨0, .nil _ _⟩) (fun hs ⟨n, seg⟩ => ⟨n + 1, .cons hs seg⟩) h
+
+theorem srcPlus_fseg {s s' : (frameSem runtime target source).Src}
+    {evs : List (frameSem runtime target source).Ev}
     (h : (frameSem runtime target source).SrcPlus s evs s') :
     ∃ n, FSeg runtime source s.1 s.2 (n + 1) evs s'.1 s'.2 := by
   obtain ⟨_, _, _, h1, h2, rfl⟩ := h
