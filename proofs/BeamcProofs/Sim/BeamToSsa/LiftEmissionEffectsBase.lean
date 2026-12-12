@@ -12,13 +12,15 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 abbrev EffectTable := Usize × alloc.vec.Vec BeamcCore.Lift.ssa.lift.Eff × alloc.vec.Vec Usize ×
   alloc.vec.Vec (Option (alloc.vec.Vec (U32 × U32 × Bool))) × alloc.vec.Vec (alloc.vec.Vec U32) ×
-  alloc.vec.Vec U32 × BeamcCore.Lift.ssa.lift.Layout
+  alloc.vec.Vec U32 × BeamcCore.Lift.ssa.lift.Layout × U32
 
 /-- The fields emission only reads: the handler effect table and its base,
 the block starts, the analysed handler stacks at block entry, the block
-parameter registers, the block numbers and the register layout. -/
+parameter registers, the block numbers, the register layout and the
+function's literal base (`lit_base`, set once when the function state is built). -/
 def effectTable (state : FnLift) : EffectTable :=
-  (state.fi.start, state.effs, state.bstart, state.entry_state, state.param_regs, state.ssa_of, state.lay)
+  (state.fi.start, state.effs, state.bstart, state.entry_state, state.param_regs, state.ssa_of, state.lay,
+    state.lit_base)
 
 def Preserves (action : Result α) (table : α → EffectTable) (before : EffectTable) : Prop :=
   ∀ value, action = ok value → table value = before
@@ -81,8 +83,8 @@ def stackLoopFields (out : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.Fun
     (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool))) :
     EffectTable :=
   match out with
-  | (_, _, fi, nx, ny, nf, starts, _, _, effects, entries, _, _, _, numbers, params, _, _, _) =>
-    (fi.start, effects, starts, entries, params, numbers, ⟨nx, ny, nf⟩)
+  | (_, litBase, fi, nx, ny, nf, starts, _, _, effects, entries, _, _, _, numbers, params, _, _, _) =>
+    (fi.start, effects, starts, entries, params, numbers, ⟨nx, ny, nf⟩, litBase)
 
 def flowTable (cursor : α → EffectTable) (done : β → EffectTable) :
     ControlFlow α β → EffectTable
