@@ -823,10 +823,152 @@ theorem rank_ok {i : Usize} {k : U32} (h : mach_verify.cert.Fx.rank x i = .ok k)
 def Ascending (ls : List RLoc) : Prop :=
   ∀ j (h : j + 1 < ls.length), ls[j].id.val < ls[j + 1].id.val
 
+theorem ascending_mono {ls : List RLoc} (asc : Ascending ls) :
+    ∀ b (hb : b < ls.length) a (hab : a < b), (ls[a]'(by omega)).id.val < (ls[b]'hb).id.val := by
+  intro b
+  induction b with
+  | zero => intro hb a ha; omega
+  | succ b ih =>
+    intro hb a ha
+    have step := asc b hb
+    rcases Nat.lt_or_ge a b with hlt | hge
+    · exact Nat.lt_trans (ih (by omega) a hlt) step
+    · have : a = b := by omega
+      subst this; exact step
+
+/-- Every entry before `lo` has an id below `id`. -/
+def BelowAt (ls : List RLoc) (id : U32) (lo : Nat) : Prop :=
+  ∀ k (hk : k < ls.length), k < lo → (ls[k]'hk).id.val < id.val
+
+/-- Every entry from `hi` on has an id at least `id`. -/
+def AboveAt (ls : List RLoc) (id : U32) (hi : Nat) : Prop :=
+  ∀ k (hk : k < ls.length), hi ≤ k → id.val ≤ (ls[k]'hk).id.val
+
+theorem find_loc_loop_ok {ls : Slice RLoc} {id : U32} (asc : Ascending ls.val) :
+    ∀ n (lo hi r : Usize), hi.val - lo.val = n → lo.val ≤ hi.val → hi.val ≤ ls.val.length →
+      BelowAt ls.val id lo.val → AboveAt ls.val id hi.val →
+      mach_verify.cert.find_loc_loop ls id lo hi = .ok r →
+      r.val ≤ ls.val.length ∧ BelowAt ls.val id r.val ∧ AboveAt ls.val id r.val := by
+  intro n
+  induction n using Nat.strong_induction_on with
+  | _ n ih =>
+  intro lo hi r hn hlh hhl blo ahi h
+  rw [mach_verify.cert.find_loc_loop] at h
+  split at h
+  · rename_i hlt
+    have hlt' : lo.val < hi.val := (UScalar.lt_equiv _ _).mp hlt
+    obtain ⟨i, hi', h⟩ := (bind_eq_ok _ _ _).mp h
+    have hiv := (usub_val hi').2
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi1v := udiv_val (by decide) hi1
+    have e2 : (2#usize : Usize).val = 2 := by decide
+    rw [e2] at hi1v
+    obtain ⟨mid, hmid, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hmidv := (uadd_val hmid).1
+    have hmlt : mid.val < hi.val := by omega
+    have hmge : lo.val ≤ mid.val := by omega
+    obtain ⟨le, hle, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hml, hle'⟩ := sidx_ok _ _ _ hle
+    split at h
+    · rename_i hless
+      have hless' : le.id.val < id.val := (UScalar.lt_equiv _ _).mp hless
+      obtain ⟨lo1, hlo1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hlo1v := add1_ok _ _ hlo1
+      refine ih (hi.val - lo1.val) (by omega) lo1 hi r rfl (by omega) hhl ?_ ahi h
+      intro k hk hk1
+      rcases Nat.lt_or_ge k mid.val with hkm | hkm
+      · have := ascending_mono asc mid.val hml k hkm
+        rw [← hle'] at this
+        omega
+      · have : k = mid.val := by omega
+        subst this
+        rw [← hle']; exact hless'
+    · rename_i hless
+      have hless' : id.val ≤ le.id.val := by
+        by_contra hc
+        exact hless ((UScalar.lt_equiv _ _).mpr (by omega))
+      refine ih (mid.val - lo.val) (by omega) lo mid r rfl hmge (by omega) blo ?_ h
+      intro k hk hk1
+      rcases Nat.lt_or_ge mid.val k with hkm | hkm
+      · have := ascending_mono asc k hk mid.val hkm
+        rw [← hle'] at this
+        omega
+      · have : k = mid.val := by omega
+        subst this
+        rw [← hle']; exact hless'
+  · rename_i hlt
+    have hge : ¬ lo.val < hi.val := fun q => hlt ((UScalar.lt_equiv _ _).mpr q)
+    have e := (Result.ok_injective h).symm
+    subst e
+    refine ⟨by omega, blo, ?_⟩
+    intro k hk hk1
+    exact ahi k hk (by omega)
+
 theorem find_loc_ok {ls : Slice RLoc} {id : U32} {o : Option RVLoc} (asc : Ascending ls.val)
     (h : mach_verify.cert.find_loc ls id = .ok o) :
     o.map vlocAbs = findLoc (ls.val.map locAbs) id := by
-  sorry
+  unfold mach_verify.cert.find_loc at h
+  obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hlen : (Slice.len ls).val = ls.val.length := by simp [Slice.len]
+  obtain ⟨rle, blo, ahi⟩ := find_loc_loop_ok asc _ 0#usize (Slice.len ls) r rfl
+    (by simp) (by omega) (fun k hk hk0 => absurd hk0 (by simp)) (fun k hk hk1 => by omega) hr
+  -- `find?` skips the entries before `r`.
+  have skip : (ls.val.map locAbs).find? (fun e => e.id.val == id.val) =
+      ((ls.val.drop r.val).find? (fun e => e.id.val == id.val)).map locAbs := by
+    rw [List.find?_map]
+    rw [← List.take_append_drop r.val ls.val, List.find?_append]
+    have none_take : (ls.val.take r.val).find? ((fun e : LocE => e.id.val == id.val) ∘ locAbs) = none := by
+      rw [List.find?_eq_none]
+      intro e he
+      obtain ⟨k, hk, hke⟩ := List.getElem_of_mem he
+      rw [List.getElem_take] at hke
+      have hk' : k < r.val := by simp at hk; omega
+      have := blo k (by simp at hk; omega) hk'
+      rw [← hke]
+      simp [Function.comp, locAbs]
+      omega
+    rw [none_take, Option.none_or, List.drop_append_of_le_length (by simp; omega)]
+    simp only [List.drop_take_self, List.nil_append]
+    rfl
+  unfold findLoc
+  rw [skip]
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    have hlt' : r.val < ls.val.length := by simpa [Slice.len] using hlt
+    obtain ⟨le, hle, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, hle'⟩ := sidx_ok _ _ _ hle
+    rw [List.drop_eq_getElem_cons hlt', List.find?_cons, ← hle']
+    split at h
+    · rename_i heq
+      have heq' : le.id.val = id.val := by rw [heq]
+      have e := (Result.ok_injective h).symm
+      subst e
+      simp [heq', locAbs]
+    · rename_i hne
+      have hne' : le.id.val ≠ id.val := fun q => hne (UScalar.eq_of_val_eq q)
+      have e := (Result.ok_injective h).symm
+      subst e
+      have rest : (ls.val.drop (r.val + 1)).find? (fun e => e.id.val == id.val) = none := by
+        rw [List.find?_eq_none]
+        intro e he
+        obtain ⟨k, hk, hke⟩ := List.getElem_of_mem he
+        rw [List.getElem_drop] at hke
+        have hk' : r.val + 1 + k < ls.val.length := by simp at hk; omega
+        have m := ascending_mono asc (r.val + 1 + k) hk' r.val (by omega)
+        have a := ahi r.val hlt' (le_refl _)
+        rw [← hle'] at m a
+        rw [← hke]
+        simp
+        omega
+      have hb : (le.id.val == id.val) = false := by simpa using hne'
+      simp [hb, rest]
+  · rename_i hlt
+    have hlt' : ¬ r.val < ls.val.length := by simpa [Slice.len] using hlt
+    have e := (Result.ok_injective h).symm
+    subst e
+    rw [List.drop_eq_nil_of_le (by omega)]
+    rfl
 
 /-- Every certificate row is ascending (from `check_row` on every row, `checkFunc`). -/
 def RowsAscending (x : RFx) : Prop := ∀ r ∈ x.cert.rows.val, Ascending r.loc.val
@@ -834,7 +976,24 @@ def RowsAscending (x : RFx) : Prop := ∀ r ∈ x.cert.rows.val, Ascending r.loc
 theorem loc_ok' (asc : RowsAscending x) {i : Usize} {id : U32} {o : Option RVLoc}
     (h : mach_verify.cert.Fx.loc x i id = .ok o) :
     o.map vlocAbs = (absFx x arch).loc i.val id := by
-  sorry
+  unfold mach_verify.cert.Fx.loc at h
+  obtain ⟨ro, hro, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hrow := row_raw hro
+  unfold Fx.loc
+  rw [← row_ok (arch := arch) hro]
+  cases ro with
+  | none =>
+    have e := (Result.ok_injective h).symm
+    subst e; rfl
+  | some r =>
+    have hmem : r ∈ x.cert.rows.val := by
+      have := hrow.symm
+      exact List.mem_of_getElem? this
+    dsimp only at h
+    have a2 : Ascending (alloc.vec.Vec.deref r.loc).val := by
+      rw [BeamcProofs.Ssa.deref_val]; exact asc r hmem
+    have := find_loc_ok (ls := alloc.vec.Vec.deref r.loc) a2 h
+    simpa [rowAbs] using this
 
 theorem tyIs_iff (fx : Fx) (id : ssa.ValId) (ty : ssa.ValType) :
     fx.tyIs id ty = true ↔ fx.f.val_types.val[id.val]? = some ty := by
