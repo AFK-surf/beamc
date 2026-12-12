@@ -5,6 +5,7 @@ import BeamcProofs.Top.LiftHopF0EntryRow
 emitted on its schedule, so its start is an emission cursor (`LinkedLift.emits_block`). -/
 
 open private LiftedRows from BeamcProofs.Sim.BeamToSsa.LiftProgram
+open private placed_function_member from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
@@ -183,5 +184,66 @@ theorem LinkedLift.entry_compacted {core : ssa.SsaProgram} [ProgOf core] {f : ss
   refine ⟨target, pad, args', final, by rw [← idZero]; exact finalAt, ?_, finalTerm.trans termEq⟩
   rw [finalInstrs, movedInstrs]
   cases header <;> rfl
+
+/-- **A function export of the linked program is a placed function of `core`**, when the external
+exports resolve to no function. -/
+theorem programExt_export_function {core : ssa.SsaProgram} {external : BeamcProofs.Spec.FullMachine.Exports}
+    (outside : ∀ m n a pc, external m n a ≠ .function pc) {input : BeamcProofs.Spec.FullSsa.Program}
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt core external = some input)
+    {m n a pc : Nat} (found : input.exports m n a = .function pc) :
+    ∃ f, f ∈ core.functions.val ∧ f.mod_atom.val = m ∧
+      BeamcProofs.Opt.Extracted.CoreToFullSsa.ModuleFunctionAt core f pc := by
+  unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt at built
+  obtain ⟨code, _, built⟩ := Option.bind_eq_some_iff.mp built
+  cases Option.some.inj built
+  simp only at found
+  split at found
+  · rename_i id _
+    cases hf : BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.findEntry
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.moduleLayout core m) id with
+    | none => rw [hf] at found; cases found
+    | some base =>
+      rw [hf] at found
+      cases found
+      obtain ⟨⟨g, start⟩, placed, resolved⟩ := List.exists_of_findSome?_eq_some hf
+      dsimp only at resolved
+      split at resolved
+      · obtain rfl := Option.some.inj resolved
+        have member := List.mem_filter.mp (placed_function_member placed)
+        have modEq : g.mod_atom.val = m := by simpa using member.2
+        refine ⟨g, member.1, modEq, ?_⟩
+        unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.ModuleFunctionAt
+        rw [modEq]
+        exact placed
+      · cases resolved
+  · exact (outside _ _ _ _ found).elim
+
+/-- `real_linked_lift` for a member of the function table. -/
+theorem real_linked_lift_mem {World : Type} {runtime : BeamcProofs.Spec.Runtime World} {core : ssa.SsaProgram}
+    [ProgOf core] {real : BeamcProofs.Top.LiftHopGeneric.RealLift core} {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram}
+    (setting : BeamcProofs.Top.LiftHopGeneric.Setting runtime core real lifted folded)
+    {f : ssa.SsaFunction} (member : f ∈ core.functions.val) :
+    ∃ lifted : LinkedLift core f, ∃ (entry : U32) (initialized params : FnLift)
+      (args : alloc.vec.Vec ssa.ValId) (before scheduled : FnLift) (total : U32),
+      LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) ∧
+      FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+        (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args) ∧
+      LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before ∧
+      LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
+        ok (LiftLiteral.entryScheduleFields scheduled) ∧
+      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start := by
+  obtain ⟨i, atIndex⟩ := List.mem_iff_getElem?.mp member
+  have inside : i < core.functions.val.length := (List.getElem?_eq_some_iff.mp atIndex).1
+  have bound : i < 2 ^ UScalarTy.Usize.numBits := by
+    have length := core.functions.property
+    rw [Usize.max_def, Usize.numBits_def] at length
+    have := Nat.two_pow_pos UScalarTy.Usize.numBits
+    omega
+  obtain ⟨plan, prepared, _, functionsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
+  obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
+  obtain ⟨pool, newLits, run, _⟩ := rows (UScalar.ofNatCore i bound) f
+    (by rw [UScalar.ofNatCore_val_eq]; exact atIndex)
+  exact linked_lift_entry setting.prog prepared rfl run member
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
