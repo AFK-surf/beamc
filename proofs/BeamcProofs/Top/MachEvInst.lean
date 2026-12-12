@@ -113,6 +113,11 @@ def targetConsts : Target → MachConsts → Prop
   | .LinuxAArch64, c | .MacOSAArch64, c => c.div = some ⟨17, 15, false⟩ ∧ c.fneg = some ⟨none⟩ ∧
       c.logicFlags = false ∧ c.shiftFlags = false
 
+/-- Op `k` of `g` is a call (its successor op is a return point). -/
+def IsCallAt (prog : MachEv.Prog) (g k : Nat) : Prop :=
+  (∃ f n, prog.opAt g k = some (.CallFunc f n)) ∨ (∃ r n, prog.opAt g k = some (.CallInd r n)) ∨
+    (∃ s n, prog.opAt g k = some (.CallRt s n)) ∨ (∃ fr, prog.opAt g k = some (.GrowStack fr))
+
 /-- **The instance of a certified run.** -/
 structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvInst) : Prop where
   arch : i.arch = archOf target
@@ -130,10 +135,12 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
   stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots st.mach g k
   /-- The target's expansion constants (layout ids in `prims` / `syms` are by the encoder). -/
   consts : ∀ g, targetConsts target (i.prog.consts g)
-  /-- Layout, by property (V2): return addresses are distinct across the program (the collector
-  looks a frame's row up by its return address in one program-wide stack map) and none is the
-  boot return address or an x-entry. -/
-  retAddrInj : ∀ g k g' k', i.prog.retAddr g k = i.prog.retAddr g' k' → g = g' ∧ k = k'
+  /-- Layout, by property (V2): the return points (the op after a call) have distinct addresses
+  across the program (the collector looks a frame's row up by its return address in one
+  program-wide stack map; op addresses in general are not distinct, a `Label` has no bytes); no op
+  address is the boot return address or an x-entry (E3-In, lead ruling 12-12 10:50). -/
+  retAddrInj : ∀ g k g' k', IsCallAt i.prog g k → IsCallAt i.prog g' k' →
+    i.prog.retAddr g (k + 1) = i.prog.retAddr g' (k' + 1) → g = g' ∧ k = k'
   retAddrBoot : ∀ g k, i.prog.retAddr g k ≠ i.prog.entryRet
   retAddrNotEntry : ∀ g k, i.prog.funcAt (i.prog.retAddr g (k + 1)) = none
   /-- Layout (V2, for `machSim`'s `TailJmpInd` to `beamc_xret`): the runtime's `beamc_xret` stub
