@@ -51,12 +51,14 @@ theorem Sound.none (ar : Arena) (E : Env) (x : Option FullVal) : Sound ar E NONE
   fun h => absurd rfl h
 
 /-- A symbol producer threading the arena (`f_sym`, `konst_sym`): it only appends, keeps the
-arena well formed, and its symbol of `u` stands for `meaning u`. -/
+arena well formed, and on every arena extending its `base` (where the symbols it reads, such as
+the path environment's, live) its symbol of `u` stands for `meaning u`. -/
 structure Producer (E : Env) (meaning : Nat → Option FullVal) where
+  base : Arena
   run : Arena → Nat → Arena × Nat
   pre : ∀ ar u, ar <+: (run ar u).1
   wf : ∀ ar u, ar.WF → (run ar u).1.WF
-  sound : ∀ ar u, ar.WF → Sound (run ar u).1 E (run ar u).2 (meaning u)
+  sound : ∀ (ar : Arena) u, base <+: ar → ar.WF → Sound (run ar u).1 E (run ar u).2 (meaning u)
 
 /-! ## Interning -/
 
@@ -208,7 +210,7 @@ theorem evalOp_tupleGet (x : FullVal) (k : Nat) :
 
 /-- What a `unary` symbol stands for, given the meaning `g` of the operation on values. -/
 theorem unarySym_sound {op : Nat} {g : FullVal → Option FullVal}
-    (hg : ∀ x, evalOp op x none = g x) {ar : Arena} (wf : ar.WF) (u : Nat)
+    (hg : ∀ x, evalOp op x none = g x) {ar : Arena} (hb : fs.base <+: ar) (wf : ar.WF) (u : Nat)
     (fits : (unarySym fs op ar u).1.length ≤ NONE) :
     (unarySym fs op ar u).1.WF ∧ ar <+: (unarySym fs op ar u).1 ∧
       Sound (unarySym fs op ar u).1 E (unarySym fs op ar u).2 (σF u >>= g) := by
@@ -219,7 +221,7 @@ theorem unarySym_sound {op : Nat} {g : FullVal → Option FullVal}
   · simp only [h, if_true]
     exact ⟨wf1, pre1, Sound.none _ _ _⟩
   · simp only [h, if_false] at fits ⊢
-    obtain ⟨lt, d⟩ := fs.sound ar u wf h
+    obtain ⟨lt, d⟩ := fs.sound ar u hb wf h
     refine ⟨intern_wf_op wf1 lt (Or.inl rfl),
       pre1.trans (intern_prefix _ _), fun _ => ⟨intern_lt _ _, ?_⟩⟩
     rw [denote_intern_op wf1 lt (Or.inl rfl), d]
@@ -227,7 +229,7 @@ theorem unarySym_sound {op : Nat} {g : FullVal → Option FullVal}
     | none => rfl
     | some x => simp only [if_true, hg]; rfl
 
-theorem tupleSym_sound {ar : Arena} (wf : ar.WF) (u k : Nat)
+theorem tupleSym_sound {ar : Arena} (hb : fs.base <+: ar) (wf : ar.WF) (u k : Nat)
     (fits : (tupleSym fs ar u k).1.length ≤ NONE) :
     (tupleSym fs ar u k).1.WF ∧ ar <+: (tupleSym fs ar u k).1 ∧
       Sound (tupleSym fs ar u k).1 E (tupleSym fs ar u k).2 (σF u >>= tupleFieldVal k) := by
@@ -238,7 +240,7 @@ theorem tupleSym_sound {ar : Arena} (wf : ar.WF) (u k : Nat)
   · simp only [h, if_true]
     exact ⟨wf1, pre1, Sound.none _ _ _⟩
   · simp only [h, if_false] at fits ⊢
-    obtain ⟨lt, d⟩ := fs.sound ar u wf h
+    obtain ⟨lt, d⟩ := fs.sound ar u hb wf h
     set ar1 := (fs.run ar u).1
     set i := ar1.intern (.int (k : Int))
     have wf2 : i.1.WF := intern_wf_int wf1 _
@@ -274,13 +276,13 @@ def Built (nodes : List PureNode) (ar0 : Arena) (st : Arena × List Nat) : Prop 
   st.1.WF ∧ ar0 <+: st.1 ∧ ∀ k (hk : k < st.2.length), Sound st.1 E st.2[k] (pureDenote σF nodes k)
 
 theorem leafSym_sound {nodes : List PureNode} {n : Nat} {ar : Arena} {built : List Nat}
-    (wf : ar.WF) (len : built.length = n)
+    (hbase : fs.base <+: ar) (wf : ar.WF) (len : built.length = n)
     (hb : ∀ k (hk : k < built.length), Sound ar E built[k] (pureDenote σF nodes k)) (l : Leaf) :
     (leafSym fs built ar l).1.WF ∧ ar <+: (leafSym fs built ar l).1 ∧
       Sound (leafSym fs built ar l).1 E (leafSym fs built ar l).2
         (leafMeaning (σF := σF) nodes n l) := by
   cases l with
-  | fval u => exact ⟨fs.wf ar u wf, fs.pre ar u, fs.sound ar u wf⟩
+  | fval u => exact ⟨fs.wf ar u wf, fs.pre ar u, fs.sound ar u hbase wf⟩
   | int i =>
     exact ⟨intern_wf_int wf i, intern_prefix _ _,
       fun _ => ⟨intern_lt _ _, denote_intern_int ar i⟩⟩
@@ -324,16 +326,16 @@ theorem pureDenote_eq (nodes : List PureNode) {n : Nat} {p : PureNode} (hp : nod
   rfl
 
 theorem pureStep_built {nodes : List PureNode} {ar0 : Arena} {st : Arena × List Nat}
-    (inv : Built (E := E) (σF := σF) nodes ar0 st) {p : PureNode}
+    (hbase : fs.base <+: ar0) (inv : Built (E := E) (σF := σF) nodes ar0 st) {p : PureNode}
     (hp : nodes[st.2.length]? = some p) :
     Built (E := E) (σF := σF) nodes ar0 (pureStep fs st p) := by
   obtain ⟨wf, pre, hb⟩ := inv
   set n := st.2.length
-  obtain ⟨wfa, prea, sa⟩ := leafSym_sound fs wf rfl hb p.a
+  obtain ⟨wfa, prea, sa⟩ := leafSym_sound fs (hbase.trans pre) wf rfl hb p.a
   have hb' : ∀ k (hk : k < st.2.length),
       Sound (leafSym fs st.2 st.1 p.a).1 E st.2[k] (pureDenote σF nodes k) :=
     fun k hk => (hb k hk).mono prea
-  obtain ⟨wfb, preb, sb⟩ := leafSym_sound fs wfa rfl hb' p.b
+  obtain ⟨wfb, preb, sb⟩ := leafSym_sound fs ((hbase.trans pre).trans prea) wfa rfl hb' p.b
   have old : ∀ ar', (leafSym fs st.2 (leafSym fs st.2 st.1 p.a).1 p.b).1 <+: ar' →
       ∀ k (hk : k < (st.2 ++ [0]).length) (hk' : k < st.2.length),
         Sound ar' E st.2[k] (pureDenote σF nodes k) :=
@@ -452,7 +454,7 @@ theorem pureStep_len (st : Arena × List Nat) (p : PureNode) :
     (pureStep fs st p).2.length = st.2.length + 1 := by
   unfold pureStep; dsimp only; split <;> simp
 
-theorem pureFold_built {nodes : List PureNode} {ar0 : Arena} :
+theorem pureFold_built {nodes : List PureNode} {ar0 : Arena} (hbase : fs.base <+: ar0) :
     ∀ (ps : List PureNode) (st : Arena × List Nat),
       Built (E := E) (σF := σF) nodes ar0 st →
       (∀ j (hj : j < ps.length), nodes[st.2.length + j]? = some ps[j]) →
@@ -463,8 +465,8 @@ theorem pureFold_built {nodes : List PureNode} {ar0 : Arena} :
     have hp : nodes[st.2.length]? = some p := by
       have := hps 0 (by simp)
       simpa using this
-    have inv' := pureStep_built fs inv hp
-    obtain ⟨b, l⟩ := pureFold_built ps (pureStep fs st p) inv' (fun j hj => by
+    have inv' := pureStep_built fs hbase inv hp
+    obtain ⟨b, l⟩ := pureFold_built hbase ps (pureStep fs st p) inv' (fun j hj => by
       rw [pureStep_len]
       have := hps (j + 1) (by simp only [List.length_cons]; omega)
       have e : st.2.length + 1 + j = st.2.length + (j + 1) := by omega
@@ -474,7 +476,8 @@ theorem pureFold_built {nodes : List PureNode} {ar0 : Arena} :
     rw [List.foldl_cons, l, pureStep_len, List.length_cons]
     omega
 
-theorem pureSym_sound {nodes : List PureNode} {ar : Arena} (wf : ar.WF) (n : Nat) :
+theorem pureSym_sound {nodes : List PureNode} {ar : Arena} (hbase : fs.base <+: ar) (wf : ar.WF)
+    (n : Nat) :
     (pureSym fs nodes ar n).1.WF ∧
       Sound (pureSym fs nodes ar n).1 E (pureSym fs nodes ar n).2 (pureDenote σF nodes n) := by
   unfold pureSym
@@ -482,7 +485,7 @@ theorem pureSym_sound {nodes : List PureNode} {ar : Arena} (wf : ar.WF) (n : Nat
   · rename_i hn
     have init : Built (E := E) (σF := σF) nodes ar (ar, []) :=
       ⟨wf, List.prefix_refl _, fun k hk => by simp at hk⟩
-    obtain ⟨⟨wf', _, hb⟩, len⟩ := pureFold_built fs (nodes.take (n + 1)) (ar, []) init
+    obtain ⟨⟨wf', _, hb⟩, len⟩ := pureFold_built fs hbase (nodes.take (n + 1)) (ar, []) init
       (fun j hj => by
         simp only [List.length_take] at hj
         simp only [List.length_nil, Nat.zero_add, List.getElem_take]
@@ -499,25 +502,26 @@ theorem pureSym_sound {nodes : List PureNode} {ar : Arena} (wf : ar.WF) (n : Nat
 /-! ### `instSym_sound` -/
 
 /-- The checker's symbol of `e` denotes `⟦e⟧` (`ValExpr.denote`); the arena stays well formed. -/
-theorem instSym_sound {nodes : List PureNode} {ar : Arena} (wf : ar.WF) (e : ValExpr)
+theorem instSym_sound {nodes : List PureNode} {ar : Arena} (hf : fs.base <+: ar)
+    (hk : ks.base <+: ar) (wf : ar.WF) (e : ValExpr)
     (fits : (instSym fs ks nodes ar e).1.length ≤ NONE) :
     (instSym fs ks nodes ar e).1.WF ∧
       Sound (instSym fs ks nodes ar e).1 E (instSym fs ks nodes ar e).2
         (e.denote ⟨σF, const, nodes⟩) := by
   cases e with
-  | val u => exact ⟨fs.wf ar u wf, fs.sound ar u wf⟩
-  | const u => exact ⟨ks.wf ar u wf, ks.sound ar u wf⟩
+  | val u => exact ⟨fs.wf ar u wf, fs.sound ar u hf wf⟩
+  | const u => exact ⟨ks.wf ar u wf, ks.sound ar u hk wf⟩
   | unboxI64 u =>
-    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_unbox wf u fits; exact ⟨a, c⟩
+    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_unbox hf wf u fits; exact ⟨a, c⟩
   | boxI64 u =>
-    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_box wf u fits; exact ⟨a, c⟩
+    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_box hf wf u fits; exact ⟨a, c⟩
   | unboxF64 u =>
-    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_funbox wf u fits; exact ⟨a, c⟩
+    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_funbox hf wf u fits; exact ⟨a, c⟩
   | boxF64 u =>
-    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_fbox wf u fits; exact ⟨a, c⟩
+    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_fbox hf wf u fits; exact ⟨a, c⟩
   | tupleField u k =>
-    obtain ⟨a, _, c⟩ := tupleSym_sound fs wf u k fits; exact ⟨a, c⟩
-  | pure n => exact pureSym_sound fs wf n
+    obtain ⟨a, _, c⟩ := tupleSym_sound fs hf wf u k fits; exact ⟨a, c⟩
+  | pure n => exact pureSym_sound fs hf wf n
   | matchCtx _ => exact ⟨wf, Sound.none _ _ _⟩
 
 end Inst
@@ -541,17 +545,20 @@ def EqsHoldOn (M : ValExpr → Option FullVal) (σG : Nat → Option FullVal)
 /-- A sound instantiation of expressions with meaning `M` (the checker's `denote`, possibly
 followed by a normaliser). -/
 structure Instantiator (E : Env) (M : ValExpr → Option FullVal) where
+  base : Arena
   run : Arena → ValExpr → Arena × Nat
   pre : ∀ ar e, ar <+: (run ar e).1
-  sound : ∀ ar e, ar.WF → (run ar e).1.length ≤ NONE →
+  sound : ∀ (ar : Arena) e, base <+: ar → ar.WF → (run ar e).1.length ≤ NONE →
     (run ar e).1.WF ∧ Sound (run ar e).1 E (run ar e).2 (M e)
 
 /-- The checker's `denote` as an `Instantiator` for `ValExpr.denote`. -/
 def instOf {σF const : Nat → Option FullVal} (fs : Producer E σF) (ks : Producer E const)
-    (nodes : List PureNode) : Instantiator E (fun e => e.denote ⟨σF, const, nodes⟩) where
+    (nodes : List PureNode) (base : Arena) (hf : fs.base <+: base) (hk : ks.base <+: base) :
+    Instantiator E (fun e => e.denote ⟨σF, const, nodes⟩) where
+  base := base
   run ar e := instSym fs ks nodes ar e
   pre ar e := instSym_pre fs ks nodes ar e
-  sound _ e wf fits := instSym_sound fs ks wf e fits
+  sound _ e hb wf fits := instSym_sound fs ks (hf.trans hb) (hk.trans hb) wf e fits
 
 /-- Instantiating a start contract: one symbol per entry, in order, threading the arena. -/
 def instEqs (P : Arena → ValExpr → Arena × Nat) (ar : Arena) :
@@ -571,18 +578,18 @@ theorem instEqs_pre {M : ValExpr → Option FullVal} (I : Instantiator E M) :
 them to stand for them in the final arena (well formed). -/
 theorem eqs_start {M : ValExpr → Option FullVal} (I : Instantiator E M)
     {σG : Nat → Option FullVal} :
-    ∀ (eqs : List (Nat × ValExpr)) (ar : Arena), ar.WF →
+    ∀ (eqs : List (Nat × ValExpr)) (ar : Arena), I.base <+: ar → ar.WF →
       (instEqs I.run ar eqs).1.length ≤ NONE → EqsHold M σG eqs →
       (instEqs I.run ar eqs).1.WF ∧
         List.Forall₂ (fun (ve : Nat × ValExpr) (vs : Nat × Nat) => vs.1 = ve.1 ∧
           (ve.2.byValue = true → Sound (instEqs I.run ar eqs).1 E vs.2 (σG ve.1)))
           eqs (instEqs I.run ar eqs).2
-  | [], _, wf, _, _ => ⟨wf, List.Forall₂.nil⟩
-  | (v, e) :: rest, ar, wf, fits, hold => by
+  | [], _, _, wf, _, _ => ⟨wf, List.Forall₂.nil⟩
+  | (v, e) :: rest, ar, hb, wf, fits, hold => by
     have fits1 : (I.run ar e).1.length ≤ NONE :=
       Nat.le_trans (instEqs_pre I rest (I.run ar e).1).length_le fits
-    obtain ⟨wf1, s1⟩ := I.sound ar e wf fits1
-    obtain ⟨wf2, rest2⟩ := eqs_start I rest (I.run ar e).1 wf1 fits
+    obtain ⟨wf1, s1⟩ := I.sound ar e hb wf fits1
+    obtain ⟨wf2, rest2⟩ := eqs_start I rest (I.run ar e).1 (hb.trans (I.pre ar e)) wf1 fits
       (fun v' e' h b => hold v' e' (List.mem_cons_of_mem _ h) b)
     refine ⟨wf2, List.Forall₂.cons ⟨rfl, fun b => ?_⟩ rest2⟩
     have hv : σG v = M e := hold v e (by simp) b
