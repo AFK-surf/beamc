@@ -1,4 +1,6 @@
+import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Top.LiftPrimDispatchSites
+import BeamcProofs.Top.LiftHopF0
 
 /-! Narrow first closure (F0 opcode allowlist), C3's sites: `move` (64), `return` (19) and
 `call_ext_only` (78) at a frame placement, as `LiftMixed.LocalStepSite`s built from the production
@@ -17,6 +19,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
 variable {World : Type}
+
 
 /-- A successful `move` (64) dispatch: read the source operand, write its id to the destination,
 no bytecode skipped. -/
@@ -46,11 +49,11 @@ theorem move_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamIn
       | .Continue _ => ok (core.result.Result.Ok 0#usize, writeState)
       | .Break residual =>
         let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Usize (core.convert.FromSame CompileError) residual
+          Usize (core.convert.FromSame beamc_core.CompileError) residual
         ok (err, writeState)
     | .Break residual =>
       let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Usize (core.convert.FromSame CompileError) residual
+        Usize (core.convert.FromSame beamc_core.CompileError) residual
       ok (err, readState)) = _ at run
   obtain ⟨src, srcAt, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨readResult, readState⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -173,5 +176,32 @@ theorem constant_move_step {runtime : Runtime World} {source : LiftGuard.SourceP
     (site.appended_fetch projected unique fits stopAt within dispatch nextAt appended noEdge lowered)
     ⟨site.advance stopAt within dispatch step active nextAt sourcePc rfl
       (by simp [State.advance, State.atPc, State.withRegs, appended]) registers registerWidth handlers⟩
+
+/-- **Named input (Front C, `LiftHopF0.f0_lowered`, with `f0_projects_reference`):** what the
+reference front end lowers each F0 opcode to. Replaced by Front C's lemma when it lands. -/
+def F0Lowered : Prop :=
+  ∀ (ctx : Frontend.Context) (pc : Nat) (ins : beam.BeamInstr) (l : List LiftGuard.SourceInstruction),
+    LiftF0Rows.F0Instr ins → LiftGuard.lowerSource ctx pc ins = some l →
+    (ins.opcode.val ∈ [1, 3, 153] ∧ l = [.reference (.jump (pc + 1))]) ∨
+    (ins.opcode.val = 2 ∧ l = [.reference (.raise .error (.lit (.atom atomFunctionClause)) (.lit .nil))]) ∨
+    (ins.opcode.val = 19 ∧ ins.args.val = [] ∧ l = [.reference (.ret (.reg 0))]) ∨
+    (ins.opcode.val = 64 ∧ ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
+      Frontend.register b = some dst ∧ l = [.reference (.exec .move [src] [dst])]) ∨
+    (ins.opcode.val = 78 ∧ ∃ (n i : U64) (m f : Nat), ins.args.val = [.Unsigned n, .Unsigned i] ∧
+      ctx.import i.val = some (m, f, n.val) ∧
+      l = [.reference (.callExt m f ((List.range n.val).map FullBeam.Src.reg) .tail)])
+
+/-- **An F0 instruction in the `arith` family is a `move`.** -/
+theorem f0_arith_lowered (lowering : F0Lowered) {ctx : Frontend.Context} {pc : Nat}
+    {ins : beam.BeamInstr} {first : LiftGuard.SourceInstruction} {rest : List LiftGuard.SourceInstruction}
+    (f0 : LiftF0Rows.F0Instr ins) (lowered : LiftGuard.lowerSource ctx pc ins = some (first :: rest))
+    (family : LiftHopGeneric.instrFamily first = .arith) :
+    ins.opcode.val = 64 ∧ rest = [] ∧ ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
+      Frontend.register b = some dst ∧ first = .reference (.exec .move [src] [dst]) := by
+  rcases lowering ctx pc ins _ f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ | ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ |
+      ⟨_, n, i, m, f, _, _, shape⟩ <;>
+    obtain ⟨rfl, rfl⟩ := List.cons.inj shape <;>
+    simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
+  exact ⟨op, rfl, a, b, src, dst, args, srcOk, dstOk, rfl⟩
 
 end BeamcProofs.Top.LiftF0Sites
