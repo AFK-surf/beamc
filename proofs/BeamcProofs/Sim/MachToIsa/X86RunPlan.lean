@@ -476,10 +476,16 @@ theorem runningPlan_of {inv : State W → Prop}
       have top' : TopRet mabi dep prog { ms with m := ms.m.adv } :=
         top.keep rfl rfl (labelDep _ _ _ hl)
       have guard' : Guard Arch.x86 mabi prog tbl { ms with m := ms.m.adv } := by
-        intro c hc
-        have none := labelCall _ _ _ hl
-        simp only [MState.adv] at hc
-        rw [none] at hc; cases hc
+        refine ⟨fun c hc => ?_, fun ops' hops' => ?_⟩
+        · have none := labelCall _ _ _ hl
+          simp only [MState.adv] at hc
+          rw [none] at hc; cases hc
+        · have hl' : ops'[ms.m.pc]? = some (.Label l) := by
+            simpa only [Prog.opAt, hops', Option.bind_eq_bind, Option.bind_some] using hl
+          have k := guard.2 ops' hops'
+          show WriteKeptAt mabi ms ops' (nextNonLabel ops' (ms.m.pc + 1))
+          rw [nextNonLabel_label hl']
+          exact k
       exact plan_prefix edge (ih { ms with m := ms.m.adv }
         (by simp only [MState.adv]; omega) running pending frames rel' top'
         (facts.keep rfl rfl (labelDep _ _ _ hl)) (labelStart _ _ _ hl starts)
