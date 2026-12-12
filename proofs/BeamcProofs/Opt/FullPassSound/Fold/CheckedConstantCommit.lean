@@ -17,7 +17,7 @@ inductive CheckedConstantOpcode (f : ssa.SsaFunction) : ssa.ValId → ssa.SsaIns
   | nil (dst : ssa.ValId) : CheckedConstantOpcode f dst (.ConstNil dst)
   | literal (dst : ssa.ValId) (id : U32) : CheckedConstantOpcode f dst (.ConstLiteral dst id)
   | float (dst : ssa.ValId) (bits : U64) : CheckedConstantOpcode f dst (.ConstFloatBits dst bits)
-  | tuple {dst operands stack} : operands.val.length < 2 ^ 32 →
+  | tuple (dst : ssa.ValId) (operands : alloc.vec.Vec ssa.ValId) (stack : Bool) :
       CheckedConstantOpcode f dst (.MakeTuple dst operands stack)
 
 private theorem eval_move_values {reg : RegFile} {args results : List FullVal} {constant : FullVal}
@@ -39,7 +39,6 @@ theorem checked_constant_result {core : ssa.SsaProgram} {returns : Slice (alloc.
     (constant : CheckedConstantOpcode f dst opcode)
     (compiled : CoreToFullSsa.instr f base entry opcode (CoreToFullSsa.programLink core) = some (.prim body))
     (checked : LocalDefinitionFacts f core.literals.deref table.deref returns opcode)
-    (literalFits : ∀ (id : Nat) (elements : alloc.vec.Vec U32), core.literals.val[id]? = some (.Tuple elements) → elements.val.length < 2 ^ 32)
     (reads : body.args.mapM (Operand.read regs) = some args)
     (evaluated : body.op.eval runtime caller process args = .values results next trace) :
     ∃ value, results = [value] ∧ gamma (getP table.val dst) (factValue value) := by
@@ -60,7 +59,7 @@ theorem checked_constant_result {core : ssa.SsaProgram} {returns : Slice (alloc.
     have shapeEq : body = ⟨.move, [.constant value], [slot entry dst], none⟩ := Block.prim.inj shape
     have exactResult := eval_move_values (shapeEq ▸ reads) (shapeEq ▸ evaluated)
     exact ⟨value, exactResult,
-      checked_literal_result checked compiled literalFits reads (exactResult ▸ evaluated)⟩
+      checked_literal_result checked compiled reads (exactResult ▸ evaluated)⟩
   | float bits =>
     change (match f.val_types.val[dst.val]? with
       | some .Term => some (Block.prim ⟨.move, [.constant (.floatBits (UInt64.ofNat bits.val))], [slot entry dst], none⟩)
@@ -72,12 +71,12 @@ theorem checked_constant_result {core : ssa.SsaProgram} {returns : Slice (alloc.
     · cases Option.some.inj compiled
       exact ⟨_, eval_move_values reads evaluated, checked_float_constant_result checked rfl⟩
     · cases compiled
-  | @tuple operands stack fits =>
+  | tuple _ operands stack =>
     cases Option.some.inj compiled
     have valuesEq : results = [.tuple args] := (PrimOutcome.values.inj evaluated).1.symm
     have width := (List.mapM_eq_some_iff_forall₂.mp reads).length_eq
     rw [List.length_map] at width
-    exact ⟨.tuple args, valuesEq, checked_tuple_result checked width.symm fits⟩
+    exact ⟨.tuple args, valuesEq, checked_tuple_result checked width.symm⟩
 
 theorem ScopedFacts.commit_constant
     {core : ssa.SsaProgram} {returns : Slice (alloc.vec.Vec witness.ValFact)}
@@ -99,8 +98,7 @@ theorem ScopedFacts.commit_constant
     (transfer : ReferenceTransfer runtime program before after
       ((verifierDestinations opcode).map (slot code.entry.params.val)))
     (known : ScopedFacts code table.deref before.frame.point.pc before.frame.regs)
-    (checked : LocalDefinitionFacts f core.literals.deref table.deref returns opcode)
-    (literalFits : ∀ (id : Nat) (elements : alloc.vec.Vec U32), core.literals.val[id]? = some (.Tuple elements) → elements.val.length < 2 ^ 32) :
+    (checked : LocalDefinitionFacts f core.literals.deref table.deref returns opcode) :
     ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
   refine known.commit_primitive verified fits rows found lowered current adjacent inModule edge transfer ?_
   intro args results process trace reads evaluated _ index id value destination written
@@ -112,7 +110,7 @@ theorem ScopedFacts.commit_constant
   have compiled := lowered
   rw [link] at compiled
   obtain ⟨actual, one, observed⟩ := checked_constant_result constant compiled checked
-    literalFits reads evaluated
+    reads evaluated
   rw [one] at written
   have equal := List.mem_singleton.mp (List.mem_of_getElem? written)
   rw [FactsCheckProofs.deref_val, equal]

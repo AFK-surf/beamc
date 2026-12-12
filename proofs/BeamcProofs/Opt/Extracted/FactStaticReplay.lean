@@ -22,9 +22,6 @@ structure StaticReplayFunction (f : ssa.SsaFunction) : Prop where
     {op : I64Op} {exit : ssa.BlockId}, f.blocks.val[row]? = some block →
     block.instrs.val[column]? = some (arithmeticInstruction op dst lhs rhs (some exit)) →
     opt.facts.is_term f dst ≠ ok true
-  tupleFits : ∀ {row column : Nat} {block : ssa.SsaBlock} {dst : ssa.ValId}
-    {elements : alloc.vec.Vec ssa.ValId} {needsCheck : Bool}, f.blocks.val[row]? = some block →
-    block.instrs.val[column]? = some (.MakeTuple dst elements needsCheck) → elements.val.length < 2 ^ 32
   noBif : ∀ {row column : Nat} {block : ssa.SsaBlock} {dsts args : alloc.vec.Vec ssa.ValId}
     {intrinsic : ssa.InlineBif} {modAtom funAtom : U32} {fail : Option ssa.BlockId},
     f.blocks.val[row]? = some block →
@@ -35,8 +32,6 @@ structure StaticReplayFunction (f : ssa.SsaFunction) : Prop where
 
 structure StaticReplayProgram (p : ssa.SsaProgram) : Prop where
   functions : ∀ {fi : Usize} {f}, p.functions.val[fi.val]? = some f → StaticReplayFunction f
-  literalFits : ∀ {id : Nat} {elements : alloc.vec.Vec U32},
-    p.literals.val[id]? = some (.Tuple elements) → elements.val.length < 2 ^ 32
 
 theorem StaticReplayProgram.runtimeInputs {p : ssa.SsaProgram} {w : Slice witness.FuncFactsWitness}
     {facts : opt.facts.Facts} {program : Program} (static : StaticReplayProgram p)
@@ -46,9 +41,7 @@ theorem StaticReplayProgram.runtimeInputs {p : ssa.SsaProgram} {w : Slice witnes
   transfers stored := {
     small := (static.functions stored).smallType
     checked := fun atRow atInstruction term _ =>
-      ((static.functions stored).noCheckedTerm atRow atInstruction term).elim
-    tupleFits := (static.functions stored).tupleFits
-    literalFits := static.literalFits }
+      ((static.functions stored).noCheckedTerm atRow atInstruction term).elim }
   builtins stored := by
     intro row column block dsts args intrinsic modAtom funAtom fail dst atRow atInstruction
     exact ((static.functions stored).noBif atRow atInstruction).elim

@@ -535,6 +535,16 @@ pub fn meet(a: ValFact, b: ValFact) -> ValFact {
     }
 }
 
+/// Fact of a tuple with `len` elements: its arity when it fits the `u32` field, else no fact
+/// (`len as u32` would wrap to a wrong arity).
+fn tuple_fact(len: usize) -> ValFact {
+    if len <= u32::MAX as usize {
+        ValFact::Tuple { arity: len as u32 }
+    } else {
+        ValFact::Any
+    }
+}
+
 /// Fact of a literal-pool constant.
 pub fn lit_fact(lits: &[LitNode], lit: u32) -> ValFact {
     let i = lit as usize;
@@ -549,7 +559,7 @@ pub fn lit_fact(lits: &[LitNode], lit: u32) -> ValFact {
             LitNode::Atom(a) => ValFact::Atom { id: *a },
             LitNode::Nil => ValFact::Nil,
             LitNode::FloatBits(_) => ValFact::Float,
-            LitNode::Tuple(es) => ValFact::Tuple { arity: es.len() as u32 },
+            LitNode::Tuple(es) => tuple_fact(es.len()),
             _ => ValFact::Any,
         }
     }
@@ -763,7 +773,7 @@ pub fn transfer(
         SsaInstr::IntRem { lhs, rhs, .. } => out.push(rem_fact(get(vals, *lhs), get(vals, *rhs))),
         SsaInstr::CmpEq { lhs, rhs, .. } => out.push(bool_fact(decide_eq(get(vals, *lhs), get(vals, *rhs)))),
         SsaInstr::CmpLt { lhs, rhs, .. } => out.push(bool_fact(decide_lt(get(vals, *lhs), get(vals, *rhs)))),
-        SsaInstr::MakeTuple { elems, .. } => out.push(ValFact::Tuple { arity: elems.len() as u32 }),
+        SsaInstr::MakeTuple { elems, .. } => out.push(tuple_fact(elems.len())),
         SsaInstr::CallDirect { dsts, callee, .. } => {
             let c = callee.0 as usize;
             let mut k = 0;

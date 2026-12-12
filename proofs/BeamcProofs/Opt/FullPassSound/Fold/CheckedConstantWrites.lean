@@ -90,7 +90,6 @@ theorem checked_literal_result {core : ssa.SsaProgram} {returns : Slice (alloc.v
     (checked : LocalDefinitionFacts f core.literals.deref table.deref returns (.ConstLiteral dst literal))
     (compiled : CoreToFullSsa.instr f base entry (.ConstLiteral dst literal)
       (CoreToFullSsa.programLink core) = some (.prim body))
-    (fits : ∀ (id : Nat) (elements : alloc.vec.Vec U32), core.literals.val[id]? = some (.Tuple elements) → elements.val.length < 2 ^ 32)
     (reads : body.args.mapM (Operand.read reg) = some args)
     (evaluated : body.op.eval runtime caller process args = .values [value] after trace) :
     gamma (getP table.val dst) (factValue value) := by
@@ -105,7 +104,7 @@ theorem checked_literal_result {core : ssa.SsaProgram} {returns : Slice (alloc.v
   intro outputs transfer
   simp only [opt.facts.transfer, bind_eq_ok] at transfer
   obtain ⟨fact, inferred, pushed⟩ := transfer
-  exact ⟨fact, pushed, (reference_literal_fact found inferred (fun elements read => fits _ elements read)).1⟩
+  exact ⟨fact, pushed, (reference_literal_fact found inferred).1⟩
 
 /-- Both decoded representations of a floating constant carry the same
 production Float fact. -/
@@ -123,20 +122,12 @@ theorem checked_tuple_result {f : ssa.SsaFunction} {literals : Slice ssa.LitNode
     {dst : ssa.ValId} {operands : alloc.vec.Vec ssa.ValId} {stack : Bool}
     {values : List FullVal} {table : alloc.vec.Vec witness.ValFact}
     (checked : LocalDefinitionFacts f literals table.deref returns (.MakeTuple dst operands stack))
-    (width : values.length = operands.val.length)
-    (fits : operands.val.length < 2 ^ 32) :
+    (width : values.length = operands.val.length) :
     gamma (getP table.val dst) (factValue (.tuple values)) := by
   refine checked_singleton_result checked rfl ?_
   intro outputs transfer
-  have pushed : alloc.vec.Vec.push (alloc.vec.Vec.new witness.ValFact)
-      (.Tuple (UScalar.cast .U32 operands.len)) = ok outputs := by
-    simpa only [opt.facts.transfer, lift, bind_ok] using transfer
-  refine ⟨_, pushed, ?_⟩
-  change values.length = (UScalar.cast .U32 operands.len).val
-  rw [width]
-  symm
-  exact InterfProofs.cast_u32 operands.len (by
-    change operands.val.length ≤ U32.max
-    scalar_tac)
+  simp only [opt.facts.transfer, bind_eq_ok] at transfer
+  obtain ⟨fact, inferred, pushed⟩ := transfer
+  exact ⟨fact, pushed, (tuple_fact_sound inferred (by rw [alloc.vec.Vec.len_val, width]; try rfl)).1⟩
 
 end BeamcProofs.Opt.FullPassSound.Fold

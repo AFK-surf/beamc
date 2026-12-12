@@ -25907,6 +25907,15 @@ def opt.facts.is_term (f : ssa.SsaFunction) (v : ssa.ValId) : Result Bool := do
     | ssa.ValType.RawHeapPtr => ok false
   else ok false
 
+/-- [beamc_core::opt::facts::tuple_fact]:
+    Source: 'crates/beamc-core/src/opt/facts.rs' -/
+def opt.facts.tuple_fact (len : Std.Usize) : Result witness.ValFact := do
+  let i ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if len <= i
+  then let i1 ← lift (UScalar.cast .U32 len)
+       ok (witness.ValFact.Tuple i1)
+  else ok witness.ValFact.Any
+
 /-- [beamc_core::opt::facts::lit_fact]:
     Source: 'crates/beamc-core/src/opt/facts.rs'
     Visibility: public -/
@@ -25930,8 +25939,7 @@ def opt.facts.lit_fact
     | ssa.LitNode.FloatBits _ => ok witness.ValFact.Float
     | ssa.LitNode.Tuple es =>
       let i2 := alloc.vec.Vec.len es
-      let i3 ← lift (UScalar.cast .U32 i2)
-      ok (witness.ValFact.Tuple i3)
+      opt.facts.tuple_fact i2
     | ssa.LitNode.Cons _ _ => ok witness.ValFact.Any
     | ssa.LitNode.Binary _ _ => ok witness.ValFact.Any
     | ssa.LitNode.Map _ _ => ok witness.ValFact.Any
@@ -26570,8 +26578,8 @@ def opt.facts.transfer
     alloc.vec.Vec.push out vf2
   | ssa.SsaInstr.MakeTuple _ elems _ =>
     let i1 := alloc.vec.Vec.len elems
-    let i2 ← lift (UScalar.cast .U32 i1)
-    alloc.vec.Vec.push out (witness.ValFact.Tuple i2)
+    let vf ← opt.facts.tuple_fact i1
+    alloc.vec.Vec.push out vf
   | ssa.SsaInstr.TupleGet _ _ _ => alloc.vec.Vec.push out witness.ValFact.Any
   | ssa.SsaInstr.MakeCons _ _ _ => alloc.vec.Vec.push out witness.ValFact.Any
   | ssa.SsaInstr.ConsHead _ _ => alloc.vec.Vec.push out witness.ValFact.Any

@@ -79,7 +79,7 @@ private theorem static_replay : UnboxScalar.StaticReplayProgram input where
   functions := by
     intro fi fn stored
     rw [function_at stored]
-    refine ⟨before_verified, source_edges, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨before_verified, source_edges, ?_, ?_, ?_, ?_⟩
     · intro i j block dst value atRow atInstruction
       rcases instruction_at atRow atInstruction with constant | box
       · cases constant
@@ -88,17 +88,10 @@ private theorem static_replay : UnboxScalar.StaticReplayProgram input where
     · intro i j block dst lhs rhs op exit atRow atInstruction
       rcases instruction_at atRow atInstruction with constant | box <;> cases op <;>
         first | cases constant | cases box
-    · intro i j block dst elements needsCheck atRow atInstruction
-      rcases instruction_at atRow atInstruction with constant | box <;> first | cases constant | cases box
     · intro i j block dsts args intrinsic modAtom funAtom fail atRow atInstruction
       rcases instruction_at atRow atInstruction with constant | box <;> first | cases constant | cases box
     · intro i j block dsts args fail atRow atInstruction
       rcases instruction_at atRow atInstruction with constant | box <;> first | cases constant | cases box
-  literalFits := by
-    intro id elements stored
-    have member := List.mem_of_getElem? stored
-    change _ ∈ [] at member
-    cases member
 
 private theorem initial_ranges : FactsWellFormed initialFacts := by
   constructor

@@ -61,7 +61,7 @@ private theorem static_replay : StaticReplayProgram intPhiProg where
       have member := List.mem_of_getElem? stored
       simpa [intPhiProg] using member
     subst f
-    refine ⟨before_verified, source_edges, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨before_verified, source_edges, ?_, ?_, ?_, ?_⟩
     · intro row column block dst n atRow atInstruction
       have shape := only_literal atRow atInstruction
       cases shape
@@ -69,16 +69,10 @@ private theorem static_replay : StaticReplayProgram intPhiProg where
     · intro row column block dst lhs rhs op exit atRow atInstruction
       have shape := only_literal atRow atInstruction
       cases op <;> cases shape
-    · intro row column block dst elements needsCheck atRow atInstruction
-      cases only_literal atRow atInstruction
     · intro row column block dsts args intrinsic modAtom funAtom fail atRow atInstruction
       cases only_literal atRow atInstruction
     · intro row column block dsts args fail atRow atInstruction
       cases only_literal atRow atInstruction
-  literalFits := by
-    intro id elements stored
-    have member := List.mem_of_getElem? stored
-    simp [intPhiProg] at member
 
 private theorem no_bit_or_fix : NoBitOrFix intPhiFn initialFacts 0#usize := by
   constructor

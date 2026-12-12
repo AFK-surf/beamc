@@ -52,12 +52,35 @@ theorem reference_float_literal_table {p : ssa.SsaProgram} {id : U32} {bits : U6
   rw [value] at decoded
   simpa only [CoreToFullSsa.literalTable, Array.size_empty, Nat.zero_add] using decoded
 
+/-- `tuple_fact len` claims the arity `len` exactly when it fits the `u32` field, and no fact
+otherwise; either way it holds of a tuple with `len` members. -/
+theorem tuple_fact_sound {len : Usize} {fact : witness.ValFact} {n : Nat}
+    (produced : opt.facts.tuple_fact len = ok fact) (width : n = len.val) :
+    gamma fact (FactsProofs.V.tuple n) ∧ FactWellFormed fact := by
+  unfold opt.facts.tuple_fact at produced
+  simp only [lift, bind_ok] at produced
+  split at produced
+  · rename_i fits
+    cases Result.ok_injective produced
+    have castVal : ∀ a : U32, (UScalar.cast .Usize a).val = a.val :=
+      fun a => UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have maxVal : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
+      rw [castVal]
+      first | rfl | decide | simp [core.num.U32.MAX, U32.rMax]
+    have bound : len.val < 2 ^ 32 := by
+      have below : len.val ≤ (UScalar.cast .Usize core.num.U32.MAX).val := fits
+      omega
+    refine ⟨?_, trivial⟩
+    change n = (UScalar.cast .U32 len).val
+    rw [width, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by simpa using bound)]
+  · cases Result.ok_injective produced
+    exact ⟨trivial, trivial⟩
+
 private theorem literal_node_fact {core : ssa.SsaProgram} {id : U32} {node : ssa.LitNode}
     {learned : witness.ValFact} {value : FullVal}
     (found : core.literals.val[id.val]? = some node)
     (actual : (CoreToFullSsa.literalTable core)[id.val]? = some (some value))
-    (transfer : opt.facts.lit_fact core.literals.deref id = ok learned)
-    (tupleFits : ∀ elements, node = .Tuple elements → elements.val.length < 2 ^ 32) :
+    (transfer : opt.facts.lit_fact core.literals.deref id = ok learned) :
     gamma learned (factValue value) ∧ FactWellFormed learned := by
   obtain ⟨earlier, interpreted⟩ := lookup_node ((coreLowering% literalNode) core.records.val)
     (base := #[]) found
@@ -116,23 +139,18 @@ private theorem literal_node_fact {core : ssa.SsaProgram} {id : U32} {node : ssa
     change Option.bind (elements.val.mapM fun id : U32 => earlier[id.val]?.join) (fun values => some (FullVal.tuple values)) = some value at lowered
     obtain ⟨members, children, result⟩ := Option.bind_eq_some_iff.mp lowered
     cases Option.some.inj result
-    cases Result.ok_injective transfer
     have sameLength := (List.mapM_eq_some_iff_forall₂.mp children).length_eq
-    change members.length = (UScalar.cast .U32 elements.len).val ∧ True
-    rw [← sameLength, UScalar.cast_val_eq]
-    exact ⟨(Nat.mod_eq_of_lt (tupleFits _ rfl)).symm, trivial⟩
+    exact tuple_fact_sound transfer (by rw [alloc.vec.Vec.len_val, ← sameLength])
 
 /-- A literal read through the real reference table realizes the exact
 fact inferred by the production literal transfer. -/
 theorem reference_literal_fact {core : ssa.SsaProgram} {id : U32} {value : FullVal} {learned : witness.ValFact}
     (actual : (CoreToFullSsa.literalTable core)[id.val]? = some (some value))
-    (transfer : opt.facts.lit_fact core.literals.deref id = ok learned)
-    (tupleFits : ∀ elements, core.literals.val[id.val]? = some (.Tuple elements) → elements.val.length < 2 ^ 32) :
+    (transfer : opt.facts.lit_fact core.literals.deref id = ok learned) :
     gamma learned (factValue value) ∧ FactWellFormed learned := by
   have inTable := Array.getElem?_eq_some_iff.mp actual
   have inside : id.val < core.literals.val.length := by
     simpa only [CoreToFullSsa.literalTable_size] using inTable.1
   exact literal_node_fact (List.getElem?_eq_getElem inside) actual transfer
-    (fun _ same => tupleFits _ (by simp only [List.getElem?_eq_getElem inside, same]))
 
 end BeamcProofs.Opt.FullPassSound.Fold

@@ -290,7 +290,7 @@ theorem ScopedNumericFacts.commit_constant
           · exact .of_non_integer_slot (by intro h; cases h) (by intro h; cases h)
           · cases compiled
           · cases compiled
-      | @tuple operands stack _ =>
+      | tuple _ operands stack =>
         cases Option.some.inj compiled
         have exactResult : results = [.tuple args] := (PrimOutcome.values.inj evaluated).1.symm
         rw [exactResult] at atValue
@@ -800,7 +800,7 @@ theorem ScopedNumericFacts.commit_checked_instruction
   | ConstNil dst => exact fun {_ _} => useConstant dst (.nil dst)
   | ConstLiteral dst id => exact fun {_ _} => useConstant dst (.literal dst id)
   | ConstFloatBits dst bits => exact fun {_ _} => useConstant dst (.float dst bits)
-  | MakeTuple dst operands stack => exact fun {_ _} => useConstant dst (.tuple (domain.tupleFits site.atRow found))
+  | MakeTuple dst operands stack => exact fun {_ _} => useConstant dst (.tuple dst operands stack)
   | BoxI64 dst src => exact fun {_ _} => useConversion dst src .box
   | UnboxI64 dst src fail => exact fun {_ _} => useConversion dst src (.unbox fail)
   | Add dst lhs rhs exit => exact fun {_ _} => useNumeric (.arithmetic .add dst lhs rhs exit)

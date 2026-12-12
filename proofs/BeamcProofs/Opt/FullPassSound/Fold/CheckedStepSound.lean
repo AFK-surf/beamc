@@ -221,7 +221,7 @@ theorem ScopedFacts.commit_checked_instruction
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
     obtain ⟨body, rfl⟩ := lowered_checked_constant_is_primitive kind lowered
     exact fun {_ _} scope read => known.commit_constant verified fits rows found kind lowered link current adjacent
-      inModule edge transfer checked (fun _ _ atLiteral => domain.literalFits atLiteral) scope read
+      inModule edge transfer checked scope read
   have useNumeric (kind : CheckedNumericOpcode opcode) :
       ScopedFacts code table.deref after.frame.point.pc after.frame.regs := by
     obtain ⟨body, rfl⟩ := lowered_checked_numeric_is_primitive kind lowered
@@ -256,7 +256,7 @@ theorem ScopedFacts.commit_checked_instruction
   | ConstNil dst => exact fun {_ _} => useConstant dst (.nil dst)
   | ConstLiteral dst id => exact fun {_ _} => useConstant dst (.literal dst id)
   | ConstFloatBits dst bits => exact fun {_ _} => useConstant dst (.float dst bits)
-  | MakeTuple dst operands stack => exact fun {_ _} => useConstant dst (.tuple (domain.tupleFits site.atRow found))
+  | MakeTuple dst operands stack => exact fun {_ _} => useConstant dst (.tuple dst operands stack)
   | BoxI64 dst src => exact fun {_ _} => useConversion dst src .box
   | UnboxI64 dst src fail => exact fun {_ _} => useConversion dst src (.unbox fail)
   | Add dst lhs rhs exit => exact fun {_ _} => useNumeric (.arithmetic .add dst lhs rhs exit)

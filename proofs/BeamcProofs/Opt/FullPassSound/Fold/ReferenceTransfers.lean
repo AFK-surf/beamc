@@ -233,8 +233,6 @@ theorem reference_transfer_literal {input : ssa.SsaProgram} {id : U32} {learned 
     (atInstruction : block.instrs.val[index]? = some (.ConstLiteral dst id))
     (link : code.link = CoreToFullSsa.programLink input)
     (transfer : opt.facts.lit_fact input.literals.deref id = ok learned)
-    (tupleFits : ∀ elements, input.literals.val[id.val]? = some (.Tuple elements) →
-      elements.val.length < 2 ^ 32)
     (realized : ReferenceSlotValues code runtime fi fi.val dst.val value) :
     gamma learned (factValue value) := by
   obtain ⟨actual, _, lowered⟩ := code.instruction_at atRow atInstruction
@@ -263,7 +261,7 @@ theorem reference_transfer_literal {input : ssa.SsaProgram} {id : U32} {learned 
         rw [loaded]
         rfl
       have same := reference_constant_write (BeamcProofs.Opt.Preserve.VerifiedFacts.of_verify verified) fits atRow atInstruction List.mem_cons_self compiled realized
-      exact same.symm ▸ (reference_literal_fact lookup transfer tupleFits).1
+      exact same.symm ▸ (reference_literal_fact lookup transfer).1
 
 private theorem comparison_fact_value (equality boxed : Bool) (x y : Int64)
     {before : State World} {value : FullVal} {process : Process World} {trace : Trace}

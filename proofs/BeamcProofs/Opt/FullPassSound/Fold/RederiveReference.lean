@@ -28,11 +28,6 @@ structure ReferenceTransferInput (code : ReferenceFunctionCode program f base)
     opt.facts.is_term f dst = ok true →
     ReferenceSlotValues code runtime fi fi.val dst.val value →
     ∃ z, factValue value = .int z ∧ fixMin ≤ z ∧ z ≤ fixMax
-  tupleFits : ∀ {row column : Nat} {block : ssa.SsaBlock} {dst : ssa.ValId}
-    {elements : alloc.vec.Vec ssa.ValId} {needsCheck : Bool}, f.blocks.val[row]? = some block →
-    block.instrs.val[column]? = some (.MakeTuple dst elements needsCheck) → elements.val.length < 2 ^ 32
-  literalFits : ∀ {id : Nat} {elements : alloc.vec.Vec U32}, p.literals.val[id]? = some (.Tuple elements) →
-    elements.val.length < 2 ^ 32
 
 /-- Only the fact tables reached by the original production scan are
 tested for the boxed-float representation condition. -/
@@ -287,18 +282,14 @@ private theorem reference_instruction_transfer {initial : opt.facts.Facts}
     simp only [opt.facts.transfer, bind_eq_ok] at run
     obtain ⟨fact, learned, stored⟩ := run
     exact @singleton_transfer_facts _ fi dst fact definitions out defines stored (fun _ seen =>
-      reference_transfer_literal checked fit atRow atInstruction link learned (fun _ found => valid.literalFits found) seen)
+      reference_transfer_literal checked fit atRow atInstruction link learned seen)
   | MakeTuple dst elements needsCheck =>
-    simp only [opt.facts.transfer, lift, bind_ok] at run
-    refine @singleton_transfer_facts _ fi dst _ definitions out defines run ?_
+    simp only [opt.facts.transfer, bind_eq_ok] at run
+    obtain ⟨fact, learned, stored⟩ := run
+    refine @singleton_transfer_facts _ fi dst fact definitions out defines stored ?_
     intro value seen
     rw [reference_transfer_make_tuple checked fit atRow atInstruction seen]
-    change elements.val.length = (UScalar.cast .U32 elements.len).val
-    have fits := valid.tupleFits atRow atInstruction
-    symm
-    exact InterfProofs.cast_u32 elements.len (by
-      change elements.val.length ≤ U32.max
-      scalar_tac)
+    exact (tuple_fact_sound learned (by rw [alloc.vec.Vec.len_val]; try rfl)).1
   | BoxI64 dst src =>
     exact @transfer_box_i64 _ fi _ _ _ _ _ _ _ _ defines run (fun read seen =>
       reference_transfer_box_i64 checked fit edgeFit atRow atInstruction known atFacts read seen)
