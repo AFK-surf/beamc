@@ -3099,6 +3099,27 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       FrameSite core { s.advance.frame with handlers :=
         ⟨slot, target, if isCatch then .catchHandler else .tryHandler⟩ :: s.frame.handlers } t.frame →
       LocalStepSite runtime source program s t site
+  /-- One primitive without a fail label that returns inside a handler: as `fallibleValues`, but
+  the target row is the `caughtPrimitive` row that a primitive with an exception edge lowers to. A
+  successful caught primitive leaves the handlers as they were. -/
+  | caughtValues {op : Prim} {src : List FullBeam.Src} {dsts : List Nat}
+      {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive}
+      {operands : List FullSsa.Operand} {writes : List Nat} {handler : LiftSsaExt.ExceptionTarget}
+      {args results : List FullVal} {left right : Trace}
+      {beamProcess ssaProcess : Process World} {sourceRegs targetRegs : RegFile} :
+      source.fetch s.frame.point = some (.reference (.exec op src dsts none)) →
+      src.mapM (FullBeam.Src.read s.frame.regs) = some args →
+      op.eval runtime s.currentModule s.process args = .values results beamProcess left →
+      s.frame.regs.writeMany dsts results = some sourceRegs →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point = some (.caughtPrimitive top operands writes handler) →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
+      top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right →
+      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
+      FullSsa.bindResults ready.frame.regs writes results = some targetRegs →
+      FrameSite core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame →
+      LocalStepSite runtime source program s t site
 
 /-- A primitive row (reference or extended, any failure continuation) that returns values
 writes them and advances. -/
@@ -3131,6 +3152,31 @@ private theorem primitive_values_step {runtime : Runtime World} {program : LiftS
         | .failed exception process events => TracedStep.prepend events _) = _
     simp only [read, evaluated, bound]
     rfl
+
+/-- A caught primitive that returns values writes them and advances; its handler stays unused. -/
+private theorem caught_values_step {runtime : Runtime World} {program : LiftSsaExt.Program}
+    {t : State World} {args : List FullSsa.Operand} {values : List FullVal} {op : LiftSsaExt.Primitive}
+    {writes : List Nat} {handler : LiftSsaExt.ExceptionTarget} {result : List FullVal} {regs : RegFile}
+    {process : Process World} {events : Trace}
+    (fetched : program.fetch t.frame.point = some (.caughtPrimitive op args writes handler))
+    (read : args.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (evaluated : op.eval runtime t.currentModule t.process values = .values result process events)
+    (bound : FullSsa.bindResults t.frame.regs writes result = some regs) :
+    LiftSsaExt.step runtime program t = .next events ({ t with process }.advance.withRegs regs) := by
+  rw [LiftSsaExt.step_of_fetch runtime program t fetched]
+  -- `LiftSsaExt.execPrimitive` is private: state its unfolding and let `show` check it.
+  show (match args.mapM (FullSsa.Operand.read t.frame.regs) with
+    | none => TracedStep.stuck
+    | some values =>
+      match op.eval runtime t.currentModule t.process values with
+      | .malformed => .stuck
+      | .values defs process events =>
+        match FullSsa.bindResults t.frame.regs writes defs with
+        | none => .stuck
+        | some regs => .next events { t.advance.withRegs regs with process }
+      | .failed exception process events => TracedStep.prepend events _) = _
+  simp only [read, evaluated, bound]
+  rfl
 
 theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
@@ -3312,6 +3358,26 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     cases step
     exact ⟨[], t, .ordinary (.next ran (.refl _)) (.refl _) rfl, .erased ⟨⟨_, sourceAt⟩, rfl⟩,
       ⟨.inl next, agreement.saved, agreement.process⟩, trivial⟩
+  | @caughtValues op src dsts ready events top operands writes handler args results left right
+      beamProcess ssaProcess sourceRegs targetRegs sourceAt sourceRead sourceEval sourceWrite setup
+      targetAt targetRead targetEval observe processes bound destination =>
+    have beamRun : LiftGuard.sourceStep runtime source s =
+        .next left { s.advance.withRegs sourceRegs with process := beamProcess } := by
+      rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+      simp only [FullBeam.exec, sourceRead, sourceEval, sourceWrite]
+    have ssaRun : LiftSsaExt.step runtime program ready =
+        .next right ({ ready with process := ssaProcess }.advance.withRegs targetRegs) :=
+      caught_values_step targetAt targetRead targetEval bound
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+    refine ⟨events ++ right, _, .ordinary
+      (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
+      (by simpa only [List.append_nil] using setup.steps.append (Steps.next ssaRun (.refl _)))
+      (by rw [eraseRuntimeEvents_append, setup.silent, List.nil_append]; exact observe),
+      .emitted (.before setup.steps setup.silent (.single ssaRun)), ⟨.inl destination, ?_, processes⟩,
+      trivial⟩
+    change List.Forall₂ _ s.stack ready.stack
+    rw [setup.stack]
+    exact agreement.saved
 
 
 /-- A raise can first materialize its reason, then use a current
