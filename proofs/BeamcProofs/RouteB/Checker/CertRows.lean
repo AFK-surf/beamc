@@ -258,4 +258,103 @@ theorem termBlockExt_row {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Va
     obtain ⟨targets, calls⟩ := termExt_row ht pc
     exact ⟨targets, calls⟩
 
+/-- **The targets of a lowered primitive row**: the next row, its failure continuation (a block
+start) or its handler landing; no calls. -/
+theorem primitiveBlock_row {f : ssa.SsaFunction} {base pc : Nat} {op : ExtPrim}
+    {args : List Operand} {writes : List Nat} {raw : Option ssa.BlockId} {lowered : Option Nat}
+    (failureIn : ∀ t, lowered = some t → BlockStart f base t) :
+    (∀ x ∈ localTargets pc (primitiveBlock f base op args writes raw lowered), InFunc f base pc x) ∧
+      callTargets (primitiveBlock f base op args writes raw lowered) = [] := by
+  unfold primitiveBlock
+  split
+  · rename_i handler caught
+    obtain ⟨e, -, he⟩ := Option.bind_eq_some_iff.mp caught
+    obtain ⟨blk, hb, hpc⟩ := exceptionTarget_in_func he
+    refine ⟨fun x hx => ?_, rfl⟩
+    simp only [localTargets, ExtBlock.targets, List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with rfl | rfl
+    · exact .inl rfl
+    · exact .inr ⟨_, blk, hb, hpc⟩
+  · unfold lowerPrimitive
+    split
+    all_goals
+      refine ⟨fun x hx => ?_, rfl⟩
+      simp only [localTargets, termTargets, ExtBlock.targets, List.mem_cons, Option.mem_toList,
+        Option.mem_def, List.not_mem_nil] at hx
+      try exact hx.elim (fun e => .inl e) (fun e => .inr (failureIn _ e))
+
+/-- **The targets of a lowered instruction row**: the next row or a block start, and link
+entries of the caller's module for its local calls. -/
+theorem instrExt_row {names : List String} {f : ssa.SsaFunction} {base pc : Nat}
+    {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {i : ssa.SsaInstr} {row : Block}
+    (resumeIn : ∀ r, resume = some r → BlockStart f base r.target)
+    (h : instrExt names f base entry i link resume = some row) :
+    (∀ x ∈ localTargets pc row, InFunc f base pc x) ∧
+      ∀ x ∈ callTargets row, CalleeEntry link f.mod_atom.val x := by
+  have h0 := h
+  have extCase : ∀ body, row = .ext body → ∀ x ∈ localTargets pc row, InFunc f base pc x := by
+    rintro body rfl x hx
+    exact instrExt_ext_targets resumeIn h0 x hx
+  unfold instrExt at h
+  split at h
+  · rename_i ordinary e _
+    simp only [Option.bind_eq_bind] at h
+    obtain ⟨r, hr, h⟩ := Option.bind_eq_some_iff.mp h
+    split at h
+    · rename_i call
+      obtain ⟨handler, -, h⟩ := Option.bind_eq_some_iff.mp h
+      simp only [Option.pure_def, Option.some.injEq] at h
+      subst h
+      exact ⟨extCase _ rfl, fun x hx => instr_calls hr x hx⟩
+    · cases h
+  · split at h
+    · rename_i body found
+      cases Option.some.inj h
+      exact primitiveBlock_row (fun t ht => instr_prim_failBlock_in_func found ht) |>.imp id
+        (fun calls x hx => by rw [calls] at hx; cases hx)
+    · rename_i notPrim found
+      cases Option.some.inj h
+      cases row with
+      | prim body => exact (notPrim body rfl).elim
+      | ext body => exact (instr_not_ext found).elim
+      | control t =>
+        refine ⟨fun x hx => ?_, instr_calls found⟩
+        obtain ⟨-, info⟩ := CoreToFullSsa.instr_control_info found
+        simp only [localTargets] at hx
+        rcases info with ⟨c, rfl, -⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ |
+            ⟨_, _, _, _, -, rfl⟩ | ⟨_, _, _, -, rfl⟩ | ⟨_, _, _, _, -, rfl⟩ <;>
+          simp only [termTargets, modeNext, List.mem_cons, List.not_mem_nil, or_false] at hx <;>
+          exact .inl hx
+    · split at h
+      all_goals (try dsimp only at h)
+      all_goals (repeat' split at h)
+      all_goals first
+        | (cases h; done)
+        | (simp only [Option.some.injEq] at h
+           subst h
+           exact ⟨extCase _ rfl, fun x hx => by simp [callTargets] at hx⟩)
+        | (simp only [Option.some.injEq] at h
+           subst h
+           refine ⟨fun x hx => ?_, fun x hx => by simp [callTargets] at hx⟩
+           simp only [localTargets, Option.toList_none, List.mem_cons, List.not_mem_nil,
+             or_false] at hx
+           exact .inl hx)
+        | (simp only [Option.map_eq_some_iff] at h
+           obtain ⟨next, -, rfl⟩ := h
+           exact ⟨extCase _ rfl, fun x hx => by simp [callTargets] at hx⟩)
+        | (simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+             Option.some.injEq] at h
+           first
+             | (obtain ⟨_, _, _, _, rfl⟩ := h
+                exact ⟨extCase _ rfl, fun x hx => by simp [callTargets] at hx⟩)
+             | (obtain ⟨_, _, _, _, failure, hfail, rfl⟩ := h
+                exact (primitiveBlock_row (fun t ht => continuation_in_func hfail ht)).imp id
+                  (fun c x hx => by rw [c] at hx; cases hx))
+             | (obtain ⟨_, _, failure, hfail, rfl⟩ := h
+                exact (primitiveBlock_row (fun t ht => continuation_in_func hfail ht)).imp id
+                  (fun c x hx => by rw [c] at hx; cases hx))
+             | (obtain ⟨_, _, _, failure, hfail, rfl⟩ := h
+                exact (primitiveBlock_row (fun t ht => continuation_in_func hfail ht)).imp id
+                  (fun c x hx => by rw [c] at hx; cases hx)))
+
 end BeamcProofs.Opt.Extracted.CoreToFullSsa
