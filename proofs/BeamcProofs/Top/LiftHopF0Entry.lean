@@ -3,6 +3,8 @@ import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 /-! **`ENTRY-AGREE-F0` building blocks (Front C, G2b).** Every numbered block of a linked lift is
 emitted on its schedule, so its start is an emission cursor (`LinkedLift.emits_block`). -/
 
+open private LiftedRows from BeamcProofs.Sim.BeamToSsa.LiftProgram
+
 namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
@@ -53,5 +55,24 @@ theorem LinkedLift.emits_block {core : ssa.SsaProgram} [ProgOf core] {f : ssa.Ss
   obtain ⟨start, finish, started, steps, last⟩ := LiftLiteral.block_start_emission run
   exact ⟨blockIn, start, pre, started,
     ⟨next, blockIn, blockOut, start, finish, pre, run, nextEq, post, started, .refl, steps, last⟩⟩
+
+/-- **A function of a real lifter output has a linked lift.** -/
+theorem real_linked_lift {World : Type} {runtime : Spec.FullMachine.Runtime World} {core : ssa.SsaProgram}
+    [ProgOf core] {real : BeamcProofs.Top.LiftHopGeneric.RealLift core} {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram}
+    (setting : BeamcProofs.Top.LiftHopGeneric.Setting runtime core real lifted folded)
+    {id : ssa.FuncId} {f : ssa.SsaFunction} (row : core.functions.val[id.val]? = some f) :
+    Nonempty (LinkedLift core f) := by
+  obtain ⟨plan, prepared, _, functionsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
+  obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
+  have idxRow : core.functions.val[(UScalar.cast .Usize id).val]? = some f := by
+    rw [BeamcProofs.Ssa.cast_usize]; exact row
+  obtain ⟨pool, newLits, run, _⟩ := rows _ f idxRow
+  have castBack : UScalar.cast .U32 (UScalar.cast .Usize id) = id := by
+    apply UScalar.eq_of_val_eq
+    rw [UScalar.cast_val_eq, BeamcProofs.Ssa.cast_usize]
+    exact Nat.mod_eq_of_lt id.hBounds
+  rw [castBack] at run
+  exact linked_lift setting.prog prepared rfl run (List.mem_of_getElem? row)
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
