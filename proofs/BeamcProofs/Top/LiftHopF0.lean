@@ -25,6 +25,13 @@ fragment. -/
 def F0Only {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
   ∀ m ∈ real.beam.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins
 
+/-- **No `apply` fallback (E1, C3 ruling 12-12).** The linked lifted program of the real output
+has no `callApply` row: every `call_ext_only` resolves at link time to a local export or a builtin.
+The narrow certified build refuses, fail-closed, a program with an `Apply` resolution. -/
+def F0NoApply {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
+  ∀ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted →
+    ∀ point modOp funOp operands mode, ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode
+
 /-- **`F0Only` at a placement (G3b, Front C).** Under the allowlist, the bytecode instruction at
 any frame placement of the real program is in the F0 fragment (the placement's module is one of
 `real.beam`'s). -/
