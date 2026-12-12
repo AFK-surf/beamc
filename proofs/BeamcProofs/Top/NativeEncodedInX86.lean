@@ -143,6 +143,17 @@ theorem callInd_rule (r : Std.U8) (sp : Std.U32) :
     (∀ l, mach.MachOp.CallInd r sp ≠ .Label l) ∧ NotRuleOp (.CallInd r sp) := by
   simp [NotRuleOp]
 
+/-- **Every op is in one of `EncodedInX86`'s clauses** (or E4's): a local straight data op
+(`EffectOp`, `X86LocalLayout.straight` when it has a `MachStep`; one without a `MachStep` has no
+Mach step to simulate), an env op (`X86EnvLayout`), a label or local branch (`X86LocalLayout`),
+a `SiteOp` (site clause and step length), or a runtime-call site (`CallRt` / `GrowStack`, E4's
+`rtCallAt` / `growAt`). -/
+theorem op_partition (op : mach.MachOp) :
+    EffectOp op ∨ EnvEffectOp op ∨ (∃ l, op = .Label l) ∨ (∃ l, op = .Jmp l) ∨
+      (∃ c l, op = .Jcc c l) ∨ SiteOp op ∨ (∃ s n, op = .CallRt s n) ∨
+      ∃ fr, op = .GrowStack fr := by
+  cases op <;> simp [EffectOp, EnvEffectOp, SiteOp]
+
 /-- **`ENC-IN-X86`, assembled.** -/
 theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets}
