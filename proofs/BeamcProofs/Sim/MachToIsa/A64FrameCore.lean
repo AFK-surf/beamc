@@ -5,6 +5,7 @@ the `SP` adjustment, the `STP`/`LDP` pair forms (`ExecA64.pair`) and the saved-C
 -/
 import BeamcProofs.Sim.MachToIsa.A64BlockSym
 import BeamcProofs.Sim.MachToIsa.SpillReadWrite
+import BeamcProofs.Sim.MachToIsa.A64Falls
 
 open Aeneas Aeneas.Std Result
 
@@ -47,23 +48,25 @@ theorem loadSeq_append (m : Memory) (sp : BitVec 64) :
 /-- Words that, run from any state at their address, store the registers `rs` at the slots
 `sp + off + 8k` and change nothing else. -/
 def StoresRun (ws : List (BitVec 32)) (off : Nat) (rs : List Nat) : Prop :=
-  ∀ code (s : A64St), CodeAt code s.pc ws →
+  (∀ w ∈ ws, A64Falls w) ∧ ∀ code (s : A64St), CodeAt code s.pc ws →
     Star (a64LTS code) s []
       { s with pc := s.pc + 4 * ws.length, mem := storeSeq s.mem s.sp off (rs.map s.x) }
 
 /-- Words that, run from any state at their address, load the registers `rs` from the slots
 `sp + off + 8k` and change nothing else. -/
 def LoadsRun (ws : List (BitVec 32)) (off : Nat) (rs : List Nat) : Prop :=
-  ∀ code (s : A64St), CodeAt code s.pc ws →
+  (∀ w ∈ ws, A64Falls w) ∧ ∀ code (s : A64St), CodeAt code s.pc ws →
     Star (a64LTS code) s []
       { s with pc := s.pc + 4 * ws.length, x := loadSeq s.x s.mem s.sp off rs }
 
 theorem storesRun_nil (off : Nat) : StoresRun [] off [] := by
+  refine ⟨by simp, ?_⟩
   intro code s _
   simp only [List.length_nil, Nat.mul_zero, Nat.add_zero, List.map_nil, storeSeq]
   exact Star.refl _
 
 theorem loadsRun_nil (off : Nat) : LoadsRun [] off [] := by
+  refine ⟨by simp, ?_⟩
   intro code s _
   simp only [List.length_nil, Nat.mul_zero, Nat.add_zero, loadSeq]
   exact Star.refl _
@@ -71,11 +74,12 @@ theorem loadsRun_nil (off : Nat) : LoadsRun [] off [] := by
 theorem storesRun_append {ws1 ws2 : List (BitVec 32)} {off : Nat} {rs1 rs2 : List Nat}
     (h1 : StoresRun ws1 off rs1) (h2 : StoresRun ws2 (off + 8 * rs1.length) rs2) :
     StoresRun (ws1 ++ ws2) off (rs1 ++ rs2) := by
+  refine ⟨a64Falls_append h1.1 h2.1, ?_⟩
   intro code s hc
   obtain ⟨hc1, hc2⟩ := codeAt_append hc
-  have r1 := h1 code s hc1
+  have r1 := h1.2 code s hc1
   let s1 : A64St := { s with pc := s.pc + 4 * ws1.length, mem := storeSeq s.mem s.sp off (rs1.map s.x) }
-  have r2 := h2 code s1 hc2
+  have r2 := h2.2 code s1 hc2
   suffices e :
       ({ s with pc := s.pc + 4 * (ws1 ++ ws2).length,
                 mem := storeSeq s.mem s.sp off ((rs1 ++ rs2).map s.x) } : A64St) =
@@ -88,11 +92,12 @@ theorem storesRun_append {ws1 ws2 : List (BitVec 32)} {off : Nat} {rs1 rs2 : Lis
 theorem loadsRun_append {ws1 ws2 : List (BitVec 32)} {off : Nat} {rs1 rs2 : List Nat}
     (h1 : LoadsRun ws1 off rs1) (h2 : LoadsRun ws2 (off + 8 * rs1.length) rs2) :
     LoadsRun (ws1 ++ ws2) off (rs1 ++ rs2) := by
+  refine ⟨a64Falls_append h1.1 h2.1, ?_⟩
   intro code s hc
   obtain ⟨hc1, hc2⟩ := codeAt_append hc
-  have r1 := h1 code s hc1
+  have r1 := h1.2 code s hc1
   let s1 : A64St := { s with pc := s.pc + 4 * ws1.length, x := loadSeq s.x s.mem s.sp off rs1 }
-  have r2 := h2 code s1 hc2
+  have r2 := h2.2 code s1 hc2
   suffices e :
       ({ s with pc := s.pc + 4 * (ws1 ++ ws2).length,
                 x := loadSeq s.x s.mem s.sp off (rs1 ++ rs2) } : A64St) =
@@ -120,6 +125,7 @@ theorem scaled_addr (sp : BitVec 64) (off : Nat) (h8 : off % 8 = 0) (h : off < 3
 theorem str_one {w : BitVec 32} {r off : Nat} (hr : r < 31) (h8 : off % 8 = 0) (h : off < 32768)
     (hd : decodeA64 w = some (.ldStImm false false (BitVec.ofNat 5 r) 31
       (BitVec.ofNat 12 (off / 8)))) : StoresRun [w] off [r] := by
+  refine ⟨a64Falls_cons (a64Falls_ldStImm hd) (by simp), ?_⟩
   intro code s hc
   have he := ExecA64.ldStImm (s := s) (load := false) (rt := BitVec.ofNat 5 r) (rn := 31)
     (off := BitVec.ofNat 12 (off / 8))
@@ -133,6 +139,7 @@ theorem str_one {w : BitVec 32} {r off : Nat} (hr : r < 31) (h8 : off % 8 = 0) (
 theorem ldr_one {w : BitVec 32} {r off : Nat} (hr : r < 31) (h8 : off % 8 = 0) (h : off < 32768)
     (hd : decodeA64 w = some (.ldStImm true false (BitVec.ofNat 5 r) 31
       (BitVec.ofNat 12 (off / 8)))) : LoadsRun [w] off [r] := by
+  refine ⟨a64Falls_cons (a64Falls_ldStImm hd) (by simp), ?_⟩
   intro code s hc
   have he := ExecA64.ldStImm (s := s) (load := true) (rt := BitVec.ofNat 5 r) (rn := 31)
     (off := BitVec.ofNat 12 (off / 8))
@@ -159,6 +166,7 @@ theorem stp_one {w : BitVec 32} {r1 r2 off : Nat} (hr1 : r1 < 31) (hr2 : r2 < 31
     (h8 : off % 8 = 0) (h : off ≤ 504)
     (hd : decodeA64 w = some (.pair false 2 (BitVec.ofNat 5 r1) (BitVec.ofNat 5 r2) 31
       (BitVec.ofNat 7 (off / 8)))) : StoresRun [w] off [r1, r2] := by
+  refine ⟨a64Falls_cons (a64Falls_pair hd) (by simp), ?_⟩
   intro code s hc
   have he := ExecA64.pair (s := s) (load := false) (mode := 2) (rt1 := BitVec.ofNat 5 r1)
     (rt2 := BitVec.ofNat 5 r2) (rn := 31) (imm7 := BitVec.ofNat 7 (off / 8)) (by decide)
@@ -175,6 +183,7 @@ theorem ldp_one {w : BitVec 32} {r1 r2 off : Nat} (hr1 : r1 < 31) (hr2 : r2 < 31
     (h8 : off % 8 = 0) (h : off ≤ 504)
     (hd : decodeA64 w = some (.pair true 2 (BitVec.ofNat 5 r1) (BitVec.ofNat 5 r2) 31
       (BitVec.ofNat 7 (off / 8)))) : LoadsRun [w] off [r1, r2] := by
+  refine ⟨a64Falls_cons (a64Falls_pair hd) (by simp), ?_⟩
   intro code s hc
   have hne5 : BitVec.ofNat 5 r1 ≠ BitVec.ofNat 5 r2 := by
     intro h'; have := congrArg BitVec.toNat h'; simp at this; omega
@@ -792,7 +801,7 @@ theorem sp_word_step {code : List Std.U8} {s : A64St} {w : BitVec 32} {sub lsl :
 theorem sp_adjust_run (e : encode.aarch64.A64Emitter) (sub : Bool) (frame : Std.U32)
     (h0 : frame.val ≠ 0) (h24 : frame.val < 2 ^ 24) (hbuf : e.buf.val.length + 8 ≤ U32.max) :
     ∃ e' ws, encode.aarch64.A64Emitter.sp_adjust e sub frame = ok e' ∧
-      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 2 ∧
+      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 2 ∧ (∀ w ∈ ws, A64Falls w) ∧
       ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
         { s with pc := s.pc + 4 * ws.length, sp := spMove sub s.sp frame.val } := by
   have hlo : (frame &&& 4095#u32).val = frame.val % 4096 := by
@@ -824,7 +833,8 @@ theorem sp_adjust_run (e : encode.aarch64.A64Emitter) (sub : Bool) (frame : Std.
     by_cases hz : (frame &&& 4095#u32) != 0#u32
     · obtain ⟨e2, he2, hb2⟩ := w_spec e1 wl (by rw [hb1]; simp [le32]; omega)
       simp only [hz, ite_true, hwl, bind_ok, he2]
-      refine ⟨e2, [wh.bv, wl.bv], rfl, by rw [hb2, hb1]; simp, by simp, ?_⟩
+      refine ⟨e2, [wh.bv, wl.bv], rfl, by rw [hb2, hb1]; simp, by simp,
+        a64Falls_cons (a64Falls_addSubImm hdh) (a64Falls_cons (a64Falls_addSubImm hdl) (by simp)), ?_⟩
       intro code s hc
       have s1 := sp_word_step (codeAt_head hc) hdh
       let t : A64St := { s with pc := s.pc + 4, sp := spMove sub s.sp (((⟨frame.bv >>> 12⟩ : Std.U32).bv.setWidth 12).toNat * (if true then 4096 else 1)) }
@@ -840,7 +850,8 @@ theorem sp_adjust_run (e : encode.aarch64.A64Emitter) (sub : Bool) (frame : Std.
       simp only [hz, Bool.false_eq_true, ite_false]
       have hf0 : ¬ (frame = 0#u32) := fun h => h0 (by rw [h]; rfl)
       simp only [hf0, ite_false]
-      refine ⟨e1, [wh.bv], rfl, by rw [hb1]; simp, by simp, ?_⟩
+      refine ⟨e1, [wh.bv], rfl, by rw [hb1]; simp, by simp,
+        a64Falls_cons (a64Falls_addSubImm hdh) (by simp), ?_⟩
       intro code s hc
       have s1 := sp_word_step (codeAt_head hc) hdh
       refine star_eq (star_one s1) ?_
@@ -854,7 +865,8 @@ theorem sp_adjust_run (e : encode.aarch64.A64Emitter) (sub : Bool) (frame : Std.
       have := congrArg UScalar.val h; rw [hlo] at this; simp at this; omega
     obtain ⟨e1, he1, hb1⟩ := w_spec e wl (by omega)
     simp only [hbig, ite_false, hz, ite_true, hwl, bind_ok, he1, lift]
-    refine ⟨e1, [wl.bv], rfl, by rw [hb1]; simp, by simp, ?_⟩
+    refine ⟨e1, [wl.bv], rfl, by rw [hb1]; simp, by simp,
+      a64Falls_cons (a64Falls_addSubImm hdl) (by simp), ?_⟩
     intro code s hc
     have s1 := sp_word_step (codeAt_head hc) hdl
     refine star_eq (star_one s1) ?_

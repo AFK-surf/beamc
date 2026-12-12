@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.MachToIsa.A64Det
+import BeamcProofs.Sim.MachToIsa.A64Falls
 import BeamcProofs.Sim.MachToIsa.LocalLayout
 
 /-!
@@ -17,11 +18,6 @@ open Aeneas Aeneas.Std
 namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs BeamcProofs.A64 BeamcProofs.Spec.Mach
-
-/-- Word `w` falls through: it decodes, every execution of it moves the pc by 4, and it is not
-the NaN case. -/
-def A64Falls (w : BitVec 32) : Prop :=
-  ∃ i, decodeA64 w = some i ∧ (∀ t t', ExecA64 t i t' → t'.pc = t.pc + 4) ∧ ∀ t, ¬ A64NanSelf t i
 
 /-- Word `k` of words at `p` is fetched at `p + 4k`. -/
 theorem codeAt_get {code : List Std.U8} :
