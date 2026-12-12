@@ -182,6 +182,50 @@ theorem frameEnter_heapLimit {ms : State W} {frame : Nat} {saved : List Nat} {m'
       by omega, Nat.add_mod_right, Nat.mod_eq_of_lt (by omega)] at hlt
     omega
 
+open BeamcProofs.Sim.MachEv in
+/-- **A restart's landing is a block start** (x86-64): the runtime lands at the restarted
+function's x-entry (`X86RtRestartAt`); the stub runs within its bytes (`xentry_within`) to op 0
+related to `s'` (`s'` is the stub's post-state), with `RowSat`'s restart stack facts (`restart`). -/
+theorem restartBlockX86 {mask : Nat → Nat} {thunkOf : Nat → Option ThunkKind} {sym : Callee → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
+    (F : X86OpFacts code relocs costs mabi prog ret mask thunkOf sym envOk symName xsym)
+    (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+      (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
+    (entry0 : ∀ f, dep f 0 = false) (allStart : ∀ f k, start f k = true)
+    (ms : State W) (c : Callee) :
+    ∀ tr s' (v : EventState X86St W),
+      RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+      (tbl.row c).resumes = .restart → v.world = s'.proc.world → s'.proc.pendingExit = none →
+      Separated Arch.x86 mabi s' → X86RtRestartAt mabi prog s' v.cpu →
+      X86Block code relocs costs mabi prog ret dep start v s' [] := by
+  intro tr s' v rs hR hvw pending' sep ⟨a, m₀, hfa, vpc, regs0, ctx0, hs'⟩
+  obtain ⟨top', al'⟩ := restart ms c tr s' rs hR
+  obtain ⟨hres, hout, -, -, henv, -⟩ := rs
+  rw [hR] at hres
+  obtain ⟨hpc0, hframes, hent, -, -⟩ := hres
+  have hmem : s'.m.mem = m₀.mem := by rw [hs']; rfl
+  obtain ⟨y, hi, ypc, yrel, zone, run⟩ := xentry_within (x₁ := v.cpu)
+    (by rw [vpc]; exact F.funcEntry a s'.func hfa) regs0 ctx0
+    (xWords := fun i => ctxWord mabi s' (.xReg i)) (fun i _ => by simp only [ctxWord]; rw [hmem])
+  rw [← hs'] at yrel
+  have hd0 : dep s'.func s'.m.pc = false := by rw [hpc0]; exact entry0 _
+  have top'' := top'
+  obtain ⟨b, lo, hi', -, -, hsp0⟩ := top'
+  rw [hframes, hd0] at hsp0
+  simp only [Bool.false_eq_true, ↓reduceIte, actSp] at hsp0
+  have ctx' : s'.m.regs 15 = s'.proc.ctxAddr := by
+    rw [hs']
+    simp only [xentryState]
+    rw [if_neg (fun h => by have := List.mem_of_mem_take h; simp [Arch.x86] at this)]
+    exact ctx0
+  refine ⟨rfl, Or.inr (Or.inr (Or.inr ⟨hout, pending', top'',
+    ⟨henv, (fun h => by rw [hd0] at h; cases h), al'⟩, allStart _ _, hvw, hi, y, zone, run,
+    ⟨⟨by rw [ypc, hpc0], yrel⟩, ctx', ?_, ?_, sep⟩⟩))⟩
+  · show s'.stackLo.toNat ≤ (s'.m.regs 4).toNat
+    rw [hsp0]; omega
+  · show (s'.m.regs 4).toNat ≤ s'.stackTop.toNat
+    rw [hsp0]; omega
+
 /-- **The dispatch** (`other` of `runningPlan_of`). -/
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
@@ -222,16 +266,19 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok run hr upc enter noExit
-        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry (restart ms _)
+        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
+        (restartBlockX86 F restart D.entry allStart ms _)
     · obtain ⟨n, u, off, run, hr, upc, enter⟩ := growLane ms x fr hop rel
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok run hr upc enter noExit
-        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry (restart ms _)
+        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
+        (restartBlockX86 F restart D.entry allStart ms _)
     · obtain ⟨d, hb, hr, noSite, next⟩ := F.thunkCallAt _ _ _ _ _ hop hk
       rw [← rel.match_.1] at hb hr noSite next
       obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok run hr upc enter noExit
-        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry (restart ms _)
+        (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
+        (restartBlockX86 F restart D.entry allStart ms _)
   obtain ⟨tr, ms', edge⟩ := guard.2.2.2 running hc runtime
   have opAt : ∀ {ops : List mach.MachOp} {op}, prog.funcs[ms.func]? = some ops →
       ops[ms.m.pc]? = some op → prog.opAt ms.func ms.m.pc = some op := by

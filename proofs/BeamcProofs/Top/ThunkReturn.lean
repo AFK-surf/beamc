@@ -1,5 +1,6 @@
 import BeamcProofs.Sim.MachToIsa.X86FirstHop
 import BeamcProofs.Sim.MachToIsa.X86CallEmit
+import BeamcProofs.Sim.MachEvXEntry
 
 /-!
 # The runtime at a thunk entry (`NativeModel.ThunkReturn`, x86-64)
@@ -39,13 +40,25 @@ def X86RtEnter (prog : Prog) (scratch : List Nat) (ms1 : State W) (t : X86St) : 
     -- `GrowStack frame`: the step's `mov r10, frame` passes the frame (`X86GrowThunk.lower`).
     ∀ fr, prog.opAt ms1.func ms1.m.pc = some (.GrowStack fr) → t.r 10 = BitVec.ofNat 64 fr.val
 
+/-- A restart's landing (lead ruling 12-12 13:30): the runtime re-enters through `call_xentry`, so
+the native state stands at the x-entry `a` of the restarted function, with the arguments in
+`ctx.x_regs` and the other registers arbitrary: related to some `m₀` (`ctx` in `r15`) whose x-entry
+post-state is `s'`. The stub's loads and jump are compiled code, run by the engine. -/
+def X86RtRestartAt (mabi : Abi) (prog : Prog) (s' : State W) (x : X86St) : Prop :=
+  ∃ a m₀, prog.funcAt a = some s'.func ∧ x.pc = a.toNat ∧ RegsRelX86 m₀ x ∧
+    m₀.regs 15 = s'.proc.ctxAddr ∧
+    s'.m = xentryState Arch.x86 (fun i => ctxWord mabi s' (.xReg i)) (prog.nparams s'.func) m₀
+
 /-- A return to compiled code from the thunk of `c` entered at `ms1`: a `RowSat` successor of
-`ms1` under `c`'s row represents it. -/
+`ms1` under `c`'s row represents it, at its op (a row resuming at the next op) or at the restarted
+function's x-entry (`X86RtRestartAt`). -/
 def X86RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (out : Trace) (v : EventState X86St W) : Prop :=
   ∃ tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
     eraseRuntimeEvents out = eraseRuntimeEvents tr ∧ v.world = s'.proc.world ∧
-    v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRelX86 s'.m v.cpu
+    match (tbl.row c).resumes with
+    | .next => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRelX86 s'.m v.cpu
+    | .restart => X86RtRestartAt mabi prog s' v.cpu
 
 /-- The registers a runtime call's step sets before its `call` (plain encoding, E4): `r10` (the
 frame) for `GrowStack`, none otherwise. -/
@@ -95,15 +108,18 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (enter : X86RtEnter prog (scratch c) ms u)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (depth : dep ms.func (ms.m.pc + 1) = dep ms.func ms.m.pc) (entry0 : ∀ f, dep f 0 = false)
-    (restart : ∀ tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
-      (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0) :
+    (restartBlock : ∀ tr s' (v : EventState X86St W),
+      RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
+      (tbl.row c).resumes = .restart → v.world = s'.proc.world → s'.proc.pendingExit = none →
+      Separated Arch.x86 mabi s' → X86RtRestartAt mabi prog s' v.cpu →
+      X86Block code relocs costs mabi prog ret dep start v s' []) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n
         ⟨x, ms.proc.world⟩ u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   refine ⟨n, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
   obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
-  · obtain ⟨tr, s', rs, erased, hvw, hpc, regs'⟩ := returns out v stepped
+  · obtain ⟨tr, s', rs, erased, hvw, hret⟩ := returns out v stepped
     have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms tr s' :=
       MachEvStep.rtCall running hc csok rs
     have rs0 := rs
@@ -119,8 +135,9 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     have block : X86Block code relocs costs mabi prog ret dep start v s' [] := by
       cases hR : (tbl.row c).resumes with
       | next =>
-        rw [hR] at hres
+        rw [hR] at hres hret
         obtain ⟨hpc', hfunc, hframes, hent, hsp⟩ := hres
+        obtain ⟨hpc, regs'⟩ := hret
         have sp' : s'.m.regs 4 = ms.m.regs 4 := hsp
         refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨hpc, regs'⟩, ctx', ?_, ?_, hsep rel.sep⟩, ?_, ?_,
           allStart _ _, hvw⟩⟩
@@ -139,22 +156,8 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
           rw [hfunc, hpc', depth] at h
           rw [hent]; exact hent0 h
       | restart =>
-        obtain ⟨top', al'⟩ := restart tr s' rs0 hR
-        rw [hR] at hres
-        obtain ⟨hpc0, hframes, hent, -, -⟩ := hres
-        have hd0 : dep s'.func s'.m.pc = false := by rw [hpc0]; exact entry0 _
-        have top'' := top'
-        obtain ⟨b, lo, hi, -, -, hsp0⟩ := top'
-        rw [hframes, hd0] at hsp0
-        simp only [Bool.false_eq_true, ↓reduceIte, actSp] at hsp0
-        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨hpc, regs'⟩, ctx', ?_, ?_, hsep rel.sep⟩, top'', ?_,
-          allStart _ _, hvw⟩⟩
-        · show s'.stackLo.toNat ≤ (s'.m.regs 4).toNat
-          rw [hsp0]; omega
-        · show (s'.m.regs 4).toNat ≤ s'.stackTop.toNat
-          rw [hsp0]; omega
-        · refine ⟨henv, fun h => ?_, al'⟩
-          rw [hd0] at h; cases h
+        rw [hR] at hret
+        exact restartBlock tr s' v rs0 hR hvw pending' (hsep rel.sep) hret
     exact ⟨1, tr ++ [], s', [], by omega, RelSeg.cons edge (.nil _), block, by
       simp only [List.nil_append, List.append_nil]; exact erased⟩
   · obtain ⟨last, hE, same⟩ := ends out final ended

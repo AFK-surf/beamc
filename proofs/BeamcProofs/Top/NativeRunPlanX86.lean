@@ -89,19 +89,18 @@ theorem x86_cArgs_lt16 (i : Nat) : Arch.x86.cArgs.getD i 0 < 16 := by
   rcases i with _ | _ | _ | _ | _ | _ | i <;> simp
 
 open BeamcProofs.Sim.MachEv in
-/-- **Through the x-entry stub**: from `x₁` at the stub of `f`, related to `m₁` (`r15` the `ctx`
-base, whose x-register words are `xWords`), the stub runs within its bytes to op 0 of `f`, related
-to `xentryState` (`XEntryPost`'s post-state); the run is quiet, or empty. -/
-theorem xentry_lane (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
-    {x₁ : X86St} {m₁ : MState} {f : Nat} {ctx : BitVec 64} {xWords : Nat → BitVec 64}
+/-- **The x-entry stub runs within its bytes** (x86-64): from `x₁` at the stub of `f`, related to
+`m₁` (`r15` the `ctx` base, whose x-register words are `xWords`), to op 0 of `f` related to
+`xentryState`, inside a plain zone. -/
+theorem xentry_within {x₁ : X86St} {m₁ : MState} {f : Nat} {ctx : BitVec 64}
+    {xWords : Nat → BitVec 64}
     (stub : XEntryStub code relocs costs mabi prog x₁.pc f) (regs : RegsRelX86 m₁ x₁)
     (r15 : m₁.regs 15 = ctx)
     (xw : ∀ i < prog.nparams f, m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) =
       xWords i) :
-    ∃ y, y.pc = opAddrOf prog f 0 ∧
+    ∃ y hi, y.pc = opAddrOf prog f 0 ∧
       RegsRelX86 (xentryState Arch.x86 xWords (prog.nparams f) m₁) y ∧
-      (x₁ = y ∨ ∃ k u, QuietN (x86LTSR code relocs) abi reds costs k x₁ u ∧
-        QuietPoint (x86LTSR code relocs) abi reds costs u ∧ (x86LTSR code relocs).step u none y) := by
+      X86PlainZone code relocs costs x₁.pc hi ∧ RunWithin (x86LTS code) X86St.pc x₁.pc hi x₁ y := by
   obtain ⟨hn6, -, regOf, off, bss, de, hst, bytes, tgt, zone⟩ := stub
   let stubL := (List.range (prog.nparams f)).map (fun i => (bss i, regOf i, off i))
   have hfm : stubL.flatMap (·.1) = (List.range (prog.nparams f)).flatMap bss := by
@@ -122,6 +121,23 @@ theorem xentry_lane (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
       (fun i hi => by rw [r15, (hst i hi).2.1]; exact xw i hi)
   rw [hfold] at hrel
   rw [hfm] at run
+  exact ⟨y, _, hpc, hrel, zone, run⟩
+
+open BeamcProofs.Sim.MachEv in
+/-- **Through the x-entry stub**: from `x₁` at the stub of `f`, related to `m₁` (`r15` the `ctx`
+base, whose x-register words are `xWords`), the stub runs within its bytes to op 0 of `f`, related
+to `xentryState` (`XEntryPost`'s post-state); the run is quiet, or empty. -/
+theorem xentry_lane (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {x₁ : X86St} {m₁ : MState} {f : Nat} {ctx : BitVec 64} {xWords : Nat → BitVec 64}
+    (stub : XEntryStub code relocs costs mabi prog x₁.pc f) (regs : RegsRelX86 m₁ x₁)
+    (r15 : m₁.regs 15 = ctx)
+    (xw : ∀ i < prog.nparams f, m₁.mem.read64 (ctx + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) =
+      xWords i) :
+    ∃ y, y.pc = opAddrOf prog f 0 ∧
+      RegsRelX86 (xentryState Arch.x86 xWords (prog.nparams f) m₁) y ∧
+      (x₁ = y ∨ ∃ k u, QuietN (x86LTSR code relocs) abi reds costs k x₁ u ∧
+        QuietPoint (x86LTSR code relocs) abi reds costs u ∧ (x86LTSR code relocs).step u none y) := by
+  obtain ⟨y, hi, hpc, hrel, zone, run⟩ := xentry_within stub regs r15 xw
   exact ⟨y, hpc, hrel, quiet_of_runWithin quiet pcOf zone run⟩
 
 /-- **A local op starts a block whose exit is its successor's block** (any `MachStep`: straight
