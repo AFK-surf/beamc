@@ -109,6 +109,41 @@ theorem step_call_bif_fail (runtime : Runtime W) (code : Program) (t : FullMachi
   rcases hr : runtime.callBif t.process t.frame.point.modAtom m f vals with ⟨outcome, p, ev⟩
   cases outcome <;> simp_all [r, State.currentModule, bindResults]
 
+/-- **Shape (a)**, a top-level BIF call without an edge: a reduction (erased), the call's event,
+then the result in `d` at the next row, or the run ends with the exception. -/
+theorem step_call_bif_keep (runtime : Runtime W) (code : Program) (t : FullMachine.State W)
+    {m f d : Nat} {args : List Operand}
+    (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
+      some (.control (.callImport m f args (.keep d))))
+    {vals : List FullVal} (reads : args.mapM (Operand.read t.frame.regs) = some vals)
+    (builtin : code.exports m f vals.length = .builtin)
+    (handlers : t.frame.handlers = []) (stack : t.stack = []) :
+    ∃ trc reds, eraseRuntimeEvents trc = [] ∧
+      let req := BifRequest.at runtime.atoms t.frame.point.modAtom m f vals
+      let r := runtime.invokeBif t.process.world req
+      FullSsa.step runtime code t =
+        match r.1 with
+        | .returned v => .next (trc ++ [req.event (.returned v)])
+            ({ t with process := { t.process with reds, world := r.2 } }.advance.withRegs
+              (t.frame.regs.write d v))
+        | .raised e => .done (trc ++ [req.event (.raised e), .evExit e]) (.exited e) := by
+  obtain ⟨tr, reds, hc, htr⟩ := charge_spec runtime.sliceReds t.process.reds 1
+  refine ⟨tr, reds, htr, ?_⟩
+  intro req r
+  simp only [FullSsa.step, State.currentModule, row, exec, execTerm, reads, callExt,
+    State.charge, hc, invokeExport, builtin, Runtime.callBif]
+  cases hb : runtime.invokeBif t.process.world req with
+  | mk outcome w =>
+    have hreq : BifRequest.at runtime.atoms t.frame.point.modAtom m f vals = req := rfl
+    have hr : r = (outcome, w) := hb
+    cases outcome with
+    | returned v =>
+      simp [hreq, hb, hr, returnCall, TracedStep.prepend]
+    | raised e =>
+      simp [hreq, hb, hr, State.raise, TracedStep.prepend]
+      rw [unwind.eq_def]
+      simp [handlers, stack]
+
 /-- **`call_bif_direct`, top level** (the statement `call_bif_row` will prove). The source runs the `CallBif` row (shape
 (a) `callImport … (.keep d)` with a builtin export, or shape (c) `prim callBif` with a fail label
 `tpc`); the Mach state runs the moves to the `CallBifDirect` call, where `CallSiteOk` holds; for
