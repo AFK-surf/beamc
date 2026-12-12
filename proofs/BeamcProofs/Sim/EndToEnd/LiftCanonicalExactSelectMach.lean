@@ -231,7 +231,7 @@ theorem ProductionCompaction.canonical_exact_select_to_mach {World : Type}
     refine ⟨?_, agreement.saved, agreement.process⟩
     rcases sourceMatches with placed | pending
     · exact .inl placed
-    · exact .inr (.inr pending)
+    · exact .inr (.inr (.inl pending))
   have outsideBefore := linked_multi_arm_outside_projection beforePlaced
     (List.mem_of_getElem? build.selected) build.linked beforeAt beforeTerm atLeastTwo
   have outsideAfter := linked_multi_arm_outside_projection afterPlaced build.optimized_member
