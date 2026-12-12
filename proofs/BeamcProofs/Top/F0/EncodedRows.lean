@@ -168,7 +168,7 @@ image's with no extra row. -/
 theorem f0_obj_driverAgrees :
     DriverAgrees (Image.ofCompiled tablesObjF0) (Image.ofCompiled tablesF0) := by
   refine ⟨⟨tablesObjF0.text.drop tablesF0.text.length, ?_⟩, f0_obj_agrees_upto_padding.2.2.2.2,
-    f0_obj_entries, ⟨[], ?_, by simp⟩⟩
+    f0_obj_entries, by simp only [Image.ofCompiled, f0_obj_atoms], ⟨[], ?_, by simp⟩⟩
   · show tablesObjF0.text = tablesF0.text ++ tablesObjF0.text.drop tablesF0.text.length
     conv_lhs => rw [← List.take_append_drop tablesF0.text.length tablesObjF0.text]
     rw [f0_obj_agrees_upto_padding.1]
@@ -180,7 +180,7 @@ theorem f0_obj_driverAgrees :
 theorem f0_obj_driverAgrees_a64 :
     DriverAgrees (Image.ofCompiled tablesObjF0A64) (Image.ofCompiled tablesF0A64) := by
   refine ⟨⟨tablesObjF0A64.text.drop tablesF0A64.text.length, ?_⟩, f0_obj_agrees_upto_padding_a64.2.2.2,
-    f0_obj_entries_a64, ⟨[], ?_, by simp⟩⟩
+    f0_obj_entries_a64, by simp only [Image.ofCompiled, f0_obj_atoms_a64], ⟨[], ?_, by simp⟩⟩
   · show tablesObjF0A64.text = tablesF0A64.text ++ tablesObjF0A64.text.drop tablesF0A64.text.length
     conv_lhs => rw [← List.take_append_drop tablesF0A64.text.length tablesObjF0A64.text]
     rw [f0_obj_agrees_upto_padding_a64.1]
