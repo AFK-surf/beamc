@@ -52,14 +52,15 @@ theorem x86_frameEnter_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtim
     (hf : frame.val < 2 ^ 31) (hsaved : prog.saved Arch.x86 ms.func = savedCsrs Arch.x86.csrs mask)
     (hN : 8 * (savedCsrs Arch.x86.csrs mask).length ≤ frame.val)
     (hb : X86BytesAt code x.pc (frameEnterBytes frame.val mask)) (hm : x86Match x.pc ms.m x)
-    (hfree : X86PathFree code relocs x) :
+    (hfree : X86PathFree code relocs x)
+    (room : ms.stackLo.toNat + frame.val ≤ (ms.m.regs Arch.x86.spReg).toNat) :
     ∃ x' m', Star (x86LTSR code relocs) x [] x' ∧
       x86Match (x.pc + (frameEnterBytes frame.val mask).length) m' x' ∧
       MachEvStep Arch.x86 abi prog tbl runtime ms [] { ms with m := m', entered := true } := by
   obtain ⟨x', m', hrunx, hpc, hpost, hrel⟩ :=
     x86_frameEnter_machEv code x ms.m frame.val mask hf0 hf hN hb hm.2
   exact ⟨x', m', hfree.lift hrunx, ⟨hpc, hrel⟩,
-    MachEvStep.frameEnter hrun hop hf0 (by rw [hsaved]; exact hpost)⟩
+    MachEvStep.frameEnter hrun hop hf0 room (by rw [hsaved]; exact hpost)⟩
 
 theorem x86_frameExit_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : Runtime W}
     {ms : State W} {x : X86St} {code : List Std.U8} {relocs : List Reloc} {frame : Std.U32}

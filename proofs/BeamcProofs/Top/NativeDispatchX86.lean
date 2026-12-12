@@ -5,7 +5,7 @@ import BeamcProofs.Top.NativeRunPlanX86
 
 `runningPlan_of` merges labels and asks for a plan at every other running block start (`other`).
 `x86Other` gives it by the op's `MachEv` edge: at a state that is not a runtime-call site, the
-`MachEv` run goes on (`progress`, from the invariant), and the edge names the op:
+`MachEv` run goes on (`Guard`'s `CanStep`), and the edge names the op:
 
 * a local op (`localOp`): `localOp_plan`, depth by `FrameDepth.step`;
 * `FrameEnter` / `FrameExit` (nonzero): `frameEnterGen_plan` / `frameExitGen_plan`;
@@ -57,7 +57,7 @@ theorem frameExitBytes_pos {frame m : Nat} (h : frame ≠ 0) :
 /-- **`FRAME-OK`** (owner V2 with `FRAME-DEPTH`; static, lead ruling 12-12 09:31): the frame op
 facts of function `f` (`mask f`: its saved-CSR mask): a nonzero, aligned frame below `2^31`, the
 function's frame size, room for the saved CSRs. The stack room below SP is no static fact (a probe
-function's frame may exceed the guard); it is `MachEv`'s `frameEnter` premise (`enterRoom`). -/
+function's frame may exceed the guard); it is `MachEv`'s `frameEnter` premise. -/
 def FrameOk (prog : Prog) (mask : Nat → Nat) (f : Nat) (fr : Std.U32) : Prop :=
   fr.val ≠ 0 ∧ fr.val < 2 ^ 31 ∧ 8 * (savedCsrs Arch.x86.csrs (mask f)).length ≤ fr.val ∧
     prog.frameSize f = fr.val ∧ fr.val % 8 = 0
@@ -100,16 +100,11 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
     (F : X86OpFacts code relocs costs mabi prog ret mask)
-    (progress : ∀ ms : State W, inv ms → ms.outcome = .running →
-      tbl.calleeAt prog ms.func ms.m.pc = none →
-      ∃ tr ms', MachEvStep Arch.x86 mabi prog tbl runtime ms tr ms')
     (enterHL : ∀ (ms : State W) (x : X86St) fr m', IsaMachEvRelX86 mabi prog ms x →
       TopRet mabi dep prog ms → prog.opAt ms.func ms.m.pc = some (.FrameEnter fr) →
       FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) fr.val ms.m m' →
       m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
         ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)))
-    (enterRoom : ∀ (ms : State W) fr, prog.opAt ms.func ms.m.pc = some (.FrameEnter fr) →
-      ms.stackLo.toNat + fr.val ≤ (ms.m.regs 4).toNat)
     (sites : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
       ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → inv ms → Guard Arch.x86 mabi prog tbl ms →
@@ -129,7 +124,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   by_cases hc : tbl.calleeAt prog ms.func ms.m.pc = none
   case neg => exact sites running pending frames rel top facts hinv guard (.inl hc)
-  obtain ⟨tr, ms', edge⟩ := progress ms hinv running hc
+  obtain ⟨tr, ms', edge⟩ := guard.2.2.2 running hc runtime
   have opAt : ∀ {ops : List mach.MachOp} {op}, prog.funcs[ms.func]? = some ops →
       ops[ms.m.pc]? = some op → prog.opAt ms.func ms.m.pc = some op := by
     intro ops op fn h; simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact h
@@ -167,13 +162,13 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     rcases hop with hop | hop
     · exact absurd h0 (F.frame _ _ _ (.inl hop)).1
     · exact absurd h0 (F.frame _ _ _ (.inr hop)).1
-  | frameEnter _ hop hf0 post =>
+  | frameEnter _ hop hf0 room post =>
     obtain ⟨-, hf, hN, hsize, h8⟩ := F.frame _ _ _ (.inl hop)
     obtain ⟨hb, zone, next⟩ := F.enter _ _ _ hop
     have ⟨flat, up⟩ := D.enter _ _ _ hop
     rw [← rel.match_.1] at hb zone next
     exact frameEnterGen_plan quiet pcOf running pending frames rel top facts hop hf0 hf
-      (F.saved _) hN hsize (enterRoom ms _ hop) flat up (allStart _ _) h8 hb (frameEnterBytes_pos hf0) zone next
+      (F.saved _) hN hsize room flat up (allStart _ _) h8 hb (frameEnterBytes_pos hf0) zone next
       (fun m' p => enterHL ms t.cpu _ m' rel top hop p)
   | frameExit _ hop hf0 post =>
     obtain ⟨-, hf, hN, hsize, h8⟩ := F.frame _ _ _ (.inr hop)

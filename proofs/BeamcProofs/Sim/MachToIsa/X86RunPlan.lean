@@ -144,7 +144,8 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     · simp at hk
     · simp [Arch.x86] at h
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m', entered := true } :=
-    MachEvStep.frameEnter running hop hf0 post
+    MachEvStep.frameEnter running hop hf0
+      (by show ms.stackLo.toNat + frame.val ≤ (ms.m.regs 4).toNat; rw [hsp]; omega) post
   have sp' : m'.regs 4 = b - BitVec.ofNat 64 frame.val := by
     simp [m', rspMState, aluVal, hsp]
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', entered := true }
@@ -434,6 +435,8 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
 op gives its plan (`other`). -/
 theorem runningPlan_of {inv : State W → Prop}
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
+    (guardNext : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b →
+      Guard Arch.x86 mabi prog tbl b)
     (labelAddr : ∀ f pc l, prog.opAt f pc = some (.Label l) →
       opAddrOf prog f (pc + 1) = opAddrOf prog f pc)
     (labelDep : ∀ f pc l, prog.opAt f pc = some (.Label l) → dep f (pc + 1) = dep f pc)
@@ -475,24 +478,8 @@ theorem runningPlan_of {inv : State W → Prop}
           (fun _ _ => rfl) rfl
       have top' : TopRet mabi dep prog { ms with m := ms.m.adv } :=
         top.keep rfl rfl (labelDep _ _ _ hl)
-      have guard' : Guard Arch.x86 mabi prog tbl { ms with m := ms.m.adv } := by
-        refine ⟨fun c hc => ?_, fun ops' hops' => ?_, fun ops' hops' top' hret => ?_⟩
-        · have none := labelCall _ _ _ hl
-          simp only [MState.adv] at hc
-          rw [none] at hc; cases hc
-        · have hl' : ops'[ms.m.pc]? = some (.Label l) := by
-            simpa only [Prog.opAt, hops', Option.bind_eq_bind, Option.bind_some] using hl
-          have k := guard.2.1 ops' hops'
-          show WriteKeptAt mabi ms ops' (nextNonLabel ops' (ms.m.pc + 1))
-          rw [nextNonLabel_label hl']
-          exact k
-        · have hl' : ops'[ms.m.pc]? = some (.Label l) := by
-            simpa only [Prog.opAt, hops', Option.bind_eq_bind, Option.bind_some] using hl
-          change ops'[nextNonLabel ops' (ms.m.pc + 1)]? = some .Ret ∨
-            ∃ r, ops'[nextNonLabel ops' (ms.m.pc + 1)]? = some (.TailJmpInd r) ∧
-              ms.m.regs r.val = prog.xret ∧ prog.funcAt prog.xret = none at hret
-          rw [nextNonLabel_label hl'] at hret
-          exact guard.2.2 ops' hops' top' hret
+      have guard' : Guard Arch.x86 mabi prog tbl { ms with m := ms.m.adv } :=
+        guardNext hinv edge
       exact plan_prefix edge (ih { ms with m := ms.m.adv }
         (by simp only [MState.adv]; omega) running pending frames rel' top'
         (facts.keep rfl rfl (labelDep _ _ _ hl)) (labelStart _ _ _ hl starts)

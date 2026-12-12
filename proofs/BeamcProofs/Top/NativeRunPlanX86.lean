@@ -153,7 +153,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
   have post' : FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' := by
     rw [hsaved]; exact post
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m', entered := true } :=
-    MachEvStep.frameEnter running hop hf0 post'
+    MachEvStep.frameEnter running hop hf0 room post'
   have sp' : m'.regs 4 = b - BitVec.ofNat 64 frame.val := by
     have := post'.1; simp only [Arch.x86] at this; rw [this, hsp]
   have hpc' : m'.pc = ms.m.pc + 1 := post'.2.2.2.2.2.1
