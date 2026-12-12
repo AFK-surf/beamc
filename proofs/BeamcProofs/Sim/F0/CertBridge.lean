@@ -979,9 +979,65 @@ theorem call_cert_ok (ar : ArchRel x.a arch) {k : Usize} {align : U32} {b : Bool
 
 /-! ## Shared loops (P2) -/
 
+theorem moves_end_loop_false {ops : Slice mach.MachOp} {i e : Usize}
+    (h : mach_verify.cert.moves_end_loop ops i false = .ok e) : e = i := by
+  rw [mach_verify.cert.moves_end_loop] at h
+  split at h
+  · exact (Result.ok_injective h).symm
+  · exact (Result.ok_injective h).symm
+
+theorem moves_end_loop_ok {ops : Slice mach.MachOp} :
+    ∀ n (i : Usize) (run : Bool) (e : Usize), ops.val.length - i.val = n →
+      mach_verify.cert.moves_end_loop ops i run = .ok e →
+      e.val = if run then movesEnd ops.val i.val else i.val := by
+  intro n
+  induction n with
+  | zero =>
+    intro i run e hn h
+    rw [mach_verify.cert.moves_end_loop] at h
+    split at h
+    · rename_i hi; have : i.val < ops.val.length := by simpa [Slice.len] using hi
+      omega
+    · have h' := (Result.ok_injective h).symm; rw [h']
+      have hge : ¬ i.val < ops.val.length := by omega
+      cases run
+      · rfl
+      · simp only [if_true]; rw [movesEnd, dif_neg hge]
+  | succ n ih =>
+    intro i run e hn h
+    rw [mach_verify.cert.moves_end_loop] at h
+    split at h
+    · rename_i hi
+      have hi' : i.val < ops.val.length := by simpa [Slice.len] using hi
+      split at h
+      · rename_i hrun
+        subst hrun
+        obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, hmo'⟩ := sidx_ok _ _ _ hmo
+        obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hb' := is_move_ok hb
+        simp only [if_true]
+        rw [movesEnd, dif_pos hi', ← hmo', ← hb']
+        split at h
+        · rename_i hbt
+          obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hi2v := add1_ok _ _ hi2
+          have r := ih i2 true e (by omega) h
+          simp only [if_true] at r
+          rw [r, hi2v, if_pos hbt]
+        · rename_i hbt
+          rw [moves_end_loop_false h, if_neg hbt]
+      · rename_i hrun
+        have h' := (Result.ok_injective h).symm; rw [h']
+        simp [hrun]
+    · rename_i hi; have : ¬ i.val < ops.val.length := by simpa [Slice.len] using hi
+      omega
+
 theorem moves_end_ok {ops : Slice mach.MachOp} {k : Usize} {e : Usize}
     (h : mach_verify.cert.moves_end ops k = .ok e) : e.val = movesEnd ops.val k.val := by
-  sorry
+  unfold mach_verify.cert.moves_end at h
+  have := moves_end_loop_ok _ k true e rfl h
+  simpa using this
 
 theorem moves_ok_ok (ar : ArchRel x.a arch) {a b : Usize} {r : Bool}
     (h : mach_verify.cert.Fx.moves_ok x a b = .ok r) :
