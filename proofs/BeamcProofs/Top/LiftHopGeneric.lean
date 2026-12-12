@@ -217,6 +217,7 @@ def instrFamily : LiftGuard.SourceInstruction → Family
   | .reference (.raise _ _ _) => .try
   | .reference (.callLocal _ _ _) | .reference (.callExt _ _ _ _) | .reference (.callFun _ _ _)
   | .reference (.apply _ _ _ _) | .reference (.ret _) => .call
+  | .reference (.nifStart _ _ _) => .call
   | .reference (.waitTimeout _ _) | .reference (.wait _) => .receive
   | .reference (.redsCheck _) => .frame
   | .guard _ | .data _ => .arith

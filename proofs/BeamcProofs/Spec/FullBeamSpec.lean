@@ -35,6 +35,9 @@ inductive Instr where
   | wait (resume : Nat)
   | redsCheck (cost : Nat)
   | ret (val : Src)
+  /-- `nif_start` of the `-nifs` stub `M:F/A` (opcode 179), with the stub's arguments
+  `x0 .. x(A-1)`: the loaded NIF's call if one is loaded (`nifCall`), else inert. -/
+  | nifStart (modAtom funAtom : Nat) (args : List Src)
   deriving Repr
 
 structure Program where
@@ -102,6 +105,15 @@ def exec (runtime : Runtime World) (p : Program) (s : State World) :
     match arg.read s.frame.regs with
     | some val => returnValue s val
     | none => .stuck
+  | .nifStart modAtom funAtom args =>
+    if nifLoadedAt runtime s.process.world (.atom modAtom) (.atom funAtom) (.int args.length) then
+      -- A stub's `nif_start` opens its function: no handler is installed in the frame yet.
+      if s.frame.handlers.isEmpty then
+        match nifTarget (.atom modAtom) (.atom funAtom), args.mapM (Src.read s.frame.regs) with
+        | some (modAtom, funAtom), some values => nifCall runtime s modAtom funAtom values
+        | _, _ => .stuck
+      else .stuck
+    else .next [] s.advance
 
 def step (runtime : Runtime World) (p : Program) (s : State World) : TracedStep (State World) :=
   match (p.code s.currentModule)[s.frame.point.pc]? with

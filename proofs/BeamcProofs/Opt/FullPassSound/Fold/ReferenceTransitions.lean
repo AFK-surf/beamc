@@ -73,5 +73,6 @@ theorem reference_transition_next {core : BeamcCore.Opt.ssa.SsaProgram} {externa
     | raised raised => exact (raised.false_of_clear handlers.1 handlers.2).elim
   | returned fetched shape read run => exact .returned fetched shape read run
   | caughtCall fetched _ _ _ _ => exact (reference_code_shape built fetched).elim
+  | nifStart fetched _ => exact (reference_code_shape built fetched).elim
 
 end BeamcProofs.Opt.FullPassSound.Fold

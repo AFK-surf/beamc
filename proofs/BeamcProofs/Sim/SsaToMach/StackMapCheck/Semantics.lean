@@ -100,6 +100,7 @@ def extWrites : ExtBlock → List Nat
   | .primitive _ _ writes _ | .landing _ writes | .caughtPrimitive _ _ writes _ => writes
   | .caughtCall call _ => termWrites call
   | .recvPeek message flag => [message, flag]
+  | .nifStart _ _ _ _ writes _ => writes
   | .select .. | .recvWait .. | .recvWaitForever _ => []
 
 def writes : Block → List Nat

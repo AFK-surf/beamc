@@ -411,6 +411,9 @@ theorem fExecExt_budget (runtime : Runtime World) (p : Program) (s : State World
   case recvPeek => rfl
   case recvWait => repeat' (first | rfl | exact fExecWait_budget runtime s b _ _ _ | fsplit)
   case recvWaitForever => exact fExecWait_budget runtime s b _ _ _
+  case nifStart =>
+    try simp only [rb_world]
+    repeat' (first | rfl | exact fApply_budget runtime nifExports s b _ _ _ _ | fsplit)
   case landing => repeat' (first | rfl | fsplit)
 
 theorem fExec_budget (runtime : Runtime World) (p : Program) (s : State World) (b : Nat)
