@@ -241,4 +241,120 @@ theorem MatchPiecePlacement.binary_step {World : Type} {runtime : Runtime World}
     (by rw [sameModule]; exact eval) observe processes saved registers sized handlers
     (snapshotAfter dst ready contextKept) (by rw [width] at *; exact lastPc)
 
+open BeamcProofs.Top.LiftReadPrefix in
+/-- **An `integer` piece step.** As `binary_step`, with the reference `bsGetInteger` row whose byte
+order and signedness come from the lifter's flag word; the source's integer read is stated on that
+word (its decoder `bitsFlags` gives the same order, C3's `flagEndian_eq`). Open premises: the read's widths and
+kept tables (F-A, as `matchPiece_start`), the evaluation agreement (C3), and the register and handler
+relations after the write. -/
+theorem MatchPiecePlacement.integer_step {World : Type} {runtime : Runtime World}
+    {source : LiftGuard.SourceProgram} {core : ssa.SsaProgram} {s t : State World}
+    (piece : MatchPiecePlacement core s.frame t.frame) {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
+    (within : piece.site.bytecode < stop)
+    {i : U32} {u : U64} {flagsArg sizeArg dstArg : beam.BeamArg}
+    (tagAt : piece.commands.val[piece.cursor.val]? = some (.Atom i))
+    (named : piece.site.lifted.input.m.atoms.val[i.val]? = some "integer")
+    (flagsAt : piece.commands.val[piece.cursor.val + 2]? = some flagsArg)
+    (sizeAt : piece.commands.val[piece.cursor.val + 3]? = some sizeArg)
+    (unitAt : piece.commands.val[piece.cursor.val + 4]? = some (.Unsigned u))
+    (dstAt : piece.commands.val[piece.cursor.val + 5]? = some dstArg)
+    {src : FullBeam.Src} {x context value : FullVal} {d : Nat} {left : Trace} {beamProcess : Process World}
+    (decoded : piece.site.context.src sizeArg = some src) (sizeValue : src.read s.frame.regs = some x)
+    (contextAt : s.frame.regs 2048 = some context)
+    (inRange : ArgInRange piece.state sizeArg) (below : RegistersBelow piece.state)
+    (linked : ImmediatesLinked core piece.site.context piece.site.lifted.input piece.site.lifted.emitted)
+    (leaves : PushedLeavesLinked core piece.state.lit_base piece.site.lifted.emitted) (encodings : LeafEncodings)
+    (litsFit : piece.site.lifted.emitted.new_lits.val.length < 2 ^ 32)
+    (kept : ∀ {v : ssa.ValId} {st : FnLift},
+      FnLift.read piece.state piece.site.lifted.input sizeArg piece.site.bytecode = ok (.Ok v, st) →
+      st.new_lits.val <+: piece.site.lifted.emitted.new_lits.val ∧ st.val_types.val.length < 2 ^ 32 ∧
+      ∀ (id : ssa.ValId) (ty : ssa.ValType), st.val_types.val[id.val]? = some ty →
+        piece.site.fn.val_types.val[id.val]? = some ty)
+    (contextOld : piece.context.val < piece.state.val_types.val.length)
+    (sourceAt : ∀ flags sizeFlag : U32, FnLift.bs_flags piece.state piece.site.lifted.input flagsArg = ok flags →
+      FnLift.bs_default_size_flag piece.state piece.site.lifted.input sizeArg = ok sizeFlag →
+      source.fetch s.frame.point = some (.reference (.exec (.bsGetInteger (UScalar.cast .U32 u).val (CoreToFullSsa.flagEndian (flags ||| sizeFlag))
+        ((flags ||| sizeFlag).val.testBit 2)) [.reg 2048, src] [d] none)) ∧
+      Prim.eval runtime s.currentModule s.process (.bsGetInteger (UScalar.cast .U32 u).val (CoreToFullSsa.flagEndian (flags ||| sizeFlag))
+        ((flags ||| sizeFlag).val.testBit 2)) [context, x] = .values [value] beamProcess left)
+    (targetEval : ∀ flags sizeFlag : U32, ∀ p : Process World, p = { t.process with reds := p.reds } →
+      ∃ ssaProcess right, Prim.eval runtime t.currentModule p (.bsGetInteger (UScalar.cast .U32 u).val (CoreToFullSsa.flagEndian (flags ||| sizeFlag))
+        ((flags ||| sizeFlag).val.testBit 2))
+        [context, x] = .values [value] ssaProcess right ∧
+        eraseRuntimeEvents left = eraseRuntimeEvents right ∧
+        { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack)
+    (agreeAfter : ∀ (next : FnLift) (dst : ssa.ValId) (ready : State World),
+      LiftFrame.RegistersAgree next piece.site.entry.params.val (s.frame.regs.write d value)
+        (ready.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst) value) ∧
+      LiftFrame.RegistersSized next ∧
+      FrameHandlersAgree piece.site.context next (s.advance.withRegs (s.frame.regs.write d value)).frame
+        (ready.advance.withRegs (ready.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst)
+          value)).frame)
+    (snapshotAfter : ∀ (dst : ssa.ValId) (ready : State World),
+      ready.frame.regs (CoreToFullSsa.slot piece.site.entry.params.val piece.context) =
+        t.frame.regs (CoreToFullSsa.slot piece.site.entry.params.val piece.context) →
+      (s.frame.regs.write d value) 2048 =
+        (ready.frame.regs.write (CoreToFullSsa.slot piece.site.entry.params.val dst) value)
+          (CoreToFullSsa.slot piece.site.entry.params.val piece.context))
+    (lastPc : piece.site.context.offsets[piece.site.bytecode.val + 1]? = some (s.frame.point.pc + 1) ∨
+      piece.cursor.val + 6 < piece.commands.val.length) :
+    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
+      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+  obtain ⟨k', next, _, _, _, commandRun, _, _, _⟩ := piece.next_command stopAt within
+  obtain ⟨flags, sizeFlag, size, dst, afterRead, afterPrim, flagsRun, sizeFlagRun, readRun, primRun, writeRun, width⟩ :=
+    LiftLiteral.integer_parts tagAt named flagsAt sizeAt unitAt dstAt commandRun
+  obtain ⟨litsKept, valuesFit, typesKept⟩ := kept readRun
+  have later : ∀ row, next.blocks.val[piece.current.val]? = some row →
+      row.instrs.val <+: piece.original.instrs.val := by
+    intro row rowAt
+    obtain ⟨k'', next', after, r, k, commandRun', rest, _, dispatch⟩ := piece.next_command stopAt within
+    rw [commandRun] at commandRun'
+    obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective commandRun')
+    obtain ⟨index, _, emission⟩ :=
+      piece.site.lifted.emitsIn_successor piece.site.emission piece.site.active stopAt within dispatch
+    obtain ⟨mid, midAt, _, rowMid⟩ := rest.grows.rows.1 _ _ rowAt
+    obtain ⟨final, finalAt, _, midFinal⟩ := (piece.site.lifted.emitsIn_retained emission).1 _ _ midAt
+    obtain rfl := Option.some.inj (piece.originalAt.symm.trans finalAt)
+    exact rowMid.trans midFinal
+  obtain ⟨ready, events, readRow, nextRow, setup, done, sizeRead, readKept, active, nextAt, rowWidth, grows, fetched⟩ :=
+    piece.read_prim_row (runtime := runtime) projected unique fits
+      (fun _ _ _ lowered => get_integer_lowered lowered) readRun primRun writeRun later decoded sizeValue
+      inRange below linked litsKept typesKept leaves encodings litsFit valuesFit
+  have contextKept := readKept.kept _ contextOld
+  have point : ready.frame.point = { t.frame.point with pc := t.frame.point.pc +
+      (readRow.instrs.val.length - piece.prefixRow.instrs.val.length) } := done.point
+  have readGrows : piece.prefixRow.instrs.val <+: readRow.instrs.val := done.grows
+  have sameModule : ready.currentModule = t.currentModule := by
+    simp [State.currentModule, point]
+  obtain ⟨sourceAt, sourceEval⟩ := sourceAt flags sizeFlag flagsRun sizeFlagRun
+  obtain ⟨ssaProcess, right, eval, observe, processes⟩ := targetEval flags sizeFlag ready.process setup.process
+  obtain ⟨registers, sized, handlers⟩ := agreeAfter next dst ready
+  have targetRead : [CoreToFullSsa.operand piece.site.entry.params.val piece.context,
+      CoreToFullSsa.operand piece.site.entry.params.val size].mapM (FullSsa.Operand.read ready.frame.regs) =
+      some [context, x] := by
+    have ctxRead : (CoreToFullSsa.operand piece.site.entry.params.val piece.context).read ready.frame.regs =
+        some context := by
+      have snap := piece.snapshot
+      rw [contextAt] at snap
+      simp only [CoreToFullSsa.operand, FullSsa.Operand.read] at sizeRead ⊢
+      rw [contextKept, ← snap]
+    simp only [List.mapM_cons, List.mapM_nil, ctxRead, sizeRead]
+    rfl
+  exact piece.prim_step stopAt within commandRun active nextAt grows setup fetched
+    (by have := readGrows.length_le; rw [point, rowWidth]; simp only; omega)
+    (by rw [point])
+    sourceAt (by
+      have ctxSrc : FullBeam.Src.read s.frame.regs (.reg 2048) = some context := contextAt
+      simp only [List.mapM_cons, List.mapM_nil, ctxSrc, sizeValue]
+      rfl) sourceEval targetRead
+    (by rw [sameModule]; exact eval) observe processes saved registers sized handlers
+    (snapshotAfter dst ready contextKept) (by rw [width] at *; exact lastPc)
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
