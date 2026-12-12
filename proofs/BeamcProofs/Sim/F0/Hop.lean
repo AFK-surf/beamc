@@ -157,10 +157,10 @@ theorem init_flight {tails : Prop}
   rcases entry with ⟨leaf, bok⟩ | ⟨probe, bok⟩
   · -- The stack check elided.
     have pc0 : s0.m.pc = 0 := init.2.1
-    obtain ⟨b, h⟩ := body s0 (preFrame_leaf init leaf) (by rw [pc0]; exact bok)
+    obtain ⟨b, h⟩ := body s0 (preFrame_leaf init.entry leaf) (by rw [pc0]; exact bok)
     exact ⟨_, h⟩
   · -- The probe, and `cold_grow` for every grow post-state.
-    rcases entry_probe runtime ok.archOk ok.pok init hops probe with
+    rcases entry_probe runtime ok.archOk ok.pok init.entry hops probe with
       ⟨m5, run, pc5, pre⟩ | ⟨mg, run, callee, site, post⟩
     · obtain ⟨b, h⟩ := body _ pre (by show EntryBodyOk _ _ _ _ _ _ _ m5.pc; rw [pc5]; exact bok)
       obtain ⟨b', h'⟩ := MFlight.ofRun (fun h => (h rfl).elim) run rfl h

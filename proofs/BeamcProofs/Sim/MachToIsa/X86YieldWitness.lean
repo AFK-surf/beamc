@@ -206,7 +206,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
     rw [Function.update_of_ne (hkept r hr)]
   · by_contra hout
     exact ha (memSwitch_out a hout)
-  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_⟩
+  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_, fun _ => ?_⟩
     · simp only [Relocated]
       rw [hview]
       refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_⟩
@@ -232,5 +232,9 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       · rw [hctx .heapLimit trivial]; exact h2
       · obtain ⟨a1, a2, a3⟩ := h3 f hf
         exact ⟨a1, by rw [hctx .heapLimit trivial]; exact a2, a3⟩
+    · -- No heap outside the young generation and no constant area: both clauses hold vacuously.
+      refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
+      · simp [ms1, procW, progW, Option.orElse] at hx
+      · simp [ms1, procW, progW, Option.orElse] at ha
 
 end BeamcProofs.Sim.X86YieldWitness

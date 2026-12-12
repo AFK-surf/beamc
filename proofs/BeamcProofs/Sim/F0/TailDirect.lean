@@ -12,7 +12,7 @@ of the callee with the arguments (`State.initial`).
 
 The Mach side runs the moves and the frame exit, then `TailJmpFunc callee` (`MachEvStep.tailFunc`:
 any post-state `TailPost` allows, so not determined). After it the state is the callee's boot
-state (`MachEv.Init`): op 0, no frame, SP and the return address of the caller's entry. From there
+state (`MachEv.EntryInit`): op 0, no frame, SP and the return address of the caller's entry. From there
 the callee's entry template runs to its first row's boundary, where `MachRel` relates it to the
 source's new state: the instance completes there (`entry_done`), with the one source step. No rank
 across functions is needed.
@@ -127,7 +127,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
   {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {stop : MachEv.State W → Prop}
 
 /-- **An entry reached by a source step completes at its first boundary.** From a boot state
-`u0` of a certified function (`Init`, with SP the hop's boot SP), the entry template (`entry_probe`
+`u0` of a certified function (`EntryInit`, with SP the hop's boot SP), the entry template (`entry_probe`
 / `preFrame_leaf`, `cold_grow` for every grow post-state, `FrameEnter` for every post-state,
 `entry_body`) runs to the first row's boundary, where `MachRel` relates it to the source's state
 after `step`: the instance that the source step `t → t0` began completes there. When the template
@@ -137,7 +137,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →
       stop u ∨ ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
-    {u0 : MachEv.State W} {g : Nat} (init : Init arch abi prog g u0) {fc : FuncCert}
+    {u0 : MachEv.State W} {g : Nat} (init : EntryInit arch abi prog g u0) {fc : FuncCert}
     (hfc : cert.funcs u0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog u0 fc process args) (hsp : u0.m.regs arch.spReg = bootSp)
     {t : FullMachine.State W} {trc : Trace}
@@ -413,7 +413,7 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p code thunkOf unpa
     obtain ⟨aligned, lo, hi, limHi, -⟩ := rel.entry
     have eSp : entrySpAt s bootSp 0 = bootSp := by simp [entrySpAt, top]
     rw [eSp] at aligned lo hi limHi
-    have init : Init arch abi prog f.val u := by
+    have init : EntryInit arch abi prog f.val u := by
       refine ⟨rfl, pcT, top, rel.running, rfl, raU, envT, ?_, rel.noExit, rel.ctx.2.2, ?_, ?_, ?_,
         ?_, ?_, ?_⟩
       · show m'.regs arch.ctxReg = s.proc.ctxAddr

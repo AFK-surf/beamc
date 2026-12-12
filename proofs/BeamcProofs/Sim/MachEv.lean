@@ -415,6 +415,29 @@ def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
       s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
 
+/-- **The heap outside the young generation is in memory** (README `R-RT-OSBODY`,
+`R-RT-CallBifDirect`, `R-GROW`, `R-RT-SEPARATED`): every word of `proc.off` (else the constant
+area) is the machine word at its address. The old generation, `HeapFrag` and the message fragments
+live in the process's memory; `MachEv` keeps them as ghost state, and this ties them to it. Taken
+at boot by `Init` and kept by every runtime row through `RowSat`. -/
+def OffInMem (prog : Prog) (s : State W) : Prop :=
+  ∀ a x, ((s.proc.off a).orElse fun _ => prog.literals a) = some x →
+    Memory.words s.m.mem a = some x
+
+/-- **The heap outside the young generation is separated** from the young generation
+`[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word, and does
+not wrap: each word `[a, a + 8)` of `proc.off` (else the constant area). Taken at boot by `Init`
+and kept by every runtime row through `RowSat` (README `R-RT-SEPARATED`): a collection moves and
+grows `off`, so only the runtime contract gives it. -/
+def OffSeparated (abi : Abi) (prog : Prog) (s : State W) : Prop :=
+  ∀ a, ((s.proc.off a).orElse fun _ => prog.literals a).isSome →
+    a + 8 ≤ 2 ^ 64 ∧
+    (a + 8 ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ a) ∧
+    (a + 8 ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ a) ∧
+    ∀ f, CtxReal abi f →
+      a + 8 ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+
 /-- What a term representation may read (design §1): the words of the young generation
 `[youngLo, heap reg)` (each wholly below the heap top) from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
 from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
@@ -662,7 +685,10 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
         s'.proc.pendingExit = s.proc.pendingExit) ∧
     s'.proc.cursor = s.proc.cursor ∧
     -- The runtime never places the young generation over the stack or `ctx`.
-    (Separated arch abi s → Separated arch abi s')
+    (Separated arch abi s → Separated arch abi s') ∧
+    -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).
+    -- Taken together: a row keeps the old words in memory because they lie apart from what it writes.
+    (OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s')
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
@@ -762,12 +788,13 @@ def Prog.FrameFits (arch : Arch) (prog : Prog) : Prop :=
     (8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤ prog.frameSize f ∧
       prog.frameSize f < 2 ^ 31)
 
-/-- A run's initial state: op 0 of the entry function, empty ghost stack, frame not yet entered,
+/-- A function's entry state: op 0 of the function, empty ghost stack, frame not yet entered,
 the boot return address in place, `ctx` in its register, no pending exit; SP inside the mapped
 stack, entry-aligned (a call's SP plus its pushed return address is 16-aligned), and
 `stack_limit` between the guard above `stackLo` and SP (R-STACK; supplied by the boot trampoline,
-R-RT-BOOT-RET), and the young generation separated from the stack and `ctx` (`Separated`). -/
-def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop :=
+R-RT-BOOT-RET), and the young generation separated from the stack and `ctx` (`Separated`). The
+entry template starts here, at boot (`Init`) and after a tail call (`Sim/F0/TailDirect.lean`). -/
+def EntryInit (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop :=
   s.func = f ∧ s.m.pc = 0 ∧ s.frames = [] ∧ s.outcome = .running ∧ s.entered = false ∧
   raOf arch s.m = prog.entryRet ∧ s.m.env = prog.consts f ∧
   s.m.regs arch.ctxReg = s.proc.ctxAddr ∧ s.proc.pendingExit = none ∧
@@ -777,6 +804,27 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
   Separated arch abi s
+
+/-- A run's initial state (boot): a function's entry state (`EntryInit`) whose heap outside the
+young generation is in memory and separated (`OffInMem`, `OffSeparated`; R-RT-SEPARATED, supplied
+by the loader and the boot trampoline). The `off` facts are taken here, once; every runtime row
+keeps them (`RowSat`). The flat shape extends `EntryInit` by two conjuncts at the end. -/
+def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop :=
+  s.func = f ∧ s.m.pc = 0 ∧ s.frames = [] ∧ s.outcome = .running ∧ s.entered = false ∧
+  raOf arch s.m = prog.entryRet ∧ s.m.env = prog.consts f ∧
+  s.m.regs arch.ctxReg = s.proc.ctxAddr ∧ s.proc.pendingExit = none ∧
+  2 ^ 31 + 64 ≤ s.stackLo.toNat ∧ s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
+  ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
+  s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
+  (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  Separated arch abi s ∧ OffInMem prog s ∧ OffSeparated abi prog s
+
+/-- The boot state is a function's entry state. -/
+theorem Init.entry {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat} {s : State W}
+    (init : Init arch abi prog f s) : EntryInit arch abi prog f s := by
+  obtain ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep, -, -⟩ := init
+  exact ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep⟩
 
 end MachEv
 

@@ -1,7 +1,7 @@
 /-
 # F0 templates: the stack check of `entry` and `cold_grow`
 
-From the boot state (`MachEv.Init`) to `PreFrame` (`Sim/F0/Entry.lean`):
+From a function's entry state (`MachEv.EntryInit`: boot, or after a tail call) to `PreFrame` (`Sim/F0/Entry.lean`):
 
 * `preFrame_leaf`: the check is elided (a leaf whose frame is within the guard, `LeafFrame`);
 * `entry_probe`: `Lea S0,[SP-n]; Load S1,[CTX+STACK_LIMIT]; CmpRR S0,S1; Jcc Ult -> cold_grow;
@@ -27,7 +27,7 @@ variable {W : Type}
 variable {arch : Arch} {abi : Abi} {prog : Prog}
 
 /-- The boot state, as far as `PreFrame` goes, but for the frame bound. -/
-theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0)
+theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
     (fit : s0.stackLo.toNat + prog.frameSize s0.func ≤ (s0.m.regs arch.spReg).toNat) :
     PreFrame arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
@@ -41,7 +41,7 @@ theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi p
       limitLo := limLo, limitHi := limHi, bigLo := big, fits := fit }
 
 /-- **Leaf entry**: the stack check is elided because the frame is within the guard. -/
-theorem preFrame_leaf {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0)
+theorem preFrame_leaf {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
     (leaf : prog.frameSize s0.func ≤ abi.stackGuard) : PreFrame arch abi prog s0 s0 := by
   have init' := init
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, limLo, limHi, -⟩ := init'
@@ -118,7 +118,7 @@ theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
       bigLo := pre.bigLo }
 
 /-- The boot state, before the stack check. -/
-theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) :
+theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0) :
     PreCheck arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
     limHi, sep⟩ := init
@@ -136,7 +136,7 @@ the grow row allows, `Jmp back` and the label lead to op 5 with `PreFrame`. -/
 theorem entry_probe (runtime : Runtime W)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (archOk : ArchOk arch) (pok : ProgOk prog) {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0)
+    (archOk : ArchOk arch) (pok : ProgOk prog) {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
     {ops : List mach.MachOp} (hops : prog.funcs[s0.func]? = some ops)
     (ok : ProbeOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s0.func ops) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
