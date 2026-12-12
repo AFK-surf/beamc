@@ -1,0 +1,127 @@
+import BeamcProofs.Top.General
+import BeamcProofs.Top.MachEvInst
+import BeamcProofs.Top.MarksRuntime
+import BeamcProofs.Top.Boot
+import BeamcProofs.Sim.MachToIsa.BootEntered
+import BeamcProofs.Refine.EndsUpTo
+
+/-!
+# `Stmt.nativeMachEv`: native ⇒ `MachEv` for every certified run (workflow A, SHAPE-2; owner K2)
+
+The general form of the F0 first hop (`Top/F0/Compose.lean`: `FirstHop`, `BootStart`,
+`FirstHopLocal`). For every certified run on x86-64 or AArch64, under fixed premises only, there
+is a `MachEv` instance of the run (`InstanceOf`, `Top/MachEvInst.lean`, shared with V2's
+`Stmt.machSim` and V5's composition) and a ranked simulation of the native run by `MachEvStep` in
+that instance, with
+
+* **boot**: every booted native state is related to a `MachBoot` state (the split point with
+  `machSim`; no `Cert`);
+* **local progress**: a related target state moves on, ends, or fail-stops whenever the `MachEv`
+  state does, the middle terminals being `MidStop` (`Halts ∨ StackExit`);
+* ends compared **up to exit stack traces** (`EndsUpTo`, lead ruling 12-11 (b)).
+
+Premises, none per program:
+* `CertifiedRun` (the extracted stages' `Ok`s) and `DriverAgrees obj img` (V5);
+* `model.Coherent`;
+* `model.BootsAtExports` with `BootEnteredX86` / `BootEnteredA64` as the entry-state reading (G1,
+  `META-LOAD`, #1210). Its parameters are the object and the runtime only: `bootRet` (beamrt's
+  landing, `R-RT-BOOT-RET`), `funs` (any), and `literals`, the object's loaded constant area;
+* `model.MarksRuntime` (V5, `META-RT`, fixed premise, R16 witness below) on the same `literals`
+  and `bootRet`.
+
+`literals` is a parameter, not a field of `obj`, because `Image` does not carry the constant area
+yet (`INST-LITERALS`: closes when `Image` gets it as `IMAGE-DATA`, like `Image.atoms`; then
+`literals := obj.literals`). Both clauses and the conclusion (`i.prog.literals = literals`) read
+the same `literals`, so no proof can pick one per clause.
+
+Instance fields still pinned by property only, values by the proof (rows owned by K2):
+`INST-BIFKEY` (`prog.bifOfKey`: the `direct_bif::call_key` registry), `INST-CONSTS-LAYOUT`
+(`prog.consts g`'s `prims` / `syms`: descriptor and symbol addresses), `INST-XRET`
+(`prog.xret`).
+
+The proof (12-15 12:00) uses `EncodeVerify.EncodedFacts` (V1b, #1278: steps at `stepAddr`, P-B2
+rows at the return addresses, `RedsSites`) to build `i.prog.retAddr` / `funcAt` / `entryRet`
+from the encoder's validated layout and discharge `InstanceOf`'s layout properties.
+
+Satisfiability (R16–R18):
+* R16: the premises hold together, with no program: `DriverAgrees.refl`, `model.Coherent` and
+  `MarksRuntime` on V5's witness model (`feat/v5-marks-runtime`), `BootsAtExports` from an
+  `ExportBoot` whose `entered` is `BootEnteredX86` (B3's `BootEnteredCore` witness);
+  `CertifiedRun` on the F0 run (`Top/F0/RunData.lean`).
+* R17: `InstanceOf .LinuxX86_64 stF0 imgF0 instF0` from `Sim/F0/WitnessStF0.lean`'s
+  `progS` / `thunkOfS` / `unpackS` / `exportOfS`; the F0 layout's return addresses discharge
+  `retAddrInj` / `retAddrBoot` / `retAddrNotEntry` by `decide`.
+* R18: on F0 the conclusion is the existing first hop (`firstHopObjF0`, `wip/k2-b4-live`).
+-/
+
+namespace BeamcProofs.Top.General
+
+open Aeneas Aeneas.Std
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv
+open BeamcProofs.Top
+
+/-- The ranked simulation of the native run by `MachEvStep` in instance `i`. -/
+abbrev NativeHop {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (obj : Image) (i : MachEvInst) :=
+  RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
+    (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
+    (EndsUpTo (Ends i.arch i.abi i.prog (i.tbl World)))
+    (Guard i.arch i.abi i.prog (i.tbl World))
+
+/-- **The conclusion** for one run: an instance of the run with the boot landing `bootRet`, and
+a simulation in it with the boot and local-progress clauses. -/
+def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (target : BeamcCore.Opt.Target) (st : Stages)
+    (img obj : Image) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+  ∃ (i : MachEvInst), InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
+    i.prog.literals = literals ∧
+  ∃ outer : NativeHop isa reds model obj i,
+    -- boot
+    (∀ call process native, model.boot obj call process native →
+      ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
+    -- local progress
+    (∀ {t m owed}, outer.related t m owed →
+      Guard i.arch i.abi i.prog (i.tbl World) m →
+      -- no `fault` ahead (F0's `NoFaultAhead`)
+      (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
+        m'.outcome ≠ .fault) →
+      ((∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime m trace m') ∨
+        (∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) ∨
+        -- the middle terminals (F0's `MidStop`)
+        Halts i.arch i.abi i.prog (i.tbl World) m ∨
+        (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
+      (∃ events t', NativeEdge isa reds model obj t events t') ∨
+        (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu)
+
+/-- **`Stmt.nativeMachEv`.** x86-64 and AArch64; premises program-independent only. -/
+def Stmt.nativeMachEv : Prop :=
+  (∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+      (prod : Production) (raw : List (Slice Std.U8))
+      (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    CertifiedRun prod raw .LinuxX86_64 witness st img → DriverAgrees obj img → model.Coherent →
+    model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s =>
+        BootEntered.BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
+      obj.text.length →
+    model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
+      literals obj.text.length bootRet.toNat →
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+      st img obj bootRet literals) ∧
+  (∀ (World : Type) (obj : Image) (model : NativeModel (a64LTSR obj.text obj.relocs).St World)
+      (prod : Production) (raw : List (Slice Std.U8))
+      (target : {t : BeamcCore.Opt.Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64})
+      (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    CertifiedRun prod raw target.1 witness st img → DriverAgrees obj img → model.Coherent →
+    model.BootsAtExports (a64RedsBackend obj.text).pc a64BootRet funs bootRet
+      (fun _ args process s =>
+        BootEntered.BootEnteredA64 Sim.F0.AbiWitness.abiReal literals args process s)
+      obj.text.length →
+    model.MarksRuntime a64View (RelocAtA64 obj.relocs) Arch.a64 Sim.F0.AbiWitness.abiReal
+      literals obj.text.length bootRet.toNat →
+    NativeMachEvConcl (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model target.1
+      st img obj bootRet literals)
+
+end BeamcProofs.Top.General
