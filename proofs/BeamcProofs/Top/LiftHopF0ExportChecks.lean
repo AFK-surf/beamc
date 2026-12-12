@@ -173,7 +173,7 @@ theorem check_code_table {m : BeamModule} {ea : alloc.vec.Vec Std.U32}
 /-- `first_bad_export` reports no bad entry only if every entry is a function entry of its arity. -/
 theorem first_bad_export_loop_ok {t : Slice ExportEntry} {ea : Slice Std.U32} :
     ∀ (k : Nat) (bad i : Usize) (out : Usize), t.val.length - i.val = k →
-      beam.validate.first_bad_export_loop t ea bad i = ok out → out.val = t.val.length →
+      beam.validate.first_bad_export_loop t ea bad i = ok out → t.val.length ≤ out.val →
       bad.val = t.val.length →
       ∀ j e, i.val ≤ j → t.val[j]? = some e → beam.validate.is_entry ea e.label e.arity = ok true := by
   intro k
@@ -213,5 +213,48 @@ theorem first_bad_export_loop_ok {t : Slice ExportEntry} {ea : Slice Std.U32} :
       rw [← e] at hout
       have : i.val < t.val.length := by omega
       omega
+
+/-- **`validate_module` accepts a module only if every export points to a function entry of its
+arity, and after `check_conformance` accepted it.** -/
+theorem validate_exports {m : BeamModule} (h : beam.validate.validate_module m = ok (.Ok ())) :
+    ∃ ea : alloc.vec.Vec Std.U32, EntryTable m ea.val ∧
+      (∀ e ∈ m.exports.val, beam.validate.is_entry (alloc.vec.Vec.deref ea) e.label e.arity = ok true) ∧
+      beam.validate.check_conformance m = ok (.Ok ()) := by
+  unfold beam.validate.validate_module at h
+  obtain ⟨r, hr, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  rcases branch_ok_cases hcf with ⟨ea, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
+  · try dsimp only at h
+    obtain ⟨r1, hr1, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    obtain ⟨cf1, hcf1, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    rcases branch_ok_cases hcf1 with ⟨v1, rfl, rfl⟩ | ⟨e1, rfl, rfl⟩
+    · try dsimp only at h
+      obtain ⟨r2, hr2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      obtain ⟨cf2, hcf2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      rcases branch_ok_cases hcf2 with ⟨v2, rfl, rfl⟩ | ⟨e2, rfl, rfl⟩
+      · refine ⟨ea, check_code_table hr, ?_, by cases v2; exact hr2⟩
+        -- `check_entry_tables`: no bad export
+        unfold beam.validate.check_entry_tables at hr1
+        obtain ⟨out, hout, hr1⟩ := (bind_tc_ok_iff _ _ _).mp hr1
+        dsimp only at hr1
+        split at hr1
+        · obtain ⟨_, _, hr1⟩ := (bind_tc_ok_iff _ _ _).mp hr1
+          obtain ⟨_, _, hr1⟩ := (bind_tc_ok_iff _ _ _).mp hr1
+          obtain ⟨_, _, hr1⟩ := (bind_tc_ok_iff _ _ _).mp hr1
+          simp at hr1
+        · rename_i notLess
+          intro e member
+          obtain ⟨j, at'⟩ := List.mem_iff_getElem?.mp member
+          unfold beam.validate.first_bad_export at hout
+          have ge : m.exports.val.length ≤ out.val := by
+            have : ¬ out.val < (alloc.vec.Vec.len m.exports).val := notLess
+            rw [alloc.vec.Vec.len_val] at this
+            simp only [alloc.vec.Vec.length] at this
+            omega
+          exact first_bad_export_loop_ok _ (Slice.len (alloc.vec.Vec.deref m.exports)) 0#usize out rfl hout
+            (by simpa using ge) (by simp) j e (by simp) (by simpa using at')
+      · exact absurd h (from_residual_ne_ok _ _ _)
+    · exact absurd h (from_residual_ne_ok _ _ _)
+  · exact absurd h (from_residual_ne_ok _ _ _)
 
 end BeamcProofs.Frontend
