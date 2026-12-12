@@ -17,6 +17,7 @@
 
 pub mod corpus;
 pub mod headline;
+pub mod machcut;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

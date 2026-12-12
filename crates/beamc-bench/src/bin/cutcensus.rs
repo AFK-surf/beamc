@@ -1,0 +1,135 @@
+//! `cutcensus`: the headline census (`beamc_bench::headline`, SF #1305's unit) with one more
+//! per-function stage, `cut`: the census-only SSA → Mach certificate emitter
+//! (`beamc_bench::machcut`) and `certcheck_mach::check_mach` in place of `linear_check`.
+//! Not a trusted path (the trusted Mach producer is E2).
+//!
+//! usage: cutcensus <file.beam>...   (one program; run once per module for the per-module unit)
+//! prints one TSV row per function:
+//!   name, module, module_info, lower_rt, selection, encode, reflection, cut, ssa_uncovered
+//! (`ssa_uncovered`: every SSA row / terminator kind `check_mach` cannot relate, `;`-separated;
+//! when non-empty, `cut` is `reject:check_mach:UNDEF:<first>` without running the emitter)
+//! each verdict `accept` or `reject:<class>`; `cut` is `accept`, `reject:emitter:<reason>` or
+//! `reject:check_mach:<code>`. Exit 1 (nothing printed) when the front end refuses the program.
+
+use beamc_bench::headline::{census, selected_program, Verdict};
+use beamc_bench::machcut::{check_function, checker_uncovered, features, Outcome};
+use beamc_core::beam::BeamProgram;
+use beamc_core::ssa::SsaProgram;
+use beamc_core::witness::ProgramWitness;
+use beamc_core::Target;
+
+fn witness(beam: &BeamProgram, ssa: &SsaProgram) -> ProgramWitness {
+    beamc_oracle::analyze_program_for(beam, ssa, Target::LinuxX86_64)
+}
+
+fn v(x: &Verdict) -> String {
+    match x {
+        Verdict::Accept => "accept".into(),
+        Verdict::Reject(r) => format!("reject:{}", r.replace(['\t', '\n'], " ")),
+    }
+}
+
+fn main() {
+    let files: Vec<String> = std::env::args().skip(1).collect();
+    let target = Target::LinuxX86_64;
+    let raw: Vec<Vec<u8>> = files
+        .iter()
+        .map(|p| {
+            std::fs::read(p).unwrap_or_else(|e| {
+                eprintln!("cutcensus: read {p}: {e}");
+                std::process::exit(1)
+            })
+        })
+        .collect();
+    let raws: Vec<&[u8]> = raw.iter().map(|r| r.as_slice()).collect();
+    let c = match census(&raws, target, witness) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("cutcensus: front end: {}: {}", e.stage, e.message);
+            std::process::exit(1)
+        }
+    };
+    let s = match selected_program(&raws, target, witness) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("cutcensus: selection: {}: {}", e.stage, e.message);
+            std::process::exit(1)
+        }
+    };
+    let sigs: Vec<(u32, u32)> = s
+        .mach
+        .functions
+        .iter()
+        .map(|m| (m.nparams, m.nrets))
+        .collect();
+    let stage = |name: &str| {
+        c.stages
+            .iter()
+            .find(|st| st.name == name)
+            .map(|st| &st.verdicts)
+    };
+    let (lower, sel, enc, refl) = (
+        stage("lower_rt"),
+        stage("selection"),
+        stage("encode"),
+        stage("reflection"),
+    );
+    for i in 0..c.names.len() {
+        let cut = if i < s.mach.functions.len() {
+            let mf = &s.mach.functions[i];
+            let dump = std::env::var("CUT_DUMP").ok().as_deref() == Some(c.names[i].as_str());
+            beamc_bench::machcut::TRACE.store(dump, std::sync::atomic::Ordering::Relaxed);
+            if dump {
+                for (bi, b) in s.low.functions[i].ssa.blocks.iter().enumerate() {
+                    eprintln!("B{bi} params={:?}", b.params);
+                    for ins in &b.instrs {
+                        eprintln!("    {ins:?}");
+                    }
+                    eprintln!("    => {:?}", b.term);
+                }
+                for (k, op) in mf.ops.iter().enumerate() {
+                    eprintln!("{k:4} {op:?}");
+                }
+                eprintln!("regalloc {:?}", mf.regalloc.assignments);
+                eprintln!("nfuncs {}", s.mach.functions.len());
+            }
+            let unc = checker_uncovered(&s.low.functions[i].ssa);
+            if !unc.is_empty() {
+                format!("reject:check_mach:UNDEF:{}\t{}", unc[0], unc.join(";"))
+            } else {
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    check_function(&s.low, i, mf, &sigs)
+                }));
+                match r {
+                    Ok(Outcome::Accept) => "accept\t-".to_string(),
+                    Ok(o) => format!("reject:{}\t-", o.class()),
+                    Err(_) => "reject:emitter:panic\t-".to_string(),
+                }
+            }
+        } else {
+            "reject:emitter:no-mach-function\t-".to_string()
+        };
+        let col = |x: Option<&Vec<Verdict>>| x.map(|vs| v(&vs[i])).unwrap_or_else(|| "-".into());
+        let feats = if i < s.low.functions.len() {
+            features(&s.low.functions[i].ssa).join(";")
+        } else {
+            String::new()
+        };
+        println!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            c.names[i],
+            c.modules[i],
+            c.module_info[i] as u8,
+            col(lower),
+            col(sel),
+            col(enc),
+            col(refl),
+            cut,
+            if feats.is_empty() {
+                "-".to_string()
+            } else {
+                feats
+            }
+        );
+    }
+}
