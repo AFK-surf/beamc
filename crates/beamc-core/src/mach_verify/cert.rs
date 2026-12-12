@@ -1348,7 +1348,8 @@ fn entry_body(fx: &Fx, q: usize) -> bool {
         return false;
     }
     let entry = &fx.f.blocks[0].params;
-    if !nodup(entry) {
+    // `index_of` stores a parameter position as a `u32` below `NONE`: the parameters fit.
+    if entry.len() >= NONE as usize || !nodup(entry) {
         return false;
     }
     let r0 = match fx.row(0) {
