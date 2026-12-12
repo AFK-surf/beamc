@@ -345,12 +345,12 @@ theorem retKept_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
 
 /-- A state that steps satisfies the guard. -/
 theorem guard_of_step {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
-    (e : MachEvStep arch abi prog tbl runtime s tr s')
+    (e : MachEvStep arch abi prog tbl runtime s tr s') (ni : MachEv.NoIndirect prog s)
     (label : ∀ l, prog.opAt s.func s.m.pc = some (.Label l) →
       MachEv.StoreKept abi prog s' ∧ MachEv.RetKept arch prog s') :
     MachEv.Guard arch abi prog tbl s :=
   ⟨fun _ hc => (step_call' hc e).1, storeKept_of_step e (fun l h => (label l h).1),
-    retKept_of_step e (fun l h => (label l h).2), MachEv.canStep_of_step e⟩
+    retKept_of_step e (fun l h => (label l h).2), MachEv.canStep_of_step e, ni⟩
 
 /-- A state some step stops running at is at no runtime call (it is at a `Ret`, a tail jump to
 `beamc_xret` or a `Trap`). -/
@@ -464,7 +464,7 @@ theorem Run.guard_end {s : MachEv.State W} {tr : Trace} {se : MachEv.State W}
   · rw [Run.calleeAt_end run running stopped] at hc
     cases hc
   · exact ⟨Run.storeKept_end run running stopped, Run.retKept_end run running stopped,
-      MachEv.canStep_of_stopped stopped⟩
+      MachEv.canStep_of_stopped stopped, MachEv.noIndirect_of_stopped stopped⟩
 
 /-- A run from a running state to a runtime call site ends running. -/
 theorem Run.running_of_callee {s : MachEv.State W} {tr : Trace} {sc : MachEv.State W}
@@ -553,8 +553,8 @@ theorem MFlight.ofRun
     obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp empty
     subst h1
     obtain ⟨b', h'⟩ := MFlight.ofRun re rest h2 h
-    exact ⟨b' + 1, Flight.cons (r₁ := (a, b')) e d.1 d.2 re (by rw [List.append_nil]; exact h')
-      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e fun _ _ =>
+    exact ⟨b' + 1, Flight.cons (r₁ := (a, b')) e d.1 d.2.1 re (by rw [List.append_nil]; exact h')
+      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e d.2.2 fun _ _ =>
         ⟨(Flight.inv' h').2.1, (Flight.inv' h').2.2.1⟩)⟩
 
 /-- **A determined run whose last step completes the instance.** -/
@@ -568,15 +568,15 @@ theorem MFlight.ofRunDone
         Det arch abi prog tbl runtime m [] m₁ → Completes low R s owed m' →
         ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) m s owed
   | _, _, _, .refl _, _, _, e, d, done =>
-    ⟨0, Flight.last e d.1 d.2 re (by rw [List.append_nil]; exact done) (guard_of_step e fun _ _ => by
+    ⟨0, Flight.last e d.1 d.2.1 re (by rw [List.append_nil]; exact done) (guard_of_step e d.2.2 fun _ _ => by
       obtain ⟨_, _, _, _, _, _, hR⟩ := done
       exact rKept hR)⟩
   | _, _, _, .step e' d' rest, empty, _, e, d, done => by
     obtain ⟨h1, h2⟩ := List.append_eq_nil_iff.mp empty
     subst h1
     obtain ⟨b, h⟩ := MFlight.ofRunDone re rKept a rest h2 e' d' done
-    exact ⟨b + 1, Flight.cons (r₁ := (a, b)) e d.1 d.2 re (by rw [List.append_nil]; exact h)
-      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e fun _ _ =>
+    exact ⟨b + 1, Flight.cons (r₁ := (a, b)) e d.1 d.2.1 re (by rw [List.append_nil]; exact h)
+      (rlt_right (Nat.lt_succ_self _)) (guard_of_step e d.2.2 fun _ _ =>
         ⟨(Flight.inv' h).2.1, (Flight.inv' h).2.2.1⟩)⟩
 
 /-- **A determined run without events to a boundary**: it completes the instance when it is not
@@ -626,7 +626,9 @@ theorem MFlight.atCall {sc : MachEv.State W} (running : sc.outcome = .running) {
     MFlight arch abi prog tbl runtime low R stop (a + 1, 0) sc s owed := by
   refine Flight.mk' (fun tr sr e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
     re ?_ ⟨fun c' hc => (by rw [callee] at hc; cases hc; exact site), storeKept_of_callee callee,
-      retKept_of_callee callee, fun _ hc => by rw [callee] at hc; cases hc⟩
+      retKept_of_callee callee, (fun _ hc => by rw [callee] at hc; cases hc),
+      fun _ => ⟨(fun r n h => by simp [AbiTable.calleeAt, h] at callee),
+        (fun r h => by simp [AbiTable.calleeAt, h] at callee)⟩⟩
   · rcases post tr sr (step_call callee e) with done | ⟨b, h⟩
     · exact .inl done
     · exact .inr ⟨(a, b), rlt_left (Nat.lt_succ_self a), h⟩
@@ -649,7 +651,8 @@ theorem MFlight.atEnter {u : MachEv.State W} (running : u.outcome = .running) {f
     re ?_ ⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
-      fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩⟩
+      fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩,
+      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     obtain ⟨b, h⟩ := post m' hpost
     exact .inr ⟨(a, b), rlt_left (Nat.lt_succ_self a), by rw [List.append_nil]; exact h⟩
