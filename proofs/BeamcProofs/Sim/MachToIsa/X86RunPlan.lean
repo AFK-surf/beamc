@@ -132,7 +132,7 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       t.cpu.pc + (rspImmBytes 236#u8 frame.val).length) :
     ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
-  obtain ⟨b, lo, hi, hsp⟩ := top
+  obtain ⟨b, lo, hi, room0, hsp⟩ := top.flat frames
   rw [flat] at hsp
   simp only [Bool.false_eq_true, ↓reduceIte] at hsp
   let m' := rspMState ms.m (aluVal .Sub (ms.m.regs 4) (BitVec.ofNat 64 frame.val))
@@ -159,10 +159,10 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       (by rw [sp']; have := rel.stackLo; bv_omega) (by rw [sp']; have := rel.stackTop; bv_omega)
       rfl
   have top' : TopRet mabi dep prog { ms with m := m', entered := true } :=
-    ⟨b, lo, hi, by
+    TopRet.mk0 frames b lo hi (fun _ => by show ms.stackLo.toNat + prog.frameSize ms.func ≤ b.toNat; rw [hsize]; omega) (by
       show m'.regs 4 = if dep ms.func m'.pc then _ else _
       have hpc : m'.pc = ms.m.pc + 1 := rfl
-      rw [hpc, up, hsize]; exact sp'⟩
+      rw [hpc, up, hsize]; exact sp')
   have facts' : TopFacts dep prog { ms with m := m', entered := true } := by
     obtain ⟨henv, -, hal⟩ := facts
     refine ⟨henv, fun _ => rfl, ?_⟩
@@ -197,7 +197,7 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
       t.cpu.pc + (rspImmBytes 196#u8 frame.val).length) :
     ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
-  obtain ⟨b, lo, hi, hsp⟩ := top
+  obtain ⟨b, lo, hi, room0, hsp⟩ := top.flat frames
   rw [upHere, hsize] at hsp
   simp only [↓reduceIte] at hsp
   let m' := rspMState ms.m (aluVal .Add (ms.m.regs 4) (BitVec.ofNat 64 frame.val))
@@ -220,10 +220,11 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
       (fun r hr => by rcases hr with rfl | rfl <;> simp [m', rspMState])
       (by rw [sp']; omega) (by rw [sp']; omega) rfl
   have top' : TopRet mabi dep prog { ms with m := m' } :=
-    ⟨b, lo, hi, by
+    TopRet.mk0 frames b lo hi
+      (fun h => absurd h (by show ¬ dep ms.func (ms.m.pc + 1) = true; rw [down]; decide)) (by
       show m'.regs 4 = if dep ms.func m'.pc then _ else _
       have hpc : m'.pc = ms.m.pc + 1 := rfl
-      rw [hpc, down]; exact sp'⟩
+      rw [hpc, down]; exact sp')
   have facts' : TopFacts dep prog { ms with m := m' } := by
     obtain ⟨henv, -, hal⟩ := facts
     refine ⟨henv, fun h => ?_, ?_⟩
@@ -274,7 +275,7 @@ theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1)) :
     ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
-  obtain ⟨b, lo, hi, hsp⟩ := top
+  obtain ⟨b, lo, hi, room0, hsp⟩ := top.flat frames
   rw [flat] at hsp
   simp only [Bool.false_eq_true, ↓reduceIte] at hsp
   obtain ⟨x, world⟩ := t
@@ -315,9 +316,10 @@ theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     { match_ := ⟨rfl, x86TailState_rel (s := x) regs _ _⟩
       ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop, sep := rel.sep }
   have top' : TopRet mabi dep prog { ms with m := m', func := f, entered := false } :=
-    ⟨b, lo, hi, by
+    TopRet.mk0 frames b lo hi
+      (fun h => absurd h (by show ¬ dep f 0 = true; rw [flat0]; decide)) (by
       show ms.m.regs 4 = if dep f 0 then _ else _
-      rw [flat0]; exact hsp⟩
+      rw [flat0]; exact hsp)
   have facts' : TopFacts dep prog { ms with m := m', func := f, entered := false } :=
     by
       refine ⟨rfl, fun h => ?_, facts.2.2⟩
@@ -356,7 +358,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (xoff : mabi.ctxOff (.xReg 0) = 104) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
-  obtain ⟨b, -, -, hsp⟩ := top
+  obtain ⟨b, -, -, -, hsp⟩ := top.flat frames
   have hb' := slot b hsp
   rw [flat] at hsp
   simp only [Bool.false_eq_true, ↓reduceIte] at hsp
@@ -493,8 +495,8 @@ theorem TopRet.store {ms : State W} {r b : Nat} {off : Std.I32} (top : TopRet ma
       mabi.stackGuard + ms.stackLo.toNat ≤ bs.toNat → bs.toNat + 8 ≤ ms.stackTop.toNat →
       Far bs (ms.m.addr b off)) :
     TopRet mabi dep prog { ms with m := (ms.m.store64 r b off).adv } := by
-  obtain ⟨bs, lo, hi, hsp⟩ := top
-  refine ⟨bs, lo, hi, ?_⟩
+  obtain ⟨bs, lo, hi, ch, room, hsp⟩ := top
+  refine ⟨bs, lo, hi, ch, fun h => room (by rw [← depth]; exact h), ?_⟩
   show ms.m.regs 4 = if dep ms.func (ms.m.pc + 1) then _ else _
   rw [depth]; exact hsp
 
@@ -560,7 +562,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     (szone : X86PlainZone code relocs costs stub (stub + 10)) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
-  obtain ⟨b, -, -, hsp⟩ := top
+  obtain ⟨b, -, -, -, hsp⟩ := top.flat frames
   have hb' := slot b hsp
   rw [up, hsize] at hsp
   simp only [↓reduceIte] at hsp

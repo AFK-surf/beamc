@@ -330,8 +330,10 @@ theorem yield_tail
           rw [sp₂]; exact stackTop
         sep := sem.sep sep₁ }
     have top₂ : TopRet mabi dep prog ms₂ := by
-      obtain ⟨b, lo, hi, hsp⟩ := top
-      refine ⟨b, lo, hi, ?_⟩
+      obtain ⟨b, lo, hi, ch, room, hsp⟩ := top
+      refine ⟨b, lo, hi, ch, fun h => room (by
+        have h' : dep ms.func (ms.m.pc + 2) = true := h
+        rw [depth] at h'; exact h'), ?_⟩
       show v.cpu.r 4 = if dep ms.func (ms.m.pc + 1 + 1) then _ else _
       rw [sp₂, show ms.m.pc + 1 + 1 = ms.m.pc + 2 from rfl, depth]; exact hsp
     have facts₂ : TopFacts dep prog ms₂ := by

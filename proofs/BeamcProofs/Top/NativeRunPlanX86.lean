@@ -39,8 +39,8 @@ boot SP only). -/
 theorem _root_.BeamcProofs.Sim.TopRet.keepSp {ms : State W} {m' : MState} (top : TopRet mabi dep prog ms)
     (sp : m'.regs 4 = ms.m.regs 4) (depth : dep ms.func m'.pc = dep ms.func ms.m.pc) :
     TopRet mabi dep prog { ms with m := m' } := by
-  obtain ⟨b, lo, hi, hsp⟩ := top
-  exact ⟨b, lo, hi,
+  obtain ⟨b, lo, hi, ch, room, hsp⟩ := top
+  exact ⟨b, lo, hi, ch, fun h => room (by rw [← depth]; exact h),
     by show m'.regs 4 = if dep ms.func m'.pc then _ else _; rw [sp, depth]; exact hsp⟩
 
 /-- **A local step keeps the heap-limit word**: a `Store` / `DivRem` by `Guard`'s `StoreKept`
@@ -145,9 +145,11 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
-  obtain ⟨b, lo, hi, hsp⟩ := top
+  obtain ⟨b0, lo, hi, ch, -, hsp⟩ := top
   rw [flat] at hsp
   simp only [Bool.false_eq_true, ↓reduceIte] at hsp
+  have hbT := actSp_le hi ms.frames ch
+  generalize he : actSp b0 ms.frames = b at hsp hbT
   obtain ⟨y, m', run, pcy, post, regsRel⟩ :=
     x86_frameEnter_machEvIn code x ms.m frame.val mask hf0 hf hN hb rel.match_.2
   have post' : FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' := by
@@ -173,9 +175,12 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
       (by dsimp only; rw [sp', hsub]; omega)
       (hl m' post')
   have top' : TopRet mabi dep prog { ms with m := m', entered := true } :=
-    ⟨b, lo, hi, by
-      show m'.regs 4 = if dep ms.func m'.pc then _ else _
-      rw [hpc', up, hsize]; exact sp'⟩
+    ⟨b0, lo, hi, ch, fun _ => by
+      show ms.stackLo.toNat + prog.frameSize ms.func ≤ (actSp b0 ms.frames).toNat
+      rw [he, hsize]; rw [hsp] at room; omega, by
+      show m'.regs 4 = if dep ms.func m'.pc then actSp b0 ms.frames -
+        BitVec.ofNat 64 (prog.frameSize ms.func) else actSp b0 ms.frames
+      rw [hpc', up, hsize, he]; exact sp'⟩
   have facts' : TopFacts dep prog { ms with m := m', entered := true } := by
     obtain ⟨henv, -, hal⟩ := facts
     refine ⟨by show m'.env = _; rw [post'.2.2.2.2.2.2.1]; exact henv, fun _ => rfl, ?_⟩
@@ -228,9 +233,13 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
-  obtain ⟨b, lo, hi, hsp⟩ := top
+  obtain ⟨b0, lo, hi, ch, roomT, hsp⟩ := top
+  have roomE := roomT upHere
   rw [upHere, hsize] at hsp
+  rw [hsize] at roomE
   simp only [↓reduceIte] at hsp
+  have hbT := actSp_le hi ms.frames ch
+  generalize he : actSp b0 ms.frames = b at hsp hbT roomE
   obtain ⟨y, m', run, pcy, post, regsRel⟩ :=
     x86_frameExit_machEvIn code x ms.m frame.val mask hf0 hf hN hb rel.match_.2
   have post' : FrameExitPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' := by
@@ -253,9 +262,11 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
       (by rw [sp']; omega) (by rw [sp']; omega)
       (by rw [post'.2.2.2.2.1])
   have top' : TopRet mabi dep prog { ms with m := m' } :=
-    ⟨b, lo, hi, by
-      show m'.regs 4 = if dep ms.func m'.pc then _ else _
-      rw [hpc', down]; exact sp'⟩
+    ⟨b0, lo, hi, ch, fun h => absurd h (by
+      show ¬ dep ms.func m'.pc = true; rw [hpc', down]; decide), by
+      show m'.regs 4 = if dep ms.func m'.pc then actSp b0 ms.frames -
+        BitVec.ofNat 64 (prog.frameSize ms.func) else actSp b0 ms.frames
+      rw [hpc', down, he]; exact sp'⟩
   have facts' : TopFacts dep prog { ms with m := m' } := by
     obtain ⟨henv, -, hal⟩ := facts
     refine ⟨by show m'.env = _; rw [post'.2.2.2.2.2.2.1]; exact henv, fun h => ?_, ?_⟩
