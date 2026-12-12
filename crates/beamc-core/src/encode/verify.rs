@@ -1718,8 +1718,8 @@ pub fn verify_encoded_layout(
 /// `build_mode::CERTIFIED_BUILD`, whose encoder is `encode_program_witness_plain`): fails closed
 /// unless every step of the witness is one of the certified rules (per-op `STEP_OP`, `STEP_PRIM`,
 /// `STEP_RT`, `STEP_GROW_CALL`; no jump table, `select_and_validate_mode` emits none) over
-/// exactly one Mach op, none is outlined, none has AArch64 frame-move outlining on, a `Label`'s step is a
-/// `STEP_OP`, a `PrimDesc`'s a `STEP_PRIM` and a `CallRt`'s a `STEP_RT` (`op_kind_ok`). The theorems about the certified build need
+/// exactly one Mach op, none is outlined, none has AArch64 frame-move outlining on, a `Label`'s, `Jmp`'s or
+/// `Jcc`'s step is a `STEP_OP`, a `PrimDesc`'s a `STEP_PRIM` and a `CallRt`'s a `STEP_RT` (`op_kind_ok`). The theorems about the certified build need
 /// only those rules.
 #[allow(clippy::type_complexity)]
 pub fn verify_encoded_layout_certified(
@@ -1748,8 +1748,9 @@ pub fn verify_encoded_layout_certified(
     verify_encoded_layout(prog, out, w)
 }
 
-/// A certified step's kind matches its first op: a `Label` is a `STEP_OP` step, a `PrimDesc` a
-/// `STEP_PRIM` step and a `CallRt` a `STEP_RT` step (no other op has a fixed kind here). A step whose function or op is out of
+/// A certified step's kind matches its first op: a `Label`, `Jmp` or `Jcc` is a `STEP_OP` step, a
+/// `PrimDesc` a `STEP_PRIM` step and a `CallRt` a `STEP_RT` step (no other op has a fixed kind
+/// here). A step whose function or op is out of
 /// range is left to `verify_encoded_layout`, which rejects it.
 fn op_kind_ok(prog: &PhysMachProgram, fi: usize, s: &Step) -> bool {
     if fi < prog.functions.len() && (s.first as usize) < prog.functions[fi].ops.len() {
@@ -1757,6 +1758,7 @@ fn op_kind_ok(prog: &PhysMachProgram, fi: usize, s: &Step) -> bool {
             MachOp::Label(_) => s.kind == STEP_OP,
             MachOp::PrimDesc { .. } => s.kind == STEP_PRIM,
             MachOp::CallRt { .. } => s.kind == STEP_RT,
+            MachOp::Jmp { .. } | MachOp::Jcc { .. } => s.kind == STEP_OP,
             _ => true,
         }
     } else {

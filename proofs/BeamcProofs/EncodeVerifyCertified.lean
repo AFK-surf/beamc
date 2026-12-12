@@ -68,12 +68,15 @@ def CertifiedStep (s : encode.verify.Step) : Prop :=
   s.count = 1#u32 ∧ s.out = encode.verify.OUT_NONE ∧ (s.aux &&& 1#u8) = 0#u8
 
 /-- A step's kind matches its first op in function `g` of `prog` (`op_kind_ok`): a `Label` is a
-`STEP_OP` step, a `PrimDesc` a `STEP_PRIM` step, a `CallRt` a `STEP_RT` step. -/
+`STEP_OP` step, a `PrimDesc` a `STEP_PRIM` step, a `CallRt` a `STEP_RT` step, a `Jmp` or `Jcc` a
+`STEP_OP` step. -/
 def OpKind (prog : BeamcCore.Mach.mach.PhysMachProgram) (g : Nat) (s : encode.verify.Step) : Prop :=
   ∀ f, prog.functions.val[g]? = some f →
     (∀ l, f.ops.val[s.first.val]? = some (.Label l) → s.kind = encode.verify.STEP_OP) ∧
     (∀ d l, f.ops.val[s.first.val]? = some (.PrimDesc d l) → s.kind = encode.verify.STEP_PRIM) ∧
-    (∀ y sp, f.ops.val[s.first.val]? = some (.CallRt y sp) → s.kind = encode.verify.STEP_RT)
+    (∀ y sp, f.ops.val[s.first.val]? = some (.CallRt y sp) → s.kind = encode.verify.STEP_RT) ∧
+    (∀ l, f.ops.val[s.first.val]? = some (.Jmp l) → s.kind = encode.verify.STEP_OP) ∧
+    (∀ c l, f.ops.val[s.first.val]? = some (.Jcc c l) → s.kind = encode.verify.STEP_OP)
 
 private theorem cast_val (x : Std.U32) : (UScalar.cast .Usize x).val = x.val := by
   scalar_tac
@@ -100,7 +103,7 @@ theorem op_kind_true (prog : BeamcCore.Mach.mach.PhysMachProgram) (fi : Std.Usiz
   obtain ⟨-, hpmfv⟩ := vidx hpmf
   rw [hfv] at hpmfv
   subst hpmfv
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro l hl
     have hlen : s.first.val < f.ops.val.length := (List.getElem?_eq_some_iff.mp hl).1
     have hlt2 : i1 < alloc.vec.Vec.len f.ops := by
@@ -134,6 +137,42 @@ theorem op_kind_true (prog : BeamcCore.Mach.mach.PhysMachProgram) (fi : Std.Usiz
     subst this
     simpa using Result.ok_injec
   · intro y sp hl
+    have hlen : s.first.val < f.ops.val.length := (List.getElem?_eq_some_iff.mp hl).1
+    have hlt2 : i1 < alloc.vec.Vec.len f.ops := by
+      have : i1.val < (alloc.vec.Vec.len f.ops).val := by simp [alloc.vec.Vec.len]; omega
+      exact this
+    simp only [hlt2, ↓reduceIte] at h
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi3v : i3.val = s.first.val := by
+      rw [← (Result.ok_injective hi3 : UScalar.cast .Usize s.first = i3)]; exact cast_val _
+    obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hml, hmov⟩ := vidx hmo
+    have hmo' : f.ops.val[i3.val]? = some mo := by rw [hmov]; exact List.getElem?_eq_getElem hml
+    rw [hi3v, hl] at hmo'
+    have := (Option.some.inj hmo').symm
+    subst this
+    simpa using Result.ok_injective h
+
+tive h
+  · intro l hl
+    have hlen : s.first.val < f.ops.val.length := (List.getElem?_eq_some_iff.mp hl).1
+    have hlt2 : i1 < alloc.vec.Vec.len f.ops := by
+      have : i1.val < (alloc.vec.Vec.len f.ops).val := by simp [alloc.vec.Vec.len]; omega
+      exact this
+    simp only [hlt2, ↓reduceIte] at h
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi3v : i3.val = s.first.val := by
+      rw [← (Result.ok_injective hi3 : UScalar.cast .Usize s.first = i3)]; exact cast_val _
+    obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hml, hmov⟩ := vidx hmo
+    have hmo' : f.ops.val[i3.val]? = some mo := by rw [hmov]; exact List.getElem?_eq_getElem hml
+    rw [hi3v, hl] at hmo'
+    have := (Option.some.inj hmo').symm
+    subst this
+    simpa using Result.ok_injective h
+
+tive h
+  · intro c l hl
     have hlen : s.first.val < f.ops.val.length := (List.getElem?_eq_some_iff.mp hl).1
     have hlt2 : i1 < alloc.vec.Vec.len f.ops := by
       have : i1.val < (alloc.vec.Vec.len f.ops).val := by simp [alloc.vec.Vec.len]; omega
@@ -348,7 +387,8 @@ theorem verify_certified_narrowKinds (prog : BeamcCore.Mach.mach.PhysMachProgram
 /-- **`verify_certified_opKinds`** (Front B's `NarrowWit.label_op` and `ENC-IN-PRIMKIND`): when the
 certified build's validator accepts, a step whose first op is a `Label` is a `STEP_OP` step and
 one whose first op is a `PrimDesc` is a `STEP_PRIM` step, one whose first op is a `CallRt` a
-`STEP_RT` step (Front B's E4 `layout_rtCall`). -/
+`STEP_RT` step (Front B's E4 `layout_rtCall`), and one whose first op is a `Jmp` or `Jcc` a `STEP_OP`
+step (LV's `BranchKind`, #1362). -/
 theorem verify_certified_opKinds (prog : BeamcCore.Mach.mach.PhysMachProgram)
     (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
     (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
@@ -360,7 +400,13 @@ theorem verify_certified_opKinds (prog : BeamcCore.Mach.mach.PhysMachProgram)
       st.kind = encode.verify.STEP_PRIM) ∧
     (∀ i f v j st y sp, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
       v.val[j]? = some st → f.ops.val[st.first.val]? = some (.CallRt y sp) →
-      st.kind = encode.verify.STEP_RT) := by
+      st.kind = encode.verify.STEP_RT) ∧
+    (∀ i f v j st l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
+      v.val[j]? = some st → f.ops.val[st.first.val]? = some (.Jmp l) →
+      st.kind = encode.verify.STEP_OP) ∧
+    (∀ i f v j st c l, prog.functions.val[i]? = some f → w.steps.val[i]? = some v →
+      v.val[j]? = some st → f.ops.val[st.first.val]? = some (.Jcc c l) →
+      st.kind = encode.verify.STEP_OP) := by
   unfold encode.verify.verify_encoded_layout_certified at h
   obtain ⟨⟨v0, pt, b⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨rfl, rfl, hb⟩ := all_true prog w v0 pt b hl
@@ -372,6 +418,8 @@ theorem verify_certified_opKinds (prog : BeamcCore.Mach.mach.PhysMachProgram)
     fun i v j st hv hs => (hb rfl i v hv st (List.mem_of_getElem? hs)).2
   exact ⟨fun i f v j st l hf hv hs hop => (hst i v j st hv hs f hf).1 l hop,
     fun i f v j st d l hf hv hs hop => (hst i v j st hv hs f hf).2.1 d l hop,
-    fun i f v j st y sp hf hv hs hop => (hst i v j st hv hs f hf).2.2 y sp hop⟩
+    fun i f v j st y sp hf hv hs hop => (hst i v j st hv hs f hf).2.2.1 y sp hop,
+    fun i f v j st l hf hv hs hop => (hst i v j st hv hs f hf).2.2.2.1 l hop,
+    fun i f v j st c l hf hv hs hop => (hst i v j st hv hs f hf).2.2.2.2 c l hop⟩
 
 end BeamcProofs.EncodeVerify.Certified

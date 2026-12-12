@@ -30369,8 +30369,8 @@ def encode.verify.op_kind_ok
       | mach.MachOp.CmpRR _ _ => ok true
       | mach.MachOp.CmpRI _ _ => ok true
       | mach.MachOp.SetCC _ _ => ok true
-      | mach.MachOp.Jmp _ => ok true
-      | mach.MachOp.Jcc _ _ => ok true
+      | mach.MachOp.Jmp _ => ok (s.kind = encode.verify.STEP_OP)
+      | mach.MachOp.Jcc _ _ => ok (s.kind = encode.verify.STEP_OP)
       | mach.MachOp.DivRem _ => ok true
       | mach.MachOp.CallFunc _ _ => ok true
       | mach.MachOp.CallRt _ _ => ok (s.kind = encode.verify.STEP_RT)
