@@ -2,7 +2,7 @@
 # `FRAME-DEPTH` of a program the strict checker accepts
 
 Every function's check 61 (`frameDepthB`, `CertLocal.lean`) gives the `FrameDepth` fields for its
-own table `depth fx`. Here the tables are put together into one `dep f k` for the program.
+own table `depthB fx q kc`. Here the tables are put together into one `dep f k` for the program.
 
 `FrameDepthOf` repeats the fields of `FrameDepth` (`Top/NativeFrameDepth.lean` on
 `feat/k2-native-engine` @ b498a1e8, :28–48) word for word, so `⟨h.entry, h.enter, …⟩` gives K2's
@@ -33,15 +33,17 @@ structure FrameDepthOf (prog : Prog) (dep : Nat → Nat → Bool) : Prop where
   callInd : ∀ f k r n, prog.opAt f k = some (.CallInd r n) → dep f k = true
 
 /-- What check 61 gives of function `f`: its `Fx` (the ops, the label table, `small`) passed
-`frameDepthB`. -/
-def FrameChecked (prog : Prog) (f : Nat) (fx : Fx) : Prop :=
-  prog.funcs[f]? = some fx.ops ∧ LabelsOf fx.ops fx.labels ∧ fx.ops.length + 3 ≤ NONE ∧
-    frameDepthB fx = true
+`frameDepthB` for some `q`, `kc` (the checker's first `FrameEnter` and `cold_grow` label). -/
+def FrameChecked (prog : Prog) (f : Nat) (c : Fx × Nat × Nat) : Prop :=
+  prog.funcs[f]? = some c.1.ops ∧ LabelsOf c.1.ops c.1.labels ∧ c.1.ops.length + 3 ≤ NONE ∧
+    c.1.labels.length ≤ NONE ∧ frameDepthB c.1 c.2.1 c.2.2 = true
 
 open Classical in
-/-- The program's table: function `f`'s `depth` (`false` outside the program). -/
+/-- The program's table: function `f`'s `depthB` (`false` outside the program). -/
 noncomputable def progDepth (prog : Prog) (f k : Nat) : Bool :=
-  if h : ∃ fx, FrameChecked prog f fx then depth (Classical.choose h) k else false
+  if h : ∃ c, FrameChecked prog f c then
+    depthB (Classical.choose h).1 (Classical.choose h).2.1 (Classical.choose h).2.2 k
+  else false
 
 theorem opAt_ops {prog : Prog} {f k : Nat} {op : mach.MachOp} (h : prog.opAt f k = some op) :
     ∃ ops, prog.funcs[f]? = some ops ∧ ops[k]? = some op := by
@@ -52,11 +54,10 @@ theorem opAt_ops {prog : Prog} {f k : Nat} {op : mach.MachOp} (h : prog.opAt f k
 
 /-- **`FRAME-DEPTH`** from check 61 of every function of the program. -/
 theorem frameDepthOf_progDepth {prog : Prog}
-    (hall : ∀ f ops, prog.funcs[f]? = some ops → ∃ fx, FrameChecked prog f fx) :
+    (hall : ∀ f ops, prog.funcs[f]? = some ops → ∃ c, FrameChecked prog f c) :
     FrameDepthOf prog (progDepth prog) := by
-  -- At a function of the program, `progDepth` is the chosen `Fx`'s `depth`, with its facts.
-  have pick : ∀ f ops, prog.funcs[f]? = some ops → ∃ fx, FrameChecked prog f fx ∧ fx.ops = ops ∧
-      ∀ k, progDepth prog f k = depth fx k := by
+  have pick : ∀ f ops, prog.funcs[f]? = some ops → ∃ c, FrameChecked prog f c ∧ c.1.ops = ops ∧
+      ∀ k, progDepth prog f k = depthB c.1 c.2.1 c.2.2 k := by
     intro f ops hf
     have h := hall f ops hf
     refine ⟨Classical.choose h, Classical.choose_spec h, ?_, fun k => ?_⟩
@@ -64,12 +65,12 @@ theorem frameDepthOf_progDepth {prog : Prog}
       rw [hf] at this
       exact (Option.some.inj this).symm
     · simp only [progDepth, dif_pos h]
-  have at_op : ∀ f k op, prog.opAt f k = some op → ∃ fx, FrameChecked prog f fx ∧
-      fx.ops[k]? = some op ∧ ∀ k, progDepth prog f k = depth fx k := by
+  have at_op : ∀ f k op, prog.opAt f k = some op → ∃ c, FrameChecked prog f c ∧
+      c.1.ops[k]? = some op ∧ ∀ k, progDepth prog f k = depthB c.1 c.2.1 c.2.2 k := by
     intro f k op h
     obtain ⟨ops, hf, hk⟩ := opAt_ops h
-    obtain ⟨fx, hc, he, hd⟩ := pick f ops hf
-    exact ⟨fx, hc, he ▸ hk, hd⟩
+    obtain ⟨c, hc, he, hd⟩ := pick f ops hf
+    exact ⟨c, hc, he ▸ hk, hd⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro f
     unfold progDepth
@@ -77,42 +78,42 @@ theorem frameDepthOf_progDepth {prog : Prog}
     · exact depth_zero
     · rfl
   · intro f k fr h
-    obtain ⟨fx, hc, hk, hd⟩ := at_op f k _ h
-    obtain ⟨-, h1, h2⟩ := frameDepth_enter hc.2.2.2 hk
+    obtain ⟨c, hc, hk, hd⟩ := at_op f k _ h
+    obtain ⟨-, h1, h2⟩ := frameDepth_enter hc.2.2.2.2 hk
     rw [hd, hd]; exact ⟨h1, h2⟩
   · intro f k fr h
-    obtain ⟨fx, hc, hk, hd⟩ := at_op f k _ h
-    obtain ⟨-, h1, h2⟩ := frameDepth_exit hc.2.2.2 hk
+    obtain ⟨c, hc, hk, hd⟩ := at_op f k _ h
+    obtain ⟨-, h1, h2⟩ := frameDepth_exit hc.2.2.2.2 hk
     rw [hd, hd]; exact ⟨h1, h2⟩
   · intro f k op h hkeep
-    obtain ⟨fx, hc, hk, hd⟩ := at_op f k _ h
-    rw [hd, hd]; exact frameDepth_next hc.2.2.2 hk hkeep
+    obtain ⟨c, hc, hk, hd⟩ := at_op f k _ h
+    rw [hd, hd]; exact frameDepth_next hc.2.2.2.2 hk hkeep
   · intro f k l j ops hf hk hl
-    obtain ⟨fx, hc, he, hd⟩ := pick f ops hf
-    subst he
-    rw [hd, hd]; exact frameDepth_jmp hc.2.2.2 hc.2.1 hc.2.2.1 hk hl
-  · intro f k c l j ops hf hk hl
-    obtain ⟨fx, hc, he, hd⟩ := pick f ops hf
-    subst he
-    rw [hd, hd]; exact frameDepth_jcc hc.2.2.2 hc.2.1 hc.2.2.1 hk hl
+    obtain ⟨c, hc, he, hd⟩ := pick f ops hf
+    rw [← he] at hk hl
+    rw [hd, hd]; exact frameDepth_jmp hc.2.2.2.2 hc.2.1 hc.2.2.1 hc.2.2.2.1 hk hl
+  · intro f k cc l j ops hf hk hl
+    obtain ⟨c, hc, he, hd⟩ := pick f ops hf
+    rw [← he] at hk hl
+    rw [hd, hd]; exact frameDepth_jcc hc.2.2.2.2 hc.2.1 hc.2.2.1 hc.2.2.2.1 hk hl
   · intro f k h
-    obtain ⟨fx, hc, hk, hd⟩ := at_op f k _ h
-    rw [hd]; exact frameDepth_ret hc.2.2.2 hk
+    obtain ⟨c, hc, hk, hd⟩ := at_op f k _ h
+    rw [hd]; exact frameDepth_ret hc.2.2.2.2 hk
   · intro f k g h
-    obtain ⟨fx, hc, hk, hd⟩ := at_op f k _ h
-    rw [hd]; exact frameDepth_tailFunc hc.2.2.2 hk
+    obtain ⟨c, hc, hk, hd⟩ := at_op f k _ h
+    rw [hd]; exact frameDepth_tailFunc hc.2.2.2.2 hk
   · intro f k r h
-    obtain ⟨fx, hc, hk, hd⟩ := at_op f k _ h
-    rw [hd]; exact frameDepth_tailInd hc.2.2.2 hk
+    obtain ⟨c, hc, hk, hd⟩ := at_op f k _ h
+    rw [hd]; exact frameDepth_tailInd hc.2.2.2.2 hk
   · intro f k g n h
-    obtain ⟨fx, hc, hk, hd⟩ := at_op f k _ h
-    rw [hd]; exact frameDepth_callFunc hc.2.2.2 hk
+    obtain ⟨c, hc, hk, hd⟩ := at_op f k _ h
+    rw [hd]; exact frameDepth_callFunc hc.2.2.2.2 hk
   · intro f k r n h
-    obtain ⟨fx, hc, hk, hd⟩ := at_op f k _ h
-    rw [hd]; exact frameDepth_callInd hc.2.2.2 hk
+    obtain ⟨c, hc, hk, hd⟩ := at_op f k _ h
+    rw [hd]; exact frameDepth_callInd hc.2.2.2.2 hk
 
 theorem exists_frameDepthOf {prog : Prog}
-    (hall : ∀ f ops, prog.funcs[f]? = some ops → ∃ fx, FrameChecked prog f fx) :
+    (hall : ∀ f ops, prog.funcs[f]? = some ops → ∃ c, FrameChecked prog f c) :
     ∃ dep, FrameDepthOf prog dep :=
   ⟨_, frameDepthOf_progDepth hall⟩
 

@@ -1113,27 +1113,36 @@ theorem jump_locs_loop2 (ar : ArchRel x.a arch) (asc : RowsAscending x) {i targe
   obtain ⟨h1, h2⟩ := H j ok1 h
   exact ⟨h1, fun q hq hq' => h2 q hq hq' hq'⟩
 
+set_option maxHeartbeats 1000000 in
 theorem jump_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x) {i target : Usize}
     {args : Slice ssa.ValId}
-    (hsmall : ∀ sb ∈ x.f.blocks.val, sb.params.val.length < 4294967295)
     (h : mach_verify.cert.jump_row x i target args = .ok (.Ok ())) :
     ∃ tblk tr0, x.f.blocks.val[target.val]? = some tblk ∧
       (absFx x arch).blockRow[target.val]? = some tr0 ∧
       jumpRow (absFx x arch) i.val tblk.params.val args.val tr0 = true := by
   unfold mach_verify.cert.jump_row at h
-  simp only [alloc.vec.Vec.len] at h
-  split at h
-  · simp at h
-  rename_i htlt
+  dsimp only at h
+  by_cases htlt : target ≥ alloc.vec.Vec.len x.f.blocks
+  · rw [if_pos htlt] at h; exact absurd h (by simp)
+  rw [if_neg htlt] at h
   obtain ⟨sb, hsb, h⟩ := bind_ok_iff.mp h
   obtain ⟨htl, hsbv⟩ := vec_index_ok hsb
   have hsbo : x.f.blocks.val[target.val]? = some sb := by rw [hsbv]; simp
-  have hsm : sb.params.val.length < 4294967295 :=
-    hsmall sb (by rw [hsbv]; exact List.getElem_mem htl)
   simp only [alloc.vec.Vec.len, Slice.len] at h
   split at h
   · simp at h
   rename_i hlen
+  try simp only [lift, bind_ok] at h
+  split at h
+  · simp at h
+  rename_i hnone
+  have hcast : (UScalar.cast .Usize mach_verify.cert.NONE : Usize).val = 4294967295 := by
+    rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by rw [none_val]; simp [NONE]; scalar_tac),
+      none_val]; rfl
+  have hsm : sb.params.val.length < 4294967295 := by
+    have := hnone
+    simp only [ge_iff_le, not_le, UScalar.lt_equiv, hcast] at this
+    simpa using this
   obtain ⟨b, hb, h⟩ := bind_ok_iff.mp h
   have hb' := nodup_ok hb
   split at h

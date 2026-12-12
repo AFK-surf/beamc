@@ -86,23 +86,29 @@ def jumpLabel : mach.MachOp → Option Nat
   | .Jmp l | .Jcc _ l => some l.val
   | _ => none
 
+/-- `depth_here`: the conditions on op `op` itself (`frame` the function's frame, `d` / `d1` the
+depth at it and after it). -/
+def depthHereB (op : mach.MachOp) (frame : Nat) (d d1 : Bool) : Bool :=
+  match op with
+  | .FrameEnter fr => decide (fr.val = frame) && !d && d1
+  | .FrameExit fr => decide (fr.val = frame) && d && !d1
+  | .Ret | .TailJmpFunc _ | .TailJmpInd _ => !d
+  | .CallFunc _ _ | .CallInd _ _ => d
+  | _ => true
+
 /-- The conditions at one op (`frame_depth_ok`'s loop body). -/
-def frameDepthAt (fx : Fx) (k : Nat) (op : mach.MachOp) : Bool :=
-  (match op with
-    | .FrameEnter fr => decide (fr.val = fx.frame) && !depth fx k && depth fx (k + 1)
-    | .FrameExit fr => decide (fr.val = fx.frame) && depth fx k && !depth fx (k + 1)
-    | .Ret | .TailJmpFunc _ | .TailJmpInd _ => !depth fx k
-    | .CallFunc _ _ | .CallInd _ _ => depth fx k
-    | _ => true) &&
-  (!depthKeepingB op || depth fx (k + 1) == depth fx k) &&
+def frameDepthAt (fx : Fx) (q kc k : Nat) (op : mach.MachOp) : Bool :=
+  depthHereB op fx.frame (depthB fx q kc k) (depthB fx q kc (k + 1)) &&
+  (!depthKeepingB op || depthB fx q kc (k + 1) == depthB fx q kc k) &&
   (match jumpLabel op with
-    | some l => decide (labelPos fx.labels l = NONE) || depth fx (labelPos fx.labels l) == depth fx k
+    | some l => decide (l = NONE) || decide (labelPos fx.labels l = NONE) ||
+        depthB fx q kc (labelPos fx.labels l) == depthB fx q kc k
     | none => true)
 
 /-- `frame_depth_ok`. -/
-def frameDepthB (fx : Fx) : Bool :=
+def frameDepthB (fx : Fx) (q kc : Nat) : Bool :=
   (List.range fx.ops.length).all (fun k => match fx.ops[k]? with
-    | some op => frameDepthAt fx k op
+    | some op => frameDepthAt fx q kc k op
     | none => true)
 
 /-! ## 62: pinned destinations -/
@@ -142,108 +148,119 @@ def nonLabels (ops : List mach.MachOp) (i : Nat) : Nat := ((ops.take i).filter (
 def jumpDistanceB (fx : Fx) : Bool :=
   (List.range fx.ops.length).all (fun k => match fx.ops[k]? with
     | some op => match jumpLabel op with
-      | some l => decide (labelPos fx.labels l = NONE) || decide (k ≤ labelPos fx.labels l) ||
+      | some l => decide (l = NONE) || decide (labelPos fx.labels l = NONE) ||
+          decide (k ≤ labelPos fx.labels l) ||
           decide (nonLabels fx.ops (labelPos fx.labels l + 1) < nonLabels fx.ops k)
       | none => true
     | none => true)
 
 /-- `check_func_cert` after building `Fx`: `checkFunc`, then 61, 62, 63. -/
 def checkFuncLocal (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) : Bool :=
-  checkFunc fx atoms fns && frameDepthB fx && pinnedSafeB fx && jumpDistanceB fx
+  checkFunc fx atoms fns && frameDepthB fx (firstFrameEnter fx.ops) (growLabel fx) && pinnedSafeB fx && jumpDistanceB fx
 
 /-! ## What the checks give -/
 
 section facts
 
-variable {fx : Fx}
+variable {fx : Fx} {q kc : Nat}
 
-theorem frameDepthB_at (h : frameDepthB fx = true) {k : Nat} {op : mach.MachOp}
-    (hk : fx.ops[k]? = some op) : frameDepthAt fx k op = true := by
+theorem frameDepthB_at (h : frameDepthB fx q kc = true) {k : Nat} {op : mach.MachOp}
+    (hk : fx.ops[k]? = some op) : frameDepthAt fx q kc k op = true := by
   have hl : k < fx.ops.length := (List.getElem?_eq_some_iff.mp hk).1
   simp only [frameDepthB, List.all_eq_true, List.mem_range] at h
   have := h k hl
   rwa [hk] at this
 
-theorem depth_zero : depth fx 0 = false := by
-  simp [depth, depthB]
+theorem depth_zero : depthB fx q kc 0 = false := by
+  simp [depthB]
 
-/-- The `FrameDepth` fields of one function, for `dep = depth fx` (`labels` the ops' table). -/
-theorem frameDepth_enter (h : frameDepthB fx = true) {k : Nat} {fr : Std.U32}
+/-- The `FrameDepth` fields of one function, for `dep = depthB fx q kc` (`labels` the ops' table). -/
+theorem frameDepth_enter (h : frameDepthB fx q kc = true) {k : Nat} {fr : Std.U32}
     (hk : fx.ops[k]? = some (.FrameEnter fr)) :
-    fr.val = fx.frame ∧ depth fx k = false ∧ depth fx (k + 1) = true := by
+    fr.val = fx.frame ∧ depthB fx q kc k = false ∧ depthB fx q kc (k + 1) = true := by
   have := frameDepthB_at h hk
-  simp only [frameDepthAt, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
     decide_eq_true_eq] at this
   exact ⟨this.1.1.1.1, this.1.1.1.2, this.1.1.2⟩
 
-theorem frameDepth_exit (h : frameDepthB fx = true) {k : Nat} {fr : Std.U32}
+theorem frameDepth_exit (h : frameDepthB fx q kc = true) {k : Nat} {fr : Std.U32}
     (hk : fx.ops[k]? = some (.FrameExit fr)) :
-    fr.val = fx.frame ∧ depth fx k = true ∧ depth fx (k + 1) = false := by
+    fr.val = fx.frame ∧ depthB fx q kc k = true ∧ depthB fx q kc (k + 1) = false := by
   have := frameDepthB_at h hk
-  simp only [frameDepthAt, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
     decide_eq_true_eq] at this
   exact ⟨this.1.1.1.1, this.1.1.1.2, this.1.1.2⟩
 
-theorem frameDepth_next (h : frameDepthB fx = true) {k : Nat} {op : mach.MachOp}
-    (hk : fx.ops[k]? = some op) (hd : DepthKeeping op) : depth fx (k + 1) = depth fx k := by
+theorem frameDepth_next (h : frameDepthB fx q kc = true) {k : Nat} {op : mach.MachOp}
+    (hk : fx.ops[k]? = some op) (hd : DepthKeeping op) : depthB fx q kc (k + 1) = depthB fx q kc k := by
   have := frameDepthB_at h hk
-  simp only [frameDepthAt, Bool.and_eq_true] at this
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true] at this
   have h2 := this.1.2
   rw [depthKeepingB_of hd] at h2
   simpa using h2
 
-theorem frameDepth_label (h : frameDepthB fx = true) (labels : LabelsOf fx.ops fx.labels)
-    (small : fx.ops.length + 3 ≤ NONE)
+theorem label_ne_none {labels : List Nat} (hlabs : labels.length ≤ NONE) {l j : Nat}
+    (hpos : labelPos labels l = j) (hj : j ≠ NONE) : l ≠ NONE := by
+  intro c
+  subst c
+  unfold labelPos at hpos
+  rw [List.getElem?_eq_none (by omega)] at hpos
+  exact hj hpos.symm
+
+theorem frameDepth_label (h : frameDepthB fx q kc = true) (labels : LabelsOf fx.ops fx.labels)
+    (small : fx.ops.length + 3 ≤ NONE) (hlabs : fx.labels.length ≤ NONE)
     {k j : Nat} {op : mach.MachOp} {l : Std.U32} (hk : fx.ops[k]? = some op)
     (hl : jumpLabel op = some l.val) (hj : fx.ops[j]? = some (.Label l)) :
-    depth fx j = depth fx k := by
+    depthB fx q kc j = depthB fx q kc k := by
   have := frameDepthB_at h hk
   have hpos := labels.complete l j hj
   have hjl : j < fx.ops.length := (List.getElem?_eq_some_iff.mp hj).1
   have hne : j ≠ NONE := by omega
-  simp only [frameDepthAt, Bool.and_eq_true] at this
+  have hlne := label_ne_none hlabs hpos hne
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true] at this
   have h3 := this.2
-  simp only [hl, hpos, hne, decide_false, Bool.false_or, beq_iff_eq] at h3
+  simp only [hl, hpos, hne, hlne, decide_false, Bool.false_or, beq_iff_eq] at h3
   exact h3
 
-theorem frameDepth_jmp (h : frameDepthB fx = true) (labels : LabelsOf fx.ops fx.labels)
-    (small : fx.ops.length + 3 ≤ NONE) {k j : Nat} {l : Std.U32} (hk : fx.ops[k]? = some (.Jmp l))
-    (hj : fx.ops[j]? = some (.Label l)) : depth fx j = depth fx k :=
-  frameDepth_label h labels small hk rfl hj
+theorem frameDepth_jmp (h : frameDepthB fx q kc = true) (labels : LabelsOf fx.ops fx.labels)
+    (small : fx.ops.length + 3 ≤ NONE) (hlabs : fx.labels.length ≤ NONE) {k j : Nat} {l : Std.U32} (hk : fx.ops[k]? = some (.Jmp l))
+    (hj : fx.ops[j]? = some (.Label l)) : depthB fx q kc j = depthB fx q kc k :=
+  frameDepth_label h labels small hlabs hk rfl hj
 
-theorem frameDepth_jcc (h : frameDepthB fx = true) (labels : LabelsOf fx.ops fx.labels)
-    (small : fx.ops.length + 3 ≤ NONE) {k j : Nat} {c : mach.Cond} {l : Std.U32} (hk : fx.ops[k]? = some (.Jcc c l))
-    (hj : fx.ops[j]? = some (.Label l)) : depth fx j = depth fx k :=
-  frameDepth_label h labels small hk rfl hj
+theorem frameDepth_jcc (h : frameDepthB fx q kc = true) (labels : LabelsOf fx.ops fx.labels)
+    (small : fx.ops.length + 3 ≤ NONE) (hlabs : fx.labels.length ≤ NONE) {k j : Nat} {c : mach.Cond}
+    {l : Std.U32} (hk : fx.ops[k]? = some (.Jcc c l))
+    (hj : fx.ops[j]? = some (.Label l)) : depthB fx q kc j = depthB fx q kc k :=
+  frameDepth_label h labels small hlabs hk rfl hj
 
-theorem frameDepth_ret (h : frameDepthB fx = true) {k : Nat} (hk : fx.ops[k]? = some .Ret) :
-    depth fx k = false := by
+theorem frameDepth_ret (h : frameDepthB fx q kc = true) {k : Nat} (hk : fx.ops[k]? = some .Ret) :
+    depthB fx q kc k = false := by
   have := frameDepthB_at h hk
-  simp only [frameDepthAt, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
   exact this.1.1
 
-theorem frameDepth_tailFunc (h : frameDepthB fx = true) {k : Nat} {g : Std.U32}
-    (hk : fx.ops[k]? = some (.TailJmpFunc g)) : depth fx k = false := by
+theorem frameDepth_tailFunc (h : frameDepthB fx q kc = true) {k : Nat} {g : Std.U32}
+    (hk : fx.ops[k]? = some (.TailJmpFunc g)) : depthB fx q kc k = false := by
   have := frameDepthB_at h hk
-  simp only [frameDepthAt, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
   exact this.1.1
 
-theorem frameDepth_tailInd (h : frameDepthB fx = true) {k : Nat} {r : Std.U8}
-    (hk : fx.ops[k]? = some (.TailJmpInd r)) : depth fx k = false := by
+theorem frameDepth_tailInd (h : frameDepthB fx q kc = true) {k : Nat} {r : Std.U8}
+    (hk : fx.ops[k]? = some (.TailJmpInd r)) : depthB fx q kc k = false := by
   have := frameDepthB_at h hk
-  simp only [frameDepthAt, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
   exact this.1.1
 
-theorem frameDepth_callFunc (h : frameDepthB fx = true) {k : Nat} {g : Std.U32} {n : Std.U32}
-    (hk : fx.ops[k]? = some (.CallFunc g n)) : depth fx k = true := by
+theorem frameDepth_callFunc (h : frameDepthB fx q kc = true) {k : Nat} {g : Std.U32} {n : Std.U32}
+    (hk : fx.ops[k]? = some (.CallFunc g n)) : depthB fx q kc k = true := by
   have := frameDepthB_at h hk
-  simp only [frameDepthAt, Bool.and_eq_true] at this
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true] at this
   exact this.1.1
 
-theorem frameDepth_callInd (h : frameDepthB fx = true) {k : Nat} {r : Std.U8} {n : Std.U32}
-    (hk : fx.ops[k]? = some (.CallInd r n)) : depth fx k = true := by
+theorem frameDepth_callInd (h : frameDepthB fx q kc = true) {k : Nat} {r : Std.U8} {n : Std.U32}
+    (hk : fx.ops[k]? = some (.CallInd r n)) : depthB fx q kc k = true := by
   have := frameDepthB_at h hk
-  simp only [frameDepthAt, Bool.and_eq_true] at this
+  simp only [frameDepthAt, depthHereB, Bool.and_eq_true] at this
   exact this.1.1
 
 /-- 62: a local op's destination is not pinned, and no op writes a configuration register. -/
@@ -261,8 +278,8 @@ theorem pinnedSafe_at (h : pinnedSafeB fx = true) {k : Nat} {op : mach.MachOp}
   exact not_pinned (by simpa using h2)
 
 /-- The table is up only in a function with a frame. -/
-theorem frame_of_depth {k : Nat} (h : depth fx k = true) : fx.frame ≠ 0 := by
-  simp only [depth, depthB, Bool.and_eq_true, decide_eq_true_eq] at h
+theorem frame_of_depth {k : Nat} (h : depthB fx q kc k = true) : fx.frame ≠ 0 := by
+  simp only [depthB, Bool.and_eq_true, decide_eq_true_eq] at h
   exact h.1.1.1.1
 
 /-- **`FrameOk`'s static part** at a `FrameEnter fr` / `FrameExit fr` (`NativeDispatchX86.lean`
@@ -271,7 +288,7 @@ frame (61), which is nonzero (61), below `2^31` and holds the save area (57 `Fra
 multiple of 8 (55 parity). -/
 theorem frameOk_of {atoms : List String} {fns : List ssa.SsaFunction}
     (hc : checkFunc fx atoms fns = true) (real : fx.arch = Arch.x86 ∨ fx.arch = Arch.a64)
-    (h : frameDepthB fx = true) {k : Nat} {fr : Std.U32}
+    (h : frameDepthB fx q kc = true) {k : Nat} {fr : Std.U32}
     (hk : fx.ops[k]? = some (.FrameEnter fr) ∨ fx.ops[k]? = some (.FrameExit fr)) :
     fr.val ≠ 0 ∧ fr.val < 2 ^ 31 ∧ fx.save ≤ fr.val ∧ fr.val = fx.frame ∧ fr.val % 8 = 0 := by
   have ⟨hfr, hnz⟩ : fr.val = fx.frame ∧ fx.frame ≠ 0 := by
@@ -299,7 +316,7 @@ theorem nonLabels_succ {ops : List mach.MachOp} {m : Nat} (hm : m < ops.length) 
 
 /-- 63: a backward jump has a non-`Label` op between its target `Label` and itself. -/
 theorem jumpDistance_at (h : jumpDistanceB fx = true) (labels : LabelsOf fx.ops fx.labels)
-    (small : fx.ops.length + 3 ≤ NONE)
+    (small : fx.ops.length + 3 ≤ NONE) (hlabs : fx.labels.length ≤ NONE)
     {k j : Nat} {op : mach.MachOp} {l : Std.U32} (hk : fx.ops[k]? = some op)
     (hl : jumpLabel op = some l.val) (hj : fx.ops[j]? = some (.Label l)) (hjk : j < k) :
     ∃ i op', j < i ∧ i < k ∧ fx.ops[i]? = some op' ∧ isLabel op' = false := by
@@ -309,9 +326,11 @@ theorem jumpDistance_at (h : jumpDistanceB fx = true) (labels : LabelsOf fx.ops 
   rw [hk] at this
   have hpos := labels.complete l j hj
   have hjne : j ≠ NONE := by omega
+  have hlne := label_ne_none hlabs hpos hjne
   simp only [hl, hpos, Bool.or_eq_true, decide_eq_true_eq] at this
   have hnl : nonLabels fx.ops (j + 1) < nonLabels fx.ops k := by
-    rcases this with (c | c) | c
+    rcases this with ((c | c) | c) | c
+    · exact absurd c hlne
     · exact absurd c hjne
     · omega
     · exact c
