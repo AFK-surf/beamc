@@ -538,7 +538,9 @@ extract_orch() {
   fi
 }
 
-# The F0 selection checker (`mach_verify::linear::linear_check`). The certificate checks and
+# The F0 selection checker (`mach_verify::linear::linear_check`), the certified build's gate
+# (`linear_check_certified`: `cert::check_func_cert`'s verdict on linear_check's certificate) and
+# its strict whole-program check (`check_program_strict`, `certify`, `strict_result`). The certificate checks and
 # helpers it calls are translated by the stage slices: they are `--opaque` here and
 # `BeamcCore/MachVerify/FunsExternal.lean` resolves them to those translations;
 # `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
@@ -547,13 +549,10 @@ MACH_VERIFY_OPAQUE=(
   crate::abi::encode_small
   crate::abi_names::direct_bif::call_key
   crate::abi_names::direct_bif::lookup
-  crate::abi_names::native_thunk::NativeThunk::func_id
-  crate::abi_names::native_thunk::NativeThunk::is_reserved
   crate::beam::keys::cmp_bytes
   crate::lower_rt::bs_webs_lv
   crate::lower_rt::compute_liveness
   crate::lower_rt::stackmap_check::verify_lower_rt
-  crate::lower_rt::Liveness::live_in
   crate::mach::csr_regs
   crate::mach::reg_info
   crate::mach::validate_regalloc_w
@@ -561,7 +560,12 @@ MACH_VERIFY_OPAQUE=(
 extract_mach_verify() {
   local raw="$WORK/out-mach-verify" generated="$WORK/mach-verify" dst="$HERE/BeamcCore/MachVerify"
   local llbc="$WORK/mach-verify.llbc" log="$WORK/mach-verify.log" item
-  local -a args=(--start-from crate::mach_verify::linear::linear_check)
+  local -a args=(--start-from crate::mach_verify::linear::linear_check
+    --start-from crate::mach_verify::linear::check_program_strict
+    --start-from crate::mach_verify::linear::linear_check_certified
+    --start-from crate::mach_verify::linear::certify
+    --start-from crate::mach_verify::linear::strict_result
+    --start-from crate::mach_verify::cert::check_func_cert)
   for item in "${MACH_VERIFY_OPAQUE[@]}"; do args+=(--opaque "$item"); done
   (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
