@@ -683,4 +683,50 @@ theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourcePr
       cases linked
       exact expiry waiting _ op timedOut setup waitAt') agreement step
 
+/-- **`wait_timeout` (26) with an invalid timeout at a placed pair.** The source raises
+`{timeout_value, Value}` (`RaiseSource.waitTimeout`); the target reads the operand (a silent
+prefix) and its `CheckTimeout` row raises the same exception, unprotected or along the exception
+edge to the active handler. -/
+theorem wait_timeout_invalid_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = messageOpcode .timedWait)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (reads : ReadInputs site after)
+    {timeoutArg : beam.BeamArg} (argAt : ins.args.val[1]? = some timeoutArg)
+    {src : FullBeam.Src} (decoded : site.context.src timeoutArg = some src)
+    {x : FullVal} (value : src.read s.frame.regs = some x) (invalid : timeoutValue runtime x = none)
+    (uncaught : s.frame.caught = none)
+    (caughtKind : ∀ (handler : Handler) (outer : List Handler), s.frame.handlers = handler :: outer →
+      ∀ (k : Nat) (dsts : alloc.vec.Vec ssa.ValId) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId)
+        (edge : ssa.BlockId),
+        site.row.instrs.val[site.offset + k]? = some (.Prim dsts op args (some edge)) →
+        (∃ r, after.blocks.val[site.current.val]? = some r ∧
+          site.prefixRow.instrs.val.length + k < r.instrs.val.length) →
+        ∃ target, LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind)
+    {resume : Nat} (sourceAt : source.fetch s.frame.point = some (.reference (.waitTimeout resume src))) :
+    ContinuingSite runtime source program core s t := by
+  obtain ⟨ready, events, op, check, timedOut, edge, prefixRun, read, checkAt, _, _, _, unprotected, protectedCase⟩ :=
+    wait_timeout_target (runtime := runtime) site projected unique fits bytecode opcode dispatch stopAt within reads
+      argAt decoded value caughtKind
+  have reads1 : [op].mapM (FullSsa.Operand.read ready.frame.regs) = some [x] := by simp [read]
+  have failed : LiftSsaExt.Primitive.eval runtime ready.currentModule ready.process .checkTimeout [x] =
+      .failed ⟨.error, .tuple [.atom runtime.timeoutValueAtom, x], .nil⟩ ready.process [] := by
+    simp [LiftSsaExt.Primitive.eval, invalid]
+  refine .raiseSite (.waitTimeout sourceAt value invalid) ?_
+  cases hs : s.frame.handlers with
+  | nil =>
+    have shape := unprotected hs uncaught
+    subst shape
+    exact .saved prefixRun hs site.handlers.2.1 (.primitive checkAt (.extended _ _ _ _) reads1 failed)
+  | cons handler outer =>
+    obtain ⟨target, rfl, kindEq⟩ := protectedCase handler outer hs
+    exact .current prefixRun hs site.handlers.2.1 (.caught checkAt reads1 failed) kindEq
+
 end BeamcProofs.Sim.BeamToSsa.LiftRecv
