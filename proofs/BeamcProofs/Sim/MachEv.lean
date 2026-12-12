@@ -681,18 +681,31 @@ def CallSiteOk (arch : Arch) (_abi : Abi) (prog : Prog) (row : AbiRow) (c : Call
     (prog.stackRoots s.func (s.m.pc + 1)).isSome ∧
     ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome)
 
-/-- At a `Store`, the store leaves the `ctx` heap-limit word as it was (`HeapLimitKept`, the
-premise of `localOp`): the source side's fact that the local step exists. Only `Store` writes
-memory among the local ops (`MachStep.mem_of_not_store`). -/
-def StoreKept (abi : Abi) (prog : Prog) (s : State W) : Prop :=
-  ∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) →
+/-- The write of op `j` of `ops`, if it writes memory, leaves the `ctx` heap-limit word of `s` as
+it was, run from `s`'s machine state. The local ops that write memory are `Store` and, on x86-64
+with `divCfg.save`, `DivRem` (the expansion's `push rax; push rdx`); every other local step keeps
+the memory (`MachStep.mem_eq_of_not_write`). -/
+def WriteKeptAt (abi : Abi) (s : State W) (ops : List mach.MachOp) (j : Nat) : Prop :=
+  (∀ r b off, ops[j]? = some (.Store r b off) →
     (s.m.store64 r.val b.val off).mem.read64
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)) =
-      s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit))
+      s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit))) ∧
+  (∀ rem, ops[j]? = some (.DivRem rem) →
+    (s.m.divRem rem).mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)) =
+      s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)))
+
+/-- **The heap-limit word at the next write**: the first op at or after the pc that is not a
+`Label` (`nextNonLabel`; the first hop's block `Label* op`) keeps the `ctx` heap-limit word if it
+writes memory (`HeapLimitKept`, the premise of `localOp`). `Label` steps change neither the
+registers nor the memory, so the write is the one run from `s`'s machine state (lead ruling
+12-12 07:43, L1). Non-local edges that write the stack (`callFunc`, `frameEnter`, ...) are not
+`localOp` and need no such fact: the stack is apart from `ctx` (`Separated`). -/
+def StoreKept (abi : Abi) (prog : Prog) (s : State W) : Prop :=
+  ∀ ops, prog.funcs[s.func]? = some ops → WriteKeptAt abi s ops (nextNonLabel ops s.m.pc)
 
 /-- **The guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
-(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at a `Store`, the
-heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31). Both are facts the source side
+(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at an op that
+writes memory, the heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31). Both are facts the source side
 (the SSA → `MachEv` hop) gives about the state's next step, which the first hop needs to build it. -/
 def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
   (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s) ∧
