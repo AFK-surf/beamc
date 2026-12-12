@@ -146,9 +146,11 @@ theorem entry_row_start {ready initialized params before scheduled start : FnLif
     exact this
   obtain ⟨out, termRun, outShape⟩ := BeamcProofs.Opt.Extracted.LiftEmission.terminate_block_spec _ _
     (.Jump target args') insideSet
-  simp only [alloc.slice.Slice.into_vec, alloc.vec.Vec.deref] at ended
-  rw [termRun] at ended
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ended)
+  have ended' : ssa.lift.terminate_block (Slice.set (alloc.vec.Vec.deref scheduled.blocks)
+      (UScalar.cast .Usize (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks))) { picked with instrs := einstrs })
+      (some (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks))) (.Jump target args') = ok (rows, current) := ended
+  rw [termRun] at ended'
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ended')
   refine ⟨entryZero, rfl, ?_, target, args', _, ?_, ?_, rfl⟩
   · intro small b id found present
     have fresh := schedFresh
