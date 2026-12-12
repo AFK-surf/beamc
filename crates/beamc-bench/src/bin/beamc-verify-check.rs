@@ -370,7 +370,8 @@ fn mutation_escapes(
 }
 
 /// Every file as its own program: count accepted / rejected / not compiled per target.
-fn run_each(files: &[PathBuf], targets: &[Target]) {
+fn run_each(files: &[PathBuf], targets: &[Target], plain: bool) {
+    let mut text_bytes = vec![0usize; targets.len()];
     let mut accepted = vec![0usize; targets.len()];
     let mut rejected = vec![0usize; targets.len()];
     let mut skipped = 0usize;
@@ -398,9 +399,23 @@ fn run_each(files: &[PathBuf], targets: &[Target]) {
             };
             let Ok(low) = beamc_core::lower_rt::lower_program(&opt, target) else { continue };
             let Ok(mach) = beamc_core::mach::select_and_validate(&low, target, &regalloc) else { continue };
-            let Ok((out, wit)) = encode_program_witness(&mach, target) else { continue };
-            match verify_encoded_coverage(&mach, &out, &wit) {
-                Ok(_) => accepted[ti] += 1,
+            // `--plain`: the certified build's encoder and validator.
+            let encoded = if plain {
+                beamc_core::encode::encode_program_witness_plain(&mach, target)
+            } else {
+                encode_program_witness(&mach, target)
+            };
+            let Ok((out, wit)) = encoded else { continue };
+            let checked = if plain {
+                beamc_core::encode::verify::verify_encoded_layout_certified(&mach, &out, &wit).map(|_| ())
+            } else {
+                verify_encoded_coverage(&mach, &out, &wit).map(|_| ())
+            };
+            match checked {
+                Ok(()) => {
+                    accepted[ti] += 1;
+                    text_bytes[ti] += out.text.len();
+                }
                 Err(e) => {
                     rejected[ti] += 1;
                     println!("REJECTED {} {}: {}", label(target), file.display(), e.message);
@@ -409,7 +424,10 @@ fn run_each(files: &[PathBuf], targets: &[Target]) {
         }
     }
     for (ti, &target) in targets.iter().enumerate() {
-        println!("{}: accepted {} rejected {}", label(target), accepted[ti], rejected[ti]);
+        println!(
+            "{}: accepted {} rejected {} text bytes {}",
+            label(target), accepted[ti], rejected[ti], text_bytes[ti]
+        );
     }
     println!("not compiled by the front end: {skipped}");
     if rejected.iter().any(|&r| r != 0) {
@@ -423,6 +441,7 @@ fn main() {
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
     let mut files: Vec<PathBuf> = Vec::new();
     let mut each = false;
+    let mut plain = false;
     let mut distinct = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
@@ -432,6 +451,7 @@ fn main() {
             "--seed" => seed = args.next().expect("seed").parse().expect("seed"),
             "--each" => each = true,
             "--distinct" => distinct = true,
+            "--plain" => plain = true,
             _ => {
                 let p = PathBuf::from(&a);
                 if p.is_dir() {
@@ -452,7 +472,7 @@ fn main() {
         targets = vec![Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64];
     }
     if each {
-        run_each(&files, &targets);
+        run_each(&files, &targets, plain);
         return;
     }
     let raws: Vec<Vec<u8>> = files.iter().map(|f| std::fs::read(f).expect("read")).collect();

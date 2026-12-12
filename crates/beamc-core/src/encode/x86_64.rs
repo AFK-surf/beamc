@@ -991,6 +991,7 @@ fn encode_function(
     prog: &PhysMachProgram,
     fi: usize,
     f: &PhysMachFunction,
+    plain: bool,
 ) -> Result<(FuncLayout, super::OutlineInfo, Vec<super::verify::Step>), CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.buf.push(0xCC);
@@ -1041,8 +1042,13 @@ fn encode_function(
             let pf0 = p.prim_fixups.len();
             let fp0 = st.fix_pos.len();
 
-            let mut consumed =
-                copies.emit(&mut p.e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims);
+            // Plain: no cold copies or setup sites; a `GrowStack` takes the lowered growth
+            // call below (`STEP_GROW`).
+            let mut consumed = if plain {
+                0
+            } else {
+                copies.emit(&mut p.e, &mut p.prim_fixups, &mut st.sp_pcs, ops, i, &f.prims)
+            };
             let mut kind = super::verify::STEP_SITES;
             if consumed == 0 {
                 if let MachOp::PrimDesc { dst, local } = ops[i] {
@@ -1085,7 +1091,7 @@ fn encode_function(
                         kind = super::verify::STEP_RT;
                     }
                     MachOp::GrowStack { frame } => {
-                        kind = super::verify::STEP_GROW;
+                        kind = super::verify::STEP_GROW_CALL;
                         let expanded = super::thunk_calls::x86_grow_stack(frame);
                         let mut j = 0;
                         while j < expanded.len() {
@@ -1350,6 +1356,9 @@ fn encode_function(
         RelocKind::X86PcRel32,
         -4,
     );
+    if plain {
+        outline_runs.clear();
+    }
     let outline = if outline_runs.is_empty() {
         super::OutlineInfo {
             runs: Vec::new(),
@@ -1549,7 +1558,19 @@ pub fn encode(prog: &PhysMachProgram) -> Result<CompiledProgram, CompileError> {
 pub fn encode_witness(
     prog: &PhysMachProgram,
 ) -> Result<(CompiledProgram, super::EncodeWitness), CompileError> {
-    let ctx = crate::encode::encode_context(prog)?;
+    encode_witness_with(prog, false)
+}
+
+/// `encode_witness`, plain (`EncodeCtx::plain`) when `plain`.
+pub fn encode_witness_with(
+    prog: &PhysMachProgram,
+    plain: bool,
+) -> Result<(CompiledProgram, super::EncodeWitness), CompileError> {
+    let ctx = if plain {
+        crate::encode::encode_context_plain(prog)?
+    } else {
+        crate::encode::encode_context(prog)?
+    };
     let target = Target::LinuxX86_64;
     let mut codes = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
@@ -1569,6 +1590,15 @@ pub fn encode_function_code(
     prog: &PhysMachProgram,
     fi: usize,
 ) -> Result<FuncCode, CompileError> {
+    encode_function_code_with(prog, fi, false)
+}
+
+/// `encode_function_code`, plain (`EncodeCtx::plain`) when `plain`.
+pub fn encode_function_code_with(
+    prog: &PhysMachProgram,
+    fi: usize,
+    plain: bool,
+) -> Result<FuncCode, CompileError> {
     let mut p = Prog {
         e: X86Emitter::new(),
         relocs: Vec::new(),
@@ -1576,7 +1606,7 @@ pub fn encode_function_code(
         sym_fixups: Vec::new(),
         prim_fixups: Vec::new(),
     };
-    let (layout, outline, steps) = encode_function(&mut p, prog, fi, &prog.functions[fi])?;
+    let (layout, outline, steps) = encode_function(&mut p, prog, fi, &prog.functions[fi], plain)?;
     let align = super::function_alignment(&prog.functions[fi], fi, Target::LinuxX86_64, 1) as u8;
     Ok(FuncCode {
         text: p.e.buf,

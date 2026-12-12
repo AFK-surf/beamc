@@ -78,6 +78,11 @@ def mach.select_and_validate_with_external :=
 /-- `encode::verify::verify_encoded_layout`, the encoding validator (Verify slice). -/
 def encode.verify.verify_encoded_layout := BeamcCore.Verify.encode.verify.verify_encoded_layout
 
+/-- `encode::verify::verify_encoded_layout_certified`, the certified build's validator (Verify
+slice). -/
+def encode.verify.verify_encoded_layout_certified :=
+  BeamcCore.Verify.encode.verify.verify_encoded_layout_certified
+
 /-- `encode::verify::export_table_offset` (Verify slice). -/
 def encode.verify.export_table_offset := BeamcCore.Verify.encode.verify.export_table_offset
 
