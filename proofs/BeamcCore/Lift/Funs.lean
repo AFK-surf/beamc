@@ -305,12 +305,6 @@ def abi_names.is_closed_world_override
     Visibility: public -/
 @[global_simps, irreducible] def beam.opcodes.OP_IF_END : Std.U16 := 73#u16
 
-/-- [beamc_core::beam::opcodes::OP_PUT_MAP_EXACT]
-    Source: 'crates/beamc-core/src/beam/opcodes.rs'
-    Visibility: public -/
-@[global_simps, irreducible]
-def beam.opcodes.OP_PUT_MAP_EXACT : Std.U16 := 155#u16
-
 /-- [beamc_core::beam::opcodes::OP_GET_HD]
     Source: 'crates/beamc-core/src/beam/opcodes.rs'
     Visibility: public -/
@@ -3405,7 +3399,8 @@ def ssa.bifs.is_otp_bif (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
 def ssa.bifs.DIRECT_FAST_BIF_COUNT : Std.Usize := 14#usize
 
 /-- [beamc_core::ssa::bifs::DIRECT_FAST_BIFS]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
+    Visibility: public -/
 @[global_simps, irreducible]
 def ssa.bifs.DIRECT_FAST_BIFS : Array ssa.bifs.BifEntry 14#usize :=
   Array.make 14#usize [
@@ -3519,6 +3514,16 @@ def ssa.bifs.is_direct_fast_bif_loop
 def ssa.bifs.is_direct_fast_bif
   (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
   ssa.bifs.is_direct_fast_bif_loop m f a 0#usize ssa.bifs.DIRECT_FAST_BIF_COUNT
+
+/-- [beamc_core::ssa::bifs::resolves_to_bif]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
+    Visibility: public -/
+def ssa.bifs.resolves_to_bif
+  (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
+  let b ← ssa.bifs.is_otp_bif m f a
+  if b
+  then ok true
+  else ssa.bifs.is_direct_fast_bif m f a
 
 /-- [beamc_core::ssa::lift::{impl core::clone::Clone for beamc_core::ssa::lift::Eff}::clone]:
     Source: 'crates/beamc-core/src/ssa/lift.rs'
@@ -29092,37 +29097,32 @@ def ssa.program.resolve_import
       m.atoms i3
   let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref module
   let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref function
-  let b ← ssa.bifs.is_otp_bif s s1 im.arity
+  let b ← ssa.bifs.resolves_to_bif s s1 im.arity
   if b
   then ok (core.result.Result.Ok (ssa.program.Callee.Bif mg fg))
   else
-    let b1 ← ssa.bifs.is_direct_fast_bif s s1 im.arity
+    let b1 ← abi_names.is_closed_world_override s s1 im.arity
     if b1
-    then ok (core.result.Result.Ok (ssa.program.Callee.Bif mg fg))
+    then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
     else
-      let b2 ← abi_names.is_closed_world_override s s1 im.arity
+      let i4 ← lift (UScalar.cast .U64 mg)
+      let o ← ssa.atoms.find_pair deferred_modules i4
+      let b2 := core.option.Option.is_some o
       if b2
       then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
       else
-        let i4 ← lift (UScalar.cast .U64 mg)
-        let o ← ssa.atoms.find_pair deferred_modules i4
-        let b3 := core.option.Option.is_some o
-        if b3
-        then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
-        else
-          let r ← ssa.program.pack_mfa mg fg im.arity
-          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue val =>
-            let o1 ← ssa.atoms.find_pair exp_keys val
-            match o1 with
-            | none =>
-              ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
-            | some fid =>
-              ok (core.result.Result.Ok (ssa.program.Callee.Direct fid))
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              ssa.program.Callee (core.convert.FromSame CompileError) residual
+        let r ← ssa.program.pack_mfa mg fg im.arity
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let o1 ← ssa.atoms.find_pair exp_keys val
+          match o1 with
+          | none => ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
+          | some fid =>
+            ok (core.result.Result.Ok (ssa.program.Callee.Direct fid))
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            ssa.program.Callee (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::program::resolve_imports]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -30227,6 +30227,67 @@ def ssa.program.collect_on_load
   ssa.program.collect_on_load_loop prog mods fun_keys (alloc.vec.Vec.new
     ssa.FuncId) 0#usize
 
+/-- [beamc_core::ssa::program::visible_exports]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.visible_exports_loop.body
+  (names : Slice String)
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (out : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (e : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 ×
+    ssa.FuncId)) × Std.Usize) (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 ×
+    ssa.FuncId)))
+  := do
+  let i := Slice.len rows
+  if e < i
+  then
+    let t ← Slice.index_usize rows e
+    let (m, _, _, _) := t
+    let (_, f, _, _) := t
+    let (_, _, a, _) := t
+    let (_, _, _, id) := t
+    let i1 ← lift (UScalar.cast .Usize m)
+    let s ← Slice.index_usize names i1
+    let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+    let i2 ← lift (UScalar.cast .Usize f)
+    let s2 ← Slice.index_usize names i2
+    let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+    let b ← ssa.bifs.resolves_to_bif s1 s3 a
+    let out1 ← if b
+                 then ok out
+                 else alloc.vec.Vec.push out (m, f, a, id)
+    let e1 ← e + 1#usize
+    ok (cont (out1, e1))
+  else ok (done out)
+
+/-- [beamc_core::ssa::program::visible_exports]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.visible_exports_loop
+  (names : Slice String)
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (out : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (e : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  := do
+  loop
+    (fun (out1, e1) => ssa.program.visible_exports_loop.body names rows out1
+      e1)
+    (out, e)
+
+/-- [beamc_core::ssa::program::visible_exports]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.visible_exports
+  (names : Slice String)
+  (rows : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  := do
+  let i := Slice.len rows
+  let out :=
+    alloc.vec.Vec.with_capacity (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId) i
+  ssa.program.visible_exports_loop names rows out 0#usize
+
 /-- [beamc_core::ssa::program::program_tables]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.program_tables
@@ -30238,19 +30299,22 @@ def ssa.program.program_tables
   (records : alloc.vec.Vec ssa.SsaRecordDef) :
   Result (core.result.Result ssa.SsaProgram CompileError)
   := do
-  let s := alloc.vec.Vec.deref ctx.funcs
-  let s1 := alloc.vec.Vec.deref ctx.mods
-  let exports ← ssa.program.export_rows s s1 exports_in_order
+  let s := alloc.vec.Vec.deref ctx.atoms.names
+  let s1 := alloc.vec.Vec.deref ctx.funcs
   let s2 := alloc.vec.Vec.deref ctx.mods
-  let r ← ssa.program.collect_on_load prog s2 fun_keys
+  let v ← ssa.program.export_rows s1 s2 exports_in_order
+  let s3 := alloc.vec.Vec.deref v
+  let exports ← ssa.program.visible_exports s s3
+  let s4 := alloc.vec.Vec.deref ctx.mods
+  let r ← ssa.program.collect_on_load prog s4 fun_keys
   let cf ← core.result.Result.Insts.CoreOpsTry.branch r
   match cf with
   | core.ops.control_flow.ControlFlow.Continue val =>
-    let v ←
+    let v1 ←
       alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone
         ctx.atoms.names
     let sp ←
-      ssa.program.assemble_program v functions exports literals val records
+      ssa.program.assemble_program v1 functions exports literals val records
     ok (core.result.Result.Ok sp)
   | core.ops.control_flow.ControlFlow.Break residual =>
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual

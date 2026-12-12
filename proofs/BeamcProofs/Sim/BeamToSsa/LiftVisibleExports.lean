@@ -1,0 +1,196 @@
+import BeamcProofs.Opt.Extracted.ProgramTables
+import BeamcCore.Lift.Funs
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
+import BeamcProofs.Top.F0.External
+
+/-!
+# The program's exports leave out the names calls resolve BIF first (`visible_exports`)
+
+`ssa::program::program_tables` installs `visible_exports(names, export_rows(..))`: the export rows
+of the modules, without a row whose module and function name the compiler's BIF-first predicate
+`ssa::bifs::resolves_to_bif` accepts: an OTP BIF (`is_otp_bif`) or a direct-BIF override of an OTP
+library wrapper (`is_direct_fast_bif`, `maps:get/3`, ...). OTP's loader replaces a module's stub for
+an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls resolve every such name
+BIF first (`resolve_import` in the lifter reads the same predicate, `lookup_target_miss` in
+beamrt), so the stub is never a call target.
+
+* `visible_exports_filter`: the result is the input rows filtered by `¬ Shadowed`.
+* `not_exported_of_shadowed`: a shadowed name is no export of the program (`exportId = none`).
+-/
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.Opt
+open BeamcProofs.Ssa (bind_eq_ok add1_ok push_ok sidx_ok)
+open BeamcProofs.Opt.Extracted (loop_partial)
+
+abbrev Row := U32 × U32 × U32 × ssa.FuncId
+
+/-- A row whose module and function names (`names`) the compiler's BIF-first predicate
+(`resolves_to_bif`) accepts. -/
+def Shadowed (names : Slice String) (r : Row) : Prop :=
+  ∃ sm sf dm df, names.val[r.1.val]? = some sm ∧ names.val[r.2.1.val]? = some sf ∧
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
+    BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df r.2.2.1 = ok true
+
+open Classical in
+/-- **`visible_exports` is a filter**: the rows it keeps are exactly the input rows that are not
+shadowed, in order. -/
+theorem visible_exports_filter {names : Slice String} {rows : Slice Row}
+    {out : alloc.vec.Vec Row}
+    (built : BeamcCore.Lift.ssa.program.visible_exports names rows = ok out) :
+    out.val = rows.val.filter (fun r => decide (¬ Shadowed names r)) := by
+  let inv (state : alloc.vec.Vec Row × Usize) : Prop :=
+    state.2.val ≤ rows.val.length ∧
+      state.1.val = (rows.val.take state.2.val).filter (fun r => decide (¬ Shadowed names r))
+  unfold BeamcCore.Lift.ssa.program.visible_exports BeamcCore.Lift.ssa.program.visible_exports_loop
+    at built
+  have start : inv (alloc.vec.Vec.with_capacity _ rows.len, 0#usize) := by
+    simp [inv, alloc.vec.Vec.with_capacity]
+  refine loop_partial _ inv
+    (fun res => res.val = rows.val.filter (fun r => decide (¬ Shadowed names r))) ?_ _ start out
+    built
+  rintro ⟨acc, pos⟩ ⟨bound, sofar⟩
+  change pos.val ≤ rows.val.length at bound
+  change acc.val = (rows.val.take pos.val).filter _ at sofar
+  constructor
+  · intro final step
+    simp only [BeamcCore.Lift.ssa.program.visible_exports_loop.body] at step
+    split at step
+    · simp [lift, bind_ok, bind_eq_ok] at step
+    · rename_i endOfInput
+      have equal := Result.ok_injective step
+      cases equal
+      have doneAt : pos.val = rows.val.length := by
+        change ¬pos.val < rows.val.length at endOfInput
+        omega
+      rw [sofar, doneAt, List.take_length]
+  · rintro ⟨next, index⟩ step
+    simp only [BeamcCore.Lift.ssa.program.visible_exports_loop.body] at step
+    split at step
+    · rename_i more
+      change pos.val < rows.val.length at more
+      obtain ⟨t, tRead, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨tp, tAt⟩ := sidx_ok _ _ _ tRead
+      obtain ⟨m, f, a, id⟩ := t
+      simp only [lift, bind_ok] at step
+      obtain ⟨sm, smRead, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨dm, dmRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨sf, sfRead, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨df, dfRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨b, bRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨acc1, accRun, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨j, bump, result⟩ := (bind_eq_ok _ _ _).mp step
+      have equal := Result.ok_injective result
+      cases equal
+      have incremented := add1_ok _ _ bump
+      obtain ⟨mp, mAt⟩ := sidx_ok _ _ _ smRead
+      obtain ⟨fp, fAt⟩ := sidx_ok _ _ _ sfRead
+      have mIdx : (UScalar.cast .Usize m).val = m.val := U32.cast_Usize_val_eq m
+      have fIdx : (UScalar.cast .Usize f).val = f.val := U32.cast_Usize_val_eq f
+      have rowAt : rows.val[pos.val]? = some (m, f, a, id) := by
+        rw [List.getElem?_eq_getElem tp, ← tAt]
+      have shadowIff : Shadowed names (m, f, a, id) ↔ b = true := by
+        constructor
+        · rintro ⟨sm', sf', dm', df', hm, hf, hdm, hdf, hb⟩
+          have e1 : sm' = sm := by
+            rw [List.getElem?_eq_getElem (by rw [← mIdx]; exact mp)] at hm
+            simp only [Option.some.injEq] at hm
+            rw [← hm, mAt]; simp [mIdx]
+          have e2 : sf' = sf := by
+            rw [List.getElem?_eq_getElem (by rw [← fIdx]; exact fp)] at hf
+            simp only [Option.some.injEq] at hf
+            rw [← hf, fAt]; simp [fIdx]
+          subst e1 e2
+          rw [hdm] at dmRun; cases Result.ok_injective dmRun
+          rw [hdf] at dfRun; cases Result.ok_injective dfRun
+          rw [hb] at bRun
+          exact (Result.ok_injective bRun).symm
+        · intro hb
+          subst hb
+          refine ⟨sm, sf, dm, df, ?_, ?_, dmRun, dfRun, bRun⟩
+          · rw [← mIdx, List.getElem?_eq_getElem mp, mAt]
+          · rw [← fIdx, List.getElem?_eq_getElem fp, fAt]
+      refine ⟨by simp only [incremented]; omega, ?_⟩
+      change next.val = (rows.val.take index.val).filter _
+      rw [incremented, List.take_succ, rowAt, Option.toList_some, List.filter_append, ← sofar]
+      cases b with
+      | true =>
+        have := Result.ok_injective accRun
+        subst this
+        have hs : Shadowed names (m, f, a, id) := shadowIff.mpr rfl
+        simp [hs]
+      | false =>
+        have added := push_ok _ _ _ accRun
+        have hs : ¬ Shadowed names (m, f, a, id) := fun q => by simpa using shadowIff.mp q
+        rw [added]
+        simp [hs]
+    · have impossible := Result.ok_injective step
+      cases impossible
+
+/-- **A shadowed name is not exported** by a program whose export table holds no shadowed row:
+the semantic linker's lookup (`programLink.exportId`) finds no row for it. -/
+theorem exportId_none_of_shadowed {p : ssa.SsaProgram} {m n a : Nat}
+    (noShadow : ∀ r ∈ p.exports.val, ¬ Shadowed (alloc.vec.Vec.deref p.atom_table) r)
+    (shadowed : ∀ r : Row, r.1.val = m → r.2.1.val = n → r.2.2.1.val = a →
+      Shadowed (alloc.vec.Vec.deref p.atom_table) r) :
+    (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = none := by
+  rw [BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId]
+  rw [List.findSome?_eq_none_iff]
+  intro row mem
+  obtain ⟨mm, ff, aa, id⟩ := row
+  show (if mm.val = m ∧ ff.val = n ∧ aa.val = a then some id else none) = none
+  split
+  · rename_i req
+    exact absurd (shadowed _ req.1 req.2.1 req.2.2) (noShadow _ mem)
+  · rfl
+
+/-- A name the program does not export takes the imports' entry in `programExt`. -/
+theorem programExt_exports_of_none {p : ssa.SsaProgram} {e : BeamcProofs.Spec.FullMachine.Exports}
+    {c : BeamcProofs.Spec.FullSsa.Program} {m n a : Nat}
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some c)
+    (none : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = none) :
+    c.exports m n a = e m n a := by
+  unfold BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt at built
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at built
+  obtain ⟨code, -, built⟩ := built
+  cases built
+  simp [none]
+
+/-- `erlang:apply/2,3` (by the program's atom names): BIF-first names the runtime does not take
+from its BIF registry; its resolver unwraps them before the registry and the exports
+(`beamrt` `exports.rs` `resolve_call`, `is_apply`), and the reference semantics applies them
+through `RowSem.applyMfa` rather than as a builtin. -/
+def ApplyName (names : Slice String) (r : Row) : Prop :=
+  names.val[r.1.val]? = some "erlang" ∧ names.val[r.2.1.val]? = some "apply" ∧
+    (r.2.2.1.val = 2 ∨ r.2.2.1.val = 3)
+
+/-- **The dependency on the BIF table, as a named fact.** The runtime registers as a builtin every
+name the compiler's BIF-first predicate `resolves_to_bif` accepts (over the program's atom names):
+the union of the OTP BIFs (`is_otp_bif`, table `BIFS`) and the direct-BIF overrides of OTP library
+wrappers (`is_direct_fast_bif`, table `DIRECT_FAST_BIFS`), what beamrt's `bif::lookup` resolves
+BIF first, except `erlang:apply/2,3` (`ApplyName`), which the resolver unwraps itself. A runtime
+assumption (README `R-RT-BIFTABLE`), checked for every row of both tables, with the same exception,
+by `crates/beamrt/tests/bif_registry.rs`. -/
+def OtpBifTable (link : Frontend.Linkage) (names : Slice String) : Prop :=
+  ∀ r : Row, Shadowed names r → ¬ ApplyName names r →
+    link.builtin r.1.val r.2.1.val r.2.2.1.val = true
+
+/-- **A shadowed name resolves to the builtin** in the full-form translation linked against the
+runtime's builtins (`linkExternal`), given that the program exports no shadowed row (the lifter's
+`visible_exports`) and the BIF table fact; `erlang:apply/2,3` excepted (`notApply`). -/
+theorem programExt_exports_builtin_of_shadowed {p : ssa.SsaProgram}
+    {link : Frontend.Linkage} {c : BeamcProofs.Spec.FullSsa.Program} {r : Row}
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p (Top.linkExternal link) = some c)
+    (noShadow : ∀ q ∈ p.exports.val, ¬ Shadowed (alloc.vec.Vec.deref p.atom_table) q)
+    (table : OtpBifTable link (alloc.vec.Vec.deref p.atom_table))
+    (shadowed : ∀ q : Row, q.1.val = r.1.val → q.2.1.val = r.2.1.val → q.2.2.1.val = r.2.2.1.val →
+      Shadowed (alloc.vec.Vec.deref p.atom_table) q)
+    (notApply : ¬ ApplyName (alloc.vec.Vec.deref p.atom_table) r) :
+    c.exports r.1.val r.2.1.val r.2.2.1.val = .builtin := by
+  rw [programExt_exports_of_none built (exportId_none_of_shadowed noShadow shadowed)]
+  exact Top.linkExternal_builtin (table r (shadowed r rfl rfl rfl) notApply)
+
+end BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
