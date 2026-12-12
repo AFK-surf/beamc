@@ -172,6 +172,128 @@ theorem valFallback_ok {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId} 
     rw [denote.eq_def, intern_get]
     exact unbound u lt hs ha⟩
 
+/-! ## `konst_sym`: the symbol of a value's constant -/
+
+/-- Nodes without operands: their denotation reads no other node. -/
+def isLeaf : Node → Bool
+  | .op .. | .fails .. => false
+  | _ => true
+
+/-- The denotation of a leaf node, in any arena. -/
+def leafDen (E : Env) : Node → Option FullVal
+  | .val v => E.val v
+  | .int n => some (.int n)
+  | .i64C n => some (.i64 (Int64.ofInt n))
+  | .boolC b => some (.bool b)
+  | .atomC a => some (.atom a)
+  | .nilC => some .nil
+  | .floatC bits => some (.floatBits (UInt64.ofNat bits))
+  | .f64C bits => some (.f64 (UInt64.ofNat bits))
+  | .litC n => E.literal n
+  | .fresh k => E.fresh k
+  | _ => none
+
+theorem denote_of_leaf {ar : Arena} {E : Env} {i : Nat} {n : Node} (h : ar[i]? = some n)
+    (hl : isLeaf n = true) : denote ar E i = leafDen E n := by
+  rw [denote.eq_def, h]
+  cases n <;> first | rfl | (simp [isLeaf] at hl)
+
+theorem intern_wf_leaf {ar : Arena} (wf : ar.WF) {n : Node} (hl : isLeaf n = true) :
+    (ar.intern n).1.WF :=
+  intern_wf wf (by
+    intro o a b h
+    rcases h with rfl | rfl <;> simp [isLeaf] at hl)
+
+/-- A constant row's `instrSym`, whatever the arena: one leaf definition, or unsupported. -/
+theorem instrSym_const {f : ssa.SsaFunction} {c : ssa.SsaInstr} (h : isConst c = true) :
+    (∃ dst n, isLeaf n = true ∧ ∀ ar, instrSym ar f c [] = pureDef ar dst n) ∨
+      (∀ ar, instrSym ar f c [] = (ar, .other .unsupported)) := by
+  cases c
+  all_goals (try (simp only [isConst, Bool.false_eq_true] at h))
+  case ConstSmall dst k =>
+    rcases hty : valType f dst with _ | t
+    · right; intro ar; simp only [instrSym, hty]
+    · cases t
+      case Term => left; exact ⟨dst, .int k.val, rfl, fun ar => by simp only [instrSym, hty]⟩
+      case I64 => left; exact ⟨dst, .i64C k.val, rfl, fun ar => by simp only [instrSym, hty]⟩
+      case Bool =>
+        by_cases h0 : k.val = 0
+        · left; exact ⟨dst, .boolC false, rfl, fun ar => by simp only [instrSym, hty, h0, if_true]⟩
+        · by_cases h1 : k.val = 1
+          · left
+            exact ⟨dst, .boolC true, rfl, fun ar => by
+              simp only [instrSym, hty, h0, h1, if_true, if_false]; rfl⟩
+          · right; intro ar; simp only [instrSym, hty, h0, h1, if_false]
+      all_goals (right; intro ar; simp only [instrSym, hty])
+  case ConstAtom dst atom =>
+    by_cases ht : hasType f dst .Term = true
+    · left; exact ⟨dst, .atomC atom.val, rfl, fun ar => by simp only [instrSym, ht, if_true]⟩
+    · right; intro ar; simp only [instrSym, ht, if_false, Bool.false_eq_true]
+  case ConstNil dst => left; exact ⟨dst, .nilC, rfl, fun ar => by simp only [instrSym]⟩
+  case ConstFloatBits dst bits =>
+    rcases hty : valType f dst with _ | t
+    · right; intro ar; simp only [instrSym, hty]
+    · cases t
+      case Term => left; exact ⟨dst, .floatC bits.val, rfl, fun ar => by simp only [instrSym, hty]⟩
+      case F64 => left; exact ⟨dst, .f64C bits.val, rfl, fun ar => by simp only [instrSym, hty]⟩
+      all_goals (right; intro ar; simp only [instrSym, hty])
+  case ConstLiteral dst lit => left; exact ⟨dst, .litC lit.val, rfl, fun ar => by simp only [instrSym]⟩
+
+/-- `konst_sym`: the symbol of `u`'s constant row (`konst`), `NONE` without one. -/
+def kSym (f : ssa.SsaFunction) (ar : Arena) (u : Nat) : Arena × Nat :=
+  match konst f u with
+  | some c =>
+    let r := instrSym ar f c []
+    (r.1, match r.2.defs with
+      | [(_, s)] => s
+      | _ => NONE)
+  | none => (ar, NONE)
+
+/-- The constant `u`'s constant row denotes (`Ctx.const`). -/
+def kVal (E : Env) (f : ssa.SsaFunction) (u : Nat) : Option FullVal :=
+  denote (kSym f [] u).1 E (kSym f [] u).2
+
+theorem konst_isConst {f : ssa.SsaFunction} {u : Nat} {c : ssa.SsaInstr}
+    (h : konst f u = some c) : isConst c = true := by
+  unfold konst at h
+  have := List.find?_some h
+  simp only [Bool.and_eq_true] at this
+  first | exact this.1 | exact this
+
+/-- **`konst_sym` as a `Producer`** (no base: it reads no environment). -/
+def kProducer (E : Env) (f : ssa.SsaFunction) : Producer E (kVal E f) where
+  base := []
+  run := kSym f
+  pre ar u := by
+    unfold kSym
+    split
+    · rename_i c hc
+      rcases instrSym_const (f := f) (konst_isConst hc) with ⟨dst, n, _, eq⟩ | eq
+      · rw [eq ar]; exact intern_prefix _ _
+      · rw [eq ar]
+    · exact List.prefix_refl _
+  wf ar u wf := by
+    unfold kSym
+    split
+    · rename_i c hc
+      rcases instrSym_const (f := f) (konst_isConst hc) with ⟨dst, n, hl, eq⟩ | eq
+      · rw [eq ar]; exact intern_wf_leaf wf hl
+      · rw [eq ar]; exact wf
+    · exact wf
+  sound ar u _ _ := by
+    unfold kVal kSym
+    split
+    · rename_i c hc
+      rcases instrSym_const (f := f) (konst_isConst hc) with ⟨dst, n, hl, eq⟩ | eq
+      · rw [eq ar, eq []]
+        simp only [pureDef]
+        intro _
+        refine ⟨intern_lt _ _, ?_⟩
+        rw [denote_of_leaf (intern_get _ _) hl, denote_of_leaf (intern_get _ _) hl]
+      · rw [eq ar]
+        exact Sound.none _ _ _
+    · exact Sound.none _ _ _
+
 /-- `eqs_start` under ①'s invariant: the checker's instantiation with `f_sym` as `fProducer`. -/
 theorem eqs_start_env {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId} {regs : RegFile}
     {env : Nat → Option Nat} {copies : List (Nat × Nat)} {fb : Nat → Node} {ar0 : Arena}
