@@ -116,7 +116,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
       · rw [hsig.2.2, pending]
     have ctx' : s'.m.regs 15 = s'.proc.ctxAddr := by
       have := hctxR; simp only [Arch.x86] at this; rw [this, hctxA]; exact rel.ctx
-    have block : X86Block code mabi prog ret dep start v s' [] := by
+    have block : X86Block code relocs costs mabi prog ret dep start v s' [] := by
       cases hR : (tbl.row c).resumes with
       | next =>
         rw [hR] at hres

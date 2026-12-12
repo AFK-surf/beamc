@@ -252,7 +252,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     rw [hsp] at hal
     rw [hsub]
     omega
-  have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m', entered := true } [] :=
+  have block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m', entered := true } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext, hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
@@ -260,7 +260,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code mabi prog ret dep start)
+      (Block := X86Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
 
 theorem mem_savedCsrs {r : Nat} : ∀ {csrs : List Nat} {mask : Nat}, r ∈ savedCsrs csrs mask → r ∈ csrs
@@ -344,7 +344,7 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
       rw [BitVec.toNat_sub, hv] at hal
       have := b.isLt
       omega
-  have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
+  have block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext, hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
@@ -352,7 +352,7 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code mabi prog ret dep start)
+      (Block := X86Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
 
 /-- The Mach state after a `ret` to op `pc` of a caller with constants `env` (x86-64: no register
@@ -594,7 +594,7 @@ theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   exact exit_of_quiet (runtime := runtime)
     (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
     (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-    (Block := X86Block code mabi prog ret dep start)
+    (Block := X86Block code relocs costs mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
@@ -653,7 +653,7 @@ theorem tailFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
   exact exit_of_quiet (runtime := runtime)
     (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
     (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-    (Block := X86Block code mabi prog ret dep start)
+    (Block := X86Block code relocs costs mabi prog ret dep start)
     (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
     ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', allStart _ _, hw⟩⟩
 
@@ -772,7 +772,7 @@ theorem callFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
   exact exit_of_quiet (runtime := runtime)
     (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
     (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-    (Block := X86Block code mabi prog ret dep start)
+    (Block := X86Block code relocs costs mabi prog ret dep start)
     (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
 
@@ -906,14 +906,14 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code mabi prog ret dep start)
+      (Block := X86Block code relocs costs mabi prog ret dep start)
       (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
       ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
   · refine ⟨k + 1, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code mabi prog ret dep start)
+      (Block := X86Block code relocs costs mabi prog ret dep start)
       (.succ qp₀ step₀ qrun) qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
       ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
 
@@ -992,14 +992,14 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code mabi prog ret dep start)
+      (Block := X86Block code relocs costs mabi prog ret dep start)
       (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
       ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0, hw⟩⟩
   · refine ⟨k + 1, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
       (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code mabi prog ret dep start)
+      (Block := X86Block code relocs costs mabi prog ret dep start)
       (.succ qp₀ step₀ qrun) qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
       ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0, hw⟩⟩
 

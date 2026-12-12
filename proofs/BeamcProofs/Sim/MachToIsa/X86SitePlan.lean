@@ -64,11 +64,9 @@ theorem owned_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   rcases local_plan (tbl := tbl) (runtime := runtime) (ret := ret) (world := world) quiet pcOf
       running pending hw rel fn layout owned mstep top' facts' start' zone keep heapLimit with
-    h | ⟨⟨-, runs | ⟨w, returned, -⟩ | ⟨faulted, -⟩⟩, -⟩
+    h | matched
   · exact h
-  · exact absurd (runs.2.2.1.match_.1.symm.trans rel.match_.1) moves
-  · simp only at returned; rw [running] at returned; cases returned
-  · simp only at faulted; rw [running] at faulted; cases faulted
+  · exact absurd (matched.1.symm.trans rel.match_.1) moves
 
 /-- **A quiet step in front of a plan**: one quiet native step from `t`, matched by one `MachEv`
 edge emitting nothing, then the plan of the edge's result from the step's target. -/

@@ -214,38 +214,6 @@ def A64PlainZone (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Opt
   hi ≤ code.length ∧ ∀ p, lo ≤ p → p < hi →
     costs p = none ∧ ¬ A64ExternAt code relocs p ∧ NoRelocIn relocs p 4
 
-/-- A forced quiet step in front of a lane (any machine). -/
-theorem lane_quietCons_gen {World : Type} {I : LTS} {abi : EventABI I.St World}
-    {runtime : Runtime World} {reds : RedsBackend I.St} {costs : Nat → Option Nat}
-    {n : Nat} {s s' : I.St} {u : EventState I.St World} {world : World}
-    (here : QuietPoint I abi reds costs s) (first : I.step s none s')
-    (rest : Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨s', world⟩ u) :
-    Lane (EventEdge I abi runtime reds costs) (EventFinal abi) (n + 1) ⟨s, world⟩ u := by
-  refine .succ (fun _ _ => here.not_final) (fun _ _ stepped => (here.edge stepped).1) ?_
-    ⟨[], ⟨s', world⟩, .instruction here.noSite first⟩
-  intro out v stepped
-  obtain ⟨_, sameWorld, step⟩ := here.edge stepped
-  have same : v.cpu = s' := here.det _ _ _ _ step first
-  obtain ⟨cpu, w⟩ := v
-  simp only at sameWorld same
-  subst sameWorld same
-  exact rest
-
-/-- A quiet run, then one more quiet step, in front of a lane (any machine). -/
-theorem lane_append_quiet_gen {World : Type} {I : LTS} {abi : EventABI I.St World}
-    {runtime : Runtime World} {reds : RedsBackend I.St} {costs : Nat → Option Nat}
-    {n : Nat} {u y : I.St} {v : EventState I.St World} {w : World}
-    (qu : QuietPoint I abi reds costs u) (last : I.step u none y)
-    (lane : Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨y, w⟩ v) :
-    ∀ {k : Nat} {x : I.St}, QuietN I abi reds costs k x u →
-      Lane (EventEdge I abi runtime reds costs) (EventFinal abi) (k + 1 + n) ⟨x, w⟩ v
-  | _, _, .zero _ => by
-    have := lane_quietCons_gen (runtime := runtime) qu last lane
-    rwa [show 0 + 1 + n = n + 1 by omega]
-  | _, _, .succ (n := k') here st rest => by
-    have := lane_quietCons_gen (runtime := runtime) here st (lane_append_quiet_gen qu last lane rest)
-    rwa [show k' + 1 + 1 + n = k' + 1 + n + 1 by omega]
-
 section Blocks
 
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A64St W)
@@ -269,9 +237,8 @@ def A64Block (t : EventState A64St W) (ms : State W) (owed : Trace) : Prop :=
    (ms.outcome = .fault ∧ CodeAt code t.cpu.pc [encode.aarch64.BRK0.bv]) ∨
    (ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ TopRetA64 mabi dep prog ms ∧
       TopFactsA64 dep prog ms ∧ start ms.func ms.m.pc = true ∧ t.world = ms.proc.world ∧
-      A64PlainZone code relocs costs t.cpu.pc (opAddrOf prog ms.func ms.m.pc) ∧
-      ∃ y, RunWithin (a64LTS code) A64St.pc t.cpu.pc (opAddrOf prog ms.func ms.m.pc) t.cpu y ∧
-        A64Rel mabi prog ms y))
+      ∃ hi y, A64PlainZone code relocs costs t.cpu.pc hi ∧
+        RunWithin (a64LTS code) A64St.pc t.cpu.pc hi t.cpu y ∧ A64Rel mabi prog ms y))
 
 abbrev A64Exit (ms : State W) (u : EventState A64St W) : Prop :=
   BlockExit (A64Edge code relocs abi runtime reds costs) (EventFinal abi)
@@ -440,7 +407,7 @@ def a64Cover (inv : State W → Prop)
   Block t ms owed := A64Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
     rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rx, mem⟩ | ⟨faulted, brk⟩ |
-      ⟨outcome, pending, top, facts, starts, hw, zone, y, run, related⟩⟩, hinv⟩ guarded
+      ⟨outcome, pending, top, facts, starts, hw, hi, y, zone, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
       obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩

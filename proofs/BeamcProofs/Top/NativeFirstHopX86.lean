@@ -151,7 +151,7 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
       m0.mem.read64 (s0.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg i))) = xW i)
     (block : ∀ y : X86St, y.pc = opAddrOf prog s0.func 0 →
       RegsRelX86 (MachEv.xentryState Arch.x86 xW (prog.nparams s0.func) m0) y →
-      X86Block code mabi prog ret dep (fun _ _ => true) ⟨y, native.world⟩ s0 [])
+      X86Block code relocs costs mabi prog ret dep (fun _ _ => true) ⟨y, native.world⟩ s0 [])
     (ahead : X86Ahead mabi prog tbl runtime s0) :
     (x86FirstHopNative quiet pcOf D P F hthunk noExit growLane leaSym land landOk
       noSite).related native s0 [] := by

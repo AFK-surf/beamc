@@ -262,6 +262,13 @@ theorem TopFacts.keep {dep : Nat → Nat → Bool} {prog : Prog} {ms : State W} 
   · show m'.env = _; rw [env]; exact henv
   · show (m'.regs 4).toNat % 8 = 0; rw [sp]; exact hal
 
+/-- The pcs `[lo, hi)` of the text where the instruction edge is the only native edge: no
+reduction site, no external branch, no relocated instruction. -/
+def X86PlainZone (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
+    (lo hi : Nat) : Prop :=
+  hi ≤ code.length ∧ ∀ p, lo ≤ p → p < hi →
+    costs p = none ∧ ¬ X86ExternAt code relocs p ∧ X86NoRelocAt code relocs p
+
 section Blocks
 
 variable (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
@@ -283,14 +290,18 @@ def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
       start ms.func ms.m.pc = true ∧ t.world = ms.proc.world) ∨
    (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
       t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
-   (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]))
+   (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]) ∨
+   (ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ TopRet mabi dep prog ms ∧
+      TopFacts dep prog ms ∧ start ms.func ms.m.pc = true ∧ t.world = ms.proc.world ∧
+      ∃ hi y, X86PlainZone code relocs costs t.cpu.pc hi ∧
+        RunWithin (x86LTS code) X86St.pc t.cpu.pc hi t.cpu y ∧ IsaMachEvRelX86 mabi prog ms y))
 
 /-- The exit of a block of the first hop; its fail-stops are the model's (`failStopAt`). -/
 abbrev X86Exit (ms : State W) (u : EventState X86St W) : Prop :=
   BlockExit (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
     (fun u => abi.failStopAt u.cpu)
     (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-    (fun ms => ms.outcome = .fault) (X86Block code mabi prog ret dep start) ms [] u
+    (fun ms => ms.outcome = .fault) (X86Block code relocs costs mabi prog ret dep start) ms [] u
 
 variable {code relocs abi runtime reds costs mabi prog tbl ret dep start}
 
@@ -384,14 +395,14 @@ theorem single_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
       (x86LTSR code relocs).step x e₂ u₂ → u₁ = u₂)
     (step : (x86LTSR code relocs).step x none y) (pos : 0 < k)
     (path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k [] ms')
-    (block : X86Block code mabi prog ret dep start ⟨y, world⟩ ms' []) :
+    (block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ ms' []) :
     X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms ⟨x, world⟩ := by
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
   have here : QuietPoint (x86LTSR code relocs) abi reds costs x :=
     ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn, det⟩
   exact (exit_of_quiet (I := x86LTSR code relocs) (abi := abi) (reds := reds) (costs := costs)
     (runtime := runtime) (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-    (Block := X86Block code mabi prog ret dep start) (.zero x) here step pos path rfl world block).2
+    (Block := X86Block code relocs costs mabi prog ret dep start) (.zero x) here step pos path rfl world block).2
 
 /-- **`Ret` of the entry function** (`frames = []`): one `ret` to the return landing, the
 `retTop` edge, and the landing block with `rax` returned. -/
@@ -430,13 +441,6 @@ theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     simp [X86St.ret, X86St.write, rax]
   · show x.ret.mem = ms.m.mem
     simp [X86St.ret, X86St.write, regs.mem]
-
-/-- The pcs `[lo, hi)` of the text where the instruction edge is the only native edge: no
-reduction site, no external branch, no relocated instruction. -/
-def X86PlainZone (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
-    (lo hi : Nat) : Prop :=
-  hi ≤ code.length ∧ ∀ p, lo ≤ p → p < hi →
-    costs p = none ∧ ¬ X86ExternAt code relocs p ∧ X86NoRelocAt code relocs p
 
 /-- **A run inside a plain zone is quiet**: either it is empty, or its states but the last are
 quiet points of `x86LTSR` (the zone has no site, extern or relocation; `CodeQuietX86` gives no
@@ -484,16 +488,15 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
     (∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u) ∨
-      (X86Block code mabi prog ret dep start ⟨x, world⟩ { ms with m := m' } [] ∧
-        MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m' }) := by
+      X86Match (opAddrOf prog ms.func) m' x := by
   obtain ⟨y, run, matched, edge⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
     (tbl := tbl) (runtime := runtime) running fn layout owned rel.match_ mstep heapLimit
-  have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
+  have block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel.keep matched keep heapLimit, top', facts', start', hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
-  · exact Or.inr ⟨block, edge⟩
+  · exact Or.inr matched
   · exact Or.inl ⟨n, ⟨u, world⟩, exit_of_quiet (runtime := runtime)
-      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl)) (Block := X86Block code mabi prog ret dep start)
+      (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl)) (Block := X86Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block⟩
 
 /-- **Merging a silent middle step into the next block**: a plan (lane and exit) from `t` for
@@ -517,7 +520,7 @@ theorem reds_exit (quiet : CodeQuietX86 code abi)
     (det₀ : ∀ e u, (x86LTS code).step x e u → u = x₁)
     (det₁ : ∀ e u, (x86LTS code).step x₁ e u → u = x₂) (pos : 0 < k)
     (path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms k [] ms')
-    (block : X86Block code mabi prog ret dep start ⟨x₂, world⟩ ms' []) :
+    (block : X86Block code relocs costs mabi prog ret dep start ⟨x₂, world⟩ ms' []) :
     X86Exit code relocs abi runtime (x86RedsBackend code) costs mabi prog tbl ret dep start ms
       ⟨x, world⟩ := by
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
@@ -692,7 +695,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
   have rel₂ : IsaMachEvRelX86 mabi prog { ms₁ with m := m₂ } t :=
     rel₁.keep match₂ (fun _ _ => by rcases m₂eq with rfl | rfl <;> rfl)
       (by rcases m₂eq with rfl | rfl <;> rfl)
-  have block : X86Block code mabi prog ret dep start ⟨t, world⟩ { ms₁ with m := m₂ } [] :=
+  have block : X86Block code relocs costs mabi prog ret dep start ⟨t, world⟩ { ms₁ with m := m₂ } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel₂, top.keep
       (by rcases m₂eq with rfl | rfl <;>
         simp [ms₁, MState.goto, MState.adv, MState.alu, MState.setFlags, MState.set])
@@ -736,15 +739,24 @@ def x86Cover (inv : State W → Prop)
     BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
       (fun ms => ms.outcome = .fault) (Guard Arch.x86 mabi prog tbl) where
-  Block t ms owed := X86Block code mabi prog ret dep start t ms owed ∧ inv ms
+  Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
-    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨faulted, ud2⟩⟩, hinv⟩ guarded
+    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨faulted, ud2⟩ |
+      ⟨outcome, pending, top, facts, starts, hw, hi, y, zone, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
       obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
         (returned_exit land pcOf noSite (landOk guarded).1 (landOk guarded).2 returned pending atRet rax mem).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite faulted ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+    · obtain ⟨x, world⟩ := t
+      obtain ⟨n, u, lane, exit⟩ := running (t := ⟨y, world⟩) outcome pending related top facts starts
+        hw hinv guarded
+      have exit' := exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv
+      rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨k, u', qrun, qu, last⟩
+      · simp only at h; subst h
+        exact ⟨n, u, lane, exit'⟩
+      · exact ⟨k + 1 + n, u, lane_append_quiet_gen qu last lane qrun, exit'⟩
   realize := by
     rintro t ms owed ⟨⟨rfl, -⟩, -⟩ _ nonempty
     exact absurd rfl nonempty

@@ -99,4 +99,36 @@ theorem exit_of_quiet {M : Type} {midEdge : M → Trace → M → Prop}
     simp only [List.append_nil, erased]
     rfl⟩
 
+/-- A forced quiet step in front of a lane (any machine). -/
+theorem lane_quietCons_gen {World : Type} {I : LTS} {abi : EventABI I.St World}
+    {runtime : Runtime World} {reds : RedsBackend I.St} {costs : Nat → Option Nat}
+    {n : Nat} {s s' : I.St} {u : EventState I.St World} {world : World}
+    (here : QuietPoint I abi reds costs s) (first : I.step s none s')
+    (rest : Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨s', world⟩ u) :
+    Lane (EventEdge I abi runtime reds costs) (EventFinal abi) (n + 1) ⟨s, world⟩ u := by
+  refine .succ (fun _ _ => here.not_final) (fun _ _ stepped => (here.edge stepped).1) ?_
+    ⟨[], ⟨s', world⟩, .instruction here.noSite first⟩
+  intro out v stepped
+  obtain ⟨_, sameWorld, step⟩ := here.edge stepped
+  have same : v.cpu = s' := here.det _ _ _ _ step first
+  obtain ⟨cpu, w⟩ := v
+  simp only at sameWorld same
+  subst sameWorld same
+  exact rest
+
+/-- A quiet run, then one more quiet step, in front of a lane (any machine). -/
+theorem lane_append_quiet_gen {World : Type} {I : LTS} {abi : EventABI I.St World}
+    {runtime : Runtime World} {reds : RedsBackend I.St} {costs : Nat → Option Nat}
+    {n : Nat} {u y : I.St} {v : EventState I.St World} {w : World}
+    (qu : QuietPoint I abi reds costs u) (last : I.step u none y)
+    (lane : Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨y, w⟩ v) :
+    ∀ {k : Nat} {x : I.St}, QuietN I abi reds costs k x u →
+      Lane (EventEdge I abi runtime reds costs) (EventFinal abi) (k + 1 + n) ⟨x, w⟩ v
+  | _, _, .zero _ => by
+    have := lane_quietCons_gen (runtime := runtime) qu last lane
+    rwa [show 0 + 1 + n = n + 1 by omega]
+  | _, _, .succ (n := k') here st rest => by
+    have := lane_quietCons_gen (runtime := runtime) here st (lane_append_quiet_gen qu last lane rest)
+    rwa [show k' + 1 + 1 + n = k' + 1 + n + 1 by omega]
+
 end BeamcProofs.Sim

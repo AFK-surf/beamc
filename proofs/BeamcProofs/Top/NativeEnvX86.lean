@@ -77,13 +77,13 @@ theorem local_plan_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
   obtain ⟨y, run, matched⟩ := sim
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m' } :=
     .localOp running fn mstep heapLimit
-  have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
+  have block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel.keep matched keep heapLimit, top', facts', start', hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
   · exact absurd (matched.1.symm.trans rel.match_.1) moves
   · exact ⟨n, ⟨u, world⟩, exit_of_quiet (runtime := runtime)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Block := X86Block code mabi prog ret dep start)
+      (Block := X86Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block⟩
 
 /-- **An env op** (`DivRem`, `FloatNeg`, `PrimDesc`) starts a block whose exit is the next op's

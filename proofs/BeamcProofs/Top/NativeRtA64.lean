@@ -380,7 +380,7 @@ theorem rtSite_planA64 {sym : Callee → String} {osOff : Nat}
         have addr' : opAddrOf prog s'.func s'.m.pc = v.cpu.pc + 16 := by
           rw [hfunc, hpc', next, vpc]
         refine ⟨rfl, Or.inr (Or.inr (Or.inr ⟨hout, pending', ?_, ?_, allStart _ _, hvw,
-          addr' ▸ zoneY, y, addr' ▸ runy,
+          v.cpu.pc + 16, y, zoneY, runy,
           ⟨⟨by rw [ypc, addr'], regsY⟩, ctx', ?_, ?_, hsep rel.sep⟩⟩))⟩
         · obtain ⟨b, lo, hi, ch, room, hsp0⟩ := top
           refine ⟨b, by rw [hlo]; exact lo, by rw [htop]; exact hi, by rw [htop, hframes]; exact ch,

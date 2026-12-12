@@ -72,7 +72,7 @@ theorem rspImm_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     (hb : X86BytesAt code t.cpu.pc (rspImmBytes c n)) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
     (noReloc : X86NoRelocAt code relocs t.cpu.pc) (noSite : costs t.cpu.pc = none)
     (edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] ms')
-    (block : X86Block code mabi prog ret dep start
+    (block : X86Block code relocs costs mabi prog ret dep start
       ⟨(t.cpu.alu op 4 (BitVec.ofNat 64 n)).adv (rspImmBytes c n).length, t.world⟩ ms' []) :
     ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
@@ -340,7 +340,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     rw [this, ctx, regs.mem, ctxWord, xoff]; rfl
   refine ⟨2, ⟨x₂, world⟩, ?_⟩
   refine exit_of_quiet (runtime := runtime) (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-    (Block := X86Block code mabi prog ret dep start)
+    (Block := X86Block code relocs costs mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
     ⟨rfl, Or.inr (Or.inl ⟨ctxWord mabi ms (.xReg 0), rfl, pending, ?_, ?_, ?_⟩)⟩
@@ -577,7 +577,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     simp [x₃, x₂, x₁, X86St.adv, X86St.alu, X86St.write]
   refine ⟨3, ⟨x₃, world⟩, ?_⟩
   refine exit_of_quiet (runtime := runtime) (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-    (Block := X86Block code mabi prog ret dep start)
+    (Block := X86Block code relocs costs mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.succ qp₂ step₂ (.zero _)))) qp₃ step₃ (k := 3) (by omega)
     (RelSeg.cons edge₁ (RelSeg.cons edge₂ (RelSeg.cons edge₃ (.nil _)))) rfl world
     ⟨rfl, Or.inr (Or.inl ⟨m₂.regs Arch.x86.retReg, rfl, pending, ?_, ?_, ?_⟩)⟩
