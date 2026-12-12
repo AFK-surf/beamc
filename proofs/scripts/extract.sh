@@ -9,6 +9,7 @@
 #   bash proofs/scripts/extract.sh --slice mach       # production register validation and Mach kernels
 #   bash proofs/scripts/extract.sh --slice verify     # post-encoding validator encode::verify (V1.7c)
 #   bash proofs/scripts/extract.sh --slice reflect    # beam::take_reflection_chunks, over the Beam slice's types
+#   bash proofs/scripts/extract.sh --slice attach     # module_reflection::link_reflection (how attach links the reflection table)
 #   bash proofs/scripts/extract.sh --slice orch       # compile_program's orchestration over the stage slices
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #   bash proofs/scripts/extract.sh --check-inputs  # Charon only: fail if an input changed (CI)
@@ -62,7 +63,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect orch)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect attach orch)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 # A check regenerates from scratch: it must not depend on a shared, mutable output cache.
 if [ "$CHECK" -eq 1 ]; then export AENEAS_OUTPUT_CACHE=; fi
@@ -460,6 +461,36 @@ extract_reflect() {
   fi
 }
 
+# `module_reflection::link_reflection`: how `attach` links the reflection table into `.rodata`
+# behind the export table. The rest of `attach` (export symbol lookup, table contents, local fun
+# rows, atom bookkeeping) reaches `CompiledProgram` only through shared borrows and
+# `&mut reflection_atoms` (`META-EXTRACT-ENCODE`).
+extract_attach() {
+  local raw="$WORK/out-attach" generated="$WORK/attach" dst="$HERE/BeamcCore/Attach"
+  local llbc="$WORK/attach.llbc" log="$WORK/attach.log"
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default \
+    --start-from crate::module_reflection::link_reflection \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
+    -subdir BeamcCore/Attach -namespace BeamcCore.Attach "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  rm -rf "$generated"
+  mkdir -p "$generated"
+  python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/Attach" "$HERE/BeamcCore" "$generated" \
+    BeamcCore.Attach || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst/Types.lean" "$generated/Types.lean" &&
+      diff -u "$dst/Funs.lean" "$generated/Funs.lean"
+  else
+    mkdir -p "$dst"
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
 # `compile_program_with` (the orchestration of `compile_program`) and `build_mode::CERTIFIED_BUILD`:
 # its stage calls and the `Clone` impls of the SSA types the certified re-check copies are
 # `--opaque` and resolved by `BeamcCore/Orch/FunsExternal.lean` to the existing translations;
@@ -802,6 +833,14 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = orch ]; then
     if extract_orch; then
       report orch proofs/BeamcCore/Orch
+    else
+      STATUS=1
+    fi
+    continue
+  fi
+  if [ "$s" = attach ]; then
+    if extract_attach; then
+      report attach proofs/BeamcCore/Attach
     else
       STATUS=1
     fi
