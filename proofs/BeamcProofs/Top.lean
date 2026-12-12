@@ -141,12 +141,16 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   `terminal` then claims those ends are source ends.
 * `abi` declares runtime events (`bifAt`, `gcAt`, `otherEvent`) at ordinary instructions: an
   event edge is then always available there, so a state on which the ISA is stuck still makes
-  progress and `progress` no longer rules out stuck ISA states;
+  progress and `progress` no longer rules out stuck ISA states. The premise `MarksRuntime`
+  (`Top/MarksRuntime.lean`, Q1 `CodeQuiet`) excludes it: inside the text no runtime event is
+  marked;
 * `abi` declares fail-stop states (`failStopAt`) where the runtime does not end the instance:
   `progress` holds trivially there and the run is cut off silently. `META-RT` therefore lists
   the runtime's fail-stop exits; that the instance really ends there (rather than hangs) still
   has two corner cases in writing the fail-stop line to stderr (`FAILSTOP-HANG`), and nothing yet bounds when compiled code
-  reaches a fail-stop state (`FAILSTOP-SCOPE`);
+  reaches a fail-stop state (`FAILSTOP-SCOPE`). `MarksRuntime` (Q4 `FailStopScope`) confines
+  fail-stop marks to relocated runtime thunks, and (Q2 `ReturnLanding`) makes `bootRet` mark
+  exactly the process's result or exit;
 * `link` is not the compiler's atom table: the source program's atoms mean something else (an
   empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;
 * the runtime's ids of its well-known atoms name other atoms of the program: caller-sensitive
@@ -170,6 +174,7 @@ import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
 import BeamcProofs.Sim.MachToIsa.BootEntered
 import BeamcProofs.Sim.MachToIsa.AbiReal
+import BeamcProofs.Top.MarksRuntime
 
 namespace BeamcProofs.Top
 
@@ -310,6 +315,8 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
     (agreesFuns : FunsAgree model.link funs (prod.canonicalOrder raw) .LinuxX86_64 witness)
     (booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
+    (_marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) .x86 F0.AbiWitness.abiReal literals
+      obj.text.length bootRet.toNat)
     (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
@@ -344,6 +351,8 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSi
     (agreesFuns : FunsAgree model.link funs (prod.canonicalOrder raw) target.1 witness)
     (booting : model.BootsAtExports (a64RedsBackend obj.text).pc a64BootRet funs bootRet
       (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s) obj.text.length)
+    (_marks : model.MarksRuntime a64View (RelocAtA64 obj.relocs) .a64 F0.AbiWitness.abiReal literals
+      obj.text.length bootRet.toNat)
     (obligations : EndToEndObligations (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block
       prod raw target.1 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
