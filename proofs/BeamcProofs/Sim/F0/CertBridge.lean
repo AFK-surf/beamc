@@ -464,10 +464,133 @@ theorem is_move_ok {op : mach.MachOp} {b : Bool} (h : mach_verify.cert.is_move o
     b = isMove op := by
   cases op <;> (simp only [mach_verify.cert.is_move, ok.injEq] at h; subst h; rfl)
 
+theorem is_gpr_ok {r : U8} {b : Bool} (h : mach_verify.cert.is_gpr r = .ok b) :
+    b = decide (r.val < 32) := by
+  unfold mach_verify.cert.is_gpr at h
+  have e := (Result.ok_injective h).symm
+  rw [e]
+  simp [UScalar.lt_equiv]
+
 theorem move_ok_ok (ar : ArchRel x.a arch) {op : mach.MachOp} {b : Bool}
     (h : mach_verify.cert.Fx.move_ok x op = .ok b) :
     b = moveOkB arch x.frame.val x.save.val op := by
-  sorry
+  cases op
+  case MovRR d src =>
+    simp only [mach_verify.cert.Fx.move_ok] at h
+    obtain ⟨g1, hg1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hg1' := is_gpr_ok hg1
+    simp only [moveOkB]
+    split at h
+    · rename_i t1
+      obtain ⟨g2, hg2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hg2' := is_gpr_ok hg2
+      split at h
+      · rename_i t2
+        obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hp' := pinned_ok (x := x) ar hp
+        have e := (Result.ok_injective h).symm
+        rw [e, ← hp']
+        rw [t1] at hg1'; rw [t2] at hg2'
+        simp [← hg1', ← hg2']
+      · rename_i t2
+        have e := (Result.ok_injective h).symm
+        rw [e]
+        have : g2 = false := by simpa using t2
+        rw [this] at hg2'
+        simp [← hg2']
+    · rename_i t1
+      have e := (Result.ok_injective h).symm
+      rw [e]
+      have : g1 = false := by simpa using t1
+      rw [this] at hg1'
+      simp [← hg1']
+  case MovRI d imm =>
+    simp only [mach_verify.cert.Fx.move_ok] at h
+    obtain ⟨g1, hg1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hg1' := is_gpr_ok hg1
+    simp only [moveOkB]
+    split at h
+    · rename_i t1
+      obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hp' := pinned_ok (x := x) ar hp
+      have e := (Result.ok_injective h).symm
+      rw [e, ← hp']
+      rw [t1] at hg1'
+      simp [← hg1']
+    · rename_i t1
+      have e := (Result.ok_injective h).symm
+      rw [e]
+      have : g1 = false := by simpa using t1
+      rw [this] at hg1'
+      simp [← hg1']
+  case Load d base off =>
+    simp only [mach_verify.cert.Fx.move_ok] at h
+    obtain ⟨g1, hg1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hg1' := is_gpr_ok hg1
+    simp only [moveOkB]
+    split at h
+    · rename_i t1
+      obtain ⟨g2, hg2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hg2' := is_gpr_ok hg2
+      split at h
+      · rename_i t2
+        obtain ⟨p, hp, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hp' := pinned_ok (x := x) ar hp
+        rw [t1] at hg1'; rw [t2] at hg2'
+        split at h
+        · rename_i t3
+          have e := (Result.ok_injective h).symm
+          rw [e]
+          rw [t3] at hp'
+          simp [← hg1', ← hg2', ← hp']
+        · rename_i t3
+          have ha := addr_ok_ok (x := x) ar h
+          rw [ha]
+          have : p = false := by simpa using t3
+          rw [this] at hp'
+          simp [← hg1', ← hg2', ← hp']
+      · rename_i t2
+        have e := (Result.ok_injective h).symm
+        rw [e]
+        have : g2 = false := by simpa using t2
+        rw [this] at hg2'
+        simp [← hg2']
+    · rename_i t1
+      have e := (Result.ok_injective h).symm
+      rw [e]
+      have : g1 = false := by simpa using t1
+      rw [this] at hg1'
+      simp [← hg1']
+  case Store src base off =>
+    simp only [mach_verify.cert.Fx.move_ok] at h
+    obtain ⟨g1, hg1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hg1' := is_gpr_ok hg1
+    simp only [moveOkB]
+    split at h
+    · rename_i t1
+      obtain ⟨g2, hg2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hg2' := is_gpr_ok hg2
+      split at h
+      · rename_i t2
+        have ha := addr_ok_ok (x := x) ar h
+        rw [ha]
+        rw [t1] at hg1'; rw [t2] at hg2'
+        simp [← hg1', ← hg2']
+      · rename_i t2
+        have e := (Result.ok_injective h).symm
+        rw [e]
+        have : g2 = false := by simpa using t2
+        rw [this] at hg2'
+        simp [← hg2']
+    · rename_i t1
+      have e := (Result.ok_injective h).symm
+      rw [e]
+      have : g1 = false := by simpa using t1
+      rw [this] at hg1'
+      simp [← hg1']
+  all_goals
+    simp only [mach_verify.cert.Fx.move_ok] at h
+    exact (Result.ok_injective h).symm
 
 theorem src_of_vloc_ok {l : RVLoc} {s : RSrc} (h : mach_verify.cert.src_of_vloc l = .ok s) :
     srcAbs s = Src.ofVLoc (vlocAbs l) := by
