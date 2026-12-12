@@ -287,7 +287,7 @@ private theorem subtractSelectionAgrees :
   have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice lower_rt.LowFunction)
       subtractProgram.functions 0#usize = ok ⟨subtractFunc, alloc.vec.Vec.new _⟩ :=
     BeamcProofs.Sim.vec_index_at _ _ _ rfl
-  simp only [mach.select_function, mach.select_function_with_match_ctx, read,
+  simp only [mach.select_function, mach.select_function_with_match_ctx, mach.select_function_mode, read,
     BranchWitness.atFunction, bind_ok, subtractLiveRun, subtractWebsRun,
     BranchWitness.subtractLiveRun, BranchWitness.subtractWebsRun, allocateSubtract,
     BranchWitness.allocateSubtract, core.result.Result.Insts.CoreOpsTry.branch]

@@ -28871,9 +28871,8 @@ def encode.verify.verify_encoded_sites
 /-- [beamc_core::encode::verify::certified_kind]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.certified_kind (k : Std.U8) : Result Bool := do
-  ok (((((k = encode.verify.STEP_OP) || (k = encode.verify.STEP_PRIM)) || (k =
-    encode.verify.STEP_TABLE)) || (k = encode.verify.STEP_RT)) || (k =
-    encode.verify.STEP_GROW_CALL))
+  ok ((((k = encode.verify.STEP_OP) || (k = encode.verify.STEP_PRIM)) || (k =
+    encode.verify.STEP_RT)) || (k = encode.verify.STEP_GROW_CALL))
 
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
@@ -28896,9 +28895,8 @@ def encode.verify.verify_encoded_layout_certified_loop0_loop0.body
     let b ← encode.verify.certified_kind s.kind
     let i1 ← lift (s.aux &&& 1#u8)
     let k1 ← k + 1#usize
-    ok (cont (ok1 && (((b && ((s.count = 1#u32) || (s.kind =
-      encode.verify.STEP_TABLE))) && (s.out = encode.verify.OUT_NONE)) && (i1 =
-      0#u8)), k1))
+    ok (cont (ok1 && (((b && (s.count = 1#u32)) && (s.out =
+      encode.verify.OUT_NONE)) && (i1 = 0#u8)), k1))
   else ok (done ok1)
 
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop 1:

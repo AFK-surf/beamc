@@ -31,7 +31,7 @@ fn stages(raw: &[u8], target: Target) -> Stages {
     opt::wf::check_program(&core).expect("wf");
     let low = lower_rt::lower_program(&core, target).expect("lower");
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
-    let machp = mach::select_and_validate_with_external(&low, target, &w.regalloc, &extra).expect("select");
+    let machp = mach::select_and_validate_mode(&low, target, &w.regalloc, &extra, true).expect("select");
     // The certified build's own tail: encoding, validation and the reflection table.
     let out = beamc_core::finish_certified(&machp, target, reflection).expect("certified tail");
     let returns = out.safepoint_rets.iter().map(|row| row.iter().map(|&(pc, _)| pc).collect()).collect();
