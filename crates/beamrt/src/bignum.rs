@@ -703,6 +703,9 @@ fn mul_mag_into(out: &mut Vec<u64>, a: &[u64], b: &[u64]) {
     out.clear();
     out.resize(a.len() + b.len(), 0);
     for (i, &x) in a.iter().enumerate() {
+        if x == 0 {
+            continue;
+        }
         let mut carry = 0u64;
         for (j, &y) in b.iter().enumerate() {
             let t = x as u128 * y as u128 + out[i + j] as u128 + carry as u128;
@@ -760,6 +763,12 @@ impl<'a> WasmMagnitude<'a> {
                     slot.write(0);
                 }
                 for (i, &x) in a.iter().enumerate().skip(1) {
+                    if x == 0 {
+                        // Earlier rows initialized the overlap. Only the new carry
+                        // slot needs a write to extend the initialized prefix.
+                        out[i + b.len()].write(0);
+                        continue;
+                    }
                     let mut carry = 0;
                     for (slot, &y) in out[i..i + b.len()].iter_mut().zip(b) {
                         let (lo, hi) = mul_u64_wide(x, y);
