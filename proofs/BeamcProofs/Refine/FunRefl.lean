@@ -1,5 +1,6 @@
 import BeamcProofs.Refine.FrameRelocate
 import BeamcProofs.Refine.FunWise
+import BeamcProofs.Refine.FrameBudget
 
 /-!
 # The simulation of a function that only moved
@@ -17,8 +18,9 @@ What it needs of the function's source rows, at every point it owns (`Owned`):
   the function, a call enters a callee entry (`Entry`), and the callers it saves are the
   function's own, as are the frames their handlers land in.
 
-Processes cross into and out of the function only related by `proc`, which must be equality
-(`procEq`, `procRefl`).
+Processes are related up to the reduction budget (`procIff`: `proc` is equality once `reds` is
+forgotten). A frame step does not read the budget (`FrameBudget.frameStep_same`), so the
+function sits next to certified ones, whose two sides run different numbers of `RedsCheck`.
 -/
 
 namespace BeamcProofs.Refine.FrameLift
@@ -86,10 +88,10 @@ def refl (layout : PcLayout) (i : Nat)
       (pushed = [] → Owned layout owner i frame') ∧
         (pushed ≠ [] → Entry (layout.frame frame') frame') ∧
         ∀ c ∈ pushed, ContOwned layout owner i c)
-    (procEq : ∀ {a b : Process World}, proc a b → a = b)
-    (procRefl : ∀ a : Process World, proc a a) :
+    (procIff : ∀ a b : Process World, proc a b ↔ { a with reds := 0 } = { b with reds := 0 }) :
     FunSim runtime target source owner proc Entry i where
-  rel fg πg ff πf := fg = layout.frame ff ∧ πg = πf ∧ Owned layout owner i ff
+  rel fg πg ff πf := fg = layout.frame ff ∧ { πg with reds := 0 } = { πf with reds := 0 } ∧
+    Owned layout owner i ff
   cont cg cf := cg = layout.continuation cf ∧ ContOwned layout owner i cf
   rank _ _ _ _ := 0
   owned := by
@@ -99,94 +101,70 @@ def refl (layout : PcLayout) (i : Nat)
     rintro cg cf ⟨rfl, own, -⟩
     exact own
   step := by
-    rintro fg ff πg πf ⟨rfl, rfl, own⟩
+    rintro fg ff πg πf ⟨rfl, hp, own⟩
     have moved := frameStep_relocated layout runtime source target ff πg exports funs
       (rows ff own) (checked ff · own)
-    -- a call or an outcome leaving the frame: the source matches it in one frame step
-    have leave : ∀ out : FrameOut World, frameStep runtime source ff πg = out →
-        (∀ tr frame' pushed process', out = .next tr frame' pushed process' ∨
-          out = .blocked tr frame' pushed process' →
-          ((pushed = [] → Owned layout owner i frame') ∧
-            (pushed ≠ [] → Entry (layout.frame frame') frame') ∧
-            ∀ c ∈ pushed, ContOwned layout owner i c)) →
-        (∀ tr frame' process', out ≠ .next tr frame' [] process') →
-        OutRel (fun a πa b πb => (a = layout.frame b ∧ πa = πb ∧ Owned layout owner i b) ∨
-            (Entry a b ∧ proc πa πb))
-          proc (fun cg cf => cg = layout.continuation cf ∧ ContOwned layout owner i cf)
-          (frameStep runtime target (layout.frame ff) πg) (frameStep runtime source ff πg) := by
-      intro out hout facts notStay
-      rw [moved, hout]
-      cases out with
-      | next tr frame' pushed process' =>
-        obtain ⟨inFun, entered, conts⟩ := facts tr frame' pushed process' (.inl rfl)
-        cases pushed with
-        | nil => exact absurd rfl (notStay tr frame' process')
-        | cons c cs =>
-          dsimp only [relocOut, OutRel]
-          exact ⟨.inr ⟨entered (by simp), procRefl _⟩, forall₂_relocated layout conts⟩
-      | blocked tr frame' pushed process' =>
-        obtain ⟨inFun, entered, conts⟩ := facts tr frame' pushed process' (.inr rfl)
-        dsimp only [relocOut, OutRel]
-        refine ⟨?_, forall₂_relocated layout conts⟩
-        cases pushed with
-        | nil => exact .inl ⟨rfl, rfl, inFun rfl⟩
-        | cons c cs => exact .inr ⟨entered (by simp), procRefl _⟩
-      | ret tr values process' =>
-        dsimp only [relocOut, OutRel]
-        exact ⟨rfl, procRefl _⟩
-      | raise tr exc process' =>
-        dsimp only [relocOut, OutRel]
-        exact ⟨rfl, procRefl _⟩
-      | final tr fin => exact rfl
-      | stuck => exact trivial
-    have facts : ∀ tr frame' pushed process',
-        frameStep runtime source ff πg = .next tr frame' pushed process' ∨
-          frameStep runtime source ff πg = .blocked tr frame' pushed process' →
-        ((pushed = [] → Owned layout owner i frame') ∧
-          (pushed ≠ [] → Entry (layout.frame frame') frame') ∧
-          ∀ c ∈ pushed, ContOwned layout owner i c) :=
-      fun _ _ _ _ h => closed own h
-    -- the source's one frame step leaves the frame: no source steps before it
-    have leaves : (∀ tr frame' process', frameStep runtime source ff πg ≠
-        .next tr frame' [] process') →
-        ∃ n trF ff' πf', FSeg runtime source ff πg n trF ff' πf' ∧
-          OutRel (fun a πa b πb => (a = layout.frame b ∧ πa = πb ∧ Owned layout owner i b) ∨
-              (Entry a b ∧ proc πa πb))
-            proc (fun cg cf => cg = layout.continuation cf ∧ ContOwned layout owner i cf)
-            (frameStep runtime target (layout.frame ff) πg) (frameStep runtime source ff' πf') ∧
-          eraseRuntimeEvents (outTrace (frameStep runtime target (layout.frame ff) πg)) =
-            eraseRuntimeEvents (trF ++ outTrace (frameStep runtime source ff' πf')) := by
-      intro notStay
-      refine ⟨0, [], ff, πg, .nil _ _, leave _ rfl (fun a b c d h => facts a b c d h) notStay, ?_⟩
-      rw [moved, outTrace_relocOut]
-      simp
-    by_cases stays : ∃ tr frame' process', frameStep runtime source ff πg =
-        .next tr frame' [] process'
-    · obtain ⟨tr, frame', process', hsrc⟩ := stays
-      obtain ⟨inFun, -, -⟩ := facts tr frame' [] process' (.inl hsrc)
-      refine ⟨1, tr ++ [], frame', process', .cons hsrc (.nil _ _), .inl
-        ⟨tr, layout.frame frame', process', ?_, ⟨rfl, rfl, inFun rfl⟩, by simp,
-          fun h => absurd h (by omega)⟩⟩
-      rw [moved, hsrc]
-      rfl
-    · obtain ⟨n, trF, ff', πf', seg, outs, traces⟩ :=
-        leaves (fun tr frame' process' h => stays ⟨tr, frame', process', h⟩)
-      exact ⟨n, trF, ff', πf', seg, .inr ⟨outs, traces⟩⟩
+    have hobs := FrameBudget.frameStep_same runtime source ff hp
+    rw [moved]
+    cases hog : frameStep runtime source ff πg <;> cases hof : frameStep runtime source ff πf <;>
+      rw [hog, hof] at hobs <;>
+      simp only [FrameBudget.observed, reduceCtorEq, FrameOut.next.injEq, FrameOut.blocked.injEq,
+        FrameOut.ret.injEq, FrameOut.raise.injEq, FrameOut.final.injEq] at hobs
+    case next.next tr₁ fr₁ pu₁ p₁ tr₂ fr₂ pu₂ p₂ =>
+      obtain ⟨ht, rfl, rfl, hp'⟩ := hobs
+      obtain ⟨inFun, entered, conts⟩ := closed own (.inl hog)
+      cases pu₁ with
+      | nil =>
+        exact ⟨1, tr₂ ++ [], fr₁, p₂, .cons hof (.nil _ _),
+          .inl ⟨tr₁, layout.frame fr₁, p₁, rfl, ⟨rfl, hp', inFun rfl⟩, by simp [ht],
+            fun h => absurd h (by omega)⟩⟩
+      | cons c cs =>
+        refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
+        · exact ⟨.inr ⟨entered (by simp), (procIff _ _).2 hp'⟩, forall₂_relocated layout conts⟩
+        · simp [outTrace, relocOut, ht]
+    case blocked.blocked tr₁ fr₁ pu₁ p₁ tr₂ fr₂ pu₂ p₂ =>
+      obtain ⟨ht, rfl, rfl, hp'⟩ := hobs
+      obtain ⟨inFun, entered, conts⟩ := closed own (.inr hog)
+      refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
+      · refine ⟨?_, forall₂_relocated layout conts⟩
+        cases pu₁ with
+        | nil => exact .inl ⟨rfl, hp', inFun rfl⟩
+        | cons c cs => exact .inr ⟨entered (by simp), (procIff _ _).2 hp'⟩
+      · simp [outTrace, relocOut, ht]
+    case ret.ret =>
+      obtain ⟨ht, rfl, hp'⟩ := hobs
+      refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
+      · exact ⟨rfl, (procIff _ _).2 hp'⟩
+      · simp [outTrace, relocOut, ht]
+    case raise.raise =>
+      obtain ⟨ht, rfl, hp'⟩ := hobs
+      refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
+      · exact ⟨rfl, (procIff _ _).2 hp'⟩
+      · simp [outTrace, relocOut, ht]
+    case final.final =>
+      obtain ⟨ht, rfl⟩ := hobs
+      refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
+      · rfl
+      · simp [outTrace, relocOut, ht]
+    case stuck.stuck =>
+      refine ⟨0, [], ff, πf, .nil _ _, .inr ⟨?_, ?_⟩⟩ <;> rw [hof]
+      · trivial
+      · rfl
   returns := by
     rintro cg cf πg πf values ⟨rfl, own, -⟩ procs
-    obtain rfl := procEq procs
+    have hp := (procIff _ _).1 procs
     show Option.Rel _ (cf.frame.regs.writeMany (cf.workerDsts.getD [cf.dst]) values)
       (cf.frame.regs.writeMany (cf.workerDsts.getD [cf.dst]) values)
     cases cf.frame.regs.writeMany (cf.workerDsts.getD [cf.dst]) values with
     | none => exact .none
-    | some regs => exact .some ⟨rfl, rfl, own⟩
+    | some regs => exact .some ⟨rfl, hp, own⟩
   unwinds := by
     rintro cg cf πg πf exc ⟨rfl, -, lands⟩ procs
-    obtain rfl := procEq procs
+    have hp := (procIff _ _).1 procs
     rw [catchIn_relocated]
     cases landed : catchIn exc cf with
     | none => exact .none
-    | some frame => exact .some ⟨rfl, rfl, lands exc frame landed⟩
+    | some frame => exact .some ⟨rfl, hp, lands exc frame landed⟩
 
 end FunSim
 
