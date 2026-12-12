@@ -25,6 +25,7 @@ their function, are unique per module and point to a function entry of that arit
 def ExportEntryF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core) (m n a spc : Nat)
     (id : BeamcCore.Opt.ssa.FuncId) (info : BeamcCore.Opt.ssa.program.FuncInfo),
+    (core.functions.val.map (·.id.val)).Nodup →
     (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id →
     real.plan.ctx.funcs.val[id.val]? = some info →
     real.canonical.tables.exports m n a = .function spc →
@@ -91,7 +92,7 @@ theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique 
   obtain ⟨id, g, info, gAt, gid, hid, calleeAt, gMod, infoAt⟩ :=
     LiftMixed.real_export_callee built targetExport
   obtain ⟨arity, mod, ctx, modAt, ctxRun, ctxAtom, labelPc, infoInside⟩ :=
-    exports core real _ _ _ spc id info hid infoAt sourceExport
+    exports core real _ _ _ spc id info (unique core real) hid infoAt sourceExport
   obtain ⟨linked, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, stopEq, info', infoAt', readyFi, moduleAt'⟩ := LiftMixed.real_linked_lift setting gAt
   rw [gid] at infoAt'
