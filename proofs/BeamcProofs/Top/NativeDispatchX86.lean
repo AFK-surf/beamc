@@ -106,6 +106,21 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
     X86BytesAt code (opAddrOf prog f k) (jmp32Bytes d) ∧
     x86Target (opAddrOf prog f k) 5 d = some (opAddrOf prog g.val 0) ∧
     X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1)
+  /-- A function value's x-entry: `jmp rel32` to its op 0 (`funcAt`, the instance's entry table). -/
+  funcEntry : ∀ a f, prog.funcAt a = some f → ∃ de, X86BytesAt code a.toNat (jmp32Bytes de) ∧
+    x86Target a.toNat 5 de = some (opAddrOf prog f 0) ∧
+    X86PlainZone code relocs costs a.toNat (a.toNat + 1)
+  /-- `CallInd r`: `call r64`, then the next op. -/
+  callIndAt : ∀ f k r n, prog.opAt f k = some (.CallInd r n) → r.val < 16 ∧ ∃ bs,
+    X86BytesAt code (opAddrOf prog f k) bs ∧
+    decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 2, some (.reg (r.bv.setWidth 4)), []⟩ ∧
+    X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1) ∧
+    opAddrOf prog f (k + 1) = opAddrOf prog f k + bs.length
+  /-- `TailJmpInd r`: `jmp r64`. -/
+  tailIndAt : ∀ f k r, prog.opAt f k = some (.TailJmpInd r) → r.val < 16 ∧ ∃ bs,
+    X86BytesAt code (opAddrOf prog f k) bs ∧
+    decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩ ∧
+    X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1)
 
 /-- **The dispatch** (`other` of `runningPlan_of`). -/
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
@@ -155,17 +170,25 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       (by simpa [Arch.x86] using room) (D.callFunc _ _ _ _ hop)
       (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callFunc _ _ _ _ hop)
       (D.entry _) hb tgt zone next
-  | callInd _ hop =>
-    exact sites running pending rel top facts hinv guard
-      (.inr (.inr (.inl ⟨_, _, hop⟩)))
+  | callInd _ hop hfun inb room _ =>
+    obtain ⟨hr16, bs, hb, hd, zone, next⟩ := F.callIndAt _ _ _ _ hop
+    obtain ⟨de, xentry, xentryT, ezone⟩ := F.funcEntry _ _ hfun
+    rw [← rel.match_.1] at hb zone next
+    exact callIndGen_plan quiet pcOf running pending rel top facts allStart hop hr16 hfun inb
+      (by simpa [Arch.x86] using room) (D.callInd _ _ _ _ hop)
+      (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callInd _ _ _ _ hop)
+      (D.entry _) hb hd zone next xentry xentryT ezone
   | tailFunc _ hop hth inb _ =>
     obtain ⟨d, hb, tgt, zone⟩ := F.tailAt _ _ _ hop hth
     rw [← rel.match_.1] at hb tgt zone
     exact tailFuncGen_plan quiet pcOf running pending rel top facts allStart hop hth inb
       (D.tailFunc _ _ _ hop) (D.entry _) hb tgt zone
-  | tailInd _ hop =>
-    exact sites running pending rel top facts hinv guard
-      (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
+  | tailInd _ hop hfun inb _ =>
+    obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
+    obtain ⟨de, xentry, xentryT, ezone⟩ := F.funcEntry _ _ hfun
+    rw [← rel.match_.1] at hb zone
+    exact tailIndGen_plan quiet pcOf running pending rel top hop hr16 hfun inb xentry xentryT ezone
+      (D.tailInd _ _ _ hop) (D.entry _) (allStart _ _) facts hb hd zone
   | xretTop _ hop =>
     exact sites running pending rel top facts hinv guard
       (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
