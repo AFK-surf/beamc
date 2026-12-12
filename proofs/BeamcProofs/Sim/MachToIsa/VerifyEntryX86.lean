@@ -921,7 +921,7 @@ theorem layout_funcEntry {prog : mach.PhysMachProgram} {out : encode.CompiledPro
   unfold encode.verify.verify_encoded_layout at h0
   obtain ⟨all, _, ⟨val, chunks, t0, hwc, -, -, -⟩, -⟩ :=
     layout_loop_ok prog out wit _ 0#usize _ rfl (by simp [alloc.vec.Vec.with_capacity]) h0
-  obtain ⟨Ws, Cs, lbs, sbs, -, -, -, -, ⟨wEnd, w1, r, -, -, hent, -⟩, -⟩ :=
+  obtain ⟨Ws, Cs, lbs, sbs, -, -, -, -, -, ⟨wEnd, w1, r, -, -, hent, -⟩, -⟩ :=
     walk_chunk_cursor ht rfl hw.out_none hwc
   obtain ⟨exp, -, hx⟩ := check_x86_entries_spec hent
   obtain ⟨w0, en0, si0, w2, si2, en2, hxe'⟩ := hx fi (Nat.zero_le _) (by simpa using hi)
