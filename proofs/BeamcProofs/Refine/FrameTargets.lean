@@ -375,4 +375,168 @@ theorem lands_execTerm (runtime : Runtime World) {p : Program} (entries : Entrie
     simp only [fExecTerm]
     split <;> trivial
 
+theorem lands_finishCaughtCall {handler : Handler} (ht : P handler.target) {x : FrameOut World}
+    (inner : Lands P m C x) : Lands P m C (fFinishCaughtCall handler x) := by
+  cases x with
+  | next tr fr pu π =>
+    simp only [fFinishCaughtCall, FrameOut.resume, List.append_nil]
+    rcases inner with ⟨rfl, mod, pc, fin⟩ | ⟨hs, caught, callee, conts⟩
+    · exact .inl ⟨rfl, mod, pc, (fun _ h => by cases h), fin.2⟩
+    · refine .inr ⟨rfl, caught, callee, ?_⟩
+      intro c hc
+      simp only [List.mem_map] at hc
+      obtain ⟨c0, member, rfl⟩ := hc
+      obtain ⟨⟨mod, pc, fin⟩, -⟩ := conts c0 member
+      refine ⟨⟨mod, pc, (fun _ h => by cases h), fin.2⟩, ?_⟩
+      intro h hh
+      simp only [Option.some.injEq] at hh
+      subst hh
+      exact ht
+  | blocked tr fr pu π =>
+    simp only [fFinishCaughtCall, FrameOut.resume, List.append_nil]
+    exact inner
+  | ret tr vs π =>
+    rcases vs with _ | ⟨v, _ | ⟨v2, vs⟩⟩ <;> rcases tr with _ | ⟨e, tr⟩ <;> exact trivial
+  | raise tr exc π => rcases tr with _ | ⟨e, tr⟩ <;> exact trivial
+  | final tr fin => exact trivial
+  | stuck => exact trivial
+
+theorem lands_execWait (runtime : Runtime World) {s : State World} {value : FullVal}
+    {timedOut : Option Nat} {resume : Edge} (mod : s.frame.point.modAtom = m)
+    (fin : FrameIn P s.frame) (hpc : P s.frame.point.pc) (hnext : P (s.frame.point.pc + 1))
+    (hto : ∀ t ∈ timedOut.toList, P t) (hres : P resume.target) :
+    Lands P m C (fExecWait runtime s value timedOut resume) := by
+  unfold fExecWait
+  have w := lands_waitTimeout (C := fun _ => False) (timeout := value) runtime mod fin hpc hnext
+    (resume := s.advance.frame.point.pc) hnext
+  cases hw : fWaitTimeout runtime s s.advance.frame.point.pc value with
+  | next trace frame pu process =>
+    rw [hw] at w
+    obtain ⟨-, fmod, fpc, ffin⟩ := w.resolve_right (fun h => h.2.2.1)
+    dsimp only
+    split
+    · exact lands_ofState _ ⟨fmod, fpc, ffin⟩
+    · split
+      · refine lands_ofState _ ⟨fmod, ?_, ffin⟩
+        cases timedOut with
+        | none => exact fpc
+        | some t => exact hto t (by simp)
+      · exact lands_prepend _ (lands_execEdge runtime fmod ffin hres)
+  | blocked trace frame pu process =>
+    rw [hw] at w
+    exact lands_mono (fun _ f => f.elim) w
+  | ret => trivial
+  | raise => trivial
+  | final => trivial
+  | stuck => trivial
+
+theorem selectDestination_mem {α : Type} {kind : SelectKind} {value : FullVal}
+    {cases : List (FullVal × α)} {fallback : α} :
+    selectDestination kind value cases fallback = fallback ∨
+      selectDestination kind value cases fallback ∈ cases.map Prod.snd := by
+  unfold selectDestination
+  cases found : cases.find? (fun (key, _) => kind.matches value key) with
+  | none => exact .inl rfl
+  | some pair =>
+    refine .inr ?_
+    simp only [Option.map_some, Option.getD_some]
+    exact List.mem_map_of_mem (List.mem_of_find?_eq_some found)
+
+theorem lands_execExt (runtime : Runtime World) {p : Program} (entries : Entries C p)
+    {s : State World} {b : ExtBlock} (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
+    (hpc : P s.frame.point.pc)
+    (hB : ∀ x ∈ b.targets s.frame.point.pc, P x) (hC : ∀ x ∈ callTargets (.ext b), C ⟨m, x⟩) :
+    Lands P m C (fExecExt runtime p s b) := by
+  cases b with
+  | primitive op args writes failure =>
+    simp only [fExecExt, fExecExtPrimitive]
+    repeat' (first | split | dsimp only)
+    all_goals first
+      | trivial
+      | exact lands_ofState _ ⟨mod, hB (s.frame.point.pc + 1) (by simp [ExtBlock.targets]), fin⟩
+      | exact lands_prepend _ (lands_fJump _ mod fin (hB _ (by simp [ExtBlock.targets, *])))
+      | exact lands_prepend _ (lands_unwind _ _ mod fin)
+  | landing kind writes =>
+    simp only [fExecExt]
+    repeat' (first | split | dsimp only)
+    all_goals first
+      | trivial
+      | exact lands_ofState _ ⟨mod, hB (s.frame.point.pc + 1) (by simp [ExtBlock.targets]), fin.1,
+          (fun _ _ h => by cases h)⟩
+  | caughtPrimitive op args writes handler =>
+    simp only [fExecExt, fExecExtPrimitive]
+    repeat' (first | split | dsimp only)
+    all_goals first
+      | trivial
+      | exact lands_ofState _ ⟨mod, hB (s.frame.point.pc + 1) (by simp [ExtBlock.targets]), fin⟩
+      | (apply lands_prepend
+         refine lands_ofState _ ⟨mod, hB handler.pc (by simp [ExtBlock.targets]), fin.1, ?_⟩
+         intro h e hh
+         simp only [Option.some.injEq, Prod.mk.injEq] at hh
+         obtain ⟨rfl, -⟩ := hh
+         exact hB handler.pc (by simp [ExtBlock.targets]))
+  | caughtCall call handler =>
+    simp only [fExecExt]
+    split
+    · trivial
+    · apply lands_finishCaughtCall (hB handler.pc (by simp [ExtBlock.targets]))
+      rename_i protectable
+      have isCall : termTargets s.frame.point.pc call = [s.frame.point.pc + 1] := by
+        cases call <;> simp_all [Term.protectable, termTargets]
+      refine lands_execTerm runtime entries
+        (s := { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] })
+        mod ⟨?_, fin.2⟩ hpc ?_ hC
+      · intro h hh
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hh
+        subst hh
+        exact hB handler.pc (by simp [ExtBlock.targets])
+      · intro x hx
+        rw [isCall] at hx
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+        subst hx
+        exact hB _ (by simp [ExtBlock.targets])
+  | select kind value cases fallback =>
+    simp only [fExecExt]
+    split
+    · trivial
+    · apply lands_execEdge _ mod fin
+      apply hB
+      rcases selectDestination_mem (kind := kind) (value := ‹_›) (cases := cases)
+        (fallback := fallback) with h | h
+      · rw [h]; simp [ExtBlock.targets]
+      · simp only [ExtBlock.targets, List.mem_cons, List.mem_map]
+        right
+        simp only [List.mem_map] at h
+        obtain ⟨pair, member, eq⟩ := h
+        exact ⟨pair, member, by rw [← eq]⟩
+  | recvPeek message flag =>
+    exact lands_ofState _ ⟨mod, hB (s.frame.point.pc + 1) (by simp [ExtBlock.targets]), fin⟩
+  | recvWait duration timedOut resume =>
+    simp only [fExecExt]
+    split
+    · exact lands_execWait runtime mod fin hpc (hB _ (by simp [ExtBlock.targets]))
+        (fun t ht => hB t (by simp_all [ExtBlock.targets])) (hB _ (by simp [ExtBlock.targets]))
+    · trivial
+  | recvWaitForever resume =>
+    exact lands_execWait runtime mod fin hpc (hB _ (by simp [ExtBlock.targets]))
+      (fun t ht => by cases ht) (hB _ (by simp [ExtBlock.targets]))
+
+/-- **Where a frame step lands.** -/
+theorem frameStep_lands (runtime : Runtime World) {p : Program} (entries : Entries C p)
+    {frame : Frame} {process : Process World} {row : Block}
+    (read : (p.blocks frame.point.modAtom)[frame.point.pc]? = some row)
+    (hpc : P frame.point.pc) (fin : FrameIn P frame)
+    (hT : ∀ x ∈ localTargets frame.point.pc row, P x)
+    (hC : ∀ x ∈ callTargets row, C ⟨frame.point.modAtom, x⟩) :
+    Lands P frame.point.modAtom C (frameStep runtime p frame process) := by
+  unfold frameStep
+  rw [read]
+  dsimp only
+  cases row with
+  | prim b =>
+    exact lands_execPrim runtime rfl fin (hT _ (by simp [localTargets]))
+      (fun t ht => hT t (by simp [localTargets, ht]))
+  | control t => exact lands_execTerm runtime entries rfl fin hpc hT hC
+  | ext b => exact lands_execExt runtime entries rfl fin hpc hT hC
+
 end BeamcProofs.Refine.FrameTargets
