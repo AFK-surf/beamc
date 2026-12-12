@@ -1750,15 +1750,74 @@ fn op_class_ok(op: &MachOp) -> bool {
     }
 }
 
-/// Every op's register classes, on x86-64 (`lr` is the AArch64 link register: none on x86-64).
-fn register_class_ok(fx: &Fx) -> bool {
-    if fx.a.lr {
-        return true;
+// ---------------------------------------------------------------------------------------------
+// Register classes on AArch64 (`EncodedA64`, `Sim/MachToIsa/A64EmitOp.lean`): the instruction
+// constructors keep the low 5 bits of a register number (`encode::aarch64::r`), FP registers are
+// `32 + n`, and 16 / 17 (IP0 / IP1) are the emitter's scratch registers.
+// ---------------------------------------------------------------------------------------------
+
+/// `A64Reg`: a general register the emitter does not use as scratch (`r < 31`, not 16 or 17).
+fn a64_reg(r: u8) -> bool {
+    r < 31 && r != 16 && r != 17
+}
+
+/// `A64Base`: an `A64Reg` or SP (31).
+fn a64_base(r: u8) -> bool {
+    a64_reg(r) || r == 31
+}
+
+/// `A64Fpr`: an FP register (`32 <= r < 64`).
+fn a64_fpr(r: u8) -> bool {
+    r >= 32 && r < 64
+}
+
+/// `A64Tracked`: an `A64Reg` or an FP register.
+fn a64_tracked(r: u8) -> bool {
+    a64_reg(r) || a64_fpr(r)
+}
+
+/// The register classes of one op on AArch64: `EncodedA64` on the data ops (`EffectOp`); other
+/// ops carry no register class here.
+fn op_class_ok_a64(op: &MachOp) -> bool {
+    match op {
+        MachOp::MovRR { dst, src } => a64_tracked(*dst) && a64_tracked(*src),
+        MachOp::MovRI { dst, .. } => a64_reg(*dst),
+        MachOp::Load { dst, base, .. } => a64_tracked(*dst) && a64_base(*base),
+        MachOp::Store { src, base, .. } => a64_tracked(*src) && a64_base(*base),
+        MachOp::Lea { dst, base, .. } => a64_base(*dst) && a64_base(*base),
+        MachOp::AluRR { dst, src, .. } => a64_reg(*dst) && a64_reg(*src),
+        MachOp::MulOvf { dst, src } => a64_reg(*dst) && a64_reg(*src),
+        MachOp::AluRI { dst, .. } => a64_reg(*dst),
+        MachOp::Shift { dst, .. } => a64_reg(*dst),
+        MachOp::Bswap { dst, .. } => a64_reg(*dst),
+        MachOp::RorRI { dst, .. } => a64_reg(*dst),
+        MachOp::CmpRR { a, b } => a64_reg(*a) && a64_reg(*b),
+        MachOp::CmpRI { a, .. } => a64_reg(*a),
+        MachOp::FloatBin { dst, lhs, rhs, .. } => a64_fpr(*dst) && a64_fpr(*lhs) && a64_fpr(*rhs),
+        MachOp::FloatSqrt { dst, src } => a64_fpr(*dst) && a64_fpr(*src),
+        MachOp::IntToFloat { dst, src } => a64_fpr(*dst) && a64_reg(*src),
+        MachOp::FloatToInt { dst, src } => a64_reg(*dst) && a64_fpr(*src),
+        MachOp::SetCC { cond, dst } => a64_reg(*dst) && int_cond(cond),
+        MachOp::LoadIdx { dst, base, index, .. } => {
+            a64_reg(*dst) && a64_base(*base) && a64_reg(*index)
+        }
+        MachOp::FloatCmp { a, b } => a64_fpr(*a) && a64_fpr(*b),
+        _ => true,
     }
+}
+
+/// Every op's register classes: AArch64's when the target has a link register (`lr`), else
+/// x86-64's.
+fn register_class_ok(fx: &Fx) -> bool {
     let mut k = 0;
     let mut ok = true;
     while k < fx.mf.ops.len() {
-        if !op_class_ok(&fx.mf.ops[k]) {
+        let here = if fx.a.lr {
+            op_class_ok_a64(&fx.mf.ops[k])
+        } else {
+            op_class_ok(&fx.mf.ops[k])
+        };
+        if !here {
             ok = false;
         }
         k += 1;
