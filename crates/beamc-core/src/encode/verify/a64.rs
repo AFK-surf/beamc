@@ -7,7 +7,7 @@ use super::super::aarch64::{self as a64, A64Emitter};
 use super::super::native::flow::{self, Flow};
 use super::super::{CompiledProgram, RelocKind, Relocation};
 use super::{
-    bind_label, claim_reloc, op_label, claim_stub_relocs, cover, find_reloc, label_inside,
+    bind_label, claim_reloc, op_label, claim_stub_relocs, cover, cover_stub_code, find_reloc, label_inside,
     next_symbol, rd32, record_sps, same_masked, verr, Cursor, Entries, Step, Walk, WalkOut, COV_CODE, COV_FIELD,
     OUT_CALL_FIRST, OUT_CALL_NEXT, OUT_NONE, OUT_TAIL_FIRST, OUT_TAIL_NEXT, STEP_A64_PAIR,
     STEP_A64_PRIM_SITE, STEP_A64_SETUP, STEP_GROW, STEP_OP, STEP_PRIM, STEP_RT, STEP_SITES,
@@ -805,7 +805,7 @@ fn check_stub(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
     if !same_masked(&out.text, t as usize, want, &none) {
         return Err(verr("aarch64: stub bytes differ"));
     }
-    cover(prog, out, prims, w, t, n as u32, COV_CODE);
+    cover_stub_code(prog, out, prims, w, t, n as u32, relocs);
     claim_stub_relocs(prog, out, prims, w, t, relocs, false)?;
     w.stats[2] += 1;
     Ok(())

@@ -311,8 +311,11 @@ fn x86_target(text: &[u8], pos: u32) -> Option<u32> {
     }
 }
 
-const COV_CODE: u8 = 1;
-const COV_FIELD: u8 = 2;
+// Coverage kinds, ordered: a byte's kind only ever grows (`cover`, `merge_walk`), so a byte
+// some step checked as an opcode byte stays `COV_CODE` even when a field or stub overlaps it,
+// and `check_reloc_cover` then refuses any relocation over it.
+const COV_FIELD: u8 = 1;
+const COV_CODE: u8 = 2;
 
 /// Pending checks that need the whole program walked first.
 struct Pending {
@@ -407,12 +410,23 @@ fn cover(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::P
         return false;
     }
     while i < end {
-        if v == COV_FIELD || w.cov[i] != COV_FIELD {
+        if w.cov[i] < v {
             w.cov[i] = v;
         }
         i += 1;
     }
     true
+}
+
+/// Cover the `n` bytes of a shared stub at `t` as code, except the 4-byte fields of `relocs`.
+fn cover_stub_code(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, t: u32, n: u32, relocs: &[super::Relocation]) {
+    let mut k = 0;
+    while k < n {
+        if !in_reloc_field(relocs, k as usize) {
+            cover(prog, out, prims, w, t + k, 1, COV_CODE);
+        }
+        k += 1;
+    }
 }
 
 /// A step consisting of one `Label` op.
@@ -1031,7 +1045,7 @@ fn check_bytes(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enc
             if out.text[(at + p) as usize] != ex.bytes[p as usize] {
                 ok = false;
             }
-            w.cov[(at + p) as usize] = if w.cov[(at + p) as usize] == COV_FIELD { COV_FIELD } else { COV_CODE };
+            w.cov[(at + p) as usize] = COV_CODE;
             p += 1;
         }
     }
@@ -1247,7 +1261,7 @@ fn check_x86_stub(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::
     if !same_masked(text, t as usize, want, relocs) {
         return Err(verr("x86-64: stub bytes differ"));
     }
-    cover(prog, out, prims, w, t, n as u32, COV_CODE);
+    cover_stub_code(prog, out, prims, w, t, n as u32, relocs);
     claim_stub_relocs(prog, out, prims, w, t, relocs, true)?;
     w.stats[2] += 1;
     Ok(())
@@ -2201,7 +2215,7 @@ fn merge_out(mut a: WalkOut, b: WalkOut) -> WalkOut {
 }
 
 /// `a` with the coverage, relocation claims, pending checks, tails and statistics of `b` added
-/// (a field mark wins over a code mark).
+/// (a code mark wins over a field mark).
 fn merge_walk(mut a: Walk, b: Walk) -> Walk {
     let mut i = 0;
     while i < a.cov.len() && i < b.cov.len() {
@@ -2340,7 +2354,8 @@ fn check_reloc_cover(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crat
     let mut ok = true;
     let mut k = 0;
     while k < out.relocs.len() {
-        if !w.rel.claimed[k] && covered_any(&w.cov, out.relocs[k].offset as usize, reloc_width(out, k)) {
+        let (at, width) = (out.relocs[k].offset as usize, reloc_width(out, k));
+        if code_any(&w.cov, at, width) || (!w.rel.claimed[k] && covered_any(&w.cov, at, width)) {
             ok = false;
         }
         k += 1;
@@ -2357,6 +2372,20 @@ fn reloc_width(out: &CompiledProgram, k: usize) -> usize {
         RelocKind::Abs64 => 8,
         _ => 4,
     }
+}
+
+/// Some byte of `cov[start..start + width]` was checked as code.
+fn code_any(cov: &[u8], start: usize, width: usize) -> bool {
+    let mut any = false;
+    let mut b = 0;
+    while b < width {
+        let p = start + b;
+        if p < cov.len() && cov[p] >= COV_CODE {
+            any = true;
+        }
+        b += 1;
+    }
+    any
 }
 
 fn covered_any(cov: &[u8], start: usize, width: usize) -> bool {
