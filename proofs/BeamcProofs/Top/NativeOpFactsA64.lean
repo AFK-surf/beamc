@@ -209,7 +209,7 @@ theorem a64OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
   · intro f k fr h
     have hn := nonLocal_frameEnter fr
     have fok := frame f k fr (.inl h)
-    have sop : SiteOp (.FrameEnter fr) := ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩
+    have sop : SiteOp (.FrameEnter fr) := trivial
     obtain ⟨ws, hc, hrun, hnx⟩ := site_frameEnterA64 (siteAt f k _ h sop) (nextAt f k _ h sop)
       (by rw [← maskEq]; exact fok.1)
     have mv := moves f k _ h (fun _ h => by cases h)
@@ -221,7 +221,7 @@ theorem a64OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
   · intro f k fr h
     have hn := nonLocal_frameExit fr
     have fok := frame f k fr (.inr h)
-    have sop : SiteOp (.FrameExit fr) := ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩
+    have sop : SiteOp (.FrameExit fr) := trivial
     obtain ⟨ws, hc, hrun, hnx⟩ := site_frameExitA64 (siteAt f k _ h sop) (nextAt f k _ h sop)
       (by rw [← maskEq]; exact fok.1)
     have mv := moves f k _ h (fun _ h => by cases h)
@@ -232,7 +232,7 @@ theorem a64OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     refine ⟨ws, hc, by omega, hrun, A64PlainZone.mono z (Nat.le_refl _) (by unfold localEnd; omega), hnx⟩
   · intro f k h
     have hn := nonLocal_ret
-    have sop : SiteOp .Ret := ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩
+    have sop : SiteOp .Ret := trivial
     have hc := site_retA64 (siteAt f k _ h sop)
     have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ _ h => by cases h)
@@ -243,14 +243,14 @@ theorem a64OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     exact site_trapA64 (siteAt f k _ h ⟨nonLocal_trap, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩)
   · intro f k r n h
     have hn := nonLocal_callInd r n
-    have sop : SiteOp (.CallInd r n) := ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩
+    have sop : SiteOp (.CallInd r n) := trivial
     obtain ⟨w, hc, hd, hnx⟩ := site_callIndA64 (siteAt f k _ h sop) (nextAt f k _ h sop)
     exact ⟨regA64 f k r (.inl ⟨n, h⟩), w, hc, hd,
       zone4 f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h) (fun _ _ h => by cases h)
         (by unfold localEnd; omega), hnx⟩
   · intro f k r h
     have hn := nonLocal_tailJmpInd r
-    have sop : SiteOp (.TailJmpInd r) := ⟨hn, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩
+    have sop : SiteOp (.TailJmpInd r) := trivial
     obtain ⟨w, hc, hd⟩ := site_tailJmpIndA64 (siteAt f k _ h sop)
     have nx : SiteNextA64 (.TailJmpInd r) (maskU8 f) (opAddrOf prog f k) (opAddrOf prog f (k + 1)) :=
       nextAt f k _ h sop

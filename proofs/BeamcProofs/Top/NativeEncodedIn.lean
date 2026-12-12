@@ -61,9 +61,8 @@ def x86OpsStateMask (mask : Std.U8) : encode.x86_64.OpsState :=
 /-- Byte `k` of the emitted buffer lies in a 4-byte field the image fills in later. -/
 def X86InField (fields : List Nat) (k : Nat) : Prop := ∃ p ∈ fields, p ≤ k ∧ k < p + 4
 
-/-- The linker symbol of a `SymLit` reference (Front B, E5b: `sym_ref_name prog sym`); this
-signature is the interface until that definition lands. -/
-opaque x86SymLitName : mach.PhysMachProgram → mach.SymRef → String
+/-- The linker symbol of a `SymLit` reference (Front B, E5b: `sym_ref_name prog sym`). -/
+noncomputable abbrev x86SymLitName : mach.PhysMachProgram → mach.SymRef → String := symRefName
 
 /-- An x86-64 data relocation (`X86Pc32`, addend −4) to `S` at field `off`, as `claim_reloc`
 checks for a `SymLit`. -/
@@ -165,10 +164,16 @@ def A64SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List 
 def NonLocalOp (op : mach.MachOp) : Prop :=
   ¬ LocalStraight op ∧ (∀ l, op ≠ .Label l) ∧ (∀ l, op ≠ .Jmp l) ∧ (∀ c l, op ≠ .Jcc c l)
 
-/-- The ops ENC-IN's site clause covers: the non-local ops but the runtime-call sites (`CallRt`,
-`GrowStack`: E4's `X86RtCallAt` / `X86GrowCallAt`, the RT / GROW_CALL steps). -/
-def SiteOp (op : mach.MachOp) : Prop :=
-  NonLocalOp op ∧ (∀ s n, op ≠ .CallRt s n) ∧ ∀ f, op ≠ .GrowStack f
+/-- The ops ENC-IN's site clause covers, by constructor: the calls and tail jumps through a
+function fixup or a register, the frame ops, `Ret` and `Trap`. Each is a `NonLocalOp`
+(`nonLocal_*`); the runtime-call sites (`CallRt`, `GrowStack`: E4's `X86RtCallAt` /
+`X86GrowCallAt`, the RT / GROW_CALL steps) are not. Stated by constructor, not as
+`NonLocalOp ∧ …`: `NonLocalOp` holds of a straight op with no `MachStep` (an ill-classed
+register), whose emitter state is not the mask-only one `X86SiteAt` replays. -/
+def SiteOp : mach.MachOp → Prop
+  | .CallFunc .. | .TailJmpFunc _ | .CallInd .. | .TailJmpInd _ | .FrameEnter _ | .FrameExit _
+  | .Ret | .Trap => True
+  | _ => False
 
 /-- Function `i`'s saved-CSR mask (`PhysMachFunction.saved_csr_mask`), which the emitter replays
 its frame ops under. -/
