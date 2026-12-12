@@ -75,4 +75,66 @@ theorem MatchPiecePlacement.next_command {core : ssa.SsaProgram} {s t : Frame}
   obtain ⟨k', next, r, step, rest⟩ := BsMatchCommands.resume piece.emitted chain past piece.pending
   exact ⟨k', next, after, r, k, step, rest, past, dispatch⟩
 
+/-- **The last command lands on the next bytecode (③, same block).** When the `bs_match`
+dispatch ends in the piece's own row (the last command emitted no branch), the next bytecode is
+placed in that row, after what the remaining commands appended: the piece's block-level fields with
+the instruction start's function-level fields and the successor's emission. -/
+noncomputable def MatchPiecePlacement.finish {core : ssa.SsaProgram} {s t s' t' : Frame}
+    (piece : MatchPiecePlacement core s t) {stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock}
+    (stopAt : piece.site.state.bend.val[piece.site.block.val]? = some stop)
+    (within : piece.site.bytecode < stop)
+    (dispatch : FnLift.lift_instr piece.site.state piece.site.lifted.input piece.site.bytecode
+      piece.site.block = ok (.Ok 0#usize, after))
+    (step : next.val = piece.site.bytecode.val + 1)
+    (active : after.cur = some piece.current)
+    (nextAt : after.blocks.val[piece.current.val]? = some nextRow)
+    (grows : piece.prefixRow.instrs.val <+: nextRow.instrs.val)
+    (sourcePc : piece.site.context.offsets[next.val]? = some s'.point.pc)
+    (sourceMod : s'.point.modAtom = piece.site.context.modAtom)
+    (targetPc : t'.point =
+      { t.point with pc := t.point.pc + (nextRow.instrs.val.length - piece.prefixRow.instrs.val.length) })
+    (registers : LiftFrame.RegistersAgree after piece.site.entry.params.val s'.regs t'.regs)
+    (registerWidth : LiftFrame.RegistersSized after)
+    (handlers : FrameHandlersAgree piece.site.context after s' t') :
+    FramePlacement core s' t' :=
+  have emission : piece.site.lifted.emitsIn piece.site.block next after := by
+    obtain ⟨index, width, emission⟩ :=
+      piece.site.lifted.emitsIn_successor piece.site.emission piece.site.active stopAt within dispatch
+    obtain rfl : next = index := UScalar.eq_of_val_eq (by rw [step, width]; rfl)
+    exact emission
+  { piece.site with
+    bytecode := next
+    state := after
+    current := piece.current
+    dense := piece.dense
+    original := piece.original
+    prefixRow := nextRow
+    row := piece.row
+    offset := piece.offset + (nextRow.instrs.val.length - piece.prefixRow.instrs.val.length)
+    sourcePc := sourcePc
+    emission := emission
+    active := active
+    prefixAt := nextAt
+    originalAt := piece.originalAt
+    reachable := piece.reachable
+    rank := piece.rank
+    sourceMod := sourceMod
+    rowAt := piece.rowAt
+    instructionPrefix := by
+      obtain ⟨final, atFinal, _, body⟩ := (piece.site.lifted.emitsIn_retained emission).1 _ _ nextAt
+      obtain rfl := Option.some.inj (piece.originalAt.symm.trans atFinal)
+      exact body
+    widthLower := piece.widthLower
+    widthUpper := piece.widthUpper
+    offsetEq := by
+      have longer := grows.length_le
+      rw [piece.offsetEq]
+      omega
+    targetPc := by
+      rw [targetPc, piece.targetPc]
+      simp only [Nat.add_assoc]
+    registers := registers
+    registerWidth := registerWidth
+    handlers := handlers }
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
