@@ -185,4 +185,43 @@ theorem site_tailJmpFunc {prog : mach.PhysMachProgram} {code : List Std.U8} {rel
   exact site_rel32 h emit (by rw [buf]; rfl) (by simpa using hpos)
     (by simpa [x86OpsStateMask, x86OpsState0] using hff) rfl rfl hth
 
+/-- ENC-IN's step size of a site op: the address after it is its emitted length on. -/
+abbrev SiteNext (op : mach.MachOp) (mask : Std.U8) (addr addr' : Nat) : Prop :=
+  ∀ r, encode.x86_64.emit_op ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp op) 0#usize 0#u32
+    = .ok r → addr' = addr + r.2.1.buf.val.length
+
+theorem siteNext_frameEnter {frame : Std.U32} {mask : Std.U8} {addr addr' : Nat}
+    (h : SiteNext (.FrameEnter frame) mask addr addr') (hm : mask.val < 8) (hf : frame.val < 2 ^ 31) :
+    addr' = addr + (frameEnterBytes frame.val mask.val).length := by
+  obtain ⟨e', emit, buf⟩ := x86_emit_frameEnter ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask)
+    (oneOp (.FrameEnter frame)) 0#usize 0#u32 frame (oneOp_get _) hm hf (by show 0 + 13 ≤ U32.max; scalar_tac)
+  rw [h _ emit, buf]; rfl
+
+theorem siteNext_frameExit {frame : Std.U32} {mask : Std.U8} {addr addr' : Nat}
+    (h : SiteNext (.FrameExit frame) mask addr addr') (hm : mask.val < 8) (hf : frame.val < 2 ^ 31) :
+    addr' = addr + (frameExitBytes frame.val mask.val).length := by
+  obtain ⟨e', emit, buf⟩ := x86_emit_frameExit ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask)
+    (oneOp (.FrameExit frame)) 0#usize 0#u32 frame (oneOp_get _) hm hf (by show 0 + 13 ≤ U32.max; scalar_tac)
+  rw [h _ emit, buf]; rfl
+
+theorem siteNext_callFunc {g sp : Std.U32} {mask : Std.U8} {addr addr' : Nat}
+    (h : SiteNext (.CallFunc g sp) mask addr addr') : addr' = addr + 5 := by
+  obtain ⟨e', pos, -, ff, sps, emit, buf, -, -, -, -⟩ := x86_emit_callFunc
+    ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp (.CallFunc g sp)) 0#usize 0#u32 g sp
+    (oneOp_get _) (by show 0 + 5 ≤ U32.max; scalar_tac)
+    (by show 0 + 1 ≤ U32.max; scalar_tac)
+  rw [h _ emit, buf]; simp [call32Bytes, le32]
+
+theorem site_callInd_next {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
+    {funcAddr : Nat → Nat} {addr addr' : Nat} {r : Std.U8} {sp : Std.U32} {mask : Std.U8}
+    (h : X86SiteAt prog code relocs funcAddr addr (.CallInd r sp) mask)
+    (hn : SiteNext (.CallInd r sp) mask addr addr') :
+    ∃ bs, X86BytesAt code addr bs ∧
+      decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 2, some (.reg (r.bv.setWidth 4)), []⟩ ∧
+      addr' = addr + bs.length := by
+  obtain ⟨e', bs, after, sps, emit, buf, -, hd, -⟩ := x86_emit_callInd ⟨alloc.vec.Vec.new _⟩
+    (x86OpsStateMask mask) (oneOp (.CallInd r sp)) 0#usize 0#u32 r sp (oneOp_get _)
+    (by show 0 + 3 ≤ U32.max; scalar_tac)
+  exact ⟨bs, site_bytes' h emit (by rw [buf]; rfl) rfl rfl rfl, hd, by rw [hn _ emit, buf]; rfl⟩
+
 end BeamcProofs.Top

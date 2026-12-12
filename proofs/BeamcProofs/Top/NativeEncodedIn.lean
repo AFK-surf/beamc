@@ -218,6 +218,10 @@ def EncodedInX86 : Prop :=
       (∀ k op, (fnOps prog i)[k]? = some op → NonLocalOp op →
         X86SiteAt prog out.text.val out.relocs.val (x86FuncAddr out) (encAddr out addrs i k) op
           (fnMask prog i)) ∧
+      (∀ k op r, (fnOps prog i)[k]? = some op → NonLocalOp op →
+        encode.x86_64.emit_op ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask (fnMask prog i)) (oneOp op)
+          0#usize 0#u32 = .ok r →
+        encAddr out addrs i (k + 1) = encAddr out addrs i k + r.2.1.buf.val.length) ∧
       X86EnvLayout (fnOps prog i) out.text.val out.relocs.val (encAddr out addrs i)
         (X86EnvOk prog w i) (x86SymLitName prog)
 
