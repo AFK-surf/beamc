@@ -39,20 +39,22 @@ theorem row_step_ok {n n2 : U32} {add : Usize} {fits : Bool}
     obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
     have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl⟩ := e
-    have hlt' := (UScalar.lt_equiv _ _).mp hlt
+    injection e with e1 e2
+    subst e1 e2
     have hc : (UScalar.cast .Usize i).val = i.val := U32.cast_Usize_val_eq i
-    rw [hc, hiv.2, none_val] at hlt'
+    have hlt2 : add.val < 4294967295 - n.val := by
+      have := (UScalar.lt_equiv _ _).mp hlt
+      rw [hc, hiv.2, none_val] at this
+      simpa [NONE] using this
     have hadd : (UScalar.cast .U32 add).val = add.val := by
-      rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [NONE] at hlt'; omega)
-    refine ⟨fun _ => ?_, fun q => by cases q⟩
+      rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp; omega)
+    refine ⟨fun _ => ?_, fun q => absurd q (by decide)⟩
     rw [(uadd_val hi4).1, (uadd_val hi3).1, hadd]; rfl
   · rw [if_neg hlt] at h
     have e := Result.ok_injective h
-    simp only [Prod.mk.injEq] at e
-    obtain ⟨rfl, rfl⟩ := e
-    exact ⟨fun q => by cases q, fun _ => rfl⟩
+    injection e with e1 e2
+    subst e1 e2
+    exact ⟨fun q => absurd q (by decide), fun _ => rfl⟩
 
 /-- **`check_func_cert`'s first loop** builds `block_row`: ending with `rows_ok`, the first row of
 every block (`blockPc`) and the row count, every step within `u32`. -/
@@ -114,8 +116,7 @@ theorem func_loop0_ok {f : ssa.SsaFunction} :
         · rw [hn2, hn, hb1v, blockPc_succ f hblk]
           simp [alloc.vec.Vec.len]
       · rw [← Result.ok_injective h] at hres
-        simp at hres hok
-        exact absurd hres hok
+        simp_all
     · have : ¬ b.val < f.blocks.val.length := by simpa [alloc.vec.Vec.len] using hlt
       omega
 
@@ -648,7 +649,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     simp [alloc.vec.Vec.length, q] at hb1f
   rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hmod, h⟩
   · simp at h
-  have hmod' : mf.mod_atom = lf.ssa.mod_atom := by simpa using hmod
+  have hmod' : mf.mod_atom = lf.ssa.mod_atom := UScalar.eq_of_val_eq (by simpa using hmod)
   obtain ⟨a, ha, h⟩ := bind_ok_iff.mp h
   have ar := arch_of_ok ha
   obtain ⟨st, hst, h⟩ := bind_ok_iff.mp h
@@ -925,7 +926,7 @@ theorem program_fits_of_check {low : BeamcCore.Mach.lower_rt.LowProgram} {target
       checkFunc (absFx x (archOfTarget target)) low.atom_table.val
         (low.functions.val.map (·.ssa)) = true := by
   intro g hg
-  obtain ⟨-, -, acc⟩ := check_program_strict_ok h
+  obtain ⟨-, -, -, acc⟩ := check_program_strict_ok h
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
