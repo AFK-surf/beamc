@@ -1160,6 +1160,50 @@ fn mach_function_of_another_module_is_rejected() {
     assert!(tried > 10, "{tried}");
 }
 
+/// The local checks after the rows: a dead `CallFunc; Ret` after the function's code breaks the
+/// frame-depth table (61), a write to SP breaks `PINNED-SAFE` (62), `L: Jmp L` jumps to its own
+/// address (63). Dead `Trap`s pass.
+#[test]
+fn local_check_mutants_are_rejected() {
+    use crate::mach::MachOp;
+    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                let why = |m: &crate::mach::PhysMachFunction| check_func_cert(&prog, i, t, m, &c).map_err(|e| e.why);
+                let mut traps = mf.clone();
+                traps.ops.push(MachOp::Trap);
+                traps.ops.push(MachOp::Trap);
+                assert_eq!(why(&traps), Ok(()), "traps: fn {i} on {t:?}");
+                let mut dead = mf.clone();
+                dead.ops.push(MachOp::CallFunc { func: 0, safepoint: 0 });
+                dead.ops.push(MachOp::Ret);
+                assert_eq!(why(&dead), Err(61), "dead call: fn {i} on {t:?}");
+                let mut sp = mf.clone();
+                sp.ops.push(MachOp::MovRI { dst: arch_of(t).sp, imm: 0 });
+                sp.ops.push(MachOp::Trap);
+                assert_eq!(why(&sp), Err(62), "sp write: fn {i} on {t:?}");
+                let mut self_jmp = mf.clone();
+                let l = self_jmp.num_labels;
+                self_jmp.num_labels += 1;
+                self_jmp.ops.push(MachOp::Label(l));
+                self_jmp.ops.push(MachOp::Jmp { label: l });
+                assert_eq!(why(&self_jmp), Err(63), "L: Jmp L: fn {i} on {t:?}");
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
+}
+
 /// The certificate is untrusted: a tampered one is refused.
 #[test]
 fn tampered_certificates_are_rejected() {

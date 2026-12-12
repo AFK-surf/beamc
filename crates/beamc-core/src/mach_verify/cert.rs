@@ -75,7 +75,7 @@ pub struct CertReject {
 
 /// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
 /// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 60] = [
+const WHY: [&str; 63] = [
     "not a silent row",
     "constant row not typed",
     "silent row with code",
@@ -136,6 +136,9 @@ const WHY: [&str; 60] = [
     "ops fit",
     "module",
     "rows fit",
+    "frame depth",
+    "pinned dst",
+    "jump distance",
 ];
 
 /// The text of reason code `why`.
@@ -1610,7 +1613,173 @@ pub fn check_func_cert(
         res = check_block(&fx, prog, b);
         b += 1;
     }
+    if res.is_ok() && !frame_depth_ok(&fx) {
+        return Err(CertReject { why: 61, row: 0 });
+    }
+    if res.is_ok() && !pinned_safe_ok(&fx) {
+        return Err(CertReject { why: 62, row: 0 });
+    }
+    if res.is_ok() && !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
+        return Err(CertReject { why: 63, row: 0 });
+    }
     res
+}
+
+/// The register a local op (`MachStep`) writes, from its operands (`NO_REG`: none). `DivRem`
+/// and `FloatNeg` also write registers of the target's configuration (`divCfg`, the `FloatNeg`
+/// scratch), not of the op: `pinned_safe_ok` refuses them.
+fn local_dst(op: &MachOp) -> u8 {
+    match op {
+        MachOp::MovRR { dst, .. }
+        | MachOp::MovRI { dst, .. }
+        | MachOp::Load { dst, .. }
+        | MachOp::Lea { dst, .. }
+        | MachOp::AluRR { dst, .. }
+        | MachOp::AluRI { dst, .. }
+        | MachOp::MulOvf { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::SetCC { dst, .. }
+        | MachOp::LeaSym { dst, .. }
+        | MachOp::PrimDesc { dst, .. }
+        | MachOp::LoadIdx { dst, .. }
+        | MachOp::Bswap { dst, .. }
+        | MachOp::RorRI { dst, .. }
+        | MachOp::FloatBin { dst, .. }
+        | MachOp::FloatSqrt { dst, .. }
+        | MachOp::IntToFloat { dst, .. }
+        | MachOp::FloatToInt { dst, .. } => *dst,
+        _ => NO_REG,
+    }
+}
+
+/// `PINNED-SAFE`: no local op writes a pinned register (SP, `ctx`, the heap top, the
+/// return-address register: `pinned`), and none writes a configuration register.
+fn pinned_safe_ok(fx: &Fx) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let op = &fx.mf.ops[k];
+        let d = local_dst(op);
+        if matches!(op, MachOp::DivRem { .. } | MachOp::FloatNeg { .. }) || (d != NO_REG && pinned(&fx.a, d)) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// Every `Jmp` / `Jcc` lands at another address than its own: a backward target `Label` at `j`
+/// has a non-`Label` op between it and the jump (`Label` is the only zero-byte op), so
+/// `nl[k] > nl[j + 1]` with `nl[i]` the non-`Label` ops before `i`.
+fn jump_distance_ok(ops: &[MachOp], label_at: &[u32]) -> bool {
+    let mut nl: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+    nl.push(0);
+    let mut k = 0;
+    let mut c = 0u32;
+    while k < ops.len() {
+        if !matches!(ops[k], MachOp::Label(_)) {
+            c += 1;
+        }
+        nl.push(c);
+        k += 1;
+    }
+    let mut k = 0;
+    let mut ok = true;
+    while k < ops.len() {
+        let l = match ops[k] {
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => label,
+            _ => NONE,
+        };
+        if l != NONE && (l as usize) < label_at.len() {
+            let j = label_at[l as usize];
+            if j != NONE && (j as usize) < k && nl[k] <= nl[j as usize + 1] {
+                ok = false;
+            }
+        }
+        k += 1;
+    }
+    ok
+}
+
+// ---------------------------------------------------------------------------------------------
+// `FRAME-DEPTH` (`Top/NativeFrameDepth.lean`): the checker computes the frame-depth table by a
+// fixed formula (`depth`) and checks the table's local conditions at every op.
+// ---------------------------------------------------------------------------------------------
+
+/// `DepthKeeping op`: the function goes on at the next op with the same frame depth.
+fn depth_keeping(op: &MachOp) -> bool {
+    !matches!(
+        op,
+        MachOp::FrameEnter { .. }
+            | MachOp::FrameExit { .. }
+            | MachOp::Ret
+            | MachOp::Trap
+            | MachOp::Jmp { .. }
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+    )
+}
+
+/// The first `FrameEnter` (`NONE`: none).
+fn first_frame_enter(ops: &[MachOp]) -> u32 {
+    let mut k = 0;
+    let mut q = NONE;
+    while k < ops.len() {
+        if q == NONE && matches!(ops[k], MachOp::FrameEnter { .. }) {
+            q = k as u32;
+        }
+        k += 1;
+    }
+    q
+}
+
+/// The stack check's `cold_grow` label (op 3 `Jcc Ult -> cold_grow`; `NONE`: none).
+fn grow_label(fx: &Fx) -> u32 {
+    match fx.op(3) {
+        Some(MachOp::Jcc { cond: Cond::Ult, label }) => fx.label_pos(label),
+        _ => NONE,
+    }
+}
+
+/// The frame depth at op `k`: up iff the frame is nonzero, `k` is past the first `FrameEnter`
+/// (`q`), outside `cold_grow` (`kc..kc+3`), and not right after a `FrameExit`.
+fn depth(fx: &Fx, q: u32, kc: u32, k: usize) -> bool {
+    let after_exit = k > 0 && matches!(fx.op(k - 1), Some(MachOp::FrameExit { .. }));
+    let in_grow = kc != NONE && k >= kc as usize && k < kc as usize + 3;
+    fx.frame != 0 && q != NONE && k > q as usize && !in_grow && !after_exit
+}
+
+/// The local conditions of `FrameDepth` at every op, for `depth`.
+fn frame_depth_ok(fx: &Fx) -> bool {
+    let q = first_frame_enter(&fx.mf.ops);
+    let kc = grow_label(fx);
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let d = depth(fx, q, kc, k);
+        let d1 = depth(fx, q, kc, k + 1);
+        let op = &fx.mf.ops[k];
+        let here = match op {
+            MachOp::FrameEnter { .. } => !d && d1,
+            MachOp::FrameExit { .. } => d && !d1,
+            MachOp::Ret | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. } => !d,
+            MachOp::CallFunc { .. } | MachOp::CallInd { .. } => d,
+            _ => true,
+        };
+        let keep = !depth_keeping(op) || d1 == d;
+        let target = match op {
+            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
+                let j = fx.label_pos(*label);
+                j == NONE || depth(fx, q, kc, j as usize) == d
+            }
+            _ => true,
+        };
+        if !(here && keep && target) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// The rows of block `b`, in order; the first rejected row.
