@@ -70,7 +70,7 @@ ops, `Jmp`, `Jcc`), given the successor's depth and that its address moves. -/
 theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {ops : List mach.MachOp} {op : mach.MachOp}
     {m' : MState} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
-    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (guard : Guard Arch.x86 mabi prog tbl ms)
     (fn : prog.funcs[ms.func]? = some ops)
@@ -90,7 +90,7 @@ theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   have top' : TopRet mabi dep prog { ms with m := m' } := top.keepSp (keep 4 (.inl rfl)) depth
   have facts' : TopFacts dep prog { ms with m := m' } :=
     facts.keep mstep.env_eq (keep 4 (.inl rfl)) depth
-  exact owned_plan (tbl := tbl) quiet pcOf running pending frames rel fn layout trivial mstep top'
+  exact owned_plan (tbl := tbl) quiet pcOf running pending rel fn layout trivial mstep top'
     facts' (allStart _ _) zone keep (heapLimit_of_guard guard fn hop nl mstep) moves
 
 /-- **A local straight op starts a block whose exit is the next op's block**, for any program:
@@ -99,7 +99,7 @@ the layout gives the bytes, `LocalPlain` the zone, `PinnedSafe` the pinned regis
 theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {ops : List mach.MachOp} {op : mach.MachOp}
     {m' : MState} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
-    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (guard : Guard Arch.x86 mabi prog tbl ms)
     (fn : prog.funcs[ms.func]? = some ops)
@@ -115,7 +115,7 @@ theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   have hopAt : prog.opAt ms.func ms.m.pc = some op := by
     simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact hop
-  exact localOp_plan quiet pcOf running pending frames rel top facts guard fn layout P allStart hop nl
+  exact localOp_plan quiet pcOf running pending rel top facts guard fn layout P allStart hop nl
     mstep (by rw [next]; exact D.next ms.func ms.m.pc op hopAt keeping) zone (by rw [next]; exact moves)
 
 /-- **`FrameEnter frame` (nonzero, with its saved CSRs)** starts a block whose exit is the next
@@ -125,7 +125,7 @@ goes up where the depth table says so. `hl`: the pushes leave the `ctx` heap-lim
 theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {frame : Std.U32} {mask : Nat}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
-    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (hop : prog.opAt ms.func ms.m.pc = some (.FrameEnter frame)) (hf0 : frame.val ≠ 0)
     (hf : frame.val < 2 ^ 31) (hsaved : prog.saved Arch.x86 ms.func = savedCsrs Arch.x86.csrs mask)
@@ -190,7 +190,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     rw [hsub]
     omega
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m', entered := true } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
   · refine ⟨n, ⟨u, world⟩, ?_⟩
@@ -216,7 +216,7 @@ goes down where the depth table says so. Memory is untouched; `rsp`/`r13`/`r15` 
 theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {frame : Std.U32} {mask : Nat}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
-    (frames : ms.frames = []) (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (hop : prog.opAt ms.func ms.m.pc = some (.FrameExit frame)) (hf0 : frame.val ≠ 0)
     (hf : frame.val < 2 ^ 31) (hsaved : prog.saved Arch.x86 ms.func = savedCsrs Arch.x86.csrs mask)
@@ -281,7 +281,7 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
       have := b.isLt
       omega
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
   · refine ⟨n, ⟨u, world⟩, ?_⟩

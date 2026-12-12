@@ -176,7 +176,7 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfr), hv]
     omega
   exact rspImm_plan quiet pcOf (.inl ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
-    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', startNext⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', startNext⟩⟩
 
 /-- **`FrameExit frame`** with no CSR to restore (`add rsp, frame`): the frame goes down back to
 the boot SP. -/
@@ -240,7 +240,7 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
       rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; exact hfr), hv] at hal
       omega
   exact rspImm_plan quiet pcOf (.inr ⟨rfl, rfl⟩) hf hb notExtern noReloc noSite edge
-    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', startNext⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', startNext⟩⟩
 
 /-- A state at a decoded, non-NaN instruction inside a plain zone is a quiet point. -/
 theorem quietPoint_of (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
@@ -330,7 +330,7 @@ theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (Block := X86Block code mabi prog ret dep start)
     (.succ qp₀ step₀ (.zero _)) qp₁ step₁ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inl ⟨running, pending, frames, rel', top', facts', start0⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0⟩⟩
 
 /-- The bytes of `beamc_xret` on x86-64 (`encode_xret`): `mov rax, [r15 + 0x68]` (`CTX_OFF_X_REGS`). -/
 def xretLoadBytes : List Std.U8 := [73#u8, 139#u8, 71#u8, 104#u8]
@@ -445,30 +445,30 @@ theorem runningPlan_of {inv : State W → Prop}
     (labelStart : ∀ f pc l, prog.opAt f pc = some (.Label l) → start f pc = true →
       start f (pc + 1) = true)
     (other : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
-      ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
+      ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true → inv ms → Guard Arch.x86 mabi prog tbl ms →
       (∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u) :
     RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv := by
-  intro t ms running pending frames rel top facts starts hinv guard
+  intro t ms running pending rel top facts starts hinv guard
   suffices main : ∀ N (ms : State W), ((prog.funcs[ms.func]?).map List.length).getD 0 ≤ ms.m.pc + N →
-      ms.outcome = .running → ms.proc.pendingExit = none → ms.frames = [] →
+      ms.outcome = .running → ms.proc.pendingExit = none →
       IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true → inv ms →
       Guard Arch.x86 mabi prog tbl ms → ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u from
-    main _ ms (Nat.le_add_left _ _) running pending frames rel top facts starts hinv guard
+    main _ ms (Nat.le_add_left _ _) running pending rel top facts starts hinv guard
   intro N
   induction N with
   | zero =>
-    intro ms bound running pending frames rel top facts starts hinv guard
-    refine other running pending frames rel top facts starts hinv guard fun l hl => ?_
+    intro ms bound running pending rel top facts starts hinv guard
+    refine other running pending rel top facts starts hinv guard fun l hl => ?_
     obtain ⟨ops, hf, -, lt⟩ := Prog.opAt_lt hl
     rw [hf] at bound
     simp only [Option.map_some, Option.getD_some] at bound
     omega
   | succ N ih =>
-    intro ms bound running pending frames rel top facts starts hinv guard
+    intro ms bound running pending rel top facts starts hinv guard
     by_cases isLabel : ∃ l, prog.opAt ms.func ms.m.pc = some (.Label l)
     · obtain ⟨l, hl⟩ := isLabel
       obtain ⟨ops, hf, hop, -⟩ := Prog.opAt_lt hl
@@ -482,10 +482,10 @@ theorem runningPlan_of {inv : State W → Prop}
       have guard' : Guard Arch.x86 mabi prog tbl { ms with m := ms.m.adv } :=
         guardNext hinv edge
       exact plan_prefix edge (ih { ms with m := ms.m.adv }
-        (by simp only [MState.adv]; omega) running pending frames rel' top'
+        (by simp only [MState.adv]; omega) running pending rel' top'
         (facts.keep rfl rfl (labelDep _ _ _ hl)) (labelStart _ _ _ hl starts)
         (closed hinv edge) guard')
-    · exact other running pending frames rel top facts starts hinv guard fun l hl => isLabel ⟨l, hl⟩
+    · exact other running pending rel top facts starts hinv guard fun l hl => isLabel ⟨l, hl⟩
 
 /-- **A store apart from the boot return slot keeps `TopRet`** (SP and the depth kept). -/
 theorem TopRet.store {ms : State W} {r b : Nat} {off : Std.I32} (top : TopRet mabi dep prog ms)

@@ -344,7 +344,7 @@ theorem yield_tail
       · show (v.cpu.r 4).toNat % 8 = 0
         rw [sp₂]; exact hal
     refine ⟨2, [] ++ (tr ++ []), ms₂, [], by omega, RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _)),
-      ⟨rfl, Or.inl ⟨running, pending₂, frames, rel₂, top₂, facts₂, startNext⟩⟩, ?_⟩
+      ⟨rfl, Or.inl ⟨running, pending₂, rel₂, top₂, facts₂, startNext⟩⟩, ?_⟩
     simp only [List.nil_append, List.append_nil]
     rw [erased, htr]; rfl
   · cases ended with

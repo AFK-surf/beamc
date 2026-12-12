@@ -106,24 +106,25 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
         ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)))
     (sites : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
-      ms.proc.pendingExit = none → ms.frames = [] → IsaMachEvRelX86 mabi prog ms t.cpu →
+      ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → inv ms → Guard Arch.x86 mabi prog tbl ms →
       (tbl.calleeAt prog ms.func ms.m.pc ≠ none ∨
         (∃ g n, prog.opAt ms.func ms.m.pc = some (.CallFunc g n)) ∨
         (∃ r n, prog.opAt ms.func ms.m.pc = some (.CallInd r n)) ∨
         (∃ g, prog.opAt ms.func ms.m.pc = some (.TailJmpFunc g)) ∨
-        (∃ r, prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))) →
+        (∃ r, prog.opAt ms.func ms.m.pc = some (.TailJmpInd r)) ∨
+        (prog.opAt ms.func ms.m.pc = some .Ret ∧ ms.frames ≠ [])) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
-    (pending : ms.proc.pendingExit = none) (frames : ms.frames = [])
+    (pending : ms.proc.pendingExit = none)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   by_cases hc : tbl.calleeAt prog ms.func ms.m.pc = none
-  case neg => exact sites running pending frames rel top facts hinv guard (.inl hc)
+  case neg => exact sites running pending rel top facts hinv guard (.inl hc)
   obtain ⟨tr, ms', edge⟩ := guard.2.2.2 running hc runtime
   have opAt : ∀ {ops : List mach.MachOp} {op}, prog.funcs[ms.func]? = some ops →
       ops[ms.m.pc]? = some op → prog.opAt ms.func ms.m.pc = some op := by
@@ -132,28 +133,30 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
   | localOp _ fn mstep _ =>
     obtain ⟨op, hop⟩ := mstep.op_at
     have nl' : ∀ l, op ≠ .Label l := fun l h => nl l (opAt fn (h ▸ hop))
-    exact localOp_plan quiet pcOf running pending frames rel top facts guard fn
+    exact localOp_plan quiet pcOf running pending rel top facts guard fn
       (F.layout _ _ fn) P allStart hop nl' mstep (D.step fn mstep) (F.plain _ _ _ _ fn mstep (fun l h => nl l (opAt fn h)))
       (moves_of F.movesEnc F.movesJump fn mstep (fun l h => nl l (opAt fn h)))
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc _ hop =>
-    exact sites running pending frames rel top facts hinv guard
+    exact sites running pending rel top facts hinv guard
       (.inr (.inl ⟨_, _, hop⟩))
   | callInd _ hop =>
-    exact sites running pending frames rel top facts hinv guard
+    exact sites running pending rel top facts hinv guard
       (.inr (.inr (.inl ⟨_, _, hop⟩)))
   | tailFunc _ hop =>
-    exact sites running pending frames rel top facts hinv guard
+    exact sites running pending rel top facts hinv guard
       (.inr (.inr (.inr (.inl ⟨_, hop⟩))))
   | tailInd _ hop =>
-    exact sites running pending frames rel top facts hinv guard
-      (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
+    exact sites running pending rel top facts hinv guard
+      (.inr (.inr (.inr (.inr (.inl ⟨_, hop⟩)))))
   | xretTop _ hop =>
-    exact sites running pending frames rel top facts hinv guard
-      (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
-  | ret _ _ hfr => rw [frames] at hfr; cases hfr
-  | xret _ _ _ hfr => rw [frames] at hfr; cases hfr
-  | retTop _ hop _ ra =>
+    exact sites running pending rel top facts hinv guard
+      (.inr (.inr (.inr (.inr (.inl ⟨_, hop⟩)))))
+  | ret _ hop hfr _ _ _ =>
+    exact sites running pending rel top facts hinv guard (.inr (.inr (.inr (.inr (.inr ⟨hop, by rw [hfr]; simp⟩)))))
+  | xret _ hop =>
+    exact sites running pending rel top facts hinv guard (.inr (.inr (.inr (.inr (.inl ⟨_, hop⟩)))))
+  | retTop _ hop frames ra =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite
     exact retTop_plan quiet pcOf running pending rel ra hop frames F.landing hb notExtern noReloc
@@ -167,7 +170,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     obtain ⟨hb, zone, next⟩ := F.enter _ _ _ hop
     have ⟨flat, up⟩ := D.enter _ _ _ hop
     rw [← rel.match_.1] at hb zone next
-    exact frameEnterGen_plan quiet pcOf running pending frames rel top facts hop hf0 hf
+    exact frameEnterGen_plan quiet pcOf running pending rel top facts hop hf0 hf
       (F.saved _) hN hsize room flat up (allStart _ _) h8 hb (frameEnterBytes_pos hf0) zone next
       (fun m' p => enterHL ms t.cpu _ m' rel top hop p)
   | frameExit _ hop hf0 post =>
@@ -175,7 +178,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     obtain ⟨hb, zone, next⟩ := F.exit _ _ _ hop
     have ⟨upHere, down⟩ := D.exit _ _ _ hop
     rw [← rel.match_.1] at hb zone next
-    exact frameExitGen_plan quiet pcOf running pending frames rel top facts hop hf0 hf
+    exact frameExitGen_plan quiet pcOf running pending rel top facts hop hf0 hf
       (F.saved _) hN hsize upHere down (allStart _ _) h8 hb (frameExitBytes_pos hf0) zone next
   | trap _ hop =>
     have hb := F.trapAt _ _ hop
