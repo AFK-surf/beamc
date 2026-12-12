@@ -161,7 +161,7 @@ theorem matchPiece_start {runtime : Runtime World} {core : ssa.SsaProgram} {s t 
     site.lifted.emitsIn_names site.emission i id bound
   have argBelow : ArgInRange site.state contextArg :=
     argInRange_of_below (inRange contextArg (by rw [arguments]; simp))
-  obtain ⟨ready, events, prefixRun, done, operandRead⟩ := read_prefix site.toRowSite projected unique fits readRun
+  obtain ⟨ready, events, prefixRun, done, operandRead, _⟩ := read_prefix site.toRowSite projected unique fits readRun
     decoded read argBelow below linked litsKept rowAt later typesKept leaves encodings litsFit valuesFit
   obtain ⟨_, sameRegs, sameLay, _, sameStack, _⟩ := done.frame
   have activeRead : afterRead.cur = some site.current := done.frame.1.trans site.active

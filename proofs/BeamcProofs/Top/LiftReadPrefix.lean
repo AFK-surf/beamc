@@ -920,12 +920,13 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} {s t : Sta
     (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     (valuesFit : readState.val_types.val.length < 2 ^ 32) :
     ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
-      (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x := by
+      (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
+      ReadGrows site.entry.params.val site.state readState v t ready := by
   have grown := (read_mono read site.active).types.length_le
-  obtain ⟨ready, events, run, done, operandRead, _⟩ := read_step site projected unique fits
+  obtain ⟨ready, events, run, done, operandRead, kept⟩ := read_step site projected unique fits
     (ReadDone.start site below) read decoded value inRange linked litsKept rowAt later typesKept leaves
     encodings litsFit (by omega)
-  exact ⟨ready, events, run, done, operandRead⟩
+  exact ⟨ready, events, run, done, operandRead, kept⟩
 
 
 private theorem operands_kept {entry : List ssa.ValId} {ids : List ssa.ValId} {bound : Nat}

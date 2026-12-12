@@ -83,6 +83,7 @@ theorem MatchPiecePlacement.read_prim_row {World : Type} {runtime : Runtime Worl
     ∃ (ready : State World) (events : Trace) (readRow nextRow : ssa.SsaBlock),
       LiftBranchTrace.Prefix runtime program t ready events ∧ ReadDone piece.toRowSite readState readRow ready ∧
       (CoreToFullSsa.operand piece.site.entry.params.val v).read ready.frame.regs = some x ∧
+      ReadGrows piece.site.entry.params.val piece.state readState v t ready ∧
       next.cur = some piece.current ∧ next.blocks.val[piece.current.val]? = some nextRow ∧
       nextRow.instrs.val.length = readRow.instrs.val.length + 1 ∧
       piece.prefixRow.instrs.val <+: nextRow.instrs.val ∧
@@ -102,7 +103,7 @@ theorem MatchPiecePlacement.read_prim_row {World : Type} {runtime : Runtime Worl
     have whole := later nextRow nextAt
     rw [body] at whole
     exact (List.prefix_append _ _).trans whole
-  obtain ⟨ready, events, prefixRun, done, operandRead⟩ := read_prefix (World := World) (runtime := runtime)
+  obtain ⟨ready, events, prefixRun, done, operandRead, kept⟩ := read_prefix (World := World) (runtime := runtime)
     piece.toRowSite projected unique fits readRun decoded value inRange below linked litsKept rowAt readLater
     typesKept leaves encodings litsFit valuesFit
   have inOriginal : piece.original.instrs.val[piece.prefixRow.instrs.val.length +
@@ -117,7 +118,7 @@ theorem MatchPiecePlacement.read_prim_row {World : Type} {runtime : Runtime Worl
   obtain ⟨actual, lowered, fetched⟩ := piece.fetch_data_instruction projected
     (LiftSsaExt.module_function_at_of_callee unique piece.site.linked) fits inOriginal rfl
   obtain rfl := shape _ _ _ lowered
-  refine ⟨ready, events, readRow, nextRow, prefixRun, done, operandRead, by rw [sameCur]; exact activeAfter,
+  refine ⟨ready, events, readRow, nextRow, prefixRun, done, operandRead, kept, by rw [sameCur]; exact activeAfter,
     nextAt, by rw [body]; simp, readGrows.trans (by rw [body]; exact List.prefix_append _ _), ?_⟩
   have twoVal : (LiftLiteral.twoValues piece.context v).val = [piece.context, v] := by
     simp [LiftLiteral.twoValues, alloc.slice.Slice.into_vec, Std.Array.to_slice, Array.make]
