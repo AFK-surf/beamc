@@ -16,7 +16,7 @@ open BeamcProofs.Frontend
 
 /-! ### Operand resolution -/
 
-private theorem context_eq {link : Frontend.Linkage} {m : BeamModule}
+theorem context_eq {link : Frontend.Linkage} {m : BeamModule}
     {literals : List (Option FullVal)} {ctx : Frontend.Context}
     (h : Frontend.moduleContext link m literals = some ctx) :
     ctx.link = link ∧ ctx.module = m ∧ ctx.literals = literals ∧
@@ -126,24 +126,24 @@ theorem atomOk_of {link : Frontend.Linkage} {m d : BeamModule}
 
 /-! ### Operand lists of each spec -/
 
-private theorem len2 {α} {l : List α} (h : l.length = 2) : ∃ a b, l = [a, b] := by
+theorem len2 {α} {l : List α} (h : l.length = 2) : ∃ a b, l = [a, b] := by
   match l, h with
   | [a, b], _ => exact ⟨a, b, rfl⟩
 
-private theorem len3 {α} {l : List α} (h : l.length = 3) : ∃ a b c, l = [a, b, c] := by
+theorem len3 {α} {l : List α} (h : l.length = 3) : ∃ a b c, l = [a, b, c] := by
   match l, h with
   | [a, b, c], _ => exact ⟨a, b, c, rfl⟩
 
-private theorem len4 {α} {l : List α} (h : l.length = 4) : ∃ a b c e, l = [a, b, c, e] := by
+theorem len4 {α} {l : List α} (h : l.length = 4) : ∃ a b c e, l = [a, b, c, e] := by
   match l, h with
   | [a, b, c, e], _ => exact ⟨a, b, c, e, rfl⟩
 
-private theorem len1 {α} {l : List α} (h : l.length = 1) : ∃ a, l = [a] := by
+theorem len1 {α} {l : List α} (h : l.length = 1) : ∃ a, l = [a] := by
   match l, h with
   | [a], _ => exact ⟨a, rfl⟩
 
 /-- The kind facts at one position, for a spec whose bytes are known. -/
-private theorem kindAt {d : BeamModule} {op : U16} {spec : Str} {args : List BeamArg}
+theorem kindAt {d : BeamModule} {op : U16} {spec : Str} {args : List BeamArg}
     {bytes : List U8} (hs : spec.val = bytes)
     (kinds : ∀ j (hj : j < spec.val.length), ∃ ha : j < args.length,
       beam.validate.operand_kind_ok d op spec.val[j] args[j] = ok true)
@@ -161,7 +161,7 @@ private theorem kindAt {d : BeamModule} {op : U16} {spec : Str} {args : List Bea
   exact k
 
 /-- The kinds at every position of an instruction whose spec bytes are known. -/
-private abbrev Kinds (d : BeamModule) (ins : BeamInstr) (spec : Str) : Prop :=
+abbrev Kinds (d : BeamModule) (ins : BeamInstr) (spec : Str) : Prop :=
   ∀ j (hj : j < spec.val.length), ∃ ha : j < ins.args.val.length,
     beam.validate.operand_kind_ok d ins.opcode spec.val[j] ins.args.val[j] = ok true
 
@@ -224,11 +224,11 @@ private theorem shape_l {d : BeamModule} {ins : BeamInstr} (len : ins.args.val.l
   obtain ⟨regs, rfl⟩ := kind_list (kindAt spec_l k 0 (by simp) _ rfl a0 (by simp [h]))
   exact ⟨regs, h⟩
 
-private theorem cast_op {op : U16} {X : U32} (h : op.val = X.val) : UScalar.cast .U32 op = X :=
+theorem cast_op {op : U16} {X : U32} (h : op.val = X.val) : UScalar.cast .U32 op = X :=
   UScalar.eq_of_val_eq (by rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]; exact h)
 
 /-- The table entry of an instruction whose opcode is known. -/
-private theorem entry_of {ins : BeamInstr} {oi oi0 : beam.opcodes.OpInfo} {X : U32}
+theorem entry_of {ins : BeamInstr} {oi oi0 : beam.opcodes.OpInfo} {X : U32}
     (hoi : beam.opcodes.op_info (UScalar.cast .U32 ins.opcode) = ok (some oi))
     (hX : ins.opcode.val = X.val) (h0 : beam.opcodes.op_info X = ok (some oi0)) : oi = oi0 := by
   rw [cast_op hX, h0] at hoi
