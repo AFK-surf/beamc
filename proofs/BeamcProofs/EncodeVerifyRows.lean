@@ -375,6 +375,7 @@ theorem rows_increasing_true (rows : Slice beamc_core.abi.StackMapEntry)
         refine ⟨⟨by dsimp only; omega, ?_⟩, by dsimp only; omega⟩
         dsimp only
         intro hand k hk hkr
+        dsimp only at hkr
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hand
         obtain ⟨hok, hab⟩ := hand
         rcases Nat.lt_succ_iff_lt_or_eq.mp (show k + 1 < r.val + 1 by omega) with h' | h'
@@ -384,7 +385,7 @@ theorem rows_increasing_true (rows : Slice beamc_core.abi.StackMapEntry)
           have hrk : r.val = i1.val + 1 := by omega
           have e1 : rows.val[i1.val] = a := hav.symm
           have e2 : rows.val[i1.val + 1] = b := by
-            rw [hbv]; congr 1; exact hrk.symm
+            rw [hbv]; simp only [← hrk]
           rw [e1, e2]; exact hab
       · simp at hx
   · exact ⟨by simp, fun _ k _ hk => by simp at hk; omega⟩
@@ -435,8 +436,10 @@ theorem lower_bound_spec (rows : Slice beamc_core.abi.StackMapEntry) (pc : Std.U
         have hdv := sub_val hd
         obtain ⟨h2, hh2, hx⟩ := (bind_eq_ok _ _ _).mp hx
         have hh2v : h2.val = d.val / 2 := by
-          have := UScalar.div_equiv d 2#usize
-          rw [hh2] at this; simp at this; omega
+          obtain ⟨z, hz, hzv, -⟩ := UScalar.div_bv_spec d (y := 2#usize) (by simp)
+          rw [hh2] at hz
+          cases Result.ok_injective hz
+          simpa using hzv
         obtain ⟨mid, hmid, hx⟩ := (bind_eq_ok _ _ _).mp hx
         have hmidv := add_val hmid
         obtain ⟨sme, hsme, hx⟩ := (bind_eq_ok _ _ _).mp hx
@@ -490,8 +493,8 @@ private theorem find_first {l : List beamc_core.abi.StackMapEntry} {pc : Nat} (k
       simp [List.find?, hat]
     | succ k =>
       have ha : a.pc_offset.val ≠ pc := hbefore 0 (by simp) (by omega)
-      simp only [List.find?, beq_iff_eq, ha, decide_false]
-      simp only [List.getElem_cons_succ]
+      have ha' : (a.pc_offset.val == pc) = false := by simp [ha]
+      simp only [List.find?, ha', List.getElem_cons_succ]
       exact ih k (by simpa using hk) (fun i hi hik => by
         have := hbefore (i + 1) (by simpa using hi) (by omega)
         simpa using this) (by simpa using hat)
@@ -503,9 +506,10 @@ theorem same_roots_true (a b : Slice beamc_core.abi.StackMapRoot)
   unfold encode.verify.meta.same_roots at h
   have hla : (Slice.len a).val = a.val.length := by simp [Slice.len]
   have hlb : (Slice.len b).val = b.val.length := by simp [Slice.len]
-  split at h
-  · cases Result.ok_injective h
-  · rename_i heq
+  by_cases heq : (Slice.len a != Slice.len b) = true
+  · simp only [heq, ↓reduceIte] at h
+    cases Result.ok_injective h
+  · simp only [heq, Bool.false_eq_true, ↓reduceIte] at h
     have hlen : a.val.length = b.val.length := by
       have : Slice.len a = Slice.len b := by simpa using heq
       rw [← hla, ← hlb, this]
@@ -579,8 +583,9 @@ theorem row_at_is_true (rows : Slice beamc_core.abi.StackMapEntry) (pc : Std.U32
   unfold encode.verify.meta.row_at_is at h
   obtain ⟨k, hk, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hkl, hbelow, -⟩ := lower_bound_spec rows pc k hinc hk
-  split at h
-  · obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hck : k < Slice.len rows
+  · simp only [hck, ↓reduceIte] at h
+    obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨hkv, hsv⟩ := BeamcProofs.Top.Orch.orch_slice_index_ok hs
     obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
     have h' := Result.ok_injective h
@@ -591,7 +596,8 @@ theorem row_at_is_true (rows : Slice beamc_core.abi.StackMapEntry) (pc : Std.U32
     rw [hsv]
     exact find_first k.val hkv (fun i hi hik => by have := hbelow i hi hik; omega)
       (by rw [← hsv, hpc])
-  · cases Result.ok_injective h
+  · simp only [hck, ↓reduceIte] at h
+    cases Result.ok_injective h
 
 /-- `has_row_at` refusing on increasing rows: the runtime's lookup at `pc` finds no row. -/
 theorem has_row_at_false (out : encode.CompiledProgram) (pc : Std.U32)
@@ -600,8 +606,10 @@ theorem has_row_at_false (out : encode.CompiledProgram) (pc : Std.U32)
     BeamcProofs.EncodeVerify.stackMapOf out pc.val = none := by
   unfold encode.verify.meta.has_row_at at h
   obtain ⟨k, hk, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hinc' : Increasing (alloc.vec.Vec.deref out.stack_maps).val := hinc
+  have hinc' : Increasing (alloc.vec.Vec.deref out.stack_maps).val := by
+    rw [BeamcProofs.Top.Orch.deref_val_orch]; exact hinc
   obtain ⟨hkl, hbelow, habove⟩ := lower_bound_spec _ pc k hinc' hk
+  simp only [BeamcProofs.Top.Orch.deref_val_orch] at hkl hbelow habove
   unfold BeamcProofs.EncodeVerify.stackMapOf
   rw [List.find?_eq_none]
   intro e he
@@ -610,8 +618,9 @@ theorem has_row_at_false (out : encode.CompiledProgram) (pc : Std.U32)
   intro heq
   rcases Nat.lt_or_ge i k.val with hik | hik
   · have := hbelow i hi hik; omega
-  · split at h
-    · obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+  · by_cases hck : k < alloc.vec.Vec.len out.stack_maps
+    · simp only [hck, ↓reduceIte] at h
+      obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hkv, hsv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hs
       have h' := Result.ok_injective h
       simp only [decide_eq_false_iff_not] at h'
@@ -622,9 +631,8 @@ theorem has_row_at_false (out : encode.CompiledProgram) (pc : Std.U32)
         rw [← hsv] at *; omega
       · have : i = k.val := by omega
         subst this; rw [← hsv] at heq; exact hne heq
-    · rename_i hge
-      have : ¬ k.val < out.stack_maps.val.length := by
-        have : ¬ k.val < (alloc.vec.Vec.len out.stack_maps).val := hge; simpa [alloc.vec.Vec.len] using this
+    · have : ¬ k.val < out.stack_maps.val.length := by
+        have : ¬ k.val < (alloc.vec.Vec.len out.stack_maps).val := hck; simpa [alloc.vec.Vec.len] using this
       omega
 
 
