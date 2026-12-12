@@ -130,6 +130,18 @@ def XBankSmall : Prop :=
     (site : LiftMixed.FramePlacement core s t) →
     site.state.lay.nx.val ≤ 1024
 
+/-- At a pending handler landing or strictly inside a multi-piece lowering, the source instruction
+is not in the receive family: a handler label and the piece after it are `jump` / `try`
+(Front C `pendingLanding_label_family`, #1267 `PendingLandingFacts`); the second piece of
+`loop_rec_end` is its `jump`, and the pieces of `bs_match` are binary (`PlacementPieces`). -/
+def PendingNotReceive : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
+    (instruction : LiftGuard.SourceInstruction),
+    Setting runtime core real lifted folded →
+    (LiftMixed.PendingLanding s.frame t.frame ∨ LiftMixed.PendingPieces core s.frame t.frame) →
+    folded.fetch s.frame.point = some instruction → instrFamily instruction ≠ .receive
+
 /-- The named inputs of the receive family (G3b / F-A / E1 statements; `Top/LiftHopShared.lean`). -/
 structure RecvOpen : Prop where
   inside : PlacementInsideAll
@@ -142,6 +154,7 @@ structure RecvOpen : Prop where
   placedUncaught : RecvPlacedUncaught
   sendUncaught : SendUncaught
   xBankSmall : XBankSmall
+  pendingNot : PendingNotReceive
 
 private theorem opcode_of {ins : beamc_core.beam.BeamInstr} {n : Nat} {k : U16} (h : ins.opcode.val = n)
     (hk : k.val = n) : ins.opcode = k :=
@@ -359,5 +372,21 @@ theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : 
         cases evaluated
     | _ => sorry
   | _ => simp [instrFamily] at family
+
+/-- **`FamilySites .receive`.** A receive-family pair is a placement (every other branch of
+`StatesAgree.active` fetches a `jump`, `try` or binary instruction), and a placed pair is a site. -/
+theorem receive_sites (inputs : RecvOpen) : FamilySites .receive := by
+  intro bridge pending World runtime core real lifted folded entry linkedEntry setting _ _ s t s' events
+    instruction _ _ fetched family agree moves
+  rcases agree.active with placed | landing | label | pieces
+  · obtain ⟨site⟩ := placed
+    exact placed_receive bridge inputs setting fetched family agree site moves
+  · exact (inputs.pendingNot runtime core real lifted folded s t instruction setting (.inl landing) fetched
+      family).elim
+  · have := pendingBlockLabel_family pending setting label fetched
+    rw [family] at this
+    cases this
+  · exact (inputs.pendingNot runtime core real lifted folded s t instruction setting (.inr pieces) fetched
+      family).elim
 
 end BeamcProofs.Top.LiftHopGeneric
