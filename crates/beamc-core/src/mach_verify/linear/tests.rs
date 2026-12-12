@@ -452,7 +452,7 @@ fn dead_write(ops: &[MachOp], j: usize, t: Target) -> bool {
                 MachOp::Load { dst, base, .. } => (bit(base), bit(dst)),
                 MachOp::Store { src, base, .. } => (bit(src) | bit(base), 0),
                 MachOp::CmpRI { a, .. } => (bit(a), 0),
-                MachOp::TailJmpInd { reg } => (bit(reg) | args, 0),
+                MachOp::TailJmpInd { reg } => (bit(reg) | bit(ri.s0) | args, 0),
                 MachOp::Ret => (bit(ri.rets[0]), 0),
                 MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::GrowStack { .. } => {
                     (args, 0)
