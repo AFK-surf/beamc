@@ -385,6 +385,155 @@ theorem retNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     noSite det step (k := 1) (by omega) (RelSeg.cons edge (.nil _))
     ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _⟩⟩⟩
 
+/-- **`TailJmpInd r` to `beamc_xret` under a caller** (`xret`): `jmp r64` to the stub, its
+`mov rax, [r15 + X_REGS]` and its `ret` to the caller's next op (as `retNested_plan`, `rax`
+loaded with `x_regs[0]`). -/
+theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    {t : EventState X86St W} {ms : State W} {fr : MachFrame} {rest : List MachFrame}
+    {r : Std.U8} {bs : List Std.U8}
+    (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
+    (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
+    (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r)) (hr16 : r.val < 16)
+    (hx : ms.m.regs r.val = prog.xret) (hfr : ms.frames = fr :: rest)
+    (hsp : ms.m.regs Arch.x86.spReg = fr.sp)
+    (hra : raOf Arch.x86 ms.m = prog.retAddr fr.func fr.retOp)
+    (hb : X86BytesAt code t.cpu.pc bs)
+    (hd : decodeX86 (bs.map (·.bv)) = some ⟨0, false, [0xFF], 4, some (.reg (r.bv.setWidth 4)), []⟩)
+    (zone : X86PlainZone code relocs costs t.cpu.pc (t.cpu.pc + 1))
+    (xload : X86BytesAt code prog.xret.toNat xretLoadBytes)
+    (xret : X86BytesAt code (prog.xret.toNat + 4) retBytes)
+    (xzone : X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5))
+    (xoff : mabi.ctxOff (.xReg 0) = 104) :
+    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+  obtain ⟨x, world⟩ := t
+  simp only at rel hb zone
+  obtain ⟨b0, lo, hi, ch, -, -⟩ := top
+  rw [hfr] at ch
+  obtain ⟨chEq, chDep, chTop, chAl, chRest⟩ := ch
+  have sp4 : ms.m.regs 4 = fr.sp := hsp
+  have ra' : ms.m.mem.read64 (ms.m.regs 4) = prog.retAddr fr.func fr.retOp := by
+    simpa [raOf, Arch.x86] using hra
+  have regs := rel.match_.2
+  have hv : x.r (r.bv.setWidth 4).toNat = ms.m.regs r.val := by
+    rw [x86_reg4 r hr16]; exact regs.regs r.val hr16
+  have x4 : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
+  have ctx : x.r 15 = ms.proc.ctxAddr := by
+    rw [regs.tracked 15 (Or.inl (by decide))]; exact rel.ctx
+  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  let x₁ : X86St := { x with pc := (x.r (r.bv.setWidth 4).toNat).toNat }
+  have pc₁ : x₁.pc = prog.xret.toNat := by show (x.r _).toNat = _; rw [hv, hx]
+  have step₀ : (x86LTSR code relocs).step x none x₁ :=
+    x86LTSR_step_of notExtern noReloc (x86_step hb hd ExecX86.jmpReg)
+  have qp₀ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
+    (Nat.lt_succ_self _) hb hd (by
+      rintro ⟨d, r', heq, -⟩; simp only [Inst.mk.injEq] at heq; exact absurd heq.1 (by decide))
+  have dload : decodeX86 (xretLoadBytes.map (·.bv)) =
+      some ⟨0, true, [0x8B], 0, some (.mem 15 104#32), []⟩ := by decide
+  let x₂ : X86St := (x₁.write 0 (x₁.mem.read64 (x₁.addr 15 104#32))).adv xretLoadBytes.length
+  have xload₁ : X86BytesAt code x₁.pc xretLoadBytes := by rw [pc₁]; exact xload
+  obtain ⟨-, notExtern₁, noReloc₁⟩ := xzone.2 x₁.pc (by omega) (by omega)
+  have step₁ : (x86LTSR code relocs).step x₁ none x₂ :=
+    x86LTSR_step_of notExtern₁ noReloc₁ (x86_step xload₁ dload ExecX86.load64)
+  have qp₁ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
+    (by omega) xload₁ dload (by
+      rintro ⟨d, r', heq, -⟩; simp only [Inst.mk.injEq] at heq; exact absurd heq.1 (by decide))
+  have pc₂ : x₂.pc = prog.xret.toNat + 4 := by show x₁.pc + 4 = _; rw [pc₁]
+  have dret : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by decide
+  have xret₂ : X86BytesAt code x₂.pc retBytes := by rw [pc₂]; exact xret
+  obtain ⟨-, notExtern₂, noReloc₂⟩ := xzone.2 x₂.pc (by omega) (by omega)
+  have step₂ : (x86LTSR code relocs).step x₂ none x₂.ret :=
+    x86LTSR_step_of notExtern₂ noReloc₂ (x86_step xret₂ dret ExecX86.ret)
+  have qp₂ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
+    (by omega) xret₂ dret (by
+      rintro ⟨d, r', heq, -⟩; simp only [Inst.mk.injEq] at heq; exact absurd heq.1 (by decide))
+  have rax₂ : x₂.r 0 = ctxWord mabi ms (.xReg 0) := by
+    have : x₂.r 0 = x.mem.read64 (x.r 15 + (104#32).signExtend 64) := by
+      simp [x₂, x₁, X86St.adv, X86St.write, X86St.addr]
+    rw [this, ctx, regs.mem, ctxWord, xoff]; rfl
+  have sp₂ : x₂.r 4 = ms.m.regs 4 := by simp [x₂, x₁, X86St.adv, X86St.write, x4]
+  have mem₂ : x₂.mem = ms.m.mem := regs.mem
+  let m0 : MState := ms.m.set Arch.x86.retReg (ctxWord mabi ms (.xReg 0))
+  let m' : MState := retMState m0 fr.retOp (prog.consts fr.func)
+  have post : RetPost Arch.x86 m0 (prog.consts fr.func) fr.retOp m' := by
+    refine ⟨by simp [m', m0, retMState, MState.set, Arch.x86], fun q _ hq => ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    simp [m', retMState, Function.update_of_ne (show q ≠ 4 from hq)]
+  let ms2 : State W := { ms with m := m', func := fr.func, frames := rest, entered := true }
+  have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] ms2 :=
+    MachEvStep.xret running hop hx hfr hsp hra post
+  have spNat : (fr.sp + 8).toNat = fr.sp.toNat + 8 := by
+    rw [BitVec.toNat_add]
+    have := ms.stackTop.isLt
+    have h8 : (8 : BitVec 64).toNat = 8 := rfl
+    rw [h8, Nat.mod_eq_of_lt (by omega)]
+  have m'regs : ∀ q, m'.regs q = if q = 4 then ms.m.regs 4 + 8 else
+      if q = 0 then ctxWord mabi ms (.xReg 0) else ms.m.regs q := by
+    intro q
+    simp only [m', m0, retMState, MState.set, Arch.x86]
+    by_cases h4 : q = 4
+    · subst h4; simp
+    · by_cases h0 : q = 0
+      · subst h0; simp
+      · simp [Function.update_of_ne h4, Function.update_of_ne h0, h4, h0]
+  have regs2 : RegsRelX86 m' x₂.ret := by
+    refine ⟨fun q hq => ?_, fun a b h => by simp [m', retMState] at h, ?_,
+      fun ov h => by simp [m', retMState] at h, fun src h => by simp [m', retMState] at h⟩
+    · rw [m'regs]
+      simp only [X86St.ret, X86St.write]
+      by_cases h4 : q = 4
+      · subst h4; simp [sp₂]
+      · by_cases h0 : q = 0
+        · subst h0; simp [rax₂]
+        · rw [Function.update_of_ne (show q ≠ (4 : BitVec 4).toNat by simpa using h4), if_neg h4, if_neg h0]
+          simp only [x₂, x₁, X86St.adv, X86St.write]
+          rw [Function.update_of_ne (show q ≠ (0 : BitVec 4).toNat by simpa using h0)]; exact regs.tracked q hq
+    · simp only [X86St.ret, X86St.write, m', retMState, m0, MState.set]; exact mem₂
+  have sp2 : m'.regs 4 = fr.sp + 8 := by rw [m'regs, if_pos rfl, sp4]
+  have rel2 : IsaMachEvRelX86 mabi prog ms2 x₂.ret := by
+    refine ⟨⟨?_, regs2⟩, ?_, ?_, ?_, ?_⟩
+    · show (x₂.mem.read64 (x₂.r 4)).toNat = opAddrOf prog fr.func fr.retOp
+      rw [mem₂, sp₂, ra']; rfl
+    · show m'.regs 15 = ms.proc.ctxAddr
+      rw [m'regs, if_neg (by decide), if_neg (by decide)]; exact rel.ctx
+    · show ms.stackLo.toNat ≤ (m'.regs 4).toNat
+      rw [sp2, spNat]; have := rel.stackLo; simp only [Arch.x86] at this; rw [sp4] at this; omega
+    · show (m'.regs 4).toNat ≤ ms.stackTop.toNat
+      rw [sp2, spNat]; omega
+    · have h := rel.sep
+      have hw : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := by
+        simp only [ctxWord, ms2, m', m0, retMState, MState.set]
+      unfold Separated at h ⊢
+      rw [hw]
+      refine ⟨?_, h.2.1, h.2.2⟩
+      show (m'.regs 13).toNat ≤ _
+      rw [m'regs, if_neg (by decide), if_neg (by decide)]; exact h.1
+  have hfs : prog.frameSize fr.func ≤ (actSp b0 rest).toNat := by omega
+  have hv' : (BitVec.ofNat 64 (prog.frameSize fr.func)).toNat = prog.frameSize fr.func :=
+    Nat.mod_eq_of_lt (by have := (actSp b0 rest).isLt; omega)
+  have top2 : TopRet mabi dep prog ms2 := by
+    refine ⟨b0, lo, hi, chRest, fun _ => ?_, ?_⟩
+    · show ms.stackLo.toNat + prog.frameSize fr.func ≤ (actSp b0 rest).toNat
+      have := rel.stackLo; simp only [Arch.x86] at this; rw [sp4] at this; omega
+    · show m'.regs 4 = if dep fr.func fr.retOp then actSp b0 rest -
+        BitVec.ofNat 64 (prog.frameSize fr.func) else actSp b0 rest
+      rw [chDep, if_pos rfl, sp2]
+      apply BitVec.eq_of_toNat_eq
+      rw [spNat, BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv']; exact hfs), hv']
+      omega
+  have facts2 : TopFacts dep prog ms2 := by
+    refine ⟨rfl, fun _ => rfl, ?_⟩
+    show (m'.regs 4).toNat % 8 = 0
+    rw [sp2, spNat]; omega
+  refine ⟨2, ⟨x₂, world⟩, ?_⟩
+  exact exit_of_quiet (runtime := runtime)
+    (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
+    (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
+    (Block := X86Block code mabi prog ret dep start)
+    (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
+    (RelSeg.cons edge (.nil _)) rfl world
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _⟩⟩
+
 /-- **`TailJmpFunc g` to a function** (not a thunk): one `jmp rel32` to op 0 of `g`, the frame down
 (`FrameDepth.tailFunc`); the callee runs in the same activation (same frames, same entry SP). -/
 theorem tailFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)

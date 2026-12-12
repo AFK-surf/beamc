@@ -11,7 +11,9 @@ import BeamcProofs.Top.NativeRunPlanX86
 * `FrameEnter` / `FrameExit` (nonzero): `frameEnterGen_plan` / `frameExitGen_plan`;
 * the entry function's `Ret`: `retTop_plan`, the return address from the edge itself;
 * `Trap`: `trap_plan`;
-* calls, tail jumps and runtime-call sites: `sites` (the call plans, next).
+* calls (`callFuncGen_plan`, `callIndGen_plan`), tail jumps (`tailFuncGen_plan`, `tailIndGen_plan`),
+  `beamc_xret` (`xretTop_plan`, `xretNested_plan`), returns to a caller (`retNested_plan`);
+* the runtime-call sites (`calleeAt = some _`): `sites` (next).
 
 The engine-side facts of each op (`X86OpFacts`) come from ENC-IN (layout, site clause), `LocalPlain`
 and the instance's frame fields; their bridge from `stepAddr` to `opAddrOf` is separate.
@@ -140,11 +142,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (sites : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
       ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → inv ms → Guard Arch.x86 mabi prog tbl ms →
-      (tbl.calleeAt prog ms.func ms.m.pc ≠ none ∨
-        (∃ g n, prog.opAt ms.func ms.m.pc = some (.CallFunc g n)) ∨
-        (∃ r n, prog.opAt ms.func ms.m.pc = some (.CallInd r n)) ∨
-        (∃ g, prog.opAt ms.func ms.m.pc = some (.TailJmpFunc g)) ∨
-        (∃ r, prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))) →
+      tbl.calleeAt prog ms.func ms.m.pc ≠ none →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
@@ -155,7 +153,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   by_cases hc : tbl.calleeAt prog ms.func ms.m.pc = none
-  case neg => exact sites running pending rel top facts hinv guard (.inl hc)
+  case neg => exact sites running pending rel top facts hinv guard hc
   obtain ⟨tr, ms', edge⟩ := guard.2.2.2 running hc runtime
   have opAt : ∀ {ops : List mach.MachOp} {op}, prog.funcs[ms.func]? = some ops →
       ops[ms.m.pc]? = some op → prog.opAt ms.func ms.m.pc = some op := by
@@ -210,8 +208,12 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     rw [← rel.match_.1] at hb notExtern noReloc noSite
     exact retNested_plan quiet pcOf running pending rel top facts allStart hop hfr hsp hra hb
       notExtern noReloc noSite
-  | xret _ hop =>
-    exact sites running pending rel top facts hinv guard (.inr (.inr (.inr (.inr ⟨_, hop⟩))))
+  | xret _ hop hx hfr hsp hra _ =>
+    obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
+    obtain ⟨xload, xret, xzone, xoff⟩ := F.xretStub
+    rw [← rel.match_.1] at hb zone
+    exact xretNested_plan quiet pcOf running pending rel top facts allStart hop hr16 hx hfr hsp hra
+      hb hd zone xload xret xzone xoff
   | retTop _ hop frames ra =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite
