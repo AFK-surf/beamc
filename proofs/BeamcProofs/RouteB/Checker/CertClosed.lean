@@ -1,6 +1,7 @@
 import BeamcProofs.RouteB.Checker.CertPlacement
 import BeamcProofs.RouteB.Checker.CertRows
 import BeamcProofs.Refine.FunRefl
+import BeamcProofs.RouteB.Checker.CertOpt
 
 /-!
 # `CERT-OPT`: an unchanged function's steps stay in it (LV, 12-12)
@@ -370,5 +371,43 @@ theorem cert_rows {input optimized : ssa.SsaProgram} (parts : CertParts input op
         have idEq : g'.id.val = g.id.val := congrArg (fun v => v.val) header.id
         rw [← parts.paired.length_eq] at atBeyond
         omega
+
+/-- **`RelocParts.checked` for a certified optimization.** -/
+theorem cert_checked {input optimized : ssa.SsaProgram} (parts : CertParts input optimized)
+    (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length)
+    {external : Exports} {source : FullSsa.Program}
+    (before : programExt input external = some source) {i : Nat}
+    (same : Unchanged input optimized i) {frame : Frame} {row : FullSsa.Block}
+    (own : Owned (certLayout input optimized) (certOwner input optimized) i frame)
+    (read : (source.blocks frame.point.modAtom)[frame.point.pc]? = some row) :
+    RowLayout (certLayout input optimized) frame.point row := by
+  have ownP : certOwner input optimized
+      ⟨frame.point.modAtom, certLayout input optimized frame.point.modAtom frame.point.pc⟩ = i :=
+    own.1
+  apply parts.checked before read
+  intro g base placed low high
+  obtain ⟨y, pair, header⟩ := placed_pair parts.paired placed
+  have idEq : y.1.id.val = g.id.val := congrArg (fun v => v.val) header.id
+  rw [certOwner_inside parts.paired nonempty' pair low high, idEq] at ownP
+  have yg : y.1 = g := same _ _ _ pair ownP
+  refine ⟨y.2, ?_⟩
+  have : y = (g, y.2) := by rw [← yg]
+  rw [this] at pair
+  exact pair
+
+/-- **The relocation facts of every unchanged function** (`RelocParts`), for a certified
+optimization whose lowered programs are `source` and `target`. -/
+theorem cert_relocParts {input optimized : ssa.SsaProgram} (parts : CertParts input optimized)
+    (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length) (ids : CertIds input)
+    (runtime : Runtime World) {external external' : Exports} {source target : FullSsa.Program}
+    (before : programExt input external = some source)
+    (after : programExt optimized external' = some target)
+    (externalOut : ∀ m n a pc, external m n a = .function pc → moduleLayout input m = [])
+    {i : Nat} (same : Unchanged input optimized i) :
+    BeamcProofs.RouteB.Checker.RelocParts runtime target source (certLayout input optimized)
+      (certOwner input optimized) (CertEntry input optimized) i where
+  rows frame own := cert_rows parts nonempty' ids before after same own
+  checked frame row own read := cert_checked parts nonempty' before same own read
+  closed own step := cert_closed runtime parts.paired nonempty' ids before externalOut _ own step
 
 end BeamcProofs.RouteB.Checker.Placement
