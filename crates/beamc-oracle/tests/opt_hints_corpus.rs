@@ -12,7 +12,10 @@ use beamc_core::opt::{self, facts, fold, gvn, ir, licm, rewrite, sink, spec, sro
 use beamc_core::opt_verify::derive;
 use beamc_core::opt_verify::hints::Hints;
 use beamc_core::ssa::{lift_program, BlockId, PrimOp, SsaFunction, SsaInstr, SsaProgram, SsaTerm, ValId};
+use beamc_core::ssa::verify::{verify_code, VERIFY_OK};
+use beamc_core::ssa::verify_incr::{changed_blocks, verify_code_advance, verify_code_after, verify_code_base};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 #[derive(Default, Debug)]
 struct Cov {
@@ -286,6 +289,28 @@ fn mutants(g: &SsaFunction, seed: u64) -> Vec<SsaFunction> {
     out
 }
 
+/// `run()`'s result and its fastest time over `BEAMC_TIMING_REPS` runs (default 1; the
+/// published numbers use 5), in nanoseconds.
+fn min_time<T>(mut run: impl FnMut() -> T) -> (T, u128) {
+    let reps: u32 = std::env::var("BEAMC_TIMING_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
+    let mut best = u128::MAX;
+    let mut out = None;
+    for _ in 0..reps {
+        let t = Instant::now();
+        let r = run();
+        best = best.min(t.elapsed().as_nanos());
+        out = Some(r);
+    }
+    (out.unwrap(), best)
+}
+
+fn no_panic_val<T>(run: impl FnOnce() -> T) -> T {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+        Ok(v) => v,
+        Err(_) => panic!("verify_code_after panicked on a malformed output"),
+    }
+}
+
 fn no_panic<T>(what: &str, run: impl FnOnce() -> T) {
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
     assert!(r.is_ok(), "derive panicked on a malformed output: {what}");
@@ -489,13 +514,138 @@ fn check_bsm(f: &SsaFunction, h: &Hints, g: &SsaFunction) -> bool {
 // ---------------------------------------------------------------------------------
 // Instrumented pipeline.
 
+/// Incremental-verification measurements per pass (`verify_incr` differential test).
+#[derive(Default)]
+struct VStat {
+    pairs: u64,
+    same_cfg: u64,
+    mutants: u64,
+    /// Mutants `verify_code` rejects.
+    rejected: u64,
+    /// Blocks of `f` and changed blocks, over all pairs.
+    blocks: u64,
+    changed: u64,
+    /// Nanoseconds: `verify_code(f)`, `verify_code_base(f)`, `verify_code(g)`, `verify_code_after`.
+    t_vf: u128,
+    t_base: u128,
+    t_full: u128,
+    t_inc: u128,
+}
+
+/// One validation scenario of the chained-base estimate.
+struct Chain {
+    label: &'static str,
+    steps: &'static [&'static str],
+    last: Option<SsaFunction>,
+    before: u128,
+    after: u128,
+    hits: u64,
+    misses: u64,
+}
+
 struct Ctx {
+    chains: Vec<Chain>,
     tally: Vec<Cov>,
     module: String,
+    /// `Some`: the replay feeds `verify_incr`'s differential test instead of the hint checks.
+    vstats: Option<std::collections::BTreeMap<&'static str, VStat>>,
+}
+
+fn same_cfg(f: &SsaFunction, g: &SsaFunction) -> bool {
+    f.blocks.len() == g.blocks.len()
+        && f.blocks.iter().zip(&g.blocks).all(|(a, b)| {
+            let mut sa = Vec::new();
+            let mut sb = Vec::new();
+            ir::term_succs(&a.term, &mut sa);
+            ir::term_succs(&b.term, &mut sb);
+            a.params == b.params && sa == sb
+        })
 }
 
 impl Ctx {
+    /// `verify_code_after(base(f), f, g', changed) == verify_code(g')` for `g` and its mutants,
+    /// with timings of the real pair.
+    fn vcheck(&mut self, name: &'static str, f: &SsaFunction, g: &SsaFunction) {
+        let Some(vs) = self.vstats.as_mut() else { return };
+        if f == g || verify_code(f) != VERIFY_OK {
+            return;
+        }
+        let st = vs.entry(name).or_default();
+        st.pairs += 1;
+        if same_cfg(f, g) {
+            st.same_cfg += 1;
+        }
+        let changed = changed_blocks(f, g);
+        st.blocks += f.blocks.len() as u64;
+        st.changed += changed.iter().filter(|c| **c).count() as u64;
+        // Each timing is the minimum of `BEAMC_TIMING_REPS` runs (`min_time`).
+        let (vf, t_vf) = min_time(|| verify_code(f));
+        let (vb, t_base) = min_time(|| verify_code_base(f).0);
+        let (full, t_full) = min_time(|| verify_code(g));
+        let (_, base) = verify_code_base(f);
+        assert_eq!(vb, vf);
+        let mut base = base.expect("f verified");
+        let (inc, t_inc) = min_time(|| verify_code_after(&mut base, f, g, &changed));
+        st.t_vf += t_vf;
+        st.t_base += t_base;
+        st.t_full += t_full;
+        st.t_inc += t_inc;
+        let is_same = same_cfg(f, g);
+        // Validation scenarios: the validated steps keep `g`'s base for the next validated step
+        // of the same function (`verify_code_advance`); any other step that changes the function
+        // breaks the chain (the next validated step verifies its input in full).
+        for sc in &mut self.chains {
+            if !sc.steps.contains(&name) {
+                continue;
+            }
+            sc.before += t_vf + t_full;
+            let hit = sc.last.as_ref().is_some_and(|l| l == f);
+            if hit {
+                sc.hits += 1;
+            } else {
+                sc.after += t_base;
+                sc.misses += 1;
+            }
+            sc.after += if is_same { t_inc } else { t_full };
+            sc.last = if full == VERIFY_OK { Some(g.clone()) } else { None };
+        }
+        assert_eq!(inc, full, "verify_code_after != verify_code in {} ({name})", self.module);
+        // An advanced base is exactly `g`'s.
+        let (_, b2) = verify_code_base(f);
+        let mut adv = b2.expect("f verified");
+        assert_eq!(verify_code_advance(&mut adv, f, g, &changed), full);
+        if full == VERIFY_OK {
+            let (_, fresh) = verify_code_base(g);
+            assert!(adv.same_as(&fresh.expect("g verified")), "advanced base != verify_code_base(g) in {} ({name})", self.module);
+        }
+        for (k, m) in mutants(g, st.pairs.wrapping_mul(0x9e37_79b9_7f4a_7c15)).iter().enumerate() {
+            st.mutants += 1;
+            let c = changed_blocks(f, m);
+            let got = no_panic_val(|| verify_code_after(&mut base, f, m, &c));
+            let want = verify_code(m);
+            if want != VERIFY_OK {
+                st.rejected += 1;
+            }
+            assert_eq!(got, want, "mutant {k} of {} ({name}): incremental != full", self.module);
+        }
+    }
+
+    /// Run `op` on `f`, feeding the pair to `vcheck` when measuring.
+    fn vstep(&mut self, name: &'static str, f: &mut SsaFunction, op: impl FnOnce(&mut SsaFunction)) {
+        if self.vstats.is_some() {
+            let before = f.clone();
+            op(f);
+            self.vcheck(name, &before, f);
+        } else {
+            op(f);
+        }
+    }
+
     fn check(&mut self, pass: usize, f: &SsaFunction, g: &SsaFunction, derive: Derive, complete: Check) {
+        if self.vstats.is_some() {
+            self.vcheck(PASSES[pass], f, g);
+            return;
+        }
         let cov = &mut self.tally[pass];
         cov.calls += 1;
         if f == g {
@@ -526,6 +676,10 @@ impl Ctx {
     }
 
     fn check_spec(&mut self, f: &SsaFunction, g: &SsaFunction, created: &[SsaFunction], first: u32) {
+        if self.vstats.is_some() {
+            self.vcheck("spec_loops", f, g);
+            return;
+        }
         let cov = &mut self.tally[7];
         cov.calls += 1;
         if created.is_empty() {
@@ -565,9 +719,11 @@ impl Ctx {
         let c = f.clone();
         rewrite::remove_unreachable(f);
         self.check(0, &c, f, derive::derive_remove_unreachable, check_remove_unreachable);
-        rewrite::dce(f);
-        rewrite::dce(f);
-        rewrite::schedule_coalesce_adjacent_arith(f);
+        self.vstep("dce", f, rewrite::dce);
+        self.vstep("dce", f, rewrite::dce);
+        self.vstep("schedule", f, |f| {
+            rewrite::schedule_coalesce_adjacent_arith(f);
+        });
     }
 }
 
@@ -642,7 +798,9 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
             let f0 = f.clone();
             spec::unroll_counted(f);
             ctx.check(6, &f0, f, derive::derive_unroll, check_unroll);
-            rewrite::remat_consts(f);
+            ctx.vstep("remat", f, |f| {
+                rewrite::remat_consts(f);
+            });
             ctx.cleanup(f);
         }
     }
@@ -657,18 +815,28 @@ fn replay(ctx: &mut Ctx, prog: &SsaProgram, w: &beamc_core::witness::ProgramWitn
 
 fn scalar_pre(ctx: &mut Ctx, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
     fx.reset_exec_one(p, i);
+    let f0 = p.functions[i].clone();
     fold::canon_cmps(p, i, fx);
     fold::local_fixpoint(p, i, fx);
     fold::fold_function(p, i, fx, false);
+    ctx.vcheck("fold", &f0, &p.functions[i]);
     ctx.cleanup(&mut p.functions[i]);
+    let f1 = p.functions[i].clone();
     st.sroa_phis += sroa::sroa_phis(p, i, fx);
+    ctx.vcheck("sroa_phis", &f1, &p.functions[i]);
+    let f2 = p.functions[i].clone();
     st.unboxed += unbox::unbox(p, i, fx);
+    ctx.vcheck("unbox", &f2, &p.functions[i]);
     ctx.cleanup(&mut p.functions[i]);
 }
 
 fn scalar_post(ctx: &mut Ctx, p: &mut SsaProgram, fx: &mut facts::Facts, i: usize, st: &mut OptStats) {
+    let f0 = p.functions[i].clone();
     fold::peephole(p, i, fx);
+    ctx.vcheck("peephole", &f0, &p.functions[i]);
+    let f1 = p.functions[i].clone();
     st.gvn_removed += gvn::gvn(p, i);
+    ctx.vcheck("gvn", &f1, &p.functions[i]);
     ctx.cleanup(&mut p.functions[i]);
     let f0 = p.functions[i].clone();
     st.licm_hoisted += licm::licm(p, i, fx);
@@ -679,13 +847,32 @@ fn scalar_post(ctx: &mut Ctx, p: &mut SsaProgram, fx: &mut facts::Facts, i: usiz
     ctx.check(5, &f1, &p.functions[i], derive::derive_sink, check_moves);
 }
 
+/// Tracked `.beam` files (`git ls-files`), or every `.beam` under the tree outside `target/`
+/// when it is not a git checkout (a synced copy).
 fn corpus(root: &Path) -> Vec<PathBuf> {
-    let out = std::process::Command::new("git")
-        .args(["ls-files", "*.beam"])
-        .current_dir(root)
-        .output()
-        .expect("git ls-files");
-    String::from_utf8(out.stdout).unwrap().lines().map(|l| root.join(l)).collect()
+    if let Ok(out) = std::process::Command::new("git").args(["ls-files", "*.beam"]).current_dir(root).output() {
+        if out.status.success() && !out.stdout.is_empty() {
+            return String::from_utf8(out.stdout).unwrap().lines().map(|l| root.join(l)).collect();
+        }
+    }
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name();
+            if p.is_dir() {
+                if name != "target" && name != ".git" && name != ".lake" {
+                    stack.push(p);
+                }
+            } else if p.extension().is_some_and(|x| x == "beam") {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 fn report(name: &str, c: &Cov) -> bool {
@@ -702,7 +889,7 @@ fn derived_hints_are_complete_on_the_repo_corpus() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let files = corpus(&root);
     assert!(files.len() >= 100, "corpus not found ({} files)", files.len());
-    let mut ctx = Ctx { tally: (0..PASSES.len()).map(|_| Cov::default()).collect(), module: String::new() };
+    let mut ctx = Ctx { chains: Vec::new(), tally: (0..PASSES.len()).map(|_| Cov::default()).collect(), module: String::new(), vstats: None };
     let mut modules = 0;
     for path in &files {
         let Ok(bytes) = std::fs::read(path) else { continue };
@@ -721,4 +908,106 @@ fn derived_hints_are_complete_on_the_repo_corpus() {
         assert!(ctx.tally[k].changed > 0, "{name} never changed a function: the replay does not exercise it");
     }
     assert!(ok, "incomplete derived hints");
+}
+
+/// Programs to replay: every tracked `.beam` alone, or (`P4_W1_LIST`, a file of paths
+/// relative to the repo root) one program of all the listed modules (the W1 bundle).
+fn programs(root: &Path) -> Vec<(String, SsaProgram, beamc_core::witness::ProgramWitness)> {
+    let mut out = Vec::new();
+    if let Ok(list) = std::env::var("P4_W1_LIST") {
+        let text = std::fs::read_to_string(&list).expect("W1 list");
+        let mut modules = Vec::new();
+        for l in text.split_whitespace() {
+            let bytes = std::fs::read(root.join(l)).expect("W1 module");
+            modules.push(decode_module(&bytes).expect("decode"));
+        }
+        let beam = BeamProgram { modules };
+        let ssa = lift_program(&beam).expect("lift");
+        let w = beamc_oracle::plan_program(&beam, &ssa);
+        out.push(("W1".to_string(), ssa, w));
+        return out;
+    }
+    for path in corpus(root) {
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let Ok(m) = decode_module(&bytes) else { continue };
+        let beam = BeamProgram { modules: vec![m] };
+        let Ok(ssa) = lift_program(&beam) else { continue };
+        let w = beamc_oracle::plan_program(&beam, &ssa);
+        out.push((path.strip_prefix(root).unwrap_or(&path).display().to_string(), ssa, w));
+    }
+    out
+}
+
+/// `verify_incr`: on every changed function of every optimizer step of the replay (and on 8
+/// mutants of each output), `verify_code_after(verify_code_base(f), f, g, changed)` returns
+/// exactly `verify_code(g)`. Prints single-thread timings per step.
+#[test]
+fn incremental_verify_matches_full_verify_on_the_corpus() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let chain = |label, steps| Chain { label, steps, last: None, before: 0, after: 0, hits: 0, misses: 0 };
+    let mut ctx = Ctx {
+        chains: vec![
+            chain("v0 (schedule + remat)", &["schedule", "remat"][..]),
+            chain("B1 (+ gvn / dce / peephole / fold)", &["schedule", "remat", "gvn", "dce", "peephole", "fold"][..]),
+        ],
+        tally: (0..PASSES.len()).map(|_| Cov::default()).collect(),
+        module: String::new(),
+        vstats: Some(Default::default()),
+    };
+    let progs = programs(&root);
+    assert!(!progs.is_empty());
+    for (name, ssa, w) in &progs {
+        ctx.module = name.clone();
+        replay(&mut ctx, ssa, w);
+    }
+    let vs = ctx.vstats.take().unwrap();
+    let us = |n: u128| n as f64 / 1000.0;
+    let (mut a, mut b, mut c, mut d, mut pairs, mut same) = (0u128, 0u128, 0u128, 0u128, 0u64, 0u64);
+    let (mut muts, mut rej) = (0u64, 0u64);
+    eprintln!("step: pairs (same-CFG) mutants changed/blocks | verify_code(f) / base(f) / verify_code(g) / after (us)");
+    for (k, st) in &vs {
+        eprintln!(
+            "{k}: {} ({}) {} {}/{} | {:.0} / {:.0} / {:.0} / {:.0}",
+            st.pairs,
+            st.same_cfg,
+            st.mutants,
+            st.changed,
+            st.blocks,
+            us(st.t_vf),
+            us(st.t_base),
+            us(st.t_full),
+            us(st.t_inc)
+        );
+        a += st.t_vf;
+        b += st.t_base;
+        c += st.t_full;
+        d += st.t_inc;
+        pairs += st.pairs;
+        same += st.same_cfg;
+        muts += st.mutants;
+        rej += st.rejected;
+    }
+    eprintln!(
+        "TOTAL {} programs, {pairs} pairs ({same} same-CFG): verify_code(f) {:.0} us, base(f) {:.0} us, verify_code(g) {:.0} us, after {:.0} us (after/full {:.3}, base/verify_code(f) {:.3})",
+        progs.len(),
+        us(a),
+        us(b),
+        us(c),
+        us(d),
+        d as f64 / c as f64,
+        b as f64 / a as f64
+    );
+    eprintln!("mutants {muts}, of which verify_code rejects {rej}: incremental == full on all");
+    for sc in &ctx.chains {
+        eprintln!(
+            "CHAIN {}: verify f+g {:.0} us -> base/advance {:.0} us ({:.3}); chain hits {} misses {}",
+            sc.label,
+            us(sc.before),
+            us(sc.after),
+            sc.after as f64 / sc.before.max(1) as f64,
+            sc.hits,
+            sc.misses
+        );
+    }
+    assert!(pairs > 0);
 }

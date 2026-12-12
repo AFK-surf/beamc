@@ -36,6 +36,7 @@ mod lift;
 pub(crate) mod program;
 pub use program::{lift_finish, lift_planned, lift_prepare, rebase_literals, LiftPlan};
 pub mod verify;
+pub mod verify_incr;
 
 use crate::beam::BeamProgram;
 use crate::CompileError;
