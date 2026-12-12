@@ -256,4 +256,109 @@ theorem ensure_least_test {state next : FnLift} {input : LiftInput} {commands : 
   rw [usize_add_val cursorRun, usize_add_val widthRun]
   rfl
 
+/-- **`ensure_exactly` with a small size.** The lifter emits the test `BsEnsureExactly size` on the
+context and moves the cursor past the command's operand. -/
+theorem ensure_exactly_test {state next : FnLift} {input : LiftInput} {commands : Slice beam.BeamArg}
+    {k k' : Usize} {ctx : ssa.ValId} {fail : U32} {idx : Usize} {i : U32} {w : U64}
+    (tagAt : commands.val[k.val]? = some (.Atom i))
+    (named : input.m.atoms.val[i.val]? = some "ensure_exactly")
+    (sizeAt : commands.val[k.val + 1]? = some (.Unsigned w))
+    (run : FnLift.lift_bs_match_command state input commands k ctx fail idx = ok (.Ok k', next)) :
+    FnLift.test state input (.BsEnsureExactly w) (oneValue ctx) fail idx = ok (.Ok (), next) ∧
+      k'.val = k.val + 2 := by
+  rw [run_command_eq] at run
+  unfold runCommand at run
+  rw [slice_read tagAt, bind_ok] at run
+  obtain ⟨len, ready, lenRun, run⟩ := lift_continue_success run
+  rw [checkedStep, cmd_len_exactly named, bind_ok] at lenRun
+  obtain ⟨lenEq, rfl⟩ := Prod.mk.inj (Result.ok_injective lenRun)
+  cases lenEq
+  obtain ⟨limit, limitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  by_cases truncated : limit ≥ commands.len
+  · rw [if_pos truncated] at run
+    obtain ⟨_, _, bad⟩ := (bind_eq_ok _ _ _).mp run
+    cases (Prod.mk.inj (Result.ok_injective bad)).1
+  rw [if_neg truncated] at run
+  obtain ⟨_, eq, spelled⟩ := deref_small (s := "ensure_exactly") (by decide +kernel)
+  rw [atom_name_atom named, eq, bind_ok, kind_ensure_exactly spelled, bind_ok] at run
+  simp only [commandAction, runEnsure] at run
+  obtain ⟨sizeArg, sizeRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sizeSlot, sizeSlotVal, sizeRead⟩ := offset_read sizeRun
+  have sizeSlotEq : sizeSlot.val = k.val + 1 := by rw [sizeSlotVal]; rfl
+  rw [sizeSlotEq, sizeAt] at sizeRead
+  cases sizeRead
+  simp only [Bool.false_eq_true, ↓reduceIte, ensureBits] at run
+  rw [show BeamcCore.Lift.ssa.lift.unsigned_overflow (.Unsigned w) = ok false from rfl, bind_ok] at run
+  simp only [Bool.false_eq_true, ↓reduceIte] at run
+  obtain ⟨bits, ready, bitsStep, run⟩ := lift_continue_success run
+  simp only [checkedStep, FnLift.uarg, bind_ok] at bitsStep
+  obtain ⟨bitsEq, rfl⟩ := Prod.mk.inj (Result.ok_injective bitsStep)
+  cases bitsEq
+  obtain ⟨_, after, testRun, run⟩ := lift_continue_success run
+  unfold advanceCommand at run
+  obtain ⟨width, widthRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cursor, cursorRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  cases sameCursor
+  refine ⟨testRun, ?_⟩
+  rw [usize_add_val cursorRun, usize_add_val widthRun]
+  rfl
+
+/-- **`=:=` of at most 64 bits.** The lifter emits the test `BsEqual bits value` on the context and
+moves the cursor past the command's three operands. -/
+theorem equal_test {state next : FnLift} {input : LiftInput} {commands : Slice beam.BeamArg}
+    {k k' : Usize} {ctx : ssa.ValId} {fail : U32} {idx : Usize} {i : U32} {w v : U64}
+    (tagAt : commands.val[k.val]? = some (.Atom i))
+    (named : input.m.atoms.val[i.val]? = some "=:=")
+    (bitsAt : commands.val[k.val + 2]? = some (.Unsigned w))
+    (valueAt : commands.val[k.val + 3]? = some (.Unsigned v)) (small : w.val ≤ 64)
+    (run : FnLift.lift_bs_match_command state input commands k ctx fail idx = ok (.Ok k', next)) :
+    FnLift.test state input (.BsEqual (UScalar.cast .U32 w) v) (oneValue ctx) fail idx =
+      ok (.Ok (), next) ∧ k'.val = k.val + 4 := by
+  rw [run_command_eq] at run
+  unfold runCommand at run
+  rw [slice_read tagAt, bind_ok] at run
+  obtain ⟨len, ready, lenRun, run⟩ := lift_continue_success run
+  rw [checkedStep, cmd_len_equal named, bind_ok] at lenRun
+  obtain ⟨lenEq, rfl⟩ := Prod.mk.inj (Result.ok_injective lenRun)
+  cases lenEq
+  obtain ⟨limit, limitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  by_cases truncated : limit ≥ commands.len
+  · rw [if_pos truncated] at run
+    obtain ⟨_, _, bad⟩ := (bind_eq_ok _ _ _).mp run
+    cases (Prod.mk.inj (Result.ok_injective bad)).1
+  rw [if_neg truncated] at run
+  obtain ⟨_, eq, spelled⟩ := deref_small (s := "=:=") (by decide +kernel)
+  rw [atom_name_atom named, eq, bind_ok, kind_equal spelled, bind_ok] at run
+  simp only [commandAction, runEqual] at run
+  obtain ⟨bitsArg, bitsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨bitsSlot, bitsSlotVal, bitsRead⟩ := offset_read bitsRun
+  have bitsSlotEq : bitsSlot.val = k.val + 2 := by rw [bitsSlotVal]; rfl
+  rw [bitsSlotEq, bitsAt] at bitsRead
+  cases bitsRead
+  obtain ⟨bits, ready, bitsStep, run⟩ := lift_continue_success run
+  simp only [checkedStep, FnLift.uarg, bind_ok] at bitsStep
+  obtain ⟨bitsEq, rfl⟩ := Prod.mk.inj (Result.ok_injective bitsStep)
+  cases bitsEq
+  have narrow : ¬ w > 64#u64 := by scalar_tac
+  rw [if_neg narrow] at run
+  obtain ⟨valueArg, valueRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨valueSlot, valueSlotVal, valueRead⟩ := offset_read valueRun
+  have valueSlotEq : valueSlot.val = k.val + 3 := by rw [valueSlotVal]; rfl
+  rw [valueSlotEq, valueAt] at valueRead
+  cases valueRead
+  obtain ⟨value, ready, valueStep, run⟩ := lift_continue_success run
+  simp only [checkedStep, FnLift.uarg, bind_ok] at valueStep
+  obtain ⟨valueEq, rfl⟩ := Prod.mk.inj (Result.ok_injective valueStep)
+  cases valueEq
+  obtain ⟨_, after, testRun, run⟩ := lift_continue_success run
+  unfold advanceCommand at run
+  obtain ⟨width, widthRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨cursor, cursorRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨sameCursor, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  cases sameCursor
+  refine ⟨testRun, ?_⟩
+  rw [usize_add_val cursorRun, usize_add_val widthRun]
+  rfl
+
 end BeamcProofs.Sim.BeamToSsa.LiftLiteral
