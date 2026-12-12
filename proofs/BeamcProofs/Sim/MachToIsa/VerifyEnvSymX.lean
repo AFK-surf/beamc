@@ -7,6 +7,7 @@ rejects `XRet` (lowering never materializes `beamc_xret`), so a non-literal `Lea
 validator accepts is an x-entry.
 -/
 import BeamcProofs.Sim.MachToIsa.VerifyLocalEnvX86
+import BeamcProofs.Sim.MachToIsa.VerifySiteFuncX86
 import BeamcProofs.Top.NativeEncodedIn
 
 open Aeneas Aeneas.Std Result ControlFlow
@@ -248,7 +249,53 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     ∃ (g : Std.U32) (cf : encode.CompiledFunc) (q : Std.U32), sym = .XEntry g ∧
       out.funcs.val[g.val]? = some cf ∧ cf.xentry.val ≠ 0 ∧ q.val = pc.val + p.val ∧
       encode.verify.x86_target out.text q = ok (some cf.xentry) := by
-  sorry
+  unfold encode.verify.check_field encode.verify.field_sym at h
+  obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+  have vq := uadd_val hq
+  cases sym with
+  | Literal n =>
+    simp only [bind_ok, ite_true] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+  | XRet =>
+    simp only [bind_ok, ite_true] at h
+    obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+  | XEntry g =>
+    simp only [bind_ok, lift] at h
+    obtain ⟨⟨out1, t⟩, ht, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i1, hi1, ht⟩ := (bind_eq_ok _ _ _).mp ht
+    cases Result.ok_injective ht
+    have hg : (UScalar.cast .Usize g).val = g.val := by simp; scalar_tac
+    split at hi1
+    · rename_i hlt
+      have hlt' : g.val < out.funcs.val.length := by
+        have : (UScalar.cast .Usize g).val < (alloc.vec.Vec.len out.funcs).val := hlt
+        simpa [hg] using this
+      have hcf : out.funcs.val[g.val]? = some out.funcs.val[g.val] := List.getElem?_eq_getElem hlt'
+      rw [vec_index_at _ _ _ (by rw [hg]; exact hcf), bind_ok] at hi1
+      split at hi1
+      · rename_i hne
+        cases Result.ok_injective hi1
+        have hne' : out.funcs.val[g.val].xentry ≠ core.num.U32.MAX ∨ True := Or.inr trivial
+        split at h
+        · rename_i hmax
+          obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+        · obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases b
+          · have ho' := VerifyLocalX86.opt_u32_ne_false hb
+            subst ho'
+            refine ⟨g, out.funcs.val[g.val], q, rfl, hcf, ?_, vq, ho⟩
+            intro h0
+            apply hne
+            exact UScalar.eq_of_val_eq (by simpa using h0)
+          · simp only [ite_true] at h
+            obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+      · cases Result.ok_injective hi1
+        simp only [ite_true] at h
+        obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+    · cases Result.ok_injective hi1
+      simp only [ite_true] at h
+      obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
 
 /-- **A non-literal `LeaSym` on x86-64 at the validator's step address**: an x-entry `g`; the
 bytes there are `lea dst, [rip + disp]` and `disp` targets `g`'s `xentry`. -/
