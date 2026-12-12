@@ -128,7 +128,7 @@ theorem X86BytesAt.lt_length {code : List Std.U8} {pc : Nat} {b : Std.U8} {bs : 
 
 /-- The relation after a step of the entry activation that may move SP inside the stack. -/
 theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
-    {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x) (frames : ms.frames = [])
+    {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x)
     (matched : X86Match (opAddrOf prog ms.func) m' x')
     (keep : ∀ r, r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
     (lo : ms.stackLo.toNat ≤ (m'.regs 4).toNat) (hi : (m'.regs 4).toNat ≤ ms.stackTop.toNat)
@@ -137,8 +137,8 @@ theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' :
     IsaMachEvRelX86 mabi prog { ms with m := m' } x' := by
   have heap : m'.regs 13 = ms.m.regs 13 := keep 13 (Or.inl rfl)
   have ctx : m'.regs 15 = ms.m.regs 15 := keep 15 (Or.inr rfl)
-  obtain ⟨_, hctx, -, -, sepOld, -⟩ := rel
-  refine ⟨matched, ?_, lo, hi, ?_, ?_⟩
+  obtain ⟨_, hctx, -, -, sepOld⟩ := rel
+  refine ⟨matched, ?_, lo, hi, ?_⟩
   · show m'.regs 15 = _; rw [ctx]; exact hctx
   · have hw : ctxWord mabi { ms with m := m' } .heapLimit = ctxWord mabi ms .heapLimit := heapLimit
     unfold Separated at sepOld ⊢
@@ -146,21 +146,19 @@ theorem IsaMachEvRelX86.moveSp {mabi : Abi} {prog : Prog} {ms : State W} {x x' :
     refine ⟨?_, sepOld.2.1, sepOld.2.2⟩
     show (m'.regs 13).toNat ≤ (ctxWord mabi ms .heapLimit).toNat
     rw [heap]; exact sepOld.1
-  · intro fr member
-    simp [frames] at member
 
 /-- **The relation after a step that keeps the frame**: a new Mach state `m'` matched at the
 same function's op addresses, SP / heap / `ctx` registers and the `ctx` heap limit unchanged, no
 ghost frame. -/
 theorem IsaMachEvRelX86.keep {mabi : Abi} {prog : Prog} {ms : State W} {x x' : X86St}
-    {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x) (frames : ms.frames = [])
+    {m' : MState} (rel : IsaMachEvRelX86 mabi prog ms x)
     (matched : X86Match (opAddrOf prog ms.func) m' x')
     (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
     (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit))) :
     IsaMachEvRelX86 mabi prog { ms with m := m' } x' := by
   have sp : m'.regs 4 = ms.m.regs 4 := keep 4 (Or.inl rfl)
-  exact rel.moveSp frames matched (fun r h => keep r (Or.inr h)) (by rw [sp]; exact rel.stackLo)
+  exact rel.moveSp matched (fun r h => keep r (Or.inr h)) (by rw [sp]; exact rel.stackLo)
     (by rw [sp]; exact rel.stackTop) heapLimit
 
 /-- **The boot SP of the entry activation** (`frames = []`): `bootSp`, inside the stack and at least
@@ -442,7 +440,7 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
   obtain ⟨y, run, matched, edge⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
     (tbl := tbl) (runtime := runtime) running fn layout owned rel.match_ mstep heapLimit
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, frames, rel.keep frames matched keep heapLimit, top', facts', start'⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, frames, rel.keep matched keep heapLimit, top', facts', start'⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
   · exact Or.inr ⟨block, edge⟩
   · exact Or.inl ⟨n, ⟨u, world⟩, exit_of_quiet (runtime := runtime)
@@ -591,7 +589,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
     · exact Or.inl rfl
     · exact Or.inr (by simp [MState.adv, pc₁])
   have rel₁ : IsaMachEvRelX86 mabi prog ms₁ mid :=
-    rel.keep frames match₁ (by
+    rel.keep match₁ (by
       rintro r (rfl | rfl | rfl) <;> simp [MState.alu, MState.adv, MState.setFlags, MState.set])
       (by simp [MState.alu, MState.adv, MState.setFlags, MState.set])
   obtain ⟨y₂, run₂, match₂, edge₂⟩ := x86_local_machEv (s := ms₁) (arch := Arch.x86) (abi := mabi)
@@ -642,7 +640,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
   obtain ⟨e₃, det₁⟩ := RunWithin.first run₂ y₂ne st₂ tOut
   rw [e₃] at match₂
   have rel₂ : IsaMachEvRelX86 mabi prog { ms₁ with m := m₂ } t :=
-    rel₁.keep frames match₂ (fun _ _ => by rcases m₂eq with rfl | rfl <;> rfl)
+    rel₁.keep match₂ (fun _ _ => by rcases m₂eq with rfl | rfl <;> rfl)
       (by rcases m₂eq with rfl | rfl <;> rfl)
   have block : X86Block code mabi prog ret dep start ⟨t, world⟩ { ms₁ with m := m₂ } [] :=
     ⟨rfl, Or.inl ⟨running, pending, frames, rel₂, top.keep

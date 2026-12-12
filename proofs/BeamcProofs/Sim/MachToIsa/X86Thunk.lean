@@ -328,8 +328,7 @@ theorem yield_tail
         stackTop := by
           show (v.cpu.r 4).toNat ≤ ms.stackTop.toNat
           rw [sp₂]; exact stackTop
-        sep := sem.sep sep₁
-        ret := fun fr member => by simp [ms₂, ms₁, frames] at member }
+        sep := sem.sep sep₁ }
     have top₂ : TopRet mabi dep prog ms₂ := by
       obtain ⟨b, lo, hi, hsp⟩ := top
       refine ⟨b, lo, hi, ?_⟩

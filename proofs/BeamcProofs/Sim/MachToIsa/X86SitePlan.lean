@@ -141,7 +141,7 @@ theorem cmpTest_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     exact h
   have matched : X86Match (opAddrOf prog ms.func) (cmpRIM ms.m 0#u8 imm) y :=
     ⟨by simp only [y, X86St.adv, MState.adv, MState.setFlags]; rw [hnext]; rfl, regs⟩
-  have rel' := rel.keep frames matched (fun _ _ => rfl) rfl
+  have rel' := rel.keep matched (fun _ _ => rfl) rfl
   have top' : TopRet mabi dep prog { ms with m := cmpRIM ms.m 0#u8 imm } :=
     top.keep rfl rfl (by simp only [MState.adv, MState.setFlags]; exact depth)
   have facts' : TopFacts dep prog { ms with m := cmpRIM ms.m 0#u8 imm } :=

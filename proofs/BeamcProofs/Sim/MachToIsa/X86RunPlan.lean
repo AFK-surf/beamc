@@ -152,7 +152,7 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       ((t.cpu.alu .Sub 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 236#u8 frame.val).length) :=
     IsaMachEvRelX86.moveSp (ms := { ms with entered := true })
       { match_ := rel.match_, ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop,
-        sep := rel.sep, ret := rel.ret } frames
+        sep := rel.sep }
       ⟨by simp [X86St.adv, X86St.alu, X86St.write, m', rspMState, next, rel.match_.1],
         rspMState_regsRel rel.match_.2 .Sub _ _⟩
       (fun r hr => by rcases hr with rfl | rfl <;> simp [m', rspMState])
@@ -214,7 +214,7 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     simp [m', rspMState, aluVal, hsp]
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m' }
       ((t.cpu.alu .Add 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 196#u8 frame.val).length) :=
-    IsaMachEvRelX86.moveSp rel frames
+    IsaMachEvRelX86.moveSp rel
       ⟨by simp [X86St.adv, X86St.alu, X86St.write, m', rspMState, next, rel.match_.1],
         rspMState_regsRel rel.match_.2 .Add _ _⟩
       (fun r hr => by rcases hr with rfl | rfl <;> simp [m', rspMState])
@@ -313,8 +313,7 @@ theorem tailInd_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     MachEvStep.tailInd running hop hfun hlt (x86TailState_post ms.m (prog.consts f))
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', func := f, entered := false } x₂ :=
     { match_ := ⟨rfl, x86TailState_rel (s := x) regs _ _⟩
-      ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop, sep := rel.sep
-      ret := fun fr member => by simp [frames] at member }
+      ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop, sep := rel.sep }
   have top' : TopRet mabi dep prog { ms with m := m', func := f, entered := false } :=
     ⟨b, lo, hi, by
       show ms.m.regs 4 = if dep f 0 then _ else _
@@ -474,7 +473,7 @@ theorem runningPlan_of {inv : State W → Prop}
       have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := ms.m.adv } :=
         MachEvStep.localOp running hf (MachStep.label hop) (.of_mem rfl)
       have rel' : IsaMachEvRelX86 mabi prog { ms with m := ms.m.adv } t.cpu :=
-        rel.keep frames ⟨by rw [rel.match_.1]; exact (labelAddr _ _ _ hl).symm, rel.match_.2⟩
+        rel.keep ⟨by rw [rel.match_.1]; exact (labelAddr _ _ _ hl).symm, rel.match_.2⟩
           (fun _ _ => rfl) rfl
       have top' : TopRet mabi dep prog { ms with m := ms.m.adv } :=
         top.keep rfl rfl (labelDep _ _ _ hl)

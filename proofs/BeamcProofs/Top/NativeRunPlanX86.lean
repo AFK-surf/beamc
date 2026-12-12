@@ -166,7 +166,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m', entered := true } y :=
     IsaMachEvRelX86.moveSp (ms := { ms with entered := true })
       { match_ := rel.match_, ctx := rel.ctx, stackLo := rel.stackLo, stackTop := rel.stackTop,
-        sep := rel.sep, ret := rel.ret } frames
+        sep := rel.sep }
       ⟨by show y.pc = opAddrOf prog ms.func m'.pc; rw [hpc', next, pcy, rel.match_.1], regsRel⟩
       (fun r hr => post'.2.1 r (by rcases hr with rfl | rfl <;> simp [Arch.x86]))
       (by dsimp only; rw [sp', hsub]; rw [hsp] at room; omega)
@@ -246,7 +246,7 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
     have := mem_savedCsrs h
     rcases hr with rfl | rfl <;> simp [Arch.x86] at this
   have rel' : IsaMachEvRelX86 mabi prog { ms with m := m' } y :=
-    IsaMachEvRelX86.moveSp rel frames
+    IsaMachEvRelX86.moveSp rel
       ⟨by show y.pc = opAddrOf prog ms.func m'.pc; rw [hpc', next, pcy, rel.match_.1], regsRel⟩
       (fun r hr => post'.2.2.2.1 r (by rcases hr with rfl | rfl <;> simp [Arch.x86]) (notCsr r hr)
         (fun lr slot h => by simp [Arch.x86] at h))
