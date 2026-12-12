@@ -94,4 +94,97 @@ theorem instr_calls {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} 
     (by intro _ _ _ _ _ e; cases e) (by intro _ _ _ _ _ e; cases e)
     (by intro _ _ _ _ e; cases e) (by intro _ _ _ _ _ _ e; cases e)) hx).elim
 
+/-- **The targets of a lowered terminator** (other than a select): block starts, and link
+entries for direct tail calls. -/
+theorem termExt_row {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {control : ssa.SsaTerm} {t : Term} (h : termExt f base entry control link = some t) (pc : Nat) :
+    (∀ x ∈ termTargets pc t, BlockStart f base x) ∧
+      ∀ x ∈ termCalls t, CalleeEntry link f.mod_atom.val x := by
+  have nothing : (∀ x ∈ ([] : List Nat), BlockStart f base x) := fun _ h => by cases h
+  cases control
+  case Return vs =>
+    simp only [termExt, term, Option.some.injEq] at h
+    subst h
+    exact ⟨fun _ h => by simp [termTargets] at h, fun _ h => by simp [termCalls] at h⟩
+  case Jump dst args =>
+    simp only [termExt, term, Option.bind_eq_bind] at h
+    obtain ⟨d, hd, h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [Option.pure_def, Option.some.injEq] at h
+    subst h
+    obtain ⟨blk, hb, hpc⟩ := edge_in_func hd
+    refine ⟨fun x hx => ?_, fun _ h => by simp [termCalls] at h⟩
+    simp only [termTargets, List.mem_cons, List.not_mem_nil, or_false, or_self] at hx
+    exact ⟨_, blk, hb, hx.trans hpc⟩
+  case Branch c yes ys no ns =>
+    simp only [termExt, term, Option.bind_eq_bind] at h
+    obtain ⟨y, hy, h⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨n, hn, h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [Option.pure_def, Option.some.injEq] at h
+    subst h
+    obtain ⟨by_, hby, hpy⟩ := edge_in_func hy
+    obtain ⟨bn, hbn, hpn⟩ := edge_in_func hn
+    refine ⟨fun x hx => ?_, fun _ h => by simp [termCalls] at h⟩
+    simp only [termTargets, List.mem_cons, List.not_mem_nil, or_false] at hx
+    rcases hx with hx | hx
+    · exact ⟨_, by_, hby, hx.trans hpy⟩
+    · exact ⟨_, bn, hbn, hx.trans hpn⟩
+  case TailCallDirect callee args =>
+    simp only [termExt, term] at h
+    split at h
+    · rcases CoreToFullSsa.directCall_relocate_entry_info h h
+          (Rel := fun c sp _ _ => CalleeEntry link c sp)
+          (fun cid fS pcS found => ⟨fS, pcS, found, rfl, rfl, rfl, rfl, rfl,
+            fun hm => ⟨cid, fS, found, hm⟩⟩)
+          (fun _ _ _ => rfl) with ⟨sp, _, reps, shape, -, rel⟩ | ⟨mi, ni, shape, -⟩
+      · cases reps with
+        | none =>
+          simp only at shape
+          rw [shape]
+          refine ⟨fun x hx => by simp [termTargets, modeNext] at hx, fun x hx => ?_⟩
+          simp only [termCalls, List.mem_cons, List.not_mem_nil, or_false] at hx
+          rw [hx]
+          exact rel
+        | some r =>
+          simp only at shape
+          rw [shape]
+          refine ⟨fun x hx => by simp [termTargets, modeNext] at hx, fun x hx => ?_⟩
+          simp only [termCalls, List.mem_cons, List.not_mem_nil, or_false] at hx
+          rw [hx]
+          exact rel
+      · rw [shape]
+        exact ⟨fun x hx => by simp [termTargets, modeNext] at hx,
+          fun x hx => by simp [termCalls] at hx⟩
+    · simp at h
+  case Raise tag reason =>
+    simp only [termExt, Option.bind_eq_bind] at h
+    obtain ⟨cls, -, h⟩ := Option.bind_eq_some_iff.mp h
+    simp only [Option.pure_def, Option.some.injEq] at h
+    subst h
+    exact ⟨fun _ h => by simp [termTargets] at h, fun _ h => by simp [termCalls] at h⟩
+  case Unreachable =>
+    simp only [termExt, term, Option.some.injEq] at h
+    subst h
+    exact ⟨fun _ h => by simp [termTargets] at h, fun _ h => by simp [termCalls] at h⟩
+  all_goals first
+    | (simp [termExt, term] at h; done)
+    | (simp only [termExt, term, Option.some.injEq] at h
+       subst h
+       exact ⟨fun _ h => by simp [termTargets, modeNext] at h,
+         fun _ h => by simp [termCalls] at h⟩)
+
+theorem mapM_some_mem {α β : Type} {g : α → Option β} :
+    ∀ {l : List α} {out : List β}, l.mapM g = some out → ∀ y ∈ out, ∃ x ∈ l, g x = some y
+  | [], out, h, y, hy => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    cases hy
+  | a :: l, out, h, y, hy => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨b, hb, bs, hbs, rfl⟩ := h
+    rcases List.mem_cons.mp hy with rfl | later
+    · exact ⟨a, List.mem_cons_self, hb⟩
+    · obtain ⟨x, mem, hx⟩ := mapM_some_mem hbs y later
+      exact ⟨x, List.mem_cons_of_mem _ mem, hx⟩
+
 end BeamcProofs.Opt.Extracted.CoreToFullSsa
