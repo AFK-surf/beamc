@@ -684,4 +684,52 @@ theorem relocPc_beyond {l l' : List ssa.SsaFunction} (paired : List.Forall₂ Sa
     rw [if_neg notHere]
     exact ih beyond
 
+theorem forall₂_zip {α β : Type} {R : α → β → Prop} :
+    ∀ {A : List α} {B : List β}, List.Forall₂ R A B → ∀ {x}, x ∈ A → ∃ y, (x, y) ∈ A.zip B ∧ R x y
+  | [], [], .nil, _, h => by cases h
+  | a :: aa, b :: bb, .cons hab rest, x, h => by
+    rcases List.mem_cons.mp h with rfl | later
+    · exact ⟨b, by simp, hab⟩
+    · obtain ⟨y, mem, r⟩ := forall₂_zip rest later
+      exact ⟨y, by simp [mem], r⟩
+
+/-- **The owner of a target PC**: the id of the optimized function whose interval holds it, or
+the number of functions (no function) past every interval. -/
+def certOwner (input optimized : ssa.SsaProgram) (pt : BeamcProofs.Spec.FullMachine.Point) : Nat :=
+  (ownerIn (moduleLayout optimized pt.modAtom) pt.pc).getD optimized.functions.val.length
+
+/-- A PC inside an input function maps into its counterpart's interval, which owns it. -/
+theorem certOwner_inside {input optimized : ssa.SsaProgram}
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length)
+    {m p : Nat} {x y : ssa.SsaFunction × Nat} (pair : PlacedPair input optimized m x y)
+    (low : x.2 ≤ p) (high : p < fend x) :
+    certOwner input optimized ⟨m, certLayout input optimized m p⟩ = y.1.id.val := by
+  have yMem : y ∈ moduleLayout optimized m := (List.of_mem_zip pair).2
+  have yGrows : y.2 < fend y := blockPc_pos
+    (nonempty' _ (List.mem_filter.mp (place_origin (start := 0) yMem)).1) le_rfl
+  rw [certLayout_place paired pair low high]
+  unfold certOwner
+  obtain ⟨l, l', -, -, -, ho⟩ := located paired m
+  dsimp only
+  rw [ho] at yMem ⊢
+  rw [ownerIn_place yMem (by omega) (by omega)]
+  rfl
+
+/-- A PC past every input function of its module maps past every output function. -/
+theorem certOwner_beyond {input optimized : ssa.SsaProgram}
+    (paired : List.Forall₂ SameFunctionHeader input.functions.val optimized.functions.val)
+    {m p : Nat} (beyond : ∀ x ∈ moduleLayout input m, ¬ (x.2 ≤ p ∧ p < fend x)) :
+    certOwner input optimized ⟨m, certLayout input optimized m p⟩ = optimized.functions.val.length := by
+  obtain ⟨l, l', pl, -, hi, ho⟩ := located paired m
+  rw [hi] at beyond
+  have past : pend l 0 ≤ p := by
+    rcases place_cover (l := l) (s := 0) (p := p) (Nat.zero_le _) with ⟨x, mem, hx⟩ | h
+    · exact (beyond x mem hx).elim
+    · exact h
+  unfold certOwner certLayout
+  dsimp only
+  rw [hi, ho, ownerIn_beyond (relocPc_beyond pl past)]
+  rfl
+
 end BeamcProofs.RouteB.Checker.Placement
