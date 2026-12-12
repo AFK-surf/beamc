@@ -1,0 +1,1051 @@
+import Batteries.Tactic.OpenPrivate
+import BeamcProofs.Top.LiftPrimDispatchSites
+import BeamcProofs.Top.LiftHopF0Lowered
+import BeamcProofs.Sim.BeamToSsa.LiftClosedRows
+import BeamcProofs.Sim.BeamToSsa.LiftLinkedSites
+import BeamcProofs.Sim.BeamToSsa.LiftCall
+import BeamcProofs.Top.LiftHopF0Fetch
+
+/-! Narrow first closure (F0 opcode allowlist), C3's sites: `move` (64), `return` (19) and
+`call_ext_only` (78) at a frame placement, as `LiftMixed.LocalStepSite`s built from the production
+dispatch. -/
+
+set_option maxHeartbeats 800000
+
+namespace BeamcProofs.Top.LiftF0Sites
+
+open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
+open BeamcProofs.Opt.Extracted
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.BeamToSsa.LiftMixed
+open BeamcProofs.Sim.BeamToSsa.LiftFrame (RegistersAgree RegistersSized Register)
+open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
+
+variable {World : Type}
+
+open private return_lift_parts from BeamcProofs.Sim.BeamToSsa.LiftLiteral
+open private tailTerm from BeamcProofs.Sim.BeamToSsa.LiftCall
+open private directCall from BeamcProofs.Opt.Extracted.CoreToFullSsa
+
+
+/-- A successful `move` (64) dispatch: read the source operand, write its id to the destination,
+no bytecode skipped. -/
+theorem move_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+    {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 64#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ ∃ src dst value readState,
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args 0#usize = ok src ∧
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args 1#usize = ok dst ∧
+      FnLift.read state input src index = ok (.Ok value, readState) ∧
+      FnLift.write readState input dst value index = ok (.Ok (), after) := by
+  have indexed := LiftRegisters.indexed_of_getElem? input.m.code index ins found
+  rw [FnLift.lift_instr, indexed, bind_ok, opcode] at run
+  change (do
+    let source ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+      ins.args 0#usize
+    let (readResult, readState) ← FnLift.read state input source index
+    let readFlow ← core.result.Result.Insts.CoreOpsTry.branch readResult
+    match readFlow with
+    | .Continue value =>
+      let destination ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args 1#usize
+      let (writeResult, writeState) ← FnLift.write readState input destination value index
+      let writeFlow ← core.result.Result.Insts.CoreOpsTry.branch writeResult
+      match writeFlow with
+      | .Continue _ => ok (core.result.Result.Ok 0#usize, writeState)
+      | .Break residual =>
+        let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Usize (core.convert.FromSame _) residual
+        ok (err, writeState)
+    | .Break residual =>
+      let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Usize (core.convert.FromSame _) residual
+      ok (err, readState)) = _ at run
+  obtain ⟨src, srcAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨readResult, readState⟩, read, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases readResult with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok value =>
+    change Std.bind (core.result.Result.Insts.CoreOpsTry.branch
+      (core.result.Result.Ok (E := beamc_core.CompileError) value)) _ = _ at run
+    rw [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨dst, dstAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨writeResult, written⟩, write, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases writeResult with
+    | Err err =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok unit =>
+      cases unit
+      simp [core.result.Result.Insts.CoreOpsTry.branch] at run
+      obtain ⟨skipEq, rfl⟩ := run
+      exact ⟨skipEq.symm, src, dst, value, readState, srcAt, dstAt, read, write⟩
+
+/-- Reading an X register succeeds only on a bound register and emits nothing. -/
+theorem read_x {state readState : FnLift} {input : LiftInput} {index : Usize} {r : U32}
+    {value : ssa.ValId}
+    (run : FnLift.read state input (.XReg r) index = ok (.Ok value, readState)) :
+    readState = state ∧ state.regs.val[r.val]? = some (some value) := by
+  unfold FnLift.read at run
+  simp only [FnLift.rid, bind_ok] at run
+  obtain ⟨result, valued, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+  exact ⟨rfl, LiftReadPrefix.reg_val_binding valued⟩
+
+/-- **`move` from an X register (narrow site).** The production dispatch binds `dst` to the
+source register's id, and the source copies the register: a register-only step
+(`RegisterStepSite.move`). -/
+theorem move_register_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {ins : beam.BeamInstr} {r : U32} {dst : Register} {value : FullVal} {skip stop : Usize}
+    {after : FnLift}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 64#u16)
+    (operands : ins.args.val = [.XReg r, dst.operand])
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (sourceAt : source.fetch s.frame.point =
+      some (.reference (.exec .move [.reg r.val] [dst.beamSlot])))
+    (sourceRead : s.frame.regs r.val = some value)
+    (srcRange : r.val < site.state.lay.nx.val) (dstRange : dst.inRange site.state)
+    (aliasFree : dst.unaliased site.state)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)) :
+    LocalStepSite runtime source program s t site (some 0) := by
+  obtain ⟨_, src, _, id, readState, srcAt, _, read, _⟩ := move_parts found opcode dispatch
+  have srcEq : src = .XReg r := by
+    have := LiftRegisters.indexed_of_getElem? ins.args 0#usize (.XReg r) (by simp [operands])
+    exact (Result.ok_injective (srcAt.symm.trans this))
+  subst srcEq
+  obtain ⟨_, binding⟩ := read_x read
+  exact .registers (.move (src := .x r) found opcode operands sourceAt sourceRead srcRange dstRange aliasFree
+    binding stopAt within offset)
+
+/-- Writing a BEAM register in range binds its compiler slot and changes nothing else. -/
+theorem write_register {state after : FnLift} {input : LiftInput} {index : Usize} {dst : Register}
+    {id : ssa.ValId} (dstRange : dst.inRange state) (sized : RegistersSized state)
+    (run : FnLift.write state input dst.operand id index = ok (.Ok (), after)) :
+    after = { state with regs := after.regs } ∧
+      after.regs.val = state.regs.val.set (dst.liftSlot state) (some id) := by
+  have inside := sized.slot_inside dstRange
+  cases dst with
+  | x r =>
+    obtain ⟨regs, write, shape⟩ := LiftRegisters.write_x_register state input index r id inside
+    rw [show Register.operand (.x r) = .XReg r from rfl, write] at run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact ⟨rfl, shape⟩
+  | y r =>
+    have fits : state.lay.nx.val + r.val ≤ U32.max := by
+      have := sized.2
+      simp only [Register.liftSlot] at inside
+      scalar_tac
+    obtain ⟨slot, added, address⟩ := BeamcProofs.uadd_ok state.lay.nx r
+      (by simpa only [UScalar.max_UScalarTy_U32_eq] using fits)
+    obtain ⟨regs, write, shape⟩ := LiftFrame.write_y_register state input index id added
+      (by simp only [Register.liftSlot] at inside; omega)
+    rw [show Register.operand (.y r) = .YReg r from rfl, write] at run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    refine ⟨rfl, ?_⟩
+    rw [shape, address]
+    rfl
+
+/-- A constant move at a live placement: the dispatch appended one constant row whose linked form
+is `move [constant value]` into the fresh id's slot. Generalizes `small_literal_step` to any
+constant row. -/
+theorem constant_move_step {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {skip stop next : Usize} {after : FnLift} {nextRow : ssa.SsaBlock} {dst : ssa.ValId}
+    {instruction : ssa.SsaInstr} {value : FullVal}
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (step : next.val = site.bytecode.val + 1 + skip.val) (active : after.cur = some site.current)
+    (nextAt : after.blocks.val[site.current.val]? = some nextRow)
+    (appended : nextRow.instrs.val = site.prefixRow.instrs.val ++ [instruction])
+    (noEdge : ssa.verify.instr_edge instruction = ok none)
+    (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction
+      (CoreToFullSsa.programLink core) =
+        some (.prim ⟨.move, [.constant value], [CoreToFullSsa.slot site.entry.params.val dst], none⟩))
+    {sourceDst : Nat}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec .move [.lit value] [sourceDst])))
+    (sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1))
+    (registers : RegistersAgree after site.entry.params.val (s.frame.regs.write sourceDst value)
+      (t.frame.regs.write (CoreToFullSsa.slot site.entry.params.val dst) value))
+    (registerWidth : RegistersSized after)
+    (handlers : FrameHandlersAgree site.context after (s.advance.withRegs (s.frame.regs.write sourceDst value)).frame
+      (t.advance.withRegs (t.frame.regs.write (CoreToFullSsa.slot site.entry.params.val dst) value)).frame) :
+    LocalStepSite runtime source program s t site (some 1) :=
+  .literalMove sourceAt
+    (site.appended_fetch projected unique fits stopAt within dispatch nextAt appended noEdge lowered)
+    ⟨site.advance stopAt within dispatch step active nextAt sourcePc rfl
+      (by simp [State.advance, State.atPc, State.withRegs, appended]) registers registerWidth handlers⟩
+
+/-- **An F0 instruction in the `arith` family is a `move`.** -/
+theorem f0_arith_lowered {ctx : Frontend.Context} {pc : Nat}
+    {ins : beam.BeamInstr} {first : LiftGuard.SourceInstruction} {rest : List LiftGuard.SourceInstruction}
+    (f0 : LiftF0Rows.F0Instr ins) (lowered : LiftGuard.lowerSource ctx pc ins = some (first :: rest))
+    (family : LiftHopGeneric.instrFamily first = .arith) :
+    ins.opcode.val = 64 ∧ rest = [] ∧ ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
+      Frontend.register b = some dst ∧ first = .reference (.exec .move [src] [dst]) := by
+  rcases LiftHopGeneric.f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ | ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ |
+      ⟨_, n, i, m, f, _, _, _, shape⟩ <;>
+    obtain ⟨rfl, rfl⟩ := List.cons.inj shape <;>
+    simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
+  exact ⟨op, rfl, a, b, src, dst, args, srcOk, dstOk, rfl⟩
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- The source image of a `move` is the `move` itself: record resolution, closure-name
+canonicalization and the closure tail fold leave it unchanged. -/
+theorem image_move {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+    {src : FullBeam.Src} {dst : Nat} {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.reference (.exec .move [src] [dst])) instruction) :
+    instruction = .reference (.exec .move [src] [dst]) := by
+  rw [image]
+  simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+    LiftSourceNames.canonicalPrimitive, LiftSourceNames.resolveRecords]
+
+/-- A source `move` that takes a continuing step read its source operand. -/
+theorem move_read {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s s' : State World}
+    {events : Trace} {src : FullBeam.Src} {dst : Nat}
+    (fetched : source.fetch s.frame.point = some (.reference (.exec .move [src] [dst])))
+    (moves : LiftGuard.sourceStep runtime source s = .next events s') :
+    ∃ value, src.read s.frame.regs = some value := by
+  rw [LiftGuard.source_fetch_reference runtime source s fetched] at moves
+  cases read : src.read s.frame.regs with
+  | none => simp [FullBeam.exec, read] at moves
+  | some value => exact ⟨value, rfl⟩
+
+/-- The decoded destination register of an F0 `move`. -/
+theorem register_dst {b : beam.BeamArg} {slot : Nat} (decoded : Frontend.register b = some slot) :
+    (∃ r : U32, b = .XReg r ∧ r.val < 1024 ∧ slot = r.val) ∨
+    (∃ r : U32, b = .YReg r ∧ r.val < 1024 ∧ slot = 1024 + r.val) ∨
+    (∃ r : U32, ∃ isY ty, b = .TypedReg r isY ty) := by
+  cases b with
+  | XReg r =>
+    simp only [Frontend.register] at decoded
+    split at decoded
+    · exact .inl ⟨r, rfl, by assumption, (Option.some.inj decoded).symm⟩
+    · cases decoded
+  | YReg r =>
+    simp only [Frontend.register] at decoded
+    split at decoded
+    · exact .inr (.inl ⟨r, rfl, by assumption, (Option.some.inj decoded).symm⟩)
+    · cases decoded
+  | TypedReg r isY ty => exact .inr (.inr ⟨r, isY, ty, rfl⟩)
+  | _ => simp [Frontend.register] at decoded
+
+open BeamcProofs.Top.LiftHopGeneric
+
+/-- **Named input (Front C, F0 facts):** F0 functions keep no Y frame. F0 has no `allocate*`, so
+`compute_layout` gives `ny = 0`. -/
+def F0NoY : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
+    Setting runtime core real lifted folded → F0Only real →
+    (site : FramePlacement core s t) → site.state.lay.ny.val = 0
+
+/-- **Named input (E1, validator):** a `move` destination is a plain X or Y register, never a
+typed register. -/
+def MoveDstPlain : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
+    (ins : beam.BeamInstr) (a b : beam.BeamArg),
+    Setting runtime core real lifted folded →
+    (site : FramePlacement core s t) →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 64 →
+    ins.args.val = [a, b] → ∀ r isY ty, b ≠ .TypedReg r isY ty
+
+/-- **Named input (Front C, G3b layout, `CALL-ARITY-BELOW`):** a `call_ext_only` arity is inside
+the X bank (`compute_layout` raises `mx` to `implicit_x`, the arity for the call family). -/
+def CallArityBelow : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
+    (ins : beam.BeamInstr) (n i : U64),
+    Setting runtime core real lifted folded →
+    (site : FramePlacement core s t) →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 78 →
+    ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ site.state.lay.nx.val
+
+/-- **Named input (Front C, `IMPORT-RESOLVES-F0`):** the import a placed `call_ext_only` names
+resolves the same way in the lifter, the source exports and the target exports: a builtin or an
+undefined import (`TailCallBif` with the same atoms), a boxed function of the caller's module
+(linked as `callDirect`), or a boxed function of another module (linked as `callImport`), with
+the callee's entry placed. Stated against the export table after V2/P2's (B). -/
+def ImportResolvesF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
+    (site : FramePlacement core s t) (n i : U64) (m f : Nat),
+    Setting runtime core real lifted folded → F0Only real →
+    site.context.import i.val = some (m, f, n.val) →
+    (∃ ma fa : U32, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Bif ma fa) ∧
+      ma.val = m ∧ fa.val = f ∧
+      ((folded.tables.exports m f n.val = .builtin ∧ lifted.tables.exports m f n.val = .builtin) ∨
+       (folded.tables.exports m f n.val = .undefined ∧ lifted.tables.exports m f n.val = .undefined))) ∨
+    (∃ fid callee pc sourcePc targetPc,
+      FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Direct fid) ∧
+      (CoreToFullSsa.programLink core).callee fid = some (callee, pc) ∧
+      callee.conv = .Boxed ∧ callee.param_types.val.length = n.val ∧
+      callee.mod_atom.val = m ∧ callee.fun_atom.val = f ∧
+      folded.tables.exports m f n.val = .function sourcePc ∧
+      ((m = site.fn.mod_atom.val ∧ targetPc = pc) ∨
+        (m ≠ site.fn.mod_atom.val ∧
+          (CoreToFullSsa.programLink core).exportId m f n.val = some fid ∧
+          lifted.tables.exports m f n.val = .function targetPc)) ∧
+      ∀ values : List FullVal, values.length = n.val → ∃ width,
+        CalleeEntry core lifted ⟨⟨m, sourcePc⟩, fun k => values[k]?, [], none⟩
+          ⟨⟨m, targetPc⟩, fun k => values[k]?, [], none⟩ width)
+
+/-- The named inputs of the narrow `arith` / `call` sites. -/
+structure F0Inputs : Prop where
+  placed : F0Placed
+  inside : PlacementInsideAll
+  inBlock : InBlock
+  below : RegistersBelow
+  noY : F0NoY
+  dstPlain : MoveDstPlain
+  uniqueIds : UniqueIds
+  fits : PlacementFits
+  wide : LayoutWide
+  arity : CallArityBelow
+  importResolves : ImportResolvesF0
+
+/-- **The narrow `move` site from an X register.** At a placement whose source instruction is an
+`arith`-family instruction of an F0 program, when the `move` reads an X register. -/
+theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodes)
+    {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
+    {events : Trace} {instruction : LiftGuard.SourceInstruction}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (site : FramePlacement core s.frame t.frame)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (family : instrFamily instruction = .arith)
+    (moves : LiftGuard.sourceStep runtime folded s = .next events s')
+    {ins : beam.BeamInstr} {r : U32} {b : beam.BeamArg} {src : FullBeam.Src} {dst : Nat}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 64)
+    (args : ins.args.val = [.XReg r, b]) (srcOk : site.context.src (.XReg r) = some src)
+    (dstOk : Frontend.register b = some dst)
+    (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins =
+      some [.reference (.exec .move [src] [dst])])
+    (isMove : instruction = .reference (.exec .move [src] [dst])) :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+  have opcode16 : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
+  have srcEq : src = .reg r.val := by
+    simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
+    split at srcOk <;> simp_all [Frontend.immediate]
+  subst srcEq
+  have regs := inputs.below runtime core real lifted folded s t ins setting site found
+  have srcRange : r.val < site.state.lay.nx.val := regs (.XReg r) (by simp [args])
+  have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting site
+    fetched (by rw [family]; decide)
+  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site found lowered
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  rw [isMove] at fetched
+  obtain ⟨value, sourceRead⟩ := move_read fetched moves
+  have noY := inputs.noY runtime core real lifted folded s.frame t.frame setting allowed site
+  rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
+  · refine ⟨some 0, .placed site ?_⟩
+    exact move_register_site (dst := .x d) site found opcode16 args dispatch fetched sourceRead srcRange
+      dstBelow (Or.inl small) stopAt within offset
+  · exfalso
+    simp only [RegisterBelow, noY] at dstBelow
+    omega
+  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting site
+      found opcode args d isY ty)
+
+/-- Reading an F0 immediate (`[]`, a small integer, an atom) emits one constant row. -/
+theorem read_constant {state readState : FnLift} {input : LiftInput} {index : Usize} {a : beam.BeamArg}
+    {id : ssa.ValId} (src : LiftF0Rows.F0Src a) (immediate : ∀ r, a ≠ .XReg r)
+    (run : FnLift.read state input a index = ok (.Ok id, readState)) :
+    ∃ constant, FnLift.emit_constant state constant = ok (id, readState) ∧
+      (a = .Nil → constant = .Nil) ∧ (∀ v, a = .LiteralInt v → constant = .Small v) ∧
+      (∀ i, a = .Atom i → ∃ g, input.mc.atom_map.val[i.val]? = some g ∧ constant = .Atom g) := by
+  unfold FnLift.read at run
+  cases a <;> simp only [LiftF0Rows.F0Src] at src
+  · -- LiteralInt
+    rename_i v
+    simp only [FnLift.rid, bind_ok] at run
+    obtain ⟨⟨vi, s1⟩, smallRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨idEq, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    cases core.result.Result.Ok.inj idEq
+    unfold FnLift.const_small at smallRun
+    rw [src, bind_ok, if_pos rfl] at smallRun
+    exact ⟨.Small v, smallRun, by simp, by simp, by simp⟩
+  · -- Atom
+    rename_i i
+    simp only [FnLift.rid, bind_ok, lift] at run
+    obtain ⟨g, gAt, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨vi, s1⟩, atomRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨idEq, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    cases core.result.Result.Ok.inj idEq
+    obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ gAt
+    refine ⟨.Atom _, atomRun, by simp, by simp, ?_⟩
+    rintro j ⟨⟩
+    exact ⟨_, by simp [BeamcProofs.Ssa.cast_usize], rfl⟩
+  · exact absurd rfl (immediate _)
+  · -- Nil
+    simp only [FnLift.rid, bind_ok] at run
+    obtain ⟨⟨vi, s1⟩, nilRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨idEq, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    cases core.result.Result.Ok.inj idEq
+    exact ⟨.Nil, nilRun, by simp, by simp, by simp⟩
+
+/-- **Named inputs (F-A Keeps PR, E1 bounds, READ-BIND-ALLOC, DECODE-LIT) for constant moves.** -/
+structure ConstInputs : Prop where
+  /-- F-A `typesKept` (READ-KEPT): a value type allocated by the dispatch is the function's. -/
+  kept : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
+    Setting runtime core real lifted folded → (site : FramePlacement core s t) →
+    ∀ skip after, FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
+    ∀ (id : ssa.ValId) ty, after.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty
+  /-- E1 `lengths_fit_of_lift_function` + `typesKept` (READ-WIDTH). -/
+  valuesFit : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
+    Setting runtime core real lifted folded → (site : FramePlacement core s t) →
+    site.state.val_types.val.length < 2 ^ 32
+  /-- F-A READ-BIND-ALLOC (`BindingsAllocated`). -/
+  bound : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
+    Setting runtime core real lifted folded → (site : FramePlacement core s t) →
+    LiftReadPrefix.RegistersBelow site.state
+  /-- DECODE-LIT (`ImmediatesLinked.atoms`): the lifter's global atom is the decoder's atom id. -/
+  atoms : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
+    Setting runtime core real lifted folded → (site : FramePlacement core s t) →
+    ∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
+      Frontend.atomId site.context.link site.context.module i = some g.val
+
+/-- **The narrow `move` site from an immediate** (`[]`, a small integer, an atom): the dispatch
+appends one constant row and binds the destination to its fresh id; a literal move. -/
+theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
+    {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
+    {events : Trace} {instruction : LiftGuard.SourceInstruction}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (site : FramePlacement core s.frame t.frame)
+    (fetched : folded.fetch s.frame.point = some instruction)
+    (family : instrFamily instruction = .arith)
+    (moves : LiftGuard.sourceStep runtime folded s = .next events s')
+    {ins : beam.BeamInstr} {a b : beam.BeamArg} {src : FullBeam.Src} {dst : Nat}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 64)
+    (args : ins.args.val = [a, b]) (f0src : LiftF0Rows.F0Src a) (immediate : ∀ r, a ≠ .XReg r)
+    (srcOk : site.context.src a = some src) (dstOk : Frontend.register b = some dst)
+    (lowered : LiftGuard.lowerSource site.context s.frame.point.pc ins =
+      some [.reference (.exec .move [src] [dst])])
+    (isMove : instruction = .reference (.exec .move [src] [dst])) :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+  have opcode16 : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting site
+    fetched (by rw [family]; decide)
+  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site found lowered
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨skipZero, a', b', id, readState, aAt, bAt, read, write⟩ := move_parts found opcode16 dispatch
+  have aEq : a' = a := Result.ok_injective
+    (aAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 0#usize a (by simp [args])))
+  have bEq : b' = b := Result.ok_injective
+    (bAt.symm.trans (LiftRegisters.indexed_of_getElem? ins.args 1#usize b (by simp [args])))
+  subst a' b'
+  obtain ⟨constant, emitRun, isNil, isSmall, isAtom⟩ := read_constant f0src immediate read
+  have fits := consts.valuesFit runtime core real lifted folded s.frame t.frame setting site
+  obtain ⟨made, readRow, built, shape, types, idEq, rowAt, appended⟩ :=
+    LiftReadPrefix.emit_constant_shape emitRun fits site.active site.prefixAt
+  have sameRegs : readState.regs = site.state.regs := by rw [shape]
+  have sameLay : readState.lay = site.state.lay := by rw [shape]
+  have regs := inputs.below runtime core real lifted folded s t ins setting site found
+  have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
+  have noY := inputs.noY runtime core real lifted folded s.frame t.frame setting allowed site
+  rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
+  rotate_left
+  · exfalso
+    simp only [RegisterBelow, noY] at dstBelow
+    omega
+  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting site
+      found opcode args d isY ty)
+  have dstRange : (Register.x d).inRange site.state := dstBelow
+  have dstRangeRead : (Register.x d).inRange readState := by
+    simpa only [Register.inRange, sameLay] using dstRange
+  have sizedRead : RegistersSized readState := by
+    obtain ⟨exact, small'⟩ := site.registerWidth
+    exact ⟨by rw [sameRegs, sameLay]; exact exact, by rw [sameRegs]; exact small'⟩
+  obtain ⟨afterShape, written⟩ := write_register (dst := .x d) dstRangeRead sizedRead write
+  have afterBlocks : after.blocks = readState.blocks := by rw [afterShape]
+  have afterCur : after.cur = some site.current := by rw [afterShape, shape]; exact site.active
+  have nextAt : after.blocks.val[site.current.val]? = some readRow := by rw [afterBlocks]; exact rowAt
+  have writtenSite : after.regs.val = site.state.regs.val.set ((Register.x d).liftSlot site.state) (some id) := by
+    rw [written, sameRegs]; rfl
+  have layout : after.lay = site.state.lay := by rw [afterShape, shape]
+  have stack : after.hstack = site.state.hstack := by rw [afterShape, shape]
+  obtain ⟨next, width, _⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  have sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1) := by
+    rw [width, skipZero]; simpa using offset
+  have registers := fun (value : FullVal) => LiftPrimDispatchSites.registers_write_fresh (value := value) (entry := site.entry.params.val)
+    (source := s.frame.regs) (target := t.frame.regs) (dst := .x d) dstRange (Or.inl small) layout writtenSite
+    site.registerWidth (consts.bound runtime core real lifted folded s.frame t.frame setting site)
+    (le_of_eq idEq.symm) site.registers
+  have registerWidth := LiftPrimDispatchSites.registers_sized_write site.registerWidth layout (by rw [writtenSite, List.length_set])
+  have handlers := fun (value : FullVal) => LiftPrimDispatchSites.handlers_advance (sourceRegs := s.frame.regs.write d.val value)
+    (targetRegs := t.frame.regs.write (CoreToFullSsa.slot site.entry.params.val id) value) site.handlers stack
+  have noEdge := LiftReadPrefix.constant_no_edge built
+  have projected := setting.links
+  have unique := inputs.uniqueIds core real
+  have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  rw [isMove] at fetched
+  refine ⟨some 1, .placed site ?_⟩
+  cases a with
+  | LiteralInt v =>
+    obtain rfl := isSmall v rfl
+    have srcEq : src = .lit (.int v.val) := by
+      simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate] at srcOk
+      exact srcOk.symm
+    subst srcEq
+    simp only [ssa.lift.constant_instr] at built
+    obtain rfl := (Result.ok_injective built).symm
+    have typed : site.fn.val_types.val[id.val]? = some .Term := by
+      apply consts.kept runtime core real lifted folded s.frame t.frame setting site skip after dispatch
+      rw [afterShape, types, idEq]
+      simp
+    exact constant_move_step site projected unique fitsRows stopAt within dispatch width afterCur nextAt appended
+      noEdge (CoreToFullSsa.instr_term_small typed) fetched sourcePc (registers _) registerWidth (handlers _)
+  | Atom i =>
+    obtain ⟨g, gAt, rfl⟩ := isAtom i rfl
+    have linkedAtom := consts.atoms runtime core real lifted folded s.frame t.frame setting site i.val g gAt
+    have srcEq : src = .lit (.atom g.val) := by
+      simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, linkedAtom] at srcOk
+      exact srcOk.symm
+    subst srcEq
+    simp only [ssa.lift.constant_instr] at built
+    obtain rfl := (Result.ok_injective built).symm
+    exact constant_move_step site projected unique fitsRows stopAt within dispatch width afterCur nextAt appended
+      noEdge rfl fetched sourcePc (registers _) registerWidth (handlers _)
+  | Nil =>
+    obtain rfl := isNil rfl
+    have srcEq : src = .lit .nil := by
+      simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate] at srcOk
+      exact srcOk.symm
+    subst srcEq
+    simp only [ssa.lift.constant_instr] at built
+    obtain rfl := (Result.ok_injective built).symm
+    exact constant_move_step site projected unique fitsRows stopAt within dispatch width afterCur nextAt appended
+      noEdge rfl fetched sourcePc (registers _) registerWidth (handlers _)
+  | XReg r => exact absurd rfl (immediate r)
+  | _ => simp [LiftF0Rows.F0Src] at f0src
+
+/-- A non-`move` F0 lowering is not in the `arith` family once imaged. -/
+private theorem image_family {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+    {i : FullBeam.Instr} {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.reference i) instruction)
+    (shape : (∃ pc, i = .jump pc) ∨ i = .raise .error (.lit (.atom atomFunctionClause)) (.lit .nil) ∨
+      i = .ret (.reg 0) ∨ ∃ m f args, i = .callExt m f args .tail) :
+    instrFamily instruction ≠ .arith := by
+  rw [image]
+  rcases shape with ⟨pc, rfl⟩ | rfl | rfl | ⟨m, f, args, rfl⟩ <;>
+    simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.resolveRecords, instrFamily]
+
+/-- **`FamilySitesF0 .arith`** (C3): on an F0 program the only `arith` instruction is `move`;
+its sites are the register move (`move_register_f0`) and the constant move (`move_literal_f0`). -/
+theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0PlacedOrLabel) :
+    FamilySitesF0 .arith := by
+  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed noHandlers
+    uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree moves
+  rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
+    empty entryAgree s t reached agree with placed | label
+  · obtain ⟨site⟩ := placed
+    obtain ⟨ins, first, rest, found, lowered, image⟩ :=
+      bridge runtime core real lifted folded s t instruction setting site fetched
+    have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
+    rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ |
+        ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ | ⟨_, n, i, m, f, _, _, _, shape⟩
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_family image (.inl ⟨_, rfl⟩))
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_family image (.inr (.inl rfl)))
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_family image (.inr (.inr (.inl rfl))))
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      have isMove := image_move image
+      rw [← shape] at lowered
+      have f0src : LiftF0Rows.F0Src a := f0.2 (UScalar.eq_of_val_eq (by simpa using op)) a (by simp [args])
+      by_cases register : ∃ r, a = .XReg r
+      · obtain ⟨r, rfl⟩ := register
+        exact move_register_f0 inputs bridge setting allowed site fetched family moves found op args srcOk dstOk
+          lowered isMove
+      · exact move_literal_f0 inputs consts setting allowed site fetched family moves found op args f0src
+          (fun r same => register ⟨r, same⟩) srcOk dstOk lowered isMove
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_family image (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
+  · have jumpFamily := pendingBlockLabel_family pending setting label fetched
+    rw [family] at jumpFamily
+    cases jumpFamily
+
+/-- A `return` (19) dispatch reads X0's binding and closes the active row with `Return [X0]`. -/
+theorem return_closes {input : LiftInput} {before after : FnLift} {block index skip : Usize}
+    {current : U32} {row : ssa.SsaBlock} {ins : beam.BeamInstr}
+    (bytecode : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 19#u16)
+    (run : FnLift.lift_instr before input index block = ok (.Ok skip, after))
+    (active : before.cur = some current) (found : before.blocks.val[current.val]? = some row) :
+    ∃ (id : ssa.ValId) (values : alloc.vec.Vec ssa.ValId), before.regs.val[0]? = some (some id) ∧
+      values.val = [id] ∧ after.cur = none ∧
+      after.blocks.val[current.val]? = some { row with term := .Return values } := by
+  obtain ⟨id, values, read, packed, closed, _⟩ := return_lift_parts bytecode opcode run
+  have binding := LiftReadPrefix.reg_val_binding read
+  have valuesEq : values.val = [id] := (BeamcProofs.Ssa.push_ok _ _ _ packed).trans rfl
+  have inside : current.val < before.blocks.slice.val.length := (List.getElem?_eq_some_iff.mp found).1
+  obtain ⟨out, terminate, shape⟩ :=
+    LiftEmission.terminate_block_spec before.blocks.slice current (.Return values) inside
+  have closedShape : FnLift.terminate before (.Return values) =
+      ok { before with blocks := ⟨out⟩, cur := none } := by
+    simp [FnLift.terminate, lift, bind_ok, alloc.vec.Vec.deref_mut, active, terminate]
+  obtain rfl := Result.ok_injective (closedShape.symm.trans closed)
+  refine ⟨id, values, binding, valuesEq, rfl, ?_⟩
+  change out.val[current.val]? = _
+  rw [shape, List.getElem?_set_self inside]
+  have atRow : before.blocks.slice.val[current.val] = row := (List.getElem?_eq_some_iff.mp found).2
+  rw [atRow]
+
+/-- **A closing dispatch at a placement.** When the dispatch at the placement closes the active
+row with terminator `term`, the row survives emission and compaction with that terminator, and
+the placement's target point (the row's end) fetches the linked terminator. -/
+theorem closed_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {skip stop : Usize} {after : FnLift} {term : ssa.SsaTerm}
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (finished : after.cur = none)
+    (closedAt : after.blocks.val[site.current.val]? = some { site.prefixRow with term := term })
+    (fixed : ∀ map : Slice U32, ssa.verify.remap_term term map = ok term) :
+    ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core) =
+        some tail ∧ program.fetch t.point = some tail := by
+  obtain ⟨next, following, suffix⟩ :=
+    site.lifted.emitsIn_terminator site.emission site.active stopAt within dispatch finished
+  have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
+    have := fits
+    rw [BeamcProofs.Ssa.none_val] at this
+    simp [U32.max, U32.rMax, U32.numBits] at this
+    omega
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active dispatch finished
+    (List.getElem?_eq_some_iff.mp closedAt).1 following suffix bounded
+  rw [← final, site.originalAt] at closedAt
+  have rawEq := Option.some.inj closedAt
+  have rawBody : site.original.instrs = site.prefixRow.instrs := by rw [rawEq]
+  have rawTerm : site.original.term = term := by rw [rawEq]
+  obtain ⟨visited, _, _, width, _, _, reachable, _, retained⟩ :=
+    LiftLayout.compacted_retained_block fits site.lifted.compaction
+  obtain ⟨dense, mapped, final, header, _, rank, remap, finalAt, _, _, termAt, instructions⟩ :=
+    retained _ _ site.originalAt site.reachable
+  have inside := (List.getElem?_eq_some_iff.mp site.originalAt).1
+  have denseEq : dense.val = site.dense.val := by
+    rw [rank, site.rank]
+    apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
+    intro i
+    exact (reachable i).trans (site.visitedRows i).symm
+  rw [denseEq, site.rowAt] at finalAt
+  obtain rfl := Option.some.inj finalAt
+  have keepTerm := remap.2.2.2
+  rw [rawTerm, fixed] at keepTerm
+  have termEq : site.row.term = term := termAt.trans (Result.ok_injective keepTerm).symm
+  obtain ⟨entry, tail, entryAt, lowered, fetched, _⟩ :=
+    LiftSsaExt.linked_rows_at projected site.lifted.installed
+      (LiftSsaExt.module_function_at_of_callee unique site.linked) site.dense.val site.row site.rowAt
+  rw [site.entryAt] at entryAt
+  obtain rfl := Option.some.inj entryAt
+  rw [termEq] at lowered
+  have offsetEq : site.offset = site.row.instrs.val.length := by
+    have := site.offsetEq
+    have lower := site.widthLower
+    rw [rawBody] at lower
+    rw [rawBody] at this
+    omega
+  refine ⟨tail, lowered, ?_⟩
+  rw [site.targetPc, offsetEq]
+  exact fetched
+
+/-- **The linked `return` at a placement.** The placement's target point fetches `retMany [X0]`. -/
+theorem return_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} {skip stop : Usize} {after : FnLift}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 19#u16)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after)) :
+    ∃ id, site.state.regs.val[0]? = some (some id) ∧
+      program.fetch t.point = some (.reference (.control (.retMany [CoreToFullSsa.operand site.entry.params.val id]))) := by
+  obtain ⟨id, values, binding, single, finished, closedAt⟩ :=
+    return_closes found opcode dispatch site.active site.prefixAt
+  obtain ⟨tail, lowered, fetched⟩ :=
+    closed_target site projected unique fits stopAt within dispatch finished closedAt (fun _ => rfl)
+  have shape : tail = .reference (.control (.retMany [CoreToFullSsa.operand site.entry.params.val id])) := by
+    simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, single] at lowered
+    exact lowered.symm
+  exact ⟨id, binding, shape ▸ fetched⟩
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- The source image of `return` is `return` itself. -/
+theorem image_ret {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+    {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.reference (.ret (.reg 0))) instruction) :
+    instruction = .reference (.ret (.reg 0)) := by
+  rw [image]
+  simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction, LiftSourceNames.resolveRecords]
+
+/-- A source `return` that takes a continuing step read X0 and had a caller. -/
+theorem return_read {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s s' : State World}
+    {events : Trace}
+    (fetched : source.fetch s.frame.point = some (.reference (.ret (.reg 0))))
+    (returns : LiftGuard.sourceStep runtime source s = .next events s') :
+    ∃ value, s.frame.regs 0 = some value ∧ s.stack ≠ [] := by
+  rw [LiftGuard.source_fetch_reference runtime source s fetched] at returns
+  cases read : s.frame.regs 0 with
+  | none => simp [FullBeam.exec, FullBeam.Src.read, read] at returns
+  | some value =>
+    refine ⟨value, rfl, ?_⟩
+    intro empty
+    simp [FullBeam.exec, FullBeam.Src.read, read, returnValue, returnValues, empty] at returns
+
+/-- **The narrow `return` site.** At a placement whose source instruction is `return` (19), the
+linked row ends in `retMany [X0]` and the step is `LocalStepSite.returning`. -/
+theorem return_f0 (inputs : F0Inputs)
+    {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
+    {events : Trace}
+    (setting : Setting runtime core real lifted folded)
+    (site : FramePlacement core s.frame t.frame)
+    (fetched : folded.fetch s.frame.point = some (.reference (.ret (.reg 0))))
+    (returns : LiftGuard.sourceStep runtime folded s = .next events s')
+    {ins : beam.BeamInstr}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 19) :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+  have opcode16 : ins.opcode = 19#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting site
+    fetched (by decide)
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨id, binding, targetAt⟩ := return_target site setting.links (inputs.uniqueIds core real)
+    (inputs.fits runtime core real lifted folded s.frame t.frame setting site) found opcode16 stopAt within
+    dispatch
+  obtain ⟨value, sourceRead, caller⟩ := return_read fetched returns
+  have wide := inputs.wide runtime core real lifted folded s.frame t.frame setting site
+  exact ⟨some 1, .placed site (.returning binding (by omega) fetched targetAt sourceRead caller)⟩
+
+/-- A `call_ext_only` (78) dispatch that succeeds read its arguments: `x_args` returned them. -/
+theorem call_ext_only_args {state after : FnLift} {input : LiftInput} {index block skip : Usize}
+    {ins : beam.BeamInstr} {n i : U64}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 78#u16)
+    (operands : ins.args.val = [.Unsigned n, .Unsigned i])
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    ∃ ids, FnLift.x_args state input (UScalar.cast .U32 n) index = ok (.Ok ids) := by
+  have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok ins := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, found]
+  have readArity : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok (.Unsigned n) := by
+    simp [Slice.index_usize, operands]
+  unfold FnLift.lift_instr at run
+  rw [indexed, bind_ok, opcode] at run
+  change (do
+    let (r, next) ← FnLift.lift_named_call state input (alloc.vec.Vec.deref ins.args) 78#u16 index
+    let flow ← core.result.Result.Insts.CoreOpsTry.branch r
+    match flow with
+    | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+    | .Break residual =>
+      let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Usize (core.convert.FromSame _) residual
+      ok (err, next)) = _ at run
+  obtain ⟨⟨r, next⟩, named, run⟩ := (bind_eq_ok _ _ _).mp run
+  unfold FnLift.lift_named_call at named
+  simp only [readArity, BeamcCore.Lift.ssa.lift.uval, bind_ok, lift] at named
+  obtain ⟨result, xr, named⟩ := (bind_eq_ok _ _ _).mp named
+  cases result with
+  | Ok ids => exact ⟨ids, xr⟩
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at named
+    obtain ⟨rfl, rfl⟩ := named
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+
+/-- **A `call_ext_only` (78) dispatch to a direct or builtin import closes the row** with the tail
+call terminator over the arguments `x_args` read. -/
+theorem call_ext_only_closes {state after : FnLift} {input : LiftInput} {index block skip : Usize}
+    {ins : beam.BeamInstr} {n i : U64} {callee : ssa.program.Callee} {current : U32} {row : ssa.SsaBlock}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 78#u16)
+    (operands : ins.args.val = [.Unsigned n, .Unsigned i])
+    (imported : FnLift.import state input (.Unsigned i) = ok callee)
+    (notApply : ∀ m f, callee ≠ .Apply m f)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after))
+    (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row) :
+    ∃ ids, FnLift.x_args state input (UScalar.cast .U32 n) index = ok (.Ok ids) ∧ after.cur = none ∧
+      after.blocks.val[current.val]? = some { row with term :=
+        match callee with
+        | .Direct fid => .TailCallDirect fid ids
+        | .Bif m f => .TailCallBif m f ids
+        | .Apply m f => .TailCallApply m f ids } := by
+  obtain ⟨ids, readArgs⟩ := call_ext_only_args found opcode operands run
+  have selected : FnLift.call_target state callee =
+      ok (match callee with
+        | .Direct fid => .Direct fid
+        | .Bif m f => .Import m f
+        | .Apply m f => .Apply m f, state) := by
+    cases callee with
+    | Direct fid => rfl
+    | Bif m f => rfl
+    | Apply m f => exact absurd rfl (notApply m f)
+  obtain ⟨after', ran, closed, outputAt⟩ :=
+    LiftCall.external_tail_dispatch state state input index block found (.inr opcode)
+      (by simp [operands]) (by simp [operands]) readArgs imported selected active rowAt
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (run.symm.trans ran))
+  refine ⟨ids, readArgs, closed, ?_⟩
+  cases callee <;> simpa only [tailTerm] using outputAt
+
+/-- Unwinding through frames and continuations without handlers exits. -/
+theorem unwind_done (process : Process World) (exc : Exception) :
+    ∀ (stack : List Continuation) (frame : Frame), frame.handlers = [] →
+      (∀ c ∈ stack, c.callHandler = none ∧ c.frame.handlers = []) →
+      ∃ tr final, unwind process exc frame stack = .done tr final
+  | [], frame, clear, _ => by
+    rw [unwind]
+    simp [clear]
+  | caller :: rest, frame, clear, stackClear => by
+    rw [unwind]
+    have ⟨noCall, callerClear⟩ := stackClear caller (by simp)
+    simp only [clear, noCall]
+    exact unwind_done process exc rest caller.frame callerClear
+      (fun c inside => stackClear c (by simp [inside]))
+
+/-- A list read through `mapM` keeps its length. -/
+theorem mapM_some_length {α β : Type} {g : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM g = some r → r.length = l.length
+  | [], r, h => by
+    simp at h
+    subst h
+    rfl
+  | a :: l, r, h => by
+    rw [List.mapM_cons] at h
+    cases ga : g a with
+    | none => simp [ga] at h
+    | some b =>
+      cases gl : l.mapM g with
+      | none => simp [ga, gl] at h
+      | some bs =>
+        simp [ga, gl] at h
+        subst h
+        simp [mapM_some_length gl]
+
+/-- A prepended step continues only if the step continues. -/
+theorem prepend_next {α : Type} {x : TracedStep α} {initial tr : Trace} {a : α}
+    (step : x.prepend initial = .next tr a) : ∃ tr', x = .next tr' a := by
+  cases x <;> simp [TracedStep.prepend] at step
+  exact ⟨_, by rw [step.2]⟩
+
+/-- Raising on a state without handlers or protected continuations exits. -/
+theorem raise_exits {s s' : State World} {exc : Exception} {tr : Trace}
+    (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (step : s.raise exc = .next tr s') : False := by
+  obtain ⟨_, _, exits⟩ := unwind_done s.process exc s.stack s.frame clear stackClear
+  rw [State.raise, exits] at step
+  cases step
+
+/-- **A tail call to a builtin on an unhandled state that continues returned.** A raising BIF
+unwinds to the exit. -/
+theorem tail_builtin_returned {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {s s' : State World} {events : Trace} {m f : Nat} {values : List FullVal}
+    (beam : LiftGuard.sourceStep runtime source s =
+      ((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail).prepend []).prepend
+        (s.charge runtime 1).1)
+    (builtin : source.tables.exports m f values.length = .builtin)
+    (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (step : LiftGuard.sourceStep runtime source s = .next events s') :
+    ∃ value world, runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) =
+      (.returned value, world) := by
+  rw [beam] at step
+  obtain ⟨_, step⟩ := prepend_next step
+  obtain ⟨_, step⟩ := prepend_next step
+  cases invoked : runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values) with
+  | mk outcome world =>
+    cases outcome with
+    | returned value => exact ⟨value, world, rfl⟩
+    | raised exc =>
+      exfalso
+      have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule m f values =
+          (.raised exc, { (s.charge runtime 1).2.process with world },
+            (BifRequest.at runtime.atoms s.currentModule m f values).event (.raised exc)) := by
+        unfold Runtime.callBif
+        change (let (outcome, world) := runtime.invokeBif s.process.world (BifRequest.at runtime.atoms s.currentModule m f values)
+          (outcome, { (s.charge runtime 1).2.process with world },
+            (BifRequest.at runtime.atoms s.currentModule m f values).event outcome)) = _
+        rw [invoked]
+      simp only [invokeExport, builtin, callResult] at step
+      obtain ⟨_, step⟩ := prepend_next step
+      exact raise_exits (s := { (s.charge runtime 1).2 with process := { (s.charge runtime 1).2.process with world } })
+        clear stackClear step
+
+/-- An undefined import on an unhandled state exits: it takes no continuing step. -/
+theorem undefined_exits {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {s s' : State World} {events : Trace} {m f : Nat} {values : List FullVal}
+    (beam : LiftGuard.sourceStep runtime source s =
+      ((invokeExport runtime source.tables.exports (s.charge runtime 1).2 m f values .tail).prepend []).prepend
+        (s.charge runtime 1).1)
+    (undefined : source.tables.exports m f values.length = .undefined)
+    (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (step : LiftGuard.sourceStep runtime source s = .next events s') : False := by
+  rw [beam] at step
+  obtain ⟨_, step⟩ := prepend_next step
+  obtain ⟨_, step⟩ := prepend_next step
+  simp only [invokeExport, undefined] at step
+  exact raise_exits (s := (s.charge runtime 1).2) clear stackClear step
+
+/-- **The narrow `call_ext_only` (78) site.** At a placement whose source instruction is the tail
+`callExt` of an F0 program, on a state without handlers: a builtin that returns is
+`importTailBuiltin`; a function of the caller's module is `CallSite.selfImport`, of another module
+`CallSite.resolved`; a raising builtin and an undefined import exit, so they take no continuing
+step. -/
+theorem call_ext_f0 (inputs : F0Inputs)
+    {runtime : Runtime World} {core : ssa.SsaProgram} {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
+    {events : Trace} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (site : FramePlacement core s.frame t.frame)
+    {ins : beam.BeamInstr} {n i : U64} {m f : Nat}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 78)
+    (operands : ins.args.val = [.Unsigned n, .Unsigned i])
+    (imports : site.context.import i.val = some (m, f, n.val)) (byte : n.val ≤ 255)
+    (fetched : folded.fetch s.frame.point =
+      some (.reference (.callExt m f ((List.range n.val).map FullBeam.Src.reg) .tail)))
+    (clear : s.frame.handlers = []) (stackClear : ∀ c ∈ s.stack, c.callHandler = none ∧ c.frame.handlers = [])
+    (step : LiftGuard.sourceStep runtime folded s = .next events s') :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+  have opcode16 : ins.opcode = 78#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting site
+    fetched (by simp [instrFamily])
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  have sourceAt := fetched
+  obtain ⟨values, sourceRead⟩ : ∃ values,
+      ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values := by
+    have continues := step
+    rw [LiftGuard.source_fetch_reference runtime folded s fetched] at continues
+    cases read : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) with
+    | none => simp [FullBeam.exec, read] at continues
+    | some values => exact ⟨values, rfl⟩
+  have beam := import_tail_source (runtime := runtime) sourceAt sourceRead
+  have width : values.length = n.val := by
+    rw [mapM_some_length sourceRead]
+    simp
+  have arity := inputs.arity runtime core real lifted folded s.frame t.frame ins n i setting site found opcode
+    operands
+  have sameModule : s.currentModule = t.currentModule :=
+    site.sourceMod.trans (site.functionMod.trans (congrArg Point.modAtom site.targetPc).symm)
+  have projected := setting.links
+  have unique := inputs.uniqueIds core real
+  have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site n i m f setting allowed
+      imports with ⟨ma, fa, imported, rfl, rfl, exports⟩ |
+      ⟨fid, callee, pc, sourcePc, targetPc, imported, linked, boxed, params, calleeMod, calleeFun, sourceExport,
+        placement, entry⟩
+  · obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 operands imported
+      (fun _ _ => nofun) dispatch site.active site.prefixAt
+    obtain ⟨tail, lowered, targetAt⟩ :=
+      closed_target site projected unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
+    have shape : tail = .reference (.control
+        (.callImport ma.val fa.val (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
+      simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term] at lowered
+      exact lowered.symm
+    rw [shape] at targetAt
+    have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
+      site.registers byte arity).trans sourceRead
+    rcases exports with ⟨sourceBuiltin, targetBuiltin⟩ | ⟨sourceUndefined, _⟩
+    · rw [← width] at sourceBuiltin targetBuiltin
+      obtain ⟨value, world, invoked⟩ := tail_builtin_returned beam sourceBuiltin clear stackClear step
+      exact ⟨none, .importTailBuiltin sourceAt sourceRead targetAt targetRead sourceBuiltin targetBuiltin
+        sameModule invoked⟩
+    · rw [← width] at sourceUndefined
+      exact (undefined_exits beam sourceUndefined clear stackClear step).elim
+  · obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 operands imported
+      (fun _ _ => nofun) dispatch site.active site.prefixAt
+    obtain ⟨tail, lowered, targetAt⟩ :=
+      closed_target site projected unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
+    have idsWidth : ids.val.length = n.val := by
+      have := (LiftReachableFrames.collected_bindings (LiftReachableFrames.collected_args readArgs)).1
+      rw [this, LiftReachableFrames.arity_cast byte]
+    have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
+      site.registers byte arity).trans sourceRead
+    obtain ⟨calleeWidth, calleeEntry⟩ := entry values width
+    rw [← width] at sourceExport
+    rcases placement with ⟨own, rfl⟩ | ⟨other, exported, targetExport⟩
+    · have shape : tail = .reference (.control
+          (.callDirect targetPc (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
+        simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, linked, directCall, boxed, params,
+          idsWidth, calleeMod, own] at lowered
+        exact lowered.symm
+      rw [shape] at targetAt
+      have targetModule : t.currentModule = m := (congrArg Point.modAtom site.targetPc).trans own.symm
+      exact ⟨calleeWidth, .placed site (.call (.selfImport m f) (sourcePc := sourcePc) (targetPc := targetPc)
+        sourceAt targetAt sourceRead targetRead ⟨sourceExport, targetModule⟩ .tail calleeEntry)⟩
+    · have shape : tail = .reference (.control
+          (.callImport m f (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
+        simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, linked, directCall, boxed, params,
+          idsWidth, calleeMod, calleeFun, other, exported] at lowered
+        exact lowered.symm
+      rw [shape] at targetAt
+      rw [← width] at targetExport
+      exact ⟨calleeWidth, .placed site (.call (.resolved m f) (sourcePc := sourcePc) (targetPc := targetPc)
+        sourceAt targetAt sourceRead targetRead ⟨sourceExport, targetExport⟩ .tail calleeEntry)⟩
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- The source image of an imported tail call is the call itself. -/
+theorem image_callExt {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+    {m f : Nat} {args : List FullBeam.Src} {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.reference (.callExt m f args .tail)) instruction) :
+    instruction = .reference (.callExt m f args .tail) := by
+  rw [image]
+  simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction, LiftSourceNames.resolveRecords]
+
+open BeamcProofs.Top.LiftHopGeneric in
+/-- A jump, raise or move F0 lowering is not in the `call` family once imaged. -/
+theorem image_not_call {core : ssa.SsaProgram} {real : RealLift core} {point : Point}
+    {i : FullBeam.Instr} {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.reference i) instruction)
+    (shape : (∃ pc, i = .jump pc) ∨ i = .raise .error (.lit (.atom atomFunctionClause)) (.lit .nil) ∨
+      ∃ src dst, i = .exec .move [src] [dst]) :
+    instrFamily instruction ≠ .call := by
+  rw [image]
+  rcases shape with ⟨pc, rfl⟩ | rfl | ⟨src, dst, rfl⟩ <;>
+    simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
+      LiftSourceNames.canonicalPrimitive, LiftSourceNames.resolveRecords, instrFamily, primFamily]
+
+/-- **`FamilySitesF0 .call`** (C3): on an F0 program the `call` family is `return` (19) and the tail
+`call_ext_only` (78); every reachable state is handler-free (`f0Unhandled`). -/
+theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySitesF0 .call := by
+  intro bridge pending World runtime core real lifted folded entry linkedEntry setting allowed noHandlers
+    uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree step
+  obtain ⟨clear, stackClear⟩ :=
+    f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
+  rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
+    empty entryAgree s t reached agree with placed | label
+  · obtain ⟨site⟩ := placed
+    obtain ⟨ins, first, rest, found, lowered, image⟩ :=
+      bridge runtime core real lifted folded s t instruction setting site fetched
+    have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
+    rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨op, _, shape⟩ |
+        ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_not_call image (.inl ⟨_, rfl⟩))
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_not_call image (.inr (.inl rfl)))
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      rw [image_ret image] at fetched
+      exact return_f0 inputs setting site fetched step found op
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_not_call image (.inr (.inr ⟨_, _, rfl⟩)))
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      rw [image_callExt image] at fetched
+      exact call_ext_f0 inputs setting allowed site found op args imports byte fetched clear stackClear step
+  · have jumpFamily := pendingBlockLabel_family pending setting label fetched
+    rw [family] at jumpFamily
+    cases jumpFamily
+
+end BeamcProofs.Top.LiftF0Sites

@@ -114,7 +114,8 @@ private theorem local_callee_row {state : FnLift} {input : LiftInput} {label : U
       refine ⟨?_, named⟩
       rw [← BeamcProofs.Ssa.cast_usize label, List.getElem?_eq_getElem inside, value]
 
-private theorem collected_args {state : FnLift} {input : LiftInput} {count : U32} {index : Usize}
+/-- `x_args` returns what `collect_call_args` collected. -/
+theorem collected_args {state : FnLift} {input : LiftInput} {count : U32} {index : Usize}
     {args : alloc.vec.Vec ssa.ValId} (run : FnLift.x_args state input count index = ok (.Ok args)) :
     ssa.lift.collect_call_args (alloc.vec.Vec.deref state.regs) count = ok (.Ok args) := by
   unfold FnLift.x_args at run
@@ -207,7 +208,7 @@ private theorem read_register_binding {regs : Slice (Option ssa.ValId)} {reg : U
       rw [← BeamcProofs.Ssa.cast_usize reg, List.getElem?_eq_getElem inside, ← atReg]
 
 /-- A successful argument scan is the list of current X bindings. -/
-private theorem collected_bindings {regs : Slice (Option ssa.ValId)} {count : U32} {args : alloc.vec.Vec ssa.ValId}
+theorem collected_bindings {regs : Slice (Option ssa.ValId)} {count : U32} {args : alloc.vec.Vec ssa.ValId}
     (run : ssa.lift.collect_call_args regs count = ok (.Ok args)) :
     args.val.length = count.val ∧ ∀ (i : Nat) id, args.val[i]? = some id → regs.val[i]? = some (some id) := by
   simp only [ssa.lift.collect_call_args, lift, bind_ok] at run
@@ -466,20 +467,22 @@ theorem LocalCallRun.effects (run : LocalCallRun state after input arity label)
   · intro i positive above
     rw [regs, List.getElem?_set_ne (by omega), high i above]
 
-private theorem arity_cast (byte : arity.val ≤ 255) : (UScalar.cast .U32 arity).val = arity.val := by
+theorem arity_cast (byte : arity.val ≤ 255) : (UScalar.cast .U32 arity).val = arity.val := by
   rw [UScalar.cast_val_eq]
   exact Nat.mod_eq_of_lt (by change _ < 2 ^ 32; omega)
 
-/-- The scanned SSA names read the same argument list as the BEAM X prefix. -/
-theorem LocalCallRun.reads (run : LocalCallRun state after input arity label) {entry : List ssa.ValId}
+/-- Collected call arguments read the same argument list as the BEAM X prefix. -/
+theorem collected_reads {state : FnLift} {arity : U64} {args : alloc.vec.Vec ssa.ValId}
+    (collected : ssa.lift.collect_call_args (alloc.vec.Vec.deref state.regs) (UScalar.cast .U32 arity) =
+      ok (.Ok args)) {entry : List ssa.ValId}
     {source target : RegFile} (agree : LiftFrame.RegistersAgree state entry source target)
     (byte : arity.val ≤ 255) (within : arity.val ≤ state.lay.nx.val) :
-    (run.args.val.map (CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read target) =
+    (args.val.map (CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read target) =
       ((List.range arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read source) := by
-  obtain ⟨width, bound⟩ := collected_bindings run.collected
+  obtain ⟨width, bound⟩ := collected_bindings collected
   rw [arity_cast byte] at width
   rw [BeamcProofs.Ssa.deref_val] at bound
-  have rows : run.args.val.map (fun id => target (CoreToFullSsa.slot entry id)) =
+  have rows : args.val.map (fun id => target (CoreToFullSsa.slot entry id)) =
       (List.range arity.val).map source := by
     apply List.ext_getElem (by simp [width])
     intro i left _
@@ -493,6 +496,14 @@ theorem LocalCallRun.reads (run : LocalCallRun state after input arity label) {e
     | cons head tail ih => rw [List.map_cons, List.mapM_cons, List.mapM_cons, ih]; rfl
   rw [scan, scan (FullBeam.Src.read source), List.map_map, List.map_map]
   exact congrArg (List.mapM id) rows
+
+/-- The scanned SSA names read the same argument list as the BEAM X prefix. -/
+theorem LocalCallRun.reads (run : LocalCallRun state after input arity label) {entry : List ssa.ValId}
+    {source target : RegFile} (agree : LiftFrame.RegistersAgree state entry source target)
+    (byte : arity.val ≤ 255) (within : arity.val ≤ state.lay.nx.val) :
+    (run.args.val.map (CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read target) =
+      ((List.range arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read source) :=
+  collected_reads run.collected agree byte within
 
 /-- The source decoder turns the bytecode seen by CALL into a local call of
 the X argument prefix with X0 as its result. -/
