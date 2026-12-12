@@ -604,4 +604,84 @@ theorem CertParts.checked (parts : CertParts input optimized) {external : Export
     have := mono (show point.pc + 1 + 1 ≤ dest by omega)
     omega
 
+/-! ## Which function a PC belongs to -/
+
+/-- The end of a placement starting at `s`. -/
+def pend : List ssa.SsaFunction → Nat → Nat
+  | [], s => s
+  | f :: rest, s => pend rest (fend (f, s))
+
+theorem pend_ge : ∀ (l : List ssa.SsaFunction) (s : Nat), s ≤ pend l s
+  | [], s => le_rfl
+  | f :: rest, s => by
+    have := pend_ge rest (fend (f, s))
+    have grow : s ≤ fend (f, s) := by rw [fend_cons, blockPc_add_base]; omega
+    exact grow.trans this
+
+/-- Every PC from the start of a placement lies in one of its intervals, or past its end. -/
+theorem place_cover {l : List ssa.SsaFunction} :
+    ∀ {s p : Nat}, s ≤ p → (∃ x ∈ placeFunctions l s, x.2 ≤ p ∧ p < fend x) ∨ pend l s ≤ p := by
+  induction l with
+  | nil => intro s p _; exact .inr (by simpa [pend] using ‹s ≤ p›)
+  | cons f rest ih =>
+    intro s p low
+    rw [place_cons]
+    by_cases here : p < fend (f, s)
+    · exact .inl ⟨(f, s), List.mem_cons_self, low, here⟩
+    · rcases ih (s := fend (f, s)) (p := p) (by omega) with ⟨x, mem, hx⟩ | beyond
+      · exact .inl ⟨x, List.mem_cons_of_mem _ mem, hx⟩
+      · exact .inr beyond
+
+/-- The function that owns a PC of a placement (its id), or `none` past every interval. -/
+def ownerIn : List (ssa.SsaFunction × Nat) → Nat → Option Nat
+  | [], _ => none
+  | y :: ys, q => if y.2 ≤ q ∧ q < fend y then some y.1.id.val else ownerIn ys q
+
+theorem ownerIn_place {l : List ssa.SsaFunction} :
+    ∀ {s q : Nat} {y : ssa.SsaFunction × Nat}, y ∈ placeFunctions l s → y.2 ≤ q → q < fend y →
+      ownerIn (placeFunctions l s) q = some y.1.id.val := by
+  induction l with
+  | nil => intro s q y mem; simp [place_nil] at mem
+  | cons f rest ih =>
+    intro s q y mem low high
+    rw [place_cons] at mem ⊢
+    unfold ownerIn
+    rcases List.mem_cons.mp mem with rfl | later
+    · rw [if_pos ⟨low, high⟩]
+    · have yLow := place_ge later
+      have notHere : ¬ ((f, s).2 ≤ q ∧ q < fend (f, s)) := by
+        rw [fend_cons]; dsimp only; omega
+      rw [if_neg notHere]
+      exact ih later low high
+
+theorem ownerIn_beyond {l : List ssa.SsaFunction} :
+    ∀ {s q : Nat}, pend l s ≤ q → ownerIn (placeFunctions l s) q = none := by
+  induction l with
+  | nil => intro s q _; rfl
+  | cons f rest ih =>
+    intro s q beyond
+    rw [place_cons]
+    unfold ownerIn
+    have := pend_ge rest (fend (f, s))
+    have notHere : ¬ ((f, s).2 ≤ q ∧ q < fend (f, s)) := by
+      simp only [pend] at beyond; dsimp only; omega
+    rw [if_neg notHere]
+    exact ih beyond
+
+/-- Past the end of the input placement the map stays past the end of the output one. -/
+theorem relocPc_beyond {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l') :
+    ∀ {s s' p : Nat}, pend l s ≤ p →
+      pend l' s' ≤ relocPc (placeFunctions l s) (placeFunctions l' s') s s' p := by
+  induction paired with
+  | nil => intro s s' p _; rw [place_nil, place_nil]; unfold relocPc; simp [pend]
+  | @cons f g rest rest' head tail ih =>
+    intro s s' p beyond
+    rw [place_cons, place_cons]
+    unfold relocPc
+    have := pend_ge rest (fend (f, s))
+    simp only [pend] at beyond ⊢
+    have notHere : ¬ p < fend (f, s) := by omega
+    rw [if_neg notHere]
+    exact ih beyond
+
 end BeamcProofs.RouteB.Checker.Placement
