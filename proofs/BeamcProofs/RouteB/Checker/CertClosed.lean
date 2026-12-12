@@ -20,7 +20,7 @@ open BeamcProofs.Opt.FullPassSound (PcLayout SameFunctionHeader)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc programExt programExt_pc_origin
   functionExt_position terminator_before_end programLink InFunc BlockStart CalleeEntry
   instrExt_row termBlockExt_row resumeAt resumeEdge_in_func)
-open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout findEntry)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout findEntry placeFunctions)
 open BeamcProofs.Refine.FrameTargets (localTargets callTargets)
 
 /-- **The targets of a source row**, in program coordinates: every row of `programExt` lies in
@@ -277,5 +277,98 @@ theorem cert_closed {input optimized : ssa.SsaProgram} {external : Exports}
     · rcases lands with ⟨rfl, loc⟩ | ⟨hs, hc, pt, conts⟩
       · exact ⟨.inl ⟨rfl, ownedOf _ loc⟩, fun _ h => by cases h⟩
       · exact ⟨.inr ⟨rfl, hs, hc, pt⟩, fun c hc' => contOf c (conts c hc')⟩
+
+/-! ## `rows` and `checked` -/
+
+open BeamcProofs.Opt.FullPassSound (rewriteBlock)
+open BeamcProofs.Opt.Extracted.RelocatedCodeRegion (RowLayout)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt_function_code extMember_sized)
+
+/-- Function `i` is not rewritten: every placed function with id `i` is its own counterpart. -/
+def Unchanged (input optimized : ssa.SsaProgram) (i : Nat) : Prop :=
+  ∀ m x y, PlacedPair input optimized m x y → x.1.id.val = i → y.1 = x.1
+
+/-- Every PC in a placed function's interval has a row. -/
+theorem row_exists {input : ssa.SsaProgram} {external : Exports} {source : FullSsa.Program}
+    (before : programExt input external = some source) {m : Nat} {g : ssa.SsaFunction}
+    {base p : Nat} (placed : (g, base) ∈ moduleLayout input m) (low : base ≤ p)
+    (high : p < fend (g, base)) : ∃ row, (source.blocks m)[p]? = some row := by
+  obtain ⟨inProgram, moduleEq⟩ := placed_member' placed
+  dsimp only at inProgram moduleEq
+  subst moduleEq
+  obtain ⟨code, link, names⟩ := programExt_function_code before inProgram placed
+  have sized := extMember_sized input (programLink input) g base code.compiled (by
+    have run := code.lowered
+    rw [link, names] at run
+    exact run)
+  unfold fend at high
+  dsimp only at high
+  have inside : p - base < code.compiled.size := by omega
+  have read := code.codeRead (p - base) inside
+  rw [show base + (p - base) = p by omega] at read
+  rw [read]
+  exact ⟨_, Array.getElem?_eq_getElem inside⟩
+
+theorem paired_mem_rev {l l' : List ssa.SsaFunction} (paired : List.Forall₂ SameFunctionHeader l l') :
+    ∀ {g'}, g' ∈ l' → ∃ g ∈ l, SameFunctionHeader g g' := by
+  induction paired with
+  | nil => intro g' h; cases h
+  | cons head _ ih =>
+    intro g' h
+    rcases List.mem_cons.mp h with rfl | later
+    · exact ⟨_, List.mem_cons_self, head⟩
+    · obtain ⟨g, mem, hd⟩ := ih later
+      exact ⟨g, List.mem_cons_of_mem _ mem, hd⟩
+
+/-- **`RelocParts.rows` for a certified optimization.** -/
+theorem cert_rows {input optimized : ssa.SsaProgram} (parts : CertParts input optimized)
+    (nonempty' : ∀ g ∈ optimized.functions.val, 0 < g.blocks.val.length) (ids : CertIds input)
+    {external external' : Exports} {source target : FullSsa.Program}
+    (before : programExt input external = some source)
+    (after : programExt optimized external' = some target) {i : Nat}
+    (same : Unchanged input optimized i) {frame : Frame}
+    (own : Owned (certLayout input optimized) (certOwner input optimized) i frame) :
+    (target.blocks frame.point.modAtom)[certLayout input optimized frame.point.modAtom frame.point.pc]? =
+      ((source.blocks frame.point.modAtom)[frame.point.pc]?).map
+        (rewriteBlock (certLayout input optimized frame.point.modAtom) id) := by
+  have ownP : certOwner input optimized
+      ⟨frame.point.modAtom, certLayout input optimized frame.point.modAtom frame.point.pc⟩ = i :=
+    own.1
+  cases hr : (source.blocks frame.point.modAtom)[frame.point.pc]? with
+  | some row =>
+    rw [Option.map_some]
+    apply parts.read before after hr
+    intro g base placed low high
+    obtain ⟨y, pair, header⟩ := placed_pair parts.paired placed
+    have idEq : y.1.id.val = g.id.val := congrArg (fun v => v.val) header.id
+    rw [certOwner_inside parts.paired nonempty' pair low high, idEq] at ownP
+    have yg : y.1 = g := same _ _ _ pair ownP
+    refine ⟨y.2, ?_⟩
+    have : y = (g, y.2) := by rw [← yg]
+    rw [this] at pair
+    exact pair
+  | none =>
+    rw [Option.map_none]
+    cases ht : (target.blocks frame.point.modAtom)[certLayout input optimized frame.point.modAtom
+        frame.point.pc]? with
+    | none => rfl
+    | some trow =>
+      exfalso
+      obtain ⟨g', b', placed', low', high', -, -⟩ := source_row_targets after ht
+      have ownQ : certOwner input optimized
+          ⟨frame.point.modAtom, certLayout input optimized frame.point.modAtom frame.point.pc⟩ =
+            g'.id.val := certOwner_at placed' low' high'
+      rw [ownQ] at ownP
+      rcases layout_cover input frame.point.modAtom frame.point.pc with ⟨x, mem, low, high⟩ | beyond
+      · obtain ⟨row, hrow⟩ := row_exists before (g := x.1) (base := x.2) mem low high
+        rw [hr] at hrow
+        cases hrow
+      · have atBeyond := certOwner_beyond parts.paired beyond
+        rw [ownQ] at atBeyond
+        obtain ⟨g, gIn, header⟩ := paired_mem_rev parts.paired (placed_member' placed').1
+        have bound := ids.bounded g gIn
+        have idEq : g'.id.val = g.id.val := congrArg (fun v => v.val) header.id
+        rw [← parts.paired.length_eq] at atBeyond
+        omega
 
 end BeamcProofs.RouteB.Checker.Placement

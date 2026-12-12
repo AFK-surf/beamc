@@ -808,4 +808,24 @@ theorem certOwner_inv {input optimized : ssa.SsaProgram}
     rw [← paired.length_eq] at owned
     omega
 
+theorem certOwner_at {input optimized : ssa.SsaProgram} {m q : Nat} {y : ssa.SsaFunction × Nat}
+    (mem : y ∈ moduleLayout optimized m) (low : y.2 ≤ q) (high : q < fend y) :
+    certOwner input optimized ⟨m, q⟩ = y.1.id.val := by
+  unfold certOwner
+  dsimp only
+  have found := ownerIn_place (l := optimized.functions.val.filter fun f => f.mod_atom.val == m)
+    (s := 0) mem low high
+  rw [show ownerIn (moduleLayout optimized m) q = some y.1.id.val from found]
+  rfl
+
+theorem layout_cover (p : ssa.SsaProgram) (m pc : Nat) :
+    (∃ x ∈ moduleLayout p m, x.2 ≤ pc ∧ pc < fend x) ∨
+      ∀ x ∈ moduleLayout p m, ¬ (x.2 ≤ pc ∧ pc < fend x) := by
+  rcases place_cover (l := p.functions.val.filter fun f => f.mod_atom.val == m) (s := 0) (p := pc)
+      (Nat.zero_le _) with h | past
+  · exact .inl h
+  · refine .inr fun x mem ⟨_, high⟩ => ?_
+    have := place_end_le (l := p.functions.val.filter fun f => f.mod_atom.val == m) (s := 0) mem
+    omega
+
 end BeamcProofs.RouteB.Checker.Placement
