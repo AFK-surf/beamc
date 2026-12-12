@@ -69,4 +69,137 @@ theorem get_position_parts {state after : FnLift} {input : LiftInput} {ins : bea
   obtain ⟨ctxArg, ctxAt, read⟩ := (bind_eq_ok _ _ _).mp read
   exact ⟨ctxArg, ctx, readState, ctxAt, read, rest⟩
 
+/-- `bs_set_position` (168): read the context and the position, then one `prim0` without a
+failure edge. -/
+theorem set_position_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+    {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = bitstringOpcode .setPosition)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ ∃ ctxArg posArg ctx pos ctxState readState,
+      Slice.index_usize ins.args.deref 0#usize = ok ctxArg ∧
+      Slice.index_usize ins.args.deref 1#usize = ok posArg ∧
+      FnLift.read state input ctxArg index = ok (.Ok ctx, ctxState) ∧
+      FnLift.read ctxState input posArg index = ok (.Ok pos, readState) ∧
+      FnLift.prim0 readState .BsSetPosition (twoValues ctx pos) none = ok after := by
+  obtain ⟨body, width⟩ := bitstring_dispatch_parts found opcode run
+  refine ⟨width, ?_⟩
+  simp only [bitstringBody, setBitPosition] at body
+  obtain ⟨ctx, ctxState, readCtx, body⟩ := lift_continue_success body
+  obtain ⟨pos, readState, readPos, body⟩ := lift_continue_success body
+  unfold readBitOperand at readCtx readPos
+  obtain ⟨ctxArg, ctxAt, readCtx⟩ := (bind_eq_ok _ _ _).mp readCtx
+  obtain ⟨posArg, posAt, readPos⟩ := (bind_eq_ok _ _ _).mp readPos
+  simp only [emitBitPrimitive] at body
+  obtain ⟨emitted, prim, done⟩ := (bind_eq_ok _ _ _).mp body
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective done)
+  exact ⟨ctxArg, posArg, ctx, pos, ctxState, readState, ctxAt, posAt, readCtx, readPos, prim⟩
+
+/-- `bs_test_tail2` (121) / `bs_test_unit` (131): read the context, decode the count, then the
+guard test that branches to the fail label. -/
+theorem test_size_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+    {unit : Bool} {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = bitstringOpcode (.testSize unit))
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ ∃ ctxArg ctx readState countArg count,
+      Slice.index_usize ins.args.deref 1#usize = ok ctxArg ∧
+      FnLift.read state input ctxArg index = ok (.Ok ctx, readState) ∧
+      Slice.index_usize ins.args.deref 2#usize = ok countArg ∧
+      BeamcCore.Lift.ssa.lift.uval countArg = ok count ∧
+      finishGuard readState input ins.args.deref index
+        (if unit then ssa.PrimOp.BsTestUnit (UScalar.cast .U32 count) else .BsTestTail count)
+        (oneValue ctx) = ok (.Ok (), after) := by
+  obtain ⟨body, width⟩ := bitstring_dispatch_parts found opcode run
+  refine ⟨width, ?_⟩
+  simp only [bitstringBody, testBitSize] at body
+  obtain ⟨ctx, readState, read, body⟩ := lift_continue_success body
+  unfold readBitOperand at read
+  obtain ⟨ctxArg, ctxAt, read⟩ := (bind_eq_ok _ _ _).mp read
+  obtain ⟨countArg, countAt, body⟩ := (bind_eq_ok _ _ _).mp body
+  obtain ⟨count, decoded, body⟩ := (bind_eq_ok _ _ _).mp body
+  exact ⟨ctxArg, ctx, readState, countArg, count, ctxAt, read, countAt, decoded, body⟩
+
+/-- The tail of a field read or skip (`bitFieldEnd`): the failure edge, the unit and flag words,
+then one primitive (`prim1` + write when there is a destination, `prim0` otherwise). -/
+theorem bit_field_end_parts {state after : FnLift} {input : LiftInput} {operands : Slice beam.BeamArg}
+    {kind : ssa.BsKind} {unitArg : Option Usize} {flagArg : Usize} {dest : Option Usize}
+    {sizeArg : Option beam.BeamArg} {args : alloc.vec.Vec ssa.ValId} {index : Usize}
+    (run : bitFieldEnd state input operands kind unitArg flagArg dest sizeArg args index = ok (.Ok (), after)) :
+    ∃ failure edge ready unit flagOperand flags full,
+      Slice.index_usize operands 0#usize = ok failure ∧
+      FnLift.fail_edge state input failure index = ok (.Ok edge, ready) ∧
+      Slice.index_usize operands flagArg = ok flagOperand ∧
+      FnLift.bs_flags ready input flagOperand = ok flags ∧
+      (unitArg = none → unit = 0#u32) ∧
+      (∀ slot, unitArg = some slot → ∃ arg raw, Slice.index_usize operands slot = ok arg ∧
+        BeamcCore.Lift.ssa.lift.uval arg = ok raw ∧ unit = UScalar.cast .U32 raw) ∧
+      (sizeArg = none → full = flags) ∧
+      (∀ arg, sizeArg = some arg → ∃ sizeFlag, FnLift.bs_default_size_flag ready input arg = ok sizeFlag ∧
+        full = (flags ||| sizeFlag)) ∧
+      emitBitPrimitive ready input operands dest
+        (if dest.isSome then ssa.PrimOp.BsGet kind unit full else .BsSkip kind unit full) args edge index =
+        ok (.Ok (), after) := by
+  unfold bitFieldEnd at run
+  obtain ⟨failure, failureAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨edge, ready, failed, run⟩ := lift_continue_success run
+  obtain ⟨unit, unitRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨flagOperand, flagAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨flags, flagsRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨full, fullRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  refine ⟨failure, edge, ready, unit, flagOperand, flags, full, failureAt, failed, flagAt, flagsRun,
+    ?_, ?_, ?_, ?_, run⟩
+  · rintro rfl
+    exact (Result.ok_injective unitRun).symm
+  · rintro slot rfl
+    obtain ⟨arg, argAt, unitRun⟩ := (bind_eq_ok _ _ _).mp unitRun
+    obtain ⟨raw, decoded, unitRun⟩ := (bind_eq_ok _ _ _).mp unitRun
+    exact ⟨arg, raw, argAt, decoded, (Result.ok_injective unitRun).symm⟩
+  · rintro rfl
+    exact (Result.ok_injective fullRun).symm
+  · rintro arg rfl
+    obtain ⟨sizeFlag, sizeRun, fullRun⟩ := (bind_eq_ok _ _ _).mp fullRun
+    exact ⟨sizeFlag, sizeRun, (Result.ok_injective fullRun).symm⟩
+
+/-- `bs_get_utf8/16/32` (138/140/142) and `bs_skip_utf*` (139/141/143): read the context, then
+`bitFieldEnd` with no unit and no size operand. -/
+theorem utf_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+    {get : Bool} {kind : UtfBitKind} {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins)
+    (opcode : ins.opcode = bitstringOpcode (.utf get kind))
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ ∃ ctxArg ctx readState,
+      Slice.index_usize ins.args.deref 1#usize = ok ctxArg ∧
+      FnLift.read state input ctxArg index = ok (.Ok ctx, readState) ∧
+      bitFieldEnd readState input ins.args.deref (utfBsKind kind) none 3#usize
+        (if get then some 4#usize else none) none (oneValue ctx) index = ok (.Ok (), after) := by
+  obtain ⟨body, width⟩ := bitstring_dispatch_parts found opcode run
+  refine ⟨width, ?_⟩
+  simp only [bitstringBody, utfBitField] at body
+  obtain ⟨ctx, readState, read, body⟩ := lift_continue_success body
+  unfold readBitOperand at read
+  obtain ⟨ctxArg, ctxAt, read⟩ := (bind_eq_ok _ _ _).mp read
+  exact ⟨ctxArg, ctx, readState, ctxAt, read, body⟩
+
+/-- `fixedBitField` (integer / float reads, integer skip): read the context and the size, then
+`bitFieldEnd` with the unit, flag and size operands at their fixed positions. -/
+theorem fixed_field_parts {state after : FnLift} {input : LiftInput} {operands : Slice beam.BeamArg}
+    {kind : ssa.BsKind} {get : Bool} {index : Usize}
+    (run : fixedBitField state input operands kind get index = ok (.Ok (), after)) :
+    ∃ ctxArg ctx ctxState sizeArg size readState,
+      Slice.index_usize operands 1#usize = ok ctxArg ∧
+      FnLift.read state input ctxArg index = ok (.Ok ctx, ctxState) ∧
+      Slice.index_usize operands (if get then 3#usize else 2#usize) = ok sizeArg ∧
+      FnLift.read ctxState input sizeArg index = ok (.Ok size, readState) ∧
+      bitFieldEnd readState input operands kind (some (if get then 4#usize else 3#usize))
+        (if get then 5#usize else 4#usize) (if get then some 6#usize else none) (some sizeArg)
+        (twoValues ctx size) index = ok (.Ok (), after) := by
+  unfold fixedBitField at run
+  obtain ⟨ctx, ctxState, readCtx, run⟩ := lift_continue_success run
+  unfold readBitOperand at readCtx
+  obtain ⟨ctxArg, ctxAt, readCtx⟩ := (bind_eq_ok _ _ _).mp readCtx
+  obtain ⟨sizeArg, sizeAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨size, readState, readSize, run⟩ := lift_continue_success run
+  exact ⟨ctxArg, ctx, ctxState, sizeArg, size, readState, ctxAt, readCtx, sizeAt, readSize, run⟩
+
 end BeamcProofs.Sim.BeamToSsa.LiftBinaryEmission
