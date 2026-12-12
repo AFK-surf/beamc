@@ -1,0 +1,161 @@
+/-
+**The narrow lift hop, assembled (Front C).** `liftHop_f0`: for every real lifter output under the
+allowlist (`F0Only`), the full-form translation refines its canonical source from every booted
+export. It is `liftHop_of_all` with `CoverageF0` in place of `CoverageAll`. `coverageF0_of` builds
+`CoverageF0` from the families (`FamilySitesF0`, any width: `coupledOfSites` couples them through
+`ContinuingSite.simulate_span`), with the coverage's own named inputs: the agreement of the booted
+entry pair (`EntryAgreeF0`), the stop sites (`StopsF0`), no `apply` fallback (`FallbackFreeF0`) and no
+suspension (`NeverBlocksF0`: F0 has no receive).
+-/
+import BeamcProofs.Top.LiftHopF0Jump
+
+namespace BeamcProofs.Top.LiftHopGeneric
+
+open Aeneas Aeneas.Std
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Opt.FullPassSound (ExportedCall)
+open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
+
+/-- **A coupled coverage from continuing sites of any width.** The relation is `StatesAgree`; each
+continuing step is simulated by `ContinuingSite.simulate_span`, whatever its width. -/
+def coupledOfSites {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {entry linkedEntry : State World}
+    (agreement : LiftMixed.StatesAgree core target entry linkedEntry)
+    (noFallback : LiftReverse.FallbackFree core runtime source target entry)
+    (sites : ∀ s t s' events,
+      Reachable (LiftGuard.sourceStep runtime source) entry s →
+      Reachable (LiftSsaExt.step runtime target) linkedEntry t →
+      LiftMixed.StatesAgree core target s t → LiftGuard.sourceStep runtime source s = .next events s' →
+      ∃ width, LiftMixed.ContinuingSite runtime source target core s t width)
+    (stops : ∀ s t,
+      Reachable (LiftGuard.sourceStep runtime source) entry s →
+      Reachable (LiftSsaExt.step runtime target) linkedEntry t →
+      LiftMixed.StatesAgree core target s t → (∀ events s', LiftGuard.sourceStep runtime source s ≠ .next events s') →
+      LiftReverse.StopSite runtime target t (LiftGuard.sourceStep runtime source s)) :
+    LiftReverse.CoupledCoverage core runtime source target entry linkedEntry where
+  related := LiftMixed.StatesAgree core target
+  initial := agreement
+  fallbackFree := noFallback
+  continuing := by
+    intro s t s' events reached targetReached agrees step
+    obtain ⟨width, site⟩ := sites s t s' events reached targetReached agrees step
+    obtain ⟨raw, after, observed, span, related, _⟩ := site.simulate_span agrees step
+    exact ⟨raw, after, observed, span, related⟩
+  stops := stops
+
+/-- `CoverageAll` on F0 programs. -/
+def CoverageF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+    (real : RealLift core) (lifted : LiftSsaExt.Program)
+    (folded : LiftGuard.SourceProgram),
+    Setting runtime core real lifted folded → F0Only real →
+    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
+    ∀ call (process : Process World) start s,
+      SourceBoot real.canonical call process start →
+      call.entry input = some s →
+      SafeFrom (LiftGuard.sourceStep runtime folded) start →
+      ∃ rc : LiftResumable.ResumableCoverage core runtime folded lifted,
+        rc.Entry start (State.initial s process call.args)
+
+/-- G2b (Front C): the booted entry pair agrees. -/
+def EntryAgreeF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
+    Setting runtime core real lifted folded → F0Only real →
+    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
+    ∀ call (process : Process World) start s,
+      SourceBoot real.canonical call process start → call.entry input = some s →
+      LiftMixed.StatesAgree core lifted start (State.initial s process call.args)
+
+/-- G5 (Front C): a reachable agreeing pair whose source does not continue is a stop site. -/
+def StopsF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry linkedEntry : State World),
+    Setting runtime core real lifted folded → F0Only real →
+    entry.frame.handlers = [] → entry.frame.caught = none →
+    SafeFrom (LiftGuard.sourceStep runtime folded) entry →
+    LiftMixed.StatesAgree core lifted entry linkedEntry →
+    ∀ s t, Reachable (LiftGuard.sourceStep runtime folded) entry s →
+      Reachable (LiftSsaExt.step runtime lifted) linkedEntry t →
+      LiftMixed.StatesAgree core lifted s t →
+      (∀ events s', LiftGuard.sourceStep runtime folded s ≠ .next events s') →
+      LiftReverse.StopSite runtime lifted t (LiftGuard.sourceStep runtime folded s)
+
+/-- G3 (Front C): no `apply` fallback on F0 programs (every `call_ext_only` resolves). -/
+def FallbackFreeF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry : State World),
+    Setting runtime core real lifted folded → F0Only real →
+    LiftReverse.FallbackFree core runtime folded lifted entry
+
+/-- G6 (Front C): an F0 source never suspends (no receive). -/
+def NeverBlocksF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry : State World),
+    Setting runtime core real lifted folded → F0Only real →
+    ∀ s, Reachable (LiftGuard.sourceStep runtime folded) entry s →
+      ∀ events s', LiftGuard.sourceStep runtime folded s ≠ .blocked events s'
+
+/-- The booted state has no handler and nothing caught. -/
+theorem sourceBoot_clear {World : Type} {source : LiftGuard.SourceProgram} {call : ExportedCall}
+    {process : Process World} {start : State World} (boot : SourceBoot source call process start) :
+    start.frame.handlers = [] ∧ start.frame.caught = none := by
+  obtain ⟨_, _, rfl⟩ := boot
+  exact ⟨rfl, rfl⟩
+
+/-- **`CoverageF0` from the families and the coverage parts.** -/
+theorem coverageF0_of (bridge : PlacementDecodes) (pending : PendingDecodes)
+    (families : ∀ fam, FamilySitesF0 fam) (entries : EntryAgreeF0) (stopsF0 : StopsF0)
+    (free : FallbackFreeF0) (neverBlocks : NeverBlocksF0) : CoverageF0 := by
+  intro World runtime core real lifted folded setting allowed input projected call process start s boot
+    entry safe
+  have agreement := entries runtime core real lifted folded setting allowed input projected call process
+    start s boot entry
+  obtain ⟨noHandlers, uncaught⟩ := sourceBoot_clear boot
+  let linked := State.initial s process call.args
+  have coupled := coupledOfSites (target := lifted) (runtime := runtime) (source := folded)
+    agreement (free runtime core real lifted folded start setting allowed)
+    (fun u v u' events reached targetReached agrees step =>
+      continuing_of_familiesF0 bridge pending families setting allowed noHandlers uncaught safe agreement
+        u v u' events reached targetReached agrees step)
+    (stopsF0 runtime core real lifted folded start linked setting allowed noHandlers uncaught safe agreement)
+  exact ⟨LiftResumable.ResumableCoverage.ofNoSuspension coupled
+    (neverBlocks runtime core real lifted folded start setting allowed), rfl, rfl⟩
+
+/-- **The narrow lift hop.** `liftHop_of_all` with `CoverageF0`: every real lifter output under the
+allowlist refines its canonical source from every booted export. -/
+theorem liftHop_f0 (links : LinksAll) (representable : RepresentableAll)
+    (projects : ProjectsAll) (entries : EntryAll) (foldedHop : FoldedHopAll) (coverage : CoverageF0)
+    {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
+    (real : RealLift core) (allowed : F0Only real) (atoms : RuntimeAtomsAgree real.link.names runtime) :
+    ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
+      ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
+        LiftVertical.project lifted = input ∧
+        ∀ call (process : Process World) start,
+          SourceBoot real.canonical call process start →
+          ∃ s, call.entry input = some s ∧
+            SafeHop (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
+              (State.initial s process call.args) start := by
+  have output : RealOutput core real.link real.raw real.names := ⟨real, rfl, rfl, rfl⟩
+  obtain ⟨lifted, linked⟩ := links core real.link real.raw real.names output
+  have projected := projects core real.link real.raw real.names lifted output linked
+  have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms⟩
+  let parts : LiftHopParts runtime core real.link real.raw real.names (LiftVertical.project lifted) := {
+    lifted := lifted
+    links := linked
+    representable := representable core real.link real.raw real.names lifted output linked
+    projects := rfl
+    entry := fun call process start boot =>
+      entries core real.link real.raw real.names _ output projected call process start boot
+    folded := real.folded
+    foldedHop := fun start safe => foldedHop runtime real.tailSites real.canonical start safe
+    coverage := fun call process start s boot entry safe =>
+      coverage runtime core real lifted real.folded setting allowed _ projected call process
+        start s boot entry safe }
+  exact ⟨LiftVertical.project lifted, projected, liftHop_generic parts⟩
+
+end BeamcProofs.Top.LiftHopGeneric
