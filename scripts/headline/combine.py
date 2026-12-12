@@ -2,7 +2,7 @@
 """Put the headline measurement together (`run.sh`).
 
 usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provenance.json> <mutants.json>
-                  <summary.txt>
+                  <summary.txt> <functions-alone.tsv>
   writes headline.json on stdout and the one-line summary (<= 140 characters) to <summary.txt>.
 
 Two numbers, named for what they are:
@@ -17,7 +17,9 @@ Two numbers, named for what they are:
   (`truth.py` unit `mod:<m>`; calls to other modules are external, `linkExternal`), and their
   functions. While the driver refuses `--certified` for want of the selection validator this is 0;
   `build_side` then counts the modules the same path compiles with that refusal lifted AND whose
-  every function (module_info/0,1 included) the selection checker accepts in the census. What
+  every function (module_info/0,1 included) the selection checker accepts in the census of that
+  module alone (`functions-alone.tsv`: the same census run on each .beam by itself, so a call to
+  another module is lowered as the single-module build lowers it, not resolved in OTP). What
   the build side already gets through: an upper bound on the headline while the theorem is not
   closed, never counted in it.
 Beside them, `mutation_escapes` (`mutants.py`): mutants the selection and lower_rt checkers accept
@@ -28,7 +30,7 @@ fully accepted by the census (every class of every function, `functions.tsv`'s l
 """
 import collections, json, sys
 
-raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p = sys.argv[1:8]
+raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p, alone_p = sys.argv[1:9]
 raw = json.load(open(raw_p))
 truth = json.load(open(truth_p))
 proved = json.load(open(proved_p))
@@ -152,9 +154,17 @@ for _ in range(10):
         "modules_cumulative": len(unlocked), "apps_cumulative": len(apps_done),
         "example_modules": sorted(new_m)[:5]})
 
-sel_ok = collections.defaultdict(lambda: True)
-for r in rows:
-    sel_ok[r["module"]] &= r["v"].get("selection") == "accept"
+# The build side's selection verdicts: the census of each module alone, the program the
+# single-module build compiles (a call to another module is not resolved there).
+sel_col = 4 + census.index("selection")
+sel_ok = {}
+for line in open(alone_p):
+    c = line.rstrip("\n").split("\t")
+    if len(c) != 5 + len(census):
+        sys.exit(f"combine: functions-alone.tsv row with {len(c)} columns, expected {5 + len(census)}: {c[0]}")
+    sel_ok[c[2]] = sel_ok.get(c[2], True) and c[sel_col] == "accept"
+if set(sel_ok) != set(modules_all):
+    sys.exit(f"combine: functions-alone.tsv covers {len(sel_ok)} modules, the census {len(modules_all)}")
 build_side = sorted(u["unit"][len("mod:"):] for u in truth["modules"]["units"]
                     if u["compiled_without_selection_check"] and sel_ok[u["unit"][len("mod:"):]])
 
@@ -200,8 +210,8 @@ out = {
                           "refusal lifted (compiled_without_selection_check) and whose every function "
                           "(module_info/0,1 included) linear_check accepts in the census (functions: "
                           "module_info/0,1 excluded). The selection verdicts come from the census of "
-                          "the whole-OTP program, not of the module alone (its lowering, match-context "
-                          "masks and atom table can differ there)",
+                          "the module alone (functions-alone.tsv), the program the single-module build "
+                          "compiles: a call to another module is not resolved to its definition there",
             "modules_list": build_side,
         },
         "definition": truth["modules"]["definition"] + "; functions exclude module_info/0,1. The build "
