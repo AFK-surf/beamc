@@ -112,7 +112,7 @@ theorem f0_backend_simulates
         sim.related native (State.initial point process call.args) [] := by
   intro call process native booted point entry safe
   obtain ⟨s0, f, fc, related, init, hfc, boot, rfl⟩ := bootStart call process native booted point entry
-  exact f0_simulates ok erased outer related init hfc boot safe
+  exact f0_simulates ok erased (frameEnterTotal_x86 ok.fits) outer related init hfc boot safe
 
 /-- **`BackendSim.progress` on F0** (in the shape of `simulates`: from the lowered entry, under the
 lowered program's safety), from the two hops. -/
