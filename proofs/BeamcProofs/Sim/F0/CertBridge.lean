@@ -2459,4 +2459,139 @@ theorem block_loop_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {b n : Usize} 
     · rename_i hkn; have : ¬ k.val ≤ n.val := by simpa using hkn
       omega
 
+/-- `check_func_cert`'s block loop (`check_func_cert_loop2`): ending `Ok`, every block from `b` on passed
+`check_block`. -/
+theorem func_loop2_ok {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction}
+    {v2 : alloc.vec.Vec (U32 × U32 × U32 × ssa.FuncId)} {v3 : alloc.vec.Vec ssa.LitNode}
+    {v4 : alloc.vec.Vec ssa.FuncId} {v5 : alloc.vec.Vec ssa.SsaRecordDef}
+    {v6 : alloc.vec.Vec ssa.SsaBlock} {a : RArch}
+    {sf : ssa.SsaFunction} {pmf : BeamcCore.Mach.mach.PhysMachFunction} {frame sv : U64}
+    {label_at block_row : alloc.vec.Vec U32} {fc : mach_verify.cert.FuncCert}
+    (prog : BeamcCore.Mach.lower_rt.LowProgram)
+    (hprog : prog = ⟨v, v1, v2, v3, v4, v5⟩) :
+    ∀ m (b : Usize) (res : core.result.Result Unit mach_verify.cert.CertReject),
+      v6.val.length - b.val = m →
+      mach_verify.cert.check_func_cert_loop2 v v1 v2 v3 v4 v5 v6 a sf pmf frame sv label_at block_row fc b res = .ok (.Ok ()) →
+      res = .Ok () ∧ ∀ b' : Usize, b.val ≤ b'.val → b'.val < v6.val.length →
+        mach_verify.cert.check_block ⟨a, sf, pmf, frame, sv, label_at, block_row, fc⟩ prog b' = .ok (.Ok ()) := by
+  subst hprog
+  intro m
+  induction m with
+  | zero =>
+    intro b res hm h
+    rw [mach_verify.cert.check_func_cert_loop2.eq_def] at h
+    try dsimp only at h
+    split at h
+    · rename_i hb; have : b.val < v6.val.length := by simpa [alloc.vec.Vec.len] using hb
+      omega
+    · refine ⟨Result.ok_injective h, ?_⟩
+      intro b' h1 h2; omega
+  | succ m ih =>
+    intro b res hm h
+    rw [mach_verify.cert.check_func_cert_loop2.eq_def] at h
+    try dsimp only at h
+    split at h
+    · rename_i hb
+      have hb' : b.val < v6.val.length := by simpa [alloc.vec.Vec.len] using hb
+      cases res with
+      | Err e =>
+        simp only [core.result.Result.is_ok, bind_ok] at h
+        cases Result.ok_injective h
+      | Ok u =>
+        cases u
+        simp only [core.result.Result.is_ok, bind_ok, ↓reduceIte] at h
+        obtain ⟨res1, hres1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hb1v := add1_ok _ _ hb1
+        obtain ⟨e1, rest⟩ := ih b1 res1 (by omega) h
+        subst e1
+        refine ⟨rfl, ?_⟩
+        intro b' h1 h2
+        by_cases hbb : b'.val = b.val
+        · have : b' = b := UScalar.eq_of_val_eq hbb
+          subst this; exact hres1
+        · exact rest b' (by omega) h2
+    · rename_i hb; have : ¬ b.val < v6.val.length := by simpa [alloc.vec.Vec.len] using hb
+      omega
+
+/-- `check_func_cert`'s block loop (`check_func_cert_loop3`): ending `Ok`, every block from `b` on passed
+`check_block`. -/
+theorem func_loop3_ok {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec BeamcCore.Mach.lower_rt.LowFunction}
+    {v2 : alloc.vec.Vec (U32 × U32 × U32 × ssa.FuncId)} {v3 : alloc.vec.Vec ssa.LitNode}
+    {v4 : alloc.vec.Vec ssa.FuncId} {v5 : alloc.vec.Vec ssa.SsaRecordDef}
+    {v6 : alloc.vec.Vec ssa.SsaBlock} {i i1 i2 i3 i4 : U8} {i5 : U32} {lr : Bool}
+    {v7 v8 : alloc.vec.Vec U8} {sf : ssa.SsaFunction} {pmf : BeamcCore.Mach.mach.PhysMachFunction} {frame sv : U64}
+    {label_at block_row : alloc.vec.Vec U32} {fc : mach_verify.cert.FuncCert}
+    (prog : BeamcCore.Mach.lower_rt.LowProgram)
+    (hprog : prog = ⟨v, v1, v2, v3, v4, v5⟩) :
+    ∀ m (b : Usize) (res : core.result.Result Unit mach_verify.cert.CertReject),
+      v6.val.length - b.val = m →
+      mach_verify.cert.check_func_cert_loop3 v v1 v2 v3 v4 v5 v6 i i1 i2 i3 i4 i5 lr v7 v8 sf pmf frame sv label_at block_row fc b res = .ok (.Ok ()) →
+      res = .Ok () ∧ ∀ b' : Usize, b.val ≤ b'.val → b'.val < v6.val.length →
+        mach_verify.cert.check_block ⟨⟨i, i1, i2, i3, i4, i5, lr, v7, v8⟩, sf, pmf, frame, sv, label_at, block_row, fc⟩ prog b' = .ok (.Ok ()) := by
+  subst hprog
+  intro m
+  induction m with
+  | zero =>
+    intro b res hm h
+    rw [mach_verify.cert.check_func_cert_loop3.eq_def] at h
+    try dsimp only at h
+    split at h
+    · rename_i hb; have : b.val < v6.val.length := by simpa [alloc.vec.Vec.len] using hb
+      omega
+    · refine ⟨Result.ok_injective h, ?_⟩
+      intro b' h1 h2; omega
+  | succ m ih =>
+    intro b res hm h
+    rw [mach_verify.cert.check_func_cert_loop3.eq_def] at h
+    try dsimp only at h
+    split at h
+    · rename_i hb
+      have hb' : b.val < v6.val.length := by simpa [alloc.vec.Vec.len] using hb
+      cases res with
+      | Err e =>
+        simp only [core.result.Result.is_ok, bind_ok] at h
+        cases Result.ok_injective h
+      | Ok u =>
+        cases u
+        simp only [core.result.Result.is_ok, bind_ok, ↓reduceIte] at h
+        obtain ⟨res1, hres1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hb1v := add1_ok _ _ hb1
+        obtain ⟨e1, rest⟩ := ih b1 res1 (by omega) h
+        subst e1
+        refine ⟨rfl, ?_⟩
+        intro b' h1 h2
+        by_cases hbb : b'.val = b.val
+        · have : b' = b := UScalar.eq_of_val_eq hbb
+          subst this; exact hres1
+        · exact rest b' (by omega) h2
+    · rename_i hb; have : ¬ b.val < v6.val.length := by simpa [alloc.vec.Vec.len] using hb
+      omega
+
+/-- **`check_block` accepts block `b`** only when every row `k ≤ |instrs|` of it passes
+`check_row` at row `block_row[b] + k`. -/
+theorem check_block_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {b : Usize}
+    (h : mach_verify.cert.check_block x prog b = .ok (.Ok ())) :
+    ∃ blk, x.f.blocks.val[b.val]? = some blk ∧
+      ∀ k' : Nat, k' ≤ blk.instrs.val.length →
+        ∃ base : U32, x.block_row.val[b.val]? = some base ∧
+          ∃ (kk ii : Usize), kk.val = k' ∧ ii.val = base.val + k' ∧
+            mach_verify.cert.check_row x prog b kk ii = .ok (.Ok ()) := by
+  unfold mach_verify.cert.check_block at h
+  obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hbl, hsb'⟩ := vidx_ok _ _ _ hsb
+  obtain ⟨st, hst, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨bad, why, row⟩ := st
+  have hbad : bad = false := by
+    cases bad
+    · rfl
+    · simp at h
+  refine ⟨sb, by rw [List.getElem?_eq_getElem hbl, hsb'], ?_⟩
+  intro k' hk'
+  have hst' : blockLoop x prog b (alloc.vec.Vec.len sb.instrs) 0#usize false 0#u16 0#u32 =
+      .ok (bad, why, row) := hst
+  exact block_loop_ok _ 0#usize 0#u16 0#u32 _ rfl hst' hbad k' (by simp)
+    (by simpa [alloc.vec.Vec.len] using hk')
+
 end BeamcProofs.Sim.F0.CertBridge
