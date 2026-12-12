@@ -333,7 +333,7 @@ theorem entry_schedule {before scheduled : FnLift} {nb : Usize} {total : U32} {b
 /-- The register names of any state are 32-bit, so every state keeps its own
 growth relation with the widest floor. -/
 private theorem keeps_start (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
-  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_, rfl, rfl, LiftEmissionGrowth.frozen_refl state⟩
+  refine ⟨rfl, le_refl _, .refl _, ⟨fun _ id _ => ?_, rfl⟩, rfl, rfl, LiftEmissionGrowth.frozen_refl state⟩
   have : id.val < 2 ^ 32 := by scalar_tac
   exact lt_max_of_lt_left this
 
@@ -701,6 +701,48 @@ theorem entry_jump_frame {input : LiftInput} {entry : U32} {args : alloc.vec.Vec
   obtain ⟨⟨rows, current⟩, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
   obtain rfl := Result.ok_injective finished
   rfl
+
+/-- The entry jump keeps the layout and the number of BEAM register slots. -/
+theorem entry_jump_width {input : LiftInput} {entry : U32} {args : alloc.vec.Vec ssa.ValId}
+    {scheduled start : FnLift} (jump : LiftLiteral.EntryJump input entry args scheduled start) :
+    start.lay = scheduled.lay ∧ start.regs.val.length = scheduled.regs.val.length := by
+  obtain ⟨blocks, regs, cur, _, _, _, started, _, _, finished⟩ := jump
+  simp only [FnLift.terminate, lift, bind_ok] at finished
+  obtain ⟨⟨rows, current⟩, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+  obtain rfl := Result.ok_injective finished
+  refine ⟨rfl, ?_⟩
+  change regs.val.length = _
+  simp only [ssa.lift.start_entry, lift, bind_ok] at started
+  obtain ⟨_, _, started⟩ := (bind_eq_ok _ _ _).mp started
+  obtain ⟨_, _, started⟩ := (bind_eq_ok _ _ _).mp started
+  obtain ⟨written, loopRun, started⟩ := (bind_eq_ok _ _ _).mp started
+  obtain ⟨-, rfl, -⟩ := Prod.mk.inj (Result.ok_injective started) |>.imp_right Prod.mk.inj
+  have deref : (alloc.vec.Vec.deref scheduled.regs).val.length = scheduled.regs.val.length := by
+    rw [BeamcProofs.Ssa.deref_val]
+  refine Eq.trans ?_ deref
+  unfold ssa.lift.start_entry_loop at loopRun
+  refine post_loop (body := fun cursor => ssa.lift.start_entry_loop.body (alloc.vec.Vec.deref args) cursor.1 cursor.2)
+    (invariant := fun (cursor : Slice (Option ssa.ValId) × Usize) =>
+      cursor.1.val.length = (alloc.vec.Vec.deref scheduled.regs).val.length)
+    (property := fun out => out.val.length = (alloc.vec.Vec.deref scheduled.regs).val.length) rfl ?_ _ loopRun
+  rintro ⟨current, k⟩ width step stepped
+  change current.val.length = _ at width
+  unfold ssa.lift.start_entry_loop.body at stepped
+  dsimp only at stepped
+  split at stepped
+  · obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨updated, updateRun, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain rfl := Result.ok_injective stepped
+    change updated.val.length = _
+    unfold Slice.update at updateRun
+    split at updateRun
+    · simp at updateRun
+    · rw [← Result.ok_injective updateRun]
+      simp only [Slice.from_val, List.length_set]
+      exact width
+  · obtain rfl := Result.ok_injective stepped
+    exact width
 
 /-- The six analysis phases leave the block parameter registers empty. -/
 theorem prepared_slots {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}

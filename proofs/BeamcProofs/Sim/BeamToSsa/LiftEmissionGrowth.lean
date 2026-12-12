@@ -81,8 +81,8 @@ def Names (floor values : Nat) (regs : List (Option ssa.ValId)) : Prop :=
 private def KeepsFields (floor : Nat) (origin : FnLift) (lay : ssa.lift.Layout) (values : Nat)
     (blocks : List ssa.SsaBlock) (regs : List (Option ssa.ValId)) (params : alloc.vec.Vec (alloc.vec.Vec U32))
     (numbers : alloc.vec.Vec U32) (cur : Option U32) : Prop :=
-  lay = origin.lay ∧ count origin ≤ values ∧ RowsGrow origin.blocks.val blocks ∧ Names floor values regs ∧
-    params = origin.param_regs ∧ numbers = origin.ssa_of ∧ Frozen origin blocks cur
+  lay = origin.lay ∧ count origin ≤ values ∧ RowsGrow origin.blocks.val blocks ∧
+    (Names floor values regs ∧ regs.length = origin.regs.val.length) ∧ params = origin.param_regs ∧ numbers = origin.ssa_of ∧ Frozen origin blocks cur
 
 /-- The emitter's monotone part. Changing the handler stack or the literal
 list preserves it directly. The block parameter registers and block numbers
@@ -92,7 +92,11 @@ def Keeps (floor : Nat) (origin state : FnLift) : Prop :=
     state.cur
 
 theorem Keeps.names {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
-    Names floor (count state) state.regs.val := held.2.2.2.1
+    Names floor (count state) state.regs.val := held.2.2.2.1.1
+
+/-- Emission keeps the number of BEAM register slots. -/
+theorem Keeps.width {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
+    state.regs.val.length = origin.regs.val.length := held.2.2.2.1.2
 
 theorem Keeps.frame {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
     state.param_regs = origin.param_regs ∧ state.ssa_of = origin.ssa_of := ⟨held.2.2.2.2.1, held.2.2.2.2.2.1⟩
@@ -225,8 +229,20 @@ private theorem Names.clear {values : Nat} {regs : alloc.vec.Vec (Option ssa.Val
   fun j other bound => names j other ((updated_entry bound).resolve_left nofun)
 
 theorem keeps_regs {regs : alloc.vec.Vec (Option ssa.ValId)} (held : Keeps floor origin state)
+    (width : regs.val.length = state.regs.val.length)
     (names : Names floor (count state) regs.val) : Keeps floor origin { state with regs } :=
-  ⟨held.1, held.2.1, held.2.2.1, names, held.2.2.2.2⟩
+  ⟨held.1, held.2.1, held.2.2.1, ⟨names, width.trans held.width⟩, held.2.2.2.2⟩
+
+/-- Writing a register slot keeps the number of slots. -/
+theorem write_register_width {regs : Slice (Option ssa.ValId)} {r : U32} {v : ssa.ValId}
+    {out : Slice (Option ssa.ValId)} (run : ssa.lift.write_register regs r v = ok out) :
+    out.val.length = regs.val.length := by
+  simp only [ssa.lift.write_register, lift, bind_ok] at run
+  unfold Slice.update at run
+  split at run
+  · simp at run
+  · rw [← Result.ok_injective run]
+    simp only [Slice.from_val, List.length_set]
 
 /-- A step that keeps every frozen row and moves the cursor only to rows
 that were not frozen keeps the frozen part. -/
@@ -567,7 +583,10 @@ private partial def proveFact (goal : MVarId) : TacticM Unit := goal.withContext
         | exact keeps_cur (by assumption) (by omega)))
     else
       evalTactic (← `(tactic| (
-        refine keeps_regs (by assumption) ?_
+        refine keeps_regs (by assumption) (by first
+          | rfl
+          | (simp only [alloc.vec.Vec.set_val_eq, List.length_set]; done)
+          | (simp only [alloc.vec.Vec.set_val_eq, List.length_set] at *; omega)) ?_
         repeat first
           | refine Names.set ?_ (by omega)
           | refine Names.clear ?_
@@ -877,23 +896,23 @@ theorem clobber_x (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps 
     Post (FnLift.clobber_x self)
       (fun out => Keeps floor origin out ∧ count self ≤ count out ∧ rows self ≤ rows out) := by
   intro out run
-  obtain ⟨shape, _, high, low⟩ := LiftFrame.clobber_x_fields run
+  obtain ⟨shape, width, high, low⟩ := LiftFrame.clobber_x_fields run
   rw [shape]
-  refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
+  refine ⟨keeps_regs held width fun i id bound => ?_, le_refl _, le_refl _⟩
   by_cases inside : i < self.lay.nx.val
   · rw [low i inside] at bound
     cases bound
-  · exact held.2.2.2.1 i id ((high i (by omega)).symm.trans bound)
+  · exact held.names i id ((high i (by omega)).symm.trans bound)
 
 theorem kill_y (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
     Post (FnLift.kill_y self)
       (fun out => Keeps floor origin out ∧ count self ≤ count out ∧ rows self ≤ rows out) := by
   intro out run
-  obtain ⟨shape, _, kept, cleared⟩ := LiftFrame.kill_y_fields run
+  obtain ⟨shape, width, kept, cleared⟩ := LiftFrame.kill_y_fields run
   rw [shape]
-  refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
+  refine ⟨keeps_regs held width fun i id bound => ?_, le_refl _, le_refl _⟩
   by_cases inside : i < self.lay.nx.val ∨ self.lay.nx.val + self.lay.ny.val ≤ i
-  · exact held.2.2.2.1 i id ((kept i inside).symm.trans bound)
+  · exact held.names i id ((kept i inside).symm.trans bound)
   · have row := cleared (i - self.lay.nx.val) (by omega)
     rw [show self.lay.nx.val + (i - self.lay.nx.val) = i by omega, bound] at row
     cases row
@@ -911,7 +930,8 @@ theorem write (self : FnLift) (input : LiftInput) (a : beam.BeamArg) (v : ssa.Va
     intro out run
     obtain ⟨regs, updated, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := Result.ok_injective run
-    refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
+    refine ⟨keeps_regs held (by have w := write_register_width updated; exact w) fun i id bound => ?_,
+      le_refl _, le_refl _⟩
     change regs.val[i]? = some (some id) at bound
     by_cases inside : slot.val < self.regs.val.length
     · obtain ⟨actual, done, rows⟩ :=
@@ -923,7 +943,7 @@ theorem write (self : FnLift) (input : LiftInput) (a : beam.BeamArg) (v : ssa.Va
         · obtain rfl := Option.some.inj (Option.some.inj bound)
           exact named
         · cases bound
-      · exact held.2.2.2.1 i id bound
+      · exact held.names i id bound
     · simp only [ssa.lift.write_register, lift, bind_ok, Slice.update] at updated
       split at updated
       · exact (fail_not_ok updated).elim
