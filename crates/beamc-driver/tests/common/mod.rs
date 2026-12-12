@@ -137,3 +137,78 @@ pub fn shared_dir(subdir: &str) -> PathBuf {
         .unwrap_or_else(|e| panic!("create shared temp dir {}: {e}", dir.display()));
     dir
 }
+
+/// The `libbeamrt.a` cargo built for this test run (`beamrt-static` is a dev-dependency, built
+/// with its `staticlib` crate type next to the test binary), or `$BEAMRT_LIB`.
+pub fn host_libbeamrt() -> &'static Path {
+    static LIB: OnceLock<PathBuf> = OnceLock::new();
+    LIB.get_or_init(|| {
+        if let Some(p) = std::env::var_os("BEAMRT_LIB") {
+            return PathBuf::from(p);
+        }
+        let exe = std::env::current_exe().unwrap();
+        let mut cands: Vec<PathBuf> = Vec::new();
+        let mut scan = |dir: &Path, prefix: &str| {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if n.starts_with(prefix) && n.ends_with(".a") {
+                        cands.push(e.path());
+                    }
+                }
+            }
+        };
+        for dir in exe.ancestors() {
+            if matches!(dir.file_name().and_then(|n| n.to_str()), Some("debug" | "release")) {
+                scan(dir, "libbeamrt");
+                scan(&dir.join("deps"), "libbeamrt-");
+                if let Ok(rd) = std::fs::read_dir(dir.join("build").join("beamrt-static")) {
+                    for e in rd.flatten() {
+                        scan(&e.path().join("out"), "libbeamrt-");
+                    }
+                }
+                break;
+            }
+        }
+        cands
+            .into_iter()
+            .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
+            .expect("libbeamrt.a not found (beamrt-static is a dev-dependency; or set BEAMRT_LIB)")
+    })
+}
+
+/// How a test runs a Linux AArch64 executable it built: natively on an AArch64 Linux host
+/// (the CI `check-aarch64` job), linked against this run's `libbeamrt.a`; elsewhere under
+/// `qemu-aarch64 -L $QEMU_LD_PREFIX` (default `/usr/aarch64-linux-gnu`), linked against
+/// `$BEAMRT_LIB_AARCH64`. `None` when neither is available: the test then leaves its AArch64
+/// run out, and the file's `aarch64_runs_need_an_aarch64_host` test, `ignored` on such a host,
+/// shows that in the log (and fails when run with `--ignored`).
+pub struct Aarch64Runner {
+    pub runtime: PathBuf,
+    pub prefix: Vec<String>,
+}
+
+impl Aarch64Runner {
+    pub fn get() -> Option<Self> {
+        if cfg!(all(target_arch = "aarch64", target_os = "linux")) {
+            return Some(Self { runtime: host_libbeamrt().to_path_buf(), prefix: Vec::new() });
+        }
+        let runtime = std::env::var_os("BEAMRT_LIB_AARCH64")?;
+        let sysroot =
+            std::env::var("QEMU_LD_PREFIX").unwrap_or_else(|_| "/usr/aarch64-linux-gnu".into());
+        Some(Self {
+            runtime: PathBuf::from(runtime),
+            prefix: vec!["qemu-aarch64".into(), "-L".into(), sysroot],
+        })
+    }
+
+    /// A command that runs `exe`.
+    pub fn command(&self, exe: &Path) -> std::process::Command {
+        let mut cmd = std::process::Command::new(self.prefix.first().map_or(exe.as_os_str(), |p| p.as_ref()));
+        if !self.prefix.is_empty() {
+            cmd.args(&self.prefix[1..]).arg(exe);
+        }
+        cmd
+    }
+}
+

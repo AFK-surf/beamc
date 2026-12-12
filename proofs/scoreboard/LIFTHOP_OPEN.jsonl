@@ -1,0 +1,15 @@
+# liftHop (workstream D, Front C; registry owner V5): one entry per open sub-item of LIFT-HOP, the
+# lift-side counterpart of LOWHOP_OPEN. WEIGHTS.liftHop counts these lines. Every gap of the lift hop
+# that a PR leaves as a premise (a named hypothesis of a LiftHopGeneric part, a family's G4 premise,
+# a READ-* leaf of F-A / F-B, ...) adds one line here in that PR, with owner and date; the PR that
+# discharges it deletes the line. A premise that is only in a module comment is unregistered (R10).
+# Initial entries: the six items #925 absorbed into liftHop (weight 6 before this file); Front C
+# replaces them with its decomposition (#1254 parts G1-G8) when that lands, never lowering the count
+# without proofs (R8). LIFT-L4B, LIFT-PROJECT, LIFT-LINK stay separate and are not counted here.
+#kind list keyed
+["LIFT-AGREE", "LIFT-AGREE (Front C, #925): lifted and source states agree on the related components along the hop"]
+["LIFT-COVER", "LIFT-COVER (Front C, #925): every lifted site is covered by a checked lifter site (LiftReverse.Coverage)"]
+["LIFT-DIVERGE", "LIFT-DIVERGE (Front C, #925): an infinite lifted run is matched by an infinite or blocking source run"]
+["LIFT-BLOCK", "LIFT-BLOCK (Front C, #925): lifted blocking (receive wait) is matched by the source's re-polls"]
+["LIFT-REPR", "LIFT-REPR (Front C, #925): the lifted value representation relates to the source's FullVal"]
+["RESUME-SCOPE-LIFT", "RESUME-SCOPE lift (Front C, #925): the lift hop is resumable (ResumableHop from the covered entry pair)"]

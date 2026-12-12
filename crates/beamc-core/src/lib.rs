@@ -63,7 +63,9 @@ pub(crate) trait PipelineEnds<O> {
 /// select and validate, then the ends' `finish`. `mode` is the build mode (`build_mode`:
 /// `0` production, `CERTIFIED_BUILD` the certified build the top theorems speak about).
 /// In the certified build the optimizer does not run: the lifted program, checked by the
-/// read-only `opt::wf::check_program`, goes to `lower_rt` unchanged.
+/// read-only `opt::wf::check_program`, goes to `lower_rt` unchanged. Lowering reads the mode
+/// (`lower_rt::lower_program_mode`), and a certified build checks the lowered program again
+/// (`recheck_lowered`).
 pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     inputs: &I,
     target: Target,
@@ -93,7 +95,10 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
     } else {
         opt::optimize_program(&core_ssa, program_witness)?
     };
-    let low_ssa = lower_rt::lower_program(&opt_ssa, target)?;
+    let low_ssa = lower_rt::lower_program_mode(&opt_ssa, target, mode)?;
+    if mode & build_mode::CERTIFIED != 0 {
+        recheck_lowered(&low_ssa)?;
+    }
     let extra_external = ends.extra_external(&low_ssa);
     let mach_prog = mach::select_and_validate_with_external(
         &low_ssa,
@@ -102,6 +107,44 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
         &extra_external,
     )?;
     ends.finish(&mach_prog, target)
+}
+
+/// Certified build: the lowered program passes the optimizer's checks again, per function
+/// `opt::wf::check_function` (typing and dominance) and `ssa::verify::verify_code`, on a copy of
+/// the lowered functions in `SsaProgram` form. The copy leaves the lowered program itself
+/// untouched, so the stages after this one read exactly what `lower_program_mode` returned.
+fn recheck_lowered(low: &lower_rt::LowProgram) -> Result<(), CompileError> {
+    let n = low.functions.len();
+    let mut functions = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        functions.push(low.functions[i].ssa.clone());
+        i += 1;
+    }
+    let program = ssa::SsaProgram {
+        atom_table: low.atom_table.clone(),
+        functions,
+        exports: low.exports.clone(),
+        literals: low.literals.clone(),
+        on_load: low.on_load.clone(),
+        records: low.records.clone(),
+    };
+    recheck_program(&program)
+}
+
+fn recheck_program(p: &ssa::SsaProgram) -> Result<(), CompileError> {
+    let mut k = 0;
+    while k < p.functions.len() {
+        opt::wf::check_function(p, k)?;
+        if ssa::verify::verify_code(&p.functions[k]) != ssa::verify::VERIFY_OK {
+            return Err(CompileError::new(
+                "certified",
+                String::from("lowered function fails ssa::verify"),
+            ));
+        }
+        k += 1;
+    }
+    Ok(())
 }
 
 struct SliceModules<'a>(&'a [&'a [u8]]);
@@ -196,7 +239,7 @@ mod certified_build_tests {
     }
 
     /// The certified build is decode → take reflection chunks → lift → `wf` check → `lower_rt`
-    /// → select: the optimizer is not on the path.
+    /// in the certified mode (re-checked) → select: the optimizer is not on the path.
     #[test]
     fn certified_build_skips_the_optimizer() {
         let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
@@ -210,7 +253,8 @@ mod certified_build_tests {
             }
             let core_ssa = ssa::program::lift_program(&beam::BeamProgram { modules }).expect("lifts");
             opt::wf::check_program(&core_ssa).expect("wf");
-            let low = lower_rt::lower_program(&core_ssa, target).expect("lowers");
+            let low = lower_rt::lower_program_mode(&core_ssa, target, build_mode::CERTIFIED_BUILD)
+                .expect("lowers");
             let expected =
                 mach::select_and_validate_with_external(&low, target, &w.regalloc, &[]).expect("selects");
             let certified = compile_program_with(

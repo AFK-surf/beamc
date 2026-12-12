@@ -749,6 +749,25 @@ fn bit_syntax_sizes_match_otp() {
     assert_matches_otp("bs_size", &out);
 }
 
+/// Integers past `BIG_ARITY_MAX` (65535 digits) behave as in OTP 29: `system_limit` from every
+/// operation whose result would need more digits, on the direct and the resumable paths,
+/// `badarg` for a bad digit first and from `binary_to_term`, and results of exactly 65535
+/// digits valid.
+#[test]
+fn bignum_size_limit_matches_otp() {
+    let out = run_fixture("big_limit", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("big_limit", &out);
+}
+
+/// `list_to_integer` of texts of a million characters or more at the same limit, in OTP 29's
+/// order of checks (a non-digit among the first `digits_per_small + 1` is `badarg`, then the
+/// size limits, then the digits).
+#[test]
+fn bignum_list_text_limit_matches_otp() {
+    let out = run_fixture("big_limit_list", host_target(), libbeamrt(), &[]);
+    assert_matches_otp("big_limit_list", &out);
+}
+
 /// Track 12A: every `band`/`bor`/`bxor`/`bnot`/`bsl`/`bsr` of the fixture is an inline
 /// `PrimOp::Bif` (no `CallBif` left), `mandelbrot`'s pixel packing (`Bits bsl 1`) and
 /// `fannkuchredux`'s `Index band 1` are inline too, and the program prints exactly what OTP 29
@@ -782,24 +801,19 @@ fn t12a_bitwise_bif_e2e_matches_otp() {
     assert_matches_otp("bitwise_bif", &out);
 }
 
-/// The same fixture compiled for Linux AArch64 and run under `qemu-aarch64` (exercises the
-/// `fmov`/`fadd`/`fsqrt`/`scvtf` encodings, the three-address ALU fusion and every fast path).
-/// Needs `BEAMRT_LIB_AARCH64` (an `aarch64-unknown-linux-gnu` `libbeamrt.a`), `clang`,
-/// `ld.lld` and `qemu-aarch64`; skipped otherwise.
+/// The same fixtures compiled for Linux AArch64 and run natively on an AArch64 host, else under
+/// `qemu-aarch64` (exercises the `fmov`/`fadd`/`fsqrt`/`scvtf` encodings, the three-address ALU
+/// fusion and every fast path). See `common::Aarch64Runner`; on an AArch64 host the other
+/// tests of this file already run these fixtures, so this one is for the x86-64 host.
+#[cfg(not(all(target_arch = "aarch64", target_os = "linux")))]
 #[test]
+#[ignore = "needs BEAMRT_LIB_AARCH64, clang and qemu-aarch64; CI runs these fixtures natively in check-aarch64"]
 fn t9a_inline_bif_e2e_aarch64_qemu() {
-    let Some(lib) = std::env::var_os("BEAMRT_LIB_AARCH64") else {
-        eprintln!("skipping: BEAMRT_LIB_AARCH64 not set");
-        return;
-    };
-    let have = |t: &str| Command::new(t).arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
-    if !have("qemu-aarch64") || !have("clang") {
-        eprintln!("skipping: qemu-aarch64 / clang missing");
-        return;
-    }
-    let sysroot = std::env::var("QEMU_LD_PREFIX").unwrap_or("/usr/aarch64-linux-gnu".into());
-    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain", "bs_var", "bs_web", "float_seg", "bs_size"] {
-        let out = run_fixture(module, beamc_core::Target::LinuxAArch64, Path::new(&lib), &["qemu-aarch64", "-L", &sysroot]);
+    let runner = common::Aarch64Runner::get()
+        .expect("set BEAMRT_LIB_AARCH64 (an aarch64-unknown-linux-gnu libbeamrt.a) and install qemu-aarch64");
+    let prefix: Vec<&str> = runner.prefix.iter().map(String::as_str).collect();
+    for module in ["inline_bif", "float_opt", "trunc_bif", "float_trunc", "bitwise_bif", "float_chain", "bs_var", "bs_web", "float_seg", "bs_size", "big_limit", "big_limit_list"] {
+        let out = run_fixture(module, beamc_core::Target::LinuxAArch64, &runner.runtime, &prefix);
         assert_matches_otp(module, &out);
     }
 }

@@ -147,13 +147,14 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--cache-dir"));
     assert!(!dir.exists(), "no cache directory is created");
 
-    // The CLI object is core's image too (oracle on, as by default).
+    // The CLI object is core's image too (oracle on, as by default). The target is explicit:
+    // `core()` builds for Linux x86-64, and the CLI defaults to the host's target.
     let out_dir = std::env::temp_dir().join(format!("beamc-certified-cli-{}", std::process::id()));
     std::fs::create_dir_all(&out_dir).unwrap();
     let obj = out_dir.join("arith.o");
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
         .env_remove("BEAMC_LINEAR_CHECK")
-        .arg("--certified")
+        .args(["--certified", "--target", "linux-x86_64"])
         .arg("-o")
         .arg(&obj)
         .arg(root.join("arith.beam"))

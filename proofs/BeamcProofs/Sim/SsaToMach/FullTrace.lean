@@ -139,6 +139,7 @@ def execTerm (runtime : Runtime World) (exports : FullMachine.Exports)
     match (lowerOperand layout s.currentModule timeout).read s layout with
     | some val => FullMachine.waitTimeout runtime s resume val
     | none => .stuck
+  | .recvWaitForever resume => FullMachine.waitTimeout runtime s resume (.atom runtime.infinityAtom)
   | .checkReductions cost =>
     let (tr, next) := s.charge runtime cost
     .next tr next.advance

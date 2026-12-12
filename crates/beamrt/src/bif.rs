@@ -173,7 +173,7 @@ pub fn add<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         }
         return float_result(a, f + g);
     }
-    crate::bignum::add_terms(a, x, y, false).ok_or_else(Exc::badarith)
+    crate::bignum::add_terms(a, x, y, false)
 }
 
 pub fn sub<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -189,7 +189,7 @@ pub fn sub<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         };
         return float_result(a, f - g);
     }
-    crate::bignum::add_terms(a, x, y, true).ok_or_else(Exc::badarith)
+    crate::bignum::add_terms(a, x, y, true)
 }
 
 pub fn mul<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -205,7 +205,7 @@ pub fn mul<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
         };
         return float_result(a, f * g);
     }
-    crate::bignum::mul_terms(a, x, y).ok_or_else(Exc::badarith)
+    crate::bignum::mul_terms(a, x, y)
 }
 
 /// `/` (always float).
@@ -254,7 +254,7 @@ pub fn bitop<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8) -> Bi
             _ => i ^ j,
         }));
     }
-    crate::bignum::bitop_terms(a, x, y, op).ok_or_else(Exc::badarith)
+    crate::bignum::bitop_terms(a, x, y, op)
 }
 
 pub fn bsl<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
@@ -286,13 +286,13 @@ pub fn bsr<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
 }
 
 /// `v` shifted left by `n` bits (right for a negative `n`); `system_limit` for a left
-/// shift past the bignum size limit of a non-zero value.
+/// shift past `BIG_ARITY_MAX` limbs of a non-zero value.
 fn shift_by<A: TermAlloc + ?Sized>(a: &mut A, v: Int, n: i64) -> BifResult {
     if n >= 0 {
-        if n > (1 << 26) && !v.is_zero() {
+        if !v.is_zero() && crate::bignum::shift_exceeds_limit(v.mag.len(), n as u64) {
             return Err(Exc::system_limit());
         }
-        Ok(v.shl(n as u64).to_term(a))
+        v.shl(n as u64).to_term_checked(a)
     } else {
         Ok(v.shr(n.unsigned_abs()).to_term(a))
     }
@@ -427,7 +427,7 @@ fn b_bnot(p: &mut Process, a: &[Eterm]) -> BifResult {
     if let Some(i) = a[0].as_small() {
         return Ok(Eterm::small(!i));
     }
-    crate::bignum::bnot_term(p, a[0]).ok_or_else(Exc::badarith)
+    crate::bignum::bnot_term(p, a[0])
 }
 fn b_neg(p: &mut Process, a: &[Eterm]) -> BifResult {
     neg(p, a[0])
@@ -1250,9 +1250,10 @@ fn b_integer_to_binary(p: &mut Process, a: &[Eterm]) -> BifResult {
     let s = i.to_string_radix(r);
     Ok(heap::make_binary(p, s.as_bytes()))
 }
-fn parse_int(p: &mut Process, s: &str, r: u32) -> BifResult {
-    if s.len() <= SMALL_INT_TEXT {
+fn parse_int(p: &mut Process, bytes: &[u8], r: u32) -> BifResult {
+    if bytes.len() <= SMALL_INT_TEXT {
         use std::num::IntErrorKind::{NegOverflow, PosOverflow};
+        let s = std::str::from_utf8(bytes).map_err(|_| Exc::badarg())?;
         let parsed = if r == 10 {
             s.parse::<i64>()
         } else {
@@ -1268,9 +1269,7 @@ fn parse_int(p: &mut Process, s: &str, r: u32) -> BifResult {
             Err(_) => return Err(Exc::badarg()),
         }
     }
-    Int::parse(s, r)
-        .map(|i| i.to_term(p))
-        .ok_or_else(Exc::badarg)
+    Int::parse(bytes, r)?.to_term_checked(p)
 }
 fn b_list_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {
     let r = radix_arg(a)?;
@@ -1313,8 +1312,7 @@ fn parse_integer_bytes(p: &mut Process, bytes: &[u8], radix: u32) -> BifResult {
         }
         return Err(Exc::badarg());
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| Exc::badarg())?;
-    parse_int(p, text, radix)
+    parse_int(p, bytes, radix)
 }
 
 fn b_binary_to_integer(p: &mut Process, a: &[Eterm]) -> BifResult {

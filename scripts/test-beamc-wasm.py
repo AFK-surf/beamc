@@ -144,6 +144,7 @@ E2E_CASES = [
 for test, module, inputs in [
     ("e2e_wide_bitstring_match_sizes_take_the_failure_edge", "e2e_wide_bs", ()),
     ("e2e_bs_ensure_at_least_subtracts_bits_before_unit_check", "e2e_bs_ensure_at_least", ()),
+    ("e2e_raw_dense_switch_keeps_the_jump_table_index", "e2e_raw_dense_switch", ()),
     ("e2e_clauseless_receive_sleep_ignores_messages", "e2e_recv_sleep", ()),
     ("e2e_f2_more_than_16_x_registers_match_erl", "e2e_f2", ("e2e_f2.beam", "otp29_lists.beam")),
 ]:
@@ -182,6 +183,7 @@ FLOAT_CASES = [float_case(test, module) for test, module in [
     ("t9a_bs_web_escape_mark_survives_union", "bs_web"),
     ("float_segments_round_as_otp", "float_seg"),
     ("bit_syntax_sizes_match_otp", "bs_size"),
+    ("bignum_size_limit_matches_otp", "big_limit"),
 ]]
 FLOAT_CASES += [float_case("t10a_eex_like_and_wide_ops_e2e_match_otp", module, TESTS / "t10a_fixtures", flags)
                 for module in ("eex_like", "wide_ops") for flags in ((), NO_OPT)]
@@ -257,6 +259,10 @@ SKIPS = {
     },
 }
 SKIPS["float_opt"]["t9a_inline_bif_e2e_aarch64_qemu"] = "QEMU repeats the same fixtures under native AArch64"
+SKIPS["float_opt"]["bignum_list_text_limit_matches_otp"] = (
+    "lists of 10^6 characters need more linear memory than either Wasm target's host gives (out of memory "
+    "allocating 45623096 bytes on wasm32-wasip1 and wasm32-unknown-unknown); big_limit covers the kernels")
+SKIPS["e2e_beamrt"]["aarch64_runs_need_an_aarch64_host"] = "a placeholder for the native AArch64 runs, no fixture"
 PARTIAL_SKIPS = {
     "e2e_hibernate_with_otp_preloaded_erlang": "idle CPU is individually bounded, not byte-compared",
     "e2e_standalone_with_static_nif_omits_cabi_wrappers": "native C wrappers and exports; static NIF loading covered",

@@ -165,4 +165,13 @@ theorem witness (literals : List (Option FullVal)) : LoaderShape wLink wModule l
   · exact (show (Frontend.heapNeed (.AllocList (vec [(0#u32, 2#u32), (1#u32, 0#u32), (2#u32, 1#u32)]))).isSome from rfl)
   · exact (show (Frontend.heapNeed (.AllocList (vec [(0#u32, 4#u32), (1#u32, 1#u32), (2#u32, 0#u32)]))).isSome from rfl)
 
+/-- `PutRecordLoaderShape` holds for `w`, vacuously: `w` has no `put_record` 189. -/
+theorem putRecordWitness (literals : List (Option FullVal)) :
+    PutRecordLoaderShape wLink wModule literals := by
+  intro ctx _ index ins hins hop
+  have hmem : ins ∈ wCode := List.mem_of_getElem? hins
+  simp only [wCode, List.mem_cons, List.not_mem_nil, or_false] at hmem
+  rcases hmem with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h <;> subst h <;>
+    exact absurd hop (by decide)
+
 end BeamcProofs.Top.Loader.Witness

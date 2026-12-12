@@ -390,6 +390,9 @@ private theorem reference_step {names : ModuleNames} {runtime : Runtime World}
     cases timeout.read s.frame.regs with
     | none => rfl
     | some v => exact wait_renamed compatible s resume v
+  | wait resume =>
+    simp only [canonicalInstruction, executeSource, FullBeam.exec]
+    exact wait_renamed compatible s resume (.atom runtime.infinityAtom)
   | redsCheck cost =>
     simp only [canonicalInstruction, executeSource, FullBeam.exec, state_charge, outcomeWith, state_advance]
   | ret arg =>

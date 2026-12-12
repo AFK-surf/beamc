@@ -1504,7 +1504,7 @@ pub fn linear_check_selected(
     i: usize,
     target: beamc_core::Target,
     selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    match_ctx: u64,
+    match_ctx: &[u64],
 ) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
     linear_check_labelled(low, i, target, selected, match_ctx, false).0
 }
@@ -1517,7 +1517,7 @@ fn linear_check_labelled(
     i: usize,
     target: beamc_core::Target,
     selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    match_ctx: u64,
+    match_ctx: &[u64],
     for_report: bool,
 ) -> (
     Result<beamc_core::mach::PhysMachFunction, CompileError>,
@@ -1591,7 +1591,7 @@ pub fn gate_selected_function(
     i: usize,
     target: beamc_core::Target,
     selected: Result<beamc_core::mach::PhysMachFunction, CompileError>,
-    match_ctx: u64,
+    match_ctx: &[u64],
 ) -> Result<beamc_core::mach::PhysMachFunction, CompileError> {
     let report = gate_report_enabled();
     let selected_ok = selected.is_ok();
@@ -1805,7 +1805,7 @@ pub fn select_program_par_with_external(
             compact_cold[i],
             match_ctx_params[i],
         );
-        gate_selected_function(low, i, target, f, match_ctx_params[i])
+        gate_selected_function(low, i, target, f, &match_ctx_params)
     });
     let mut functions = Vec::with_capacity(selected.len());
     for f in selected {
@@ -1987,7 +1987,7 @@ pub(crate) fn assemble_verified(
     options: beamc_core::encode::AssemblyOptions<'_>,
     t: &mut Timings,
 ) -> Result<beamc_core::encode::CompiledProgram, CompileError> {
-    use beamc_core::encode::verify::{finish_walk, prepare_function, walk_chunk};
+    use beamc_core::encode::verify::{finish_walk_sites, prepare_function, walk_chunk};
     let n = codes.len();
     let unverified = beamc_core::encode::unverified_functions(&codes);
     let (out, witness) =
@@ -2023,9 +2023,13 @@ pub(crate) fn assemble_verified(
         chunks.push(c?);
     }
     t.mark("V6.verify.walk");
-    let checked = finish_walk(prog, &out, &witness, chunks);
+    let checked = finish_walk_sites(prog, &out, &witness, chunks);
     crate::drop_in_background((pre, witness));
-    checked?;
+    let (_, _, sites, steps, rets) = checked?;
+    let mut out = out;
+    out.reds_sites = sites;
+    out.step_addrs = steps;
+    out.safepoint_rets = rets;
     VERIFIED_OUTPUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     t.mark("V6.verify.finish");
     Ok(out)

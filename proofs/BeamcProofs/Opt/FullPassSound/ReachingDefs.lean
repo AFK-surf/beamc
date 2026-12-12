@@ -641,7 +641,8 @@ def controlSuccessors (pc : Nat) (handlers : List Nat) : Term → List (Nat × L
   | .landingPad .. => [(pc + 1, [0, 1, 2])]
   | .finishCatch .. => [(pc + 1, []), (pc + 1, [0])]
   | .raiseTryClause .. | .throwException .. => handlerSuccessors handlers
-  | .recvWait resume _ => (resume, []) :: (pc + 1, []) :: handlerSuccessors handlers
+  | .recvWait resume _ | .recvWaitForever resume =>
+    (resume, []) :: (pc + 1, []) :: handlerSuccessors handlers
   | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode |
     .callClosure _ _ mode | .callApply _ _ _ mode => callSuccessors pc handlers mode
   | _ => []
@@ -773,6 +774,9 @@ private theorem execTerm_on_successor (runtime : Runtime World) (program : Progr
     split at takes
     · exact ⟨[], waitTimeout_on_successor runtime state _ _ handlers takes stack⟩
     · cases takes
+  case recvWaitForever =>
+    simp only [execTerm] at takes
+    exact ⟨[], waitTimeout_on_successor runtime state _ _ handlers takes stack⟩
   case checkReductions =>
     obtain ⟨_, rfl⟩ := TracedStep.next_deterministic rfl takes
     exact ⟨[], by simp [controlSuccessors, State.advance, State.atPc],
@@ -1185,6 +1189,9 @@ private theorem stackSuffix_control (runtime : Runtime World) (program : Program
     split
     · exact stackSuffix_wait runtime state pc _
     · trivial
+  case recvWaitForever pc =>
+    simp only [execTerm]
+    exact stackSuffix_wait runtime state pc _
   case checkReductions cost =>
     simp only [execTerm, State.charge]
     cases Spec.charge runtime.sliceReds state.process.reds cost

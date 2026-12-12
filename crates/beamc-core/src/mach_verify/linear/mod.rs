@@ -84,14 +84,15 @@ fn mismatch(e: Fail) -> LinearVerdict {
 }
 
 /// Check function `fi` of `prog`, selected for `target` as `mf` (the final Mach).
-/// `entry_match_ctx` is the interprocedural match-context parameter mask the selector used
-/// (functions with match-context parameters are outside F0).
+/// `match_ctx` is the interprocedural match-context parameter mask of every function, as the
+/// selector used it (functions with match-context parameters are outside F0, and so are tail
+/// calls to them); a missing entry is uncovered.
 pub fn linear_check(
     prog: &LowProgram,
     fi: usize,
     target: Target,
     mf: &PhysMachFunction,
-    entry_match_ctx: u64,
+    match_ctx: &[u64],
 ) -> LinearVerdict {
     let low = &prog.functions[fi];
     let f = &low.ssa;
@@ -111,10 +112,13 @@ pub fn linear_check(
         };
     }
     // Coverage first: anything outside the table is uncovered, whatever the Mach is.
-    if entry_match_ctx != 0 {
+    if fi >= match_ctx.len() || match_ctx.len() != prog.functions.len() {
+        return LinearVerdict::Uncovered("match-context masks missing");
+    }
+    if match_ctx[fi] != 0 {
         return LinearVerdict::Uncovered("match-context parameters");
     }
-    if let Some(why) = uncovered_reason(f, &prog.atom_table, &ri) {
+    if let Some(why) = uncovered_reason(f, &prog.atom_table, &prog.functions, match_ctx, &ri) {
         return LinearVerdict::Uncovered(why);
     }
     // Frame: fits the saved callee-saved registers (and the AArch64 link register).
@@ -193,7 +197,7 @@ pub fn linear_check(
             }
         }
     };
-    let mut mx = Mx::new(low, mf, &prog.atom_table, target, locs, lv);
+    let mut mx = Mx::new(low, &prog.functions, match_ctx, mf, &prog.atom_table, target, locs, lv);
     match run(&mut mx) {
         Ok(()) => LinearVerdict::Accepted(LinearStats {
             steps: mx.steps,

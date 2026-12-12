@@ -1,0 +1,274 @@
+//! Per-function census of the certified build's stage checkers (`scripts/headline`).
+//!
+//! The certified build (`beamc_core::compile_program_certified`) is all or nothing: one rejected
+//! function fails the whole program. To see where the certified build stops, this census runs
+//! the same stages one function at a time. Every stage is a public `beamc_core` function and
+//! takes the same input as in `compile_program_with` in mode `CERTIFIED_BUILD`. That means the
+//! same lowering mode, the same certified re-check and the same `extra_external`
+//! (`reflected_fun_ids_for_low`). The test below checks this byte for byte against
+//! `compile_program_certified`.
+//!
+//! There are two differences from the certified build, and both are why its numbers are a
+//! counterfactual upper bound rather than what the certified build accepts:
+//! - a function the certified `lower_rt` rejects is lowered in production mode, so the rest of
+//!   the program can still be selected and encoded. It stays rejected at that stage and at every
+//!   later stage;
+//! - the selection checker (`linear_check`, strict: only `Accepted` counts) and `verify_encoded`
+//!   are run on the result, although the certified build does not call them today.
+
+use beamc_core::beam::{decode_module, take_reflection_chunks, BeamProgram};
+use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
+use beamc_core::module_reflection::{self, ModuleReflection};
+use beamc_core::witness::ProgramWitness;
+use beamc_core::{build_mode, encode, lower_rt, mach, opt, ssa, CompileError, Target};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Accept,
+    Reject(String),
+}
+
+impl Verdict {
+    pub fn accepted(&self) -> bool {
+        matches!(self, Verdict::Accept)
+    }
+}
+
+/// One stage of the census, with one verdict per function (a stage that decides the whole
+/// program at once, `per_function == false`, repeats its verdict for every function).
+pub struct Stage {
+    pub name: &'static str,
+    pub per_function: bool,
+    pub verdicts: Vec<Verdict>,
+}
+
+pub struct Census {
+    /// `module:function/arity`, `module`, and whether it is `module_info/0,1`, per function.
+    pub names: Vec<String>,
+    pub modules: Vec<String>,
+    pub module_info: Vec<bool>,
+    pub stages: Vec<Stage>,
+    /// The production ends' object for the census's machine program (`None` when encoding or
+    /// `attach` rejects it).
+    pub object: Option<encode::CompiledProgram>,
+    pub seconds: Seconds,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Seconds {
+    pub front: f64,
+    pub lower_rt: f64,
+    pub selection: f64,
+    pub encode_verify: f64,
+}
+
+/// Collapse a rejection message to its class: keep at most two colon-separated parts, digits as
+/// `#` (`certified build: wide operations are not lowered (stage ###)`).
+pub fn class(msg: &str) -> String {
+    let head: String = msg.split(':').take(2).collect::<Vec<_>>().join(":");
+    let mut o = String::new();
+    for c in head.chars().take(90) {
+        o.push(if c.is_ascii_digit() { '#' } else { c });
+    }
+    o.trim().to_string()
+}
+
+/// The census of one program. `Err` when the program as a whole does not get through the
+/// front end (a module that does not decode, lift or the IR check failing): then nothing is
+/// measured.
+pub fn census(
+    raws: &[&[u8]],
+    target: Target,
+    witness: impl FnOnce(&BeamProgram, &ssa::SsaProgram) -> ProgramWitness,
+) -> Result<Census, CompileError> {
+    let t0 = std::time::Instant::now();
+    let mut modules = Vec::with_capacity(raws.len());
+    let mut reflection = Vec::with_capacity(raws.len());
+    for raw in raws {
+        let mut module = decode_module(raw)?;
+        let (attributes, compile) = take_reflection_chunks(&mut module);
+        reflection.push(ModuleReflection::from_parts(
+            &module, attributes, compile, raw,
+        ));
+        modules.push(module);
+    }
+    let beam = BeamProgram { modules };
+    let core = ssa::lift_program(&beam)?;
+    opt::wf::check_program(&core)?;
+    let witness = witness(&beam, &core);
+    let front = t0.elapsed().as_secs_f64();
+
+    // lower_rt in the certified mode, then the certified re-check (`recheck_lowered`).
+    let t1 = std::time::Instant::now();
+    let all = lower_rt::program_all_atom_id(&core);
+    let mut lowered = Vec::with_capacity(core.functions.len());
+    let mut v_lower = Vec::with_capacity(core.functions.len());
+    for (i, f) in core.functions.iter().enumerate() {
+        if f.id.0 as usize != i {
+            return Err(CompileError::new(
+                "headline",
+                "function id does not match its index".into(),
+            ));
+        }
+        match lower_rt::lower_function_with_atom_mode(f, all, build_mode::CERTIFIED_BUILD) {
+            Ok(low) => {
+                lowered.push(low);
+                v_lower.push(Verdict::Accept);
+            }
+            Err(e) => {
+                v_lower.push(Verdict::Reject(class(&e.message)));
+                lowered.push(lower_rt::lower_function_with_atom_mode(f, all, 0)?);
+            }
+        }
+    }
+    let low = lower_rt::LowProgram {
+        atom_table: core.atom_table.clone(),
+        functions: lowered,
+        exports: core.exports.clone(),
+        literals: core.literals.clone(),
+        on_load: core.on_load.clone(),
+        records: core.records.clone(),
+    };
+    let recheck = ssa::SsaProgram {
+        functions: low.functions.iter().map(|l| l.ssa.clone()).collect(),
+        ..core.clone()
+    };
+    for (k, v) in v_lower.iter_mut().enumerate() {
+        if v.accepted() {
+            if opt::wf::check_function(&recheck, k).is_err() {
+                *v = Verdict::Reject("certified re-check: wf::check_function".into());
+            } else if ssa::verify::verify_code(&recheck.functions[k]) != ssa::verify::VERIFY_OK {
+                *v = Verdict::Reject("certified re-check: verify_code".into());
+            }
+        }
+    }
+    let lower_s = t1.elapsed().as_secs_f64();
+
+    // Selection with the production ends' extra externals, then the selection checker.
+    let t2 = std::time::Instant::now();
+    let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
+    let mprog = mach::select_and_validate_with_external(&low, target, &witness.regalloc, &extra)?;
+    let mctx = mach::compute_match_ctx_params_with_external(&low, &extra);
+    let mut v_sel = Vec::with_capacity(low.functions.len());
+    for (i, mf) in mprog.functions.iter().enumerate().take(low.functions.len()) {
+        v_sel.push(
+            match linear_check(&low, i, target, mf, &mctx) {
+                LinearVerdict::Accepted(_) => Verdict::Accept,
+                LinearVerdict::Uncovered(why) => {
+                    Verdict::Reject(format!("uncovered:{}", class(why)))
+                }
+                LinearVerdict::Mismatch { why, .. } => {
+                    Verdict::Reject(format!("mismatch:{}", class(why)))
+                }
+            },
+        );
+    }
+    let selection_s = t2.elapsed().as_secs_f64();
+
+    // Encoding and `verify_encoded`: one verdict for the whole program.
+    let t3 = std::time::Instant::now();
+    let enc = match encode::encode_program_witness(&mprog, target) {
+        Ok((out, wit)) => match encode::verify::verify_encoded_coverage(&mprog, &out, &wit) {
+            Ok(_) => Verdict::Accept,
+            Err(e) => Verdict::Reject(format!("verify_encoded: {}", class(&e.message))),
+        },
+        Err(e) => Verdict::Reject(format!("encode: {}", class(&e.message))),
+    };
+    // The production ends' object (`encode_program` + `module_reflection::attach`, as
+    // `ProductionEnds::finish`): `attach` is the reflection stage's verdict.
+    let (object, refl) = match encode::encode_program(&mprog, target) {
+        Ok(mut program) => match module_reflection::attach(&mut program, reflection) {
+            Ok(()) => (Some(program), Verdict::Accept),
+            Err(e) => (
+                None,
+                Verdict::Reject(format!("attach: {}", class(&e.message))),
+            ),
+        },
+        Err(e) => (
+            None,
+            Verdict::Reject(format!("encode: {}", class(&e.message))),
+        ),
+    };
+    let encode_s = t3.elapsed().as_secs_f64();
+
+    let n = low.functions.len();
+    let mut names = Vec::with_capacity(n);
+    let mut mods = Vec::with_capacity(n);
+    let mut module_info = Vec::with_capacity(n);
+    for l in &low.functions {
+        let f = &l.ssa;
+        let m = low.atom_table[f.mod_atom as usize].clone();
+        let fun = &low.atom_table[f.fun_atom as usize];
+        names.push(format!("{}:{}/{}", m, fun, f.arity));
+        module_info.push(fun == "module_info");
+        mods.push(m);
+    }
+    // decode, lift and wf decide the whole program and the census only gets here when they all
+    // accept it, so their verdicts are `Accept` for every function.
+    let program = |name, v: Verdict| Stage {
+        name,
+        per_function: false,
+        verdicts: vec![v; n],
+    };
+    Ok(Census {
+        names,
+        modules: mods,
+        module_info,
+        stages: vec![
+            program("decode", Verdict::Accept),
+            program("lift", Verdict::Accept),
+            program("wf", Verdict::Accept),
+            Stage {
+                name: "lower_rt",
+                per_function: true,
+                verdicts: v_lower,
+            },
+            Stage {
+                name: "selection",
+                per_function: true,
+                verdicts: v_sel,
+            },
+            program("encode", enc),
+            program("reflection", refl),
+        ],
+        object,
+        seconds: Seconds {
+            front,
+            lower_rt: lower_s,
+            selection: selection_s,
+            encode_verify: encode_s,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where the certified `lower_rt` accepts every function, the census runs exactly the
+    /// certified build: same lowering, re-check, `extra_external`, selection, encoding and
+    /// reflection, so its object is byte for byte `compile_program_certified`'s.
+    #[test]
+    fn census_matches_the_certified_build() {
+        let fixtures: [&[u8]; 3] = [
+            include_bytes!("../../beamc-core/tests/fixtures/features.beam"),
+            include_bytes!("../../beamc-core/tests/fixtures/xa.beam"),
+            include_bytes!("../../beamc-core/tests/fixtures/xb.beam"),
+        ];
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+            let w = ProgramWitness::default();
+            let c = census(&fixtures, target, |_, _| ProgramWitness::default()).expect("census");
+            assert!(
+                c.stages[0].verdicts.iter().all(Verdict::accepted),
+                "the fixture must be accepted by the certified lower_rt for the comparison to hold"
+            );
+            let ours = c.object.expect("census object");
+            let certified = beamc_core::compile_program_certified(&fixtures, target, &w)
+                .expect("certified build");
+            assert_eq!(
+                ours, certified,
+                "census object differs from compile_program_certified ({target:?})"
+            );
+        }
+    }
+}

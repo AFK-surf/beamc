@@ -1,4 +1,5 @@
 import BeamcProofs.Spec.FullPrim
+import BeamcProofs.Opt.FullPassSound.Fold.InlineBifOutcome
 
 /-!
 # Differential runner for the reference primitives
@@ -378,6 +379,47 @@ def runMatch (names : Array String) (cmds : List String) (args : List FullVal) :
       | .malformed => return "S"
   go p cmds sizes []
 
+/-! ## Inline BIFs
+
+`inlineBif <name>` evaluates `inlineBifOutcome`, the reference outcome of an inline BIF
+(`Opt/FullPassSound/Fold/InlineBifOutcome.lean`), instead of a primitive. -/
+
+def inlineBif : String → M BeamcCore.Opt.ssa.InlineBif
+  | "element" => return .Element | "tuple_size" => return .TupleSize
+  | "hd" => return .Hd | "tl" => return .Tl
+  | "byte_size" => return .ByteSize | "bit_size" => return .BitSize
+  | "sqrt" => return .MathSqrt | "trunc" => return .Trunc
+  | "rem" => return .Rem | "div" => return .Div
+  | "band" => return .Band | "bor" => return .Bor | "bxor" => return .Bxor
+  | "bsl" => return .Bsl | "bsr" => return .Bsr | "bnot" => return .Bnot
+  | n => throw s!"unknown inline BIF {n}"
+
+/-- The bit length of `a > 0`, by binary search on `>>>` (GMP shifts: `Nat.log2` and decimal
+rendering are quadratic on the ~4 Mbit results of `bsl`). -/
+partial def bitLen (a : Nat) : Nat :=
+  let rec up (hi : Nat) : Nat := if a >>> hi == 0 then hi else up (2 * hi)
+  let rec bs (lo hi : Nat) : Nat :=
+    if lo + 1 ≥ hi then hi else
+      let m := (lo + hi) / 2
+      if a >>> m == 0 then bs lo m else bs m hi
+  let hi := up 1
+  bs (hi / 2) hi
+
+/-- A returned integer of more than 100000 bits renders as `I~[-]<bits>:<low 64 bits>:<top 64
+bits>` (ibev.erl prints the same), not in decimal. -/
+def renderBifValue (names : Array String) : FullVal → String
+  | .int n =>
+    let a := n.natAbs
+    if a >>> 100000 == 0 then s!"I{n}" else
+      let len := bitLen a
+      let sign := if n < 0 then "-" else ""
+      s!"I~{sign}{len}:{hex16 (UInt64.ofNat (a % 2 ^ 64))}:{hex16 (UInt64.ofNat (a >>> (len - 64)))}"
+  | v => render names v
+
+def showBifOutcome (names : Array String) : BifOutcome → String
+  | .returned v => s!"V {renderBifValue names v}"
+  | .raised e => s!"X {showClass e.cls} {render names e.reason}"
+
 /-! ## Driver -/
 
 def runCase (line : String) : Except String String := do
@@ -387,6 +429,9 @@ def runCase (line : String) : Except String String := do
     let args ← terms argText.toList
     match tokens with
     | "bsMatch" :: cmds => runMatch (← get) cmds args
+    | ["inlineBif", n] =>
+      let out := BeamcProofs.Opt.FullPassSound.Fold.inlineBifOutcome (← inlineBif n) args
+      return showBifOutcome (← get) out
     | _ =>
       let op ← prim (← get) tokens
       -- The generated module is the caller (record visibility).

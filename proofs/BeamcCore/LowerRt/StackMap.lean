@@ -38,6 +38,62 @@ structure lower_rt.stackmap_check.Scratch where
   vals : alloc.vec.Vec ssa.ValId
   succs : alloc.vec.Vec ssa.BlockId
 
+/-- [beamc_core::build_mode::CERTIFIED]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.CERTIFIED : Std.U64 := 1#u64
+
+/-- [beamc_core::build_mode::OPT_VERIFY]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_VERIFY : Std.U64 := 2#u64
+
+/-- [beamc_core::build_mode::OPT_SCHEDULE]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_SCHEDULE : Std.U32 := 1#u32
+
+/-- [beamc_core::build_mode::OPT_REMAT]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def build_mode.OPT_REMAT : Std.U32 := 2#u32
+
+/-- [beamc_core::build_mode::LOWER_SPLIT_WIDE_OPS]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def build_mode.LOWER_SPLIT_WIDE_OPS : Std.U32 := 101#u32
+
+/-- [beamc_core::build_mode::LOWER_ELIDE_FLOAT_CHECKS]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def build_mode.LOWER_ELIDE_FLOAT_CHECKS : Std.U32 := 102#u32
+
+/-- [beamc_core::build_mode::LOWER_LARGE_POOL]
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def build_mode.LOWER_LARGE_POOL : Std.U32 := 103#u32
+
+/-- [beamc_core::build_mode::stage_proven]:
+    Source: 'crates/beamc-core/src/build_mode.rs'
+    Visibility: public -/
+def build_mode.stage_proven
+  (mode : Std.U64) (stage : Std.U32) : Result Bool := do
+  let i ← lift (mode &&& build_mode.CERTIFIED)
+  if i = 0#u64
+  then ok true
+  else
+    if stage = build_mode.OPT_SCHEDULE
+    then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
+         ok (i1 != 0#u64)
+    else
+      if stage = build_mode.OPT_REMAT
+      then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
+           ok (i1 != 0#u64)
+      else ok false
+
 /-- [beamc_core::lower_rt::literal_placement::sink]:
     Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs' -/
 def lower_rt.literal_placement.sink
@@ -3579,10 +3635,10 @@ def lower_rt.split_wide_ops
       val_types := v3
     }
 
-/-- [beamc_core::lower_rt::lower_split_function]:
+/-- [beamc_core::lower_rt::lower_split_function_mode]:
     Source: 'crates/beamc-core/src/lower_rt.rs' -/
-def lower_rt.lower_split_function
-  (split : ssa.SsaFunction) :
+def lower_rt.lower_split_function_mode
+  (split : ssa.SsaFunction) (mode : Std.U64) :
   Result (core.result.Result lower_rt.LowFunction CompileError)
   := do
   let r ← lower_rt.verify_function_shape split
@@ -3598,8 +3654,16 @@ def lower_rt.lower_split_function
       let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
       match cf2 with
       | core.ops.control_flow.ControlFlow.Continue val =>
-        let with_heap ← lower_rt.elide_float_checks val
-        let with_heap1 ← lower_rt.literal_placement.sink with_heap
+        let b ←
+          build_mode.stage_proven mode build_mode.LOWER_ELIDE_FLOAT_CHECKS
+        let with_heap ← if b
+                          then lower_rt.elide_float_checks val
+                          else ok val
+        let b1 ← build_mode.stage_proven mode build_mode.LOWER_LARGE_POOL
+        let with_heap1 ←
+          if b1
+          then lower_rt.literal_placement.sink with_heap
+          else ok with_heap
         let r3 ← lower_rt.verify_cycle_reductions with_heap1
         let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
         match cf3 with
@@ -3610,8 +3674,8 @@ def lower_rt.lower_split_function
           let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
           match cf4 with
           | core.ops.control_flow.ControlFlow.Continue _ =>
-            let b ← alloc.vec.Vec.is_empty with_heap1.blocks
-            if b
+            let b2 ← alloc.vec.Vec.is_empty with_heap1.blocks
+            if b2
             then
               let safepoints ←
                 lower_rt.compute_safepoints_w with_heap1 lv webs
@@ -3628,8 +3692,8 @@ def lower_rt.lower_split_function
                   residual
             else
               let s ← lower_rt.Liveness.live_in lv 0#usize
-              let b1 ← core.slice.Slice.is_empty s
-              if b1
+              let b3 ← core.slice.Slice.is_empty s
+              if b3
               then
                 let safepoints ←
                   lower_rt.compute_safepoints_w with_heap1 lv webs
@@ -3666,34 +3730,42 @@ def lower_rt.lower_split_function
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       lower_rt.LowFunction (core.convert.FromSame CompileError) residual
 
-/-- [beamc_core::lower_rt::lower_function_with_atom]:
+/-- [beamc_core::lower_rt::lower_function_with_atom_mode]:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
-def lower_rt.lower_function_with_atom
-  (f : ssa.SsaFunction) (all_atom_id : Std.U32) :
+def lower_rt.lower_function_with_atom_mode
+  (f : ssa.SsaFunction) (all_atom_id : Std.U32) (mode : Std.U64) :
   Result (core.result.Result lower_rt.LowFunction CompileError)
   := do
   let b ← lower_rt.has_wide_ops f
   if b
   then
-    let i ← ssa.verify.verify_code f
-    if i != ssa.verify.VERIFY_OK
+    let b1 ← build_mode.stage_proven mode build_mode.LOWER_SPLIT_WIDE_OPS
+    if b1
     then
-      let ce ←
-        lower_rt.err (toStr "split_wide_ops: function fails ssa::verify")
-      ok (core.result.Result.Err ce)
-    else
-      let b1 ← lower_rt.wide_map_gets_unaliased f
-      if b1
+      let i ← ssa.verify.verify_code f
+      if i != ssa.verify.VERIFY_OK
       then
-        let split ← lower_rt.split_wide_ops f all_atom_id
-        lower_rt.lower_split_function split
-      else
         let ce ←
-          lower_rt.err (toStr
-            "split_wide_ops: MapGetElements destination aliases an operand")
+          lower_rt.err (toStr "split_wide_ops: function fails ssa::verify")
         ok (core.result.Result.Err ce)
-  else lower_rt.lower_split_function f
+      else
+        let b2 ← lower_rt.wide_map_gets_unaliased f
+        if b2
+        then
+          let split ← lower_rt.split_wide_ops f all_atom_id
+          lower_rt.lower_split_function_mode split mode
+        else
+          let ce ←
+            lower_rt.err (toStr
+              "split_wide_ops: MapGetElements destination aliases an operand")
+          ok (core.result.Result.Err ce)
+    else
+      let ce ←
+        lower_rt.err (toStr
+          "certified build: wide operations are not lowered (stage 101)")
+      ok (core.result.Result.Err ce)
+  else lower_rt.lower_split_function_mode f mode
 
 /-- [beamc_core::lower_rt::program_all_atom_id]:
     Source: 'crates/beamc-core/src/lower_rt.rs'
@@ -3785,16 +3857,17 @@ def lower_rt.low_program_from
     lower_rt.low_program_from_loop prog.atom_table prog.functions prog.exports
       prog.literals prog.on_load prog.records functions 0#usize
 
-/-- [beamc_core::lower_rt::lower_program]: loop body 0:
+/-- [beamc_core::lower_rt::lower_program_mode]: loop body 0:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop_body]
-def lower_rt.lower_program_loop.body
+def lower_rt.lower_program_mode_loop.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
-  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (all_atom_id : Std.U32)
-  (functions : alloc.vec.Vec lower_rt.LowFunction) (i : Std.Usize) :
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (mode : Std.U64)
+  (all_atom_id : Std.U32) (functions : alloc.vec.Vec lower_rt.LowFunction)
+  (i : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec lower_rt.LowFunction) × Std.Usize)
     (core.result.Result lower_rt.LowProgram CompileError))
   := do
@@ -3811,7 +3884,7 @@ def lower_rt.lower_program_loop.body
       let ce ← lower_rt.err (toStr "function id does not match its index")
       ok (done (core.result.Result.Err ce))
     else
-      let r ← lower_rt.lower_function_with_atom sf all_atom_id
+      let r ← lower_rt.lower_function_with_atom_mode sf all_atom_id mode
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
       | core.ops.control_flow.ControlFlow.Continue val =>
@@ -3843,34 +3916,44 @@ def lower_rt.lower_program_loop.body
         records := v10
       }))
 
-/-- [beamc_core::lower_rt::lower_program]: loop 0:
+/-- [beamc_core::lower_rt::lower_program_mode]: loop 0:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
 @[rust_loop]
-def lower_rt.lower_program_loop
+def lower_rt.lower_program_mode_loop
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec ssa.SsaFunction)
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
-  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (all_atom_id : Std.U32)
-  (functions : alloc.vec.Vec lower_rt.LowFunction) (i : Std.Usize) :
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (mode : Std.U64)
+  (all_atom_id : Std.U32) (functions : alloc.vec.Vec lower_rt.LowFunction)
+  (i : Std.Usize) :
   Result (core.result.Result lower_rt.LowProgram CompileError)
   := do
   loop
-    (fun (functions1, i1) => lower_rt.lower_program_loop.body v v1 v2 v3 v4 v5
-      all_atom_id functions1 i1)
+    (fun (functions1, i1) => lower_rt.lower_program_mode_loop.body v v1 v2 v3
+      v4 v5 mode all_atom_id functions1 i1)
     (functions, i)
 
-/-- [beamc_core::lower_rt::lower_program]:
+/-- [beamc_core::lower_rt::lower_program_mode]:
     Source: 'crates/beamc-core/src/lower_rt.rs'
     Visibility: public -/
-def lower_rt.lower_program
-  (prog : ssa.SsaProgram) (_target : Target) :
+def lower_rt.lower_program_mode
+  (prog : ssa.SsaProgram) (_target : Target) (mode : Std.U64) :
   Result (core.result.Result lower_rt.LowProgram CompileError)
   := do
   let all_atom_id ← lower_rt.program_all_atom_id prog
   let i := alloc.vec.Vec.len prog.functions
   let functions := alloc.vec.Vec.with_capacity lower_rt.LowFunction i
-  lower_rt.lower_program_loop prog.atom_table prog.functions prog.exports
-    prog.literals prog.on_load prog.records all_atom_id functions 0#usize
+  lower_rt.lower_program_mode_loop prog.atom_table prog.functions prog.exports
+    prog.literals prog.on_load prog.records mode all_atom_id functions 0#usize
+
+/-- [beamc_core::lower_rt::lower_program]:
+    Source: 'crates/beamc-core/src/lower_rt.rs'
+    Visibility: public -/
+def lower_rt.lower_program
+  (prog : ssa.SsaProgram) (target : Target) :
+  Result (core.result.Result lower_rt.LowProgram CompileError)
+  := do
+  lower_rt.lower_program_mode prog target 0#u64
 
 end BeamcCore.LowerRt

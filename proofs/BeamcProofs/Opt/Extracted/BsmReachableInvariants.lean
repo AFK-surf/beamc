@@ -300,6 +300,24 @@ theorem execTerm_heap_mono (runtime : Runtime World) (p : Program) {s s' : State
               · cases h; exact Nat.le_refl _
               · cases h
             · cases h
+  | recvWaitForever resume =>
+    simp only at h
+    unfold waitTimeout at h
+    split at h
+    · rw [raise_heap_eq h]
+    · split at h
+      · rw [(jump_next_heap runtime h).1]
+      · split at h
+        · cases h; exact Nat.le_refl _
+        · split at h
+          split at h
+          · obtain ⟨_, h1⟩ := prepend_next_eq h
+            have heq := (jump_next_heap runtime h1).1
+            exact Nat.le_of_eq (by simpa using congrArg Array.size heq.symm)
+          · split at h
+            · cases h; exact Nat.le_refl _
+            · cases h
+          · cases h
   | checkReductions cost =>
     simp only [State.charge] at h; cases h; exact Nat.le_refl _
   | ret op =>

@@ -16,6 +16,7 @@
 //! | `p99_preempt_latency`   | 1 ms timer wakeup + ping-pong RTT under full-core flood |
 
 pub mod corpus;
+pub mod headline;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

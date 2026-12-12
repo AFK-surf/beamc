@@ -12,9 +12,10 @@ open Spec FullMachine FullSsa Gvn Extracted
 inline BIF has the reference outcome `inlineBifOutcome`, success and error alike (OTP 29.1.2).
 This is a trusted assumption about `beamrt` (part of `TCB-ORACLE`: `runtime.invokeBif` is
 faithful), and the premise `validRuntime` of the optimizer stage theorems (`All12/Decode.lean`,
-`All12/Native.lean`). No differential checks `inlineBifOutcome` against OTP yet (see
-`InlineBifOutcome.lean`). Only the successful values have a consumer: Fold's fact transfer reads
-them through `inlineBifOutcome_result`; no proof consumes the error outcomes yet. -/
+`All12/Native.lean`). `scripts/specfuzz/inlinebif.sh` checks `inlineBifOutcome` itself against
+OTP (see `InlineBifOutcome.lean`); this contract also assumes `beamrt` agrees with it. Only the
+successful values have a consumer: Fold's fact transfer reads them through
+`inlineBifOutcome_result`; no proof consumes the error outcomes yet. -/
 def BuiltinReturns (atoms : Slice String) : ProgramPassContract :=
   fun runtime => ∀ {intrinsic : ssa.InlineBif} {caller : Nat} {moduleName functionName : U32}
     {arity : Usize} {arguments : List FullVal} {world nextWorld} {outcome : BifOutcome},

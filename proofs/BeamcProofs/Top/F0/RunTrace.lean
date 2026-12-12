@@ -38,8 +38,9 @@ no line is not checked by `--check`; the reason is given. A PR that adds a field
 |---|---|---|
 | `ran` | none | the driver is not run by `--check`; the object it writes is read back by B2's Rust test `f0_compiled_data` (`CompiledData.tablesObjF0`) |
 | `compiled` | `rawF0`, `witnessF0`, `extraF0`, `stF0` (each `CompileSpec` stage is the extracted function's result on `rawF0`) | `finish`'s output `img`: see `image` |
-| `agrees` | none | a proof obligation (`agreesF0`), not data: waits for the read-back of the object's export table |
+| `agrees` | none | a proof obligation, not data: on F0 `F0.EncodedRows.f0_obj_driverAgrees` / `_a64`, for the object read back by B2's Rust test `f0_compiled_data` (`CompiledData.tablesObjF0`) |
 | `image` | `CompiledData.tablesF0.text = rust TEXT`, `.stackMaps = rust STACKMAP rows (pc, frame size, roots)`, `.redsSites = rust REDS x86`, `.relocs = rust RELOC rows`, `.exports = rust FUNC (module, function, arity, xentry)`, `.atoms = stF0.mach.atom_table` | every part of `enc` that `Image.ofCompiled` reads |
+| `prepared` | `planF0` (`lift_prepare stF0.beam`, re-evaluated with the extracted function, compared with `RunData.planF0` as JSON) | the kernel cannot evaluate `lift_prepare` (`Aeneas.Std.loop` is a `partial_fixpoint`); row 4 (`F0.SourceWitness`, wired into `f0_end_to_end`'s `sourceProjects`) reads it as `trace.prepared`; row 5 will read it the same way (#1206) |
 
 A non-zero headline obtained through `RunTrace.sound` holds **under `F0-RUN-TRACE`**. G0a (running
 the build in the kernel, or a stepwise equation proof) stays open.
@@ -53,8 +54,8 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Top
 
-/-- **`F0-RUN-TRACE`**: the certified build turns `raw` into the concrete stages `st`, the
-encoder's output `enc`, its image `img` and the loaded driver output `obj`.
+/-- **`F0-RUN-TRACE`**: the certified build turns `raw` into the concrete stages `st`, the lift
+plan `plan`, the encoder's output `enc`, its image `img` and the loaded driver output `obj`.
 
 * `ran`: the driver output, the top theorem's subject.
 * `compiled`: the same shape `EndToEndObligations.compilation` consumes, from
@@ -67,10 +68,16 @@ encoder's output `enc`, its image `img` and the loaded driver output `obj`.
   `enc := CompiledData.tablesF0` (B2's export of the compiler's output); every part of it is
   compared with the Rust trace by `f0-rundata.sh --check`: `text` (`TEXT`), `stackMaps` (whole
   `STACKMAP` rows), `redsSites` (`REDS x86`), `exports` (`FUNC`) and `atoms` (`ATOMS`).
+* `prepared`: `lift_prepare st.beam` returns `plan`, the plan `lift_program` lifts `st.core` from.
+  The kernel cannot evaluate it (the extracted loops are `Aeneas.Std.loop`, a `partial_fixpoint`,
+  which does not reduce even for zero iterations). The F0 instance takes `plan := RunData.planF0`;
+  `f0-rundata.sh --check` re-evaluates the extracted `lift_prepare` on `stF0.beam` and compares it
+  with `planF0` (`DiffFuzzMain/F0RunDataCheck.lean`, check `"planF0"`). Row 4 reads it
+  (`F0.SourceWitness`, `f0_end_to_end`'s `sourceProjects`).
 -/
 structure RunTrace (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
-    (witness : witness.ProgramWitness) (st : Stages) (enc : CompiledTables) (img obj : Image) :
-    Prop where
+    (witness : witness.ProgramWitness) (st : Stages) (plan : BeamcCore.Lift.ssa.program.LiftPlan)
+    (enc : CompiledTables) (img obj : Image) : Prop where
   ran : prod.driver raw target witness = some obj
   compiled : ∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
     CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
@@ -79,11 +86,13 @@ structure RunTrace (prod : Production) (raw : List (Slice Std.U8)) (target : Tar
     prod.ends.finish eR st.mach target = ok (.Ok img, e1)
   agrees : DriverAgrees obj img
   image : img = Image.ofCompiled enc
+  prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan)
 
 /-- The driver is a function: any output of it on the traced input is the traced `obj`. -/
 theorem RunTrace.obj_eq {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
-    {witness : witness.ProgramWitness} {st : Stages} {enc : CompiledTables} {img obj obj' : Image}
-    (trace : RunTrace prod raw target witness st enc img obj)
+    {witness : witness.ProgramWitness} {st : Stages} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    {enc : CompiledTables} {img obj obj' : Image}
+    (trace : RunTrace prod raw target witness st plan enc img obj)
     (ran' : prod.driver raw target witness = some obj') : obj' = obj := by
   rw [trace.ran] at ran'
   exact (Option.some.inj ran').symm
@@ -95,8 +104,9 @@ theorem RunTrace.sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend 
     (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) {prod : Production}
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
-    {st : Stages} {enc : CompiledTables} {img obj : Image}
-    (trace : RunTrace prod raw target witness st enc img obj)
+    {st : Stages} {plan : BeamcCore.Lift.ssa.program.LiftPlan} {enc : CompiledTables}
+    {img obj : Image}
+    (trace : RunTrace prod raw target witness st plan enc img obj)
     (coherent : model.Coherent)
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i))

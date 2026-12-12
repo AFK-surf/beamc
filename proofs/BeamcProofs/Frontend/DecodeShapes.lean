@@ -122,7 +122,7 @@ set_option maxHeartbeats 1000000 in
 theorem check_instr_operands_parts {m : BeamModule} {defined : Slice Bool} {ins : BeamInstr}
     (h : beam.validate.check_instr_operands m defined ins = ok (.Ok ())) :
     (∃ r, beam.validate.check_args_ranges m defined (alloc.vec.Vec.deref ins.args) 0#u32 =
-      ok (.Ok r)) ∧ beam.validate.check_loader_shape ins = ok (.Ok ()) := by
+      ok (.Ok r)) ∧ beam.validate.check_loader_shape m ins = ok (.Ok ()) := by
   unfold beam.validate.check_instr_operands at h
   repeat' (first
     | (rw [bind_tc_ok_iff] at h; obtain ⟨_, _, h⟩ := h)

@@ -13,6 +13,7 @@ compiles to the instruction the frontend lowers to that primitive.
 | `corpus/bif_answers.txt` | OTP 29.1.2's answers to the module-level corpus's BIF calls (`id k mod fun n args… \| outcome`, from `tools/diff-fuzz/bif_oracle.py`). Each answer names its request; the runner reports `ORACLE_DESYNC` when one no longer matches, and a grown corpus leaves `PEND` lines until the loop below extends the file. |
 | `corpus/known_module_v1.tsv` | The v1 section (ids from 100000) for `--count 1080 --v1-count 240`, used together with `known_module.tsv` (`--known` twice): its `#SF v1=240` line holds the executed/skipped counts and the skipped ids. It also records OTP/beamc mismatches of programs the runner skips (Lean column `null`), and beamc-only ones (Lean agrees with OTP), labelled with the runtime owner. |
 | `corpus/known.tsv` | Open spec discrepancies: id, prim, OTP / spec / beamc results, label. |
+| `corpus/switch_golden.tsv` | OTP 29.1.2 output (line count, sha256) of each dense-switch module of `scripts/specfuzz/switchgen.py`. |
 
 Prim keys `bif …` and `guard …` are BIFs the spec leaves to `Runtime.invokeBif`; they are
 compared between OTP and beamc only.
@@ -46,6 +47,24 @@ compares unequal; malformed maps, bitstrings and floats are rejected).
 
 The station gate runs the spec side and the comparison against `otp.txt` with `--known`.
 It does not run in GitHub Actions.
+
+## Inline-BIF outcomes
+
+`scripts/specfuzz/inlinebif.sh <OTP root>` checks `inlineBifOutcome`
+(`BeamcProofs/Opt/FullPassSound/Fold/InlineBifOutcome.lean`), the reference outcome of the 16
+BIFs beamc inlines, success and error alike, against OTP. `inlinebif_gen.py` takes every
+`bif_answers.txt` answer of those BIFs and adds edge cases (`element` out of range or with a
+non-integer index, `hd` / `tl` of `[]` and non-lists, the size BIFs on the wrong type, `trunc` of
+integers and non-numbers, `math:sqrt` of negatives, non-numbers and integers too big for a
+double, the bitwise BIFs, `div` and `rem` on non-integers and by zero, `bsl` / `bsr` by bignum and
+negative amounts including `0 bsl` a bignum, and by 4194239, the last amount below the bound, where
+`±1` fit and `±2` raise `system_limit`), all evaluated by OTP (`ibev.erl`; the generator refuses an
+OTP whose `OTP_VERSION` is not 29.1.2). `spec_fuzz` evaluates `inlineBif <name>` cases with
+`inlineBifOutcome`, and `inlinebif_compare.py` compares the two byte for byte. Both sides render a
+returned integer of more than 100000 bits as `I~[-]<bits>:<low 64 bits>:<top 64 bits>` instead of
+decimal. The check fails (exit 1) on any MISMATCH, counting a missing or unevaluated result as one,
+and (exit 2) on malformed input or when one of the 16 BIFs lacks an agreeing success case or an
+agreeing error case.
 
 ## Module level
 
@@ -138,6 +157,86 @@ stack, and the comparison (`norm_term_for_compare` in `diff_beam.py`) drops the 
 `{'EXIT', {Reason, Stack}}`. This is the open SPEC-OTP row `STACKTRACE-NIL`
 (`proofs/scoreboard/SPEC_OTP_PENDING.jsonl`). The F0 hop premise `F0-STACKTRACE` is a different
 item: a proof premise of the F0 hop, not this differential's scope.
+
+## Inline-BIF check
+
+`SpecFuzz/BifCheck.lean` checks OTP's answers for the BIFs beamc inlines against the Lean
+definitions the proofs assume: `BifCallResult` (`Opt/FullPassSound/Fold/BitwiseFacts.lean`) for
+`band`/`bor`/`bxor`/`bnot`/`bsl`/`bsr`, and the spec's `Prim.eval` for `div`/`rem`. Its input
+(`scripts/specfuzz/bifcheck-gen.py`) is the integer answers of `corpus/bif_answers.txt`, edge
+cases and non-integer operands, each evaluated by OTP.
+
+```sh
+scripts/specfuzz/bifcheck.sh <OTP 29.1.2 root>   # exit 0: all AGREE or UNCONSTRAINED; 1: otherwise; 2: bad or empty input
+```
+
+Verdicts: `AGREE`; `MISMATCH`; `UNCONSTRAINED` (OTP raises, and `BifCallResult` describes
+successful returns only); `NOT-EVALUATED` (a left shift of a non-zero operand by more than 2^21
+bits: OTP raises `system_limit` for every such case in the corpus; none should reach this verdict,
+so it fails the check like `MISMATCH`). An input with no `AGREE` verdict is an error (exit 2). Shifts are computed by
+`shift` (`Int.shiftRight`, and the `Nat` power for left shifts), proved equal to
+`erlangShiftLeft` by `shift_sound` in the same file. This check is the acceptance test for
+moving these definitions and their error paths into `Spec/`, where `UNCONSTRAINED` should become
+`AGREE`.
+
+The `element`, `tl`, `byte_size` and `trunc` shape programs (103012-103015) do not test the
+spec: on the Lean side these are BIF calls answered by OTP. They test beamc's inlined code
+against OTP and the exception control flow around the calls.
+
+## Processes killed by a signal
+
+`kill/sfk.erl` kills a process while it waits in `receive` (with and without `after`, trapping
+exits or not) or while it runs a long loop, plus `exit(self(), normal)` and `exit(self(), kill)` (trapping exits or not): `kill/otp.txt` and
+`kill/beamc.txt` are its results on OTP 29.1.2 and beamc (equal except a pid). The spec has no
+outcome for a process killed by a signal, so the victims' bodies run alone on the Lean side
+(`scripts/specfuzz/kill-victims.py`, programs 105000-105005, answers `kill/answers.txt`):
+`kill/lean-main.txt` on main, `kill/lean-wait25.txt` with `wait` 25 (receive without `after`).
+
+| Victim | OTP = beamc | Lean |
+|---|---|---|
+| `receive` without `after` | events [ready]; `killed` / custom reason; `normal` is ignored | blocked after [ready] (main: skipped, opcode 25) |
+| `receive ... after` (2000 in `sfk.erl`, 5000 in the victim program) | events [ready]; `killed` | [ready, timeout], returns: the runner times out at once |
+| trap_exit, then `receive` | custom: gets `{'EXIT', _, custom}`; `kill`: `killed` | `error:undef` before any event: `process_flag` is not a builtin (main: skipped, opcode 25) |
+| long loop | events [a]; `killed` / custom reason, no b | [a, b], returns (one yield) |
+| `exit(self(), normal \| kill)` | events [before]; exits `normal` / `killed` (`kill` also when trapping exits) | [before], then `error:undef`: `exit/2` is not a builtin |
+
+Events before the kill agree wherever the spec runs. The outcomes cannot: the runner's world
+has one process, `wait` only returns arrived/timedOut/blocked, and `spawn*`, `exit/2`, `link`,
+`monitor` and `process_flag` are not builtins of the runner. `exit(self(), _)` is the one
+single-process form.
+
+## Code-generation decision points
+
+**Rule: every code-generation decision point has at least one case that selects that path and
+executes each of its branches.** A decision point is a place where the compiler picks one of
+several lowerings for the same instruction: `switch_opt::select` choosing a dense jump table, a
+value table, a binary search table, a compare tree or linear compares; each bit-syntax read
+template; each inline BIF fast path. A corpus generated from the source language reaches only
+the paths its shapes happen to select. The module-level corpus never produced a `select_val`
+with six or more integer keys, so the dense jump table (`switch_opt::jump_table`) was never
+selected, and a peephole that dropped the table index (`MovRR s0, key` before `TailJmpInd`,
+whose implicit read of `s0` the liveness check did not count) miscompiled every such switch
+with smallest key 0 on raw bit-syntax integers and tuple arities without being seen. A new
+lowering, or a new condition on an existing one, comes with a generated corpus for it.
+
+### Dense switches
+
+`scripts/specfuzz/switchgen.py` writes one module per switch (350): key source (raw `bs_match`
+integer of 8, 16 or 32 bits, signed and little-endian included; plain integer; tuple arity;
+atom) x smallest key (0, positive, negative) x 5, 6, 7 or 12 clauses, and the one-hole variants
+of 6, 7 and 12. Raw keys also come as a body `case B of <<K:8, _/binary>>`, a parser loop
+`loop(<<K:8, R/binary>>, ...)` and an unaligned read after a 3-bit prefix. Each module runs
+every key ascending, descending, then shuffled together with the keys outside the table
+(smallest − 1, largest + 1, the hole, the width's extremes, and terms of another type).
+`scripts/specfuzz/switchdiff.sh` builds one executable per module, so a crash cannot hide the
+others, checks OTP's output against `corpus/switch_golden.tsv` and beamc's against OTP's byte
+for byte; any difference, crash or compile failure exits 1.
+
+```sh
+cargo build --release -p beamc-driver -p beamrt-static
+scripts/specfuzz/switchdiff.sh <OTP 29.1.2 root> target/release/beamc target/release/libbeamrt.a
+scripts/specfuzz/switchdiff.sh <OTP 29.1.2 root> target/release/beamc target/release/libbeamrt.a --no-opt
+```
 
 ## Mutation test
 

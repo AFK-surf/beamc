@@ -3202,6 +3202,31 @@ fn start_compiled(
     spawned
 }
 
+/// Starts compiled code for a spawn request of a process of another node
+/// (`DOP_SPAWN_REQUEST`): there is no local parent, the group leader is the requester's,
+/// and `setup` gives the new process its link and monitor with the requester before it is
+/// first scheduled (`erl_process.c` `erl_create_process`, distributed spawn).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_compiled_remote(
+    entry: usize,
+    args: &[Eterm],
+    opts: SpawnOpts,
+    leader: Eterm,
+    setup: impl FnOnce(&mut Process),
+) -> Eterm {
+    debug_assert!(!opts.link && !opts.monitor, "a remote spawn has no local parent");
+    let (cell, _) = make_process(Entry::Compiled(entry), &opts, None);
+    // SAFETY: the process was just made and is not enqueued yet, so this thread is the only
+    // one that can reach it until `enqueue` below.
+    let child = unsafe { cell.proc_mut() };
+    copy_args(child, args);
+    crate::stdio::install_group_leader(&cell.sh, OwnedTerm::copy_of(leader));
+    setup(child);
+    let pid = cell.pid();
+    enqueue(cell);
+    pid
+}
+
 pub(crate) fn spawn_compiled_request(
     entry: usize,
     arg: Eterm,
@@ -3788,7 +3813,7 @@ fn down_msg(
 static MON_TAGS: Mutex<Option<crate::pad::FastIdMap<u64, OwnedTerm>>> = Mutex::new(None);
 static MON_TAGS_N: AtomicUsize = AtomicUsize::new(0);
 
-fn install_monitor_tag(ref_id: u64, tag: Eterm) {
+pub(crate) fn install_monitor_tag(ref_id: u64, tag: Eterm) {
     let previous = MON_TAGS
         .lock()
         .unwrap_or_else(|error| error.into_inner())
@@ -3982,6 +4007,47 @@ fn handle_signal(p: &mut Process, s: Signal) {
                 handle_exit(p, from.term, reason, kind);
                 drop(from);
             }
+            RemoteSignal::SpawnReply {
+                ref_id,
+                result,
+                link,
+                monitor,
+                monitor_requested,
+                priority,
+                tag,
+            } => {
+                // The fragment becomes part of the heap: the link list and the monitors are
+                // GC roots.
+                let OwnedTerm { term: result, frag } = result;
+                p.attach_frag(frag);
+                let spawned = result.is_pid();
+                if spawned && link && p.add_link(result, None) {
+                    crate::trace::procs::procs(p.shared(), p.pid(), "link", result);
+                }
+                if spawned && monitor {
+                    p.monitors.push(MonEntry::Out {
+                        ref_id,
+                        target: result,
+                        registered_name: None,
+                        priority,
+                    });
+                } else if monitor_requested {
+                    // No monitor came with the reply (an error, or the other node set none
+                    // up): its tag and its alias go.
+                    forget_spawn_monitor(p, ref_id);
+                }
+                if let Some(tag) = tag {
+                    let owner = if monitor { p.id } else { 0 };
+                    let msg = OwnedTerm::build(|f| {
+                        let tag = heap::copy_term(tag.term, f);
+                        let reference = heap::make_ref(f, ref_id, owner);
+                        let outcome = if spawned { Eterm::OK } else { Eterm::ERROR };
+                        let result = heap::copy_term(result, f);
+                        heap::make_tuple(f, &[tag, reference, outcome, result])
+                    });
+                    p.enqueue_msg(msg, false);
+                }
+            }
         },
     }
 }
@@ -4026,21 +4092,39 @@ fn handle_exit(p: &mut Process, from: Eterm, reason: OwnedTerm, kind: ExitKind) 
 /// Answers link/monitor requests that reached an already-dead process.
 pub fn answer_dead_signals(id: u64, sigs: Vec<Signal>) {
     for signal in sigs {
-        answer_dead_signal(id, signal);
+        answer_dead_signal(id, signal, None);
     }
 }
 
-fn answer_dead_signal(id: u64, signal: Signal) {
+/// `exiting` is the exit reason of a process still exiting; `None` once it is gone.
+fn answer_dead_signal(id: u64, signal: Signal, exiting: Option<Eterm>) {
     let me = Eterm::from_pid(id);
     let noproc = crate::atom!("noproc");
     match signal {
         Signal::ProcessRequest(request) | Signal::SystemTask(request) => request.run(None),
         Signal::Link { from } => send_exit(me, from, noproc, true),
-        Signal::Remote(signal) => {
-            if let RemoteSignal::Link { from } = *signal {
-                send_exit(me, from.term, noproc, true);
+        Signal::Remote(signal) => match *signal {
+            RemoteSignal::Link { from } => send_exit(me, from.term, noproc, true),
+            // The connection holds the link and the monitor of a spawn the process did not
+            // live to see: end them as the process's own exit does, with its exit reason
+            // (OTP `handle_dist_spawn_reply_exiting`).
+            RemoteSignal::SpawnReply {
+                ref_id,
+                result,
+                link,
+                monitor,
+                ..
+            } => {
+                forget_monitor_tag(ref_id);
+                if link && result.term.is_pid() {
+                    send_exit(me, result.term, exiting.unwrap_or(noproc), true);
+                }
+                if monitor && result.term.is_pid() {
+                    demonitor_remote(me, ref_id, result.term);
+                }
             }
-        }
+            _ => {}
+        },
         Signal::Monitor {
             from,
             ref_id,
@@ -4223,6 +4307,19 @@ pub fn has_monitor(p: &Process, rid: u64) -> bool {
     p.monitors
         .iter()
         .any(|m| matches!(m, MonEntry::Out { ref_id, .. } if *ref_id == rid))
+}
+
+/// The monitor a spawn request of `p` asked for that no spawn will bring (it failed, or
+/// the request was abandoned): its `'DOWN'` tag and its alias go.
+pub(crate) fn forget_spawn_monitor(p: &mut Process, ref_id: u64) {
+    forget_monitor_tag(ref_id);
+    remove_monitor(p, ref_id);
+}
+
+/// Drops the `'DOWN'` tag of monitor `ref_id` (of a process that is gone, or never got the
+/// monitor).
+pub(crate) fn forget_monitor_tag(ref_id: u64) {
+    drop(take_monitor_tag(ref_id));
 }
 
 fn remove_monitor(p: &mut Process, rid: u64) -> Option<MonEntry> {
@@ -4682,7 +4779,7 @@ impl ExitState {
             } else if let Some(task) = p.system_tasks.pop() {
                 task.run(None);
             } else if let Some(signals) = &mut self.signals {
-                if signals.step(|signal| answer_dead_signal(p.id, signal)) {
+                if signals.step(|signal| answer_dead_signal(p.id, signal, Some(reason))) {
                     self.signals = None;
                 }
             } else if !shared.inbound.is_empty() {
@@ -5596,6 +5693,54 @@ mod tests {
         assert!(!remaining.is_some_and(
             |timer| matches!(timer.kind, TimerKind::Send { tref: id, .. } if id == tref)
         ));
+    }
+
+    /// A spawn reply that reaches a requester while it exits ends the link the new process
+    /// holds with the requester's own exit reason (OTP `handle_dist_spawn_reply_exiting`), so
+    /// that a `normal` exit leaves a child that does not trap exits alive; only a requester
+    /// already gone answers `noproc`.
+    #[test]
+    fn spawn_reply_to_an_exiting_requester_ends_the_link_with_its_exit_reason() {
+        let result = spawn_and_wait(
+            move |proc| {
+                let child = proc.pid();
+                // No process has this id: the requester is gone, or exiting.
+                let requester = Eterm::from_pid(0x0f0f_0f0f);
+                assert!(lookup(requester.pid_id()).is_none());
+                let reply = |p: &mut Process| {
+                    assert!(p.add_link(requester, None));
+                    Signal::Remote(Box::new(RemoteSignal::SpawnReply {
+                        ref_id: new_ref_id(),
+                        result: OwnedTerm::copy_of(child),
+                        link: true,
+                        monitor: false,
+                        monitor_requested: false,
+                        priority: false,
+                        tag: None,
+                    }))
+                };
+                let exit_from_requester = |proc: &mut Proc| {
+                    let exit = proc
+                        .receive(
+                            |t| t.is_tuple() && t.tuple_elems().get(1) == Some(&requester),
+                            Some(std::time::Duration::from_secs(1)),
+                        )
+                        .expect("the link exit");
+                    exit.tuple_elems()[2]
+                };
+                let signal = reply(proc.process());
+                answer_dead_signal(requester.pid_id(), signal, Some(Eterm::NORMAL));
+                assert_eq!(exit_from_requester(proc), Eterm::NORMAL);
+                let signal = reply(proc.process());
+                answer_dead_signal(requester.pid_id(), signal, None);
+                assert_eq!(exit_from_requester(proc), crate::atom!("noproc"));
+            },
+            SpawnOpts {
+                trap_exit: true,
+                ..SpawnOpts::default()
+            },
+        );
+        assert_eq!(result.term, Eterm::NORMAL);
     }
 
     #[test]

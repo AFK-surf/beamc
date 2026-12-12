@@ -325,7 +325,8 @@ pub enum MachOp {
         reg: u8,
         safepoint: u32,
     },
-    /// Indirect tail jump (frame already torn down).
+    /// Indirect tail jump (frame already torn down). After a dense jump table's dispatch
+    /// label it also reads `s0` as the table index: see [`tail_jump_reads`].
     TailJmpInd {
         reg: u8,
     },
@@ -535,6 +536,15 @@ pub const A64_REGS: RegInfo = RegInfo {
     fs0: 62,
     fs1: 63,
 };
+
+/// Whether `TailJmpInd { reg: target }` may read register `r`. Every scratch-liveness check
+/// that stops at a `TailJmpInd` must ask this instead of comparing against `target` alone. A
+/// dense jump-table dispatch (`switch_opt::jump_table`: `Label(dispatch); TailJmpInd`) is
+/// encoded by `emit_jump_table` as a load from `table[s0]`, so a `TailJmpInd` also reads `s0`,
+/// the scratch register the selector leaves the table index in.
+pub fn tail_jump_reads(target: u8, s0: u8, r: u8) -> bool {
+    target == r || s0 == r
+}
 
 pub fn reg_info(t: Target) -> RegInfo {
     match t {

@@ -665,34 +665,112 @@ mod tests {
             assert!(rb.mach_escapes.is_empty(), "{}: Mach mutations accepted: {:?}", label(target), rb.mach_escapes);
             assert!(rb.witness_panics.is_empty(), "{}: witness mutations panicked: {:?}", label(target), rb.witness_panics);
             assert!(rb.malformed_panics.is_empty(), "{}: malformed outputs panicked: {:?}", label(target), rb.malformed_panics);
-            // REDS-SITE: every reported site is a `reds_left -= cost` instruction at that address.
-            let sites = beamc_core::encode::verify::verify_encoded_sites(&mach, &out, &wit).expect("sites");
-            assert!(!sites.is_empty(), "{}: no reduction-check sites", label(target));
-            let reds = if target == Target::LinuxX86_64 { beamc_core::mach::X86_REGS.reds } else { beamc_core::mach::A64_REGS.reds };
-            let pattern = mach
-                .functions
-                .iter()
-                .flat_map(|f| f.ops.windows(2))
-                .filter(|w| {
-                    matches!(w[0], MachOp::AluRI { op: beamc_core::mach::AluOp::Sub, dst, imm } if dst == reds && imm > 0)
-                        && matches!(w[1], MachOp::Jcc { cond: beamc_core::mach::Cond::Le, .. })
-                })
-                .count();
-            assert_eq!(sites.len(), pattern, "{}: every reduction check must be a reported site", label(target));
-            for &(at, cost) in &sites {
-                let b = &out.text[at as usize..];
-                let ok = if target == Target::LinuxX86_64 {
-                    // sub r14, imm8 / imm32 (REX.WB 83 /5 ib or 81 /5 id).
-                    (b[..3] == [0x49, 0x83, 0xEE] && u32::from(b[3]) == cost)
-                        || (b[..3] == [0x49, 0x81, 0xEE] && u32::from_le_bytes(b[3..7].try_into().unwrap()) == cost)
-                } else {
-                    // sub / subs x27, x27, #cost (subs when fused with its b.le).
-                    let w = u32::from_le_bytes(b[..4].try_into().unwrap());
-                    w & 0xDFC0_03FF == 0xD100_037B && (w >> 10) & 0xFFF == cost
-                };
-                assert!(ok, "{}: site {at:#x} (cost {cost}) is not a reductions decrement", label(target));
-            }
+            reds_sites_check(&mach, &out, &wit, target);
             assert!(rb.alloc_ratio <= 4.0, "{}: allocation on malformed input {:.1}x the valid one", label(target), rb.alloc_ratio);
         }
+        // Each fixture on its own: there the encoder outlines steps shared by several callers,
+        // so one site address is walked more than once (`verify_encoded_site_visits`) and
+        // `reds_sites` merges it. At least one sample must exercise that.
+        let mut shared = 0usize;
+        for raw in &raws {
+            let one = BeamProgram { modules: vec![decode_module(raw).expect("decode")] };
+            let ssa = beamc_core::ssa::lift_program(&one).expect("lift");
+            let witness = beamc_oracle::analyze_program_for(&one, &ssa, Target::LinuxX86_64);
+            let (opt, _) = beamc_core::opt::optimize_program_with_stats(&ssa, &witness).expect("opt");
+            for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+                let regalloc = if target == Target::LinuxX86_64 {
+                    witness.regalloc.clone()
+                } else {
+                    opt.functions.iter().map(|f| beamc_oracle::regalloc::allocate_function(f, target).0).collect()
+                };
+                let low = beamc_core::lower_rt::lower_program(&opt, target).expect("lower");
+                let mach = beamc_core::mach::select_and_validate(&low, target, &regalloc).expect("select");
+                let (out, wit) = encode_program_witness(&mach, target).expect("encode");
+                let (n_sites, n_visits) = reds_sites_check(&mach, &out, &wit, target);
+                shared += n_visits - n_sites;
+            }
+        }
+        assert!(shared > 0, "no fixture has a reduction check in a step shared by several callers");
+    }
+
+    /// REDS-SITE on one program: `reds_sites` is strictly increasing by address; each site is the
+    /// plain `reds_left -= cost` decrement at that address; the walk visits exactly one site per
+    /// reduction check of the Mach program (`AluRI Sub reds` + `Jcc Le`); every visited address is
+    /// a site and every site was visited (the merge neither drops nor invents a site). Returns
+    /// `(sites, visits)`.
+    fn reds_sites_check(mach: &PhysMachProgram, out: &CompiledProgram, wit: &EncodeWitness, target: Target) -> (usize, usize) {
+        let sites = beamc_core::encode::verify::verify_encoded_sites(mach, out, wit).expect("sites");
+        assert!(!sites.is_empty(), "{}: no reduction-check sites", label(target));
+        assert!(sites.windows(2).all(|w| w[0].0 < w[1].0), "{}: reds_sites not strictly increasing", label(target));
+        // `encode_program` hands the same sites out with the validated program.
+        let validated = beamc_core::encode::encode_program(mach, target).expect("encode_program");
+        assert_eq!(validated.reds_sites, sites, "{}: CompiledProgram.reds_sites", label(target));
+        // `step_addrs`: one address per witness step. A step in the function body lies inside
+        // the function; an outlined step lies past every function body (its shared stub); every
+        // reduction-check site is the address of the step that starts that check.
+        assert_eq!(validated.step_addrs.len(), wit.steps.len(), "{}: step_addrs per function", label(target));
+        let bodies_end = out.funcs.iter().map(|f| f.text_offset + f.text_len).max().unwrap_or(0);
+        let mut check_addrs = Vec::new();
+        for (fi, (ss, addrs)) in wit.steps.iter().zip(&validated.step_addrs).enumerate() {
+            assert_eq!(ss.len(), addrs.len(), "{}: f{fi}: one address per step", label(target));
+            let f = &out.funcs[fi];
+            for (s, &a) in ss.iter().zip(addrs) {
+                // `<=`: a zero-length step at a function's end sits at the function's end.
+                assert!((a as usize) <= out.text.len(), "{}: f{fi}: step address past .text", label(target));
+                if s.out == 0 {
+                    assert!(a >= f.text_offset && a <= f.text_offset + f.text_len, "{}: f{fi}: step {} at {a:#x} outside its function", label(target), s.first);
+                } else {
+                    assert!(a >= bodies_end, "{}: f{fi}: outlined step {} at {a:#x} inside the function bodies", label(target), s.first);
+                }
+                let ops = &mach.functions[fi].ops;
+                let k = s.first as usize;
+                if k + 1 < ops.len()
+                    && matches!(ops[k], MachOp::AluRI { op: beamc_core::mach::AluOp::Sub, dst, imm } if dst == (if target == Target::LinuxX86_64 { beamc_core::mach::X86_REGS.reds } else { beamc_core::mach::A64_REGS.reds }) && imm > 0)
+                    && matches!(ops[k + 1], MachOp::Jcc { cond: beamc_core::mach::Cond::Le, .. })
+                {
+                    check_addrs.push(a);
+                }
+            }
+        }
+        check_addrs.sort_unstable();
+        check_addrs.dedup();
+        assert_eq!(check_addrs, sites.iter().map(|s| s.0).collect::<Vec<_>>(), "{}: the sites are the addresses of the reduction-check steps", label(target));
+        let reds = if target == Target::LinuxX86_64 { beamc_core::mach::X86_REGS.reds } else { beamc_core::mach::A64_REGS.reds };
+        let pattern = mach
+            .functions
+            .iter()
+            .flat_map(|f| f.ops.windows(2))
+            .filter(|w| {
+                matches!(w[0], MachOp::AluRI { op: beamc_core::mach::AluOp::Sub, dst, imm } if dst == reds && imm > 0)
+                    && matches!(w[1], MachOp::Jcc { cond: beamc_core::mach::Cond::Le, .. })
+            })
+            .count();
+        let visits = beamc_core::encode::verify::verify_encoded_site_visits(mach, out, wit).expect("visits");
+        assert_eq!(visits.len(), pattern, "{}: one visited site per reduction check", label(target));
+        assert!(sites.len() <= pattern, "{}: more sites than reduction checks", label(target));
+        assert!(
+            visits.iter().all(|v| sites.binary_search_by_key(&v.0, |s| s.0).is_ok_and(|i| sites[i] == *v)),
+            "{}: a reduction check's address is not a site",
+            label(target)
+        );
+        assert!(
+            sites.iter().all(|s| visits.contains(s)),
+            "{}: a site no reduction check was walked at",
+            label(target)
+        );
+        for &(at, cost) in &sites {
+            let b = &out.text[at as usize..];
+            let ok = if target == Target::LinuxX86_64 {
+                // sub r14, imm8 / imm32 (REX.WB 83 /5 ib or 81 /5 id).
+                (b[..3] == [0x49, 0x83, 0xEE] && u32::from(b[3]) == cost)
+                    || (b[..3] == [0x49, 0x81, 0xEE] && u32::from_le_bytes(b[3..7].try_into().unwrap()) == cost)
+            } else {
+                // subs x27, x27, #cost (the Lean `A64Reduction` shape).
+                let w = u32::from_le_bytes(b[..4].try_into().unwrap());
+                w & 0xFFC0_03FF == 0xF100_037B && (w >> 10) & 0xFFF == cost
+            };
+            assert!(ok, "{}: site {at:#x} (cost {cost}) is not a reductions decrement: {:02x?}", label(target), &b[..8]);
+        }
+        (sites.len(), visits.len())
     }
 }

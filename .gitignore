@@ -3,3 +3,4 @@
 .DS_Store
 node_modules
 /js/beamc-wasm/dist/
+__pycache__/

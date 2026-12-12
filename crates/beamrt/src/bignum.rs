@@ -5,12 +5,35 @@
 mod soft_rt;
 pub(crate) use soft_rt::{arithmetic, parse_list, to_list, Operation};
 
+use crate::bif::{BifResult, Exc};
 use crate::heap::{self, TermAlloc};
 use crate::term::Eterm;
 use beamc_core::abi;
 use core::cmp::Ordering;
 #[cfg(any(target_arch = "wasm32", test))]
 use core::mem::MaybeUninit;
+
+/// The most 64-bit limbs an integer may have: OTP's `BIG_ARITY_MAX` on 64-bit
+/// (`erl_term.h`). An operation whose integer result needs more raises `system_limit`, as
+/// `big_norm` (`big.c`) makes OTP do; `binary_to_term` raises `badarg` instead and a binary
+/// match fails. No integer term with more limbs exists.
+pub const BIG_ARITY_MAX: usize = (1 << 16) - 1;
+
+/// Whether a magnitude (high zero limbs allowed) fits in `BIG_ARITY_MAX` limbs.
+pub fn fits(mag: &[u64]) -> bool {
+    mag.get(BIG_ARITY_MAX..)
+        .is_none_or(|high| high.iter().all(|&l| l == 0))
+}
+
+/// The integer of sign and magnitude, or `system_limit` when it has more than
+/// `BIG_ARITY_MAX` limbs.
+fn checked_bignum<A: TermAlloc + ?Sized>(a: &mut A, neg: bool, mag: &[u64]) -> BifResult {
+    if fits(mag) {
+        Ok(heap::make_bignum(a, neg, mag))
+    } else {
+        Err(Exc::system_limit())
+    }
+}
 
 /// Signed magnitude integer used for computation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +90,10 @@ impl Int {
     }
     pub fn to_term<A: TermAlloc + ?Sized>(&self, a: &mut A) -> Eterm {
         heap::make_bignum(a, self.neg, &self.mag)
+    }
+    /// `to_term`, or `system_limit` when the integer has more than `BIG_ARITY_MAX` limbs.
+    pub fn to_term_checked<A: TermAlloc + ?Sized>(&self, a: &mut A) -> BifResult {
+        checked_bignum(a, self.neg, &self.mag)
     }
     /// Number of words `to_term` may allocate (0 when it fits in a small).
     pub fn heap_words(&self) -> usize {
@@ -328,23 +355,102 @@ impl Int {
         }
         s
     }
-    pub fn parse(s: &str, radix: u32) -> Option<Int> {
-        let (neg, body) = match s.as_bytes().first() {
+    /// The integer of an optionally signed text of digits in `radix`, as OTP 29's
+    /// `binary_to_integer/2` (`erlang:big_binary_to_int/2`, `erlang.erl`): after the sign and
+    /// the leading zeros, more digits than [`text_size_exceeds`] allows is `system_limit`
+    /// whatever they are, then a bad digit anywhere is `badarg`, then an integer of more than
+    /// `BIG_ARITY_MAX` limbs is `system_limit` (rejected before computing when
+    /// [`digits_exceed_limit`]; `to_term_checked` raises it for the few texts just past it).
+    pub fn parse(s: &[u8], radix: u32) -> Result<Int, Exc> {
+        let (neg, body) = match s.first() {
             Some(b'-') => (true, &s[1..]),
             Some(b'+') => (false, &s[1..]),
             _ => (false, s),
         };
         if body.is_empty() {
-            return None;
+            return Err(Exc::badarg());
         }
-        let mut acc = Int::zero();
-        let r = Int::from_i64(radix as i64);
-        for c in body.chars() {
-            let d = c.to_digit(radix)?;
-            acc = acc.mul(&r).add(&Int::from_i64(d as i64));
+        let Some(start) = body.iter().position(|&c| c != b'0') else {
+            return Ok(Int::zero());
+        };
+        let digits = &body[start..];
+        let size = digits.len() as u64;
+        if text_size_exceeds(size, radix) {
+            return Err(Exc::system_limit());
         }
-        Some(if neg { acc.negated() } else { acc })
+        if !digits.iter().all(|&c| char::from(c).is_digit(radix)) {
+            return Err(Exc::badarg());
+        }
+        if digits_exceed_limit(size, radix) {
+            return Err(Exc::system_limit());
+        }
+        // Groups of `per` digits, each one multiply-add on the limbs in place.
+        let (chunk, per) = radix_chunk(u64::from(radix));
+        let mut mag = Vec::new();
+        let first = match digits.len() % per {
+            0 => per,
+            n => n,
+        };
+        let mut rest = digits;
+        let mut take = first;
+        while !rest.is_empty() {
+            let (group, tail) = rest.split_at(take);
+            let mut value = 0u64;
+            for &c in group {
+                value = value * u64::from(radix) + u64::from(char::from(c).to_digit(radix).unwrap_or(0));
+            }
+            // Only the first group can be shorter than `per`, and it meets no limbs yet.
+            let mut carry = u128::from(value);
+            for limb in mag.iter_mut() {
+                let v = u128::from(*limb) * u128::from(chunk) + carry;
+                *limb = v as u64;
+                carry = v >> 64;
+            }
+            if carry != 0 {
+                mag.push(carry as u64);
+            }
+            rest = tail;
+            take = per;
+        }
+        Ok(Int { neg, mag }.norm())
     }
+}
+
+/// OTP 29's limits on the size of an integer's text before it looks at the digits
+/// (`erlang:big_binary_to_int/2`, `erlang.erl`): more than 4194304 digits after the sign and
+/// the leading zeros (too many even in base 2), or more than 1262611 in a base of 10 or more,
+/// is `system_limit` even when some are not digits.
+pub(crate) fn text_size_exceeds(size: u64, radix: u32) -> bool {
+    size > 4_194_304 || (radix >= 10 && size > 1_262_611)
+}
+
+/// How many digits of `radix` OTP 29 reads as a small before it parses the text as a bignum
+/// (`digits_per_small/2`, `erlang.erl`, and `digits_per_small_lookup`, `big.c`, 64-bit).
+pub(crate) fn digits_per_small(radix: u32) -> u64 {
+    const DIGITS: [u8; 35] = [
+        59, 37, 29, 25, 22, 21, 19, 18, 17, 17, 16, 15, 15, 15, 14, 14, 14, 13, 13, 13, 13, 13, 12,
+        12, 12, 12, 12, 12, 12, 11, 11, 11, 11, 11, 11,
+    ];
+    u64::from(DIGITS[radix as usize - 2])
+}
+
+/// `floor(log2(radix) * 2^32)` for radix 2..=36.
+const LOG2_RADIX_32: [u64; 35] = [
+    4294967296, 6807362105, 8589934592, 9972605231, 11102329401, 12057497578, 12884901888,
+    13614724211, 14267572527, 14858145664, 15397296697, 15893267570, 16352464874, 16779967337,
+    17179869184, 17555519226, 17909691507, 18244709746, 18562539823, 18864859684, 19153112960,
+    19428550662, 19692263993, 19945210462, 20188234866, 20422086317, 20647432170, 20864869498,
+    21074934633, 21278111131, 21474836480, 21665507770, 21850486522, 22030102809, 22204658803,
+];
+
+/// Whether `n` significant digits in `radix` (the first non-zero) make an integer of more
+/// than `BIG_ARITY_MAX` limbs whatever they are: it is at least `radix^(n - 1)`, which is at
+/// least `2^(64 * BIG_ARITY_MAX)` when `(n - 1) * log2(radix)` is, with `log2(radix)` taken
+/// from below in 32.32 fixed point. The bound is within one digit of exact: in base 10,
+/// 1262593 digits always fit and 1262594 never do.
+pub(crate) fn digits_exceed_limit(n: u64, radix: u32) -> bool {
+    u128::from(n.saturating_sub(1)) * u128::from(LOG2_RADIX_32[radix as usize - 2])
+        >= (64 * BIG_ARITY_MAX as u128) << 32
 }
 
 fn radix_chunk(radix: u64) -> (u64, usize) {
@@ -679,15 +785,22 @@ impl<'a> WasmMagnitude<'a> {
         trim(out);
     }
 
-    fn into_term(self, a: &mut (impl TermAlloc + ?Sized), neg: bool) -> Eterm {
+    fn into_term(self, a: &mut (impl TermAlloc + ?Sized), neg: bool) -> BifResult {
         if let Some(mut slot) = a.reserve_bignum(self.max_limbs()) {
             let len = self.write(slot.limbs());
             // SAFETY: write initialized every limb in the reported prefix.
-            return unsafe { slot.finish(neg, len) };
+            let written =
+                unsafe { &*(&slot.limbs()[..len] as *const [MaybeUninit<u64>] as *const [u64]) };
+            if !fits(written) {
+                // Dropping the unfinished slot leaves the heap unchanged.
+                return Err(Exc::system_limit());
+            }
+            // SAFETY: write initialized every limb in the reported prefix.
+            return Ok(unsafe { slot.finish(neg, len) });
         }
         with_scratch(|s| {
             self.write_vec(&mut s.r);
-            heap::make_bignum(a, neg, &s.r)
+            checked_bignum(a, neg, &s.r)
         })
     }
 }
@@ -946,9 +1059,10 @@ fn with_scratch<R>(f: impl FnOnce(&mut Scratch) -> R) -> R {
     }
 }
 
-/// `x + y` (`x - y` with `sub`) of two integer terms; `None` if either is not an integer.
-pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool) -> Option<Eterm> {
-    let (xr, mut yr) = (IntRef::of(x)?, IntRef::of(y)?);
+/// `x + y` (`x - y` with `sub`) of two integer terms; `badarith` if either is not an integer,
+/// `system_limit` past `BIG_ARITY_MAX` limbs.
+pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool) -> BifResult {
+    let (xr, mut yr) = (int_ref(x)?, int_ref(y)?);
     yr.neg ^= sub;
     #[cfg(target_arch = "wasm32")]
     {
@@ -957,22 +1071,22 @@ pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool
             (WasmMagnitude::Add(xa, ya), xr.neg)
         } else {
             match cmp_mag(xa, ya) {
-                Ordering::Equal => return Some(Eterm::small(0)),
+                Ordering::Equal => return Ok(Eterm::small(0)),
                 Ordering::Greater => (WasmMagnitude::Sub(xa, ya), xr.neg),
                 Ordering::Less => (WasmMagnitude::Sub(ya, xa), yr.neg),
             }
         };
-        Some(op.into_term(a, neg))
+        op.into_term(a, neg)
     }
     #[cfg(not(target_arch = "wasm32"))]
-    Some(with_scratch(|s| {
+    with_scratch(|s| {
         let (xa, ya) = (xr.mag(), yr.mag());
         let neg = if xr.neg == yr.neg {
             add_mag_into(&mut s.r, xa, ya);
             xr.neg
         } else {
             match cmp_mag(xa, ya) {
-                Ordering::Equal => return Eterm::small(0),
+                Ordering::Equal => return Ok(Eterm::small(0)),
                 Ordering::Greater => {
                     sub_mag_into(&mut s.r, xa, ya);
                     xr.neg
@@ -983,8 +1097,12 @@ pub fn add_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, sub: bool
                 }
             }
         };
-        heap::make_bignum(a, neg, &s.r)
-    }))
+        checked_bignum(a, neg, &s.r)
+    })
+}
+
+fn int_ref(t: Eterm) -> Result<IntRef, Exc> {
+    IntRef::of(t).ok_or_else(Exc::badarith)
 }
 
 /// Extracts an integer term as `i128` without allocation when it fits in `[i128::MIN, i128::MAX]`
@@ -1019,37 +1137,39 @@ pub fn term_to_i128(t: Eterm) -> Option<i128> {
 }
 
 /// Bitwise `band` (`b'&'`), `bor` (`b'|'`), or `bxor` (`b'^'`) of two integer terms;
-/// `None` if either is not an integer.
+/// `badarith` if either is not an integer, `system_limit` past `BIG_ARITY_MAX` limbs.
 ///
 /// Fast path: any pair fitting in `i128` (small ints, 1-limb bignums, and 2-limb bignums
 /// in `[i128::MIN, i128::MAX]`) executes directly in two's-complement `i128` with zero
 /// heap allocation. Because infinite sign-extension repeats bit 127 on both operands,
 /// `xi & yi`, `xi | yi`, and `xi ^ yi` are exact for all `i128` values with no overflow.
 #[inline]
-pub fn bitop_terms<A: TermAlloc + ?Sized>(
-    a: &mut A,
-    x: Eterm,
-    y: Eterm,
-    op: u8,
-) -> Option<Eterm> {
+pub fn bitop_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm, op: u8) -> BifResult {
     if let (Some(xi), Some(yi)) = (term_to_i128(x), term_to_i128(y)) {
         let r = match op {
             b'&' => xi & yi,
             b'|' => xi | yi,
             _ => xi ^ yi,
         };
-        return Some(heap::make_int_i128(a, r));
+        return Ok(heap::make_int_i128(a, r));
     }
-    Some(Int::from_term(x)?.bitop(&Int::from_term(y)?, op).to_term(a))
+    let (Some(x), Some(y)) = (Int::from_term(x), Int::from_term(y)) else {
+        return Err(Exc::badarith());
+    };
+    x.bitop(&y, op).to_term_checked(a)
 }
 
-/// Bitwise `bnot` (`-x - 1`) of an integer term; `None` if not an integer.
+/// Bitwise `bnot` (`-x - 1`) of an integer term; `badarith` if not an integer,
+/// `system_limit` past `BIG_ARITY_MAX` limbs.
 #[inline]
-pub fn bnot_term<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> Option<Eterm> {
+pub fn bnot_term<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm) -> BifResult {
     if let Some(xi) = term_to_i128(x) {
-        return Some(heap::make_int_i128(a, !xi));
+        return Ok(heap::make_int_i128(a, !xi));
     }
-    Some(Int::from_term(x)?.bnot().to_term(a))
+    Int::from_term(x)
+        .ok_or_else(Exc::badarith)?
+        .bnot()
+        .to_term_checked(a)
 }
 
 /// Zero-allocation fast path for shifting an `i128` integer by `n` bits (`n >= 0` left,
@@ -1078,18 +1198,22 @@ pub fn shift_i128_fast<A: TermAlloc + ?Sized>(a: &mut A, xi: i128, n: i64) -> Op
     }
 }
 
-/// `x * y` of two integer terms; `None` if either is not an integer.
-pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> Option<Eterm> {
-    let (xr, yr) = (IntRef::of(x)?, IntRef::of(y)?);
+/// `x * y` of two integer terms; `badarith` if either is not an integer, `system_limit`
+/// past `BIG_ARITY_MAX` limbs.
+pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> BifResult {
+    let (xr, yr) = (int_ref(x)?, int_ref(y)?);
     let (xa, ya) = (xr.mag(), yr.mag());
     if xa.is_empty() || ya.is_empty() {
-        return Some(Eterm::small(0));
+        return Ok(Eterm::small(0));
+    }
+    if product_exceeds_limit(xa.len(), ya.len()) {
+        return Err(Exc::system_limit());
     }
     let neg = xr.neg != yr.neg;
     // Fast stack paths for 1-limb and 2-limb operands (zero scratch TLS / Vec traffic).
     if xa.len() == 1 && ya.len() == 1 {
         let p = (xa[0] as u128) * (ya[0] as u128);
-        return Some(heap::make_bignum(a, neg, &[p as u64, (p >> 64) as u64]));
+        return Ok(heap::make_bignum(a, neg, &[p as u64, (p >> 64) as u64]));
     }
     if xa.len() <= 2 && ya.len() <= 2 {
         let mut buf = [0u64; 4];
@@ -1102,17 +1226,29 @@ pub fn mul_terms<A: TermAlloc + ?Sized>(a: &mut A, x: Eterm, y: Eterm) -> Option
             }
             buf[i + ya.len()] = carry as u64;
         }
-        return Some(heap::make_bignum(a, neg, &buf[..xa.len() + ya.len()]));
+        return Ok(heap::make_bignum(a, neg, &buf[..xa.len() + ya.len()]));
     }
     #[cfg(target_arch = "wasm32")]
     {
-        Some(WasmMagnitude::product(xa, ya).into_term(a, neg))
+        WasmMagnitude::product(xa, ya).into_term(a, neg)
     }
     #[cfg(not(target_arch = "wasm32"))]
-    Some(with_scratch(|s| {
+    with_scratch(|s| {
         mul_mag_into(&mut s.r, xa, ya);
-        heap::make_bignum(a, neg, &s.r)
-    }))
+        checked_bignum(a, neg, &s.r)
+    })
+}
+
+/// Whether a product of non-zero magnitudes of `x` and `y` limbs has more than
+/// `BIG_ARITY_MAX` limbs whatever their values: it has at least `x + y - 1`.
+pub(crate) fn product_exceeds_limit(x: usize, y: usize) -> bool {
+    x + y - 1 > BIG_ARITY_MAX
+}
+
+/// Whether `x` limbs (the top one non-zero) shifted left by `n` bits have more than
+/// `BIG_ARITY_MAX` limbs whatever their values: they have at least `x + n / 64`.
+pub(crate) fn shift_exceeds_limit(x: usize, n: u64) -> bool {
+    (x as u64).saturating_add(n / 64) > BIG_ARITY_MAX as u64
 }
 
 /// `x div y` (or `x rem y` with `rem`) of two integer terms: `None` if either is not an
@@ -1212,13 +1348,14 @@ pub fn to_twos_complement_le(t: Eterm, n: usize) -> Vec<u8> {
     out
 }
 
-/// Builds an integer from `nbits` little-endian bytes (two's complement when `neg`).
+/// Builds an integer from `nbits` little-endian bytes (two's complement when `neg`);
+/// `None` when it has more than `BIG_ARITY_MAX` limbs.
 pub fn from_twos_complement_le<A: TermAlloc + ?Sized>(
     a: &mut A,
     le: &[u8],
     nbits: u64,
     neg: bool,
-) -> Eterm {
+) -> Option<Eterm> {
     let mut limbs = vec![0u64; le.len().div_ceil(8) + 1];
     for (i, &b) in le.iter().enumerate() {
         limbs[i / 8] |= (b as u64) << (8 * (i % 8));
@@ -1248,7 +1385,7 @@ pub fn from_twos_complement_le<A: TermAlloc + ?Sized>(
         }
         .norm()
     };
-    v.to_term(a)
+    fits(&v.mag).then(|| v.to_term(a))
 }
 
 #[cfg(test)]
@@ -1453,15 +1590,21 @@ mod tests {
         );
         let top = p.ctx.heap_top();
         let limit = p.ctx.heap_limit();
-        let small = WasmMagnitude::Sub(&[7, 1], &[0, 1]).into_term(&mut p, false);
+        let small = WasmMagnitude::Sub(&[7, 1], &[0, 1])
+            .into_term(&mut p, false)
+            .unwrap();
         assert_eq!(small.as_small(), Some(7));
         assert_eq!(p.ctx.heap_top(), top);
         let minimum = crate::term::MIN_SMALL.unsigned_abs();
-        let small = WasmMagnitude::Sub(&[minimum, 1], &[0, 1]).into_term(&mut p, true);
+        let small = WasmMagnitude::Sub(&[minimum, 1], &[0, 1])
+            .into_term(&mut p, true)
+            .unwrap();
         assert_eq!(small.as_small(), Some(crate::term::MIN_SMALL));
         assert_eq!(p.ctx.heap_top(), top);
 
-        let boxed = WasmMagnitude::Sub(&[0, 1], &[1]).into_term(&mut p, true);
+        let boxed = WasmMagnitude::Sub(&[0, 1], &[1])
+            .into_term(&mut p, true)
+            .unwrap();
         assert_eq!(boxed.boxed_ptr(), top);
         assert_eq!(val(boxed), Int::from_u128(u128::from(u64::MAX), true));
         assert_eq!(p.ctx.heap_top(), top.wrapping_add(2));
@@ -1471,12 +1614,16 @@ mod tests {
         let filler = vec![Eterm::NIL; p.heap_free() - 3];
         heap::make_tuple(&mut p, &filler);
         assert_eq!(p.heap_free(), 2);
-        let boxed = WasmMagnitude::Add(&[u64::MAX - 1], &[1]).into_term(&mut p, false);
+        let boxed = WasmMagnitude::Add(&[u64::MAX - 1], &[1])
+            .into_term(&mut p, false)
+            .unwrap();
         assert_eq!(p.ctx.heap_top(), limit);
         assert_eq!(val(boxed), Int::from_u128(u128::from(u64::MAX), false));
 
         // A subsequent result goes to overflow and remains valid after collection.
-        let overflow = WasmMagnitude::product(&[0, 1], &[0, 1]).into_term(&mut p, false);
+        let overflow = WasmMagnitude::product(&[0, 1], &[0, 1])
+            .into_term(&mut p, false)
+            .unwrap();
         assert_ne!(overflow.boxed_ptr(), limit);
         assert_eq!(p.ctx.heap_top(), p.ctx.heap_limit());
         p.roots.push(overflow);
@@ -1488,7 +1635,7 @@ mod tests {
     }
 
     fn int(s: &str) -> Int {
-        Int::parse(s, 10).unwrap()
+        Int::parse(s.as_bytes(), 10).unwrap()
     }
 
     #[test]
@@ -1611,8 +1758,14 @@ mod tests {
                 }
             }
         }
-        assert_eq!(add_terms(&mut f, Eterm::NIL, Eterm::small(1), false), None);
-        assert_eq!(mul_terms(&mut f, Eterm::small(1), Eterm::NIL), None);
+        assert_eq!(
+            add_terms(&mut f, Eterm::NIL, Eterm::small(1), false),
+            Err(Exc::badarith())
+        );
+        assert_eq!(
+            mul_terms(&mut f, Eterm::small(1), Eterm::NIL),
+            Err(Exc::badarith())
+        );
     }
 
     /// Multi-limb operands (random, with all-ones limbs for carry chains): ring identities
@@ -1826,9 +1979,223 @@ mod tests {
         }
 
         // 4. Non-integer rejection.
-        assert_eq!(bitop_terms(&mut f, Eterm::NIL, Eterm::small(1), b'&'), None);
-        assert_eq!(bitop_terms(&mut f, Eterm::small(1), Eterm::NIL, b'^'), None);
-        assert_eq!(bnot_term(&mut f, Eterm::NIL), None);
-        assert_eq!(mul_terms(&mut f, Eterm::NIL, Eterm::small(2)), None);
+        assert_eq!(
+            bitop_terms(&mut f, Eterm::NIL, Eterm::small(1), b'&'),
+            Err(Exc::badarith())
+        );
+        assert_eq!(
+            bitop_terms(&mut f, Eterm::small(1), Eterm::NIL, b'^'),
+            Err(Exc::badarith())
+        );
+        assert_eq!(bnot_term(&mut f, Eterm::NIL), Err(Exc::badarith()));
+        assert_eq!(
+            mul_terms(&mut f, Eterm::NIL, Eterm::small(2)),
+            Err(Exc::badarith())
+        );
+    }
+
+    /// No integer has more than `BIG_ARITY_MAX` limbs: every operation whose result would
+    /// need more is `system_limit` (a binary's integer is `None`), whether rejected before it
+    /// computes or after, and a result of exactly `BIG_ARITY_MAX` limbs is built.
+    #[test]
+    fn results_past_big_arity_max_are_system_limit() {
+        use crate::process::{Entry, Process};
+
+        let limit = Err(Exc::system_limit());
+        let limbs = |r: BifResult| r.map(|t| Int::from_term(t).unwrap().mag.len());
+        let mut f = crate::heap::HeapFrag::new();
+        let max = Int {
+            neg: false,
+            mag: vec![u64::MAX; BIG_ARITY_MAX],
+        };
+        let (tmax, tneg) = (max.to_term(&mut f), max.clone().negated().to_term(&mut f));
+        let one = Eterm::small(1);
+        assert_eq!(add_terms(&mut f, tmax, one, false), limit);
+        assert_eq!(add_terms(&mut f, tneg, one, true), limit);
+        assert_eq!(limbs(add_terms(&mut f, tmax, one, true)), Ok(BIG_ARITY_MAX));
+        assert_eq!(limbs(add_terms(&mut f, tmax, tneg, false)), Ok(0));
+        assert_eq!(mul_terms(&mut f, tmax, Eterm::small(2)), limit);
+        assert_eq!(mul_terms(&mut f, tmax, tmax), limit);
+        // 32768 limbs each: not rejected before multiplying, the product has 65536.
+        let half = Int::from_i64(1).shl(64 * BIG_ARITY_MAX as u64 / 2);
+        let th = half.to_term(&mut f);
+        assert_eq!(mul_terms(&mut f, th, th), limit);
+        let th1 = half.shr(1).to_term(&mut f);
+        assert_eq!(limbs(mul_terms(&mut f, th, th1)), Ok(BIG_ARITY_MAX));
+        assert_eq!(bnot_term(&mut f, tmax), limit);
+        assert_eq!(limbs(bnot_term(&mut f, tneg)), Ok(BIG_ARITY_MAX));
+        assert_eq!(bitop_terms(&mut f, tmax, Eterm::small(-1), b'^'), limit);
+        assert_eq!(bitop_terms(&mut f, tneg, Eterm::small(-2), b'&'), limit);
+        assert_eq!(
+            limbs(bitop_terms(&mut f, tneg, tneg, b'&')),
+            Ok(BIG_ARITY_MAX)
+        );
+        let bits = 64 * BIG_ARITY_MAX as i64;
+        assert_eq!(crate::bif::bsl(&mut f, one, Eterm::small(bits)), limit);
+        assert_eq!(crate::bif::bsr(&mut f, one, Eterm::small(-bits)), limit);
+        assert_eq!(
+            limbs(crate::bif::bsl(&mut f, one, Eterm::small(bits - 1))),
+            Ok(BIG_ARITY_MAX)
+        );
+        assert_eq!(
+            crate::bif::bsl(&mut f, Eterm::small(0), Eterm::small(1 << 40)),
+            Ok(Eterm::small(0))
+        );
+
+        // A binary's integer: 65535 limbs and a byte.
+        let mut le = vec![0u8; 8 * BIG_ARITY_MAX + 1];
+        le[8 * BIG_ARITY_MAX] = 1;
+        let n = le.len() as u64 * 8;
+        assert_eq!(from_twos_complement_le(&mut f, &le, n, false), None);
+        le[8 * BIG_ARITY_MAX] = 0;
+        le[0] = 5;
+        assert_eq!(
+            from_twos_complement_le(&mut f, &le, n, false),
+            Some(Eterm::small(5))
+        );
+        // All ones, signed: -1.
+        let ones = vec![0xff; 8 * BIG_ARITY_MAX + 1];
+        assert_eq!(
+            from_twos_complement_le(&mut f, &ones, n, true),
+            Some(Eterm::small(-1))
+        );
+
+        // Text: leading zeros do not count; a bad digit is `badarg` below OTP's text size
+        // limits and `system_limit` above them.
+        let digits = 16 * BIG_ARITY_MAX;
+        let over = format!("1{}", "0".repeat(digits));
+        assert_eq!(Int::parse(over.as_bytes(), 16), limit.map(|_| Int::zero()));
+        assert_eq!(
+            Int::parse(format!("-{over}").as_bytes(), 16),
+            limit.map(|_| Int::zero())
+        );
+        assert_eq!(Int::parse(format!("{over}x").as_bytes(), 16), Err(Exc::badarg()));
+        assert_eq!(
+            Int::parse(format!("{}1", "0".repeat(digits)).as_bytes(), 16),
+            Ok(Int::from_i64(1))
+        );
+        let garbage = |n: usize| format!("1{}", "x".repeat(n - 1));
+        assert_eq!(Int::parse(garbage(1_262_612).as_bytes(), 10), limit.map(|_| Int::zero()));
+        assert_eq!(Int::parse(garbage(1_262_611).as_bytes(), 10), Err(Exc::badarg()));
+        assert_eq!(Int::parse(garbage(1_262_612).as_bytes(), 9), Err(Exc::badarg()));
+        assert_eq!(Int::parse(garbage(4_194_305).as_bytes(), 2), limit.map(|_| Int::zero()));
+        assert_eq!(Int::parse(&[b'1', 0xff, 0xfe], 10), Err(Exc::badarg()));
+        assert!(!digits_exceed_limit(digits as u64, 16));
+        assert!(digits_exceed_limit(digits as u64 + 1, 16));
+        assert!(!digits_exceed_limit(4_194_240, 2));
+        assert!(digits_exceed_limit(4_194_241, 2));
+        // Decimal: 10^1262593 - 1 < 2^4194240 <= 10^1262593.
+        assert!(!digits_exceed_limit(1_262_593, 10));
+        assert!(digits_exceed_limit(1_262_594, 10));
+        // Groups of digits, a partial one first.
+        let computed = Int::parse("f".repeat(16 * 40 + 3).as_bytes(), 16).unwrap();
+        assert_eq!(computed.mag[..40], [u64::MAX; 40]);
+        assert_eq!(computed.mag[40..], [0xfff]);
+        assert_eq!(
+            Int::parse(b"-0000123456789012345678901234567890", 10),
+            Ok(Int {
+                neg: true,
+                mag: vec![0xc373_e0ee_4e3f_0ad2, 0x1_8ee9_0ff6]
+            }
+            .norm())
+        );
+
+        // The Wasm kernels writing in place leave the heap as it was when the sum is too big.
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            4 * BIG_ARITY_MAX,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let top = p.ctx.heap_top();
+        assert_eq!(
+            WasmMagnitude::Add(&max.mag, &[1]).into_term(&mut p, false),
+            limit
+        );
+        assert_eq!(p.ctx.heap_top(), top);
+        let product = WasmMagnitude::Mul(&half.mag, &half.mag).into_term(&mut p, true);
+        assert_eq!(product, limit);
+        assert_eq!(p.ctx.heap_top(), top);
+        assert_eq!(
+            limbs(WasmMagnitude::Sub(&max.mag, &[1]).into_term(&mut p, false)),
+            Ok(BIG_ARITY_MAX)
+        );
+    }
+
+    /// The resumable paths (`erlang:'*'/2`, `bsl`, `bsr`) end in `system_limit` past
+    /// `BIG_ARITY_MAX` limbs, rejected before computing or after (`list_to_integer` is in the
+    /// `big_limit` e2e fixture).
+    #[test]
+    fn resumable_results_past_big_arity_max_are_system_limit() {
+        use crate::process::{Entry, Process, MIN_HEAP_SIZE};
+
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let run = |p: &mut Process, mut step: Box<dyn FnMut(&mut Process) -> BifResult>| loop {
+            p.ctx.reds_left = abi::CONTEXT_REDS;
+            match step(p) {
+                Err(e) if e.is_trap() => continue,
+                r => return r.map(|t| Int::from_term(t).unwrap().mag.len()),
+            }
+        };
+        let max = Int {
+            neg: false,
+            mag: vec![u64::MAX; BIG_ARITY_MAX],
+        }
+        .to_term(&mut p);
+        let half = Int::from_i64(1)
+            .shl(64 * BIG_ARITY_MAX as u64 / 2)
+            .to_term(&mut p);
+        let limit = Err(Exc::system_limit());
+        assert_eq!(
+            run(
+                &mut p,
+                Box::new(move |p| arithmetic(p, max, Eterm::small(3), Operation::Mul))
+            ),
+            limit
+        );
+        assert_eq!(
+            run(
+                &mut p,
+                Box::new(move |p| arithmetic(p, half, half, Operation::Mul))
+            ),
+            limit
+        );
+        assert_eq!(
+            run(
+                &mut p,
+                Box::new(move |p| arithmetic(p, max, Eterm::small(-1), Operation::ShiftRight))
+            ),
+            limit
+        );
+        let w = 64 * BIG_ARITY_MAX as i64;
+        assert_eq!(
+            run(
+                &mut p,
+                Box::new(move |p| arithmetic(
+                    p,
+                    Eterm::small(3),
+                    Eterm::small(w - 2),
+                    Operation::ShiftLeft
+                ))
+            ),
+            Ok(BIG_ARITY_MAX)
+        );
+        assert_eq!(
+            run(
+                &mut p,
+                Box::new(move |p| arithmetic(
+                    p,
+                    Eterm::small(3),
+                    Eterm::small(w - 1),
+                    Operation::ShiftLeft
+                ))
+            ),
+            limit
+        );
     }
 }

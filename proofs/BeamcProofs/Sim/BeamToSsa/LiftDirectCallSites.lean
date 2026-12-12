@@ -600,17 +600,28 @@ private theorem lowered_call {program : LiftSsaExt.Program} {names : List String
     cases program with
     | reference => cases lowered
     | extended =>
-      change (do
-        let .control call ← CoreToFullSsa.instr f base entry (.CallDirect dsts id args none) link | none
-        let target ← LiftSsaExt.exceptionTarget f base edge
-        return LiftSsaExt.Block.caughtCall call target) = _ at lowered
-      obtain ⟨ordinary, translated, lowered⟩ := Option.bind_eq_some_iff.mp lowered
-      cases ordinary with
-      | ext _ => exact absurd translated CoreToFullSsa.instr_not_ext
-      | prim => cases lowered
-      | control call =>
-        obtain ⟨target, found, lowered⟩ := Option.bind_eq_some_iff.mp lowered
-        exact ⟨_, translated, call, target, rfl, found, (Option.some.inj lowered).symm⟩
+      change (match LiftSsaExt.exceptionTarget f base edge with
+        | some handler => do
+          let .control call ← CoreToFullSsa.instr f base entry (.CallDirect dsts id args none) link
+            | none
+          return LiftSsaExt.Block.caughtCall call handler
+        | none => (CoreToFullSsa.bifFailure f base entry (.CallDirect dsts id args none) edge).map
+            LiftSsaExt.Block.reference) = _ at lowered
+      cases found : LiftSsaExt.exceptionTarget f base edge with
+      | none =>
+        rw [found] at lowered
+        first
+          | cases lowered
+          | (simp [CoreToFullSsa.bifFailure] at lowered; done)
+      | some target =>
+        rw [found] at lowered
+        try dsimp only at lowered
+        obtain ⟨ordinary, translated, lowered⟩ := Option.bind_eq_some_iff.mp lowered
+        cases ordinary with
+        | ext _ => exact absurd translated CoreToFullSsa.instr_not_ext
+        | prim => cases lowered
+        | control call =>
+          exact ⟨_, translated, call, target, rfl, found, (Option.some.inj lowered).symm⟩
 
 /-- An ordinary call projects only when the linker resolves its callee with
 the arity of the argument list. -/

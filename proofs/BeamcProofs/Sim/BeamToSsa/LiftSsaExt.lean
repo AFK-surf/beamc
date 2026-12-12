@@ -33,7 +33,7 @@ inductive Primitive where
 /-! The production helpers shared with `CoreToFullSsa.programExt` have one
 definition, in `Opt/Extracted/CoreToFullSsaExt.lean`. -/
 export BeamcProofs.Opt.Extracted.CoreToFullSsa (exceptionClass createBinSegment utfBinSegment
-  createBinWithUtf flagEndian utfEncoding getFloat switchKey isReductionCheck afterReductionHeader handlerAt exceptionTarget callEdge
+  createBinWithUtf flagEndian utfEncoding getFloat switchKey isRuntimeCheck afterReductionHeader handlerAt exceptionTarget callEdge
   rawFailure rawFailure_eq matchStringBits testPrim boolRep)
 export BeamcProofs.Spec.FullSsa (ExceptionTarget ExceptionTarget.handler)
 
@@ -289,10 +289,12 @@ private def primitiveBlock (f : ssa.SsaFunction) (base : Nat) (op : Primitive)
 def instr (names : List String) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa.ValId)
     (i : ssa.SsaInstr) (link : CoreToFullSsa.Link) : Option Block :=
   match callEdge i with
-  | some (ordinary, edge) => do
-    let .control call ← CoreToFullSsa.instr f base entry ordinary link | none
-    let handler ← exceptionTarget f base edge
-    return .caughtCall call handler
+  | some (ordinary, edge) =>
+    match exceptionTarget f base edge with
+    | some handler => do
+      let .control call ← CoreToFullSsa.instr f base entry ordinary link | none
+      return .caughtCall call handler
+    | none => (CoreToFullSsa.bifFailure f base entry ordinary edge).map .reference
   | none =>
     match CoreToFullSsa.instr f base entry i link with
     | some (.prim body) =>

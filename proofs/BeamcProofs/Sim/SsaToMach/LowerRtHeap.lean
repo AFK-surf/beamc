@@ -547,6 +547,8 @@ theorem elide_float_checks_of_no_arith {input output : ssa.SsaFunction}
 planner and writeback. The small-pool guard selects an empty plan. -/
 inductive LiteralPlacement : ssa.SsaFunction → ssa.SsaFunction → Prop where
   | small {f} : lower_rt.literal_placement.has_large_pool f = ok false → LiteralPlacement f f
+  /-- A certified build does not run literal placement (`build_mode::LOWER_LARGE_POOL`). -/
+  | skipped {f} : LiteralPlacement f f
   | large {input output} :
       lower_rt.literal_placement.has_large_pool input = ok true →
       (∃ moves moved, lower_rt.literal_placement.plan input = ok (moves, moved) ∧
@@ -559,7 +561,7 @@ theorem LiteralPlacement.applied (placement : LiteralPlacement input output) :
   | large _ planned =>
     obtain ⟨moves, moved, _, written⟩ := planned
     exact ⟨moves.deref, moved.deref, written⟩
-  | small _ =>
+  | small _ | skipped =>
     refine ⟨(alloc.vec.Vec.new _).deref, (alloc.vec.Vec.new _).deref, ?_⟩
     simp only [lower_rt.literal_placement.apply_moves,
       show core.slice.Slice.is_empty (alloc.vec.Vec.new (Usize × Usize × U32 × U32)).deref =
@@ -573,7 +575,9 @@ structure CheckedLowering (split withReds rebuilt floated withHeap : ssa.SsaFunc
   inserted : lower_rt.insert_cycle_reductions split = ok withReds
   checkedReds : lower_rt.verify_cycle_reductions withReds = ok (.Ok ())
   rebuiltChecks : rebuildHeapChecks withReds = ok (.Ok rebuilt)
-  elided : lower_rt.elide_float_checks rebuilt = ok floated
+  /-- Float-check elision ran, or (a certified build, `build_mode::LOWER_ELIDE_FLOAT_CHECKS`) it
+  did not and the function is unchanged. -/
+  elided : floated = rebuilt ∨ lower_rt.elide_float_checks rebuilt = ok floated
   sunk : LiteralPlacement floated withHeap
   checkedHeap : lower_rt.verify_cycle_reductions withHeap = ok (.Ok ())
   heapBudget : verifyHeapChecks withHeap = ok (.Ok ())
@@ -583,7 +587,9 @@ theorem CheckedLowering.heap_block_count
     withHeap.blocks.val.length = withReds.blocks.val.length := by
   obtain ⟨_, _, sunk⟩ := checks.sunk.applied
   exact (literal_placement_sink_block_count sunk).trans
-    ((elide_float_checks_block_count checks.elided).trans
+    ((match checks.elided with
+      | .inl same => by rw [same]
+      | .inr ran => elide_float_checks_block_count ran).trans
       (rebuild_heap_checks_block_count checks.rebuiltChecks))
 
 theorem CheckedLowering.certificate (checks : CheckedLowering split withReds rebuilt floated withHeap)

@@ -105,7 +105,7 @@ mod os {
                 continue;
             }
             for req in &reqs[..used / std::mem::size_of::<libc::ifreq>()] {
-                out.extend(req.ifr_name.iter().map(|&c| c as u8).take_while(|&c| c != 0));
+                out.extend(req.ifr_name.iter().map(|&c| u8::from_ne_bytes(c.to_ne_bytes())).take_while(|&c| c != 0));
                 out.push(0);
             }
             return Ok(());
@@ -154,7 +154,7 @@ mod os {
                         out.extend(IFHWADDRLEN.to_be_bytes());
                         // SAFETY: `SIOCGIFHWADDR` answers in `ifru_hwaddr`.
                         let data = unsafe { req.ifr_ifru.ifru_hwaddr.sa_data };
-                        out.extend(data[..usize::from(IFHWADDRLEN)].iter().map(|&c| c as u8));
+                        out.extend(data[..usize::from(IFHWADDRLEN)].iter().map(|&c| u8::from_ne_bytes(c.to_ne_bytes())));
                     }
                 }
                 _ => return Err("einval"),

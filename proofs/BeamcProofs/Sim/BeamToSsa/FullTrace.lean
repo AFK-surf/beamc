@@ -30,6 +30,7 @@ def lower : FullBeam.Instr → FullSsa.Block
   | .apply modArg funArg args mode =>
     .control (.callApply (lowerOperand modArg) (lowerOperand funArg) (args.map lowerOperand) mode)
   | .waitTimeout resume timeout => .control (.recvWait resume (lowerOperand timeout))
+  | .wait resume => .control (.recvWaitForever resume)
   | .redsCheck cost => .control (.checkReductions cost)
   | .ret val => .control (.ret (lowerOperand val))
 

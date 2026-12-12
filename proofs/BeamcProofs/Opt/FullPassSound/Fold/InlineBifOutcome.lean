@@ -7,11 +7,12 @@ argument list, success and error alike, as in OTP 29.1.2: the value it returns, 
 it raises. One function covers every intrinsic; the oracle contract `BuiltinReturns` asks the
 runtime to agree with it.
 
-Evidence: no differential evaluates `inlineBifOutcome` yet. The values and exception classes
-follow OTP's source (cited below per case) and the hand-run samples of the PR that introduced
-this file. SF's comparison of `inlineBifOutcome` with the OTP answers of the SpecFuzz corpus
-(`bifcheck.sh`, fail-closed) is pending; until it lands, the agreement is a trusted clause that
-no executable check backs.
+Evidence: `scripts/specfuzz/inlinebif.sh` evaluates `inlineBifOutcome` on every OTP 29.1.2
+answer of these BIFs in `SpecFuzz/corpus/bif_answers.txt` plus generated success and error edge
+cases (`SpecFuzz/README.md`, "Inline-BIF outcomes") and compares each result with OTP's byte for
+byte, failing on any mismatch, missing or unevaluated result. The values and exception classes
+also follow OTP's source, cited below per case. Agreement outside those cases stays a trusted
+clause.
 
 - Every integer result goes through `intOutcome`: an integer term is returned, a larger one raises
   `system_limit`. That is the bignum size rule of `Spec.intFits`, shared with `+ - *`.

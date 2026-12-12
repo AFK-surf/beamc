@@ -1285,6 +1285,7 @@ fn encode_function(
     let mut sw_relocs = Vec::new();
     let ops = &f.ops;
     let tables = &f.jump_tables;
+    let flow = super::native::flow::Flow::new(ops, f.num_labels, tables);
     let mut table_offsets = Vec::with_capacity(tables.len());
     let mut steps: Vec<super::verify::Step> = Vec::new();
     let mut i = 0;
@@ -1369,7 +1370,9 @@ fn encode_function(
                 &mut p.e,
                 &mut st,
                 &mut tbz_fixups,
-                &ops[i..],
+                ops,
+                i,
+                &flow,
                 i >= cold_start,
             );
         }

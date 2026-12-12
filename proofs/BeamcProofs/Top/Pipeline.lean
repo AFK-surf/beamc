@@ -93,7 +93,10 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   program : st.beam.modules.val = st.modules
   lifted : BeamcCore.Lift.ssa.program.lift_program st.beam = ok (.Ok st.core)
   optimized : OptimizeStep mode witness st.core st.optimized
-  lowered : lower_rt.lower_program st.optimized target = ok (.Ok st.low)
+  lowered : lower_rt.lower_program_mode st.optimized target mode = ok (.Ok st.low)
+  /-- A certified build checked the lowered program again (`recheck_lowered`: `wf::check_function`
+  and `verify_code` on every lowered function). -/
+  rechecked : certified mode = true → BeamcCore.Orch.recheck_lowered st.low = ok (.Ok ())
   selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
     ok (.Ok st.mach)
 

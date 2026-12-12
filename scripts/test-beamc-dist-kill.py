@@ -5,7 +5,7 @@ with the `runtime` archive (`panic = "abort"`).
 Node `b` connects to node `a` over loopback (the fixture is its own epmd module, so no epmd is
 needed). Links and monitors between processes of the two nodes end in each way OTP has: an exit,
 `unlink/1`, `demonitor/1`, `exit/2`, a process or registered name that does not exist; and a
-message goes to an alias. `b` then writes a control message `a` cannot act on under the
+message goes to an alias. `b` spawns a process on `a` with `link` and `monitor`. `b` then writes a control message `a` cannot act on under the
 distribution layer: `a` takes the connection down (both see `nodedown`) and `b` connects again.
 Then `a` kills the connection's controller with `exit(Ctrl, kill)`:
 the link and monitor left end with `noconnection`, and both nodes see the connection end cleanly
@@ -37,7 +37,8 @@ EXPECTED = {
           "a: nodes []", "a: dist_ctrl []", "a: processes back true", "a: done"],
     "b": ["b: pong", "b: link exit boom", "b: down bye", "b: name down named_bye",
           "b: no name down noproc", "b: dead link exit noproc", "b: after unlink none",
-          "b: exit/2 killed", "b: alias ok", "b: bad frame link exit noconnection",
+          "b: exit/2 killed", "b: spawn link exit spawned_boom", "b: spawn down spawned_boom",
+          "b: spawn badopt", "b: alias ok", "b: bad frame link exit noconnection",
           "b: bad frame nodedown", "b: pong again", "b: connection link exit noconnection",
           "b: connection down noconnection", "b: nodedown", "b: noconnect noconnect", "b: done"],
 }

@@ -20,27 +20,27 @@ open BeamcProofs.Sim.SsaToMach.StackMapCheck (try_branch_ok residual_not_ok)
 /-- **The functions of a lowered program.** `lower_program` succeeds only if every function lowers
 on its own, in order, with the program's `all` atom; the lowered program has one function per
 input function. -/
-theorem lower_program_functions {prog : ssa.SsaProgram} {target : Target}
-    {low : lower_rt.LowProgram} (run : lower_rt.lower_program prog target = ok (.Ok low)) :
+theorem lower_program_functions {prog : ssa.SsaProgram} {target : Target} {mode : U64}
+    {low : lower_rt.LowProgram} (run : lower_rt.lower_program_mode prog target mode = ok (.Ok low)) :
     ∃ all, lower_rt.program_all_atom_id prog = ok all ∧
       low.functions.val.length = prog.functions.val.length ∧
       ∀ i (h : i < low.functions.val.length) (hp : i < prog.functions.val.length),
-        lower_rt.lower_function_with_atom prog.functions.val[i] all = ok (.Ok low.functions.val[i]) := by
-  unfold lower_rt.lower_program lower_rt.lower_program_loop at run
+        lower_rt.lower_function_with_atom_mode prog.functions.val[i] all mode = ok (.Ok low.functions.val[i]) := by
+  unfold lower_rt.lower_program_mode lower_rt.lower_program_mode_loop at run
   obtain ⟨all, hall, run⟩ := (bind_eq_ok _ _ _).mp run
   refine ⟨all, hall, ?_⟩
   let I : alloc.vec.Vec lower_rt.LowFunction × Usize → Prop := fun p =>
     p.2.val = p.1.val.length ∧ p.1.val.length ≤ prog.functions.val.length ∧
       ∀ i (h : i < p.1.val.length) (hp : i < prog.functions.val.length),
-        lower_rt.lower_function_with_atom prog.functions.val[i] all = ok (.Ok p.1.val[i])
+        lower_rt.lower_function_with_atom_mode prog.functions.val[i] all mode = ok (.Ok p.1.val[i])
   let Q : core.result.Result lower_rt.LowProgram CompileError → Prop := fun r =>
     ∀ low', r = .Ok low' → low'.functions.val.length = prog.functions.val.length ∧
       ∀ i (h : i < low'.functions.val.length) (hp : i < prog.functions.val.length),
-        lower_rt.lower_function_with_atom prog.functions.val[i] all = ok (.Ok low'.functions.val[i])
+        lower_rt.lower_function_with_atom_mode prog.functions.val[i] all mode = ok (.Ok low'.functions.val[i])
   refine BeamcProofs.Opt.Escape.loop_success _ I Q ?_ ?_ _ _ ?_ run low rfl
   · rintro ⟨fs, k⟩ ⟨fs', k'⟩ ⟨hk, hlen, inv⟩ step
     simp only at hk hlen inv ⊢
-    simp only [lower_rt.lower_program_loop.body, lift, bind_ok] at step
+    simp only [lower_rt.lower_program_mode_loop.body, lift, bind_ok] at step
     split at step
     · rename_i lt
       obtain ⟨sf, hsf, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -82,7 +82,7 @@ theorem lower_program_functions {prog : ssa.SsaProgram} {target : Target}
       simp at step
   · rintro ⟨fs, k⟩ r ⟨hk, hlen, inv⟩ step
     simp only at hk hlen inv ⊢
-    simp only [lower_rt.lower_program_loop.body, lift, bind_ok] at step
+    simp only [lower_rt.lower_program_mode_loop.body, lift, bind_ok] at step
     split at step
     · obtain ⟨sf, _, step⟩ := (bind_eq_ok _ _ _).mp step
       split at step
@@ -157,11 +157,11 @@ an instance of the `CheckedLowering` record L2 / L3 / L5 are stated over, ending
 function's SSA: the four code-changing steps (L2 `insert_cycle_reductions`, L3
 `rebuild_heap_checks`, L4 `elide_float_checks`, L5 `literal_placement::sink`) and the checks
 between them. -/
-theorem lower_split_function_checked {split : ssa.SsaFunction} {low : lower_rt.LowFunction}
-    (run : lower_rt.lower_split_function split = ok (.Ok low)) :
+theorem lower_split_function_checked {split : ssa.SsaFunction} {mode : U64} {low : lower_rt.LowFunction}
+    (run : lower_rt.lower_split_function_mode split mode = ok (.Ok low)) :
     ∃ withReds rebuilt floated,
       LowerRtPlacement.CheckedLowering split withReds rebuilt floated low.ssa := by
-  unfold lower_rt.lower_split_function at run
+  unfold lower_rt.lower_split_function_mode at run
   obtain ⟨r0, hShape, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
   rcases try_branch_ok hcf with ⟨_, rfl, rfl⟩ | ⟨_, _, rfl⟩
@@ -178,8 +178,22 @@ theorem lower_split_function_checked {split : ssa.SsaFunction} {low : lower_rt.L
   rcases try_branch_ok hcf with ⟨rebuilt, rfl, rfl⟩ | ⟨_, _, rfl⟩
   swap
   · exact absurd run residual_not_ok
+  obtain ⟨elide, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨floated, hFloated, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨place, _, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨withHeap, hSunk, run⟩ := (bind_eq_ok _ _ _).mp run
+  have elided : floated = rebuilt ∨ lower_rt.elide_float_checks rebuilt = ok floated := by
+    cases elide
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hFloated
+      exact .inl (Result.ok_injective hFloated).symm
+    · simp only [↓reduceIte] at hFloated
+      exact .inr hFloated
+  have sunk : LowerRtPlacement.LiteralPlacement floated withHeap := by
+    cases place
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hSunk
+      cases Result.ok_injective hSunk; exact .skipped
+    · simp only [↓reduceIte] at hSunk
+      exact sink_placement hSunk
   obtain ⟨r3, hCycles2, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨cf, hcf, run⟩ := (bind_eq_ok _ _ _).mp run
   rcases try_branch_ok hcf with ⟨_, rfl, rfl⟩ | ⟨_, _, rfl⟩
@@ -198,8 +212,8 @@ theorem lower_split_function_checked {split : ssa.SsaFunction} {low : lower_rt.L
     rw [hWebs, bind_ok, hHeap]
   have checks : LowerRtPlacement.CheckedLowering split withReds rebuilt floated withHeap :=
     { shaped := hShape, inserted := hReds, checkedReds := hCycles,
-      rebuiltChecks := (rebuildHeapChecks_eq withReds).trans hRebuilt, elided := hFloated,
-      sunk := sink_placement hSunk, checkedHeap := hCycles2, heapBudget := budget }
+      rebuiltChecks := (rebuildHeapChecks_eq withReds).trans hRebuilt, elided := elided,
+      sunk := sunk, checkedHeap := hCycles2, heapBudget := budget }
   refine ⟨withReds, rebuilt, floated, ?_⟩
   obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
   have tail : ∀ {sps : alloc.vec.Vec lower_rt.Safepoint},

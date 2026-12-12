@@ -39,13 +39,46 @@ use std::sync::{Arc, Mutex, RwLock};
 
 const NON_VALUE: u64 = abi::TERM_THE_NON_VALUE;
 
+/// Where the stack trace of an exception recorded by [`record_exception`] comes from.
+pub(crate) enum ExcTrace {
+    /// Capture the raw trace of the compiled frames now (`exc_trace` = `[]`).
+    Capture,
+    /// A materialized stacktrace term (`exc_trace` = it; the raw trace is cleared).
+    Built(Eterm),
+    /// `p.raw_trace` already holds the raw trace (`exc_trace` = `[]`).
+    Raw,
+}
+
+/// The only place that records a new exception in `ctx.exc_class` / `exc_reason` /
+/// `exc_trace` (clearing to `EXC_NONE` aside). Compiled code reads `exc_class` as one of
+/// `EXC_NONE..=EXC_EXIT`; the runtime-internal classes (`bif::EXC_TRAP`, `EXC_WAIT`,
+/// `EXC_HIBERNATE`, `EXC_FALLBACK`, `EXC_KILL`) must be dispatched before they get here,
+/// so one reaching it is a runtime bug and stops the program (fail-stop).
+#[inline]
+pub(crate) fn record_exception(p: &mut Process, class: u64, reason: Eterm, trace: ExcTrace) {
+    assert!(
+        class <= abi::EXC_EXIT,
+        "internal exception class {class:#x} reached compiled code"
+    );
+    p.ctx.exc_class = class;
+    p.ctx.exc_reason = reason.0;
+    match trace {
+        ExcTrace::Capture => {
+            p.ctx.exc_trace = Eterm::NIL.0;
+            gc::record_exception_trace(p);
+        }
+        ExcTrace::Built(t) => {
+            p.ctx.exc_trace = t.0;
+            p.raw_trace.clear();
+        }
+        ExcTrace::Raw => p.ctx.exc_trace = Eterm::NIL.0,
+    }
+}
+
 /// Records exception `e` (and the raw stack trace of the compiled frames) in the context.
 #[inline]
 pub(crate) fn fail(p: &mut Process, e: Exc) -> u64 {
-    p.ctx.exc_class = e.class;
-    p.ctx.exc_reason = e.reason.0;
-    p.ctx.exc_trace = Eterm::NIL.0;
-    gc::record_exception_trace(p);
+    record_exception(p, e.class, e.reason, ExcTrace::Capture);
     NON_VALUE
 }
 
@@ -982,10 +1015,7 @@ crate::os_thunk!(
 extern "C" fn raise_impl(ctx: *mut ProcessCtx, class: u64, reason: u64) -> u64 {
     let p = unsafe { from_ctx(ctx) };
     if class != abi::EXC_NONE {
-        p.ctx.exc_class = class;
-        p.ctx.exc_reason = reason;
-        p.ctx.exc_trace = Eterm::NIL.0;
-        gc::record_exception_trace(p);
+        record_exception(p, class, Eterm(reason), ExcTrace::Capture);
     } else if Eterm(p.ctx.exc_trace).is_nil() && p.raw_trace.is_empty() {
         gc::record_exception_trace(p);
     }
@@ -2178,6 +2208,25 @@ fn spawn_target(p: &mut Process, args: &[Eterm], opts: &mut SpawnOpts) -> Result
     Ok(heap::make_tuple(p, args))
 }
 
+/// Spawns `{Module, Function, Args}` for a spawn request of a process of another node; see
+/// [`scheduler::spawn_compiled_remote`].
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_remote(
+    mfa: Eterm,
+    mut opts: SpawnOpts,
+    leader: Eterm,
+    setup: impl FnOnce(&mut Process),
+) -> Eterm {
+    let [module, function, args] = *mfa.tuple_elems() else {
+        unreachable!("a spawn request names {{Module, Function, Args}}");
+    };
+    let arity = args.proper_list_len().expect("spawn request arguments are a list");
+    opts.stack_reserve = opts.stack_reserve.max(COMPILED_STACK_RESERVE);
+    opts.initial_call = Some((module, function, arity as u32));
+    let entry = apply_entry as *const () as usize;
+    scheduler::spawn_compiled_remote(entry, &[mfa], opts, leader, setup)
+}
+
 /// Entry for `spawn*(Node, ...)` when `Node /= node()` and distribution cannot reach it:
 /// exits immediately with `noconnection`, delivering link/monitor signals like OTP.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2265,7 +2314,7 @@ pub fn b_spawn_monitor(p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> {
         &[s.pid, s.monitor.unwrap_or(Eterm::NIL)],
     ))
 }
-fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
+pub(crate) fn spawn_option(opts: &mut SpawnOpts, term: Eterm) -> Result<bool, Exc> {
     let atom = crate::atom::atom;
     if term == atom("link") {
         opts.link = true;
@@ -2490,11 +2539,19 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
     ))
 }
 
-pub(crate) fn spawn_request_abandon(_: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
+pub(crate) fn spawn_request_abandon(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Exc> {
     if !args[0].is_ref() {
         return Err(Exc::badarg());
     }
-    // Local requests complete before the caller receives their reference.
+    // Local requests complete before the caller receives their reference; a request to
+    // another node is pending until its reply.
+    #[cfg(not(target_arch = "wasm32"))]
+    if args[0].is_local_ref() && crate::dist::control::abandon_spawn(p.pid(), args[0].word(0)) {
+        scheduler::forget_spawn_monitor(p, args[0].word(0));
+        return Ok(Eterm::TRUE);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = p;
     Ok(Eterm::FALSE)
 }
 
@@ -3269,5 +3326,60 @@ mod resolve_call_tests {
         assert_eq!(p.yield_reason, Y_WAIT);
         assert!(p.hibernating);
         assert_eq!(p.ctx.exc_class, abi::EXC_NONE);
+    }
+}
+
+#[cfg(test)]
+mod record_exception_tests {
+    use super::*;
+    use crate::process::Entry;
+
+    fn test_proc() -> Process {
+        Process::new(
+            1,
+            Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        )
+    }
+
+    fn fail_with(class: u64) {
+        let mut p = test_proc();
+        fail(&mut p, Exc { class, reason: Eterm::from_atom(abi::ATOM_BADARG) });
+    }
+
+    #[test]
+    fn records_the_classes_compiled_code_reads() {
+        let mut p = test_proc();
+        let reason = Eterm::from_atom(abi::ATOM_BADARG);
+        for class in abi::EXC_NONE..=abi::EXC_EXIT {
+            assert_eq!(fail(&mut p, Exc { class, reason }), NON_VALUE);
+            assert_eq!((p.ctx.exc_class, p.ctx.exc_reason), (class, reason.0));
+            assert!(Eterm(p.ctx.exc_trace).is_nil());
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "internal exception class 0x7f reached compiled code")]
+    fn trap_is_fail_stop() {
+        fail_with(bif::EXC_TRAP);
+    }
+
+    #[test]
+    #[should_panic(expected = "internal exception class 0x7d reached compiled code")]
+    fn wait_is_fail_stop() {
+        fail_with(bif::EXC_WAIT);
+    }
+
+    #[test]
+    #[should_panic(expected = "internal exception class 0x7e reached compiled code")]
+    fn hibernate_is_fail_stop() {
+        fail_with(bif::EXC_HIBERNATE);
+    }
+
+    #[test]
+    #[should_panic(expected = "internal exception class 0x7c reached compiled code")]
+    fn fallback_is_fail_stop() {
+        fail_with(bif::EXC_FALLBACK);
     }
 }

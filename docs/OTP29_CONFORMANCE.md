@@ -137,6 +137,12 @@ The stock rerun left cases unrun after watchdog deadlines in `socket_SUITE` (33 
 
 Other failures span process semantics, exception and stacktrace formatting, regular expressions, Unicode and collection operations. A shared root cause has not been established for those cases. The timeout column includes testcase timetraps and watchdog deadlines. Its counts alone cannot distinguish runtime stalls from cases whose workloads exceed the configured limits.
 
+## Known distribution gaps
+
+| Status | Area | Difference from OTP 29.1.2 |
+| --- | --- | --- |
+| OPEN | `spawn/2,4`, `spawn_link/2,4`, `spawn_monitor/2,4`, `spawn_opt/3,5` with a remote `Node` | beamc starts a local process that exits at once with `noconnection` (`spawn_common` and `exit_noconnection_entry` in `crates/beamrt/src/exports.rs`), even while the node is connected. OTP sends a spawn request (`erlang:spawn/4` and the others go through `erts_internal:dist_spawn_request/4`), so the process runs on `Node`. `erlang:spawn_request/5` to a remote node already follows OTP. |
+
 ## On-load functions of a standalone program
 
 A program linked without `--keep-boot` runs the `-on_load` functions of its modules in its init process, before its entry, in the order of the on-load table, which is the order of the command line. OTP itself guarantees no order: `init`'s handler collects the modules by prepending (`on_load_loop/2`), and loading can run in parallel. Every module is loaded before any code runs, which corresponds to modules loaded at boot in OTP, not to modules loaded later by the code server. The rule therefore follows `init:run_on_load_handler/2` in OTP 29.1.2 (`lib/erts-17.1.1/src/init.erl` in an installation, `erts/preloaded/src/init.erl` in the source tree):
@@ -148,6 +154,16 @@ A program linked without `--keep-boot` runs the `-on_load` functions of its modu
 For an `error` or a `throw`, the runtime also sends the `Error in process ~p with exit value:~n~p~n` report that any process ended by one sends, as OTP's emulator does for the process that ran the function. Without a logger nothing prints it, as for any other process. On-load tables in the two older formats carry no module names, so `Module` is `undefined` there.
 
 Programs linked with `--keep-boot` run OTP's own `init`, which applies the same rule. A module whose on-load function needs a dynamic NIF library therefore stops a Wasm program from starting, and a native one when the library is not found. stdlib's `zstd` is such a module: its `on_load() -> ok = erlang:load_nif("zstd", zstd).` raises `badmatch`, so the program ends with `{on_load_function_failed,zstd,{{badmatch,{error,{load_failed,…}}},[…]}}`. It is kept when `raw_file_io_inflate` or `raw_file_io_deflate` from kernel is linked. Leave `zstd.beam` out of the input (the suites above do), or leave out those two kernel modules.
+
+## Calls into a module while its on-load function runs
+
+As in OTP 29.1.2, under `--keep-boot` (checked against OTP by `scripts/test-beamc-on-load-nif-window.py`):
+
+- Another process's external call to the module (direct, `apply`, any export) waits until the on-load function returns. It goes through `resolve_unloaded_export` while `on_load::is_available` is false.
+- The loading process reaches the body of a `-nifs` stub (`erlang:nif_error(not_loaded)`) before its `erlang:load_nif/2`, and the NIF after it.
+- A fun of the module, running in another process, calls a stub locally and gets the NIF as soon as `erlang:load_nif/2` has loaded it, before the on-load function returns. That is why the stub's `nif_start` check asks only whether the NIF is loaded (`prim.rs` `nif_loaded`), not which process asks.
+
+**Known difference.** The stack trace of a stub's `not_loaded` error lacks OTP's top frame `{erlang,nif_error,[not_loaded],[{error_info,#{module => erl_erts_errors}}]}`, and its frames carry no `file`. This is one of the stack trace formatting differences counted under "Remaining failures".
 
 ## Runtime-provided I/O servers
 
@@ -247,6 +263,26 @@ A broken invariant of the runtime is reported the same way, as an internal error
 `libbeamrt.a`, the archive every program links, carries the runtime's global allocator. The archive is built by `crates/beamrt-static` (`cargo build --profile runtime -p beamrt-static`). The runtime library itself (`crates/beamrt`, a Rust library) defines none, so Rust hosts that link it keep their own allocator. Those hosts are the compiler's tests and the benchmarks, and in them a failed allocation is Rust's default abort.
 
 
+## Integer size limit
+
+No integer has more than 65535 64-bit digits (OTP's `BIG_ARITY_MAX` on 64-bit,
+`beamrt::bignum::BIG_ARITY_MAX`). Every operation whose integer result would need more raises
+`system_limit`, as OTP's `big_norm` makes it: `+ - *`, `bsl`/`bsr`, `band`/`bor`/`bxor`/`bnot`,
+`binary_to_integer`, `list_to_integer` (with OTP's order of text checks: a text of more than
+4194304 characters, or 1262611 in a base of 10 or more, is `system_limit` before its digits are
+looked at, then a non-digit is `badarg`; a list's first `digits_per_small + 1` digits are read
+as a small first) and `binary:decode_unsigned`; `binary_to_term` of a larger bignum is
+`badarg`, an integer segment of a binary match that would be larger fails the match, and
+`erlang:convert_time_unit/3` and `erlang:time_offset/1` raise `badarg` when the product
+`To * Time` they compute first is past the limit. `crates/beamc-driver/tests/float_fixtures/big_limit.erl` checks this against
+OTP 29.1.2. Where OTP 29.1.2 itself does not hold the limit, beamc does:
+
+| Expression (`W = 64 * 65535`, `Max = 2^W - 1`) | OTP 29.1.2 | beamc |
+| --- | --- | --- |
+| `binary:decode_unsigned(<<1, 0:W>>)` | an integer of 65536 digits (it prints and compares, but `X band X` is `[]` and `binary_to_term(term_to_binary(X))` is `badarg`) | `system_limit` |
+| `(-Max) band -2` | a malformed term (`X < 0` is `false`) | `system_limit` |
+| `<<X:(W + 1)>> = <<1:1, 0:W>>` | segmentation fault | the match fails |
+
 ## Runtime failures (panics, stack overflow)
 
 A broken invariant of the runtime ends the whole instance, as OTP's `erl_exit`/`ERTS_ABORT_EXIT`
@@ -338,6 +374,19 @@ loader. The unit tests in `beam/validate.rs` build one counterexample for each r
 An integer operand with no bytes is rejected (`empty integer operand`). The compact term
 format cannot encode one, so no `.beam` file that OTP loads is affected; the check makes every
 decoded integer operand a value of the reference semantics.
+
+The lifter refuses two `put_record` (189) shapes that the OTP 29 loader and validator accept.
+`erlc` emits only an atom or a literal `{M, N}` as the record id, so these too only occur in
+hand-built `.beam` files (`ssa/lift.rs` `record_ref`, called by `lift_put_record` for creations
+and updates alike):
+
+| Input | OTP 29.1.2 | beamc |
+|---|---|---|
+| A creation (`Src` nil) whose `Id` is neither an atom nor a literal `{atom, atom}` | loads (`emu/ops.tab:1643-1644`, `i_create_native_record` takes any `Id`; `beam_validator.erl:1446`); creation fails at run time in `erl_create_native_record` | `invalid native record id literal` (another literal) or `invalid native record id` (another operand) |
+| An update (`Src` a register) whose `Id` is neither an atom nor a literal `{atom, atom}` | loads and ignores the `Id` (`emu/ops.tab:1646-1647`, `_Id`) | the same errors |
+
+The reference semantics refuses the first shape as well (census row `putRecordForeignId`,
+`Top/LoaderShape.lean` `putRecordShape`) and ignores the `Id` of an update, as OTP does.
 
 ## Modules the OTP validator rejects
 

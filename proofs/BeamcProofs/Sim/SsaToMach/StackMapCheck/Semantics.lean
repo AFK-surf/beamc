@@ -57,6 +57,7 @@ def termReads : Term → List Operand
   | .callClosure f args _ => f :: args
   | .callApply m f args _ => m :: f :: args
   | .recvWait _ t => [t]
+  | .recvWaitForever _ => []
   | .checkReductions _ => []
   | .ret o => [o]
   | .retMany os => os

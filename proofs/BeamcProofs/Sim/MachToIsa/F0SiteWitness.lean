@@ -7,9 +7,9 @@ on the ISA model.
 
 | step | Mach ops | site bytes | stub bytes |
 |---|---|---|---|
-| CallImm | `MovRI rsi <MFA>` + `CallFunc <apply thunk>` | `call stub` | `movabs rsi, imm64; jmp thunk` |
+| CallImm | `MovRI rsi imm` + `CallFunc <apply thunk>` | `call stub` | `movabs rsi, imm; jmp thunk` |
 | Cmp | `CmpRI r0 0` | `test rax, rax` | — |
-| Yield | `MovRR rdi r15` + `CallRt Yield` | `call stub` | `mov rdi, r15; jmp thunk` |
+| Yield | `Store`* + `MovRR rdi r15` + `CallRt Yield` | `call stub` | `(mov [rsp+off], r)*; mov rdi, r15; jmp thunk` |
 | Return | `MovRI r0 19` + `FrameExit 8` + `Ret` | `jmp stub` | `mov eax, 19; add rsp, 8; ret` |
 
 Each lemma takes the bytes at the site and the stub as `X86BytesAt` premises, so it applies to
@@ -77,10 +77,11 @@ theorem decode_movabsRsi (b0 b1 b2 b3 b4 b5 b6 b7 : Std.U8) :
     (by decide) (by decide) (by simp)
   exact h.trans (by rfl)
 
-/-- The `CallImm` site (`MovRI rsi, <packed MFA>` + `CallFunc` to the `apply_mfa_packed` thunk;
-the MFA is the stub's immediate, as the object carries it): the ISA reaches the thunk's
-relocation with RSP − 8, the return address (the instruction after the site) at the new RSP,
-`rsi` = the immediate, and the flags unchanged. -/
+/-- A `CallImm` site (`MovRI rsi, imm` + `CallFunc` to the `apply_mfa_packed` thunk; the
+immediate is the stub's, as the object carries it): the ISA reaches the thunk's relocation with
+RSP − 8, the return address (the instruction after the site) at the new RSP, `rsi` = the
+immediate, and the flags unchanged. An instance reads `b0 .. b7` off the image (the F0 stubs at
+368 / 385 hold different MFAs). -/
 theorem f0_x86_callImm_site {code : List Std.U8} {relocs : List Reloc} {s : X86St}
     {d d2 : BitVec 32} {stub : Nat} {b0 b1 b2 b3 b4 b5 b6 b7 : Std.U8}
     (hs : X86BytesAt code s.pc (call32Bytes d)) (ht : x86Target s.pc 5 d = some stub)
@@ -107,34 +108,103 @@ theorem f0_x86_callImm_site {code : List Std.U8} {relocs : List Reloc} {s : X86S
   · simp only [X86St.adv, X86St.write, umem]
   · simp only [X86St.adv, X86St.write, uflags]
 
-/-- The `Yield` site of `module_info/0` (`MovRR rdi, r15` + `CallRt Yield`): the ISA reaches the
-yield thunk's relocation with RSP − 8, the return address at the new RSP, `rdi` = `r15` (ctx),
-and the flags unchanged. -/
+/-! ## Spill stores before a runtime call: `mov [rsp + off], r` -/
+
+/-- One spill store of a call stub, `mov [rsp + off], src` (`REX.W 89 /r`): its bytes, the
+register it stores and its displacement from RSP (after the site's `call`). -/
+structure X86Spill where
+  bytes : List Std.U8
+  src : BitVec 4
+  off : BitVec 32
+
+/-- `sp.bytes` decode to `mov [rsp + sp.off], sp.src`. -/
+def X86Spill.Ok (sp : X86Spill) : Prop :=
+  2 ≤ sp.bytes.length ∧
+    decodeX86 (sp.bytes.map (·.bv)) = some ⟨0, true, [0x89], sp.src, some (.mem 4 sp.off), []⟩
+
+instance (sp : X86Spill) : Decidable sp.Ok := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- The stub bytes of the spills, in order. -/
+def spillBytes (sps : List X86Spill) : List Std.U8 := sps.flatMap (·.bytes)
+
+/-- Memory after the spills, all with the registers `r` (a store writes no register):
+`write64 (rsp + off) (r src)` in order. -/
+def spillMem (r : Nat → BitVec 64) : Memory → List X86Spill → Memory
+  | m, [] => m
+  | m, sp :: sps => spillMem r (m.write64 (r 4 + sp.off.signExtend 64) (r sp.src.toNat)) sps
+
+theorem noRelocIn_append {relocs : List Reloc} {pc a b : Nat} (h : NoRelocIn relocs pc (a + b)) :
+    NoRelocIn relocs pc a ∧ NoRelocIn relocs (pc + a) b := by
+  constructor <;> intro r hr <;> rcases h r hr with h | h <;> omega
+
+/-- The spills run straight through (no relocation in their bytes): only the memory changes. -/
+theorem x86R_spills_run {code : List Std.U8} {relocs : List Reloc} :
+    ∀ (sps : List X86Spill) (s : X86St), (∀ sp ∈ sps, sp.Ok) →
+      NoRelocIn relocs s.pc (spillBytes sps).length → X86BytesAt code s.pc (spillBytes sps) →
+      Star (x86LTSR code relocs) s []
+        { s with mem := spillMem s.r s.mem sps, pc := s.pc + (spillBytes sps).length }
+  | [], s, _, _, _ => by
+    have e : ({ s with mem := spillMem s.r s.mem [], pc := s.pc + (spillBytes []).length } : X86St) = s := by
+      cases s; simp [spillMem, spillBytes]
+    rw [e]; exact Star.refl _
+  | sp :: sps, s, hok, hn, hb => by
+    obtain ⟨hlen, hd⟩ := hok sp (by simp)
+    have hsplit : spillBytes (sp :: sps) = sp.bytes ++ spillBytes sps := by simp [spillBytes]
+    rw [hsplit, List.length_append] at hn
+    rw [hsplit] at hb
+    obtain ⟨hn1, hn2⟩ := noRelocIn_append hn
+    have h1 := x86R_run_one (relocs := relocs) hn1 hlen (bytesAt_left hb) hd
+      (ExecX86.store64 (n := sp.bytes.length) (s := s) (r := sp.src) (b := 4) (off := sp.off))
+    have h2 := x86R_spills_run sps
+      ({ s with mem := s.mem.write64 (s.addr 4 sp.off) (s.r sp.src.toNat) }.adv sp.bytes.length)
+      (fun q hq => hok q (by simp [hq])) (by simpa [X86St.adv] using hn2)
+      (by simpa [X86St.adv] using bytesAt_right hb)
+    have h := x86_star_trans0 h1 h2
+    simp only [X86St.adv, X86St.addr] at h
+    simpa [hsplit, spillMem, Nat.add_assoc] using h
+
+/-! ## Yield sites: `call stub; stub: (mov [rsp + off], r)*; mov rdi, r15; jmp thunk` -/
+
+/-- A `Yield` site (`Store`s of live values to their frame slots, then `MovRR rdi, r15` +
+`CallRt Yield`, through a stub): the ISA reaches the yield thunk with RSP − 8, the return
+address at the new RSP, each spill's register stored at `[RSP + off]` (RSP after the `call`, so
+a frame slot `k` is `off = k + 8`), `rdi` = `r15` (ctx), and the flags unchanged. `sps = []` is a stub without
+spills (`module_info/0` in F0); an instance reads the spills off the image. -/
 theorem f0_x86_yield_site {code : List Std.U8} {relocs : List Reloc} {s : X86St}
-    {d d2 : BitVec 32} {stub : Nat}
+    {d d2 : BitVec 32} {stub : Nat} {sps : List X86Spill}
     (hs : X86BytesAt code s.pc (call32Bytes d)) (ht : x86Target s.pc 5 d = some stub)
-    (hl : NoRelocIn relocs s.pc 5) (hl2 : NoRelocIn relocs stub 3)
-    (hstub : X86BytesAt code stub (movRdiR15Bytes ++ jmp32Bytes d2))
-    (hr : RelocAtX86 relocs (stub + 3 + 1) "beamrt_yield_thunk") :
-    ∃ t, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc (stub + 3 + 1) ∧
+    (hok : ∀ sp ∈ sps, sp.Ok)
+    (hl : NoRelocIn relocs s.pc 5) (hl2 : NoRelocIn relocs stub ((spillBytes sps).length + 3))
+    (hstub : X86BytesAt code stub (spillBytes sps ++ movRdiR15Bytes ++ jmp32Bytes d2))
+    (hr : RelocAtX86 relocs (stub + (spillBytes sps).length + 3 + 1) "beamrt_yield_thunk") :
+    ∃ t, Star (x86LTSR code relocs) s [] t ∧
+      t.pc = externPc (stub + (spillBytes sps).length + 3 + 1) ∧
       t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 7 (s.r 15) ∧
-      t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) ∧ t.flags = s.flags := by
+      t.mem = spillMem (Function.update s.r 4 (s.r 4 - 8))
+        (s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5))) sps ∧ t.flags = s.flags := by
   obtain ⟨u, hu, upc, ur, umem, uflags⟩ := x86R_callFunc_run s d stub hl hs ht
-  have hb1 : X86BytesAt code u.pc movRdiR15Bytes := by rw [upc]; exact bytesAt_left hstub
-  have h2 := x86R_run_one (relocs := relocs) (by rw [upc]; exact hl2) (by decide) hb1
-    decode_movRdiR15
-    (ExecX86.movRR (n := 3))
-  have hb2 : X86BytesAt code (u.pc + 3) (jmp32Bytes d2) := by
-    have := bytesAt_right hstub; simpa [upc, movRdiR15Bytes] using this
-  have h3 := x86R_externJmp_run ((u.write 7 (u.r 15)).adv 3) d2
-    (by simpa [X86St.adv, X86St.write] using hb2) (by simpa [X86St.adv, X86St.write, upc] using hr)
-  refine ⟨_, x86_star_trans0 hu (x86_star_trans0 h2 h3), by simp [X86St.adv, X86St.write, upc],
-    ?_, ?_, ?_⟩
-  · simp only [X86St.adv, X86St.write, ur]
+  obtain ⟨hn1, hn2⟩ := noRelocIn_append hl2
+  have hsp := x86R_spills_run sps u hok (by rw [upc]; exact hn1)
+    (by rw [upc]; exact bytesAt_left (bytesAt_left hstub))
+  set v : X86St := { u with mem := spillMem u.r u.mem sps, pc := u.pc + (spillBytes sps).length }
+    with hv
+  have hb1 : X86BytesAt code v.pc movRdiR15Bytes := by
+    have := bytesAt_right (bytesAt_left hstub); simpa [hv, upc] using this
+  have h2 := x86R_run_one (relocs := relocs) (by simpa [hv, upc, movRdiR15Bytes] using hn2) (by decide) hb1
+    decode_movRdiR15 (ExecX86.movRR (n := 3))
+  have hb2 : X86BytesAt code (v.pc + 3) (jmp32Bytes d2) := by
+    have := bytesAt_right hstub
+    simpa [hv, upc, movRdiR15Bytes, Nat.add_assoc] using this
+  have h3 := x86R_externJmp_run ((v.write 7 (v.r 15)).adv 3) d2
+    (by simpa [X86St.adv, X86St.write] using hb2)
+    (by simpa [X86St.adv, X86St.write, hv, upc, Nat.add_assoc] using hr)
+  refine ⟨_, x86_star_trans0 hu (x86_star_trans0 hsp (x86_star_trans0 h2 h3)),
+    by simp [X86St.adv, X86St.write, hv, upc, Nat.add_assoc], ?_, ?_, ?_⟩
+  · simp only [X86St.adv, X86St.write, hv, ur]
     funext k
     simp [Function.update]
-  · simp only [X86St.adv, X86St.write, umem]
-  · simp only [X86St.adv, X86St.write, uflags]
+  · simp only [X86St.adv, X86St.write, hv, ur, umem]
+  · simp only [X86St.adv, X86St.write, hv, uflags]
 
 /-! ## Return: `jmp stub; stub: mov eax, 19; add rsp, 8; ret` -/
 

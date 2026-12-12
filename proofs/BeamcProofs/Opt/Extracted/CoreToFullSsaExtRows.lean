@@ -124,19 +124,25 @@ theorem instrExt_ext_targets {names : List String} {f : ssa.SsaFunction} {base p
   unfold instrExt at h
   split at h
   · rename_i ordinary e _
-    simp only [Option.bind_eq_bind] at h
-    obtain ⟨row, _, h⟩ := Option.bind_eq_some_iff.mp h
     split at h
-    · obtain ⟨handler, he, h⟩ := Option.bind_eq_some_iff.mp h
-      simp only [Option.pure_def, Option.some.injEq, Block.ext.injEq] at h
-      subst h
-      obtain ⟨blk, hblk, hpc⟩ := exceptionTarget_in_func he
-      intro t ht
-      simp only [ExtBlock.targets, List.mem_cons, List.not_mem_nil, or_false] at ht
-      rcases ht with rfl | rfl
-      · exact Or.inl rfl
-      · exact Or.inr ⟨e.val, blk, hblk, hpc⟩
-    · cases h
+    · rename_i handler he
+      simp only [Option.bind_eq_bind] at h
+      obtain ⟨row, _, h⟩ := Option.bind_eq_some_iff.mp h
+      split at h
+      · simp only [Option.pure_def, Option.some.injEq, Block.ext.injEq] at h
+        subst h
+        obtain ⟨blk, hblk, hpc⟩ := exceptionTarget_in_func he
+        intro t ht
+        simp only [ExtBlock.targets, List.mem_cons, List.not_mem_nil, or_false] at ht
+        rcases ht with rfl | rfl
+        · exact Or.inl rfl
+        · exact Or.inr ⟨e.val, blk, hblk, hpc⟩
+      · cases h
+    · -- A fail-label BIF row is a primitive row, never an extended one.
+      exfalso
+      unfold bifFailure at h
+      repeat' split at h
+      all_goals simp [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
   · split at h
     · rename_i pb translated
       exact primitiveBlock_ext_targets

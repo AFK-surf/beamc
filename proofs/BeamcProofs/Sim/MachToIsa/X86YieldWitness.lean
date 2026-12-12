@@ -7,7 +7,7 @@ of `stF0.mach`, op 18, safepoint 0) whose StackMap row is real and nonempty (`St
 tagged term spilled to `[rsp]` by the `Store` before it). The Mach program `progW` takes the ops
 and the StackMap rows from `stF0.mach` (`RunData`); a StackMap root `StackSlot o` is the byte
 offset `o` from SP and `PhysReg r` the register `r` (as `machRoots` reads them). The thunk return
-is a suspend and resume as the real thunk makes it (`beamrt_t2_suspend`, `asm_ctx.rs:3775-3800`):
+is a suspend and resume as the real thunk makes it (`beamrt_t2_suspend`, x86-64 `asm_ctx.rs:3804`, writes `:3806-3817`):
 the 56-byte switch frame written at `[SP - 56, SP)` below the site's SP, then back at the return
 address with RSP restored, registers as at the thunk entry, the process unchanged, trace
 `[evYield]`. It is a witness that the contract is not empty on the shape of this site; it does

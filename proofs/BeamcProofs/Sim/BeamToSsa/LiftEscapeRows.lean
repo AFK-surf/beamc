@@ -29,9 +29,9 @@ private theorem header_projection {left right : List ssa.SsaInstr}
     induction body with
     | nil => rfl
     | cons first rest ih =>
-      have same : isReductionCheck (clear first) = isReductionCheck first := by cases first <;> rfl
+      have same : isRuntimeCheck (clear first) = isRuntimeCheck first := by cases first <;> rfl
       rw [List.map_cons, List.dropWhile_cons, List.dropWhile_cons, same]
-      cases isReductionCheck first
+      cases isRuntimeCheck first
       · simp only [Bool.false_eq_true, ↓reduceIte, List.map_cons]
       · simp only [↓reduceIte]; exact ih
   have mapped : left.map clear = right.map clear := by
@@ -141,7 +141,11 @@ theorem instruction_flag_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa
   | some site =>
     obtain ⟨ordinary, edge⟩ := site
     dsimp only
-    rw [standard ordinary, target]
+    have sameBif : CoreToFullSsa.bifFailure f base entry ordinary edge =
+        CoreToFullSsa.bifFailure g base entry ordinary edge := by
+      unfold CoreToFullSsa.bifFailure
+      rw [same_continuation rows base]
+    rw [standard ordinary, target, sameBif]
   | none =>
     rw [standard i]
     cases lowered : CoreToFullSsa.instr g base entry i b with

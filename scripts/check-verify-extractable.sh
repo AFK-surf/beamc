@@ -36,11 +36,11 @@ OPAQUE=(
 # are exactly the union of column 3. A row is removed when its check becomes a checker-owned
 # canonical sequence or an extracted definition.
 OPAQUE_RULES=(
-  "x64-sites|x86-64 cold-copy call sites and frame setup (STEP_SITES)|encode.native.cold_copies.Sites encode.native.cold_copies.Sites.new encode.native.cold_copies.Sites.sync encode.native.cold_copies.Sites.emit_checked encode.native.switch_stubs.emit_x64_site|crate::encode::native"
+  "x64-sites|x86-64 cold-copy call sites and frame setup (STEP_SITES)|encode.native.cold_copies.Sites encode.native.cold_copies.Sites.with_tables encode.native.cold_copies.Sites.sync encode.native.cold_copies.Sites.emit_checked encode.native.switch_stubs.emit_x64_site|crate::encode::native"
   "a64-sites|AArch64 cold-copy call sites (STEP_SITES)|encode.aarch64.cold_moves.Sites encode.aarch64.cold_moves.Sites.new encode.aarch64.cold_moves.Sites.emit_cold encode.native.switch_stubs.emit_a64_site encode.native.a64_cold_start|crate::encode::native crate::encode::aarch64::cold_moves"
   "a64-setup|AArch64 frame setup groups (STEP_A64_SETUP)|encode.native.a64_setup.emit|crate::encode::native"
   "grow|AArch64 stack growth GrowStack (STEP_GROW; x86-64 records none)|encode.native.a64_setup.emit_grow_stack|crate::encode::native"
-  "a64-pair|AArch64 fused pairs incl. cbz/tbz (STEP_A64_PAIR)|encode.native.a64_pairs.emit_pair|crate::encode::native"
+  "a64-pair|AArch64 fused pairs incl. cbz/tbz (STEP_A64_PAIR), with the all-paths flags-dead search they are taken under|encode.native.a64_pairs.emit_pair encode.native.flow.Flow encode.native.flow.Flow.new|crate::encode::native"
   "a64-prim-site|AArch64 primitive call sites (STEP_A64_PRIM_SITE)|encode.native.a64_setup.prim_site encode.native.a64_setup.emit_prim encode.native.a64_setup.emit_prim_opcode|crate::encode::native"
   "x64-shared-stubs|x86-64 shared stubs (cold copies, setup, switch helpers)|encode.native.stub_kind encode.native.expected_x64_stub|crate::encode::native"
   "a64-shared-stubs|AArch64 shared stubs (cold copies, setup, switch helpers, cold moves, cold pool)|encode.native.stub_kind encode.native.expected_a64_stub|crate::encode::native crate::encode::aarch64::cold_pool"

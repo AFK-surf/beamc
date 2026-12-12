@@ -657,6 +657,7 @@ private def rewriteControl (pc : Nat → Nat) (read : Operand → Operand) : Ter
   | .callClosure closure args mode => .callClosure (read closure) (args.map read) mode
   | .callApply m f args mode => .callApply (read m) (read f) (args.map read) mode
   | .recvWait resume timeout => .recvWait (pc resume) (read timeout)
+  | .recvWaitForever resume => .recvWaitForever (pc resume)
   | .ret value => .ret (read value)
   | .retMany values => .retMany (values.map read)
   | term@(.removeTry ..) | term@(.landingPad ..) | term@(.finishCatch ..) |
@@ -697,7 +698,7 @@ def controlOperands : Term → List Operand
   | .callClosure closure args _ => closure :: args
   | .callApply modOperand funOperand args _ => modOperand :: funOperand :: args
   | .branch .. | .installHandler .. | .removeTry .. | .landingPad .. |
-    .finishCatch .. | .checkReductions .. => []
+    .finishCatch .. | .checkReductions .. | .recvWaitForever .. => []
 
 private theorem mapM_read_congr (regs : RegFile) (read : Operand → Operand) (operands : List Operand)
     (unchanged : ∀ operand ∈ operands, (read operand).read regs = operand.read regs) :
@@ -714,7 +715,7 @@ receive timeouts, reduction checks, and calls that save a return address (`mode.
 tail call, a jump, a return or a raise never does. -/
 def _root_.BeamcProofs.Spec.FullSsa.Term.HasFallthrough : Term → Prop
   | .installHandler .. | .removeTry .. | .landingPad .. | .finishCatch .. | .checkReductions ..
-  | .recvWait .. => True
+  | .recvWait .. | .recvWaitForever .. => True
   | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode | .callClosure _ _ mode
   | .callApply _ _ _ mode => mode.Keeps
   | _ => False
@@ -722,7 +723,7 @@ def _root_.BeamcProofs.Spec.FullSsa.Term.HasFallthrough : Term → Prop
 /-- The jump destinations whose direction (backward or forward) a control row inspects. -/
 def _root_.BeamcProofs.Spec.FullSsa.Term.JumpTarget (term : Term) (destination : Nat) : Prop :=
   match term with
-  | .branch target | .recvWait target _ => destination = target
+  | .branch target | .recvWait target _ | .recvWaitForever target => destination = target
   | .condBr _ yes no => destination = yes.target ∨ destination = no.target
   | _ => False
 
@@ -853,6 +854,9 @@ theorem PcLayout.execControl (layout : PcLayout) (runtime : Runtime World)
     cases timeout.read state.frame.regs with
     | none => rfl
     | some value => exact layout.waitTimeout runtime state resume value (adjacent trivial) (direction resume rfl)
+  | recvWaitForever resume =>
+    simp only [execTerm, rewriteControl]
+    exact layout.waitTimeout runtime state resume _ (adjacent trivial) (direction resume rfl)
   | checkReductions cost =>
     exact congrArg (TracedStep.next (state.charge runtime cost).1)
       (layout.advance (state.charge runtime cost).2 (adjacent trivial))
@@ -1399,14 +1403,16 @@ def blockOperands : Block → List Operand
   | .control term => controlOperands term
   | .ext body => extOperands body
 
-/-- A wait row resumes from the row after it, so a compaction keeps that row. -/
+/-- A wait row resumes from the row after it, so a compaction keeps that row. Only wait rows
+(`ExtBlock.waits`) constrain the compaction: no other row resumes at the next row. -/
 def WaitNextKept (keep : Nat → Nat → Bool) (program : Program) : Prop :=
-  ∀ m pc body, (program.blocks m)[pc]? = some (Block.ext body) → keep m pc = true → keep m (pc + 1) = true
+  ∀ m pc body, (program.blocks m)[pc]? = some (Block.ext body) → body.waits →
+    keep m pc = true → keep m (pc + 1) = true
 
 /-- A program without extended rows constrains no compaction. -/
 theorem WaitNextKept.of_no_ext {keep : Nat → Nat → Bool} {program : Program}
     (none : ∀ (m pc : Nat) (body : ExtBlock), (program.blocks m)[pc]? ≠ some (Block.ext body)) : WaitNextKept keep program :=
-  fun m pc body found _ => (none m pc body found).elim
+  fun m pc body found _ _ => (none m pc body found).elim
 
 theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
     (runtime : Runtime World) (program : Program) (state : State World)
@@ -1446,15 +1452,15 @@ theorem kept_step (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand �
       change step runtime (apply keep use program) (layout.state state) =
         layout.result (step runtime program state)
       simp only [step, relocated, lookup, exec, rewriteBlock]
-      have nextKept := waitNext state.currentModule state.frame.point.pc body lookup retained
       apply layout.execExt runtime program (apply keep use program) state body _ rfl rfl
         (sameReads (.ext body) lookup)
       · intro _
         simp only [layout, position_next, retained, ite_true]
       · intro target _
         exact jump_direction (keep state.currentModule) _ target retained
-      · intro _ target
-        exact jump_direction (keep state.currentModule) _ target nextKept
+      · intro waits target
+        exact jump_direction (keep state.currentModule) _ target
+          (waitNext state.currentModule state.frame.point.pc body lookup waits retained)
 
 theorem kept_localPoint (keep : Nat → Nat → Bool) (use : Nat → Nat → Operand → Operand)
     (program : Program) (state : State World)

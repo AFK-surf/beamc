@@ -218,7 +218,7 @@ private theorem linked_protected_call {core : ssa.SsaProgram} {external : Export
   obtain rfl := Option.some.inj (head.symm.trans actualHead)
   obtain ⟨actual, projected, fetched⟩ := sites _ _ present
   have edgeShape : callEdge instruction = some (ordinary, failure) := callIsProtected
-  simp only [Program.lowerInstr, instr, edgeShape] at projected
+  simp only [Program.lowerInstr, instr, edgeShape, handler] at projected
   cases lower : CoreToFullSsa.instr f base entry.params.val ordinary (CoreToFullSsa.programLink core) with
   | none => simp [lower] at projected
   | some body =>

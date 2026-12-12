@@ -45,7 +45,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -124,6 +124,97 @@ jobs:
         run: |
           cargo run -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
             | diff -u tests/fixtures/f0/f0-trace.txt -
+      - name: Drop Cargo units this build did not use (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        run: bash scripts/ci-prune-cargo-target.sh prune
+      - name: Save Cargo registry and build artifacts (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.check-cargo-cache.outputs.cache-primary-key }}
+
+  # The same test suite natively on Linux AArch64, a first-class target with its own backend:
+  # the AArch64 runs of the tests (`common::Aarch64Runner`) are native here, where on x86-64
+  # they need qemu and show as `ignored` without it.
+  check-aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+      - name: Check whether the PR needs the Rust checks
+        id: check-paths
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed=$(mktemp)
+          trap 'rm -f -- "$changed"' EXIT
+          if ! git diff --name-only --no-renames -z "${BASE_SHA}...${HEAD_SHA}" -- > "$changed"; then
+            echo "Could not determine changed paths. Running the Rust checks."
+            exit 0
+          fi
+          [[ -s "$changed" ]] || exit 0
+          # The examples and the Wasm test scripts are the wasm job's. (Not js/: a cargo test,
+          # crates/beamc-wasm-abi/tests/js_constants.rs, reads js/beamc-wasm/src/abi.ts.)
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              # Its op literals are compared by a cargo test (backend_tests.rs, divguard_run_*).
+              proofs/BeamcProofs/Sim/MachToIsa/DivGuardRun.*) exit 0 ;;
+              examples/*|scripts/test-beamc-wasm*|scripts/test-beamrt-wasm*|scripts/run-wasm-*|scripts/bench-wasm-*) ;;
+              proofs/*|docs/*|*.md|.github/workflows/release.yml|.github/workflows/crater.yml|.github/workflows/bench.yml) ;;
+              *) exit 0 ;;
+            esac
+          done < "$changed"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+          echo "No changed path is built or run by the Rust checks. Skipping them."
+      - id: rust
+        if: steps.check-paths.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Compute daily Cargo cache bucket
+        if: steps.check-paths.outputs.skip != 'true'
+        id: cache-day
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - name: Restore Cargo registry and build artifacts
+        if: steps.check-paths.outputs.skip != 'true'
+        id: check-cargo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-check-aarch64-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-${{ steps.cache-day.outputs.day }}
+          restore-keys: |
+            ci-check-aarch64-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}-
+            ci-check-aarch64-v1-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
+            ci-check-aarch64-v1-${{ runner.os }}-
+      - name: Mark the restored Cargo units (main)
+        if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
+        run: bash scripts/ci-prune-cargo-target.sh mark
+      # backend_tests' x86-64 object checks need binutils that read x86-64; the native AArch64
+      # objdump cannot disassemble it.
+      - name: Install x86-64 binutils
+        if: steps.check-paths.outputs.skip != 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq binutils-x86-64-linux-gnu
+      # The `cfg(target_arch = "aarch64")` code is linted only here.
+      - name: Clippy
+        if: steps.check-paths.outputs.skip != 'true'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        if: steps.check-paths.outputs.skip != 'true'
+        run: cargo test --workspace --no-fail-fast
       - name: Drop Cargo units this build did not use (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh prune
@@ -273,6 +364,9 @@ jobs:
       - name: A killed distribution connection ends cleanly under the runtime archive
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-dist-kill.py --no-build
+      - name: Calls into a module while its on-load function loads its NIF, under the runtime archive
+        if: steps.wasm-paths.outputs.skip != 'true'
+        run: python3 scripts/test-beamc-on-load-nif-window.py --no-build
       - name: Runtime standard_error on the host, the reactor and WASI
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-standard-error.py --no-build

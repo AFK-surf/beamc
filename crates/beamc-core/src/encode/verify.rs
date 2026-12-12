@@ -338,6 +338,9 @@ struct Walk {
     tails: Vec<(u32, u32)>,
     /// Reduction-check sites found by the walk: `(address of the `reds_left -= cost` op, cost)`.
     reds: Vec<(u32, u32)>,
+    /// Where the walk placed each step: `(function, first op, address)`. The address is where the
+    /// step's own bytes are: the function body, or the stub an outlined step's bytes live in.
+    step_at: Vec<(u32, u32, u32)>,
     /// Shared stubs already checked: an open-addressing table of `(t + 1, key index)` slots
     /// (a power-of-two length, at most half full) over `stub_keys`.
     stub_at: Vec<(u32, u32)>,
@@ -457,7 +460,7 @@ fn x86_ends_in_call(b: &[u8], base: usize) -> bool {
 fn prepare_x86(prog: &PhysMachProgram, prims: &super::PrimTable, fi: usize, steps: &[Step]) -> Result<Vec<Option<Expect>>, CompileError> {
     let f = &prog.functions[fi];
     let mut relocs: Vec<super::Relocation> = Vec::new();
-    let mut sites = super::native::cold_copies::Sites::new(f.frame_size, f.saved_csr_mask);
+    let mut sites = super::native::cold_copies::Sites::with_tables(f.frame_size, f.saved_csr_mask, &f.jump_tables);
     let mut out: Vec<Option<Expect>> = Vec::with_capacity(steps.len());
     let mut run_ok = true;
     let mut run_err = verr("");
@@ -493,6 +496,10 @@ fn prepare_x86_step(
     }
     sites.sync(&f.ops, first);
     if (s.kind == STEP_OP) & op_is_branch(&f.ops[first]) {
+        // The walk decodes a branch step alone: it must be exactly that one op.
+        if s.count != 1 {
+            return Err(verr("x86-64: branch step with more than one op"));
+        }
         return Ok(None);
     }
     let ex = expect_x86(prog, f, s, sites, relocs, s.out == OUT_CALL_FIRST || s.out == OUT_CALL_NEXT)?;
@@ -1510,6 +1517,7 @@ fn x86_step(
     let cur_at = c.cur;
     let at = sel_u32(outlined, stub_at, cur_at);
     bind_label(prog, out, prims, w, f, s, c, at, outlined)?;
+    w.step_at.push((fi as u32, s.first, at));
     let cost = reds_cost(f, s, crate::mach::X86_REGS.reds);
     if cost != 0 {
         w.reds.push((at, cost));
@@ -1549,6 +1557,9 @@ fn x86_branch_len(
 ) -> Result<u32, CompileError> {
     if outlined {
         return Err(verr("x86-64: outlined branch"));
+    }
+    if s.count != 1 {
+        return Err(verr("x86-64: branch step with more than one op"));
     }
     w.stats[STAT_RULE] += 1;
     let op = prog.functions[fi].ops[s.first as usize].clone();
@@ -1625,9 +1636,84 @@ pub fn verify_encoded_coverage(
 }
 
 /// `verify_encoded`, returning the reduction-check sites of the validated layout
-/// (`REDS-SITE`): `(address, cost)` sorted by address.
-#[allow(clippy::vec_init_then_push)]
+/// (`REDS-SITE`): `(address, cost)` sorted by address. The sites part of
+/// `verify_encoded_layout`.
 pub fn verify_encoded_sites(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<Vec<(u32, u32)>, CompileError> {
+    match verify_encoded_layout(prog, out, w) {
+        Ok((reds, _, _)) => Ok(reds),
+        Err(e) => Err(e),
+    }
+}
+
+/// `verify_encoded`, returning what the validated layout hands out: the reduction-check sites
+/// (`reds_sites`), the address of every witness step (`step_addrs`, per function, per step:
+/// where the step's own bytes are, in the function body or in the stub of an outlined step; an
+/// outlined step lives in a stub shared by its callers, so every caller's step gets the same
+/// address inside that stub) and the return address of every safepoint (`safepoint_rets`).
+#[allow(clippy::vec_init_then_push)]
+#[allow(clippy::type_complexity)]
+pub fn verify_encoded_layout(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<(Vec<(u32, u32)>, Vec<Vec<u32>>, Vec<Vec<(u32, bool)>>), CompileError> {
+    let mut pre: Vec<PreparedFunc> = Vec::with_capacity(prog.functions.len());
+    let mut fi = 0;
+    while fi < prog.functions.len() {
+        pre.push(prepare_function(prog, w, out.target, fi)?);
+        fi += 1;
+    }
+    let chunk = walk_chunk(prog, out, w, &pre, 0, prog.functions.len())?;
+    let mut chunks = Vec::with_capacity(1);
+    chunks.push(chunk);
+    match finish_walk_sites(prog, out, w, chunks) {
+        Ok((_, _, reds, steps, rets)) => Ok((reds, steps, rets)),
+        Err(e) => Err(e),
+    }
+}
+
+/// `verify_encoded`, returning only each function's safepoint return addresses (the addresses
+/// of `safepoint_rets`). Not on the compile path; for proofs about one compiled program
+/// (`proofs/BeamcProofs/F0`).
+#[doc(hidden)]
+pub fn verify_encoded_safepoints(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<Vec<Vec<u32>>, CompileError> {
+    match verify_encoded_layout(prog, out, w) {
+        Ok((_, _, rets)) => Ok(pcs_of(&rets)),
+        Err(e) => Err(e),
+    }
+}
+
+/// The return addresses of `safepoint_rets`, per function.
+fn pcs_of(rets: &[Vec<(u32, bool)>]) -> Vec<Vec<u32>> {
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(rets.len());
+    let mut fi = 0;
+    while fi < rets.len() {
+        let mut row: Vec<u32> = Vec::with_capacity(rets[fi].len());
+        let mut k = 0;
+        while k < rets[fi].len() {
+            row.push(rets[fi][k].0);
+            k += 1;
+        }
+        out.push(row);
+        fi += 1;
+    }
+    out
+}
+
+/// The reduction-check sites as the walk visits them, in walk order and before `sort_sites`
+/// merges them: one row per walked step that starts a reduction check (`reds_site_cost`), so an
+/// outlined step walked from several callers appears once per caller. For tests that relate the
+/// merged `reds_sites` to the Mach program's checks.
+#[allow(clippy::vec_init_then_push)]
+pub fn verify_encoded_site_visits(
     prog: &PhysMachProgram,
     out: &CompiledProgram,
     w: &super::EncodeWitness,
@@ -1639,53 +1725,13 @@ pub fn verify_encoded_sites(
         fi += 1;
     }
     let chunk = walk_chunk(prog, out, w, &pre, 0, prog.functions.len())?;
-    let mut chunks = Vec::with_capacity(1);
-    chunks.push(chunk);
-    match finish_walk_sites(prog, out, w, chunks) {
-        Ok((_, _, reds)) => Ok(reds),
-        Err(e) => Err(e),
-    }
+    Ok(chunk.w.reds)
 }
 
-/// `verify_encoded`, also returning each function's safepoint return addresses (code-relative
-/// byte offsets; `u32::MAX`: no row emitted), function-major. Witness data for proofs about one
-/// compiled program (`proofs/BeamcProofs/F0`); not on the compile path, not extracted.
-#[doc(hidden)]
-#[allow(clippy::vec_init_then_push)]
-pub fn verify_encoded_safepoints(
-    prog: &PhysMachProgram,
-    out: &CompiledProgram,
-    w: &super::EncodeWitness,
-) -> Result<Vec<Vec<u32>>, CompileError> {
-    let mut pre: Vec<PreparedFunc> = Vec::with_capacity(prog.functions.len());
-    let mut fi = 0;
-    while fi < prog.functions.len() {
-        pre.push(prepare_function(prog, w, out.target, fi)?);
-        fi += 1;
-    }
-    let chunk = walk_chunk(prog, out, w, &pre, 0, prog.functions.len())?;
-    let sp = chunk.sp.clone();
-    let mut chunks = Vec::with_capacity(1);
-    chunks.push(chunk);
-    finish_walk(prog, out, w, chunks)?;
-    let (_, sp_bases) = walk_bases_of(prog);
-    let mut per: Vec<Vec<u32>> = Vec::with_capacity(prog.functions.len());
-    fi = 0;
-    while fi < prog.functions.len() {
-        let mut v: Vec<u32> = Vec::new();
-        let mut k = sp_bases[fi];
-        while k < sp_bases[fi + 1] {
-            v.push(sp[k]);
-            k += 1;
-        }
-        per.push(v);
-        fi += 1;
-    }
-    Ok(per)
-}
-
-/// Sites sorted by address (stable merge sort of the walk order by address).
-fn sort_sites(v: &[(u32, u32)]) -> Vec<(u32, u32)> {
+/// The walk's reduction-check sites by address, one row per address: an outlined step shared by
+/// several call sites is walked once per caller at the same stub address, so the same
+/// `(address, cost)` is recorded more than once. Two costs at one address are an error.
+fn sort_sites(v: &[(u32, u32)]) -> Result<Vec<(u32, u32)>, CompileError> {
     let mut keys: Vec<u64> = Vec::with_capacity(v.len());
     let mut i = 0;
     while i < v.len() {
@@ -1696,20 +1742,33 @@ fn sort_sites(v: &[(u32, u32)]) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::with_capacity(v.len());
     i = 0;
     while i < order.len() {
-        out.push(v[order[i] as usize]);
+        let site = v[order[i] as usize];
+        let n = out.len();
+        if n == 0 || out[n - 1].0 != site.0 {
+            out.push(site);
+        } else if out[n - 1].1 != site.1 {
+            return Err(verr("reduction-check site with two costs"));
+        }
         i += 1;
     }
-    out
+    Ok(out)
 }
 
 /// The cost of a reduction check starting at step `s` of `f` (`reds_left -= cost` on the
 /// pinned reductions register, then `jle` to the yield path), or 0.
 fn reds_cost(f: &PhysMachFunction, s: &Step, reds: u8) -> u32 {
-    let k = s.first as usize;
-    if k + 1 >= f.ops.len() {
+    reds_site_cost(&f.ops, s.first as usize, reds)
+}
+/// REDS-SITE: the cost of the reduction check `reds -= cost; jle yield` that starts at op `k`
+/// (`AluRI Sub reds, cost > 0` followed by `Jcc Le`), `0` when op `k` starts none. The one
+/// definition of a reduction-check site: `verify_encoded` records a site exactly where this is
+/// non-zero (`reds_sites`), and no encoder rewrite applies to an op where it is non-zero, so every
+/// site keeps the plain `sub` / `jle` shape the Lean reduction models read (`X86Reduction`).
+pub(in crate::encode) fn reds_site_cost(ops: &[MachOp], k: usize, reds: u8) -> u32 {
+    if k + 1 >= ops.len() {
         return 0;
     }
-    match (&f.ops[k], &f.ops[k + 1]) {
+    match (&ops[k], &ops[k + 1]) {
         (MachOp::AluRI { op: crate::mach::AluOp::Sub, dst, imm }, MachOp::Jcc { cond: crate::mach::Cond::Le, .. }) => {
             if *dst == reds && *imm > 0 {
                 *imm as u32
@@ -1842,6 +1901,7 @@ pub fn walk_chunk(
         prim_base,
         tails: Vec::new(),
         reds: Vec::new(),
+        step_at: Vec::new(),
         stub_at: Vec::new(),
         stub_keys: Vec::new(),
         stats: [0; STATS],
@@ -1889,13 +1949,14 @@ pub fn finish_walk(
     chunks: Vec<WalkChunk>,
 ) -> Result<([u64; STATS], Vec<u8>), CompileError> {
     match finish_walk_sites(prog, out, wit, chunks) {
-        Ok((stats, cov, _)) => Ok((stats, cov)),
+        Ok((stats, cov, _, _, _)) => Ok((stats, cov)),
         Err(e) => Err(e),
     }
 }
 
-/// A checked walk: statistics, per-byte coverage and the reduction-check sites.
-pub type Checked = ([u64; STATS], Vec<u8>, Vec<(u32, u32)>);
+/// A checked walk: statistics, per-byte coverage, the reduction-check sites, the address of
+/// every step (`step_addrs`) and the return address of every safepoint (`safepoint_rets`).
+pub type Checked = ([u64; STATS], Vec<u8>, Vec<(u32, u32)>, Vec<Vec<u32>>, Vec<Vec<(u32, bool)>>);
 
 /// `finish_walk`, also returning the reduction-check sites of the validated layout
 /// (`REDS-SITE`): `(address, cost)` of every `reds_left -= cost` op followed by its
@@ -1945,8 +2006,75 @@ pub fn finish_walk_sites(
     check_tails(prog, out, prims, &w)?;
     meta::check(prog, out, &sp_pcs, &sp_bases, &entries)?;
     lits::check(prog, out)?;
-    let reds = sort_sites(&w.reds);
-    Ok((w.stats, w.cov, reds))
+    let reds = sort_sites(&w.reds)?;
+    let step_addrs = steps_by_function(&w.step_at, &wit.steps)?;
+    let rets = meta::safepoint_rows(prog, out, &sp_pcs, &sp_bases)?;
+    Ok((w.stats, w.cov, reds, step_addrs, rets))
+}
+
+/// The walk's step placements as one address per witness step, per function (`step_addrs`):
+/// every step of `steps` placed exactly once, nothing else placed.
+fn steps_by_function(at: &[(u32, u32, u32)], steps: &[Vec<Step>]) -> Result<Vec<Vec<u32>>, CompileError> {
+    let mut keys: Vec<u64> = Vec::with_capacity(at.len());
+    let mut i = 0;
+    while i < at.len() {
+        keys.push((u64::from(at[i].0) << 32) | u64::from(at[i].1));
+        i += 1;
+    }
+    let order = meta::sort_idx(&keys);
+    let expected = step_keys(steps);
+    if expected.len() != order.len() {
+        return Err(verr("step placements do not match the steps"));
+    }
+    let mut ok = true;
+    let mut flat: Vec<u32> = Vec::with_capacity(order.len());
+    let mut j = 0;
+    while j < order.len() {
+        let e = at[order[j] as usize];
+        if keys[order[j] as usize] != expected[j] {
+            ok = false;
+        }
+        flat.push(e.2);
+        j += 1;
+    }
+    if !ok {
+        return Err(verr("step placements do not match the steps"));
+    }
+    Ok(split_rows(&flat, steps))
+}
+
+/// `(function << 32) | first op` of every step, in function then step order.
+fn step_keys(steps: &[Vec<Step>]) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    let mut fi = 0;
+    while fi < steps.len() {
+        let mut k = 0;
+        while k < steps[fi].len() {
+            out.push(((fi as u64) << 32) | u64::from(steps[fi][k].first));
+            k += 1;
+        }
+        fi += 1;
+    }
+    out
+}
+
+/// `flat` (one value per step, in function then step order) cut into one row per function.
+fn split_rows(flat: &[u32], steps: &[Vec<Step>]) -> Vec<Vec<u32>> {
+    let mut out: Vec<Vec<u32>> = Vec::with_capacity(steps.len());
+    let mut j = 0;
+    let mut fi = 0;
+    while fi < steps.len() {
+        let mut row: Vec<u32> = Vec::with_capacity(steps[fi].len());
+        let mut k = 0;
+        while k < steps[fi].len() {
+            row.push(flat[j]);
+            j += 1;
+            k += 1;
+        }
+        out.push(row);
+        fi += 1;
+    }
+    out
 }
 
 fn mark_range(seen: &mut [bool], lo: usize, hi: usize) -> bool {
@@ -2006,6 +2134,7 @@ fn empty_walk() -> Walk {
         prim_base: 0,
         tails: Vec::new(),
         reds: Vec::new(),
+        step_at: Vec::new(),
         stub_at: Vec::new(),
         stub_keys: Vec::new(),
         stats: [0; STATS],
@@ -2038,6 +2167,7 @@ fn merge_walk(mut a: Walk, b: Walk) -> Walk {
     a.pend.tables.extend_from_slice(&b.pend.tables);
     a.tails.extend_from_slice(&b.tails);
     a.reds.extend_from_slice(&b.reds);
+    a.step_at.extend_from_slice(&b.step_at);
     i = 0;
     while i < STATS {
         a.stats[i] += b.stats[i];

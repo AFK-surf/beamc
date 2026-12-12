@@ -1854,12 +1854,16 @@ theorem matched_guard (runtime : Runtime World) {core : ssa.SsaProgram}
     exact active
 
 /-- Silent linked instructions before a function body or around an exception
-reader. The path follows inserted reductions checks and transfers edge
-arguments to the next block's parameters, preserving any pending exception. -/
+reader. The path follows inserted reduction checks and heap-check GC safepoints, and
+transfers edge arguments to the next block's parameters, preserving any pending exception. -/
 inductive LandingPrefixAt (program : LiftSsaExt.Program) : Frame → Frame → Nat → Prop
   | done (frame : Frame) : LandingPrefixAt program frame frame 0
   | check {frame final : Frame} {cost count : Nat} :
       program.fetch frame.point = some (.reference (.control (.checkReductions cost))) →
+      LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
+      LandingPrefixAt program frame final (count + 1)
+  | safepoint {frame final : Frame} {words count : Nat} :
+      program.fetch frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) →
       LandingPrefixAt program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final count →
       LandingPrefixAt program frame final (count + 1)
   | jump {frame final : Frame} {edge : FullSsa.Edge} {writes : List (Nat × FullVal)} {count : Nat} :
@@ -1885,6 +1889,13 @@ theorem LandingPrefix.check {program : LiftSsaExt.Program} {frame final : Frame}
   obtain ⟨count, rest⟩ := rest
   exact ⟨count + 1, .check fetched rest⟩
 
+theorem LandingPrefix.safepoint {program : LiftSsaExt.Program} {frame final : Frame} {words : Nat}
+    (fetched : program.fetch frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)))
+    (rest : LandingPrefix program { frame with point := { frame.point with pc := frame.point.pc + 1 } } final) :
+    LandingPrefix program frame final := by
+  obtain ⟨count, rest⟩ := rest
+  exact ⟨count + 1, .safepoint fetched rest⟩
+
 theorem LandingPrefix.jump {program : LiftSsaExt.Program} {frame final : Frame}
     {edge : FullSsa.Edge} {writes : List (Nat × FullVal)}
     (fetched : program.fetch frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))))
@@ -1901,7 +1912,7 @@ theorem LandingPrefix.caught {program : LiftSsaExt.Program} {frame final : Frame
   obtain ⟨_, path⟩ := path
   induction path with
   | done => rfl
-  | check _ _ ih | jump _ _ _ ih => exact ih
+  | check _ _ ih | safepoint _ _ ih | jump _ _ _ ih => exact ih
 
 theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame} {count : Nat}
     (path : LandingPrefixAt program frame final count) (runtime : Runtime World)
@@ -1926,6 +1937,21 @@ theorem LandingPrefixAt.run {program : LiftSsaExt.Program} {frame final : Frame}
     · rw [eraseRuntimeEvents_append, silent]
       simp only [State.charge, Spec.charge]
       split <;> rfl
+    · exact process
+  | @safepoint frame final words count fetched rest ih =>
+    have atSafepoint : program.fetch state.frame.point =
+        some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) := by
+      rwa [start]
+    have first : LiftSsaExt.step runtime program state = .next [.evGcSafepoint words] state.advance := by
+      rw [LiftSsaExt.step_of_fetch runtime program state atSafepoint]
+      simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, Prim.eval, FullSsa.bindResults, State.advance,
+        State.withRegs, State.atPc]
+    have frameAt : state.advance.frame = { frame with point := { frame.point with pc := frame.point.pc + 1 } } := by
+      rw [State.advance, State.atPc, start]
+    obtain ⟨tail, finish, steps, silent, placed, stack, process⟩ := ih state.advance frameAt
+    refine ⟨_, finish, .cons first steps, ?_, placed, stack, ?_⟩
+    · rw [eraseRuntimeEvents_append, silent]
+      rfl
     · exact process
   | @jump frame final edge writes count fetched arguments rest ih =>
     have atJump : program.fetch state.frame.point =
@@ -1975,6 +2001,7 @@ theorem LandingPrefix.append {program : LiftSsaExt.Program} {first middle last :
   induction left with
   | done => exact right
   | check atCheck _ ih => exact LandingPrefix.check atCheck (ih right)
+  | safepoint atSafepoint _ ih => exact LandingPrefix.safepoint atSafepoint (ih right)
   | jump atJump arguments _ ih => exact LandingPrefix.jump atJump arguments (ih right)
 
 theorem LandingPrefixAt.frame_fields {program : LiftSsaExt.Program} {frame final : Frame} {count : Nat}
@@ -1982,7 +2009,7 @@ theorem LandingPrefixAt.frame_fields {program : LiftSsaExt.Program} {frame final
     final.handlers = frame.handlers ∧ final.caught = frame.caught := by
   induction path with
   | done => exact ⟨rfl, rfl⟩
-  | check _ _ ih | jump _ _ _ ih => exact ih
+  | check _ _ ih | safepoint _ _ ih | jump _ _ _ ih => exact ih
 
 /-- A silent target prefix extended by a landing path stays silent and keeps
 the saved frames, the process world and the handler state. -/
@@ -3023,6 +3050,81 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       FrameSite core (s.advance.withRegs (s.frame.regs.write 0 value)).frame
         (t.advance.withRegs (t.frame.regs.write dst value)).frame →
       LocalStepSite runtime source program s t site
+  /-- One primitive, with or without a fail label (any `op`: maps, records, binaries, a BIF with a
+  fail label), that returns: both sides evaluate to the same results and write them (any number,
+  zero included); the target first runs a silent prefix (operand materialization). The target row
+  is a reference `prim` or an extended `primitive` (`PrimitiveBlock top`). -/
+  | fallibleValues {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
+      {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {body : LiftSsaExt.Block}
+      {operands : List FullSsa.Operand} {writes : List Nat}
+      {targetFail : Option Nat} {args results : List FullVal} {left right : Trace}
+      {beamProcess ssaProcess : Process World} {sourceRegs targetRegs : RegFile} :
+      source.fetch s.frame.point = some (.reference (.exec op src dsts fail)) →
+      src.mapM (FullBeam.Src.read s.frame.regs) = some args →
+      op.eval runtime s.currentModule s.process args = .values results beamProcess left →
+      s.frame.regs.writeMany dsts results = some sourceRegs →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point = some body →
+      LiftSsaExt.PrimitiveBlock top operands writes targetFail body →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
+      top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right →
+      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
+      FullSsa.bindResults ready.frame.regs writes results = some targetRegs →
+      FrameSite core (s.advance.withRegs sourceRegs).frame (ready.advance.withRegs targetRegs).frame →
+      LocalStepSite runtime source program s t site
+  /-- One primitive that fails to its fail label: the source jumps to `pc`, the target to its fail
+  block (the lifter's trampoline), then follows a landing path to the label's block. -/
+  | fallibleJump {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {pc : Nat}
+      {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {body : LiftSsaExt.Block}
+      {operands : List FullSsa.Operand} {writes : List Nat}
+      {label : Nat} {args : List FullVal} {exc exc' : Exception} {left right : Trace}
+      {beamProcess ssaProcess : Process World} {landing : Frame} {count : Nat} :
+      source.fetch s.frame.point = some (.reference (.exec op src dsts (some pc))) →
+      src.mapM (FullBeam.Src.read s.frame.regs) = some args →
+      op.eval runtime s.currentModule s.process args = .failed exc beamProcess left →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point = some body →
+      LiftSsaExt.PrimitiveBlock top operands writes (some label) body →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
+      top.eval runtime ready.currentModule ready.process args = .failed exc' ssaProcess right →
+      eraseRuntimeEvents left = eraseRuntimeEvents right →
+      { beamProcess with reds := 0 } = { ssaProcess with reds := 0 } →
+      LandingPrefixAt program (ready.atPc label).frame landing count →
+      (FrameSite core (s.atPc pc).frame landing ∨ PendingBlockLabel core (s.atPc pc).frame landing) →
+      LocalStepSite runtime source program s t site
+
+/-- A primitive row (reference or extended, any failure continuation) that returns values
+writes them and advances. -/
+private theorem primitive_values_step {runtime : Runtime World} {program : LiftSsaExt.Program}
+    {t : State World} {args : List FullSsa.Operand} {values : List FullVal} {op : LiftSsaExt.Primitive}
+    {writes : List Nat} {failure : Option Nat} {result : List FullVal} {regs : RegFile}
+    {body : LiftSsaExt.Block} {process : Process World} {events : Trace}
+    (fetched : program.fetch t.frame.point = some body)
+    (shape : LiftSsaExt.PrimitiveBlock op args writes failure body)
+    (read : args.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (evaluated : op.eval runtime t.currentModule t.process values = .values result process events)
+    (bound : FullSsa.bindResults t.frame.regs writes result = some regs) :
+    LiftSsaExt.step runtime program t = .next events ({ t with process }.advance.withRegs regs) := by
+  rw [LiftSsaExt.step_of_fetch runtime program t fetched]
+  cases shape with
+  | reference =>
+    change Spec.Prim.eval runtime t.currentModule t.process _ _ = _ at evaluated
+    simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, read, evaluated, bound]
+  | extended =>
+    -- `LiftSsaExt.execPrimitive` is private: state its unfolding and let `show` check it.
+    show (match args.mapM (FullSsa.Operand.read t.frame.regs) with
+      | none => TracedStep.stuck
+      | some values =>
+        match op.eval runtime t.currentModule t.process values with
+        | .malformed => .stuck
+        | .values defs process events =>
+          match FullSsa.bindResults t.frame.regs writes defs with
+          | none => .stuck
+          | some regs => .next events { t.advance.withRegs regs with process }
+        | .failed exception process events => TracedStep.prepend events _) = _
+    simp only [read, evaluated, bound]
+    rfl
 
 theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
@@ -3141,6 +3243,59 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩
+  | @fallibleValues op src dsts fail ready events top body operands writes targetFail args results left right
+      beamProcess ssaProcess sourceRegs targetRegs sourceAt sourceRead sourceEval sourceWrite setup
+      targetAt shape targetRead targetEval observe processes bound destination =>
+    have beamRun : LiftGuard.sourceStep runtime source s =
+        .next left { s.advance.withRegs sourceRegs with process := beamProcess } := by
+      rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+      simp only [FullBeam.exec, sourceRead, sourceEval, sourceWrite]
+    have ssaRun : LiftSsaExt.step runtime program ready =
+        .next right ({ ready with process := ssaProcess }.advance.withRegs targetRegs) := by
+      exact primitive_values_step targetAt shape targetRead targetEval bound
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+    refine ⟨events ++ right, _, .ordinary
+      (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
+      (by simpa only [List.append_nil] using setup.steps.append (Steps.next ssaRun (.refl _)))
+      (by rw [eraseRuntimeEvents_append, setup.silent, List.nil_append]; exact observe),
+      .emitted (.before setup.steps setup.silent (.single ssaRun)), ⟨.inl destination, ?_, processes⟩,
+      trivial⟩
+    change List.Forall₂ _ s.stack ready.stack
+    rw [setup.stack]
+    exact agreement.saved
+  | @fallibleJump op src dsts pc ready events top body operands writes label args exc exc' left right
+      beamProcess ssaProcess landing count sourceAt sourceRead sourceEval setup targetAt shape targetRead
+      targetEval observe processes path destination =>
+    obtain ⟨beamTrace, beamNext, beamJump, beamSilent, beamFrame, beamStack, beamProcessEq⟩ :=
+      advance_jump runtime { s with process := beamProcess } pc
+    obtain ⟨ssaTrace, ssaNext, ssaJump, ssaSilent, ssaFrame, ssaStack, ssaProcessEq⟩ :=
+      advance_jump runtime { ready with process := ssaProcess } label
+    have beamRun : LiftGuard.sourceStep runtime source s = .next (left ++ beamTrace) beamNext := by
+      rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+      simp only [FullBeam.exec, sourceRead, sourceEval, beamJump, TracedStep.prepend]
+    have ssaRun : LiftSsaExt.step runtime program ready = .next (right ++ ssaTrace) ssaNext := by
+      rw [LiftSsaExt.ordinary_failure_step runtime program ready targetAt shape targetRead targetEval, ssaJump]
+      rfl
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+    obtain ⟨landed, finish, ran, silent, frameAt, stack, process⟩ :=
+      path.run runtime ssaNext ssaFrame
+    refine ⟨events ++ ((right ++ ssaTrace) ++ landed), finish, .ordinary
+      (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
+      (setup.steps.append (.next ssaRun (steps_of_segment ran))) ?_,
+      .emitted (.before setup.steps setup.silent (.emit ssaRun (steps_of_segment ran) silent)),
+      ⟨?_, ?_, ?_⟩, trivial⟩
+    · simp only [eraseRuntimeEvents_append, setup.silent, beamSilent, ssaSilent, silent,
+        List.nil_append, List.append_nil]
+      exact observe
+    · rw [beamFrame, frameAt]
+      exact destination.elim .inl (fun label => .inr (.inr label))
+    · rw [beamStack, stack, ssaStack]
+      change List.Forall₂ _ s.stack ready.stack
+      rw [setup.stack]
+      exact agreement.saved
+    · rw [ssaProcessEq] at process
+      rw [beamProcessEq, process]
+      simpa using processes
 
 
 /-- A raise can first materialize its reason, then use a current

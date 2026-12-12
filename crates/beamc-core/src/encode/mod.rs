@@ -134,6 +134,24 @@ pub struct CompiledProgram {
     /// `module_info/1`) yields at run time beyond `atom_table`, recorded by
     /// `module_reflection::attach`.
     pub reflection_atoms: Vec<String>,
+    /// The reduction-check sites of `.text` (`REDS-SITE`): `(address, cost)` of every
+    /// `reds_left -= cost` + `jle yield` pair `verify::verify_encoded` walked, sorted by address.
+    /// Filled only by a validated encoding (`encode_program`, the driver with validation on);
+    /// empty otherwise.
+    pub reds_sites: Vec<(u32, u32)>,
+    /// The address of every step of the encoder's witness (`EncodeWitness::steps`), per function
+    /// and per step, as `verify_encoded` walked them: where the step's own bytes are (the
+    /// function body, or the stub an outlined step's bytes live in). An outlined step's address
+    /// is inside the stub shared by all its call sites, so the steps of several callers get the
+    /// same address. A zero-length step at a function's end has the function's end address.
+    /// Filled only by a validated encoding; empty otherwise.
+    pub step_addrs: Vec<Vec<u32>>,
+    /// Every safepoint (`PhysMachFunction::safepoints`), per function and per safepoint, as
+    /// `verify_encoded` walked and checked it: `(return address, kept)`. The return address is
+    /// the code-relative byte offset its call returns to; `kept` says whether `stack_maps` holds
+    /// the safepoint's row there (a safepoint referenced only by calls that need no stack map has
+    /// none). Filled only by a validated encoding; empty otherwise.
+    pub safepoint_rets: Vec<Vec<(u32, bool)>>,
 }
 
 /// Encode `prog` and validate the final `.text` and its metadata against `prog`
@@ -145,8 +163,14 @@ pub fn encode_program(
     target: Target,
 ) -> Result<CompiledProgram, CompileError> {
     match encode_program_witness(prog, target) {
-        Ok((out, w)) => match verify::verify_encoded(prog, &out, &w) {
-            Ok(_) => Ok(out),
+        Ok((out, w)) => match verify::verify_encoded_layout(prog, &out, &w) {
+            Ok((sites, steps, rets)) => {
+                let mut out = out;
+                out.reds_sites = sites;
+                out.step_addrs = steps;
+                out.safepoint_rets = rets;
+                Ok(out)
+            }
             Err(e) => Err(e),
         },
         Err(e) => Err(e),
@@ -1259,6 +1283,9 @@ fn finish_program(
         stack_maps,
         pcln,
         reflection_atoms: Vec::new(),
+        reds_sites: Vec::new(),
+        step_addrs: Vec::new(),
+        safepoint_rets: Vec::new(),
     })
 }
 

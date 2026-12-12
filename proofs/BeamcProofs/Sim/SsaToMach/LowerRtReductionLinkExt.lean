@@ -13,8 +13,9 @@ edit's layout (`relocated_read_ext`), the tables move with it
 (`tables_ext`).
 
 The premise `stripHandlers` says stripping does not change which blocks are
-handler landings (`handlerAt`); the strip policy of the reduction pass meets it
-once `afterReductionHeader` skips every reduction check (`dropWhile`).
+handler landings (`handlerAt`); the strip policy of either check pass meets it
+because `afterReductionHeader` skips every runtime check (`RedsCheck` and `HeapCheck`,
+`dropWhile isRuntimeCheck`).
 -/
 
 namespace BeamcProofs.Sim.SsaToMach.LowerRtReductionLink
