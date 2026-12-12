@@ -8,7 +8,8 @@ The lifter keeps a module's export of a name OTP registers as a BIF out of the p
 exports (`ssa::program::visible_exports`): OTP's loader replaces the module's stub with the BIF,
 and calls resolve it BIF first. F0's `module_info/0,1` tail-call `erlang:get_module_info/1,2`;
 these two lemmas compute that the extracted `is_otp_bif` accepts both names, so an `erlang`
-module in the program never exports them (`LiftVisibleExports.not_exported_of_otp_bif`).
+module in the program never exports them (`LiftVisibleExports.exportId_none_of_shadowed`; the
+program's filter is `resolves_to_bif`, which accepts every OTP BIF).
 
 The computation follows the binary search over `BIF_ROWS` (rows 279, 139, 209, 174, 157, 166, 162,
 164 and, for arity 2, 165), as `LiftArithmeticGuardsPrepare` does for the arithmetic BIFs.
@@ -104,5 +105,19 @@ theorem get_module_info2 :
     ssa.bifs.is_otp_bif (toStr "erlang") (toStr "get_module_info") 2#u32 = ok true := by
   rw [ssa.bifs.is_otp_bif]
   exact loop2
+
+/-- `erlang:get_module_info/1` resolves BIF first (`resolves_to_bif`). -/
+theorem get_module_info1_resolves :
+    ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "get_module_info") 1#u32 = ok true := by
+  unfold ssa.bifs.resolves_to_bif
+  rw [get_module_info1, bind_ok]
+  rfl
+
+/-- `erlang:get_module_info/2` resolves BIF first (`resolves_to_bif`). -/
+theorem get_module_info2_resolves :
+    ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "get_module_info") 2#u32 = ok true := by
+  unfold ssa.bifs.resolves_to_bif
+  rw [get_module_info2, bind_ok]
+  rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif

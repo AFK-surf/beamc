@@ -3399,7 +3399,8 @@ def ssa.bifs.is_otp_bif (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
 def ssa.bifs.DIRECT_FAST_BIF_COUNT : Std.Usize := 14#usize
 
 /-- [beamc_core::ssa::bifs::DIRECT_FAST_BIFS]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
+    Visibility: public -/
 @[global_simps, irreducible]
 def ssa.bifs.DIRECT_FAST_BIFS : Array ssa.bifs.BifEntry 14#usize :=
   Array.make 14#usize [
@@ -3513,6 +3514,16 @@ def ssa.bifs.is_direct_fast_bif_loop
 def ssa.bifs.is_direct_fast_bif
   (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
   ssa.bifs.is_direct_fast_bif_loop m f a 0#usize ssa.bifs.DIRECT_FAST_BIF_COUNT
+
+/-- [beamc_core::ssa::bifs::resolves_to_bif]:
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
+    Visibility: public -/
+def ssa.bifs.resolves_to_bif
+  (m : Str) (f : Str) (a : Std.U32) : Result Bool := do
+  let b ← ssa.bifs.is_otp_bif m f a
+  if b
+  then ok true
+  else ssa.bifs.is_direct_fast_bif m f a
 
 /-- [beamc_core::ssa::lift::{impl core::clone::Clone for beamc_core::ssa::lift::Eff}::clone]:
     Source: 'crates/beamc-core/src/ssa/lift.rs'
@@ -29086,37 +29097,32 @@ def ssa.program.resolve_import
       m.atoms i3
   let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref module
   let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref function
-  let b ← ssa.bifs.is_otp_bif s s1 im.arity
+  let b ← ssa.bifs.resolves_to_bif s s1 im.arity
   if b
   then ok (core.result.Result.Ok (ssa.program.Callee.Bif mg fg))
   else
-    let b1 ← ssa.bifs.is_direct_fast_bif s s1 im.arity
+    let b1 ← abi_names.is_closed_world_override s s1 im.arity
     if b1
-    then ok (core.result.Result.Ok (ssa.program.Callee.Bif mg fg))
+    then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
     else
-      let b2 ← abi_names.is_closed_world_override s s1 im.arity
+      let i4 ← lift (UScalar.cast .U64 mg)
+      let o ← ssa.atoms.find_pair deferred_modules i4
+      let b2 := core.option.Option.is_some o
       if b2
       then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
       else
-        let i4 ← lift (UScalar.cast .U64 mg)
-        let o ← ssa.atoms.find_pair deferred_modules i4
-        let b3 := core.option.Option.is_some o
-        if b3
-        then ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
-        else
-          let r ← ssa.program.pack_mfa mg fg im.arity
-          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue val =>
-            let o1 ← ssa.atoms.find_pair exp_keys val
-            match o1 with
-            | none =>
-              ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
-            | some fid =>
-              ok (core.result.Result.Ok (ssa.program.Callee.Direct fid))
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              ssa.program.Callee (core.convert.FromSame CompileError) residual
+        let r ← ssa.program.pack_mfa mg fg im.arity
+        let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+        match cf with
+        | core.ops.control_flow.ControlFlow.Continue val =>
+          let o1 ← ssa.atoms.find_pair exp_keys val
+          match o1 with
+          | none => ok (core.result.Result.Ok (ssa.program.Callee.Apply mg fg))
+          | some fid =>
+            ok (core.result.Result.Ok (ssa.program.Callee.Direct fid))
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            ssa.program.Callee (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::program::resolve_imports]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -30247,7 +30253,7 @@ def ssa.program.visible_exports_loop.body
     let i2 ← lift (UScalar.cast .Usize f)
     let s2 ← Slice.index_usize names i2
     let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
-    let b ← ssa.bifs.is_otp_bif s1 s3 a
+    let b ← ssa.bifs.resolves_to_bif s1 s3 a
     let out1 ← if b
                  then ok out
                  else alloc.vec.Vec.push out (m, f, a, id)
