@@ -69,10 +69,8 @@ def EntryLiftF0 : Prop :=
 /-- Offsets of an F0 module: every instruction is one PC wide. -/
 theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins)
     {j : Nat} (inside : j ≤ m.code.val.length) : (Frontend.instructionOffsets m)[j]? = some j := by
-  unfold Frontend.instructionOffsets
-  rw [Array.getElem?_toArray]
-  have := scanl_unit (Frontend.instructionWidth m) m.code.val (fun ins mem => width_f0 (code ins mem)) 0 j inside
-  simpa using this
+  simp only [Frontend.instructionOffsets, List.getElem?_toArray]
+  rw [scanl_unit _ _ (fun ins member => width_f0 (code ins member)) 0 j inside, Nat.zero_add]
 
 /-- **`ENTRY-AGREE-F0`.** -/
 theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique : UniqueIds) : EntryAgreeF0 := by
@@ -97,7 +95,7 @@ theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique 
   obtain ⟨linked, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, stopEq, info', infoAt', readyFi, moduleAt'⟩ := LiftMixed.real_linked_lift setting gAt
   rw [gid] at infoAt'
-  obtain rfl : info' = info := Option.some.inj (infoAt'.symm.trans infoAt)
+  obtain rfl : info = info' := Option.some.inj (infoAt.symm.trans infoAt')
   obtain rfl : linked.input.m = mod := Option.some.inj (moduleAt'.symm.trans modAt)
   have shape := facts runtime core real lifted folded setting allowed g linked
   obtain ⟨argsLen, argsWidth, regsEmpty⟩ := shape.setup entry initialized params args before scheduled total
