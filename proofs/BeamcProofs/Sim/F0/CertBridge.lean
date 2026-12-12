@@ -1054,9 +1054,88 @@ theorem ty_of_ok {f : ssa.SsaFunction} {id : ssa.ValId} {o : Option ssa.ValType}
     subst h'
     rw [← hcv, List.getElem?_eq_none (by omega)]
 
+theorem bne_u8 {p q : U8} : (p != q) = true ↔ p.val ≠ q.val := by
+  rw [bne_iff_ne, ne_eq, UScalar.eq_equiv]
+
+theorem no_reg_val : (mach_verify.cert.NO_REG).val = 255 := by
+  simp [mach_verify.cert.NO_REG, core.num.U8.MAX, U8.rMax]
+
 theorem loc_ok_ok (ar : ArchRel x.a arch) {l : RVLoc} {b : Bool}
     (h : mach_verify.cert.loc_ok x l = .ok b) : b = locOkB (absFx x arch) (vlocAbs l) := by
-  sorry
+  cases l with
+  | Imm w =>
+    simp only [mach_verify.cert.loc_ok] at h
+    exact (Result.ok_injective h).symm
+  | Slot off =>
+    simp only [mach_verify.cert.loc_ok] at h
+    obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hov : o.val = off.val := by rw [lift_ok ho]; exact U32.cast_U64_val_eq off
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hiv := urem8 hi
+    show b = (decide (off.val % 8 = 0) && slotInB x.frame.val x.save.val off.val)
+    split at h
+    · rename_i hz
+      have hz' : i.val = 0 := by have := (UScalar.eq_equiv _ _).mp hz; simpa using this
+      have hs := slot_in_ok h
+      rw [hs, hov]
+      have : off.val % 8 = 0 := by omega
+      simp [this]
+    · rename_i hz
+      have hz' : i.val ≠ 0 := fun q => hz ((UScalar.eq_equiv _ _).mpr (by simpa using q))
+      have e := (Result.ok_injective h).symm
+      rw [e]
+      have : off.val % 8 ≠ 0 := by omega
+      simp [this]
+  | Reg r =>
+    simp only [mach_verify.cert.loc_ok] at h
+    show b = !pinnedB arch r.val
+    unfold pinnedB
+    have hsp := ar.sp; have hctx := ar.ctx; have hheap := ar.heap
+    split at h
+    · rename_i n1
+      have n1' : r.val ≠ arch.spReg := by rw [← hsp]; exact bne_u8.mp n1
+      split at h
+      · rename_i n2
+        have n2' : r.val ≠ arch.ctxReg := by rw [← hctx]; exact bne_u8.mp n2
+        split at h
+        · rename_i n3
+          have n3' : r.val ≠ arch.heapReg := by rw [← hheap]; exact bne_u8.mp n3
+          split at h
+          · rename_i e4
+            have e4' : x.a.ra.val = 255 := by rw [e4]; exact no_reg_val
+            have e := (Result.ok_injective h).symm
+            rw [e]
+            rcases ar.ra with ⟨_, hra⟩ | ⟨hne, _⟩
+            · simp [n1', n2', n3', hra]
+            · exact absurd e4' hne
+          · rename_i e4
+            have e4' : x.a.ra.val ≠ 255 := fun q => e4 (UScalar.eq_of_val_eq (by rw [q, no_reg_val]))
+            have e := (Result.ok_injective h).symm
+            rw [e]
+            rcases ar.ra with ⟨hra255, _⟩ | ⟨_, hra⟩
+            · exact absurd hra255 e4'
+            · rw [hra]
+              apply Bool.eq_iff_iff.mpr
+              rw [bne_u8]
+              simp only [Bool.not_eq_true', decide_eq_false_iff_not, not_or, Option.some.injEq]
+              constructor
+              · intro q; exact ⟨n1', n2', n3', fun q' => q q'⟩
+              · intro q q'; exact q.2.2.2 q'
+        · rename_i n3
+          have n3' : r.val = arch.heapReg := by
+            rw [← hheap]; by_contra c; exact n3 (bne_u8.mpr c)
+          have e := (Result.ok_injective h).symm
+          rw [e]; simp [n3']
+      · rename_i n2
+        have n2' : r.val = arch.ctxReg := by
+          rw [← hctx]; by_contra c; exact n2 (bne_u8.mpr c)
+        have e := (Result.ok_injective h).symm
+        rw [e]; simp [n2']
+    · rename_i n1
+      have n1' : r.val = arch.spReg := by
+        rw [← hsp]; by_contra c; exact n1 (bne_u8.mpr c)
+      have e := (Result.ok_injective h).symm
+      rw [e]; simp [n1']
 
 theorem rt_align_ok (ar : ArchRel x.a arch) {n : U32} (h : mach_verify.cert.rt_align x.a = .ok n) :
     n.val = (absFx x arch).rtAlign := by
