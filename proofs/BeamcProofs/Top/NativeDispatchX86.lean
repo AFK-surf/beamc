@@ -140,20 +140,20 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
         ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)))
     (sites : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
-      ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
+      ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → inv ms → Guard Arch.x86 mabi prog tbl ms →
       tbl.calleeAt prog ms.func ms.m.pc ≠ none →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
-    (pending : ms.proc.pendingExit = none)
+    (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   by_cases hc : tbl.calleeAt prog ms.func ms.m.pc = none
-  case neg => exact sites running pending rel top facts hinv guard hc
+  case neg => exact sites running pending hw rel top facts hinv guard hc
   obtain ⟨tr, ms', edge⟩ := guard.2.2.2 running hc runtime
   have opAt : ∀ {ops : List mach.MachOp} {op}, prog.funcs[ms.func]? = some ops →
       ops[ms.m.pc]? = some op → prog.opAt ms.func ms.m.pc = some op := by
@@ -162,14 +162,14 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
   | localOp _ fn mstep _ =>
     obtain ⟨op, hop⟩ := mstep.op_at
     have nl' : ∀ l, op ≠ .Label l := fun l h => nl l (opAt fn (h ▸ hop))
-    exact localOp_plan quiet pcOf running pending rel top facts guard fn
+    exact localOp_plan quiet pcOf running pending hw rel top facts guard fn
       (F.layout _ _ fn) P allStart hop nl' mstep (D.step fn mstep) (F.plain _ _ _ _ fn mstep (fun l h => nl l (opAt fn h)))
       (moves_of F.movesEnc F.movesJump fn mstep (fun l h => nl l (opAt fn h)))
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc _ hop hth inb room _ =>
     obtain ⟨d, hb, tgt, zone, next⟩ := F.callAt _ _ _ _ hop hth
     rw [← rel.match_.1] at hb tgt zone next
-    exact callFuncGen_plan quiet pcOf running pending rel top facts allStart hop hth inb
+    exact callFuncGen_plan quiet pcOf running pending hw rel top facts allStart hop hth inb
       (by simpa [Arch.x86] using room) (D.callFunc _ _ _ _ hop)
       (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callFunc _ _ _ _ hop)
       (D.entry _) hb tgt zone next
@@ -177,20 +177,20 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     obtain ⟨hr16, bs, hb, hd, zone, next⟩ := F.callIndAt _ _ _ _ hop
     obtain ⟨de, xentry, xentryT, ezone⟩ := F.funcEntry _ _ hfun
     rw [← rel.match_.1] at hb zone next
-    exact callIndGen_plan quiet pcOf running pending rel top facts allStart hop hr16 hfun inb
+    exact callIndGen_plan quiet pcOf running pending hw rel top facts allStart hop hr16 hfun inb
       (by simpa [Arch.x86] using room) (D.callInd _ _ _ _ hop)
       (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callInd _ _ _ _ hop)
       (D.entry _) hb hd zone next xentry xentryT ezone
   | tailFunc _ hop hth inb _ =>
     obtain ⟨d, hb, tgt, zone⟩ := F.tailAt _ _ _ hop hth
     rw [← rel.match_.1] at hb tgt zone
-    exact tailFuncGen_plan quiet pcOf running pending rel top facts allStart hop hth inb
+    exact tailFuncGen_plan quiet pcOf running pending hw rel top facts allStart hop hth inb
       (D.tailFunc _ _ _ hop) (D.entry _) hb tgt zone
   | tailInd _ hop hfun inb _ =>
     obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
     obtain ⟨de, xentry, xentryT, ezone⟩ := F.funcEntry _ _ hfun
     rw [← rel.match_.1] at hb zone
-    exact tailIndGen_plan quiet pcOf running pending rel top hop hr16 hfun inb xentry xentryT ezone
+    exact tailIndGen_plan quiet pcOf running pending hw rel top hop hr16 hfun inb xentry xentryT ezone
       (D.tailInd _ _ _ hop) (D.entry _) (allStart _ _) facts hb hd zone
   | xretTop _ hop hx frames ra =>
     obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
@@ -206,13 +206,13 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
   | ret _ hop hfr hsp hra _ =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
     rw [← rel.match_.1] at hb notExtern noReloc noSite
-    exact retNested_plan quiet pcOf running pending rel top facts allStart hop hfr hsp hra hb
+    exact retNested_plan quiet pcOf running pending hw rel top facts allStart hop hfr hsp hra hb
       notExtern noReloc noSite
   | xret _ hop hx hfr hsp hra _ =>
     obtain ⟨hr16, bs, hb, hd, zone⟩ := F.tailIndAt _ _ _ hop
     obtain ⟨xload, xret, xzone, xoff⟩ := F.xretStub
     rw [← rel.match_.1] at hb zone
-    exact xretNested_plan quiet pcOf running pending rel top facts allStart hop hr16 hx hfr hsp hra
+    exact xretNested_plan quiet pcOf running pending hw rel top facts allStart hop hr16 hx hfr hsp hra
       hb hd zone xload xret xzone xoff
   | retTop _ hop frames ra =>
     obtain ⟨hb, notExtern, noReloc, noSite⟩ := F.retAt _ _ hop
@@ -228,7 +228,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     obtain ⟨hb, zone, next⟩ := F.enter _ _ _ hop
     have ⟨flat, up⟩ := D.enter _ _ _ hop
     rw [← rel.match_.1] at hb zone next
-    exact frameEnterGen_plan quiet pcOf running pending rel top facts hop hf0 hf
+    exact frameEnterGen_plan quiet pcOf running pending hw rel top facts hop hf0 hf
       (F.saved _) hN hsize room flat up (allStart _ _) h8 hb (frameEnterBytes_pos hf0) zone next
       (fun m' p => enterHL ms t.cpu _ m' rel top hop p)
   | frameExit _ hop hf0 post =>
@@ -236,7 +236,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     obtain ⟨hb, zone, next⟩ := F.exit _ _ _ hop
     have ⟨upHere, down⟩ := D.exit _ _ _ hop
     rw [← rel.match_.1] at hb zone next
-    exact frameExitGen_plan quiet pcOf running pending rel top facts hop hf0 hf
+    exact frameExitGen_plan quiet pcOf running pending hw rel top facts hop hf0 hf
       (F.saved _) hN hsize upHere down (allStart _ _) h8 hb (frameExitBytes_pos hf0) zone next
   | trap _ hop =>
     have hb := F.trapAt _ _ hop

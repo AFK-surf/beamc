@@ -9,7 +9,7 @@
 * `cmpTest_plan`: `CmpRI r0 0` as the encoder's compare site `test rax, rax` (`F0SiteWitness`):
   one quiet step setting the flags `cmp rax, 0` sets, in front of the plan of the next op.
 -/
-import BeamcProofs.Sim.MachToIsa.X86ColdYield
+import BeamcProofs.Sim.MachToIsa.X86RunPlan
 
 open Aeneas Aeneas.Std
 
@@ -49,7 +49,7 @@ variable {W : Type} {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X
 theorem owned_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {ops : List mach.MachOp} {own : Nat → Prop} {x : X86St} {ms : State W} {m' : MState}
     {world : W} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
-    (rel : IsaMachEvRelX86 mabi prog ms x)
+    (hw : world = ms.proc.world) (rel : IsaMachEvRelX86 mabi prog ms x)
     (fn : prog.funcs[ms.func]? = some ops)
     (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own) (owned : own ms.m.pc)
     (mstep : MachStep ops ms.m m') (top' : TopRet mabi dep prog { ms with m := m' })
@@ -63,7 +63,7 @@ theorem owned_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   rcases local_plan (tbl := tbl) (runtime := runtime) (ret := ret) (world := world) quiet pcOf
-      running pending rel fn layout owned mstep top' facts' start' zone keep heapLimit with
+      running pending hw rel fn layout owned mstep top' facts' start' zone keep heapLimit with
     h | ⟨⟨-, runs | ⟨w, returned, -⟩ | ⟨faulted, -⟩⟩, -⟩
   · exact h
   · exact absurd (runs.2.2.1.match_.1.symm.trans rel.match_.1) moves

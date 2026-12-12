@@ -2,7 +2,6 @@ import BeamcProofs.Sim.MachToIsa.X86SitePlan
 import BeamcProofs.Sim.F0.FinishMach
 import BeamcProofs.Top.NativeFrameDepth
 import BeamcProofs.Sim.MachToIsa.X86FrameIn
-import BeamcProofs.Sim.MachToIsa.X86ColdYield
 
 /-!
 # The running blocks of any program on x86-64 (`nativeMachEv`, milestone 1)
@@ -34,6 +33,10 @@ variable {W : Type} {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X
   {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat} {mabi : Abi}
   {prog : Prog} {tbl : AbiTable W} {ret : Nat} {dep : Nat → Nat → Bool}
   {start : Nat → Nat → Bool}
+
+theorem _root_.BeamcProofs.Sim.Far.symm {a b : BitVec 64} (h : Far a b) : Far b a := by
+  unfold Far at *
+  bv_omega
 
 /-- `TopRet` after a step that keeps SP and the depth (the memory may change: `TopRet` keeps the
 boot SP only). -/
@@ -71,6 +74,7 @@ ops, `Jmp`, `Jcc`), given the successor's depth and that its address moves. -/
 theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {ops : List mach.MachOp} {op : mach.MachOp}
     {m' : MState} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (guard : Guard Arch.x86 mabi prog tbl ms)
@@ -91,7 +95,7 @@ theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   have top' : TopRet mabi dep prog { ms with m := m' } := top.keepSp (keep 4 (.inl rfl)) depth
   have facts' : TopFacts dep prog { ms with m := m' } :=
     facts.keep mstep.env_eq (keep 4 (.inl rfl)) depth
-  exact owned_plan (tbl := tbl) quiet pcOf running pending rel fn layout trivial mstep top'
+  exact owned_plan (tbl := tbl) quiet pcOf running pending hw rel fn layout trivial mstep top'
     facts' (allStart _ _) zone keep (heapLimit_of_guard guard fn hop nl mstep) moves
 
 /-- **A local straight op starts a block whose exit is the next op's block**, for any program:
@@ -100,6 +104,7 @@ the layout gives the bytes, `LocalPlain` the zone, `PinnedSafe` the pinned regis
 theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {ops : List mach.MachOp} {op : mach.MachOp}
     {m' : MState} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (guard : Guard Arch.x86 mabi prog tbl ms)
@@ -116,7 +121,7 @@ theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   have hopAt : prog.opAt ms.func ms.m.pc = some op := by
     simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact hop
-  exact localOp_plan quiet pcOf running pending rel top facts guard fn layout P allStart hop nl
+  exact localOp_plan quiet pcOf running pending hw rel top facts guard fn layout P allStart hop nl
     mstep (by rw [next]; exact D.next ms.func ms.m.pc op hopAt keeping) zone (by rw [next]; exact moves)
 
 /-- **`FrameEnter frame` (nonzero, with its saved CSRs)** starts a block whose exit is the next
@@ -126,6 +131,7 @@ goes up where the depth table says so. `hl`: the pushes leave the `ctx` heap-lim
 theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {frame : Std.U32} {mask : Nat}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (hop : prog.opAt ms.func ms.m.pc = some (.FrameEnter frame)) (hf0 : frame.val ≠ 0)
@@ -191,7 +197,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     rw [hsub]
     omega
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m', entered := true } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext, hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
   · refine ⟨n, ⟨u, world⟩, ?_⟩
@@ -217,6 +223,7 @@ goes down where the depth table says so. Memory is untouched; `rsp`/`r13`/`r15` 
 theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {frame : Std.U32} {mask : Nat}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (facts : TopFacts dep prog ms)
     (hop : prog.opAt ms.func ms.m.pc = some (.FrameExit frame)) (hf0 : frame.val ≠ 0)
@@ -282,7 +289,7 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
       have := b.isLt
       omega
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext, hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
   · refine ⟨n, ⟨u, world⟩, ?_⟩
@@ -303,6 +310,7 @@ op, a running block of the caller with its frame up (`FrameChain`). -/
 theorem retNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {fr : MachFrame} {rest : List MachFrame}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hop : prog.opAt ms.func ms.m.pc = some .Ret) (hfr : ms.frames = fr :: rest)
@@ -383,7 +391,7 @@ theorem retNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     rw [sp2, spNat]; omega
   exact ⟨0, ⟨x, world⟩, .zero _, single_exit quiet pcOf (by unfold retBytes at hb; exact hb.lt_length)
     noSite det step (k := 1) (by omega) (RelSeg.cons edge (.nil _))
-    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _⟩⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩⟩
 
 /-- **`TailJmpInd r` to `beamc_xret` under a caller** (`xret`): `jmp r64` to the stub, its
 `mov rax, [r15 + X_REGS]` and its `ret` to the caller's next op (as `retNested_plan`, `rax`
@@ -392,6 +400,7 @@ theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     {t : EventState X86St W} {ms : State W} {fr : MachFrame} {rest : List MachFrame}
     {r : Std.U8} {bs : List Std.U8}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r)) (hr16 : r.val < 16)
@@ -501,10 +510,10 @@ theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     · show (m'.regs 4).toNat ≤ ms.stackTop.toNat
       rw [sp2, spNat]; omega
     · have h := rel.sep
-      have hw : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := by
+      have hwc : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := by
         simp only [ctxWord, ms2, m', m0, retMState, MState.set]
       unfold Separated at h ⊢
-      rw [hw]
+      rw [hwc]
       refine ⟨?_, h.2.1, h.2.2⟩
       show (m'.regs 13).toNat ≤ _
       rw [m'regs, if_neg (by decide), if_neg (by decide)]; exact h.1
@@ -532,13 +541,14 @@ theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (Block := X86Block code mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
 
 /-- **`TailJmpFunc g` to a function** (not a thunk): one `jmp rel32` to op 0 of `g`, the frame down
 (`FrameDepth.tailFunc`); the callee runs in the same activation (same frames, same entry SP). -/
 theorem tailFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {g : Std.U32} {de : BitVec 32}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpFunc g)) (thunk : tbl.thunkOf g.val = none)
@@ -589,7 +599,7 @@ theorem tailFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
     (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (Block := X86Block code mabi prog ret dep start)
     (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', allStart _ _⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', allStart _ _, hw⟩⟩
 
 /-- The Mach state after a call: the return address `ra` pushed below SP, op 0 with constants
 `env` (x86-64: no register clobbered). -/
@@ -602,6 +612,7 @@ entry SP is the callee's (`FrameChain`: 8 below the caller's body SP, calls run 
 theorem callFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {g : Std.U32} {n : Std.U32} {d : BitVec 32}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hop : prog.opAt ms.func ms.m.pc = some (.CallFunc g n)) (thunk : tbl.thunkOf g.val = none)
@@ -674,9 +685,9 @@ theorem callFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
     · show (m'.regs 4).toNat ≤ ms.stackTop.toNat
       rw [sp', sp8]; omega
     · have h := rel.sep
-      have hw : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := hl
+      have hwc : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := hl
       unfold Separated at h ⊢
-      rw [hw]
+      rw [hwc]
       refine ⟨?_, h.2.1, h.2.2⟩
       show (m'.regs 13).toNat ≤ _
       simp only [m', callMState]; rw [Function.update_of_ne (by decide)]; exact h.1
@@ -707,7 +718,7 @@ theorem callFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
     (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (Block := X86Block code mabi prog ret dep start)
     (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
 
 /-- **`CallInd r` to a function** (`funcAt` of the register): `call r64` to the function value's
 x-entry, whose `jmp rel32` enters op 0; otherwise as `callFuncGen_plan`. -/
@@ -715,6 +726,7 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     {t : EventState X86St W} {ms : State W} {r : Std.U8} {n : Std.U32} {f : Nat} {bs : List Std.U8}
     {de : BitVec 32}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hop : prog.opAt ms.func ms.m.pc = some (.CallInd r n)) (hr16 : r.val < 16)
@@ -802,9 +814,9 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     · show (m'.regs 4).toNat ≤ ms.stackTop.toNat
       rw [sp', sp8]; omega
     · have h := rel.sep
-      have hw : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := hl
+      have hwc : ctxWord mabi ms2 .heapLimit = ctxWord mabi ms .heapLimit := hl
       unfold Separated at h ⊢
-      rw [hw]
+      rw [hwc]
       refine ⟨?_, h.2.1, h.2.2⟩
       show (m'.regs 13).toNat ≤ _
       simp only [m', callMState]; rw [Function.update_of_ne (by decide)]; exact h.1
@@ -835,13 +847,14 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
     (Block := X86Block code mabi prog ret dep start)
     (.succ qp₀ step₀ (.zero _)) qp₁ step₁ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel2, top2, facts2, allStart _ _, hw⟩⟩
 
 /-- **`TailJmpInd r` to a function** at any call depth (`tailInd_plan` without `frames = []`). -/
 theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {t : EventState X86St W} {ms : State W} {r : Std.U8} {f : Nat} {bs : List Std.U8}
     {de : BitVec 32}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu)
     (top : TopRet mabi dep prog ms) (hop : prog.opAt ms.func ms.m.pc = some (.TailJmpInd r))
     (hr16 : r.val < 16) (hfun : prog.funcAt (ms.m.regs r.val) = some f)
@@ -910,7 +923,7 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (Block := X86Block code mabi prog ret dep start)
     (.succ qp₀ step₀ (.zero _)) qp₁ step₁ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', start0, hw⟩⟩
 
 
 end BeamcProofs.Top

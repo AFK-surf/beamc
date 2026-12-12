@@ -96,7 +96,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
   refine ⟨n, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
   obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
-  · obtain ⟨tr, s', rs, erased, -, hpc, regs'⟩ := returns out v stepped
+  · obtain ⟨tr, s', rs, erased, hvw, hpc, regs'⟩ := returns out v stepped
     have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms tr s' :=
       MachEvStep.rtCall running hc csok rs
     have rs0 := rs
@@ -116,7 +116,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
         obtain ⟨hpc', hfunc, hframes, hent, hsp⟩ := hres
         have sp' : s'.m.regs 4 = ms.m.regs 4 := hsp
         refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨hpc, regs'⟩, ctx', ?_, ?_, hsep rel.sep⟩, ?_, ?_,
-          allStart _ _⟩⟩
+          allStart _ _, hvw⟩⟩
         · show s'.stackLo.toNat ≤ (s'.m.regs 4).toNat
           rw [sp', hlo]; exact rel.stackLo
         · show (s'.m.regs 4).toNat ≤ s'.stackTop.toNat
@@ -141,7 +141,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
         rw [hframes, hd0] at hsp0
         simp only [Bool.false_eq_true, ↓reduceIte, actSp] at hsp0
         refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨hpc, regs'⟩, ctx', ?_, ?_, hsep rel.sep⟩, top'', ?_,
-          allStart _ _⟩⟩
+          allStart _ _, hvw⟩⟩
         · show s'.stackLo.toNat ≤ (s'.m.regs 4).toNat
           rw [hsp0]; omega
         · show (s'.m.regs 4).toNat ≤ s'.stackTop.toNat

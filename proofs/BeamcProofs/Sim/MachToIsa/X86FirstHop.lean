@@ -280,7 +280,7 @@ def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
   owed = [] ∧
   ((ms.outcome = .running ∧ ms.proc.pendingExit = none ∧
       IsaMachEvRelX86 mabi prog ms t.cpu ∧ TopRet mabi dep prog ms ∧ TopFacts dep prog ms ∧
-      start ms.func ms.m.pc = true) ∨
+      start ms.func ms.m.pc = true ∧ t.world = ms.proc.world) ∨
    (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
       t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
    (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]))
@@ -472,7 +472,7 @@ the native state is already a block start of the op's result. -/
 theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     {ops : List mach.MachOp} {own : Nat → Prop} {x : X86St} {ms : State W} {m' : MState}
     {world : W} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
-    (rel : IsaMachEvRelX86 mabi prog ms x)
+    (hw : world = ms.proc.world) (rel : IsaMachEvRelX86 mabi prog ms x)
     (fn : prog.funcs[ms.func]? = some ops)
     (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own) (owned : own ms.m.pc)
     (mstep : MachStep ops ms.m m') (top' : TopRet mabi dep prog { ms with m := m' })
@@ -489,7 +489,7 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
   obtain ⟨y, run, matched, edge⟩ := x86_local_machEv (arch := Arch.x86) (abi := mabi)
     (tbl := tbl) (runtime := runtime) running fn layout owned rel.match_ mstep heapLimit
   have block : X86Block code mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
-    ⟨rfl, Or.inl ⟨running, pending, rel.keep matched keep heapLimit, top', facts', start'⟩⟩
+    ⟨rfl, Or.inl ⟨running, pending, rel.keep matched keep heapLimit, top', facts', start', hw⟩⟩
   rcases quiet_of_runWithin quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
   · exact Or.inr ⟨block, edge⟩
   · exact Or.inl ⟨n, ⟨u, world⟩, exit_of_quiet (runtime := runtime)
@@ -579,6 +579,7 @@ target must not lie inside the `jle`'s own bytes (`away`). -/
 theorem reds_plan (quiet : CodeQuietX86 code abi)
     {ops : List mach.MachOp} {own : Nat → Prop} {x t : X86St} {ms : State W} {world : W}
     {imm l c taken} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
+    (hw : world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms x)
     (fn : prog.funcs[ms.func]? = some ops)
     (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own)
@@ -703,7 +704,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
         (by rcases m₂eq with rfl | rfl <;>
           simp [ms₁, MState.goto, MState.adv, MState.alu, MState.setFlags, MState.set])
         (depth _ (by rcases m₂pc with h | h; exact Or.inr ⟨k, hk, h⟩; exact Or.inl h)),
-      startAt _ (by rcases m₂pc with h | h; exact Or.inr ⟨k, hk, h⟩; exact Or.inl h)⟩⟩
+      startAt _ (by rcases m₂pc with h | h; exact Or.inr ⟨k, hk, h⟩; exact Or.inl h), hw⟩⟩
   have path : RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) ms 2 [] { ms₁ with m := m₂ } :=
     RelSeg.cons edge₁ (RelSeg.cons edge₂ (.nil _))
   exact ⟨0, ⟨x, world⟩, .zero _,
@@ -715,8 +716,8 @@ and an exit. -/
 def RunningPlan (inv : State W → Prop) : Prop :=
   ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
     ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
-    TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true → inv ms →
-    Guard Arch.x86 mabi prog tbl ms →
+    TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
+    t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u
 
@@ -738,8 +739,8 @@ def x86Cover (inv : State W → Prop)
   Block t ms owed := X86Block code mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
     rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨faulted, ud2⟩⟩, hinv⟩ guarded
-    · obtain ⟨outcome, pending, related, top, facts, starts⟩ := runs
-      obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hinv guarded
+    · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
+      obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
         (returned_exit land pcOf noSite (landOk guarded).1 (landOk guarded).2 returned pending atRet rax mem).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
