@@ -8,12 +8,10 @@
 //! (`reflected_fun_ids_for_low`). The test below checks this byte for byte against
 //! `compile_program_certified`.
 //!
-//! There are two differences from the certified build, and both are why its numbers are a
-//! counterfactual upper bound rather than what the certified build accepts:
-//! - a function the certified `lower_rt` rejects is lowered in production mode, so the rest of
-//!   the program can still be selected and encoded. It stays rejected at that stage and at every
-//!   later stage;
-//! - `verify_encoded` is run on the result, although the certified build does not call it today.
+//! There is one difference from the certified build, and it is why its numbers are a
+//! counterfactual upper bound rather than what the certified build accepts: a function the
+//! certified `lower_rt` rejects is lowered in production mode, so the rest of the program can
+//! still be selected and encoded. It stays rejected at that stage and at every later stage.
 //!
 //! The selection stage is the certified build's own gate: `linear_check_certified` per function
 //! (`check_program_strict`), so a function is accepted only on `check_func_cert`'s verdict.
@@ -287,29 +285,20 @@ pub fn census(
     }
     let selection_s = select_s + t2.elapsed().as_secs_f64();
 
-    // Encoding and `verify_encoded`: one verdict for the whole program.
+    // Encoding and validation, then the reflection table: one verdict each for the whole
+    // program, from the certified build's own tail (`beamc_core::finish_certified`).
     let t3 = std::time::Instant::now();
-    let enc = match encode::encode_program_witness(&mprog, target) {
-        Ok((out, wit)) => match encode::verify::verify_encoded_coverage(&mprog, &out, &wit) {
-            Ok(_) => Verdict::Accept,
-            Err(e) => Verdict::Reject(format!("verify_encoded: {}", class(&e.message))),
-        },
-        Err(e) => Verdict::Reject(format!("encode: {}", class(&e.message))),
-    };
-    // The production ends' object (`encode_program` + `module_reflection::attach`, as
-    // `ProductionEnds::finish`): `attach` is the reflection stage's verdict.
-    let (object, refl) = match encode::encode_program(&mprog, target) {
-        Ok(mut program) => match module_reflection::attach(&mut program, reflection) {
-            Ok(()) => (Some(program), Verdict::Accept),
-            Err(e) => (
-                None,
-                Verdict::Reject(format!("attach: {}", class(&e.message))),
-            ),
-        },
-        Err(e) => (
+    let (enc, object, refl) = match beamc_core::finish_certified(&mprog, target, reflection) {
+        Ok(program) => (Verdict::Accept, Some(program), Verdict::Accept),
+        Err(e) if e.stage == "module reflection" => (
+            Verdict::Accept,
             None,
-            Verdict::Reject(format!("encode: {}", class(&e.message))),
+            Verdict::Reject(format!("attach: {}", class(&e.message))),
         ),
+        Err(e) => {
+            let why = format!("{}: {}", e.stage, class(&e.message));
+            (Verdict::Reject(why.clone()), None, Verdict::Reject(why))
+        }
     };
     let encode_s = t3.elapsed().as_secs_f64();
 
