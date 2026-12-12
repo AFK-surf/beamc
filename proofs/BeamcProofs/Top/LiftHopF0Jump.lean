@@ -33,7 +33,7 @@ def JumpPlacedF0 : Prop :=
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (ins : beamc_core.beam.BeamInstr),
-    Setting runtime core real lifted folded → F0Only real →
+    Setting runtime core real lifted folded → F0Only real → F0NoFallthrough real →
     (site : LiftMixed.FramePlacement core s.frame t.frame) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
     ins.opcode.val ∈ [1, 3, 153] →
@@ -44,7 +44,7 @@ def JumpPlacedF0 : Prop :=
 /-- **`FamilySitesF0 .jump`.** -/
 theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : JumpPlacedF0) :
     FamilySitesF0 .jump := by
-  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ noFall
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
       empty entryAgree s t reached agree with placedSite | label
@@ -56,7 +56,7 @@ theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : J
         ⟨_, _, _, _, _, _, _, _, hl⟩
     · obtain ⟨rfl, -⟩ := List.cons.inj hl
       obtain rfl := sourceImage_jump image
-      exact sites runtime core real lifted folded s t ins setting allowed site code op fetched agree
+      exact sites runtime core real lifted folded s t ins setting allowed noFall site code op fetched agree
     all_goals
       obtain ⟨rfl, -⟩ := List.cons.inj hl
       simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at image
@@ -107,7 +107,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
 theorem vacuous_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) {fam : Family}
     (notJump : fam ≠ .jump) (notTry : fam ≠ .try) (notCall : fam ≠ .call) (notArith : fam ≠ .arith) :
     FamilySitesF0 fam := by
-  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ _
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases f0_instruction_family placedOrLabel placed bridge pending setting allowed noHandlers uncaught
       empty entryAgree reached agree fetched with h | h | h | h <;> rw [family] at h <;> contradiction

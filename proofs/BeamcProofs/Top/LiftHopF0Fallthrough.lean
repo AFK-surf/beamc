@@ -1,6 +1,8 @@
 import BeamcProofs.Top.LiftHopF0BootEntry
 import BeamcProofs.Sim.BeamToSsa.LiftEdgeLandings
 import BeamcProofs.Sim.BeamToSsa.LiftClosedRows
+import BeamcProofs.Sim.BeamToSsa.LiftEdgeProduction
+import BeamcProofs.Sim.BeamToSsa.LiftSplitLabels
 
 /-! **The fall-through jump at the end of an open block (Front C, `JUMP-PLACED-F0`,
 `LIFT-EDGE-PLACEMENT`).** A placement standing on the end of its block (`bytecode = bend`) is at the
@@ -14,43 +16,64 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok add1_ok)
 
-/-- A block of `split_blocks` ends at the function end or at a label. -/
+/-- A block of `split_blocks` ends at a label inside the function, except the last block, which ends
+at the function end. -/
 def EndsAtLabels (code : alloc.vec.Vec beam.BeamInstr) (info : ssa.program.FuncInfo)
     (ends : alloc.vec.Vec Usize) : Prop :=
   ∀ (k : Nat) (p : Usize), ends.val[k]? = some p →
-    p.val = info.end.val ∨ opAt code p.val = some beam.opcodes.OP_LABEL
+    (k + 1 = ends.val.length ∧ p.val = info.end.val) ∨
+      (opAt code p.val = some beam.opcodes.OP_LABEL ∧ p.val < info.end.val)
 
 /-- Block starts lie at or after the function start. -/
 def StartsAfter (info : ssa.program.FuncInfo) (starts : alloc.vec.Vec Usize) : Prop :=
   ∀ (k : Nat) (p : Usize), starts.val[k]? = some p → info.start.val ≤ p.val
 
+private theorem sub1_ok (k k1 : Usize) (h : k - 1#usize = ok k1) : k1.val = k.val - 1 := by
+  have := UScalar.sub_equiv k 1#usize
+  rw [h] at this; simp at this; omega
+
+/-- Each block starts before it ends. -/
+def StartsBeforeEnds (starts ends : alloc.vec.Vec Usize) : Prop :=
+  ∀ (k : Nat) (p q : Usize), starts.val[k]? = some p → ends.val[k]? = some q → p.val < q.val
+
 theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : self.bend.val = [])
     (emptyStarts : self.bstart.val = [])
     (run : FnLift.split_blocks self input = ok (.Ok (), after)) :
-    EndsAtLabels input.m.code self.fi after.bend ∧ StartsAfter self.fi after.bstart := by
+    EndsAtLabels input.m.code self.fi after.bend ∧ StartsAfter self.fi after.bstart ∧
+      after.bstart.val.length = after.bend.val.length ∧ StartsBeforeEnds after.bstart after.bend := by
   unfold FnLift.split_blocks at run
   obtain ⟨⟨status, starts, ends, marks⟩, loopRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨statusOk, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   subst statusOk
   unfold FnLift.split_blocks_loop at loopRun
   let Inv (state : alloc.vec.Vec Usize × alloc.vec.Vec Usize × alloc.vec.Vec U32 × Usize) : Prop :=
-    EndsAtLabels input.m.code self.fi state.2.1 ∧ StartsAfter self.fi state.1 ∧ self.fi.start.val ≤ state.2.2.2.val
+    EndsAtLabels input.m.code self.fi state.2.1 ∧ StartsAfter self.fi state.1 ∧
+      self.fi.start.val ≤ state.2.2.2.val ∧ state.1.val.length = state.2.1.val.length ∧
+      (∀ (k : Nat) (p : Usize), state.1.val[k]? = some p → p.val < state.2.2.2.val) ∧
+      StartsBeforeEnds state.1 state.2.1
   let Goal (o : core.result.Result Unit beamc_core.CompileError × alloc.vec.Vec Usize × alloc.vec.Vec Usize ×
       alloc.vec.Vec U32) : Prop :=
-    o.1 = .Ok () → EndsAtLabels input.m.code self.fi o.2.2.1 ∧ StartsAfter self.fi o.2.1
+    o.1 = .Ok () → EndsAtLabels input.m.code self.fi o.2.2.1 ∧ StartsAfter self.fi o.2.1 ∧
+      o.2.1.val.length = o.2.2.1.val.length ∧ StartsBeforeEnds o.2.1 o.2.2.1
   have result := BeamcProofs.Opt.Escape.loop_success _ Inv Goal ?step ?finish _ _ ?initial loopRun
   · exact result rfl
   case initial =>
-    refine ⟨fun k p found => by simp [empty] at found, fun k p found => by simp [emptyStarts] at found, ?_⟩
-    exact le_refl _
+    refine ⟨fun k p found => by simp [empty] at found, fun k p found => by simp [emptyStarts] at found,
+      le_refl _, by simp [empty, emptyStarts], fun k p found => by simp [emptyStarts] at found,
+      fun k p q found => by simp [emptyStarts] at found⟩
   case step =>
-    rintro ⟨cur, ends1, labels1, i⟩ next ⟨held, startsHeld, low⟩ step
+    rintro ⟨cur, ends1, labels1, i⟩ next ⟨held, startsHeld, low, sameLen, below, ordered⟩ step
     change EndsAtLabels input.m.code self.fi ends1 at held
     change StartsAfter self.fi cur at startsHeld
     change self.fi.start.val ≤ i.val at low
+    change cur.val.length = ends1.val.length at sameLen
+    change ∀ (k : Nat) (p : Usize), cur.val[k]? = some p → p.val < i.val at below
+    change StartsBeforeEnds cur ends1 at ordered
     simp only [FnLift.split_blocks_loop.body] at step
     split at step
-    · obtain ⟨bi, biAt, step⟩ := (bind_eq_ok _ _ _).mp step
+    · rename_i inside
+      have insideVal : i.val < self.fi.end.val := by scalar_tac
+      obtain ⟨bi, biAt, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨biInside, biEq⟩ := vidx_ok _ _ _ biAt
       have opHere : opAt input.m.code i.val = some bi.opcode := by
         simp [opAt, List.getElem?_eq_getElem biInside, biEq]
@@ -67,6 +90,8 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
         obtain ⟨ends3, pushEnd, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain ⟨i', advance, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        simp only [alloc.vec.Vec.is_empty] at emptyRun
+        obtain rfl := Result.ok_injective emptyRun
         have endsEq := BeamcProofs.Ssa.push_ok _ _ _ pushEnd
         have startsEq := BeamcProofs.Ssa.push_ok _ _ _ pushStart
         have nextIndex := add1_ok _ _ advance
@@ -84,37 +109,105 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
             rw [this] at found
             obtain rfl := Option.some.inj found
             exact low
-        refine ⟨?_, startsNext, by simp only; omega⟩
-        have mid : EndsAtLabels input.m.code self.fi ends2 := by
+        -- every block before the new one now ends at this label
+        have mid : ends2.val.length = ends1.val.length ∧ (∀ (k : Nat) (p : Usize), ends2.val[k]? = some p →
+            opAt input.m.code p.val = some beam.opcodes.OP_LABEL ∧ p.val < self.fi.end.val) ∧
+            ∀ (k : Nat) (q : Usize), ends2.val[k]? = some q → ends1.val[k]? = some q ∨ q.val = i.val := by
           split at pairRun
-          · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective pairRun)
-            exact held
-          · obtain ⟨last, lastRun, pairRun⟩ := (bind_eq_ok _ _ _).mp pairRun
+          · rename_i isEmpty
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective pairRun)
+            have curEmpty : cur.val.length = 0 := by simpa [alloc.vec.Vec.length] using isEmpty
+            refine ⟨rfl, fun k p found => ?_, fun k q found => .inl found⟩
+            have := (List.getElem?_eq_some_iff.mp found).1
+            omega
+          · rename_i nonEmpty
+            have curPos : cur.val.length ≠ 0 := by simpa [alloc.vec.Vec.length] using nonEmpty
+            obtain ⟨last, lastRun, pairRun⟩ := (bind_eq_ok _ _ _).mp pairRun
             obtain ⟨⟨_, back1⟩, back1Run, pairRun⟩ := (bind_eq_ok _ _ _).mp pairRun
             obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ back1Run
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective pairRun)
-            intro k p found
+            have lastVal : last.val = ends1.val.length - 1 := by
+              have := sub1_ok _ _ lastRun
+              simpa [alloc.vec.Vec.len_val, alloc.vec.Vec.length] using this
+            refine ⟨by simp [alloc.vec.Vec.set_val_eq], fun k p found => ?_, fun k q found => ?_⟩
+            rotate_left
+            · rw [alloc.vec.Vec.set_val_eq, List.getElem?_set] at found
+              split at found
+              · exact .inr (by rw [Option.some.inj found])
+              · exact .inl found
             rw [alloc.vec.Vec.set_val_eq, List.getElem?_set] at found
             split at found
             · obtain rfl := Option.some.inj found
-              right
-              rw [opHere, isLabel]
-            · exact held k p found
-        intro k p found
-        change ends3.val[k]? = some p at found
-        rw [endsEq] at found
-        by_cases before : k < ends2.val.length
-        · rw [List.getElem?_append_left before] at found
-          exact mid k p found
-        · rw [List.getElem?_append_right (by omega)] at found
-          have : k - ends2.val.length = 0 := by
-            have := (List.getElem?_eq_some_iff.mp found).1
-            simp at this
+              exact ⟨by rw [opHere, isLabel], insideVal⟩
+            · rename_i other
+              have kIn := (List.getElem?_eq_some_iff.mp found).1
+              rcases held k p found with ⟨isLast, -⟩ | labelled
+              · exfalso
+                apply other
+                first | omega | exact ⟨by omega, by omega⟩
+              · exact labelled
+        obtain ⟨midLength, midLabels, midOrig⟩ := mid
+        refine ⟨?_, startsNext, by simp only; omega, ?_, ?_, ?_⟩
+        · intro k p found
+          change ends3.val[k]? = some p at found
+          rw [endsEq] at found
+          by_cases before : k < ends2.val.length
+          · rw [List.getElem?_append_left before] at found
+            exact .inr (midLabels k p found)
+          · rw [List.getElem?_append_right (by omega)] at found
+            have : k - ends2.val.length = 0 := by
+              have := (List.getElem?_eq_some_iff.mp found).1
+              simp at this
+              omega
+            rw [this] at found
+            obtain rfl := Option.some.inj found
+            left
+            refine ⟨?_, rfl⟩
+            rw [endsEq]
+            simp
             omega
-          rw [this] at found
-          obtain rfl := Option.some.inj found
-          left
-          rfl
+        · change starts3.val.length = ends3.val.length
+          rw [startsEq, endsEq]
+          simp
+          omega
+        · intro k p found
+          change starts3.val[k]? = some p at found
+          change p.val < i'.val
+          rw [startsEq] at found
+          by_cases before : k < cur.val.length
+          · rw [List.getElem?_append_left before] at found
+            have := below k p found
+            omega
+          · rw [List.getElem?_append_right (by omega)] at found
+            have : k - cur.val.length = 0 := by
+              have := (List.getElem?_eq_some_iff.mp found).1
+              simp at this
+              omega
+            rw [this] at found
+            obtain rfl := Option.some.inj found
+            omega
+        · intro k p q hp hq
+          rw [startsEq] at hp
+          rw [endsEq] at hq
+          by_cases before : k < cur.val.length
+          · rw [List.getElem?_append_left before] at hp
+            rw [List.getElem?_append_left (by omega)] at hq
+            rcases midOrig k q hq with old | fresh
+            · exact ordered k p q hp old
+            · have := below k p hp
+              omega
+          · rw [List.getElem?_append_right (by omega)] at hp
+            rw [List.getElem?_append_right (by omega)] at hq
+            have k0 : k - cur.val.length = 0 := by
+              have := (List.getElem?_eq_some_iff.mp hp).1
+              simp at this
+              omega
+            have k0' : k - ends2.val.length = 0 := by omega
+            rw [k0] at hp
+            rw [k0'] at hq
+            obtain rfl := Option.some.inj hp
+            obtain rfl := Option.some.inj hq
+            exact insideVal
       · obtain ⟨empty?, emptyRun, step⟩ := (bind_eq_ok _ _ _).mp step
         split at step
         · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -122,10 +215,13 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
         · obtain ⟨i', advance, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
           have nextIndex := add1_ok _ _ advance
-          exact ⟨held, startsHeld, by simp only; omega⟩
+          refine ⟨held, startsHeld, by simp only; omega, sameLen, fun k p found => ?_, ordered⟩
+          have := below k p found
+          change p.val < i'.val
+          omega
     · cases Result.ok_injective step
   case finish =>
-    rintro ⟨cur, ends1, labels1, i⟩ out ⟨held, startsHeld, low⟩ step
+    rintro ⟨cur, ends1, labels1, i⟩ out ⟨held, startsHeld, low, sameLen, -, ordered⟩ step
     change EndsAtLabels input.m.code self.fi ends1 at held
     simp only [FnLift.split_blocks_loop.body] at step
     split at step
@@ -152,7 +248,7 @@ theorem split_ends_labels {self after : FnLift} {input : LiftInput} (empty : sel
           cases Result.ok_injective step
     · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
       intro _
-      exact ⟨held, startsHeld⟩
+      exact ⟨held, startsHeld, sameLen, ordered⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Split
 
@@ -190,10 +286,11 @@ theorem LiftCfgSim.EmissionSteps.at_end {input : LiftInput} {block : Usize} {sta
 
 /-- **The block-end step.** With the block open at its end, the emitter's last body step computes the
 edge arguments to the next block and terminates the current row with the jump. -/
-theorem block_end_jump {input : LiftInput} {block : Usize} {state out : FnLift} {stop : Usize}
+theorem block_end_jump {input : LiftInput} {block : Usize} {state out : FnLift} {stop index : Usize}
     {result : core.result.Result Unit beamc_core.CompileError} {current : U32}
     (stopAt : state.bend.val[block.val]? = some stop) (active : state.cur = some current)
-    (run : FnLift.lift_block_loop2.body input.atoms input.extra input.m input.mc input.lits block state stop =
+    (past : stop.val ≤ index.val)
+    (run : FnLift.lift_block_loop2.body input.atoms input.extra input.m input.mc input.lits block state index =
       ok (.done (result, out)))
     (okay : result = .Ok ()) :
     ∃ (dest : Usize) (id : U32) (arguments : alloc.vec.Vec ssa.ValId),
@@ -208,8 +305,8 @@ theorem block_end_jump {input : LiftInput} {block : Usize} {state out : FnLift} 
   have : stop' = stop := by
     rw [stopEq]; exact Option.some.inj ((List.getElem?_eq_getElem inside).symm.trans stopAt)
   subst this
-  have notLt : ¬ stop' < stop' := fun lt => by
-    have : stop'.val < stop'.val := lt
+  have notLt : ¬ index < stop' := fun lt => by
+    have : index.val < stop'.val := lt
     omega
   have isSome : core.option.Option.is_some state.cur = true := by
     simp [core.option.Option.is_some, active]
@@ -295,7 +392,7 @@ theorem FramePlacement.stop_edge {core : ssa.SsaProgram} [ProgOf core] {s t : Fr
   subst finishEq
   rw [atEnd] at last
   obtain ⟨dest, id, arguments, destV, room, idAt, named, edge, terminated⟩ :=
-    block_end_jump stopAt site.active last rfl
+    block_end_jump stopAt site.active (le_refl _) last rfl
   obtain ⟨rowOut, closedOut, lenOut, numsOut⟩ := terminate_row terminated site.active site.prefixAt
   -- the rows after this block leave the terminated row alone
   have frame := site.lifted.emitsIn_frame site.emission
@@ -385,20 +482,18 @@ theorem FramePlacement.stop_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : F
   · simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, CoreToFullSsa.edge, finalDestRow, params,
       arity] at translated
 
-/-- **No placement on an open block end, when no instruction falls into a label.** If the instruction
-before every in-function label and before the function end is `func_info`, `return` or
-`call_ext_only` (`F0NoFallthrough`), the emitter closes each block before its end, so no placement
-stands on a block end. -/
+/-- **No placement on or past an open block end, when no instruction falls into a label.** If the
+instruction before every label is `func_info`, `return` or `call_ext_only` (`F0NoFallthrough`), the
+emitter closes each block before an inner label; and the last block, ending at the function end,
+cannot stay open there (the emitter refuses to fall off the function). -/
 theorem FramePlacement.not_at_stop {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {info : ssa.program.FuncInfo} {stop : Usize}
-    (stopAt : site.state.bend.val[site.block.val]? = some stop) (atEnd : site.bytecode = stop)
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (past : stop.val ≤ site.bytecode.val)
     (ends : LiftF0Split.EndsAtLabels site.lifted.input.m.code info site.state.bend)
-    (starts : LiftF0Split.StartsAfter info site.state.bstart)
+    (sameLen : site.state.bstart.val.length = site.state.bend.val.length)
+    (ordered : LiftF0Split.StartsBeforeEnds site.state.bstart site.state.bend)
     (labels : LiftSplitLabels.AtLabels site.lifted.input.m.code site.state.bstart)
-    (inside : stop.val ≤ info.end.val)
-    (noFall : ∀ k, info.start.val ≤ k → k + 1 ≤ info.end.val →
-      (k + 1 = info.end.val ∨
-        LiftF0Split.opAt site.lifted.input.m.code (k + 1) = some beam.opcodes.OP_LABEL) →
+    (noFall : ∀ k, LiftF0Split.opAt site.lifted.input.m.code (k + 1) = some beam.opcodes.OP_LABEL →
       ∃ ins, site.lifted.input.m.code.val[k]? = some ins ∧
         (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16)) :
     False := by
@@ -408,20 +503,17 @@ theorem FramePlacement.not_at_stop {core : ssa.SsaProgram} [ProgOf core] {s t : 
     block_start_shape started
   have open' : site.state.cur ≠ none := by rw [site.active]; exact Option.some_ne_none _
   have range := LiftHandlerEntry.open_dispatches walked open'
-  have idx := (emission_steps_index walked).1
   have startsEq : site.state.bstart = blockIn.bstart := by
     rw [(LiftEmissionEffects.emission_frame walked).starts, startShape]
   have labelHere : site.state.bstart.val[site.block.val]? = some label := by rw [startsEq]; exact labelAt
-  have low := starts _ _ labelHere
-  have idx' : label.val + 1 ≤ stop.val := by
-    have : start.2.val ≤ site.bytecode.val := idx
-    rw [startIndex, atEnd] at this
-    exact this
-  have guard : stop.val - 1 + 1 = info.end.val ∨
-      LiftF0Split.opAt site.lifted.input.m.code (stop.val - 1 + 1) = some beam.opcodes.OP_LABEL := by
-    rw [show stop.val - 1 + 1 = stop.val by omega]
-    exact ends site.block.val stop stopAt
-  obtain ⟨ins, insAt, term⟩ := noFall (stop.val - 1) (by omega) (by omega) guard
+  have labelBelow : label.val < stop.val := ordered _ _ _ labelHere stopAt
+  rcases ends site.block.val stop stopAt with ⟨isLast, -⟩ | ⟨isLabel, -⟩
+  · -- the last block cannot be open at the function end
+    have finishEq := LiftCfgSim.EmissionSteps.at_end rest stopAt past
+    subst finishEq
+    obtain ⟨dest, _, _, destV, room, _⟩ := block_end_jump stopAt site.active past last rfl
+    omega
+  obtain ⟨ins, insAt, term⟩ := noFall (stop.val - 1) (by rw [show stop.val - 1 + 1 = stop.val by omega]; exact isLabel)
   by_cases atLabel : stop.val - 1 = label.val
   · obtain ⟨ins', at', op'⟩ := labels label (List.mem_of_getElem? labelHere)
     rw [← atLabel, insAt] at at'
@@ -434,10 +526,46 @@ theorem FramePlacement.not_at_stop {core : ssa.SsaProgram} [ProgOf core] {s t : 
       ⟨UScalar.ofNatCore (stop.val - 1) hb, UScalar.ofNatCore_val_eq hb⟩
     obtain ⟨k, kv⟩ := k
     obtain ⟨ins', at', nonterm⟩ := range k (by rw [kv, startIndex]; omega)
-      (by change k.val < site.bytecode.val; rw [kv, atEnd]; omega)
+      (by change k.val < site.bytecode.val; rw [kv]; omega)
     rw [kv, insAt] at at'
     obtain rfl := Option.some.inj at'
     rcases term with h | h | h <;> (rw [h] at nonterm; revert nonterm; decide)
+
+/-- The split tables at a placement: block ends are inner labels or (last block) the function end,
+there are as many starts as ends, each block starts before it ends, and every start is a label. -/
+theorem FramePlacement.split_tables {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) :
+    ∃ info, LiftF0Split.EndsAtLabels site.lifted.input.m.code info site.state.bend ∧
+      site.state.bstart.val.length = site.state.bend.val.length ∧
+      LiftF0Split.StartsBeforeEnds site.state.bstart site.state.bend ∧
+      LiftSplitLabels.AtLabels site.lifted.input.m.code site.state.bstart := by
+  obtain ⟨info, prepared⟩ := site.lifted.prepared
+  obtain ⟨labels, split, _, splitRun, _, _, sameStarts, sameEnds, _, _⟩ := LiftF0Split.prepared_frame prepared
+  have tables := (LiftEdgeProduction.site_tables site.lifted site.emission).trans site.lifted.startTables
+  have starts : site.state.bstart = site.lifted.ready.bstart := congrArg (fun x => x.2.2.1) tables
+  have ends : site.state.bend = site.lifted.ready.bend := congrArg (fun x => x.2.2.2.1) tables
+  obtain ⟨endsAt, -, sameLen, ordered⟩ := LiftF0Split.split_ends_labels
+    (self := LiftFunction.initialState site.lifted.input info labels) rfl rfl splitRun
+  have atLabels := LiftSplitLabels.split_labels
+    (self := LiftFunction.initialState site.lifted.input info labels) rfl splitRun
+  refine ⟨info, ?_, ?_, ?_, ?_⟩
+  · rw [ends, sameEnds]; exact endsAt
+  · rw [starts, ends, sameStarts, sameEnds]; exact sameLen
+  · rw [starts, ends, sameStarts, sameEnds]; exact ordered
+  · rw [starts, sameStarts]; exact atLabels
+
+/-- Under `F0NoFallthrough`'s module form, a placement stands strictly inside its block. -/
+theorem FramePlacement.before_stop {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) {stop : Usize}
+    (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (noFall : ∀ k, LiftF0Split.opAt site.lifted.input.m.code (k + 1) = some beam.opcodes.OP_LABEL →
+      ∃ ins, site.lifted.input.m.code.val[k]? = some ins ∧
+        (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16)) :
+    site.bytecode < stop := by
+  show site.bytecode.val < stop.val
+  by_contra notBelow
+  obtain ⟨info, ends, sameLen, ordered, labels⟩ := site.split_tables
+  exact site.not_at_stop stopAt (by omega) ends sameLen ordered labels noFall
 
 /-- **Named input `EDGE-ARGS-DEFINED` (C3 ruling 12-12; real fix G4-bsmatch: `RegistersAgree`
 "mapped ⇒ defined on the source side").** At a placement, every value the lifter maps a register to
