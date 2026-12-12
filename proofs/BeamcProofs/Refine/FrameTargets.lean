@@ -42,6 +42,11 @@ def Lands (P : Nat → Prop) (m : Nat) (C : Point → Prop) : FrameOut World →
     (pu = [] ∧ LocalAt P m fr) ∨ (fr.handlers = [] ∧ fr.caught = none ∧ C fr.point ∧ ∀ c ∈ pu, ContIn P m c)
   | _ => True
 
+/-- Where a call's caller resumes: the next row, unless the call is a tail call. -/
+def modeNext (pc : Nat) : CallMode → List Nat
+  | .tail => []
+  | _ => [pc + 1]
+
 /-- The static targets of a control row. -/
 def termTargets (pc : Nat) : Term → List Nat
   | .branch t => [t]
@@ -49,7 +54,8 @@ def termTargets (pc : Nat) : Term → List Nat
   | .installHandler _ t _ => [pc + 1, t]
   | .removeTry _ | .landingPad _ | .finishCatch _ | .checkReductions _ => [pc + 1]
   | .reenterLocal t _ => [t]
-  | .callDirect .. | .callWorker .. | .callImport .. | .callClosure .. | .callApply .. => [pc + 1]
+  | .callDirect _ _ mode | .callWorker _ _ _ mode | .callImport _ _ _ mode | .callClosure _ _ mode
+  | .callApply _ _ _ mode => modeNext pc mode
   | .recvWait r _ | .recvWaitForever r => [pc + 1, r]
   | _ => []
 
@@ -108,21 +114,21 @@ theorem lands_unwind (process : Process World) (exc : Exception) {frame : Frame}
   · trivial
 
 theorem lands_enterCall {s : State World} {point : Point} {args : List FullVal} {mode : CallMode}
-    (callee : C point) (caller : LocalAt P m s.advance.frame) :
+    (callee : C point) (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
     Lands P m C (fEnterCall s point args mode) := by
   unfold fEnterCall
   refine .inr ⟨rfl, rfl, callee, ?_⟩
   intro c hc
   cases mode <;> simp only [List.mem_cons, List.not_mem_nil, or_false] at hc <;> subst hc <;>
-    exact ⟨caller, fun h hh => by cases hh⟩
+    exact ⟨caller (by simp), fun h hh => by cases hh⟩
 
 theorem lands_returnCall {s : State World} {mode : CallMode} {val : FullVal}
-    (caller : LocalAt P m s.advance.frame) : Lands P m C (fReturnCall s mode val) := by
+    (caller : mode ≠ .tail → LocalAt P m s.advance.frame) : Lands P m C (fReturnCall s mode val) := by
   unfold fReturnCall
   split
   · trivial
-  · exact lands_ofState _ caller
-  · exact lands_ofState _ caller
+  · exact lands_ofState _ (caller (by simp))
+  · exact lands_ofState _ (caller (by simp))
   · trivial
 
 /-- The program's export and closure entries are callees. -/
@@ -133,7 +139,7 @@ structure Entries (C : Point → Prop) (p : Program) : Prop where
 theorem lands_invokeExport (runtime : Runtime World) {p : Program} (entries : Entries C p)
     {s : State World} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
     (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
-    (caller : LocalAt P m s.advance.frame) :
+    (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
     Lands P m C (fInvokeExport runtime p.exports s modAtom funAtom args mode) := by
   unfold fInvokeExport
   split
@@ -160,7 +166,7 @@ theorem lands_mono {C' : Point → Prop} (weaker : ∀ pt, C pt → C' pt) {x : 
 
 theorem lands_callLocal (runtime : Runtime World) {s : State World} {pc : Nat}
     {args : List FullVal} {mode : CallMode} (callee : C ⟨s.frame.point.modAtom, pc⟩)
-    (caller : LocalAt P m s.advance.frame) : Lands P m C (fCallLocal runtime s pc args mode) := by
+    (caller : mode ≠ .tail → LocalAt P m s.advance.frame) : Lands P m C (fCallLocal runtime s pc args mode) := by
   unfold fCallLocal State.charge
   dsimp only
   exact lands_prepend _ (lands_enterCall callee caller)
@@ -168,7 +174,7 @@ theorem lands_callLocal (runtime : Runtime World) {s : State World} {pc : Nat}
 theorem lands_callExt (runtime : Runtime World) {p : Program} (entries : Entries C p)
     {s : State World} {modAtom funAtom : Nat} {args : List FullVal} {mode : CallMode}
     (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
-    (caller : LocalAt P m s.advance.frame) :
+    (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
     Lands P m C (fCallExt runtime p.exports s modAtom funAtom args mode) := by
   unfold fCallExt State.charge
   dsimp only
@@ -177,7 +183,7 @@ theorem lands_callExt (runtime : Runtime World) {p : Program} (entries : Entries
 theorem lands_apply (runtime : Runtime World) {p : Program} (entries : Entries C p)
     {s : State World} {modVal funVal : FullVal} {args : List FullVal} {mode : CallMode}
     (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
-    (caller : LocalAt P m s.advance.frame) :
+    (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
     Lands P m C (fApply runtime p.exports s modVal funVal args mode) := by
   unfold fApply State.charge
   dsimp only
@@ -189,7 +195,7 @@ theorem lands_apply (runtime : Runtime World) {p : Program} (entries : Entries C
 theorem lands_callFun (runtime : Runtime World) {p : Program} (entries : Entries C p)
     {s : State World} {funVal : FullVal} {args : List FullVal} {mode : CallMode}
     (mod : s.frame.point.modAtom = m) (fin : FrameIn P s.frame)
-    (caller : LocalAt P m s.advance.frame) :
+    (caller : mode ≠ .tail → LocalAt P m s.advance.frame) :
     Lands P m C (fCallFun runtime p.exports p.funs s funVal args mode) := by
   unfold fCallFun State.charge
   dsimp only
@@ -296,7 +302,9 @@ theorem lands_execTerm (runtime : Runtime World) {p : Program} (entries : Entrie
     (hpc : P s.frame.point.pc)
     (hT : ∀ x ∈ termTargets s.frame.point.pc t, P x) (hC : ∀ x ∈ termCalls t, C ⟨m, x⟩) :
     Lands P m C (fExecTerm runtime p s t) := by
-  have caller (h : P (s.frame.point.pc + 1)) : LocalAt P m s.advance.frame := ⟨mod, h, fin⟩
+  have caller {mode : CallMode} (h : ∀ x ∈ modeNext s.frame.point.pc mode, P x) :
+      mode ≠ .tail → LocalAt P m s.advance.frame := fun nt =>
+    ⟨mod, h (s.frame.point.pc + 1) (by cases mode <;> simp_all [modeNext]), fin⟩
   cases t with
   | branch x => exact lands_fJump _ mod fin (hT x (by simp [termTargets]))
   | condBr c yes no =>
@@ -325,7 +333,7 @@ theorem lands_execTerm (runtime : Runtime World) {p : Program} (entries : Entrie
     simp only [fExecTerm]
     split
     · exact lands_callLocal _ (by rw [mod]; exact hC x (by simp [termCalls]))
-        (caller (hT _ (by simp [termTargets])))
+        (caller (fun x hx => hT x (by simpa [termTargets] using hx)))
     · trivial
   | reenterLocal x args =>
     simp only [fExecTerm, State.charge]
@@ -338,23 +346,23 @@ theorem lands_execTerm (runtime : Runtime World) {p : Program} (entries : Entrie
     split
     · split
       · exact lands_callLocal _ (by rw [mod]; exact hC x (by simp [termCalls]))
-          (caller (hT _ (by simp [termTargets])))
+          (caller (fun x hx => hT x (by simpa [termTargets] using hx)))
       · trivial
     · trivial
   | callImport ma fa args mode =>
     simp only [fExecTerm]
     split
-    · exact lands_callExt _ entries mod fin (caller (hT _ (by simp [termTargets])))
+    · exact lands_callExt _ entries mod fin (caller (fun x hx => hT x (by simpa [termTargets] using hx)))
     · trivial
   | callClosure fo args mode =>
     simp only [fExecTerm]
     split
-    · exact lands_callFun _ entries mod fin (caller (hT _ (by simp [termTargets])))
+    · exact lands_callFun _ entries mod fin (caller (fun x hx => hT x (by simpa [termTargets] using hx)))
     · trivial
   | callApply mo fo args mode =>
     simp only [fExecTerm]
     split
-    · exact lands_apply _ entries mod fin (caller (hT _ (by simp [termTargets])))
+    · exact lands_apply _ entries mod fin (caller (fun x hx => hT x (by simpa [termTargets] using hx)))
     · trivial
   | recvWait r o =>
     simp only [fExecTerm]
@@ -482,7 +490,7 @@ theorem lands_execExt (runtime : Runtime World) {p : Program} (entries : Entries
     · apply lands_finishCaughtCall (hB handler.pc (by simp [ExtBlock.targets]))
       rename_i protectable
       have isCall : termTargets s.frame.point.pc call = [s.frame.point.pc + 1] := by
-        cases call <;> simp_all [Term.protectable, termTargets]
+        cases call <;> simp_all [Term.protectable, termTargets] <;> (rename_i mode; cases mode <;> simp_all [modeNext])
       refine lands_execTerm runtime entries
         (s := { s with frame := { s.frame with handlers := [handler.handler] }, stack := [] })
         mod ⟨?_, fin.2⟩ hpc ?_ hC
