@@ -1,3 +1,4 @@
+import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 /-! The linked row of a primitive at a frame placement (`LinkedLift.primitive_site`), for every
@@ -17,6 +18,8 @@ open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
+open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open private continuation from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 /-- Compaction keeps a primitive row except for its failure block, which moves to the dense id. -/
 theorem set_prim_edge {ids : Slice U32} {dsts args : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp}
@@ -77,5 +80,89 @@ theorem FramePlacement.fetch_prim_instruction {core : ssa.SsaProgram} {s t : Fra
   refine ⟨renumbered, body, noneIff, translated, ?_⟩
   rw [site.targetPc]
   simpa only [Nat.add_assoc] using fetched
+
+/-- The primitives with their own lowering arm in `LiftSsaExt.instr` (calls through `callEdge`,
+handler landings, the NIF marker, Boolean tests). Every other primitive takes the general arm. -/
+def specialArm : ssa.PrimOp → Bool
+  | .Bif .. | .GetException | .CatchValue | .NifStart | .HasMapFields | .BsMatchString ..
+  | .BsEqual .. | .IsTaggedTuple .. | .IsFunctionArity | .IsNativeRecord .. | .IsRecordAccessible .. =>
+    true
+  | .TypeTest .Integer | .TypeTest .Number | .TypeTest .Pid | .TypeTest .Reference | .TypeTest .Port
+  | .TypeTest .Binary | .TypeTest .Bitstring | .TypeTest .List | .TypeTest .Function
+  | .TypeTest .Boolean | .TypeTest .AnyNativeRecord => true
+  | _ => false
+
+/-- A primitive block is a caught primitive (on a handler edge) or a `PrimitiveBlock`. -/
+theorem primitiveBlock_shape (f : ssa.SsaFunction) (base : Nat) (top : LiftSsaExt.Primitive)
+    (operands : List FullSsa.Operand) (writes : List Nat) (raw : Option ssa.BlockId)
+    (lowered : Option Nat) :
+    (∃ handler, raw.bind (CoreToFullSsa.exceptionTarget f base) = some handler ∧
+      primitiveBlock f base top operands writes raw lowered = .caughtPrimitive top operands writes handler) ∨
+    (raw.bind (CoreToFullSsa.exceptionTarget f base) = none ∧
+      LiftSsaExt.PrimitiveBlock top operands writes lowered
+        (primitiveBlock f base top operands writes raw lowered)) := by
+  unfold primitiveBlock
+  split
+  · rename_i handler caught
+    exact .inl ⟨handler, caught, rfl⟩
+  · rename_i uncaught
+    refine .inr ⟨uncaught, ?_⟩
+    split
+    · exact .reference _ _ _ _
+    · exact .extended _ _ _ _
+
+/-- **The extended lowering of a general primitive row.** Either the old translation
+(`CoreToFullSsa.prim`, in its destination representation) or the extended one
+(`primitiveWithOperands`), with the failure continuation of the row's own fail block. -/
+theorem instr_general_prim {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {dsts args : alloc.vec.Vec ssa.ValId}
+    {op : ssa.PrimOp} {fail : Option ssa.BlockId} {body : LiftSsaExt.Block}
+    (general : specialArm op = false)
+    (lowered : LiftSsaExt.instr names f base entry (.Prim dsts op args fail) link = some body) :
+    ∃ top operands exit,
+      ((∃ old, CoreToFullSsa.prim op = some old ∧
+          top = .reference (CoreToFullSsa.resultRep f dsts.val old) ∧
+          operands = args.val.map (CoreToFullSsa.operand entry)) ∨
+        (CoreToFullSsa.prim op = none ∧
+          LiftSsaExt.primitiveWithOperands names op (args.val.map (CoreToFullSsa.operand entry)) =
+            some (top, operands))) ∧
+      continuation f base fail = some exit ∧
+      body = primitiveBlock f base top operands (dsts.val.map (CoreToFullSsa.slot entry)) fail exit := by
+  have noCall : CoreToFullSsa.callEdge (.Prim dsts op args fail) = none := by
+    cases fail <;> cases op <;> (try cases ‹ssa.TypeTest›) <;> simp_all [CoreToFullSsa.callEdge, specialArm]
+  cases old : CoreToFullSsa.prim op with
+  | some translated =>
+    simp only [LiftSsaExt.instr, noCall] at lowered
+    cases exit : continuation f base fail with
+    | some exitPc =>
+      have core : CoreToFullSsa.instr f base entry (.Prim dsts op args fail) link =
+          some (.prim ⟨CoreToFullSsa.resultRep f dsts.val translated,
+            args.val.map (CoreToFullSsa.operand entry), dsts.val.map (CoreToFullSsa.slot entry), exitPc⟩) := by
+        cases op <;> (try cases ‹ssa.TypeTest›) <;> simp_all [CoreToFullSsa.instr, specialArm]
+      rw [core] at lowered
+      refine ⟨_, _, exitPc, .inl ⟨translated, rfl, rfl, rfl⟩, rfl, ?_⟩
+      exact (Option.some.inj lowered).symm
+    | none =>
+      exfalso
+      have core : CoreToFullSsa.instr f base entry (.Prim dsts op args fail) link = none := by
+        cases op <;> (try cases ‹ssa.TypeTest›) <;> simp_all [CoreToFullSsa.instr, specialArm]
+      rw [core] at lowered
+      cases op <;> (try cases ‹ssa.TypeTest›) <;> simp [specialArm] at general <;>
+        simp_all [LiftSsaExt.primitiveWithOperands, LiftSsaExt.prim]
+  | none =>
+    have core : CoreToFullSsa.instr f base entry (.Prim dsts op args fail) link = none := by
+      cases op <;> (try cases ‹ssa.TypeTest›) <;> simp_all [CoreToFullSsa.instr, specialArm]
+    have general_eq : LiftSsaExt.instr names f base entry (.Prim dsts op args fail) link =
+        (do
+          let (top, operands) ← LiftSsaExt.primitiveWithOperands names op
+            (args.val.map (CoreToFullSsa.operand entry))
+          let failure ← continuation f base fail
+          return primitiveBlock f base top operands (dsts.val.map (CoreToFullSsa.slot entry)) fail failure) := by
+      simp only [LiftSsaExt.instr, noCall, core]
+      cases op <;> (try cases ‹ssa.TypeTest›) <;> simp [specialArm] at general <;> rfl
+    rw [general_eq] at lowered
+    obtain ⟨⟨top, operands⟩, translated, lowered⟩ := Option.bind_eq_some_iff.mp lowered
+    obtain ⟨exitPc, exit, lowered⟩ := Option.bind_eq_some_iff.mp lowered
+    exact ⟨top, operands, exitPc, .inr ⟨rfl, translated⟩, exit, (Option.some.inj lowered).symm⟩
 
 end BeamcProofs.Top.LiftPrimSite
