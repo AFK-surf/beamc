@@ -28,7 +28,7 @@ theorem execPrim_op (runtime : Runtime World) (s : State World) (body : PrimBloc
         | some target => jump runtime s target
         | none => s.raise (failExc o va vb)
       | _, _ => .stuck := by
-  rw [execPrim_pure runtime s body (opRow_pure row) single, reads]
+  rw [execPrim_pureOp runtime s body (opRow_pure row) single, reads]
   dsimp only
   unfold failsOp evalOp failExc
   rw [row]
@@ -256,7 +256,8 @@ theorem one_sym {ar : Arena} {E : Env} {entry : List ssa.ValId} {regs : RegFile}
     exact ⟨_, rfl, h₁⟩
 
 theorem failsOp_total {o : Nat} {a : FullVal} {b : Option FullVal}
-    (h : o ∉ [OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_MUL_I64, OP_MUL_TERM]) :
+    (h : o ∉ [OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_MUL_I64, OP_MUL_TERM,
+      OP_UNBOX_I64, OP_FLOAT_UNBOX]) :
     failsOp o a b ≠ some true := by
   intro fails
   obtain ⟨p, args, exc, row, failed⟩ := (failsOp_true_iff o a b).mp fails

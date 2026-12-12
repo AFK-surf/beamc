@@ -348,6 +348,22 @@ private theorem eval_pure_wrapI64 (op : I64Op) (runtime : Runtime World) (caller
        | (split_ifs <;> rfl)
        | (split <;> rename_i heq <;> simp only [heq] <;> rfl))
 
+/-- The primitives `pureEval` interprets: the value-numberable ones and the representation
+changes. -/
+def pureOp (p : Prim) : Prop :=
+  p.valueNumberable = true ∨ p = .boxI64 ∨ p = .floatBox ∨ p = .floatUnbox
+
+/-- The representation changes are process-free too (`OP_BOX_I64` / `OP_FLOAT_*` nodes). -/
+private theorem eval_pure_repr (op : Prim) (h : op = .boxI64 ∨ op = .floatBox ∨ op = .floatUnbox)
+    (runtime : Runtime World) (caller : Nat) (process : Process World) (args : List FullVal) :
+    op.eval runtime caller process args = (pureEval op args).at process := by
+  rcases h with rfl | rfl | rfl
+  all_goals simp only [Prim.eval]
+  all_goals unfold_full_prim evalIndependent
+  all_goals rcases args with _ | ⟨a, _ | ⟨b, rest⟩⟩
+  all_goals (try rfl)
+  all_goals (cases a <;> rfl)
+
 /-- A value-numberable primitive's outcome is a function of its arguments alone; it emits
 no event and leaves the process unchanged. -/
 theorem eval_pure (op : Prim) (pure : op.valueNumberable = true) (runtime : Runtime World)
@@ -372,9 +388,17 @@ theorem eval_pure (op : Prim) (pure : op.valueNumberable = true) (runtime : Runt
   case consTail => exact eval_pure_consTail runtime caller process args
   case fixnumChecked => exact eval_pure_fixnumChecked _ runtime caller process args
 
+/-- `eval_pure` extended to `pureOp`. -/
+theorem eval_pureOp (op : Prim) (pure : pureOp op) (runtime : Runtime World)
+    (caller : Nat) (process : Process World) (args : List FullVal) :
+    op.eval runtime caller process args = (pureEval op args).at process := by
+  rcases pure with h | h
+  · exact eval_pure op h runtime caller process args
+  · exact eval_pure_repr op h runtime caller process args
+
 /-- The row form of `eval_pure`. -/
-theorem execPrim_pure (runtime : Runtime World) (s : State World) (body : PrimBlock)
-    (pure : body.op.valueNumberable = true) {dst : Nat} (single : body.replacements = [dst]) :
+theorem execPrim_pureOp (runtime : Runtime World) (s : State World) (body : PrimBlock)
+    (pure : pureOp body.op) {dst : Nat} (single : body.replacements = [dst]) :
     execPrim runtime s body =
       match body.args.mapM (Operand.read s.frame.regs) with
       | none => .stuck
@@ -392,7 +416,7 @@ theorem execPrim_pure (runtime : Runtime World) (s : State World) (body : PrimBl
   | none => rfl
   | some args =>
     simp only
-    rw [eval_pure body.op pure runtime s.currentModule s.process args]
+    rw [eval_pureOp body.op pure runtime s.currentModule s.process args]
     cases hev : pureEval body.op args with
     | values vs =>
       simp only [PureOutcome.at]
@@ -406,15 +430,32 @@ theorem execPrim_pure (runtime : Runtime World) (s : State World) (body : PrimBl
         cases jump runtime s target <;> rfl
     | malformed => rfl
 
-/-- Every `Op` code stands for a value-numberable primitive. -/
+/-- Every `Op` code stands for a `pureEval` primitive. -/
 theorem opRow_pure {o : Nat} {a : FullVal} {b : Option FullVal} {p : Prim}
-    {args : List FullVal} (row : opRow o a b = some (p, args)) : p.valueNumberable = true := by
+    {args : List FullVal} (row : opRow o a b = some (p, args)) : pureOp p := by
   unfold opRow at row
   split at row <;> (try split_ifs at row) <;>
     first
     | (simp only [Option.some.injEq, Prod.mk.injEq] at row
        obtain ⟨rfl, rfl⟩ := row
-       rfl)
+       first | exact Or.inl rfl | simp [pureOp])
     | (simp at row)
+
+/-- `execPrim_pureOp` on a value-numberable primitive. -/
+theorem execPrim_pure (runtime : Runtime World) (s : State World) (body : PrimBlock)
+    (pure : body.op.valueNumberable = true) {dst : Nat} (single : body.replacements = [dst]) :
+    execPrim runtime s body =
+      match body.args.mapM (Operand.read s.frame.regs) with
+      | none => .stuck
+      | some args =>
+        match pureEval body.op args with
+        | .values [v] => .next [] (s.advance.withRegs (s.frame.regs.write dst v))
+        | .values _ => .stuck
+        | .failed exc =>
+          match body.failBlock with
+          | some target => jump runtime s target
+          | none => s.raise exc
+        | .malformed => .stuck :=
+  execPrim_pureOp runtime s body (Or.inl pure) single
 
 end BeamcProofs.SsaSym

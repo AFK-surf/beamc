@@ -66,8 +66,10 @@ def pureDivRem (rem raw : Bool) : List FullVal → PureOutcome
   | [_, _] => if raw then .malformed else .failed badarithExc
   | _ => .malformed
 
-/-- `Prim.eval` on the value-numberable primitives (`Prim.valueNumberable`), without the
-process. Every other primitive is `malformed` here. -/
+/-- `Prim.eval` on the value-numberable primitives (`Prim.valueNumberable`) and the
+representation changes `boxI64` / `floatBox` / `floatUnbox` (process-free in `Prim.eval` too;
+`OP_BOX_I64` / `OP_FLOAT_*` nodes of cut certificates), without the process. Every other
+primitive is `malformed` here. -/
 def pureEval : Prim → List FullVal → PureOutcome
   | .move, [value] => .values [value]
   | .add, args => pureArith .add (· + ·) args
@@ -79,6 +81,10 @@ def pureEval : Prim → List FullVal → PureOutcome
     if fixMin ≤ value ∧ value ≤ fixMax then .values [.i64 (Int64.ofInt value)]
     else .failed ⟨.error, .atom atomBadarg, .nil⟩
   | .unboxI64, [_] => .failed ⟨.error, .atom atomBadarg, .nil⟩
+  | .boxI64, [.i64 value] => .values [.int value.toInt]
+  | .floatBox, [.f64 bits] => .values [.floatBits bits]
+  | .floatUnbox, [.floatBits bits] => .values [.f64 bits]
+  | .floatUnbox, [_] => .failed ⟨.error, .atom atomBadarg, .nil⟩
   | .checkedI64 op, [.i64 a, .i64 b] =>
     let result := op.eval a.toInt b.toInt
     if Int64.minValue.toInt ≤ result ∧ result ≤ Int64.maxValue.toInt then
@@ -116,9 +122,13 @@ def opRow (o : Nat) (a : FullVal) (b : Option FullVal) : Option (Prim × List Fu
   | 9, none => some (.consTail, [a])
   | 12, some b => some (.checkedI64 .mul, [a, b])
   | 13, some b => some (.mul, [a, b])
+  | 17, none => some (.boxI64, [a])
+  | 18, none => some (.unboxI64, [a])
   | 19, some b => some (.wrapI64 .add, [a, b])
   | 20, some b => some (.wrapI64 .sub, [a, b])
   | 21, some b => some (.wrapI64 .mul, [a, b])
+  | 22, none => some (.floatBox, [a])
+  | 23, none => some (.floatUnbox, [a])
   | _, _ => none
 
 /-! The literal codes in `opRow` are the `OP_*` constants of `Mirror.lean`. -/
@@ -133,6 +143,10 @@ example : OP_CONS_HEAD = 8 := rfl
 example : OP_CONS_TAIL = 9 := rfl
 example : OP_MUL_I64 = 12 := rfl
 example : OP_MUL_TERM = 13 := rfl
+example : OP_BOX_I64 = 17 := rfl
+example : OP_UNBOX_I64 = 18 := rfl
+example : OP_FLOAT_BOX = 22 := rfl
+example : OP_FLOAT_UNBOX = 23 := rfl
 
 /-- Value of a successful `Op` (`none` when the operation fails or is ill-typed). -/
 def evalOp (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=
