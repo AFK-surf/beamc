@@ -21,61 +21,102 @@ open BeamcProofs.Ssa (bind_eq_ok vidx_ok sidx_ok add1_ok push_ok)
 open Result
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
 
-/-- **`check_func_cert`'s first loop** builds `block_row`: the first row of every block
-(`blockPc`), and the row count. `hinstrs`: a block's length fits the `u32` it is cast to. -/
-theorem func_loop0_ok {f : ssa.SsaFunction}
-    (hinstrs : ∀ blk ∈ f.blocks.val, blk.instrs.val.length < 2 ^ 32) :
-    ∀ m (acc : alloc.vec.Vec U32) (n : U32) (b : Usize) (res : alloc.vec.Vec U32 × U32),
+/-- `row_step` accepting: the row count grows by the block's length plus one, within `u32`. -/
+theorem row_step_ok {n n2 : U32} {add : Usize} {fits : Bool}
+    (h : mach_verify.cert.row_step n add = .ok (n2, fits)) :
+    (fits = true → n2.val = n.val + add.val + 1) ∧ (fits = false → n2 = n) := by
+  unfold mach_verify.cert.row_step at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hiv := usub_val hi
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hi1v := lift_ok hi1
+  subst hi1v
+  by_cases hlt : add < UScalar.cast .Usize i
+  · rw [if_pos hlt] at h
+    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi2v := lift_ok hi2
+    subst hi2v
+    obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    have hlt' := (UScalar.lt_equiv _ _).mp hlt
+    have hc : (UScalar.cast .Usize i).val = i.val := U32.cast_Usize_val_eq i
+    rw [hc, hiv.2, none_val] at hlt'
+    have hadd : (UScalar.cast .U32 add).val = add.val := by
+      rw [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by simp [NONE] at hlt'; omega)
+    refine ⟨fun _ => ?_, fun q => by cases q⟩
+    rw [(uadd_val hi4).1, (uadd_val hi3).1, hadd]; rfl
+  · rw [if_neg hlt] at h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    exact ⟨fun q => by cases q, fun _ => rfl⟩
+
+/-- **`check_func_cert`'s first loop** builds `block_row`: ending with `rows_ok`, the first row of
+every block (`blockPc`) and the row count, every step within `u32`. -/
+theorem func_loop0_ok {f : ssa.SsaFunction} :
+    ∀ m (acc : alloc.vec.Vec U32) (n : U32) (b : Usize) (ok0 : Bool)
+      (res : alloc.vec.Vec U32 × U32 × Bool),
       f.blocks.val.length - b.val = m → b.val ≤ f.blocks.val.length →
       acc.val.map (·.val) = (List.range b.val).map (blockPc f 0) → n.val = blockPc f 0 b.val →
-      mach_verify.cert.check_func_cert_loop0 f.blocks acc n b = .ok res →
+      mach_verify.cert.check_func_cert_loop0 f.blocks acc n b ok0 = .ok res → res.2.2 = true →
       res.1.val.map (·.val) = (List.range f.blocks.val.length).map (blockPc f 0) ∧
-        res.2.val = blockPc f 0 f.blocks.val.length := by
+        res.2.1.val = blockPc f 0 f.blocks.val.length := by
   intro m
   induction m with
   | zero =>
-    intro acc n b res hm hb hacc hn h
+    intro acc n b ok0 res hm hb hacc hn h hres
     rw [mach_verify.cert.check_func_cert_loop0.eq_def] at h
     try dsimp only at h
-    split at h
-    · rename_i hlt; have : b.val < f.blocks.val.length := by simpa [alloc.vec.Vec.len] using hlt
+    rcases ite_eq_iff.mp h with ⟨hlt, h⟩ | ⟨hlt, h⟩
+    · have : b.val < f.blocks.val.length := by simpa [alloc.vec.Vec.len] using hlt
       omega
     · have e := (Result.ok_injective h).symm
       subst e
       have hbe : b.val = f.blocks.val.length := by omega
       exact ⟨by rw [hacc, hbe], by rw [hn, hbe]⟩
   | succ m ih =>
-    intro acc n b res hm hb hacc hn h
+    intro acc n b ok0 res hm hb hacc hn h hres
     rw [mach_verify.cert.check_func_cert_loop0.eq_def] at h
     try dsimp only at h
-    split at h
-    · rename_i hlt
-      have hlt' : b.val < f.blocks.val.length := by simpa [alloc.vec.Vec.len] using hlt
-      obtain ⟨acc1, hacc1, h⟩ := (bind_eq_ok _ _ _).mp h
-      have hacc1v := push_ok _ _ _ hacc1
-      obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, hsb'⟩ := vidx_ok _ _ _ hsb
-      simp only [lift, bind_ok] at h
-      obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-      have hb1v := add1_ok _ _ hb1
-      have hsbmem : sb ∈ f.blocks.val := by rw [hsb']; exact List.getElem_mem _
-      have hlen := hinstrs sb hsbmem
-      have hcast : (UScalar.cast .U32 (alloc.vec.Vec.len sb.instrs)).val =
-          sb.instrs.val.length := by
-        rw [UScalar.cast_val_eq]
-        simp only [alloc.vec.Vec.len]
-        exact Nat.mod_eq_of_lt (by simpa using hlen)
-      have hi3v := (uadd_val hi3).1
-      have hn1v := (uadd_val hn1).1
-      have hblk : f.blocks.val[b.val]? = some sb := by rw [List.getElem?_eq_getElem hlt', hsb']
-      refine ih acc1 n1 b1 res (by omega) (by omega) ?_ ?_ h
-      · rw [hacc1v, hb1v, List.map_append, hacc, List.range_succ, List.map_append]
-        simp [hn]
-      · rw [hn1v, hi3v, hcast, hn, hb1v, blockPc_succ f hblk]
-        simp; omega
-    · rename_i hlt; have : ¬ b.val < f.blocks.val.length := by simpa [alloc.vec.Vec.len] using hlt
+    rcases ite_eq_iff.mp h with ⟨hlt, h⟩ | ⟨hlt, h⟩
+    · have hlt' : b.val < f.blocks.val.length := by simpa [alloc.vec.Vec.len] using hlt
+      rcases ite_eq_iff.mp h with ⟨hok, h⟩ | ⟨hok, h⟩
+      · obtain ⟨acc1, hacc1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hacc1v := push_ok _ _ _ hacc1
+        obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, hsb'⟩ := vidx_ok _ _ _ hsb
+        obtain ⟨st, hst, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨n2, fits⟩ := st
+        obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hb1v := add1_ok _ _ hb1
+        have hblk : f.blocks.val[b.val]? = some sb := by rw [List.getElem?_eq_getElem hlt', hsb']
+        have rs := row_step_ok hst
+        -- the step fits: otherwise the rest of the loop answers `false`
+        have hfits : fits = true := by
+          cases fits
+          · exfalso
+            rw [mach_verify.cert.check_func_cert_loop0.eq_def] at h
+            try dsimp only at h
+            rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+            · rcases ite_eq_iff.mp h with ⟨q, _⟩ | ⟨_, h⟩
+              · cases q
+              · rw [← Result.ok_injective h] at hres; cases hres
+            · rw [← Result.ok_injective h] at hres; cases hres
+          · rfl
+        subst hfits
+        have hn2 := rs.1 rfl
+        refine ih acc1 n2 b1 true res (by omega) (by omega) ?_ ?_ h hres
+        · rw [hacc1v, hb1v, List.map_append, hacc, List.range_succ, List.map_append]
+          simp [hn]
+        · rw [hn2, hn, hb1v, blockPc_succ f hblk]
+          simp [alloc.vec.Vec.len]
+      · rw [← Result.ok_injective h] at hres
+        simp at hres hok
+        exact absurd hres hok
+    · have : ¬ b.val < f.blocks.val.length := by simpa [alloc.vec.Vec.len] using hlt
       omega
 
 /-- Once `labels_ok` is false, the label loop answers false. -/
@@ -569,8 +610,6 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     {cert : BeamcCore.MachVerify.mach_verify.cert.FuncCert}
     (hparams : ∀ lf ∈ prog.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
       sb.params.val.length < 4294967295)
-    (hinstrs : ∀ lf ∈ prog.functions.val, ∀ blk ∈ lf.ssa.blocks.val,
-      blk.instrs.val.length < 2 ^ 32)
     (h : mach_verify.cert.check_func_cert prog fi target mf cert = .ok (.Ok ())) :
     ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
       prog.functions.val[fi.val]? = some lf ∧ x.f = lf.ssa ∧ x.mf = mf ∧ x.cert = cert ∧
@@ -578,7 +617,11 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       mach_verify.cert.save_bytes x.a mf = .ok x.save ∧
       LabelsOf mf.ops.val (x.label_at.val.map (·.val)) ∧
       x.block_row.val.map (·.val) = (List.range lf.ssa.blocks.val.length).map (blockPc lf.ssa 0) ∧
-      mf.ops.val.length + 3 ≤ NONE ∧
+      mf.ops.val.length + 3 ≤ NONE ∧ x.label_at.val.length = mf.num_labels.val ∧
+      mf.mod_atom = lf.ssa.mod_atom ∧
+      mach_verify.cert.frame_depth_ok x = .ok true ∧ mach_verify.cert.pinned_safe_ok x = .ok true ∧
+      mach_verify.cert.jump_distance_ok (alloc.vec.Vec.deref mf.ops)
+        (alloc.vec.Vec.deref x.label_at) = .ok true ∧
       checkFunc (absFx x (archOfTarget target)) prog.atom_table.val
         (prog.functions.val.map (·.ssa)) = true := by
   unfold mach_verify.cert.check_func_cert at h
@@ -603,12 +646,18 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     simp only [alloc.vec.Vec.is_empty] at hb1
     rw [← Result.ok_injective hb1] at hb1f
     simp [alloc.vec.Vec.length, q] at hb1f
+  rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hmod, h⟩
+  · simp at h
+  have hmod' : mf.mod_atom = lf.ssa.mod_atom := by simpa using hmod
   obtain ⟨a, ha, h⟩ := bind_ok_iff.mp h
   have ar := arch_of_ok ha
   obtain ⟨st, hst, h⟩ := bind_ok_iff.mp h
-  obtain ⟨block_row, n⟩ := st
-  have l0 := func_loop0_ok (f := lf.ssa) (hinstrs lf hlfmem) _ (alloc.vec.Vec.new U32) 0#u32
-    0#usize _ rfl (by simp) (by simp [alloc.vec.Vec.new]) (by simp [blockPc]) hst
+  obtain ⟨block_row, n, rows_ok⟩ := st
+  rcases ite_eq_iff.mp h with ⟨hrok, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  have l0 := func_loop0_ok (f := lf.ssa) _ (alloc.vec.Vec.new U32) 0#u32
+    0#usize true _ rfl (by simp) (by simp [alloc.vec.Vec.new]) (by simp [blockPc]) hst hrok
   have hbr := l0.1
   have hn := l0.2
   clear hst
@@ -642,6 +691,8 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     rw [hv] at hla0
     cases Result.ok_injective hla0
     simpa [alloc.vec.Vec.new] using hvp
+  have hla0len : la0.val.length = mf.num_labels.val := by
+    rw [hla0v]; simp [List.resize, U32.cast_Usize_val_eq]
   have hla0none : ∀ w ∈ la0.val, w.val = NONE := by
     intro w hw
     rw [hla0v] at hw
@@ -680,9 +731,43 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     swap
     · simp at h
     rename_i hb3t
-    have l2 := func_loop2_ok prog (by cases prog; rfl) _ 0#usize _ rfl h
+    obtain ⟨res, hres, h⟩ := bind_ok_iff.mp h
+    obtain ⟨b4, hb4, h⟩ := bind_ok_iff.mp h
+    cases res with
+    | Err e =>
+      simp only [core.result.Result.is_ok] at hb4
+      cases Result.ok_injective hb4
+      simp at h
+    | Ok u =>
+    cases u
+    simp only [core.result.Result.is_ok] at hb4
+    cases Result.ok_injective hb4
+    have l2 := func_loop2_ok prog (by cases prog; rfl) _ 0#usize _ rfl hres
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨c, -⟩
+    swap
+    · exact absurd rfl c
+    obtain ⟨b5, hb5, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨hb5t, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨c, -⟩
+    swap
+    · exact absurd rfl c
+    obtain ⟨b6, hb6, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨hb6t, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨c, -⟩
+    swap
+    · exact absurd rfl c
+    obtain ⟨b7, hb7, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨hb7t, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i7, label_at1, block_row, cert⟩,
-      hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi7, hlabels, hbr, hsmall, ?_⟩
+      hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi7, hlabels, hbr, hsmall,
+      by rw [l1.2.2, hla0len], hmod', by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [← hb7t]; exact hb7, ?_⟩
     refine checkFunc_of ar hparams' hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
       (by rw [← hb3t]; exact hb3) (fun b hb => (l2.2 b (by simp) hb))
     left
@@ -715,9 +800,43 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     swap
     · simp at h
     rename_i hb3t
-    have l3 := func_loop3_ok prog (by cases prog; rfl) _ 0#usize _ rfl h
+    obtain ⟨res, hres, h⟩ := bind_ok_iff.mp h
+    obtain ⟨b4, hb4, h⟩ := bind_ok_iff.mp h
+    cases res with
+    | Err e =>
+      simp only [core.result.Result.is_ok] at hb4
+      cases Result.ok_injective hb4
+      simp at h
+    | Ok u =>
+    cases u
+    simp only [core.result.Result.is_ok] at hb4
+    cases Result.ok_injective hb4
+    have l3 := func_loop3_ok prog (by cases prog; rfl) _ 0#usize _ rfl hres
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨c, -⟩
+    swap
+    · exact absurd rfl c
+    obtain ⟨b5, hb5, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨hb5t, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨c, -⟩
+    swap
+    · exact absurd rfl c
+    obtain ⟨b6, hb6, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨hb6t, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨c, -⟩
+    swap
+    · exact absurd rfl c
+    obtain ⟨b7, hb7, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨hb7t, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i10, label_at1, block_row, cert⟩,
-      hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi10, hlabels, hbr, hsmall, ?_⟩
+      hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi10, hlabels, hbr, hsmall,
+      by rw [l1.2.2, hla0len], hmod', by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [← hb7t]; exact hb7, ?_⟩
     refine checkFunc_of ar hparams' hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
       (by rw [← hb3t]; exact hb3) (fun b hb => (l3.2 b (by simp) hb))
     right
@@ -760,8 +879,6 @@ theorem fits_of_check {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
     {cert : BeamcCore.MachVerify.mach_verify.cert.FuncCert}
     (hparams : ∀ lf ∈ prog.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
       sb.params.val.length < 4294967295)
-    (hinstrs : ∀ lf ∈ prog.functions.val, ∀ blk ∈ lf.ssa.blocks.val,
-      blk.instrs.val.length < 2 ^ 32)
     (h : mach_verify.cert.check_func_cert prog fi target mf cert = .ok (.Ok ()))
     {P : Prog} {g : Nat} (hin : MfIn P g mf) :
     ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
@@ -769,8 +886,8 @@ theorem fits_of_check {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
       Fits (absFx x (archOfTarget target)) P g ∧
       checkFunc (absFx x (archOfTarget target)) prog.atom_table.val
         (prog.functions.val.map (·.ssa)) = true := by
-  obtain ⟨lf, x, hlf, hf, hmf, hcert, ar, hframe, hsave, hlabels, hbr, hsmall, hcheck⟩ :=
-    check_func_cert_ok hparams hinstrs h
+  obtain ⟨lf, x, hlf, hf, hmf, hcert, ar, hframe, hsave, hlabels, hbr, hsmall, -, -, -, -, -, hcheck⟩ :=
+    check_func_cert_ok hparams h
   subst hmf
   refine ⟨lf, x, hlf, hf, rfl, hcert, ?_, hcheck⟩
   have hcsrs : x.a.csrs.val.length ≤ 8 := by
@@ -800,8 +917,6 @@ theorem program_fits_of_check {low : BeamcCore.Mach.lower_rt.LowProgram} {target
     {mach : BeamcCore.Mach.mach.PhysMachProgram} {ctx : Slice U64}
     (hparams : ∀ lf ∈ low.functions.val, ∀ sb ∈ lf.ssa.blocks.val,
       sb.params.val.length < 4294967295)
-    (hinstrs : ∀ lf ∈ low.functions.val, ∀ blk ∈ lf.ssa.blocks.val,
-      blk.instrs.val.length < 2 ^ 32)
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ()))
     {P : Prog} (hin : ∀ g (hg : g < mach.functions.val.length), MfIn P g mach.functions.val[g]) :
     ∀ g (hg : g < mach.functions.val.length), ∃ (lf : BeamcCore.Mach.lower_rt.LowFunction) (x : RFx),
@@ -814,7 +929,7 @@ theorem program_fits_of_check {low : BeamcCore.Mach.lower_rt.LowProgram} {target
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, hlf, hf, hmf, -, hfits, hcheck⟩ := fits_of_check hparams hinstrs hc (hin i.val hg)
+  obtain ⟨lf, x, hlf, hf, hmf, -, hfits, hcheck⟩ := fits_of_check hparams hc (hin i.val hg)
   exact ⟨lf, x, hlf, hf, hmf, hfits, hcheck⟩
 
 end BeamcProofs.Sim.F0.CertBridge
