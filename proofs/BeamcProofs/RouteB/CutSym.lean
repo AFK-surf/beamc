@@ -325,7 +325,7 @@ theorem pureDenote_eq (nodes : List PureNode) {n : Nat} {p : PureNode} (hp : nod
 
 theorem pureStep_built {nodes : List PureNode} {ar0 : Arena} {st : Arena × List Nat}
     (inv : Built (E := E) (σF := σF) nodes ar0 st) {p : PureNode}
-    (hp : nodes[st.2.length]? = some p) (fits : (pureStep fs st p).1.length ≤ NONE) :
+    (hp : nodes[st.2.length]? = some p) :
     Built (E := E) (σF := σF) nodes ar0 (pureStep fs st p) := by
   obtain ⟨wf, pre, hb⟩ := inv
   set n := st.2.length
@@ -397,6 +397,213 @@ theorem pureStep_built {nodes : List PureNode} {ar0 : Arena} {st : Arena × List
           | absent => exact absurd hbb hbe
           | _ => all_goals (rw [hbb] at hpl; cases mb <;> simp only [hpl])
 
+/-! ### Arenas only grow -/
+
+theorem unarySym_pre (op : Nat) (ar : Arena) (u : Nat) : ar <+: (unarySym fs op ar u).1 := by
+  unfold unarySym; dsimp only; split
+  · exact fs.pre ar u
+  · exact (fs.pre ar u).trans (intern_prefix _ _)
+
+theorem tupleSym_pre (ar : Arena) (u k : Nat) : ar <+: (tupleSym fs ar u k).1 := by
+  unfold tupleSym; dsimp only; split
+  · exact fs.pre ar u
+  · exact (fs.pre ar u).trans ((intern_prefix _ _).trans (intern_prefix _ _))
+
+theorem leafSym_pre (built : List Nat) (ar : Arena) (l : Leaf) : ar <+: (leafSym fs built ar l).1 := by
+  cases l with
+  | fval u => exact fs.pre ar u
+  | node k => exact List.prefix_refl _
+  | int i => exact intern_prefix _ _
+  | absent => exact List.prefix_refl _
+
+theorem pureStep_pre (st : Arena × List Nat) (p : PureNode) : st.1 <+: (pureStep fs st p).1 := by
+  unfold pureStep; dsimp only; split
+  · exact (leafSym_pre fs st.2 st.1 p.a).trans (leafSym_pre fs st.2 _ p.b)
+  · exact ((leafSym_pre fs st.2 st.1 p.a).trans (leafSym_pre fs st.2 _ p.b)).trans
+      (intern_prefix _ _)
+
+theorem pureFold_pre : ∀ (ps : List PureNode) (st : Arena × List Nat),
+    st.1 <+: (ps.foldl (pureStep fs) st).1
+  | [], _ => List.prefix_refl _
+  | p :: ps, st => (pureStep_pre fs st p).trans (pureFold_pre ps _)
+
+theorem pureSym_pre (nodes : List PureNode) (ar : Arena) (n : Nat) :
+    ar <+: (pureSym fs nodes ar n).1 := by
+  unfold pureSym; split
+  · exact pureFold_pre fs _ (ar, [])
+  · exact List.prefix_refl _
+
+theorem instSym_pre (nodes : List PureNode) (ar : Arena) (e : ValExpr) :
+    ar <+: (instSym fs ks nodes ar e).1 := by
+  cases e with
+  | val u => exact fs.pre ar u
+  | const u => exact ks.pre ar u
+  | unboxI64 u => exact unarySym_pre fs _ ar u
+  | boxI64 u => exact unarySym_pre fs _ ar u
+  | unboxF64 u => exact unarySym_pre fs _ ar u
+  | boxF64 u => exact unarySym_pre fs _ ar u
+  | tupleField u k => exact tupleSym_pre fs ar u k
+  | pure n => exact pureSym_pre fs nodes ar n
+  | matchCtx _ => exact List.prefix_refl _
+
+/-! ### The whole pure list -/
+
+theorem pureStep_len (st : Arena × List Nat) (p : PureNode) :
+    (pureStep fs st p).2.length = st.2.length + 1 := by
+  unfold pureStep; dsimp only; split <;> simp
+
+theorem pureFold_built {nodes : List PureNode} {ar0 : Arena} :
+    ∀ (ps : List PureNode) (st : Arena × List Nat),
+      Built (E := E) (σF := σF) nodes ar0 st →
+      (∀ j (hj : j < ps.length), nodes[st.2.length + j]? = some ps[j]) →
+      Built (E := E) (σF := σF) nodes ar0 (ps.foldl (pureStep fs) st) ∧
+        (ps.foldl (pureStep fs) st).2.length = st.2.length + ps.length
+  | [], st, inv, _ => ⟨inv, by simp⟩
+  | p :: ps, st, inv, hps => by
+    have hp : nodes[st.2.length]? = some p := by
+      have := hps 0 (by simp)
+      simpa using this
+    have inv' := pureStep_built fs inv hp
+    obtain ⟨b, l⟩ := pureFold_built ps (pureStep fs st p) inv' (fun j hj => by
+      rw [pureStep_len]
+      have := hps (j + 1) (by simp only [List.length_cons]; omega)
+      have e : st.2.length + 1 + j = st.2.length + (j + 1) := by omega
+      rw [e, this]
+      simp)
+    refine ⟨b, ?_⟩
+    rw [List.foldl_cons, l, pureStep_len, List.length_cons]
+    omega
+
+theorem pureSym_sound {nodes : List PureNode} {ar : Arena} (wf : ar.WF) (n : Nat) :
+    (pureSym fs nodes ar n).1.WF ∧
+      Sound (pureSym fs nodes ar n).1 E (pureSym fs nodes ar n).2 (pureDenote σF nodes n) := by
+  unfold pureSym
+  split
+  · rename_i hn
+    have init : Built (E := E) (σF := σF) nodes ar (ar, []) :=
+      ⟨wf, List.prefix_refl _, fun k hk => by simp at hk⟩
+    obtain ⟨⟨wf', _, hb⟩, len⟩ := pureFold_built fs (nodes.take (n + 1)) (ar, []) init
+      (fun j hj => by
+        simp only [List.length_take] at hj
+        simp only [List.length_nil, Nat.zero_add, List.getElem_take]
+        exact List.getElem?_eq_getElem (by omega))
+    refine ⟨wf', ?_⟩
+    simp only [List.length_take, List.length_nil, Nat.zero_add] at len
+    have hlt : n < (List.foldl (pureStep fs) (ar, []) (List.take (n + 1) nodes)).2.length := by
+      rw [len]; omega
+    dsimp only
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt, Option.getD_some]
+    exact hb n hlt
+  · exact ⟨wf, Sound.none _ _ _⟩
+
+/-! ### `instSym_sound` -/
+
+/-- The checker's symbol of `e` denotes `⟦e⟧` (`ValExpr.denote`); the arena stays well formed. -/
+theorem instSym_sound {nodes : List PureNode} {ar : Arena} (wf : ar.WF) (e : ValExpr)
+    (fits : (instSym fs ks nodes ar e).1.length ≤ NONE) :
+    (instSym fs ks nodes ar e).1.WF ∧
+      Sound (instSym fs ks nodes ar e).1 E (instSym fs ks nodes ar e).2
+        (e.denote ⟨σF, const, nodes⟩) := by
+  cases e with
+  | val u => exact ⟨fs.wf ar u wf, fs.sound ar u wf⟩
+  | const u => exact ⟨ks.wf ar u wf, ks.sound ar u wf⟩
+  | unboxI64 u =>
+    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_unbox wf u fits; exact ⟨a, c⟩
+  | boxI64 u =>
+    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_box wf u fits; exact ⟨a, c⟩
+  | unboxF64 u =>
+    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_funbox wf u fits; exact ⟨a, c⟩
+  | boxF64 u =>
+    obtain ⟨a, _, c⟩ := unarySym_sound fs evalOp_fbox wf u fits; exact ⟨a, c⟩
+  | tupleField u k =>
+    obtain ⟨a, _, c⟩ := tupleSym_sound fs wf u k fits; exact ⟨a, c⟩
+  | pure n => exact pureSym_sound fs wf n
+  | matchCtx _ => exact ⟨wf, Sound.none _ _ _⟩
+
 end Inst
+
+/-! ## Contracts: `eqs` at the start and the end of a path -/
+
+/-- `inv_sym`'s reading of `eqs`: an absent entry is `val v` (`g`'s `v` is `f`'s `v`). -/
+def invExpr (eqs : List (Nat × ValExpr)) (v : Nat) : ValExpr := (eqs.lookup v).getD (.val v)
+
+/-- The `eqs` meaning for meaning `M` of expressions (`ValExpr.denote`, or its normal form):
+`g`'s value `v` is `M e` for every by-value entry `(v, e)`. -/
+def EqsHold (M : ValExpr → Option FullVal) (σG : Nat → Option FullVal)
+    (eqs : List (Nat × ValExpr)) : Prop :=
+  ∀ v e, (v, e) ∈ eqs → e.byValue = true → σG v = M e
+
+/-- The contract over `g`'s values `dom`, absent entries read as `val v`. -/
+def EqsHoldOn (M : ValExpr → Option FullVal) (σG : Nat → Option FullVal)
+    (eqs : List (Nat × ValExpr)) (dom : List Nat) : Prop :=
+  EqsHold M σG (dom.map fun v => (v, invExpr eqs v))
+
+/-- A sound instantiation of expressions with meaning `M` (the checker's `denote`, possibly
+followed by a normaliser). -/
+structure Instantiator (E : Env) (M : ValExpr → Option FullVal) where
+  run : Arena → ValExpr → Arena × Nat
+  pre : ∀ ar e, ar <+: (run ar e).1
+  sound : ∀ ar e, ar.WF → (run ar e).1.length ≤ NONE →
+    (run ar e).1.WF ∧ Sound (run ar e).1 E (run ar e).2 (M e)
+
+/-- The checker's `denote` as an `Instantiator` for `ValExpr.denote`. -/
+def instOf {σF const : Nat → Option FullVal} (fs : Producer E σF) (ks : Producer E const)
+    (nodes : List PureNode) : Instantiator E (fun e => e.denote ⟨σF, const, nodes⟩) where
+  run ar e := instSym fs ks nodes ar e
+  pre ar e := instSym_pre fs ks nodes ar e
+  sound _ e wf fits := instSym_sound fs ks wf e fits
+
+/-- Instantiating a start contract: one symbol per entry, in order, threading the arena. -/
+def instEqs (P : Arena → ValExpr → Arena × Nat) (ar : Arena) :
+    List (Nat × ValExpr) → Arena × List (Nat × Nat)
+  | [] => (ar, [])
+  | (v, e) :: rest =>
+    let r := P ar e
+    let t := instEqs P r.1 rest
+    (t.1, (v, r.2) :: t.2)
+
+theorem instEqs_pre {M : ValExpr → Option FullVal} (I : Instantiator E M) :
+    ∀ (eqs : List (Nat × ValExpr)) (ar : Arena), ar <+: (instEqs I.run ar eqs).1
+  | [], _ => List.prefix_refl _
+  | (_, e) :: rest, ar => (I.pre ar e).trans (instEqs_pre I rest _)
+
+/-- **Start of a path**: the contract holding of `g`'s values, the symbols the checker binds
+them to stand for them in the final arena (well formed). -/
+theorem eqs_start {M : ValExpr → Option FullVal} (I : Instantiator E M)
+    {σG : Nat → Option FullVal} :
+    ∀ (eqs : List (Nat × ValExpr)) (ar : Arena), ar.WF →
+      (instEqs I.run ar eqs).1.length ≤ NONE → EqsHold M σG eqs →
+      (instEqs I.run ar eqs).1.WF ∧
+        List.Forall₂ (fun (ve : Nat × ValExpr) (vs : Nat × Nat) => vs.1 = ve.1 ∧
+          (ve.2.byValue = true → Sound (instEqs I.run ar eqs).1 E vs.2 (σG ve.1)))
+          eqs (instEqs I.run ar eqs).2
+  | [], _, wf, _, _ => ⟨wf, List.Forall₂.nil⟩
+  | (v, e) :: rest, ar, wf, fits, hold => by
+    have fits1 : (I.run ar e).1.length ≤ NONE :=
+      Nat.le_trans (instEqs_pre I rest (I.run ar e).1).length_le fits
+    obtain ⟨wf1, s1⟩ := I.sound ar e wf fits1
+    obtain ⟨wf2, rest2⟩ := eqs_start I rest (I.run ar e).1 wf1 fits
+      (fun v' e' h b => hold v' e' (List.mem_cons_of_mem _ h) b)
+    refine ⟨wf2, List.Forall₂.cons ⟨rfl, fun b => ?_⟩ rest2⟩
+    have hv : σG v = M e := hold v e (by simp) b
+    rw [hv]
+    exact s1.mono (instEqs_pre I rest _)
+
+/-- **End of a path**, one entry: `g`'s symbol and the instantiated expression's symbol are
+the same node, so the values they stand for agree. -/
+theorem eq_end {ar : Arena} {t s : Nat} {x y : Option FullVal} (ht : Sound ar E t x)
+    (hs : Sound ar E s y) (same : t = s) (ne : t ≠ NONE) : x = y := by
+  subst same
+  rw [← (ht ne).2, (hs ne).2]
+
+/-- **End of a path**: every by-value entry re-proved by symbol equality gives the contract. -/
+theorem eqs_end {M : ValExpr → Option FullVal} {σG : Nat → Option FullVal}
+    {eqs : List (Nat × ValExpr)}
+    (check : ∀ v e, (v, e) ∈ eqs → e.byValue = true →
+      ∃ ar t s, Sound ar E t (σG v) ∧ Sound ar E s (M e) ∧ t = s ∧ t ≠ NONE) :
+    EqsHold M σG eqs := by
+  intro v e h b
+  obtain ⟨_, _, _, ht, hs, same, ne⟩ := check v e h b
+  exact eq_end ht hs same ne
 
 end BeamcProofs.RouteB.Cut
