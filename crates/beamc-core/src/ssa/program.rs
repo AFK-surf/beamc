@@ -961,12 +961,40 @@ fn narrow_src(a: &BeamArg) -> bool {
     }
 }
 
-/// One instruction of the narrow fragment: an allowed opcode, and a `move` from a narrow source
-/// into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
+/// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer or an
+/// x register. No y or float register and no list, so `compute_layout` counts only x registers.
+fn narrow_arg(a: &BeamArg) -> bool {
+    matches!(
+        a,
+        BeamArg::Unsigned(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralInt(_) | BeamArg::XReg(_)
+    )
+}
+
+fn narrow_args(args: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < args.len() {
+        if !narrow_arg(&args[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and a `move` from a
+/// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
 /// destination would make `compute_layout` count y registers, `F0NoY`).
 fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
-    if !opcode_allowed(ins.opcode) {
+    if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
         false
+    } else if ins.opcode == 78 {
+        // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
+        // `validate` already bounds call arities by 255, restated here for the narrow scope).
+        match &ins.args[0] {
+            BeamArg::Unsigned(n) => *n <= 255,
+            _ => true,
+        }
     } else if ins.opcode == 64 {
         ins.args.len() == 2
             && narrow_src(&ins.args[0])

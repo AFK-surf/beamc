@@ -83,6 +83,76 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
 theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok true) : F0Src a := by
   cases a <;> simp_all [ssa.program.narrow_src, F0Src]
 
+theorem narrow_arg_true {a : beam.BeamArg} (h : ssa.program.narrow_arg a = ok true) :
+    BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg a := by
+  cases a <;> simp_all [ssa.program.narrow_arg, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg]
+
+private theorem slice_index {α} {s : Slice α} {i : Usize} {x : α} (h : Slice.index_usize s i = ok x) :
+    ∃ hi : i.val < s.val.length, x = s.val[i.val] := by
+  unfold Slice.index_usize at h
+  have e : s[i.val]? = s.val[i.val]? := rfl
+  rw [e] at h
+  rcases hx : s.val[i.val]? with _ | y
+  · rw [hx] at h; simp at h
+  · rw [hx] at h
+    obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hx
+    exact ⟨hi, (Result.ok_injective h).symm⟩
+
+theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_args args = ok true) :
+    ∀ a ∈ args.val, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg a := by
+  unfold ssa.program.narrow_args ssa.program.narrow_args_loop at h
+  have q := loop_success _
+    (fun s : Bool × Usize => s.1 = true → ∀ j (hj : j < args.val.length), j < s.2.val →
+      BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j])
+    (fun r : Bool => r = true → ∀ j (hj : j < args.val.length),
+      BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg args.val[j]) ?_ ?_ _ _
+    (fun _ j _ h2 => absurd h2 (by simp)) h rfl
+  · intro a mem
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    exact q j hj
+  · rintro ⟨all, k⟩ ⟨all', k'⟩ inv step
+    simp only [ssa.program.narrow_args_loop.body] at step
+    split at step
+    · rename_i lt
+      have lt' : k.val < args.val.length := by
+        have := lt; simp [Slice.len] at this ⊢; omega
+      obtain ⟨ba, hba, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, rfl⟩ := slice_index hba
+      obtain ⟨b, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨all1, hall1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, hk1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := ControlFlow.cont.inj (Result.ok_injective step)
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have kv := succ_val hk1
+      intro t j hj h2
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hall1
+        cases Result.ok_injective hall1; cases t
+      · simp only [↓reduceIte] at hall1
+        cases Result.ok_injective hall1
+        rcases Nat.lt_or_ge j k.val with lt2 | ge
+        · exact inv t j hj lt2
+        · have : j = k.val := by omega
+          subst this
+          exact narrow_arg_true hb
+    · cases step
+  · rintro ⟨all, k⟩ y inv step
+    simp only [ssa.program.narrow_args_loop.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases step
+    · rename_i ge
+      have ge' : args.val.length ≤ k.val := by
+        have := ge; simp [Slice.len] at this ⊢; omega
+      have e := ControlFlow.done.inj (Result.ok_injective step)
+      subst e
+      intro t j hj
+      exact inv t j hj (by omega)
+
 /-- **One accepted instruction is an `F0Instr`.** -/
 theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
     F0Instr ins := by
@@ -90,31 +160,51 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
   obtain ⟨allowed, ha, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases allowed
   · simp at h
-  refine ⟨opcode_allowed_true ha, ?_, ?_⟩
-  all_goals
-    intro move
-    simp only [↓reduceIte, move] at h
-    split at h
-    · rename_i two
-      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨s, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      cases s
+  simp only [↓reduceIte] at h
+  obtain ⟨narrowArgs, hn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases narrowArgs
+  · simp at h
+  simp only [↓reduceIte] at h
+  have args : ∀ a ∈ ins.args.val, BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Arg a := by
+    have := narrow_args_true hn
+    have dv : (alloc.vec.Vec.deref ins.args).val = ins.args.val := by
+      show (Slice.from ins.args.val ins.args.property).val = ins.args.val
+      rw [Slice.from_val]
+    rwa [dv] at this
+  have member := opcode_allowed_true ha
+  by_cases o78 : ins.opcode = 78#u16
+  · rw [if_pos o78] at h
+    obtain ⟨ba, hba, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, e0⟩ := vec_index hba
+    refine ⟨member, fun e => absurd (o78.symm.trans e) (by decide),
+      fun e => absurd (o78.symm.trans e) (by decide), args, fun _ n i hargs => ?_⟩
+    have : ba = .Unsigned n := by rw [e0]; simp [hargs]
+    subst this
+    simpa using h
+  · rw [if_neg o78] at h
+    have no78 : ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] →
+        n.val ≤ 255 := fun e => absurd e o78
+    by_cases o64 : ins.opcode = 64#u16
+    · rw [if_pos o64] at h
+      split at h
+      · obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨s, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases s
+        · simp at h
+        simp only [↓reduceIte] at h
+        obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨_, e0⟩ := vec_index h0
+        obtain ⟨_, e1⟩ := vec_index h1
+        refine ⟨member, fun _ a arg => ?_, fun _ a b ab => ?_, args, no78⟩
+        · have : a = a0 := by
+            rw [e0] at *; simpa [List.getElem?_eq_getElem] using arg.symm
+          subst this
+          exact narrow_src_true hs
+        · have : b = a1 := by subst e1; simp [ab]
+          subst this
+          cases b <;> simp_all
       · simp at h
-      simp only [↓reduceIte] at h
-      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-      obtain ⟨_, e0⟩ := vec_index h0
-      obtain ⟨_, e1⟩ := vec_index h1
-      first
-        | (intro a arg
-           have : a = a0 := by
-             rw [e0] at *; simpa [List.getElem?_eq_getElem] using arg.symm
-           subst this
-           exact narrow_src_true hs)
-        | (intro a b args
-           have eb : b = a1 := by subst e1; simp [args]
-           subst eb
-           cases a1 <;> simp_all)
-    · simp at h
+    · exact ⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78⟩
 
 /-! ### Every module -/
 
