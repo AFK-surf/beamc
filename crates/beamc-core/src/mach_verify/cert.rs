@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 57 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 58 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -136,6 +136,7 @@ pub fn why_text(why: u16) -> &'static str {
         55 => "parity",
         56 => "entry",
         57 => "frame fits",
+        58 => "ops fit",
         _ => "unknown",
     }
 }
@@ -1532,6 +1533,11 @@ pub fn check_func_cert(
     }
     if cert.rows.len() != n as usize {
         return Err(CertReject { why: 53, row: 0 });
+    }
+    // Op positions are stored as `u32` (`op_at`, the label table, `mend + 3`): the ops fit below
+    // `NONE - 3`.
+    if mf.ops.len() > (NONE as usize) - 3 {
+        return Err(CertReject { why: 58, row: 0 });
     }
     // `ProgOk.labels`: each label bound once.
     let mut label_at = alloc::vec::Vec::new();
