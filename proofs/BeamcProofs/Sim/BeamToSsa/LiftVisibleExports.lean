@@ -4,13 +4,15 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 import BeamcProofs.Top.F0.External
 
 /-!
-# The program's exports leave out the names OTP registers as BIFs (`visible_exports`)
+# The program's exports leave out the names calls resolve BIF first (`visible_exports`)
 
 `ssa::program::program_tables` installs `visible_exports(names, export_rows(..))`: the export rows
-of the modules, without a row whose module and function name the compiler's BIF table
-(`ssa::bifs::is_otp_bif`) accepts. OTP's loader replaces a module's stub for such a name
-(`erlang:get_module_info/1,2`, ...) with the BIF, and calls resolve it BIF first (`resolve_import`
-in the lifter, `lookup_target_miss` in beamrt), so the stub is never a call target.
+of the modules, without a row whose module and function name the compiler's BIF-first predicate
+`ssa::bifs::resolves_to_bif` accepts: an OTP BIF (`is_otp_bif`) or a direct-BIF override of an OTP
+library wrapper (`is_direct_fast_bif`, `maps:get/3`, ...). OTP's loader replaces a module's stub for
+an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls resolve every such name
+BIF first (`resolve_import` in the lifter reads the same predicate, `lookup_target_miss` in
+beamrt), so the stub is never a call target.
 
 * `visible_exports_filter`: the result is the input rows filtered by `¬ Shadowed`.
 * `not_exported_of_shadowed`: a shadowed name is no export of the program (`exportId = none`).
@@ -25,12 +27,13 @@ open BeamcProofs.Opt.Extracted (loop_partial)
 
 abbrev Row := U32 × U32 × U32 × ssa.FuncId
 
-/-- A row whose module and function names (`names`) the compiler's BIF table accepts. -/
+/-- A row whose module and function names (`names`) the compiler's BIF-first predicate
+(`resolves_to_bif`) accepts. -/
 def Shadowed (names : Slice String) (r : Row) : Prop :=
   ∃ sm sf dm df, names.val[r.1.val]? = some sm ∧ names.val[r.2.1.val]? = some sf ∧
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df ∧
-    BeamcCore.Lift.ssa.bifs.is_otp_bif dm df r.2.2.1 = ok true
+    BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df r.2.2.1 = ok true
 
 open Classical in
 /-- **`visible_exports` is a filter**: the rows it keeps are exactly the input rows that are not
@@ -157,8 +160,11 @@ theorem programExt_exports_of_none {p : ssa.SsaProgram} {e : BeamcProofs.Spec.Fu
   simp [none]
 
 /-- **The dependency on the BIF table, as a named fact.** The runtime registers as a builtin every
-name the compiler's BIF table `is_otp_bif` accepts (over the program's atom names): what OTP's
-loader and beamrt's `bif::lookup` resolve BIF first. -/
+name the compiler's BIF-first predicate `resolves_to_bif` accepts (over the program's atom names):
+the union of the OTP BIFs (`is_otp_bif`, table `BIFS`) and the direct-BIF overrides of OTP library
+wrappers (`is_direct_fast_bif`, table `DIRECT_FAST_BIFS`), what beamrt's `bif::lookup` resolves
+BIF first. A runtime assumption (README `R-RT-BIFTABLE`), checked for every row of both tables by
+`crates/beamrt/tests/bif_registry.rs`. -/
 def OtpBifTable (link : Frontend.Linkage) (names : Slice String) : Prop :=
   ∀ r : Row, Shadowed names r → link.builtin r.1.val r.2.1.val r.2.2.1.val = true
 

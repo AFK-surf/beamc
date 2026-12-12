@@ -51,7 +51,8 @@ structure ssa.atoms.AtomTable where
   appearance_ids : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::ssa::bifs::BifEntry]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs' -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'
+    Visibility: public -/
 structure ssa.bifs.BifEntry where
   module : Str
   function : Str
