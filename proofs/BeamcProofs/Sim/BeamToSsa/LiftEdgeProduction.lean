@@ -151,13 +151,15 @@ theorem site_tables {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed
   change (state.bstart, state.bend, state.label_block) =
     (lifted.start.bstart, lifted.start.bend, lifted.start.label_block) at bounds
   change state.entry_state = lifted.start.entry_state at entries
+  have lays : state.lay = lifted.start.lay := (LiftEmissionEffects.emission_frame steps).lay.trans
+    ((LiftEmissionEffects.block_start_frame started).lay.trans (LiftEmissionEffects.function_emission_frame path).lay)
   obtain ⟨starts, ends, labels⟩ : state.bstart = lifted.start.bstart ∧ state.bend = lifted.start.bend ∧
       state.label_block = lifted.start.label_block := by
     simp only [Prod.mk.injEq] at bounds
     exact bounds
   unfold analysisTables
   rw [stepsEff.1.trans (startEff.1.trans pathEff.1), stepsEff.2.trans (startEff.2.trans pathEff.2),
-    starts, ends, labels, entries]
+    starts, ends, labels, entries, lays]
 
 theorem plain_tables {s t : FnLift} (same : analysisTables s = analysisTables t) {j : Usize} (plain : Plain s j) :
     Plain t j := by
@@ -194,7 +196,7 @@ theorem site_analysis {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
   obtain ⟨fin, layout, analysed, finTables, labels, rows⟩ :=
     prepared_analysis site.lifted (by rw [← siteStarts]; exact width)
   have same : analysisTables site.state = analysisTables fin := atSite.trans finTables.symm
-  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2) same
+  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2.1) same
   have starts : site.state.bstart = fin.bstart := congrArg (fun x => x.2.2.1) same
   have ends : site.state.bend = fin.bend := congrArg (fun x => x.2.2.2.1) same
   have recorded : Recorded fin site.block.val st0 := by unfold Recorded; rw [← entries]; exact entered
@@ -305,7 +307,7 @@ theorem edge_label_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa
     PendingBlockLabel core sLabel tLanding := by
   obtain ⟨fin, layout, sourceLabel, analysed, same, rows, recorded, finStart, finStop, labelPlain, continues⟩ :=
     site_analysis site width entered sourceStop inside.le
-  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2) same
+  have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2.1) same
   have starts : site.state.bstart = fin.bstart := congrArg (fun x => x.2.2.1) same
   -- The site's analysed effect is `effect_of`'s, which names the destination.
   have siteEdge : ∀ e', FnLift.eff fin site.bytecode = ok e' →

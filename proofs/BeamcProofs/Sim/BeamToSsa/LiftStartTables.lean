@@ -17,7 +17,7 @@ open LiftLiteral
 /-- The analysis tables: function start, effects, block bounds, label table
 and block entry stacks. -/
 def tables (state : FnLift) :=
-  (state.fi.start, state.effs, state.bstart, state.bend, state.label_block, state.entry_state)
+  (state.fi.start, state.effs, state.bstart, state.bend, state.label_block, state.entry_state, state.lay)
 
 theorem loop_preserves_fields {A B P : Type} (body : A → Result (ControlFlow A B))
     (field : A → P) (output : B → P)
@@ -50,8 +50,8 @@ theorem entry_parameter_loop_effects {state after : FnLift} {params args : alloc
   let body (cursor : FnLift × alloc.vec.Vec ssa.ValId × U32) :=
     FnLift.lift_all_loop0.body cursor.1 cursor.2.1 cursor.2.2
   refine loop_preserves_fields body (fun a => tables a.1)
-    (fun (_, _, _, start, _, _, _, _, _, bstart, bend, labels, effs, entries, _, _, _, _, _, _, _, _, _) =>
-      (start, effs, bstart, bend, labels, entries))
+    (fun (_, _, _, start, _, _, _, _, lay, bstart, bend, labels, effs, entries, _, _, _, _, _, _, _, _, _) =>
+      (start, effs, bstart, bend, labels, entries, lay))
     ?_ ?_ (initial := (state, params, i)) run
   · rintro ⟨before, parameters, j⟩ result step
     unfold body FnLift.lift_all_loop0.body at step
@@ -114,10 +114,10 @@ theorem entry_schedule_effects {state after : FnLift} {nb b : Usize} {total : U3
     (run : entrySchedule state nb total b = ok (entryScheduleFields after)) :
     tables after = tables state := by
   refine loop_preserves_fields (entryScheduleBody nb total)
-    (fun (_, _, fi, _, bstart, bend, labels, effs, entries, _, _, _, _, _, _, _, _, _) =>
-      (fi.start, effs, bstart, bend, labels, entries))
-    (fun (_, _, fi, _, bstart, bend, labels, effs, entries, _, _, _, _, _, _, _, _) =>
-      (fi.start, effs, bstart, bend, labels, entries))
+    (fun (_, _, fi, lay, bstart, bend, labels, effs, entries, _, _, _, _, _, _, _, _, _) =>
+      (fi.start, effs, bstart, bend, labels, entries, lay))
+    (fun (_, _, fi, lay, bstart, bend, labels, effs, entries, _, _, _, _, _, _, _, _) =>
+      (fi.start, effs, bstart, bend, labels, entries, lay))
     ?_ ?_ (initial := entryScheduleCursor state b) run
   · rintro ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ result step
     dsimp only [entryScheduleBody] at step

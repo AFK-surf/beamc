@@ -45,10 +45,52 @@ def F0Placed : Prop :=
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
     LiftF0Rows.F0Instr ins
 
+/-- **`PLACEMENT-DECODES` on F0 programs.** `PlacementDecodes` with `F0Only real`: what the F0
+families use (proved by `placementDecodesF0`, `Top/LiftHopF0Decodes.lean`). -/
+def PlacementDecodesF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
+    (instruction : LiftGuard.SourceInstruction),
+    Setting runtime core real lifted folded → F0Only real →
+    (site : LiftMixed.FramePlacement core s.frame t.frame) →
+    folded.fetch s.frame.point = some instruction →
+    ∃ ins first rest, site.lifted.input.m.code.val[site.bytecode.val]? = some ins ∧
+      LiftGuard.lowerSource site.context s.frame.point.pc ins = some (first :: rest) ∧
+      SourceImage real s.frame.point first instruction
+
+/-- The full statement implies the F0 one. -/
+theorem PlacementDecodes.f0 (bridge : PlacementDecodes) : PlacementDecodesF0 :=
+  fun runtime core _ real lifted folded s t instruction setting _ site fetched =>
+    bridge runtime core real lifted folded s t instruction setting site fetched
+
+/-- **`PENDING-DECODES` on F0 programs.** `PendingDecodes` with `F0Only real` (proved by
+`pendingDecodesF0`, `Top/LiftHopF0Decodes.lean`). -/
+def PendingDecodesF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
+    Setting runtime core real lifted folded → F0Only real →
+    LiftMixed.PendingBlockLabel core s.frame t.frame →
+    folded.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1)))
+
+/-- `pendingBlockLabel_family` on F0 programs. -/
+theorem pendingBlockLabel_familyF0 (pending : PendingDecodesF0) {World : Type} {runtime : Runtime World}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program}
+    {folded : LiftGuard.SourceProgram} {s t : State World} {instruction : LiftGuard.SourceInstruction}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (label : LiftMixed.PendingBlockLabel core s.frame t.frame)
+    (fetched : folded.fetch s.frame.point = some instruction) :
+    instrFamily instruction = .jump := by
+  rw [pending runtime core real lifted folded s t setting allowed label] at fetched
+  cases fetched
+  rfl
+
 /-- **Site totality of one family on F0 programs.** `FamilySites fam` with the allowlist
 `F0Only real`, no `apply` fallback (`F0NoApply real`) and a handler-free entry with an empty stack (`SourceBoot` gives both) as more premises. -/
 def FamilySitesF0 (fam : Family) : Prop :=
-  PlacementDecodes → PendingDecodes →
+  PlacementDecodesF0 → PendingDecodesF0 →
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
@@ -84,12 +126,13 @@ def F0PlacedOrLabel : Prop :=
       LiftMixed.FrameSite core s.frame t.frame ∨ LiftMixed.PendingBlockLabel core s.frame t.frame
 
 /-- A family proved for every program is proved for F0 programs. -/
-theorem FamilySites.f0 {fam : Family} (sites : FamilySites fam) : FamilySitesF0 fam := by
-  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting _ _ _ _ _
+theorem FamilySites.f0 {fam : Family} (bridge : PlacementDecodes) (pending : PendingDecodes)
+    (sites : FamilySites fam) : FamilySitesF0 fam := by
+  intro _ _ World runtime core _ real lifted folded entry linkedEntry setting _ _ _ _ _
   exact sites bridge pending runtime core real lifted folded entry linkedEntry setting
 
 /-- **The narrow `continuing_of_families`.** -/
-theorem continuing_of_familiesF0 (bridge : PlacementDecodes) (pending : PendingDecodes)
+theorem continuing_of_familiesF0 (bridge : PlacementDecodesF0) (pending : PendingDecodesF0)
     (families : ∀ fam, FamilySitesF0 fam)
     {World : Type}
     {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}

@@ -149,6 +149,8 @@ import BeamcProofs.Top.LiftHopF0Lowered
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftHopF0Assembly
 import BeamcProofs.Top.LiftHopF0Fetch
+import BeamcProofs.Top.LiftHopF0Layout
+import BeamcProofs.Top.LiftHopF0Decodes
 import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
 
