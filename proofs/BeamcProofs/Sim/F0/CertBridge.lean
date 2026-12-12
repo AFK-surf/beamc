@@ -874,10 +874,113 @@ theorem contains_u8_ok {rs : Slice U8} {r : U8} {b : Bool}
   simp only [List.any_eq_true, decide_eq_true_eq, List.mem_map]
   constructor <;> rintro ⟨q, hq, e⟩ <;> exact ⟨q, hq, e⟩
 
+theorem locKind_eq_ok {a b : abi.GcLocKind} {r : Bool}
+    (h : BeamcCore.MachVerify.abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind.eq a b = ok r) :
+    (r = true ↔ a = b) := by
+  unfold BeamcCore.MachVerify.abi.GcLocKind.Insts.CoreCmpPartialEqGcLocKind.eq at h
+  have h' := (Result.ok_injective h).symm
+  subst h'
+  cases a <;> cases b <;> simp [read_discriminant, abi.GcLocKind.read_discriminant]
+
+/-- The root `r` stands for frame location `t` (`slot`: a stack slot, else a register). -/
+theorem rootAbs_eq_iff (r : abi.StackMapRoot) (slot : Bool) (n : Nat) :
+    rootAbs r = some (if slot then FLoc.slot n else FLoc.reg n) ↔
+      (r.loc_kind = (if slot then abi.GcLocKind.StackSlot else abi.GcLocKind.PhysReg) ∧
+        0 ≤ r.reg_or_slot.val ∧ r.reg_or_slot.val.toNat = n) := by
+  unfold rootAbs
+  by_cases hv : 0 ≤ r.reg_or_slot.val
+  · cases hk : r.loc_kind <;> cases slot <;> simp [hv]
+  · simp [hv]
+
+theorem root_has_loop_ok {rs : Slice abi.StackMapRoot} {slot : Bool} {n : U64} :
+    ∀ m (j : Usize) (found b : Bool), rs.val.length - j.val = m →
+      mach_verify.cert.root_has_loop rs slot n j found = .ok b →
+      b = (found || (rs.val.drop j.val).any
+        (fun r => decide (rootAbs r = some (if slot then FLoc.slot n.val else FLoc.reg n.val)))) := by
+  intro m
+  induction m with
+  | zero =>
+    intro j found b hn h
+    rw [mach_verify.cert.root_has_loop] at h
+    split at h
+    · rename_i hi; have : j.val < rs.val.length := by simpa [Slice.len] using hi
+      omega
+    · have h' := (Result.ok_injective h).symm; rw [h']
+      rw [List.drop_eq_nil_of_le (by omega)]; simp
+  | succ m ih =>
+    intro j found b hn h
+    rw [mach_verify.cert.root_has_loop] at h
+    split at h
+    · rename_i hi
+      have hi' : j.val < rs.val.length := by simpa [Slice.len] using hi
+      obtain ⟨kok, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨f1, hf1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨j1, hj1, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hj1v := add1_ok _ _ hj1
+      have r' := ih j1 f1 b (by omega) h
+      rw [r', hj1v, List.drop_eq_getElem_cons hi', List.any_cons]
+      set r := rs.val[j.val] with hr
+      have hkind : kok = true ↔
+          r.loc_kind = (if slot then abi.GcLocKind.StackSlot else abi.GcLocKind.PhysReg) := by
+        cases slot
+        · obtain ⟨smr, hsmr, hk⟩ := (bind_eq_ok _ _ _).mp hk
+          obtain ⟨_, hsmr'⟩ := sidx_ok _ _ _ hsmr
+          rw [locKind_eq_ok hk, hsmr', ← hr]
+          try simp
+        · obtain ⟨smr, hsmr, hk⟩ := (bind_eq_ok _ _ _).mp hk
+          obtain ⟨_, hsmr'⟩ := sidx_ok _ _ _ hsmr
+          rw [locKind_eq_ok hk, hsmr', ← hr]
+          try simp
+      have hf : f1 = (found || decide (rootAbs r = some (if slot then FLoc.slot n.val else FLoc.reg n.val))) := by
+        apply Bool.eq_iff_iff.mpr
+        simp only [Bool.or_eq_true, decide_eq_true_eq]
+        rw [rootAbs_eq_iff]
+        split at hf1
+        · rename_i hkok
+          have hk' := hkind.mp hkok
+          obtain ⟨smr, hsmr, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+          obtain ⟨_, hsmr'⟩ := sidx_ok _ _ _ hsmr
+          rw [hsmr'] at hf1
+          split at hf1
+          · rename_i hnn
+            have hnn' : 0 ≤ r.reg_or_slot.val := by simpa using hnn
+            obtain ⟨c, hc, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+            have hcv : c.val = r.reg_or_slot.val.toNat := by
+              rw [lift_ok hc, IScalar.hcast_val_eq, UScalarTy.U64_numBits_eq]
+              have hb := r.reg_or_slot.hmax
+              simp only [IScalarTy.I16_numBits_eq] at hb
+              rw [Int.emod_eq_of_lt hnn' (by omega)]
+            split at hf1
+            · rename_i hcn
+              have hcn' : c.val = n.val := by rw [hcn]
+              have e := (Result.ok_injective hf1).symm; rw [e]
+              simp [hk', hnn', ← hcv, hcn']
+            · rename_i hcn
+              have hcn' : c.val ≠ n.val := fun q => hcn (UScalar.eq_of_val_eq q)
+              have e := (Result.ok_injective hf1).symm; rw [e]
+              simp [hk', hnn']
+              omega
+          · rename_i hnn
+            have hnn' : ¬ 0 ≤ r.reg_or_slot.val := by simpa using hnn
+            have e := (Result.ok_injective hf1).symm; rw [e]
+            simp [hnn']
+        · rename_i hkok
+          have hk' : ¬ r.loc_kind = _ := fun q => hkok (hkind.mpr q)
+          have e := (Result.ok_injective hf1).symm; rw [e]
+          simp [hk']
+      rw [hf, Bool.or_assoc]
+    · rename_i hi; have : ¬ j.val < rs.val.length := by simpa [Slice.len] using hi
+      omega
+
 theorem root_has_ok {rs : Slice abi.StackMapRoot} {slot : Bool} {n : U64} {b : Bool}
     (h : mach_verify.cert.root_has rs slot n = .ok b) :
     b = decide ((if slot then FLoc.slot n.val else FLoc.reg n.val) ∈ rs.val.filterMap rootAbs) := by
-  sorry
+  unfold mach_verify.cert.root_has at h
+  rw [root_has_loop_ok _ 0#usize false b rfl h]
+  simp only [Bool.false_or, List.drop_zero]
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.any_eq_true, decide_eq_true_eq, List.mem_filterMap,
+    show (0#usize : Usize).val = 0 from rfl, List.drop_zero]
 
 /-- `roots_after` with the range of the safepoint it returns. -/
 theorem roots_after_spec {k : Usize} {o : Option Usize}
