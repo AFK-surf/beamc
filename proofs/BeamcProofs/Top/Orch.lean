@@ -403,6 +403,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           fun _ => hr5
         rw [bind_eq_ok] at hy
         obtain ⟨extra, hextra, hy⟩ := hy
+        try simp only [lift, bind_ok] at hy
         rw [bind_eq_ok] at hy
         obtain ⟨r3, hr3, hy⟩ := hy
         cases r3
@@ -511,6 +512,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           intro c; unfold certified at c; exact absurd c (by simpa using hc)
         rw [bind_eq_ok] at hy
         obtain ⟨extra, hextra, hy⟩ := hy
+        try simp only [lift, bind_ok] at hy
         rw [bind_eq_ok] at hy
         obtain ⟨r3, hr3, hy⟩ := hy
         cases r3
@@ -629,6 +631,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
         simp only [branch_ok, bind_ok] at hx
         rw [bind_eq_ok] at hx
         obtain ⟨extra, -, hx⟩ := hx
+        try simp only [lift, bind_ok] at hx
         rw [bind_eq_ok] at hx
         obtain ⟨r3, -, hx⟩ := hx
         cases r3
@@ -671,6 +674,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
         try simp only [lift, bind_ok] at hx
         rw [bind_eq_ok] at hx
         obtain ⟨extra, -, hx⟩ := hx
+        try simp only [lift, bind_ok] at hx
         rw [bind_eq_ok] at hx
         obtain ⟨r3, -, hx⟩ := hx
         cases r3

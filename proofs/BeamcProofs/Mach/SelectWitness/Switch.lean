@@ -161,7 +161,7 @@ section
 attribute [local cbv_opaque] mach.emit_function_prologue mach.select_function_blocks
 
 private theorem switchChosen : switchRun = ok (.Ok switchMach) := by
-  simp only [switchRun, mach.select_function, mach.select_function_with_match_ctx,
+  simp only [switchRun, mach.select_function, mach.select_function_with_match_ctx, mach.select_function_mode,
     switchAtFunction, bind_ok, switchLiveRun, switchWebsRun,
     allocateSwitch, core.result.Result.Insts.CoreOpsTry.branch]
   change Std.bind (mach.make_plan switchFunc webs _ .LinuxX86_64 switchProgram.literals.deref false) _ = _

@@ -76,7 +76,7 @@ no listed group stays under `DECODE-PROJ`.
   are explicit parameters (`Production`); obligations `ORCH` and `DRIVER` say how they decompose:
   the driver's sections agree with `compile_program`'s image (`DriverAgrees`), and
   `compile_program` is `CompileSpec` — the extracted `decode_module`, `lift_program`,
-  `optimize_program`, `lower_program` and `select_and_validate_with_external`, chained exactly
+  `optimize_program`, `lower_program` and `select_and_validate_mode` (no jump tables in the certified build), chained exactly
   as `crates/beamc-core/src/lib.rs:41` does — followed by `encode_program` / `attach`.
 * **Source**: `SourceOfModules raw`, the decoded modules under the reference `FullBeam` semantics
   (`LiftGuard.sourceStep`), started at the exported function the native process was started at.
