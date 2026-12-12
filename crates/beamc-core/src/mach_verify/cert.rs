@@ -723,11 +723,18 @@ fn silent_row(fx: &Fx, i: usize, ins: &SsaInstr) -> Result<(), u16> {
     }
 }
 
+/// `x` is a multiple of `align`.
+fn aligned(x: u32, align: u32) -> bool {
+    x % align == 0
+}
+
 /// `CallCert arch prog tbl g pc c` for a callee that collects (every callee of the table).
 /// `align` is `arch.callAlign c`: 8 for the x86-64 runtime symbols a frameless function may call
 /// (`Yield`, `Raise`), else 16 (a thunk call; every AArch64 call).
 fn call_cert(fx: &Fx, k: usize, align: u32) -> bool {
-    let frameless_ok = fx.frame != 0 || fx.a.ra_push % align == 0;
+    // `aligned` is a call, not an inline `%`/`==`: inline, Aeneas puts the Prop `i = 0` in
+    // the tuple it threads through the `||`, which Lean cannot read as a `Bool`.
+    let frameless_ok = fx.frame != 0 || aligned(fx.a.ra_push, align);
     frameless_ok && roots_after(fx, k + 1).is_some()
 }
 
