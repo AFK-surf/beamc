@@ -537,4 +537,68 @@ theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} {s
       simp [State.advance, State.atPc, readyPc, Nat.add_assoc, site.targetPc]]
     exact gotoFetched
 
+open private execPrimitive from BeamcProofs.Sim.BeamToSsa.LiftSsaExt in
+/-- A passing `CheckTimeout` row (either form) advances with the registers kept. -/
+theorem check_step {runtime : Runtime World} {program : LiftSsaExt.Program} {r : State World}
+    {op : FullSsa.Operand} {check : LiftSsaExt.Block} {x : FullVal}
+    (fetched : program.fetch r.frame.point = some check)
+    (shape : (∃ failure, check = .primitive .checkTimeout [op] [] failure) ∨
+      ∃ handler, check = .caughtPrimitive .checkTimeout [op] [] handler)
+    (read : op.read r.frame.regs = some x) (valid : (timeoutValue runtime x).isSome) :
+    LiftSsaExt.step runtime program r = .next [] (r.advance.withRegs r.frame.regs) := by
+  rw [LiftSsaExt.step_of_fetch runtime program r fetched]
+  rcases shape with ⟨failure, rfl⟩ | ⟨handler, rfl⟩ <;>
+    simp [LiftSsaExt.exec, execPrimitive, read, LiftSsaExt.Primitive.eval, valid, FullSsa.bindResults] <;> rfl
+
+/-- **`wait_timeout` (26) with a valid timeout at a placed pair.** The operand read and the passing
+`CheckTimeout` row are the silent prefix; then the fused wait (`wait_step_simulate`). The resume
+landing and the timeout block are the named single-edge premises `landing` / `expiry`. -/
+theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {ins : beam.BeamInstr} (bytecode : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode = messageOpcode .timedWait)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (reads : ReadInputs site after)
+    {timeoutArg : beam.BeamArg} (argAt : ins.args.val[1]? = some timeoutArg)
+    {src : FullBeam.Src} (decoded : site.context.src timeoutArg = some src)
+    {x : FullVal} (value : src.read s.frame.regs = some x) (valid : (timeoutValue runtime x).isSome)
+    {resume : Nat} (sourceAt : source.fetch s.frame.point = some (.reference (.waitTimeout resume src)))
+    (landing : ∀ (r : State World) (ev : Trace) (edge : FullSsa.Edge), LiftBranchTrace.Prefix runtime program t r ev →
+      program.fetch r.advance.frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
+      ∃ writes landing count,
+        edge.arguments.mapM (fun (slot, v) => (v.read r.frame.regs).map (slot, ·)) = some writes ∧
+        LandingPrefixAt program ((r.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v)
+          r.frame.regs)).atPc edge.target).frame landing count ∧
+        (FrameSite core (s.atPc resume).frame landing ∨ PendingBlockLabel core (s.atPc resume).frame landing))
+    (expiry : ∀ (r : State World) (ev : Trace) (op : FullSsa.Operand) (target : Nat),
+      LiftBranchTrace.Prefix runtime program t r ev → program.fetch r.frame.point = some (.recvWait op target) →
+      FrameSite core s.advance.frame (r.advance.atPc target).frame)
+    (agreement : StatesAgree core program s t)
+    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
+    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' := by
+  obtain ⟨ready, events, op, check, timedOut, edge, prefixRun, read, checkAt, shape, waitAt, gotoAt⟩ :=
+    wait_timeout_target (runtime := runtime) site projected unique fits bytecode opcode dispatch stopAt within reads
+      argAt decoded value
+  let waiting := ready.advance.withRegs ready.frame.regs
+  have checked : LiftBranchTrace.Prefix runtime program ready waiting [] :=
+    ⟨.next (check_step checkAt shape read valid) (.refl _), rfl, rfl,
+      by change ready.process = { ready.process with reds := ready.process.reds }; cases ready.process; rfl, rfl, rfl⟩
+  have setup := prefixRun.append checked
+  have waitAt' : program.fetch waiting.frame.point = some (.recvWait op timedOut) := waitAt
+  have gotoAt' : program.fetch waiting.advance.frame.point =
+      some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := gotoAt
+  obtain ⟨writes, finish, count, arguments, path, destination⟩ := landing waiting _ edge setup gotoAt'
+  exact wait_step_simulate (timedOut := some timedOut) (.inr ⟨src, sourceAt, value⟩) valid setup waitAt'
+    (.inl ⟨op, timedOut, rfl, read, rfl⟩) gotoAt' arguments path destination
+    (fun target linked => by
+      cases linked
+      exact expiry waiting _ op timedOut setup waitAt') agreement step
+
 end BeamcProofs.Sim.BeamToSsa.LiftRecv
