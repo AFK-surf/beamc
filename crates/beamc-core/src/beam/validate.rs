@@ -1201,11 +1201,360 @@ fn first_repeated_fields(t: &[super::NativeRecordDef]) -> usize {
     bad
 }
 
+// ---- Second fragment batch: operand shapes the reference front end lowers ----
+//
+// `Fragment.InFragment`'s groups F3 (floats), F4 (tuples and records), F5 (bit syntax),
+// S2 (`bs_start_match4`), S3 (bit-syntax flags), S4 (`bs_create_bin`) and S5 (`bs_match`) hold
+// when every instruction of the group has one of the operand shapes `Frontend.lowerInstruction`
+// lowers. `validate_module` already gives operand kinds (`OpInfo::spec`), registers below
+// `MAX_REG`, atom and literal indices in range and defined labels, also inside operand lists;
+// the functions below check the rest. Each is `true` for an opcode outside its group.
+
+/// `Label(0)`: the `p` operand, no failure label.
+#[allow(clippy::match_like_matches_macro)]
+fn no_fail(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Label(0) => true,
+        _ => false,
+    }
+}
+
+/// A nonzero label: a real failure label.
+#[allow(clippy::match_like_matches_macro)]
+fn real_fail(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Label(0) => false,
+        BeamArg::Label(_) => true,
+        _ => false,
+    }
+}
+
+/// Atom operand `a` names the atom `text`.
+fn atom_is(m: &BeamModule, a: &BeamArg, text: &str) -> bool {
+    match a {
+        BeamArg::Atom(i) => (*i as usize) < m.atoms.len() && m.atoms[*i as usize] == text,
+        _ => false,
+    }
+}
+
+/// Literal `l` is a proper list of flag atoms. The walk takes at most `nodes.len()` steps and
+/// demands the terminating `[]` within them, so the list is acyclic and its conversion's fuel
+/// (`nodes.len()`) suffices.
+fn literal_flags_ok(m: &BeamModule, l: u32) -> bool {
+    if l as usize >= m.literals.len() {
+        return false;
+    }
+    match etf::decode_etf(&m.literals[l as usize]) {
+        Ok(t) => flag_list_ok(&t),
+        Err(_) => false,
+    }
+}
+
+fn flag_list_ok(t: &etf::EtfTerm) -> bool {
+    let n = t.nodes.len();
+    let mut cur = t.root as usize;
+    let mut steps = 0;
+    let mut state: u8 = 0; // 0 walking, 1 accepted, 2 refused
+    while steps < n && state == 0 {
+        if cur >= n {
+            state = 2;
+        } else {
+            match &t.nodes[cur] {
+                etf::EtfNode::Nil => state = 1,
+                etf::EtfNode::Cons { head, tail } => {
+                    if node_is_flag_atom(t, *head) {
+                        cur = *tail as usize;
+                        steps += 1;
+                    } else {
+                        state = 2;
+                    }
+                }
+                _ => state = 2,
+            }
+        }
+    }
+    state == 1
+}
+
+fn node_is_flag_atom(t: &etf::EtfTerm, h: u32) -> bool {
+    if h as usize >= t.nodes.len() {
+        return false;
+    }
+    match &t.nodes[h as usize] {
+        // A flag atom: `little`, `native`, `signed`, `big` or `unsigned` (`String == &str`, the
+        // comparison the extracted slice models).
+        etf::EtfNode::Atom(name) => {
+            *name == "little"
+                || *name == "native"
+                || *name == "signed"
+                || *name == "big"
+                || *name == "unsigned"
+        }
+        _ => false,
+    }
+}
+
+/// A flags operand `Frontend.bitsFlags` decodes: bits within {2, 4, 16}, `[]`, or a literal
+/// list of flag atoms.
+fn flags_ok(m: &BeamModule, a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Unsigned(f) => *f & 22 == *f,
+        BeamArg::Nil => true,
+        BeamArg::LiteralRef(l) => literal_flags_ok(m, *l),
+        _ => false,
+    }
+}
+
+/// An immediate `nonnegativeImmediate` reads: `u` or a nonnegative integer.
+#[allow(clippy::match_like_matches_macro)]
+fn nonneg_imm(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Unsigned(_) => true,
+        BeamArg::LiteralInt(v) => *v >= 0,
+        _ => false,
+    }
+}
+
+fn nonneg_value(a: &BeamArg) -> u64 {
+    match a {
+        BeamArg::Unsigned(v) => *v,
+        BeamArg::LiteralInt(v) => *v as u64,
+        _ => 0,
+    }
+}
+
+/// `fmove`: a float register on exactly one side; a load reads a register or a literal, a
+/// store writes a register.
+fn fmove_ok(src: &BeamArg, dst: &BeamArg) -> bool {
+    match (src, dst) {
+        (BeamArg::FReg(_), BeamArg::FReg(_)) => false,
+        (BeamArg::FReg(_), d) => is_reg(d),
+        (s, BeamArg::FReg(_)) => is_reg(s) || matches!(s, BeamArg::LiteralRef(_)),
+        _ => false,
+    }
+}
+
+/// `get_record_field`'s id is an atom (`'_'` or a record name) and its field an atom. A
+/// `{M, N}` literal id is refused (not produced on OTP 29.1.2).
+fn record_field_ok(id: &BeamArg, field: &BeamArg) -> bool {
+    matches!(id, BeamArg::Atom(_)) && matches!(field, BeamArg::Atom(_))
+}
+
+/// `bs_start_match4`'s fail operand: a label, `no_fail` or `resume`.
+fn start_match_fail_ok(m: &BeamModule, a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Label(_) => true,
+        _ => atom_is(m, a, "no_fail") || atom_is(m, a, "resume"),
+    }
+}
+
+/// A source operand inside an operand list: as `is_source`, or a `u` below `2^63` (an integer
+/// immediate, `Frontend.immediate`).
+fn list_src_ok(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Unsigned(v) => *v < (1u64 << 63),
+        _ => is_source(a),
+    }
+}
+
+/// One `bs_create_bin` segment `Kind SegIndex Unit Flags Value Size` starting at `s[k]`.
+fn segment_ok(m: &BeamModule, s: &[BeamArg], k: usize) -> bool {
+    if !(nonneg_imm(&s[k + 1]) && nonneg_imm(&s[k + 2]) && flags_ok(m, &s[k + 3])) {
+        return false;
+    }
+    let value = &s[k + 4];
+    let size = &s[k + 5];
+    let kind = &s[k];
+    if atom_is(m, kind, "string") {
+        nonneg_imm(value)
+            && nonneg_imm(size)
+            && nonneg_value(size) <= m.strings.len() as u64
+            && nonneg_value(value) <= m.strings.len() as u64 - nonneg_value(size)
+    } else if atom_is(m, kind, "append")
+        || atom_is(m, kind, "private_append")
+        || atom_is(m, kind, "utf8")
+        || atom_is(m, kind, "utf16")
+        || atom_is(m, kind, "utf32")
+    {
+        list_src_ok(value)
+    } else if atom_is(m, kind, "integer") || atom_is(m, kind, "binary") || atom_is(m, kind, "float")
+    {
+        list_src_ok(value) && list_src_ok(size)
+    } else {
+        false
+    }
+}
+
+/// `bs_create_bin`'s segment list: whole segments of six operands, each lowered.
+fn segments_ok(m: &BeamModule, s: &[BeamArg]) -> bool {
+    if s.len() % 6 != 0 {
+        return false;
+    }
+    let mut ok = true;
+    let mut k = 0;
+    while k < s.len() {
+        if segment_ok(m, s, k) {
+            k += 6;
+        } else {
+            ok = false;
+            k = s.len();
+        }
+    }
+    ok
+}
+
+/// Operands of the `bs_match` command at `c[k]`, or 0 if the command is not one
+/// `matchCommands` reads (or its operands do not have the shapes the lowering needs).
+fn match_command_width(m: &BeamModule, c: &[BeamArg], k: usize) -> usize {
+    let rest = c.len() - k;
+    let cmd = &c[k];
+    if atom_is(m, cmd, "ensure_at_least") {
+        if rest >= 3 && matches!(c[k + 1], BeamArg::Unsigned(_)) && matches!(c[k + 2], BeamArg::Unsigned(_)) {
+            3
+        } else {
+            0
+        }
+    } else if atom_is(m, cmd, "ensure_exactly") {
+        if rest >= 2 && matches!(c[k + 1], BeamArg::Unsigned(_)) {
+            2
+        } else {
+            0
+        }
+    } else if atom_is(m, cmd, "integer") || atom_is(m, cmd, "binary") {
+        if rest >= 6
+            && matches!(c[k + 1], BeamArg::Unsigned(_))
+            && flags_ok(m, &c[k + 2])
+            && list_src_ok(&c[k + 3])
+            && matches!(c[k + 4], BeamArg::Unsigned(_))
+            && is_reg(&c[k + 5])
+        {
+            6
+        } else {
+            0
+        }
+    } else if atom_is(m, cmd, "skip") {
+        if rest >= 2 && list_src_ok(&c[k + 1]) {
+            2
+        } else {
+            0
+        }
+    } else if atom_is(m, cmd, "get_tail") {
+        if rest >= 4 && is_reg(&c[k + 3]) {
+            4
+        } else {
+            0
+        }
+    } else if atom_is(m, cmd, "=:=") {
+        if rest >= 4 && equal_ok(&c[k + 2], &c[k + 3]) {
+            4
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+/// `=:=`: a width of at most 64 bits and a value below `2^width`.
+fn equal_ok(width: &BeamArg, value: &BeamArg) -> bool {
+    match (width, value) {
+        (BeamArg::Unsigned(w), BeamArg::Unsigned(v)) => *w <= 64 && (*w == 64 || *v < (1u64 << *w)),
+        _ => false,
+    }
+}
+
+/// `bs_match`'s command list parses into commands that lower.
+fn match_commands_ok(m: &BeamModule, c: &[BeamArg]) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < c.len() {
+        let w = match_command_width(m, c, k);
+        if w == 0 {
+            ok = false;
+            k = c.len();
+        } else {
+            k += w;
+        }
+    }
+    ok
+}
+
+/// The operand shapes of the second fragment batch, for one instruction validated by
+/// `check_instr_operands` (operand count and kinds as `OpInfo::spec` says).
+fn fragment_shape_ok(m: &BeamModule, ins: &super::BeamInstr) -> bool {
+    let a = &ins.args;
+    let op = ins.opcode;
+    if op == opcodes::OP_FMOVE {
+        fmove_ok(&a[0], &a[1])
+    } else if op == opcodes::OP_FADD
+        || op == opcodes::OP_FSUB
+        || op == opcodes::OP_FMUL
+        || op == opcodes::OP_FDIV
+        || op == opcodes::OP_FNEGATE
+    {
+        no_fail(&a[0])
+    } else if op == opcodes::OP_SET_TUPLE_ELEMENT {
+        is_reg(&a[1])
+    } else if op == opcodes::OP_GET_RECORD_FIELD {
+        record_field_ok(&a[2], &a[3])
+    } else if op == opcodes::OP_BS_GET_FLOAT2 {
+        real_fail(&a[0]) && is_reg(&a[1]) && flags_ok(m, &a[5])
+    } else if op == opcodes::OP_BS_GET_UTF8 || op == opcodes::OP_BS_SKIP_UTF8 {
+        real_fail(&a[0]) && is_reg(&a[1])
+    } else if op == opcodes::OP_BS_GET_UTF16
+        || op == opcodes::OP_BS_SKIP_UTF16
+        || op == opcodes::OP_BS_GET_UTF32
+        || op == opcodes::OP_BS_SKIP_UTF32
+    {
+        real_fail(&a[0]) && is_reg(&a[1]) && flags_ok(m, &a[3])
+    } else if op == opcodes::OP_BS_START_MATCH4 {
+        start_match_fail_ok(m, &a[0])
+    } else if op == opcodes::OP_BS_GET_INTEGER2 || op == opcodes::OP_BS_GET_BINARY2 {
+        flags_ok(m, &a[5])
+    } else if op == opcodes::OP_BS_SKIP_BITS2 {
+        flags_ok(m, &a[4])
+    } else if op == opcodes::OP_BS_CREATE_BIN {
+        match &a[5] {
+            BeamArg::List(s) => segments_ok(m, s),
+            _ => false,
+        }
+    } else if op == opcodes::OP_BS_MATCH {
+        match &a[2] {
+            BeamArg::List(c) => match_commands_ok(m, c),
+            _ => false,
+        }
+    } else if op == opcodes::OP_MOVE {
+        // `MOVE-DST-PLAIN`: the destination is a plain X or Y register, never a typed one
+        // (`compile_value` / `beam_asm` write type information only on source operands).
+        matches!(a[1], BeamArg::XReg(_) | BeamArg::YReg(_))
+    } else {
+        true
+    }
+}
+
+/// Index of the first instruction outside the second batch's shapes (`len` if none).
+fn first_unshaped(m: &BeamModule) -> usize {
+    let mut bad = m.code.len();
+    let mut i = 0;
+    while i < m.code.len() {
+        if fragment_shape_ok(m, &m.code[i]) {
+            i += 1;
+        } else {
+            bad = i;
+            i = m.code.len();
+        }
+    }
+    bad
+}
+
 /// The certified build's fragment check of one validated module (`super::check_fragment`):
 /// - every `try` handler label is immediately followed by `try_case`, every `catch` handler
 ///   label by `catch_end`, and no label is both (OTP's `beam_validator` demands the same of
 ///   the compiler's output; the loader does not check it);
-/// - the field names of each native record are distinct atoms.
+/// - the field names of each native record are distinct atoms;
+/// - every instruction of the groups F3, F4, F5, S2, S3, S4 and S5 has an operand shape the
+///   reference front end lowers, and every `move` writes a plain X or Y register
+///   (`fragment_shape_ok`).
 pub(super) fn check_fragment(m: &BeamModule) -> Result<(), CompileError> {
     let kinds = match handler_kinds(m) {
         Some(k) => k,
@@ -1218,6 +1567,10 @@ pub(super) fn check_fragment(m: &BeamModule) -> Result<(), CompileError> {
     let r = first_repeated_fields(&m.records);
     if r < m.records.len() {
         return Err(derr_n("record field name repeated", r as u64));
+    }
+    let u = first_unshaped(m);
+    if u < m.code.len() {
+        return Err(derr_n("operand shape outside the certified fragment at instruction", u as u64));
     }
     Ok(())
 }
@@ -1693,6 +2046,57 @@ mod tests {
 
     /// `first_shared_fun_label`: a repeated label and a label not below `label_count` are each
     /// reported at their position; distinct in-range labels are not.
+    /// ETF bytes of the one-element list `[name]`.
+    fn atom_list_etf(name: &str) -> Vec<u8> {
+        let mut b = vec![131, 108, 0, 0, 0, 1, 119, name.len() as u8];
+        b.extend_from_slice(name.as_bytes());
+        b.push(106);
+        b
+    }
+
+    #[test]
+    fn fragment_shapes_second_batch() {
+        let mut m =
+            decode_module(include_bytes!("../../tests/fixtures/features.beam")).expect("decodes");
+        assert_eq!(first_unshaped(&m), m.code.len());
+        let a = |m: &mut BeamModule, s: &str| {
+            m.atoms.push(alloc::string::String::from(s));
+            BeamArg::Atom(m.atoms.len() as u32 - 1)
+        };
+        let ins = |opcode: u16, args: Vec<BeamArg>| super::super::BeamInstr { opcode, args };
+        let ok = |m: &BeamModule, i: &super::super::BeamInstr| fragment_shape_ok(m, i);
+        // F3: one float register side; arithmetic without a failure label.
+        assert!(ok(&m, &ins(opcodes::OP_FMOVE, vec![BeamArg::FReg(0), BeamArg::XReg(0)])));
+        assert!(!ok(&m, &ins(opcodes::OP_FMOVE, vec![BeamArg::FReg(0), BeamArg::FReg(1)])));
+        assert!(!ok(&m, &ins(opcodes::OP_FMOVE, vec![BeamArg::Atom(1), BeamArg::FReg(1)])));
+        let fadd = |l| ins(opcodes::OP_FADD, vec![BeamArg::Label(l), BeamArg::FReg(0), BeamArg::FReg(1), BeamArg::FReg(2)]);
+        assert!(ok(&m, &fadd(0)) && !ok(&m, &fadd(1)));
+        // S2: `bs_start_match4` fails to a label, `no_fail` or `resume`.
+        let resume = a(&mut m, "resume");
+        let other = a(&mut m, "other");
+        let sm = |f| ins(opcodes::OP_BS_START_MATCH4, vec![f, BeamArg::Unsigned(0), BeamArg::XReg(0), BeamArg::XReg(0)]);
+        assert!(ok(&m, &sm(resume)) && !ok(&m, &sm(other.clone())));
+        // S3: flag bits within {2, 4, 16}.
+        let gi = |f| ins(opcodes::OP_BS_GET_INTEGER2, vec![BeamArg::Label(1), BeamArg::XReg(0), BeamArg::Unsigned(0), BeamArg::XReg(1), BeamArg::Unsigned(1), f, BeamArg::XReg(2)]);
+        assert!(ok(&m, &gi(BeamArg::Unsigned(22))) && !ok(&m, &gi(BeamArg::Unsigned(1))));
+        // S4/S5: a literal flag list of flag atoms; anything else is refused.
+        let little = atom_list_etf("little");
+        let bogus = atom_list_etf("bogus");
+        m.literals.push(little);
+        m.literals.push(bogus);
+        let n = m.literals.len() as u32;
+        assert!(flags_ok(&m, &BeamArg::LiteralRef(n - 2)) && !flags_ok(&m, &BeamArg::LiteralRef(n - 1)));
+        // S5: `=:=` with a value of more than `width` bits is refused.
+        assert!(equal_ok(&BeamArg::Unsigned(8), &BeamArg::Unsigned(255)));
+        assert!(!equal_ok(&BeamArg::Unsigned(8), &BeamArg::Unsigned(256)));
+        assert!(!equal_ok(&BeamArg::Unsigned(65), &BeamArg::Unsigned(0)));
+        let bm = |c| ins(opcodes::OP_BS_MATCH, vec![BeamArg::Label(1), BeamArg::XReg(0), BeamArg::List(c)]);
+        let eq = a(&mut m, "=:=");
+        assert!(ok(&m, &bm(vec![eq.clone(), BeamArg::Nil, BeamArg::Unsigned(8), BeamArg::Unsigned(1)])));
+        assert!(!ok(&m, &bm(vec![eq, BeamArg::Nil, BeamArg::Unsigned(8)])));
+        assert!(!ok(&m, &bm(vec![other])));
+    }
+
     #[test]
     fn shared_fun_label_and_out_of_range() {
         let fe = |label: u32| super::super::FunEntry {

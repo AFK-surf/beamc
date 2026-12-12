@@ -116,6 +116,22 @@ theorem check_args_ranges_all {m : BeamModule} {defined : Slice Bool} {args : Sl
     exact check_arg_ranges_in_range
       (check_args_ranges_loop_none _ none 0#usize rfl run j hj (by simp))
 
+/-- The items of an operand list the validator accepted are in range too. -/
+theorem check_arg_ranges_list_items {m : BeamModule} {defined : Slice Bool}
+    {items : alloc.vec.Vec BeamArg} {depth : U32}
+    (h : beam.validate.check_arg_ranges m defined (.List items) depth = ok (.Ok ())) :
+    ∀ a ∈ items.val, ArgInRange m defined a := by
+  unfold beam.validate.check_arg_ranges at h
+  split at h
+  · obtain ⟨_, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    simp at h
+  · obtain ⟨_, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    intro a am
+    have dv : (alloc.vec.Vec.deref items).val = items.val := by
+      show (Slice.from items.val items.property).val = items.val
+      rw [Slice.from_val]
+    exact check_args_ranges_all (args := alloc.vec.Vec.deref items) h a (by rw [dv]; exact am)
+
 /-! ### Defined labels -/
 
 /-- A label number that a `label` instruction of the module defines. -/
