@@ -17,7 +17,7 @@ namespace BeamcProofs.Top
 
 open Aeneas Aeneas.Std Result
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
-open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcCore.Mach
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcCore.Mach BeamcCore.Verify
 
 /-- Bytes given one by one at `addr` are the bytes at `addr`. -/
 theorem bytesAt_of_get {code bs : List Std.U8} {addr : Nat} (hlen : addr + bs.length ≤ code.length)
@@ -109,5 +109,80 @@ theorem site_tailJmpInd {prog : mach.PhysMachProgram} {code : List Std.U8} {relo
     (x86OpsStateMask mask) (oneOp (.TailJmpInd r)) 0#usize 0#u32 r (oneOp_get _)
     (by show 0 + 3 ≤ U32.max; scalar_tac)
   exact ⟨bs, site_bytes h emit (by rw [buf]; rfl), hd⟩
+
+/-- The bytes at `p` read back one by one. -/
+theorem get_of_bytesAt {code bs : List Std.U8} {p : Nat} (h : X86BytesAt code p bs) :
+    ∀ k < bs.length, code[p + k]? = bs[k]? := by
+  obtain ⟨pre, post, rfl, hl⟩ := h
+  intro k hk
+  rw [List.append_assoc, List.getElem?_append_right (by omega), List.getElem?_append_left (by omega)]
+  congr 1; omega
+
+/-- An opcode byte followed by a field whose bytes are given at `p + 1`. -/
+theorem bytesAt_cons_field {code : List Std.U8} {p : Nat} {b : Std.U8} {d : BitVec 32}
+    (h0 : code[p]? = some b) (hd : X86BytesAt code (p + 1) (le32 d)) :
+    X86BytesAt code p ([b] ++ le32 d) := by
+  have hg := get_of_bytesAt hd
+  obtain ⟨pre, post, hc, hl⟩ := hd
+  have hlen : p + ([b] ++ le32 d).length ≤ code.length := by
+    rw [hc]; simp [le32] at *; omega
+  refine bytesAt_of_get hlen fun k hk => ?_
+  rcases k with _ | k
+  · simpa using h0
+  · have := hg k (by simp [le32] at hk ⊢; omega)
+    rw [show p + (k + 1) = p + 1 + k by omega, this]; simp
+
+theorem x86Target_succ (p : Nat) (d : BitVec 32) : x86Target (p + 1) 4 d = x86Target p 5 d := by
+  unfold x86Target; congr 2
+
+/-- Shared shape of the `call rel32` / `jmp rel32` site clause: the opcode byte, then a `FuncFixup`
+field at offset 1 that the image fills with the callee's displacement. -/
+theorem site_rel32 {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
+    {funcAddr : Nat → Nat} {addr : Nat} {op : mach.MachOp} {mask : Std.U8} {b : Std.U8}
+    {g : Std.U32} {e' : encode.x86_64.X86Emitter} {st' : encode.x86_64.OpsState}
+    {pos : Std.U32}
+    (h : X86SiteAt prog code relocs funcAddr addr op mask)
+    (emit : encode.x86_64.emit_op ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp op) 0#usize
+      0#u32 = .ok (1#usize, e', st'))
+    (buf : e'.buf.val = [b] ++ le32 0) (hpos : pos.val = 1)
+    (hff : st'.func_fixups.val = [⟨pos, g⟩]) (hrel : st'.relocs.val = [])
+    (hsym : st'.sym_fixups.val = [])
+    (hth : abi_names.native_thunk.thunk_symbol g = .ok none) :
+    ∃ d : BitVec 32, X86BytesAt code addr ([b] ++ le32 d) ∧
+      x86Target addr 5 d = some (funcAddr g.val) := by
+  obtain ⟨r, hr', hlen, hb, hfix, -, -⟩ := h
+  rw [emit] at hr'
+  cases Result.ok_injective hr'
+  simp only [hff, List.mem_singleton, forall_eq] at hfix
+  obtain ⟨d, hd, ht⟩ := (hfix.2 hth)
+  simp only [hpos] at hd ht
+  refine ⟨d, bytesAt_cons_field ?_ hd, by rw [← x86Target_succ]; exact ht⟩
+  have := hb 0 (by simp [buf, le32]) (by
+    simp [X86InField, hff, hrel, hsym, hpos])
+  simpa [buf] using this
+
+theorem site_callFunc {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
+    {funcAddr : Nat → Nat} {addr : Nat} {g sp : Std.U32} {mask : Std.U8}
+    (h : X86SiteAt prog code relocs funcAddr addr (.CallFunc g sp) mask)
+    (hth : abi_names.native_thunk.thunk_symbol g = .ok none) :
+    ∃ d, X86BytesAt code addr (call32Bytes d) ∧ x86Target addr 5 d = some (funcAddr g.val) := by
+  obtain ⟨e', pos, -, ff, sps, emit, buf, hpos, hff, -, -⟩ := x86_emit_callFunc
+    ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp (.CallFunc g sp)) 0#usize 0#u32 g sp
+    (oneOp_get _) (by show 0 + 5 ≤ U32.max; scalar_tac)
+    (by show 0 + 1 ≤ U32.max; scalar_tac)
+  exact site_rel32 h emit (by rw [buf]; rfl) (by simpa using hpos)
+    (by simpa [x86OpsStateMask, x86OpsState0] using hff) rfl rfl hth
+
+theorem site_tailJmpFunc {prog : mach.PhysMachProgram} {code : List Std.U8} {relocs : List Reloc}
+    {funcAddr : Nat → Nat} {addr : Nat} {g : Std.U32} {mask : Std.U8}
+    (h : X86SiteAt prog code relocs funcAddr addr (.TailJmpFunc g) mask)
+    (hth : abi_names.native_thunk.thunk_symbol g = .ok none) :
+    ∃ d, X86BytesAt code addr (jmp32Bytes d) ∧ x86Target addr 5 d = some (funcAddr g.val) := by
+  obtain ⟨e', pos, ff, emit, buf, hpos, hff⟩ := x86_emit_tailJmpFunc
+    ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask mask) (oneOp (.TailJmpFunc g)) 0#usize 0#u32 g
+    (oneOp_get _) (by show 0 + 5 ≤ U32.max; scalar_tac)
+    (by show 0 + 1 ≤ U32.max; scalar_tac)
+  exact site_rel32 h emit (by rw [buf]; rfl) (by simpa using hpos)
+    (by simpa [x86OpsStateMask, x86OpsState0] using hff) rfl rfl hth
 
 end BeamcProofs.Top
