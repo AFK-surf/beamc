@@ -117,4 +117,124 @@ theorem names_cmp_eq {s t : String} {x y : Str} {bx by' : Slice U8}
     · simp at hy
   · simp at hx
 
+theorem name_order_false {names : Slice String} {order : Slice U32} {n : Usize} {seen : alloc.vec.Vec Bool}
+    {k : Usize} {r : Bool} (h : beam.keys.is_name_order_loop names order n false seen k = ok r) : r = false := by
+  unfold beam.keys.is_name_order_loop at h
+  simp at h
+  exact h
+
+/-- The invariant of `is_name_order`'s loop: `seen` marks exactly the positions listed so far,
+which are distinct and below `n`. -/
+def OrderInv (order : Slice U32) (n : Nat) (seen : alloc.vec.Vec Bool) (k : Nat) : Prop :=
+  seen.val.length = n ∧
+  (∀ (q : Nat) (b : Bool), seen.val[q]? = some b → (b = true ↔ q ∈ (order.val.take k).map (·.val))) ∧
+  ((order.val.take k).map (·.val)).Nodup ∧ ∀ v ∈ (order.val.take k).map (·.val), v < n
+
+theorem name_order_loop {names : Slice String} {order : Slice U32} {n : Usize} :
+    ∀ (K : Nat) (seen : alloc.vec.Vec Bool) (k : Usize), order.val.length - k.val = K →
+      beam.keys.is_name_order_loop names order n true seen k = ok true →
+      OrderInv order n.val seen k.val → ∃ seen', OrderInv order n.val seen' order.val.length := by
+  intro K
+  induction K with
+  | zero =>
+    intro seen k hK h inv
+    have e1 : order.val.take k.val = order.val := List.take_of_length_le (by omega)
+    refine ⟨seen, ?_⟩
+    unfold OrderInv at inv ⊢
+    rw [List.take_length]
+    rw [e1] at inv
+    exact inv
+  | succ K ih =>
+    intro seen k hK h inv
+    have hlt : k < Slice.len order := by
+      show k.val < (Slice.len order).val
+      rw [Slice.len_val]; simp only [Slice.length]; omega
+    unfold beam.keys.is_name_order_loop at h
+    simp only [↓reduceIte, hlt] at h
+    obtain ⟨i1, hi1, h⟩ := (bind_ok_iff _ _ _).mp h
+    obtain ⟨hk, rfl⟩ := slice_index_ok hi1
+    obtain ⟨p, hp, h⟩ := (bind_ok_iff _ _ _).mp h
+    have pv : p.val = (order.val[k.val]).val := by
+      rw [← Result.ok_injective hp]; exact cast_u32_usize _
+    obtain ⟨⟨ok2, seen1⟩, hstep, h⟩ := (bind_ok_iff _ _ _).mp h
+    obtain ⟨k1, hk1, h⟩ := (bind_ok_iff _ _ _).mp h
+    have nk := add_one_val hk1
+    -- the step keeps `ok` true only when `p` is new and below `n`
+    have step : ok2 = true → p.val < n.val ∧ seen.val[p.val]? = some false ∧
+        seen1.val = seen.val.set p.val true := by
+      intro okTrue
+      subst okTrue
+      split at hstep
+      · simp at hstep
+      · rename_i notGe
+        have pn : p.val < n.val := by
+          have : ¬ p.val ≥ n.val := notGe
+          omega
+        obtain ⟨b, hb, hstep⟩ := (bind_ok_iff _ _ _).mp hstep
+        obtain ⟨hbi, rfl⟩ := vec_index_ok hb
+        split at hstep
+        · simp at hstep
+        · rename_i notSeen
+          obtain ⟨⟨_, back⟩, hback, hstep⟩ := (bind_ok_iff _ _ _).mp hstep
+          obtain ⟨_, backEq⟩ := vec_index_mut_ok hback
+          refine ⟨pn, ?_, ?_⟩
+          · rw [List.getElem?_eq_getElem hbi]; simpa using notSeen
+          · simp only [Aeneas.Std.uncurry_apply_pair] at hstep
+            split at hstep
+            · repeat' (first
+                | (rw [bind_ok_iff] at hstep; obtain ⟨_, _, hstep⟩ := hstep)
+                | split at hstep)
+              all_goals first
+                | (have e := Result.ok_injective hstep; simp only [Prod.mk.injEq] at e
+                   obtain ⟨_, rfl⟩ := e; exact backEq true)
+                | (have e := Result.ok_injective hstep; simp only [Prod.mk.injEq] at e
+                   obtain ⟨e1, _⟩ := e; cases e1)
+            · have e := Result.ok_injective hstep
+              simp only [Prod.mk.injEq] at e
+              obtain ⟨_, rfl⟩ := e
+              exact backEq true
+    cases ok2 with
+    | false => exact absurd (name_order_false h) (by simp)
+    | true =>
+      obtain ⟨pn, fresh, seenEq⟩ := step rfl
+      obtain ⟨len, marks, nodup, below⟩ := inv
+      have takeSucc : order.val.take k1.val = order.val.take k.val ++ [order.val[k.val]] := by
+        rw [nk, List.take_succ, List.getElem?_eq_getElem hk]; rfl
+      have notIn : p.val ∉ (order.val.take k.val).map (·.val) := by
+        intro mem
+        have := (marks p.val false fresh).mpr mem
+        cases this
+      refine ih seen1 k1 (by omega) h ⟨?_, ?_, ?_, ?_⟩
+      · rw [seenEq, List.length_set, len]
+      · intro q b at'
+        rw [seenEq, List.getElem?_set] at at'
+        rw [takeSucc, List.map_append, List.mem_append]
+        split at at'
+        · rename_i same
+          subst same
+          have e : b = true := by simp at at'; exact at'.2
+          subst e
+          simp [pv]
+        · have := marks q b at'
+          rw [this]
+          rename_i ne
+          simp only [List.map_cons, List.map_nil, List.mem_singleton]
+          constructor
+          · exact fun m => .inl m
+          · rintro (m | m)
+            · exact m
+            · exact absurd (m.trans pv.symm).symm ne
+      · rw [takeSucc, List.map_append, List.nodup_append]
+        refine ⟨nodup, by simp, ?_⟩
+        intro x xm y ym same
+        simp only [List.map_cons, List.map_nil, List.mem_singleton] at ym
+        subst ym same
+        exact notIn (pv ▸ xm)
+      · intro v mem
+        rw [takeSucc, List.map_append, List.mem_append] at mem
+        rcases mem with old | new
+        · exact below v old
+        · simp only [List.map_cons, List.map_nil, List.mem_singleton] at new
+          rw [new, ← pv]; exact pn
+
 end BeamcProofs.Frontend.NameIds
