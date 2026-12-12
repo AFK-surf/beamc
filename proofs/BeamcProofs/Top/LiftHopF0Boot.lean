@@ -65,7 +65,7 @@ def CoupledCoverage.behindPrefix {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf c
       obtain ⟨trace, toT⟩ := fromLanded
       exact ⟨raw, t', observed, span, .inl ⟨related', ⟨_, toT.append observed.runs.2⟩⟩⟩
     · obtain ⟨raw, t', observed, span, related'⟩ :=
-        landedCoverage.continuing s t' s' events reached ⟨[], .refl _⟩ landedCoverage.initial moves
+        landedCoverage.continuing s landed s' events reached ⟨[], .refl _⟩ landedCoverage.initial moves
       have prefixObserved : ObservedSteps core runtime source target s t [] prefixEvents s landed :=
         .ordinary (.refl _) prefixSteps (by rw [quiet]; rfl)
       refine ⟨prefixEvents ++ raw, t', by simpa only [List.nil_append] using prefixObserved.append observed,
