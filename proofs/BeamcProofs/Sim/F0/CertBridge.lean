@@ -95,6 +95,8 @@ structure ArchRel (a : RArch) (arch : Arch) : Prop where
   lr : a.lr = arch.lr.isSome
   cArgs : a.c_args.val.map (·.val) = arch.cArgs
   csrs : a.csrs.val.map (·.val) = arch.csrs
+  /-- The stack and context registers differ (both real architectures). -/
+  spCtx : arch.spReg ≠ arch.ctxReg
 
 /-- The mirror's `Fx` of the extraction's, with the Lean `Arch` the `ArchC` stands for. -/
 def absFx (x : RFx) (arch : Arch) : Fx where
@@ -394,10 +396,69 @@ theorem pinned_ok (ar : ArchRel x.a arch) {r : U8} {b : Bool}
     · rw [hra]; simp
     · exact absurd heq hra
 
+theorem sext_ok {off : I32} {s : U64} (h : mach_verify.cert.sext off = .ok s) :
+    s.val = (off.bv.signExtend 64).toNat := by
+  unfold mach_verify.cert.sext at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [lift_ok hi] at h
+  have e := (Result.ok_injective h).symm
+  subst e
+  show ((off.bv.signExtend 64).signExtend 64).toNat = _
+  rw [BitVec.signExtend_eq]
+
 theorem addr_ok_ok (ar : ArchRel x.a arch) {base : U8} {off : I32} {b : Bool}
     (h : mach_verify.cert.Fx.addr_ok x base off = .ok b) :
     b = addrOkB arch x.frame.val x.save.val base off := by
-  sorry
+  unfold mach_verify.cert.Fx.addr_ok at h
+  unfold addrOkB
+  have veq : ∀ p q : U8, (p = q) ↔ p.val = q.val := fun p q => UScalar.eq_equiv p q
+  have hsp := ar.sp
+  have hctx := ar.ctx
+  split at h
+  · rename_i e1
+    have e1' : base.val = arch.spReg := by rw [← hsp]; exact (veq _ _).mp e1
+    obtain ⟨sx, hsx, h⟩ := (bind_eq_ok _ _ _).mp h
+    have sv := sext_ok hsx
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hb1' := slot_in_ok hb1
+    rw [sv] at hb1'
+    split at h
+    · rename_i t
+      have h' := (Result.ok_injective h).symm; subst h'
+      rw [t] at hb1'
+      simp [e1', ← hb1']
+    · rename_i t
+      have t' : b1 = false := by simpa using t
+      rw [t'] at hb1'
+      split at h
+      · rename_i e2
+        have e2' : base.val = arch.ctxReg := by rw [← hctx]; exact (veq _ _).mp e2
+        have hx := x_off_ok (x := x) h
+        rw [sv] at hx
+        rw [hx]
+        have := ar.spCtx
+        simp_all
+      · rename_i e2
+        have e2' : base.val ≠ arch.ctxReg := fun q => e2 ((veq _ _).mpr (by rw [q, hctx]))
+        have h' := (Result.ok_injective h).symm; subst h'
+        have := ar.spCtx
+        simp_all
+  · rename_i e1
+    have e1' : base.val ≠ arch.spReg := fun q => e1 ((veq _ _).mpr (by rw [q, hsp]))
+    split at h
+    · rename_i e2
+      have e2' : base.val = arch.ctxReg := by rw [← hctx]; exact (veq _ _).mp e2
+      obtain ⟨sx, hsx, h⟩ := (bind_eq_ok _ _ _).mp h
+      have sv := sext_ok hsx
+      have hx := x_off_ok (x := x) h
+      rw [sv] at hx
+      rw [hx]
+      have := ar.spCtx
+      simp_all
+    · rename_i e2
+      have e2' : base.val ≠ arch.ctxReg := fun q => e2 ((veq _ _).mpr (by rw [q, hctx]))
+      have h' := (Result.ok_injective h).symm; subst h'
+      simp [e1', e2']
 
 theorem is_move_ok {op : mach.MachOp} {b : Bool} (h : mach_verify.cert.is_move op = .ok b) :
     b = isMove op := by
