@@ -275,7 +275,6 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
       split at hi1
       · rename_i hne
         cases Result.ok_injective hi1
-        have hne' : out.funcs.val[g.val].xentry ≠ core.num.U32.MAX ∨ True := Or.inr trivial
         split at h
         · rename_i hmax
           obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
