@@ -1399,8 +1399,8 @@ fn f_avail(f: &SsaFunction, av: &AvailInfo, sf: &Env, fb: usize, u: u32) -> bool
 
 /// A live `g` value without an invariant entry stands for `f`'s value of the same id: it must
 /// exist, have the same type and be available at `f` block `fb`.
-fn live_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, sf: &Env, fb: usize, eqs: &[(u32, ValExpr)], v: u32) -> u8 {
-    if find_eq(eqs, v) != NONE {
+fn live_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, sf: &Env, fb: usize, eqs: &[(u32, ValExpr)], fq: &[(u32, u32)], v: u32) -> u8 {
+    if find_eq(eqs, v) != NONE || feq_g(fq, v) {
         VALID
     } else if (v as usize) >= f.val_types.len() || f.val_types[v as usize] != g.val_types[v as usize] {
         REJECT_AVAIL
@@ -1430,7 +1430,7 @@ fn cuts_avail(f: &SsaFunction, g: &SsaFunction, av: &AvailInfo, st: &St, c: &Cut
         let live = &st.live[i];
         k = 0;
         while k < live.len() && code == VALID {
-            code = live_avail(f, g, av, &st.sf, fb, eqs, live[k]);
+            code = live_avail(f, g, av, &st.sf, fb, eqs, &c.inv[i].feqs, live[k]);
             if code != VALID {
                 at = (i as u32, live[k]);
             }
@@ -1807,6 +1807,7 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCe
         }
         e += 1;
     }
+    seed_feqs(ar, st, c, ci);
     let go = run_side(ar, f, g, st, c, ci, Role::G, &p.g_blocks, &p.g_arms);
     if let Out::Bad(x) = go {
         return x;
@@ -1963,6 +1964,46 @@ fn exit_ok(
     }
 }
 
+/// Start of a path from cut `ci`: every reverse pair `(v, u)` gives `g`'s `u` a free symbol
+/// and `f`'s `v` (its copy root) `BoxI64` of it.
+fn seed_feqs(ar: &mut Arena, st: &mut St, c: &CutCert, ci: usize) {
+    let fq = &c.inv[ci].feqs;
+    let mut k = 0;
+    while k < fq.len() {
+        let (v, u) = fq[k];
+        if (v as usize) < st.sf.env.len() && (u as usize) < st.sg.env.len() {
+            let x = ar.fresh();
+            env_set(&mut st.sg, u, x);
+            let b = ar.intern(Node::Op(OP_BOX_I64, x, NONE));
+            let r = copy_root(&st.sf, v);
+            env_set(&mut st.sf, r, b);
+        }
+        k += 1;
+    }
+}
+
+/// `f` value `v` is the `f` side of a reverse pair.
+fn feq_f(fq: &[(u32, u32)], v: u32) -> bool {
+    let mut k = 0;
+    let mut found = false;
+    while k < fq.len() && !found {
+        found = fq[k].0 == v;
+        k += 1;
+    }
+    found
+}
+
+/// `g` value `u` is the `g` side of a reverse pair.
+fn feq_g(fq: &[(u32, u32)], u: u32) -> bool {
+    let mut k = 0;
+    let mut found = false;
+    while k < fq.len() && !found {
+        found = fq[k].1 == u;
+        k += 1;
+    }
+    found
+}
+
 /// Every non-constant `g` value live into end cut `ei` has the symbol its invariant gives over
 /// `f`'s end state.
 fn inv_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &CutCert, ci: usize, ei: usize) -> u8 {
@@ -1970,9 +2011,22 @@ fn inv_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, c: &Cu
     let mut k = 0;
     while k < st.live[ei].len() && code == VALID {
         let v = st.live[ei][k];
-        let gs = g_sym(ar, f, g, st, c, ci, v);
-        let want = inv_sym(ar, f, &st.sf, c, ei, v);
-        if gs == NONE || want == NONE || gs != want {
+        if !feq_g(&c.inv[ei].feqs, v) {
+            let gs = g_sym(ar, f, g, st, c, ci, v);
+            let want = inv_sym(ar, f, &st.sf, c, ei, v);
+            if gs == NONE || want == NONE || gs != want {
+                code = REJECT_END;
+            }
+        }
+        k += 1;
+    }
+    // Reverse pairs of the end cut: `f`'s `v` is `BoxI64` of `g`'s `u`.
+    let fq = &c.inv[ei].feqs;
+    k = 0;
+    while k < fq.len() && code == VALID {
+        let gs = g_sym(ar, f, g, st, c, ci, fq[k].1);
+        let fs = f_sym(ar, f, &st.sf, fq[k].0);
+        if gs == NONE || fs == NONE || fs != ar.intern(Node::Op(OP_BOX_I64, gs, NONE)) {
             code = REJECT_END;
         }
         k += 1;
@@ -2207,7 +2261,8 @@ fn avail_closure(f: &SsaFunction, g: &SsaFunction, sf: &Env, c: &CutCert, av: &A
         let mut out: Vec<u32> = Vec::new();
         let mut v = 0;
         while v < n {
-            if mark[i][v] {
+            // A reverse pair's `f` value is seeded at the cut, not read from `avail`.
+            if mark[i][v] && !feq_f(&c.inv[i].feqs, v as u32) {
                 out.push(v as u32);
             }
             v += 1;
@@ -2251,7 +2306,7 @@ fn cut_frames(f: &SsaFunction, sf: &Env, c: &CutCert, live: Vec<Vec<u32>>) -> Ve
                 k = 0;
                 while k < live[i].len() {
                     let v = live[i][k];
-                    if find_eq(eqs, v) == NONE && (v as usize) < n && !is_konst(sf, v) {
+                    if find_eq(eqs, v) == NONE && !feq_g(&c.inv[i].feqs, v) && (v as usize) < n && !is_konst(sf, v) {
                         mark[v as usize] = true;
                     }
                     k += 1;

@@ -64,7 +64,7 @@
 )]
 
 use crate::ssa::verify::{instr_edge, term_succs};
-use crate::ssa::{BlockId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm};
+use crate::ssa::{BlockId, PrimOp, SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValType};
 use crate::witness::ValFact;
 use alloc::vec::Vec;
 
@@ -157,6 +157,13 @@ pub struct CutInv {
     pub eqs: Vec<(u32, ValExpr)>,
     /// Ascending by `f` value id, no duplicates.
     pub facts: Vec<(u32, ValFact)>,
+    /// Reverse pairs `(f v, g u)`: `f`'s `v` is `BoxI64` of `g`'s `u` (unbox: a loop phi the
+    /// pass carries unboxed whose `f` value is an integer of `I64` range but not known to be a
+    /// fixnum, so `UnboxI64(v)` is not defined on it). Ascending by `f` value id, no
+    /// duplicates; `u` is an `I64` value of `g` with no `eqs` entry; never at the entry cut.
+    /// At the cut, `u` is a free symbol and `v` denotes `BoxI64` of it; at the end of every
+    /// path into the cut, `f`'s `v` must be `BoxI64` of `g`'s `u` (P1 r2 §4c, 12-12).
+    pub feqs: Vec<(u32, u32)>,
 }
 
 /// Where a path's `f` walk ends.
@@ -660,6 +667,38 @@ fn expr_ok(f: &SsaFunction, c: &CutCert, e: &ValExpr) -> bool {
     }
 }
 
+/// `inv[i].feqs`: strictly ascending `f` values of type `Term`, `g` values of type `I64` with
+/// no `eqs` entry, none at the entry cut (whose relation is positional).
+pub fn feqs_ok(f: &SsaFunction, g: &SsaFunction, c: &CutCert, i: usize) -> bool {
+    let fq = &c.inv[i].feqs;
+    let mut ok = fq.is_empty() || c.cuts[i].0 != 0;
+    let mut k = 0;
+    while k < fq.len() && ok {
+        let (v, u) = fq[k];
+        if !fval_ok(f, v)
+            || (u as usize) >= g.val_types.len()
+            || f.val_types[v as usize] != ValType::Term
+            || g.val_types[u as usize] != ValType::I64
+            || (k > 0 && fq[k - 1].0 >= v)
+            || has_eq(&c.inv[i].eqs, u)
+        {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+fn has_eq(eqs: &[(u32, ValExpr)], u: u32) -> bool {
+    let mut k = 0;
+    let mut found = false;
+    while k < eqs.len() && !found {
+        found = eqs[k].0 == u;
+        k += 1;
+    }
+    found
+}
+
 fn inv_ok(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
     let mut code = VALID;
     let mut n = 0;
@@ -688,6 +727,9 @@ fn inv_ok(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
                 code = REJECT_INV;
             }
             k += 1;
+        }
+        if !feqs_ok(f, g, c, i) {
+            code = REJECT_INV;
         }
         i += 1;
     }
@@ -915,7 +957,7 @@ pub fn identity_cert(f: &SsaFunction) -> CutCert {
     let mut b = 0;
     while b < f.blocks.len() {
         cuts.push((b as u32, b as u32));
-        inv.push(CutInv { eqs: Vec::new(), facts: Vec::new() });
+        inv.push(CutInv { eqs: Vec::new(), facts: Vec::new(), feqs: Vec::new() });
         let es = &e.edges[b];
         let n = arm_count(&f.blocks[b], es.len());
         let mut a = 0;

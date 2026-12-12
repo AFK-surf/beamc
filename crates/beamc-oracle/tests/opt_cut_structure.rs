@@ -130,7 +130,7 @@ fn one(c: &mut Count, f: &SsaFunction) {
     // Unsorted invariant entries.
     if !f.val_types.is_empty() {
         let mut x = id.clone();
-        x.inv[0] = CutInv { eqs: vec![(0, ValExpr::Val(0)), (0, ValExpr::Val(0))], facts: Vec::new() };
+        x.inv[0] = CutInv { eqs: vec![(0, ValExpr::Val(0)), (0, ValExpr::Val(0))], facts: Vec::new(), feqs: Vec::new() };
         expect(c, "dup inv", f, &x, cut::REJECT_INV);
     }
     // No entry pair.

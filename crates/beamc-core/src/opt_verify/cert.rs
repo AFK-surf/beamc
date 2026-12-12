@@ -344,13 +344,13 @@ fn build_cuts(f: &SsaFunction, g: &SsaFunction, corr: &[Corr], fv: Option<&FactV
                 return None;
             }
             cuts.push((b as u32, fb));
-            inv.push(CutInv { eqs: Vec::new(), facts: Vec::new() });
+            inv.push(CutInv { eqs: Vec::new(), facts: Vec::new(), feqs: Vec::new() });
         } else if dense && seen[b] && arms >= 2 {
             // Optional cut: without a paired `f` block the block stays inside its paths.
             let fb = pair_of(corr, b);
             if fb != NONE && (fb as usize) < f.blocks.len() {
                 cuts.push((b as u32, fb));
-                inv.push(CutInv { eqs: Vec::new(), facts: Vec::new() });
+                inv.push(CutInv { eqs: Vec::new(), facts: Vec::new(), feqs: Vec::new() });
             }
         }
         b += 1;
@@ -1045,14 +1045,25 @@ pub fn cert_same_blocks(f: &SsaFunction, g: &SsaFunction, fv: Option<&FactView>)
                 ValExpr::UnboxI64(v) | ValExpr::UnboxF64(v) | ValExpr::TupleField(v, _) => *v,
                 _ => NONE,
             };
+            // unbox's own induction (CU greatest fixpoint, `opt/unbox.rs`) without a fixnum fact
+            // for the `f` param: `UnboxI64(v)` is not defined on a non-fixnum, but the pass's
+            // re-box `v = BoxI64(u)` is exact for any `I64`, so state the reverse pair instead.
+            let rev = match &pe[e].1 {
+                ValExpr::UnboxI64(v) => !fixnum_in(fv, *v),
+                _ => false,
+            };
             let mut q = 0;
             while q < live.len() {
                 let k = live[q] as usize;
-                if find_eq_idx(&c.inv[k].eqs, pe[e].0) == NONE {
+                if rev {
+                    if c.cuts[k].0 != 0 {
+                        add_feq(&mut c.inv[k].feqs, src, pe[e].0);
+                    }
+                } else if find_eq_idx(&c.inv[k].eqs, pe[e].0) == NONE {
                     c.inv[k].eqs.push(pe[e].clone());
                 }
                 if let Some(fv) = fv {
-                    if src != NONE && (src as usize) < fv.vals.len() && fv.vals[src as usize] != ValFact::Any {
+                    if !rev && src != NONE && (src as usize) < fv.vals.len() && fv.vals[src as usize] != ValFact::Any {
                         let x = (src, fv.vals[src as usize]);
                         add_fact(&mut c.inv[k].facts, &x);
                     }
@@ -1423,6 +1434,36 @@ pub fn cert_licm(f: &SsaFunction, g: &SsaFunction, h: &Hints, fv: &FactView) -> 
 }
 
 /// Insert `x` into `xs` kept ascending by `f` value, without duplicates (a value has one fact row).
+/// `facts::check` gives `f` value `v` a fixnum-range `SmallInt` fact.
+fn fixnum_in(fv: Option<&FactView>, v: u32) -> bool {
+    use crate::opt::facts::{FIX_MAX, FIX_MIN};
+    match fv {
+        Some(fv) if (v as usize) < fv.vals.len() => match fv.vals[v as usize] {
+            ValFact::SmallInt { lo, hi } => FIX_MIN <= lo && lo <= hi && hi <= FIX_MAX,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Insert reverse pair `(v, u)` keeping `feqs` ascending by `v` (no duplicates).
+fn add_feq(xs: &mut Vec<(u32, u32)>, v: u32, u: u32) {
+    let mut i = 0;
+    while i < xs.len() && xs[i].0 < v {
+        i += 1;
+    }
+    if i < xs.len() && xs[i].0 == v {
+        return;
+    }
+    xs.push((v, u));
+    let mut j = xs.len() - 1;
+    while j > i {
+        xs[j] = xs[j - 1];
+        j -= 1;
+    }
+    xs[i] = (v, u);
+}
+
 fn add_fact(xs: &mut Vec<(u32, ValFact)>, x: &(u32, ValFact)) {
     let mut i = 0;
     while i < xs.len() && xs[i].0 < x.0 {

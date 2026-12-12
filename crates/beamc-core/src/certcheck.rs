@@ -365,7 +365,7 @@ pub fn check_ssa_work(f: &SsaFunction, g: &SsaFunction, cert: &Cert, factor: u64
     let mut i = 0;
     while i < cert.contracts.len() {
         let k = &cert.contracts[i];
-        if !sorted_strict(&k.avail) || !sorted_strict(&k.live) || !claims_ok(c, i, k) {
+        if !sorted_strict(&k.avail) || !sorted_strict(&k.live) || !claims_ok(c, i, k) || !feqs_listed(c, i, k) {
             return (CC_FORMAT, 0);
         }
         if !fact_premises(c, i) {
@@ -417,6 +417,48 @@ pub fn check_ssa_work(f: &SsaFunction, g: &SsaFunction, cert: &Cert, factor: u64
         p += 1;
     }
     (code, work)
+}
+
+/// Reverse pairs (`CutInv.feqs`, structure-checked by `check_structure`): each `g` value `u`
+/// is listed live at the cut, and no `f` value `v` is listed available (it is seeded, not read).
+fn feqs_listed(c: &CutCert, ci: usize, k: &ContractExt) -> bool {
+    let fq = &c.inv[ci].feqs;
+    let mut ok = true;
+    let mut e = 0;
+    while e < fq.len() && ok {
+        ok = has_sorted(&k.live, fq[e].1) && !has_sorted(&k.avail, fq[e].0);
+        e += 1;
+    }
+    ok
+}
+
+/// Start of a path from cut `ci`: for each reverse pair `(v, u)`, `g`'s `u` gets a free symbol
+/// (a fresh node, equal to nothing else) and `f`'s `v` (its copy root) is `BoxI64` of it.
+fn seed_feqs(ar: &mut Arena, st: &mut St, c: &CutCert, ci: usize) {
+    let fq = &c.inv[ci].feqs;
+    let mut k = 0;
+    while k < fq.len() {
+        let (v, u) = fq[k];
+        if (v as usize) < st.sf.env.len() && (u as usize) < st.sg.env.len() {
+            let x = ar.fresh();
+            env_set(&mut st.sg, u, x);
+            let b = ar.intern(Node::Op(OP_BOX_I64, x, NONE));
+            let r = copy_root(&st.sf, v);
+            env_set(&mut st.sf, r, b);
+        }
+        k += 1;
+    }
+}
+
+/// `g` value `u` is the `g` side of a reverse pair.
+fn feq_g(fq: &[(u32, u32)], u: u32) -> bool {
+    let mut k = 0;
+    let mut found = false;
+    while k < fq.len() && !found {
+        found = fq[k].1 == u;
+        k += 1;
+    }
+    found
 }
 
 /// Claims name `f` values of the cut's `MatchCtx` eqs; the entry cut has none.
@@ -1546,6 +1588,7 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
     st.live_ctx_f = Vec::new();
     clear_avail(st);
     set_avail(st, &k.avail);
+    seed_feqs(ar, st, c, ci);
     // `MatchCtx` eqs: `f`'s start on `u` succeeds (FromContract literal); a claimed `u` is a
     // live context; the `g` value bound by any `MatchCtx` eq is a live context on `g`.
     let eqs = &c.inv[ci].eqs;
@@ -1748,9 +1791,22 @@ fn inv_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
     let mut k = 0;
     while k < ke.live.len() && code == VALID {
         let v = ke.live[k];
-        let gs = g_sym(ar, f, g, st, cert, ci, v);
-        let want = inv_sym(ar, f, st, c, ei, v);
-        if gs == NONE || want == NONE || gs != want {
+        if !feq_g(&c.inv[ei].feqs, v) {
+            let gs = g_sym(ar, f, g, st, cert, ci, v);
+            let want = inv_sym(ar, f, st, c, ei, v);
+            if gs == NONE || want == NONE || gs != want {
+                code = CC_END;
+            }
+        }
+        k += 1;
+    }
+    // Reverse pairs of `ei` (proof obligation): `f`'s `v` is `BoxI64` of `g`'s `u`.
+    let fq = &c.inv[ei].feqs;
+    k = 0;
+    while k < fq.len() && code == VALID {
+        let gs = g_sym(ar, f, g, st, cert, ci, fq[k].1);
+        let fs = f_sym(ar, f, st, fq[k].0);
+        if gs == NONE || fs == NONE || fs != ar.intern(Node::Op(OP_BOX_I64, gs, NONE)) {
             code = CC_END;
         }
         k += 1;
