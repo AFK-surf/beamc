@@ -1768,6 +1768,21 @@ fn depth(fx: &Fx, q: u32, kc: u32, k: usize) -> bool {
     fx.frame != 0 && q != NONE && k > q as usize && !in_grow && !after_exit
 }
 
+/// The conditions on op `op` itself (`frame` the function's frame, `d` / `d1` the depth at it
+/// and after it).
+fn depth_here(op: &MachOp, frame: u64, d: bool, d1: bool) -> bool {
+    match op {
+        MachOp::FrameEnter { frame: f } => *f as u64 == frame && !d && d1,
+        MachOp::FrameExit { frame: f } => *f as u64 == frame && d && !d1,
+        MachOp::Ret => !d,
+        MachOp::TailJmpFunc { .. } => !d,
+        MachOp::TailJmpInd { .. } => !d,
+        MachOp::CallFunc { .. } => d,
+        MachOp::CallInd { .. } => d,
+        _ => true,
+    }
+}
+
 /// The local conditions of `FrameDepth` at every op, for `depth`; every `FrameEnter` /
 /// `FrameExit` carries the function's frame (`FrameOk`).
 fn frame_depth_ok(fx: &Fx) -> bool {
@@ -1778,22 +1793,11 @@ fn frame_depth_ok(fx: &Fx) -> bool {
     while k < fx.mf.ops.len() {
         let d = depth(fx, q, kc, k);
         let d1 = depth(fx, q, kc, k + 1);
-        let op = &fx.mf.ops[k];
-        let here = match op {
-            MachOp::FrameEnter { frame } => *frame as u64 == fx.frame && !d && d1,
-            MachOp::FrameExit { frame } => *frame as u64 == fx.frame && d && !d1,
-            MachOp::Ret | MachOp::TailJmpFunc { .. } | MachOp::TailJmpInd { .. } => !d,
-            MachOp::CallFunc { .. } | MachOp::CallInd { .. } => d,
-            _ => true,
-        };
-        let keep = !depth_keeping(op) || d1 == d;
-        let target = match op {
-            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => {
-                let j = fx.label_pos(*label);
-                j == NONE || depth(fx, q, kc, j as usize) == d
-            }
-            _ => true,
-        };
+        let here = depth_here(&fx.mf.ops[k], fx.frame, d, d1);
+        let keep = !depth_keeping(&fx.mf.ops[k]) || d1 == d;
+        let l = jump_label(&fx.mf.ops[k]);
+        let j = if l == NONE { NONE } else { fx.label_pos(l) };
+        let target = j == NONE || depth(fx, q, kc, j as usize) == d;
         if !(here && keep && target) {
             ok = false;
         }
