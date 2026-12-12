@@ -3,4 +3,4 @@
 # (`RealLift` / `RealOutput`). A real, non-trivial instance of that antecedent is not yet in the kernel:
 # until this row closes, no `*All` row counts as closed.
 #kind scalar
-"LIFT-REAL-NONEMPTY: CertifiedRun -> RealLift glue and a CertifiedRun on a real object, so the antecedent of every *All part of the generic liftHop is inhabited by a real lifter output; until this row closes no *All row counts as closed (owner: V5, due 2026-12-13 12:00 UTC; the empty-program kernel witness realLift_empty is owned by Front C, Ready 2026-12-12 08:00 UTC)"
+"LIFT-REAL-NONEMPTY: CertifiedRun -> RealLift glue and a CertifiedRun on a real object, so the antecedent of every *All part of the generic liftHop is inhabited by a real lifter output; until this row closes no *All row counts as closed (owner: V5, due 2026-12-13 12:00 UTC; the empty-program kernel witness Top/RealLiftEmpty realLift_empty is proved, so the antecedent is consistent, but a module-free program exercises no *All part; LinkedLift.emitsIn is not yet shown functional in the bytecode index (reviewer P2 on #1254), which a nonempty witness will need)"
