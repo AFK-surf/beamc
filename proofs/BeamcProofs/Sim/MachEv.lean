@@ -931,6 +931,23 @@ def CanStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : Stat
   s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = none →
     ∀ runtime : Runtime W, ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s'
 
+/-- **No indirect entry** (the narrow build, lead ruling 12-12 12:00): a running state is at no
+`CallInd`, and a `TailJmpInd` holds `beamc_xret` (an F0 `tail_mfa` returns through the builtin's
+`xret`); so no `MachEv` path from a guarded state enters an x-entry (`callInd` / `tailInd`). -/
+def NoIndirect (prog : Prog) (s : State W) : Prop :=
+  s.outcome = .running → (∀ r n, prog.opAt s.func s.m.pc ≠ some (.CallInd r n)) ∧
+    ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret
+
+theorem noIndirect_of_op {prog : Prog} {s : State W} {op : mach.MachOp}
+    (hop : prog.opAt s.func s.m.pc = some op) (h1 : ∀ r n, op ≠ .CallInd r n)
+    (h2 : ∀ r, op ≠ .TailJmpInd r) : NoIndirect prog s :=
+  fun _ => ⟨fun r n h => h1 r n (Option.some.inj (hop.symm.trans h)),
+    fun r h => absurd (Option.some.inj (hop.symm.trans h)) (h2 r)⟩
+
+theorem noIndirect_of_stopped {prog : Prog} {s : State W} (stopped : s.outcome ≠ .running) :
+    NoIndirect prog s :=
+  fun h => absurd h stopped
+
 /-- **The guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
 (`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at an op that
 writes memory, the heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31); at a top-level
@@ -939,7 +956,7 @@ state steps (`CanStep`, 09:29). All four are facts the source side
 (the SSA → `MachEv` hop) gives about the state's next step, which the first hop needs to build it. -/
 def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
   (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s) ∧
-    StoreKept abi prog s ∧ RetKept arch prog s ∧ CanStep arch abi prog tbl s
+    StoreKept abi prog s ∧ RetKept arch prog s ∧ CanStep arch abi prog tbl s ∧ NoIndirect prog s
 
 end MachEv
 

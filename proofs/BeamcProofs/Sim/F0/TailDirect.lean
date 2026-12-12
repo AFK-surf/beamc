@@ -76,7 +76,8 @@ theorem MFlight.atTail {u : MachEv.State W} (running : u.outcome = .running) {f 
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
       fun _ _ rt => let ⟨_, tp⟩ := tailPost_exists arch u.m (prog.consts f.val)
-        ⟨[], _, MachEvStep.tailFunc (runtime := rt) running hop thunk inb tp⟩⟩
+        ⟨[], _, MachEvStep.tailFunc (runtime := rt) running hop thunk inb tp⟩,
+      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_tailFunc hop e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -101,7 +102,8 @@ theorem MFlight.atEnter' {u : MachEv.State W} (running : u.outcome = .running) {
     re ?_ ⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
-      fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩⟩
+      fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩,
+      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)

@@ -77,9 +77,10 @@ theorem machRel_guard {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (calls : ∀ c, tbl.calleeAt prog s.func m'.pc = some c → CallCert arch prog tbl s.func m'.pc c)
     (callerRoots : ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome)
     (kept : StoreKept abi prog { s with m := m' }) (retKept : RetKept arch prog { s with m := m' })
-    (canStep : CanStep arch abi prog tbl { s with m := m' }) :
+    (canStep : CanStep arch abi prog tbl { s with m := m' })
+    (noInd : NoIndirect prog { s with m := m' }) :
     Guard arch abi prog tbl { s with m := m' } :=
   ⟨fun c hc => machRel_callSiteOk rel parity sp' ctx' (calls c hc) callerRoots, kept, retKept,
-    canStep⟩
+    canStep, noInd⟩
 
 end BeamcProofs.Sim.F0
