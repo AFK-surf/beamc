@@ -22,6 +22,7 @@ namespace BeamcProofs.Sim.F0.CertCheck
 
 open beamc_core
 open BeamcCore.Opt
+open BeamcProofs.Sim BeamcProofs.Sim.F0 MachEv MachRel
 
 noncomputable section
 
@@ -259,9 +260,40 @@ theorem pinnedSafe_at (h : pinnedSafeB fx = true) {k : Nat} {op : mach.MachOp}
   rw [hd] at h2
   exact not_pinned (by simpa using h2)
 
+/-- The table is up only in a function with a frame. -/
+theorem frame_of_depth {k : Nat} (h : depth fx k = true) : fx.frame ≠ 0 := by
+  simp only [depth, depthB, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact h.1.1.1.1
+
+/-- **`FrameOk`'s static part** at a `FrameEnter fr` / `FrameExit fr` (`NativeDispatchX86.lean`
+`FrameOk`, but the CSR count, which is `save ≤ fr` here): the frame op carries the function's
+frame (61), which is nonzero (61), below `2^31` and holds the save area (57 `FrameFits`), and is a
+multiple of 8 (55 parity). -/
+theorem frameOk_of {atoms : List String} {fns : List ssa.SsaFunction}
+    (hc : checkFunc fx atoms fns = true) (real : fx.arch = Arch.x86 ∨ fx.arch = Arch.a64)
+    (h : frameDepthB fx = true) {k : Nat} {fr : Std.U32}
+    (hk : fx.ops[k]? = some (.FrameEnter fr) ∨ fx.ops[k]? = some (.FrameExit fr)) :
+    fr.val ≠ 0 ∧ fr.val < 2 ^ 31 ∧ fx.save ≤ fr.val ∧ fr.val = fx.frame ∧ fr.val % 8 = 0 := by
+  have ⟨hfr, hnz⟩ : fr.val = fx.frame ∧ fx.frame ≠ 0 := by
+    rcases hk with hk | hk
+    · obtain ⟨e, -, h1⟩ := frameDepth_enter h hk
+      exact ⟨e, frame_of_depth h1⟩
+    · obtain ⟨e, h1, -⟩ := frameDepth_exit h hk
+      exact ⟨e, frame_of_depth h1⟩
+  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at hc
+  have par := hc.1.1.1.2
+  have fits := hc.1.1.2
+  rcases par with p | p
+  · exact absurd p hnz
+  rcases fits with q | q
+  · exact absurd q hnz
+  refine ⟨hfr ▸ hnz, hfr ▸ q.2, hfr ▸ q.1, hfr, ?_⟩
+  rw [hfr]
+  rcases real with r | r <;> rw [r] at p <;> simp [Arch.x86, Arch.a64] at p <;> omega
+
 theorem nonLabels_succ {ops : List mach.MachOp} {m : Nat} (hm : m < ops.length) :
     nonLabels ops (m + 1) = nonLabels ops m + (if isLabel ops[m] then 0 else 1) := by
-  simp only [nonLabels, List.take_succ, List.getElem?_eq_getElem hm, Option.toList_some,
+  simp only [nonLabels, List.take_add_one, List.getElem?_eq_getElem hm, Option.toList_some,
     List.filter_append, List.length_append]
   cases hb : isLabel ops[m] <;> simp [hb]
 
