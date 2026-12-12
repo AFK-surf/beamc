@@ -145,12 +145,16 @@ fn is_region(ar: &Arena, b: u32) -> bool {
 }
 
 /// Are `[a, a + wa)` and `[b, b + wb)` provably disjoint (same base and disjoint offsets, or
-/// two different region bases)?
+/// two different region bases)? Addresses are words mod 2^64, so the offsets are compared mod
+/// 2^64: the byte ranges `ka + [0, wa)` and `kb + [0, wb)` are disjoint iff `kb - ka` and
+/// `ka - kb` (mod 2^64) are at least `wa` and `wb`.
 pub fn disjoint(ar: &Arena, a: u32, wa: u8, b: u32, wb: u8) -> bool {
     let (ba, ka) = base_off(ar, a);
     let (bb, kb) = base_off(ar, b);
     if ba == bb {
-        ka.wrapping_add(wa as i64) <= kb || kb.wrapping_add(wb as i64) <= ka
+        let d_ab = (kb as u64).wrapping_sub(ka as u64);
+        let d_ba = (ka as u64).wrapping_sub(kb as u64);
+        d_ab >= wa as u64 && d_ba >= wb as u64
     } else {
         is_region(ar, ba) && is_region(ar, bb)
     }
@@ -790,6 +794,33 @@ mod tests {
 
     fn r2(ar: &mut Arena) -> u32 {
         ar.intern(Node::InReg(2))
+    }
+
+    #[test]
+    fn disjoint_is_modular() {
+        // Offsets near the wrap-around: [b + 2^63 - 3, +8) and [b + 2^63 - 1, +8) overlap.
+        let mut ar = Arena::new();
+        let b = ar.val(1);
+        let ka = ar.imm((i64::MAX - 2) as u64);
+        let kb = ar.imm(i64::MAX as u64);
+        let a1 = ar.intern(Node::Add(b, ka));
+        let a2 = ar.intern(Node::Add(b, kb));
+        assert!(!disjoint(&ar, a1, 8, a2, 8));
+        assert!(!disjoint(&ar, a2, 8, a1, 8));
+        // [b - 8, +8) and [b, +8) are disjoint; [b - 4, +8) and [b, +8) are not.
+        let k8 = ar.imm(8);
+        let k4 = ar.imm(4);
+        let m8 = ar.intern(Node::Sub(b, k8));
+        let m4 = ar.intern(Node::Sub(b, k4));
+        let z = ar.imm(0);
+        let b0 = ar.intern(Node::Add(b, z));
+        assert!(disjoint(&ar, m8, 8, b0, 8));
+        assert!(!disjoint(&ar, m4, 8, b0, 8));
+        // Sub of i64::MIN wraps to the same address as Add of it.
+        let kmin = ar.imm(i64::MIN as u64);
+        let s = ar.intern(Node::Sub(b, kmin));
+        let t = ar.intern(Node::Add(b, kmin));
+        assert!(!disjoint(&ar, s, 8, t, 8));
     }
 
     #[test]
