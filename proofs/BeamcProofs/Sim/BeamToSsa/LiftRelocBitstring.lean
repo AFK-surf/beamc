@@ -45,7 +45,7 @@ theorem prepared_bs_flags_relocated {base : U32} {state moved : FnLift} {input s
   exact bitstring_flags_relocated sameContext sameAtoms prefixEq
     (fun key root found => pool.baseEq ▸ prepared key root found) (fun _ _ _ => prepared_cons_bounds pool.children) run movedRun
 
-private def readBitOperand (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
+def readBitOperand (state : FnLift) (input : LiftInput) (args : Slice beam.BeamArg)
     (slot index : Usize) : LiftResult ssa.ValId := do
   let arg ← Slice.index_usize args slot
   FnLift.read state input arg index
@@ -58,7 +58,7 @@ private theorem read_bit_operand_relocates {base delta : U32} {input shiftedInpu
       (fun s => readBitOperand s shiftedInput args slot index) :=
   relocating_bind (Slice.index_usize args slot) fun arg => relocating_read sameContext prepared arg index
 
-private def emitBitPrimitive (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def emitBitPrimitive (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (dest : Option Usize) (op : ssa.PrimOp) (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId)
     (index : Usize) : LiftResult Unit :=
   match dest with
@@ -86,7 +86,7 @@ private theorem default_size_flag_eq {input shiftedInput : LiftInput} (sameCode 
   unfold FnLift.bs_default_size_flag FnLift.atom_name
   rw [sameCode]
 
-private def bitFieldEnd (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def bitFieldEnd (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (kind : ssa.BsKind) (unitArg : Option Usize) (flagArg : Usize) (dest : Option Usize)
     (sizeArg : Option beam.BeamArg) (args : alloc.vec.Vec ssa.ValId) (index : Usize) :
     LiftResult Unit := do
@@ -143,7 +143,7 @@ private theorem bit_field_end_relocates {base delta : U32} {input shiftedInput :
 
 /-- A fixed-width field: the size operand also sets the default-size flag when it is the
 literal `all` / `undefined` (`lift.rs`, `bs_default_size_flag`). -/
-private def fixedBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def fixedBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (kind : ssa.BsKind) (get : Bool) (index : Usize) : LiftResult Unit :=
   continueLift (readBitOperand state input operands 1#usize index) fun ctx ready => do
     let sizeArg ← Slice.index_usize operands (if get then 3#usize else 2#usize)
@@ -191,7 +191,7 @@ private theorem relocating_ite {base delta : U32} (condition : Prop) [Decidable 
 
 /-- `bs_get_binary2` with the literal size `all` (`lift_bs_get_binary_all`): a unit test when
 the unit is above one, then the rest of the binary (`BsGetTail`). -/
-private def binaryAll (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def binaryAll (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) : LiftResult Unit :=
   continueLift (readBitOperand state input operands 1#usize index) fun ctx ready => do
     let unitArg ← Slice.index_usize operands 4#usize
@@ -246,7 +246,7 @@ private theorem binary_all_relocates {base delta : U32} {input shiftedInput : Li
 
 /-- `bs_get_binary2`: the literal size `all` / `undefined` takes the rest of the binary, any
 other size is a fixed-width field. -/
-private def binaryBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def binaryBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) : LiftResult Unit := do
   let sizeArg ← Slice.index_usize operands 3#usize
   let sizeFlag ← FnLift.bs_default_size_flag state input sizeArg
@@ -282,7 +282,7 @@ private theorem binary_bit_field_relocates {base delta : U32} {input shiftedInpu
         (fun size => bit_field_end_relocates sameCode sameContext sameAtoms pool prepared operands .Binary
           _ _ _ (some sizeArg) (twoValues ctx size) index)) paired run movedRun
 
-private def utfBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def utfBitField (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (kind : ssa.BsKind) (get : Bool) (index : Usize) : LiftResult Unit :=
   continueLift (readBitOperand state input operands 1#usize index) fun ctx ready =>
     bitFieldEnd ready input operands kind none 3#usize (if get then some 4#usize else none) none (oneValue ctx) index
@@ -300,7 +300,7 @@ private theorem utf_bit_field_relocates {base delta : U32} {input shiftedInput :
   exact bit_field_end_relocates sameCode sameContext sameAtoms pool prepared operands kind none 3#usize _
     none (oneValue ctx) index
 
-private def startWithValue (state : FnLift) (input : LiftInput) (failure dest : beam.BeamArg)
+def startWithValue (state : FnLift) (input : LiftInput) (failure dest : beam.BeamArg)
     (value : ssa.ValId) (index : Usize) : LiftResult Unit :=
   let emitWith (edge : Option ssa.BlockId) (next : FnLift) : LiftResult Unit := do
     let (dst, ready) ← FnLift.prim1 next .BsStartMatch (oneValue value) .Term edge
@@ -332,14 +332,14 @@ private theorem start_with_value_relocates {base delta : U32} {input shiftedInpu
     intro _ _ _ _ _ _ paired run movedRun
     exact emitPair none paired run movedRun
 
-private def startBitOperands (operands : Slice beam.BeamArg) (withLive : Bool) :
+def startBitOperands (operands : Slice beam.BeamArg) (withLive : Bool) :
     Result (beam.BeamArg × beam.BeamArg × beam.BeamArg) := do
   let failure ← Slice.index_usize operands 0#usize
   let source ← Slice.index_usize operands (if withLive then 2#usize else 1#usize)
   let dest ← Slice.index_usize operands 3#usize
   ok (failure, source, dest)
 
-private def startBitMatch (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def startBitMatch (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (withLive : Bool) (index : Usize) : LiftResult Unit := do
   let (failure, source, dest) ← startBitOperands operands withLive
   continueLift (FnLift.read state input source index) fun value ready =>
@@ -356,7 +356,7 @@ private theorem start_bit_match_relocates {base delta : U32} {input shiftedInput
   apply relocating_continue (relocating_read sameContext prepared source index); intro value
   exact start_with_value_relocates sameCode failure dest value index
 
-private def getBitPosition (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def getBitPosition (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (tail : Bool) (index : Usize) : LiftResult Unit :=
   continueLift (readBitOperand state input operands 0#usize index) fun ctx ready =>
     let op := if tail then ssa.PrimOp.BsGetTail else .BsGetPosition
@@ -373,7 +373,7 @@ private theorem get_bit_position_relocates {base delta : U32} {input shiftedInpu
   intro ctx
   exact primitive_write_relocates operands 1#usize _ (oneValue ctx) none index
 
-private def setBitPosition (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def setBitPosition (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) : LiftResult Unit :=
   continueLift (readBitOperand state input operands 0#usize index) fun ctx ready =>
     continueLift (readBitOperand ready input operands 1#usize index) fun pos ready =>
@@ -400,7 +400,7 @@ private theorem finish_bit_test_relocates {base delta : U32} {input shiftedInput
   intro _ _ _ _ ⟨⟩ ⟨⟩ paired run movedRun
   exact ⟨rfl, finish_guard_relocated paired sameCode run movedRun⟩
 
-private def testBitSize (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def testBitSize (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (unit : Bool) (index : Usize) : LiftResult Unit :=
   continueLift (readBitOperand state input operands 1#usize index) fun ctx ready => do
     let countArg ← Slice.index_usize operands 2#usize
@@ -421,7 +421,7 @@ private theorem test_bit_size_relocates {base delta : U32} {input shiftedInput :
   apply relocating_bind; intro count
   exact finish_bit_test_relocates sameCode operands _ ctx index
 
-private def testStringBytes (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def testStringBytes (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (ctx : ssa.ValId) (bits : U64) (off nbytes : Usize) (index : Usize) : LiftResult Unit := do
   let length := alloc.vec.Vec.len input.m.strings
   if off > length then do
@@ -467,7 +467,7 @@ private theorem test_string_bytes_relocates {base delta : U32} {input shiftedInp
       rw [copied, bind_ok] at movedRun
       exact finish_bit_test_relocates sameCode operands (.BsMatchString bits bytes) ctx index paired run movedRun
 
-private def testBitString (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def testBitString (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) : LiftResult Unit :=
   continueLift (readBitOperand state input operands 1#usize index) fun ctx ready => do
     let bitsArg ← Slice.index_usize operands 2#usize
@@ -498,7 +498,7 @@ inductive FixedBitKind where
   | float
   | binary
 
-private def fixedBsKind : FixedBitKind → ssa.BsKind
+def fixedBsKind : FixedBitKind → ssa.BsKind
   | .integer => .Integer
   | .float => .Float
   | .binary => .Binary
@@ -508,7 +508,7 @@ inductive UtfBitKind where
   | utf16
   | utf32
 
-private def utfBsKind : UtfBitKind → ssa.BsKind
+def utfBsKind : UtfBitKind → ssa.BsKind
   | .utf8 => .Utf8
   | .utf16 => .Utf16
   | .utf32 => .Utf32
@@ -538,7 +538,7 @@ def bitstringOpcode : BitstringOpcode → U16
   | .utf get .utf16 => if get then 140#u16 else 141#u16
   | .utf get .utf32 => if get then 142#u16 else 143#u16
 
-private def bitstringBody (kind : BitstringOpcode) (state : FnLift) (input : LiftInput)
+def bitstringBody (kind : BitstringOpcode) (state : FnLift) (input : LiftInput)
     (operands : Slice beam.BeamArg) (index : Usize) : LiftResult Unit :=
   match kind with
   | .start withLive => startBitMatch state input operands withLive index
@@ -577,7 +577,7 @@ private theorem bitstring_body_relocates {base delta : U32} {input shiftedInput 
     exact utf_bit_field_relocates sameCode sameContext sameAtoms pool prepared operands (utfBsKind kind) get index
 
 set_option maxHeartbeats 800000 in
-private theorem bitstring_family_eq (kind : BitstringOpcode) (state : FnLift) (input : LiftInput)
+theorem bitstring_family_eq (kind : BitstringOpcode) (state : FnLift) (input : LiftInput)
     (operands : Slice beam.BeamArg) (index : Usize) :
     FnLift.lift_bitstring state input operands (bitstringOpcode kind) index =
       bitstringBody kind state input operands index := by
@@ -607,7 +607,7 @@ private theorem bitstring_family_eq (kind : BitstringOpcode) (state : FnLift) (i
 
 
 set_option maxHeartbeats 500000 in
-private theorem bitstring_dispatch_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+theorem bitstring_dispatch_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
     {kind : BitstringOpcode} {index block skip : Usize}
     (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = bitstringOpcode kind)
     (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
