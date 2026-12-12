@@ -27,6 +27,8 @@ statements here.
 -/
 import BeamcProofs.Sim.F0.CertCheck
 import BeamcCore.MachVerify.Funs
+import BeamcProofs.Ssa.VerifyCommon
+import BeamcProofs.ScalarEval
 
 open Aeneas Aeneas.Std
 
@@ -37,6 +39,8 @@ open BeamcCore.Opt
 open BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.CertCheck
 open MachEv MachRel
 open BeamcCore.MachVerify
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok)
+open Result
 
 /-- The extraction's names. -/
 abbrev RFx := BeamcCore.MachVerify.mach_verify.cert.Fx
@@ -104,6 +108,82 @@ def absFx (x : RFx) (arch : Arch) : Fx where
   rows := x.cert.rows.val.map rowAbs
   safepoints := x.mf.safepoints.val.map (fun s => s.roots.val.filterMap rootAbs)
 
+/-! ## Clones and indexing -/
+
+theorem list_clone_id {α} {c : α → Result α} (hc : ∀ a, c a = ok a) (xs : List α) :
+    List.clone c xs = ok ⟨xs, rfl⟩ := by
+  induction xs with
+  | nil => rfl
+  | cons a tl ih =>
+    unfold List.clone at ih ⊢
+    simp only [List.mapM_with_length, bind_tc_eq]
+    rw [ih, bind_ok, hc a, bind_ok]; rfl
+
+theorem vec_clone_id {α} {inst : core.clone.Clone α} (hc : ∀ a, inst.clone a = ok a)
+    (v : alloc.vec.Vec α) : alloc.vec.CloneVec.clone inst v = ok v := by
+  unfold alloc.vec.CloneVec.clone Slice.clone
+  simp only [bind_tc_eq]
+  rw [list_clone_id hc, bind_ok, bind_ok]
+  congr 1
+  cases v
+  simp [Slice.val_from]
+
+theorem cloneRow (r : RRow) : mach_verify.cert.RowCert.Insts.CoreCloneClone.clone r = ok r := by
+  have hl : ∀ a, mach_verify.cert.LocEntry.Insts.CoreCloneClone.clone a = ok a := fun _ => rfl
+  unfold mach_verify.cert.RowCert.Insts.CoreCloneClone.clone
+  simp only [bind_tc_eq, lift, bind_ok,
+    vec_clone_id (inst := mach_verify.cert.LocEntry.Insts.CoreCloneClone) hl]
+  try rfl
+
+private theorem cloneAlu (op : mach.AluOp) : mach.AluOp.Insts.CoreCloneClone.clone op = ok op := by
+  cases op <;> rfl
+private theorem cloneShift (op : mach.ShiftOp) : mach.ShiftOp.Insts.CoreCloneClone.clone op = ok op := by
+  cases op <;> rfl
+private theorem cloneCond (op : mach.Cond) : mach.Cond.Insts.CoreCloneClone.clone op = ok op := by
+  cases op <;> rfl
+private theorem cloneSymbol (op : mach.RtSym) : mach.RtSym.Insts.CoreCloneClone.clone op = ok op := by
+  cases op <;> rfl
+private theorem cloneReference (op : mach.SymRef) : mach.SymRef.Insts.CoreCloneClone.clone op = ok op := by
+  cases op <;> rfl
+private theorem cloneFloatBin (op : mach.FloatBin) : mach.FloatBin.Insts.CoreCloneClone.clone op = ok op := by
+  cases op <;> rfl
+
+theorem cloneOp (op : mach.MachOp) : mach.MachOp.Insts.CoreCloneClone.clone op = ok op := by
+  cases op <;> simp [mach.MachOp.Insts.CoreCloneClone.clone, cloneAlu, cloneShift, cloneCond,
+    cloneSymbol, cloneReference, cloneFloatBin, bind_ok, lift]
+
+theorem vidx_some {α} (v : alloc.vec.Vec α) (i : Usize) (h : i.val < v.val.length) :
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok (v.val[i.val]'h) := by
+  rw [alloc.vec.Vec.index_slice_index]
+  unfold alloc.vec.Vec.index_usize
+  have e : v[i.val]? = v.val[i.val]? := rfl
+  rw [e, List.getElem?_eq_getElem h]
+
+theorem lift_ok {α} {a b : α} (h : lift a = ok b) : b = a := (Result.ok_injective h).symm
+
+theorem valType_eq_ok {a b : ssa.ValType} {r : Bool}
+    (h : BeamcCore.MachVerify.ssa.ValType.Insts.CoreCmpPartialEqValType.eq a b = ok r) :
+    (r = true ↔ a = b) := by
+  unfold BeamcCore.MachVerify.ssa.ValType.Insts.CoreCmpPartialEqValType.eq at h
+  have h' := (Result.ok_injective h).symm
+  subst h'
+  cases a <;> cases b <;> simp [read_discriminant, ssa.ValType.read_discriminant]
+
+theorem usub_val {ty} {x y z : UScalar ty} (h : x - y = ok z) :
+    y.val ≤ x.val ∧ z.val = x.val - y.val := by
+  have e := UScalar.sub_equiv x y
+  rw [h] at e
+  exact ⟨e.1, by have := e.2.1; omega⟩
+
+theorem uadd_val {ty} {x y z : UScalar ty} (h : x + y = ok z) :
+    z.val = x.val + y.val ∧ x.val + y.val < 2 ^ ty.numBits := by
+  have e := UScalar.add_equiv x y
+  rw [h] at e
+  exact ⟨e.2.1, e.1⟩
+
+theorem u64_max_val : (core.num.U64.MAX).val = 2 ^ 64 - 1 := by
+  simp [core.num.U64.MAX, U64.rMax]
+
 /-! ## Leaf functions (P2; statements for L1, proofs follow) -/
 
 variable {x : RFx} {arch : Arch}
@@ -111,11 +191,55 @@ variable {x : RFx} {arch : Arch}
 theorem slot_in_frame_ok {frame save o : U64} {b : Bool}
     (h : mach_verify.cert.slot_in_frame frame save o = .ok b) :
     b = slotInB frame.val save.val o.val := by
-  sorry
+  unfold mach_verify.cert.slot_in_frame at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hiv : i.val = 2 ^ 31 := by
+    rw [BeamcProofs.ushl_lit _ 31 _ (by decide) (by decide)] at hi
+    rw [← Result.ok_injective hi]; rfl
+  unfold slotInB
+  split at h
+  · rename_i hf
+    have hf' : frame.val < 2 ^ 31 := by rw [← hiv]; exact (UScalar.lt_equiv _ _).mp hf
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi1v := (usub_val hi1).2
+    rw [u64_max_val] at hi1v
+    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hs, hi2v⟩ := usub_val hi2
+    split at h
+    · rename_i ho
+      have ho' := (UScalar.le_equiv _ _).mp ho
+      obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
+      have h3 := (uadd_val hi3).1
+      obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+      have h4 := (uadd_val hi4).1
+      have h' := (Result.ok_injective h).symm
+      subst h'
+      have e8 : (8#u64 : U64).val = 8 := rfl
+      rw [e8] at h3 hi1v
+      apply Bool.eq_iff_iff.mpr
+      simp only [decide_eq_true_eq, UScalar.le_equiv]
+      omega
+    · rename_i ho
+      have ho' : ¬ o.val ≤ i2.val := fun e => ho ((UScalar.le_equiv _ _).mpr e)
+      have h' := (Result.ok_injective h).symm
+      subst h'
+      have e8 : (8#u64 : U64).val = 8 := rfl
+      rw [e8] at hi1v
+      symm
+      simp only [decide_eq_false_iff_not]
+      omega
+  · rename_i hf
+    have hf' : ¬ frame.val < 2 ^ 31 := fun e => hf ((UScalar.lt_equiv _ _).mpr (by rw [hiv]; exact e))
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    symm
+    simp only [decide_eq_false_iff_not]
+    omega
 
 theorem slot_in_ok {o : U64} {b : Bool} (h : mach_verify.cert.Fx.slot_in x o = .ok b) :
     b = slotInB x.frame.val x.save.val o.val := by
-  sorry
+  unfold mach_verify.cert.Fx.slot_in at h
+  exact slot_in_frame_ok h
 
 theorem x_off_ok {o : U64} {b : Bool} (h : mach_verify.cert.Fx.x_off x o = .ok b) :
     b = xOffB o.val := by
@@ -127,7 +251,52 @@ theorem src_ok_ok {s : RSrc} {b : Bool} (h : mach_verify.cert.Fx.src_ok x s = .o
 
 theorem pinned_ok (ar : ArchRel x.a arch) {r : U8} {b : Bool}
     (h : mach_verify.cert.pinned x.a r = .ok b) : b = pinnedB arch r.val := by
-  sorry
+  unfold mach_verify.cert.pinned at h
+  unfold pinnedB
+  have hsp := ar.sp; have hctx := ar.ctx; have hheap := ar.heap
+  have veq : ∀ p q : U8, (p = q) ↔ p.val = q.val := fun p q => UScalar.eq_equiv p q
+  split at h
+  · rename_i e; have h' := (Result.ok_injective h).symm; subst h'
+    have := (veq _ _).mp e; symm; simp only [decide_eq_true_eq]; left; omega
+  split at h
+  · rename_i _ e; have h' := (Result.ok_injective h).symm; subst h'
+    have := (veq _ _).mp e; symm; simp only [decide_eq_true_eq]; right; left; omega
+  split at h
+  · rename_i _ _ e; have h' := (Result.ok_injective h).symm; subst h'
+    have := (veq _ _).mp e; symm; simp only [decide_eq_true_eq]; right; right; left; omega
+  rename_i e1 e2 e3
+  have n1 := fun q => e1 ((veq _ _).mpr q)
+  have n2 := fun q => e2 ((veq _ _).mpr q)
+  have n3 := fun q => e3 ((veq _ _).mpr q)
+  have hno : (mach_verify.cert.NO_REG).val = 255 := by
+    simp [mach_verify.cert.NO_REG, core.num.U8.MAX, U8.rMax]
+  split at h
+  · rename_i e4
+    have hne : x.a.ra.val ≠ (mach_verify.cert.NO_REG).val := by simpa using e4
+    rw [hno] at hne
+    have h' := (Result.ok_injective h).symm; subst h'
+    rcases ar.ra with ⟨hra, _⟩ | ⟨_, hra⟩
+    · exact absurd hra hne
+    · rw [hra]
+      apply Bool.eq_iff_iff.mpr
+      simp only [decide_eq_true_eq, Option.some.injEq]
+      constructor
+      · intro q; right; right; right; exact ((veq _ _).mp q).symm
+      · rintro (q | q | q | q)
+        · exact absurd q (fun q => n1 (by omega))
+        · exact absurd q (fun q => n2 (by omega))
+        · exact absurd q (fun q => n3 (by omega))
+        · exact (veq _ _).mpr q.symm
+  · rename_i e4
+    have heq : x.a.ra.val = (mach_verify.cert.NO_REG).val := by simpa using e4
+    rw [hno] at heq
+    have h' := (Result.ok_injective h).symm; subst h'
+    symm
+    simp only [decide_eq_false_iff_not, not_or]
+    refine ⟨fun q => n1 (by omega), fun q => n2 (by omega), fun q => n3 (by omega), ?_⟩
+    rcases ar.ra with ⟨_, hra⟩ | ⟨hra, _⟩
+    · rw [hra]; simp
+    · exact absurd heq hra
 
 theorem addr_ok_ok (ar : ArchRel x.a arch) {base : U8} {off : I32} {b : Bool}
     (h : mach_verify.cert.Fx.addr_ok x base off = .ok b) :
@@ -136,7 +305,7 @@ theorem addr_ok_ok (ar : ArchRel x.a arch) {base : U8} {off : I32} {b : Bool}
 
 theorem is_move_ok {op : mach.MachOp} {b : Bool} (h : mach_verify.cert.is_move op = .ok b) :
     b = isMove op := by
-  sorry
+  cases op <;> (simp only [mach_verify.cert.is_move, ok.injEq] at h; subst h; rfl)
 
 theorem move_ok_ok (ar : ArchRel x.a arch) {op : mach.MachOp} {b : Bool}
     (h : mach_verify.cert.Fx.move_ok x op = .ok b) :
@@ -145,7 +314,21 @@ theorem move_ok_ok (ar : ArchRel x.a arch) {op : mach.MachOp} {b : Bool}
 
 theorem src_of_vloc_ok {l : RVLoc} {s : RSrc} (h : mach_verify.cert.src_of_vloc l = .ok s) :
     srcAbs s = Src.ofVLoc (vlocAbs l) := by
-  sorry
+  cases l with
+  | Reg r => simp only [mach_verify.cert.src_of_vloc, ok.injEq] at h; subst h; rfl
+  | Imm w => simp only [mach_verify.cert.src_of_vloc, ok.injEq] at h; subst h; rfl
+  | Slot o =>
+    unfold mach_verify.cert.src_of_vloc at h
+    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hc' : c = UScalar.cast .U64 o := by
+      simp only [lift] at hc; exact (Result.ok_injective hc).symm
+    have h' : s = .Slot c := (Result.ok_injective h).symm
+    subst h' hc'
+    simp only [srcAbs, vlocAbs, Src.ofVLoc]
+    congr 1
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_ofNat]
+    exact UScalar.cast_val_eq .U64 o
 
 theorem label_pos_ok {l : U32} {p : U32} (h : mach_verify.cert.Fx.label_pos x l = .ok p) :
     p.val = labelPos ((absFx x arch).labels) l.val := by
@@ -158,23 +341,81 @@ theorem label_at_is_ok {l : U32} {k : Usize} {b : Bool}
 
 theorem op_ok {k : Usize} {o : Option mach.MachOp} (h : mach_verify.cert.Fx.op x k = .ok o) :
     o = x.mf.ops.val[k.val]? := by
-  sorry
+  unfold mach_verify.cert.Fx.op at h
+  dsimp only at h
+  split at h
+  · rename_i hk
+    have hk' : k.val < x.mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hk
+    obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [vidx_some _ _ hk'] at hmo
+    obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [cloneOp] at hmo1
+    have e1 := Result.ok_injective hmo
+    have e2 := Result.ok_injective hmo1
+    have e3 := Result.ok_injective h
+    subst e1 e2 e3
+    rw [List.getElem?_eq_getElem hk']
+  · rename_i hk
+    have hk' : ¬ k.val < x.mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hk
+    have e3 := Result.ok_injective h
+    subst e3
+    rw [List.getElem?_eq_none (by omega)]
 
 theorem exit_ops_ok {p : Usize} {o : Option Usize} (h : mach_verify.cert.Fx.exit_ops x p = .ok o) :
     o.map (·.val) = (absFx x arch).exitOps p.val := by
   sorry
 
+theorem row_raw {i : Usize} {o : Option RRow} (h : mach_verify.cert.Fx.row x i = .ok o) :
+    o = x.cert.rows.val[i.val]? := by
+  unfold mach_verify.cert.Fx.row at h
+  dsimp only at h
+  split at h
+  · rename_i hk
+    have hk' : i.val < x.cert.rows.val.length := by simpa [alloc.vec.Vec.len] using hk
+    obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [vidx_some _ _ hk'] at hmo
+    obtain ⟨mo1, hmo1, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [cloneRow] at hmo1
+    have e1 := Result.ok_injective hmo
+    have e2 := Result.ok_injective hmo1
+    have e3 := Result.ok_injective h
+    subst e1 e2 e3
+    rw [List.getElem?_eq_getElem hk']
+  · rename_i hk
+    have hk' : ¬ i.val < x.cert.rows.val.length := by simpa [alloc.vec.Vec.len] using hk
+    have e3 := Result.ok_injective h
+    subst e3
+    rw [List.getElem?_eq_none (by omega)]
+
 theorem row_ok {i : Usize} {o : Option RRow} (h : mach_verify.cert.Fx.row x i = .ok o) :
     o.map rowAbs = (absFx x arch).row i.val := by
-  sorry
+  rw [row_raw h]
+  simp [Fx.row, absFx, List.getElem?_map]
+
+theorem none_val : (mach_verify.cert.NONE).val = NONE := by
+  simp [mach_verify.cert.NONE, NONE, core.num.U32.MAX, U32.rMax]
 
 theorem op_at_ok {i : Usize} {k : U32} (h : mach_verify.cert.Fx.op_at x i = .ok k) :
     k.val = (absFx x arch).opAtR i.val := by
-  sorry
+  unfold mach_verify.cert.Fx.op_at at h
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hr := row_ok (arch := arch) ho
+  unfold Fx.opAtR
+  rw [← hr]
+  cases o with
+  | none => simp only [ok.injEq] at h; subst h; simp [none_val]
+  | some r => simp only [ok.injEq] at h; subst h; rfl
 
 theorem rank_ok {i : Usize} {k : U32} (h : mach_verify.cert.Fx.rank x i = .ok k) :
     k.val = (absFx x arch).rank i.val := by
-  sorry
+  unfold mach_verify.cert.Fx.rank at h
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hr := row_ok (arch := arch) ho
+  unfold Fx.rank
+  rw [← hr]
+  cases o with
+  | none => simp only [ok.injEq] at h; subst h; rfl
+  | some r => simp only [ok.injEq] at h; subst h; rfl
 
 /-- A row whose ids are strictly ascending (`check_row`'s location check). -/
 def Ascending (ls : List RLoc) : Prop :=
@@ -193,13 +434,64 @@ theorem loc_ok' (asc : RowsAscending x) {i : Usize} {id : U32} {o : Option RVLoc
     o.map vlocAbs = (absFx x arch).loc i.val id := by
   sorry
 
+theorem tyIs_iff (fx : Fx) (id : ssa.ValId) (ty : ssa.ValType) :
+    fx.tyIs id ty = true ↔ fx.f.val_types.val[id.val]? = some ty := by
+  simp [Fx.tyIs]
+
 theorem ty_is_ok {id : ssa.ValId} {ty : ssa.ValType} {b : Bool}
     (h : mach_verify.cert.Fx.ty_is x id ty = .ok b) : b = (absFx x arch).tyIs id ty := by
-  sorry
+  unfold mach_verify.cert.Fx.ty_is at h
+  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hcv : c.val = id.val := by rw [lift_ok hc]; exact U32.cast_Usize_val_eq id
+  dsimp only at h
+  apply Bool.eq_iff_iff.mpr
+  rw [tyIs_iff]
+  change b = true ↔ x.f.val_types.val[id.val]? = some ty
+  split at h
+  · rename_i hk
+    have hk' : c.val < x.f.val_types.val.length := by simpa [alloc.vec.Vec.len] using hk
+    obtain ⟨c2, hc2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e2 : c2 = c := by rw [lift_ok hc2, lift_ok hc]
+    subst e2
+    obtain ⟨vt, hvt, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, hv⟩ := vidx_ok _ _ _ hvt
+    have hr := valType_eq_ok h
+    have hg : x.f.val_types.val[id.val]? = some vt := by
+      rw [hv, ← hcv, List.getElem?_eq_getElem hk']
+    rw [hg, Option.some.injEq]
+    exact hr
+  · rename_i hk
+    have hk' : ¬ c.val < x.f.val_types.val.length := by simpa [alloc.vec.Vec.len] using hk
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    have hg : x.f.val_types.val[id.val]? = none := by
+      rw [← hcv]; exact List.getElem?_eq_none (by omega)
+    rw [hg]
+    simp
 
 theorem ty_of_ok {f : ssa.SsaFunction} {id : ssa.ValId} {o : Option ssa.ValType}
     (h : mach_verify.cert.ty_of f id = .ok o) : o = tyOf f id := by
-  sorry
+  unfold mach_verify.cert.ty_of at h
+  obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hcv : c.val = id.val := by rw [lift_ok hc]; exact U32.cast_Usize_val_eq id
+  dsimp only at h
+  unfold tyOf
+  split at h
+  · rename_i hk
+    have hk' : c.val < f.val_types.val.length := by simpa [alloc.vec.Vec.len] using hk
+    obtain ⟨c2, hc2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e2 : c2 = c := by rw [lift_ok hc2, lift_ok hc]
+    subst e2
+    obtain ⟨vt, hvt, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, hv⟩ := vidx_ok _ _ _ hvt
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    rw [hv, ← hcv, List.getElem?_eq_getElem hk']
+  · rename_i hk
+    have hk' : ¬ c.val < f.val_types.val.length := by simpa [alloc.vec.Vec.len] using hk
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    rw [← hcv, List.getElem?_eq_none (by omega)]
 
 theorem loc_ok_ok (ar : ArchRel x.a arch) {l : RVLoc} {b : Bool}
     (h : mach_verify.cert.loc_ok x l = .ok b) : b = locOkB (absFx x arch) (vlocAbs l) := by
@@ -212,11 +504,23 @@ theorem call_cert_ok (ar : ArchRel x.a arch) {k : Usize} {align : U32} {b : Bool
 
 theorem rt_align_ok (ar : ArchRel x.a arch) {n : U32} (h : mach_verify.cert.rt_align x.a = .ok n) :
     n.val = (absFx x arch).rtAlign := by
-  sorry
+  unfold mach_verify.cert.rt_align at h
+  simp only [Fx.rtAlign, absFx, ← ar.raPush]
+  split at h
+  · rename_i hc
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    have : x.a.ra_push.val = 8 := by rw [hc]; rfl
+    simp [this]
+  · rename_i hc
+    have h' := (Result.ok_injective h).symm
+    subst h'
+    have : x.a.ra_push.val ≠ 8 := fun e => hc (UScalar.eq_of_val_eq (by simpa using e))
+    simp [this]
 
 theorem const_dst_ok {ins : ssa.SsaInstr} {o : Option ssa.ValId}
     (h : mach_verify.cert.const_dst ins = .ok o) : o = constDst ins := by
-  sorry
+  cases ins <;> (simp only [mach_verify.cert.const_dst, ok.injEq] at h; subst h; rfl)
 
 theorem index_of_ok {vs : Slice ssa.ValId} {v : U32} {n : U32}
     (small : vs.val.length < 4294967295) (h : mach_verify.cert.index_of vs v = .ok n) :
