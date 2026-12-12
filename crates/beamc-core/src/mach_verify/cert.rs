@@ -1658,14 +1658,33 @@ fn pinned_safe_ok(fx: &Fx) -> bool {
     let mut k = 0;
     let mut ok = true;
     while k < fx.mf.ops.len() {
-        let op = &fx.mf.ops[k];
-        let d = local_dst(op);
-        if matches!(op, MachOp::DivRem { .. } | MachOp::FloatNeg { .. }) || (d != NO_REG && pinned(&fx.a, d)) {
+        let d = local_dst(&fx.mf.ops[k]);
+        let cfg = writes_config(&fx.mf.ops[k]);
+        if cfg || (d != NO_REG && pinned(&fx.a, d)) {
             ok = false;
         }
         k += 1;
     }
     ok
+}
+
+/// `matches!(op, Label(_))`.
+fn is_label(op: &MachOp) -> bool {
+    matches!(op, MachOp::Label(_))
+}
+
+/// `DivRem` / `FloatNeg`: they write configuration registers.
+fn writes_config(op: &MachOp) -> bool {
+    matches!(op, MachOp::DivRem { .. } | MachOp::FloatNeg { .. })
+}
+
+/// The label a `Jmp` / `Jcc` jumps to (`NONE`: another op).
+fn jump_label(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Jmp { label } => *label,
+        MachOp::Jcc { label, .. } => *label,
+        _ => NONE,
+    }
 }
 
 /// Every `Jmp` / `Jcc` lands at another address than its own: a backward target `Label` at `j`
@@ -1677,7 +1696,7 @@ fn jump_distance_ok(ops: &[MachOp], label_at: &[u32]) -> bool {
     let mut k = 0;
     let mut c = 0u32;
     while k < ops.len() {
-        if !matches!(ops[k], MachOp::Label(_)) {
+        if !is_label(&ops[k]) {
             c += 1;
         }
         nl.push(c);
@@ -1686,10 +1705,7 @@ fn jump_distance_ok(ops: &[MachOp], label_at: &[u32]) -> bool {
     let mut k = 0;
     let mut ok = true;
     while k < ops.len() {
-        let l = match ops[k] {
-            MachOp::Jmp { label } | MachOp::Jcc { label, .. } => label,
-            _ => NONE,
-        };
+        let l = jump_label(&ops[k]);
         if l != NONE && (l as usize) < label_at.len() {
             let j = label_at[l as usize];
             if j != NONE && (j as usize) < k && nl[k] <= nl[j as usize + 1] {
