@@ -57,7 +57,7 @@ def FamilySitesF0 (fam : Family) : Prop :=
       instrFamily instruction = fam →
       LiftMixed.StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
-      LiftMixed.ContinuingSite runtime folded lifted core s t
+      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
 
 /-- **Only placed or pending-label states on F0 programs (Front C, for C3's `arith_f0` /
 `call_f0` and G4-try).** F0 programs push no handler and have no multi-piece lowering, so from a
@@ -97,7 +97,7 @@ theorem continuing_of_familiesF0 (bridge : PlacementDecodes) (pending : PendingD
       LiftReverse.CoverageTarget runtime lifted (some linkedEntry) t →
       LiftMixed.StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
-      LiftMixed.ContinuingSite runtime folded lifted core s t := by
+      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width := by
   intro s t s' events reached targetReached agree moves
   obtain ⟨instruction, fetched⟩ := fetch_of_next moves
   exact families (instrFamily instruction) bridge pending runtime core real lifted folded entry
