@@ -92,9 +92,9 @@ theorem schedule_keeps_row {input : LiftInput} {s0 fin : FnLift × Usize}
   | skip _ _ _ ih => exact ih small
   | @emit state emitted b next prev _ run _ ih =>
     obtain ⟨start, finish, started, walked, last⟩ := LiftLiteral.block_start_emission run
-    have grows := (LiftEmissionSchedule.emission_steps_grow walked).trans
-      (LiftEmissionSchedule.block_finish_grows last)
-    have startBlocks := (LiftEmissionSchedule.block_start_fields started).2.2.1
+    have grows := (LiftEmissionGrowth.emission_steps_grow walked).trans
+      (LiftEmissionGrowth.block_finish_grows last)
+    have startBlocks := (LiftEmissionGrowth.block_start_fields started).2.2.1
     have stateSmall : state.blocks.val.length < 2 ^ 32 := by
       have len := grows.rows.length_le
       rw [startBlocks] at len
