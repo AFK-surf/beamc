@@ -57,7 +57,7 @@ theorem LinkedLift.emits_block {core : ssa.SsaProgram} [ProgOf core] {f : ssa.Ss
     ⟨next, blockIn, blockOut, start, finish, pre, run, nextEq, post, started, .refl, steps, last⟩⟩
 
 /-- **A function of a real lifter output has a linked lift.** -/
-theorem real_linked_lift {World : Type} {runtime : Spec.FullMachine.Runtime World} {core : ssa.SsaProgram}
+theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.FullMachine.Runtime World} {core : ssa.SsaProgram}
     [ProgOf core] {real : BeamcProofs.Top.LiftHopGeneric.RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram}
     (setting : BeamcProofs.Top.LiftHopGeneric.Setting runtime core real lifted folded)
