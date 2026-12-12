@@ -1913,6 +1913,20 @@ pub fn certified_build() -> bool {
     CERTIFIED_BUILD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static CERTIFIED_OPT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `--certified-opt`: the certified build with the certified optimizer (core
+/// `compile_program_certified_opt`, mode `build_mode::CERTIFIED_OPT_BUILD`: the gated stages,
+/// every change validated, `opt::optimize_certified`). Its optimizer hop is the open obligation
+/// `CERT-OPT`, so this is not the build the top theorems are stated over.
+pub fn set_certified_opt(on: bool) {
+    CERTIFIED_OPT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn certified_opt() -> bool {
+    CERTIFIED_OPT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A certified build uses no build cache: every cached artifact (IRC witnesses, whole-program
 /// and pre-tree-shake objects, link cache, `v3_cache`, `backend_cache`, Wasm modules) lives in
 /// one `cas::Cas`, so a certified build with a cache is an error, never a silent cache bypass.

@@ -43,21 +43,6 @@ structure lower_rt.stackmap_check.Scratch where
     Visibility: public -/
 @[global_simps, irreducible] def build_mode.CERTIFIED : Std.U64 := 1#u64
 
-/-- [beamc_core::build_mode::OPT_VERIFY]
-    Source: 'crates/beamc-core/src/build_mode.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def build_mode.OPT_VERIFY : Std.U64 := 2#u64
-
-/-- [beamc_core::build_mode::OPT_SCHEDULE]
-    Source: 'crates/beamc-core/src/build_mode.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def build_mode.OPT_SCHEDULE : Std.U32 := 1#u32
-
-/-- [beamc_core::build_mode::OPT_REMAT]
-    Source: 'crates/beamc-core/src/build_mode.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def build_mode.OPT_REMAT : Std.U32 := 2#u32
-
 /-- [beamc_core::build_mode::LOWER_SPLIT_WIDE_OPS]
     Source: 'crates/beamc-core/src/build_mode.rs'
     Visibility: public -/
@@ -80,19 +65,9 @@ def build_mode.LOWER_LARGE_POOL : Std.U32 := 103#u32
     Source: 'crates/beamc-core/src/build_mode.rs'
     Visibility: public -/
 def build_mode.stage_proven
-  (mode : Std.U64) (stage : Std.U32) : Result Bool := do
+  (mode : Std.U64) (_stage : Std.U32) : Result Bool := do
   let i ← lift (mode &&& build_mode.CERTIFIED)
-  if i = 0#u64
-  then ok true
-  else
-    if stage = build_mode.OPT_SCHEDULE
-    then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
-         ok (i1 != 0#u64)
-    else
-      if stage = build_mode.OPT_REMAT
-      then let i1 ← lift (mode &&& build_mode.OPT_VERIFY)
-           ok (i1 != 0#u64)
-      else ok false
+  ok (i = 0#u64)
 
 /-- [beamc_core::lower_rt::literal_placement::sink]:
     Source: 'crates/beamc-core/src/lower_rt/literal_placement.rs' -/

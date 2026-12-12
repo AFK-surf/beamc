@@ -1,0 +1,32 @@
+# Optimizer and lower_rt stages of the certified build (crates/beamc-core/src/build_mode.rs), one
+# row per stage id. gate: the Rust gate in front of the stage's changes in opt::optimize_certified
+# (checker: every change goes through emit_cert, then P1's certcheck::check_ssa, and is taken only
+# when check_ssa accepts it, else the input is kept; validate_cut may pre-select candidates but
+# never decides; same_cfg: opt_verify::validate_same_cfg decides; none: not run by it). proof: the
+# Lean theorem (full name) closing the stage for the certified build, or -. scripts/check-stages.py
+# keeps build_mode::stage_proven equal to the rows with a proof and build_mode::stage_gated equal to
+# the rows whose gate is not none (owners: P3 Rust, LV Lean).
+stage_id	name	gate	proof
+1	OPT_SCHEDULE	same_cfg	-
+2	OPT_REMAT	same_cfg	-
+3	OPT_UNROLL	none	-
+4	OPT_SPEC_LOOPS	none	-
+5	OPT_INLINE	none	-
+6	OPT_DUAL_ABI	none	-
+7	OPT_REDIRECT	none	-
+8	OPT_SPEC_RETURN	none	-
+9	OPT_CLEANUP	none	-
+10	OPT_FORWARD	none	-
+11	OPT_FOLD	none	-
+12	OPT_CANON_CMPS	none	-
+13	OPT_PEEPHOLE	none	-
+14	OPT_GVN	none	-
+15	OPT_LICM	none	-
+16	OPT_SINK	none	-
+17	OPT_TCO	none	-
+18	OPT_BSM_HOIST	none	-
+19	OPT_SROA_PHIS	none	-
+20	OPT_UNBOX	none	-
+101	LOWER_SPLIT_WIDE_OPS	none	-
+102	LOWER_ELIDE_FLOAT_CHECKS	none	-
+103	LOWER_LARGE_POOL	none	-

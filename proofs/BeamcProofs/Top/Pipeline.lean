@@ -68,16 +68,30 @@ def certifiedMode : Std.U64 := BeamcCore.Orch.build_mode.CERTIFIED_BUILD
 /-- `mode & build_mode::CERTIFIED != 0`, the test `compile_program_with` makes, as extracted. -/
 def certified (mode : Std.U64) : Bool := (mode &&& BeamcCore.Orch.build_mode.CERTIFIED) != 0#u64
 
+/-- `mode & build_mode::CERTIFIED_OPT != 0`, the test `compile_program_with` makes in the
+certified build, as extracted: the certified optimizer runs (`--certified-opt`). -/
+def certifiedOpt (mode : Std.U64) : Bool :=
+  (mode &&& BeamcCore.Orch.build_mode.CERTIFIED_OPT) != 0#u64
+
 /-- The optimizer step of `compile_program_with` in build mode `mode`: in the certified build the
-optimizer does not run (only its read-only IR contract check `wf::check_program` does) and the
-optimized program is the lifted one. -/
+IR contract check `wf::check_program` passes and the optimized program is the lifted one, or, with
+`CERTIFIED_OPT`, what `opt::optimize_certified` (the gated intraprocedural stages, every change
+validated) produces; otherwise `opt::optimize_program` produces it. -/
 def OptimizeStep (mode : Std.U64) (w : witness.ProgramWitness) (p q : ssa.SsaProgram) : Prop :=
-  if certified mode then BeamcCore.Orch.opt.wf.check_program p = ok (.Ok ()) ∧ q = p
+  if certified mode then BeamcCore.Orch.opt.wf.check_program p = ok (.Ok ()) ∧
+    (if certifiedOpt mode then BeamcCore.Orch.opt.optimize_certified p w = ok (.Ok q) else q = p)
   else opt.optimize_program p w = ok (.Ok q)
 
 theorem certified_certifiedMode : certified certifiedMode = true := by
   unfold certified certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD
     BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
+  first | decide | rfl
+
+/-- The top theorems' build does not run the certified optimizer. -/
+theorem certifiedOpt_certifiedMode : certifiedOpt certifiedMode = false := by
+  unfold certifiedOpt certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD
+    BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
+    BeamcCore.Orch.build_mode.CERTIFIED_OPT
   first | decide | rfl
 
 /-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every

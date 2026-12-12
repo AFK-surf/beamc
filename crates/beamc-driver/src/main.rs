@@ -114,6 +114,9 @@ const USAGE: &str = "usage: beamc [--target linux-x86_64|linux-aarch64|macos-aar
                                against the compiled program's tables (verify_object_tables; for
                                an executable the descriptor comes from the driver's entry
                                glue); its other tables and the linker are trusted
+  --certified-opt              --certified plus the certified optimizer (core
+                               compile_program_certified_opt: only the gated stages, every change
+                               validated; its optimizer hop is an open obligation, CERT-OPT)
   --no-opt                     skip the beamc-oracle witnesses (A/B baseline, debugging)
   --cache-dir DIR              CAS of IRC regalloc witnesses + whole-program objects. The
                                regalloc step consults the cache per function (keyed on the
@@ -259,6 +262,11 @@ fn main() {
             }
             "--certified" => {
                 beamc_driver::set_certified_build(true);
+                i += 1;
+            }
+            "--certified-opt" => {
+                beamc_driver::set_certified_build(true);
+                beamc_driver::pipeline::set_certified_opt(true);
                 i += 1;
             }
             "--no-opt" => {
@@ -467,7 +475,9 @@ fn main() {
         if beamc_driver::pipeline::gate_report_requested() {
             fail("--certified does not write the per-function gate report yet; unset BEAMC_GATE_REPORT");
         }
-        if beamc_driver::opt_verify_enabled() {
+        // `--opt-verify` / `BEAMC_OPT_VERIFY` are redundant with `--certified-opt` (the certified
+        // optimizer validates every change it takes) and refused without it.
+        if beamc_driver::opt_verify_enabled() && !beamc_driver::pipeline::certified_opt() {
             fail("--certified does not run the opt_verify wrappers (core's optimizer runs them off); drop --opt-verify / BEAMC_OPT_VERIFY");
         }
         if let Err(e) = beamc_driver::pipeline::certified_selection_gate() {

@@ -56,6 +56,7 @@ pub mod unbox;
 pub mod util;
 pub mod wf;
 
+use crate::build_mode;
 use crate::ssa::SsaProgram;
 use crate::witness::ProgramWitness;
 use crate::CompileError;
@@ -699,3 +700,191 @@ pub fn optimize_program_with_verify(
 
 // `origin_of_clone` was removed in Track 6E R2: SROA/dualabi now report each clone's
 // wrapper directly, so the per-clone O(program_size) scan is gone.
+
+// ---------------------------------------------------------------------------------------
+// Certified optimizer (workflow C, `build_mode::CERTIFIED_OPT`): gated stages, each change validated.
+// ---------------------------------------------------------------------------------------
+
+/// Per-stage counters of `optimize_certified_with_stats`, indexed by optimizer stage id
+/// (`build_mode::OPT_*`, length `OPT_STAGE_END`). Counted per function: a function counts once
+/// for a stage however often the stage ran on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertStats {
+    /// Functions on which the stage produced a changed output at least once.
+    pub changed: alloc::vec::Vec<u32>,
+    /// Functions on which at least one changed output was validated and taken.
+    pub accepted: alloc::vec::Vec<u32>,
+    /// Functions on which at least one changed output was rejected (the input was kept).
+    pub rejected: alloc::vec::Vec<u32>,
+    /// The final whole-program check failed and the input was returned.
+    pub fell_back: bool,
+}
+
+/// Number of stages of one function's certified schedule (`cert_stage`).
+pub const CERT_STAGES: u32 = 7 + SCALAR_ROUNDS * CERT_ROUND_STAGES + 7;
+const CERT_ROUND_STAGES: u32 = 16;
+
+/// Stage `k` of a scalar round, in `scalar_pre` / `scalar_post` order.
+fn cert_round_stage(k: u32) -> u32 {
+    match k {
+        0 => build_mode::OPT_CANON_CMPS,
+        1 => build_mode::OPT_FOLD,
+        2 => build_mode::OPT_CLEANUP,
+        3 => build_mode::OPT_SCHEDULE,
+        4 => build_mode::OPT_SROA_PHIS,
+        5 => build_mode::OPT_UNBOX,
+        6 => build_mode::OPT_CLEANUP,
+        7 => build_mode::OPT_SCHEDULE,
+        8 => build_mode::OPT_PEEPHOLE,
+        9 => build_mode::OPT_GVN,
+        10 => build_mode::OPT_CLEANUP,
+        11 => build_mode::OPT_SCHEDULE,
+        12 => build_mode::OPT_LICM,
+        13 => build_mode::OPT_CLEANUP,
+        14 => build_mode::OPT_SCHEDULE,
+        _ => build_mode::OPT_SINK,
+    }
+}
+
+/// Stage `k` (`k < CERT_STAGES`) of the certified schedule of one function: the
+/// intraprocedural stages of `optimize_program_with_stats` in its order (`fold_one`,
+/// `tco_one`, `SCALAR_ROUNDS` x (`scalar_pre`, `scalar_post`), `finish_one`). The
+/// interprocedural stages (inline, SROA / Dual ABI, spec_loops, redirect, spec_return) add
+/// functions or change signatures and are not on it.
+pub fn cert_stage(k: u32) -> u32 {
+    let rounds_end = 7 + SCALAR_ROUNDS * CERT_ROUND_STAGES;
+    if k < 7 {
+        match k {
+            0 => build_mode::OPT_FOLD,
+            1 => build_mode::OPT_CLEANUP,
+            2 => build_mode::OPT_SCHEDULE,
+            3 => build_mode::OPT_TCO,
+            4 => build_mode::OPT_BSM_HOIST,
+            5 => build_mode::OPT_CLEANUP,
+            _ => build_mode::OPT_SCHEDULE,
+        }
+    } else if k < rounds_end {
+        cert_round_stage((k - 7) % CERT_ROUND_STAGES)
+    } else {
+        match k - rounds_end {
+            0 => build_mode::OPT_CLEANUP,
+            1 => build_mode::OPT_SCHEDULE,
+            2 => build_mode::OPT_FORWARD,
+            3 => build_mode::OPT_UNROLL,
+            4 => build_mode::OPT_REMAT,
+            5 => build_mode::OPT_CLEANUP,
+            _ => build_mode::OPT_SCHEDULE,
+        }
+    }
+}
+
+/// Run gated stage `stage` on `f` as a validated step: a changed output replaces `f` only when
+/// the Route B validator accepts it (`st` counts it), otherwise `f` is kept. Stages without a
+/// validated form here leave `f` unchanged (they are never gated before they get one).
+fn cert_step(f: &mut crate::ssa::SsaFunction, stage: u32, st: &mut OptStats) {
+    if stage == build_mode::OPT_SCHEDULE {
+        let _ = rewrite::schedule_validated(f, st);
+    } else if stage == build_mode::OPT_REMAT {
+        let _ = rewrite::remat_validated(f, st);
+    }
+}
+
+/// The certified schedule of one function: every gated stage of `cert_stage` in order, each
+/// change validated (`cert_step`). `seen[s]` collects bit 1 (changed), 2 (accepted), 4
+/// (rejected) for stage `s`.
+fn cert_function(f: &mut crate::ssa::SsaFunction, st: &mut OptStats, seen: &mut [u8]) {
+    let mut k = 0;
+    while k < CERT_STAGES {
+        let s = cert_stage(k);
+        if build_mode::stage_gated(s) {
+            let ok0 = st.opt_verify_validated;
+            let bad0 = st.opt_verify_rejected;
+            cert_step(f, s, st);
+            let mut bits = seen[s as usize];
+            if st.opt_verify_validated != ok0 {
+                bits |= 3;
+            }
+            if st.opt_verify_rejected != bad0 {
+                bits |= 5;
+            }
+            seen[s as usize] = bits;
+        }
+        k += 1;
+    }
+}
+
+/// `optimize_certified` with its counters.
+#[allow(clippy::field_reassign_with_default)]
+pub fn optimize_certified_with_stats(prog: &SsaProgram) -> (SsaProgram, OptStats, CertStats) {
+    let mut st = OptStats::default();
+    st.opt_verify_on = true;
+    let n = build_mode::OPT_STAGE_END as usize;
+    // Built field by field: `Vec::default` has no Aeneas model (`Vec::new` does).
+    let mut cs = CertStats {
+        changed: alloc::vec::Vec::new(),
+        accepted: alloc::vec::Vec::new(),
+        rejected: alloc::vec::Vec::new(),
+        fell_back: false,
+    };
+    cs.changed.resize(n, 0);
+    cs.accepted.resize(n, 0);
+    cs.rejected.resize(n, 0);
+    let mut p = prog.clone();
+    let mut i = 0;
+    while i < p.functions.len() {
+        let mut seen: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+        seen.resize(n, 0);
+        cert_function(&mut p.functions[i], &mut st, &mut seen);
+        let mut s = 0;
+        while s < n {
+            if seen[s] & 1 != 0 {
+                cs.changed[s] += 1;
+            }
+            if seen[s] & 2 != 0 {
+                cs.accepted[s] += 1;
+            }
+            if seen[s] & 4 != 0 {
+                cs.rejected[s] += 1;
+            }
+            s += 1;
+        }
+        i += 1;
+    }
+    // Final check, as `opt_finish`: IR contract, CoreSSA verifier, soft-RT (no function gains a
+    // `RedsCheck`-free cycle; the certified stages keep the function numbering). On failure the
+    // input is returned.
+    let input_bad = reds_free_cycles(prog);
+    let mut origin: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+    track_origins(&mut origin, &p, 0);
+    let mut j = 0;
+    while j < origin.len() {
+        origin[j] = j as u32;
+        j += 1;
+    }
+    let valid = match wf::check_program(&p) {
+        Err(_) => false,
+        Ok(()) => verify_all(&p) && soft_rt_preserved(&input_bad, &p, &origin),
+    };
+    if valid {
+        (p, st, cs)
+    } else {
+        st.fell_back = true;
+        cs.fell_back = true;
+        (prog.clone(), st, cs)
+    }
+}
+
+/// The certified optimizer (`build_mode::CERTIFIED_OPT`): each function runs the
+/// intraprocedural stages of `optimize_program_with_stats` in order (`cert_stage`), only those
+/// with `build_mode::stage_gated(s)`, and every change they make is
+/// taken only when the Route B validator accepts it. The program-level final check of
+/// `opt_finish` closes it: on failure the input is returned. Precondition (the caller checks
+/// it first, as `compile_program_with` does): `wf::check_program(prog)` is `Ok`. The witness is
+/// unused until a certified stage needs its facts.
+pub fn optimize_certified(
+    prog: &SsaProgram,
+    _witness: &ProgramWitness,
+) -> Result<SsaProgram, CompileError> {
+    let (p, _, _) = optimize_certified_with_stats(prog);
+    Ok(p)
+}

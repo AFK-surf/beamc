@@ -127,4 +127,13 @@ structure opt.OptRun where
   fell_back : Bool
   empty : Bool
 
+/-- [beamc_core::opt::CertStats]
+    Source: 'crates/beamc-core/src/opt.rs'
+    Visibility: public -/
+structure opt.CertStats where
+  changed : alloc.vec.Vec Std.U32
+  accepted : alloc.vec.Vec Std.U32
+  rejected : alloc.vec.Vec Std.U32
+  fell_back : Bool
+
 end BeamcCore.Opt
