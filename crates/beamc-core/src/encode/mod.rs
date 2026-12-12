@@ -189,6 +189,18 @@ pub fn encode_program_witness(
     }
 }
 
+/// `encode_program_witness` in the plain encoding (`EncodeCtx::plain`): the certified build's
+/// encoder, whose every step the validator's certified rules cover.
+pub fn encode_program_witness_plain(
+    prog: &PhysMachProgram,
+    target: Target,
+) -> Result<(CompiledProgram, EncodeWitness), CompileError> {
+    match target {
+        Target::LinuxX86_64 => x86_64::encode_witness_with(prog, true),
+        Target::LinuxAArch64 | Target::MacOSAArch64 => aarch64::encode_witness_with(prog, target, true),
+    }
+}
+
 /// How the encoder grouped each function's Mach ops (untrusted; see `verify`).
 #[derive(Clone)]
 pub struct EncodeWitness {
@@ -281,6 +293,11 @@ pub struct FuncMeta {
 pub struct EncodeCtx {
     prims: PrimTable,
     exports: Vec<u32>,
+    /// Plain encoding (the certified build, `encode_program_witness_plain`): every Mach op on
+    /// its own (`emit_op`), except a primitive descriptor, a runtime call, a jump table and a
+    /// stack growth, each one lowered sequence of per-op emission. No cold copies, setup groups,
+    /// fused pairs, primitive call sites or outlining.
+    plain: bool,
 }
 
 pub fn encode_context(prog: &PhysMachProgram) -> Result<EncodeCtx, CompileError> {
@@ -288,6 +305,13 @@ pub fn encode_context(prog: &PhysMachProgram) -> Result<EncodeCtx, CompileError>
         &prog.functions,
         &prog.exports,
     )
+}
+
+/// `encode_context` for the plain encoding (see `EncodeCtx::plain`).
+pub fn encode_context_plain(prog: &PhysMachProgram) -> Result<EncodeCtx, CompileError> {
+    let mut ctx = encode_context(prog)?;
+    ctx.plain = true;
+    Ok(ctx)
 }
 
 /// Placeholder `FuncMeta` (filled by `encode_function_code`).
@@ -311,9 +335,9 @@ pub fn encode_function_code(
         return Err(enc_err("function index out of range"));
     }
     let r = match target {
-        Target::LinuxX86_64 => x86_64::encode_function_code(prog, fi),
+        Target::LinuxX86_64 => x86_64::encode_function_code_with(prog, fi, ctx.plain),
         Target::LinuxAArch64 | Target::MacOSAArch64 => {
-            aarch64::encode_function_code(prog, fi, ctx.wide_prim_ids(target))
+            aarch64::encode_function_code_with(prog, fi, ctx.wide_prim_ids(target), ctx.plain)
         }
     };
     match r {
@@ -2060,6 +2084,7 @@ impl EncodeCtx {
         Ok(Self {
             prims: PrimTable::build(functions)?,
             exports: export_index(functions.len(), exports),
+            plain: false,
         })
     }
 

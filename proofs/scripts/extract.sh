@@ -519,6 +519,7 @@ extract_orch() {
     --opaque crate::mach::match_read::facts::compute_match_ctx_params_with_external \
     --opaque crate::mach_verify::linear::check_program_strict \
     --opaque crate::encode::verify::verify_encoded_layout \
+    --opaque crate::encode::verify::verify_encoded_layout_certified \
     --opaque crate::encode::verify::export_table_offset \
     --opaque crate::module_reflection::link_reflection \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
@@ -667,7 +668,7 @@ extract_mach() {
 extract_verify() {
   local raw="$WORK/out-verify" llbc="$WORK/verify.llbc" log="$WORK/verify.log"
   local generated="$WORK/verify" dst="$HERE/BeamcCore/Verify" item
-  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables --start-from crate::encode::verify::export_table_offset)
+  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables --start-from crate::encode::verify::export_table_offset --start-from crate::encode::verify::verify_encoded_layout_certified)
   while IFS= read -r item; do args+=(--opaque "$item"); done < <(
     awk '/^OPAQUE=\(/{f=1; next} f && /^\)/{f=0} f {gsub(/[ \t]/, ""); if ($0 != "") print}' \
       "$REPO/scripts/check-verify-extractable.sh")

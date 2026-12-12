@@ -32,10 +32,10 @@ fn stages(raw: &[u8], target: Target) -> Stages {
     let low = lower_rt::lower_program(&core, target).expect("lower");
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
     let machp = mach::select_and_validate_with_external(&low, target, &w.regalloc, &extra).expect("select");
-    let (mut out, wit) = encode::encode_program_witness(&machp, target).expect("encode");
-    let returns = encode::verify::verify_encoded_safepoints(&machp, &out, &wit).expect("verify_encoded");
-    let sites = encode::verify::verify_encoded_sites(&machp, &out, &wit).expect("verify_encoded");
-    module_reflection::attach(&mut out, reflection).expect("attach");
+    // The certified build's own tail: encoding, validation and the reflection table.
+    let out = beamc_core::finish_certified(&machp, target, reflection).expect("certified tail");
+    let returns = out.safepoint_rets.iter().map(|row| row.iter().map(|&(pc, _)| pc).collect()).collect();
+    let sites = out.reds_sites.clone();
     (machp, out, returns, sites)
 }
 
