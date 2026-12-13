@@ -61,6 +61,15 @@ def RootsInStack (arch : Arch) (prog : Prog) (s : State W) : Prop :=
     (s.m.regs arch.spReg).toNat ≤ fr.sp.toNat + arch.raPush + off ∧
       fr.sp.toNat + arch.raPush + off + 8 ≤ s.stackTop.toNat
 
+/-- **The current frame's root slots at the call op `pc` lie below `stackTop`** (G4-try P1b, 12-13):
+`SP + off` for each slot root of the call's return point (`machRoots`' first part); past
+`stackTop` such a slot could wrap onto a `ctx` word the runtime writes (`x_regs[0]`) and leave
+`Relocated` without successor. A real frame's slots are in `[SP, SP + frameSize)` (the certificate's
+`RootsInFrame`) and the frame lies in the stack. -/
+def CurRootsInStack (arch : Arch) (prog : Prog) (pc : Nat) (s : State W) : Prop :=
+  ∀ off, FLoc.slot off ∈ (prog.stackRoots s.func (pc + 1)).getD [] →
+    (s.m.regs arch.spReg).toNat + off + 8 ≤ s.stackTop.toNat
+
 /-- No frames, no caller root slots. -/
 theorem RootsInStack.of_nil {arch : Arch} {prog : Prog} {s : State W} (h : s.frames = []) :
     RootsInStack arch prog s := by
@@ -68,12 +77,12 @@ theorem RootsInStack.of_nil {arch : Arch} {prog : Prog} {s : State W} (h : s.fra
 
 /-- **At a collecting runtime call, the frames are the collector's walk**, looking past `Label`s
 (`nextNonLabel`, the first hop's block `Label* op`, as `StoreKept`), and the callers' root slots
-lie in the live stack (`RootsInStack`). -/
+lie in the live stack (`RootsInStack`), the current frame's below `stackTop` (`CurRootsInStack`). -/
 def ChainHere (arch : Arch) (prog : Prog) (tbl : AbiTable W) (rows : Nat → Option (Nat × List FLoc))
     (s : State W) : Prop :=
   ∀ ops, prog.funcs[s.func]? = some ops → ∀ c, tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c →
     (tbl.row c).collects = true → GcChain arch prog rows (nextNonLabel ops s.m.pc) s ∧
-      RootsInStack arch prog s
+      RootsInStack arch prog s ∧ CurRootsInStack arch prog (nextNonLabel ops s.m.pc) s
 
 /-- The off-heap words and the binaries are in machine memory (`OffInMem`, `BinsInMem`): what the
 return landing reads (`ReturnLandingX86.repr` / `exitSound`). The second hop gives it on its
