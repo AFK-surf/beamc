@@ -564,10 +564,53 @@ theorem marks_f0 :
       objF0.text.length bootRetBV.toNat :=
   ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0⟩
 
-/-- **D4: `LoadsImage` holds on the real F0 object (x86-64)**, given `THUNK-RETURN` on it (the R10
-witness, G4-try, removes that premise). -/
-theorem loadsImage_f0_x86
-    (thunks : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRetBV noLiterals) :
+/-- The object's text ends below the external addresses. -/
+theorem text_le_extern : objF0.text.length ≤ 2 ^ 64 := by
+  have := text_below_landing
+  unfold bootRetNat at this
+  omega
+
+/-- **`THUNK-RETURN` on the witness (R10, `LoadsImage.thunkReturn`)**, for every program
+`ProgOfImage` reads off `objF0` and whatever the call-site premises: F0 has no runtime-call site
+that resumes. At a thunk entry (`externPc off`):
+* no native edge leaves: nothing is decoded outside the text (`x86LTSR_stuck_extern`), `objF0`'s
+  reduction sites (12, 83) are text offsets, `abiF0` has no BIF, GC or observable event;
+* the landing's return and exit are not there (the landing is `bootRetNat`, below the extern pcs);
+* the instance fail-stops there (`abiF0.failStopAt`, the thunk entry of a relocation).
+So the edge and end clauses hold vacuously and liveness by fail-stop; `CallSiteOk`, `GcChain` and
+`X86RtEnter` are not used. -/
+theorem thunkReturn_f0 : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRetBV noLiterals := by
+  intro prog tbl _ c off hrel t ms1 hpc _ _ _ _ _
+  have notLanding : t.pc ≠ bootRetNat := by
+    rw [hpc]; unfold externPc bootRetNat; omega
+  refine ⟨fun out v edge => ?_, fun _ h => notLanding h.1, fun out final ended => ?_,
+    .inr (.inr ⟨off, _, hpc, hrel⟩)⟩
+  · exfalso
+    cases edge with
+    | instruction _ step => exact x86LTSR_stuck_extern text_le_extern off hpc step
+    | reduction hcost _ =>
+      have none : objF0.redsSites t.pc = none := by
+        rw [hpc]
+        change (([(12, 1), (83, 1)] : List (Nat × Nat)).find? (fun s => s.1 == externPc off)).map (·.2)
+          = none
+        have h1 : ((12 : Nat) == externPc off) = false := by
+          rw [beq_eq_false_iff_ne]; unfold externPc; omega
+        have h2 : ((83 : Nat) == externPc off) = false := by
+          rw [beq_eq_false_iff_ne]; unfold externPc; omega
+        simp [List.find?, h1, h2]
+      change objF0.redsSites t.pc = _ at hcost
+      rw [none] at hcost
+      cases hcost
+    | «bif» hbif _ _ => cases hbif
+    | gc h => exact h
+    | observable _ h => exact h
+  · exfalso
+    cases ended with
+    | exited h => exact notLanding h.1
+    | returned h => exact notLanding h.1
+
+/-- **D4: `LoadsImage` holds on the real F0 object (x86-64)**, THUNK-RETURN by `thunkReturn_f0`. -/
+theorem loadsImage_f0_x86 :
     ∃ (World : Type) (model : NativeModel (x86LTSR objF0.text objF0.relocs).St World)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
       model.LoadsImage objF0 (x86RedsBackend objF0.text).pc x86BootRet funs bootRet
@@ -581,7 +624,7 @@ theorem loadsImage_f0_x86
       marks := marks_f0
       loads := rfl
       bifTable := linkF0_bifTable
-      thunkReturn := thunks }⟩
+      thunkReturn := thunkReturn_f0 }⟩
 
 /-! ## Non-vacuity (R10) -/
 

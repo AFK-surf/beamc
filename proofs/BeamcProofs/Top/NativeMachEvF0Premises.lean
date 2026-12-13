@@ -7,8 +7,8 @@ import BeamcProofs.Top.LoadsImageWitness
 `nativeMachEv_premises_f0`: on the real F0 object (`objF0`), one native model satisfies at once
 every program-independent premise of `Stmt.nativeMachEv` (x86-64): `Coherent`, `BootsAtExports`,
 `MarksRuntime`, the runtime's atom names (`loads`), its BIF table (`OtpBifTableN`, from
-`LoadsImage.bifTable`) and THUNK-RETURN. They are the fields of D4's `loadsImage_f0_x86`; its one
-premise, THUNK-RETURN on `objF0`, is the R10 witness (G4-try), after which this has none.
+`LoadsImage.bifTable`) and THUNK-RETURN. They are the fields of D4's `loadsImage_f0_x86`, which has
+no premise (THUNK-RETURN on `objF0` is `LoadsImageWitness.thunkReturn_f0`, the R10 witness).
 -/
 
 namespace BeamcProofs.Top.General
@@ -20,8 +20,7 @@ open BeamcProofs.Top.LoadsImageWitness (modelF0 bootRetBV noLiterals)
 open BeamcProofs.Top.F0.RunData (objF0)
 
 /-- **`Stmt.nativeMachEv`'s program-independent premises, all at once, on F0** (x86-64). -/
-theorem nativeMachEv_premises_f0
-    (thunks : ThunkReturnAllX86 (obj := objF0) modelF0 bootRetBV noLiterals) :
+theorem nativeMachEv_premises_f0 :
     ∃ (World : Type) (model : NativeModel (x86LTSR objF0.text objF0.relocs).St World)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
       model.Coherent ∧
@@ -34,7 +33,7 @@ theorem nativeMachEv_premises_f0
       model.link.names = objF0.atoms ∧
       Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names ∧
       ThunkReturnAllX86 model bootRet literals := by
-  obtain ⟨World, model, funs, bootRet, literals, env⟩ := LoadsImageWitness.loadsImage_f0_x86 thunks
+  obtain ⟨World, model, funs, bootRet, literals, env⟩ := LoadsImageWitness.loadsImage_f0_x86
   exact ⟨World, model, funs, bootRet, literals, env.coherent, env.booting, env.marks, env.loads,
     env.otpBifTableN, env.thunkReturn⟩
 
