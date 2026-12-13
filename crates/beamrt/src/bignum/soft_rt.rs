@@ -7,8 +7,7 @@ use crate::heap::{self, BignumBuilder};
 use crate::process::Process;
 use crate::term::Eterm;
 
-const ARITHMETIC_TRAP: usize = 24;
-const RADIX_TRAP: usize = 25;
+use crate::bif::{BIF_BIGNUM_ARITHMETIC as ARITHMETIC_TRAP, BIF_BIGNUM_PARSE, BIF_BIGNUM_TO_LIST};
 
 // Reuse the contiguous kernels for bounded operations, especially multiplication
 // by one limb and division producing one quotient limb. Bound both operand scans
@@ -480,7 +479,7 @@ struct ToList {
 const DIGITS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
 pub(crate) fn to_list(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
-    let mut state = if let Some(state) = take_trap::<ToList>(p, RADIX_TRAP) {
+    let mut state = if let Some(state) = take_trap::<ToList>(p, BIF_BIGNUM_TO_LIST) {
         *state
     } else {
         let input = IntRef::of(term).ok_or_else(Exc::badarg)?;
@@ -536,7 +535,7 @@ pub(crate) fn to_list(p: &mut Process, term: Eterm, radix: u32) -> BifResult {
             });
         }
         if budget_chunk(p, &mut work) {
-            return Err(set_trap(p, RADIX_TRAP, state));
+            return Err(set_trap(p, BIF_BIGNUM_TO_LIST, state));
         }
     }
 }
@@ -564,7 +563,7 @@ struct Parse {
 /// (`system_limit`), then any other non-digit (`badarg`), then the integer's own limit, each
 /// before computing.
 pub(crate) fn parse_list(p: &mut Process, list: Eterm, radix: u32) -> BifResult {
-    let mut state = if let Some(state) = take_trap::<Parse>(p, RADIX_TRAP) {
+    let mut state = if let Some(state) = take_trap::<Parse>(p, BIF_BIGNUM_PARSE) {
         *state
     } else {
         let sign = list.is_cons().then(|| list.head().as_small()).flatten();
@@ -644,7 +643,7 @@ pub(crate) fn parse_list(p: &mut Process, list: Eterm, radix: u32) -> BifResult 
             return result;
         }
         if budget_chunk(p, &mut work) {
-            return Err(set_trap(p, RADIX_TRAP, state));
+            return Err(set_trap(p, BIF_BIGNUM_PARSE, state));
         }
     }
 }
