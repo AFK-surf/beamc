@@ -626,7 +626,7 @@ def Stmt.certifiedObligations : Prop :=
     Nonempty (EndToEndObligations isa reds model block envBlock prod raw target witness obj)
 
 theorem certifiedObligations_of_obligations (G : GeneralObligations) : Stmt.certifiedObligations :=
-  fun _ _ _ _ _ _ _ _ _ _ fixed interned booting ran => certified_obligations G fixed interned booting ran
+  fun _ _ _ _ _ _ _ _ _ _ _ fixed interned booting ran => certified_obligations G fixed interned booting ran
 
 /-! ## The headline statement
 
@@ -745,14 +745,14 @@ theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
         obtain ⟨⟨b, booted⟩, _⟩ := env.booting
         rw [booted]
         exact b.boot_nonempty process accepted valid found,
-      endToEnd_generic (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod
+      endToEnd_generic (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock prod
         G fixed env.coherent env.interned ⟨_, _, _, _, _, env.booting⟩ env.loads ran⟩,
    fun _ obj model prod _ _ _ _ _ _ fixed env ran =>
     ⟨fun _ process _ accepted valid found => by
         obtain ⟨⟨b, booted⟩, _⟩ := env.booting
         rw [booted]
         exact b.boot_nonempty process accepted valid found,
-      endToEnd_generic (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block prod
+      endToEnd_generic (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block a64EnvBlock prod
         G fixed env.coherent env.interned ⟨_, _, _, _, _, env.booting⟩ env.loads ran⟩⟩
 
 end Headline
