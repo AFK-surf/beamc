@@ -155,8 +155,9 @@ order is unspecified, so the generated programs sort `maps:keys`/`maps:to_list` 
 Stack traces are not compared: the spec's stack trace is always empty while OTP's is the call
 stack, and the comparison (`norm_term_for_compare` in `diff_beam.py`) drops the stack of
 `{'EXIT', {Reason, Stack}}`. This is the open SPEC-OTP row `STACKTRACE-NIL`
-(`proofs/scoreboard/SPEC_OTP_PENDING.jsonl`). The F0 hop premise `F0-STACKTRACE` is a different
-item: a proof premise of the F0 hop, not this differential's scope.
+(`proofs/scoreboard/SPEC_OTP_PENDING.jsonl`). The removed F0 hop premise `F0-STACKTRACE` was a different
+item: a proof premise of the F0 hop (the hop now matches exits up to their stack trace), not this
+differential's scope.
 
 ## Inline-BIF check
 

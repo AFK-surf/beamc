@@ -80,7 +80,7 @@ def MachSimAtBoot (i : MachEvInst) (guard : MachEv.State World → Prop) (st : S
     ∃ hop : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl World) runtime)
         (Ends i.arch i.abi i.prog (i.tbl World))
         (stepEdge (resumeStep (FullSsa.step runtime lowered)))
-        (stepEnds (resumeStep (FullSsa.step runtime lowered))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime lowered)))),
       hop.related s0 (State.initial point process call.args) [] ∧
       (∀ {m s owed}, hop.related m s owed → guard m) ∧
       ∀ {m s owed}, hop.related m s owed →
@@ -98,15 +98,15 @@ theorem eventPath_strip {S : Type} {edge : S → Trace → S → Prop} {a b : S}
     rw [List.map_append]
     exact .step ⟨_, first, rfl⟩ ih
 
-/-- The second hop, stripped, into the stripped resumed lowered program. -/
+/-- The second hop (source ends up to exit stack traces, `TemplateSim.ends`), stripped, into the
+stripped resumed lowered program (`RankedSimulationRel.stripUpTo`). -/
 noncomputable def stripHop {M S : Type} {midEdge : M → Trace → M → Prop}
     {midEnds : M → Trace → Final → Prop} {low : StepFn S}
-    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low))) :
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low))
+      (EndsUpTo (stepEnds (resumeStep low)))) :
     RankedSimulationRel (stripEdge midEdge) (stripEnds midEnds)
       (stepEdge (resumeStep (stripStep low))) (stepEnds (resumeStep (stripStep low))) :=
-  (RankedSimulationRel.strip hop).mono (fun h => h) (fun h => h)
-    (fun h => by rw [resumeStep_stripStep, stepEdge_stripStep]; exact h)
-    (fun h => by rw [resumeStep_stripStep, stepEnds_stripStep]; exact h)
+  RankedSimulationRel.stripUpTo hop
 
 /-- **`BackendSim` from the two hops** (any ISA). -/
 theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop}

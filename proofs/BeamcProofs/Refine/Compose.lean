@@ -41,15 +41,17 @@ section Backend
 
 variable {T M S : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
   {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop} {low : StepFn S}
+  {lowEnds : S → Trace → Final → Prop}
 
 /-- **The composed simulation, related at the entries** (`BackendSim.simulates`'s shape): the two
 hops, each related at its entry with nothing owed, give a ranked simulation of the target into the
-resumed source related at the outer entries. -/
+resumed source related at the outer entries. The source's ends `lowEnds` are the second hop's
+(`stepEnds`, or `EndsUpTo` of it for a hop that matches exits up to stack traces). -/
 theorem composeAt {guard : M → Prop} (outer : RankedSimulationRel edge ends midEdge midEnds guard)
-    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) lowEnds)
     (hopGuard : ∀ {m s owed}, hop.related m s owed → guard m)
     {t₀ : T} {m₀ : M} {s₀ : S} (startOuter : outer.related t₀ m₀ []) (startHop : hop.related m₀ s₀ []) :
-    ∃ sim : RankedSimulationRel edge ends (stepEdge (resumeStep low)) (stepEnds (resumeStep low)),
+    ∃ sim : RankedSimulationRel edge ends (stepEdge (resumeStep low)) lowEnds,
       sim.related t₀ s₀ [] :=
   ⟨RankedSimulationRel.compose hop outer m₀ hopGuard, (m₀, [], []), startOuter, startHop, rfl⟩
 
@@ -57,7 +59,7 @@ theorem composeAt {guard : M → Prop} (outer : RankedSimulationRel edge ends mi
 agree up to the lags at the two ends. -/
 theorem RankedSimulationRel.path_segment {X Y : Type} {e : X → Trace → X → Prop}
     {f : X → Trace → Final → Prop} {source : StepFn Y}
-    (sim : RankedSimulationRel e f (stepEdge source) (stepEnds source))
+    {g : Y → Trace → Final → Prop} (sim : RankedSimulationRel e f (stepEdge source) g)
     {x : X} {y : Y} {owed : Trace} (related : sim.related x y owed) {trace : Trace} {x' : X}
     (path : EventPath e x trace x') :
     ∃ k sourceTrace y' owed', Segment source y k sourceTrace y' ∧
@@ -80,7 +82,7 @@ permitted middle terminal) by any counted middle path: the hop replays the path 
 theorem hop_noBadAhead (midStop : M → Prop) (bad : M → Prop)
     (badDead : ∀ {m}, bad m → (¬ ∃ trace m', midEdge m trace m') ∧
       (¬ ∃ last final, midEnds m last final) ∧ ¬ midStop m)
-    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) lowEnds)
     (deadEnd : ∀ {m s owed}, hop.related m s owed → (¬ ∃ trace m', midEdge m trace m') →
       (¬ ∃ last final, midEnds m last final) → ¬ midStop m →
       ∃ n trace s', Segment (resumeStep low) s n trace s' ∧ low s' = .stuck)
@@ -122,7 +124,7 @@ theorem progress_of_hops_avoid {guard : M → Prop} (failStop : T → Prop) (mid
     (badDead : ∀ {m}, bad m → (¬ ∃ trace m', midEdge m trace m') ∧
       (¬ ∃ last final, midEnds m last final) ∧ ¬ midStop m)
     (outer : RankedSimulationRel edge ends midEdge midEnds guard)
-    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) lowEnds)
     (hopGuard : ∀ {m s owed}, hop.related m s owed → guard m)
     (local_ : ∀ {t m owed}, outer.related t m owed → guard m →
       (∀ k trace m', RelSeg midEdge m k trace m' → ¬ bad m') →
@@ -151,7 +153,7 @@ theorem progress_of_hops_avoid {guard : M → Prop} (failStop : T → Prop) (mid
 needs no `NoBadAhead`. -/
 theorem progress_of_hops {guard : M → Prop} (failStop : T → Prop) (midStop : M → Prop)
     (outer : RankedSimulationRel edge ends midEdge midEnds guard)
-    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) lowEnds)
     (hopGuard : ∀ {m s owed}, hop.related m s owed → guard m)
     (local_ : ∀ {t m owed}, outer.related t m owed → guard m →
       ((∃ trace m', midEdge m trace m') ∨ (∃ last final, midEnds m last final) ∨ midStop m) →
