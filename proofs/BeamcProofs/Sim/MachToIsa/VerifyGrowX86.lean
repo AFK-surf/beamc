@@ -21,7 +21,40 @@ field `o` bytes in. -/
 def GrowBytes (fr : Std.U32) (bs : List Std.U8) (o : Nat) : Prop :=
   ∃ (mv : List Std.U8) (v : Std.U64), bs = mv ++ call32Bytes 0 ∧ o = mv.length + 1 ∧
     0 < mv.length ∧ mv.length ≤ 10 ∧ v.val = fr.val ∧
-    BlockInX86 mv (effOp (.MovRI 10#u8 v)) (EffPre (.MovRI 10#u8 v))
+    BlockInX86 mv (effOp (.MovRI 10#u8 v)) (EffPre (.MovRI 10#u8 v)) ∧
+    ∃ b2 b3 b4 b5 : Std.U8, mv = [65#u8, 186#u8, b2, b3, b4, b5]
+
+/-- `mov r10, imm` with `imm < 2^32` is `mov r10d, imm32`: `41 BA` and the 4 immediate bytes. -/
+theorem mov_ri_r10_emits (e : Em) (imm : Std.U64) (h : e.buf.val.length + 10 ≤ U32.max)
+    (ha : imm.val ≤ 4294967295) :
+    ∃ b2 b3 b4 b5 : Std.U8,
+      Emits (encode.x86_64.X86Emitter.mov_ri e 10#u8 imm) e [65#u8, 186#u8, b2, b3, b4, b5] := by
+  have c1 : (1#i64 <<< 31#i32 : Result Std.I64) = ok 2147483648#i64 := by
+    change IScalar.shiftLeft_IScalar (1#i64 : Std.I64) (31#i32 : Std.I32) = _
+    simp only [IScalar.shiftLeft_IScalar, IScalar.shiftLeft,
+      show (31#i32 : Std.I32).val = 31 by decide, show (31#i32 : Std.I32).toNat = 31 by decide,
+      IScalarTy.I64_numBits_eq, Nat.reduceLT, ite_true]
+    congr 1
+  have c2 : (-. (2147483648#i64) : Result Std.I64) = ok (-2147483648)#i64 := by
+    obtain ⟨z, hz, hv⟩ := ineg_ok (2147483648#i64 : Std.I64) (by decide)
+    have hval : z.val = ((-2147483648)#i64 : Std.I64).val := hv.trans (by decide)
+    rw [hz, IScalar.eq_of_val_eq hval]
+  obtain ⟨x, hx, hx186⟩ : ∃ x : Std.U8, (184#u8 + (10#u8 &&& 7#u8) : Result Std.U8) = ok x ∧
+      x = 186#u8 := ⟨_, add_b8 10#u8, by first | rfl | decide⟩
+  have hr : rexBytes false 0#u8 0#u8 10#u8 false = [65#u8] := by
+    unfold rexBytes rexByte; decide
+  unfold encode.x86_64.X86Emitter.mov_ri
+  simp (disch := decide) only [lift, bind_ok, hx, c1, c2]
+  have hle : imm ≤ 4294967295#u64 := by
+    show imm.val ≤ (4294967295#u64 : Std.U64).val; simpa using ha
+  simp only [hle, ite_true]
+  obtain ⟨a, b, c, d, hl4⟩ : ∃ a b c d : Std.U8,
+      le32 (UScalar.cast .U32 imm : Std.U32).bv = [a, b, c, d] := ⟨_, _, _, _, rfl⟩
+  refine ⟨a, b, c, d, emits_congr (emits_bind (rex_emits e false 0#u8 0#u8 10#u8 false (by omega))
+    (fun e1 he1 => emits_bind (b_emits e1 x (by rw [he1, hr]; simp; omega)) (fun e2 he2 =>
+      put_u32_emits e2 (UScalar.cast .U32 imm) (by rw [he2, he1, hr]; simp; omega)))) ?_⟩
+  rw [hr, hx186, hl4]
+  rfl
 
 /-- `x86_rule` on a `GROW_CALL` step over `GrowStack fr`: `mov r10, fr` then the grow thunk's
 `call rel32`, with one function fixup at the call's field. -/
@@ -86,6 +119,19 @@ theorem x86_rule_grow_func {f : mach.PhysMachFunction} {s : encode.verify.Step}
     rcases mv with _ | ⟨b0, rest⟩
     · simp [decodeX86] at hd'
     · simp
+  -- `fr < 2^32`: `mov r10d, imm32`
+  have hmvb : ∃ b2 b3 b4 b5 : Std.U8, mv = [65#u8, 186#u8, b2, b3, b4, b5] := by
+    obtain ⟨b2, b3, b4, b5, e', he', hb'⟩ := mov_ri_r10_emits em.e v (by omega)
+      (by rw [hv, core.convert.num.FromU64U32.from_val_eq fr]; have := fr.hBounds; scalar_tac)
+    have hrun' : encode.x86_64.emit_op em.e em.st sl 0#usize 0#u32 = ok (1#usize, e', em.st) := by
+      unfold encode.x86_64.emit_op
+      rw [slice_index_ok' sl 0#usize (.MovRI 10#u8 v) (by simp [hsl, h10, Array.to_slice, Array.make])]
+      simp only [bind_ok, he']
+    rw [run1] at hrun'
+    have e1e := Result.ok_injective hrun'
+    simp only [Prod.mk.injEq] at e1e
+    obtain ⟨-, rfl, -⟩ := e1e
+    exact ⟨b2, b3, b4, b5, List.append_cancel_left (buf1.symm.trans hb')⟩
   obtain ⟨⟨a1, xe1, os1⟩, ha1, hg⟩ := (bind_eq_ok _ _ _).mp hg
   rw [run1] at ha1
   have ha1' := Result.ok_injective ha1
@@ -104,7 +150,7 @@ theorem x86_rule_grow_func {f : mach.PhysMachFunction} {s : encode.verify.Step}
   refine ⟨g, hgid, rfl, rfl, rfl, rfl, pos, mv.length + 1, by omega,
     by rw [hpos, buf1, List.length_append]; omega, hffv, rfl, rfl, rfl, rfl, mv ++ call32Bytes 0,
     by show e2.buf.val = _; rw [buf2, buf1]; simp, mv, v, rfl, rfl, hmv0, len1,
-    by rw [hv]; exact core.convert.num.FromU64U32.from_val_eq fr, blk⟩
+    by rw [hv]; exact core.convert.num.FromU64U32.from_val_eq fr, blk, hmvb⟩
 
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
@@ -169,7 +215,7 @@ theorem layout_growCall {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   obtain ⟨ex, sites1, rfl, hex⟩ := prepare_step_gen hop' hnb
     (by rw [hout]; simp [encode.verify.OUT_NONE, encode.verify.OUT_CALL_FIRST])
     (by rw [hout]; simp [encode.verify.OUT_NONE, encode.verify.OUT_CALL_NEXT]) hstep
-  obtain ⟨g, bs, r, hgid, hbs, hfs, mv, vv, hbsv, hro, hmv0, hmvl, hvv, hblk⟩ := expect_x86_ruleAt
+  obtain ⟨g, bs, r, hgid, hbs, hfs, mv, vv, hbsv, hro, hmv0, hmvl, hvv, hblk, -⟩ := expect_x86_ruleAt
     (P := fun g => abi_names.native_thunk.NativeThunk.func_id .GrowStack = ok g)
     (Q := GrowBytes fr) hc hop' (by intro l he; cases he) (fun _ hff0 hl0 hr =>
       x86_rule_grow_func hkd hop' hl0 (by rw [hff0]; simp [U32.max_eq]) hr) hex
