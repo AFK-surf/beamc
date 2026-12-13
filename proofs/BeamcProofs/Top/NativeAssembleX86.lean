@@ -51,7 +51,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       literals obj.text.length bootRet.toNat)
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
-        obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch)
+        obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj))
     -- `ProgOfImage` at the instance (LV `instX86_progOfImage`): the finished image's fields,
     -- the object, and V1b's rows (P-B2, `walked`)
     (ht : out.target = .LinuxX86_64)
@@ -71,9 +71,6 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (F : X86OpFacts obj.text obj.relocs obj.redsSites Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
       reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym)
-    (safeAt : ∀ ms c, Guard Arch.x86 Sim.F0.AbiWitness.abiReal (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World) ms →
-      ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World).calleeAt (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms.func ms.m.pc = some c →
-      (((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World).row c).collects = true → SafepointCallAt (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms.func ms.m.pc)
     (noExit : ∀ wd msgs e wd',
       ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World).signals
         wd msgs e wd' → e = none)
@@ -139,7 +136,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     rfl rfl boots (codeQuietX86_of marks.quiet) D P F
     (thunks _ _ (ProgOfImageX86.instX86_progOfImage ht (certified_layout_same _ _ _ _ hv) hsmaps hatoms
       hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
-      (ExportsX86Cert.xentries_of_certified hv) hP hW rfl)) safeAt noExit leaSym
+      (ExportsX86Cert.xentries_of_certified hv) hP hW rfl)) noExit leaSym
     (returnLandingX86_of marks.landing rfl) landOk noSite exports limit16 bootBins ahead
 
 end BeamcProofs.Top.General

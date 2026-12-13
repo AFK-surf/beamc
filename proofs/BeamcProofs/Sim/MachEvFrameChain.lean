@@ -1,23 +1,22 @@
-import BeamcProofs.Sim.MachEv
+import BeamcProofs.Sim.MachEvLanding
 
 /-!
-# The stack chain beamrt's collector walks (owner K2; preservation P1)
+# The stack walk beamrt's collector makes (owner K2; preservation G4-try / P1)
 
 beamrt's collector walks the native stack (`crates/beamrt/src/gc.rs`, `next_frame`): from the
-return address the runtime call pushed it looks the row up by address, steps over that row's
-`frame_size` and the return address slot to the next return address, and stops at the first
-address without a row (the boot landing `Prog.entryRet`). `MachEv` keeps the activations as
-`frames` (function, return op, the callee's entry SP); `FrameChain` says the two agree: each
-frame's entry SP holds its return address, consecutive frames are one frame size and one return
-address slot apart, each returns past a call with a safepoint (`SafepointCallAt`: its row is
-the one `ProgOfImage` pins), and the slot above the outermost frame holds `entryRet`. `CurLink` ties the
-current activation to the chain: its SP plus its frame size is the next frame's entry SP.
-
-THUNK-RETURN (`ThunkReturnX86`) asks for both at a runtime call; the chain is kept by every
-`MachEv` edge of a program whose writes miss the return address slots (P1, as `reach_mem`).
+return address the runtime call pushed it looks the row up by address (`rows`: return address ↦
+the row's `frame_size` and roots), steps over that `frame_size` and the return-address slot to the
+next return address, and stops at the first address without a row (the boot landing). `GcChain`
+says `MachEv`'s `frames` are exactly that walk, row by row: each frame's entry SP is the next slot,
+holds its return address, has a row there, and its `stackRoots` are the row's roots (up to order);
+after the last frame the walk stops. It is the walk itself, with no list of which ops push frames:
+which return points have rows is a fact of the object and the validator, used where `GcChain` is
+proved (G4-try), not in the definition.
 -/
 
 namespace BeamcProofs.Sim.MachEv
+
+open Aeneas Aeneas.Std beamc_core
 
 variable {W : Type}
 
@@ -35,22 +34,47 @@ def SafepointCallAt (prog : Prog) (g k : Nat) : Prop :=
     (∃ r n, prog.opAt g k = some (.CallInd r n) ∧ n.val ≠ noSafepoint) ∨
     (∃ s n, prog.opAt g k = some (.CallRt s n) ∧ n.val ≠ noSafepoint))
 
-/-- The chain from the entry SP `a` of an activation whose callers are `frames`
-(`raPush`-byte return address slots, x86-64: 8). -/
-def ChainFrom (arch : Arch) (prog : Prog) (mem : Memory) : Nat → List MachFrame → Prop
-  | a, [] => mem.read64 (BitVec.ofNat 64 a) = prog.entryRet
+/-- The walk from the return-address slot `a` over the callers `frames`. -/
+def GcWalk (arch : Arch) (prog : Prog) (rows : Nat → Option (Nat × List FLoc)) (mem : Memory) :
+    Nat → List MachFrame → Prop
+  | a, [] => rows (mem.read64 (BitVec.ofNat 64 a)).toNat = none
   | a, fr :: rest =>
     fr.sp.toNat = a ∧ mem.read64 fr.sp = prog.retAddr fr.func fr.retOp ∧
-      (∃ k, fr.retOp = k + 1 ∧ SafepointCallAt prog fr.func k) ∧
-      ChainFrom arch prog mem (a + arch.raPush + prog.frameSize fr.func) rest
+      ∃ fs l, rows (prog.retAddr fr.func fr.retOp).toNat = some (fs, l) ∧
+        (∃ l', prog.stackRoots fr.func fr.retOp = some l' ∧ l'.Perm l) ∧
+        GcWalk arch prog rows mem (a + arch.raPush + fs) rest
 
-/-- **The frames are the native stack chain**, from the current activation's entry SP `entrySp`
-(at boot, the boot SP, whose slot holds `entryRet`). -/
-def FrameChain (arch : Arch) (prog : Prog) (entrySp : Nat) (s : State W) : Prop :=
-  ChainFrom arch prog s.m.mem entrySp s.frames
+/-- **At the runtime call op `pc` of `ms`'s function, the frames are the collector's walk**: it
+starts at the return address the call pushes (op `pc + 1`, slot `SP - raPush`), whose row is this
+function's. -/
+def GcChain (arch : Arch) (prog : Prog) (rows : Nat → Option (Nat × List FLoc)) (pc : Nat)
+    (ms : State W) : Prop :=
+  ∃ fs l, rows (prog.retAddr ms.func (pc + 1)).toNat = some (fs, l) ∧
+    (∃ l', prog.stackRoots ms.func (pc + 1) = some l' ∧ l'.Perm l) ∧
+    GcWalk arch prog rows ms.m.mem ((ms.m.regs arch.spReg).toNat + fs) ms.frames
 
-/-- **The current activation's frame is set up**: its SP plus its frame size is its entry SP. -/
-def CurLink (arch : Arch) (prog : Prog) (entrySp : Nat) (s : State W) : Prop :=
-  (s.m.regs arch.spReg).toNat + prog.frameSize s.func = entrySp
+/-- **At a collecting runtime call, the frames are the collector's walk**, looking past `Label`s
+(`nextNonLabel`, the first hop's block `Label* op`, as `StoreKept`). -/
+def ChainHere (arch : Arch) (prog : Prog) (tbl : AbiTable W) (rows : Nat → Option (Nat × List FLoc))
+    (s : State W) : Prop :=
+  ∀ ops, prog.funcs[s.func]? = some ops → ∀ c, tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c →
+    (tbl.row c).collects = true → GcChain arch prog rows (nextNonLabel ops s.m.pc) s
+
+/-- **The first hop's guard**: the second hop's `GuardL` and the collector's walk at collecting
+runtime calls. -/
+def GuardLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
+    (rows : Nat → Option (Nat × List FLoc)) (s : State W) : Prop :=
+  GuardL arch mabi prog tbl s ∧ ChainHere arch prog tbl rows s
+
+/-- A `Label` step keeps `ChainHere` (only the pc moves). -/
+theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}
+    {rows : Nat → Option (Nat × List FLoc)} {ms : State W} {ops : List mach.MachOp} {l : Std.U32}
+    (hf : prog.funcs[ms.func]? = some ops) (hop : ops[ms.m.pc]? = some (.Label l))
+    (ch : ChainHere arch prog tbl rows ms) : ChainHere arch prog tbl rows { ms with m := ms.m.adv } := by
+  intro ops' hf' c hc hcol
+  rw [hf] at hf'; cases hf'
+  simp only [MState.adv] at hc ⊢
+  rw [nextNonLabel_label hop] at hc ⊢
+  exact ch ops hf c hc hcol
 
 end BeamcProofs.Sim.MachEv

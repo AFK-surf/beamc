@@ -357,7 +357,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
 
 /-- **The running blocks from the ops**: labels are merged into the next op's block; every other
 op gives its plan (`other`). -/
-theorem runningPlan_of {inv : State W → Prop}
+theorem runningPlan_of {inv C : State W → Prop}
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     (guardNext : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b →
       Guard Arch.x86 mabi prog tbl b)
@@ -366,20 +366,22 @@ theorem runningPlan_of {inv : State W → Prop}
     (labelDep : ∀ f pc l, prog.opAt f pc = some (.Label l) → dep f (pc + 1) = dep f pc)
     (labelStart : ∀ f pc l, prog.opAt f pc = some (.Label l) → start f pc = true →
       start f (pc + 1) = true)
+    (cLabel : ∀ {ms : State W} {ops : List mach.MachOp} {l : Std.U32}, prog.funcs[ms.func]? = some ops →
+      ops[ms.m.pc]? = some (.Label l) → C ms → C { ms with m := ms.m.adv })
     (other : ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
       ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
-      t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → ChainHere Arch.x86 prog tbl ms →
+      t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → C ms →
       (∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) →
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u) :
-    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv := by
+    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C := by
   intro t ms running pending rel top facts starts hw hinv guard ch
   suffices main : ∀ N (ms : State W), ((prog.funcs[ms.func]?).map List.length).getD 0 ≤ ms.m.pc + N →
       ms.outcome = .running → ms.proc.pendingExit = none →
       IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
       t.world = ms.proc.world → inv ms →
-      Guard Arch.x86 mabi prog tbl ms → ChainHere Arch.x86 prog tbl ms → ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
+      Guard Arch.x86 mabi prog tbl ms → C ms → ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u from
     main _ ms (Nat.le_add_left _ _) running pending rel top facts starts hw hinv guard ch
   intro N
@@ -405,12 +407,7 @@ theorem runningPlan_of {inv : State W → Prop}
         top.keep rfl rfl (labelDep _ _ _ hl)
       have guard' : Guard Arch.x86 mabi prog tbl { ms with m := ms.m.adv } :=
         guardNext hinv edge
-      have ch' : ChainHere Arch.x86 prog tbl { ms with m := ms.m.adv } := by
-        intro ops' hf' c hc hng
-        rw [hf] at hf'; cases hf'
-        simp only [MState.adv] at hc
-        rw [nextNonLabel_label hop] at hc
-        exact ch ops hf c hc hng
+      have ch' : C { ms with m := ms.m.adv } := cLabel hf hop ch
       exact plan_prefix edge (ih { ms with m := ms.m.adv }
         (by simp only [MState.adv]; omega) running pending rel' top'
         (facts.keep rfl rfl (labelDep _ _ _ hl)) (labelStart _ _ _ hl starts)

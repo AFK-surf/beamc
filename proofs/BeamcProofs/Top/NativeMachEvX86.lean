@@ -69,11 +69,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     (F : X86OpFacts code relocs obj.redsSites i.abi i.prog bootRet.toNat mask
       (i.tbl World).thunkOf sym envOk symName xsym)
     (hthunk : ThunkReturnX86 code relocs model.abi model.runtime (x86RedsBackend code)
-      obj.redsSites i.abi i.prog (i.tbl World) sym x86Scratch)
-    -- a collecting runtime call has a safepoint (G4-try, `CallSiteOk` at the instance)
-    (safeAt : ∀ ms c, Guard Arch.x86 i.abi i.prog (i.tbl World) ms →
-      (i.tbl World).calleeAt i.prog ms.func ms.m.pc = some c →
-      ((i.tbl World).row c).collects = true → SafepointCallAt i.prog ms.func ms.m.pc)
+      obj.redsSites i.abi i.prog (i.tbl World) sym x86Scratch (objRows Arch.x86 obj))
     (noExit : ∀ w msgs e w', (i.tbl World).signals w msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 i.abi i.prog ms t.cpu →
@@ -115,7 +111,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
   subst harch habi
   let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
     (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
-    (ret := bootRet.toNat) quiet (fun _ => rfl) D P F hthunk safeAt noExit leaSym land landOk noSite
+    (ret := bootRet.toNat) quiet (fun _ => rfl) D P F hthunk noExit leaSym land landOk noSite
   refine ⟨_, inst, landingRet, lits, outer, ?_, ?_⟩
   · -- boot
     intro call process native booted
@@ -131,13 +127,13 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     have hland : iprog.entryRet = native.cpu.mem.read64 (native.cpu.r Arch.x86.spReg) := by
       rw [landingRet, ← hret]; rfl
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
-    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) D P F hthunk safeAt noExit leaSym land landOk
+    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) D P F hthunk noExit leaSym land landOk
         noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
       exact ahead call process _ (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
     · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
   · -- local progress
     intro t m owed rel guarded noFault _
-    rcases x86FirstHopNative_live quiet (fun _ => rfl) D P F hthunk safeAt noExit leaSym land landOk noSite
+    rcases x86FirstHopNative_live quiet (fun _ => rfl) D P F hthunk noExit leaSym land landOk noSite
       rel guarded noFault with ⟨out, v, e⟩ | h | h
     · exact Or.inl ⟨out, v, e⟩
     · exact Or.inr (Or.inl h)

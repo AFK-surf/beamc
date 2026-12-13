@@ -721,17 +721,17 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
 variable (code relocs abi runtime reds costs mabi prog tbl ret dep start) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
 and an exit. -/
-def RunningPlan (inv : State W → Prop) : Prop :=
+def RunningPlan (inv C : State W → Prop) : Prop :=
   ∀ ⦃t : EventState X86St W⦄ ⦃ms : State W⦄, ms.outcome = .running →
     ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
     TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
-    t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → ChainHere Arch.x86 prog tbl ms →
+    t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → C ms →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u
 
-theorem RunningPlan.mono {inv inv' : State W → Prop} (h : ∀ {ms}, inv' ms → inv ms)
-    (p : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv) :
-    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv' :=
+theorem RunningPlan.mono {inv inv' C : State W → Prop} (h : ∀ {ms}, inv' ms → inv ms)
+    (p : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C) :
+    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv' C :=
   fun _ _ running pending rel top facts starts hw hinv guarded ch =>
     p running pending rel top facts starts hw (h hinv) guarded ch
 
@@ -741,27 +741,28 @@ facts the plans read off the program, such as a `TailJmpInd` target being an ent
 `beamc_xret`). -/
 def x86Cover (inv : State W → Prop)
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
-    (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv)
+    {C : State W → Prop}
+    (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
     (landOk : ∀ {ms : State W}, inv ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (fun ms => ms.outcome = .fault) (GuardL Arch.x86 mabi prog tbl) where
+      (fun ms => ms.outcome = .fault) (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) where
   Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
     rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem, ctx⟩ | ⟨faulted, ud2⟩ |
       ⟨outcome, pending, top, facts, starts, hw, hi, y, zone, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
-      obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded.1 guarded.2.2
+      obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded.1.1 guarded.2
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
-        (returned_exit land pcOf noSite (landOk hinv).1 guarded.2.1 (landOk hinv).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+        (returned_exit land pcOf noSite (landOk hinv).1 guarded.1.2 (landOk hinv).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite faulted ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · obtain ⟨x, world⟩ := t
       obtain ⟨n, u, lane, exit⟩ := running (t := ⟨y, world⟩) outcome pending related top facts starts
-        hw hinv guarded.1 guarded.2.2
+        hw hinv guarded.1.1 guarded.2
       have exit' := exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv
       rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨k, u', qrun, qu, last⟩
       · simp only at h; subst h
@@ -774,14 +775,15 @@ def x86Cover (inv : State W → Prop)
 /-- **The first hop on x86-64**: the ranked simulation of the blocks. -/
 noncomputable def x86FirstHop (inv : State W → Prop)
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
-    (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv)
+    {C : State W → Prop}
+    (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
     (landOk : ∀ {ms : State W}, inv ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (GuardL Arch.x86 mabi prog tbl) :=
+      (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) :=
   (x86Cover inv closed running quiet land landOk
     pcOf noSite trapNoSite).sim
 

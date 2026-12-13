@@ -173,9 +173,8 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog)
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
-    (safeAt : ∀ ms c, Guard Arch.x86 mabi prog tbl ms → tbl.calleeAt prog ms.func ms.m.pc = some c →
-      (tbl.row c).collects = true → SafepointCallAt prog ms.func ms.m.pc)
+    {rows : Nat → Option (Nat × List FLoc)}
+    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
@@ -202,12 +201,12 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (bins : BinsInMem (x86BootState mabi prog g native.cpu proc lo top) ∧
       BinsSeparated mabi (x86BootState mabi prog g native.cpu proc lo top))
     (ahead : X86Ahead mabi prog tbl runtime (x86BootState mabi prog g native.cpu proc lo top)) :
-    (x86FirstHopNative quiet pcOf D P F hthunk safeAt noExit leaSym land landOk
+    (x86FirstHopNative quiet pcOf D P F hthunk noExit leaSym land landOk
       noSite).related native (x86BootState mabi prog g native.cpu proc lo top) [] := by
   have init := x86BootState_init (prog := prog) (g := g) core limit16 landing lits bins
   obtain ⟨top0, facts⟩ := x86Init_top init D
   have sep := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  refine x86FirstHopNative_boot quiet pcOf D P F hthunk safeAt noExit leaSym land landOk noSite
+  refine x86FirstHopNative_boot quiet pcOf D P F hthunk noExit leaSym land landOk noSite
     (s0 := x86BootState mabi prog g native.cpu proc lo top) (m0 := x86PreMState native.cpu (prog.consts g))
     (xW := x86BootXW mabi native.cpu) entry atEntry (x86PreMState_rel _ _) core.ctx
     (fun i _ => by simp only [x86PreMState, x86BootXW, x86BootState]; rw [core.ctx]) ?_ ahead

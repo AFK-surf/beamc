@@ -22,19 +22,15 @@ fail-stop scope). What the runtime does once compiled code has called into it is
 
 It is a trusted model clause (`META-RT`), next to `BootsAtExports` and `InternedAtomsAgree`.
 
-**Only at states whose frames are the native stack** (`FrameChain` / `CurLink`, R10): beamrt's
-collector does not read `MachEv`'s `frames`; it walks memory (`gc.rs` `next_frame`): from the
-return address the call pushed, look up the row, skip `frame_size` and the slot, read the next
-return address, until an address without a row (`entryRet`, outside the text). For a state whose
-`frames` disagree with memory (a return address planted above the current frame), the walk visits
-a slot `machRoots` does not name and `RowSat`'s stack clause fails, so the clause would be
-unsatisfiable for every object with a collecting call (B, 12-13 09:50). With `FrameChain`, the walk
-visits exactly the frames: the first row is the call op's (`retAddr ms1.func (pc + 1)`, frame size
-`frameSize ms1.func` by `ProgOfImage.frameSize`, `CurLink` gives the next entry SP), then each
-`fr.sp` holds `retAddr fr.func fr.retOp`, whose row is `fr.func`'s, one `frameSize + 8` up, and the
-last slot holds `entryRet`, where it stops. So the roots it moves are `machRoots`' and
-beamrt meets the clause as stated. `FrameChain` holds at every runtime call a certified run
-reaches (P1, `narrow_frameChain`).
+**At a collecting call, only where the frames are the collector's walk** (`GcChain`, R10):
+beamrt's collector does not read `MachEv`'s `frames`; it walks memory (`gc.rs` `next_frame`):
+from the return address the call pushed, look the row up (`rows`, the object's stack map), skip its
+`frame_size` and the slot, read the next return address, until an address without a row. For a
+state whose `frames` are not that walk the clause could not hold (B, 12-13). `GcChain` is that walk
+by definition, row by row, each frame's roots the row's: the roots the collector moves are
+`machRoots`', so beamrt meets the clause as stated. A call whose row does not collect does not walk
+the stack and asks for nothing. That a certified run's collecting calls satisfy `GcChain` is the
+second hop's (`ChainHere`, G4-try).
 -/
 
 namespace BeamcProofs.Top
@@ -85,14 +81,13 @@ def x86Scratch : Callee → List Nat
 the symbol of a relocation to it; `scratch c`, its call sites' setup scratch registers). -/
 def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
     (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
-    (prog : Prog) (tbl : AbiTable W) (sym : Callee → String) (scratch : Callee → List Nat) :
-    Prop :=
+    (prog : Prog) (tbl : AbiTable W) (sym : Callee → String) (scratch : Callee → List Nat)
+    (rows : Nat → Option (Nat × List FLoc)) : Prop :=
   ∀ (c : Callee) off, RelocAtX86 relocs off (sym c) →
     ∀ (t : X86St) (ms1 : State W), t.pc = externPc off →
       ms1.outcome = .running → tbl.calleeAt prog ms1.func ms1.m.pc = some c →
       CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms1 →
-      ((c ≠ .grow → ∃ entrySp, FrameChain Arch.x86 prog entrySp ms1 ∧ CurLink Arch.x86 prog entrySp ms1) ∧
-        ((tbl.row c).collects = true → SafepointCallAt prog ms1.func ms1.m.pc)) →
+      ((tbl.row c).collects = true → GcChain Arch.x86 prog rows ms1.m.pc ms1) →
       X86RtEnter prog (scratch c) ms1 t →
       (∀ out v, X86Edge code relocs abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
         X86RtReturn mabi prog runtime tbl c ms1 out v) ∧
@@ -114,15 +109,15 @@ and including its `call`): the entry is the exit; each native edge there is a re
 is `MachEv`'s end at the call op. `restart`: the block start after a row that restarts (the SP the
 runtime restarts at, C2 / V2), a named parameter until `RowSat`'s restart branch fixes SP. -/
 theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym scratch)
+    {rows : Nat → Option (Nat × List FLoc)}
+    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym scratch rows)
     {ms : State W} {c : Callee} {n off : Nat} {x u : X86St}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (rel : IsaMachEvRelX86 mabi prog ms x) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hc : tbl.calleeAt prog ms.func ms.m.pc = some c)
     (csok : CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms)
-    (chain : (c ≠ .grow → ∃ entrySp, FrameChain Arch.x86 prog entrySp ms ∧ CurLink Arch.x86 prog entrySp ms) ∧
-      ((tbl.row c).collects = true → SafepointCallAt prog ms.func ms.m.pc))
+    (chain : (tbl.row c).collects = true → GcChain Arch.x86 prog rows ms.m.pc ms)
     (run : QuietN (x86LTSR code relocs) abi reds costs n x u)
     (hrel : RelocAtX86 relocs off (sym c)) (atThunk : u.pc = externPc off)
     (enter : X86RtEnter prog (scratch c) ms u)

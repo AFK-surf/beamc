@@ -69,7 +69,7 @@ abbrev NativeHop {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St
   RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
     (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
     (EndsUpTo (Ends i.arch i.abi i.prog (i.tbl World)))
-    (GuardL i.arch i.abi i.prog (i.tbl World))
+    (GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj))
 
 /-- **The conclusion** for one run: an instance of the run with the boot landing `bootRet`, and
 a simulation in it with the boot and local-progress clauses. -/
@@ -84,7 +84,7 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
     -- local progress
     (∀ {t m owed}, outer.related t m owed →
-      GuardL i.arch i.abi i.prog (i.tbl World) m →
+      GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →
       -- no `fault` ahead (F0's `NoFaultAhead`)
       (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
         m'.outcome ≠ .fault) →
@@ -112,7 +112,7 @@ def Stmt.nativeMachEv : Prop :=
     -- THUNK-RETURN (META-RT): for every program the object describes (`ProgOfImage`)
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
-        obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch) →
+        obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals) ∧
   (∀ (World : Type) (obj : Image) (model : NativeModel (a64LTSR obj.text obj.relocs).St World)

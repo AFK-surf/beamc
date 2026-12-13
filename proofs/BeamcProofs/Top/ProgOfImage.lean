@@ -34,6 +34,11 @@ open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 def stackMapRoots (arch : Arch) (e : beamc_core.abi.StackMapEntry) : List FLoc :=
   e.roots.val.filterMap (flocOf arch.csrs)
 
+/-- The object's stack map as the collector reads it: return address (text offset) ↦ the row's
+`frame_size` and roots (`GcChain`'s `rows`). -/
+def objRows (arch : Arch) (obj : Image) (pc : Nat) : Option (Nat × List FLoc) :=
+  (obj.stackMap pc).map fun e => (e.frame_size.val, stackMapRoots arch e)
+
 /-- The direct-BIF key table as beamrt reads a key (`bif_fast::call_direct`): `split_key` gives the
 module atom (the low `MODULE_BITS`) and the registry id; the registry names the function, whose
 atom in the object's table is the first with that name (the compiler interned it when it emitted
