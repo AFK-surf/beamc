@@ -638,6 +638,7 @@ theorem ty_of_some {f : ssa.SsaFunction} {v : ssa.ValId} {t : ssa.ValType}
   have hiv := lift_ok hi
   subst hiv
   have hc : (UScalar.cast .Usize v).val = v.val := U32.cast_Usize_val_eq v
+  dsimp only at h
   split at h
   · obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
     have hi2v := lift_ok hi2
@@ -663,6 +664,7 @@ theorem entry_params_term_loop_true {f : ssa.SsaFunction} {entry : alloc.vec.Vec
   | zero =>
     intro j ok1 hn h
     rw [mach_verify.cert.entry_params_term_loop] at h
+    dsimp only at h
     split at h
     · split at h
       · rename_i _ hj
@@ -676,6 +678,7 @@ theorem entry_params_term_loop_true {f : ssa.SsaFunction} {entry : alloc.vec.Vec
   | succ n ih =>
     intro j ok1 hn h
     rw [mach_verify.cert.entry_params_term_loop] at h
+    dsimp only at h
     split at h
     · rename_i hok
       split at h
@@ -722,8 +725,11 @@ theorem entry_params_term_true {f : ssa.SsaFunction} {b0 : ssa.SsaBlock}
   obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, hsb'⟩ := vidx_ok _ _ _ hsb
   have e : sb = b0 := by
-    rw [List.getElem?_eq_getElem hl] at hb0
-    rw [hsb']; exact Option.some.inj hb0
+    have h2 : f.blocks.val[(0#usize : Usize).val]? = some sb := by
+      rw [hsb']; exact List.getElem?_eq_getElem hl
+    have z : (0#usize : Usize).val = 0 := rfl
+    rw [z, hb0] at h2
+    exact (Option.some.inj h2).symm
   subst e
   obtain ⟨-, all⟩ := entry_params_term_loop_true _ 0#usize true rfl h
   intro v hv
@@ -742,6 +748,7 @@ theorem export_arities_ok_loop_true {prog : BeamcCore.Mach.lower_rt.LowProgram} 
   | zero =>
     intro e ok1 hm h
     rw [mach_verify.cert.export_arities_ok_loop] at h
+    dsimp only at h
     split at h
     · split at h
       · rename_i _ he
@@ -755,6 +762,7 @@ theorem export_arities_ok_loop_true {prog : BeamcCore.Mach.lower_rt.LowProgram} 
   | succ m ih =>
     intro e ok1 hm h
     rw [mach_verify.cert.export_arities_ok_loop] at h
+    dsimp only at h
     split at h
     · rename_i hok
       split at h
@@ -804,8 +812,11 @@ theorem export_arities_ok_true {prog : BeamcCore.Mach.lower_rt.LowProgram} {f : 
   obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hl, hsb'⟩ := vidx_ok _ _ _ hsb
   have e : sb = b0 := by
-    rw [List.getElem?_eq_getElem hl] at hb0
-    rw [hsb']; exact Option.some.inj hb0
+    have h2 : f.blocks.val[(0#usize : Usize).val]? = some sb := by
+      rw [hsb']; exact List.getElem?_eq_getElem hl
+    have z : (0#usize : Usize).val = 0 := rfl
+    rw [z, hb0] at h2
+    exact (Option.some.inj h2).symm
   subst e
   obtain ⟨-, all⟩ := export_arities_ok_loop_true _ 0#usize true rfl h
   intro x hx hf
