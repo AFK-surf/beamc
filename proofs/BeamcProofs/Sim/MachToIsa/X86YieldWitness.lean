@@ -207,7 +207,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
     rw [Function.update_of_ne (hkept r hr)]
   · by_contra hout
     exact ha (memSwitch_out a hout)
-  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_, fun _ => ?_⟩
+  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_, fun _ => ?_, fun _ => ?_⟩
     · simp only [Relocated]
       rw [hview]
       refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_⟩
@@ -237,5 +237,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
       · simp [ms1, procW, progW, Option.orElse] at hx
       · simp [ms1, procW, progW, Option.orElse] at ha
+    · -- No off-heap binaries: both clauses hold vacuously.
+      exact ⟨fun _ _ h => by simp [ms1, procW] at h, fun _ _ h => by simp [ms1, procW] at h⟩
 
 end BeamcProofs.Sim.X86YieldWitness

@@ -13,11 +13,13 @@ Premises besides the bytes and the contract:
 * `hapart`: the real `ctx` words do not overlap `stack_limit` / `saved_sp` (the `offset_of!`
   layout, `AbiOk.apart` with no wrap-around);
 * `hown`: runtime-owned memory (the scheduler's OS stack the thunk runs on) is outside the
-  process stack, the young generation and the real `ctx` words (R-RT-SEPARATED);
+  process stack, the young generation and the real `ctx` words (R-RT-SEPARATED); `hownOff` /
+  `hownBins`: and outside the heap words of `proc.off` and the off-heap binaries;
 * `henv` / `hrun`: the Mach state's constants are its function's, and it is running.
 -/
 import BeamcProofs.Sim.MachToIsa.X86GrowSite
 import BeamcProofs.Sim.MachToIsa.X86CallMachEv
+import BeamcProofs.Sim.BinsKeep
 
 open Aeneas Aeneas.Std
 
@@ -94,6 +96,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a)
     (hownOff : ∀ a, owned a → ∀ w, ((ms.proc.off w).orElse fun _ => prog.literals w).isSome →
       ¬ (w ≤ a.toNat ∧ a.toNat < w + 8))
+    (hownBins : ∀ a, owned a → ¬ BinsByte ms a)
     (sp : t'.r 4 = s.r 4) (keep : ∀ r ∈ x86GrowKept, t'.r r = s.r r)
     (mem : ∀ a, t'.mem a ≠ s.mem a →
       (∃ k < 8, a = s.r 4 - 8 + BitVec.ofNat 64 k) ∨ InWord (ctxAt abi ms .stackLimit) a ∨
@@ -183,7 +186,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   simp only [RowSat, abiTable]
   refine ⟨⟨rfl, trivial, trivial, trivial, ?_⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
     keepReg 15 (by decide), fun r hr' => keepReg r (hsubK r hr'), ?_, ?_, ?_, ms.proc.world, ?_, ?_,
-    trivial, ?_, ?_⟩
+    trivial, ?_, ?_, ?_⟩
   · show t'.r 4 = ms.m.regs 4
     rw [sp, h4]
   · intro f hf hw
@@ -245,6 +248,26 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       · rw [if_neg ha, if_neg ha]
     · obtain ⟨a1, a2, a3, a4⟩ := hos a ha
       exact ⟨a1, by rw [heapLim]; exact a2, a3, a4⟩
+  · -- The binaries: the thunk wrote the return-address slot, two `ctx` words other than
+    -- `heap_limit` and its own memory, all apart from them (`BinsSeparated`, `hownBins`).
+    intro hb
+    have bsep := hb.2
+    obtain ⟨nwl, -, hstl⟩ := hctxs .heapLimit trivial
+    refine bins_keep (s := ms) rfl rfl rfl (fun b hne => ?_) hb
+    have hne' : t'.mem b ≠ s.mem b := by rw [hm]; exact hne
+    rcases mem b hne' with ⟨k, hk, hb'⟩ | hw | hw | ho
+    · have := slot b k hk hb'
+      exact ⟨not_limitByte nwl fun h => by omega,
+        not_binsByte bsep fun a len ⟨_, _, hst, _⟩ h1 h2 => by omega⟩
+    · have := hapart .heapLimit trivial (by decide) (by decide) .stackLimit (.inl rfl)
+      simp only [ctxAt, InWord] at hw this
+      exact ⟨not_limitByte nwl fun h => by omega,
+        not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => by have := hc .stackLimit trivial; omega⟩
+    · have := hapart .heapLimit trivial (by decide) (by decide) .savedSp (.inr rfl)
+      simp only [ctxAt, InWord] at hw this
+      exact ⟨not_limitByte nwl fun h => by omega,
+        not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => by have := hc .savedSp trivial; omega⟩
+    · exact ⟨not_limitByte nwl fun h => (hown b ho).2.2 .heapLimit trivial h, hownBins b ho⟩
 
 /-- **`GrowStack` refines `MachEvStep.rtCall` with the `.grow` row** (x86-64): from the site
 bytes and the stub bytes (`ENC-STUB-BYTES`), the ISA reaches the thunk; for any return of the
@@ -270,7 +293,8 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
       ¬ (ms.proc.youngLo.toNat ≤ a.toNat ∧ a.toNat < (ms.m.regs 13).toNat) ∧
       ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a)
     (hownOff : ∀ a, owned a → ∀ w, ((ms.proc.off w).orElse fun _ => prog.literals w).isSome →
-      ¬ (w ≤ a.toNat ∧ a.toNat < w + 8)) :
+      ¬ (w ≤ a.toNat ∧ a.toNat < w + 8))
+    (hownBins : ∀ a, owned a → ¬ BinsByte ms a) :
     ∃ t off, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
       RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', X86GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
@@ -297,7 +321,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     simp only [ctxAt] at h1 h2 hs
     omega
   refine ⟨rpc, .rtCall hrun (by simp [AbiTable.calleeAt, hop]) ?_
-    (x86_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hslot htop hapart hown hownOff rsp
+    (x86_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hslot htop hapart hown hownOff hownBins rsp
       rkeep rmem (by rw [← tlim]; exact rlower) rguard), x86GrowM_rel ms.m t'⟩
   simp only [CallSiteOk, abiTable, Arch.x86]
   exact ⟨by omega, htop, halign, hctx, trivial, fun h => by simp at h⟩

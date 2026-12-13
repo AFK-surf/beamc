@@ -41,10 +41,10 @@ private theorem ctx_apart {c : BitVec 64} {o o' : Nat} (ho : o + 8 ≤ 2 ^ 31) (
 
 /-- **A covered store writes a writable word**: a `MoveOk` `Store` (frame slot off SP or `ctx` x
 register) satisfies `WordKeeps`, under the run's `MoveEnv` and the state's `Separated` /
-`OffSeparated`. -/
+`OffSeparated` / `BinsSeparated`. -/
 theorem moveOk_store_wordKeeps {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
     {lim : Nat} (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim)
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s)
+    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     {r b : Std.U8} {off : Std.I32} (ok : MoveOk arch abi prog s.func (.Store r b off)) :
     WordKeeps abi prog s (s.m.addr b.val off) := by
   obtain ⟨-, -, addr⟩ := ok
@@ -55,11 +55,11 @@ theorem moveOk_store_wordKeeps {arch : Arch} {abi : Abi} {prog : Prog} {s : Mach
     have room := env.room
     have e := slot_toNat (sp := s.m.regs arch.spReg) slot (by omega)
     unfold SlotIn at slot
-    exact wordKeeps_stack hs os (by have := env.lo; omega) (by omega)
+    exact wordKeeps_stack hs os bsep (by have := env.lo; omega) (by omega)
   · rw [hb, env.ctx, xoff_word abiOk ho]
     have hf : CtxReal abi (.xReg i) := hi
     have hl : CtxReal abi .heapLimit := trivial
-    refine wordKeeps_ctx hs os hf ?_
+    refine wordKeeps_ctx hs os bsep hf ?_
     have ap := abiOk.apart (.xReg i) .heapLimit (by intro h; cases h) hf hl
     exact ctx_apart (abiOk.small _ hf) (abiOk.small _ hl) ap (hs.2.2 _ hf).1 (hs.2.2 _ hl).1
 
@@ -67,13 +67,13 @@ theorem moveOk_store_wordKeeps {arch : Arch} {abi : Abi} {prog : Prog} {s : Mach
 pc is a `MoveOk` move, `LocalWritesKeep` holds (a covered move is never `DivRem`). -/
 theorem moveOk_localWritesKeep {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
     {lim : Nat} (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim)
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s) {op : mach.MachOp}
+    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s) {op : mach.MachOp}
     (hop : prog.opAt s.func s.m.pc = some op) (ok : MoveOk arch abi prog s.func op) :
     LocalWritesKeep abi prog s := by
   refine ⟨fun r b off h => ?_, fun rem h _ => ?_⟩
   · rw [hop] at h
     cases h
-    exact moveOk_store_wordKeeps abiOk env hs os ok
+    exact moveOk_store_wordKeeps abiOk env hs os bsep ok
   · rw [hop] at h
     cases h
     exact absurd ok (by simp [MoveOk])

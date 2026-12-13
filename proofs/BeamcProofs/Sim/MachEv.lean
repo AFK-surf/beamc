@@ -464,6 +464,33 @@ def OffSeparated (abi : Abi) (prog : Prog) (s : State W) : Prop :=
       a + 8 ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
 
+/-- A byte range `[a, a + len)` does not wrap and lies apart from the young generation
+`[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word. -/
+def RangeApart (abi : Abi) (s : State W) (a len : Nat) : Prop :=
+  a + len ≤ 2 ^ 64 ∧
+  (a + len ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ a) ∧
+  (a + len ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ a) ∧
+  ∀ f, CtxReal abi f →
+    a + len ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
+      (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+
+/-- **The off-heap binaries are in memory** (MACHEV-BINS-IN-MEM, README `R-RT-SEPARATED`): for
+every binary of `proc.bins` (keyed by its `RcBinary` address `rc`), the `data` pointer word at
+`rc + 32` (`RC_BINARY_DATA_OFFSET`) is in memory and the payload bytes it points to are the ghost
+bytes, up to the published length. Taken at boot by `Init` and kept by every runtime row through
+`RowSat`; compiled code never writes them (`BinsSeparated`). -/
+def BinsInMem (s : State W) : Prop :=
+  ∀ rc bs, s.proc.bins rc = some bs → ∃ d, Memory.words s.m.mem (rc + 32) = some d ∧
+    ∀ i (h : i < bs.length), s.m.mem (BitVec.ofNat 64 (d.toNat + i)) = bs[i].toBitVec
+
+/-- **The off-heap binaries are separated**: the 40-byte `RcBinary` header of each binary of
+`proc.bins` and its payload `[data, data + len)` lie apart from the young generation, the process
+stack and every `ctx` word, and do not wrap. Taken at boot by `Init` and kept by every runtime row
+through `RowSat` (README `R-RT-SEPARATED`): the runtime allocates them (Rust heap). -/
+def BinsSeparated (abi : Abi) (s : State W) : Prop :=
+  ∀ rc bs, s.proc.bins rc = some bs → RangeApart abi s rc 40 ∧
+    ∀ d, Memory.words s.m.mem (rc + 32) = some d → RangeApart abi s d.toNat bs.length
+
 /-- What a term representation may read (design §1): the words of the young generation
 `[youngLo, heap reg)` (each wholly below the heap top) from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
 from `proc.bins`. The live stack is not in the view: frame-allocated tuples (`stack_alloc`) are
@@ -725,7 +752,9 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     (Separated arch abi s → Separated arch abi s') ∧
     -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).
     -- Taken together: a row keeps the old words in memory because they lie apart from what it writes.
-    (OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s')
+    (OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s') ∧
+    -- The off-heap binaries stay in memory and separated (R-RT-SEPARATED, MACHEV-BINS-IN-MEM).
+    (BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s')
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
@@ -874,9 +903,10 @@ def EntryInit (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : 
   Separated arch abi s
 
 /-- A run's initial state (boot): a function's entry state (`EntryInit`) whose heap outside the
-young generation is in memory and separated (`OffInMem`, `OffSeparated`; R-RT-SEPARATED, supplied
-by the loader and the boot trampoline). The `off` facts are taken here, once; every runtime row
-keeps them (`RowSat`). The flat shape extends `EntryInit` by two conjuncts at the end. -/
+young generation and the off-heap binaries are in memory and separated (`OffInMem`,
+`OffSeparated`, `BinsInMem`, `BinsSeparated`; R-RT-SEPARATED, supplied by the loader and the boot
+trampoline). These facts are taken here, once; every runtime row keeps them (`RowSat`). The flat
+shape extends `EntryInit` by four conjuncts at the end. -/
 def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop :=
   s.func = f ∧ s.m.pc = 0 ∧ s.frames = [] ∧ s.outcome = .running ∧ s.entered = false ∧
   raOf arch s.m = prog.entryRet ∧ s.m.env = prog.consts f ∧
@@ -886,12 +916,13 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
   s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
-  Separated arch abi s ∧ OffInMem prog s ∧ OffSeparated abi prog s
+  Separated arch abi s ∧ OffInMem prog s ∧ OffSeparated abi prog s ∧
+  BinsInMem s ∧ BinsSeparated abi s
 
 /-- The boot state is a function's entry state. -/
 theorem Init.entry {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat} {s : State W}
     (init : Init arch abi prog f s) : EntryInit arch abi prog f s := by
-  obtain ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep, -, -⟩ := init
+  obtain ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep, -, -, -, -⟩ := init
   exact ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep⟩
 
 end MachEv
