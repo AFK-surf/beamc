@@ -21,6 +21,9 @@ set_option pp.maxSteps 450
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Opt.Extracted
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftEchoFixtureEmission (n) : LiftMixed.ProgOf (echoCore n) := ⟨none⟩
+
 theorem echoReturnEmission (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (emptyLiterals : plan.literals.val = []) :
     ∃ linked : LiftMixed.LinkedLift (echoCore plan.ctx.atoms.names) echoFn,
@@ -40,7 +43,10 @@ theorem echoReturnEmission (plan : LiftPlan) (mc : ssa.program.ModCtx)
       echoEmitAll plan mc, echoCompact, echoScheduled l, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
-      by dsimp only [LiftMixed.NumbersFit, echoScheduled]; with_unfolding_all decide⟩
+      by dsimp only [LiftMixed.NumbersFit, echoScheduled]; with_unfolding_all decide,
+      by first | rfl | with_unfolding_all decide, (fun _ h => nomatch h),
+      by refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done),
+      by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done)⟩
   have literals : plan.literals = vec [] :=
     (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   have inputEq : linked.input =

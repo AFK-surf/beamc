@@ -10,7 +10,7 @@ open BeamcCore.Lift.ssa.lift (FnLift)
 
 /-- An active cursor inside its block is followed by a successful run of the
 production dispatcher. The schedule cannot have ended there. -/
-theorem LinkedLift.emitsIn_dispatch {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.emitsIn_dispatch {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} {current : U32} {stop : Usize}
     (emission : lifted.emitsIn block index state) (active : state.cur = some current)
     (stopAt : state.bend.val[block.val]? = some stop) (within : index < stop) :
@@ -33,7 +33,7 @@ open LiftEmissionGrowth (count RowsGrow)
 open LiftLiteral (ParamsBelow)
 
 /-- Everything emitted before a cursor survives to the end of the function. -/
-theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     RowsGrow state.blocks.val lifted.emitted.blocks.val := by
   obtain ⟨_, _, _, _, _, _, _, _, suffix, _, _, remaining, last⟩ := emission
@@ -42,7 +42,7 @@ theorem LinkedLift.emitsIn_retained {core : ssa.SsaProgram} {f : ssa.SsaFunction
 
 /-- Block parameters are numbered before emission starts. Every other live
 name was allocated since the block began, so all of them are below the count. -/
-theorem LinkedLift.emitsIn_names {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem LinkedLift.emitsIn_names {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f) {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
     ∀ (i : Nat) id, state.regs.val[i]? = some (some id) → id.val < count state := by
   obtain ⟨_, blockIn, _, start, _, prefixSteps, _, _, _, initialized, before, _, _⟩ := emission
@@ -114,7 +114,8 @@ private theorem local_callee_row {state : FnLift} {input : LiftInput} {label : U
       refine ⟨?_, named⟩
       rw [← BeamcProofs.Ssa.cast_usize label, List.getElem?_eq_getElem inside, value]
 
-private theorem collected_args {state : FnLift} {input : LiftInput} {count : U32} {index : Usize}
+/-- `x_args` returns what `collect_call_args` collected. -/
+theorem collected_args {state : FnLift} {input : LiftInput} {count : U32} {index : Usize}
     {args : alloc.vec.Vec ssa.ValId} (run : FnLift.x_args state input count index = ok (.Ok args)) :
     ssa.lift.collect_call_args (alloc.vec.Vec.deref state.regs) count = ok (.Ok args) := by
   unfold FnLift.x_args at run
@@ -207,7 +208,7 @@ private theorem read_register_binding {regs : Slice (Option ssa.ValId)} {reg : U
       rw [← BeamcProofs.Ssa.cast_usize reg, List.getElem?_eq_getElem inside, ← atReg]
 
 /-- A successful argument scan is the list of current X bindings. -/
-private theorem collected_bindings {regs : Slice (Option ssa.ValId)} {count : U32} {args : alloc.vec.Vec ssa.ValId}
+theorem collected_bindings {regs : Slice (Option ssa.ValId)} {count : U32} {args : alloc.vec.Vec ssa.ValId}
     (run : ssa.lift.collect_call_args regs count = ok (.Ok args)) :
     args.val.length = count.val ∧ ∀ (i : Nat) id, args.val[i]? = some id → regs.val[i]? = some (some id) := by
   simp only [ssa.lift.collect_call_args, lift, bind_ok] at run
@@ -466,20 +467,22 @@ theorem LocalCallRun.effects (run : LocalCallRun state after input arity label)
   · intro i positive above
     rw [regs, List.getElem?_set_ne (by omega), high i above]
 
-private theorem arity_cast (byte : arity.val ≤ 255) : (UScalar.cast .U32 arity).val = arity.val := by
+theorem arity_cast (byte : arity.val ≤ 255) : (UScalar.cast .U32 arity).val = arity.val := by
   rw [UScalar.cast_val_eq]
   exact Nat.mod_eq_of_lt (by change _ < 2 ^ 32; omega)
 
-/-- The scanned SSA names read the same argument list as the BEAM X prefix. -/
-theorem LocalCallRun.reads (run : LocalCallRun state after input arity label) {entry : List ssa.ValId}
+/-- Collected call arguments read the same argument list as the BEAM X prefix. -/
+theorem collected_reads {state : FnLift} {arity : U64} {args : alloc.vec.Vec ssa.ValId}
+    (collected : ssa.lift.collect_call_args (alloc.vec.Vec.deref state.regs) (UScalar.cast .U32 arity) =
+      ok (.Ok args)) {entry : List ssa.ValId}
     {source target : RegFile} (agree : LiftFrame.RegistersAgree state entry source target)
     (byte : arity.val ≤ 255) (within : arity.val ≤ state.lay.nx.val) :
-    (run.args.val.map (CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read target) =
+    (args.val.map (CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read target) =
       ((List.range arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read source) := by
-  obtain ⟨width, bound⟩ := collected_bindings run.collected
+  obtain ⟨width, bound⟩ := collected_bindings collected
   rw [arity_cast byte] at width
   rw [BeamcProofs.Ssa.deref_val] at bound
-  have rows : run.args.val.map (fun id => target (CoreToFullSsa.slot entry id)) =
+  have rows : args.val.map (fun id => target (CoreToFullSsa.slot entry id)) =
       (List.range arity.val).map source := by
     apply List.ext_getElem (by simp [width])
     intro i left _
@@ -493,6 +496,14 @@ theorem LocalCallRun.reads (run : LocalCallRun state after input arity label) {e
     | cons head tail ih => rw [List.map_cons, List.mapM_cons, List.mapM_cons, ih]; rfl
   rw [scan, scan (FullBeam.Src.read source), List.map_map, List.map_map]
   exact congrArg (List.mapM id) rows
+
+/-- The scanned SSA names read the same argument list as the BEAM X prefix. -/
+theorem LocalCallRun.reads (run : LocalCallRun state after input arity label) {entry : List ssa.ValId}
+    {source target : RegFile} (agree : LiftFrame.RegistersAgree state entry source target)
+    (byte : arity.val ≤ 255) (within : arity.val ≤ state.lay.nx.val) :
+    (run.args.val.map (CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read target) =
+      ((List.range arity.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read source) :=
+  collected_reads run.collected agree byte within
 
 /-- The source decoder turns the bytecode seen by CALL into a local call of
 the X argument prefix with X0 as its result. -/
@@ -645,7 +656,7 @@ private theorem linked_call {f : ssa.SsaFunction} {base : Nat} {entry : List ssa
 
 /-- Compaction keeps a call's operands and renumbers its exception edge. The
 result is fetched at the cursor's linked PC. -/
-private theorem installed_call {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+private theorem installed_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -695,7 +706,7 @@ private theorem installed_call {core : ssa.SsaProgram} {s t : Frame} (site : Fra
 active handler. The caller checks the installed program and this bytecode. No
 fetched target row, operand, saved frame, or later emission is supplied. -/
 structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame) where
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame) where
   external : Exports
   projected : LiftSsaExt.program core external = some program
   boxed : BoxedFunctions core
@@ -724,7 +735,7 @@ structure DirectCallCursor (source : LiftGuard.SourceProgram) (program : LiftSsa
 
 /-- Paired direct-call rows with equal arguments, and the suspended callers
 related for every value the callee may return. -/
-structure PlacedDirectCall (core : ssa.SsaProgram) (source : LiftGuard.SourceProgram)
+structure PlacedDirectCall (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (source : LiftGuard.SourceProgram)
     (program : LiftSsaExt.Program) (s t : State World) (call : DirectContinuationCall) : Prop where
   clear : t.frame.handlers = []
   result : ∃ dst, call.destinations = [dst]
@@ -739,7 +750,7 @@ structure PlacedDirectCall (core : ssa.SsaProgram) (source : LiftGuard.SourcePro
 callee PC comes from the module's label table through the program linker. The
 saved frames come from the emission successor of the call. -/
 theorem DirectCallCursor.placed {runtime : Runtime World}
-    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {core : ssa.SsaProgram}
+    {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {s t s' : State World} {trace : Trace} {site : FramePlacement core s.frame t.frame}
     (cursor : DirectCallCursor source program site)
     (ran : LiftGuard.sourceStep runtime source s = .next trace s') :
@@ -881,7 +892,7 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
 
 /-- A caller without a handler makes an ordinary linked call. -/
 theorem PlacedDirectCall.ordinary {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program}
-    {core : ssa.SsaProgram} {s t : State World} {call : DirectContinuationCall}
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} {call : DirectContinuationCall}
     (placed : PlacedDirectCall core source program s t call) (noHandler : s.frame.handlers = []) :
     call.handler = none := by
   obtain ⟨_, _, _, _, _, protection⟩ := placed.saved
@@ -897,7 +908,7 @@ theorem PlacedDirectCall.ordinary {source : LiftGuard.SourceProgram} {program : 
 entry is paired with the source entry. An exact target width is available for
 ordinary calls. -/
 theorem PlacedDirectCall.continuing {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t : State World} {call : DirectContinuationCall}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} {call : DirectContinuationCall}
     {width : Option Nat} (placed : PlacedDirectCall core source program s t call)
     (site : FramePlacement core s.frame t.frame)
     (entry : CalleeEntry core program (call.sourceState runtime s).frame (call.targetState runtime t).frame width)
@@ -913,7 +924,7 @@ theorem PlacedDirectCall.continuing {runtime : Runtime World} {source : LiftGuar
 /-- The same call is a guarded transfer at the lifted stage. Its saved frames
 carry the full emission relation, which later stages relocate. -/
 theorem PlacedDirectCall.guarded {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} {s t s' t' : State World} {call : DirectContinuationCall}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' t' : State World} {call : DirectContinuationCall}
     (placed : PlacedDirectCall core source program s t call)
     (sourceRun : LiftGuard.sourceStep runtime source s = .next [] s')
     (targetRun : LiftSsaExt.step runtime program t = .next [] t') :

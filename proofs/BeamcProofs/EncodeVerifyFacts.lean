@@ -21,7 +21,6 @@ import BeamcProofs.EncodeVerify
 namespace BeamcProofs.EncodeVerify
 
 open Aeneas Aeneas.Std Result beamc_core BeamcCore.Mach BeamcCore.Verify BeamcProofs.Sim
-open BeamcProofs.Sim.StepEncodedF0 (fnSteps fnOps)
 
 /-- The ISA's `StepEncoded` block predicate over `out`'s text. -/
 def blockOf (out : encode.CompiledProgram) : Nat → mach.MachOp → Prop :=

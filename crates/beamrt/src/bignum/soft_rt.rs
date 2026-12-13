@@ -220,13 +220,18 @@ impl Multiply {
         if index == out.len() {
             out.push(0);
         }
-        if self.col == b.len() {
+        let x = a[self.row];
+        if x == 0 {
+            // Advance just one row per budgeted step. Keep any earlier contribution
+            // at this index, or the zero just appended for a gap between rows.
+            self.row += 1;
+        } else if self.col == b.len() {
             out[index] = self.carry as u64;
             self.row += 1;
             self.col = 0;
             self.carry = 0;
         } else {
-            let product = u128::from(a[self.row]) * u128::from(b[self.col])
+            let product = u128::from(x) * u128::from(b[self.col])
                 + u128::from(out[index])
                 + self.carry;
             out[index] = product as u64;
@@ -641,5 +646,101 @@ pub(crate) fn parse_list(p: &mut Process, list: Eterm, radix: u32) -> BifResult 
         if budget_chunk(p, &mut work) {
             return Err(set_trap(p, RADIX_TRAP, state));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bignum::{mul_mag_into, Int, WasmMagnitude};
+
+    // Add each two-limb partial product separately, propagating its carry immediately.
+    fn reference_product(a: &[u64], b: &[u64]) -> Vec<u64> {
+        let mut out = vec![0u64; a.len() + b.len()];
+        for (i, &x) in a.iter().enumerate() {
+            for (j, &y) in b.iter().enumerate() {
+                let mut add = u128::from(x) * u128::from(y);
+                let mut k = i + j;
+                while add != 0 {
+                    add += u128::from(out[k]);
+                    out[k] = add as u64;
+                    add >>= 64;
+                    k += 1;
+                }
+            }
+        }
+        while out.last() == Some(&0) {
+            out.pop();
+        }
+        out
+    }
+
+    #[test]
+    fn sparse_products_preserve_partial_sums_and_carries() {
+        let m = u64::MAX;
+        let cases: &[(&[u64], &[u64])] = &[
+            (&[0, 0, m, 0, 0, 1], &[m, 0, m]),
+            (&[m, 0, m, m], &[m, m, m]),
+            (&[m, 0, 0, 0, 0, 0, 0, 1], &[m, m]),
+            (&[0, 1], &[0, 1]),
+        ];
+        for &(left, right) in cases {
+            let expected = reference_product(left, right);
+            for (a, b) in [(left, right), (right, left)] {
+                let mut out = vec![42; a.len() + b.len()];
+                mul_mag_into(&mut out, a, b);
+                assert_eq!(out, expected);
+                let mut out = vec![42; a.len() + b.len()];
+                WasmMagnitude::product(a, b).write_vec(&mut out);
+                assert_eq!(out, expected);
+
+                out.clear();
+                let mut mul = Multiply::default();
+                for (i, &x) in a.iter().enumerate() {
+                    let steps = if x == 0 { 1 } else { b.len() + 1 };
+                    for _ in 0..steps {
+                        assert!(!mul.step(a, b, &mut out));
+                    }
+                    assert_eq!((mul.row, mul.col, mul.carry), (i + 1, 0, 0));
+                }
+                assert!(mul.step(a, b, &mut out));
+                crate::bignum::trim(&mut out);
+                assert_eq!(out, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_products_trap_inside_a_run_of_zero_rows() {
+        use crate::bif::ELEMS_PER_RED;
+        use crate::process::{Entry, MIN_HEAP_SIZE};
+
+        let mut p = Process::new(
+            1,
+            Entry::Rust(None),
+            MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        // Exceed the direct kernel's work limit with a long initial gap.
+        let mut a = [0; 129];
+        a[128] = u64::MAX;
+        let b = [u64::MAX; 129];
+        let x = heap::make_bignum(&mut p, true, &a);
+        let y = heap::make_bignum(&mut p, false, &b);
+        p.ctx.reds_left = 1;
+        assert!(arithmetic(&mut p, x, y, Operation::Mul).unwrap_err().is_trap());
+        let trap = p.trap.as_ref().unwrap();
+        let saved = trap.state.downcast_ref::<ArithJob>().unwrap();
+        let Calc::Multiply(mul) = &saved.calc else {
+            panic!("expected multiplication")
+        };
+        assert_eq!((mul.row, mul.col, mul.carry), (ELEMS_PER_RED, 0, 0));
+        assert_eq!(saved.output.limbs, [0; ELEMS_PER_RED]);
+
+        p.ctx.reds_left = beamc_core::abi::CONTEXT_REDS;
+        let product = arithmetic(&mut p, x, y, Operation::Mul).unwrap();
+        let result = Int::from_term(product).unwrap();
+        assert!(result.neg);
+        assert_eq!(result.mag, reference_product(&a, &b));
     }
 }

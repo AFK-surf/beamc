@@ -1,4 +1,2 @@
 # P-LOWSEM-LINK (C3, D1): forms only lower_rt produces.
 #kind list keyed
-["FloatArithUnchecked", "FloatArithUnchecked (lower_rt.rs:3309) [spec: Front C]"]
-["PutRecord", "PutRecord split (lower_rt.rs:2852) [spec: Front C; the opcode itself is the OPT-IN-LINK GetRecordField / PutRecord row]"]

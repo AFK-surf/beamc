@@ -18,6 +18,7 @@ theorem production_continuing_trace
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
     {seq parallel : ssa.SsaProgram} {external : Exports} {target : LiftSsaExt.Program}
+    [LiftMixed.ProgOf seq]
     {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s t finish : State World} {events : Trace}
     (prepared : lift_prepare prog = ok (.Ok plan))
     (poolFits : plan.literals.val.length < 2 ^ 32)
@@ -34,8 +35,8 @@ theorem production_continuing_trace
       ContinuingSite runtime source target seq s t) :
     seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
       ∃ raw targetFinish, Steps (LiftSsaExt.step runtime target) t raw targetFinish ∧
-        ObservedSteps parallel runtime source target s t events raw finish targetFinish ∧
-        StatesAgree parallel target finish targetFinish := by
+        ObservedSteps seq runtime source target s t events raw finish targetFinish ∧
+        StatesAgree seq target finish targetFinish := by
   have same := LiftProgram.sequential_parallel_of_related prepared poolFits sequential finished plannedLift
   subst parallel
   exact ⟨rfl, projected, LiftMixed.continuing_local_trace projected agreement run coverage⟩
@@ -46,6 +47,7 @@ theorem production_raise_exit
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
     {seq parallel : ssa.SsaProgram} {external : Exports} {target : LiftSsaExt.Program}
+    [LiftMixed.ProgOf seq]
     {runtime : Runtime World} {source : LiftGuard.SourceProgram} {s t finish : State World}
     {events exitEvents : Trace} {final : Final} {exception : Exception}
     (prepared : lift_prepare prog = ok (.Ok plan))
@@ -67,7 +69,7 @@ theorem production_raise_exit
     (exits : LiftGuard.sourceStep runtime source finish = .done exitEvents final) :
     seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
       ∃ raw setup arrived ready,
-        ObservedSteps parallel runtime source target s t events raw finish arrived ∧
+        ObservedSteps seq runtime source target s t events raw finish arrived ∧
         Steps (LiftSsaExt.step runtime target) arrived setup ready ∧
         LiftSsaExt.step runtime target ready = .done exitEvents final ∧
         BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents (setup ++ exitEvents) =
@@ -138,6 +140,7 @@ theorem production_indirect_trace
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
     {seq parallel : ssa.SsaProgram} {external : Exports} {target : LiftSsaExt.Program}
+    [LiftMixed.ProgOf seq]
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {link : BeamcProofs.Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {selected : Point → Bool} {s t finish : State World} {events : Trace}
@@ -159,8 +162,8 @@ theorem production_indirect_trace
       source = LiftIndirect.foldClosureTails selected (LiftSourceNames.canonicalModules names raw) ∧
       seq = parallel ∧ LiftSsaExt.program parallel external = some target ∧
       ∃ rawEvents targetFinish, Steps (LiftSsaExt.step runtime target) t rawEvents targetFinish ∧
-        ObservedSteps parallel runtime source target s t events rawEvents finish targetFinish ∧
-        StatesAgree parallel target finish targetFinish := by
+        ObservedSteps seq runtime source target s t events rawEvents finish targetFinish ∧
+        StatesAgree seq target finish targetFinish := by
   obtain ⟨⟨raw, names⟩, decoded, formed⟩ := Option.map_eq_some_iff.mp sourceProjected
   exact ⟨raw, names, decoded, formed.symm,
     production_continuing_trace prepared poolFits sequential finished plannedLift projected agreement run covered⟩
@@ -172,6 +175,7 @@ theorem production_parallel_trace
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {planned : LiftParallel.Functions} {locals : alloc.vec.Vec LiftParallel.Literals}
     {parallel : ssa.SsaProgram} {external : Exports} {target : LiftSsaExt.Program}
+    [LiftMixed.ProgOf parallel]
     {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {s t finish : State World} {events : Trace}
     (prepared : lift_prepare prog = ok (.Ok plan))

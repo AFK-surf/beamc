@@ -59,6 +59,7 @@ theorem production_optimized_native_refines_raw
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
     {seq parallel : ssa.SsaProgram} {external : Exports}
+    [LiftMixed.ProgOf seq]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)} {raw : SourceProgram}
     {names : LiftSourceNames.ModuleNames} {foldSites : Point → Bool}
     {layout : SsaToMach.FullTrace.Placement} {entry : State World}

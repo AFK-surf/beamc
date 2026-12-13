@@ -85,11 +85,11 @@ private theorem planned (table : ssa.atoms.AtomTable) (names : table.names = Clo
 private theorem finished (table : ssa.atoms.AtomTable) (names : table.names = ClosureCall.atoms) :
     lift_finish (planFromAtoms table) functions pools = ok (.Ok compiledProgram) := by
   have assembled : lift_finish (planFromAtoms table) functions pools =
-      ok (.Ok { compiledProgram with atom_table := table.names }) := by
+      ok (.Ok { compiledProgram with atom_table := ClosureCall.atoms }) := by
     rcases System.Platform.numBits_eq with bits | bits
     all_goals conv_lhs => cbv
     all_goals with_unfolding_all rfl
-  rw [assembled, names]
+  rw [assembled]
   rfl
 
 theorem compiles (table : ssa.atoms.AtomTable) (ready : lift_prepare beamProgram = ok (.Ok (planFromAtoms table)))

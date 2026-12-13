@@ -48,6 +48,14 @@ open beamc_core BeamcProofs.Spec.Mach BeamcProofs.Top
 
 abbrev EncStep := BeamcCore.Verify.encode.verify.Step
 
+/-- Function `i`'s steps in the encoder's witness (`EncodeWitness.steps`), empty past the end. -/
+def fnSteps (steps : alloc.vec.Vec (alloc.vec.Vec EncStep)) (i : Nat) : List EncStep :=
+  ((steps.val.map (·.val))[i]?).getD []
+
+/-- Function `i`'s ops, empty past the end. -/
+def fnOps (p : BeamcCore.Mach.mach.PhysMachProgram) (i : Nat) : List mach.MachOp :=
+  ((p.functions.val.map (·.ops.val))[i]?).getD []
+
 /-- The ops step `st` covers. -/
 def stepOps (ops : List mach.MachOp) (st : EncStep) : List mach.MachOp :=
   (ops.drop st.first.val).take st.count.val

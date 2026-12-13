@@ -33,6 +33,8 @@ mod bif_fast;
 pub mod bignum;
 pub mod binary;
 mod bulk;
+#[cfg(not(target_arch = "wasm32"))]
+mod carrier;
 mod closed_world_bifs;
 mod code_reg;
 mod ddll;

@@ -18,13 +18,14 @@ the `RankedSimulationRel` of such a hop from per-step facts, independently of `M
 `TemplateSim` collects the hypotheses: entering an instance at a boundary (`enter`), each middle
 step in flight either staying in flight (owing its events, `remaining` dropping) or completing the
 instance with a source segment of at least one step emitting what is owed (`step`), middle ends
-(`ends`), and the source emitting what is owed (`realize`). `TemplateSim.sim` is the ranked
+(`ends`, up to exit stack traces: `EndsUpTo`), and the source emitting what is owed (`realize`). `TemplateSim.sim` is the ranked
 simulation (`related := Rin`, rank `remaining`, order `lt`); `TemplateSim.deadEnd` gives the dead-end matching
 `progress_of_hops` asks of the second hop, from a local fact about stuck in-flight states.
 
 F0 ledger row 21 (the first vertical slice, `proofs/F0.md`).
 -/
 import BeamcProofs.Refine.Compose
+import BeamcProofs.Refine.EndsUpTo
 
 namespace BeamcProofs.Top
 
@@ -49,10 +50,12 @@ structure TemplateSim {M S : Type} (midEdge : M → Trace → M → Prop)
     (Rin m' s (owed ++ trace) ∧ lt (remaining m' s (owed ++ trace)) (remaining m s owed)) ∨
       ∃ n sourceTrace s', 0 < n ∧ Segment (resumeStep low) s n sourceTrace s' ∧
         eraseRuntimeEvents sourceTrace = eraseRuntimeEvents (owed ++ trace) ∧ R m' s'
-  /-- A middle end in flight is matched by a source run ending in the same result, emitting what
-  was owed and the end's events. -/
+  /-- A middle end in flight is matched by a source run ending in the same result up to exit
+  stack traces (`EndsUpTo`, `SCOPE-STACKTRACE`), emitting what was owed and the end's events. Only
+  the end is compared up to stack traces: the events before it are matched exactly. -/
   ends : ∀ {m s owed}, Rin m s owed → ∀ {output final}, midEnds m output final →
-    ∃ n before last s', Segment (resumeStep low) s n before s' ∧ resumeStep low s' = .done last final ∧
+    ∃ n before last s', Segment (resumeStep low) s n before s' ∧
+      EndsUpTo (stepEnds (resumeStep low)) s' last final ∧
       eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ output)
   /-- What an instance in flight owes, the source emits from `s` (a tail BIF call: the source
   step at `s` is the `.done` emitting the BIF event and the return). -/
@@ -67,7 +70,8 @@ variable {M S : Type} {midEdge : M → Trace → M → Prop} {midEnds : M → Tr
 
 /-- **The ranked simulation of a template hop**, lagging by what the instance in flight owes. -/
 def sim (h : TemplateSim midEdge midEnds low R Rin lt remaining) :
-    RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) where
+    RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low))
+      (EndsUpTo (stepEnds (resumeStep low))) where
   related := Rin
   Rank := ρ
   lt := lt
@@ -87,7 +91,9 @@ def sim (h : TemplateSim midEdge midEnds low R Rin lt remaining) :
     exact ⟨n, before, s', last, segment.toRelSeg, done, events⟩
   realize := by
     intro m s owed related _ owes
-    exact h.realize related owes
+    obtain ⟨k, trace, s', path, covered | ⟨last, final, done, covered⟩⟩ := h.realize related owes
+    · exact ⟨k, trace, s', path, .inl covered⟩
+    · exact ⟨k, trace, s', path, .inr ⟨last, final, EndsUpTo.exact done, covered⟩⟩
 
 /-- A boundary is related, owing nothing. -/
 theorem sim_related (h : TemplateSim midEdge midEnds low R Rin lt remaining) {m : M} {s : S}

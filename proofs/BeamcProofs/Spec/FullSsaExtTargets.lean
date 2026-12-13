@@ -77,6 +77,53 @@ theorem prepend_next {x : TracedStep (State World)} {tr tr' : Trace} {t : State 
   obtain ⟨-, rfl⟩ := run
   exact ⟨_, rfl⟩
 
+private theorem charge_state' (s : State World) (runtime : Runtime World) (cost : Nat) :
+    (s.charge runtime cost).2.frame = s.frame ∧ (s.charge runtime cost).2.stack = s.stack := by
+  unfold State.charge
+  split
+  exact ⟨rfl, rfl⟩
+
+/-- A loaded NIF's call (`nifCall`) that continues returned to a saved caller or unwound: it
+shrank the call stack or the frame's handlers. -/
+theorem nifCall_shrinks {runtime : Runtime World} {s t : State World} {modAtom funAtom : Nat}
+    {args : List FullVal} {trace : Trace} (run : nifCall runtime s modAtom funAtom args = .next trace t) :
+    t.stack.length < s.stack.length ∨
+      (t.stack = s.stack ∧ t.frame.handlers.length < s.frame.handlers.length) := by
+  unfold nifCall apply at run
+  split at run
+  rename_i tr next charged
+  have keeps : next.frame = s.frame ∧ next.stack = s.stack := by
+    have := charge_state' s runtime 1
+    rw [charged] at this
+    exact this
+  obtain ⟨_, run⟩ := prepend_next run
+  simp only at run
+  obtain ⟨_, run⟩ := prepend_next run
+  simp only [invokeExport, nifExports] at run
+  generalize runtime.callBif next.process next.currentModule modAtom funAtom args = call at run
+  obtain ⟨outcome, process, ev⟩ := call
+  simp only at run
+  obtain ⟨_, run⟩ := prepend_next run
+  cases outcome with
+  | returned value =>
+    simp only [returnCall, returnValue, returnValues] at run
+    split at run
+    · cases run
+    · rename_i caller rest shape
+      split at run
+      · simp only [TracedStep.next.injEq] at run
+        obtain ⟨-, rfl⟩ := run
+        left
+        have stackIs : next.stack = caller :: rest := shape
+        rw [← keeps.2, stackIs]
+        simp
+      · cases run
+  | raised exc =>
+    simp only at run
+    rcases unwind_changes run with shorter | ⟨same, fewer⟩
+    · exact .inl (by rw [← keeps.2]; exact shorter)
+    · exact .inr ⟨by rw [← keeps.2]; exact same, by rw [← keeps.1]; exact fewer⟩
+
 /-- The outcome of a protected call run from an empty call stack under one
 handler: it entered a callee, returned to the next row, or landed on the handler. -/
 def CallOut (frame : Frame) (before : List Continuation) (writes : List Nat) (handler : Handler)
@@ -466,6 +513,13 @@ theorem execExt_local {runtime : Runtime World} {p : Program} {s t : State World
     simp only [execExt] at run
     exact execWait_local run stack handlers (by simp [ExtBlock.targets])
       (by simp [ExtBlock.targets]) (by simp [ExtBlock.targets])
+  | nifStart modOp funOp arityOp args writes boxed =>
+    simp only [execExt] at run
+    rcases execNifStart_next run with ⟨-, regs, -, rfl⟩ | ⟨-, _, _, _, call⟩
+    · exact ⟨rfl, by simp [ExtBlock.targets, State.advance, State.atPc, State.withRegs]⟩
+    · rcases nifCall_shrinks call with shorter | ⟨-, fewer⟩
+      · rw [stack] at shorter; exact absurd shorter (Nat.lt_irrefl _)
+      · rw [handlers] at fewer; exact absurd fewer (Nat.lt_irrefl _)
   | landing kind writes =>
     simp only [execExt] at run
     split at run

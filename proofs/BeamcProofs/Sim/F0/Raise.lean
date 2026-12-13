@@ -114,6 +114,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
       tbl.calleeAt prog sc.func sc.m.pc = some (.rt .Raise) ∧
       CallSiteOk arch abi prog (tbl.row (.rt .Raise)) (.rt .Raise) sc ∧
+      ChainHereF arch prog tbl sc ∧
       ∀ tr sr, RowSat arch abi prog runtime tbl.signals (tbl.row (.rt .Raise)) sc tr sr →
         tr = [] ∧ ∃ se, Run arch abi prog tbl runtime sr [] se ∧
           se.outcome = .returned theNonValue ∧ se.proc.pendingExit = none ∧
@@ -151,8 +152,8 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     simp [AbiTable.calleeAt, callAt]
   have siteOk : CallSiteOk arch abi prog (tbl.row (.rt .Raise)) (.rt .Raise) sc :=
     machRel_callSiteOk rel parity (keep1 _ spP) (keep1 _ ctxP) (by rw [pc1]; exact hcc)
-      (by intro fr h; rw [top] at h; cases h)
-  refine ⟨sc, run1, callee, siteOk, ?_⟩
+      (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
+  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
   intro tr sr sat
   obtain ⟨quiet, w₁, holds, -, -⟩ :=
     osBody_quiet (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
@@ -193,7 +194,8 @@ theorem raise_top (runtime : Runtime W) (code : Program)
       exact (machRel_moveEnv rel).room,
     heap := sepR.1,
     stackYoung := sepR.2.1,
-    ctxw := sepR.2.2 }
+    ctxw := sepR.2.2,
+    ent := by rw [quiet.entered, quiet.func]; exact rel.entered }
   have funcR : sr.func = s.func := quiet.func
   have hopsR : prog.funcs[sr.func]? = some ops := by rw [funcR]; exact hops
   have laidR : ∀ i (h : i < post.length), ops[sr.m.pc + i]? = some post[i] := by
@@ -215,7 +217,8 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     room := by show (m2e.regs _).toNat + _ ≤ _; rw [keepE _ spP]; exact envR.room,
     heap := by show (m2e.regs _).toNat ≤ _; rw [keepE _ heapP]; exact envR.heap,
     stackYoung := envR.stackYoung,
-    ctxw := envR.ctxw }
+    ctxw := envR.ctxw,
+    ent := envR.ent }
   have laidT : ∀ i (h : i < tail.length), ops[m2e.pc + i]? = some tail[i] := by
     intro i h; rw [pcE]; exact laidTail i h
   obtain ⟨mT, runT, pcT, -, keepT, viewT, untouchedT, wordsT⟩ :=

@@ -31,11 +31,11 @@ fn stages(raw: &[u8], target: Target) -> Stages {
     opt::wf::check_program(&core).expect("wf");
     let low = lower_rt::lower_program(&core, target).expect("lower");
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
-    let machp = mach::select_and_validate_with_external(&low, target, &w.regalloc, &extra).expect("select");
-    let (mut out, wit) = encode::encode_program_witness(&machp, target).expect("encode");
-    let returns = encode::verify::verify_encoded_safepoints(&machp, &out, &wit).expect("verify_encoded");
-    let sites = encode::verify::verify_encoded_sites(&machp, &out, &wit).expect("verify_encoded");
-    module_reflection::attach(&mut out, reflection).expect("attach");
+    let machp = mach::select_and_validate_mode(&low, target, &w.regalloc, &extra, true).expect("select");
+    // The certified build's own tail: encoding, validation and the reflection table.
+    let out = beamc_core::finish_certified(&machp, target, reflection).expect("certified tail");
+    let returns = out.safepoint_rets.iter().map(|row| row.iter().map(|&(pc, _)| pc).collect()).collect();
+    let sites = out.reds_sites.clone();
     (machp, out, returns, sites)
 }
 
@@ -286,13 +286,18 @@ fn lean(raw: &[u8]) -> String {
     s.push_str("open Aeneas Aeneas.Std beamc_core BeamcProofs.Top\n\nset_option maxRecDepth 100000\n\n");
     for (target, suffix) in [(Target::LinuxX86_64, "F0"), (Target::LinuxAArch64, "F0A64")] {
         let (_machp, out, returns, sites) = stages(raw, target);
-        let certified = beamc_core::compile_program_certified(&[raw], target, &witness::ProgramWitness::default())
-            .expect("certified build");
-        assert_eq!(out.stack_maps, certified.stack_maps, "{target:?}: the stages reproduce the certified image's table");
-        assert_eq!(out.text, certified.text, "{target:?}: the stages reproduce the certified image's text");
-        assert_eq!(out.rodata, certified.rodata, "{target:?}: the stages reproduce the certified image's rodata");
-        assert_eq!(out.atom_table, certified.atom_table, "{target:?}: the stages reproduce the certified image's atoms");
-        assert_eq!(out.relocs, certified.relocs, "{target:?}: the stages reproduce the certified image's relocations");
+        let certified = beamc_core::compile_program_certified(&[raw], target, &witness::ProgramWitness::default());
+        if target == Target::LinuxX86_64 {
+            let certified = certified.expect("certified build");
+            assert_eq!(out.stack_maps, certified.stack_maps, "{target:?}: the stages reproduce the certified image's table");
+            assert_eq!(out.text, certified.text, "{target:?}: the stages reproduce the certified image's text");
+            assert_eq!(out.rodata, certified.rodata, "{target:?}: the stages reproduce the certified image's rodata");
+            assert_eq!(out.atom_table, certified.atom_table, "{target:?}: the stages reproduce the certified image's atoms");
+            assert_eq!(out.relocs, certified.relocs, "{target:?}: the stages reproduce the certified image's relocations");
+        } else {
+            // The certified build accepts only linux-x86_64; the AArch64 data are the stages'.
+            assert_eq!(certified.expect_err("certified build refuses AArch64").stage, "certified");
+        }
         let text: Vec<String> = out.text.iter().map(|b| format!("{b}#u8")).collect();
         let rows: Vec<String> = out.stack_maps.iter().map(row).collect();
         let sites: Vec<String> = sites.iter().map(|(a, c)| format!("({a}, {c})")).collect();

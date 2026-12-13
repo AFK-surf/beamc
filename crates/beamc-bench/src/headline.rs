@@ -8,16 +8,16 @@
 //! (`reflected_fun_ids_for_low`). The test below checks this byte for byte against
 //! `compile_program_certified`.
 //!
-//! There are two differences from the certified build, and both are why its numbers are a
-//! counterfactual upper bound rather than what the certified build accepts:
-//! - a function the certified `lower_rt` rejects is lowered in production mode, so the rest of
-//!   the program can still be selected and encoded. It stays rejected at that stage and at every
-//!   later stage;
-//! - the selection checker (`linear_check`, strict: only `Accepted` counts) and `verify_encoded`
-//!   are run on the result, although the certified build does not call them today.
+//! There is one difference from the certified build, and it is why its numbers are a
+//! counterfactual upper bound rather than what the certified build accepts: a function the
+//! certified `lower_rt` rejects is lowered in production mode, so the rest of the program can
+//! still be selected and encoded. It stays rejected at that stage and at every later stage.
+//!
+//! The selection stage is the certified build's own gate: `linear_check_certified` per function
+//! (`check_program_strict`), so a function is accepted only on `check_func_cert`'s verdict.
 
 use beamc_core::beam::{decode_module, take_reflection_chunks, BeamProgram};
-use beamc_core::mach_verify::linear::{linear_check, LinearVerdict};
+use beamc_core::mach_verify::linear::{linear_check_certified, LinearVerdict};
 use beamc_core::module_reflection::{self, ModuleReflection};
 use beamc_core::witness::ProgramWitness;
 use beamc_core::{build_mode, encode, lower_rt, mach, opt, ssa, CompileError, Target};
@@ -168,7 +168,7 @@ pub fn selected_program(
     // Selection with the production ends' extra externals.
     let t2 = std::time::Instant::now();
     let extra = module_reflection::reflected_fun_ids_for_low(&low, &reflection);
-    let mprog = mach::select_and_validate_with_external(&low, target, &witness.regalloc, &extra)?;
+    let mprog = mach::select_and_validate_mode(&low, target, &witness.regalloc, &extra, true)?;
     let mctx = mach::compute_match_ctx_params_with_external(&low, &extra);
     Ok(Selected {
         low,
@@ -272,7 +272,7 @@ pub fn census(
     let mut v_sel = Vec::with_capacity(low.functions.len());
     for (i, mf) in mprog.functions.iter().enumerate().take(low.functions.len()) {
         v_sel.push(
-            match linear_check(&low, i, target, mf, &mctx) {
+            match linear_check_certified(&low, i, target, mf, &mctx) {
                 LinearVerdict::Accepted(_) => Verdict::Accept,
                 LinearVerdict::Uncovered(why) => {
                     Verdict::Reject(format!("uncovered:{}", class(why)))
@@ -285,29 +285,20 @@ pub fn census(
     }
     let selection_s = select_s + t2.elapsed().as_secs_f64();
 
-    // Encoding and `verify_encoded`: one verdict for the whole program.
+    // Encoding and validation, then the reflection table: one verdict each for the whole
+    // program, from the certified build's own tail (`beamc_core::finish_certified`).
     let t3 = std::time::Instant::now();
-    let enc = match encode::encode_program_witness(&mprog, target) {
-        Ok((out, wit)) => match encode::verify::verify_encoded_coverage(&mprog, &out, &wit) {
-            Ok(_) => Verdict::Accept,
-            Err(e) => Verdict::Reject(format!("verify_encoded: {}", class(&e.message))),
-        },
-        Err(e) => Verdict::Reject(format!("encode: {}", class(&e.message))),
-    };
-    // The production ends' object (`encode_program` + `module_reflection::attach`, as
-    // `ProductionEnds::finish`): `attach` is the reflection stage's verdict.
-    let (object, refl) = match encode::encode_program(&mprog, target) {
-        Ok(mut program) => match module_reflection::attach(&mut program, reflection) {
-            Ok(()) => (Some(program), Verdict::Accept),
-            Err(e) => (
-                None,
-                Verdict::Reject(format!("attach: {}", class(&e.message))),
-            ),
-        },
-        Err(e) => (
+    let (enc, object, refl) = match beamc_core::finish_certified(&mprog, target, reflection) {
+        Ok(program) => (Verdict::Accept, Some(program), Verdict::Accept),
+        Err(e) if e.stage == "module reflection" => (
+            Verdict::Accept,
             None,
-            Verdict::Reject(format!("encode: {}", class(&e.message))),
+            Verdict::Reject(format!("attach: {}", class(&e.message))),
         ),
+        Err(e) => {
+            let why = format!("{}: {}", e.stage, class(&e.message));
+            (Verdict::Reject(why.clone()), None, Verdict::Reject(why))
+        }
     };
     let encode_s = t3.elapsed().as_secs_f64();
 
@@ -404,7 +395,7 @@ mod tests {
             let mut uncovered = 0;
             for i in 0..s.low.functions.len() {
                 let all = table_uncovered_all(&s.low, i, target, &s.match_ctx);
-                let first = uncovered_reason(&s.low.functions[i].ssa, &s.low.atom_table, &s.low.functions, &s.match_ctx, &ri);
+                let first = uncovered_reason(&s.low.functions[i].ssa, &s.low.atom_table, &s.low.functions, &s.match_ctx, ri.args.len());
                 assert_eq!(all.first().copied(), first, "fn {i} on {target:?}: {all:?}");
                 uncovered += first.is_some() as usize;
             }
@@ -414,28 +405,52 @@ mod tests {
 
     /// Where the certified `lower_rt` accepts every function, the census runs exactly the
     /// certified build: same lowering, re-check, `extra_external`, selection, encoding and
-    /// reflection, so its object is byte for byte `compile_program_certified`'s.
+    /// reflection. When the selection gate accepts every function too, its object is byte for
+    /// byte `compile_program_certified`'s; otherwise the certified build fails at the gate
+    /// (`linear_check`), as the census says.
     #[test]
     fn census_matches_the_certified_build() {
-        let fixtures: [&[u8]; 3] = [
-            include_bytes!("../../beamc-core/tests/fixtures/features.beam"),
-            include_bytes!("../../beamc-core/tests/fixtures/xa.beam"),
-            include_bytes!("../../beamc-core/tests/fixtures/xb.beam"),
-        ];
+        // The narrow certified build accepts only the F0 fragment.
+        let fixtures: &[&[u8]] = &[include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        let mut matched = 0usize;
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
             let w = ProgramWitness::default();
-            let c = census(&fixtures, target, |_, _| ProgramWitness::default()).expect("census");
+            let c = census(fixtures, target, |_, _| ProgramWitness::default()).expect("census");
             assert!(
                 c.stages[0].verdicts.iter().all(Verdict::accepted),
                 "the fixture must be accepted by the certified lower_rt for the comparison to hold"
             );
             let ours = c.object.expect("census object");
-            let certified = beamc_core::compile_program_certified(&fixtures, target, &w)
-                .expect("certified build");
-            assert_eq!(
-                ours, certified,
-                "census object differs from compile_program_certified ({target:?})"
-            );
+            let selected = c
+                .stages
+                .iter()
+                .find(|s| s.name == "selection")
+                .expect("selection stage");
+            match beamc_core::compile_program_certified(fixtures, target, &w) {
+                Ok(certified) => {
+                    matched += 1;
+                    assert!(
+                        selected.verdicts.iter().all(Verdict::accepted),
+                        "the certified build accepted what the census's gate refuses ({target:?})"
+                    );
+                    assert_eq!(
+                        ours, certified,
+                        "census object differs from compile_program_certified ({target:?})"
+                    );
+                }
+                Err(e) if target != Target::LinuxX86_64 => {
+                    // The certified build accepts only linux-x86_64.
+                    assert_eq!(e.stage, "certified", "{target:?}: {e:?}");
+                }
+                Err(e) => {
+                    assert_eq!(e.stage, "linear_check", "{target:?}: {e:?}");
+                    assert!(
+                        !selected.verdicts.iter().all(Verdict::accepted),
+                        "the census's gate accepts what the certified build refuses ({target:?})"
+                    );
+                }
+            }
         }
+        assert!(matched > 0, "the byte comparison never ran");
     }
 }

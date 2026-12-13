@@ -368,7 +368,7 @@ def abi_names.desc_mode.pcln_form
             else ok (some abi_names.desc_mode.PclnForm.Flat)
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.from_rt
   (sym : mach.RtSym) : Result abi_names.native_thunk.NativeThunk := do
   match sym with
@@ -395,7 +395,7 @@ def abi_names.native_thunk.NativeThunk.from_rt
   | mach.RtSym.BsMatch => ok abi_names.native_thunk.NativeThunk.BsMatch
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_symbol]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.func_symbol
   (func : Std.U32) : Result (Option Str) := do
   let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
@@ -519,6 +519,12 @@ def abi_names.native_thunk.NativeThunk.func_symbol
                                                       ok (some (toStr
                                                         "beamrt_flatmap_get1_thunk"))
                                                     else ok none
+
+/-- [beamc_core::abi_names::native_thunk::X86_GROW_FRAME]
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.native_thunk.X86_GROW_FRAME : Std.U8 := 10#u8
 
 /-- [beamc_core::abi_names::native_thunk::thunk_symbol]:
     Source: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
@@ -2286,107 +2292,33 @@ def encode.native.flow.flags_effect
   | mach.MachOp.FloatToInt _ _ => ok 0#u8
   | mach.MachOp.FloatCmp _ _ => ok 2#u8
 
-/-- [beamc_core::encode::native::flow::reads_reg]:
+/-- [beamc_core::encode::native::flow::reg_effect_x86]:
     Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
-def encode.native.flow.reads_reg
-  (op : mach.MachOp) (r : Std.U8) : Result Bool := do
-  match op with
-  | mach.MachOp.Label _ => ok false
-  | mach.MachOp.MovRR _ src => ok (src = r)
-  | mach.MachOp.MovRI _ _ => ok false
-  | mach.MachOp.Load _ base _ => ok (base = r)
-  | mach.MachOp.Store src base _ => if src = r
-                                    then ok true
-                                    else ok (base = r)
-  | mach.MachOp.Lea _ base _ => ok (base = r)
-  | mach.MachOp.AluRR _ dst src => if dst = r
-                                   then ok true
-                                   else ok (src = r)
-  | mach.MachOp.AluRI _ dst _ => ok (dst = r)
-  | mach.MachOp.MulOvf dst src => if dst = r
-                                  then ok true
-                                  else ok (src = r)
-  | mach.MachOp.Shift _ dst _ => ok (dst = r)
-  | mach.MachOp.CmpRR a b => if a = r
-                             then ok true
-                             else ok (b = r)
-  | mach.MachOp.CmpRI a _ => ok (a = r)
-  | mach.MachOp.SetCC _ _ => ok false
-  | mach.MachOp.Jmp _ => ok false
-  | mach.MachOp.Jcc _ _ => ok false
-  | mach.MachOp.DivRem _ => ok true
-  | mach.MachOp.CallFunc _ _ => ok false
-  | mach.MachOp.CallRt _ _ => ok false
-  | mach.MachOp.TailJmpFunc _ => ok false
-  | mach.MachOp.GrowStack _ => ok false
-  | mach.MachOp.FrameEnter _ => ok true
-  | mach.MachOp.FrameExit _ => ok false
-  | mach.MachOp.Ret => ok false
-  | mach.MachOp.Trap => ok false
-  | mach.MachOp.LeaSym _ _ => ok false
-  | mach.MachOp.PrimDesc _ _ => ok false
-  | mach.MachOp.CallInd reg _ => ok (reg = r)
-  | mach.MachOp.TailJmpInd _ => ok true
-  | mach.MachOp.LoadIdx _ base index _ =>
-    if base = r
-    then ok true
-    else ok (index = r)
-  | mach.MachOp.Bswap dst _ => ok (dst = r)
-  | mach.MachOp.RorRI dst _ => ok (dst = r)
-  | mach.MachOp.FloatBin _ _ lhs rhs =>
-    if lhs = r
-    then ok true
-    else ok (rhs = r)
-  | mach.MachOp.FloatSqrt _ src => ok (src = r)
-  | mach.MachOp.FloatNeg _ src => ok (src = r)
-  | mach.MachOp.IntToFloat _ src => ok (src = r)
-  | mach.MachOp.FloatToInt _ src => ok (src = r)
-  | mach.MachOp.FloatCmp a b => if a = r
-                                then ok true
-                                else ok (b = r)
+def encode.native.flow.reg_effect_x86
+  (op : mach.MachOp) (reg : Std.U8) : Result mach.RegEffect := do
+  mach.reg_effect op reg mach.X86_REGS.s0 mach.X86_REGS.s1
 
-/-- [beamc_core::encode::native::flow::writes_reg]:
+/-- [beamc_core::encode::native::flow::reg_effect_a64]:
     Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
-def encode.native.flow.writes_reg
-  (op : mach.MachOp) (r : Std.U8) : Result Bool := do
-  match op with
-  | mach.MachOp.Label _ => ok false
-  | mach.MachOp.MovRR dst _ => ok (dst = r)
-  | mach.MachOp.MovRI dst _ => ok (dst = r)
-  | mach.MachOp.Load dst _ _ => ok (dst = r)
-  | mach.MachOp.Store _ _ _ => ok false
-  | mach.MachOp.Lea dst _ _ => ok (dst = r)
-  | mach.MachOp.AluRR _ _ _ => ok false
-  | mach.MachOp.AluRI _ _ _ => ok false
-  | mach.MachOp.MulOvf _ _ => ok false
-  | mach.MachOp.Shift _ _ _ => ok false
-  | mach.MachOp.CmpRR _ _ => ok false
-  | mach.MachOp.CmpRI _ _ => ok false
-  | mach.MachOp.SetCC _ dst => ok (dst = r)
-  | mach.MachOp.Jmp _ => ok false
-  | mach.MachOp.Jcc _ _ => ok false
-  | mach.MachOp.DivRem _ => ok false
-  | mach.MachOp.CallFunc _ _ => ok true
-  | mach.MachOp.CallRt _ _ => ok true
-  | mach.MachOp.TailJmpFunc _ => ok false
-  | mach.MachOp.GrowStack _ => ok true
-  | mach.MachOp.FrameEnter _ => ok false
-  | mach.MachOp.FrameExit _ => ok false
-  | mach.MachOp.Ret => ok false
-  | mach.MachOp.Trap => ok false
-  | mach.MachOp.LeaSym dst _ => ok (dst = r)
-  | mach.MachOp.PrimDesc dst _ => ok (dst = r)
-  | mach.MachOp.CallInd reg _ => ok (reg != r)
-  | mach.MachOp.TailJmpInd _ => ok false
-  | mach.MachOp.LoadIdx _ _ _ _ => ok false
-  | mach.MachOp.Bswap _ _ => ok false
-  | mach.MachOp.RorRI _ _ => ok false
-  | mach.MachOp.FloatBin _ _ _ _ => ok false
-  | mach.MachOp.FloatSqrt _ _ => ok false
-  | mach.MachOp.FloatNeg _ _ => ok false
-  | mach.MachOp.IntToFloat _ _ => ok false
-  | mach.MachOp.FloatToInt _ _ => ok false
-  | mach.MachOp.FloatCmp _ _ => ok false
+def encode.native.flow.reg_effect_a64
+  (op : mach.MachOp) (reg : Std.U8) : Result mach.RegEffect := do
+  mach.reg_effect op reg mach.A64_REGS.s0 mach.A64_REGS.s1
+
+/-- [beamc_core::encode::native::flow::reg_step]:
+    Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
+def encode.native.flow.reg_step
+  (op : mach.MachOp) (x86 : Bool) (reg : Std.U8) (k : Std.Usize) :
+  Result Std.Usize
+  := do
+  let e ←
+    if x86
+    then encode.native.flow.reg_effect_x86 op reg
+    else encode.native.flow.reg_effect_a64 op reg
+  match e with
+  | mach.RegEffect.Pass => k + 1#usize
+  | mach.RegEffect.Read => encode.native.flow.LIVE
+  | mach.RegEffect.Write => ok encode.native.flow.END
+  | mach.RegEffect.Opaque => encode.native.flow.LIVE
 
 /-- [beamc_core::encode::native::flow::visit]:
     Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
@@ -2400,73 +2332,73 @@ def encode.native.flow.visit
   then
     let fx ← encode.native.flow.flags_effect op x86
     if fx = 1#u8
-    then let i ← encode.native.flow.LIVE
-         ok (i, queue)
+    then let fx1 ← encode.native.flow.LIVE
+         ok (fx1, queue)
     else
       if fx = 2#u8
       then ok (encode.native.flow.END, queue)
       else
         match op with
-        | mach.MachOp.Label _ => let i ← k + 1#usize
-                                 ok (i, queue)
-        | mach.MachOp.MovRR _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.MovRI _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.Load _ _ _ => let i ← k + 1#usize
-                                    ok (i, queue)
-        | mach.MachOp.Store _ _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.Lea _ _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.AluRR _ _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.AluRI _ _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.MulOvf _ _ => let i ← k + 1#usize
-                                    ok (i, queue)
-        | mach.MachOp.Shift _ _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.CmpRR _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.CmpRI _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.SetCC _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
+        | mach.MachOp.Label _ => let fx1 ← k + 1#usize
+                                 ok (fx1, queue)
+        | mach.MachOp.MovRR _ _ => let fx1 ← k + 1#usize
+                                   ok (fx1, queue)
+        | mach.MachOp.MovRI _ _ => let fx1 ← k + 1#usize
+                                   ok (fx1, queue)
+        | mach.MachOp.Load _ _ _ => let fx1 ← k + 1#usize
+                                    ok (fx1, queue)
+        | mach.MachOp.Store _ _ _ => let fx1 ← k + 1#usize
+                                     ok (fx1, queue)
+        | mach.MachOp.Lea _ _ _ => let fx1 ← k + 1#usize
+                                   ok (fx1, queue)
+        | mach.MachOp.AluRR _ _ _ => let fx1 ← k + 1#usize
+                                     ok (fx1, queue)
+        | mach.MachOp.AluRI _ _ _ => let fx1 ← k + 1#usize
+                                     ok (fx1, queue)
+        | mach.MachOp.MulOvf _ _ => let fx1 ← k + 1#usize
+                                    ok (fx1, queue)
+        | mach.MachOp.Shift _ _ _ => let fx1 ← k + 1#usize
+                                     ok (fx1, queue)
+        | mach.MachOp.CmpRR _ _ => let fx1 ← k + 1#usize
+                                   ok (fx1, queue)
+        | mach.MachOp.CmpRI _ _ => let fx1 ← k + 1#usize
+                                   ok (fx1, queue)
+        | mach.MachOp.SetCC _ _ => let fx1 ← k + 1#usize
+                                   ok (fx1, queue)
         | mach.MachOp.Jmp label =>
           let (b, queue1) ← encode.native.flow.enqueue_label flow label queue
           if b
           then ok (encode.native.flow.END, queue1)
-          else let i ← encode.native.flow.LIVE
-               ok (i, queue1)
+          else let fx1 ← encode.native.flow.LIVE
+               ok (fx1, queue1)
         | mach.MachOp.Jcc _ label =>
           let (b, queue1) ← encode.native.flow.enqueue_label flow label queue
           if b
-          then let i ← k + 1#usize
-               ok (i, queue1)
-          else let i ← encode.native.flow.LIVE
-               ok (i, queue1)
-        | mach.MachOp.DivRem _ => let i ← k + 1#usize
-                                  ok (i, queue)
-        | mach.MachOp.CallFunc _ _ => let i ← k + 1#usize
-                                      ok (i, queue)
-        | mach.MachOp.CallRt _ _ => let i ← k + 1#usize
-                                    ok (i, queue)
+          then let fx1 ← k + 1#usize
+               ok (fx1, queue1)
+          else let fx1 ← encode.native.flow.LIVE
+               ok (fx1, queue1)
+        | mach.MachOp.DivRem _ => let fx1 ← k + 1#usize
+                                  ok (fx1, queue)
+        | mach.MachOp.CallFunc _ _ => let fx1 ← k + 1#usize
+                                      ok (fx1, queue)
+        | mach.MachOp.CallRt _ _ => let fx1 ← k + 1#usize
+                                    ok (fx1, queue)
         | mach.MachOp.TailJmpFunc _ => ok (encode.native.flow.END, queue)
-        | mach.MachOp.GrowStack _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.FrameEnter _ => let i ← k + 1#usize
-                                      ok (i, queue)
-        | mach.MachOp.FrameExit _ => let i ← k + 1#usize
-                                     ok (i, queue)
+        | mach.MachOp.GrowStack _ => let fx1 ← k + 1#usize
+                                     ok (fx1, queue)
+        | mach.MachOp.FrameEnter _ => let fx1 ← k + 1#usize
+                                      ok (fx1, queue)
+        | mach.MachOp.FrameExit _ => let fx1 ← k + 1#usize
+                                     ok (fx1, queue)
         | mach.MachOp.Ret => ok (encode.native.flow.END, queue)
         | mach.MachOp.Trap => ok (encode.native.flow.END, queue)
-        | mach.MachOp.LeaSym _ _ => let i ← k + 1#usize
-                                    ok (i, queue)
-        | mach.MachOp.PrimDesc _ _ => let i ← k + 1#usize
-                                      ok (i, queue)
-        | mach.MachOp.CallInd _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
+        | mach.MachOp.LeaSym _ _ => let fx1 ← k + 1#usize
+                                    ok (fx1, queue)
+        | mach.MachOp.PrimDesc _ _ => let fx1 ← k + 1#usize
+                                      ok (fx1, queue)
+        | mach.MachOp.CallInd _ _ => let fx1 ← k + 1#usize
+                                     ok (fx1, queue)
         | mach.MachOp.TailJmpInd _ =>
           let t ← encode.native.flow.dispatch_table flow k
           if t = core.num.Usize.MAX
@@ -2475,127 +2407,91 @@ def encode.native.flow.visit
             let (b, queue1) ← encode.native.flow.enqueue_table flow t queue
             if b
             then ok (encode.native.flow.END, queue1)
-            else let i ← encode.native.flow.LIVE
-                 ok (i, queue1)
-        | mach.MachOp.LoadIdx _ _ _ _ => let i ← k + 1#usize
-                                         ok (i, queue)
-        | mach.MachOp.Bswap _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.RorRI _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.FloatBin _ _ _ _ => let i ← k + 1#usize
-                                          ok (i, queue)
-        | mach.MachOp.FloatSqrt _ _ => let i ← k + 1#usize
-                                       ok (i, queue)
-        | mach.MachOp.FloatNeg _ _ => let i ← k + 1#usize
-                                      ok (i, queue)
-        | mach.MachOp.IntToFloat _ _ => let i ← k + 1#usize
-                                        ok (i, queue)
-        | mach.MachOp.FloatToInt _ _ => let i ← k + 1#usize
-                                        ok (i, queue)
-        | mach.MachOp.FloatCmp _ _ => let i ← k + 1#usize
-                                      ok (i, queue)
+            else let fx1 ← encode.native.flow.LIVE
+                 ok (fx1, queue1)
+        | mach.MachOp.LoadIdx _ _ _ _ =>
+          let fx1 ← k + 1#usize
+          ok (fx1, queue)
+        | mach.MachOp.Bswap _ _ => let fx1 ← k + 1#usize
+                                   ok (fx1, queue)
+        | mach.MachOp.RorRI _ _ => let fx1 ← k + 1#usize
+                                   ok (fx1, queue)
+        | mach.MachOp.FloatBin _ _ _ _ =>
+          let fx1 ← k + 1#usize
+          ok (fx1, queue)
+        | mach.MachOp.FloatSqrt _ _ => let fx1 ← k + 1#usize
+                                       ok (fx1, queue)
+        | mach.MachOp.FloatNeg _ _ => let fx1 ← k + 1#usize
+                                      ok (fx1, queue)
+        | mach.MachOp.IntToFloat _ _ => let fx1 ← k + 1#usize
+                                        ok (fx1, queue)
+        | mach.MachOp.FloatToInt _ _ => let fx1 ← k + 1#usize
+                                        ok (fx1, queue)
+        | mach.MachOp.FloatCmp _ _ => let fx1 ← k + 1#usize
+                                      ok (fx1, queue)
   else
-    let b ← encode.native.flow.reads_reg op reg
-    if b
-    then let i ← encode.native.flow.LIVE
-         ok (i, queue)
+    let fx ← encode.native.flow.reg_step op x86 reg k
+    let i ← k + 1#usize
+    if fx != i
+    then ok (fx, queue)
     else
-      let b1 ← encode.native.flow.writes_reg op reg
-      if b1
-      then ok (encode.native.flow.END, queue)
-      else
-        match op with
-        | mach.MachOp.Label _ => let i ← k + 1#usize
-                                 ok (i, queue)
-        | mach.MachOp.MovRR _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.MovRI _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.Load _ _ _ => let i ← k + 1#usize
-                                    ok (i, queue)
-        | mach.MachOp.Store _ _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.Lea _ _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.AluRR _ _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.AluRI _ _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.MulOvf _ _ => let i ← k + 1#usize
-                                    ok (i, queue)
-        | mach.MachOp.Shift _ _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.CmpRR _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.CmpRI _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.SetCC _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.Jmp label =>
-          let (b2, queue1) ←
-            encode.native.flow.enqueue_label flow label queue
-          if b2
+      match op with
+      | mach.MachOp.Label _ => ok (i, queue)
+      | mach.MachOp.MovRR _ _ => ok (i, queue)
+      | mach.MachOp.MovRI _ _ => ok (i, queue)
+      | mach.MachOp.Load _ _ _ => ok (i, queue)
+      | mach.MachOp.Store _ _ _ => ok (i, queue)
+      | mach.MachOp.Lea _ _ _ => ok (i, queue)
+      | mach.MachOp.AluRR _ _ _ => ok (i, queue)
+      | mach.MachOp.AluRI _ _ _ => ok (i, queue)
+      | mach.MachOp.MulOvf _ _ => ok (i, queue)
+      | mach.MachOp.Shift _ _ _ => ok (i, queue)
+      | mach.MachOp.CmpRR _ _ => ok (i, queue)
+      | mach.MachOp.CmpRI _ _ => ok (i, queue)
+      | mach.MachOp.SetCC _ _ => ok (i, queue)
+      | mach.MachOp.Jmp label =>
+        let (b, queue1) ← encode.native.flow.enqueue_label flow label queue
+        if b
+        then ok (encode.native.flow.END, queue1)
+        else let fx1 ← encode.native.flow.LIVE
+             ok (fx1, queue1)
+      | mach.MachOp.Jcc _ label =>
+        let (b, queue1) ← encode.native.flow.enqueue_label flow label queue
+        if b
+        then ok (i, queue1)
+        else let fx1 ← encode.native.flow.LIVE
+             ok (fx1, queue1)
+      | mach.MachOp.DivRem _ => ok (i, queue)
+      | mach.MachOp.CallFunc _ _ => ok (i, queue)
+      | mach.MachOp.CallRt _ _ => ok (i, queue)
+      | mach.MachOp.TailJmpFunc _ => ok (encode.native.flow.END, queue)
+      | mach.MachOp.GrowStack _ => ok (i, queue)
+      | mach.MachOp.FrameEnter _ => ok (i, queue)
+      | mach.MachOp.FrameExit _ => ok (i, queue)
+      | mach.MachOp.Ret => ok (encode.native.flow.END, queue)
+      | mach.MachOp.Trap => ok (encode.native.flow.END, queue)
+      | mach.MachOp.LeaSym _ _ => ok (i, queue)
+      | mach.MachOp.PrimDesc _ _ => ok (i, queue)
+      | mach.MachOp.CallInd _ _ => ok (i, queue)
+      | mach.MachOp.TailJmpInd _ =>
+        let t ← encode.native.flow.dispatch_table flow k
+        if t = core.num.Usize.MAX
+        then ok (encode.native.flow.END, queue)
+        else
+          let (b, queue1) ← encode.native.flow.enqueue_table flow t queue
+          if b
           then ok (encode.native.flow.END, queue1)
-          else let i ← encode.native.flow.LIVE
-               ok (i, queue1)
-        | mach.MachOp.Jcc _ label =>
-          let (b2, queue1) ←
-            encode.native.flow.enqueue_label flow label queue
-          if b2
-          then let i ← k + 1#usize
-               ok (i, queue1)
-          else let i ← encode.native.flow.LIVE
-               ok (i, queue1)
-        | mach.MachOp.DivRem _ => let i ← k + 1#usize
-                                  ok (i, queue)
-        | mach.MachOp.CallFunc _ _ => let i ← k + 1#usize
-                                      ok (i, queue)
-        | mach.MachOp.CallRt _ _ => let i ← k + 1#usize
-                                    ok (i, queue)
-        | mach.MachOp.TailJmpFunc _ => ok (encode.native.flow.END, queue)
-        | mach.MachOp.GrowStack _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.FrameEnter _ => let i ← k + 1#usize
-                                      ok (i, queue)
-        | mach.MachOp.FrameExit _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.Ret => ok (encode.native.flow.END, queue)
-        | mach.MachOp.Trap => ok (encode.native.flow.END, queue)
-        | mach.MachOp.LeaSym _ _ => let i ← k + 1#usize
-                                    ok (i, queue)
-        | mach.MachOp.PrimDesc _ _ => let i ← k + 1#usize
-                                      ok (i, queue)
-        | mach.MachOp.CallInd _ _ => let i ← k + 1#usize
-                                     ok (i, queue)
-        | mach.MachOp.TailJmpInd _ =>
-          let t ← encode.native.flow.dispatch_table flow k
-          if t = core.num.Usize.MAX
-          then ok (encode.native.flow.END, queue)
-          else
-            let (b2, queue1) ← encode.native.flow.enqueue_table flow t queue
-            if b2
-            then ok (encode.native.flow.END, queue1)
-            else let i ← encode.native.flow.LIVE
-                 ok (i, queue1)
-        | mach.MachOp.LoadIdx _ _ _ _ => let i ← k + 1#usize
-                                         ok (i, queue)
-        | mach.MachOp.Bswap _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.RorRI _ _ => let i ← k + 1#usize
-                                   ok (i, queue)
-        | mach.MachOp.FloatBin _ _ _ _ => let i ← k + 1#usize
-                                          ok (i, queue)
-        | mach.MachOp.FloatSqrt _ _ => let i ← k + 1#usize
-                                       ok (i, queue)
-        | mach.MachOp.FloatNeg _ _ => let i ← k + 1#usize
-                                      ok (i, queue)
-        | mach.MachOp.IntToFloat _ _ => let i ← k + 1#usize
-                                        ok (i, queue)
-        | mach.MachOp.FloatToInt _ _ => let i ← k + 1#usize
-                                        ok (i, queue)
-        | mach.MachOp.FloatCmp _ _ => let i ← k + 1#usize
-                                      ok (i, queue)
+          else let fx1 ← encode.native.flow.LIVE
+               ok (fx1, queue1)
+      | mach.MachOp.LoadIdx _ _ _ _ => ok (i, queue)
+      | mach.MachOp.Bswap _ _ => ok (i, queue)
+      | mach.MachOp.RorRI _ _ => ok (i, queue)
+      | mach.MachOp.FloatBin _ _ _ _ => ok (i, queue)
+      | mach.MachOp.FloatSqrt _ _ => ok (i, queue)
+      | mach.MachOp.FloatNeg _ _ => ok (i, queue)
+      | mach.MachOp.IntToFloat _ _ => ok (i, queue)
+      | mach.MachOp.FloatToInt _ _ => ok (i, queue)
+      | mach.MachOp.FloatCmp _ _ => ok (i, queue)
 
 /-- [beamc_core::encode::native::flow::search]: loop body 0:
     Source: 'crates/beamc-core/src/encode/native/flow.rs' -/
@@ -2934,6 +2830,37 @@ def encode.native.flow.reg_dead_after
       else ok false
   else ok false
 
+/-- [beamc_core::encode::prim_table::{beamc_core::encode::prim_table::PrimTable}::local_id]:
+    Source: 'crates/beamc-core/src/encode/prim_table.rs' -/
+def encode.prim_table.PrimTable.local_id
+  (self : encode.prim_table.PrimTable) (fi : Std.Usize) («local» : Std.U32) :
+  Result (Option Std.U32)
+  := do
+  let i ← fi + 1#usize
+  let i1 := alloc.vec.Vec.len self.starts
+  if i >= i1
+  then ok none
+  else
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        self.starts fi
+    let i3 ← lift (UScalar.cast .Usize «local»)
+    let k ← i2 + i3
+    let i4 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize)
+        self.starts i
+    if k >= i4
+    then ok none
+    else
+      let i5 := alloc.vec.Vec.len self.ids
+      if k >= i5
+      then ok none
+      else
+        let i6 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            self.ids k
+        ok (some i6)
+
 /-- [beamc_core::encode::thunk_calls::thunk_call]:
     Source: 'crates/beamc-core/src/encode/thunk_calls.rs' -/
 def encode.thunk_calls.thunk_call
@@ -2949,6 +2876,19 @@ def encode.thunk_calls.runtime_call
   (sym : mach.RtSym) (safepoint : Std.U32) : Result mach.MachOp := do
   let nt ← abi_names.native_thunk.NativeThunk.from_rt sym
   encode.thunk_calls.thunk_call nt safepoint
+
+/-- [beamc_core::encode::thunk_calls::x86_grow_stack]:
+    Source: 'crates/beamc-core/src/encode/thunk_calls.rs' -/
+def encode.thunk_calls.x86_grow_stack
+  (frame : Std.U32) : Result (Array mach.MachOp 2#usize) := do
+  let i ← lift (core.convert.num.FromU64U32.from frame)
+  let mo ←
+    encode.thunk_calls.thunk_call abi_names.native_thunk.NativeThunk.GrowStack
+      mach.NO_SAFEPOINT
+  ok
+    (Array.make 2#usize [
+      mach.MachOp.MovRI abi_names.native_thunk.X86_GROW_FRAME i, mo
+      ])
 
 /-- [beamc_core::encode::verify::a64::W26]
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -3042,10 +2982,6 @@ def encode.verify.a64.invert_skip
       let i4 ← 2#u32 <<< 5#i32
       ok (i3 ||| i4)
 
-/-- [beamc_core::encode::verify::COV_FIELD]
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
-@[global_simps, irreducible] def encode.verify.COV_FIELD : Std.U8 := 2#u8
-
 /-- [beamc_core::encode::verify::cover]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop_body]
@@ -3057,28 +2993,19 @@ def encode.verify.cover_loop.body
   := do
   if i < «end»
   then
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v1 i
     let v2 ←
-      if v = encode.verify.COV_FIELD
+      if i1 < v
       then
         do
         let (_, index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
             Std.U8) v1 i
         ok (index_mut_back v)
-      else
-        do
-        let i1 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8) v1
-            i
-        if i1 != encode.verify.COV_FIELD
-        then
-          let (_, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Std.U8) v1 i
-          ok (index_mut_back v)
-        else ok v1
-    let i1 ← i + 1#usize
-    ok (cont (v2, i1))
+      else ok v1
+    let i2 ← i + 1#usize
+    ok (cont (v2, i2))
   else ok (done v1)
 
 /-- [beamc_core::encode::verify::cover]: loop 0:
@@ -3114,7 +3041,7 @@ def encode.verify.cover
 
 /-- [beamc_core::encode::verify::COV_CODE]
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
-@[global_simps, irreducible] def encode.verify.COV_CODE : Std.U8 := 1#u8
+@[global_simps, irreducible] def encode.verify.COV_CODE : Std.U8 := 2#u8
 
 /-- [beamc_core::encode::verify::rd32]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -3561,6 +3488,29 @@ def encode.verify.label_only
     Visibility: public -/
 @[global_simps, irreducible] def encode.verify.STEP_TABLE : Std.U8 := 3#u8
 
+/-- [beamc_core::encode::verify::STEP_GROW_CALL]
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.verify.STEP_GROW_CALL : Std.U8 := 9#u8
+
+/-- [beamc_core::encode::verify::a64::grow_call_reloc]:
+    Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
+def encode.verify.a64.grow_call_reloc
+  (fields : alloc.vec.Vec encode.verify.a64.Field) (pos : Std.U32)
+  (kind : Std.U8) :
+  Result (Bool × (alloc.vec.Vec encode.verify.a64.Field))
+  := do
+  if kind = encode.verify.STEP_GROW_CALL
+  then
+    let s ←
+      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+        beamc_core.abi.SYM_GROW_STACK
+    let fields1 ←
+      alloc.vec.Vec.push fields (encode.verify.a64.Field.Reloc pos s
+        encode.RelocKind.AArch64Call26 0#i64)
+    ok (true, fields1)
+  else ok (false, fields)
+
 /-- [beamc_core::encode::verify::STEP_A64_PAIR]
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
@@ -3606,9 +3556,13 @@ def encode.verify.a64.rule_op
   Result ((core.result.Result Std.Usize BeamcCore.Opt.CompileError) ×
     encode.verify.a64.A64Em × encode.verify.a64.State)
   := do
-  let s := alloc.vec.Vec.deref f.ops
-  let i ← lift (UScalar.cast .Usize step.first)
-  let (i1, ae, os) ← encode.aarch64.emit_op em.e em.st s i 0#u32
+  let first ← lift (UScalar.cast .Usize step.first)
+  let i ← lift (UScalar.cast .Usize step.count)
+  let «end» ← first + i
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice
+      mach.MachOp) f.ops { start := first, «end» }
+  let (i1, ae, os) ← encode.aarch64.emit_op em.e em.st s 0#usize 0#u32
   ok (core.result.Result.Ok i1, { em with e := ae, st := os }, state)
 
 /-- [beamc_core::encode::verify::a64::expect_table]: loop body 0:
@@ -4688,6 +4642,61 @@ def encode.verify.a64.rule_prim_site
             prim_fixups := v
         }, state)
 
+/-- [beamc_core::encode::verify::a64::rule_grow_call]:
+    Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
+def encode.verify.a64.rule_grow_call
+  (f : mach.PhysMachFunction) (step : encode.verify.Step)
+  (em : encode.verify.a64.A64Em) :
+  Result ((core.result.Result Std.Usize BeamcCore.Opt.CompileError) ×
+    encode.verify.a64.A64Em)
+  := do
+  let i ← lift (UScalar.cast .Usize step.first)
+  let mo ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+      f.ops i
+  match mo with
+  | mach.MachOp.Label _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MovRR _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MovRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Load _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Store _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Lea _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.AluRR _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.AluRI _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MulOvf _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Shift _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CmpRR _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CmpRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.SetCC _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Jmp _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Jcc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.DivRem _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallFunc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallRt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.TailJmpFunc _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.GrowStack _ =>
+    let s := alloc.vec.Vec.deref f.ops
+    let i1 ← lift (UScalar.cast .Usize step.first)
+    let (i2, ae, os) ← encode.aarch64.emit_op em.e em.st s i1 0#u32
+    ok (core.result.Result.Ok i2, { em with e := ae, st := os })
+  | mach.MachOp.FrameEnter _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FrameExit _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Ret => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Trap => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.LeaSym _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.PrimDesc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallInd _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.TailJmpInd _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.LoadIdx _ _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Bswap _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.RorRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatBin _ _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatSqrt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatNeg _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.IntToFloat _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatToInt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatCmp _ _ => ok (core.result.Result.Ok 0#usize, em)
+
 /-- [beamc_core::encode::verify::a64::rule_grow]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 def encode.verify.a64.rule_grow
@@ -4757,30 +4766,35 @@ def encode.verify.a64.a64_rule
   if step.kind = encode.verify.STEP_GROW
   then encode.verify.a64.rule_grow f step em state wide
   else
-    if step.kind = encode.verify.STEP_A64_PRIM_SITE
-    then encode.verify.a64.rule_prim_site f step em state wide
+    if step.kind = encode.verify.STEP_GROW_CALL
+    then
+      let (r, em1) ← encode.verify.a64.rule_grow_call f step em
+      ok (r, em1, state)
     else
-      if step.kind = encode.verify.STEP_PRIM
-      then encode.verify.a64.rule_prim f step em state wide
+      if step.kind = encode.verify.STEP_A64_PRIM_SITE
+      then encode.verify.a64.rule_prim_site f step em state wide
       else
-        if step.kind = encode.verify.STEP_A64_SETUP
-        then encode.verify.a64.rule_setup f step em state wide
+        if step.kind = encode.verify.STEP_PRIM
+        then encode.verify.a64.rule_prim f step em state wide
         else
-          if step.kind = encode.verify.STEP_SITES
-          then encode.verify.a64.rule_sites f step em state wide
+          if step.kind = encode.verify.STEP_A64_SETUP
+          then encode.verify.a64.rule_setup f step em state wide
           else
-            if step.kind = encode.verify.STEP_A64_PAIR
-            then encode.verify.a64.rule_pair f step em state wide
+            if step.kind = encode.verify.STEP_SITES
+            then encode.verify.a64.rule_sites f step em state wide
             else
-              if step.kind = encode.verify.STEP_RT
-              then encode.verify.a64.rule_rt f step em state wide
+              if step.kind = encode.verify.STEP_A64_PAIR
+              then encode.verify.a64.rule_pair f step em state wide
               else
-                if step.kind = encode.verify.STEP_TABLE
-                then encode.verify.a64.rule_table f step em state wide
+                if step.kind = encode.verify.STEP_RT
+                then encode.verify.a64.rule_rt f step em state wide
                 else
-                  if step.kind = encode.verify.STEP_OP
-                  then encode.verify.a64.rule_op f step em state wide
-                  else ok (core.result.Result.Ok 0#usize, em, state)
+                  if step.kind = encode.verify.STEP_TABLE
+                  then encode.verify.a64.rule_table f step em state wide
+                  else
+                    if step.kind = encode.verify.STEP_OP
+                    then encode.verify.a64.rule_op f step em state wide
+                    else ok (core.result.Result.Ok 0#usize, em, state)
 
 /-- [beamc_core::encode::verify::a64::expect_step]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -4898,14 +4912,15 @@ def encode.verify.a64.expect_step_loop2
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 @[rust_loop_body]
 def encode.verify.a64.expect_step_loop3.body
-  (prog : mach.PhysMachProgram) (v : alloc.vec.Vec encode.aarch64.RelocReq)
+  (prog : mach.PhysMachProgram) (i : Std.U8)
+  (v : alloc.vec.Vec encode.aarch64.RelocReq)
   (fields : alloc.vec.Vec encode.verify.a64.Field) (k : Std.Usize) (ok1 : Bool)
   :
   Result (ControlFlow ((alloc.vec.Vec encode.verify.a64.Field) × Std.Usize ×
     Bool) ((alloc.vec.Vec encode.verify.a64.Field) × Bool))
   := do
-  let i := alloc.vec.Vec.len v
-  if k < i
+  let i1 := alloc.vec.Vec.len v
+  if k < i1
   then
     let rr ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -4913,7 +4928,10 @@ def encode.verify.a64.expect_step_loop3.body
     let (fields1, ok2) ←
       match rr with
       | encode.aarch64.RelocReq.RtCall _ _ => ok (fields, false)
-      | encode.aarch64.RelocReq.GrowStack _ => ok (fields, false)
+      | encode.aarch64.RelocReq.GrowStack pos =>
+        do
+        let (b, fields2) ← encode.verify.a64.grow_call_reloc fields pos i
+        ok (fields2, ok1 && b)
       | encode.aarch64.RelocReq.SymPage pos sym =>
         do
         let s ← encode.sym_ref_name prog sym
@@ -4936,14 +4954,15 @@ def encode.verify.a64.expect_step_loop3.body
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 @[rust_loop]
 def encode.verify.a64.expect_step_loop3
-  (prog : mach.PhysMachProgram) (v : alloc.vec.Vec encode.aarch64.RelocReq)
+  (prog : mach.PhysMachProgram) (i : Std.U8)
+  (v : alloc.vec.Vec encode.aarch64.RelocReq)
   (fields : alloc.vec.Vec encode.verify.a64.Field) (k : Std.Usize) (ok1 : Bool)
   :
   Result ((alloc.vec.Vec encode.verify.a64.Field) × Bool)
   := do
   loop
-    (fun (fields1, k1, ok2) => encode.verify.a64.expect_step_loop3.body prog v
-      fields1 k1 ok2)
+    (fun (fields1, k1, ok2) => encode.verify.a64.expect_step_loop3.body prog i
+      v fields1 k1 ok2)
     (fields, k, ok1)
 
 /-- [beamc_core::encode::verify::a64::expect_step]: loop body 4:
@@ -5123,8 +5142,8 @@ def encode.verify.a64.expect_step
                     encode.verify.a64.expect_step_loop2 em.st.func_fixups
                       fields1 0#usize
                   let (fields3, ok1) ←
-                    encode.verify.a64.expect_step_loop3 prog em.st.relocs
-                      fields2 0#usize true
+                    encode.verify.a64.expect_step_loop3 prog step.kind
+                      em.st.relocs fields2 0#usize true
                   if ok1
                   then
                     let fields4 ←
@@ -5310,71 +5329,9 @@ def encode.verify.a64.field_index
   let found := Slice.len fields
   encode.verify.a64.field_index_loop fields p found 0#usize
 
-/-- [beamc_core::encode::verify::record_sps]: loop body 0:
+/-- [beamc_core::encode::verify::COV_FIELD]
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
-@[rust_loop_body]
-def encode.verify.record_sps_loop.body
-  («at» : Std.U32) (sps : Slice (Std.U32 × Std.U32))
-  (w : encode.verify.Walk) (ok1 : Bool) (k : Std.Usize) :
-  Result (ControlFlow (encode.verify.Walk × Bool × Std.Usize)
-    (encode.verify.Walk × Bool))
-  := do
-  let i := Slice.len sps
-  if k < i
-  then
-    let p ← Slice.index_usize sps k
-    let (sp, _) := p
-    let (_, off) := p
-    let idx ← lift (UScalar.cast .Usize sp)
-    let i1 := alloc.vec.Vec.len w.sp_pcs
-    let (v, ok2) ←
-      if idx >= i1
-      then ok (w.sp_pcs, false)
-      else
-        do
-        let i2 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-            w.sp_pcs idx
-        if i2 != core.num.U32.MAX
-        then ok (w.sp_pcs, false)
-        else
-          let i3 ← «at» + off
-          let (_, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Std.U32) w.sp_pcs idx
-          let v1 := index_mut_back i3
-          ok (v1, ok1)
-    let k1 ← k + 1#usize
-    ok (cont ({ w with sp_pcs := v }, ok2, k1))
-  else ok (done (w, ok1))
-
-/-- [beamc_core::encode::verify::record_sps]: loop 0:
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
-@[rust_loop]
-def encode.verify.record_sps_loop
-  (w : encode.verify.Walk) («at» : Std.U32)
-  (sps : Slice (Std.U32 × Std.U32)) (ok1 : Bool) (k : Std.Usize) :
-  Result (encode.verify.Walk × Bool)
-  := do
-  loop
-    (fun (w1, ok2, k1) => encode.verify.record_sps_loop.body «at» sps w1 ok2
-      k1)
-    (w, ok1, k)
-
-/-- [beamc_core::encode::verify::record_sps]:
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
-def encode.verify.record_sps
-  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
-  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  («at» : Std.U32) (sps : Slice (Std.U32 × Std.U32)) :
-  Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk)
-  := do
-  let (w1, ok1) ← encode.verify.record_sps_loop w «at» sps true 0#usize
-  if ok1
-  then ok (core.result.Result.Ok (), w1)
-  else
-    let ce ← encode.verify.verr (toStr "safepoint emitted twice")
-    ok (core.result.Result.Err ce, w1)
+@[global_simps, irreducible] def encode.verify.COV_FIELD : Std.U8 := 1#u8
 
 /-- [beamc_core::encode::verify::a64::mark]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -5953,6 +5910,57 @@ def encode.verify.same_masked
   := do
   encode.verify.same_masked_loop text «at» want relocs true 0#usize
 
+/-- [beamc_core::encode::verify::cover_stub_code]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.cover_stub_code_loop.body
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (prims : encode.prim_table.PrimTable) (t : Std.U32) (n : Std.U32)
+  (relocs : Slice encode.Relocation) (w : encode.verify.Walk) (k : Std.U32) :
+  Result (ControlFlow (encode.verify.Walk × Std.U32) encode.verify.Walk)
+  := do
+  if k < n
+  then
+    let i ← lift (UScalar.cast .Usize k)
+    let b ← encode.verify.in_reloc_field relocs i
+    let w1 ←
+      if b
+      then ok w
+      else
+        do
+        let i1 ← t + k
+        let (_, w2) ←
+          encode.verify.cover prog out prims w i1 1#u32 encode.verify.COV_CODE
+        ok w2
+    let k1 ← k + 1#u32
+    ok (cont (w1, k1))
+  else ok (done w)
+
+/-- [beamc_core::encode::verify::cover_stub_code]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.cover_stub_code_loop
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk) (t : Std.U32)
+  (n : Std.U32) (relocs : Slice encode.Relocation) (k : Std.U32) :
+  Result encode.verify.Walk
+  := do
+  loop
+    (fun (w1, k1) => encode.verify.cover_stub_code_loop.body prog out prims t n
+      relocs w1 k1)
+    (w, k)
+
+/-- [beamc_core::encode::verify::cover_stub_code]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[reducible]
+def encode.verify.cover_stub_code
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk) (t : Std.U32)
+  (n : Std.U32) (relocs : Slice encode.Relocation) :
+  Result encode.verify.Walk
+  := do
+  encode.verify.cover_stub_code_loop prog out prims w t n relocs 0#u32
+
 /-- [beamc_core::encode::verify::a64::check_stub]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 def encode.verify.a64.check_stub
@@ -5982,8 +5990,7 @@ def encode.verify.a64.check_stub
       if b
       then
         let i4 ← lift (UScalar.cast .U32 n)
-        let (_, w1) ←
-          encode.verify.cover prog out prims w t i4 encode.verify.COV_CODE
+        let w1 ← encode.verify.cover_stub_code prog out prims w t i4 relocs
         let (r, w2) ←
           encode.verify.claim_stub_relocs prog out prims w1 t relocs false
         let cf ← core.result.Result.Insts.CoreOpsTry.branch r
@@ -6157,85 +6164,100 @@ def encode.verify.check_prim
     let ce ← encode.verify.verr (toStr "primitive descriptor out of range")
     ok (core.result.Result.Err ce, w)
   else
-    if id >= w.prim_rows
-    then
-      let ce ← encode.verify.verr (toStr "primitive ID out of range")
+    let o ← encode.prim_table.PrimTable.local_id prims fi «local»
+    match o with
+    | none =>
+      let ce ← encode.verify.verr (toStr "primitive descriptor out of range")
       ok (core.result.Result.Err ce, w)
-    else
-      let i2 ← w.prim_base + 8#usize
-      let i3 ← lift (UScalar.cast .Usize id)
-      let i4 ← 16#usize * i3
-      let row ← i2 + i4
-      let s := alloc.vec.Vec.deref out.rodata
-      let opcode ← encode.verify.rd32 s row
-      let s1 := alloc.vec.Vec.deref out.rodata
-      let i5 ← row + 4#usize
-      let poff ← encode.verify.rd32 s1 i5
-      let s2 := alloc.vec.Vec.deref out.rodata
-      let i6 ← row + 8#usize
-      let plen ← encode.verify.rd32 s2 i6
-      let i7 ← lift (UScalar.cast .Usize «local»)
-      let po ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice ssa.PrimOp)
-          f.prims i7
-      let (want_op, want) ←
-        encode.serialize_prim po (alloc.vec.Vec.new Std.U8)
-      match opcode with
-      | none =>
-        let ce ← encode.verify.verr (toStr "primitive table truncated")
+    | some want =>
+      if id != want
+      then
+        let ce ←
+          encode.verify.verr (toStr "primitive ID differs from the table")
         ok (core.result.Result.Err ce, w)
-      | some o =>
-        match poff with
-        | none =>
-          let ce ← encode.verify.verr (toStr "primitive table truncated")
+      else
+        if id >= w.prim_rows
+        then
+          let ce ← encode.verify.verr (toStr "primitive ID out of range")
           ok (core.result.Result.Err ce, w)
-        | some po1 =>
-          match plen with
+        else
+          let i2 ← w.prim_base + 8#usize
+          let i3 ← lift (UScalar.cast .Usize id)
+          let i4 ← 16#usize * i3
+          let row ← i2 + i4
+          let s := alloc.vec.Vec.deref out.rodata
+          let opcode ← encode.verify.rd32 s row
+          let s1 := alloc.vec.Vec.deref out.rodata
+          let i5 ← row + 4#usize
+          let poff ← encode.verify.rd32 s1 i5
+          let s2 := alloc.vec.Vec.deref out.rodata
+          let i6 ← row + 8#usize
+          let plen ← encode.verify.rd32 s2 i6
+          let i7 ← lift (UScalar.cast .Usize «local»)
+          let po ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              ssa.PrimOp) f.prims i7
+          let (want_op, want1) ←
+            encode.serialize_prim po (alloc.vec.Vec.new Std.U8)
+          match opcode with
           | none =>
             let ce ← encode.verify.verr (toStr "primitive table truncated")
             ok (core.result.Result.Err ce, w)
-          | some pl =>
-            let i8 ← lift (UScalar.cast .Usize w.prim_rows)
-            let i9 ← 16#usize * i8
-            let i10 ← i2 + i9
-            let i11 ← lift (UScalar.cast .Usize po1)
-            let blob ← i10 + i11
-            if o != want_op
-            then
-              let ce ←
-                encode.verify.verr (toStr "primitive descriptor differs")
+          | some o1 =>
+            match poff with
+            | none =>
+              let ce ← encode.verify.verr (toStr "primitive table truncated")
               ok (core.result.Result.Err ce, w)
-            else
-              let i12 ← lift (UScalar.cast .Usize pl)
-              let i13 := alloc.vec.Vec.len want
-              if i12 != i13
-              then
+            | some po1 =>
+              match plen with
+              | none =>
                 let ce ←
-                  encode.verify.verr (toStr "primitive descriptor differs")
+                  encode.verify.verr (toStr "primitive table truncated")
                 ok (core.result.Result.Err ce, w)
-              else
-                let i14 := alloc.vec.Vec.len want
-                let i15 ← blob + i14
-                let i16 := alloc.vec.Vec.len out.rodata
-                if i15 > i16
+              | some pl =>
+                let i8 ← lift (UScalar.cast .Usize w.prim_rows)
+                let i9 ← 16#usize * i8
+                let i10 ← i2 + i9
+                let i11 ← lift (UScalar.cast .Usize po1)
+                let blob ← i10 + i11
+                if o1 != want_op
                 then
                   let ce ←
                     encode.verify.verr (toStr "primitive descriptor differs")
                   ok (core.result.Result.Err ce, w)
                 else
-                  let same ←
-                    encode.verify.check_prim_loop out.rodata want blob true
-                      0#usize
-                  if same
+                  let i12 ← lift (UScalar.cast .Usize pl)
+                  let i13 := alloc.vec.Vec.len want1
+                  if i12 != i13
                   then
-                    let i17 ← Array.index_usize w.stats 3#usize
-                    let i18 ← i17 + 1#u64
-                    let a ← Array.update w.stats 3#usize i18
-                    ok (core.result.Result.Ok (), { w with stats := a })
-                  else
                     let ce ←
-                      encode.verify.verr (toStr "primitive payload differs")
+                      encode.verify.verr (toStr "primitive descriptor differs")
                     ok (core.result.Result.Err ce, w)
+                  else
+                    let i14 := alloc.vec.Vec.len want1
+                    let i15 ← blob + i14
+                    let i16 := alloc.vec.Vec.len out.rodata
+                    if i15 > i16
+                    then
+                      let ce ←
+                        encode.verify.verr (toStr
+                          "primitive descriptor differs")
+                      ok (core.result.Result.Err ce, w)
+                    else
+                      let same ←
+                        encode.verify.check_prim_loop out.rodata want1 blob
+                          true 0#usize
+                      if same
+                      then
+                        let i17 ← Array.index_usize w.stats 3#usize
+                        let i18 ← i17 + 1#u64
+                        let a ← Array.update w.stats 3#usize i18
+                        ok (core.result.Result.Ok (), { w with stats := a })
+                      else
+                        let ce ←
+                          encode.verify.verr (toStr
+                            "primitive payload differs")
+                        ok (core.result.Result.Err ce, w)
 
 /-- [beamc_core::encode::verify::a64::field_prim]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -6853,39 +6875,15 @@ def encode.verify.a64.check_step
           then
             let b2 ← alloc.vec.Vec.is_empty ex.sps
             if b2
-            then
-              let s2 := alloc.vec.Vec.deref ex.sps
-              let (r, w2) ←
-                encode.verify.record_sps prog out prims w1 «at» s2
-              let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-              match cf with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                let i2 ← n + extra
-                ok (core.result.Result.Ok i2, w2)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r1 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    Std.U32 (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (r1, w2)
+            then let i2 ← n + extra
+                 ok (core.result.Result.Ok i2, w1)
             else
               let ce ←
                 encode.verify.verr (toStr
                   "aarch64: relaxed branch in a call step")
               ok (core.result.Result.Err ce, w1)
-          else
-            let s2 := alloc.vec.Vec.deref ex.sps
-            let (r, w2) ←
-              encode.verify.record_sps prog out prims w1 «at» s2
-            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-            match cf with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              let i2 ← n + extra
-              ok (core.result.Result.Ok i2, w2)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r1 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Std.U32 (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r1, w2)
+          else let i2 ← n + extra
+               ok (core.result.Result.Ok i2, w1)
       else ok (core.result.Result.Err { stage := s, message := s1 }, w1)
   else
     let run_err ← encode.verify.verr (toStr "")
@@ -6905,38 +6903,15 @@ def encode.verify.a64.check_step
         then
           let b1 ← alloc.vec.Vec.is_empty ex.sps
           if b1
-          then
-            let s2 := alloc.vec.Vec.deref ex.sps
-            let (r, w2) ←
-              encode.verify.record_sps prog out prims w1 «at» s2
-            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-            match cf with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              let i2 ← n + extra
-              ok (core.result.Result.Ok i2, w2)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r1 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Std.U32 (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r1, w2)
+          then let i2 ← n + extra
+               ok (core.result.Result.Ok i2, w1)
           else
             let ce ←
               encode.verify.verr (toStr
                 "aarch64: relaxed branch in a call step")
             ok (core.result.Result.Err ce, w1)
-        else
-          let s2 := alloc.vec.Vec.deref ex.sps
-          let (r, w2) ← encode.verify.record_sps prog out prims w1 «at» s2
-          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let i2 ← n + extra
-            ok (core.result.Result.Ok i2, w2)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r1 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Std.U32 (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            ok (r1, w2)
+        else let i2 ← n + extra
+             ok (core.result.Result.Ok i2, w1)
     else ok (core.result.Result.Err { stage := s, message := s1 }, w1)
 
 /-- [beamc_core::encode::verify::a64::prepare_step]:
@@ -7237,10 +7212,10 @@ def encode.verify.reds_cost
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.bind_label
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
-  (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
+  (prims : encode.prim_table.PrimTable) (o : encode.verify.WalkOut)
   (f : mach.PhysMachFunction) (s : encode.verify.Step)
   (c : encode.verify.Cursor) («at» : Std.U32) (outlined : Bool) :
-  Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk)
+  Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.WalkOut)
   := do
   let i ← lift (UScalar.cast .Usize s.first)
   let mo ←
@@ -7248,37 +7223,103 @@ def encode.verify.bind_label
       f.ops i
   let l ← encode.verify.op_label mo
   if l = core.num.U32.MAX
-  then ok (core.result.Result.Ok (), w)
+  then ok (core.result.Result.Ok (), o)
   else
     let i1 ← lift (UScalar.cast .Usize l)
     let i2 ← lift (UScalar.cast .Usize f.num_labels)
     if i1 >= i2
     then
       let ce ← encode.verify.verr (toStr "label bound twice or outlined")
-      ok (core.result.Result.Err ce, w)
+      ok (core.result.Result.Err ce, o)
     else
       let i3 ← lift (UScalar.cast .Usize l)
       let i4 ← c.label_base + i3
       let i5 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          w.labels i4
+          o.labels i4
       if i5 != core.num.U32.MAX
       then
         let ce ← encode.verify.verr (toStr "label bound twice or outlined")
-        ok (core.result.Result.Err ce, w)
+        ok (core.result.Result.Err ce, o)
       else
         if outlined
         then
           let ce ← encode.verify.verr (toStr "label bound twice or outlined")
-          ok (core.result.Result.Err ce, w)
+          ok (core.result.Result.Err ce, o)
         else
           let i6 ← lift (UScalar.cast .Usize l)
           let i7 ← c.label_base + i6
           let (_, index_mut_back) ←
             alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Std.U32) w.labels i7
+              Std.U32) o.labels i7
           let v := index_mut_back «at»
-          ok (core.result.Result.Ok (), { w with labels := v })
+          ok (core.result.Result.Ok (), { o with labels := v })
+
+/-- [beamc_core::encode::verify::record_sps]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.record_sps_loop.body
+  («at» : Std.U32) (sps : Slice (Std.U32 × Std.U32))
+  (o : encode.verify.WalkOut) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (encode.verify.WalkOut × Bool × Std.Usize)
+    (encode.verify.WalkOut × Bool))
+  := do
+  let i := Slice.len sps
+  if k < i
+  then
+    let p ← Slice.index_usize sps k
+    let (sp, _) := p
+    let (_, off) := p
+    let idx ← lift (UScalar.cast .Usize sp)
+    let i1 := alloc.vec.Vec.len o.sp_pcs
+    let (v, ok2) ←
+      if idx >= i1
+      then ok (o.sp_pcs, false)
+      else
+        do
+        let i2 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+            o.sp_pcs idx
+        if i2 != core.num.U32.MAX
+        then ok (o.sp_pcs, false)
+        else
+          let i3 ← «at» + off
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) o.sp_pcs idx
+          let v1 := index_mut_back i3
+          ok (v1, ok1)
+    let k1 ← k + 1#usize
+    ok (cont ({ o with sp_pcs := v }, ok2, k1))
+  else ok (done (o, ok1))
+
+/-- [beamc_core::encode::verify::record_sps]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.record_sps_loop
+  (o : encode.verify.WalkOut) («at» : Std.U32)
+  (sps : Slice (Std.U32 × Std.U32)) (ok1 : Bool) (k : Std.Usize) :
+  Result (encode.verify.WalkOut × Bool)
+  := do
+  loop
+    (fun (o1, ok2, k1) => encode.verify.record_sps_loop.body «at» sps o1 ok2
+      k1)
+    (o, ok1, k)
+
+/-- [beamc_core::encode::verify::record_sps]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.record_sps
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (prims : encode.prim_table.PrimTable) (o : encode.verify.WalkOut)
+  («at» : Std.U32) (sps : Slice (Std.U32 × Std.U32)) :
+  Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.WalkOut)
+  := do
+  let (o1, ok1) ← encode.verify.record_sps_loop o «at» sps true 0#usize
+  if ok1
+  then ok (core.result.Result.Ok (), o1)
+  else
+    let ce ← encode.verify.verr (toStr "safepoint emitted twice")
+    ok (core.result.Result.Err ce, o1)
 
 /-- [beamc_core::encode::verify::sel_u32]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -7681,10 +7722,10 @@ def encode.verify.a64.a64_place
 def encode.verify.a64.a64_step
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (fi : Std.Usize) (s : encode.verify.Step) (c : encode.verify.Cursor)
-  (pre : Option encode.verify.a64.Expect) :
+  (o : encode.verify.WalkOut) (fi : Std.Usize) (s : encode.verify.Step)
+  (c : encode.verify.Cursor) (pre : Option encode.verify.a64.Expect) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk ×
-    encode.verify.Cursor)
+    encode.verify.WalkOut × encode.verify.Cursor)
   := do
   let f ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -7694,7 +7735,7 @@ def encode.verify.a64.a64_step
   then
     let ce ←
       encode.verify.verr (toStr "aarch64: steps do not cover the ops in order")
-    ok (core.result.Result.Err ce, w, c)
+    ok (core.result.Result.Err ce, w, o, c)
   else
     let i1 ← lift (UScalar.cast .Usize s.count)
     let i2 ← c.next_op + i1
@@ -7704,23 +7745,23 @@ def encode.verify.a64.a64_step
     match cf with
     | core.ops.control_flow.ControlFlow.Continue val =>
       let «at» ← encode.verify.sel_u32 val c1.stub c1.cur
-      let (r1, w2) ←
-        encode.verify.bind_label prog out prims w1 f s c1 «at» val
+      let (r1, o1) ←
+        encode.verify.bind_label prog out prims o f s c1 «at» val
       let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
       match cf1 with
       | core.ops.control_flow.ControlFlow.Continue _ =>
         let i3 ← lift (UScalar.cast .U32 fi)
-        let v ← alloc.vec.Vec.push w2.step_at (i3, s.first, «at»)
+        let v ← alloc.vec.Vec.push o1.step_at (i3, s.first, «at»)
         let cost ← encode.verify.reds_cost f s mach.A64_REGS.reds
         if cost != 0#u32
         then
-          let v1 ← alloc.vec.Vec.push w2.reds («at», cost)
+          let v1 ← alloc.vec.Vec.push o1.reds («at», cost)
           match pre with
           | none =>
             let ce ←
               encode.verify.verr (toStr "aarch64: step without expectation")
-            ok (core.result.Result.Err ce,
-              { w2 with reds := v1, step_at := v }, c1)
+            ok (core.result.Result.Err ce, w1,
+              { o1 with reds := v1, step_at := v }, c1)
           | some e =>
             let b ← alloc.vec.Vec.is_empty e.fields
             let b1 ← alloc.vec.Vec.is_empty e.sps
@@ -7728,45 +7769,57 @@ def encode.verify.a64.a64_step
             then
               let ce ←
                 encode.verify.verr (toStr "aarch64: outlined step with fields")
-              ok (core.result.Result.Err ce,
-                { w2 with reds := v1, step_at := v }, c1)
+              ok (core.result.Result.Err ce, w1,
+                { o1 with reds := v1, step_at := v }, c1)
             else
               let r2 ← encode.verify.a64.rule_of s e
               let i4 ← encode.verify.STAT_RULE + r2
-              let i5 ← Array.index_usize w2.stats i4
+              let i5 ← Array.index_usize w1.stats i4
               let i6 ← i5 + 1#u64
-              let a ← Array.update w2.stats i4 i6
+              let a ← Array.update w1.stats i4 i6
               let i7 ← lift (core.convert.num.FromU64Bool.from val)
               let i8 ← encode.verify.STAT_RULE + 15#usize
               let i9 ← Array.index_usize a i8
               let i10 ← i9 + i7
               let a1 ← Array.update a i8 i10
-              let (r3, w3) ←
+              let (r3, w2) ←
                 encode.verify.a64.check_step prog out prims
-                  { w2 with reds := v1, step_at := v, stats := a1 } fi «at» e
+                  { w1 with stats := a1 } fi «at» e
               let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r3
               match cf2 with
               | core.ops.control_flow.ControlFlow.Continue val1 =>
-                let i11 ← c1.stub + val1
-                let new_stub ← encode.verify.sel_u32 val i11 c1.stub
-                let i12 ← c1.cur + val1
-                let new_cur ← encode.verify.sel_u32 val c1.cur i12
-                let i13 ← Array.index_usize w3.stats 0#usize
-                let i14 ← i13 + 1#u64
-                let a2 ← Array.update w3.stats 0#usize i14
-                ok (core.result.Result.Ok (), { w3 with stats := a2 },
-                  { c1 with cur := new_cur, stub := new_stub })
+                let s1 := alloc.vec.Vec.deref e.sps
+                let (r4, o2) ←
+                  encode.verify.record_sps prog out prims
+                    { o1 with reds := v1, step_at := v } «at» s1
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let i11 ← c1.stub + val1
+                  let new_stub ← encode.verify.sel_u32 val i11 c1.stub
+                  let i12 ← c1.cur + val1
+                  let new_cur ← encode.verify.sel_u32 val c1.cur i12
+                  let i13 ← Array.index_usize w2.stats 0#usize
+                  let i14 ← i13 + 1#u64
+                  let a2 ← Array.update w2.stats 0#usize i14
+                  ok (core.result.Result.Ok (), { w2 with stats := a2 }, o2,
+                    { c1 with cur := new_cur, stub := new_stub })
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r5, w2, o2, c1)
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r4 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (r4, w3, c1)
+                ok (r4, w2, { o1 with reds := v1, step_at := v }, c1)
         else
           match pre with
           | none =>
             let ce ←
               encode.verify.verr (toStr "aarch64: step without expectation")
-            ok (core.result.Result.Err ce, { w2 with step_at := v }, c1)
+            ok (core.result.Result.Err ce, w1, { o1 with step_at := v }, c1)
           | some e =>
             let b ← alloc.vec.Vec.is_empty e.fields
             let b1 ← alloc.vec.Vec.is_empty e.sps
@@ -7774,48 +7827,60 @@ def encode.verify.a64.a64_step
             then
               let ce ←
                 encode.verify.verr (toStr "aarch64: outlined step with fields")
-              ok (core.result.Result.Err ce, { w2 with step_at := v }, c1)
+              ok (core.result.Result.Err ce, w1, { o1 with step_at := v }, c1)
             else
               let r2 ← encode.verify.a64.rule_of s e
               let i4 ← encode.verify.STAT_RULE + r2
-              let i5 ← Array.index_usize w2.stats i4
+              let i5 ← Array.index_usize w1.stats i4
               let i6 ← i5 + 1#u64
-              let a ← Array.update w2.stats i4 i6
+              let a ← Array.update w1.stats i4 i6
               let i7 ← lift (core.convert.num.FromU64Bool.from val)
               let i8 ← encode.verify.STAT_RULE + 15#usize
               let i9 ← Array.index_usize a i8
               let i10 ← i9 + i7
               let a1 ← Array.update a i8 i10
-              let (r3, w3) ←
+              let (r3, w2) ←
                 encode.verify.a64.check_step prog out prims
-                  { w2 with step_at := v, stats := a1 } fi «at» e
+                  { w1 with stats := a1 } fi «at» e
               let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r3
               match cf2 with
               | core.ops.control_flow.ControlFlow.Continue val1 =>
-                let i11 ← c1.stub + val1
-                let new_stub ← encode.verify.sel_u32 val i11 c1.stub
-                let i12 ← c1.cur + val1
-                let new_cur ← encode.verify.sel_u32 val c1.cur i12
-                let i13 ← Array.index_usize w3.stats 0#usize
-                let i14 ← i13 + 1#u64
-                let a2 ← Array.update w3.stats 0#usize i14
-                ok (core.result.Result.Ok (), { w3 with stats := a2 },
-                  { c1 with cur := new_cur, stub := new_stub })
+                let s1 := alloc.vec.Vec.deref e.sps
+                let (r4, o2) ←
+                  encode.verify.record_sps prog out prims
+                    { o1 with step_at := v } «at» s1
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let i11 ← c1.stub + val1
+                  let new_stub ← encode.verify.sel_u32 val i11 c1.stub
+                  let i12 ← c1.cur + val1
+                  let new_cur ← encode.verify.sel_u32 val c1.cur i12
+                  let i13 ← Array.index_usize w2.stats 0#usize
+                  let i14 ← i13 + 1#u64
+                  let a2 ← Array.update w2.stats 0#usize i14
+                  ok (core.result.Result.Ok (), { w2 with stats := a2 }, o2,
+                    { c1 with cur := new_cur, stub := new_stub })
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r5 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                  ok (r5, w2, o2, c1)
               | core.ops.control_flow.ControlFlow.Break residual =>
                 let r4 ←
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                ok (r4, w3, c1)
+                ok (r4, w2, { o1 with step_at := v }, c1)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r2 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-        ok (r2, w2, c1)
+        ok (r2, w1, o1, c1)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-      ok (r1, w1, c1)
+      ok (r1, w1, o, c1)
 
 /-- [beamc_core::encode::verify::a64::walk_function]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -7838,10 +7903,11 @@ def encode.verify.a64.walk_function_loop.body
   (prims : encode.prim_table.PrimTable) (fi : Std.Usize)
   (steps : Slice encode.verify.Step)
   (pre : Slice (Option encode.verify.a64.Expect)) (w : encode.verify.Walk)
-  (c : encode.verify.Cursor) (run_ok : Bool) (s : Str) (s1 : String)
-  (k : Std.Usize) :
-  Result (ControlFlow (encode.verify.Walk × encode.verify.Cursor × Bool ×
-    Str × String × Std.Usize) (encode.verify.Walk × encode.verify.Cursor ×
+  (o : encode.verify.WalkOut) (c : encode.verify.Cursor) (run_ok : Bool)
+  (s : Str) (s1 : String) (k : Std.Usize) :
+  Result (ControlFlow (encode.verify.Walk × encode.verify.WalkOut ×
+    encode.verify.Cursor × Bool × Str × String × Std.Usize)
+    (encode.verify.Walk × encode.verify.WalkOut × encode.verify.Cursor ×
     Bool × Str × String))
   := do
   let i1 := Slice.len steps
@@ -7850,8 +7916,8 @@ def encode.verify.a64.walk_function_loop.body
     if run_ok
     then
       let step ← Slice.index_usize steps k
-      let o ← Slice.index_usize pre k
-      let (r, w1, c1) ←
+      let o1 ← Slice.index_usize pre k
+      let (r, w1, o2, c1) ←
         encode.verify.a64.a64_step
           {
             atom_table := v,
@@ -7878,15 +7944,15 @@ def encode.verify.a64.walk_function_loop.body
             reds_sites := v17,
             step_addrs := v18,
             safepoint_rets := v19
-          } prims w fi step c o
+          } prims w o fi step c o1
       let (run_ok1, s2, s3) ←
         match r with
         | core.result.Result.Ok _ => ok (run_ok, s, s1)
         | core.result.Result.Err ce => ok (false, ce.stage, ce.message)
       let k1 ← k + 1#usize
-      ok (cont (w1, c1, run_ok1, s2, s3, k1))
-    else ok (done (w, c, run_ok, s, s1))
-  else ok (done (w, c, run_ok, s, s1))
+      ok (cont (w1, o2, c1, run_ok1, s2, s3, k1))
+    else ok (done (w, o, c, run_ok, s, s1))
+  else ok (done (w, o, c, run_ok, s, s1))
 
 /-- [beamc_core::encode::verify::a64::walk_function]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
@@ -7907,26 +7973,30 @@ def encode.verify.a64.walk_function_loop
   (v18 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
   (v19 : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (fi : Std.Usize) (steps : Slice encode.verify.Step)
+  (o : encode.verify.WalkOut) (fi : Std.Usize)
+  (steps : Slice encode.verify.Step)
   (pre : Slice (Option encode.verify.a64.Expect)) (c : encode.verify.Cursor)
   (run_ok : Bool) (s : Str) (s1 : String) (k : Std.Usize) :
-  Result (encode.verify.Walk × encode.verify.Cursor × Bool × Str × String)
+  Result (encode.verify.Walk × encode.verify.WalkOut × encode.verify.Cursor
+    × Bool × Str × String)
   := do
   loop
-    (fun (w1, c1, run_ok1, s2, s3, k1) =>
+    (fun (w1, o1, c1, run_ok1, s2, s3, k1) =>
       encode.verify.a64.walk_function_loop.body v v1 v2 v3 v4 v5 t v6 v7 v8 v9
-      v10 v11 i v12 v13 v14 v15 v16 v17 v18 v19 prims fi steps pre w1 c1
+      v10 v11 i v12 v13 v14 v15 v16 v17 v18 v19 prims fi steps pre w1 o1 c1
       run_ok1 s2 s3 k1)
-    (w, c, run_ok, s, s1, k)
+    (w, o, c, run_ok, s, s1, k)
 
 /-- [beamc_core::encode::verify::a64::walk_function]:
     Source: 'crates/beamc-core/src/encode/verify/a64.rs' -/
 def encode.verify.a64.walk_function
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (fi : Std.Usize) (steps : Slice encode.verify.Step) (label_base : Std.Usize)
+  (o : encode.verify.WalkOut) (fi : Std.Usize)
+  (steps : Slice encode.verify.Step) (label_base : Std.Usize)
   (pre : Slice (Option encode.verify.a64.Expect)) :
-  Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk)
+  Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk ×
+    encode.verify.WalkOut)
   := do
   let f ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -7934,12 +8004,12 @@ def encode.verify.a64.walk_function
   let cf ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
       encode.CompiledFunc) out.funcs fi
-  let o ← lift (U32.checked_add cf.text_offset cf.text_len)
-  match o with
+  let o1 ← lift (U32.checked_add cf.text_offset cf.text_len)
+  match o1 with
   | none =>
     let ce ←
       encode.verify.verr (toStr "aarch64: function code outside .text")
-    ok (core.result.Result.Err ce, w)
+    ok (core.result.Result.Err ce, w, o)
   | some e =>
     let i ← lift (UScalar.cast .Usize e)
     let i1 := alloc.vec.Vec.len out.text
@@ -7947,7 +8017,7 @@ def encode.verify.a64.walk_function
     then
       let ce ←
         encode.verify.verr (toStr "aarch64: function code outside .text")
-      ok (core.result.Result.Err ce, w)
+      ok (core.result.Result.Err ce, w, o)
     else
       let i2 := Slice.len pre
       let i3 := Slice.len steps
@@ -7956,16 +8026,16 @@ def encode.verify.a64.walk_function
         let ce ←
           encode.verify.verr (toStr
             "aarch64: expectations do not match the steps")
-        ok (core.result.Result.Err ce, w)
+        ok (core.result.Result.Err ce, w, o)
       else
         let run_err ← encode.verify.verr (toStr "")
-        let (w1, c, run_ok, s, s1) ←
+        let (w1, o2, c, run_ok, s, s1) ←
           encode.verify.a64.walk_function_loop prog.atom_table prog.functions
             prog.exports prog.literals prog.on_load prog.records out.target
             out.atom_table out.text out.relocs out.funcs out.rodata out.relro
             out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
             out.pcln out.reflection_atoms out.reds_sites out.step_addrs
-            out.safepoint_rets prims w fi steps pre
+            out.safepoint_rets prims w o fi steps pre
             {
               cur := cf.text_offset,
               stub := 0#u32,
@@ -7988,22 +8058,22 @@ def encode.verify.a64.walk_function
                 let ce ←
                   encode.verify.verr (toStr
                     "aarch64: function bytes not fully explained")
-                ok (core.result.Result.Err ce, w2)
+                ok (core.result.Result.Err ce, w2, o2)
               else
                 if c.cur > e
                 then
                   let ce ←
                     encode.verify.verr (toStr
                       "aarch64: function bytes not fully explained")
-                  ok (core.result.Result.Err ce, w2)
+                  ok (core.result.Result.Err ce, w2, o2)
                 else
                   let v ← alloc.vec.Vec.push w2.tails (c.cur, e)
-                  ok (core.result.Result.Ok (), { w2 with tails := v })
+                  ok (core.result.Result.Ok (), { w2 with tails := v }, o2)
             | core.ops.control_flow.ControlFlow.Break residual =>
               let r1 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r1, w2)
+              ok (r1, w2, o2)
           else
             let i4 := alloc.vec.Vec.len f.ops
             if c.next_op != i4
@@ -8011,18 +8081,18 @@ def encode.verify.a64.walk_function
               let ce ←
                 encode.verify.verr (toStr
                   "aarch64: function bytes not fully explained")
-              ok (core.result.Result.Err ce, w1)
+              ok (core.result.Result.Err ce, w1, o2)
             else
               if c.cur > e
               then
                 let ce ←
                   encode.verify.verr (toStr
                     "aarch64: function bytes not fully explained")
-                ok (core.result.Result.Err ce, w1)
+                ok (core.result.Result.Err ce, w1, o2)
               else
                 let v ← alloc.vec.Vec.push w1.tails (c.cur, e)
-                ok (core.result.Result.Ok (), { w1 with tails := v })
-        else ok (core.result.Result.Err { stage := s, message := s1 }, w1)
+                ok (core.result.Result.Ok (), { w1 with tails := v }, o2)
+        else ok (core.result.Result.Err { stage := s, message := s1 }, w1, o2)
 
 /-- [beamc_core::encode::verify::next_symbol]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -10075,6 +10145,73 @@ def encode.verify.lits.ro_words
     let ce ← encode.verify.verr (toStr "literal area truncated")
     ok (core.result.Result.Err ce)
 
+/-- [beamc_core::encode::verify::lits::reloc_is]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.reloc_is
+  (r : encode.Relocation) («at» : Std.Usize) (symbol : Str) :
+  Result Bool
+  := do
+  let i ← lift (UScalar.cast .Usize r.offset)
+  let b ←
+    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq r.symbol symbol
+  let b1 ←
+    encode.RelocKind.Insts.CoreCmpPartialEqRelocKind.eq r.kind
+      encode.RelocKind.Abs64
+  ok ((((i = «at») && b) && b1) && (r.addend = 0#i64))
+
+/-- [beamc_core::encode::verify::lits::STORAGE_BASE]
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+@[global_simps, irreducible]
+def encode.verify.lits.STORAGE_BASE : Std.Usize := 8#usize
+
+/-- [beamc_core::encode::verify::lits::relro_relocs_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
+def encode.verify.lits.relro_relocs_ok
+  (out : encode.CompiledProgram) (hb : Std.Usize) (packed : Bool) :
+  Result Bool
+  := do
+  let want ← if packed
+               then ok 2#usize
+               else ok 1#usize
+  let i := alloc.vec.Vec.len out.relro_relocs
+  let ok1 ←
+    if i = want
+    then
+      do
+      let s := alloc.vec.Vec.deref out.relro
+      let o ← encode.verify.lits.rd64 s hb
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU64
+        o (some 0#u64)
+    else ok false
+  let ok2 ←
+    if ok1
+    then
+      do
+      let r ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          encode.Relocation) out.relro_relocs 0#usize
+      encode.verify.lits.reloc_is r hb (toStr "beamc_pure_literals")
+    else ok ok1
+  if ok2
+  then
+    if packed
+    then
+      let s := alloc.vec.Vec.deref out.relro
+      let i1 ← hb + encode.verify.lits.STORAGE_BASE
+      let o ← encode.verify.lits.rd64 s i1
+      let b ←
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+          core.cmp.PartialEqU64 o (some 0#u64)
+      if b
+      then
+        let r ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            encode.Relocation) out.relro_relocs 1#usize
+        encode.verify.lits.reloc_is r i1 (toStr "beamc_literal_storage")
+      else ok false
+    else ok ok2
+  else ok ok2
+
 /-- [beamc_core::encode::verify::lits::decode]:
     Source: 'crates/beamc-core/src/encode/verify/lits.rs' -/
 def encode.verify.lits.decode
@@ -10147,11 +10284,20 @@ def encode.verify.lits.decode
                     encode.verify.verr (toStr "literal area header differs")
                   ok (core.result.Result.Err ce)
                 else
-                  ok (core.result.Result.Ok
-                    {
-                      ro := val,
-                      storage := (alloc.vec.Vec.new encode.verify.lits.Word)
-                    })
+                  let b3 ←
+                    encode.verify.lits.relro_relocs_ok out hb (h.size = 32#u32)
+                  if b3
+                  then
+                    ok (core.result.Result.Ok
+                      {
+                        ro := val,
+                        storage := (alloc.vec.Vec.new encode.verify.lits.Word)
+                      })
+                  else
+                    let ce ←
+                      encode.verify.verr (toStr
+                        "literal area relocations differ")
+                    ok (core.result.Result.Err ce)
             else
               if h.size = 32#u32
               then
@@ -10232,8 +10378,18 @@ def encode.verify.lits.decode
                             match cf1 with
                             | core.ops.control_flow.ControlFlow.Continue val1
                               =>
-                              ok (core.result.Result.Ok
-                                { ro := val, storage := val1 })
+                              let b4 ←
+                                encode.verify.lits.relro_relocs_ok out hb
+                                  (h.size = 32#u32)
+                              if b4
+                              then
+                                ok (core.result.Result.Ok
+                                  { ro := val, storage := val1 })
+                              else
+                                let ce ←
+                                  encode.verify.verr (toStr
+                                    "literal area relocations differ")
+                                ok (core.result.Result.Err ce)
                             | core.ops.control_flow.ControlFlow.Break residual
                               =>
                               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -13227,12 +13383,13 @@ def encode.verify.meta.op_safepoint_need
   | mach.MachOp.Jmp _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.Jcc _ _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.DivRem _ => ok (core.num.U32.MAX, false)
-  | mach.MachOp.CallFunc _ safepoint => ok (safepoint, true)
+  | mach.MachOp.CallFunc _ safepoint =>
+    ok (safepoint, safepoint != core.num.U32.MAX)
   | mach.MachOp.CallRt sym safepoint =>
     let b ←
       core.cmp.PartialEq.ne.trait_default
         mach.RtSym.Insts.CoreCmpPartialEqRtSym sym mach.RtSym.BifCmp
-    ok (safepoint, b)
+    ok (safepoint, b && (safepoint != core.num.U32.MAX))
   | mach.MachOp.TailJmpFunc _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.GrowStack _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.FrameEnter _ => ok (core.num.U32.MAX, false)
@@ -13241,7 +13398,8 @@ def encode.verify.meta.op_safepoint_need
   | mach.MachOp.Trap => ok (core.num.U32.MAX, false)
   | mach.MachOp.LeaSym _ _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.PrimDesc _ _ => ok (core.num.U32.MAX, false)
-  | mach.MachOp.CallInd _ safepoint => ok (safepoint, true)
+  | mach.MachOp.CallInd _ safepoint =>
+    ok (safepoint, safepoint != core.num.U32.MAX)
   | mach.MachOp.TailJmpInd _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.LoadIdx _ _ _ _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.Bswap _ _ => ok (core.num.U32.MAX, false)
@@ -14431,6 +14589,163 @@ def encode.verify.meta.push_sp_rows
     ok (sm1, ln1)
   else ok (sm, ln)
 
+/-- [beamc_core::encode::verify::meta::same_roots]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.same_roots_loop.body
+  (a : Slice beamc_core.abi.StackMapRoot) (b : Slice beamc_core.abi.StackMapRoot) (same : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len a
+  if i < i1
+  then
+    let smr ← Slice.index_usize a i
+    let i2 := read_discriminant smr.loc_kind
+    let i3 ← lift (UScalar.cast .U8 i2)
+    let smr1 ← Slice.index_usize b i
+    let i4 := read_discriminant smr1.loc_kind
+    let i5 ← lift (UScalar.cast .U8 i4)
+    let i6 := read_discriminant smr.root_kind
+    let i7 ← lift (UScalar.cast .U8 i6)
+    let i8 := read_discriminant smr1.root_kind
+    let i9 ← lift (UScalar.cast .U8 i8)
+    let i10 ← i + 1#usize
+    ok (cont (((same && (i3 = i5)) && (i7 = i9)) && (smr.reg_or_slot =
+      smr1.reg_or_slot), i10))
+  else ok (done same)
+
+/-- [beamc_core::encode::verify::meta::same_roots]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.same_roots_loop
+  (a : Slice beamc_core.abi.StackMapRoot) (b : Slice beamc_core.abi.StackMapRoot) (same : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => encode.verify.meta.same_roots_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::encode::verify::meta::same_roots]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.same_roots
+  (a : Slice beamc_core.abi.StackMapRoot) (b : Slice beamc_core.abi.StackMapRoot) : Result Bool := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  if i != i1
+  then ok false
+  else encode.verify.meta.same_roots_loop a b true 0#usize
+
+/-- [beamc_core::encode::verify::meta::row_lower_bound]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.row_lower_bound_loop.body
+  (rows : Slice beamc_core.abi.StackMapEntry) (pc : Std.U32) (lo : Std.Usize)
+  (hi : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if lo < hi
+  then
+    let i ← hi - lo
+    let i1 ← i / 2#usize
+    let mid ← lo + i1
+    let sme ← Slice.index_usize rows mid
+    if sme.pc_offset < pc
+    then let lo1 ← mid + 1#usize
+         ok (cont (lo1, hi))
+    else ok (cont (lo, mid))
+  else ok (done lo)
+
+/-- [beamc_core::encode::verify::meta::row_lower_bound]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.row_lower_bound_loop
+  (rows : Slice beamc_core.abi.StackMapEntry) (pc : Std.U32) (lo : Std.Usize)
+  (hi : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (lo1, hi1) => encode.verify.meta.row_lower_bound_loop.body rows pc lo1
+      hi1)
+    (lo, hi)
+
+/-- [beamc_core::encode::verify::meta::row_lower_bound]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.row_lower_bound
+  (rows : Slice beamc_core.abi.StackMapEntry) (pc : Std.U32) : Result Std.Usize := do
+  let hi := Slice.len rows
+  encode.verify.meta.row_lower_bound_loop rows pc 0#usize hi
+
+/-- [beamc_core::encode::verify::meta::row_at_is]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.row_at_is
+  (rows : Slice beamc_core.abi.StackMapEntry) (pc : Std.U32) (frame : Std.U16)
+  (roots : Slice beamc_core.abi.StackMapRoot) :
+  Result Bool
+  := do
+  let k ← encode.verify.meta.row_lower_bound rows pc
+  let i := Slice.len rows
+  if k < i
+  then
+    let s ← Slice.index_usize rows k
+    let s1 := alloc.vec.Vec.deref s.roots
+    let b ← encode.verify.meta.same_roots s1 roots
+    ok (((s.pc_offset = pc) && (s.frame_size = frame)) && b)
+  else ok false
+
+/-- [beamc_core::encode::verify::meta::kept_rows_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.kept_rows_ok_loop.body
+  (rows : Slice beamc_core.abi.StackMapEntry) (f : mach.PhysMachFunction)
+  (sp_pcs : Slice Std.U32) (sp_base : Std.Usize) (any : Slice Bool)
+  (needed : Slice Bool) (ok1 : Bool) (si : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len f.safepoints
+  if si < i
+  then
+    let i1 ← sp_base + si
+    let pc ← Slice.index_usize sp_pcs i1
+    let b ← Slice.index_usize any si
+    let b1 ← Slice.index_usize needed si
+    let i2 ← lift (UScalar.cast .U16 f.frame_size)
+    let ms ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach.MachSafepoint) f.safepoints si
+    let s := alloc.vec.Vec.deref ms.roots
+    let row_ok ← encode.verify.meta.row_at_is rows pc i2 s
+    let si1 ← si + 1#usize
+    ok (cont (ok1 && ((¬ ((¬ b) || b1)) || row_ok), si1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::kept_rows_ok]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.kept_rows_ok_loop
+  (rows : Slice beamc_core.abi.StackMapEntry) (f : mach.PhysMachFunction)
+  (sp_pcs : Slice Std.U32) (sp_base : Std.Usize) (any : Slice Bool)
+  (needed : Slice Bool) (ok1 : Bool) (si : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, si1) => encode.verify.meta.kept_rows_ok_loop.body rows f sp_pcs
+      sp_base any needed ok2 si1)
+    (ok1, si)
+
+/-- [beamc_core::encode::verify::meta::kept_rows_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[reducible]
+def encode.verify.meta.kept_rows_ok
+  (rows : Slice beamc_core.abi.StackMapEntry) (f : mach.PhysMachFunction)
+  (sp_pcs : Slice Std.U32) (sp_base : Std.Usize) (any : Slice Bool)
+  (needed : Slice Bool) :
+  Result Bool
+  := do
+  encode.verify.meta.kept_rows_ok_loop rows f sp_pcs sp_base any needed true
+    0#usize
+
 /-- [beamc_core::encode::verify::meta::expect_rows]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
@@ -14553,57 +14868,35 @@ def encode.verify.meta.expect_rows
           let s := alloc.vec.Vec.deref f.ops
           let i1 := alloc.vec.Vec.len f.safepoints
           let (any, needed) ← encode.verify.meta.safepoint_refs s i1
+          let s1 := alloc.vec.Vec.deref out.stack_maps
+          let s2 := alloc.vec.Vec.deref any
+          let s3 := alloc.vec.Vec.deref needed
+          let rows_ok ←
+            encode.verify.meta.kept_rows_ok s1 f sp_pcs sp_base s2 s3
           let (sm1, ln2, ok1) ←
             encode.verify.meta.expect_rows_loop sp_pcs sp_base sm ln1
               f.id f.mod_atom f.fun_atom f.arity f.nparams f.nrets f.frame_size
               f.saved_csr_mask f.num_labels f.ops f.jump_tables f.safepoints
               f.regalloc f.regalloc_source f.prims any needed true 0#usize
           if ok1
-          then ok (core.result.Result.Ok (), sm1, ln2)
+          then
+            if rows_ok
+            then ok (core.result.Result.Ok (), sm1, ln2)
+            else
+              let ce ←
+                encode.verify.verr (toStr
+                  "StackMap row at a safepoint\'s pc differs")
+              ok (core.result.Result.Err ce, sm1, ln2)
           else
             let ce ← encode.verify.verr (toStr "safepoint without a call")
             ok (core.result.Result.Err ce, sm1, ln2)
-
-/-- [beamc_core::encode::verify::meta::has_row_at]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
-@[rust_loop_body]
-def encode.verify.meta.has_row_at_loop.body
-  (v : alloc.vec.Vec beamc_core.abi.StackMapEntry) (pc : Std.U32) (lo : Std.Usize)
-  (hi : Std.Usize) :
-  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
-  := do
-  if lo < hi
-  then
-    let i ← hi - lo
-    let i1 ← i / 2#usize
-    let mid ← lo + i1
-    let sme ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        beamc_core.abi.StackMapEntry) v mid
-    if sme.pc_offset < pc
-    then let lo1 ← mid + 1#usize
-         ok (cont (lo1, hi))
-    else ok (cont (lo, mid))
-  else ok (done lo)
-
-/-- [beamc_core::encode::verify::meta::has_row_at]: loop 0:
-    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
-@[rust_loop]
-def encode.verify.meta.has_row_at_loop
-  (v : alloc.vec.Vec beamc_core.abi.StackMapEntry) (pc : Std.U32) (lo : Std.Usize)
-  (hi : Std.Usize) :
-  Result Std.Usize
-  := do
-  loop
-    (fun (lo1, hi1) => encode.verify.meta.has_row_at_loop.body v pc lo1 hi1)
-    (lo, hi)
 
 /-- [beamc_core::encode::verify::meta::has_row_at]:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 def encode.verify.meta.has_row_at
   (out : encode.CompiledProgram) (pc : Std.U32) : Result Bool := do
-  let hi := alloc.vec.Vec.len out.stack_maps
-  let lo ← encode.verify.meta.has_row_at_loop out.stack_maps pc 0#usize hi
+  let s := alloc.vec.Vec.deref out.stack_maps
+  let lo ← encode.verify.meta.row_lower_bound s pc
   let i := alloc.vec.Vec.len out.stack_maps
   if lo < i
   then
@@ -14612,6 +14905,163 @@ def encode.verify.meta.has_row_at
         beamc_core.abi.StackMapEntry) out.stack_maps lo
     ok (sme.pc_offset = pc)
   else ok false
+
+/-- [beamc_core::encode::verify::meta::is_xret_sym]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.is_xret_sym
+  (out : encode.CompiledProgram) (i : Std.Usize) : Result Bool := do
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+      encode.DefinedSymbol) out.symbols i
+  let b ←
+    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name beamc_core.abi.SYM_XRET
+  if b
+  then
+    encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
+      encode.SymSection.Text
+  else ok false
+
+/-- [beamc_core::encode::verify::meta::xret_text_offset]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.xret_text_offset_loop.body
+  (out : encode.CompiledProgram) (found : Option Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((Option Std.U32) × Std.Usize) (Option Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len out.symbols
+  if i < i1
+  then
+    let b := core.option.Option.is_none found
+    let found1 ←
+      if b
+      then
+        do
+        let b1 ← encode.verify.meta.is_xret_sym out i
+        if b1
+        then
+          let ds ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              encode.DefinedSymbol) out.symbols i
+          ok (some ds.offset)
+        else ok found
+      else ok found
+    let i2 ← i + 1#usize
+    ok (cont (found1, i2))
+  else ok (done found)
+
+/-- [beamc_core::encode::verify::meta::xret_text_offset]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.xret_text_offset_loop
+  (out : encode.CompiledProgram) (found : Option Std.U32) (i : Std.Usize) :
+  Result (Option Std.U32)
+  := do
+  loop
+    (fun (found1, i1) => encode.verify.meta.xret_text_offset_loop.body out
+      found1 i1)
+    (found, i)
+
+/-- [beamc_core::encode::verify::meta::xret_text_offset]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[reducible]
+def encode.verify.meta.xret_text_offset
+  (out : encode.CompiledProgram) : Result (Option Std.U32) := do
+  encode.verify.meta.xret_text_offset_loop out none 0#usize
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.entry_points_ok_loop0.body
+  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize) (x : Std.U32)
+  (entry : alloc.vec.Vec Bool) (ok1 : Bool) (fi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize)
+    ((alloc.vec.Vec Bool) × Bool))
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let cf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.CompiledFunc) v fi
+    let i1 ← lift (UScalar.cast .Usize cf.xentry)
+    let i2 ← lift (UScalar.cast .Usize cf.xentry)
+    let idx ← encode.verify.meta.sel_usize (i1 <= n) i2 n
+    let cur ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) entry
+        idx
+    let i3 ← lift (UScalar.cast .Usize cf.xentry)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+        entry idx
+    let fi1 ← fi + 1#usize
+    let entry1 := index_mut_back (cur || (i3 <= n))
+    ok (cont (entry1, ok1 && (cf.xentry != x), fi1))
+  else ok (done (entry, ok1))
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.entry_points_ok_loop0
+  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize)
+  (entry : alloc.vec.Vec Bool) (x : Std.U32) (ok1 : Bool) (fi : Std.Usize) :
+  Result ((alloc.vec.Vec Bool) × Bool)
+  := do
+  loop
+    (fun (entry1, ok2, fi1) => encode.verify.meta.entry_points_ok_loop0.body v
+      n x entry1 ok2 fi1)
+    (entry, ok1, fi)
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.entry_points_ok_loop1.body
+  (sp_pcs : Slice Std.U32) (n : Std.Usize) (entry : alloc.vec.Vec Bool)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len sp_pcs
+  if k < i
+  then
+    let i1 ← Slice.index_usize sp_pcs k
+    let pc ← lift (UScalar.cast .Usize i1)
+    let idx ← encode.verify.meta.sel_usize (pc <= n) pc n
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) entry
+        idx
+    let k1 ← k + 1#usize
+    ok (cont (ok1 && ((pc <= n) && (¬ b)), k1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.entry_points_ok_loop1
+  (sp_pcs : Slice Std.U32) (n : Std.Usize) (entry : alloc.vec.Vec Bool)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => encode.verify.meta.entry_points_ok_loop1.body sp_pcs n
+      entry ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.entry_points_ok
+  (out : encode.CompiledProgram) (sp_pcs : Slice Std.U32) : Result Bool := do
+  let n := alloc.vec.Vec.len out.text
+  let i ← n + 1#usize
+  let entry ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i false
+  let o ← encode.verify.meta.xret_text_offset out
+  let (has, x) ←
+    match o with
+    | none => ok (false, 0#u32)
+    | some x1 => ok (true, x1)
+  let (entry1, ok1) ←
+    encode.verify.meta.entry_points_ok_loop0 out.funcs n entry x (has && (x !=
+      0#u32)) 0#usize
+  encode.verify.meta.entry_points_ok_loop1 sp_pcs n entry1 ok1 0#usize
 
 /-- [beamc_core::encode::verify::meta::safepoint_rows]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -14681,10 +15131,14 @@ def encode.verify.meta.safepoint_rows_loop0.body
     let i1 := alloc.vec.Vec.len f.safepoints
     let (any, needed) ← encode.verify.meta.safepoint_refs s i1
     let i2 := alloc.vec.Vec.len f.safepoints
-    let row := alloc.vec.Vec.with_capacity (Std.U32 × Bool) i2
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) needed
+        i2
+    let i3 := alloc.vec.Vec.len f.safepoints
+    let row := alloc.vec.Vec.with_capacity (Std.U32 × Bool) i3
     let (clash1, row1) ←
-      encode.verify.meta.safepoint_rows_loop0_loop0 out sp_pcs sp_bases clash
-        fi f.safepoints any needed row 0#usize
+      encode.verify.meta.safepoint_rows_loop0_loop0 out sp_pcs sp_bases (clash
+        || b) fi f.safepoints any needed row 0#usize
     let rows1 ← alloc.vec.Vec.push rows row1
     let fi1 ← fi + 1#usize
     ok (cont (rows1, clash1, fi1))
@@ -14722,9 +15176,750 @@ def encode.verify.meta.safepoint_rows
   then
     let ce ←
       encode.verify.verr (toStr
-        "a safepoint without a StackMap row returns where another has one")
+        "a safepoint without a StackMap row returns where another has one, or a call needing a row names no safepoint")
     ok (core.result.Result.Err ce)
-  else ok (core.result.Result.Ok rows1)
+  else
+    let b ← encode.verify.meta.entry_points_ok out sp_pcs
+    if b
+    then ok (core.result.Result.Ok rows1)
+    else
+      let ce ←
+        encode.verify.verr (toStr
+          "a safepoint returns to an x-entry, or beamc_xret is missing, at 0 or an x-entry")
+      ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::x86_64::encode_xret]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_xret_loop.body
+  (p : encode.x86_64.Prog) :
+  Result (ControlFlow encode.x86_64.Prog ((alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.FuncFixup) ×
+    (alloc.vec.Vec (Std.U32 × mach.SymRef)) × (alloc.vec.Vec
+    encode.prim_table.PrimFixup)))
+  := do
+  let i := alloc.vec.Vec.len p.e.buf
+  let i1 ← i % 16#usize
+  if i1 != 0#usize
+  then
+    let v ← alloc.vec.Vec.push p.e.buf 204#u8
+    ok (cont { p with e := { buf := v } })
+  else
+    ok (done (p.e.buf, p.relocs, p.func_fixups, p.sym_fixups, p.prim_fixups))
+
+/-- [beamc_core::encode::x86_64::encode_xret]: loop 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_xret_loop
+  (p : encode.x86_64.Prog) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.Relocation) ×
+    (alloc.vec.Vec encode.FuncFixup) × (alloc.vec.Vec (Std.U32 ×
+    mach.SymRef)) × (alloc.vec.Vec encode.prim_table.PrimFixup))
+  := do
+  loop
+    (fun p1 => encode.x86_64.encode_xret_loop.body p1)
+    p
+
+/-- [beamc_core::encode::x86_64::encode_xret]:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+def encode.x86_64.encode_xret
+  (p : encode.x86_64.Prog) :
+  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
+  := do
+  let (v, v1, v2, v3, v4) ← encode.x86_64.encode_xret_loop p
+  let i := alloc.vec.Vec.len v
+  let start ← lift (UScalar.cast .U32 i)
+  let xe ←
+    encode.x86_64.X86Emitter.load { buf := v } encode.x86_64.RAX
+      encode.x86_64.R15 beamc_core.abi.CTX_OFF_X_REGS
+  let xe1 ← encode.x86_64.X86Emitter.ret xe
+  let i1 := alloc.vec.Vec.len xe1.buf
+  let i2 ← lift (UScalar.cast .U32 i1)
+  let i3 ← i2 - start
+  ok ((start, i3),
+    {
+      e := xe1,
+      relocs := v1,
+      func_fixups := v2,
+      sym_fixups := v3,
+      prim_fixups := v4
+    })
+
+/-- [beamc_core::encode::x86_64::encode_xentry]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_xentry_loop0.body
+  (n : Std.Usize) (nreg : Std.Usize) (xe : encode.x86_64.X86Emitter)
+  (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    (encode.x86_64.X86Emitter × Std.Usize))
+  := do
+  if i < n
+  then
+    if i < nreg
+    then
+      let i1 ← Array.index_usize encode.X86_ARGS i
+      let i2 ← lift (UScalar.hcast .I32 i)
+      let i3 ← 8#i32 * i2
+      let i4 ← beamc_core.abi.CTX_OFF_X_REGS + i3
+      let xe1 ← encode.x86_64.X86Emitter.load xe i1 encode.x86_64.R15 i4
+      let i5 ← i + 1#usize
+      ok (cont (xe1, i5))
+    else ok (done (xe, i))
+  else ok (done (xe, i))
+
+/-- [beamc_core::encode::x86_64::encode_xentry]: loop 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_xentry_loop0
+  (xe : encode.x86_64.X86Emitter) (n : Std.Usize) (nreg : Std.Usize)
+  (i : Std.Usize) :
+  Result (encode.x86_64.X86Emitter × Std.Usize)
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_xentry_loop0.body n nreg xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_xentry]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_xentry_loop1.body
+  (n : Std.Usize) (nreg : Std.Usize) (xe : encode.x86_64.X86Emitter)
+  (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    encode.x86_64.X86Emitter)
+  := do
+  if i < n
+  then
+    let xe1 ←
+      if i < beamc_core.abi.CTX_X_REG_COUNT
+      then
+        do
+        let i1 ← lift (UScalar.hcast .I32 i)
+        let i2 ← 8#i32 * i1
+        let i3 ← beamc_core.abi.CTX_OFF_X_REGS + i2
+        encode.x86_64.X86Emitter.load xe encode.x86_64.R10 encode.x86_64.R15 i3
+      else
+        do
+        let i1 ← beamc_core.abi.CTX_OFF_X_EXTRA
+        let xe2 ←
+          encode.x86_64.X86Emitter.load xe encode.x86_64.R11 encode.x86_64.R15
+            i1
+        let i2 ← i - beamc_core.abi.CTX_X_REG_COUNT
+        let i3 ← lift (UScalar.hcast .I32 i2)
+        let i4 ← 8#i32 * i3
+        encode.x86_64.X86Emitter.load xe2 encode.x86_64.R10 encode.x86_64.R11
+          i4
+    let j ← i - nreg
+    let xe2 ←
+      if j < beamc_core.abi.CTX_X_REG_COUNT
+      then
+        do
+        let i1 ← lift (UScalar.hcast .I32 j)
+        let i2 ← 8#i32 * i1
+        let i3 ← beamc_core.abi.CTX_OFF_X_REGS + i2
+        encode.x86_64.X86Emitter.store xe1 encode.x86_64.R10 encode.x86_64.R15
+          i3
+      else
+        do
+        let i1 ← beamc_core.abi.CTX_OFF_X_EXTRA
+        let xe3 ←
+          encode.x86_64.X86Emitter.load xe1 encode.x86_64.R11 encode.x86_64.R15
+            i1
+        let i2 ← j - beamc_core.abi.CTX_X_REG_COUNT
+        let i3 ← lift (UScalar.hcast .I32 i2)
+        let i4 ← 8#i32 * i3
+        encode.x86_64.X86Emitter.store xe3 encode.x86_64.R10 encode.x86_64.R11
+          i4
+    let i1 ← i + 1#usize
+    ok (cont (xe2, i1))
+  else ok (done xe)
+
+/-- [beamc_core::encode::x86_64::encode_xentry]: loop 1:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_xentry_loop1
+  (xe : encode.x86_64.X86Emitter) (n : Std.Usize) (nreg : Std.Usize)
+  (i : Std.Usize) :
+  Result encode.x86_64.X86Emitter
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_xentry_loop1.body n nreg xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_xentry]:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+def encode.x86_64.encode_xentry
+  (p : encode.x86_64.Prog) (fi : Std.Usize) (f : mach.PhysMachFunction) :
+  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
+  := do
+  let i := alloc.vec.Vec.len p.e.buf
+  let start ← lift (UScalar.cast .U32 i)
+  let n ← lift (UScalar.cast .Usize f.nparams)
+  let s ← lift (Array.to_slice encode.X86_ARGS)
+  let nreg := Slice.len s
+  let (xe, i1) ← encode.x86_64.encode_xentry_loop0 p.e n nreg 0#usize
+  let xe1 ← encode.x86_64.encode_xentry_loop1 xe n nreg i1
+  let (pos, xe2) ← encode.x86_64.X86Emitter.jmp32 xe1
+  let i2 ← lift (UScalar.cast .U32 pos)
+  let i3 ← lift (UScalar.cast .U32 fi)
+  let v ←
+    alloc.vec.Vec.push p.func_fixups ({ pos := i2, func := i3 } :
+      encode.FuncFixup)
+  let i4 := alloc.vec.Vec.len xe2.buf
+  let i5 ← lift (UScalar.cast .U32 i4)
+  let i6 ← i5 - start
+  ok ((start, i6), { p with e := xe2, func_fixups := v })
+
+/-- [beamc_core::encode::x86_64::R12]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.R12 : Std.U8 := 12#u8
+
+/-- [beamc_core::encode::x86_64::R9]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.R9 : Std.U8 := 9#u8
+
+/-- [beamc_core::encode::x86_64::R8]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.R8 : Std.U8 := 8#u8
+
+/-- [beamc_core::encode::x86_64::RBP]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.RBP : Std.U8 := 5#u8
+
+/-- [beamc_core::encode::x86_64::RBX]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.RBX : Std.U8 := 3#u8
+
+/-- [beamc_core::encode::x86_64::RCX]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.RCX : Std.U8 := 1#u8
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop0.body
+  (p : encode.x86_64.Prog) :
+  Result (ControlFlow encode.x86_64.Prog ((alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.FuncFixup) ×
+    (alloc.vec.Vec (Std.U32 × mach.SymRef)) × (alloc.vec.Vec
+    encode.prim_table.PrimFixup)))
+  := do
+  let i := alloc.vec.Vec.len p.e.buf
+  let i1 ← i % 16#usize
+  if i1 != 0#usize
+  then
+    let v ← alloc.vec.Vec.push p.e.buf 204#u8
+    ok (cont { p with e := { buf := v } })
+  else
+    ok (done (p.e.buf, p.relocs, p.func_fixups, p.sym_fixups, p.prim_fixups))
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop0
+  (p : encode.x86_64.Prog) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.Relocation) ×
+    (alloc.vec.Vec encode.FuncFixup) × (alloc.vec.Vec (Std.U32 ×
+    mach.SymRef)) × (alloc.vec.Vec encode.prim_table.PrimFixup))
+  := do
+  loop
+    (fun p1 => encode.x86_64.encode_wrapper_loop0.body p1)
+    p
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop1.body
+  (saved : Array Std.U8 6#usize) (xe : encode.x86_64.X86Emitter)
+  (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    encode.x86_64.X86Emitter)
+  := do
+  let s ← lift (Array.to_slice saved)
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let i2 ← Array.index_usize saved i
+    let xe1 ← encode.x86_64.X86Emitter.push_reg xe i2
+    let i3 ← i + 1#usize
+    ok (cont (xe1, i3))
+  else ok (done xe)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 1:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop1
+  (xe : encode.x86_64.X86Emitter) (saved : Array Std.U8 6#usize)
+  (i : Std.Usize) :
+  Result encode.x86_64.X86Emitter
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop1.body saved xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop2.body
+  (f : mach.PhysMachFunction) (c_args : Array Std.U8 5#usize)
+  (xe : encode.x86_64.X86Emitter) (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    (encode.x86_64.X86Emitter × Std.U32))
+  := do
+  let i1 ← lift (UScalar.cast .Usize f.nparams)
+  if i < i1
+  then
+    let i2 ← Array.index_usize encode.X86_ARGS i
+    let i3 ← Array.index_usize c_args i
+    let xe1 ← encode.x86_64.X86Emitter.mov_rr xe i2 i3
+    let i4 ← i + 1#usize
+    ok (cont (xe1, i4))
+  else ok (done (xe, f.nrets))
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 2:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop2
+  (xe : encode.x86_64.X86Emitter) (f : mach.PhysMachFunction) (i : Std.Usize)
+  (c_args : Array Std.U8 5#usize) :
+  Result (encode.x86_64.X86Emitter × Std.U32)
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop2.body f c_args xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 3:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop3.body
+  (i : Std.U32) (xe : encode.x86_64.X86Emitter) (i1 : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    encode.x86_64.X86Emitter)
+  := do
+  let i2 ← lift (UScalar.cast .Usize i)
+  if i1 < i2
+  then
+    let i3 ← Array.index_usize mach.X86_RETS i1
+    let i4 ← lift (UScalar.hcast .I32 i1)
+    let i5 ← 8#i32 * i4
+    let i6 ← beamc_core.abi.CTX_OFF_X_REGS + i5
+    let xe1 ← encode.x86_64.X86Emitter.store xe i3 encode.x86_64.R15 i6
+    let i7 ← i1 + 1#usize
+    ok (cont (xe1, i7))
+  else ok (done xe)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 3:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop3
+  (xe : encode.x86_64.X86Emitter) (i : Std.U32) (i1 : Std.Usize) :
+  Result encode.x86_64.X86Emitter
+  := do
+  loop
+    (fun (xe1, i2) => encode.x86_64.encode_wrapper_loop3.body i xe1 i2)
+    (xe, i1)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 4:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop4.body
+  (saved : Array Std.U8 6#usize) (xe : encode.x86_64.X86Emitter)
+  (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    encode.x86_64.X86Emitter)
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let i2 ← Array.index_usize saved i1
+    let xe1 ← encode.x86_64.X86Emitter.pop_reg xe i2
+    ok (cont (xe1, i1))
+  else ok (done xe)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 4:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop4
+  (xe : encode.x86_64.X86Emitter) (saved : Array Std.U8 6#usize)
+  (i : Std.Usize) :
+  Result encode.x86_64.X86Emitter
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop4.body saved xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+def encode.x86_64.encode_wrapper
+  (p : encode.x86_64.Prog) (fi : Std.Usize) (f : mach.PhysMachFunction) :
+  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
+  := do
+  let (v, v1, v2, v3, v4) ← encode.x86_64.encode_wrapper_loop0 p
+  let i := alloc.vec.Vec.len v
+  let start ← lift (UScalar.cast .U32 i)
+  let xe ←
+    encode.x86_64.encode_wrapper_loop1 { buf := v }
+      (Array.make 6#usize [
+        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
+        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
+        ]) 0#usize
+  let xe1 ←
+    encode.x86_64.X86Emitter.alu_ri xe mach.AluOp.Sub encode.x86_64.RSP 8#i32
+  let xe2 ←
+    encode.x86_64.X86Emitter.mov_rr xe1 encode.x86_64.R15 encode.x86_64.RDI
+  let xe3 ←
+    encode.x86_64.X86Emitter.load xe2 encode.x86_64.R14 encode.x86_64.R15
+      encode.CTX_OFF_REDS_LEFT
+  let xe4 ←
+    encode.x86_64.X86Emitter.load xe3 encode.x86_64.R13 encode.x86_64.R15
+      encode.CTX_OFF_HEAP_TOP
+  let (xe5, i1) ←
+    encode.x86_64.encode_wrapper_loop2 xe4 f 0#usize
+      (Array.make 5#usize [
+        encode.x86_64.RSI, encode.x86_64.RDX, encode.x86_64.RCX,
+        encode.x86_64.R8, encode.x86_64.R9
+        ])
+  let (pos, xe6) ← encode.x86_64.X86Emitter.call32 xe5
+  let i2 ← lift (UScalar.cast .U32 pos)
+  let i3 ← lift (UScalar.cast .U32 fi)
+  let v5 ←
+    alloc.vec.Vec.push v2 ({ pos := i2, func := i3 } : encode.FuncFixup)
+  let xe7 ← encode.x86_64.encode_wrapper_loop3 xe6 i1 1#usize
+  let xe8 ←
+    encode.x86_64.X86Emitter.store xe7 encode.x86_64.R14 encode.x86_64.R15
+      encode.CTX_OFF_REDS_LEFT
+  let xe9 ←
+    encode.x86_64.X86Emitter.store xe8 encode.x86_64.R13 encode.x86_64.R15
+      encode.CTX_OFF_HEAP_TOP
+  let xe10 ←
+    encode.x86_64.X86Emitter.alu_ri xe9 mach.AluOp.Add encode.x86_64.RSP 8#i32
+  let s ←
+    lift (Array.to_slice
+      (Array.make 6#usize [
+        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
+        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
+        ]))
+  let i4 := Slice.len s
+  let xe11 ←
+    encode.x86_64.encode_wrapper_loop4 xe10
+      (Array.make 6#usize [
+        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
+        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
+        ]) i4
+  let xe12 ← encode.x86_64.X86Emitter.ret xe11
+  let i5 := alloc.vec.Vec.len xe12.buf
+  let i6 ← lift (UScalar.cast .U32 i5)
+  let i7 ← i6 - start
+  ok ((start, i7),
+    {
+      e := xe12,
+      relocs := v1,
+      func_fixups := v5,
+      sym_fixups := v3,
+      prim_fixups := v4
+    })
+
+/-- [beamc_core::encode::x86_64::expected_entry]:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+def encode.x86_64.expected_entry
+  (fi : Std.Usize) (f : mach.PhysMachFunction) (kind : Std.U8) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.FuncFixup))
+  := do
+  let xe ← encode.x86_64.X86Emitter.new
+  if kind = 0#u8
+  then
+    let (_, p) ←
+      encode.x86_64.encode_wrapper
+        {
+          e := xe,
+          relocs := (alloc.vec.Vec.new encode.Relocation),
+          func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
+          sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
+          prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
+        } fi f
+    ok (p.e.buf, p.func_fixups)
+  else
+    if kind = 1#u8
+    then
+      let (_, p) ←
+        encode.x86_64.encode_xentry
+          {
+            e := xe,
+            relocs := (alloc.vec.Vec.new encode.Relocation),
+            func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
+            sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
+            prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
+          } fi f
+      ok (p.e.buf, p.func_fixups)
+    else
+      let (_, p) ←
+        encode.x86_64.encode_xret
+          {
+            e := xe,
+            relocs := (alloc.vec.Vec.new encode.Relocation),
+            func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
+            sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
+            prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
+          }
+      ok (p.e.buf, p.func_fixups)
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.layout_ranges_loop0.body
+  (v : alloc.vec.Vec encode.CompiledFunc)
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let cf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.CompiledFunc) v i
+    let r1 ← alloc.vec.Vec.push r (cf.text_offset, cf.text_len)
+    let i2 ← i + 1#usize
+    ok (cont (r1, i2))
+  else ok (done r)
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.layout_ranges_loop0
+  (v : alloc.vec.Vec encode.CompiledFunc)
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (i : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (r1, i1) => encode.verify.meta.layout_ranges_loop0.body v r1 i1)
+    (r, i)
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.layout_ranges_loop1.body
+  (v : alloc.vec.Vec mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec encode.CompiledFunc) (is_a64 : Bool)
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (ok1 : Bool) (fi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Bool ×
+    Std.Usize) ((alloc.vec.Vec (Std.U32 × Std.U32)) × Bool))
+  := do
+  let i := alloc.vec.Vec.len v1
+  if fi < i
+  then
+    if ok1
+    then
+      let cf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          encode.CompiledFunc) v1 fi
+      let (r1, ok2) ←
+        if cf.xentry != 0#u32
+        then
+          do
+          let len ←
+            if is_a64
+            then
+              do
+              let pmf ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  mach.PhysMachFunction) v fi
+              let (v2, _) ← encode.aarch64.expected_entry fi pmf 1#u8
+              ok (alloc.vec.Vec.len v2)
+            else
+              do
+              let pmf ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  mach.PhysMachFunction) v fi
+              let (v2, _) ← encode.x86_64.expected_entry fi pmf 1#u8
+              ok (alloc.vec.Vec.len v2)
+          let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+          if len > i1
+          then ok (r, false)
+          else
+            let i2 ← lift (UScalar.cast .U32 len)
+            let r2 ← alloc.vec.Vec.push r (cf.xentry, i2)
+            ok (r2, ok1)
+        else ok (r, ok1)
+      let fi1 ← fi + 1#usize
+      ok (cont (r1, ok2, fi1))
+    else ok (done (r, ok1))
+  else ok (done (r, ok1))
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.layout_ranges_loop1
+  (v : alloc.vec.Vec mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec encode.CompiledFunc)
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (is_a64 : Bool) (ok1 : Bool)
+  (fi : Std.Usize) :
+  Result ((alloc.vec.Vec (Std.U32 × Std.U32)) × Bool)
+  := do
+  loop
+    (fun (r1, ok2, fi1) => encode.verify.meta.layout_ranges_loop1.body v v1
+      is_a64 r1 ok2 fi1)
+    (r, ok1, fi)
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.layout_ranges
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (entries : encode.verify.Entries) :
+  Result (Option (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len out.funcs
+  let i1 ← 2#usize * i
+  let i2 ← i1 + 1#usize
+  let r := alloc.vec.Vec.with_capacity (Std.U32 × Std.U32) i2
+  let r1 ← encode.verify.meta.layout_ranges_loop0 out.funcs r 0#usize
+  let is_a64 ←
+    core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget
+      out.target Target.LinuxX86_64
+  let i3 := alloc.vec.Vec.len out.funcs
+  let i4 := alloc.vec.Vec.len prog.functions
+  let (r2, ok1) ←
+    encode.verify.meta.layout_ranges_loop1 prog.functions out.funcs r1 is_a64
+      (i3 = i4) 0#usize
+  let r3 ← alloc.vec.Vec.push r2 entries.xret
+  if ok1
+  then ok (some r3)
+  else ok none
+
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.ranges_disjoint_loop0_loop0.body
+  (start : Std.Usize) (len : Std.Usize) (used : alloc.vec.Vec Bool)
+  (ok1 : Bool) (b : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize)
+    ((alloc.vec.Vec Bool) × Bool))
+  := do
+  let i ← start + len
+  if b < i
+  then
+    let b1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) used b
+    let ok2 ← if b1
+                then ok false
+                else ok ok1
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) used
+        b
+    let b2 ← b + 1#usize
+    let used1 := index_mut_back true
+    ok (cont (used1, ok2, b2))
+  else ok (done (used, ok1))
+
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.ranges_disjoint_loop0_loop0
+  (used : alloc.vec.Vec Bool) (ok1 : Bool) (start : Std.Usize)
+  (len : Std.Usize) (b : Std.Usize) :
+  Result ((alloc.vec.Vec Bool) × Bool)
+  := do
+  loop
+    (fun (used1, ok2, b1) =>
+      encode.verify.meta.ranges_disjoint_loop0_loop0.body start len used1 ok2
+      b1)
+    (used, ok1, b)
+
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.ranges_disjoint_loop0.body
+  (n : Std.Usize) (ranges : Slice (Std.U32 × Std.U32))
+  (used : alloc.vec.Vec Bool) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len ranges
+  if i < i1
+  then
+    if ok1
+    then
+      let (i2, i3) ← Slice.index_usize ranges i
+      let start ← lift (UScalar.cast .Usize i2)
+      let len ← lift (UScalar.cast .Usize i3)
+      if start > n
+      then let i4 ← i + 1#usize
+           ok (cont (used, false, i4))
+      else
+        let i4 ← n - start
+        if len > i4
+        then let i5 ← i + 1#usize
+             ok (cont (used, false, i5))
+        else
+          let (used1, ok2) ←
+            encode.verify.meta.ranges_disjoint_loop0_loop0 used ok1 start len
+              start
+          let i5 ← i + 1#usize
+          ok (cont (used1, ok2, i5))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.ranges_disjoint_loop0
+  (n : Std.Usize) (ranges : Slice (Std.U32 × Std.U32))
+  (used : alloc.vec.Vec Bool) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (used1, ok2, i1) => encode.verify.meta.ranges_disjoint_loop0.body n
+      ranges used1 ok2 i1)
+    (used, ok1, i)
+
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.ranges_disjoint
+  (n : Std.Usize) (ranges : Slice (Std.U32 × Std.U32)) : Result Bool := do
+  let used ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
+  encode.verify.meta.ranges_disjoint_loop0 n ranges used true 0#usize
+
+/-- [beamc_core::encode::verify::meta::rows_increasing]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.rows_increasing_loop.body
+  (rows : Slice beamc_core.abi.StackMapEntry) (ok1 : Bool) (r : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len rows
+  if r < i
+  then
+    let i1 ← r - 1#usize
+    let sme ← Slice.index_usize rows i1
+    let sme1 ← Slice.index_usize rows r
+    let r1 ← r + 1#usize
+    ok (cont (ok1 && (sme.pc_offset < sme1.pc_offset), r1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::rows_increasing]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.rows_increasing_loop
+  (rows : Slice beamc_core.abi.StackMapEntry) (ok1 : Bool) (r : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, r1) => encode.verify.meta.rows_increasing_loop.body rows ok2 r1)
+    (ok1, r)
+
+/-- [beamc_core::encode::verify::meta::rows_increasing]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[reducible]
+def encode.verify.meta.rows_increasing
+  (rows : Slice beamc_core.abi.StackMapEntry) : Result Bool := do
+  encode.verify.meta.rows_increasing_loop rows true 1#usize
 
 /-- [beamc_core::encode::verify::meta::entry_sizes]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -15307,6 +16502,83 @@ def encode.verify.meta.check_on_load
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
+/-- [beamc_core::encode::verify::meta::export_row_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.export_row_ok
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (t : Slice Std.U8) (cabi : Slice Std.U32) (k : Std.Usize) (idx : Std.Usize) :
+  Result Bool
+  := do
+  let (m, f, ar, fid) ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+      Std.U32 × Std.U32 × ssa.FuncId)) prog.exports idx
+  let g ← lift (UScalar.cast .Usize fid)
+  let i ← 24#usize * k
+  let row ← 8#usize + i
+  let i1 := alloc.vec.Vec.len prog.functions
+  if g < i1
+  then
+    let i2 := alloc.vec.Vec.len out.funcs
+    if g < i2
+    then
+      let i3 := Slice.len cabi
+      if g < i3
+      then
+        let o ← encode.verify.rd32 t row
+        let b ←
+          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+            core.cmp.PartialEqU32 o (some m)
+        if b
+        then
+          let i4 ← row + 4#usize
+          let o1 ← encode.verify.rd32 t i4
+          let b1 ←
+            core.option.Option.Insts.CoreCmpPartialEqOption.eq
+              core.cmp.PartialEqU32 o1 (some f)
+          if b1
+          then
+            let i5 ← row + 8#usize
+            let o2 ← encode.verify.rd32 t i5
+            let b2 ←
+              core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                core.cmp.PartialEqU32 o2 (some ar)
+            if b2
+            then
+              let i6 ← row + 12#usize
+              let o3 ← encode.verify.rd32 t i6
+              let cf ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  encode.CompiledFunc) out.funcs g
+              let b3 ←
+                core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  core.cmp.PartialEqU32 o3 (some cf.text_offset)
+              if b3
+              then
+                let i7 ← row + 16#usize
+                let o4 ← encode.verify.rd32 t i7
+                let i8 ← Slice.index_usize cabi g
+                let b4 ←
+                  core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                    core.cmp.PartialEqU32 o4 (some i8)
+                if b4
+                then
+                  let i9 ← row + 20#usize
+                  let o5 ← encode.verify.rd32 t i9
+                  let b5 ←
+                    core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                      core.cmp.PartialEqU32 o5 (some cf.xentry)
+                  if b5
+                  then ok (cf.xentry != 0#u32)
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::encode::verify::meta::export_rows]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
@@ -15385,12 +16657,15 @@ def encode.verify.meta.export_rows_loop1
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
 def encode.verify.meta.export_rows_loop2.body
-  (v : alloc.vec.Vec mach.PhysMachFunction)
-  (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
-  (t : Slice Std.U8) (cabi : Slice Std.U32) (n : Std.Usize) (nf : Std.Usize)
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec mach.PhysMachFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (out : encode.CompiledProgram)
+  (t : Slice Std.U8) (cabi : Slice Std.U32) (n : Std.Usize)
   (by_arity : alloc.vec.Vec Std.U32) (by_mf : alloc.vec.Vec Std.U32)
-  (out : encode.CompiledProgram) (ok1 : Bool) (k : Std.Usize) :
-  Result (ControlFlow (encode.CompiledProgram × Bool × Std.Usize) Bool)
+  (ok1 : Bool) (seen : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × (alloc.vec.Vec Bool) × Std.Usize) (Bool ×
+    (alloc.vec.Vec Bool)))
   := do
   if k < n
   then
@@ -15402,9 +16677,9 @@ def encode.verify.meta.export_rows_loop2.body
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
         by_arity i1
     let idx ← lift (UScalar.cast .Usize i2)
-    let (m, f, ar, fid) ←
+    let (m, f, ar, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-        Std.U32 × Std.U32 × ssa.FuncId)) v1 idx
+        Std.U32 × Std.U32 × ssa.FuncId)) v2 idx
     let ok2 ←
       if k > 0#usize
       then
@@ -15420,7 +16695,7 @@ def encode.verify.meta.export_rows_loop2.body
         let i7 ← lift (UScalar.cast .Usize i6)
         let (pm, pf, par, _) ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
-            × Std.U32 × Std.U32 × ssa.FuncId)) v1 i7
+            × Std.U32 × Std.U32 × ssa.FuncId)) v2 i7
         if pm = m
         then if pf = f
              then if par = ar
@@ -15429,103 +16704,67 @@ def encode.verify.meta.export_rows_loop2.body
              else ok ok1
         else ok ok1
       else ok ok1
-    let g ← lift (UScalar.cast .Usize fid)
-    let i3 ← 24#usize * k
-    let row ← 8#usize + i3
-    let (out1, ok3) ←
-      if g >= nf
-      then ok (out, false)
-      else
-        do
-        let o ← encode.verify.rd32 t row
-        let b ←
-          core.cmp.PartialEq.ne.trait_default
-            (core.option.Option.Insts.CoreCmpPartialEqOption
-            core.cmp.PartialEqU32) o (some m)
-        if b
-        then ok (out, false)
-        else
-          let i4 ← row + 4#usize
-          let o1 ← encode.verify.rd32 t i4
-          let b1 ←
-            core.cmp.PartialEq.ne.trait_default
-              (core.option.Option.Insts.CoreCmpPartialEqOption
-              core.cmp.PartialEqU32) o1 (some f)
-          if b1
-          then ok (out, false)
-          else
-            let i5 ← row + 8#usize
-            let o2 ← encode.verify.rd32 t i5
-            let b2 ←
-              core.cmp.PartialEq.ne.trait_default
-                (core.option.Option.Insts.CoreCmpPartialEqOption
-                core.cmp.PartialEqU32) o2 (some ar)
-            if b2
-            then ok (out, false)
-            else
-              let i6 ← row + 12#usize
-              let o3 ← encode.verify.rd32 t i6
-              let cf ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  encode.CompiledFunc) out.funcs g
-              let b3 ←
-                core.cmp.PartialEq.ne.trait_default
-                  (core.option.Option.Insts.CoreCmpPartialEqOption
-                  core.cmp.PartialEqU32) o3 (some cf.text_offset)
-              let b4 ←
-                if b3
-                then ok false
-                else
-                  do
-                  let i7 ← row + 16#usize
-                  let o4 ← encode.verify.rd32 t i7
-                  let i8 ← Slice.index_usize cabi g
-                  let b5 ←
-                    core.cmp.PartialEq.ne.trait_default
-                      (core.option.Option.Insts.CoreCmpPartialEqOption
-                      core.cmp.PartialEqU32) o4 (some i8)
-                  if b5
-                  then ok false
-                  else
-                    let i9 ← row + 20#usize
-                    let o5 ← encode.verify.rd32 t i9
-                    let b6 ←
-                      core.cmp.PartialEq.ne.trait_default
-                        (core.option.Option.Insts.CoreCmpPartialEqOption
-                        core.cmp.PartialEqU32) o5 (some cf.xentry)
-                    if b6
-                    then ok false
-                    else
-                      let pmf ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice
-                          mach.PhysMachFunction) v g
-                      let i10 ← lift (UScalar.cast .Usize pmf.nparams)
-                      if i10 < beamc_core.abi.CTX_X_MAX_ARGS
-                      then if cf.xentry = 0#u32
-                           then ok false
-                           else ok ok2
-                      else ok ok2
-              ok (out, b4)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) seen
+        idx
+    let b ←
+      encode.verify.meta.export_row_ok
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } out t cabi k idx
     let k1 ← k + 1#usize
-    ok (cont (out1, ok3, k1))
-  else ok (done ok1)
+    let seen1 := index_mut_back true
+    ok (cont (ok2 && b, seen1, k1))
+  else ok (done (ok1, seen))
 
 /-- [beamc_core::encode::verify::meta::export_rows]: loop 2:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop]
 def encode.verify.meta.export_rows_loop2
-  (v : alloc.vec.Vec mach.PhysMachFunction)
-  (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
-  (out : encode.CompiledProgram) (t : Slice Std.U8) (cabi : Slice Std.U32)
-  (n : Std.Usize) (nf : Std.Usize) (by_arity : alloc.vec.Vec Std.U32)
-  (by_mf : alloc.vec.Vec Std.U32) (ok1 : Bool) (k : Std.Usize) :
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec mach.PhysMachFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (out : encode.CompiledProgram)
+  (t : Slice Std.U8) (cabi : Slice Std.U32) (n : Std.Usize)
+  (by_arity : alloc.vec.Vec Std.U32) (by_mf : alloc.vec.Vec Std.U32)
+  (ok1 : Bool) (seen : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Bool))
+  := do
+  loop
+    (fun (ok2, seen1, k1) => encode.verify.meta.export_rows_loop2.body v v1 v2
+      v3 v4 v5 out t cabi n by_arity by_mf ok2 seen1 k1)
+    (ok1, seen, k)
+
+/-- [beamc_core::encode::verify::meta::export_rows]: loop body 3:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.export_rows_loop3.body
+  (n : Std.Usize) (seen : alloc.vec.Vec Bool) (ok1 : Bool) (e : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if e < n
+  then
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) seen e
+    let e1 ← e + 1#usize
+    ok (cont (ok1 && b, e1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::export_rows]: loop 3:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.export_rows_loop3
+  (n : Std.Usize) (ok1 : Bool) (seen : alloc.vec.Vec Bool) (e : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (out1, ok2, k1) => encode.verify.meta.export_rows_loop2.body v v1 t
-      cabi n nf by_arity by_mf out1 ok2 k1)
-    (out, ok1, k)
+    (fun (ok2, e1) => encode.verify.meta.export_rows_loop3.body n seen ok2 e1)
+    (ok1, e)
 
 /-- [beamc_core::encode::verify::meta::export_rows]:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -15535,55 +16774,65 @@ def encode.verify.meta.export_rows
   Result (core.result.Result Unit BeamcCore.Opt.CompileError)
   := do
   let n := alloc.vec.Vec.len prog.exports
-  let i := Slice.len t
-  let i1 ← 24#usize * n
-  let i2 ← 8#usize + i1
-  if i != i2
+  let i ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if n > i
   then
     let ce ← encode.verify.verr (toStr "export table size differs")
     ok (core.result.Result.Err ce)
   else
-    let o ← encode.verify.rd32 t 0#usize
-    let i3 ← lift (UScalar.cast .U32 n)
-    let b ←
-      core.cmp.PartialEq.ne.trait_default
-        (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32)
-        o (some i3)
-    if b
+    let i1 := Slice.len t
+    let i2 ← 24#usize * n
+    let i3 ← 8#usize + i2
+    if i1 != i3
     then
       let ce ← encode.verify.verr (toStr "export table size differs")
       ok (core.result.Result.Err ce)
     else
-      let o1 ← encode.verify.rd32 t 4#usize
-      let b1 ←
+      let o ← encode.verify.rd32 t 0#usize
+      let i4 ← lift (UScalar.cast .U32 n)
+      let b ←
         core.cmp.PartialEq.ne.trait_default
           (core.option.Option.Insts.CoreCmpPartialEqOption
-          core.cmp.PartialEqU32) o1 (some abi_names.tables.CODE_OFFSET_TABLE)
-      if b1
+          core.cmp.PartialEqU32) o (some i4)
+      if b
       then
         let ce ← encode.verify.verr (toStr "export table size differs")
         ok (core.result.Result.Err ce)
       else
-        let nf := alloc.vec.Vec.len prog.functions
-        let k1 := alloc.vec.Vec.with_capacity Std.U64 n
-        let k11 ←
-          encode.verify.meta.export_rows_loop0 prog.exports n k1 0#usize
-        let s := alloc.vec.Vec.deref k11
-        let by_arity ← encode.verify.meta.sort_idx s
-        let k2 := alloc.vec.Vec.with_capacity Std.U64 n
-        let k21 ←
-          encode.verify.meta.export_rows_loop1 prog.exports n 0#usize by_arity
-            k2
-        let s1 := alloc.vec.Vec.deref k21
-        let by_mf ← encode.verify.meta.sort_idx s1
-        let ok1 ←
-          encode.verify.meta.export_rows_loop2 prog.functions prog.exports out
-            t cabi n nf by_arity by_mf true 0#usize
-        if ok1
-        then ok (core.result.Result.Ok ())
-        else
-          let ce ← encode.verify.verr (toStr "export entry differs")
+        let o1 ← encode.verify.rd32 t 4#usize
+        let b1 ←
+          core.cmp.PartialEq.ne.trait_default
+            (core.option.Option.Insts.CoreCmpPartialEqOption
+            core.cmp.PartialEqU32) o1 (some abi_names.tables.CODE_OFFSET_TABLE)
+        if b1
+        then
+          let ce ← encode.verify.verr (toStr "export table size differs")
           ok (core.result.Result.Err ce)
+        else
+          let k1 := alloc.vec.Vec.with_capacity Std.U64 n
+          let k11 ←
+            encode.verify.meta.export_rows_loop0 prog.exports n k1 0#usize
+          let s := alloc.vec.Vec.deref k11
+          let by_arity ← encode.verify.meta.sort_idx s
+          let k2 := alloc.vec.Vec.with_capacity Std.U64 n
+          let k21 ←
+            encode.verify.meta.export_rows_loop1 prog.exports n 0#usize
+              by_arity k2
+          let s1 := alloc.vec.Vec.deref k21
+          let by_mf ← encode.verify.meta.sort_idx s1
+          let seen ←
+            alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool)
+              n false
+          let (ok1, seen1) ←
+            encode.verify.meta.export_rows_loop2 prog.atom_table prog.functions
+              prog.exports prog.literals prog.on_load prog.records out t cabi n
+              by_arity by_mf true seen 0#usize
+          let ok2 ← encode.verify.meta.export_rows_loop3 n ok1 seen1 0#usize
+          if ok2
+          then ok (core.result.Result.Ok ())
+          else
+            let ce ← encode.verify.verr (toStr "export entry differs")
+            ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::meta::cabi_offsets]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -16816,7 +18065,7 @@ def encode.verify.meta.check_stack_maps_loop1.body
   (got : alloc.vec.Vec encode.verify.meta.SmRow) (k : Std.Usize) (ok1 : Bool) :
   Result (ControlFlow (Std.Usize × Bool) Bool)
   := do
-  let i1 := alloc.vec.Vec.len order
+  let i1 := Slice.len sm
   if k < i1
   then
     let s := alloc.vec.Vec.deref got
@@ -17002,36 +18251,68 @@ def encode.verify.meta.check
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
-      let s3 := alloc.vec.Vec.deref ln
-      let r1 ← encode.verify.meta.check_pcln prog out s3
-      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
-      match cf1 with
-      | core.ops.control_flow.ControlFlow.Continue _ =>
-        let r2 ← encode.verify.meta.check_exports prog out entries
-        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-        match cf2 with
+      let s3 := alloc.vec.Vec.deref out.stack_maps
+      let b ← encode.verify.meta.rows_increasing s3
+      if b
+      then
+        let s4 := alloc.vec.Vec.deref ln
+        let r1 ← encode.verify.meta.check_pcln prog out s4
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let r3 ← encode.verify.meta.check_on_load prog out
-          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-          match cf3 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let r4 ← encode.verify.meta.check_atoms prog out
-            let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-            match cf4 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              encode.verify.meta.check_symbols out entries
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          let o ← encode.verify.meta.layout_ranges prog out entries
+          let disjoint ←
+            match o with
+            | none => ok false
+            | some r2 =>
+              let i := alloc.vec.Vec.len out.text
+              let s5 := alloc.vec.Vec.deref r2
+              encode.verify.meta.ranges_disjoint i s5
+          if disjoint
+          then
+            let (i, _) := entries.xret
+            if i = 0#u32
+            then
+              let ce ←
+                encode.verify.verr (toStr
+                  "code ranges overlap or leave the text")
+              ok (core.result.Result.Err ce)
+            else
+              let r2 ← encode.verify.meta.check_exports prog out entries
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                let r3 ← encode.verify.meta.check_on_load prog out
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
+                | core.ops.control_flow.ControlFlow.Continue _ =>
+                  let r4 ← encode.verify.meta.check_atoms prog out
+                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    encode.verify.meta.check_symbols out entries
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+          else
+            let ce ←
+              encode.verify.verr (toStr
+                "code ranges overlap or leave the text")
+            ok (core.result.Result.Err ce)
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-      | core.ops.control_flow.ControlFlow.Break residual =>
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+      else
+        let ce ←
+          encode.verify.verr (toStr
+            "StackMap rows are not in increasing pc order")
+        ok (core.result.Result.Err ce)
     | core.ops.control_flow.ControlFlow.Break residual =>
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
@@ -23378,6 +24659,70 @@ def encode.verify.x86_rule_table
       encode.verify.expect_x86_table f step em.e em.st relocs em.table_fields
     ok (r, { em with e := xe, st := os, table_fields := v }, sites, relocs1)
 
+/-- [beamc_core::encode::verify::sel_usize1]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.sel_usize1 (ok1 : Bool) : Result Std.Usize := do
+  if ok1
+  then ok 1#usize
+  else ok 0#usize
+
+/-- [beamc_core::encode::verify::x86_rule_grow_call]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.x86_rule_grow_call
+  (f : mach.PhysMachFunction) (step : encode.verify.Step)
+  (em : encode.verify.X86Em) :
+  Result ((core.result.Result Std.Usize BeamcCore.Opt.CompileError) × encode.verify.X86Em)
+  := do
+  let i ← lift (UScalar.cast .Usize step.first)
+  let mo ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+      f.ops i
+  match mo with
+  | mach.MachOp.Label _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MovRR _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MovRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Load _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Store _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Lea _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.AluRR _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.AluRI _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.MulOvf _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Shift _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CmpRR _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CmpRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.SetCC _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Jmp _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Jcc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.DivRem _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallFunc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallRt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.TailJmpFunc _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.GrowStack frame =>
+    let expanded ← encode.thunk_calls.x86_grow_stack frame
+    let s ← lift (Array.to_slice expanded)
+    let (a, xe, os) ← encode.x86_64.emit_op em.e em.st s 0#usize 0#u32
+    let s1 ← lift (Array.to_slice expanded)
+    let (b, xe1, os1) ← encode.x86_64.emit_op xe os s1 1#usize 0#u32
+    let i1 ← encode.verify.sel_usize1 ((a = 1#usize) && (b = 1#usize))
+    ok (core.result.Result.Ok i1, { em with e := xe1, st := os1 })
+  | mach.MachOp.FrameEnter _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FrameExit _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Ret => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Trap => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.LeaSym _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.PrimDesc _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.CallInd _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.TailJmpInd _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.LoadIdx _ _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.Bswap _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.RorRI _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatBin _ _ _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatSqrt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatNeg _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.IntToFloat _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatToInt _ _ => ok (core.result.Result.Ok 0#usize, em)
+  | mach.MachOp.FloatCmp _ _ => ok (core.result.Result.Ok 0#usize, em)
+
 /-- [beamc_core::encode::verify::x86_rule_rt]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.x86_rule_rt
@@ -23810,18 +25155,23 @@ def encode.verify.x86_rule
   if step.kind = encode.verify.STEP_OP
   then encode.verify.x86_rule_op f step em sites relocs rsp_shift
   else
-    if step.kind = encode.verify.STEP_SITES
-    then encode.verify.x86_rule_sites f step em sites relocs rsp_shift
+    if step.kind = encode.verify.STEP_GROW_CALL
+    then
+      let (r, em1) ← encode.verify.x86_rule_grow_call f step em
+      ok (r, em1, sites, relocs)
     else
-      if step.kind = encode.verify.STEP_PRIM
-      then encode.verify.x86_rule_prim f step em sites relocs rsp_shift
+      if step.kind = encode.verify.STEP_SITES
+      then encode.verify.x86_rule_sites f step em sites relocs rsp_shift
       else
-        if step.kind = encode.verify.STEP_RT
-        then encode.verify.x86_rule_rt f step em sites relocs rsp_shift
+        if step.kind = encode.verify.STEP_PRIM
+        then encode.verify.x86_rule_prim f step em sites relocs rsp_shift
         else
-          if step.kind = encode.verify.STEP_TABLE
-          then encode.verify.x86_rule_table f step em sites relocs rsp_shift
-          else ok (core.result.Result.Ok 0#usize, em, sites, relocs)
+          if step.kind = encode.verify.STEP_RT
+          then encode.verify.x86_rule_rt f step em sites relocs rsp_shift
+          else
+            if step.kind = encode.verify.STEP_TABLE
+            then encode.verify.x86_rule_table f step em sites relocs rsp_shift
+            else ok (core.result.Result.Ok 0#usize, em, sites, relocs)
 
 /-- [beamc_core::encode::verify::expect_x86]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -24720,8 +26070,7 @@ def encode.verify.check_x86_stub
       if b
       then
         let i4 ← lift (UScalar.cast .U32 n)
-        let (_, w1) ←
-          encode.verify.cover prog out prims w t i4 encode.verify.COV_CODE
+        let w1 ← encode.verify.cover_stub_code prog out prims w t i4 relocs
         let (r, w2) ←
           encode.verify.claim_stub_relocs prog out prims w1 t relocs true
         let cf ← core.result.Result.Insts.CoreOpsTry.branch r
@@ -24863,32 +26212,32 @@ def encode.verify.field_sym
     | encode.verify.Field.Stub _ _ _ => ok (0#u32, mach.SymRef.XRet)
     | encode.verify.Field.Table _ _ _ => ok (0#u32, mach.SymRef.XRet)
   let p ← «at» + pos
-  let (w1, t) ←
+  let (out1, t) ←
     match sym with
-    | mach.SymRef.Literal _ => ok (w, core.num.U32.MAX)
+    | mach.SymRef.Literal _ => ok (out, core.num.U32.MAX)
     | mach.SymRef.XEntry g =>
       do
       let g1 ← lift (UScalar.cast .Usize g)
-      let i := alloc.vec.Vec.len w.xentries
+      let i := alloc.vec.Vec.len out.funcs
       let i1 ←
         if g1 < i
         then
           do
-          let i2 ←
-            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-              w.xentries g1
-          if i2 != 0#u32
-          then ok i2
+          let cf ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              encode.CompiledFunc) out.funcs g1
+          if cf.xentry != 0#u32
+          then ok cf.xentry
           else ok core.num.U32.MAX
         else ok core.num.U32.MAX
-      ok (w, i1)
-    | mach.SymRef.XRet => ok (w, w.xret)
+      ok (out, i1)
+    | mach.SymRef.XRet => ok (out, core.num.U32.MAX)
   if t = core.num.U32.MAX
   then
     let ce ← encode.verify.verr (toStr "x86-64: symbol reference differs")
-    ok (core.result.Result.Err ce, w1)
+    ok (core.result.Result.Err ce, w)
   else
-    let s := alloc.vec.Vec.deref out.text
+    let s := alloc.vec.Vec.deref out1.text
     let o ← encode.verify.x86_target s p
     let b ←
       core.cmp.PartialEq.ne.trait_default
@@ -24897,16 +26246,16 @@ def encode.verify.field_sym
     if b
     then
       let ce ← encode.verify.verr (toStr "x86-64: symbol reference differs")
-      ok (core.result.Result.Err ce, w1)
+      ok (core.result.Result.Err ce, w)
     else
-      let o1 ← encode.verify.find_reloc out w1.rel p
+      let o1 ← encode.verify.find_reloc out1 w.rel p
       let b1 := core.option.Option.is_some o1
       if b1
       then
         let ce ←
           encode.verify.verr (toStr "x86-64: symbol reference differs")
-        ok (core.result.Result.Err ce, w1)
-      else ok (core.result.Result.Ok (), w1)
+        ok (core.result.Result.Err ce, w)
+      else ok (core.result.Result.Ok (), w)
 
 /-- [beamc_core::encode::verify::field_reloc]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -25086,19 +26435,11 @@ def encode.verify.check_bytes_loop0.body
                     then ok false
                     else ok ok1
         let i6 ← lift (UScalar.cast .Usize i1)
-        let i7 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-            w.cov i6
-        let i8 ←
-          if i7 = encode.verify.COV_FIELD
-          then ok encode.verify.COV_FIELD
-          else ok encode.verify.COV_CODE
-        let i9 ← lift (UScalar.cast .Usize i1)
         let (_, index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U8) w.cov i9
+            Std.U8) w.cov i6
         let p1 ← p + 1#u32
-        let v15 := index_mut_back i8
+        let v15 := index_mut_back encode.verify.COV_CODE
         ok (cont ({ w with cov := v15 }, ok2, p1))
     else ok (done (w, ok1))
   else ok (done (w, ok1))
@@ -25278,19 +26619,11 @@ def encode.verify.check_bytes_loop2.body
                     then ok false
                     else ok ok1
         let i6 ← lift (UScalar.cast .Usize i1)
-        let i7 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
-            w.cov i6
-        let i8 ←
-          if i7 = encode.verify.COV_FIELD
-          then ok encode.verify.COV_FIELD
-          else ok encode.verify.COV_CODE
-        let i9 ← lift (UScalar.cast .Usize i1)
         let (_, index_mut_back) ←
           alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-            Std.U8) w.cov i9
+            Std.U8) w.cov i6
         let p1 ← p + 1#u32
-        let v15 := index_mut_back i8
+        let v15 := index_mut_back encode.verify.COV_CODE
         ok (cont ({ w with cov := v15 }, ok2, p1))
     else ok (done (w, ok1))
   else ok (done (w, ok1))
@@ -25410,17 +26743,17 @@ def encode.verify.check_bytes
   (fi : Std.Usize) («at» : Std.U32) (ex : encode.verify.Expect) :
   Result ((core.result.Result Std.U32 BeamcCore.Opt.CompileError) × encode.verify.Walk)
   := do
-  let i := alloc.vec.Vec.len ex.bytes
-  let n ← lift (UScalar.cast .U32 i)
-  let i1 ← lift (UScalar.cast .Usize «at»)
-  let i2 ← lift (UScalar.cast .Usize n)
-  let i3 ← i1 + i2
-  let i4 := alloc.vec.Vec.len out.text
-  if i3 > i4
+  let i ← lift (UScalar.cast .Usize «at»)
+  let i1 := alloc.vec.Vec.len ex.bytes
+  let i2 ← i + i1
+  let i3 := alloc.vec.Vec.len out.text
+  if i2 > i3
   then
     let ce ← encode.verify.verr (toStr "x86-64: step runs past .text")
     ok (core.result.Result.Err ce, w)
   else
+    let i4 := alloc.vec.Vec.len ex.bytes
+    let n ← lift (UScalar.cast .U32 i4)
     let b ← alloc.vec.Vec.is_empty ex.fields
     if b
     then
@@ -25468,19 +26801,7 @@ def encode.verify.check_bytes
               out.safepoint_rets prims w1 fi «at» ex.fields true
               run_err.stage run_err.message 0#usize
           if run_ok
-          then
-            let s2 := alloc.vec.Vec.deref ex.sps
-            let (r, w3) ←
-              encode.verify.record_sps prog out prims w2 «at» s2
-            let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-            match cf with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              ok (core.result.Result.Ok n, w3)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r1 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  Std.U32 (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r1, w3)
+          then ok (core.result.Result.Ok n, w2)
           else ok (core.result.Result.Err { stage := s, message := s1 }, w2)
         else
           let ce ←
@@ -25505,18 +26826,7 @@ def encode.verify.check_bytes
             out.safepoint_rets prims w1 fi «at» ex.fields true run_err.stage
             run_err.message 0#usize
         if run_ok
-        then
-          let s2 := alloc.vec.Vec.deref ex.sps
-          let (r, w3) ← encode.verify.record_sps prog out prims w2 «at» s2
-          let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-          match cf with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            ok (core.result.Result.Ok n, w3)
-          | core.ops.control_flow.ControlFlow.Break residual =>
-            let r1 ←
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Std.U32 (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            ok (r1, w3)
+        then ok (core.result.Result.Ok n, w2)
         else ok (core.result.Result.Err { stage := s, message := s1 }, w2)
       else
         let ce ←
@@ -26241,10 +27551,10 @@ def encode.verify.x86_place
 def encode.verify.x86_step
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (fi : Std.Usize) (s : encode.verify.Step) (c : encode.verify.Cursor)
-  (ex : Option encode.verify.Expect) :
+  (o : encode.verify.WalkOut) (fi : Std.Usize) (s : encode.verify.Step)
+  (c : encode.verify.Cursor) (ex : Option encode.verify.Expect) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk ×
-    encode.verify.Cursor)
+    encode.verify.WalkOut × encode.verify.Cursor)
   := do
   let f ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -26254,7 +27564,7 @@ def encode.verify.x86_step
   then
     let ce ←
       encode.verify.verr (toStr "x86-64: steps do not cover the ops in order")
-    ok (core.result.Result.Err ce, w, c)
+    ok (core.result.Result.Err ce, w, o, c)
   else
     let i1 ← lift (UScalar.cast .Usize s.first)
     let i2 := alloc.vec.Vec.len f.ops
@@ -26263,7 +27573,7 @@ def encode.verify.x86_step
       let ce ←
         encode.verify.verr (toStr
           "x86-64: steps do not cover the ops in order")
-      ok (core.result.Result.Err ce, w, c)
+      ok (core.result.Result.Err ce, w, o, c)
     else
       let i3 ← lift (UScalar.cast .Usize s.count)
       let i4 ← c.next_op + i3
@@ -26273,17 +27583,17 @@ def encode.verify.x86_step
       match cf with
       | core.ops.control_flow.ControlFlow.Continue val =>
         let «at» ← encode.verify.sel_u32 val c1.stub c1.cur
-        let (r1, w2) ←
-          encode.verify.bind_label prog out prims w1 f s c1 «at» val
+        let (r1, o1) ←
+          encode.verify.bind_label prog out prims o f s c1 «at» val
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
           let i5 ← lift (UScalar.cast .U32 fi)
-          let v ← alloc.vec.Vec.push w2.step_at (i5, s.first, «at»)
+          let v ← alloc.vec.Vec.push o1.step_at (i5, s.first, «at»)
           let cost ← encode.verify.reds_cost f s mach.X86_REGS.reds
           if cost != 0#u32
           then
-            let v1 ← alloc.vec.Vec.push w2.reds («at», cost)
+            let v1 ← alloc.vec.Vec.push o1.reds («at», cost)
             let i6 ← lift (UScalar.cast .Usize s.first)
             let mo ←
               alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -26293,9 +27603,9 @@ def encode.verify.x86_step
             | none =>
               if (s.kind = encode.verify.STEP_OP) && b
               then
-                let (r2, w3) ←
-                  encode.verify.x86_branch_len prog out prims
-                    { w2 with reds := v1, step_at := v } fi s «at» val
+                let (r2, w2) ←
+                  encode.verify.x86_branch_len prog out prims w1 fi s «at»
+                    val
                 let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val1 =>
@@ -26303,50 +27613,63 @@ def encode.verify.x86_step
                   let new_stub ← encode.verify.sel_u32 val i7 c1.stub
                   let i8 ← c1.cur + val1
                   let new_cur ← encode.verify.sel_u32 val c1.cur i8
-                  let i9 ← Array.index_usize w3.stats 0#usize
+                  let i9 ← Array.index_usize w2.stats 0#usize
                   let i10 ← i9 + 1#u64
-                  let a ← Array.update w3.stats 0#usize i10
-                  ok (core.result.Result.Ok (), { w3 with stats := a },
+                  let a ← Array.update w2.stats 0#usize i10
+                  ok (core.result.Result.Ok (), { w2 with stats := a },
+                    { o1 with reds := v1, step_at := v },
                     { c1 with cur := new_cur, stub := new_stub })
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r3 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                  ok (r3, w3, c1)
+                  ok (r3, w2, { o1 with reds := v1, step_at := v }, c1)
               else
                 let ce ←
                   encode.verify.verr (toStr "x86-64: step without expectation")
-                ok (core.result.Result.Err ce,
-                  { w2 with reds := v1, step_at := v }, c1)
+                ok (core.result.Result.Err ce, w1,
+                  { o1 with reds := v1, step_at := v }, c1)
             | some e =>
               if (s.kind = encode.verify.STEP_OP) && b
               then
                 let ce ←
                   encode.verify.verr (toStr
                     "x86-64: branch step with expectation")
-                ok (core.result.Result.Err ce,
-                  { w2 with reds := v1, step_at := v }, c1)
+                ok (core.result.Result.Err ce, w1,
+                  { o1 with reds := v1, step_at := v }, c1)
               else
-                let (r2, w3) ←
-                  encode.verify.x86_straight_len prog out prims
-                    { w2 with reds := v1, step_at := v } fi s «at» val e
+                let (r2, w2) ←
+                  encode.verify.x86_straight_len prog out prims w1 fi s «at»
+                    val e
                 let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let i7 ← c1.stub + val1
-                  let new_stub ← encode.verify.sel_u32 val i7 c1.stub
-                  let i8 ← c1.cur + val1
-                  let new_cur ← encode.verify.sel_u32 val c1.cur i8
-                  let i9 ← Array.index_usize w3.stats 0#usize
-                  let i10 ← i9 + 1#u64
-                  let a ← Array.update w3.stats 0#usize i10
-                  ok (core.result.Result.Ok (), { w3 with stats := a },
-                    { c1 with cur := new_cur, stub := new_stub })
+                  let s1 := alloc.vec.Vec.deref e.sps
+                  let (r3, o2) ←
+                    encode.verify.record_sps prog out prims
+                      { o1 with reds := v1, step_at := v } «at» s1
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    let i7 ← c1.stub + val1
+                    let new_stub ← encode.verify.sel_u32 val i7 c1.stub
+                    let i8 ← c1.cur + val1
+                    let new_cur ← encode.verify.sel_u32 val c1.cur i8
+                    let i9 ← Array.index_usize w2.stats 0#usize
+                    let i10 ← i9 + 1#u64
+                    let a ← Array.update w2.stats 0#usize i10
+                    ok (core.result.Result.Ok (), { w2 with stats := a }, o2,
+                      { c1 with cur := new_cur, stub := new_stub })
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r4 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    ok (r4, w2, o2, c1)
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r3 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                  ok (r3, w3, c1)
+                  ok (r3, w2, { o1 with reds := v1, step_at := v }, c1)
           else
             let i6 ← lift (UScalar.cast .Usize s.first)
             let mo ←
@@ -26357,9 +27680,9 @@ def encode.verify.x86_step
             | none =>
               if (s.kind = encode.verify.STEP_OP) && b
               then
-                let (r2, w3) ←
-                  encode.verify.x86_branch_len prog out prims
-                    { w2 with step_at := v } fi s «at» val
+                let (r2, w2) ←
+                  encode.verify.x86_branch_len prog out prims w1 fi s «at»
+                    val
                 let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val1 =>
@@ -26367,58 +27690,73 @@ def encode.verify.x86_step
                   let new_stub ← encode.verify.sel_u32 val i7 c1.stub
                   let i8 ← c1.cur + val1
                   let new_cur ← encode.verify.sel_u32 val c1.cur i8
-                  let i9 ← Array.index_usize w3.stats 0#usize
+                  let i9 ← Array.index_usize w2.stats 0#usize
                   let i10 ← i9 + 1#u64
-                  let a ← Array.update w3.stats 0#usize i10
-                  ok (core.result.Result.Ok (), { w3 with stats := a },
+                  let a ← Array.update w2.stats 0#usize i10
+                  ok (core.result.Result.Ok (), { w2 with stats := a },
+                    { o1 with step_at := v },
                     { c1 with cur := new_cur, stub := new_stub })
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r3 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                  ok (r3, w3, c1)
+                  ok (r3, w2, { o1 with step_at := v }, c1)
               else
                 let ce ←
                   encode.verify.verr (toStr "x86-64: step without expectation")
-                ok (core.result.Result.Err ce, { w2 with step_at := v }, c1)
+                ok (core.result.Result.Err ce, w1, { o1 with step_at := v },
+                  c1)
             | some e =>
               if (s.kind = encode.verify.STEP_OP) && b
               then
                 let ce ←
                   encode.verify.verr (toStr
                     "x86-64: branch step with expectation")
-                ok (core.result.Result.Err ce, { w2 with step_at := v }, c1)
+                ok (core.result.Result.Err ce, w1, { o1 with step_at := v },
+                  c1)
               else
-                let (r2, w3) ←
-                  encode.verify.x86_straight_len prog out prims
-                    { w2 with step_at := v } fi s «at» val e
+                let (r2, w2) ←
+                  encode.verify.x86_straight_len prog out prims w1 fi s «at»
+                    val e
                 let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
                 match cf2 with
                 | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let i7 ← c1.stub + val1
-                  let new_stub ← encode.verify.sel_u32 val i7 c1.stub
-                  let i8 ← c1.cur + val1
-                  let new_cur ← encode.verify.sel_u32 val c1.cur i8
-                  let i9 ← Array.index_usize w3.stats 0#usize
-                  let i10 ← i9 + 1#u64
-                  let a ← Array.update w3.stats 0#usize i10
-                  ok (core.result.Result.Ok (), { w3 with stats := a },
-                    { c1 with cur := new_cur, stub := new_stub })
+                  let s1 := alloc.vec.Vec.deref e.sps
+                  let (r3, o2) ←
+                    encode.verify.record_sps prog out prims
+                      { o1 with step_at := v } «at» s1
+                  let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                  match cf3 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    let i7 ← c1.stub + val1
+                    let new_stub ← encode.verify.sel_u32 val i7 c1.stub
+                    let i8 ← c1.cur + val1
+                    let new_cur ← encode.verify.sel_u32 val c1.cur i8
+                    let i9 ← Array.index_usize w2.stats 0#usize
+                    let i10 ← i9 + 1#u64
+                    let a ← Array.update w2.stats 0#usize i10
+                    ok (core.result.Result.Ok (), { w2 with stats := a }, o2,
+                      { c1 with cur := new_cur, stub := new_stub })
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r4 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+                    ok (r4, w2, o2, c1)
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r3 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                       Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-                  ok (r3, w3, c1)
+                  ok (r3, w2, { o1 with step_at := v }, c1)
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r2 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
               Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-          ok (r2, w2, c1)
+          ok (r2, w1, o1, c1)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-        ok (r1, w1, c1)
+        ok (r1, w1, o, c1)
 
 /-- [beamc_core::encode::verify::walk_function]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -26441,10 +27779,11 @@ def encode.verify.walk_function_loop.body
   (prims : encode.prim_table.PrimTable) (fi : Std.Usize)
   (steps : Slice encode.verify.Step)
   (pre : Slice (Option encode.verify.Expect)) (w : encode.verify.Walk)
-  (c : encode.verify.Cursor) (run_ok : Bool) (s : Str) (s1 : String)
-  (k : Std.Usize) :
-  Result (ControlFlow (encode.verify.Walk × encode.verify.Cursor × Bool ×
-    Str × String × Std.Usize) (encode.verify.Walk × encode.verify.Cursor ×
+  (o : encode.verify.WalkOut) (c : encode.verify.Cursor) (run_ok : Bool)
+  (s : Str) (s1 : String) (k : Std.Usize) :
+  Result (ControlFlow (encode.verify.Walk × encode.verify.WalkOut ×
+    encode.verify.Cursor × Bool × Str × String × Std.Usize)
+    (encode.verify.Walk × encode.verify.WalkOut × encode.verify.Cursor ×
     Bool × Str × String))
   := do
   let i1 := Slice.len steps
@@ -26453,8 +27792,8 @@ def encode.verify.walk_function_loop.body
     if run_ok
     then
       let step ← Slice.index_usize steps k
-      let o ← Slice.index_usize pre k
-      let (r, w1, c1) ←
+      let o1 ← Slice.index_usize pre k
+      let (r, w1, o2, c1) ←
         encode.verify.x86_step
           {
             atom_table := v,
@@ -26481,15 +27820,15 @@ def encode.verify.walk_function_loop.body
             reds_sites := v17,
             step_addrs := v18,
             safepoint_rets := v19
-          } prims w fi step c o
+          } prims w o fi step c o1
       let (run_ok1, s2, s3) ←
         match r with
         | core.result.Result.Ok _ => ok (run_ok, s, s1)
         | core.result.Result.Err ce => ok (false, ce.stage, ce.message)
       let k1 ← k + 1#usize
-      ok (cont (w1, c1, run_ok1, s2, s3, k1))
-    else ok (done (w, c, run_ok, s, s1))
-  else ok (done (w, c, run_ok, s, s1))
+      ok (cont (w1, o2, c1, run_ok1, s2, s3, k1))
+    else ok (done (w, o, c, run_ok, s, s1))
+  else ok (done (w, o, c, run_ok, s, s1))
 
 /-- [beamc_core::encode::verify::walk_function]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -26510,25 +27849,30 @@ def encode.verify.walk_function_loop
   (v18 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
   (v19 : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (fi : Std.Usize) (steps : Slice encode.verify.Step)
+  (o : encode.verify.WalkOut) (fi : Std.Usize)
+  (steps : Slice encode.verify.Step)
   (pre : Slice (Option encode.verify.Expect)) (c : encode.verify.Cursor)
   (run_ok : Bool) (s : Str) (s1 : String) (k : Std.Usize) :
-  Result (encode.verify.Walk × encode.verify.Cursor × Bool × Str × String)
+  Result (encode.verify.Walk × encode.verify.WalkOut × encode.verify.Cursor
+    × Bool × Str × String)
   := do
   loop
-    (fun (w1, c1, run_ok1, s2, s3, k1) => encode.verify.walk_function_loop.body
-      v v1 v2 v3 v4 v5 t v6 v7 v8 v9 v10 v11 i v12 v13 v14 v15 v16 v17 v18 v19
-      prims fi steps pre w1 c1 run_ok1 s2 s3 k1)
-    (w, c, run_ok, s, s1, k)
+    (fun (w1, o1, c1, run_ok1, s2, s3, k1) =>
+      encode.verify.walk_function_loop.body v v1 v2 v3 v4 v5 t v6 v7 v8 v9 v10
+      v11 i v12 v13 v14 v15 v16 v17 v18 v19 prims fi steps pre w1 o1 c1 run_ok1
+      s2 s3 k1)
+    (w, o, c, run_ok, s, s1, k)
 
 /-- [beamc_core::encode::verify::walk_function]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.walk_function
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (fi : Std.Usize) (steps : Slice encode.verify.Step) (label_base : Std.Usize)
+  (o : encode.verify.WalkOut) (fi : Std.Usize)
+  (steps : Slice encode.verify.Step) (label_base : Std.Usize)
   (pre : Slice (Option encode.verify.Expect)) :
-  Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk)
+  Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk ×
+    encode.verify.WalkOut)
   := do
   let f ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
@@ -26536,11 +27880,11 @@ def encode.verify.walk_function
   let cf ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
       encode.CompiledFunc) out.funcs fi
-  let o ← lift (U32.checked_add cf.text_offset cf.text_len)
-  match o with
+  let o1 ← lift (U32.checked_add cf.text_offset cf.text_len)
+  match o1 with
   | none =>
     let ce ← encode.verify.verr (toStr "x86-64: function code outside .text")
-    ok (core.result.Result.Err ce, w)
+    ok (core.result.Result.Err ce, w, o)
   | some e =>
     let i ← lift (UScalar.cast .Usize e)
     let i1 := alloc.vec.Vec.len out.text
@@ -26548,7 +27892,7 @@ def encode.verify.walk_function
     then
       let ce ←
         encode.verify.verr (toStr "x86-64: function code outside .text")
-      ok (core.result.Result.Err ce, w)
+      ok (core.result.Result.Err ce, w, o)
     else
       let i2 := Slice.len pre
       let i3 := Slice.len steps
@@ -26557,16 +27901,16 @@ def encode.verify.walk_function
         let ce ←
           encode.verify.verr (toStr
             "x86-64: expectations do not match the steps")
-        ok (core.result.Result.Err ce, w)
+        ok (core.result.Result.Err ce, w, o)
       else
         let run_err ← encode.verify.verr (toStr "")
-        let (w1, c, run_ok, s, s1) ←
+        let (w1, o2, c, run_ok, s, s1) ←
           encode.verify.walk_function_loop prog.atom_table prog.functions
             prog.exports prog.literals prog.on_load prog.records out.target
             out.atom_table out.text out.relocs out.funcs out.rodata out.relro
             out.literal_bss_size out.relro_relocs out.symbols out.stack_maps
             out.pcln out.reflection_atoms out.reds_sites out.step_addrs
-            out.safepoint_rets prims w fi steps pre
+            out.safepoint_rets prims w o fi steps pre
             {
               cur := cf.text_offset,
               stub := 0#u32,
@@ -26588,20 +27932,20 @@ def encode.verify.walk_function
                 let ce ←
                   encode.verify.verr (toStr
                     "x86-64: function bytes not fully explained")
-                ok (core.result.Result.Err ce, w2)
+                ok (core.result.Result.Err ce, w2, o2)
               else
                 if c.cur != e
                 then
                   let ce ←
                     encode.verify.verr (toStr
                       "x86-64: function bytes not fully explained")
-                  ok (core.result.Result.Err ce, w2)
-                else ok (core.result.Result.Ok (), w2)
+                  ok (core.result.Result.Err ce, w2, o2)
+                else ok (core.result.Result.Ok (), w2, o2)
             | core.ops.control_flow.ControlFlow.Break residual =>
               let r1 ←
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-              ok (r1, w2)
+              ok (r1, w2, o2)
           else
             let i4 := alloc.vec.Vec.len f.ops
             if c.next_op != i4
@@ -26609,16 +27953,16 @@ def encode.verify.walk_function
               let ce ←
                 encode.verify.verr (toStr
                   "x86-64: function bytes not fully explained")
-              ok (core.result.Result.Err ce, w1)
+              ok (core.result.Result.Err ce, w1, o2)
             else
               if c.cur != e
               then
                 let ce ←
                   encode.verify.verr (toStr
                     "x86-64: function bytes not fully explained")
-                ok (core.result.Result.Err ce, w1)
-              else ok (core.result.Result.Ok (), w1)
-        else ok (core.result.Result.Err { stage := s, message := s1 }, w1)
+                ok (core.result.Result.Err ce, w1, o2)
+              else ok (core.result.Result.Ok (), w1, o2)
+        else ok (core.result.Result.Err { stage := s, message := s1 }, w1, o2)
 
 /-- [beamc_core::encode::verify::find_symbol]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -26669,488 +28013,6 @@ def encode.verify.find_symbol
   Result (Option Std.Usize)
   := do
   encode.verify.find_symbol_loop out «name» none 0#usize
-
-/-- [beamc_core::encode::x86_64::encode_xret]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_xret_loop.body
-  (p : encode.x86_64.Prog) :
-  Result (ControlFlow encode.x86_64.Prog ((alloc.vec.Vec Std.U8) ×
-    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.FuncFixup) ×
-    (alloc.vec.Vec (Std.U32 × mach.SymRef)) × (alloc.vec.Vec
-    encode.prim_table.PrimFixup)))
-  := do
-  let i := alloc.vec.Vec.len p.e.buf
-  let i1 ← i % 16#usize
-  if i1 != 0#usize
-  then
-    let v ← alloc.vec.Vec.push p.e.buf 204#u8
-    ok (cont { p with e := { buf := v } })
-  else
-    ok (done (p.e.buf, p.relocs, p.func_fixups, p.sym_fixups, p.prim_fixups))
-
-/-- [beamc_core::encode::x86_64::encode_xret]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_xret_loop
-  (p : encode.x86_64.Prog) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.Relocation) ×
-    (alloc.vec.Vec encode.FuncFixup) × (alloc.vec.Vec (Std.U32 ×
-    mach.SymRef)) × (alloc.vec.Vec encode.prim_table.PrimFixup))
-  := do
-  loop
-    (fun p1 => encode.x86_64.encode_xret_loop.body p1)
-    p
-
-/-- [beamc_core::encode::x86_64::encode_xret]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-def encode.x86_64.encode_xret
-  (p : encode.x86_64.Prog) :
-  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
-  := do
-  let (v, v1, v2, v3, v4) ← encode.x86_64.encode_xret_loop p
-  let i := alloc.vec.Vec.len v
-  let start ← lift (UScalar.cast .U32 i)
-  let xe ←
-    encode.x86_64.X86Emitter.load { buf := v } encode.x86_64.RAX
-      encode.x86_64.R15 beamc_core.abi.CTX_OFF_X_REGS
-  let xe1 ← encode.x86_64.X86Emitter.ret xe
-  let i1 := alloc.vec.Vec.len xe1.buf
-  let i2 ← lift (UScalar.cast .U32 i1)
-  let i3 ← i2 - start
-  ok ((start, i3),
-    {
-      e := xe1,
-      relocs := v1,
-      func_fixups := v2,
-      sym_fixups := v3,
-      prim_fixups := v4
-    })
-
-/-- [beamc_core::encode::x86_64::encode_xentry]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_xentry_loop0.body
-  (n : Std.Usize) (nreg : Std.Usize) (xe : encode.x86_64.X86Emitter)
-  (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    (encode.x86_64.X86Emitter × Std.Usize))
-  := do
-  if i < n
-  then
-    if i < nreg
-    then
-      let i1 ← Array.index_usize encode.X86_ARGS i
-      let i2 ← lift (UScalar.hcast .I32 i)
-      let i3 ← 8#i32 * i2
-      let i4 ← beamc_core.abi.CTX_OFF_X_REGS + i3
-      let xe1 ← encode.x86_64.X86Emitter.load xe i1 encode.x86_64.R15 i4
-      let i5 ← i + 1#usize
-      ok (cont (xe1, i5))
-    else ok (done (xe, i))
-  else ok (done (xe, i))
-
-/-- [beamc_core::encode::x86_64::encode_xentry]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_xentry_loop0
-  (xe : encode.x86_64.X86Emitter) (n : Std.Usize) (nreg : Std.Usize)
-  (i : Std.Usize) :
-  Result (encode.x86_64.X86Emitter × Std.Usize)
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_xentry_loop0.body n nreg xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_xentry]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_xentry_loop1.body
-  (n : Std.Usize) (nreg : Std.Usize) (xe : encode.x86_64.X86Emitter)
-  (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    encode.x86_64.X86Emitter)
-  := do
-  if i < n
-  then
-    let xe1 ←
-      if i < beamc_core.abi.CTX_X_REG_COUNT
-      then
-        do
-        let i1 ← lift (UScalar.hcast .I32 i)
-        let i2 ← 8#i32 * i1
-        let i3 ← beamc_core.abi.CTX_OFF_X_REGS + i2
-        encode.x86_64.X86Emitter.load xe encode.x86_64.R10 encode.x86_64.R15 i3
-      else
-        do
-        let i1 ← beamc_core.abi.CTX_OFF_X_EXTRA
-        let xe2 ←
-          encode.x86_64.X86Emitter.load xe encode.x86_64.R11 encode.x86_64.R15
-            i1
-        let i2 ← i - beamc_core.abi.CTX_X_REG_COUNT
-        let i3 ← lift (UScalar.hcast .I32 i2)
-        let i4 ← 8#i32 * i3
-        encode.x86_64.X86Emitter.load xe2 encode.x86_64.R10 encode.x86_64.R11
-          i4
-    let j ← i - nreg
-    let xe2 ←
-      if j < beamc_core.abi.CTX_X_REG_COUNT
-      then
-        do
-        let i1 ← lift (UScalar.hcast .I32 j)
-        let i2 ← 8#i32 * i1
-        let i3 ← beamc_core.abi.CTX_OFF_X_REGS + i2
-        encode.x86_64.X86Emitter.store xe1 encode.x86_64.R10 encode.x86_64.R15
-          i3
-      else
-        do
-        let i1 ← beamc_core.abi.CTX_OFF_X_EXTRA
-        let xe3 ←
-          encode.x86_64.X86Emitter.load xe1 encode.x86_64.R11 encode.x86_64.R15
-            i1
-        let i2 ← j - beamc_core.abi.CTX_X_REG_COUNT
-        let i3 ← lift (UScalar.hcast .I32 i2)
-        let i4 ← 8#i32 * i3
-        encode.x86_64.X86Emitter.store xe3 encode.x86_64.R10 encode.x86_64.R11
-          i4
-    let i1 ← i + 1#usize
-    ok (cont (xe2, i1))
-  else ok (done xe)
-
-/-- [beamc_core::encode::x86_64::encode_xentry]: loop 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_xentry_loop1
-  (xe : encode.x86_64.X86Emitter) (n : Std.Usize) (nreg : Std.Usize)
-  (i : Std.Usize) :
-  Result encode.x86_64.X86Emitter
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_xentry_loop1.body n nreg xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_xentry]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-def encode.x86_64.encode_xentry
-  (p : encode.x86_64.Prog) (fi : Std.Usize) (f : mach.PhysMachFunction) :
-  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
-  := do
-  let i := alloc.vec.Vec.len p.e.buf
-  let start ← lift (UScalar.cast .U32 i)
-  let n ← lift (UScalar.cast .Usize f.nparams)
-  let s ← lift (Array.to_slice encode.X86_ARGS)
-  let nreg := Slice.len s
-  let (xe, i1) ← encode.x86_64.encode_xentry_loop0 p.e n nreg 0#usize
-  let xe1 ← encode.x86_64.encode_xentry_loop1 xe n nreg i1
-  let (pos, xe2) ← encode.x86_64.X86Emitter.jmp32 xe1
-  let i2 ← lift (UScalar.cast .U32 pos)
-  let i3 ← lift (UScalar.cast .U32 fi)
-  let v ←
-    alloc.vec.Vec.push p.func_fixups ({ pos := i2, func := i3 } :
-      encode.FuncFixup)
-  let i4 := alloc.vec.Vec.len xe2.buf
-  let i5 ← lift (UScalar.cast .U32 i4)
-  let i6 ← i5 - start
-  ok ((start, i6), { p with e := xe2, func_fixups := v })
-
-/-- [beamc_core::encode::x86_64::R12]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.R12 : Std.U8 := 12#u8
-
-/-- [beamc_core::encode::x86_64::R9]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.R9 : Std.U8 := 9#u8
-
-/-- [beamc_core::encode::x86_64::R8]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.R8 : Std.U8 := 8#u8
-
-/-- [beamc_core::encode::x86_64::RBP]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.RBP : Std.U8 := 5#u8
-
-/-- [beamc_core::encode::x86_64::RBX]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.RBX : Std.U8 := 3#u8
-
-/-- [beamc_core::encode::x86_64::RCX]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.RCX : Std.U8 := 1#u8
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop0.body
-  (p : encode.x86_64.Prog) :
-  Result (ControlFlow encode.x86_64.Prog ((alloc.vec.Vec Std.U8) ×
-    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.FuncFixup) ×
-    (alloc.vec.Vec (Std.U32 × mach.SymRef)) × (alloc.vec.Vec
-    encode.prim_table.PrimFixup)))
-  := do
-  let i := alloc.vec.Vec.len p.e.buf
-  let i1 ← i % 16#usize
-  if i1 != 0#usize
-  then
-    let v ← alloc.vec.Vec.push p.e.buf 204#u8
-    ok (cont { p with e := { buf := v } })
-  else
-    ok (done (p.e.buf, p.relocs, p.func_fixups, p.sym_fixups, p.prim_fixups))
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop0
-  (p : encode.x86_64.Prog) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.Relocation) ×
-    (alloc.vec.Vec encode.FuncFixup) × (alloc.vec.Vec (Std.U32 ×
-    mach.SymRef)) × (alloc.vec.Vec encode.prim_table.PrimFixup))
-  := do
-  loop
-    (fun p1 => encode.x86_64.encode_wrapper_loop0.body p1)
-    p
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop1.body
-  (saved : Array Std.U8 6#usize) (xe : encode.x86_64.X86Emitter)
-  (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    encode.x86_64.X86Emitter)
-  := do
-  let s ← lift (Array.to_slice saved)
-  let i1 := Slice.len s
-  if i < i1
-  then
-    let i2 ← Array.index_usize saved i
-    let xe1 ← encode.x86_64.X86Emitter.push_reg xe i2
-    let i3 ← i + 1#usize
-    ok (cont (xe1, i3))
-  else ok (done xe)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop1
-  (xe : encode.x86_64.X86Emitter) (saved : Array Std.U8 6#usize)
-  (i : Std.Usize) :
-  Result encode.x86_64.X86Emitter
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop1.body saved xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 2:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop2.body
-  (f : mach.PhysMachFunction) (c_args : Array Std.U8 5#usize)
-  (xe : encode.x86_64.X86Emitter) (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    (encode.x86_64.X86Emitter × Std.U32))
-  := do
-  let i1 ← lift (UScalar.cast .Usize f.nparams)
-  if i < i1
-  then
-    let i2 ← Array.index_usize encode.X86_ARGS i
-    let i3 ← Array.index_usize c_args i
-    let xe1 ← encode.x86_64.X86Emitter.mov_rr xe i2 i3
-    let i4 ← i + 1#usize
-    ok (cont (xe1, i4))
-  else ok (done (xe, f.nrets))
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 2:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop2
-  (xe : encode.x86_64.X86Emitter) (f : mach.PhysMachFunction) (i : Std.Usize)
-  (c_args : Array Std.U8 5#usize) :
-  Result (encode.x86_64.X86Emitter × Std.U32)
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop2.body f c_args xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 3:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop3.body
-  (i : Std.U32) (xe : encode.x86_64.X86Emitter) (i1 : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    encode.x86_64.X86Emitter)
-  := do
-  let i2 ← lift (UScalar.cast .Usize i)
-  if i1 < i2
-  then
-    let i3 ← Array.index_usize mach.X86_RETS i1
-    let i4 ← lift (UScalar.hcast .I32 i1)
-    let i5 ← 8#i32 * i4
-    let i6 ← beamc_core.abi.CTX_OFF_X_REGS + i5
-    let xe1 ← encode.x86_64.X86Emitter.store xe i3 encode.x86_64.R15 i6
-    let i7 ← i1 + 1#usize
-    ok (cont (xe1, i7))
-  else ok (done xe)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 3:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop3
-  (xe : encode.x86_64.X86Emitter) (i : Std.U32) (i1 : Std.Usize) :
-  Result encode.x86_64.X86Emitter
-  := do
-  loop
-    (fun (xe1, i2) => encode.x86_64.encode_wrapper_loop3.body i xe1 i2)
-    (xe, i1)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 4:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop4.body
-  (saved : Array Std.U8 6#usize) (xe : encode.x86_64.X86Emitter)
-  (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    encode.x86_64.X86Emitter)
-  := do
-  if i > 0#usize
-  then
-    let i1 ← i - 1#usize
-    let i2 ← Array.index_usize saved i1
-    let xe1 ← encode.x86_64.X86Emitter.pop_reg xe i2
-    ok (cont (xe1, i1))
-  else ok (done xe)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 4:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop4
-  (xe : encode.x86_64.X86Emitter) (saved : Array Std.U8 6#usize)
-  (i : Std.Usize) :
-  Result encode.x86_64.X86Emitter
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop4.body saved xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-def encode.x86_64.encode_wrapper
-  (p : encode.x86_64.Prog) (fi : Std.Usize) (f : mach.PhysMachFunction) :
-  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
-  := do
-  let (v, v1, v2, v3, v4) ← encode.x86_64.encode_wrapper_loop0 p
-  let i := alloc.vec.Vec.len v
-  let start ← lift (UScalar.cast .U32 i)
-  let xe ←
-    encode.x86_64.encode_wrapper_loop1 { buf := v }
-      (Array.make 6#usize [
-        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
-        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
-        ]) 0#usize
-  let xe1 ←
-    encode.x86_64.X86Emitter.alu_ri xe mach.AluOp.Sub encode.x86_64.RSP 8#i32
-  let xe2 ←
-    encode.x86_64.X86Emitter.mov_rr xe1 encode.x86_64.R15 encode.x86_64.RDI
-  let xe3 ←
-    encode.x86_64.X86Emitter.load xe2 encode.x86_64.R14 encode.x86_64.R15
-      encode.CTX_OFF_REDS_LEFT
-  let xe4 ←
-    encode.x86_64.X86Emitter.load xe3 encode.x86_64.R13 encode.x86_64.R15
-      encode.CTX_OFF_HEAP_TOP
-  let (xe5, i1) ←
-    encode.x86_64.encode_wrapper_loop2 xe4 f 0#usize
-      (Array.make 5#usize [
-        encode.x86_64.RSI, encode.x86_64.RDX, encode.x86_64.RCX,
-        encode.x86_64.R8, encode.x86_64.R9
-        ])
-  let (pos, xe6) ← encode.x86_64.X86Emitter.call32 xe5
-  let i2 ← lift (UScalar.cast .U32 pos)
-  let i3 ← lift (UScalar.cast .U32 fi)
-  let v5 ←
-    alloc.vec.Vec.push v2 ({ pos := i2, func := i3 } : encode.FuncFixup)
-  let xe7 ← encode.x86_64.encode_wrapper_loop3 xe6 i1 1#usize
-  let xe8 ←
-    encode.x86_64.X86Emitter.store xe7 encode.x86_64.R14 encode.x86_64.R15
-      encode.CTX_OFF_REDS_LEFT
-  let xe9 ←
-    encode.x86_64.X86Emitter.store xe8 encode.x86_64.R13 encode.x86_64.R15
-      encode.CTX_OFF_HEAP_TOP
-  let xe10 ←
-    encode.x86_64.X86Emitter.alu_ri xe9 mach.AluOp.Add encode.x86_64.RSP 8#i32
-  let s ←
-    lift (Array.to_slice
-      (Array.make 6#usize [
-        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
-        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
-        ]))
-  let i4 := Slice.len s
-  let xe11 ←
-    encode.x86_64.encode_wrapper_loop4 xe10
-      (Array.make 6#usize [
-        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
-        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
-        ]) i4
-  let xe12 ← encode.x86_64.X86Emitter.ret xe11
-  let i5 := alloc.vec.Vec.len xe12.buf
-  let i6 ← lift (UScalar.cast .U32 i5)
-  let i7 ← i6 - start
-  ok ((start, i7),
-    {
-      e := xe12,
-      relocs := v1,
-      func_fixups := v5,
-      sym_fixups := v3,
-      prim_fixups := v4
-    })
-
-/-- [beamc_core::encode::x86_64::expected_entry]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-def encode.x86_64.expected_entry
-  (fi : Std.Usize) (f : mach.PhysMachFunction) (kind : Std.U8) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.FuncFixup))
-  := do
-  let xe ← encode.x86_64.X86Emitter.new
-  if kind = 0#u8
-  then
-    let (_, p) ←
-      encode.x86_64.encode_wrapper
-        {
-          e := xe,
-          relocs := (alloc.vec.Vec.new encode.Relocation),
-          func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
-          sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
-          prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
-        } fi f
-    ok (p.e.buf, p.func_fixups)
-  else
-    if kind = 1#u8
-    then
-      let (_, p) ←
-        encode.x86_64.encode_xentry
-          {
-            e := xe,
-            relocs := (alloc.vec.Vec.new encode.Relocation),
-            func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
-            sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
-            prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
-          } fi f
-      ok (p.e.buf, p.func_fixups)
-    else
-      let (_, p) ←
-        encode.x86_64.encode_xret
-          {
-            e := xe,
-            relocs := (alloc.vec.Vec.new encode.Relocation),
-            func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
-            sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
-            prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
-          }
-      ok (p.e.buf, p.func_fixups)
 
 /-- [beamc_core::encode::verify::in_fixup]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -27575,6 +28437,53 @@ def encode.verify.covered_any
   := do
   encode.verify.covered_any_loop cov start width false 0#usize
 
+/-- [beamc_core::encode::verify::code_any]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.code_any_loop.body
+  (cov : Slice Std.U8) (start : Std.Usize) (width : Std.Usize) (any : Bool)
+  (b : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if b < width
+  then
+    let p ← start + b
+    let i := Slice.len cov
+    let any1 ←
+      if p < i
+      then
+        do
+        let i1 ← Slice.index_usize cov p
+        if i1 >= encode.verify.COV_CODE
+        then ok true
+        else ok any
+      else ok any
+    let b1 ← b + 1#usize
+    ok (cont (any1, b1))
+  else ok (done any)
+
+/-- [beamc_core::encode::verify::code_any]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.code_any_loop
+  (cov : Slice Std.U8) (start : Std.Usize) (width : Std.Usize) (any : Bool)
+  (b : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (any1, b1) => encode.verify.code_any_loop.body cov start width any1
+      b1)
+    (any, b)
+
+/-- [beamc_core::encode::verify::code_any]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[reducible]
+def encode.verify.code_any
+  (cov : Slice Std.U8) (start : Std.Usize) (width : Std.Usize) :
+  Result Bool
+  := do
+  encode.verify.code_any_loop cov start width false 0#usize
+
 /-- [beamc_core::encode::verify::reloc_width]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 def encode.verify.reloc_width
@@ -27596,31 +28505,39 @@ def encode.verify.reloc_width
 def encode.verify.check_reloc_cover_loop.body
   (out : encode.CompiledProgram) (w : encode.verify.Walk) (ok1 : Bool)
   (k : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
+  Result (ControlFlow (encode.verify.Walk × Bool × Std.Usize) Bool)
   := do
   let i := alloc.vec.Vec.len out.relocs
   if k < i
   then
-    let b ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
-        w.rel.claimed k
-    let ok2 ←
+    let r ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.Relocation) out.relocs k
+    let «at» ← lift (UScalar.cast .Usize r.offset)
+    let width ← encode.verify.reloc_width out k
+    let s := alloc.vec.Vec.deref w.cov
+    let b ← encode.verify.code_any s «at» width
+    let (ri, ok2) ←
       if b
-      then ok ok1
+      then ok (w.rel, false)
       else
         do
-        let s := alloc.vec.Vec.deref w.cov
-        let r ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            encode.Relocation) out.relocs k
-        let i1 ← lift (UScalar.cast .Usize r.offset)
-        let i2 ← encode.verify.reloc_width out k
-        let b1 ← encode.verify.covered_any s i1 i2
-        if b1
-        then ok false
-        else ok ok1
+        let b1 ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
+            w.rel.claimed k
+        let b2 ←
+          if b1
+          then ok ok1
+          else
+            do
+            let s1 := alloc.vec.Vec.deref w.cov
+            let b3 ← encode.verify.covered_any s1 «at» width
+            if b3
+            then ok false
+            else ok ok1
+        ok (w.rel, b2)
     let k1 ← k + 1#usize
-    ok (cont (ok2, k1))
+    ok (cont ({ w with rel := ri }, ok2, k1))
   else ok (done ok1)
 
 /-- [beamc_core::encode::verify::check_reloc_cover]: loop 0:
@@ -27632,8 +28549,9 @@ def encode.verify.check_reloc_cover_loop
   Result Bool
   := do
   loop
-    (fun (ok2, k1) => encode.verify.check_reloc_cover_loop.body out w ok2 k1)
-    (ok1, k)
+    (fun (w1, ok2, k1) => encode.verify.check_reloc_cover_loop.body out w1 ok2
+      k1)
+    (w, ok1, k)
 
 /-- [beamc_core::encode::verify::check_reloc_cover]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -27654,8 +28572,8 @@ def encode.verify.check_reloc_cover
 @[rust_loop_body]
 def encode.verify.check_tables_loop.body
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
-  (w : encode.verify.Walk) (label_bases : Slice Std.Usize) (ok1 : Bool)
-  (k : Std.Usize) :
+  (w : encode.verify.Walk) (labels : Slice Std.U32)
+  (label_bases : Slice Std.Usize) (ok1 : Bool) (k : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   let i := alloc.vec.Vec.len w.pend.tables
@@ -27678,8 +28596,7 @@ def encode.verify.check_tables_loop.body
         let i4 ← Slice.index_usize label_bases i3
         let i5 ← lift (UScalar.cast .Usize label)
         let i6 ← i4 + i5
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          w.labels i6
+        Slice.index_usize labels i6
       else ok core.num.U32.MAX
     let s := alloc.vec.Vec.deref out.text
     let i3 ← lift (UScalar.cast .Usize pos)
@@ -27709,12 +28626,12 @@ def encode.verify.check_tables_loop.body
 @[rust_loop]
 def encode.verify.check_tables_loop
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
-  (w : encode.verify.Walk) (label_bases : Slice Std.Usize) (ok1 : Bool)
-  (k : Std.Usize) :
+  (w : encode.verify.Walk) (labels : Slice Std.U32)
+  (label_bases : Slice Std.Usize) (ok1 : Bool) (k : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (ok2, k1) => encode.verify.check_tables_loop.body prog out w
+    (fun (ok2, k1) => encode.verify.check_tables_loop.body prog out w labels
       label_bases ok2 k1)
     (ok1, k)
 
@@ -27723,11 +28640,11 @@ def encode.verify.check_tables_loop
 def encode.verify.check_tables
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (label_bases : Slice Std.Usize) :
+  (labels : Slice Std.U32) (label_bases : Slice Std.Usize) :
   Result (core.result.Result Unit BeamcCore.Opt.CompileError)
   := do
   let ok1 ←
-    encode.verify.check_tables_loop prog out w label_bases true 0#usize
+    encode.verify.check_tables_loop prog out w labels label_bases true 0#usize
   if ok1
   then ok (core.result.Result.Ok ())
   else
@@ -27739,8 +28656,8 @@ def encode.verify.check_tables
 @[rust_loop_body]
 def encode.verify.check_branches_loop.body
   (prog : mach.PhysMachProgram) (w : encode.verify.Walk)
-  (label_bases : Slice Std.Usize) (out : encode.CompiledProgram) (ok1 : Bool)
-  (k : Std.Usize) :
+  (labels : Slice Std.U32) (label_bases : Slice Std.Usize)
+  (out : encode.CompiledProgram) (ok1 : Bool) (k : Std.Usize) :
   Result (ControlFlow (encode.CompiledProgram × Bool × Std.Usize) Bool)
   := do
   let i := alloc.vec.Vec.len w.pend.branches
@@ -27763,8 +28680,7 @@ def encode.verify.check_branches_loop.body
         let i4 ← Slice.index_usize label_bases i3
         let i5 ← lift (UScalar.cast .Usize label)
         let i6 ← i4 + i5
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          w.labels i6
+        Slice.index_usize labels i6
       else ok core.num.U32.MAX
     let (out1, got) ←
       if width > 4#u8
@@ -27818,13 +28734,13 @@ def encode.verify.check_branches_loop.body
 @[rust_loop]
 def encode.verify.check_branches_loop
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
-  (w : encode.verify.Walk) (label_bases : Slice Std.Usize) (ok1 : Bool)
-  (k : Std.Usize) :
+  (w : encode.verify.Walk) (labels : Slice Std.U32)
+  (label_bases : Slice Std.Usize) (ok1 : Bool) (k : Std.Usize) :
   Result Bool
   := do
   loop
     (fun (out1, ok2, k1) => encode.verify.check_branches_loop.body prog w
-      label_bases out1 ok2 k1)
+      labels label_bases out1 ok2 k1)
     (out, ok1, k)
 
 /-- [beamc_core::encode::verify::check_branches]:
@@ -27832,16 +28748,90 @@ def encode.verify.check_branches_loop
 def encode.verify.check_branches
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (label_bases : Slice Std.Usize) :
+  (labels : Slice Std.U32) (label_bases : Slice Std.Usize) :
   Result (core.result.Result Unit BeamcCore.Opt.CompileError)
   := do
   let ok1 ←
-    encode.verify.check_branches_loop prog out w label_bases true 0#usize
+    encode.verify.check_branches_loop prog out w labels label_bases true
+      0#usize
   if ok1
   then ok (core.result.Result.Ok ())
   else
     let ce ← encode.verify.verr (toStr "branch target differs")
     ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::verify::merge_out]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.merge_out_loop.body
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32) v i
+    let v2 ←
+      if i2 != core.num.U32.MAX
+      then
+        do
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+            Std.U32) v1 i
+        ok (index_mut_back i2)
+      else ok v1
+    let i3 ← i + 1#usize
+    ok (cont (v2, i3))
+  else ok (done v1)
+
+/-- [beamc_core::encode::verify::merge_out]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.merge_out_loop
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32) (i : Std.Usize) :
+  Result (alloc.vec.Vec Std.U32)
+  := do
+  loop
+    (fun (v2, i1) => encode.verify.merge_out_loop.body v1 v2 i1)
+    (v, i)
+
+/-- [beamc_core::encode::verify::merge_out]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.merge_out
+  (a : encode.verify.WalkOut) (b : encode.verify.WalkOut) :
+  Result encode.verify.WalkOut
+  := do
+  let i := alloc.vec.Vec.len a.labels
+  let i1 := alloc.vec.Vec.len b.labels
+  let v ←
+    if i < i1
+    then
+      let i2 := alloc.vec.Vec.len b.labels
+      alloc.vec.Vec.resize core.clone.CloneU32 a.labels i2 core.num.U32.MAX
+    else ok a.labels
+  let v1 ← encode.verify.merge_out_loop v b.labels 0#usize
+  let s := alloc.vec.Vec.deref b.reds
+  let v2 ←
+    alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32))
+      a.reds s
+  let s1 := alloc.vec.Vec.deref b.step_at
+  let v3 ←
+    alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32 ×
+      Std.U32)) a.step_at s1
+  ok { a with labels := v1, reds := v2, step_at := v3 }
+
+/-- [beamc_core::encode::verify::empty_out]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.empty_out : Result encode.verify.WalkOut := do
+  ok
+    {
+      labels := (alloc.vec.Vec.new Std.U32),
+      sp_pcs := (alloc.vec.Vec.new Std.U32),
+      reds := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
+      step_at := (alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32))
+    }
 
 /-- [beamc_core::encode::verify::empty_walk]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -27863,15 +28853,10 @@ def encode.verify.empty_walk : Result encode.verify.Walk := do
           tables :=
             (alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32 × Std.U32))
         },
-      labels := (alloc.vec.Vec.new Std.U32),
-      sp_pcs := (alloc.vec.Vec.new Std.U32),
-      xentries := (alloc.vec.Vec.new Std.U32),
       xret := 0#u32,
       prim_rows := 0#u32,
       prim_base := 0#usize,
       tails := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
-      reds := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
-      step_at := (alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32)),
       stub_at := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
       stub_keys := (alloc.vec.Vec.new (String × Std.I64)),
       stats := a
@@ -27884,12 +28869,10 @@ def encode.verify.merge_walk_loop0.body
   (b : encode.verify.Walk) (a : encode.verify.Walk) (i : Std.Usize) :
   Result (ControlFlow (encode.verify.Walk × Std.Usize)
     (encode.verify.RelocIndex × (alloc.vec.Vec Std.U8) ×
-    encode.verify.Pending × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)
-    × (alloc.vec.Vec Std.U32) × Std.U32 × Std.U32 × Std.Usize ×
-    (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32 ×
-    Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) ×
-    (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (String × Std.I64))
-    × (Array Std.U64 32#usize) × encode.verify.Walk))
+    encode.verify.Pending × Std.U32 × Std.U32 × Std.Usize × (alloc.vec.Vec
+    (Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec (String × Std.I64)) × (Array Std.U64 32#usize) ×
+    encode.verify.Walk))
   := do
   let i1 := alloc.vec.Vec.len a.cov
   if i < i1
@@ -27915,13 +28898,11 @@ def encode.verify.merge_walk_loop0.body
       let i5 ← i + 1#usize
       ok (cont ({ a with cov := v }, i5))
     else
-      ok (done (a.rel, a.cov, a.pend, a.labels, a.sp_pcs, a.xentries,
-        a.xret, a.prim_rows, a.prim_base, a.tails, a.reds, a.step_at,
-        a.stub_at, a.stub_keys, a.stats, b))
+      ok (done (a.rel, a.cov, a.pend, a.xret, a.prim_rows, a.prim_base,
+        a.tails, a.stub_at, a.stub_keys, a.stats, b))
   else
-    ok (done (a.rel, a.cov, a.pend, a.labels, a.sp_pcs, a.xentries, a.xret,
-      a.prim_rows, a.prim_base, a.tails, a.reds, a.step_at, a.stub_at,
-      a.stub_keys, a.stats, b))
+    ok (done (a.rel, a.cov, a.pend, a.xret, a.prim_rows, a.prim_base,
+      a.tails, a.stub_at, a.stub_keys, a.stats, b))
 
 /-- [beamc_core::encode::verify::merge_walk]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -27929,12 +28910,10 @@ def encode.verify.merge_walk_loop0.body
 def encode.verify.merge_walk_loop0
   (a : encode.verify.Walk) (b : encode.verify.Walk) (i : Std.Usize) :
   Result (encode.verify.RelocIndex × (alloc.vec.Vec Std.U8) ×
-    encode.verify.Pending × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32)
-    × (alloc.vec.Vec Std.U32) × Std.U32 × Std.U32 × Std.Usize ×
-    (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32 ×
-    Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)) ×
-    (alloc.vec.Vec (Std.U32 × Std.U32)) × (alloc.vec.Vec (String × Std.I64))
-    × (Array Std.U64 32#usize) × encode.verify.Walk)
+    encode.verify.Pending × Std.U32 × Std.U32 × Std.Usize × (alloc.vec.Vec
+    (Std.U32 × Std.U32)) × (alloc.vec.Vec (Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec (String × Std.I64)) × (Array Std.U64 32#usize) ×
+    encode.verify.Walk)
   := do
   loop
     (fun (a1, i1) => encode.verify.merge_walk_loop0.body b a1 i1)
@@ -27986,48 +28965,6 @@ def encode.verify.merge_walk_loop1
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop_body]
 def encode.verify.merge_walk_loop2.body
-  (b : encode.verify.Walk) (v : alloc.vec.Vec Std.U32) (i : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) ((alloc.vec.Vec
-    Std.U32) × encode.verify.Walk))
-  := do
-  let i1 := alloc.vec.Vec.len v
-  if i < i1
-  then
-    let i2 := alloc.vec.Vec.len b.labels
-    if i < i2
-    then
-      let i3 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-          b.labels i
-      let v1 ←
-        if i3 != core.num.U32.MAX
-        then
-          do
-          let (_, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-              Std.U32) v i
-          ok (index_mut_back i3)
-        else ok v
-      let i4 ← i + 1#usize
-      ok (cont (v1, i4))
-    else ok (done (v, b))
-  else ok (done (v, b))
-
-/-- [beamc_core::encode::verify::merge_walk]: loop 2:
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
-@[rust_loop]
-def encode.verify.merge_walk_loop2
-  (v : alloc.vec.Vec Std.U32) (b : encode.verify.Walk) (i : Std.Usize) :
-  Result ((alloc.vec.Vec Std.U32) × encode.verify.Walk)
-  := do
-  loop
-    (fun (v1, i1) => encode.verify.merge_walk_loop2.body b v1 i1)
-    (v, i)
-
-/-- [beamc_core::encode::verify::merge_walk]: loop body 3:
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
-@[rust_loop_body]
-def encode.verify.merge_walk_loop3.body
   (a : Array Std.U64 32#usize) (a1 : Array Std.U64 32#usize) (i : Std.Usize) :
   Result (ControlFlow ((Array Std.U64 32#usize) × Std.Usize) (Array Std.U64
     32#usize))
@@ -28042,15 +28979,15 @@ def encode.verify.merge_walk_loop3.body
     ok (cont (a2, i4))
   else ok (done a1)
 
-/-- [beamc_core::encode::verify::merge_walk]: loop 3:
+/-- [beamc_core::encode::verify::merge_walk]: loop 2:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop]
-def encode.verify.merge_walk_loop3
+def encode.verify.merge_walk_loop2
   (a : Array Std.U64 32#usize) (a1 : Array Std.U64 32#usize) (i : Std.Usize) :
   Result (Array Std.U64 32#usize)
   := do
   loop
-    (fun (a2, i1) => encode.verify.merge_walk_loop3.body a1 a2 i1)
+    (fun (a2, i1) => encode.verify.merge_walk_loop2.body a1 a2 i1)
     (a, i)
 
 /-- [beamc_core::encode::verify::merge_walk]:
@@ -28059,45 +28996,32 @@ def encode.verify.merge_walk
   (a : encode.verify.Walk) (b : encode.verify.Walk) :
   Result encode.verify.Walk
   := do
-  let (ri, v, p, v1, v2, v3, i, i1, i2, v4, v5, v6, v7, v8, a1, b1) ←
+  let (ri, v, p, i, i1, i2, v1, v2, v3, a1, b1) ←
     encode.verify.merge_walk_loop0 a b 0#usize
-  let (v9, v10, v11, b2) ← encode.verify.merge_walk_loop1 ri b1 0#usize
-  let (v12, b3) ← encode.verify.merge_walk_loop2 v1 b2 0#usize
-  let s := alloc.vec.Vec.deref b3.pend.branches
-  let v13 ←
+  let (v4, v5, v6, b2) ← encode.verify.merge_walk_loop1 ri b1 0#usize
+  let s := alloc.vec.Vec.deref b2.pend.branches
+  let v7 ←
     alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32 ×
       Std.U32 × Std.U8)) p.branches s
-  let s1 := alloc.vec.Vec.deref b3.pend.tables
-  let v14 ←
+  let s1 := alloc.vec.Vec.deref b2.pend.tables
+  let v8 ←
     alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32 ×
       Std.U32 × Std.U32)) p.tables s1
-  let s2 := alloc.vec.Vec.deref b3.tails
-  let v15 ←
-    alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32)) v4 s2
-  let s3 := alloc.vec.Vec.deref b3.reds
-  let v16 ←
-    alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32)) v5 s3
-  let s4 := alloc.vec.Vec.deref b3.step_at
-  let v17 ←
-    alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32 ×
-      Std.U32)) v6 s4
-  let a2 ← encode.verify.merge_walk_loop3 a1 b3.stats 0#usize
+  let s2 := alloc.vec.Vec.deref b2.tails
+  let v9 ←
+    alloc.vec.Vec.extend_from_slice (BuiltinClone (Std.U32 × Std.U32)) v1 s2
+  let a2 ← encode.verify.merge_walk_loop2 a1 b2.stats 0#usize
   ok
     {
-      rel := { order := v9, claimed := v10, starts := v11 },
+      rel := { order := v4, claimed := v5, starts := v6 },
       cov := v,
-      pend := { branches := v13, tables := v14 },
-      labels := v12,
-      sp_pcs := v2,
-      xentries := v3,
+      pend := { branches := v7, tables := v8 },
       xret := i,
       prim_rows := i1,
       prim_base := i2,
-      tails := v15,
-      reds := v16,
-      step_at := v17,
-      stub_at := v7,
-      stub_keys := v8,
+      tails := v9,
+      stub_at := v2,
+      stub_keys := v3,
       stats := a2
     }
 
@@ -28419,6 +29343,39 @@ def encode.verify.steps_by_function_loop0
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop_body]
 def encode.verify.steps_by_function_loop1.body
+  (expected : alloc.vec.Vec Std.U64) (increasing : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len expected
+  if k < i
+  then
+    let i1 ← k - 1#usize
+    let i2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        expected i1
+    let i3 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U64)
+        expected k
+    let k1 ← k + 1#usize
+    ok (cont (increasing && (i2 < i3), k1))
+  else ok (done increasing)
+
+/-- [beamc_core::encode::verify::steps_by_function]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.steps_by_function_loop1
+  (expected : alloc.vec.Vec Std.U64) (increasing : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (increasing1, k1) => encode.verify.steps_by_function_loop1.body
+      expected increasing1 k1)
+    (increasing, k)
+
+/-- [beamc_core::encode::verify::steps_by_function]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.steps_by_function_loop2.body
   («at» : Slice (Std.U32 × Std.U32 × Std.U32))
   (keys : alloc.vec.Vec Std.U64) (order : alloc.vec.Vec Std.U32)
   (expected : alloc.vec.Vec Std.U64) (ok1 : Bool)
@@ -28450,10 +29407,10 @@ def encode.verify.steps_by_function_loop1.body
     ok (cont (ok2, flat1, j1))
   else ok (done (ok1, flat))
 
-/-- [beamc_core::encode::verify::steps_by_function]: loop 1:
+/-- [beamc_core::encode::verify::steps_by_function]: loop 2:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop]
-def encode.verify.steps_by_function_loop1
+def encode.verify.steps_by_function_loop2
   («at» : Slice (Std.U32 × Std.U32 × Std.U32))
   (keys : alloc.vec.Vec Std.U64) (order : alloc.vec.Vec Std.U32)
   (expected : alloc.vec.Vec Std.U64) (ok1 : Bool)
@@ -28461,7 +29418,7 @@ def encode.verify.steps_by_function_loop1
   Result (Bool × (alloc.vec.Vec Std.U32))
   := do
   loop
-    (fun (ok2, flat1, j1) => encode.verify.steps_by_function_loop1.body «at»
+    (fun (ok2, flat1, j1) => encode.verify.steps_by_function_loop2.body «at»
       keys order expected ok2 flat1 j1)
     (ok1, flat, j)
 
@@ -28473,34 +29430,59 @@ def encode.verify.steps_by_function
   Result (core.result.Result (alloc.vec.Vec (alloc.vec.Vec Std.U32))
     BeamcCore.Opt.CompileError)
   := do
-  let i := Slice.len «at»
-  let keys := alloc.vec.Vec.with_capacity Std.U64 i
-  let keys1 ← encode.verify.steps_by_function_loop0 «at» keys 0#usize
-  let s := alloc.vec.Vec.deref keys1
-  let order ← encode.verify.meta.sort_idx s
-  let expected ← encode.verify.step_keys steps
-  let i1 := alloc.vec.Vec.len expected
-  let i2 := alloc.vec.Vec.len order
-  if i1 != i2
+  let i := Slice.len steps
+  let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if i > i1
   then
     let ce ←
-      encode.verify.verr (toStr "step placements do not match the steps")
+      encode.verify.verr (toStr "too many functions or steps for step keys")
     ok (core.result.Result.Err ce)
   else
-    let i3 := alloc.vec.Vec.len order
-    let flat := alloc.vec.Vec.with_capacity Std.U32 i3
-    let (ok1, flat1) ←
-      encode.verify.steps_by_function_loop1 «at» keys1 order expected true
-        flat 0#usize
-    if ok1
+    let i2 := Slice.len «at»
+    let i3 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+    if i2 > i3
     then
-      let s1 := alloc.vec.Vec.deref flat1
-      let v ← encode.verify.split_rows s1 steps
-      ok (core.result.Result.Ok v)
-    else
       let ce ←
-        encode.verify.verr (toStr "step placements do not match the steps")
+        encode.verify.verr (toStr "too many functions or steps for step keys")
       ok (core.result.Result.Err ce)
+    else
+      let i4 := Slice.len «at»
+      let keys := alloc.vec.Vec.with_capacity Std.U64 i4
+      let keys1 ← encode.verify.steps_by_function_loop0 «at» keys 0#usize
+      let s := alloc.vec.Vec.deref keys1
+      let order ← encode.verify.meta.sort_idx s
+      let expected ← encode.verify.step_keys steps
+      let i5 := alloc.vec.Vec.len expected
+      let i6 := alloc.vec.Vec.len order
+      if i5 != i6
+      then
+        let ce ←
+          encode.verify.verr (toStr "step placements do not match the steps")
+        ok (core.result.Result.Err ce)
+      else
+        let increasing ←
+          encode.verify.steps_by_function_loop1 expected true 1#usize
+        if increasing
+        then
+          let i7 := alloc.vec.Vec.len order
+          let flat := alloc.vec.Vec.with_capacity Std.U32 i7
+          let (ok1, flat1) ←
+            encode.verify.steps_by_function_loop2 «at» keys1 order expected
+              true flat 0#usize
+          if ok1
+          then
+            let s1 := alloc.vec.Vec.deref flat1
+            let v ← encode.verify.split_rows s1 steps
+            ok (core.result.Result.Ok v)
+          else
+            let ce ←
+              encode.verify.verr (toStr
+                "step placements do not match the steps")
+            ok (core.result.Result.Err ce)
+        else
+          let ce ←
+            encode.verify.verr (toStr "step keys not strictly increasing")
+          ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::walk_bases_of]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -28671,15 +29653,17 @@ def encode.verify.sort_sites
     Visibility: public -/
 @[rust_loop_body]
 def encode.verify.finish_walk_sites_loop0.body
-  (sp_bases : alloc.vec.Vec Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32)
-  (seen : alloc.vec.Vec Bool) (master : Option encode.verify.Walk)
+  (mout : encode.verify.WalkOut) (sp_bases : alloc.vec.Vec Std.Usize)
+  (sp_pcs : alloc.vec.Vec Std.U32) (seen : alloc.vec.Vec Bool)
+  (master : Option encode.verify.Walk) (mout1 : encode.verify.WalkOut)
   (entries : encode.verify.Entries) (ok1 : Bool)
   (chunks : alloc.vec.Vec encode.verify.WalkChunk) (ci : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Bool) ×
-    (Option encode.verify.Walk) × encode.verify.Entries × Bool ×
-    (alloc.vec.Vec encode.verify.WalkChunk) × Std.Usize) ((alloc.vec.Vec
-    Std.U32) × (alloc.vec.Vec Bool) × (Option encode.verify.Walk) ×
-    encode.verify.Entries × Bool))
+    (Option encode.verify.Walk) × encode.verify.WalkOut ×
+    encode.verify.Entries × Bool × (alloc.vec.Vec encode.verify.WalkChunk) ×
+    Std.Usize) ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Bool) × (Option
+    encode.verify.Walk) × encode.verify.WalkOut × encode.verify.Entries ×
+    Bool))
   := do
   let i := alloc.vec.Vec.len chunks
   if ci < i
@@ -28690,37 +29674,45 @@ def encode.verify.finish_walk_sites_loop0.body
     let w ← encode.verify.empty_walk
     let (cw, w1) := core.mem.replace wc.w w
     let chunks1 := index_mut_back { wc with w := w1 }
-    let wc1 ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+    let (wc1, index_mut_back1) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
         encode.verify.WalkChunk) chunks1 ci
+    let (co, wo) := core.mem.replace wc1.o mout
+    let chunks2 := index_mut_back1 { wc1 with o := wo }
+    let wc2 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.verify.WalkChunk) chunks2 ci
     let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut seen)
     let (s1, deref_mut_back1) ← lift (alloc.vec.Vec.deref_mut sp_pcs)
     let s2 := alloc.vec.Vec.deref sp_bases
     let ((m, o), s3, s4, entries1) ←
-      encode.verify.absorb_chunk wc1 cw master ok1 s s1 s2 entries
+      encode.verify.absorb_chunk wc2 cw master ok1 s s1 s2 entries
+    let mout2 ← encode.verify.merge_out mout1 co
     let ci1 ← ci + 1#usize
     let sp_pcs1 := deref_mut_back1 s4
     let seen1 := deref_mut_back s3
-    ok (cont (sp_pcs1, seen1, m, entries1, o, chunks1, ci1))
-  else ok (done (sp_pcs, seen, master, entries, ok1))
+    ok (cont (sp_pcs1, seen1, m, mout2, entries1, o, chunks2, ci1))
+  else ok (done (sp_pcs, seen, master, mout1, entries, ok1))
 
 /-- [beamc_core::encode::verify::finish_walk_sites]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop]
 def encode.verify.finish_walk_sites_loop0
-  (sp_bases : alloc.vec.Vec Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32)
-  (seen : alloc.vec.Vec Bool) (master : Option encode.verify.Walk)
+  (mout : encode.verify.WalkOut) (sp_bases : alloc.vec.Vec Std.Usize)
+  (sp_pcs : alloc.vec.Vec Std.U32) (seen : alloc.vec.Vec Bool)
+  (master : Option encode.verify.Walk) (mout1 : encode.verify.WalkOut)
   (entries : encode.verify.Entries) (ok1 : Bool)
   (chunks : alloc.vec.Vec encode.verify.WalkChunk) (ci : Std.Usize) :
   Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Bool) × (Option
-    encode.verify.Walk) × encode.verify.Entries × Bool)
+    encode.verify.Walk) × encode.verify.WalkOut × encode.verify.Entries ×
+    Bool)
   := do
   loop
-    (fun (sp_pcs1, seen1, master1, entries1, ok2, chunks1, ci1) =>
-      encode.verify.finish_walk_sites_loop0.body sp_bases sp_pcs1 seen1 master1
-      entries1 ok2 chunks1 ci1)
-    (sp_pcs, seen, master, entries, ok1, chunks, ci)
+    (fun (sp_pcs1, seen1, master1, mout2, entries1, ok2, chunks1, ci1) =>
+      encode.verify.finish_walk_sites_loop0.body mout sp_bases sp_pcs1 seen1
+      master1 mout2 entries1 ok2 chunks1 ci1)
+    (sp_pcs, seen, master, mout1, entries, ok1, chunks, ci)
 
 /-- [beamc_core::encode::verify::finish_walk_sites]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
@@ -28776,8 +29768,9 @@ def encode.verify.finish_walk_sites
       core.num.U32.MAX
   let seen ←
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
-  let (sp_pcs1, seen1, master, entries, ok1) ←
-    encode.verify.finish_walk_sites_loop0 sp_bases sp_pcs seen none
+  let mout ← encode.verify.empty_out
+  let (sp_pcs1, seen1, master, mout1, entries, ok1) ←
+    encode.verify.finish_walk_sites_loop0 mout sp_bases sp_pcs seen none mout
       {
         wrappers := (alloc.vec.Vec.new (Std.Usize × Std.U32 × Std.U32)),
         xentries := (alloc.vec.Vec.new (Std.Usize × Std.U32 × Std.U32)),
@@ -28791,33 +29784,34 @@ def encode.verify.finish_walk_sites
   | some m =>
     if ok2
     then
-      let s := alloc.vec.Vec.deref label_bases
-      let r ← encode.verify.check_branches prog out wit.prims m s
+      let s := alloc.vec.Vec.deref mout1.labels
+      let s1 := alloc.vec.Vec.deref label_bases
+      let r ← encode.verify.check_branches prog out wit.prims m s s1
       let cf ← core.result.Result.Insts.CoreOpsTry.branch r
       match cf with
       | core.ops.control_flow.ControlFlow.Continue _ =>
-        let s1 := alloc.vec.Vec.deref label_bases
-        let r1 ← encode.verify.check_tables prog out wit.prims m s1
+        let s2 := alloc.vec.Vec.deref mout1.labels
+        let s3 := alloc.vec.Vec.deref label_bases
+        let r1 ← encode.verify.check_tables prog out wit.prims m s2 s3
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let r2 ← encode.verify.check_reloc_cover prog out wit.prims m
+          let (r2, m1) ← encode.verify.check_xret prog out wit.prims m is_a64
           let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
           match cf2 with
-          | core.ops.control_flow.ControlFlow.Continue _ =>
-            let (r3, m1) ←
-              encode.verify.check_xret prog out wit.prims m is_a64
+          | core.ops.control_flow.ControlFlow.Continue val =>
+            let r3 ← encode.verify.check_reloc_cover prog out wit.prims m1
             let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
             match cf3 with
-            | core.ops.control_flow.ControlFlow.Continue val =>
+            | core.ops.control_flow.ControlFlow.Continue _ =>
               let r4 ← encode.verify.check_tails prog out wit.prims m1
               let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
               match cf4 with
               | core.ops.control_flow.ControlFlow.Continue _ =>
-                let s2 := alloc.vec.Vec.deref sp_pcs1
-                let s3 := alloc.vec.Vec.deref sp_bases
+                let s4 := alloc.vec.Vec.deref sp_pcs1
+                let s5 := alloc.vec.Vec.deref sp_bases
                 let r5 ←
-                  encode.verify.meta.check prog out s2 s3
+                  encode.verify.meta.check prog out s4 s5
                     { entries with xret := val }
                 let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
                 match cf5 with
@@ -28826,21 +29820,21 @@ def encode.verify.finish_walk_sites
                   let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r6
                   match cf6 with
                   | core.ops.control_flow.ControlFlow.Continue _ =>
-                    let s4 := alloc.vec.Vec.deref m1.reds
-                    let r7 ← encode.verify.sort_sites s4
+                    let s6 := alloc.vec.Vec.deref mout1.reds
+                    let r7 ← encode.verify.sort_sites s6
                     let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r7
                     match cf7 with
                     | core.ops.control_flow.ControlFlow.Continue val1 =>
-                      let s5 := alloc.vec.Vec.deref m1.step_at
-                      let s6 := alloc.vec.Vec.deref wit.steps
-                      let r8 ← encode.verify.steps_by_function s5 s6
+                      let s7 := alloc.vec.Vec.deref mout1.step_at
+                      let s8 := alloc.vec.Vec.deref wit.steps
+                      let r8 ← encode.verify.steps_by_function s7 s8
                       let cf8 ← core.result.Result.Insts.CoreOpsTry.branch r8
                       match cf8 with
                       | core.ops.control_flow.ControlFlow.Continue val2 =>
-                        let s7 := alloc.vec.Vec.deref sp_pcs1
-                        let s8 := alloc.vec.Vec.deref sp_bases
+                        let s9 := alloc.vec.Vec.deref sp_pcs1
+                        let s10 := alloc.vec.Vec.deref sp_bases
                         let r9 ←
-                          encode.verify.meta.safepoint_rows prog out s7 s8
+                          encode.verify.meta.safepoint_rows prog out s9 s10
                         let cf9 ←
                           core.result.Result.Insts.CoreOpsTry.branch r9
                         match cf9 with
@@ -29130,32 +30124,32 @@ def encode.verify.check_x86_entries
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop_body]
 def encode.verify.walk_one_loop0.body
-  (w : encode.verify.Walk) (sp_base : Std.Usize) (nsp : Std.Usize)
+  (o : encode.verify.WalkOut) (sp_base : Std.Usize) (nsp : Std.Usize)
   (sp_pcs : Slice Std.U32) (k : Std.Usize) :
-  Result (ControlFlow ((Slice Std.U32) × Std.Usize) (encode.verify.Walk ×
+  Result (ControlFlow ((Slice Std.U32) × Std.Usize) (encode.verify.WalkOut ×
     (Slice Std.U32)))
   := do
   if k < nsp
   then
     let i ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        w.sp_pcs k
+        o.sp_pcs k
     let i1 ← sp_base + k
     let s ← Slice.update sp_pcs i1 i
     let k1 ← k + 1#usize
     ok (cont (s, k1))
-  else ok (done (w, sp_pcs))
+  else ok (done (o, sp_pcs))
 
 /-- [beamc_core::encode::verify::walk_one]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop]
 def encode.verify.walk_one_loop0
-  (w : encode.verify.Walk) (sp_base : Std.Usize) (sp_pcs : Slice Std.U32)
+  (o : encode.verify.WalkOut) (sp_base : Std.Usize) (sp_pcs : Slice Std.U32)
   (nsp : Std.Usize) (k : Std.Usize) :
-  Result (encode.verify.Walk × (Slice Std.U32))
+  Result (encode.verify.WalkOut × (Slice Std.U32))
   := do
   loop
-    (fun (sp_pcs1, k1) => encode.verify.walk_one_loop0.body w sp_base nsp
+    (fun (sp_pcs1, k1) => encode.verify.walk_one_loop0.body o sp_base nsp
       sp_pcs1 k1)
     (sp_pcs, k)
 
@@ -29163,32 +30157,32 @@ def encode.verify.walk_one_loop0
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop_body]
 def encode.verify.walk_one_loop1.body
-  (w : encode.verify.Walk) (sp_base : Std.Usize) (nsp : Std.Usize)
+  (o : encode.verify.WalkOut) (sp_base : Std.Usize) (nsp : Std.Usize)
   (sp_pcs : Slice Std.U32) (k : Std.Usize) :
-  Result (ControlFlow ((Slice Std.U32) × Std.Usize) (encode.verify.Walk ×
+  Result (ControlFlow ((Slice Std.U32) × Std.Usize) (encode.verify.WalkOut ×
     (Slice Std.U32)))
   := do
   if k < nsp
   then
     let i ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        w.sp_pcs k
+        o.sp_pcs k
     let i1 ← sp_base + k
     let s ← Slice.update sp_pcs i1 i
     let k1 ← k + 1#usize
     ok (cont (s, k1))
-  else ok (done (w, sp_pcs))
+  else ok (done (o, sp_pcs))
 
 /-- [beamc_core::encode::verify::walk_one]: loop 1:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop]
 def encode.verify.walk_one_loop1
-  (w : encode.verify.Walk) (sp_base : Std.Usize) (sp_pcs : Slice Std.U32)
+  (o : encode.verify.WalkOut) (sp_base : Std.Usize) (sp_pcs : Slice Std.U32)
   (nsp : Std.Usize) (k : Std.Usize) :
-  Result (encode.verify.Walk × (Slice Std.U32))
+  Result (encode.verify.WalkOut × (Slice Std.U32))
   := do
   loop
-    (fun (sp_pcs1, k1) => encode.verify.walk_one_loop1.body w sp_base nsp
+    (fun (sp_pcs1, k1) => encode.verify.walk_one_loop1.body o sp_base nsp
       sp_pcs1 k1)
     (sp_pcs, k)
 
@@ -29197,55 +30191,56 @@ def encode.verify.walk_one_loop1
 def encode.verify.walk_one
   (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   (prims : encode.prim_table.PrimTable) (w : encode.verify.Walk)
-  (fi : Std.Usize) (steps : Slice (alloc.vec.Vec encode.verify.Step))
-  (label_base : Std.Usize) (sp_base : Std.Usize) (sp_pcs : Slice Std.U32)
-  (is_a64 : Bool) (pre : encode.verify.PreparedFunc) :
+  (o : encode.verify.WalkOut) (fi : Std.Usize)
+  (steps : Slice (alloc.vec.Vec encode.verify.Step)) (label_base : Std.Usize)
+  (sp_base : Std.Usize) (sp_pcs : Slice Std.U32) (is_a64 : Bool)
+  (pre : encode.verify.PreparedFunc) :
   Result ((core.result.Result Unit BeamcCore.Opt.CompileError) × encode.verify.Walk ×
-    (Slice Std.U32))
+    encode.verify.WalkOut × (Slice Std.U32))
   := do
   let pmf ←
     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
       mach.PhysMachFunction) prog.functions fi
   let nsp := alloc.vec.Vec.len pmf.safepoints
-  let v ← alloc.vec.Vec.clear alloc.alloc.Global w.sp_pcs
+  let v ← alloc.vec.Vec.clear alloc.alloc.Global o.sp_pcs
   let v1 ← alloc.vec.Vec.resize core.clone.CloneU32 v nsp core.num.U32.MAX
   if is_a64
   then
     let v2 ← Slice.index_usize steps fi
     let s := alloc.vec.Vec.deref v2
     let s1 := alloc.vec.Vec.deref pre.a64
-    let (r, w1) ←
-      encode.verify.a64.walk_function prog out prims { w with sp_pcs := v1 } fi
-        s label_base s1
+    let (r, w1, o1) ←
+      encode.verify.a64.walk_function prog out prims w { o with sp_pcs := v1 }
+        fi s label_base s1
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
-      let (w2, sp_pcs1) ←
-        encode.verify.walk_one_loop0 w1 sp_base sp_pcs nsp 0#usize
-      ok (core.result.Result.Ok (), w2, sp_pcs1)
+      let (o2, sp_pcs1) ←
+        encode.verify.walk_one_loop0 o1 sp_base sp_pcs nsp 0#usize
+      ok (core.result.Result.Ok (), w1, o2, sp_pcs1)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-      ok (r1, w1, sp_pcs)
+      ok (r1, w1, o1, sp_pcs)
   else
     let v2 ← Slice.index_usize steps fi
     let s := alloc.vec.Vec.deref v2
     let s1 := alloc.vec.Vec.deref pre.x86
-    let (r, w1) ←
-      encode.verify.walk_function prog out prims { w with sp_pcs := v1 } fi s
+    let (r, w1, o1) ←
+      encode.verify.walk_function prog out prims w { o with sp_pcs := v1 } fi s
         label_base s1
     let cf ← core.result.Result.Insts.CoreOpsTry.branch r
     match cf with
     | core.ops.control_flow.ControlFlow.Continue _ =>
-      let (w2, sp_pcs1) ←
-        encode.verify.walk_one_loop1 w1 sp_base sp_pcs nsp 0#usize
-      ok (core.result.Result.Ok (), w2, sp_pcs1)
+      let (o2, sp_pcs1) ←
+        encode.verify.walk_one_loop1 o1 sp_base sp_pcs nsp 0#usize
+      ok (core.result.Result.Ok (), w1, o2, sp_pcs1)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r1 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
           Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-      ok (r1, w1, sp_pcs)
+      ok (r1, w1, o1, sp_pcs)
 
 /-- [beamc_core::encode::verify::walk_bases]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -29253,73 +30248,54 @@ def encode.verify.walk_bases
   (out : encode.CompiledProgram) :
   Result (core.result.Result (Std.U32 × Std.Usize × Std.U32) BeamcCore.Opt.CompileError)
   := do
-  let o ← encode.verify.find_symbol out beamc_core.abi.SYM_XRET
-  match o with
-  | none =>
-    let ce ← encode.verify.verr (toStr "missing beamc_xret")
+  let i := alloc.vec.Vec.len out.text
+  let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if i > i1
+  then
+    let ce ← encode.verify.verr (toStr ".text larger than 4 GiB")
     ok (core.result.Result.Err ce)
-  | some i =>
-    let ds ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        encode.DefinedSymbol) out.symbols i
-    let o1 ← encode.verify.find_symbol out beamc_core.abi.SYM_PRIM_TABLE
-    match o1 with
-    | none => ok (core.result.Result.Ok (ds.offset, 0#usize, 0#u32))
-    | some i1 =>
-      let ds1 ←
+  else
+    let o ← encode.verify.find_symbol out beamc_core.abi.SYM_XRET
+    match o with
+    | none =>
+      let ce ← encode.verify.verr (toStr "missing beamc_xret")
+      ok (core.result.Result.Err ce)
+    | some i2 =>
+      let ds ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          encode.DefinedSymbol) out.symbols i1
-      let b ← lift (UScalar.cast .Usize ds1.offset)
-      let s := alloc.vec.Vec.deref out.rodata
-      let o2 ← encode.verify.rd32 s b
-      match o2 with
-      | none =>
-        let ce ← encode.verify.verr (toStr "primitive table truncated")
+          encode.DefinedSymbol) out.symbols i2
+      match ds.section with
+      | encode.SymSection.Text =>
+        let o1 ← encode.verify.find_symbol out beamc_core.abi.SYM_PRIM_TABLE
+        match o1 with
+        | none => ok (core.result.Result.Ok (ds.offset, 0#usize, 0#u32))
+        | some i3 =>
+          let ds1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              encode.DefinedSymbol) out.symbols i3
+          let b ← lift (UScalar.cast .Usize ds1.offset)
+          let s := alloc.vec.Vec.deref out.rodata
+          let o2 ← encode.verify.rd32 s b
+          match o2 with
+          | none =>
+            let ce ← encode.verify.verr (toStr "primitive table truncated")
+            ok (core.result.Result.Err ce)
+          | some c => ok (core.result.Result.Ok (ds.offset, b, c))
+      | encode.SymSection.Rodata =>
+        let ce ← encode.verify.verr (toStr "beamc_xret is not in .text")
         ok (core.result.Result.Err ce)
-      | some c => ok (core.result.Result.Ok (ds.offset, b, c))
+      | encode.SymSection.Relro =>
+        let ce ← encode.verify.verr (toStr "beamc_xret is not in .text")
+        ok (core.result.Result.Err ce)
+      | encode.SymSection.Bss =>
+        let ce ← encode.verify.verr (toStr "beamc_xret is not in .text")
+        ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::walk_chunk]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop_body]
 def encode.verify.walk_chunk_loop0.body
-  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize)
-  (xentries : alloc.vec.Vec Std.U32) (fi : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Std.Usize) (alloc.vec.Vec
-    Std.U32))
-  := do
-  if fi < n
-  then
-    let cf ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-        encode.CompiledFunc) v fi
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
-        xentries fi
-    let fi1 ← fi + 1#usize
-    let xentries1 := index_mut_back cf.xentry
-    ok (cont (xentries1, fi1))
-  else ok (done xentries)
-
-/-- [beamc_core::encode::verify::walk_chunk]: loop 0:
-    Source: 'crates/beamc-core/src/encode/verify.rs'
-    Visibility: public -/
-@[rust_loop]
-def encode.verify.walk_chunk_loop0
-  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize)
-  (xentries : alloc.vec.Vec Std.U32) (fi : Std.Usize) :
-  Result (alloc.vec.Vec Std.U32)
-  := do
-  loop
-    (fun (xentries1, fi1) => encode.verify.walk_chunk_loop0.body v n xentries1
-      fi1)
-    (xentries, fi)
-
-/-- [beamc_core::encode::verify::walk_chunk]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/verify.rs'
-    Visibility: public -/
-@[rust_loop_body]
-def encode.verify.walk_chunk_loop1.body
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec mach.PhysMachFunction)
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
@@ -29338,11 +30314,12 @@ def encode.verify.walk_chunk_loop1.body
   (steps : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step))
   (prims : encode.prim_table.PrimTable) (is_a64 : Bool)
   (label_bases : alloc.vec.Vec Std.Usize) (sp_bases : alloc.vec.Vec Std.Usize)
-  (fi : Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32) (w : encode.verify.Walk)
-  (run_ok : Bool) (s : Str) (s1 : String) :
+  (fi : Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32) (o : encode.verify.WalkOut)
+  (w : encode.verify.Walk) (run_ok : Bool) (s : Str) (s1 : String) :
   Result (ControlFlow (Std.Usize × (alloc.vec.Vec Std.U32) ×
-    encode.verify.Walk × Bool × Str × String) ((alloc.vec.Vec Std.U32) ×
-    encode.verify.Walk × Bool × Str × String))
+    encode.verify.WalkOut × encode.verify.Walk × Bool × Str × String)
+    ((alloc.vec.Vec Std.U32) × encode.verify.WalkOut × encode.verify.Walk ×
+    Bool × Str × String))
   := do
   if fi < hi
   then
@@ -29357,7 +30334,7 @@ def encode.verify.walk_chunk_loop1.body
           sp_bases fi
       let (s3, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut sp_pcs)
       let pf ← Slice.index_usize pre fi
-      let (r, w1, s4) ←
+      let (r, w1, o1, s4) ←
         encode.verify.walk_one
           {
             atom_table := v,
@@ -29384,22 +30361,22 @@ def encode.verify.walk_chunk_loop1.body
             reds_sites := v17,
             step_addrs := v18,
             safepoint_rets := v19
-          } prims w fi s2 i1 i2 s3 is_a64 pf
+          } prims w o fi s2 i1 i2 s3 is_a64 pf
       let (run_ok1, s5, s6) ←
         match r with
         | core.result.Result.Ok _ => ok (run_ok, s, s1)
         | core.result.Result.Err ce => ok (false, ce.stage, ce.message)
       let fi1 ← fi + 1#usize
       let sp_pcs1 := deref_mut_back s4
-      ok (cont (fi1, sp_pcs1, w1, run_ok1, s5, s6))
-    else ok (done (sp_pcs, w, run_ok, s, s1))
-  else ok (done (sp_pcs, w, run_ok, s, s1))
+      ok (cont (fi1, sp_pcs1, o1, w1, run_ok1, s5, s6))
+    else ok (done (sp_pcs, o, w, run_ok, s, s1))
+  else ok (done (sp_pcs, o, w, run_ok, s, s1))
 
-/-- [beamc_core::encode::verify::walk_chunk]: loop 1:
+/-- [beamc_core::encode::verify::walk_chunk]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop]
-def encode.verify.walk_chunk_loop1
+def encode.verify.walk_chunk_loop0
   (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec mach.PhysMachFunction)
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
@@ -29418,23 +30395,23 @@ def encode.verify.walk_chunk_loop1
   (steps : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step))
   (prims : encode.prim_table.PrimTable) (is_a64 : Bool)
   (label_bases : alloc.vec.Vec Std.Usize) (sp_bases : alloc.vec.Vec Std.Usize)
-  (fi : Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32) (w : encode.verify.Walk)
-  (run_ok : Bool) (s : Str) (s1 : String) :
-  Result ((alloc.vec.Vec Std.U32) × encode.verify.Walk × Bool × Str ×
-    String)
+  (fi : Std.Usize) (sp_pcs : alloc.vec.Vec Std.U32) (o : encode.verify.WalkOut)
+  (w : encode.verify.Walk) (run_ok : Bool) (s : Str) (s1 : String) :
+  Result ((alloc.vec.Vec Std.U32) × encode.verify.WalkOut ×
+    encode.verify.Walk × Bool × Str × String)
   := do
   loop
-    (fun (fi1, sp_pcs1, w1, run_ok1, s2, s3) =>
-      encode.verify.walk_chunk_loop1.body v v1 v2 v3 v4 v5 t v6 v7 v8 v9 v10
+    (fun (fi1, sp_pcs1, o1, w1, run_ok1, s2, s3) =>
+      encode.verify.walk_chunk_loop0.body v v1 v2 v3 v4 v5 t v6 v7 v8 v9 v10
       v11 i v12 v13 v14 v15 v16 v17 v18 v19 pre hi steps prims is_a64
-      label_bases sp_bases fi1 sp_pcs1 w1 run_ok1 s2 s3)
-    (fi, sp_pcs, w, run_ok, s, s1)
+      label_bases sp_bases fi1 sp_pcs1 o1 w1 run_ok1 s2 s3)
+    (fi, sp_pcs, o, w, run_ok, s, s1)
 
-/-- [beamc_core::encode::verify::walk_chunk]: loop body 2:
+/-- [beamc_core::encode::verify::walk_chunk]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop_body]
-def encode.verify.walk_chunk_loop2.body
+def encode.verify.walk_chunk_loop1.body
   (hi : Std.Usize) (sp_bases : alloc.vec.Vec Std.Usize)
   (sp_pcs : alloc.vec.Vec Std.U32) (sp : alloc.vec.Vec Std.U32) (k : Std.Usize)
   :
@@ -29454,18 +30431,18 @@ def encode.verify.walk_chunk_loop2.body
     ok (cont (sp1, k1))
   else ok (done sp)
 
-/-- [beamc_core::encode::verify::walk_chunk]: loop 2:
+/-- [beamc_core::encode::verify::walk_chunk]: loop 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 @[rust_loop]
-def encode.verify.walk_chunk_loop2
+def encode.verify.walk_chunk_loop1
   (hi : Std.Usize) (sp_bases : alloc.vec.Vec Std.Usize)
   (sp_pcs : alloc.vec.Vec Std.U32) (sp : alloc.vec.Vec Std.U32) (k : Std.Usize)
   :
   Result (alloc.vec.Vec Std.U32)
   := do
   loop
-    (fun (sp1, k1) => encode.verify.walk_chunk_loop2.body hi sp_bases sp_pcs
+    (fun (sp1, k1) => encode.verify.walk_chunk_loop1.body hi sp_bases sp_pcs
       sp1 k1)
     (sp, k)
 
@@ -29514,11 +30491,6 @@ def encode.verify.walk_chunk
             ok (core.result.Result.Err ce)
           else
             let (label_bases, sp_bases) ← encode.verify.walk_bases_of prog
-            let xentries ←
-              alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new
-                Std.U32) n 0#u32
-            let xentries1 ←
-              encode.verify.walk_chunk_loop0 out.funcs n xentries 0#usize
             let r ← encode.verify.walk_bases out
             let cf ← core.result.Result.Insts.CoreOpsTry.branch r
             match cf with
@@ -29547,14 +30519,21 @@ def encode.verify.walk_chunk
                   (alloc.vec.Vec.new (Std.U32 × Std.U32)) 64#usize (0#u32,
                   0#u32)
               let run_err ← encode.verify.verr (toStr "")
-              let (sp_pcs1, w, run_ok, s, s1) ←
-                encode.verify.walk_chunk_loop1 prog.atom_table prog.functions
+              let (sp_pcs1, o, w, run_ok, s, s1) ←
+                encode.verify.walk_chunk_loop0 prog.atom_table prog.functions
                   prog.exports prog.literals prog.on_load prog.records
                   out.target out.atom_table out.text out.relocs out.funcs
                   out.rodata out.relro out.literal_bss_size out.relro_relocs
                   out.symbols out.stack_maps out.pcln out.reflection_atoms
                   out.reds_sites out.step_addrs out.safepoint_rets pre hi
                   wit.steps wit.prims is_a64 label_bases sp_bases lo sp_pcs
+                  {
+                    labels,
+                    sp_pcs := (alloc.vec.Vec.new Std.U32),
+                    reds := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
+                    step_at :=
+                      (alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32))
+                  }
                   {
                     rel := ri,
                     cov,
@@ -29579,16 +30558,10 @@ def encode.verify.walk_chunk
                             ×
                             Std.U32))
                       },
-                    labels,
-                    sp_pcs := (alloc.vec.Vec.new Std.U32),
-                    xentries := xentries1,
                     xret,
                     prim_rows,
                     prim_base,
                     tails := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
-                    reds := (alloc.vec.Vec.new (Std.U32 × Std.U32)),
-                    step_at :=
-                      (alloc.vec.Vec.new (Std.U32 × Std.U32 × Std.U32)),
                     stub_at := v,
                     stub_keys := (alloc.vec.Vec.new (String × Std.I64)),
                     stats := a
@@ -29604,7 +30577,7 @@ def encode.verify.walk_chunk
                 let i8 ← i6 - i7
                 let sp := alloc.vec.Vec.with_capacity Std.U32 i8
                 let sp1 ←
-                  encode.verify.walk_chunk_loop2 hi sp_bases sp_pcs1 sp i7
+                  encode.verify.walk_chunk_loop1 hi sp_bases sp_pcs1 sp i7
                 if is_a64
                 then
                   let (r1, w1) ←
@@ -29623,6 +30596,7 @@ def encode.verify.walk_chunk
                               stub_keys :=
                                 (alloc.vec.Vec.new (String × Std.I64))
                           },
+                        o,
                         lo,
                         hi,
                         sp := sp1,
@@ -29649,6 +30623,7 @@ def encode.verify.walk_chunk
                               stub_keys :=
                                 (alloc.vec.Vec.new (String × Std.I64))
                           },
+                        o,
                         lo,
                         hi,
                         sp := sp1,
@@ -29984,5 +30959,422 @@ def encode.verify.verify_encoded_sites
     let (reds, _, _) := t
     ok (core.result.Result.Ok reds)
   | core.result.Result.Err ce => ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::verify::certified_kind]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.certified_kind (k : Std.U8) : Result Bool := do
+  ok ((((k = encode.verify.STEP_OP) || (k = encode.verify.STEP_PRIM)) || (k =
+    encode.verify.STEP_RT)) || (k = encode.verify.STEP_GROW_CALL))
+
+/-- [beamc_core::encode::verify::op_kind_ok]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.op_kind_ok
+  (prog : mach.PhysMachProgram) (fi : Std.Usize) (s : encode.verify.Step) :
+  Result Bool
+  := do
+  let i := alloc.vec.Vec.len prog.functions
+  if fi < i
+  then
+    let i1 ← lift (UScalar.cast .Usize s.first)
+    let pmf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach.PhysMachFunction) prog.functions fi
+    let i2 := alloc.vec.Vec.len pmf.ops
+    if i1 < i2
+    then
+      let i3 ← lift (UScalar.cast .Usize s.first)
+      let mo ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice mach.MachOp)
+          pmf.ops i3
+      match mo with
+      | mach.MachOp.Label _ => ok (s.kind = encode.verify.STEP_OP)
+      | mach.MachOp.MovRR _ _ => ok true
+      | mach.MachOp.MovRI _ _ => ok true
+      | mach.MachOp.Load _ _ _ => ok true
+      | mach.MachOp.Store _ _ _ => ok true
+      | mach.MachOp.Lea _ _ _ => ok true
+      | mach.MachOp.AluRR _ _ _ => ok true
+      | mach.MachOp.AluRI _ _ _ => ok true
+      | mach.MachOp.MulOvf _ _ => ok true
+      | mach.MachOp.Shift _ _ _ => ok true
+      | mach.MachOp.CmpRR _ _ => ok true
+      | mach.MachOp.CmpRI _ _ => ok true
+      | mach.MachOp.SetCC _ _ => ok true
+      | mach.MachOp.Jmp _ => ok (s.kind = encode.verify.STEP_OP)
+      | mach.MachOp.Jcc _ _ => ok (s.kind = encode.verify.STEP_OP)
+      | mach.MachOp.DivRem _ => ok true
+      | mach.MachOp.CallFunc _ _ => ok true
+      | mach.MachOp.CallRt _ _ => ok (s.kind = encode.verify.STEP_RT)
+      | mach.MachOp.TailJmpFunc _ => ok true
+      | mach.MachOp.GrowStack _ => ok (s.kind = encode.verify.STEP_GROW_CALL)
+      | mach.MachOp.FrameEnter _ => ok true
+      | mach.MachOp.FrameExit _ => ok true
+      | mach.MachOp.Ret => ok true
+      | mach.MachOp.Trap => ok true
+      | mach.MachOp.LeaSym _ _ => ok true
+      | mach.MachOp.PrimDesc _ _ => ok (s.kind = encode.verify.STEP_PRIM)
+      | mach.MachOp.CallInd _ _ => ok true
+      | mach.MachOp.TailJmpInd _ => ok true
+      | mach.MachOp.LoadIdx _ _ _ _ => ok true
+      | mach.MachOp.Bswap _ _ => ok true
+      | mach.MachOp.RorRI _ _ => ok true
+      | mach.MachOp.FloatBin _ _ _ _ => ok true
+      | mach.MachOp.FloatSqrt _ _ => ok true
+      | mach.MachOp.FloatNeg _ _ => ok true
+      | mach.MachOp.IntToFloat _ _ => ok true
+      | mach.MachOp.FloatToInt _ _ => ok true
+      | mach.MachOp.FloatCmp _ _ => ok true
+    else ok true
+  else ok true
+
+/-- [beamc_core::encode::verify::xentries_certified]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.xentries_certified_loop.body
+  (v : alloc.vec.Vec encode.CompiledFunc) (seen : alloc.vec.Vec Bool)
+  (ok1 : Bool) (g : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len v
+  if g < i
+  then
+    let cf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.CompiledFunc) v g
+    let o ← lift (UScalar.cast .Usize cf.xentry)
+    let (seen1, ok2) ←
+      if o != 0#usize
+      then
+        let i1 := alloc.vec.Vec.len seen
+        if o < i1
+        then
+          do
+          let b ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
+              seen o
+          let ok3 ← if b
+                      then ok false
+                      else ok ok1
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Bool) seen o
+          let seen2 := index_mut_back true
+          ok (seen2, ok3)
+        else ok (seen, false)
+      else ok (seen, false)
+    let g1 ← g + 1#usize
+    ok (cont (seen1, ok2, g1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::xentries_certified]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.xentries_certified_loop
+  (v : alloc.vec.Vec encode.CompiledFunc) (seen : alloc.vec.Vec Bool)
+  (ok1 : Bool) (g : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (seen1, ok2, g1) => encode.verify.xentries_certified_loop.body v seen1
+      ok2 g1)
+    (seen, ok1, g)
+
+/-- [beamc_core::encode::verify::xentries_certified]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.xentries_certified
+  (out : encode.CompiledProgram) : Result Bool := do
+  let i := alloc.vec.Vec.len out.text
+  let seen ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i false
+  encode.verify.xentries_certified_loop out.funcs seen true 0#usize
+
+/-- [beamc_core::encode::verify::func_ids_unreserved]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.func_ids_unreserved (n : Std.Usize) : Result Bool := do
+  if n = 0#usize
+  then ok true
+  else
+    let i ← lift (UScalar.cast .Usize core.num.U32.MAX)
+    if n > i
+    then ok false
+    else
+      let i1 ← n - 1#usize
+      let i2 ← lift (UScalar.cast .U32 i1)
+      let b ← abi_names.native_thunk.NativeThunk.is_reserved i2
+      if b
+      then ok false
+      else ok true
+
+/-- [beamc_core::encode::verify::exports_certified]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.exports_certified_loop0.body
+  (v : alloc.vec.Vec mach.PhysMachFunction) (nf : Std.Usize) (ok1 : Bool)
+  (g : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if g < nf
+  then
+    let pmf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach.PhysMachFunction) v g
+    let i := pmf.id
+    let i1 ← lift (UScalar.cast .Usize i)
+    let ok2 ← if i1 != g
+                then ok false
+                else ok ok1
+    let g1 ← g + 1#usize
+    ok (cont (ok2, g1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.exports_certified_loop0
+  (v : alloc.vec.Vec mach.PhysMachFunction) (nf : Std.Usize) (ok1 : Bool)
+  (g : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, g1) => encode.verify.exports_certified_loop0.body v nf ok2 g1)
+    (ok1, g)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.exports_certified_loop1_loop0.body
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (n : Std.Usize) (m : Std.U32) (f : Std.U32) (ar : Std.U32) (ok1 : Bool)
+  (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if j < n
+  then
+    let (m2, f2, a2, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32 × Std.U32 × ssa.FuncId)) v j
+    let ok2 ←
+      if m2 = m
+      then if f2 = f
+           then if a2 = ar
+                then ok false
+                else ok ok1
+           else ok ok1
+      else ok ok1
+    let j1 ← j + 1#usize
+    ok (cont (ok2, j1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop 2:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.exports_certified_loop1_loop0
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (ok1 : Bool) (n : Std.Usize) (m : Std.U32) (f : Std.U32) (ar : Std.U32)
+  (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, j1) => encode.verify.exports_certified_loop1_loop0.body v n m f
+      ar ok2 j1)
+    (ok1, j)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.exports_certified_loop1.body
+  (v : alloc.vec.Vec mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (nf : Std.Usize) (n : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if i < n
+  then
+    let (m, f, ar, fid) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32 × Std.U32 × ssa.FuncId)) v1 i
+    let k ← lift (UScalar.cast .Usize fid)
+    let ok2 ←
+      if k < nf
+      then
+        do
+        let pmf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.PhysMachFunction) v k
+        if pmf.nparams != ar
+        then ok false
+        else ok ok1
+      else ok false
+    let j ← i + 1#usize
+    let ok3 ← encode.verify.exports_certified_loop1_loop0 v1 ok2 n m f ar j
+    let i1 ← i + 1#usize
+    ok (cont (ok3, i1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.exports_certified_loop1
+  (v : alloc.vec.Vec mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (nf : Std.Usize) (ok1 : Bool) (n : Std.Usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => encode.verify.exports_certified_loop1.body v v1 nf n ok2
+      i1)
+    (ok1, i)
+
+/-- [beamc_core::encode::verify::exports_certified]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.exports_certified
+  (prog : mach.PhysMachProgram) : Result Bool := do
+  let nf := alloc.vec.Vec.len prog.functions
+  let ok1 ←
+    encode.verify.exports_certified_loop0 prog.functions nf true 0#usize
+  let n := alloc.vec.Vec.len prog.exports
+  encode.verify.exports_certified_loop1 prog.functions prog.exports nf ok1 n
+    0#usize
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.verify_encoded_layout_certified_loop0_loop0.body
+  (prog : mach.PhysMachProgram)
+  (v : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) (fi : Std.Usize)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let v1 ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (alloc.vec.Vec
+      encode.verify.Step)) v fi
+  let i := alloc.vec.Vec.len v1
+  if k < i
+  then
+    let s ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.verify.Step) v1 k
+    let b ← encode.verify.certified_kind s.kind
+    let i1 ← lift (s.aux &&& 1#u8)
+    let b1 ← encode.verify.op_kind_ok prog fi s
+    let k1 ← k + 1#usize
+    ok (cont (ok1 && ((((b && (s.count = 1#u32)) && (s.out =
+      encode.verify.OUT_NONE)) && (i1 = 0#u8)) && b1), k1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.verify_encoded_layout_certified_loop0_loop0
+  (prog : mach.PhysMachProgram)
+  (v : alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) (ok1 : Bool)
+  (fi : Std.Usize) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) =>
+      encode.verify.verify_encoded_layout_certified_loop0_loop0.body prog v fi
+      ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop_body]
+def encode.verify.verify_encoded_layout_certified_loop0.body
+  (prog : mach.PhysMachProgram) (w : encode.EncodeWitness) (ok1 : Bool)
+  (fi : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) ((alloc.vec.Vec (alloc.vec.Vec
+    encode.verify.Step)) × encode.prim_table.PrimTable × Bool))
+  := do
+  let i := alloc.vec.Vec.len w.steps
+  if fi < i
+  then
+    let ok2 ←
+      encode.verify.verify_encoded_layout_certified_loop0_loop0 prog
+        w.steps ok1 fi 0#usize
+    let fi1 ← fi + 1#usize
+    ok (cont (ok2, fi1))
+  else ok (done (w.steps, w.prims, ok1))
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+@[rust_loop]
+def encode.verify.verify_encoded_layout_certified_loop0
+  (prog : mach.PhysMachProgram) (w : encode.EncodeWitness) (ok1 : Bool)
+  (fi : Std.Usize) :
+  Result ((alloc.vec.Vec (alloc.vec.Vec encode.verify.Step)) ×
+    encode.prim_table.PrimTable × Bool)
+  := do
+  loop
+    (fun (ok2, fi1) => encode.verify.verify_encoded_layout_certified_loop0.body
+      prog w ok2 fi1)
+    (ok1, fi)
+
+/-- [beamc_core::encode::verify::verify_encoded_layout_certified]:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+def encode.verify.verify_encoded_layout_certified
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (w : encode.EncodeWitness) :
+  Result (core.result.Result ((alloc.vec.Vec (Std.U32 × Std.U32)) ×
+    (alloc.vec.Vec (alloc.vec.Vec Std.U32)) × (alloc.vec.Vec (alloc.vec.Vec
+    (Std.U32 × Bool)))) BeamcCore.Opt.CompileError)
+  := do
+  let (v, pt, ok1) ←
+    encode.verify.verify_encoded_layout_certified_loop0 prog w true 0#usize
+  if ok1
+  then
+    let b ← encode.verify.xentries_certified out
+    if b
+    then
+      let i := alloc.vec.Vec.len prog.functions
+      let b1 ← encode.verify.func_ids_unreserved i
+      if b1
+      then
+        let b2 ← encode.verify.exports_certified prog
+        if b2
+        then
+          encode.verify.verify_encoded_layout prog out
+            { steps := v, prims := pt }
+        else
+          let ce ←
+            encode.verify.verr (toStr
+              "certified build: an export key twice, or an export of another arity or function")
+          ok (core.result.Result.Err ce)
+      else
+        let ce ←
+          encode.verify.verr (toStr
+            "certified build: a function id in the reserved native-thunk range")
+        ok (core.result.Result.Err ce)
+    else
+      let ce ←
+        encode.verify.verr (toStr
+          "certified build: a function without an x-entry, or two at one offset")
+      ok (core.result.Result.Err ce)
+  else
+    let ce ←
+      encode.verify.verr (toStr
+        "certified build: a step outside the certified rules")
+    ok (core.result.Result.Err ce)
+
+/-- [beamc_core::encode::verify::export_table_offset]:
+    Source: 'crates/beamc-core/src/encode/verify.rs'
+    Visibility: public -/
+def encode.verify.export_table_offset
+  (out : encode.CompiledProgram) : Result (Option Std.Usize) := do
+  let i ← encode.verify.next_symbol out 0#usize beamc_core.abi.SYM_EXPORT_TABLE
+  let i1 := alloc.vec.Vec.len out.symbols
+  if i < i1
+  then
+    let ds ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.DefinedSymbol) out.symbols i
+    let i2 ← lift (UScalar.cast .Usize ds.offset)
+    ok (some i2)
+  else ok none
 
 end BeamcCore.Verify

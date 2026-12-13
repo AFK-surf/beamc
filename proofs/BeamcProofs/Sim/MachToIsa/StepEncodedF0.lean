@@ -39,13 +39,6 @@ open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.A64 BeamcProofs.Sim Beam
 
 set_option maxRecDepth 100000
 
-/-- The steps and ops of function `i`. -/
-def fnSteps (steps : alloc.vec.Vec (alloc.vec.Vec EncStep)) (i : Nat) : List EncStep :=
-  ((steps.val.map (·.val))[i]?).getD []
-
-def fnOps (p : BeamcCore.Mach.mach.PhysMachProgram) (i : Nat) : List mach.MachOp :=
-  ((p.functions.val.map (·.ops.val))[i]?).getD []
-
 /-! ## The steps tile the ops -/
 
 theorem f0_stepsCover_x86 :
@@ -58,15 +51,6 @@ theorem f0_stepsCover_a64 :
   decide +kernel
 
 /-! ## Dead flags after the `cbz` groups -/
-
-/-- The AArch64 pair steps that fuse `CmpRI` + `Jcc` (`module_info/0` op 8, `module_info/1` op 9):
-each is kind 8, count 2, and the flags are dead on every path out of it (prefix = the whole
-step). -/
-theorem f0_a64_cbz_flagsDead :
-    [(1, 8), (2, 9)].all (fun (i, k) => (fnSteps stepsF0A64 i).any fun st =>
-      st.first.val == k && st.count.val == 2 && st.kind.val == 8 &&
-        groupFlagsDead (fnOps stF0A64.mach i) st 2) = true := by
-  decide +kernel
 
 /-! ## Dropping a flags-only prefix over no words -/
 

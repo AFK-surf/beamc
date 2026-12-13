@@ -9,18 +9,29 @@ no signal arrival; from F2 on, `signals` is written with `Runtime.fetch`).
 
 The linear checker enforces the same list (`mach_verify::linear::F0_BUILTINS`); until the
 `mach_verify` extraction slice lands, the two are mirrors, compared name by name by a unit test.
-Entries are added in audited batches of pure BIFs, each with its runtime row checked.
+Entries are added in audited batches, each with its runtime row checked:
+* `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table.
+* `erlang:display/1` (`b_display`): writes the term's ERTS `display` text and a newline to stdout
+  and returns `true`; it never raises. The write is a world effect the oracle answers, observed as
+  the call's `evBif` (it is not a pure-BIF table MFA). It charges reductions by text length
+  (`ctx.reds_left`, a field every OSBODY row may write) and sends no signal, links, monitors,
+  spawns, registers or hibernates. It has no direct-BIF key: a tail call reaches it through
+  `ApplyMfaPacked` (`resolve_mfa_impl`), the row `module_info/0,1` already use.
 -/
 namespace BeamcProofs.Spec
 
 /-- `(module, function, arity)` of every builtin F0 may call. -/
 def f0Builtins : List (String × String × Nat) :=
-  [("erlang", "get_module_info", 1), ("erlang", "get_module_info", 2)]
+  [("erlang", "get_module_info", 1), ("erlang", "get_module_info", 2), ("erlang", "display", 1)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
 
 instance (m f : String) (n : Nat) : Decidable (F0Builtin m f n) :=
   inferInstanceAs (Decidable ((m, f, n) ∈ f0Builtins))
+
+/-- `erlang:display/1` is an F0 builtin (the call of the certified hello world,
+`main() -> erlang:display(hello).`). -/
+theorem f0Builtin_display : F0Builtin "erlang" "display" 1 := by decide
 
 end BeamcProofs.Spec

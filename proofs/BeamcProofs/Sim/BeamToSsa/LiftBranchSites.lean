@@ -44,7 +44,7 @@ theorem linked_switch {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 /-- Production compaction keeps the case keys, argument vectors, and
 default argument vector on the linked table. This includes loop headers
 inserted before the actual terminator PC. -/
-theorem compacted_switch_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
+theorem compacted_switch_site {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LinkedLift core f)
     {external : Exports} {program : LiftSsaExt.Program} {base i : Nat} {original : ssa.SsaBlock}
     {id : ssa.ValId} {kind : ssa.SwitchKind} {cases : alloc.vec.Vec ssa.SwitchCase}
@@ -82,7 +82,7 @@ theorem compacted_switch_site {core : ssa.SsaProgram} {f : ssa.SsaFunction}
 
 /-- A selected linked edge carries the successor's actual argument
 bindings. Only the selected arm needs initialized operand registers. -/
-theorem local_table {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+theorem local_table {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
     {source : LiftGuard.SourceProgram} {program : LiftSsaExt.Program} {s t ready : State World}
     {site : FramePlacement core s.frame t.frame} {events : Trace}
     {instruction : LiftGuard.SourceSelect} {value : FullVal} {cases : List (FullVal × Nat)}

@@ -37,20 +37,23 @@ use alloc::string::String;
 pub const F0_BUILTINS: &[(&str, &str, usize)] = &[
     ("erlang", "get_module_info", 1),
     ("erlang", "get_module_info", 2),
+    ("erlang", "display", 1),
 ];
 
 /// `module:function/arity` is an F0 builtin.
 pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
-    let mut i = 0;
-    let mut found = false;
-    while i < F0_BUILTINS.len() {
-        let (m, f, a) = F0_BUILTINS[i];
-        if m == module && f == function && a == arity {
-            found = true;
+    // Written out entry by entry (`F0_BUILTINS` is a slice of `&str` tuples, which Aeneas does
+    // not translate); `f0_builtin_matches_the_list` checks that it agrees with `F0_BUILTINS`.
+    if crate::beam::keys::cmp_bytes(module.as_bytes(), "erlang".as_bytes()) == 0 {
+        if crate::beam::keys::cmp_bytes(function.as_bytes(), "get_module_info".as_bytes()) == 0 {
+            arity == 1 || arity == 2
+        } else {
+            crate::beam::keys::cmp_bytes(function.as_bytes(), "display".as_bytes()) == 0
+                && arity == 1
         }
-        i += 1;
+    } else {
+        false
     }
-    found
 }
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a

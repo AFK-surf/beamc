@@ -5,6 +5,7 @@ import BeamcProofs.Top.F0.LiftWitness
 import BeamcProofs.Top.F0.LinkAny
 import BeamcProofs.Top.F0.LiteralsWitness
 import BeamcProofs.Top.F0.SourceWitness
+import BeamcProofs.Top.F0.LowHopWitness
 import BeamcProofs.Top.F0.Compose
 import BeamcProofs.Sim.F0.WitnessStF0
 import BeamcProofs.Top.F0.BootEntry
@@ -43,7 +44,12 @@ on the imports), so they are stated on `model.link` itself. `linkBuiltins` (the 
 `top_obligations.py` counts it as one open item of the headline (`E2E_OPEN_PREMISES`); it is weaker
 than the `linkF0 : model.link = f0Link` it replaces: `linkF0_premises` derives `linkTable` and
 `linkBuiltins` from it (`f0Link_linkBuiltins`). The run is the named premise `F0-RUN-TRACE`, and
-the premises are counted and witnessed apart (`PREMISES`, `PREMISE_EVIDENCE`).
+the premises are counted and witnessed apart (`PREMISES`, `PREMISE_EVIDENCE`). `booting` checks the
+arguments against `funSignatures` of `LinksWitness.f0Input`, the program `entries` is stated on
+(the top theorems' `FunsAgree` holds there by this choice), and names the boot trampoline's return
+address `bootRet` (`R-RT-BOOT-RET`). It is not yet tied to the `entryRet` the F0 hop's program takes
+(`er`, `F0-ENTRYRET`, #1194): P2 connects the two, `bootRet` passed as `er`, in the wiring PR after
+#1195.
 
 A field closed on F0 leaves the block: its parameter is deleted, the proof passes the witness
 theorem instead, and a line `-- CLOSED: <field> <theorem>` in the block records it.
@@ -70,7 +76,8 @@ open RunData
 
 /-- **The top theorem on the F0 sample** (x86-64, certified build), under `F0-RUN-TRACE`, with
 the open fields as parameters. -/
-theorem f0_end_to_end {World : Type} {img obj : Image}
+theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
+    {literals : Mem}
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
     -- the run (F0-RUN-TRACE)
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj)
@@ -81,7 +88,9 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (interned : model.InternedAtomsAgree)
     (linkTable : model.link.names = stF0.core.atom_table.val)
     (linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true)
-    (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc)
+    (_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet
+      (funSignatures LinksWitness.f0Input.funs) bootRet
+      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     -- OPEN-FIELDS-BEGIN
     -- CLOSED: inputLinks LinkAny.f0_inputLinks_at
     -- CLOSED: lowLinks LinkAny.f0_lowLinks_at
@@ -107,7 +116,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     (entries : ∀ call process native, model.boot obj call process native →
       ∃ s, call.ValidFor (LinkAny.f0InputAt model.link) ∧ call.entry (LinkAny.f0InputAt model.link) = some s ∧
         linkedStart call process = State.initial s process call.args)
-    (lowHop : StageResumable model.runtime (linkExternal model.link) stF0.optimized (loweredProgram stF0.optimized stF0.low))
+    -- CLOSED: lowHop LowHopWitness.f0_lowHop
     (fns : ssa.SsaFunction → Option SsaToMach.FunctionMaps)
     (spAt : FullMachine.State World → Nat → Option (ssa.SsaFunction × Nat))
     (place : FullMachine.State World → Nat → Nat → Option Spec.Mach.Loc)
@@ -154,7 +163,6 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
     -- CLOSED: compose.hv Sim.F0.f0_hv
     -- CLOSED: compose.functional Sim.F0.f0_functional
     -- CLOSED: compose.notNonValue Sim.F0.f0_notNonValue
-    (erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS)
     (traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS)
     (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj
       Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS
@@ -171,7 +179,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
         (linkExternal model.link) :=
       { lowered := LinkAny.f0LoweredAt model.link
         lowLinks := LinkAny.f0_lowLinks_at model.link
-        lowHop := lowHop
+        lowHop := LowHopWitness.f0_lowHop model trace
         fns := fns
         spAt := spAt
         place := place
@@ -202,11 +210,14 @@ theorem f0_end_to_end {World : Type} {img obj : Image}
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
       backend := parts
       compose := fun _ _ _ =>
-        { simulates := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
-            (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) erased firstHop
-            (BootEntry.bootStart_of_native_at model.link bootNative)
+        { simulates := fun call process native boot point entry safe => by
+            obtain ⟨sim, related⟩ := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
+              (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
+              firstHop (BootEntry.bootStart_of_native_at model.link bootNative) call process native boot
+              point entry safe
+            exact ⟨NativeSimulation.stripUpTo sim, NativeSimulation.stripUpTo_related sim related⟩
           progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
-            (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) erased traces rfl firstHop
+            (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) traces rfl firstHop
             (BootEntry.bootStart_of_native_at model.link bootNative) firstLocal } })
 
 /-- The run's link registers the two builtins F0 calls (R10 witness of `linkBuiltins`). -/

@@ -194,19 +194,24 @@ core image (`DRIVER-ENTRY-GLUE`). The padding is left arbitrary: the ISA semanti
 `X86BytesAt` / `fetch32`, which are stable under appending bytes (an instruction of `img.text`
 decodes the same in `img.text ++ pad`; only a fetch that overlapped the end of `img.text`, which
 found no instruction there, can find one in `img.text ++ pad`); a native run that reaches the padding is a run the
-backend obligations must exclude or simulate either way. `redsSites` is not compared: it is the
-model's annotation of where the event semantics sees a reduction check, not a section the loader
-reads (the object stores no such table), so an equation with the image's sites would hold by
-construction and check nothing. It is chosen with the proof, and `[G] redsSites` makes every
+backend obligations must exclude or simulate either way. `redsSites`: the object stores no such
+table, so the loaded object's reduction-check sites are not a section the loader reads but the
+native semantics' annotation of the loaded text; the driver model fixes it to the compiler's
+validated annotation (`obj.redsSites = img.redsSites`, `img.redsSites` the `reds_sites` table
+`Image.ofProgram` reads; META-DRIVER, a ghost field, no runtime trust; REDS-SITES-SOURCE (b)), the
+same for every program. Before, it was chosen with the proof, and `[G] redsSites` makes every
 annotated site of `obj` a real check sequence on the loaded text. `entries` (and the atom table)
 are compared, and an `obj` must take them from the written object, not copy the image's.
 `relocs`: the image's relocations are the object's, in order, followed by relocations `extra`
 that lie wholly in the padding (`img.text.length ≤ offset`): the driver's entry glue
 (`DRIVER-ENTRY-GLUE`) calls the runtime through relocations of its own, so equality would be false
-on every executable. -/
+on every executable. The function table and `beamc_xret` (`funcs`, `xret`) are compared like the
+entries. -/
 def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
-    ∃ extra, obj.relocs = img.relocs ++ extra ∧ ∀ r ∈ extra, img.text.length ≤ r.offset.val
+    obj.atoms = img.atoms ∧
+    ∃ extra, obj.relocs = img.relocs ++ extra ∧ (∀ r ∈ extra, img.text.length ≤ r.offset.val) ∧
+      obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a
@@ -218,12 +223,15 @@ waiting for a message is matched by the source's re-polls. -/
 structure BackendSim (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (obj : Image) (lowered : FullSsa.Program) : Prop where
   /-- [D] The native simulation (V2 `verify_selection` on `MachEv` + Front B V1.6 `MachEv → ISA` +
-  B2 encoding + the GC simulation), related at each booted entry. -/
+  B2 encoding + the GC simulation), related at each booted entry, between the semantics with exit
+  stack traces dropped (`SCOPE-STACKTRACE`, `Refine/Strip.lean`): beamrt captures the real frames,
+  the lowered program records the raise operand. An exact simulation gives it
+  (`NativeSimulation.strip`, `NativeSimulation.strip_related`). -/
   simulates : ∀ call process native, model.boot obj call process native → ∀ point,
     call.entry lowered = some point →
     SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-    ∃ sim : NativeSimulation (NativeEdge isa reds model obj) (EventFinal model.abi)
-        (resumeStep (FullSsa.step model.runtime lowered)),
+    ∃ sim : NativeSimulation (stripEdge (NativeEdge isa reds model obj)) (EventFinal model.abi.strip)
+        (resumeStep (stripStep (FullSsa.step model.runtime lowered))),
       sim.related native (State.initial point process call.args) []
   /-- [D] Native progress: a reachable native state takes a step, ends, or is a fail-stop state
   of the runtime (`EventABI.failStopAt`: the instance ends there), so the final bytes never fall
@@ -474,12 +482,16 @@ structure EndToEndObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   driver : prod.driver raw target witness = some obj →
     ∃ img, prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness = some img ∧
       DriverAgrees obj img
-  /-- [S] The open obligations of the compilation the driver run denotes. -/
+  /-- [S] The open obligations of the compilation the driver run denotes, on the runtime linkage
+  the top theorems assume (`linkTable`: the runtime's atom names are the compiler's atom table).
+  Without it the front-end fields (`literalsTotal`, `sourceProjects`) are false for an arbitrary
+  `model.link`, so no general lemma could provide them. -/
   compilation : ∀ st img, (∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
       CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
         (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
-      prod.ends.finish eR st.mach target = ok (.Ok img, e1)) →
-    DriverAgrees obj img → OpenObligations isa reds model block certifiedMode st witness img obj
+      prod.Finished certifiedMode eR st.mach target img e1) →
+    DriverAgrees obj img → model.link.names = st.core.atom_table.val →
+    OpenObligations isa reds model block certifiedMode st witness img obj
 
 end BeamcProofs.Top

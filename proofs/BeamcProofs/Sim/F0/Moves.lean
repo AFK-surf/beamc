@@ -31,8 +31,8 @@ sub-obligation each goes to:
 * `tail_mfa_top`'s `modAgree` (`Cert.WellFormed.modAtom`) and `builtin` (the lowered program's
   exports for an F0 builtin): the assembly of `simulates`, from the certificate and the
   `programExt` link; `f0` (`F0Builtin`): the certificate (`VERIFY-LINEAR-ROWS`,
-  `SCOPE-VERIFY-F0-BUILTINS`); `bifOnly` (`F0ApplyBifOnly`, the resolver runs the BIF itself):
-  the runtime contract `R-RT-ApplyMfaPacked` with the link premise `LinkAgrees`; `xretNe`
+  `SCOPE-VERIFY-F0-BUILTINS`) (the resolver runs a builtin before the exports, `RowSem.applyMfa`,
+  as `R-RT-ApplyMfaPacked` states); `xretNe`
   (`beamc_xret` is not at address 0): the layout witness of the ISA hop (B2);
 * `raise_top` ends for every trace the recorded words denote (`Abi.traceRepr` is opaque);
   progress needs one such trace: an `Abi` premise (`R-RT-Raise`), open for the assembly;
@@ -214,6 +214,9 @@ structure ArchOk (arch : Arch) : Prop where
   args_csr : ∀ r ∈ arch.cArgs, r ∉ arch.csrs
   args_ra : ∀ r ∈ arch.cArgs, ∀ x, arch.raReg = some x → r ≠ x
 
+theorem ArchOk.raPush_le {arch : Arch} (h : ArchOk arch) : arch.raPush ≤ 8 := by
+  rcases h.ra with ⟨-, -, h⟩ | ⟨_, _, -, -, -, -, -, -, -, -, h⟩ <;> omega
+
 theorem archOk_x86 : ArchOk Arch.x86 where
   heap_sp := by decide
   heap_csr := by decide
@@ -310,28 +313,11 @@ def back (arch : Arch) : mach.MachOp → Src → Src
 /-- A run read backwards. -/
 def movesSrc (arch : Arch) (ops : List mach.MachOp) (l : Src) : Src := ops.foldr (back arch) l
 
-/-- The bytes of a frame's CSR save area and, on AArch64, its LR slot (`mach.rs` frame layout). -/
-def saveBytes (arch : Arch) (prog : Prog) (g : Nat) : Nat :=
-  8 * ((prog.saved arch g).length + (if arch.lr.isSome then 1 else 0))
-
-/-- A frame slot of function `g`: below the save area of a frame that fits in 31 bits. -/
-def SlotIn (arch : Arch) (prog : Prog) (g : Nat) (o : BitVec 64) : Prop :=
-  o.toNat + 8 + saveBytes arch prog g ≤ prog.frameSize g ∧ prog.frameSize g < 2 ^ 31
-
-/-- The `ctx` offset of an x register. -/
-def XOff (abi : Abi) (o : BitVec 64) : Prop :=
-  ∃ i, i < abi.xRegs ∧ o.toNat = abi.ctxOff (.xReg i)
-
 /-- A source a certified location or a covered move can name. -/
 def SrcOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) : Src → Prop
   | .slot o => SlotIn arch prog g o
   | .ctxw o => XOff abi o
   | _ => True
-
-/-- A covered memory operand: a frame slot off SP, or a `ctx` x register. -/
-def AddrOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (b : Std.U8) (off : Std.I32) : Prop :=
-  (b.val = arch.spReg ∧ SlotIn arch prog g (off.bv.signExtend 64)) ∨
-  (b.val = arch.ctxReg ∧ XOff abi (off.bv.signExtend 64))
 
 /-- The moves `moves_run` covers. -/
 def MoveOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) : mach.MachOp → Prop
@@ -377,6 +363,8 @@ structure MoveEnv (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) (
   ctxw : ∀ f, CtxReal abi f → (ctxA abi s f).toNat + 8 ≤ 2 ^ 64 ∧
     ((ctxA abi s f).toNat + 8 ≤ s.proc.youngLo.toNat ∨ lim ≤ (ctxA abi s f).toNat) ∧
     ((ctxA abi s f).toNat + 8 ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ (ctxA abi s f).toNat)
+  /-- The frame is set up (or there is none): a slot store lands in it. -/
+  ent : s.entered = true ∨ prog.frameSize s.func = 0
 
 /-- A word no covered store touches: outside the frame's slot area and apart from every `ctx`
 x register. -/
@@ -399,6 +387,7 @@ theorem MoveEnv.with {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W
   heap := by show (m.regs _).toNat ≤ _; rw [heap]; exact env.heap
   stackYoung := env.stackYoung
   ctxw := env.ctxw
+  ent := env.ent
 
 /-- An x-register offset as the `ctx` word it names. -/
 theorem xoff_word {abi : Abi} (abiOk : AbiOk abi) {o : BitVec 64} {i : Nat}
@@ -659,6 +648,106 @@ theorem movesSrc_ok {arch : Arch} {abi : Abi} {prog : Prog} {g : Nat} (archOk : 
     back_ok archOk (ok op (List.mem_cons_self ..))
       (movesSrc_ok archOk (fun o h => ok o (List.mem_cons_of_mem _ h)) lok)
 
+/-- A `ctx` word other than the x registers is untouched by the moves. -/
+theorem untouched_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W} {lim : Nat}
+    (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim) {f : CtxField}
+    (notX : ∀ i, f ≠ .xReg i) : Untouched arch abi prog s (ctxA abi s f) := by
+  obtain ⟨fits, -, outside⟩ := env.ctxw f (ctxReal_of_notX notX)
+  have lo := env.lo
+  have room := env.room
+  refine ⟨fits, ?_, fun i hi => ?_⟩
+  · omega
+  · have ap := abiOk.apart f (.xReg i) (notX i) (ctxReal_of_notX notX) hi
+    have small1 := abiOk.small f (ctxReal_of_notX notX)
+    have small2 := abiOk.small (.xReg i) hi
+    have c := s.proc.ctxAddr.isLt
+    obtain ⟨fits2, -, -⟩ := env.ctxw (.xReg i) hi
+    simp only [ctxA, BitVec.toNat_add, BitVec.toNat_ofNat] at fits fits2 ⊢
+    rw [Nat.mod_eq_of_lt (show abi.ctxOff f < 2 ^ 64 by omega),
+      Nat.mod_eq_of_lt (show abi.ctxOff (.xReg i) < 2 ^ 64 by omega)] at *
+    omega
+
+/-- Two `ctx` words at offsets 8 apart (both below `2 ^ 31`) from one base, each not wrapping as a
+word, are apart as numbers, whether or not the base addition wraps. -/
+private theorem ctx_apart {c : BitVec 64} {o o' : Nat} (ho : o + 8 ≤ 2 ^ 31) (ho' : o' + 8 ≤ 2 ^ 31)
+    (h : o + 8 ≤ o' ∨ o' + 8 ≤ o)
+    (nw : (c + BitVec.ofNat 64 o).toNat + 8 ≤ 2 ^ 64)
+    (nw' : (c + BitVec.ofNat 64 o').toNat + 8 ≤ 2 ^ 64) :
+    (c + BitVec.ofNat 64 o).toNat + 8 ≤ (c + BitVec.ofNat 64 o').toNat ∨
+      (c + BitVec.ofNat 64 o').toNat + 8 ≤ (c + BitVec.ofNat 64 o).toNat := by
+  have hc := c.isLt
+  have key : ∀ q : Nat, q + 8 ≤ 2 ^ 31 → (c + BitVec.ofNat 64 q).toNat =
+      if c.toNat + q < 2 ^ 64 then c.toNat + q else c.toNat + q - 2 ^ 64 := by
+    intro q hq
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := q) (by omega)]
+    split
+    · exact Nat.mod_eq_of_lt ‹_›
+    · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+  rw [key o ho] at nw ⊢
+  rw [key o' ho'] at nw' ⊢
+  split_ifs at nw nw' ⊢ <;> omega
+
+/-- **A covered store writes a writable word**: a `MoveOk` `Store` (frame slot off SP or `ctx` x
+register) satisfies `WordKeeps`, under the run's `MoveEnv` and the state's `Separated` /
+`OffSeparated`. -/
+theorem moveOk_store_wordKeeps {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {lim : Nat} (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim)
+    (hs : CtxApart abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
+    {r b : Std.U8} {off : Std.I32} (ok : MoveOk arch abi prog s.func (.Store r b off)) :
+    WordKeeps abi prog s (s.m.addr b.val off) := by
+  obtain ⟨-, -, addr⟩ := ok
+  unfold MState.addr
+  rcases addr with ⟨hb, slot⟩ | ⟨hb, i, hi, ho⟩
+  · rw [hb]
+    have stackLt := s.stackTop.isLt
+    have room := env.room
+    have e := slot_toNat (sp := s.m.regs arch.spReg) slot (by omega)
+    unfold SlotIn at slot
+    exact wordKeeps_stack hs os bsep (by have := env.lo; omega) (by omega)
+  · rw [hb, env.ctx, xoff_word abiOk ho]
+    have hf : CtxReal abi (.xReg i) := hi
+    have hl : CtxReal abi .heapLimit := trivial
+    refine wordKeeps_ctx hs os bsep hf ?_
+    have ap := abiOk.apart (.xReg i) .heapLimit (by intro h; cases h) hf hl
+    exact ctx_apart (abiOk.small _ hf) (abiOk.small _ hl) ap (hs _ hf).1 (hs _ hl).1
+
+/-- **The local-store clause of `StepWritesKeep` at a covered move**: when the op at the current
+pc is a `MoveOk` move, `LocalWritesKeep` holds (a covered move is never `DivRem`). -/
+theorem moveOk_localWritesKeep {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {lim : Nat} (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim)
+    (hs : CtxApart abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
+    {op : mach.MachOp}
+    (hop : prog.opAt s.func s.m.pc = some op) (ok : MoveOk arch abi prog s.func op) :
+    LocalWritesKeep abi prog s := by
+  refine ⟨fun r b off h => ?_, fun rem h _ => ?_⟩
+  · rw [hop] at h
+    cases h
+    exact moveOk_store_wordKeeps abiOk env hs os bsep ok
+  · rw [hop] at h
+    cases h
+    exact absurd ok (by simp [MoveOk])
+
+
+/-- **`WKAt` at a covered move.** -/
+theorem wkAt_moveOk {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {lim : Nat} (abiOk : AbiOk abi) (env : MoveEnv arch abi prog s lim) {op : mach.MachOp}
+    (hop : prog.opAt s.func s.m.pc = some op) (ok : MoveOk arch abi prog s.func op) :
+    WKAt arch abi prog s := by
+  have nl : ∀ f sp, op ≠ .CallFunc f sp := by intro f sp h; subst h; exact absurd ok (by simp [MoveOk])
+  have ni : ∀ r sp, op ≠ .CallInd r sp := by intro r sp h; subst h; exact absurd ok (by simp [MoveOk])
+  have ne : ∀ fr, op ≠ .FrameEnter fr := by intro fr h; subst h; exact absurd ok (by simp [MoveOk])
+  have nd : ∀ rem, op ≠ .DivRem rem := by intro rem h; subst h; exact absurd ok (by simp [MoveOk])
+  refine ⟨fun hs os bs => ?_, fun r b off h => ?_, fun rem h => ?_⟩
+  rotate_left
+  · rw [hop] at h; cases h
+    exact ⟨(show IsGpr r ∧ IsGpr b ∧ AddrOk arch abi prog s.func b off from ok).2.2, env.ent⟩
+  · rw [hop] at h; cases h; exact absurd rfl (nd rem)
+  refine ⟨moveOk_localWritesKeep abiOk env hs os bs hop ok, fun h _ => ?_, fun fr h => ?_⟩
+  · rcases h with ⟨f, sp, h⟩ | ⟨r, sp, h⟩
+    · rw [hop] at h; cases h; exact absurd rfl (nl f sp)
+    · rw [hop] at h; cases h; exact absurd rfl (ni r sp)
+  · rw [hop] at h; cases h; exact absurd rfl (ne fr)
+
 /-- **A `Moves` run.** Covered moves laid out from the current op run as local `MachEv` steps
 with no events. Only the machine part changes; the pinned registers, the constants and the heap
 view are kept, every untouched word is kept, and every certified location's final word is the
@@ -690,6 +779,7 @@ theorem moves_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     let s1 : MachEv.State W := { s with m := moveEff op s.m }
     have e1 : MachEvStep arch abi prog tbl runtime s [] s1 :=
       .localOp running hops (moveEff_step okOp at0)
+        (untouched1 _ (untouched_ctx abiOk env (f := .heapLimit) (fun _ h => by cases h)))
     have spP : arch.spReg ∈ pinned arch := by simp [pinned]
     have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
     have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
@@ -705,7 +795,8 @@ theorem moves_run {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
           exact this)
         (fun o h => ok o (List.mem_cons_of_mem _ h)) env'
     refine ⟨m', ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · simpa using Run.step e1 (step_local' pok running hops (moveEff_step okOp at0)) run'
+    · simpa using Run.step e1 (step_local' pok running hops (moveEff_step okOp at0)
+        (wkAt_moveOk abiOk env (by simp [Prog.opAt, hops, at0]) okOp)) run'
     · rw [pc', show s1.m.pc = s.m.pc + 1 from pc1]; simp; omega
     · rw [envm']; exact env1
     · intro r hr; rw [keep' r hr]; exact keep1 r hr
@@ -743,8 +834,8 @@ theorem machRel_spFrame {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.
   obtain ⟨_, lo, _, _, fits⟩ := rel.entry
   have elt := (MachRel.entrySpAt s bootSp 0).isLt
   rcases rel.entered with h | h
-  · have fits' : s.stackLo.toNat + prog.frameSize s.func ≤ (MachRel.entrySpAt s bootSp 0).toNat :=
-      fits (by simp [MachRel.enteredAt, h])
+  · have fits' : s.stackLo.toNat + prog.frameSize s.func ≤ (MachRel.entrySpAt s bootSp 0).toNat := by
+      have := fits (by simp [MachRel.enteredAt, h]); simp only [MachRel.calleeAt] at this; omega
     refine ⟨?_, fits'⟩
     rw [rel.sp, if_pos h, MachRel.bodySp, BitVec.toNat_sub, BitVec.toNat_ofNat,
       Nat.mod_eq_of_lt (show prog.frameSize s.func < 2 ^ 64 by omega),
@@ -771,6 +862,7 @@ theorem machRel_moveEnv {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.
   heap := rel.sep.1
   stackYoung := rel.sep.2.1
   ctxw := rel.sep.2.2
+  ent := rel.entered
 
 /-- A word of the live stack above the frame's slot area is untouched by the moves. -/
 theorem untouched_of_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
@@ -783,6 +875,54 @@ theorem untouched_of_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.S
   obtain ⟨_, _, outside⟩ := env.ctxw (.xReg i) hi
   have := env.lo
   omega
+
+
+/-- **The stack chain at a boundary, kept by the moves after it** (x86-64, no caller frame): with
+`E` the boot SP, the word at `E` holds the boot return address (`MachRel.ras` at depth 0), SP plus
+the frame is `E` (`MachRel.sp` / `entered`), and a machine state that keeps the pinned registers
+and every untouched word keeps both. -/
+theorem chainHereF_of_rel {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.Cert}
+    {tbl : AbiTable W} {bootSp : BitVec 64} {s : MachEv.State W} {t : FullMachine.State W}
+    (rel : MachRel arch abi prog cert bootSp s t) (frames : s.frames = []) {m' : MState}
+    (pin : ∀ r ∈ pinned arch, m'.regs r = s.m.regs r)
+    (unt : ∀ a, Untouched arch abi prog s a → m'.mem.read64 a = s.m.mem.read64 a) :
+    ChainHereF arch prog tbl { s with m := m' } := by
+  intro hx _ _ _ _ _
+  subst hx
+  have entry : MachRel.entrySpAt s bootSp 0 = bootSp := by simp [MachRel.entrySpAt, frames]
+  have ra := rel.ras 0 (Nat.zero_le _)
+  simp only [MachRel.raLoc, Arch.x86, entry, State.read, MachRel.retAddrAt, frames] at ra
+  have eok := rel.entry
+  simp only [MachRel.EntryOk, entry] at eok
+  obtain ⟨-, -, hi8, -, fitE⟩ := eok
+  have bLt := bootSp.isLt
+  have fits : prog.frameSize s.func ≤ bootSp.toNat := by
+    rcases rel.entered with e | z
+    · have := fitE (by simpa [MachRel.enteredAt, frames] using e)
+      simp only [MachRel.calleeAt, frames, List.getElem?_nil, Option.map_none, Option.getD_none] at this
+      omega
+    · omega
+  have linked : (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func = bootSp.toNat := by
+    have sp := rel.sp
+    rw [entry] at sp
+    rcases rel.entered with entered | empty
+    · rw [entered, if_pos rfl] at sp
+      rw [sp, MachRel.bodySp, BitVec.toNat_sub_of_le]
+      · rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+        omega
+      · rw [BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+        exact fits
+    · rw [empty]
+      split at sp <;> (rw [sp]; try simp [MachRel.bodySp, empty])
+  have spP : Arch.x86.spReg ∈ pinned Arch.x86 := by simp [pinned]
+  have env := machRel_moveEnv rel
+  have kept := unt bootSp (untouched_of_stack env (by omega) (by simpa [Arch.x86] using hi8))
+  refine ⟨bootSp.toNat, frames, ?_, ?_⟩
+  · show m'.mem.read64 _ = _
+    rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, kept]
+    simpa using ra
+  · show (m'.regs _).toNat + _ = _
+    rw [pin _ spP]; exact linked
 
 /-- The backward source of a value location of the current function. -/
 def Src.ofVLoc : MachRel.VLoc → Src

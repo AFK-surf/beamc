@@ -26,6 +26,24 @@ open BeamcProofs.Opt.Extracted
 
 namespace TailCursor
 
+/-- The fixture's installed value types are the emitted state's. -/
+theorem emitted_types (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    f.fn.val_types = (emitted f plan mc).val_types := by
+  cases f <;> first | rfl | with_unfolding_all decide
+
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftTailCursorFixture (f : CallFixture) (n) : LiftMixed.ProgOf (f.core n) := ⟨none⟩
+
+/-- The fixture's emitted block count is below the `verify::NONE` sentinel. -/
+theorem emitted_rows (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    (emitted f plan mc).blocks.val.length < ssa.verify.NONE.val := by
+  cases f <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done)
+
+/-- The fixture's emitted value and literal counts fit `u32`. -/
+theorem emitted_fits (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx) :
+    (emitted f plan mc).val_types.val.length < 2 ^ 32 ∧ (emitted f plan mc).new_lits.val.length < 2 ^ 32 := by
+  cases f <;> refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done)
+
 /-- Both the cross-function call and the self call use the actual emitted
 terminator, including the production label lookup and compacted row. -/
 theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCtx)
@@ -46,7 +64,9 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
       fullEmission f plan mc, compact f, scheduled f plan mc, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
-      by dsimp only [LiftMixed.NumbersFit, scheduled, echoScheduled]; with_unfolding_all decide⟩
+      by dsimp only [LiftMixed.NumbersFit, scheduled, echoScheduled]; with_unfolding_all decide,
+      emitted_types f plan mc, (fun _ h => nomatch h), emitted_fits f plan mc,
+      emitted_rows f plan mc⟩
   have same : l.mc = mc := by
     change { mc with label_func := f.labelMap } = mc
     rw [← labels]

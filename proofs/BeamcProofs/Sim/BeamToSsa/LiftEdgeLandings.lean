@@ -16,7 +16,7 @@ open LiftEdgeProduction (edge_label_production)
 open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed
 
 /-- A source `jump` lands on its target's label. -/
-theorem jump_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
+theorem jump_label_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
@@ -61,7 +61,7 @@ theorem jump_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fr
 
 /-- At the end of an open block, the fall-through jump lands on the next
 block's label. -/
-theorem fallthrough_label_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
+theorem fallthrough_label_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
@@ -102,7 +102,7 @@ theorem fallthrough_label_production {core : ssa.SsaProgram} {s t : Spec.FullMac
   have open' : site.state.cur ≠ none := by rw [site.active]; exact Option.some_ne_none _
   have starts : site.state.bstart = fin.bstart := congrArg (fun x => x.2.2.1) same
   have stack := LiftHandlerEntry.entry_stack_of_fallthrough site.lifted site.emission open' analysed
-    (LiftEdgeProduction.handlers_tables startSame).symm (congrArg (fun x => x.2.2.2.2.2) startSame)
+    (LiftEdgeProduction.handlers_tables startSame).symm (congrArg (fun x => x.2.2.2.2.2.1) startSame)
     (congrArg (fun x => x.2.2.1) startSame) recorded finStart finStop labelPlain continues atEnd
     (by rw [← starts]; exact room)
   obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, walked, _, _⟩ := _root_.id destEmission

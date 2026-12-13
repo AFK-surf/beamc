@@ -15,6 +15,9 @@ open LiftOptimizedTailLoopNative (value groupEvents)
 open LiftOptimizedEcho.Fixture (vec echoAtoms)
 open LiftOptimizedEcho.Fixture.TailLoop
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedTailLoop (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 private def runtime : Runtime Unit where
   atoms := ⟨25, 33⟩
   tryClauseAtom := 0
@@ -189,7 +192,7 @@ private theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSou
     cases choice <;> rw [rows _] at atCall <;> cases atCall
   · rintro _ _ ⟨choice, rfl, rfl⟩
     cases choice
-    · exact ⟨.inr (.inr pending), .nil, rfl⟩
+    · exact ⟨.inr (.inr (.inl pending)), .nil, rfl⟩
     · exact ⟨.inl ⟨placed⟩, .nil, rfl⟩
   · rintro _ _ s' events _ _ ⟨choice, rfl, rfl⟩ takes
     obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic takes (beam_step rows choice)

@@ -1,0 +1,571 @@
+construct	side	column	status	evidence
+SsaInstr::ConstSmall	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::ConstSmall	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::ConstSmall	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm ConstSmall (when const_word(f, ins) is Some)
+SsaInstr::ConstSmall	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::ConstSmall	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::ConstSmall	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
+SsaInstr::ConstAtom	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::ConstAtom	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::ConstAtom	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm ConstAtom (when const_word(f, ins) is Some)
+SsaInstr::ConstAtom	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::ConstAtom	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::ConstAtom	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
+SsaInstr::ConstNil	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::ConstNil	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::ConstNil	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm ConstNil (when const_word(f, ins) is Some)
+SsaInstr::ConstNil	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::ConstNil	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::ConstNil	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
+SsaInstr::ConstFloatBits	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::ConstFloatBits	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::ConstFloatBits	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::ConstFloatBits	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::ConstFloatBits	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::ConstFloatBits	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::BoxI64	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::BoxI64	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::BoxI64	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::BoxI64	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::BoxI64	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::BoxI64	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::UnboxI64	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::UnboxI64	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::UnboxI64	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::UnboxI64	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::UnboxI64	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::UnboxI64	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::Add	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::Add	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::Add	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::Add	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::Add	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::Add	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::Sub	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::Sub	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::Sub	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::Sub	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::Sub	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::Sub	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::Mul	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::Mul	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::Mul	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::Mul	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::Mul	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::Mul	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::IntDiv	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::IntDiv	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::IntDiv	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::IntDiv	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::IntDiv	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::IntDiv	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::IntRem	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::IntRem	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::IntRem	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::IntRem	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::IntRem	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::IntRem	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::CmpEq	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::CmpEq	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::CmpEq	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::CmpEq	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::CmpEq	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::CmpEq	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::CmpLt	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::CmpLt	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::CmpLt	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::CmpLt	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::CmpLt	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::CmpLt	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::MakeTuple	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::MakeTuple	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::MakeTuple	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::MakeTuple	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::MakeTuple	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::MakeTuple	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::TupleGet	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::TupleGet	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::TupleGet	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::TupleGet	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::TupleGet	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::TupleGet	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::MakeCons	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::MakeCons	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::MakeCons	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::MakeCons	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::MakeCons	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+SsaInstr::MakeCons	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::ConsHead	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::ConsHead	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::ConsHead	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::ConsHead	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::ConsHead	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::ConsHead	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::ConsTail	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::ConsTail	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::ConsTail	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::ConsTail	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::ConsTail	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::ConsTail	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::CallDirect	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::CallDirect	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::CallDirect	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::CallDirect	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::CallDirect	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::CallDirect	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::CallBif	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::CallBif	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::CallBif	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::CallBif	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::CallBif	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::CallBif	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::CallApply	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::CallApply	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::CallApply	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::CallApply	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::CallApply	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::CallApply	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::Send	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::Send	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::Send	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::Send	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::Send	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::Send	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::RecvPeek	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::RecvPeek	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::RecvPeek	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::RecvPeek	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::RecvPeek	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+SsaInstr::RecvPeek	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::RecvWait	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::RecvWait	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::RecvWait	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::RecvWait	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::RecvWait	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+SsaInstr::RecvWait	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::RecvRemove	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::RecvRemove	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::RecvRemove	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::RecvRemove	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::RecvRemove	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+SsaInstr::RecvRemove	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::RedsCheck	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::RedsCheck	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::RedsCheck	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm RedsCheck (conditions in the arm: *cost <= 4095)
+SsaInstr::RedsCheck	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::RedsCheck	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::RedsCheck	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
+SsaInstr::HeapCheck	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::HeapCheck	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::HeapCheck	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::HeapCheck	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::HeapCheck	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::HeapCheck	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::Line	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::Line	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::Line	rust	selection	yes	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm Line
+SsaInstr::Line	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::Line	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::Line	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
+SsaInstr::ConstLiteral	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::ConstLiteral	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::ConstLiteral	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::ConstLiteral	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaInstr::ConstLiteral	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::ConstLiteral	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::MakeFun	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::MakeFun	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::MakeFun	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::MakeFun	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::MakeFun	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::MakeFun	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::CallFun	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::CallFun	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
+SsaInstr::CallFun	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::CallFun	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::CallFun	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::CallFun	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaInstr::Prim	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaInstr::Prim	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+SsaInstr::Prim	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
+SsaInstr::Prim	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaInstr::Prim	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaInstr::Prim	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaTerm::Return	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::Return	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::Return	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm Return (conditions in the arm: vs.len() == 1 && all_term(f, vs))
+SsaTerm::Return	lean	ssasym	premise	SsaSym/Term.lean:termSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaTerm::Return	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaTerm::Return	lean	selection	none	only Return of exactly one value (`vs.val = [v]`): Sim/F0/HopRows.lean:RowCert; general hop machSim_run (feat/p1-machsim-narrow) modulo named premises
+SsaTerm::Jump	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::Jump	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::Jump	rust	selection	yes	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm Jump
+SsaTerm::Jump	lean	ssasym	premise	SsaSym/Term.lean:termSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaTerm::Jump	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaTerm::Jump	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
+SsaTerm::Branch	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::Branch	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::Branch	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term default arm
+SsaTerm::Branch	lean	ssasym	premise	SsaSym/Term.lean:termSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaTerm::Branch	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaTerm::Branch	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaTerm::TailCallDirect	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::TailCallDirect	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::TailCallDirect	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm TailCallDirect (when classify_tail_direct returns Some (its conditions))
+SsaTerm::TailCallDirect	lean	ssasym	premise	SsaSym/Term.lean:termSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaTerm::TailCallDirect	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaTerm::TailCallDirect	lean	selection	premise	Sim/F0/TailDirectRow.lean:TailRowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
+SsaTerm::Raise	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::Raise	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::Raise	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm Raise (conditions in the arm: f.val_types[reason.0 as usize] == ValType::Term)
+SsaTerm::Raise	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaTerm::Raise	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+SsaTerm::Raise	lean	selection	none	only Raise with a known exception class (`exceptionClass tag = some cls`): Sim/F0/HopRows.lean:RowCert; general hop machSim_run (feat/p1-machsim-narrow) modulo named premises
+SsaTerm::Unreachable	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::Unreachable	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::Unreachable	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term default arm
+SsaTerm::Unreachable	lean	ssasym	premise	SsaSym/Term.lean:termSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
+SsaTerm::Unreachable	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaTerm::Unreachable	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaTerm::Switch	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::Switch	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::Switch	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term default arm
+SsaTerm::Switch	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaTerm::Switch	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+SsaTerm::Switch	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaTerm::TailCallApply	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::TailCallApply	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::TailCallApply	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term default arm
+SsaTerm::TailCallApply	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaTerm::TailCallApply	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaTerm::TailCallApply	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaTerm::TailCallFun	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::TailCallFun	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::TailCallFun	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term default arm
+SsaTerm::TailCallFun	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaTerm::TailCallFun	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaTerm::TailCallFun	lean	selection	none	no F0 row (RowCert / TailRowCert)
+SsaTerm::TailCallBif	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+SsaTerm::TailCallBif	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
+SsaTerm::TailCallBif	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm TailCallBif (conditions in the arm: !names_ok || !super::table::f0_builtin( &atoms[*mod_atom as usize], &atoms[*fun_atom as usize], args.len(), ) || !all_term(f, args) / direct_key(atoms, *mod_atom, *fun_atom, args.len()).is_some() / inline_bif(atoms, *mod_atom, *fun_atom, args.len()) / args.len() <= CTX_X_REG_COUNT && packed_mfa(*mod_atom, *fun_atom, args.len()).is_some())
+SsaTerm::TailCallBif	lean	ssasym	none	mirror gives .unsupported (InstrSound = True)
+SsaTerm::TailCallBif	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+SsaTerm::TailCallBif	lean	selection	none	only TailCallBif of an F0 builtin with a builtin export (`F0Builtin`, `code.exports = .builtin`): Sim/F0/HopRows.lean:RowCert; general hop machSim_run (feat/p1-machsim-narrow) modulo named premises
+PrimOp::TypeTest	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::TypeTest	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::TypeTest	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::TypeTest	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::TypeTest	lean	lower	none	only sub-variants Float lowered by CoreToFullSsa.prim; lowHop_all missing
+PrimOp::TypeTest	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::IsFunctionArity	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::IsFunctionArity	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::IsFunctionArity	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::IsFunctionArity	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::IsFunctionArity	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::IsFunctionArity	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::TestArity	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::TestArity	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::TestArity	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::TestArity	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::TestArity	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::TestArity	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::IsTaggedTuple	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::IsTaggedTuple	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::IsTaggedTuple	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::IsTaggedTuple	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::IsTaggedTuple	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::IsTaggedTuple	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::IsNativeRecord	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::IsNativeRecord	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::IsNativeRecord	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::IsNativeRecord	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::IsNativeRecord	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::IsNativeRecord	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::IsRecordAccessible	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::IsRecordAccessible	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::IsRecordAccessible	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::IsRecordAccessible	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::IsRecordAccessible	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::IsRecordAccessible	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::Cmp	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::Cmp	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::Cmp	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::Cmp	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::Cmp	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::Cmp	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::HasMapFields	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::HasMapFields	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::HasMapFields	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::HasMapFields	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::HasMapFields	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::HasMapFields	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::TupleSetElement	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::TupleSetElement	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::TupleSetElement	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::TupleSetElement	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::TupleSetElement	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::TupleSetElement	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::UpdateRecord	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::UpdateRecord	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::UpdateRecord	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::UpdateRecord	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::UpdateRecord	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::UpdateRecord	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::MapGetElements	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::MapGetElements	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::MapGetElements	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::MapGetElements	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::MapGetElements	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::MapGetElements	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::MapPutAssoc	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::MapPutAssoc	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::MapPutAssoc	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::MapPutAssoc	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::MapPutAssoc	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::MapPutAssoc	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::MapPutExact	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::MapPutExact	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::MapPutExact	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::MapPutExact	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::MapPutExact	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::MapPutExact	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::PutRecord	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::PutRecord	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::PutRecord	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::PutRecord	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::PutRecord	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::PutRecord	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::GetRecordElements	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::GetRecordElements	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::GetRecordElements	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::GetRecordElements	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::GetRecordElements	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::GetRecordElements	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::GetRecordField	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::GetRecordField	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::GetRecordField	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::GetRecordField	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::GetRecordField	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::GetRecordField	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::GetException	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::GetException	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::GetException	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::GetException	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::GetException	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::GetException	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::CatchValue	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::CatchValue	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::CatchValue	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::CatchValue	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::CatchValue	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::CatchValue	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BuildStacktrace	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BuildStacktrace	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BuildStacktrace	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BuildStacktrace	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BuildStacktrace	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::BuildStacktrace	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::RawRaise	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::RawRaise	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::RawRaise	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::RawRaise	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::RawRaise	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::RawRaise	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::ReRaise	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::ReRaise	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::ReRaise	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::ReRaise	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::ReRaise	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::ReRaise	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::Raise	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::Raise	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::Raise	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::Raise	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::Raise	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::Raise	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::FloatFromTerm	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::FloatFromTerm	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::FloatFromTerm	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::FloatFromTerm	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::FloatFromTerm	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::FloatFromTerm	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::FloatUnbox	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::FloatUnbox	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::FloatUnbox	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::FloatUnbox	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::FloatUnbox	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::FloatUnbox	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::FloatBox	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::FloatBox	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::FloatBox	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::FloatBox	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::FloatBox	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::FloatBox	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::FloatArith	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::FloatArith	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::FloatArith	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::FloatArith	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::FloatArith	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::FloatArith	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::FloatArithUnchecked	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::FloatArithUnchecked	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::FloatArithUnchecked	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::FloatArithUnchecked	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::FloatArithUnchecked	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::FloatArithUnchecked	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::FloatCmp	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::FloatCmp	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::FloatCmp	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::FloatCmp	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::FloatCmp	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::FloatCmp	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::FloatTrunc	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::FloatTrunc	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::FloatTrunc	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::FloatTrunc	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::FloatTrunc	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::FloatTrunc	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::IntBitOp	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::IntBitOp	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::IntBitOp	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::IntBitOp	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::IntBitOp	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::IntBitOp	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::Bif	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::Bif	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::Bif	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::Bif	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::Bif	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::Bif	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::CheckTimeout	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::CheckTimeout	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::CheckTimeout	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::CheckTimeout	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::CheckTimeout	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::CheckTimeout	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::RecvNext	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::RecvNext	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::RecvNext	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::RecvNext	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::RecvNext	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::RecvNext	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::RecvTimeout	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::RecvTimeout	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::RecvTimeout	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::RecvTimeout	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::RecvTimeout	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::RecvTimeout	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::RecvMarkerReserve	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::RecvMarkerReserve	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::RecvMarkerReserve	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::RecvMarkerReserve	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::RecvMarkerReserve	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::RecvMarkerReserve	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::RecvMarkerBind	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::RecvMarkerBind	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::RecvMarkerBind	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::RecvMarkerBind	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::RecvMarkerBind	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::RecvMarkerBind	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::RecvMarkerUse	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::RecvMarkerUse	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::RecvMarkerUse	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::RecvMarkerUse	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::RecvMarkerUse	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::RecvMarkerUse	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::RecvMarkerClear	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::RecvMarkerClear	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::RecvMarkerClear	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::RecvMarkerClear	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::RecvMarkerClear	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::RecvMarkerClear	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsStartMatch	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsStartMatch	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsStartMatch	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsStartMatch	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsStartMatch	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::BsStartMatch	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsGetPosition	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsGetPosition	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsGetPosition	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsGetPosition	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsGetPosition	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::BsGetPosition	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsSetPosition	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsSetPosition	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsSetPosition	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsSetPosition	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsSetPosition	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::BsSetPosition	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsGetTail	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsGetTail	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsGetTail	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsGetTail	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsGetTail	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::BsGetTail	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsTestTail	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsTestTail	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsTestTail	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsTestTail	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsTestTail	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsTestTail	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsTestUnit	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsTestUnit	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsTestUnit	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsTestUnit	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsTestUnit	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsTestUnit	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsEnsureAtLeast	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsEnsureAtLeast	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsEnsureAtLeast	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsEnsureAtLeast	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsEnsureAtLeast	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
+PrimOp::BsEnsureAtLeast	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsEnsureExactly	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsEnsureExactly	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsEnsureExactly	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsEnsureExactly	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsEnsureExactly	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsEnsureExactly	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsMatchString	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsMatchString	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsMatchString	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsMatchString	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsMatchString	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsMatchString	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsEqual	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsEqual	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsEqual	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsEqual	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsEqual	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsEqual	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsGet	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsGet	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsGet	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsGet	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsGet	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsGet	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsSkip	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsSkip	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsSkip	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsSkip	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsSkip	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsSkip	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsInitWritable	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsInitWritable	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsInitWritable	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsInitWritable	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsInitWritable	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsInitWritable	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::BsCreateBin	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::BsCreateBin	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::BsCreateBin	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::BsCreateBin	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::BsCreateBin	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::BsCreateBin	lean	selection	none	no F0 row (RowCert / TailRowCert)
+PrimOp::NifStart	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
+PrimOp::NifStart	rust	lower_rt	partial	crates/beamc-core/src/lower_rt.rs:instr_is_wide rejects in certified mode when args.len() > CTX_X_REG_COUNT || dsts.len() > CTX_X_REG_COUNT
+PrimOp::NifStart	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm (SsaInstr::Prim has no arm)
+PrimOp::NifStart	lean	ssasym	none	instrSym mirror has no Prim case
+PrimOp::NifStart	lean	lower	none	not in CoreToFullSsa.instr/term (extended row only, lowering not stated)
+PrimOp::NifStart	lean	selection	none	no F0 row (RowCert / TailRowCert)

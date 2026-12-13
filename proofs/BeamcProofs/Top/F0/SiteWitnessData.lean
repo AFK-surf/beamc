@@ -54,10 +54,9 @@ abbrev relocsTF0 : List Reloc := tablesF0.relocs
 /-! ## Which step each site is -/
 
 /-- The x86-64 setup-site steps (`STEP_SITES`) of the F0 run as (function, first op, op count,
-site address): the address is the function offset plus the step's `off`. -/
-def siteStepsF0 : List (Nat × Nat × Nat × Nat) :=
-  [(1, 6, 2, 27), (1, 8, 1, 32), (1, 14, 2, 45), (1, 18, 3, 52),
-   (2, 8, 2, 83), (2, 10, 1, 88), (2, 16, 3, 101), (2, 22, 3, 112)]
+site address): none. The certified build encodes plain (#1323): every step is one op, with no
+setup site or stub, so the site lemmas below have no instance on F0. -/
+def siteStepsF0 : List (Nat × Nat × Nat × Nat) := []
 
 /-- `siteStepsF0` is exactly the run's `STEP_SITES` steps, at the run's addresses. -/
 theorem siteStepsF0_eq :
@@ -113,28 +112,6 @@ macro "f0_reloc " k:num : tactic =>
   `(tactic| exact ⟨relocsTF0[$k]'(by decide +kernel), List.getElem_mem (by decide +kernel),
     by decide +kernel, by decide +kernel, rfl, by decide +kernel⟩)
 
-theorem f0_x86_callImm_fn1 : X86CallImmAt 1 6 27 368 where
-  hs := by f0_bytes
-  ht := by decide +kernel
-  hl := by decide +kernel
-  hl2 := by decide +kernel
-  hstub := by f0_bytes
-  hr := by f0_reloc 1
-  himm := by decide +kernel
-
-theorem f0_x86_callImm_fn2 : X86CallImmAt 2 8 83 385 where
-  hs := by f0_bytes
-  ht := by decide +kernel
-  hl := by decide +kernel
-  hl2 := by decide +kernel
-  hstub := by f0_bytes
-  hr := by f0_reloc 2
-  himm := by decide +kernel
-
-/-- The two CallImm stubs load different MFAs (`fn1`: `0x1_0022_0019`, `fn2`: `0x2_0022_0019`),
-both the run's. -/
-example : immF0 1 6 = 0x100220019 ∧ immF0 2 8 = 0x200220019 := by decide +kernel
-
 /-! ## Yield: `call stub; stub: (mov [rsp + off], r)*; mov rdi, r15; jmp yield_thunk` -/
 
 /-- A `Store src, [rsp + off]` op as (src, off) (`rsp` is register 4). -/
@@ -166,31 +143,5 @@ theorem X86YieldAt.run {f k site stub : Nat} {sps : List X86Spill} (c : X86Yield
         (s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5))) sps ∧ t.flags = s.flags := by
   subst hpc
   exact f0_x86_yield_site c.hs c.ht c.hok c.hl c.hl2 c.hstub c.hr
-
-/-- `module_info/0`'s yield: no spill. -/
-theorem f0_x86_yield_fn1 : X86YieldAt 1 14 45 346 [] where
-  hs := by f0_bytes
-  ht := by decide +kernel
-  hl := by decide +kernel
-  hok := by simp
-  hl2 := by decide +kernel
-  hstub := by f0_bytes
-  hr := by f0_reloc 0
-  hops := rfl
-
-/-- The spill of `module_info/1`'s yield (op 16, `Store r0 [rsp + 0]`): `mov [rsp + 8], rax`. -/
-def spillFn2 : X86Spill := { bytes := (textF0.drop 341).take 5, src := 0, off := 8 }
-
-/-- `module_info/1`'s yield: the stub stores `r0` first, then falls into `module_info/0`'s
-`mov rdi, r15; jmp` (the stubs share the tail). -/
-theorem f0_x86_yield_fn2 : X86YieldAt 2 16 101 341 [spillFn2] where
-  hs := by f0_bytes
-  ht := by decide +kernel
-  hl := by decide +kernel
-  hok := by simp only [List.mem_singleton, forall_eq]; decide +kernel
-  hl2 := by decide +kernel
-  hstub := by f0_bytes
-  hr := by f0_reloc 0
-  hops := by decide +kernel
 
 end BeamcProofs.Top.F0.SiteWitnessData

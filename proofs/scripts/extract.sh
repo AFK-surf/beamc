@@ -11,6 +11,7 @@
 #   bash proofs/scripts/extract.sh --slice reflect    # beam::take_reflection_chunks, over the Beam slice's types
 #   bash proofs/scripts/extract.sh --slice attach     # module_reflection::link_reflection (how attach links the reflection table)
 #   bash proofs/scripts/extract.sh --slice orch       # compile_program's orchestration over the stage slices
+#   bash proofs/scripts/extract.sh --slice mach-verify # the F0 selection checker mach_verify::linear
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #   bash proofs/scripts/extract.sh --check-inputs  # Charon only: fail if an input changed (CI)
 #   bash proofs/scripts/extract.sh --affected-since origin/main  # Charon only: slices whose inputs
@@ -39,6 +40,9 @@
 # and fails, naming the slice to regenerate, when a Rust change reached an extracted item but
 # the models were not regenerated.
 set -euo pipefail
+# No extracted file comes near 8 GiB: a runaway start set fails here instead of filling the disk.
+lim="$(ulimit -f)" # 512-byte blocks; only ever lowered
+if [ "$lim" = unlimited ] || [ "$lim" -gt 16777216 ]; then ulimit -f 16777216; fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
@@ -63,7 +67,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect attach orch)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect attach orch mach-verify)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 # A check regenerates from scratch: it must not depend on a shared, mutable output cache.
 if [ "$CHECK" -eq 1 ]; then export AENEAS_OUTPUT_CACHE=; fi
@@ -75,10 +79,6 @@ if [ "$CHECK" -eq 1 ]; then export AENEAS_OUTPUT_CACHE=; fi
 impl_methods() { # <file> <Ty> <path prefix>
   awk -v ty="$2" '$0 ~ "^impl " ty " \\{" {f=1; next} f && /^}/ {f=0} f && /^    pub fn / {
     sub(/^    pub fn /, ""); sub(/[(<].*/, ""); print }' "$1" | sed "s|^|$3::$2::|"
-}
-# Free `pub fn` items of <file>.
-free_fns() { # <file> <path prefix>
-  awk '/^pub fn / { sub(/^pub fn /, ""); sub(/[(<].*/, ""); print }' "$1" | sed "s|^|$2::|"
 }
 
 slice_dir() {
@@ -119,7 +119,16 @@ slice_starts() {
       # The per-op "ops to bytes" core (`emit_ops` -> `emit_op`; names and errors stay outside).
       echo "crate::encode::x86_64::emit_ops"
       impl_methods "$a64" A64Emitter crate::encode::aarch64
-      free_fns "$a64" crate::encode::aarch64 | grep -vE '::(encode|encode_witness|encode_function_code|assemble_code)$'
+      # The free emitters, listed (a new `pub fn` there, e.g. a driver, must not become a start:
+      # #1323's `encode_witness_with` pulled the whole encoder in and Charon wrote 144 GB).
+      for f in \
+        cond_code movz movn movk addsub_imm addsub_reg add_ext logic_reg logic_imm_enc madd msub \
+        smulh sdiv ubfm sbfm fmov_d_x fmov_x_d fmov_d_d fneg ldr_d_uimm str_d_uimm ldur_d stur_d \
+        ldr_d_reg str_d_reg fp_dp2 fsqrt fcmp fcvtzs scvtf cset b bl b_cond ldr_uimm str_uimm \
+        ldur stur ldr_reg ldr_reg_sized rev ror_imm str_reg stp_pre stp_off ldp_post ldp_off adr \
+        adrp mov_reg decode_bitmask encode_bitmask blr br emit_op emit_ops; do
+        echo "crate::encode::aarch64::$f"
+      done
       echo "crate::encode::aarch64::RET"
       echo "crate::encode::aarch64::BRK0"
       echo "crate::encode::aarch64::NOP"
@@ -262,6 +271,7 @@ slice_starts() {
       # V1 frontend: `.beam` container, chunk parsers, compact-term reader, ETF, zlib, and
       # the structural validator (everything reachable from `decode_module`).
       echo "crate::beam::decode_module"
+      echo "crate::beam::check_fragment"
       echo "crate::beam::reader"
       ;;
   esac
@@ -403,6 +413,7 @@ extract_lift() {
     --start-from crate::ssa::program::lift_prepare_with_on_load \
     --start-from crate::ssa::program::lift_planned \
     --start-from crate::ssa::program::lift_finish \
+    --start-from crate::ssa::program::check_narrow \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
   if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
@@ -492,7 +503,8 @@ extract_attach() {
 }
 
 # `compile_program_with` (the orchestration of `compile_program`) and `build_mode::CERTIFIED_BUILD`:
-# its stage calls and the `Clone` impls of the SSA types the certified re-check copies are
+# its stage calls (including the encoding validator `verify_encoded_layout`, the export-table
+# lookup `export_table_offset` and `link_reflection`, translated by the verify and attach slices) and the `Clone` impls of the SSA types the certified re-check copies are
 # `--opaque` and resolved by `BeamcCore/Orch/FunsExternal.lean` to the existing translations;
 # `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
 extract_orch() {
@@ -502,8 +514,10 @@ extract_orch() {
     --start-from crate::compile_program_with \
     --start-from crate::build_mode::CERTIFIED_BUILD \
     --opaque crate::beam::decode_module \
+    --opaque crate::beam::check_fragment \
     --opaque crate::beam::take_reflection_chunks \
     --opaque crate::ssa::program::lift_program \
+    --opaque crate::ssa::program::check_narrow \
     --opaque crate::opt::wf::check_program \
     --opaque crate::opt::optimize_program \
     --opaque crate::lower_rt::lower_program_mode \
@@ -513,7 +527,13 @@ extract_orch() {
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::LitNode}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::FuncId}' \
     --opaque 'crate::ssa::{impl core::clone::Clone for crate::ssa::SsaRecordDef}' \
-    --opaque crate::mach::select_and_validate_with_external \
+    --opaque crate::mach::select_and_validate_mode \
+    --opaque crate::mach::match_read::facts::compute_match_ctx_params_with_external \
+    --opaque crate::mach_verify::linear::check_program_strict \
+    --opaque crate::encode::verify::verify_encoded_layout \
+    --opaque crate::encode::verify::verify_encoded_layout_certified \
+    --opaque crate::encode::verify::export_table_offset \
+    --opaque crate::module_reflection::link_reflection \
     --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
   rm -rf "$raw"
   if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
@@ -526,6 +546,58 @@ extract_orch() {
   mkdir -p "$generated"
   python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/Orch" "$HERE/BeamcCore" "$generated" \
     BeamcCore.Orch || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst/Types.lean" "$generated/Types.lean" &&
+      diff -u "$dst/Funs.lean" "$generated/Funs.lean"
+  else
+    mkdir -p "$dst"
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
+# The F0 selection checker (`mach_verify::linear::linear_check`), the certified build's gate
+# (`linear_check_certified`: `cert::check_func_cert`'s verdict on linear_check's certificate) and
+# its strict whole-program check (`check_program_strict`, `certify`, `strict_result`). The certificate checks and
+# helpers it calls are translated by the stage slices: they are `--opaque` here and
+# `BeamcCore/MachVerify/FunsExternal.lean` resolves them to those translations;
+# `project-slice.py` drops the types the stage slices already translate and qualifies the rest.
+MACH_VERIFY_OPAQUE=(
+  crate::abi::encode_atom
+  crate::abi::encode_small
+  crate::abi_names::direct_bif::call_key
+  crate::abi_names::direct_bif::lookup
+  crate::beam::keys::cmp_bytes
+  crate::lower_rt::bs_webs_lv
+  crate::lower_rt::compute_liveness
+  crate::lower_rt::stackmap_check::verify_lower_rt
+  crate::mach::csr_regs
+  crate::mach::reg_info
+  crate::mach::validate_regalloc_w
+)
+extract_mach_verify() {
+  local raw="$WORK/out-mach-verify" generated="$WORK/mach-verify" dst="$HERE/BeamcCore/MachVerify"
+  local llbc="$WORK/mach-verify.llbc" log="$WORK/mach-verify.log" item
+  local -a args=(--start-from crate::mach_verify::linear::linear_check
+    --start-from crate::mach_verify::linear::check_program_strict
+    --start-from crate::mach_verify::linear::linear_check_certified
+    --start-from crate::mach_verify::linear::certify
+    --start-from crate::mach_verify::linear::strict_result
+    --start-from crate::mach_verify::cert::check_func_cert)
+  for item in "${MACH_VERIFY_OPAQUE[@]}"; do args+=(--opaque "$item"); done
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  # `-loops-to-rec`: the template walk is mutually recursive with its loops (as in `beam`).
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -loops-to-rec -dest "$raw" \
+    -subdir BeamcCore/MachVerify -namespace BeamcCore.MachVerify "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  rm -rf "$generated"
+  mkdir -p "$generated"
+  python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/MachVerify" "$HERE/BeamcCore" "$generated" \
+    BeamcCore.MachVerify || return 1
   if [ "$CHECK" -eq 1 ]; then
     diff -u "$dst/Types.lean" "$generated/Types.lean" &&
       diff -u "$dst/Funs.lean" "$generated/Funs.lean"
@@ -612,7 +684,7 @@ extract_mach() {
 extract_verify() {
   local raw="$WORK/out-verify" llbc="$WORK/verify.llbc" log="$WORK/verify.log"
   local generated="$WORK/verify" dst="$HERE/BeamcCore/Verify" item
-  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables)
+  local -a args=(--start-from crate::encode::verify::verify_encoded --start-from crate::encode::verify::verify_encoded_sites --start-from crate::encode::verify::objtab::verify_object_tables --start-from crate::encode::verify::export_table_offset --start-from crate::encode::verify::verify_encoded_layout_certified)
   while IFS= read -r item; do args+=(--opaque "$item"); done < <(
     awk '/^OPAQUE=\(/{f=1; next} f && /^\)/{f=0} f {gsub(/[ \t]/, ""); if ($0 != "") print}' \
       "$REPO/scripts/check-verify-extractable.sh")
@@ -844,6 +916,14 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = attach ]; then
     if extract_attach; then
       report attach proofs/BeamcCore/Attach
+    else
+      STATUS=1
+    fi
+    continue
+  fi
+  if [ "$s" = mach-verify ]; then
+    if extract_mach_verify; then
+      report mach-verify proofs/BeamcCore/MachVerify
     else
       STATUS=1
     fi

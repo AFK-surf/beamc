@@ -82,17 +82,17 @@ theorem PrimCompatible.call_bif {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (p : Process World) (caller m f : Nat) (args : List FullVal) :
     PrimCompatible rename runtime caller p args (.callBif m f) (.callBif m f) worldMap := by
   have calls := call_bif_renamed compat p caller m f args
-  let finish (reply : BifOutcome × Process World × Event) : PrimOutcome World :=
+  let finish (reply : BifOutcome × Process World × Trace) : PrimOutcome World :=
     let (result, updated, emitted) := reply
     match result with
-    | .returned v => .values [v] updated [emitted]
-    | .raised exc => .failed exc updated [emitted]
+    | .returned v => .values [v] updated emitted
+    | .raised exc => .failed exc updated emitted
   change finish (runtime.callBif (processWith rename worldMap p) caller m f (values rename args)) =
     primOutcome rename worldMap (finish (runtime.callBif p caller m f args))
   generalize runtime.callBif p caller m f args = reply at calls ⊢
   obtain ⟨result, updated, emitted⟩ := reply
   change runtime.callBif (processWith rename worldMap p) caller m f (values rename args) =
-    (bifOutcome rename result, processWith rename worldMap updated, event rename emitted) at calls
+    (bifOutcome rename result, processWith rename worldMap updated, trace rename emitted) at calls
   rw [calls]
   cases result <;> rfl
 
@@ -164,6 +164,7 @@ def referenceOperands : FullBeam.Instr → List FullBeam.Src
   | .raise _ reason stacktrace => [reason, stacktrace]
   | .callFun fn args _ => fn :: args
   | .apply m f args _ => m :: f :: args
+  | .nifStart _ _ args => args
   | _ => []
 
 def sourceOperands : SourceInstruction → List FullBeam.Src
@@ -393,6 +394,24 @@ private theorem reference_step {names : ModuleNames} {runtime : Runtime World}
   | wait resume =>
     simp only [canonicalInstruction, executeSource, FullBeam.exec]
     exact wait_renamed compatible s resume (.atom runtime.infinityAtom)
+  | nifStart m f args =>
+    have reads := readArgs (src := args) site.literals
+    have loaded : nifLoadedAt runtime (stateWith (forward names) worldMap s).process.world
+        (.atom m) (.atom f) (.int args.length) =
+        nifLoadedAt runtime s.process.world (.atom m) (.atom f) (.int args.length) := by
+      simp only [stateWith, processWith, nifLoadedAt, compatible.nifLoaded_eq]
+    have handlers : (stateWith (forward names) worldMap s).frame.handlers = s.frame.handlers := by
+      simp [stateWith, frame]
+    simp only [canonicalInstruction, executeSource, FullBeam.exec, reads, loaded, handlers, nifTarget]
+    split
+    · split
+      · cases args.mapM (FullBeam.Src.read s.frame.regs) with
+        | none => rfl
+        | some actual =>
+          have := apply_renamed compatible nifExports s (.atom m) (.atom f) actual .tail
+          simpa only [nifCall, value, Option.map] using this
+      · rfl
+    · simp only [outcomeWith, state_advance, trace, List.map_nil]
   | redsCheck cost =>
     simp only [canonicalInstruction, executeSource, FullBeam.exec, state_charge, outcomeWith, state_advance]
   | ret arg =>
@@ -772,6 +791,7 @@ theorem production_selected_native_refines_raw
     {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
     {planned : alloc.vec.Vec ssa.SsaFunction} {locals : alloc.vec.Vec (alloc.vec.Vec ssa.LitNode)}
     {seq parallel : ssa.SsaProgram} {external : Exports}
+    [LiftMixed.ProgOf seq]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)} {raw : SourceProgram}
     {names : ModuleNames} {foldSites : Point → Bool}
     {layout : SsaToMach.FullTrace.Placement} {entry t : State World}

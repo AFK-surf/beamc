@@ -1247,6 +1247,7 @@ fn encode_function(
     f: &PhysMachFunction,
     outline: bool,
     wide_prim_ids: bool,
+    plain: bool,
 ) -> Result<(FuncLayout, super::OutlineInfo, Vec<super::verify::Step>), CompileError> {
     while p.e.buf.len() % 16 != 0 {
         p.e.w(BRK0);
@@ -1274,7 +1275,7 @@ fn encode_function(
     } else {
         Vec::new()
     };
-    let track_outline = f.jump_tables.is_empty();
+    let track_outline = f.jump_tables.is_empty() && !plain;
     // (start_pc, insn_ends_pc, call_end_count, flags)
     type RawOutlineRun = (u32, Vec<u32>, u16, u8);
     let mut raw_runs: Vec<RawOutlineRun> = Vec::new();
@@ -1306,7 +1307,27 @@ fn encode_function(
         let tbz0 = tbz_fixups.len();
 
         let mut kind = super::verify::STEP_GROW;
-        let mut consumed = if let MachOp::GrowStack { frame } = ops[i] {
+        let mut consumed = if plain {
+            // Plain: a primitive descriptor and a stack growth (per-op `emit_op`, its call to
+            // `beamrt_grow_stack` a relocation) are steps of their own; everything else
+            // falls to the per-op path below.
+            if let MachOp::PrimDesc { dst, local } = ops[i] {
+                kind = super::verify::STEP_PRIM;
+                emit_primitive_id(&mut p.e, &mut p.prim_fixups, dst, local, wide_prim_ids);
+                1
+            } else if let MachOp::GrowStack { .. } = ops[i] {
+                kind = super::verify::STEP_GROW_CALL;
+                if !cold {
+                    cold = true;
+                    if raw_hot_fixups.is_none() {
+                        raw_hot_fixups = Some(st.func_fixups.len());
+                    }
+                }
+                emit_op(&mut p.e, &mut st, ops, i, 0)
+            } else {
+                0
+            }
+        } else if let MachOp::GrowStack { frame } = ops[i] {
             // The growth site marks the start of the outlined cold blocks.
             if !cold {
                 cold = true;
@@ -1364,7 +1385,7 @@ fn encode_function(
                 setup
             }
         };
-        if consumed == 0 {
+        if consumed == 0 && !plain {
             kind = super::verify::STEP_A64_PAIR;
             consumed = super::native::a64_pairs::emit_pair(
                 &mut p.e,
@@ -1404,7 +1425,12 @@ fn encode_function(
                     kind = super::verify::STEP_RT;
                 }
                 _ => {
-                    consumed = emit_op(&mut p.e, &mut st, ops, i, 0);
+                    // Plain: one op per step (no `MovRR` fusion into the next op).
+                    consumed = if plain {
+                        emit_op(&mut p.e, &mut st, &ops[i..i + 1], 0, 0)
+                    } else {
+                        emit_op(&mut p.e, &mut st, ops, i, 0)
+                    };
                 }
             }
         }
@@ -1823,7 +1849,20 @@ pub fn encode_witness(
     prog: &PhysMachProgram,
     target: Target,
 ) -> Result<(CompiledProgram, super::EncodeWitness), CompileError> {
-    let ctx = crate::encode::encode_context(prog)?;
+    encode_witness_with(prog, target, false)
+}
+
+/// `encode_witness`, plain (`EncodeCtx::plain`) when `plain`.
+pub fn encode_witness_with(
+    prog: &PhysMachProgram,
+    target: Target,
+    plain: bool,
+) -> Result<(CompiledProgram, super::EncodeWitness), CompileError> {
+    let ctx = if plain {
+        crate::encode::encode_context_plain(prog)?
+    } else {
+        crate::encode::encode_context(prog)?
+    };
     let mut codes = Vec::with_capacity(prog.functions.len());
     let mut i = 0;
     while i < prog.functions.len() {
@@ -1840,9 +1879,22 @@ pub fn encode_function_code(
     fi: usize,
     wide_prim_ids: bool,
 ) -> Result<FuncCode, CompileError> {
-    let code = encode_body(prog, fi, wide_prim_ids, true)?;
+    encode_function_code_with(prog, fi, wide_prim_ids, false)
+}
+
+/// `encode_function_code`, plain (`EncodeCtx::plain`, no cold pool) when `plain`.
+pub fn encode_function_code_with(
+    prog: &PhysMachProgram,
+    fi: usize,
+    wide_prim_ids: bool,
+    plain: bool,
+) -> Result<FuncCode, CompileError> {
+    if plain {
+        return encode_body(prog, fi, wide_prim_ids, false, true);
+    }
+    let code = encode_body(prog, fi, wide_prim_ids, true, false)?;
     if cold_pool::needs_inline(&code) {
-        encode_body(prog, fi, wide_prim_ids, false)
+        encode_body(prog, fi, wide_prim_ids, false, false)
     } else {
         Ok(code)
     }
@@ -1853,6 +1905,7 @@ fn encode_body(
     fi: usize,
     wide_prim_ids: bool,
     outline: bool,
+    plain: bool,
 ) -> Result<FuncCode, CompileError> {
     let mut p = Prog {
         e: A64Emitter::new(),
@@ -1861,7 +1914,7 @@ fn encode_body(
         prim_fixups: Vec::new(),
     };
     let (layout, outline_info, steps) =
-        encode_function(&mut p, prog, fi, &prog.functions[fi], outline, wide_prim_ids)?;
+        encode_function(&mut p, prog, fi, &prog.functions[fi], outline, wide_prim_ids, plain)?;
     let align = super::function_alignment(&prog.functions[fi], fi, Target::LinuxAArch64, 4) as u8;
     Ok(FuncCode {
         text: p.e.buf,

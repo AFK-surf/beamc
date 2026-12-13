@@ -1207,6 +1207,30 @@ pub fn decode_module(bytes: &[u8]) -> Result<BeamModule, CompileError> {
     Ok(module)
 }
 
+/// The fragment check of the certified build (`compile_program_with` calls it on the decoded
+/// modules before lifting; it checks only when `certified`): structure the reference semantics
+/// relies on that `decode_module` does not demand of every module (`validate::check_fragment`).
+/// Fail-closed: a module outside the checked fragment is a `CompileError`, never a miscompile.
+/// The flag is a parameter, not a branch in the caller, so that the caller's extraction keeps one
+/// copy of the pipeline after it.
+pub fn check_fragment(modules: &[BeamModule], certified: bool) -> Result<(), CompileError> {
+    let mut err: Option<CompileError> = None;
+    let mut i = 0;
+    while certified && i < modules.len() {
+        match validate::check_fragment(&modules[i]) {
+            Ok(()) => i += 1,
+            Err(e) => {
+                err = Some(e);
+                i = modules.len();
+            }
+        }
+    }
+    match err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
 /// Parse the chunks of a `.beam` file into a `BeamModule`, without `validate_module`.
 fn decode_module_raw(bytes: &[u8]) -> Result<BeamModule, CompileError> {
     let chunks = split_chunks(bytes)?;

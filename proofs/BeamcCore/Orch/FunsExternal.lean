@@ -4,13 +4,16 @@ public import BeamcCore.Reflect.Funs
 public import BeamcCore.Lift.Funs
 public import BeamcCore.LowerRt.StackMap
 public import BeamcCore.Mach.Funs
+public import BeamcCore.MachVerify.Funs
 public import BeamcCore.Opt.Stages
 public import BeamcCore.Beam.Funs
+public import BeamcCore.Verify.Funs
+public import BeamcCore.Attach.Funs
 @[expose] public section
 
 open Aeneas Aeneas.Std Result
 
-/-! The seven stage calls of `compile_program_with`, extracted `--opaque` in the `orch` slice,
+/-! The eight stage calls of `compile_program_with`, extracted `--opaque` in the `orch` slice,
 are the stage slices' translations of the same Rust functions. Hand-written, axiom-free. -/
 
 namespace BeamcCore.Orch
@@ -24,6 +27,15 @@ def beam.decode_module (raw : Slice Std.U8) :
   | .Ok m => ok (.Ok m)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
+/-- `beam::check_fragment` (Beam slice), the certified build's fragment check; `CompileError`
+converted as for `decode_module`. -/
+def beam.check_fragment (modules : Slice beamc_core.beam.BeamModule) (certified : Bool) :
+    Result (core.result.Result Unit BeamcCore.Opt.CompileError) := do
+  let r ← beamc_core.beam.check_fragment modules certified
+  match r with
+  | .Ok u => ok (.Ok u)
+  | .Err e => ok (.Err { stage := e.stage, message := e.message })
+
 /-- `beam::take_reflection_chunks` (Reflect slice; `Top.take_reflection_chunks_strip`). -/
 def beam.take_reflection_chunks := BeamcCore.Reflect.beam.take_reflection_chunks
 
@@ -34,6 +46,16 @@ def ssa.program.lift_program (prog : BeamcCore.Lift.beam.BeamProgram) :
   let r ← BeamcCore.Lift.ssa.program.lift_program prog
   match r with
   | .Ok p => ok (.Ok p)
+  | .Err e => ok (.Err { stage := e.stage, message := e.message })
+
+/-- `ssa::program::check_narrow` (Lift slice), the narrow certified build's checks after lifting;
+`CompileError` converted as for `lift_program`. -/
+def ssa.program.check_narrow (prog : BeamcCore.Lift.beam.BeamProgram)
+    (lifted : BeamcCore.Opt.ssa.SsaProgram) (certified : Bool) :
+    Result (core.result.Result Unit BeamcCore.Opt.CompileError) := do
+  let r ← BeamcCore.Lift.ssa.program.check_narrow prog lifted certified
+  match r with
+  | .Ok u => ok (.Ok u)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
 /-- `opt::wf::check_program` (Opt stages): the read-only IR contract check, the one optimizer
@@ -69,8 +91,35 @@ def alloc.string.String.Insts.CoreConvertFromShared0Str.from :=
 /-- `ssa::verify::verify_code` (Opt slice). -/
 def ssa.verify.verify_code := BeamcCore.Opt.ssa.verify.verify_code
 
-/-- `mach::select_and_validate_with_external` (Mach slice). -/
-def mach.select_and_validate_with_external :=
-  BeamcCore.Mach.mach.select_and_validate_with_external
+/-- `mach::select_and_validate_mode` (Mach slice). -/
+def mach.select_and_validate_mode :=
+  BeamcCore.Mach.mach.select_and_validate_mode
+
+/-- `mach::match_read::facts::compute_match_ctx_params_with_external` (Mach slice). -/
+def mach.match_read.facts.compute_match_ctx_params_with_external :=
+  BeamcCore.Mach.mach.match_read.facts.compute_match_ctx_params_with_external
+
+/-- `mach_verify::linear::check_program_strict` (MachVerify slice): the certified build's strict
+linear check of every selected function. -/
+def mach_verify.linear.check_program_strict :=
+  BeamcCore.MachVerify.mach_verify.linear.check_program_strict
+
+/-- `encode::verify::verify_encoded_layout`, the encoding validator (Verify slice). -/
+def encode.verify.verify_encoded_layout := BeamcCore.Verify.encode.verify.verify_encoded_layout
+
+/-- `encode::verify::verify_encoded_layout_certified`, the certified build's validator (Verify
+slice). -/
+def encode.verify.verify_encoded_layout_certified :=
+  BeamcCore.Verify.encode.verify.verify_encoded_layout_certified
+
+/-- `encode::verify::export_table_offset` (Verify slice). -/
+def encode.verify.export_table_offset := BeamcCore.Verify.encode.verify.export_table_offset
+
+/-- `String == String` (the Verify slice's model, at the root). -/
+def alloc.string.String.Insts.CoreCmpPartialEqString.eq :=
+  _root_.alloc.string.String.Insts.CoreCmpPartialEqString.eq
+
+/-- `module_reflection::link_reflection` (Attach slice). -/
+def module_reflection.link_reflection := BeamcCore.Attach.module_reflection.link_reflection
 
 end BeamcCore.Orch

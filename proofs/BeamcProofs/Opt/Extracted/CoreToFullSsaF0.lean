@@ -1,0 +1,121 @@
+import Batteries.Tactic.OpenPrivate
+import BeamcProofs.Opt.Extracted.CoreToFullSsa
+
+/-!
+**The reference translation on F0 rows** (C3, `REFERENCE-F0`). A program whose functions are
+nonempty and whose rows are the ones the lifter emits for the F0 fragment after compaction
+(constants typed `Term`, `line`, reduction checks; `Return`, an arity-correct `Jump`, a builtin
+or `apply` tail call, `Unreachable`) is in the domain of `CoreToFullSsa.program`, for any
+`external`. No row needs the program link: a direct tail call is excluded.
+-/
+
+namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
+
+open Aeneas Aeneas.Std
+open BeamcCore.Opt
+open Spec FullMachine FullSsa
+open private smallValue valueType placeFunctions moduleLayout moduleCode from BeamcProofs.Opt.Extracted.CoreToFullSsa
+
+/-- An instruction the reference translation accepts without the link. -/
+def RefInstr (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .ConstSmall dst _ => f.val_types.val[dst.val]? = some .Term
+  | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ => True
+  | _ => False
+
+/-- A terminator the reference translation accepts without the link. -/
+def RefTerm (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
+  | .Return _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
+  | .Jump t args => ∃ b, f.blocks.val[t.val]? = some b ∧ b.params.val.length = args.val.length
+  | _ => False
+
+/-- A block of an F0 function the reference translation accepts. -/
+def RefBlock (f : ssa.SsaFunction) (b : ssa.SsaBlock) : Prop :=
+  (∀ ins ∈ b.instrs.val, RefInstr f ins) ∧ RefTerm f b.term
+
+/-- A function the reference translation accepts. -/
+def RefFunction (f : ssa.SsaFunction) : Prop :=
+  f.blocks.val ≠ [] ∧ ∀ b ∈ f.blocks.val, RefBlock f b
+
+theorem mapM_isSome {α β : Type} {g : α → Option β} :
+    ∀ {xs : List α}, (∀ x ∈ xs, (g x).isSome) → ∃ ys, xs.mapM g = some ys
+  | [], _ => ⟨[], rfl⟩
+  | x :: xs, all => by
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (all x List.mem_cons_self)
+    obtain ⟨ys, hys⟩ := mapM_isSome (xs := xs) (fun z hz => all z (List.mem_cons_of_mem _ hz))
+    exact ⟨y :: ys, by simp [List.mapM_cons, hy, hys]⟩
+
+theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {ins : ssa.SsaInstr} (ok : RefInstr f ins) : (instr f base entry ins link).isSome := by
+  cases ins <;> simp only [RefInstr] at ok
+  case ConstSmall dst n =>
+    simp [instr, smallValue, valueType, ok]
+  all_goals simp [instr]
+
+theorem term_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {t : ssa.SsaTerm} (ok : RefTerm f t) :
+    (term f base entry localEntry t link).isSome := by
+  cases t <;> simp only [RefTerm] at ok
+  case Jump target args =>
+    obtain ⟨b, at', arity⟩ := ok
+    simp [term, edge, at', arity]
+  all_goals simp [term]
+
+theorem block_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {b : ssa.SsaBlock} (ok : RefBlock f b) :
+    (block f base entry localEntry b link).isSome := by
+  obtain ⟨body, bodyRun⟩ := mapM_isSome (g := fun i => instr f base entry i link)
+    (fun i member => instr_isSome (ok.1 i member))
+  obtain ⟨last, lastRun⟩ := Option.isSome_iff_exists.mp
+    (term_isSome (base := base) (entry := entry) (localEntry := localEntry) (link := link) ok.2)
+  simp [block, bodyRun, lastRun]
+
+theorem function_isSome {f : ssa.SsaFunction} {base : Nat} {localEntry : ssa.FuncId → Option Nat}
+    {link : Link} (ok : RefFunction f) : (function f base localEntry link).isSome := by
+  obtain ⟨nonempty, rows⟩ := ok
+  cases hentry : f.blocks.val with
+  | nil => exact absurd hentry nonempty
+  | cons entry rest =>
+    obtain ⟨blocks, run⟩ := mapM_isSome (xs := f.blocks.val)
+      (g := fun b => block f base entry.params.val localEntry b link)
+      (fun b member => block_isSome (rows b member))
+    rw [hentry] at run
+    unfold function
+    rw [hentry]
+    simp only [List.head?_cons, Option.bind_eq_bind, Option.bind_some]
+    rw [run]
+    rfl
+
+theorem placeFunctions_mem {fs : List ssa.SsaFunction} :
+    ∀ {pc : Nat} {g : ssa.SsaFunction} {b : Nat}, (g, b) ∈ placeFunctions fs pc → g ∈ fs := by
+  induction fs with
+  | nil => intro _ _ _ h; simp [placeFunctions] at h
+  | cons f rest ih =>
+    intro pc g b h
+    simp only [placeFunctions, List.mem_cons, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, _⟩ | h
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+/-- **`REFERENCE-F0`, the translation part.** A program all of whose functions the reference
+translation accepts row by row is in the domain of `CoreToFullSsa.program`, whatever `external`. -/
+theorem program_isSome {p : ssa.SsaProgram} (external : Exports)
+    (ok : ∀ f ∈ p.functions.val, RefFunction f) : (program p external).isSome := by
+  have modules : ∀ m ∈ (p.functions.val.map (·.mod_atom.val)).eraseDups,
+      (moduleCode p (programLink p) m).isSome := by
+    intro m _
+    obtain ⟨members, run⟩ := mapM_isSome (xs := moduleLayout p m)
+      (g := fun fb => function fb.1 fb.2 (fun _ => none) (programLink p))
+      (fun fb member => by
+        obtain ⟨g, b⟩ := fb
+        have inFiltered := placeFunctions_mem (fs := p.functions.val.filter
+          (fun f => f.mod_atom.val == m)) (pc := 0) member
+        exact function_isSome (ok g (List.mem_filter.mp inFiltered).1))
+    simp [moduleCode, run]
+  obtain ⟨code, run⟩ := mapM_isSome modules
+  simp [program, run]
+
+theorem program_some {p : ssa.SsaProgram} (external : Exports)
+    (ok : ∀ f ∈ p.functions.val, RefFunction f) : ∃ std, program p external = some std :=
+  Option.isSome_iff_exists.mp (program_isSome external ok)
+
+end BeamcProofs.Opt.Extracted.CoreToFullSsa

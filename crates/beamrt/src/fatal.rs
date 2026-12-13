@@ -90,6 +90,25 @@ pub fn out_of_memory(bytes: usize) -> ! {
     core::arch::wasm32::unreachable()
 }
 
+/// Ends the runtime instance: the system would not unmap `bytes` the runtime mapped (Linux
+/// `ENOMEM` when the unmap splits a mapping past `vm.max_map_count`). The memory would stay
+/// mapped for good, so, like [`out_of_memory`], it is a resource the runtime could not get: the
+/// same exit, with its own line. Allocates nothing (the global allocator calls it).
+#[cfg(not(target_arch = "wasm32"))]
+#[cold]
+#[inline(never)]
+pub fn unmap_failed(bytes: usize) -> ! {
+    if enter() {
+        let mut line = Line::new();
+        line.push(b"beamrt: fatal: out of memory: cannot unmap ");
+        line.push_decimal(bytes as u64);
+        line.push(b" bytes\n");
+        report(line.as_bytes());
+    }
+    // SAFETY: `_exit` ends the process at once; nothing runs after it.
+    unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
+}
+
 /// Ends the runtime instance: the system mapped a process stack whose first usable address,
 /// `lo`, is below `asm_ctx::MIN_STACK_LO`, where compiled code's stack check could wrap. Like
 /// [`out_of_memory`], it is a resource the runtime could not get, not a runtime bug: the same
@@ -109,6 +128,22 @@ pub fn stack_too_low(lo: usize) -> ! {
     }
     // SAFETY: `_exit` ends the process at once; nothing runs after it.
     unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
+}
+
+/// The line before the abort of a process that overflowed its stack reservation
+/// (`scheduler::check_stack_overflow`), written to file descriptor 2 directly ([`report`])
+/// rather than through `std`'s stderr, which a test harness captures and loses on abort.
+#[cfg(not(target_arch = "wasm32"))]
+#[cold]
+#[inline(never)]
+pub(crate) fn report_stack_overflow(pid: u64, kib: u64) {
+    let mut line = Line::new();
+    line.push(b"beamrt: process <0.");
+    line.push_decimal(pid);
+    line.push(b".0> overflowed its ");
+    line.push_decimal(kib);
+    line.push_end(b" KiB stack reservation\n");
+    report(line.as_bytes());
 }
 
 /// Ends the runtime instance: a collection left `free` words where the heap check that asked
@@ -344,12 +379,38 @@ fn failed(layout: core::alloc::Layout) -> *mut u8 {
     out_of_memory(layout.size())
 }
 
-// SAFETY: forwards to `System`, which upholds the `GlobalAlloc` contract.
+/// Whether an allocation of this layout gets a mapping of its own
+/// (`crate::sys::memory::map_single`): at least OTP's single-block threshold, page-aligned at most.
+///
+/// Invariant: every allocation of the runtime of at least 512 KiB (binary payloads and
+/// transient buffers alike) is a mapping of its own, given back to the OS when freed; the C
+/// allocator's arenas only ever hold allocations below 512 KiB. The one constant is
+/// `crate::carrier::SINGLE_BLOCK_THRESHOLD` (OTP `binary_alloc`'s `sbct`).
+#[inline]
+fn single_block(size: usize, align: usize) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        size >= crate::carrier::SINGLE_BLOCK_THRESHOLD && align <= 4096
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (size, align);
+        false
+    }
+}
+
+// SAFETY: forwards to `System`, which upholds the `GlobalAlloc` contract, or maps a block of
+// its own (`single_block`), which is page-aligned, zeroed and at least as large as asked.
 unsafe impl core::alloc::GlobalAlloc for FailStop {
     unsafe fn alloc(&self, layout: core::alloc::Layout) -> *mut u8 {
         #[cfg(test)]
         if fail_next::take(layout.size()) {
             return failed(layout);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if single_block(layout.size(), layout.align()) {
+            let p = crate::sys::memory::map_single(layout.size());
+            return if p.is_null() { failed(layout) } else { p };
         }
         let p = unsafe { std::alloc::System.alloc(layout) };
         if p.is_null() {
@@ -363,6 +424,12 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
         if fail_next::take(layout.size()) {
             return failed(layout);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if single_block(layout.size(), layout.align()) {
+            // Fresh anonymous pages are zero.
+            let p = crate::sys::memory::map_single(layout.size());
+            return if p.is_null() { failed(layout) } else { p };
+        }
         let p = unsafe { std::alloc::System.alloc_zeroed(layout) };
         if p.is_null() {
             return failed(layout);
@@ -371,10 +438,38 @@ unsafe impl core::alloc::GlobalAlloc for FailStop {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: core::alloc::Layout) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if single_block(layout.size(), layout.align()) {
+            // SAFETY: allocated by `map_single` for this size (same rule as `alloc`).
+            return unsafe { crate::sys::memory::unmap_single(ptr, layout.size()) };
+        }
         unsafe { std::alloc::System.dealloc(ptr, layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: core::alloc::Layout, new_size: usize) -> *mut u8 {
+        #[cfg(not(target_arch = "wasm32"))]
+        if single_block(layout.size(), layout.align()) || single_block(new_size, layout.align()) {
+            // Either side is a mapping of its own: move the bytes to a block of the new size
+            // (the `GlobalAlloc::realloc` default, through `alloc` and `dealloc` above).
+            // SAFETY: `new_size` makes a valid layout with this alignment (caller contract).
+            let new_layout =
+                unsafe { core::alloc::Layout::from_size_align_unchecked(new_size, layout.align()) };
+            if single_block(layout.size(), layout.align()) && single_block(new_size, layout.align()) {
+                // Both sides mapped: resize the mapping (`mremap` moves pages, not bytes).
+                // SAFETY: `ptr` is a `map_single` block of `layout.size()` (same rule as `alloc`).
+                let p = unsafe { crate::sys::memory::remap_single(ptr, layout.size(), new_size) };
+                return if p.is_null() { failed(new_layout) } else { p };
+            }
+            let p = unsafe { self.alloc(new_layout) };
+            if !p.is_null() {
+                // SAFETY: both blocks hold at least the smaller size.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(ptr, p, layout.size().min(new_size));
+                    self.dealloc(ptr, layout);
+                }
+            }
+            return p;
+        }
         #[cfg(test)]
         let p = if fail_next::take(new_size) {
             core::ptr::null_mut()
@@ -425,6 +520,75 @@ pub(crate) mod fail_next {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    /// A `Vec` growing across the single-block threshold moves from the C allocator into a
+    /// mapping of its own, then grows inside mappings (`mremap` on Linux) and shrinks back
+    /// below the threshold, its bytes intact at every step.
+    #[test]
+    fn realloc_across_the_single_block_threshold_keeps_the_bytes() {
+        use crate::carrier::SINGLE_BLOCK_THRESHOLD as T;
+        let fill = |v: &mut Vec<u8>, upto: usize| {
+            while v.len() < upto {
+                v.push((v.len() % 251) as u8);
+            }
+        };
+        let check = |v: &Vec<u8>| v.iter().enumerate().all(|(i, &b)| b == (i % 251) as u8);
+        let mut v: Vec<u8> = Vec::with_capacity(T / 2);
+        fill(&mut v, T / 2);
+        v.reserve_exact(T); // from the C allocator into a mapping of its own
+        assert!(v.capacity() >= T && check(&v));
+        fill(&mut v, T + 1);
+        v.reserve_exact(4 * T); // mapping to a larger mapping
+        assert!(check(&v));
+        fill(&mut v, 3 * T);
+        assert!(check(&v));
+        v.truncate(T / 4);
+        v.shrink_to_fit(); // back below the threshold, into the C allocator
+        assert!(v.capacity() < T && check(&v));
+    }
+
+    /// Gate C: the carrier table is a `Vec` that grows under the carriers' lock, through
+    /// this global allocator, which never takes a carriers lock at any size (below the
+    /// single-block threshold it is `System`, from it `map_single`), so the growth cannot
+    /// re-enter the lock it runs under. This test grows the table through both paths, past
+    /// the threshold (two runs of 127 pages per carrier, never touched, so nothing becomes
+    /// resident; about 10 GiB of address space); a re-entry would deadlock, which the timeout
+    /// turns into a failure.
+    #[test]
+    fn the_carrier_table_grows_past_a_single_block_without_reentering_its_lock() {
+        use crate::carrier::{Carriers, SINGLE_BLOCK_THRESHOLD as T};
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let c = Carriers::new(crate::sys::memory::MmapSource::system(), 1);
+            let run = T - c.page();
+            let mut runs = Vec::new();
+            while c.table_bytes() < T {
+                runs.push(c.alloc(0, run).expect("address space for the carriers"));
+            }
+            let carriers = c.census().0;
+            for r in runs {
+                // SAFETY: each run came from `c.alloc` and is freed once.
+                unsafe { c.free(r) };
+            }
+            done.send((carriers, c.table_bytes(), c.census())).unwrap();
+        });
+        let (carriers, bytes, after) = wait
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .expect("the carrier table's growth deadlocked");
+        assert!(bytes >= T, "{carriers} carriers, table {bytes} bytes");
+        // Every run freed: no live run, the empty carriers kept are the spares.
+        assert_eq!(after, (0, carriers.min(crate::carrier::SPARE_CARRIERS), 0));
+    }
+
+    #[test]
+    fn a_refused_unmap_exits_75_with_one_line() {
+        let out = in_child("fatal::tests::a_refused_unmap_exits_75_with_one_line", || {
+            super::unmap_failed(4096)
+        });
+        assert_eq!(out.status.code(), Some(super::EXIT_OUT_OF_MEMORY));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("beamrt: fatal: out of memory: cannot unmap 4096 bytes\n"), "{stderr}");
+    }
+
     /// Runs `test` in a child process of this test binary, where `child` ends it.
     fn in_child(test: &str, child: fn() -> !) -> std::process::Output {
         if std::env::var_os("BEAMRT_FATAL_CHILD").is_some() {

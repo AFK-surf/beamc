@@ -84,7 +84,7 @@ theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       have hca : proc'.ctxAddr = ms.proc.ctxAddr := sem.ctxAddr
       rw [hca]
       exact read64_keep (hctxs f hf).1 (ctxKeep f hf hw hr)
-  · intro a hin ha8
+  · intro _ a hin ha8
     by_cases hroot : MachEv.Loc.slot (BitVec.ofNat 64 a) ∈
         machRoots Arch.a64 abi prog ms (ms.m.pc + 1) (row.liveX ms.m)
     · exact .inr (.inr ⟨hcol, hroot⟩)
@@ -119,6 +119,6 @@ theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rw [if_neg h31]
     exact keep r (List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hr, by simpa using hn⟩))
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
-    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩⟩
+    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins⟩
 
 end BeamcProofs.Sim

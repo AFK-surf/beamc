@@ -699,14 +699,39 @@ fn lookup_target_miss<const WITH_BIFS: bool>(
     key: ExportKey,
     generation: u64,
 ) -> (u64, CallResolution) {
-    if WITH_BIFS {
-        // OTP modules such as lists export stubs for their BIFs.
-        if let Some(idx) = bif::lookup_atoms(key.0, key.1, key.2 as usize) {
-            return (generation, CallResolution::Bif(idx));
-        }
+    // The compiler resolves a call BIF first exactly for `bif_first` names (OTP modules such as
+    // lists export stubs for their BIFs). Any other registered builtin implements a function OTP
+    // defines in Erlang: the program's export goes first, as a static call does, and the builtin
+    // stands in only when the program has no such export.
+    let bif = if WITH_BIFS {
+        bif::lookup_atoms(key.0, key.1, key.2 as usize)
+    } else {
+        None
+    };
+    if bif.is_some() && bif_first_key(key) {
+        return (generation, choose_target(bif, true, None));
     }
     let (generation, code) = snapshot_export(key, generation);
-    (generation, code.map_or(CallResolution::Missing, CallResolution::Export))
+    (generation, choose_target(bif, false, code))
+}
+
+/// The resolver's choice for a name with registered builtin `bif` and program export `export`:
+/// the builtin when the name is `bif_first`, else the export, else the builtin as a fallback.
+fn choose_target(bif: Option<usize>, bif_first: bool, export: Option<usize>) -> CallResolution {
+    match (bif, export) {
+        (Some(idx), _) if bif_first => CallResolution::Bif(idx),
+        (_, Some(code)) => CallResolution::Export(code),
+        (Some(idx), None) => CallResolution::Bif(idx),
+        (None, None) => CallResolution::Missing,
+    }
+}
+
+/// `beamc_core::ssa::bifs::bif_first` on the names of an export key (the resolver's miss path).
+fn bif_first_key(key: ExportKey) -> bool {
+    match (atom::name(key.0), atom::name(key.1)) {
+        (Some(m), Some(f)) => beamc_core::ssa::bifs::bif_first(m, f, key.2),
+        _ => false,
+    }
 }
 
 #[no_mangle]
@@ -912,6 +937,15 @@ const _: () = assert!(
         >= crate::asm_ctx::STACK_LOW_WATER
             + (beamc_core::abi_names::native_thunk::LEAF_MAX_FRAME_NO_GROW as usize)
             + 1024
+);
+
+/// `R-RT-STACK-LIMIT`: the runtime keeps `stack_limit >= stack_lo + STACK_GUARD`. Below the
+/// limit a certified leaf may use its frame (`mach_verify::cert::STACK_GUARD`, no stack probe),
+/// the entry return address and one runtime-call return address; below those sits `ctx.x_extra`
+/// (`CTX_X_EXTRA_COUNT` words at `stack_lo`). The four add up to the runtime guard exactly.
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = assert!(
+    beamc_core::mach_verify::cert::STACK_GUARD as usize + 8 + 8 + abi::CTX_X_EXTRA_COUNT * 8 == STACK_GUARD
 );
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1796,9 +1830,8 @@ crate::os_thunk!(
     beamrt_make_fun => make_fun_impl; (ctx: *mut ProcessCtx, xentry: u64, arity: u64, nfree: u64)
 );
 
-// `ctx.x_extra` lives in the bottom of the stack reservation, which the stack never reaches.
-#[cfg(not(target_arch = "wasm32"))]
-const _: () = assert!(STACK_GUARD >= abi::CTX_X_EXTRA_COUNT * 8);
+// `ctx.x_extra` lives in the bottom of the stack reservation, which the stack never reaches
+// (`R-RT-STACK-LIMIT` at `STACK_GUARD`: the guard covers it exactly).
 
 extern "C" fn ensure_x_extra_impl(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
@@ -2859,6 +2892,73 @@ mod resolve_call_tests {
         )
     }
 
+    /// `R-RT-BIFTABLE` both ways: the resolver takes a registered builtin ahead of the program's
+    /// export exactly for the `bif_first` names, so a dynamic call (`apply`, `spawn`,
+    /// `fun M:F/A`) reaches what a static call of the same MFA reaches: the builtin for a
+    /// `bif_first` name (the compiler's `Callee::Bif` / `Callee::Apply`), the export otherwise
+    /// (`Callee::Direct`). With no export, every registered builtin is still reachable.
+    #[test]
+    fn registered_builtins_go_first_exactly_when_bif_first() {
+        bif::link_all_bif_families();
+        let export = 0x1000;
+        let (mut first, mut fallback) = (0, 0);
+        for entry in bif::registered() {
+            let key = (
+                atom::atom(entry.module).atom_id(),
+                atom::atom(entry.name).atom_id(),
+                u32::from(entry.arity),
+            );
+            let idx = bif::lookup_atoms(key.0, key.1, key.2 as usize).unwrap();
+            let predicate = beamc_core::ssa::bifs::bif_first(entry.module, entry.name, key.2);
+            assert_eq!(bif_first_key(key), predicate);
+            let name = format!("{}:{}/{}", entry.module, entry.name, entry.arity);
+            match choose_target(Some(idx), bif_first_key(key), Some(export)) {
+                CallResolution::Bif(i) => {
+                    assert!(predicate && i == idx, "{name} goes to the builtin ahead of the export");
+                    first += 1;
+                }
+                CallResolution::Export(code) => {
+                    assert!(!predicate && code == export, "{name} skips its builtin");
+                    fallback += 1;
+                }
+                CallResolution::Missing => panic!("{name} is missing"),
+            }
+            assert!(
+                matches!(choose_target(Some(idx), bif_first_key(key), None), CallResolution::Bif(i) if i == idx),
+                "{name} without an export"
+            );
+        }
+        assert!(first > 0 && fallback > 0);
+    }
+
+    /// The resolver's miss path with the program's export registered: a builtin that is not
+    /// `bif_first` (`erts_debug:alloc_blocks_size/1`, defined in Erlang by OTP) yields to the
+    /// export, a `bif_first` one (`prim_tty:isatty/1`, a closed-world override) does not. No test
+    /// calls either name through the resolver, so the dummy exports are never entered.
+    #[test]
+    fn resolver_miss_path_orders_builtin_and_export_by_bif_first() {
+        bif::link_all_bif_families();
+        for (module, name, arity, first) in [
+            ("erts_debug", "alloc_blocks_size", 1, false),
+            ("prim_tty", "isatty", 1, true),
+        ] {
+            assert_eq!(beamc_core::ssa::bifs::bif_first(module, name, arity), first);
+            let (m, f) = (atom::atom(module), atom::atom(name));
+            let key = (m.atom_id(), f.atom_id(), arity);
+            let idx = bif::lookup_atoms(key.0, key.1, arity as usize).expect("registered");
+            let export = 0x2000 + arity as usize;
+            register_export(m, f, arity, export);
+            let generation = EXPORT_GENERATION.load(Ordering::Acquire);
+            match lookup_target_miss::<true>(key, generation).1 {
+                CallResolution::Bif(i) => assert!(first && i == idx, "{module}:{name}/{arity}"),
+                CallResolution::Export(code) => {
+                    assert!(!first && code == export, "{module}:{name}/{arity}")
+                }
+                CallResolution::Missing => panic!("{module}:{name}/{arity} missing"),
+            }
+        }
+    }
+
     #[test]
     fn spawn_heap_floors_do_not_wrap_at_the_address_width() {
         let mut p = test_proc();
@@ -3060,6 +3160,31 @@ mod resolve_call_tests {
         assert_eq!(entry3, 0, "resolve_call must return 0 on apply/3 improper list");
         assert_eq!(p.ctx.exc_class, abi::EXC_ERROR);
         assert_eq!(Eterm(p.ctx.exc_reason), Eterm::from_atom(abi::ATOM_BADARG));
+    }
+
+    /// `R-RT-STACK-LIMIT`: after a stack growth and after a collection the stack limit stays at
+    /// least `STACK_GUARD` (20480 bytes) above `stack_lo`.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn stack_limit_keeps_the_guard_after_grow_and_gc() {
+        let mut p = test_proc();
+        let reserve = 64 * 1024;
+        p.set_stack_lo(0x1000_0000);
+        p.set_stack_hi(p.stack_lo() + reserve);
+        p.ctx.set_stack_limit((p.stack_hi() - 8 * 1024) as *mut u64);
+        assert_ne!(grow_stack_impl(&mut p.ctx, 4096), 0);
+        assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
+        // Grow until the window is exhausted: every successful growth keeps the guard.
+        while grow_stack_impl(&mut p.ctx, 4096) != 0 {
+            assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
+        }
+        assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
+        p.ctx.exc_class = abi::EXC_NONE;
+        let before = p.ctx.stack_limit();
+        crate::gc::collect(&mut p, 0, true);
+        crate::gc::collect(&mut p, 0, false);
+        assert_eq!(p.ctx.stack_limit(), before);
+        assert!(p.ctx.stack_limit() as usize - p.stack_lo() >= STACK_GUARD);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3381,5 +3506,126 @@ mod record_exception_tests {
     #[should_panic(expected = "internal exception class 0x7c reached compiled code")]
     fn fallback_is_fail_stop() {
         fail_with(bif::EXC_FALLBACK);
+    }
+}
+
+/// `R-RT-RESTART-SP`: where a restart (`hibernate/3`) resumes compiled code. The process
+/// resumes on a fresh synthetic frame of the same stack and reaches the x-entry through the
+/// boot path (`asm_ctx::init_stack` → `beamrt_process_trampoline` → Rust entry →
+/// `call_xentry` → `beamrt_call_xentry`). The SP at the entry's op 0 is not a constant (the
+/// Rust frames in between are rustc's), but it satisfies `MachEv.Init`'s inequalities.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod restart_sp_tests {
+    use super::*;
+    use crate::process::{Entry, ST_WAITING};
+    use std::time::{Duration, Instant};
+
+    /// SP, stack_limit and return address seen by the probe, the stack bounds before the
+    /// restart, and the stack bounds after it.
+    static SEEN: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
+
+    const X1: i32 = abi::CTX_OFF_X_REGS + 8;
+    const X2: i32 = abi::CTX_OFF_X_REGS + 16;
+    const X3: i32 = abi::CTX_OFF_X_REGS + 24;
+
+    /// An x-entry that records its SP, `ctx.stack_limit` and return address in `x_regs[1..4]`
+    /// and returns `x_regs[0]`.
+    #[cfg(target_arch = "x86_64")]
+    #[unsafe(naked)]
+    extern "C" fn probe() {
+        core::arch::naked_asm!(
+            "mov [r15 + {x1}], rsp",
+            "mov rax, [r15 + {lim}]",
+            "mov [r15 + {x2}], rax",
+            "mov rax, [rsp]",
+            "mov [r15 + {x3}], rax",
+            "mov rax, [r15 + {x0}]",
+            "ret",
+            x0 = const abi::CTX_OFF_X_REGS,
+            x1 = const X1,
+            x2 = const X2,
+            x3 = const X3,
+            lim = const abi::CTX_OFF_STACK_LIMIT,
+        )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    extern "C" fn probe() {
+        core::arch::naked_asm!(
+            "mov x9, sp",
+            "str x9, [x28, #{x1}]",
+            "ldr x9, [x28, #{lim}]",
+            "str x9, [x28, #{x2}]",
+            "str x30, [x28, #{x3}]",
+            "ldr x0, [x28, #{x0}]",
+            "ret",
+            x0 = const abi::CTX_OFF_X_REGS,
+            x1 = const X1,
+            x2 = const X2,
+            x3 = const X3,
+            lim = const abi::CTX_OFF_STACK_LIMIT,
+        )
+    }
+
+    extern "C" fn enter(ctx: *mut ProcessCtx) -> u64 {
+        let p = unsafe { from_ctx(ctx) };
+        SEEN[3].store(p.stack_lo(), Ordering::Release);
+        SEEN[4].store(p.stack_hi(), Ordering::Release);
+        let name = crate::atom!("restart_sp");
+        let _ = hibernate(p, &[name, name, Eterm::NIL]);
+        // `apply_entry` with the resolution replaced by the probe.
+        p.entry = Entry::Compiled(resume as *const () as usize);
+        p.yield_reason = Y_HIBERNATE;
+        unsafe { crate::asm_ctx::beamrt_ctx_switch_out(ctx) };
+        unreachable!("hibernate discarded the old stack");
+    }
+
+    extern "C" fn resume(ctx: *mut ProcessCtx) -> u64 {
+        unsafe { call_xentry(ctx, probe as *const () as usize) };
+        let p = unsafe { from_ctx(ctx) };
+        for (seen, x) in SEEN.iter().zip(&mut p.ctx.x_regs[1..4]) {
+            seen.store(*x as usize, Ordering::Release);
+            *x = Eterm::NIL.0;
+        }
+        SEEN[5].store(p.stack_lo(), Ordering::Release);
+        SEEN[6].store(p.stack_hi(), Ordering::Release);
+        Eterm::NORMAL.0
+    }
+
+    #[test]
+    fn restart_enters_like_boot() {
+        let pid = scheduler::spawn_compiled(
+            enter as *const () as usize,
+            &[],
+            SpawnOpts::default(),
+            None,
+        )
+        .pid;
+        let process = scheduler::lookup(pid.pid_id()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while process.sh.state.load(Ordering::Acquire) != ST_WAITING {
+            assert!(Instant::now() < deadline, "the process did not hibernate");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        scheduler::send_external(pid, |_| Eterm::TRUE);
+        while SEEN[6].load(Ordering::Acquire) == 0 {
+            assert!(Instant::now() < deadline, "the process did not restart");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let [sp, limit, ra, lo, hi, lo2, hi2] = SEEN.each_ref().map(|s| s.load(Ordering::Acquire));
+        let ra_push = if cfg!(target_arch = "x86_64") { 8 } else { 0 };
+        // The same stack (`MachEv.RowSat`: `stackTop`, `stackLo` unchanged).
+        assert_eq!((lo, hi), (lo2, hi2));
+        // `MachEv.Init`: SP inside the stack, entry-aligned, below the boot frames.
+        assert!(lo + abi::CTX_X_EXTRA_COUNT * 8 <= sp, "sp {sp:#x} lo {lo:#x}");
+        assert!(sp + ra_push <= hi, "sp {sp:#x} hi {hi:#x}");
+        assert_eq!((sp + ra_push) % 16, 0, "sp {sp:#x}");
+        // `stack_lo + STACK_GUARD ≤ stack_limit ≤ SP` (R-STACK, R-RT-STACK-LIMIT).
+        assert!(lo + STACK_GUARD <= limit, "limit {limit:#x} lo {lo:#x}");
+        assert!(limit <= sp, "limit {limit:#x} sp {sp:#x}");
+        // The return address is `beamrt_call_xentry`'s call: the boot return (`entryRet`).
+        let base = crate::asm_ctx::beamrt_call_xentry as *const () as usize;
+        assert!(ra > base && ra < base + 64, "ra {ra:#x} base {base:#x}");
     }
 }

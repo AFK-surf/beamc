@@ -11,7 +11,7 @@
 
 use alloc::vec::Vec;
 
-use super::super::{CompiledProgram, SymSection};
+use super::super::{CompiledProgram, RelocKind, SymSection};
 use super::{rd32, verr};
 use crate::abi::{
     self, encode_atom, encode_small, make_header, HDR_BIGNUM_NEG, HDR_BIGNUM_POS, HDR_EXPORT,
@@ -114,7 +114,36 @@ fn decode(out: &CompiledProgram) -> Result<Areas, CompileError> {
     } else {
         return Err(verr("literal area header size differs"));
     }
+    if !relro_relocs_ok(out, hb, h.size == 32) {
+        return Err(verr("literal area relocations differ"));
+    }
     Ok(Areas { ro, storage })
+}
+
+/// `.relro`'s relocations are exactly the literal area header's: `ro_base` (the header's first
+/// word, written 0) to `beamc_pure_literals`, and for a packed area `storage_base` (the second,
+/// written 0) to `beamc_literal_storage`, each `Abs64` with addend 0, in that order. Nothing else
+/// in `.relro` is relocated, so no relocation can rewrite the checked header or descriptors.
+/// Offset of `PackedLiteralAreaHeader::storage_base` (`ro_base` is at 0); the layout is
+/// asserted by `tests::relocated_header_words`.
+const STORAGE_BASE: usize = 8;
+
+fn relro_relocs_ok(out: &CompiledProgram, hb: usize, packed: bool) -> bool {
+    let r = &out.relro_relocs;
+    let want = if packed { 2 } else { 1 };
+    let mut ok = r.len() == want && rd64(&out.relro, hb) == Some(0);
+    if ok {
+        ok = reloc_is(&r[0], hb, "beamc_pure_literals");
+    }
+    if ok && packed {
+        ok = rd64(&out.relro, hb + STORAGE_BASE) == Some(0)
+            && reloc_is(&r[1], hb + STORAGE_BASE, "beamc_literal_storage");
+    }
+    ok
+}
+
+fn reloc_is(r: &super::super::Relocation, at: usize, symbol: &str) -> bool {
+    (r.offset as usize == at) & (r.symbol == symbol) & (r.kind == RelocKind::Abs64) & (r.addend == 0)
 }
 
 fn ro_words(b: &[u8], base: usize, len: usize) -> Result<Vec<u64>, CompileError> {
@@ -887,5 +916,19 @@ fn symbol_known(out: &CompiledProgram, i: usize) -> bool {
         SymSection::Rodata => lit || is_table(&s.name),
         SymSection::Relro => s.name == abi::SYM_LITERALS,
         SymSection::Bss => lit || (s.name == "beamc_literal_storage" && s.offset == 0 && s.size == out.literal_bss_size),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::abi_names::tables::{LiteralAreaHeader, PackedLiteralAreaHeader};
+    use core::mem::offset_of;
+
+    /// The header words `relro_relocs_ok` expects relocated are where the encoder writes them.
+    #[test]
+    fn relocated_header_words() {
+        assert_eq!(offset_of!(LiteralAreaHeader, ro_base), 0);
+        assert_eq!(offset_of!(PackedLiteralAreaHeader, ro_base), 0);
+        assert_eq!(offset_of!(PackedLiteralAreaHeader, storage_base), super::STORAGE_BASE);
     }
 }

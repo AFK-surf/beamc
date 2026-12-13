@@ -31,12 +31,15 @@ import sys
 #   `list tuple`   one array per line, read as a tuple: its first element is the id;
 #   `dict` / `dict tuple`   one [key, value] per line (value read as a tuple with `tuple`).
 # Every entry has an id. The loader fails closed on what a line-wise merge of two edits of one
-# entry leaves behind (a repeated id or line) and on a malformed line; the set of files is fixed
-# (SCOREBOARD_FILES). A line-wise merge can also bring back a line one side deleted; that is caught
+# entry leaves behind (a repeated id or line) and on a malformed line; the set of files is the
+# directory's (SCOREBOARD_FILES). A line-wise merge can also bring back a line one side deleted; that is caught
 # by proofs/scripts/scoreboard-merge-check.sh on every merge commit (ids(merge) = ids(main before)
 # + added(PR) - removed(PR)). `--ids` prints every entry id.
 SCOREBOARD = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scoreboard"))
-SCOREBOARD_FILES = ['ASSUMED_DRIVER', 'COMPOSE_PREMISES', 'CONCLUSION_ANTECEDENTS', 'DEFAULT_BUILD_LAYERS', 'DRIVER_ITEMS', 'ENCODE_GAPS', 'EVIDENCE', 'EV_LEMMAS', 'EV_LEMMA_FILES', 'F0_HOP_PREMISES', 'FAILSTOP_GAPS', 'IMAGE_DATA', 'INPUT_OWNERS', 'LARGE', 'LIFT_BRIDGE', 'LIFT_COVER_NEW', 'LIFT_L4B', 'LIFT_REAL_NONEMPTY', 'LIFTHOP_OPEN', 'LOWHOP_OPEN', 'LOWLINK_OPEN', 'MACH_CONTROL', 'MACH_DATA_NO_EFFECT', 'MACH_EVENT_OPS', 'META_REMOVABLE', 'OPTIMIZER_ABSORBED', 'OPT_EXT_ITEMS', 'OPT_IN_LINK_OPEN', 'PREMISE_EVIDENCE', 'PROVED_FIELDS', 'RT_RECVWAIT', 'SCOPE_FRAGMENT_OWNERS', 'SCOPE_VERIFY', 'SPEC_MISMATCH', 'SPEC_OTP_PENDING', 'SPINE_CLOSURE', 'SPINE_FIELDS', 'SPINE_LAYERS', 'TCB', 'TCB_UNTESTED', 'THEOREM_BINDERS', 'WEIGHTS']
+# Every *.jsonl of proofs/scoreboard is a file; each must carry a '#kind' line (a stray file fails
+# closed on that), code that reads a name the directory lacks fails with a KeyError, and a file no
+# column or check reads fails too (`_check_scoreboard_read`).
+SCOREBOARD_FILES = sorted(fn[:-len(".jsonl")] for fn in os.listdir(SCOREBOARD) if fn.endswith(".jsonl"))
 TOKEN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -50,10 +53,6 @@ def _sb_fail(msg):
 
 def load_scoreboard():
     data, ids = {}, []
-    present = sorted(fn[:-len(".jsonl")] for fn in os.listdir(SCOREBOARD) if fn.endswith(".jsonl"))
-    if present != sorted(SCOREBOARD_FILES):
-        _sb_fail("proofs/scoreboard holds %s; expected exactly %s" % (
-            sorted(set(present) ^ set(SCOREBOARD_FILES)), "SCOREBOARD_FILES"))
     for name in SCOREBOARD_FILES:
         where = "scoreboard/%s.jsonl" % name
         kind, entries, seen = None, [], set()
@@ -143,6 +142,29 @@ def load_scoreboard():
 
 _SCOREBOARD, SCOREBOARD_IDS = load_scoreboard()
 globals().update(_SCOREBOARD)
+
+
+def _check_scoreboard_read():
+    # SCOREBOARD_FILES is the directory's, so a new file loads without a script edit; it must also be
+    # read by some column or check, or its rows would be silently uncounted. A file is read when its
+    # name appears in this script outside the loader (globals().update makes it a global) or a
+    # WEIGHTS entry counts it (`count_of`).
+    src = open(os.path.abspath(__file__), encoding="utf-8").read()
+    src = src.replace(src[src.index("def load_scoreboard():"):src.index("def _check_scoreboard_read():")], "")
+    counted = set()
+    for line in open(os.path.join(SCOREBOARD, "WEIGHTS.jsonl"), encoding="utf-8"):
+        if line.strip() and not line.startswith("#"):
+            v = json.loads(line)[1]
+            if isinstance(v, dict) and "count_of" in v:
+                counted.add(v["count_of"])
+    unread = [n for n in SCOREBOARD_FILES
+              if n not in counted and not re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(n), src)]
+    if unread:
+        _sb_fail("loaded but read by no column or check: %s (wire each into the census or a check)"
+                 % ", ".join("scoreboard/%s.jsonl" % n for n in unread))
+
+
+_check_scoreboard_read()
 
 GROUPS = ["EndToEndObligations", "OpenObligations", "OptimizerParts", "BackendParts"]
 ALL = GROUPS + ["BackendSim"]
@@ -286,12 +308,39 @@ def fragment_fields(root):
     body = re.search(r"^structure InFragment .*?where\n(.*?)\n(?:end|\S)", src, re.S | re.M)
     if not body:
         fail("structure InFragment not found in Top/Fragment.lean")
-    fields = re.findall(r"^  (\w+) :", body.group(1), re.M)
+    fields = re.findall(r"^\s+(\w+)\s*:(?!=)", body.group(1), re.M)
     missing = sorted(set(fields) - set(SCOPE_FRAGMENT_OWNERS))
     stale = sorted(set(SCOPE_FRAGMENT_OWNERS) - set(fields))
     if missing or stale:
         fail("SCOPE_FRAGMENT_OWNERS out of sync with InFragment: missing %s, stale %s" % (missing, stale))
-    return fields
+    # The premise counts only the fields the certified build does not decide (InFragmentRest,
+    # Top/FragmentDecide.lean), and only while the top premise InFragmentAll is stated with it.
+    decide = open(root + "/BeamcProofs/Top/FragmentDecide.lean").read()
+    rest_body = re.search(r"^structure InFragmentRest .*?where\n(.*?)\n(?:end|\S)", decide, re.S | re.M)
+    if not rest_body:
+        fail("structure InFragmentRest not found in Top/FragmentDecide.lean")
+    rest = re.findall(r"^\s+(\w+)\s*:(?!=)", rest_body.group(1), re.M)
+    if sorted(set(rest) - set(fields)):
+        fail("InFragmentRest fields not in InFragment: %s" % sorted(set(rest) - set(fields)))
+    top = open(root + "/BeamcProofs/Top.lean").read()
+    premise = re.search(r"^def InFragmentAll .*?(?=\n\n)", top, re.S | re.M)
+    if not premise:
+        fail("def InFragmentAll not found in Top.lean")
+    if "InFragmentRest link m" not in premise.group(0):
+        return fields, []
+    decided = [f for f in fields if f not in rest]
+    # Cross-check against the proof (fail closed): inFragment_of_rest rebuilds InFragment field by
+    # field; exactly the fields taken from `rest` (`r.<field>`) are counted, the others are the
+    # ones inFragment_decided gives. A field the regexes above missed would show up here.
+    proof = re.search(r"^theorem CompileSpec\.inFragment_of_rest .*?exact \{(.*?)\}", decide, re.S | re.M)
+    if not proof:
+        fail("CompileSpec.inFragment_of_rest's structure literal not found in Top/FragmentDecide.lean")
+    built = dict(re.findall(r"(\w+)\s*:=\s*([\w.]+)", proof.group(1)))
+    from_rest = sorted(k for k, v in built.items() if v == "r." + k)
+    if sorted(built) != sorted(fields) or from_rest != sorted(rest):
+        fail("InFragment fields out of sync with inFragment_of_rest: built %s, from rest %s, "
+             "InFragment %s, InFragmentRest %s" % (sorted(built), from_rest, sorted(fields), sorted(rest)))
+    return rest, decided
 
 
 def theorem_binders(root):
@@ -507,25 +556,24 @@ def _binder_groups(text):
 # normalized): the run, the model and the premises. A change of any of them fails the census until
 # this list is updated with it in review.
 E2E_FIXED = {
-    "World : Type", "img obj : Image", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
+    "World : Type", "img obj : Image", "bootRet : BitVec 64", "literals : Mem", "model : NativeModel (x86LTSR obj.text obj.relocs).St World",
     "prod : Production", "trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj",
     "coherent : model.Coherent",
     "inFragment : ∀ i m, stF0.beam.modules.val[i]? = some m → Fragment.InFragment model.link m (moduleLiterals model.link stF0.beam.modules.val i)",
     "interned : model.InternedAtomsAgree",
     "linkTable : model.link.names = stF0.core.atom_table.val",
     "linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true",
-    "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc",
+    "_booting : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet (funSignatures LinksWitness.f0Input.funs) bootRet (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length",
 }
 # Fixed binders that are not premises (the run's parameters) and those that are the top theorems'
 # own premises under another name; every other fixed binder must be in E2E_OPEN_PREMISES, so a
 # stronger premise added to E2E_FIXED alone fails instead of leaving the headline unchanged.
-E2E_STRUCTURAL = {"World", "img", "obj", "model", "prod", "trace"}
+E2E_STRUCTURAL = {"World", "img", "obj", "bootRet", "literals", "model", "prod", "trace"}
 E2E_TOP_PREMISE = {"coherent": "coherent", "inFragment": "fragment", "interned": "interned",
                    "linkTable": "linked", "_booting": "booting"}
 # Sub-parameters that no CLOSED line may close (lead ruling on #1157): they stay open whatever is
 # written, until the named work lands.
 E2E_UNCLOSABLE = {
-    "compose.erased": "ExitStacktraceErased abiS is false of the real runtime (F0-STACKTRACE); it goes with V5's stripFinal, not by modelling traceRepr as erased",
     "compose.traces": "TraceReprTotal abiS holds only once abiS's traceRepr has a source",
 }
 # Fields that F0 splits into sub-parameters (`-- SPLIT: <field> <theorem>...` in the block): the
@@ -551,7 +599,6 @@ E2E_SPLITS = {
             "hv": "hv : Sim.F0.HeapViewWriteOutside",
             "functional": "functional : Sim.F0.FullReprFunctional",
             "notNonValue": "notNonValue : Sim.F0.FullReprNotNonValue",
-            "erased": "erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS",
             "traces": "traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS",
             "progFuncs": "progFuncs : prog.funcs = Sim.F0.f0Funcs",
             "firstHop": "firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS",
@@ -576,7 +623,7 @@ E2E_SPLITS = {
             "abi": {"BeamcProofs.Sim.F0.WitnessStF0.abiS": "abiReal (Sim/F0/AbiWitness.lean, pinned): ProcessCtx offsets "
                     "crates/beamc-core/src/abi.rs:95-109 (locked by offset_of! in crates/beamrt/src/process.rs), EXC_* "
                     "abi.rs:122-125, stackGuard exports.rs:875 + abi.rs:118, growExit atom 17 abi.rs:63; traceRepr is "
-                    "modelled (no runtime source), which is why erased / traces stay unclosable"},
+                    "modelled (no runtime source), which is why traces stays unclosable"},
             "thunkOf": {"BeamcProofs.Sim.F0.WitnessStF0.thunkOfS": "4294967292 = u32::MAX - 3 = ApplyMfaPacked's func_id: "
                         "crates/beamc-core/src/abi_names/native_thunk.rs:30-33,51,64-66 (three thunks after it); emitted "
                         "by mach.rs:3057-3068, decoded by crates/beamrt/src/asm_ctx.rs:3437-3475; modelled (one id): "
@@ -597,15 +644,19 @@ E2E_SPLITS = {
 E2E_WITNESS_FILE = {
     "path": "BeamcProofs/Sim/F0/WitnessStF0.lean",
     "namespace": "BeamcProofs.Sim.F0.WitnessStF0",
-    "sha256": "abaea4df2bc208dca86e2ba7431d6671d1a8468a0e77a31dc7875cff791e707b",
+    "sha256": "45cf16cca599b5f997a1557f0b076b602bdb932c47498187bd628a0dbc15e9bc",
     "imports": {"BeamcProofs.Top.F0.RunData", "BeamcProofs.Top.F0.LinksWitness",
                 "BeamcProofs.Sim.F0.Hop", "BeamcProofs.Sim.F0.AbiWitness",
                 "BeamcProofs.Sim.F0.RetAddr"},
 }
 E2E_PINNED = [
     {"path": "BeamcProofs/Sim/F0/AbiWitness.lean",
-     "sha256": "7fb9ff8a893dcdf5f1180cac31fe1d8491fcd848fcce66d08bd13917d7c8d557",
-     "imports": {"BeamcProofs.Sim.F0.Moves"}},
+     "sha256": "10de43eae90ad7eecaf8a9649371260dab7c2bd44c63c90faa923cc7087cf7dd",
+     "imports": {"BeamcProofs.Sim.F0.Moves", "BeamcProofs.Sim.MachToIsa.AbiReal"}},
+    # abiReal itself (moved out of AbiWitness.lean by #1210 so that the top theorems can name it).
+    {"path": "BeamcProofs/Sim/MachToIsa/AbiReal.lean",
+     "sha256": "03f6a587991af49c85ce8e784abfba8426a00537137d840225a8165d9f7277e0",
+     "imports": {"BeamcProofs.Sim.MachEv"}},
     # retAddrX86 / retAddrOf / stepOf (progS.retAddr; review of #1155: unpinned, retAddrOf could
     # become constant 0 without touching the witness file).
     {"path": "BeamcProofs/Sim/F0/RetAddr.lean",
@@ -633,6 +684,7 @@ E2E_IMPORT_BASIS = {
     "BeamcProofs.Top.F0.RunDataA64": ("generated", "scripts/f0-rundata.sh --check"),
     "BeamcProofs.Sim.F0.Hop": ("proofs", "f0_hop / f0_simulates; brings the MachEv model types"),
     "BeamcProofs.Sim.F0.Moves": ("proofs", "AbiOk, proved of abiReal (abiOk_real)"),
+    "BeamcProofs.Sim.MachEv": ("model", "Abi / CtxField: the types abiReal (AbiReal.lean) fills"),
     "BeamcProofs.Top.F0.External": ("model", "linkExternal: the link's imports, as the fields "
                                     "inputLinks / lowLinks state them"),
     "BeamcProofs.Opt.Extracted.CoreToFullSsaExt": ("model", "programExt: the SSA -> FullSsa "
@@ -891,6 +943,23 @@ def f0_end_to_end(root, census):
                                                        sorted((fields_open | fields_closed) - owed)))
     return open_, wit, closed, split_open
 
+def runtrace_fields(root):
+    """The field names of `structure RunTrace` (Top/F0/RunTrace.lean), checked against
+    RUNTRACE_FIELDS: the same set, each with a status."""
+    src = open(os.path.join(root, "BeamcProofs/Top/F0/RunTrace.lean"), encoding="utf-8").read()
+    m = re.search(r"^structure RunTrace\b.*?\bwhere\n(.*?)(?=^\S)", src, re.S | re.M)
+    if not m:
+        fail("Top/F0/RunTrace.lean: no `structure RunTrace ... where`")
+    names = re.findall(r"^  ([a-zA-Z_][A-Za-z0-9_']*) :", m.group(1), re.M)
+    if sorted(names) != sorted(RUNTRACE_FIELDS):
+        fail("RUNTRACE_FIELDS must name exactly the fields of RunTrace: %s (has %s)"
+             % (", ".join(names), ", ".join(sorted(RUNTRACE_FIELDS))))
+    bad = [n for n in names if RUNTRACE_FIELDS[n][0] not in ("landed", "partial", "not landed")]
+    if bad:
+        fail("RUNTRACE_FIELDS status must be landed / partial / not landed: %s" % ", ".join(bad))
+    return names
+
+
 def main(obligations_file):
     obligations_file = os.path.abspath(obligations_file)
     src = open(obligations_file).read()
@@ -920,7 +989,7 @@ def main(obligations_file):
     ctors, covered = mach_ops(root)
     premises = input_premises(root)
     effect = effect_ops(root)
-    fragment = fragment_fields(root)
+    fragment, fragment_decided = fragment_fields(root)
     env_ops = effect_ops(root, "EnvEffectOp")
     parts = [set(effect), set(env_ops), set(MACH_CONTROL), set(MACH_EVENT_OPS), set(MACH_DATA_NO_EFFECT)]
     if sum(len(x) for x in parts) != len(ctors) or set().union(*parts) != set(ctors):
@@ -965,13 +1034,14 @@ def main(obligations_file):
          len(OPTIMIZER_ABSORBED), "non-mechanical"),
         ("OPT-EXT: optimizer pass theorems restricted to reference programs", len(OPT_EXT_ITEMS),
          "non-mechanical, rows with file:line"),
+        ("lower_rt: stages the certified build rejects or skips (L1, L4, L6b and their lowLinks forms)",
+         len(LOWER_DEFAULT_ONLY), "non-mechanical, rows with the certified-build basis (#1152)"),
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         (LIFT_COVER_NEW.split(":")[0] + ": lift sites for newly modelled source instructions (next to liftHop)", 1, "non-mechanical"),
         (LIFT_L4B.split(" (")[0] + ": lift refines the landed F groups (split from liftHop L4)", 1, "non-mechanical"),
-        (LIFT_REAL_NONEMPTY.split(":")[0] + ": a real lifter output inhabits the generic liftHop's antecedent (gates every *All row)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
-        ("SCOPE-FRAGMENT: InFragment fields (reference semantics fragment)", len(fragment), "mechanical (fields of Top/Fragment.lean)"),
+        ("SCOPE-FRAGMENT: InFragment fields the certified build does not decide (reference semantics fragment)", len(fragment), "mechanical (fields of InFragmentRest, Top/FragmentDecide.lean)"),
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("FAILSTOP: fail-stop model gaps", len(FAILSTOP_GAPS), "non-mechanical"),
         ("F0-HOP: named premises of the F0 hops (native -> MachEv, MachEv -> FullSsa)", len(F0_HOP_PREMISES), "non-mechanical"),
@@ -1003,8 +1073,9 @@ def main(obligations_file):
     print("\n== Open items, layered (scoreboard) ==")
     print("OPEN TOTAL (weighted, authoritative; certified build): %d   FIELDS (Lean fields and rows,"
           " mechanical; without the optimizer input premise rows): %d" % (total, fields_total))
-    print("DEFAULT-BUILD (owed only by a build that runs the optimizer; outside the certified build by"
-          " SCOPE-PROOFMODE, a scope choice, not progress): %d   (optimizer input premise rows: %d)"
+    print("DEFAULT-BUILD (owed only by a build that runs a stage the certified build skips or rejects;"
+          " outside the certified build by SCOPE-PROOFMODE, a scope choice, not progress): %d"
+          "   (optimizer input premise rows: %d)"
           % (default_total, len(premises)))
     print("OPEN TOTAL + DEFAULT-BUILD (comparable with the totals before the split): %d"
           % (total + default_total))
@@ -1019,6 +1090,15 @@ def main(obligations_file):
                  "what closes it]; %r is not a TCB or META_REMOVABLE id" % (row[0], row[1] if len(row) > 1 else None))
     print("TCB-UNTESTED (trusted clauses no executable differential checks; not in OPEN TOTAL): %d"
           % len(TCB_UNTESTED))
+    print("SCOPE (statements of what the conclusion leaves out by choice; not in OPEN TOTAL): %d   (%s)"
+          % (len(SCOPE_STATEMENTS), " ".join(x.split(" ", 1)[0] for x in SCOPE_STATEMENTS)))
+    rt_fields = runtrace_fields(root)
+    print("RUNTRACE FIELDS (fields of the F0-RUN-TRACE premise by the status of their --check line): %d   (%s)"
+          % (len(rt_fields), ", ".join("%s %d" % (k, sum(RUNTRACE_FIELDS[n][0] == k for n in rt_fields))
+                                       for k in ("landed", "partial", "not landed"))))
+    if any(RUNTRACE_FIELDS.get(n, ["not landed"])[0] != "landed" for n in ("ran", "compiled", "agrees")):
+        print("  *All GATE (from LIFT-REAL-NONEMPTY, its real-object half): no *All row counts as closed"
+              " until ran / compiled / agrees are landed (a CertifiedRun on a real object)")
     print("PREMISES (explicit premises of the top theorems, guaranteed outside the proof): %d"
           % (len(premises_list) + len(CONCLUSION_PREMISES)))
     evidence_check(root)
@@ -1112,15 +1192,21 @@ def main(obligations_file):
     print("  " + LIFT_BRIDGE)
     print("  " + LIFT_COVER_NEW)
     print("  " + LIFT_L4B)
-    print("  " + LIFT_REAL_NONEMPTY)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)
-    print("  SCOPE-FRAGMENT rows (InFragment fields):")
+    print("  SCOPE-FRAGMENT rows (InFragmentRest fields):")
     for f in fragment:
+        print("    %-16s %s" % (f, SCOPE_FRAGMENT_OWNERS[f]))
+    print("  InFragment fields decided by the certified build (CompileSpec.inFragment_decided, not counted):")
+    for f in fragment_decided:
         print("    %-16s %s" % (f, SCOPE_FRAGMENT_OWNERS[f]))
     print("  SCOPE-VERIFY items:")
     for p in SCOPE_VERIFY:
+        print("    " + p)
+    print("  SCOPE-REJECT (inputs the certified build rejects; coverage, not in OPEN TOTAL): %d"
+          % len(SCOPE_REJECT))
+    for p in SCOPE_REJECT:
         print("    " + p)
     print("  SPEC-MISMATCH items:")
     for p in SPEC_MISMATCH:
@@ -1150,6 +1236,12 @@ def main(obligations_file):
     print("  META removable:")
     for i, d in META_REMOVABLE:
         print("    %-20s %s" % (i, d))
+    print("\n== SCOPE (what the conclusion leaves out by choice; not counted) ==")
+    for p in SCOPE_STATEMENTS:
+        print("  " + p)
+    print("\n== RUNTRACE FIELDS (F0-RUN-TRACE, Top/F0/RunTrace.lean; each with its --check line) ==")
+    for n in rt_fields:
+        print("  %-12s [%s] %s" % (n, RUNTRACE_FIELDS[n][0], RUNTRACE_FIELDS[n][1]))
     print("\n== ASSUMED-DRIVER (driver code not extracted; argued and tested, not proved; not counted) ==")
     for i, d, need in ASSUMED_DRIVER:
         print("  %-20s %s\n  %-20s to prove: %s" % (i, d, "", need))

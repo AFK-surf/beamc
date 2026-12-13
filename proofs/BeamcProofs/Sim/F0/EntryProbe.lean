@@ -1,7 +1,7 @@
 /-
 # F0 templates: the stack check of `entry` and `cold_grow`
 
-From the boot state (`MachEv.Init`) to `PreFrame` (`Sim/F0/Entry.lean`):
+From a function's entry state (`MachEv.EntryInit`: boot, or after a tail call) to `PreFrame` (`Sim/F0/Entry.lean`):
 
 * `preFrame_leaf`: the check is elided (a leaf whose frame is within the guard, `LeafFrame`);
 * `entry_probe`: `Lea S0,[SP-n]; Load S1,[CTX+STACK_LIMIT]; CmpRR S0,S1; Jcc Ult -> cold_grow;
@@ -27,8 +27,8 @@ variable {W : Type}
 variable {arch : Arch} {abi : Abi} {prog : Prog}
 
 /-- The boot state, as far as `PreFrame` goes, but for the frame bound. -/
-theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0)
-    (fit : s0.stackLo.toNat + prog.frameSize s0.func ≤ (s0.m.regs arch.spReg).toNat) :
+theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
+    (fit : s0.stackLo.toNat + prog.frameSize s0.func + arch.raPush ≤ (s0.m.regs arch.spReg).toNat) :
     PreFrame arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
     limHi, sep⟩ := init
@@ -41,8 +41,9 @@ theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi p
       limitLo := limLo, limitHi := limHi, bigLo := big, fits := fit }
 
 /-- **Leaf entry**: the stack check is elided because the frame is within the guard. -/
-theorem preFrame_leaf {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0)
-    (leaf : prog.frameSize s0.func ≤ abi.stackGuard) : PreFrame arch abi prog s0 s0 := by
+theorem preFrame_leaf {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
+    (leaf : prog.frameSize s0.func ≤ abi.stackGuard) (ra16 : arch.raPush ≤ 16) :
+    PreFrame arch abi prog s0 s0 := by
   have init' := init
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, limLo, limHi, -⟩ := init'
   exact preFrame_of_init init (by omega)
@@ -118,7 +119,7 @@ theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
       bigLo := pre.bigLo }
 
 /-- The boot state, before the stack check. -/
-theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) :
+theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0) :
     PreCheck arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
     limHi, sep⟩ := init
@@ -136,7 +137,7 @@ the grow row allows, `Jmp back` and the label lead to op 5 with `PreFrame`. -/
 theorem entry_probe (runtime : Runtime W)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    (archOk : ArchOk arch) (pok : ProgOk prog) {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0)
+    (archOk : ArchOk arch) (pok : ProgOk prog) {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
     {ops : List mach.MachOp} (hops : prog.funcs[s0.func]? = some ops)
     (ok : ProbeOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s0.func ops) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
@@ -163,17 +164,17 @@ theorem entry_probe (runtime : Runtime W)
   let m2 := (m1.load64 s1r.val ctxR.val off).adv
   let m3 := (m2.setFlags (some (m2.regs s0r.val, m2.regs s1r.val))).adv
   have e1 : MachEvStep arch abi prog tbl runtime s0 [] { s0 with m := m1 } :=
-    .localOp pre0.running hops (.lea (by rw [pc0]; exact h0) g0 gspR)
+    .localOp pre0.running hops (.lea (by rw [pc0]; exact h0) g0 gspR) (.of_mem rfl)
   have de1 : Det arch abi prog tbl runtime s0 [] { s0 with m := m1 } :=
-    step_local' (s := s0) pok pre0.running hops (.lea (by rw [pc0]; exact h0) g0 gspR)
+    step_local' (s := s0) pok pre0.running hops (.lea (by rw [pc0]; exact h0) g0 gspR) (wkAt_ops (s := s0) hops (by rw [pc0]; exact h0) (by simp [Quiet]))
   have e2 : MachEvStep arch abi prog tbl runtime { s0 with m := m1 } [] { s0 with m := m2 } :=
-    .localOp pre0.running hops (.load (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) g1 gctxR)
+    .localOp pre0.running hops (.load (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) g1 gctxR) (.of_mem rfl)
   have de2 : Det arch abi prog tbl runtime { s0 with m := m1 } [] { s0 with m := m2 } :=
-    step_local' (s := { s0 with m := m1 }) pok pre0.running hops (.load (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) g1 gctxR)
+    step_local' (s := { s0 with m := m1 }) pok pre0.running hops (.load (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) g1 gctxR) (wkAt_ops (s := { s0 with m := m1 }) hops (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) (by simp [Quiet]))
   have e3 : MachEvStep arch abi prog tbl runtime { s0 with m := m2 } [] { s0 with m := m3 } :=
-    .localOp pre0.running hops (.cmpRR (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) g0 g1)
+    .localOp pre0.running hops (.cmpRR (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) g0 g1) (.of_mem rfl)
   have de3 : Det arch abi prog tbl runtime { s0 with m := m2 } [] { s0 with m := m3 } :=
-    step_local' (s := { s0 with m := m2 }) pok pre0.running hops (.cmpRR (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) g0 g1)
+    step_local' (s := { s0 with m := m2 }) pok pre0.running hops (.cmpRR (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) g0 g1) (wkAt_ops (s := { s0 with m := m2 }) hops (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) (by simp [Quiet]))
   have regs3 : ∀ r, r ≠ s0r.val → r ≠ s1r.val → m3.regs r = s0.m.regs r := by
     intro r hr0 hr1
     simp [m3, m2, m1, MState.setFlags, MState.adv, MState.load64, MState.set,
@@ -208,13 +209,13 @@ theorem entry_probe (runtime : Runtime W)
     rw [hb] at cond3
     let m5 := m3.adv.adv
     have e4 : MachEvStep arch abi prog tbl runtime { s0 with m := m3 } [] { s0 with m := m3.adv } :=
-      .localOp pre0.running hops (.jccNot (by rw [pc3]; exact h3) cond3)
+      .localOp pre0.running hops (.jccNot (by rw [pc3]; exact h3) cond3) (.of_mem rfl)
     have de4 : Det arch abi prog tbl runtime { s0 with m := m3 } [] { s0 with m := m3.adv } :=
-      step_local' (s := { s0 with m := m3 }) pok pre0.running hops (.jccNot (by rw [pc3]; exact h3) cond3)
+      step_local' (s := { s0 with m := m3 }) pok pre0.running hops (.jccNot (by rw [pc3]; exact h3) cond3) (wkAt_ops (s := { s0 with m := m3 }) hops (by rw [pc3]; exact h3) (by simp [Quiet]))
     have e5 : MachEvStep arch abi prog tbl runtime { s0 with m := m3.adv } [] { s0 with m := m5 } :=
-      .localOp pre0.running hops (.label (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4))
+      .localOp pre0.running hops (.label (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4)) (.of_mem rfl)
     have de5 : Det arch abi prog tbl runtime { s0 with m := m3.adv } [] { s0 with m := m5 } :=
-      step_local' (s := { s0 with m := m3.adv }) pok pre0.running hops (.label (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4))
+      step_local' (s := { s0 with m := m3.adv }) pok pre0.running hops (.label (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4)) (wkAt_ops (s := { s0 with m := m3.adv }) hops (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4) (by simp [Quiet]))
     have check := preCheck_scratch pre0 (m' := m5) s0r.val s1r.val p0 p1 a0 a1
       (fun r hr0 hr1 => regs3 r hr0 hr1) mem3 env3
     have le : (ctxWord abi s0 .stackLimit).toNat ≤ (s0.m.regs arch.spReg).toNat - nn := by
@@ -224,22 +225,23 @@ theorem entry_probe (runtime : Runtime W)
     · have := (Run.single e1 de1).trans ((Run.single e2 de2).trans ((Run.single e3 de3).trans
         ((Run.single e4 de4).trans (Run.single e5 de5))))
       simpa only [List.nil_append] using this
-    · show s0.stackLo.toNat + prog.frameSize s0.func ≤ (m5.regs arch.spReg).toNat
+    · show s0.stackLo.toNat + prog.frameSize s0.func + arch.raPush ≤ (m5.regs arch.spReg).toNat
       rw [show m5.regs arch.spReg = s0.m.regs arch.spReg from regs3 _ sp0.symm
         (fun e => p1 (e ▸ spP))]
+      have := archOk.raPush_le
       omega
   | true =>
     -- The check fails: `cold_grow`.
     rw [hb] at cond3
     let mg := (m3.goto kc).adv
     have e4 : MachEvStep arch abi prog tbl runtime { s0 with m := m3 } [] { s0 with m := m3.goto kc } :=
-      .localOp pre0.running hops (.jccTaken (by rw [pc3]; exact h3) cond3 hcold)
+      .localOp pre0.running hops (.jccTaken (by rw [pc3]; exact h3) cond3 hcold) (.of_mem rfl)
     have de4 : Det arch abi prog tbl runtime { s0 with m := m3 } [] { s0 with m := m3.goto kc } :=
-      step_local' (s := { s0 with m := m3 }) pok pre0.running hops (.jccTaken (by rw [pc3]; exact h3) cond3 hcold)
+      step_local' (s := { s0 with m := m3 }) pok pre0.running hops (.jccTaken (by rw [pc3]; exact h3) cond3 hcold) (wkAt_ops (s := { s0 with m := m3 }) hops (by rw [pc3]; exact h3) (by simp [Quiet]))
     have e5 : MachEvStep arch abi prog tbl runtime { s0 with m := m3.goto kc } [] { s0 with m := mg } :=
-      .localOp pre0.running hops (.label hcold)
+      .localOp pre0.running hops (.label hcold) (.of_mem rfl)
     have de5 : Det arch abi prog tbl runtime { s0 with m := m3.goto kc } [] { s0 with m := mg } :=
-      step_local' (s := { s0 with m := m3.goto kc }) pok pre0.running hops (.label hcold)
+      step_local' (s := { s0 with m := m3.goto kc }) pok pre0.running hops (.label hcold) (wkAt_ops (s := { s0 with m := m3.goto kc }) hops hcold (by simp [Quiet]))
     have pcg : mg.pc = kc + 1 := rfl
     have growAt : prog.opAt s0.func mg.pc = some (.GrowStack gs) := opAt_of hops (by rw [pcg]; exact hg)
     have checkG := preCheck_scratch pre0 (m' := mg) s0r.val s1r.val p0 p1 a0 a1
@@ -253,7 +255,7 @@ theorem entry_probe (runtime : Runtime W)
     · -- `CallSiteOk` at the entry SP.
       obtain ⟨ra16, ca16⟩ := archOk.grow_align
       refine ⟨?_, ?_, ?_, ?_, trivial, fun h => by simp [tbl, abiTable] at h⟩
-      · show _ ≤ (mg.regs _).toNat; rw [spG]; exact pre0.lo
+      · show s0.stackLo.toNat + arch.raPush ≤ (mg.regs arch.spReg).toNat; rw [spG]; have := pre0.limitLo; have := pre0.limitHi; have := archOk.raPush_le; omega
       · show (mg.regs arch.spReg).toNat ≤ s0.stackTop.toNat; rw [spG]; have := pre0.hi; omega
       · show (mg.regs _).toNat % _ = 0
         rw [spG]
@@ -278,16 +280,16 @@ theorem entry_probe (runtime : Runtime W)
       have funcR : sr.func = s0.func := gr.func
       have eJ : MachEvStep arch abi prog tbl runtime sr [] { sr with m := sr.m.goto 4 } :=
         .localOp gr.running (by rw [funcR]; exact hops)
-          (.jmp (by rw [gr.pc]; exact hjmp) hback)
+          (.jmp (by rw [gr.pc]; exact hjmp) hback) (.of_mem rfl)
       have deJ : Det arch abi prog tbl runtime sr [] { sr with m := sr.m.goto 4 } :=
         step_local' (s := sr) pok gr.running (by rw [funcR]; exact hops)
-          (.jmp (by rw [gr.pc]; exact hjmp) hback)
+          (.jmp (by rw [gr.pc]; exact hjmp) hback) (wkAt_ops (s := sr) (by rw [funcR]; exact hops) (by rw [gr.pc]; exact hjmp) (by simp [Quiet]))
       have eL : MachEvStep arch abi prog tbl runtime { sr with m := sr.m.goto 4 } []
           { sr with m := mu } :=
-        .localOp gr.running (by rw [funcR]; exact hops) (.label h4)
+        .localOp gr.running (by rw [funcR]; exact hops) (.label h4) (.of_mem rfl)
       have deL : Det arch abi prog tbl runtime { sr with m := sr.m.goto 4 } []
           { sr with m := mu } :=
-        step_local' (s := { sr with m := sr.m.goto 4 }) pok gr.running (by rw [funcR]; exact hops) (.label h4)
+        step_local' (s := { sr with m := sr.m.goto 4 }) pok gr.running (by rw [funcR]; exact hops) (.label h4) (wkAt_ops (s := { sr with m := sr.m.goto 4 }) (by rw [funcR]; exact hops) h4 (by simp [Quiet]))
       have runU : Run arch abi prog tbl runtime sr [] { sr with m := mu } := by
         simpa only [List.nil_append] using (Run.single eJ deJ).trans (Run.single eL deL)
       refine ⟨{ sr with m := mu }, runU, rfl, ?_⟩
@@ -303,7 +305,7 @@ theorem entry_probe (runtime : Runtime W)
       rw [ctxG] at hlim
       have hiG := pre0.hi
       have topLt := s0.stackTop.isLt
-      have hlimLo' : s0.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi sr .stackLimit).toNat := hlimLo
+      have hlimLo' : s0.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi sr .stackLimit).toNat := hlimLo
       have stLo : sr.stackLo = s0.stackLo := gr.stackLo
       have stTop : sr.stackTop = s0.stackTop := gr.stackTop
       exact
@@ -347,15 +349,16 @@ theorem entry_probe (runtime : Runtime W)
           aligned := by show ((sr.m.regs _).toNat + _) % 16 = 0; rw [spU]; exact pre0.aligned,
           lo := by show sr.stackLo.toNat ≤ (sr.m.regs _).toNat; rw [spU, stLo]; exact pre0.lo,
           hi := by show (sr.m.regs _).toNat + _ ≤ sr.stackTop.toNat; rw [spU, stTop]; exact pre0.hi,
-          limitLo := by show sr.stackLo.toNat + _ ≤ (ctxWord abi sr .stackLimit).toNat; rw [stLo]; exact hlimLo',
+          limitLo := by show sr.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi sr .stackLimit).toNat; rw [stLo]; exact hlimLo',
           limitHi := by
             show (ctxWord abi sr .stackLimit).toNat ≤ (sr.m.regs arch.spReg).toNat
             rw [spU]; omega,
           bigLo := by show _ ≤ sr.stackLo.toNat; rw [stLo]; exact pre0.bigLo,
           fits := by
-            show sr.stackLo.toNat + prog.frameSize sr.func ≤ (sr.m.regs arch.spReg).toNat
+            show sr.stackLo.toNat + prog.frameSize sr.func + arch.raPush ≤ (sr.m.regs arch.spReg).toNat
             rw [spU, stLo, funcR]
             have : frame.val ≤ (frame.val + 15) / 16 * 16 := by omega
+            have := archOk.raPush_le
             omega }
 
 end BeamcProofs.Sim.F0

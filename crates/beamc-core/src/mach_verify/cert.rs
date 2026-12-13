@@ -22,7 +22,7 @@ use crate::abi::{
 };
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
-use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym};
+use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_CSR, X86_CSR};
 use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::Target;
 
@@ -73,73 +73,82 @@ pub struct CertReject {
     pub row: u32,
 }
 
-/// The reasons a row or a certificate is rejected, by code (`why - 1`). Codes keep the checker
-/// free of `&'static str` (Aeneas cannot carry `'static` loans through it).
-const WHY: [&str; 56] = [
-    "not a silent row",
-    "constant row not typed",
-    "silent row with code",
-    "silent row: rank does not decrease",
-    "silent row without a next row",
-    "silent row locations",
-    "reds_check: rank does not decrease",
-    "reds_check with its decrement",
-    "elided reds_check",
-    "jump to no block",
-    "jump parameters",
-    "jump argument type",
-    "jump target without a boundary",
-    "jump edge ops",
-    "jump moves",
-    "empty jump: rank does not decrease",
-    "jump target row",
-    "jump locations",
-    "return of other than one term",
-    "returned value without a location",
-    "return frame exit",
-    "return template",
-    "raise class",
-    "raise reason / frame",
-    "raise helper call",
-    "raise frame exit",
-    "raise reason without a location",
-    "raise template",
-    "tail_mfa: not an F0 builtin",
-    "tail_mfa: not packable",
-    "tail_mfa call",
-    "tail_mfa frame exit",
-    "tail_mfa template",
-    "tail_direct: no such function",
-    "tail_direct: callee",
-    "tail_direct: self tail call",
-    "tail_direct: arguments",
-    "tail_direct: argument type",
-    "tail_direct frame exit",
-    "tail_direct template",
-    "no certificate row",
-    "row without a boundary",
-    "return point in a table without calls",
-    "location",
-    "instruction row without a next row",
-    "flowInstr",
-    "usesTerm",
-    "jump target",
-    "flowEdge",
-    "terminator outside the table",
-    "no such function",
-    "function header",
-    "certificate rows",
-    "labels",
-    "parity",
-    "entry",
-];
-
-/// The text of reason code `why`.
+/// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
+/// `"unknown"` outside the 69 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
+/// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
-    if why >= 1 && (why as usize) <= WHY.len() {
-        WHY[why as usize - 1]
-    } else {
-        "unknown"
+    match why {
+        1 => "not a silent row",
+        2 => "constant row not typed",
+        3 => "silent row with code",
+        4 => "silent row: rank does not decrease",
+        5 => "silent row without a next row",
+        6 => "silent row locations",
+        7 => "reds_check: rank does not decrease",
+        8 => "reds_check with its decrement",
+        9 => "elided reds_check",
+        10 => "jump to no block",
+        11 => "jump parameters",
+        12 => "jump argument type",
+        13 => "jump target without a boundary",
+        14 => "jump edge ops",
+        15 => "jump moves",
+        16 => "empty jump: rank does not decrease",
+        17 => "jump target row",
+        18 => "jump locations",
+        19 => "return of other than one term",
+        20 => "returned value without a location",
+        21 => "return frame exit",
+        22 => "return template",
+        23 => "raise class",
+        24 => "raise reason / frame",
+        25 => "raise helper call",
+        26 => "raise frame exit",
+        27 => "raise reason without a location",
+        28 => "raise template",
+        29 => "tail_mfa: not an F0 builtin",
+        30 => "tail_mfa: not packable",
+        31 => "tail_mfa call",
+        32 => "tail_mfa frame exit",
+        33 => "tail_mfa template",
+        34 => "tail_direct: no such function",
+        35 => "tail_direct: callee",
+        36 => "tail_direct: self tail call",
+        37 => "tail_direct: arguments",
+        38 => "tail_direct: argument type",
+        39 => "tail_direct frame exit",
+        40 => "tail_direct template",
+        41 => "no certificate row",
+        42 => "row without a boundary",
+        43 => "return point in a table without calls",
+        44 => "location",
+        45 => "instruction row without a next row",
+        46 => "flowInstr",
+        47 => "usesTerm",
+        48 => "jump target",
+        49 => "flowEdge",
+        50 => "terminator outside the table",
+        51 => "no such function",
+        52 => "function header",
+        53 => "certificate rows",
+        54 => "labels",
+        55 => "parity",
+        56 => "entry",
+        57 => "frame fits",
+        58 => "ops fit",
+        59 => "module",
+        60 => "rows fit",
+        61 => "frame depth",
+        62 => "pinned dst",
+        63 => "jump distance",
+        64 => "parameters",
+        65 => "csr mask",
+        66 => "register class",
+        67 => "entry params",
+        68 => "export arity",
+        69 => "literal address",
+        _ => "unknown",
     }
 }
 
@@ -168,6 +177,24 @@ const X86_CARGS: [u8; 6] = [7, 6, 2, 1, 8, 9];
 const X86_CSRS: [u8; 3] = [3, 5, 12];
 const A64_CARGS: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 const A64_CSRS: [u8; 7] = [19, 20, 21, 22, 23, 24, 25];
+// The checker's copies of the CSR lists are `mach.rs`'s (`csr_regs`, `csr_index`: a `PhysReg`
+// root's number is an index into them), element for element.
+const _: () = assert!(
+    X86_CSRS.len() == X86_CSR.len()
+        && X86_CSRS[0] == X86_CSR[0]
+        && X86_CSRS[1] == X86_CSR[1]
+        && X86_CSRS[2] == X86_CSR[2]
+);
+const _: () = assert!(
+    A64_CSRS.len() == A64_CSR.len()
+        && A64_CSRS[0] == A64_CSR[0]
+        && A64_CSRS[1] == A64_CSR[1]
+        && A64_CSRS[2] == A64_CSR[2]
+        && A64_CSRS[3] == A64_CSR[3]
+        && A64_CSRS[4] == A64_CSR[4]
+        && A64_CSRS[5] == A64_CSR[5]
+        && A64_CSRS[6] == A64_CSR[6]
+);
 
 pub fn arch_of(t: Target) -> ArchC {
     match t {
@@ -196,8 +223,11 @@ pub fn arch_of(t: Target) -> ArchC {
     }
 }
 
-/// `abi.stackGuard` (`abiReal`, `AbiWitness.lean`).
-pub const STACK_GUARD: u64 = 18560;
+/// `abi.stackGuard` (`abiReal`, `AbiWitness.lean`): the frame a leaf may use without a stack
+/// probe. beamrt keeps `stack_limit >= stack_lo + 20480` and puts `ctx.x_extra` (1920 bytes) at
+/// `stack_lo`; the entry return address and one runtime-call return address (8 bytes each) also
+/// sit below the limit: 20480 - 1920 - 8 - 8 (asserted in `beamrt::exports`).
+pub const STACK_GUARD: u64 = 18544;
 
 /// `pinned arch` (`Moves.lean`): SP, `ctx`, the heap top, the return-address register.
 fn pinned(a: &ArchC, r: u8) -> bool {
@@ -214,6 +244,19 @@ fn contains_u8(rs: &[u8], r: u8) -> bool {
     while i < rs.len() {
         if rs[i] == r {
             found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// An index of `r` in `rs` (the CSR lists hold distinct registers).
+fn index_u8(rs: &[u8], r: u8) -> Option<u64> {
+    let mut i = 0;
+    let mut found = None;
+    while i < rs.len() {
+        if rs[i] == r {
+            found = Some(i as u64);
         }
         i += 1;
     }
@@ -375,10 +418,22 @@ pub struct Fx {
     pub cert: FuncCert,
 }
 
+/// `SlotIn`: the 8 bytes at `o` lie below the save area of a frame of `frame` bytes. The sum is
+/// guarded, so an offset near `u64::MAX` (a negative `i32` slot, sign-extended) cannot wrap
+/// around into range.
+fn slot_in_frame(frame: u64, save: u64, o: u64) -> bool {
+    frame < (1u64 << 31) && o <= u64::MAX - 8 - save && o + 8 + save <= frame
+}
+
+/// `Prog.FrameFits` at one function: no frame, or one that holds the save area and fits in 31 bits.
+fn frame_fits(frame: u64, save: u64) -> bool {
+    frame == 0 || (save <= frame && frame < (1u64 << 31))
+}
+
 impl Fx {
     /// `SlotIn arch prog g o`.
     fn slot_in(&self, o: u64) -> bool {
-        self.frame < (1u64 << 31) && o <= u64::MAX - 8 - self.save && o + 8 + self.save <= self.frame
+        slot_in_frame(self.frame, self.save, o)
     }
 
     /// `XOff abi o`: `o` is the `ctx` offset of an x register.
@@ -536,6 +591,49 @@ fn ty_of(f: &SsaFunction, id: ValId) -> Option<ValType> {
     }
 }
 
+/// Every parameter of the entry block is a `Term` (reason 67); `f` has a block.
+fn entry_params_term(f: &SsaFunction) -> bool {
+    let entry = &f.blocks[0].params;
+    let mut ok = true;
+    let mut j = 0;
+    while ok && j < entry.len() {
+        if !matches!(ty_of(f, entry[j]), Some(ValType::Term)) {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+/// Every export `(m, f, a, fid)` of `prog` with `fid` this function's id has `a` its entry block's
+/// parameter count (reason 68); `f` has a block.
+fn export_arities_ok(prog: &LowProgram, f: &SsaFunction) -> bool {
+    let n = f.blocks[0].params.len();
+    let mut ok = true;
+    let mut e = 0;
+    while ok && e < prog.exports.len() {
+        let (_, _, a, fid) = prog.exports[e];
+        if fid.0 == f.id.0 && a as usize != n {
+            ok = false;
+        }
+        e += 1;
+    }
+    ok
+}
+
+/// No op of `mf` is `LeaSym _ (Literal _)` (reason 69).
+fn no_literal_lea(mf: &PhysMachFunction) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while ok && k < mf.ops.len() {
+        if matches!(mf.ops[k], MachOp::LeaSym { sym: SymRef::Literal(_), .. }) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
 fn contains_val(vs: &[ValId], v: u32) -> bool {
     let mut i = 0;
     let mut found = false;
@@ -582,7 +680,7 @@ fn loc_ok(fx: &Fx, l: VLoc) -> bool {
     match l {
         VLoc::Slot(off) => {
             let o = off as u64;
-            o % 8 == 0 && o + 8 + fx.save <= fx.frame && fx.frame < (1u64 << 31)
+            o % 8 == 0 && fx.slot_in(o)
         }
         VLoc::Reg(r) => {
             r != fx.a.sp && r != fx.a.ctx && r != fx.a.heap && (fx.a.ra == NO_REG || fx.a.ra != r)
@@ -714,11 +812,18 @@ fn silent_row(fx: &Fx, i: usize, ins: &SsaInstr) -> Result<(), u16> {
     }
 }
 
+/// `x` is a multiple of `align`.
+fn aligned(x: u32, align: u32) -> bool {
+    x % align == 0
+}
+
 /// `CallCert arch prog tbl g pc c` for a callee that collects (every callee of the table).
 /// `align` is `arch.callAlign c`: 8 for the x86-64 runtime symbols a frameless function may call
 /// (`Yield`, `Raise`), else 16 (a thunk call; every AArch64 call).
 fn call_cert(fx: &Fx, k: usize, align: u32) -> bool {
-    let frameless_ok = fx.frame != 0 || fx.a.ra_push % align == 0;
+    // `aligned` is a call, not an inline `%`/`==`: inline, Aeneas puts the Prop `i = 0` in
+    // the tuple it threads through the `||`, which Lean cannot read as a `Bool`.
+    let frameless_ok = fx.frame != 0 || aligned(fx.a.ra_push, align);
     frameless_ok && roots_after(fx, k + 1).is_some()
 }
 
@@ -799,10 +904,19 @@ fn call_safe(fx: &Fx, rs: &[crate::abi::StackMapRoot], id: u32, c: Src) -> bool 
     let term = fx.ty_is(ValId(id), ValType::Term);
     match c {
         Src::Imm(w) => !term || imm_stable(w),
-        Src::Reg(r) => {
-            let root = root_has(rs, false, r as u64);
-            contains_u8(&fx.a.csrs, r) && (if term { root } else { !root })
-        }
+        // A `PhysReg` root names a CSR by its index in the target's CSR list (`mach.rs`
+        // `csr_index`, read by beamrt's GC as `csr_locs[idx]`), not by register number.
+        Src::Reg(r) => match index_u8(&fx.a.csrs, r) {
+            Some(i) => {
+                let root = root_has(rs, false, i);
+                if term {
+                    root
+                } else {
+                    !root
+                }
+            }
+            None => false,
+        },
         Src::Slot(o) => {
             let root = root_has(rs, true, o);
             o % 8 == 0 && (if term { root } else { !root })
@@ -972,7 +1086,11 @@ fn jump_row(fx: &Fx, i: usize, target: usize, args: &[ValId]) -> Result<(), u16>
     if target >= fx.f.blocks.len() {
         return Err(10);
     }
-    if fx.f.blocks[target].params.len() != args.len() || !nodup(&fx.f.blocks[target].params) {
+    // `index_of` stores a parameter position as a `u32` below `NONE`: the parameters fit.
+    if fx.f.blocks[target].params.len() != args.len()
+        || fx.f.blocks[target].params.len() >= NONE as usize
+        || !nodup(&fx.f.blocks[target].params)
+    {
         return Err(11);
     }
     // `Forall₂` typed edge: each argument has its parameter's type.
@@ -1328,7 +1446,8 @@ fn entry_body(fx: &Fx, q: usize) -> bool {
         return false;
     }
     let entry = &fx.f.blocks[0].params;
-    if !nodup(entry) {
+    // `index_of` stores a parameter position as a `u32` below `NONE`: the parameters fit.
+    if entry.len() >= NONE as usize || !nodup(entry) {
         return false;
     }
     let r0 = match fx.row(0) {
@@ -1489,6 +1608,16 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
     }
 }
 
+/// One block's rows added to the row count `n`: the new count and whether it stays a `u32` of at
+/// most `NONE` (`n` unchanged when it would not).
+fn row_step(n: u32, add: usize) -> (u32, bool) {
+    if add < (NONE - n) as usize {
+        (n + add as u32 + 1, true)
+    } else {
+        (n, false)
+    }
+}
+
 /// The certified build's verdict on function `fi` (`Ok`: the certificate proves every row).
 pub fn check_func_cert(
     prog: &LowProgram,
@@ -1504,18 +1633,52 @@ pub fn check_func_cert(
     if mf.id != f.id || f.blocks.is_empty() {
         return Err(CertReject { why: 52, row: 0 });
     }
+    // The Mach function belongs to the SSA function's module.
+    if mf.mod_atom != f.mod_atom {
+        return Err(CertReject { why: 59, row: 0 });
+    }
     let a = arch_of(target);
+    // The Mach function takes the entry block's parameters, all in argument registers.
+    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
+        return Err(CertReject { why: 64, row: 0 });
+    }
+    // The boot enters with tagged terms in the argument registers: every entry parameter is a
+    // `Term` (`MachBoot`'s lanes).
+    if !entry_params_term(f) {
+        return Err(CertReject { why: 67, row: 0 });
+    }
+    // Every export naming this function calls it with its entry block's arity (ENTRY-LINK).
+    if !export_arities_ok(prog, f) {
+        return Err(CertReject { why: 68, row: 0 });
+    }
+    // The certified build takes no literal-pool address (`LeaSym _ (Literal _)`): the image's
+    // data relocations for it are not modelled yet (ISA-DATA-RELOC).
+    if !no_literal_lea(mf) {
+        return Err(CertReject { why: 69, row: 0 });
+    }
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
     let mut n = 0u32;
     let mut b = 0;
-    while b < f.blocks.len() {
+    let mut rows_ok = true;
+    while b < f.blocks.len() && rows_ok {
         block_row.push(n);
-        n += f.blocks[b].instrs.len() as u32 + 1;
+        // The row count stays a `u32` of at most `NONE` (no wrap-around).
+        let (n2, fits) = row_step(n, f.blocks[b].instrs.len());
+        rows_ok = fits;
+        n = n2;
         b += 1;
+    }
+    if !rows_ok {
+        return Err(CertReject { why: 60, row: 0 });
     }
     if cert.rows.len() != n as usize {
         return Err(CertReject { why: 53, row: 0 });
+    }
+    // Op positions are stored as `u32` (`op_at`, the label table, `mend + 3`): the ops fit below
+    // `NONE - 3`.
+    if mf.ops.len() > (NONE as usize) - 3 {
+        return Err(CertReject { why: 58, row: 0 });
     }
     // `ProgOk.labels`: each label bound once.
     let mut label_at = alloc::vec::Vec::new();
@@ -1550,6 +1713,16 @@ pub fn check_func_cert(
         block_row,
         cert: cert.clone(),
     };
+    // `FrameFits`: a frame holds its save area and fits in 31 bits.
+    if !frame_fits(fx.frame, fx.save) {
+        return Err(CertReject { why: 57, row: 0 });
+    }
+    // The saved-CSR mask names only the target's CSRs, and none without a frame.
+    if (fx.mf.saved_csr_mask as u32) >> (fx.a.csrs.len() as u32) != 0
+        || (fx.frame == 0 && fx.mf.saved_csr_mask != 0)
+    {
+        return Err(CertReject { why: 65, row: 0 });
+    }
     if !entry_cert(&fx) {
         return Err(CertReject { why: 56, row: 0 });
     }
@@ -1559,7 +1732,347 @@ pub fn check_func_cert(
         res = check_block(&fx, prog, b);
         b += 1;
     }
+    if res.is_ok() && !frame_depth_ok(&fx) {
+        return Err(CertReject { why: 61, row: 0 });
+    }
+    if res.is_ok() && !pinned_safe_ok(&fx) {
+        return Err(CertReject { why: 62, row: 0 });
+    }
+    if res.is_ok() && !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
+        return Err(CertReject { why: 63, row: 0 });
+    }
+    if res.is_ok() && !register_class_ok(&fx) {
+        return Err(CertReject { why: 66, row: 0 });
+    }
     res
+}
+
+// ---------------------------------------------------------------------------------------------
+// Register classes on x86-64 (`EncodedX86`, `Sim/MachToIsa/X86EmitOp.lean`): the per-op emitter
+// encodes a GPR operand in 4 bits and an XMM operand as `32 + n`, `n < 16`, without checking.
+// ---------------------------------------------------------------------------------------------
+
+/// An x86-64 GPR (`r < 16`).
+fn gpr16(r: u8) -> bool {
+    r < 16
+}
+
+/// An x86-64 XMM register (`X86Fpr`: `32 <= r < 48`).
+fn xmm(r: u8) -> bool {
+    r >= 32 && r < 48
+}
+
+/// `X86Tracked`: a GPR or an XMM register.
+fn tracked(r: u8) -> bool {
+    gpr16(r) || xmm(r)
+}
+
+/// `MachIntCond`: an integer condition (not a `FloatCmp` parity condition).
+fn int_cond(c: &Cond) -> bool {
+    !matches!(c, Cond::Unord | Cond::Ord)
+}
+
+/// `floatCommutes`.
+fn float_commutes(op: &crate::mach::FloatBin) -> bool {
+    matches!(op, crate::mach::FloatBin::Add | crate::mach::FloatBin::Mul)
+}
+
+/// The register classes of one op: `EncodedX86` on the data ops (`EffectOp`), and
+/// `EncodedPatchedX86`'s GPR for `LeaSym`'s and `PrimDesc`'s destinations; other ops carry no
+/// register class here.
+fn op_class_ok(op: &MachOp) -> bool {
+    match op {
+        MachOp::MovRR { dst, src } => tracked(*dst) && tracked(*src),
+        MachOp::AluRR { dst, src, .. } => gpr16(*dst) && gpr16(*src),
+        MachOp::CmpRR { a, b } => gpr16(*a) && gpr16(*b),
+        MachOp::MulOvf { dst, src } => gpr16(*dst) && gpr16(*src),
+        MachOp::MovRI { dst, .. } => gpr16(*dst),
+        MachOp::AluRI { dst, .. } => gpr16(*dst),
+        MachOp::CmpRI { a, .. } => gpr16(*a),
+        MachOp::Shift { dst, .. } => gpr16(*dst),
+        MachOp::Bswap { dst, .. } => gpr16(*dst),
+        MachOp::RorRI { dst, .. } => gpr16(*dst),
+        MachOp::Load { dst, base, .. } => tracked(*dst) && gpr16(*base),
+        MachOp::Store { src, base, .. } => tracked(*src) && gpr16(*base),
+        MachOp::Lea { dst, base, .. } => gpr16(*dst) && gpr16(*base),
+        MachOp::FloatBin { op, dst, lhs, rhs } => {
+            xmm(*dst) && xmm(*lhs) && xmm(*rhs) && (*dst == *lhs || *dst != *rhs || float_commutes(op))
+        }
+        MachOp::FloatSqrt { dst, src } => xmm(*dst) && xmm(*src),
+        MachOp::IntToFloat { dst, src } => xmm(*dst) && gpr16(*src),
+        MachOp::FloatToInt { dst, src } => gpr16(*dst) && xmm(*src),
+        MachOp::SetCC { cond, dst } => gpr16(*dst) && int_cond(cond),
+        MachOp::LoadIdx { dst, base, index, .. } => {
+            gpr16(*dst) && gpr16(*base) && gpr16(*index) && *index != 4
+        }
+        MachOp::FloatCmp { a, b } => xmm(*a) && xmm(*b),
+        MachOp::LeaSym { dst, .. } => gpr16(*dst),
+        MachOp::PrimDesc { dst, .. } => gpr16(*dst),
+        MachOp::CallInd { reg, .. } => gpr16(*reg),
+        MachOp::TailJmpInd { reg } => gpr16(*reg),
+        _ => true,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Register classes on AArch64 (`EncodedA64`, `Sim/MachToIsa/A64EmitOp.lean`): the instruction
+// constructors keep the low 5 bits of a register number (`encode::aarch64::r`), FP registers are
+// `32 + n`, and 16 / 17 (IP0 / IP1) are the emitter's scratch registers.
+// ---------------------------------------------------------------------------------------------
+
+/// `A64Reg`: a general register the emitter does not use as scratch (`r < 31`, not 16 or 17).
+fn a64_reg(r: u8) -> bool {
+    r < 31 && r != 16 && r != 17
+}
+
+/// `A64Base`: an `A64Reg` or SP (31).
+fn a64_base(r: u8) -> bool {
+    a64_reg(r) || r == 31
+}
+
+/// `A64Fpr`: an FP register (`32 <= r < 64`).
+fn a64_fpr(r: u8) -> bool {
+    r >= 32 && r < 64
+}
+
+/// `A64Tracked`: an `A64Reg` or an FP register.
+fn a64_tracked(r: u8) -> bool {
+    a64_reg(r) || a64_fpr(r)
+}
+
+/// The register classes of one op on AArch64: `EncodedA64` on the data ops (`EffectOp`), and
+/// `EncodedPatchedA64`'s `A64Reg` for `LeaSym`'s and `PrimDesc`'s destinations (`adrp`/`add` and
+/// `movz`/`movk` keep the low 5 bits); other ops carry no register class here.
+fn op_class_ok_a64(op: &MachOp) -> bool {
+    match op {
+        MachOp::MovRR { dst, src } => a64_tracked(*dst) && a64_tracked(*src),
+        MachOp::MovRI { dst, .. } => a64_reg(*dst),
+        MachOp::Load { dst, base, .. } => a64_tracked(*dst) && a64_base(*base),
+        MachOp::Store { src, base, .. } => a64_tracked(*src) && a64_base(*base),
+        MachOp::Lea { dst, base, .. } => a64_base(*dst) && a64_base(*base),
+        MachOp::AluRR { dst, src, .. } => a64_reg(*dst) && a64_reg(*src),
+        MachOp::MulOvf { dst, src } => a64_reg(*dst) && a64_reg(*src),
+        MachOp::AluRI { dst, .. } => a64_reg(*dst),
+        MachOp::Shift { dst, .. } => a64_reg(*dst),
+        MachOp::Bswap { dst, .. } => a64_reg(*dst),
+        MachOp::RorRI { dst, .. } => a64_reg(*dst),
+        MachOp::CmpRR { a, b } => a64_reg(*a) && a64_reg(*b),
+        MachOp::CmpRI { a, .. } => a64_reg(*a),
+        MachOp::FloatBin { dst, lhs, rhs, .. } => a64_fpr(*dst) && a64_fpr(*lhs) && a64_fpr(*rhs),
+        MachOp::FloatSqrt { dst, src } => a64_fpr(*dst) && a64_fpr(*src),
+        MachOp::IntToFloat { dst, src } => a64_fpr(*dst) && a64_reg(*src),
+        MachOp::FloatToInt { dst, src } => a64_reg(*dst) && a64_fpr(*src),
+        MachOp::SetCC { cond, dst } => a64_reg(*dst) && int_cond(cond),
+        MachOp::LoadIdx { dst, base, index, .. } => {
+            a64_reg(*dst) && a64_base(*base) && a64_reg(*index)
+        }
+        MachOp::FloatCmp { a, b } => a64_fpr(*a) && a64_fpr(*b),
+        MachOp::LeaSym { dst, .. } => a64_reg(*dst),
+        MachOp::PrimDesc { dst, .. } => a64_reg(*dst),
+        _ => true,
+    }
+}
+
+/// Every op's register classes: AArch64's when the target has a link register (`lr`), else
+/// x86-64's.
+fn register_class_ok(fx: &Fx) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let here = if fx.a.lr {
+            op_class_ok_a64(&fx.mf.ops[k])
+        } else {
+            op_class_ok(&fx.mf.ops[k])
+        };
+        if !here {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// The register a local op (`MachStep`) writes, from its operands (`NO_REG`: none). `DivRem`
+/// and `FloatNeg` also write registers of the target's configuration (`divCfg`, the `FloatNeg`
+/// scratch), not of the op: `pinned_safe_ok` refuses them.
+fn local_dst(op: &MachOp) -> u8 {
+    match op {
+        MachOp::MovRR { dst, .. }
+        | MachOp::MovRI { dst, .. }
+        | MachOp::Load { dst, .. }
+        | MachOp::Lea { dst, .. }
+        | MachOp::AluRR { dst, .. }
+        | MachOp::AluRI { dst, .. }
+        | MachOp::MulOvf { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::SetCC { dst, .. }
+        | MachOp::LeaSym { dst, .. }
+        | MachOp::PrimDesc { dst, .. }
+        | MachOp::LoadIdx { dst, .. }
+        | MachOp::Bswap { dst, .. }
+        | MachOp::RorRI { dst, .. }
+        | MachOp::FloatBin { dst, .. }
+        | MachOp::FloatSqrt { dst, .. }
+        | MachOp::IntToFloat { dst, .. }
+        | MachOp::FloatToInt { dst, .. } => *dst,
+        _ => NO_REG,
+    }
+}
+
+/// `PINNED-SAFE`: no local op writes a pinned register (SP, `ctx`, the heap top, the
+/// return-address register: `pinned`), and none writes a configuration register.
+fn pinned_safe_ok(fx: &Fx) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let d = local_dst(&fx.mf.ops[k]);
+        let cfg = writes_config(&fx.mf.ops[k]);
+        if cfg || (d != NO_REG && pinned(&fx.a, d)) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// `matches!(op, Label(_))`.
+fn is_label(op: &MachOp) -> bool {
+    matches!(op, MachOp::Label(_))
+}
+
+/// `DivRem` / `FloatNeg`: they write configuration registers.
+fn writes_config(op: &MachOp) -> bool {
+    matches!(op, MachOp::DivRem { .. } | MachOp::FloatNeg { .. })
+}
+
+/// The label a `Jmp` / `Jcc` jumps to (`NONE`: another op).
+fn jump_label(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Jmp { label } => *label,
+        MachOp::Jcc { label, .. } => *label,
+        _ => NONE,
+    }
+}
+
+/// Every `Jmp` / `Jcc` lands at another address than its own: a backward target `Label` at `j`
+/// has a non-`Label` op between it and the jump (`Label` is the only zero-byte op), so
+/// `nl[k] > nl[j + 1]` with `nl[i]` the non-`Label` ops before `i`.
+fn jump_distance_ok(ops: &[MachOp], label_at: &[u32]) -> bool {
+    let mut nl: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+    nl.push(0);
+    let mut k = 0;
+    let mut c = 0u32;
+    while k < ops.len() {
+        if !is_label(&ops[k]) {
+            c += 1;
+        }
+        nl.push(c);
+        k += 1;
+    }
+    let mut k = 0;
+    let mut ok = true;
+    while k < ops.len() {
+        let l = jump_label(&ops[k]);
+        if l != NONE && (l as usize) < label_at.len() {
+            let j = label_at[l as usize];
+            if j != NONE && (j as usize) < k && nl[k] <= nl[j as usize + 1] {
+                ok = false;
+            }
+        }
+        k += 1;
+    }
+    ok
+}
+
+// ---------------------------------------------------------------------------------------------
+// `FRAME-DEPTH` (`Top/NativeFrameDepth.lean`): the checker computes the frame-depth table by a
+// fixed formula (`depth`) and checks the table's local conditions at every op.
+// ---------------------------------------------------------------------------------------------
+
+/// `DepthKeeping op`: the function goes on at the next op with the same frame depth.
+fn depth_keeping(op: &MachOp) -> bool {
+    !matches!(
+        op,
+        MachOp::FrameEnter { .. }
+            | MachOp::FrameExit { .. }
+            | MachOp::Ret
+            | MachOp::Trap
+            | MachOp::Jmp { .. }
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+    )
+}
+
+/// The first `FrameEnter` (`NONE`: none).
+fn first_frame_enter(ops: &[MachOp]) -> u32 {
+    let mut k = 0;
+    let mut q = NONE;
+    while k < ops.len() {
+        if q == NONE && matches!(ops[k], MachOp::FrameEnter { .. }) {
+            q = k as u32;
+        }
+        k += 1;
+    }
+    q
+}
+
+/// The stack check's `cold_grow` label (op 3 `Jcc Ult -> cold_grow`; `NONE`: none).
+fn grow_label(fx: &Fx) -> u32 {
+    match fx.op(3) {
+        Some(MachOp::Jcc { cond: Cond::Ult, label }) => fx.label_pos(label),
+        _ => NONE,
+    }
+}
+
+/// The frame depth at op `k`: up iff the frame is nonzero, `k` is past the first `FrameEnter`
+/// (`q`), outside `cold_grow` (`kc..kc+3`), and not right after a `FrameExit`.
+fn depth(fx: &Fx, q: u32, kc: u32, k: usize) -> bool {
+    let after_exit = k > 0 && matches!(fx.op(k - 1), Some(MachOp::FrameExit { .. }));
+    let in_grow = kc != NONE && k >= kc as usize && k < kc as usize + 3;
+    fx.frame != 0 && q != NONE && k > q as usize && !in_grow && !after_exit
+}
+
+/// `a == b` (a function, so the extraction types the comparison as a `Bool`).
+fn same(a: bool, b: bool) -> bool {
+    a == b
+}
+
+/// The conditions on op `op` itself (`frame` the function's frame, `d` / `d1` the depth at it
+/// and after it).
+fn depth_here(op: &MachOp, frame: u64, d: bool, d1: bool) -> bool {
+    match op {
+        MachOp::FrameEnter { frame: f } => *f as u64 == frame && !d && d1,
+        MachOp::FrameExit { frame: f } => *f as u64 == frame && d && !d1,
+        MachOp::Ret => !d,
+        MachOp::TailJmpFunc { .. } => !d,
+        MachOp::TailJmpInd { .. } => !d,
+        MachOp::CallFunc { .. } => d,
+        MachOp::CallInd { .. } => d,
+        _ => true,
+    }
+}
+
+/// The local conditions of `FrameDepth` at every op, for `depth`; every `FrameEnter` /
+/// `FrameExit` carries the function's frame (`FrameOk`).
+fn frame_depth_ok(fx: &Fx) -> bool {
+    let q = first_frame_enter(&fx.mf.ops);
+    let kc = grow_label(fx);
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let d = depth(fx, q, kc, k);
+        let d1 = depth(fx, q, kc, k + 1);
+        let here = depth_here(&fx.mf.ops[k], fx.frame, d, d1);
+        let keep = !depth_keeping(&fx.mf.ops[k]) || same(d1, d);
+        let l = jump_label(&fx.mf.ops[k]);
+        let j = if l == NONE { NONE } else { fx.label_pos(l) };
+        let target = j == NONE || same(depth(fx, q, kc, j as usize), d);
+        if !(here && keep && target) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// The rows of block `b`, in order; the first rejected row.
@@ -1585,5 +2098,124 @@ fn check_block(fx: &Fx, prog: &LowProgram, b: usize) -> Result<(), CertReject> {
         Err(CertReject { why: why_out, row: row_out })
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::{frame_fits, slot_in_frame};
+
+    /// A frame smaller than its save area, or of 2^31 bytes or more, is refused.
+    #[test]
+    fn frame_fits_save_area_and_31_bits() {
+        assert!(frame_fits(0, 16));
+        assert!(frame_fits(16, 16));
+        assert!(!frame_fits(8, 16));
+        assert!(!frame_fits(1u64 << 31, 0));
+        assert!(frame_fits((1u64 << 31) - 16, 8));
+    }
+
+    /// A negative slot offset is out of the frame: `(-8i32) as u64 + 8 + save` wraps to `save`,
+    /// which the unguarded sum accepted.
+    #[test]
+    fn negative_slot_is_out_of_frame() {
+        let o = (-8i32) as u64;
+        assert!(!slot_in_frame(64, 16, o));
+        assert!(o.wrapping_add(8).wrapping_add(16) <= 64, "the unguarded sum would accept it");
+        assert!(slot_in_frame(64, 16, 40));
+        assert!(!slot_in_frame(64, 16, 48));
+    }
+}
+
+#[cfg(test)]
+mod csr_root_tests {
+    use super::{arch_of, call_safe, Fx, FuncCert, Src};
+    use crate::abi::{GcLocKind, GcRootKind, StackMapRoot};
+    use crate::mach::{PhysMachFunction, RegAllocSource};
+    use crate::ssa::{CallConv, FuncId, SsaFunction, ValType};
+    use crate::witness::FuncRegAllocWitness;
+    use crate::Target;
+    use alloc::vec;
+    use alloc::vec::Vec;
+
+    /// A function whose value 0 has type `ty`; only `a` and `f.val_types` matter to `call_safe`.
+    fn fx(t: Target, ty: ValType) -> Fx {
+        Fx {
+            a: arch_of(t),
+            f: SsaFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 0,
+                conv: CallConv::Boxed,
+                param_types: Vec::new(),
+                ret_types: Vec::new(),
+                blocks: Vec::new(),
+                val_types: vec![ty],
+            },
+            mf: PhysMachFunction {
+                id: FuncId(0),
+                mod_atom: 0,
+                fun_atom: 0,
+                arity: 0,
+                nparams: 0,
+                nrets: 1,
+                frame_size: 0,
+                saved_csr_mask: 0,
+                num_labels: 0,
+                ops: Vec::new(),
+                jump_tables: Vec::new(),
+                safepoints: Vec::new(),
+                regalloc: FuncRegAllocWitness { func: FuncId(0), frame_size: 0, assignments: Vec::new() },
+                regalloc_source: RegAllocSource::Baseline,
+                prims: Vec::new(),
+            },
+            frame: 0,
+            save: 0,
+            label_at: Vec::new(),
+            block_row: Vec::new(),
+            cert: FuncCert { rows: Vec::new() },
+        }
+    }
+
+    fn reg_root(idx: i16) -> StackMapRoot {
+        StackMapRoot { loc_kind: GcLocKind::PhysReg, root_kind: GcRootKind::TaggedTerm, reg_or_slot: idx }
+    }
+
+    /// (CSR register, its index in the CSR list) on each target.
+    const CASES: [(Target, u8, i16); 3] =
+        [(Target::LinuxX86_64, 5, 1), (Target::LinuxAArch64, 21, 2), (Target::MacOSAArch64, 25, 6)];
+
+    /// A `PhysReg` root names the CSR by its index (`mach.rs` `csr_index`, beamrt `csr_locs[idx]`):
+    /// a term in CSR `r` is safe across a call when the row has the root `csr_index(r)`, and not
+    /// with a root numbered `r` itself.
+    #[test]
+    fn term_in_csr_needs_its_index_root() {
+        for (t, r, i) in CASES {
+            let f = fx(t, ValType::Term);
+            assert!(call_safe(&f, &[reg_root(i)], 0, Src::Reg(r)), "{t:?}");
+            assert!(!call_safe(&f, &[reg_root(r as i16)], 0, Src::Reg(r)), "{t:?}");
+            assert!(!call_safe(&f, &[], 0, Src::Reg(r)), "{t:?}");
+        }
+    }
+
+    /// A raw value in CSR `r` whose row has the root `csr_index(r)` is refused: the GC would
+    /// relocate it as a term.
+    #[test]
+    fn raw_in_csr_with_its_index_root_is_refused() {
+        for (t, r, i) in CASES {
+            let f = fx(t, ValType::I64);
+            assert!(!call_safe(&f, &[reg_root(i)], 0, Src::Reg(r)), "{t:?}");
+            assert!(call_safe(&f, &[], 0, Src::Reg(r)), "{t:?}");
+        }
+    }
+
+    /// A register outside the CSR list is refused, root or not.
+    #[test]
+    fn non_csr_register_is_refused() {
+        let f = fx(Target::LinuxX86_64, ValType::Term);
+        assert!(!call_safe(&f, &[reg_root(0)], 0, Src::Reg(0)));
+        let f = fx(Target::LinuxX86_64, ValType::I64);
+        assert!(!call_safe(&f, &[], 0, Src::Reg(0)));
     }
 }

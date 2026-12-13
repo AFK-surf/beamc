@@ -33,7 +33,7 @@ evaluation is by `decide` / `rfl` (`native_decide` is banned by `audit.sh`).
   constant and the builtin tail call each step, whatever the builtin returns.)
 
 The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `ProcessCtx` layout (`abi.rs:95-125`, cited per field),
-`xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8`).
+`xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8 − 16`).
 **Read from the run** (definitions over `stF0`, no transcription): `prog0.funcs`
 (`[mf0.ops]`), `frameSize` / `savedCsrMask` / `modAtom` (`mf0`'s fields), `stackRoots`
 (`rootsAt mf0`: the roots of the safepoint each `CallFunc` / `CallRt` names), `retAddr`
@@ -202,6 +202,7 @@ def prog0 : Prog where
   modAtom _ := mf0.mod_atom.val
   bifOfKey _ := none
   atomName n := atomTable.getD n ""
+  nparams _ := 0
 
 /-- The packed MFA `erlang:get_module_info/1` the moves load (atoms 25, 34, arity 1). -/
 def packed0 : BitVec 64 := (4297195545#u64).bv
@@ -319,11 +320,8 @@ theorem frameFits0 : prog0.FrameFits Arch.x86 := by
   · left
     simp [prog0, h]
 
-theorem bifOnly0 : F0ApplyBifOnly prog0 exportOf0 := fun _ _ _ _ => rfl
 
 theorem abiOk0 : AbiOk abi0 := abiOk_real
-
-theorem erased0 : ExitStacktraceErased abi0 := fun _ _ _ _ h => h
 
 theorem traces0 : TraceReprTotal abi0 := fun _ _ _ => ⟨.nil, rfl⟩
 
@@ -550,7 +548,6 @@ theorem hopOk0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
   certWf := certWf0
   rows := rows0
   entries := entries0
-  bifOnly := bifOnly0
   xretNe := by decide
 
 end World
@@ -639,24 +636,32 @@ theorem sep0 : Separated Arch.x86 abi0 s0 := by
     have : (sp0 + 8).toNat = 4296015872 := by decide
     omega
 
+/-- The boot state has no heap outside the young generation and `prog0` no constant area, so the
+old words are in memory and separated vacuously. -/
+theorem off0 : OffInMem prog0 s0 ∧ OffSeparated abi0 prog0 s0 :=
+  ⟨fun _ _ h => by simp [s0, proc0, prog0] at h, fun _ h => by simp [s0, proc0, prog0] at h⟩
+
+/-- The boot state has no off-heap binaries, so they are in memory and separated vacuously. -/
+theorem bins0 : BinsInMem s0 ∧ BinsSeparated abi0 s0 :=
+  ⟨fun _ _ h => by simp [s0, proc0] at h, fun _ _ h => by simp [s0, proc0] at h⟩
+
 /-- **A boot state** of `module_info/0` with no arguments: `MachEv.Init` and the boot facts. -/
 theorem init0 :
     Init Arch.x86 abi0 prog0 0 s0 ∧ BootOk Arch.x86 abi0 prog0 s0 fc0 process0 [] ∧
       cert0.funcs s0.func = some fc0 := by
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, by decide, by decide, by decide, by decide,
-    ?_, ?_, sep0⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
+    ?_, ?_, sep0, off0.1, off0.2, bins0.1, bins0.2⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
     List.Forall₂.nil⟩, rfl⟩
   · show mem0.read64 sp0 = 7
     exact read_ra
-  · show 0x100000000 + 18560 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
+  · show 0x100000000 + 18544 + 16 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
     rw [read_lim]; decide
   · show (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat ≤ sp0.toNat
     rw [read_lim]; decide
   · simp [operand, FullSsa.Operand.read] at h
 
 
-/-- **The hop for `module_info/0`**: with B3's three premises, `ExitStacktraceErased`
-(temporary) and the source's safety, `f0_hop` gives the simulation from the boot state `s0`. -/
+/-- **The hop for `module_info/0`**: with B3's three premises and the source's safety, `f0_hop` gives the simulation from the boot state `s0`. -/
 theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
     (safe : SafeFrom (FullSsa.step runtime code0)
@@ -664,10 +669,10 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
-        (stepEnds (resumeStep (FullSsa.step runtime code0))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop (hopOk0 hv functional notNonValue) erased0 init0.1 init0.2.2 init0.2.1 safe
+  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 safe
 
 
 /-! ## The source is safe from its entry -/
@@ -760,14 +765,13 @@ theorem safe0 (runtime : Runtime Unit) :
           rw [resumeStep_done hd] at first4
           cases first4
 
-/-- **The hop for `module_info/0`, safety discharged**: only B3's three premises and
-`ExitStacktraceErased` (temporary) remain. -/
+/-- **The hop for `module_info/0`, safety discharged**: only B3's three premises remain. -/
 theorem f0_hop_module_info0_safe (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
-        (stepEnds (resumeStep (FullSsa.step runtime code0))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
   f0_hop_module_info0 hv functional notNonValue runtime (safe0 runtime)
@@ -780,7 +784,7 @@ theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullR
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
-        (stepEnds (resumeStep (FullSsa.step runtime code0))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       (∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m) ∧
       ∀ {m s owed}, hop.related m s owed →
@@ -789,7 +793,7 @@ theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullR
         ¬ MidStop Arch.x86 abi0 prog0 (tbl0 Unit) m →
         ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code0)) s n trace s' ∧
           FullSsa.step runtime code0 s' = .stuck :=
-  f0_hop_live (hopOk0 hv functional notNonValue) erased0 traces0 (frameEnterTotal_x86 frameFits0)
+  f0_hop_live (hopOk0 hv functional notNonValue) traces0 (frameEnterTotal_x86 frameFits0)
     init0.1 init0.2.2 init0.2.1 (safe0 runtime)
 
 end BeamcProofs.Sim.F0.Witness

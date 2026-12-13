@@ -2,8 +2,11 @@
 //! call resolution and export table.
 
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
-use super::bifs::{is_direct_fast_bif, is_otp_bif};
-use super::{lift, verify, FuncId, LitNode, SsaFunction, SsaProgram, SsaRecordDef};
+use super::bifs::resolves_to_bif;
+use super::{
+    lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
+    ValType,
+};
 use crate::abi_names::is_closed_world_override;
 use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
@@ -747,6 +750,7 @@ fn register_function(
 ) -> Result<(), CompileError> {
     let (fun_local, arity) = func_info_operands(m, info_idx)?;
     check_function_end(m, end)?;
+    check_function_count(m, tab.funcs.len())?;
     let fid = tab.funcs.len() as u32;
     let entry_label = label_num(&m.code[info_idx + 1].args[0]);
     label_func[entry_label as usize] = fid;
@@ -883,6 +887,25 @@ fn export_rows(
     exports
 }
 
+/// The program's exports: `rows` without the names calls resolve BIF first (`resolves_to_bif`:
+/// OTP's BIFs and the direct-BIF overrides of OTP library wrappers). OTP's loader replaces a
+/// module's stub for an OTP BIF name (`erlang:get_module_info/1,2`, ...) with the BIF, and calls
+/// resolve these names BIF first (`resolve_import`, beamrt's `lookup_target_miss`), so the stub is
+/// never a call target. beamrt still lists these names in `module_info(exports)`
+/// (`beamrt::program::module_exports`).
+fn visible_exports(names: &[String], rows: &[(u32, u32, u32, FuncId)]) -> Vec<(u32, u32, u32, FuncId)> {
+    let mut out = Vec::with_capacity(rows.len());
+    let mut e = 0;
+    while e < rows.len() {
+        let (m, f, a, id) = rows[e];
+        if !resolves_to_bif(&names[m as usize], &names[f as usize], a) {
+            out.push((m, f, a, id));
+        }
+        e += 1;
+    }
+    out
+}
+
 /// Export and `on_load` tables around the lifted functions.
 fn program_tables(
     prog: &BeamProgram,
@@ -893,7 +916,7 @@ fn program_tables(
     fun_keys: &[(u64, u32)],
     records: Vec<SsaRecordDef>,
 ) -> Result<SsaProgram, CompileError> {
-    let exports = export_rows(&ctx.funcs, &ctx.mods, exports_in_order);
+    let exports = visible_exports(&ctx.atoms.names, &export_rows(&ctx.funcs, &ctx.mods, exports_in_order));
     let on_load = collect_on_load(prog, &ctx.mods, fun_keys)?;
     Ok(assemble_program(
         ctx.atoms.names.clone(),
@@ -930,6 +953,410 @@ fn assemble_program(
         records,
     }
 }
+
+// ---- The narrow certified build (fail-closed allowlist) ----
+
+/// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
+/// `func_info` 2, `int_code_end` 3, `return` 19, `move` 64, `call_ext_only` 78, `line` 153
+/// (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
+/// lift hop is proved.
+pub const CERTIFIED_OPCODES: [u16; 7] = [1, 2, 3, 19, 64, 78, 153];
+
+fn opcode_allowed(op: u16) -> bool {
+    let mut found = false;
+    let mut k = 0;
+    while k < CERTIFIED_OPCODES.len() {
+        if CERTIFIED_OPCODES[k] == op {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// A `move` source of the narrow fragment (`LiftF0Emit.F0Src`): an x register, an atom, `[]`, or
+/// an integer that fits a small.
+fn narrow_src(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil => true,
+        BeamArg::LiteralInt(v) => small_fits(*v),
+        _ => false,
+    }
+}
+
+/// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer or an
+/// x register. No y or float register and no list, so `compute_layout` counts only x registers.
+fn narrow_arg(a: &BeamArg) -> bool {
+    matches!(
+        a,
+        BeamArg::Unsigned(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralInt(_) | BeamArg::XReg(_)
+    )
+}
+
+fn narrow_args(args: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < args.len() {
+        if !narrow_arg(&args[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// One instruction of the narrow fragment: an allowed opcode, narrow operands, and a `move` from a
+/// narrow source into an x register (`MOVE-DST-PLAIN`, narrowed to x: the fragment has no frame, so a y
+/// destination would make `compute_layout` count y registers, `F0NoY`).
+fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
+    if !opcode_allowed(ins.opcode) || !narrow_args(&ins.args) {
+        false
+    } else if ins.opcode == 78 {
+        // `call_ext_only Arity Import`: the arity is inside the X bank (`CALL-ARITY-BELOW`;
+        // `validate` already bounds call arities by 255, restated here for the narrow scope).
+        ins.args.len() == 2
+            && match &ins.args[0] {
+                BeamArg::Unsigned(n) => *n <= 255,
+                _ => true,
+            }
+    } else if ins.opcode == 64 {
+        ins.args.len() == 2
+            && narrow_src(&ins.args[0])
+            && matches!(ins.args[1], BeamArg::XReg(_))
+    } else {
+        true
+    }
+}
+
+/// An opcode that ends a block without falling through: `func_info` (2), `return` (19) or
+/// `call_ext_only` (78).
+fn closes_block(op: u16) -> bool {
+    op == 2 || op == 19 || op == 78
+}
+
+/// `NO-FALLTHROUGH`: the instruction before every label and before `int_code_end` closes its
+/// block. A function ends at a label or at `int_code_end` (`check_function_end`), so the last
+/// instruction of every function and the one before every label inside it closes its block: the
+/// narrow fragment never falls into a label.
+fn falls_through(code: &[crate::beam::BeamInstr]) -> bool {
+    let mut bad = false;
+    let mut k = 0;
+    while !bad && k + 1 < code.len() {
+        let next = code[k + 1].opcode;
+        if (next == OP_LABEL || next == OP_INT_CODE_END) && !closes_block(code[k].opcode) {
+            bad = true;
+        }
+        k += 1;
+    }
+    bad
+}
+
+/// Index of the first module with a literal table, an instruction outside the narrow fragment or a
+/// fallthrough into a label (`len` if none).
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
+fn first_wide_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while i < prog.modules.len() {
+        // No literal table: an F0 `move` reads no literal, and an empty table makes every
+        // literal of the module convert (`DECODE-LIT-TOTAL` on the narrow scope).
+        if prog.modules[i].literals.len() != 0 {
+            bad = i;
+        }
+        // A label table entry stores a block index as `u32` (`ENTRY-LIFT-F0` width): at most
+        // `u32::MAX` instructions, so at most that many blocks.
+        if prog.modules[i].code.len() > u32::MAX as usize {
+            bad = i;
+        }
+        let code = &prog.modules[i].code;
+        let mut j = 0;
+        while bad == prog.modules.len() && j < code.len() {
+            if narrow_instr(&code[j]) {
+                j += 1;
+            } else {
+                bad = i;
+                j = code.len();
+            }
+        }
+        if bad == prog.modules.len() && falls_through(code) {
+            bad = i;
+        }
+        if bad < prog.modules.len() {
+            i = prog.modules.len();
+        } else {
+            i += 1;
+        }
+    }
+    bad
+}
+
+/// `erlang:'!'/2` called through the builtin path with an exception edge: a `send` inside an
+/// active try handler (`RECV-SEND-CAUGHT`; the lifter emits `SsaInstr::Send` outside handlers).
+fn caught_send(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, caught: bool) -> bool {
+    caught
+        && (mod_atom as usize) < lifted.atom_table.len()
+        && (fun_atom as usize) < lifted.atom_table.len()
+        && lifted.atom_table[mod_atom as usize] == "erlang"
+        && lifted.atom_table[fun_atom as usize] == "!"
+}
+
+/// `erlang:apply/2` or `erlang:apply/3` as a builtin tail call (`IMPORT-NO-APPLY-BIF`): the lifter
+/// resolves it to `Callee::Bif` (`is_otp_bif`), but the runtime expands `apply` itself rather than
+/// through its builtin table, so the narrow build's import facts do not cover it.
+fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) -> bool {
+    (arity == 2 || arity == 3)
+        && (mod_atom as usize) < lifted.atom_table.len()
+        && (fun_atom as usize) < lifted.atom_table.len()
+        && lifted.atom_table[mod_atom as usize] == "erlang"
+        && lifted.atom_table[fun_atom as usize] == "apply"
+}
+
+/// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
+/// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
+/// direct or fallback-`apply` tail call.
+fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
+    match ins {
+        SsaInstr::CallApply { .. } => true,
+        SsaInstr::ConstSmall { dst, .. } => {
+            let d = dst.0 as usize;
+            if d < val_types.len() {
+                !matches!(val_types[d], ValType::Term)
+            } else {
+                true
+            }
+        }
+        SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
+            caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
+        }
+        _ => false,
+    }
+}
+
+fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock) -> bool {
+    let mut bad = match &b.term {
+        SsaTerm::TailCallApply { .. } | SsaTerm::TailCallDirect { .. } => true,
+        SsaTerm::TailCallBif {
+            mod_atom,
+            fun_atom,
+            args,
+        } => apply_bif(lifted, *mod_atom, *fun_atom, args.len()),
+        _ => false,
+    };
+    let mut k = 0;
+    while !bad && k < b.instrs.len() {
+        bad = refused_instr(lifted, val_types, &b.instrs[k]);
+        k += 1;
+    }
+    bad
+}
+
+/// Index of the first function with a refused call (`len` if none).
+fn first_refused_function(lifted: &SsaProgram) -> usize {
+    let mut bad = lifted.functions.len();
+    let mut f = 0;
+    while f < lifted.functions.len() {
+        let blocks = &lifted.functions[f].blocks;
+        let val_types = &lifted.functions[f].val_types;
+        let mut found = false;
+        let mut b = 0;
+        while !found && b < blocks.len() {
+            found = refused_block(lifted, val_types, &blocks[b]);
+            b += 1;
+        }
+        if found {
+            bad = f;
+            f = lifted.functions.len();
+        } else {
+            f += 1;
+        }
+    }
+    bad
+}
+
+/// One function range of `build_module` (`start`, `info_idx`, `end`) in the shape
+/// `LiftF0Rows.F0Function` names (`F0-FUNCTION`): the leading label strictly before `func_info`
+/// and no other label up to it, the entry label right after `func_info` and strictly inside the
+/// range, no other `func_info` in the range, and `end + 2` inside `u32`.
+fn range_ok(m: &BeamModule, start: usize, info_idx: usize, end: usize) -> bool {
+    if start >= info_idx
+        || info_idx + 1 >= end
+        || end >= (u32::MAX - 1) as usize
+        || m.code[info_idx + 1].opcode != OP_LABEL
+    {
+        false
+    } else {
+        let mut ok = true;
+        let mut k = start;
+        while ok && k < end {
+            let op = m.code[k].opcode;
+            if op == OP_FUNC_INFO && k != info_idx {
+                ok = false;
+            }
+            if op == OP_LABEL && start < k && k <= info_idx {
+                ok = false;
+            }
+            k += 1;
+        }
+        ok
+    }
+}
+
+/// Every function range of the module, cut from `scan_functions` as `build_module` cuts it
+/// (`module_functions`: `end` is the next row's start, or `code.len() - 1`; change both together),
+/// passes `range_ok`. `validate` and the back-scan give this on every module they accept; the
+/// narrow build restates it so its proof reads `F0Function` off one check.
+fn function_ranges_ok(m: &BeamModule) -> bool {
+    match scan_functions(m) {
+        Err(_) => false,
+        Ok(fns) => {
+            let mut ok = true;
+            let mut f = 0;
+            while ok && f < fns.len() {
+                let (start, info_idx) = fns[f];
+                let end = if f + 1 < fns.len() {
+                    fns[f + 1].0
+                } else {
+                    m.code.len() - 1
+                };
+                ok = range_ok(m, start, info_idx, end);
+                f += 1;
+            }
+            ok
+        }
+    }
+}
+
+/// A module named `erlang` (its module atom, `atoms[0]`): the narrow build leaves a program's own
+/// `erlang` module out, since its exports would shadow builtins the runtime expands itself
+/// (`erlang:apply/2,3`).
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
+fn erlang_module(m: &BeamModule) -> bool {
+    m.atoms.len() > 0 && m.atoms[0] == "erlang"
+}
+
+/// A module exporting a closed-world override name (`is_closed_world_override` on its module atom,
+/// the export's function atom and arity), or an export whose function atom is out of range: the
+/// narrow build leaves such exports out, since the runtime expands those names itself.
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
+fn exports_override(m: &BeamModule) -> bool {
+    let mut found = false;
+    let mut e = 0;
+    while !found && e < m.exports.len() {
+        let f = m.exports[e].fun_atom as usize;
+        if m.atoms.len() == 0
+            || f >= m.atoms.len()
+            || is_closed_world_override(&m.atoms[0], &m.atoms[f], m.exports[e].arity)
+        {
+            found = true;
+        }
+        e += 1;
+    }
+    found
+}
+
+/// Index of the first module with a function range outside `range_ok`, named `erlang`, or
+/// exporting a closed-world override (`len` if none).
+fn first_unranged_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while bad == prog.modules.len() && i < prog.modules.len() {
+        if !function_ranges_ok(&prog.modules[i])
+            || erlang_module(&prog.modules[i])
+            || exports_override(&prog.modules[i])
+        {
+            bad = i;
+        }
+        i += 1;
+    }
+    bad
+}
+
+/// Is `atoms[i]` equal to an earlier entry of `atoms`?
+fn atom_repeats_before(atoms: &[String], i: usize) -> bool {
+    let mut found = false;
+    let mut j = 0;
+    while !found && j < i {
+        if atoms[j].as_str() == atoms[i].as_str() {
+            found = true;
+        }
+        j += 1;
+    }
+    found
+}
+
+/// Does module `m` name some atom twice in its atom table? The OTP 29 loader accepts it; the
+/// reference front end's fragment (`Fragment.InFragment.atomsUnique`, `U1`) does not, so the
+/// narrow build leaves such modules out (erlc never writes one).
+fn atoms_repeat(m: &BeamModule) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while !found && i < m.atoms.len() {
+        if atom_repeats_before(&m.atoms, i) {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Index of the first module whose atom table repeats a name (`len` if none).
+fn first_repeated_atoms_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while bad == prog.modules.len() && i < prog.modules.len() {
+        if atoms_repeat(&prog.modules[i]) {
+            bad = i;
+        }
+        i += 1;
+    }
+    bad
+}
+
+/// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
+/// lifting; it checks only when `certified`):
+/// - every module has an empty literal table, and every instruction of it is in the narrow
+///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register), and no
+///   label or `int_code_end` is reached by falling through (`NO-FALLTHROUGH`, `falls_through`);
+/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
+///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
+/// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
+/// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
+/// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
+/// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
+///   module exports a closed-world override name;
+/// - no module's atom table names an atom twice (`U1`).
+pub fn check_narrow(
+    prog: &BeamProgram,
+    lifted: &SsaProgram,
+    certified: bool,
+) -> Result<(), CompileError> {
+    if !certified {
+        return Ok(());
+    }
+    // A function row names its module by `mi as u32` (`register_function`): the narrow build
+    // keeps module indices inside `u32` so the row names its own module.
+    if prog.modules.len() > u32::MAX as usize {
+        return Err(lerr("more than u32::MAX modules in the certified build"));
+    }
+    let m = first_wide_module(prog);
+    if m < prog.modules.len() {
+        return Err(lerr("instruction outside the certified build's allowlist, or a fallthrough into a label"));
+    }
+    let r = first_unranged_module(prog);
+    if r < prog.modules.len() {
+        return Err(lerr("function range, erlang module or override export outside the certified build's shape"));
+    }
+    let a = first_repeated_atoms_module(prog);
+    if a < prog.modules.len() {
+        return Err(lerr("repeated atom name in a module's atom table in the certified build"));
+    }
+    let f = first_refused_function(lifted);
+    if f < lifted.functions.len() {
+        return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+    }
+    Ok(())
+}
+
 
 /// The sequential reference lifter: every function lifted in order against the pool grown
 /// by the functions before it.
@@ -1131,6 +1558,15 @@ fn check_function_end(m: &BeamModule, end: usize) -> Result<(), CompileError> {
     Ok(())
 }
 
+/// The new function's id `count as u32` must not wrap and must differ from the `NONE`
+/// sentinel `label_func` uses for "no function": at most `u32::MAX` functions, ids below `NONE`.
+fn check_function_count(m: &BeamModule, count: usize) -> Result<(), CompileError> {
+    if count >= NONE as usize {
+        return Err(lerr_at("too many functions for u32 ids", &m.name, count as u64));
+    }
+    Ok(())
+}
+
 fn export_function(m: &BeamModule, label_func: &[u32], label: u32) -> Result<u32, CompileError> {
     let fid = label_func[label as usize];
     if fid == NONE {
@@ -1155,7 +1591,7 @@ fn resolve_import(
     let fg = mc.atom_map[im.fun_atom as usize];
     let module = &m.atoms[im.mod_atom as usize];
     let function = &m.atoms[im.fun_atom as usize];
-    if is_otp_bif(module, function, im.arity) || is_direct_fast_bif(module, function, im.arity) {
+    if resolves_to_bif(module, function, im.arity) {
         return Ok(Callee::Bif {
             mod_atom: mg,
             fun_atom: fg,

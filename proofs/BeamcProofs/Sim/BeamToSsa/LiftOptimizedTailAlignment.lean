@@ -20,6 +20,9 @@ open LiftOptimizedEcho.Fixture (vec echoRawBlocks echoRawBefore echoRawReturn ec
 open LiftOptimizedEcho.Fixture.TailCall
 open LiftOptimizedTailStage
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedTailAlignment (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 def target (names : alloc.vec.Vec String) : LiftSsaExt.Program := .reference (before names)
 
 theorem compacted_quiet_steps (atoms : alloc.vec.Vec String) :
@@ -134,7 +137,8 @@ private theorem callee_label (prep : Prepared) :
     targetPc := by with_unfolding_all rfl
     registers := return_registers prep
     registerWidth := ⟨rfl, by change 3 ≤ U32.max; scalar_tac⟩
-    handlers := ⟨.nil, rfl, rfl⟩ },
+    handlers := ⟨.nil, rfl, rfl⟩
+    contextOrigin := fun _ h => nomatch h },
     6#usize, beamModule.code.val[6], rfl, rfl, by with_unfolding_all rfl,
     by rw [module]; rfl, rfl⟩
 
@@ -190,7 +194,7 @@ theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSourceNames
     interval_cases i <;> rw [fetched _ (by decide)] at atCall <;> cases atCall
   · rintro _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩)
     · exact ⟨.inl ⟨caller⟩, .nil, by with_unfolding_all rfl⟩
-    · exact ⟨.inr (.inr pending), .nil, by with_unfolding_all rfl⟩
+    · exact ⟨.inr (.inr (.inl pending)), .nil, by with_unfolding_all rfl⟩
     · exact ⟨.inl ⟨callee⟩, .nil, by with_unfolding_all rfl⟩
   · rintro _ _ s' events _ _ (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) takes
     · obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic takes (sourceNext 1 (by decide))

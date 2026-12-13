@@ -185,7 +185,7 @@ supplies the selected Mach execution and its native ISA refinement. -/
 theorem compiler_static_refines {World : Type} {isa : LTS} {abi : EventABI isa.St World}
     {runtime : Runtime World} {reds : RedsBackend isa.St} {costs layout}
     {beam : BeamcCore.Lift.beam.BeamProgram} {liftPlan : LiftPlan}
-    {p q : ssa.SsaProgram} {plan : witness.ProgramWitness}
+    {p q : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf p] {plan : witness.ProgramWitness}
     (prepared : lift_prepare beam = ok (.Ok liftPlan))
     (compiled : lift_program beam = ok (.Ok p))
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}

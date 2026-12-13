@@ -800,6 +800,7 @@ def extSuccessors (pc : Nat) (handlers : List Nat) : ExtBlock → List (Nat × L
       handlerSuccessors handlers
   | .recvWaitForever resume =>
     (pc + 1, []) :: (resume.target, resume.arguments.map Prod.fst) :: handlerSuccessors handlers
+  | .nifStart _ _ _ _ writes _ => [(pc + 1, writes)]
 
 private theorem execExtPrimitive_on_successor (runtime : Runtime World) (s : State World)
     (op : ExtPrim) (args : List Operand) (writes : List Nat)
@@ -957,6 +958,14 @@ theorem execExt_on_successor (runtime : Runtime World) (program : Program) (s : 
     · cases found
     · exact .inr (.inl (by rw [pc]))
     · exact .inr (.inr inHandlers)
+  | nifStart modOp funOp arityOp args writes boxed =>
+    simp only [execExt] at takes
+    rcases execNifStart_next takes with ⟨-, regs, bound, rfl⟩ | ⟨empty, _, _, _, call⟩
+    · exact ⟨writes, by simp [extSuccessors, State.advance, State.atPc, State.withRegs],
+        RegisterEffect.bindResults bound⟩
+    · rcases nifCall_shrinks call with shorter | ⟨-, fewer⟩
+      · rw [stack] at shorter; exact absurd shorter (Nat.lt_irrefl _)
+      · rw [empty] at fewer; exact absurd fewer (Nat.not_lt_zero _)
 
 /-- The graph reads the actual FullSSA block at each PC. Handler targets
 describe the allowed active catch and try entries for the activation. -/
@@ -1240,6 +1249,7 @@ private theorem stackSuffix_ext (runtime : Runtime World) (program : Program) (s
         exact failed _ _
   cases body with
   | caughtCall => simp [ssaLocalBlock, Spec.FullSsa.Block.isLocal] at localPoint
+  | nifStart => simp [ssaLocalBlock, Spec.FullSsa.Block.isLocal] at localPoint
   | primitive op args writes failure =>
     simp only [execExt]
     refine primitive op args writes _ fun process exc => ?_

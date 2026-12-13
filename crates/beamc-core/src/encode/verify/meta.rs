@@ -13,7 +13,7 @@
 
 use alloc::vec::Vec;
 
-use super::super::CompiledProgram;
+use super::super::{CompiledProgram, SymSection};
 use super::{rd32, verr, Entries};
 use crate::abi::{self, StackMapRoot};
 use crate::abi_names::tables::{
@@ -200,12 +200,14 @@ fn sel_usize(c: bool, a: usize, b: usize) -> usize {
     }
 }
 
-/// The safepoint an op references and whether it needs a stack map there.
+/// The safepoint an op references and whether it needs a stack map there: a call with a real
+/// safepoint (not `NO_SAFEPOINT = u32::MAX`, an inlined BIF's thunk call, which pushes no frame),
+/// other than `CallRt BifCmp`.
 fn op_safepoint_need(op: &MachOp) -> (u32, bool) {
     match op {
-        MachOp::CallRt { sym, safepoint } => (*safepoint, *sym != RtSym::BifCmp),
-        MachOp::CallFunc { safepoint, .. } => (*safepoint, true),
-        MachOp::CallInd { safepoint, .. } => (*safepoint, true),
+        MachOp::CallRt { sym, safepoint } => (*safepoint, (*sym != RtSym::BifCmp) & (*safepoint != u32::MAX)),
+        MachOp::CallFunc { safepoint, .. } => (*safepoint, *safepoint != u32::MAX),
+        MachOp::CallInd { safepoint, .. } => (*safepoint, *safepoint != u32::MAX),
         _ => (u32::MAX, false),
     }
 }
@@ -479,6 +481,7 @@ fn expect_rows(
     }
     ln.push(LnRow { pc: c.text_offset, line: 0, module: f.mod_atom, fun: f.fun_atom, arity: f.arity });
     let (any, needed) = safepoint_refs(&f.ops, f.safepoints.len());
+    let rows_ok = kept_rows_ok(&out.stack_maps, f, sp_pcs, sp_base, &any, &needed);
     let mut ok = true;
     let mut si = 0;
     while si < f.safepoints.len() {
@@ -487,12 +490,15 @@ fn expect_rows(
         // Retained unless every reference is a call that needs no stack map.
         let keep = !any[si] | needed[si];
         push_sp_rows(f, si, pc, keep, sm, ln);
+        // A kept safepoint's own row is at its pc: its frame size and roots, in order.
         si += 1;
     }
-    if ok {
-        Ok(())
-    } else {
+    if !ok {
         Err(verr("safepoint without a call"))
+    } else if !rows_ok {
+        Err(verr("StackMap row at a safepoint's pc differs"))
+    } else {
+        Ok(())
     }
 }
 
@@ -513,6 +519,8 @@ pub(super) fn safepoint_rows(
     while fi < prog.functions.len() {
         let f = &prog.functions[fi];
         let (any, needed) = safepoint_refs(&f.ops, f.safepoints.len());
+        // A call that needs a row names one of `f`'s safepoints: `needed`'s spare slot is clear.
+        clash = clash | needed[f.safepoints.len()];
         let mut row: Vec<(u32, bool)> = Vec::with_capacity(f.safepoints.len());
         let mut si = 0;
         while si < f.safepoints.len() {
@@ -527,25 +535,215 @@ pub(super) fn safepoint_rows(
         fi += 1;
     }
     if clash {
-        Err(verr("a safepoint without a StackMap row returns where another has one"))
+        Err(verr("a safepoint without a StackMap row returns where another has one, or a call needing a row names no safepoint"))
+    } else if !entry_points_ok(out, sp_pcs) {
+        Err(verr("a safepoint returns to an x-entry, or beamc_xret is missing, at 0 or an x-entry"))
     } else {
         Ok(rows)
     }
 }
 
-/// Whether `out.stack_maps` (strictly increasing `pc_offset`) has a row at `pc`.
-fn has_row_at(out: &CompiledProgram, pc: u32) -> bool {
+/// Whether symbol `i` is `beamc_xret` in `.text`.
+fn is_xret_sym(out: &CompiledProgram, i: usize) -> bool {
+    let s = &out.symbols[i];
+    s.name == abi::SYM_XRET && s.section == SymSection::Text
+}
+
+/// The offset of the first `.text` symbol named `beamc_xret`, if any (the image's `xret`).
+fn xret_text_offset(out: &CompiledProgram) -> Option<u32> {
+    let mut found = None;
+    let mut i = 0;
+    while i < out.symbols.len() {
+        if found.is_none() && is_xret_sym(out, i) {
+            found = Some(out.symbols[i].offset);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Entry points are never return addresses (fail closed): no safepoint returns to a function's
+/// x-entry (0 for a function without one), or past the end of `.text`; `beamc_xret` is a `.text`
+/// symbol, not at 0 and no function's x-entry. The runtime tells an x-entry call's return
+/// (`beamc_xret`) and a compiled return address apart from the entries by these.
+fn entry_points_ok(out: &CompiledProgram, sp_pcs: &[u32]) -> bool {
+    let n = out.text.len();
+    let mut entry = Vec::new();
+    entry.resize(n + 1, false);
+    let (has, x) = match xret_text_offset(out) {
+        Some(x) => (true, x),
+        None => (false, 0),
+    };
+    let mut ok = has & (x != 0);
+    let mut fi = 0;
+    while fi < out.funcs.len() {
+        let xe = out.funcs[fi].xentry;
+        ok &= xe != x;
+        let idx = sel_usize((xe as usize) <= n, xe as usize, n);
+        let cur = entry[idx];
+        entry[idx] = cur | ((xe as usize) <= n);
+        fi += 1;
+    }
+    let mut k = 0;
+    while k < sp_pcs.len() {
+        let pc = sp_pcs[k] as usize;
+        let inb = pc <= n;
+        let idx = sel_usize(inb, pc, n);
+        ok &= inb & !entry[idx];
+        k += 1;
+    }
+    ok
+}
+
+/// The first row of `out.stack_maps` whose `pc_offset` is not below `pc` (`out.stack_maps.len()`
+/// if none): with strictly increasing `pc_offset`, the row at `pc` if there is one.
+fn row_lower_bound(rows: &[crate::abi::StackMapEntry], pc: u32) -> usize {
     let mut lo = 0;
-    let mut hi = out.stack_maps.len();
+    let mut hi = rows.len();
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        if out.stack_maps[mid].pc_offset < pc {
+        if rows[mid].pc_offset < pc {
             lo = mid + 1;
         } else {
             hi = mid;
         }
     }
+    lo
+}
+
+/// Whether `out.stack_maps` (strictly increasing `pc_offset`) has a row at `pc`.
+fn has_row_at(out: &CompiledProgram, pc: u32) -> bool {
+    let lo = row_lower_bound(&out.stack_maps, pc);
     (lo < out.stack_maps.len()) && (out.stack_maps[lo].pc_offset == pc)
+}
+
+/// Whether the row of `out.stack_maps` at `pc` (`row_lower_bound`; with strictly increasing
+/// `pc_offset`, the row the runtime's lookup finds there) has frame size `frame` and exactly the
+/// roots `roots`, in order.
+fn row_at_is(rows: &[crate::abi::StackMapEntry], pc: u32, frame: u16, roots: &[crate::abi::StackMapRoot]) -> bool {
+    let k = row_lower_bound(rows, pc);
+    if k < rows.len() {
+        let s = &rows[k];
+        (s.pc_offset == pc) & (s.frame_size == frame) & same_roots(&s.roots, roots)
+    } else {
+        false
+    }
+}
+
+/// Every kept safepoint of `f` (`!any | needed`, as `expect_rows` decides) has its row at its pc
+/// (`sp_pcs[sp_base + si]`) with `f`'s frame size and its roots in order (`row_at_is`).
+fn kept_rows_ok(
+    rows: &[crate::abi::StackMapEntry],
+    f: &crate::mach::PhysMachFunction,
+    sp_pcs: &[u32],
+    sp_base: usize,
+    any: &[bool],
+    needed: &[bool],
+) -> bool {
+    let mut ok = true;
+    let mut si = 0;
+    while si < f.safepoints.len() {
+        let pc = sp_pcs[sp_base + si];
+        let keep = !any[si] | needed[si];
+        let row_ok = row_at_is(rows, pc, f.frame_size as u16, &f.safepoints[si].roots);
+        ok = ok & (!keep | row_ok);
+        si += 1;
+    }
+    ok
+}
+
+/// Whether `a` and `b` are the same roots in the same order.
+fn same_roots(a: &[crate::abi::StackMapRoot], b: &[crate::abi::StackMapRoot]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut same = true;
+    let mut i = 0;
+    while i < a.len() {
+        same = same
+            & (a[i].loc_kind as u8 == b[i].loc_kind as u8)
+            & (a[i].root_kind as u8 == b[i].root_kind as u8)
+            & (a[i].reg_or_slot == b[i].reg_or_slot);
+        i += 1;
+    }
+    same
+}
+
+/// The code ranges of the layout: every function's `[text_offset, text_offset + text_len)`, then
+/// every x-entry stub `[offset, offset + len)`, then the `beamc_xret` stub.
+fn layout_ranges(prog: &PhysMachProgram, out: &CompiledProgram, entries: &Entries) -> Option<Vec<(u32, u32)>> {
+    let mut r = Vec::with_capacity(2 * out.funcs.len() + 1);
+    let mut i = 0;
+    while i < out.funcs.len() {
+        r.push((out.funcs[i].text_offset, out.funcs[i].text_len));
+        i += 1;
+    }
+    // Each x-entry stub's range is `[xentry, xentry + |expected_entry(fi, f, 1)|)`, from the
+    // program itself rather than from the walk's records, so the range is the stub's for every
+    // function with an x-entry.
+    let is_a64 = out.target != crate::Target::LinuxX86_64;
+    let mut ok = out.funcs.len() == prog.functions.len();
+    let mut fi = 0;
+    while fi < out.funcs.len() && ok {
+        let xe = out.funcs[fi].xentry;
+        if xe != 0 {
+            let len = if is_a64 {
+                super::super::aarch64::expected_entry(fi, &prog.functions[fi], 1).0.len()
+            } else {
+                super::super::x86_64::expected_entry(fi, &prog.functions[fi], 1).0.len()
+            };
+            if len > u32::MAX as usize {
+                ok = false;
+            } else {
+                r.push((xe, len as u32));
+            }
+        }
+        fi += 1;
+    }
+    r.push(entries.xret);
+    if ok {
+        Some(r)
+    } else {
+        None
+    }
+}
+
+/// The ranges lie inside `.text` (`n` bytes) and are pairwise disjoint (in any order): each
+/// range's bytes are marked once, and a byte marked twice fails.
+fn ranges_disjoint(n: usize, ranges: &[(u32, u32)]) -> bool {
+    let mut used: Vec<bool> = Vec::new();
+    used.resize(n, false);
+    let mut ok = true;
+    let mut i = 0;
+    while i < ranges.len() && ok {
+        let start = ranges[i].0 as usize;
+        let len = ranges[i].1 as usize;
+        if start > n || len > n - start {
+            ok = false;
+        } else {
+            let mut b = start;
+            while b < start + len {
+                if used[b] {
+                    ok = false;
+                }
+                used[b] = true;
+                b += 1;
+            }
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// Whether the rows' `pc_offset`s strictly increase.
+fn rows_increasing(rows: &[crate::abi::StackMapEntry]) -> bool {
+    let mut ok = true;
+    let mut r = 1;
+    while r < rows.len() {
+        ok = ok & (rows[r - 1].pc_offset < rows[r].pc_offset);
+        r += 1;
+    }
+    ok
 }
 
 /// The StackMap and line rows of safepoint `si` at `pc` (if `keep`).
@@ -592,7 +790,19 @@ pub(super) fn check(
         return Err(run_err);
     }
     check_stack_maps(out, &sm)?;
+    if !rows_increasing(&out.stack_maps) {
+        return Err(verr("StackMap rows are not in increasing pc order"));
+    }
     check_pcln(prog, out, &ln)?;
+    // Function bodies, x-entry stubs and `beamc_xret` are disjoint code ranges inside `.text`, and
+    // `beamc_xret` is not at offset 0 (InstX86Layout: no return address is an entry, xret ≠ 0).
+    let disjoint = match layout_ranges(prog, out, entries) {
+        Some(r) => ranges_disjoint(out.text.len(), &r),
+        None => false,
+    };
+    if !disjoint || entries.xret.0 == 0 {
+        return Err(verr("code ranges overlap or leave the text"));
+    }
     check_exports(prog, out, entries)?;
     check_on_load(prog, out)?;
     check_atoms(prog, out)?;
@@ -777,7 +987,8 @@ fn check_stack_maps(out: &CompiledProgram, sm: &[SmRow]) -> Result<(), CompileEr
     }
     let mut ok = true;
     k = 0;
-    while k < order.len() {
+    // Every row (`order` is a permutation of `0..sm.len()`).
+    while k < sm.len() {
         if !sm_row_ok(out, sm, &got, order[k] as usize, k) {
             ok = false;
         }
@@ -934,10 +1145,9 @@ fn cabi_offsets(nf: usize, entries: &Entries) -> Vec<u32> {
 
 fn export_rows(prog: &PhysMachProgram, out: &CompiledProgram, t: &[u8], cabi: &[u32]) -> Result<(), CompileError> {
     let n = prog.exports.len();
-    if t.len() != 8 + 24 * n || rd32(t, 0) != Some(n as u32) || rd32(t, 4) != Some(crate::abi_names::tables::CODE_OFFSET_TABLE) {
+    if n > u32::MAX as usize || t.len() != 8 + 24 * n || rd32(t, 0) != Some(n as u32) || rd32(t, 4) != Some(crate::abi_names::tables::CODE_OFFSET_TABLE) {
         return Err(verr("export table size differs"));
     }
-    let nf = prog.functions.len();
     // Sort by (module, function) then arity: a stable sort by arity, then by (module, function).
     let mut k1 = Vec::with_capacity(n);
     let mut e = 0;
@@ -956,36 +1166,52 @@ fn export_rows(prog: &PhysMachProgram, out: &CompiledProgram, t: &[u8], cabi: &[
     }
     let by_mf = sort_idx(&k2);
     let mut ok = true;
+    let mut seen: Vec<bool> = Vec::new();
+    seen.resize(n, false);
     let mut k = 0;
     while k < n {
         let idx = by_arity[by_mf[k] as usize] as usize;
-        let (m, f, ar, fid) = prog.exports[idx];
+        let (m, f, ar, _) = prog.exports[idx];
         if k > 0 {
             let (pm, pf, par, _) = prog.exports[by_arity[by_mf[k - 1] as usize] as usize];
             if pm == m && pf == f && par == ar {
                 ok = false;
             }
         }
-        let g = fid.0 as usize;
-        let row = 8 + 24 * k;
-        if g >= nf
-            || rd32(t, row) != Some(m)
-            || rd32(t, row + 4) != Some(f)
-            || rd32(t, row + 8) != Some(ar)
-            || rd32(t, row + 12) != Some(out.funcs[g].text_offset)
-            || rd32(t, row + 16) != Some(cabi[g])
-            || rd32(t, row + 20) != Some(out.funcs[g].xentry)
-            || ((prog.functions[g].nparams as usize) < crate::abi::CTX_X_MAX_ARGS && out.funcs[g].xentry == 0)
-        {
-            ok = false;
-        }
+        seen[idx] = true;
+        ok &= export_row_ok(prog, out, t, cabi, k, idx);
         k += 1;
+    }
+    // Every export has a row (fail closed): the image's entries cover `prog.exports`.
+    let mut e = 0;
+    while e < n {
+        ok &= seen[e];
+        e += 1;
     }
     if ok {
         Ok(())
     } else {
         Err(verr("export entry differs"))
     }
+}
+
+/// Row `k` of the export table `t` is export `idx` of `prog`: its module, function and arity, the
+/// function's code offset, C-ABI wrapper and x-entry, and the x-entry is not `0` (the runtime can
+/// start a process there).
+fn export_row_ok(prog: &PhysMachProgram, out: &CompiledProgram, t: &[u8], cabi: &[u32], k: usize, idx: usize) -> bool {
+    let (m, f, ar, fid) = prog.exports[idx];
+    let g = fid.0 as usize;
+    let row = 8 + 24 * k;
+    g < prog.functions.len()
+        && g < out.funcs.len()
+        && g < cabi.len()
+        && rd32(t, row) == Some(m)
+        && rd32(t, row + 4) == Some(f)
+        && rd32(t, row + 8) == Some(ar)
+        && rd32(t, row + 12) == Some(out.funcs[g].text_offset)
+        && rd32(t, row + 16) == Some(cabi[g])
+        && rd32(t, row + 20) == Some(out.funcs[g].xentry)
+        && out.funcs[g].xentry != 0
 }
 
 /// `beamc_on_load_table`: the `on_load` functions in order, with their x-entries.

@@ -522,6 +522,16 @@ private def lowerComparison (ctx : Context) (op : Nat) : List BeamArg → Option
       [← ctx.src a, ← ctx.src b] [] (← ctx.failTarget fail)
   | _ => none
 
+/-- `nif_start` (opcode 179, no operands) of the function it opens: the stub `M:F/A` with `M`
+the module's own atom and `F`, `A` from the nearest `func_info` before it, its arguments
+`x0 .. x(A-1)`, as `lift.rs` `lift_nif_start` (`mc.mod_atom`, `fi.fun_atom`, `fi.arity`). -/
+private def lowerNifStart (ctx : Context) (pc : Nat) : Option FullBeam.Instr := do
+  let index ← ctx.offsets.findIdx? (· = pc)
+  let info ← ((ctx.module.code.val.take index).reverse.find? (·.opcode.val = 2))
+  let [.Atom _, .Atom funArg, .Unsigned arity] := info.args.val | none
+  let funAtom ← atomId ctx.link ctx.module funArg.val
+  return .nifStart ctx.modAtom funAtom (← arguments arity.val)
+
 private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
     Option FullBeam.Instr :=
   match op with
@@ -539,6 +549,14 @@ private def lowerSingle (ctx : Context) (pc op : Nat) (args : List BeamArg) :
   | 153 => do
     let [_] := args | none
     some (inert pc)
+  -- `on_load` (149, no operands) marks the module's on-load function. It has no effect in the
+  -- function body: `lift.rs` lifts it to nothing, as it does `line`.
+  | 149 => do
+    let [] := args | none
+    some (inert pc)
+  | 179 => do
+    let [] := args | none
+    lowerNifStart ctx pc
   | 183 => do
     let [_, _] := args | none
     some (inert pc)

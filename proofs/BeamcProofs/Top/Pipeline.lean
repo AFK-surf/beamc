@@ -24,6 +24,7 @@ import BeamcProofs.Sim.MachToIsa.A64EmitOp
 import BeamcProofs.Sim.MachToIsa.ExternRelocAgree
 import BeamcProofs.Frontend.DecodeLiterals
 import BeamcProofs.Frontend.StripReflection
+import BeamcProofs.Spec.RuntimeAtoms
 import BeamcCore.Orch.Funs
 
 namespace BeamcProofs.Top
@@ -80,6 +81,14 @@ theorem certified_certifiedMode : certified certifiedMode = true := by
     BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
   first | decide | rfl
 
+/-- The certified build mode passes `lower_rt`'s certified test (`mode & build_mode::CERTIFIED != 0`
+in `lower_program_mode`). -/
+theorem certifiedMode_lowerRt :
+    certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
+  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
+  decide
+
 /-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every
 stage is the extracted function the Rust orchestration calls, applied to the previous stage's
 `Ok` result (`compile_program_with`, `crates/beamc-core/src/lib.rs`).
@@ -97,8 +106,36 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   /-- A certified build checked the lowered program again (`recheck_lowered`: `wf::check_function`
   and `verify_code` on every lowered function). -/
   rechecked : certified mode = true → BeamcCore.Orch.recheck_lowered st.low = ok (.Ok ())
-  selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
+  /-- Selection in the build mode: the certified build selects no jump tables
+  (`select_and_validate_mode`). -/
+  selected : mach.select_and_validate_mode st.low target witness.regalloc.deref extra (certified mode) =
     ok (.Ok st.mach)
+  /-- A certified build accepted the selected program with the strict linear checker
+  (`mach_verify::linear::check_program_strict` over the final Mach, with the match contexts the
+  selector used, `compute_match_ctx_params_with_external`). The `orch` slice's constant is the
+  `mach_verify` slice's extracted definition (`Orch/FunsExternal.lean`); the Bridge reads this field
+  (`Sim/F0/CertBridgeSpec.lean`, `compileSpec_fits`). It joins a certified build's success to the
+  selection obligations. -/
+  strictChecked : certified mode = true → ∃ mc,
+    BeamcCore.Orch.mach.match_read.facts.compute_match_ctx_params_with_external st.low extra =
+      ok mc ∧
+    BeamcCore.Orch.mach_verify.linear.check_program_strict st.low target st.mach
+      (alloc.vec.Vec.deref mc) = ok (.Ok ())
+  /-- The selected program's atom table is the lifted program's, name by name (the orchestration
+  checks it, fail closed, before `finish_checked`). -/
+  atoms : st.mach.atom_table.val = st.core.atom_table.val
+  /-- The fragment check (`beam::check_fragment`, before lifting): in the certified build every
+  module passed `validate::check_fragment` (`Frontend.FragmentCheck`); otherwise it checks
+  nothing. -/
+  fragment : beamc_core.beam.check_fragment (alloc.vec.Vec.deref st.beam.modules) (certified mode) =
+    ok (.Ok ())
+  /-- The narrow certified build's checks (`ssa::program::check_narrow`, after lifting): in the
+  certified build every instruction is in the allowlist and the lifted program has no fallback
+  `apply` and no caught `send`; otherwise it checks nothing. -/
+  narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core (certified mode) = ok (.Ok ())
+  /-- The selected program's export rows are the lifted program's, row by row (the orchestration
+  checks it, fail closed, before `finish_checked`; IMAGE-EXPORTS-AGREE). -/
+  exports : st.mach.exports.val = st.core.exports.val
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder
@@ -157,6 +194,93 @@ structure Image where
   linker's placeholder bytes, and any other relocated instruction is stuck (fail-closed). Read
   from the object, never chosen by a proof (`DriverAgrees` ties it to the compiled image). -/
   relocs : List BeamcProofs.Sim.Reloc
+  /-- The object's atom table (`beamc_atom_table` in rodata, `CompiledProgram.atom_table`), the
+  names the runtime registers when it loads the object (`IMAGE-DATA`). Read from the object, never
+  chosen by a proof: the loader clause `model.link.names = obj.atoms` (`Top/General.lean`, `Stmt.endToEnd`) and
+  `DriverAgrees` tie it to the compiler's atom table. -/
+  atoms : List String
+  /-- The object's function table, one row per compiled function in `CompiledProgram.funcs` order
+  (the mach function index, `encode/mod.rs` `funcs.push`): `(xentry, mod_atom, arity)`, the
+  x-entry offset in `text`, the function's module atom and its BEAM arity. What the runtime does at
+  these x-entries (restart, apply) is `META-RT` (`THUNK-RETURN`, `ProgOfImage`); `DriverAgrees`
+  ties the table to the compiled image (`IMAGE-DATA`). -/
+  funcs : List (Nat × Nat × Nat) := []
+  /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
+  x-entry calls; `none` if the object defines no such symbol. -/
+  xret : Option Nat := none
+
+/-- The tables of a Rust `CompiledProgram` the `Image` reading uses (see the module doc). -/
+structure CompiledTables where
+  text : List Std.U8
+  stackMaps : List beamc_core.abi.StackMapEntry
+  redsSites : Option (List (Nat × Nat))
+  exports : Option (List (Nat × Nat × Nat × Nat))
+  atoms : Option (List String)
+  relocs : List BeamcProofs.Sim.Reloc
+  funcs : List (Nat × Nat × Nat) := []
+  xret : Option Nat := none
+
+/-- A compiled program as an `Image`: the first stack-map row and reduction site at an address,
+and the x-entry of an export (`none` where it has none). -/
+def Image.ofCompiled (t : CompiledTables) : Image where
+  text := t.text
+  stackMap pc := t.stackMaps.find? (fun e => e.pc_offset.val == pc)
+  redsSites pc := ((t.redsSites.getD []).find? (fun s => s.1 == pc)).map (·.2)
+  entries m f a :=
+    ((t.exports.getD []).find? (fun e => e.1 == m && e.2.1 == f && e.2.2.1 == a)).bind
+      (fun e => if e.2.2.2 = 0 then none else some e.2.2.2)
+  relocs := t.relocs
+  atoms := t.atoms.getD []
+  funcs := t.funcs
+  xret := t.xret
+
+/-- Little-endian `u32` at byte `i` of `bs` (`none` past the end). -/
+def rdLe32 (bs : List Std.U8) (i : Nat) : Option Nat := do
+  let b0 ← bs[i]?
+  let b1 ← bs[i + 1]?
+  let b2 ← bs[i + 2]?
+  let b3 ← bs[i + 3]?
+  pure (b0.val + 256 * b1.val + 65536 * b2.val + 16777216 * b3.val)
+
+/-- The rows `(module, function, arity, xentry)` of a packed export table as the runtime reads
+it (`beamc_export_table`: a count, a tag, then 24-byte rows `module, function, arity,
+code offset, C-ABI offset, xentry`; the layout `encode::verify::meta::export_rows` checks). -/
+def exportRows (t : List Std.U8) : Option (List (Nat × Nat × Nat × Nat)) := do
+  let n ← rdLe32 t 0
+  (List.range n).mapM fun k => do
+    let r := 8 + 24 * k
+    let m ← rdLe32 t r
+    let f ← rdLe32 t (r + 4)
+    let a ← rdLe32 t (r + 8)
+    let x ← rdLe32 t (r + 20)
+    pure (m, f, a, x)
+
+/-- The tables of a `CompiledProgram` as the runtime reads them: the export table is read from
+`.rodata` at the `beamc_export_table` symbol (the extracted `encode::verify::meta::table`, the
+lookup the validator itself makes), the reduction sites are the validator's (`reds_sites`, which
+`finish_checked` writes from `verify_encoded_layout`'s walk). A fixed definition: no proof
+chooses how the validated output is read. -/
+noncomputable def CompiledTables.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) :
+    CompiledTables where
+  text := out.text.val
+  stackMaps := out.stack_maps.val
+  redsSites := some (out.reds_sites.val.map fun s => (s.1.val, s.2.val))
+  exports :=
+    open Classical in
+    if h : ∃ ab : Std.Usize × Std.Usize,
+        BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok ab)
+    then exportRows ((out.rodata.val.drop h.choose.1.val).take (h.choose.2.val - h.choose.1.val))
+    else none
+  atoms := some out.atom_table.val
+  relocs := out.relocs.val
+  funcs := out.funcs.val.map fun f => (f.xentry.val, f.mod_atom.val, f.arity.val)
+  xret := (out.symbols.val.find? fun s =>
+    s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)).map (·.offset.val)
+
+/-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
+read as an `Image`. -/
+noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
+  Image.ofCompiled (CompiledTables.ofProgram out)
 
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
@@ -169,9 +293,11 @@ structure Production where
   Ends : Type
   /-- The production ends of `compile_program_with`: `record` keeps a module's reflection
   (`ModuleReflection::from_parts`), `extra_external` is `module_reflection::reflected_fun_ids_for_low`,
-  `finish` is `encode::encode_program` followed by `module_reflection::attach`, its output read as
-  an `Image`. Not extracted: `META-EXTRACT-ENCODE`. -/
-  ends : BeamcCore.Orch.PipelineEnds Ends Image
+  `encode` is `encode::encode_program_witness` and `reflection` is
+  `module_reflection::reflection_parts`. Untrusted: `compile_program_with` validates their
+  encoding itself (`finish_checked`: `verify_encoded_layout`) and links their reflection table
+  itself (`link_reflection`), both extracted. -/
+  ends : BeamcCore.Orch.PipelineEnds Ends
   /-- `ProductionEnds` before the first module (no reflection recorded). -/
   ends0 : Ends
   /-- The driver's module order: after decoding, `beamc-driver` sorts the input modules by name
@@ -202,8 +328,18 @@ noncomputable def Production.compileProgram (prod : Production) (mode : Std.U64)
     (raw : List (Slice Std.U8)) (target : Target) (witness : witness.ProgramWitness) :
     Option Image :=
   open Classical in
-  if h : ∃ img e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
-      mode prod.ends0 = ok (.Ok img, e) then some h.choose else none
+  if h : ∃ out e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
+      mode prod.ends0 = ok (.Ok out, e) then some (Image.ofProgram h.choose) else none
+
+/-- The end of a `compile_program_with` run in build mode `mode` at the production ends, from the
+ends' state `eR` after every module: `finish_checked` (the ends' encoding of `mach`, validated by
+the extracted `verify_encoded_layout`, in the certified build `verify_encoded_layout_certified`, and the reflection table linked by the extracted `link_reflection`)
+returned `out`, and `img` is `out` read as an `Image` (`Image.ofProgram`, fixed). -/
+def Production.Finished (prod : Production) (mode : Std.U64) (eR : prod.Ends)
+    (mach : BeamcCore.Mach.mach.PhysMachProgram) (target : Target) (img : Image) (e1 : prod.Ends) :
+    Prop :=
+  ∃ out, BeamcCore.Orch.finish_checked prod.ends eR mach target (certified mode) = ok (.Ok out, e1) ∧
+    img = Image.ofProgram out
 
 /-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/
 def BytesAt (code : List Std.U8) (pc : Nat) (bs : List Std.U8) : Prop :=
@@ -296,14 +432,16 @@ def NativeModel.Coherent {St World : Type} (model : NativeModel St World) : Prop
   (∀ s event world next t, model.abi.otherEvent s event world next t →
     (match event with | .evApply .. | .evFunCall .. => True | _ => False) → next = world)
 
-/-- **The runtime interns its caller-sensitive atoms after the loader's table** (explicit premise
-of the top-level theorems, `META-RT` class: guaranteed by the runtime loader, not proved). The
-runtime looks `erlang` and `load_nif` up by name (the BIF registry and `atom!`); its ids for them
-are the linked table's where the table has the name, and otherwise lie past the table, so they
-never name another atom of the program. -/
+/-- **The runtime interns its well-known atoms after the loader's table** (explicit premise of
+the top-level theorems, `META-RT` class: guaranteed by the runtime loader, not proved). Every atom
+id the runtime model carries as a field (`erlang` and `load_nif`, which the BIF registry and
+`atom!` look up by name, `try_clause`, `EXIT`, `infinity`, `timeout_value`, `all`, `badfield`,
+`novalue`) is the linked table's id for that name where the table has it, and otherwise lies past
+the table, so it never names another atom of the program. It is `Spec.RuntimeAtomsAgree` at
+`model.link.names`, the same clause the generic lift hop's `Setting` uses (one copy in the
+repository); beamrt's `atom::tests::runtime_model_atoms_agree_with_the_program_table` checks it. -/
 def NativeModel.InternedAtomsAgree {St World : Type} (model : NativeModel St World) : Prop :=
-  FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.erlang "erlang" ∧
-    FullSsa.AtomIdAgrees model.link.names model.runtime.atoms.loadNif "load_nif"
+  RuntimeAtomsAgree model.link.names model.runtime
 
 /-- One native step: an instruction, a reduction check at a site of the image, or a runtime
 event. -/

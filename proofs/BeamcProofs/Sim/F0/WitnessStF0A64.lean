@@ -109,6 +109,7 @@ def progS (er : BitVec 64) : Prog where
   modAtom g := ((mfs[g]?).map (·.mod_atom.val)).getD 0
   bifOfKey _ := none
   atomName n := pS.atom_table.val.getD n ""
+  nparams g := ((mfs[g]?).map (·.nparams.val)).getD 0
 
 /-- `decide`; where `er` occurs in the goal (which `decide` refuses), first unfold
 `progS er` (its fields but `entryRet` do not mention `er`, and no decided fact reads that one). -/
@@ -311,7 +312,6 @@ theorem frameFitsS : (progS er).FrameFits Arch.a64 := by
     simp [progS, mfs, stF0A64, Prog.saved, savedCsrs, Arch.a64]
   | f + 3 => left; simp [progS, mfs, stF0A64]
 
-theorem bifOnlyS : F0ApplyBifOnly (progS er) exportOfS := fun _ _ _ _ => rfl
 
 
 /-- Every frame-slot root of every safepoint lies in its function's slot area (a check run on the
@@ -1007,7 +1007,6 @@ theorem hopOkS (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
   certWf := certWfS
   rows := rowsS
   entries := entriesS
-  bifOnly := bifOnlyS
   xretNe := by er_decide
 
 end BeamcProofs.Sim.F0.WitnessStF0A64

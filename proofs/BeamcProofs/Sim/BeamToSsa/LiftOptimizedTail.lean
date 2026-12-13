@@ -17,6 +17,9 @@ open LiftOptimizedEcho.Fixture (vec echoRawBlocks echoRawBefore echoRawReturn ec
 open LiftOptimizedEcho.Fixture.TailCall
 open LiftOptimizedTailStage
 
+/-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
+local instance progOfLiftOptimizedTail (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
+
 /-- A real CALL_ONLY transfers control to the other compiled function.
 The actual merge and unreachable-block cleanup precede selection of one
 decoded x86 routine with a tail jump and the original return address. -/

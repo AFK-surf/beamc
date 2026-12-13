@@ -18,8 +18,10 @@ pub(crate) const fn call_key(module: u32, id: u16) -> u32 {
 /// code is not compact, as the linear checker's coverage (`mach_verify::linear`) reads them.
 /// The selector's own decision is the `match` in `mach::inline_bif::inline_call`, which lies
 /// in extracted slices; switching it to this table needs a re-extraction, so until then the
-/// two are mirrors kept equal by `inline_bifs_match_the_selector`. `inline_index` returns
-/// the row.
+/// two are mirrors kept equal by `inline_bifs_match_the_selector`; `is_inline_bif` tests
+/// membership.
+// Read by the mirror tests only (`is_inline_bif` is its row-by-row form).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const INLINE_BIFS: [(&str, &str, usize); 28] = [
     ("erlang", "self", 0),
     ("erlang", "hd", 1),
@@ -51,18 +53,44 @@ pub(crate) const INLINE_BIFS: [(&str, &str, usize); 28] = [
     ("erlang", ">=", 2),
 ];
 
-/// Row of `mod:fun/arity` in `INLINE_BIFS`.
-pub(crate) fn inline_index(module: &str, function: &str, arity: usize) -> Option<usize> {
-    let mut i = 0;
-    let mut found = None;
-    while i < INLINE_BIFS.len() {
-        let (m, f, a) = INLINE_BIFS[i];
-        if found.is_none() && m == module && f == function && a == arity {
-            found = Some(i);
-        }
-        i += 1;
-    }
-    found
+/// `mod:fun/arity` is a row of `INLINE_BIFS`. Written out row by row (a slice of `&str`
+/// tuples is not translated by Aeneas, and neither are `&str` comparisons with `==`), with
+/// non-short-circuit `|`; `is_inline_bif_matches_the_table` checks it against `INLINE_BIFS`.
+pub(crate) fn is_inline_bif(module: &str, function: &str, arity: usize) -> bool {
+    bif_is(module, function, arity, "erlang", "self", 0)
+        | bif_is(module, function, arity, "erlang", "hd", 1)
+        | bif_is(module, function, arity, "erlang", "tl", 1)
+        | bif_is(module, function, arity, "erlang", "not", 1)
+        | bif_is(module, function, arity, "erlang", "map_size", 1)
+        | bif_is(module, function, arity, "maps", "size", 1)
+        | bif_is(module, function, arity, "erlang", "binary_part", 3)
+        | bif_is(module, function, arity, "binary", "part", 3)
+        | bif_is(module, function, arity, "erlang", "integer_to_binary", 1)
+        | bif_is(module, function, arity, "erlang", "binary_to_integer", 1)
+        | bif_is(module, function, arity, "erlang", "element", 2)
+        | bif_is(module, function, arity, "erlang", "tuple_size", 1)
+        | bif_is(module, function, arity, "erlang", "is_map_key", 2)
+        | bif_is(module, function, arity, "maps", "is_key", 2)
+        | bif_is(module, function, arity, "maps", "find", 2)
+        | bif_is(module, function, arity, "erlang", "map_get", 2)
+        | bif_is(module, function, arity, "maps", "get", 2)
+        | bif_is(module, function, arity, "maps", "get", 3)
+        | bif_is(module, function, arity, "maps", "put", 3)
+        | bif_is(module, function, arity, "maps", "update", 3)
+        | bif_is(module, function, arity, "erlang", "min", 2)
+        | bif_is(module, function, arity, "erlang", "max", 2)
+        | bif_is(module, function, arity, "erlang", "abs", 1)
+        | bif_is(module, function, arity, "erlang", "is_integer", 3)
+        | bif_is(module, function, arity, "erlang", "<", 2)
+        | bif_is(module, function, arity, "erlang", "=<", 2)
+        | bif_is(module, function, arity, "erlang", ">", 2)
+        | bif_is(module, function, arity, "erlang", ">=", 2)
+}
+
+fn bif_is(module: &str, function: &str, arity: usize, m: &str, f: &str, a: usize) -> bool {
+    (arity == a)
+        & (crate::beam::keys::cmp_bytes(module.as_bytes(), m.as_bytes()) == 0)
+        & (crate::beam::keys::cmp_bytes(function.as_bytes(), f.as_bytes()) == 0)
 }
 
 pub const fn split_key(key: u32) -> (u32, usize) {

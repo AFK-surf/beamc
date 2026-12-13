@@ -24,13 +24,15 @@ empty instances (a jump to itself with no ops) would leave the op at that bounda
 **Premises.**
 * `HopOk`: the template lemmas' named premises (`ArchOk`, `AbiOk`, `HeapViewWriteOutside`,
   `FullReprFunctional`, `FullReprNotNonValue`), determinism (`ProgOk`), `FrameFits`,
-  `Cert.WellFormed`, the F0 restriction `F0ApplyBifOnly`, `beamc_xret ≠ 0`, and `F0Rows`: every
+  `Cert.WellFormed`, `beamc_xret ≠ 0`, and `F0Rows`: every
   certified boundary is one of the F0 rows above, given by its SSA form (`fc.InstrAt` /
   `fc.TermAt`) and its `*RowOk` (open with `VERIFY-LINEAR-ROWS`). The lowered `FullSsa` row
   follows from `Cert.WellFormed.loweredInstr` / `loweredTerm` (`lowered_reds`, `lowered_return`,
   `lowered_tail`, `lowered_raise`, `lowered_jump`).
-* `ExitStacktraceErased` (**temporary**): see its docstring. It is used in exactly two places, the
-  ends of `raise` (`raise_ends`) and of `tail_mfa`'s raised branch (`tail_raised_ends`).
+
+The ends of `raise` (`raise_ends`) and of `tail_mfa`'s raised branch (`tail_raised_ends`) are
+matched up to the exit's stack trace (`EndsUpTo`, `TemplateSim.ends`, `SCOPE-STACKTRACE`): beamrt
+records the frames it walks, the source the raise operand. Class and reason are matched exactly.
 
 F0 ledger rows 21 and 22 (`proofs/F0.md`).
 -/
@@ -60,15 +62,6 @@ open MachEv MachRel
 variable {W : Type}
 
 /-! ## Premises -/
-
-/-- **Temporary, false of the real runtime.** The trace word `raise` records decodes only to the
-erased stack trace `NIL`. It stands for V5's `stripFinal` (the observation compares exits up to
-their stack trace, in `RankedSimulationRel.finished` and `TemplateSim.ends`), which is not on
-`main` yet: with it the `raise` end is matched without this premise. It is used only by
-`raise_ends` and `tail_raised_ends`, and must be **removed** (not discharged) when `stripFinal`
-lands; `simulates` is not closed while it is present. -/
-def ExitStacktraceErased (abi : Abi) : Prop :=
-  ∀ h w ws st, abi.traceRepr h w ws st → st = .nil
 
 /-- **The certificate of one F0 row** at `pc` of function `g`: its SSA form (an instruction or
 terminator of the function there), its `*RowOk` (the hand-written mirror of the linear checker's
@@ -144,10 +137,9 @@ structure HopCore (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   certWf : Cert.WellFormed arch prog p code cert
   entries : ∀ g fc, cert.funcs g = some fc →
     EntryCert arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) g fc
-  bifOnly : F0ApplyBifOnly prog exportOf
   xretNe : prog.xret ≠ 0
 
-/-- **The premises of the hop** (besides `ExitStacktraceErased`): `HopCore` and the F0 rows. -/
+/-- **The premises of the hop**: `HopCore` and the F0 rows. -/
 structure HopOk (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
     (p : ssa.SsaProgram) (code : FullSsa.Program) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
@@ -406,6 +398,12 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
   stk : t.stack = []
   safe : SafeFrom (FullSsa.step runtime code) t
   hfc : cert.funcs s.func = some fc
+  /-- Every boundary keeps the heap-limit word at its next write (`hopR_storeKept`): what a
+  flight whose last step is a `Label` needs of the boundary it completes at. -/
+  kept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
+    HopR arch abi prog cert bootSp runtime code m t' →
+      MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
+        ∀ tbl' : AbiTable W, ChainHereF arch prog tbl' m
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=
   frames_nil h.rel h.stk
@@ -450,7 +448,7 @@ theorem flight_next (at_ : At arch abi prog cert bootSp runtime code s t fc)
   have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
       t [] s' :=
     ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel', stk', safe'⟩
-  refine MFlight.ofRunTo (fun h => (h rfl).elim) 4 run rfl done (fun heq => ?_)
+  refine MFlight.ofRunTo (fun h => (h rfl).elim) at_.kept 4 run rfl done (fun heq => ?_)
   rw [heq] at rel'
   have sameOp : fc.opAt t'.frame.point.pc = fc.opAt t.frame.point.pc := by
     rw [(here_fc rel' at_.hfc).2, at_.op]
@@ -547,7 +545,7 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
       exact flight_next at_ ih step htr (reds_stack at_.stk row' step) run rel'
         (by rw [hpoint]; exact rk)
     · obtain ⟨_, _, hsub, hjcc, hcold, -⟩ := full
-      obtain ⟨tr', t'', step', htr', sc, run2, callee, site, post⟩ :=
+      obtain ⟨tr', t'', step', htr', sc, run2, callee, site, chain, post⟩ :=
         reds_cold runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc
           at_.top row' rc hkc (coldOk reds imm cold kc hsub hjcc hcold)
       have stk'' := reds_stack at_.stk row' step'
@@ -558,16 +556,16 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
       have running := Run.running_of_callee runC at_.rel.running callee
       have noExit : sc.proc.pendingExit = none := by
         rw [Run.pendingExit runC]; exact at_.noExit
-      have callAt := MFlight.atCall (low := FullSsa.step runtime code)
+      have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
-        running callee site noExit (fun h => (h rfl).elim)
+        running callee site chain noExit (fun h => (h rfl).elim)
         (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun trY sy sat => by
           obtain ⟨rfl, sf, run3, rel3⟩ := post trY sy sat
           have done : Completes (FullSsa.step runtime code)
               (HopR arch abi prog cert bootSp runtime code) t ([] ++ [.evYield]) sf :=
             ⟨1, tr' ++ [], t'', Nat.one_pos, seg, by rw [List.append_nil, htr']; rfl, rel3, stk'',
               safe'⟩
-          exact MFlight.postRun (fun _ => realized_yield t) 3 run3 rfl done)
+          exact MFlight.postRun (fun _ => realized_yield t) at_.kept 3 run3 rfl done)
       obtain ⟨b, h⟩ := MFlight.ofRun (fun h => (h rfl).elim) runC (by simp) callAt
       exact ⟨b, h⟩
 
@@ -610,7 +608,7 @@ theorem flight_jump (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
     have done : Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code)
         t [] s' :=
       ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel', stk', safe'⟩
-    exact MFlight.ofRunDone (fun h => (h rfl).elim) 4 run rfl e d done
+    exact MFlight.ofRunDone (fun h => (h rfl).elim) at_.kept 4 run rfl e d done
 
 /-- The ends of a top-level return. -/
 theorem flight_return (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
@@ -633,49 +631,34 @@ theorem flight_return (ok : HopCore W arch abi prog cert p code thunkOf unpack e
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
     stopped (fun out' fin' e => by
       obtain ⟨rfl, rfl⟩ := ends_returned_unique ok.functional ok.notNonValue out noExit repr e
-      exact ⟨0, [], [.evReturn x], t, .nil t, resumeStep_done step, rfl⟩)
-    (fun h => (h rfl).elim) (.inl ⟨_, _, ends⟩) (Run.guard_end run at_.rel.running stopped) (4, 0)
+      exact ⟨0, [], [.evReturn x], t, .nil t, EndsUpTo.exact (resumeStep_done step), rfl⟩)
+    (fun h => (h rfl).elim) (.inl ⟨_, _, ends⟩) (Run.guard_end run at_.rel.running stopped) (Run.wkAt_end run at_.rel.running stopped) (4, 0)
   exact MFlight.ofRun (fun h => (h rfl).elim) run rfl term
-
-/-- Under `ExitStacktraceErased`, an exit end of a returned state carries the erased trace. -/
-theorem ends_exit_trace (erased : ExitStacktraceErased abi) {tbl : AbiTable W}
-    {se : MachEv.State W} {w : BitVec 64} (out : se.outcome = .returned w)
-    (noExit : se.proc.pendingExit = none) {output : Trace} {final : Final}
-    (e : MachEv.Ends arch abi prog tbl se output final) :
-    ∀ exc, final = .exited exc → exc.stacktrace = .nil := by
-  cases e with
-  | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
-  | returned => intro exc h; cases h
-  | uncaught _ _ _ hexc => intro exc h; cases h; exact erased _ _ _ _ hexc.2.2
-  | nonValueNormal => intro exc h; cases h; rfl
-  | exited ho => rw [out] at ho; cases ho
 
 theorem exception_ext {a b : Exception} (h1 : a.cls = b.cls) (h2 : a.reason = b.reason)
     (h3 : a.stacktrace = b.stacktrace) : a = b := by
   cases a; cases b; simp_all
 
-/-- **The end of `raise` (temporary premise).** Under `ExitStacktraceErased`, every end of the
-state `raise` returns to is the uncaught exception with the erased trace. With V5's `stripFinal`
-this lemma is replaced by the comparison up to the stack trace. -/
-theorem raise_ends (noClassZero : abi.excClassOf 0 = none) (erased : ExitStacktraceErased abi)
+/-- **The end of `raise`**, up to the stack trace: every end of the state `raise` returns to is
+the uncaught exception of the raised class and reason, with whatever stack trace beamrt decodes
+(`Event.strip` / `Final.strip` drop only the exit's stack trace; class and reason are exact). -/
+theorem raise_ends (noClassZero : abi.excClassOf 0 = none)
     (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) {tbl : AbiTable W} {se : MachEv.State W} {cls : ExcClass}
     {x : FullVal} (out : se.outcome = .returned theNonValue) (noExit : se.proc.pendingExit = none)
     (hcls : abi.excClassOf (ctxWord abi se .excClass) = some cls)
     (repr : FullRepr (heapView arch prog se) (ctxWord abi se .excReason) x)
     {output : Trace} {final : Final} (e : MachEv.Ends arch abi prog tbl se output final) :
-    output = [.evExit ⟨cls, x, .nil⟩] ∧ final = .exited ⟨cls, x, .nil⟩ := by
+    output.map Event.strip = [.evExit ⟨cls, x, .nil⟩] ∧ final.strip = .exited ⟨cls, x, .nil⟩ := by
   obtain ⟨exc, rfl, rfl, hc, hr⟩ :=
     ends_uncaught_unique noClassZero functional out noExit hcls repr notNonValue e
-  have ht := ends_exit_trace erased out noExit e exc rfl
   obtain ⟨c, r, st⟩ := exc
-  simp only at hc hr ht
-  subst hc hr ht
+  simp only at hc hr
+  subst hc hr
   exact ⟨rfl, rfl⟩
 
 /-- **`raise`.** -/
 theorem flight_raise (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
       (ctxWord abi se .excTrace) se.proc.excTrace st)
@@ -690,14 +673,14 @@ theorem flight_raise (ok : HopCore W arch abi prog cert p code thunkOf unpack ex
   rw [← at_.mod] at row'
   obtain ⟨x, defined⟩ := raise_defined row' (safe_now at_.safe)
   have parity := ((ok.certWf s.func fc at_.hfc).2).parity
-  obtain ⟨step, sc, run, callee, site, post⟩ :=
+  obtain ⟨step, sc, run, callee, site, chain, post⟩ :=
     raise_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc at_.top
       rok row' defined
   have running := Run.running_of_callee run at_.rel.running callee
   have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit
-  have callAt := MFlight.atCall (low := FullSsa.step runtime code)
+  have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
-    running callee site noExit (fun h => (h rfl).elim)
+    running callee site chain noExit (fun h => (h rfl).elim)
     (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨rfl, se, run2, out, noExit2, hcls0, hcls, repr, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
@@ -705,37 +688,41 @@ theorem flight_raise (ok : HopCore W arch abi prog cert p code thunkOf unpack ex
       have term := MFlight.terminal (runtime := runtime) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t)
         (owed := [] ++ []) stopped (fun out' fin' e => by
-          obtain ⟨rfl, rfl⟩ := raise_ends ok.abiOk.noClassZero erased ok.functional ok.notNonValue out noExit2 hcls repr e
-          exact ⟨0, [], _, t, .nil t, resumeStep_done step, rfl⟩)
+          obtain ⟨ho, hf⟩ := raise_ends ok.abiOk.noClassZero ok.functional ok.notNonValue out noExit2 hcls repr e
+          exact ⟨0, [], out', t, .nil t, ⟨_, _, resumeStep_done step, by rw [ho]; rfl, by rw [hf]; rfl⟩, rfl⟩)
         (fun h => (h rfl).elim)
         (by
           rcases hTrace se with sp | ⟨st, hst⟩
           · exact .inr sp
           · exact .inl ⟨_, _, ends st hst⟩)
-        (Run.guard_end run2 srRun stopped) (3, 0)
+        (Run.guard_end run2 srRun stopped) (Run.wkAt_end run2 srRun stopped) (3, 0)
       exact .inr (MFlight.ofRun (fun h => (h rfl).elim) run2 rfl term))
   exact MFlight.ofRun (fun h => (h rfl).elim) run rfl callAt
 
-/-- **The end of `tail_mfa`'s raised branch (temporary premise).** Every end of the state the
-cold path returns from is the exception the BIF raised. -/
-theorem tail_raised_ends (noClassZero : abi.excClassOf 0 = none) (erased : ExitStacktraceErased abi)
+/-- **The end of `tail_mfa`'s raised branch**, up to the stack trace: every end of the state the
+cold path returns from is the exception the BIF raised, of the same class and reason (only the
+exit's stack trace is dropped). -/
+theorem tail_raised_ends (noClassZero : abi.excClassOf 0 = none)
     (functional : FullReprFunctional)
     (notNonValue : FullReprNotNonValue) {tbl : AbiTable W} {se : MachEv.State W} {e : Exception}
     (noExit : se.proc.pendingExit = none) (stopped : se.outcome ≠ .running)
     (given : MachEv.Ends arch abi prog tbl se [.evExit e] (.exited e))
     {output : Trace} {final : Final} (other : MachEv.Ends arch abi prog tbl se output final) :
-    output = [.evExit e] ∧ final = .exited e := by
+    output.map Event.strip = [Event.evExit e].map Event.strip ∧
+      final.strip = (Final.exited e).strip := by
   cases given with
   | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
   | exited ho => exact (stopped ho).elim
   | uncaught out _ _ hexc =>
     obtain ⟨exc, rfl, rfl, hc, hr⟩ :=
       ends_uncaught_unique noClassZero functional out noExit hexc.1 hexc.2.1 notNonValue other
-    have ht := ends_exit_trace erased out noExit other exc rfl
-    have he := erased _ _ _ _ hexc.2.2
-    rw [exception_ext hc hr (by rw [ht, he])]
+    obtain ⟨c, r, st⟩ := exc
+    simp only at hc hr
+    subst hc hr
     exact ⟨rfl, rfl⟩
-  | nonValueNormal out _ h0 => exact ends_nonValueNormal_unique notNonValue out noExit h0 other
+  | nonValueNormal out _ h0 =>
+    obtain ⟨rfl, rfl⟩ := ends_nonValueNormal_unique notNonValue out noExit h0 other
+    exact ⟨rfl, rfl⟩
 
 theorem erase_pair (a b : Event) :
     eraseRuntimeEvents [a, b] = eraseRuntimeEvents [a] ++ eraseRuntimeEvents [b] :=
@@ -764,20 +751,21 @@ theorem returned_ends {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
   | returned ho hp hrepr => exact ends_returned_unique functional notNonValue ho hp hrepr other
 
 /-- The BIF event owed after the call is emitted by the source's final step. -/
-theorem owed_prefix {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (ev ret : Event) :
-    eraseRuntimeEvents ([] ++ [ev]) <+: eraseRuntimeEvents ([] ++ (trc ++ [ev, ret])) := by
-  rw [List.nil_append, List.nil_append, eraseRuntimeEvents_append, htrc, List.nil_append,
-    erase_pair]
+theorem owed_prefix {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (owed : Trace) (ret : Event) :
+    eraseRuntimeEvents ([] ++ owed) <+: eraseRuntimeEvents ([] ++ (trc ++ owed ++ [ret])) := by
+  simp only [List.nil_append, eraseRuntimeEvents_append, htrc]
   exact List.prefix_append _ _
 
-theorem owed_ends {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (ev ret : Event) :
-    eraseRuntimeEvents ([] ++ (trc ++ [ev, ret])) = eraseRuntimeEvents (([] ++ [ev]) ++ [ret]) := by
-  rw [List.nil_append, List.nil_append, eraseRuntimeEvents_append, htrc, List.nil_append,
-    erase_pair, eraseRuntimeEvents_append]
+theorem owed_ends {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (owed : Trace) (ret : Event) :
+    eraseRuntimeEvents ([] ++ (trc ++ owed ++ [ret])) = eraseRuntimeEvents (([] ++ owed) ++ [ret]) := by
+  simp only [List.nil_append, eraseRuntimeEvents_append, htrc]
+
+theorem owed_ends' {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (owed rest : Trace) :
+    eraseRuntimeEvents ([] ++ (trc ++ owed ++ rest)) = eraseRuntimeEvents (([] ++ owed) ++ rest) := by
+  simp only [List.nil_append, eraseRuntimeEvents_append, htrc]
 
 /-- **`tail_mfa`.** -/
 theorem flight_tail (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (at_ : At arch abi prog cert bootSp runtime code s t fc) {m f : Nat} {args : List ssa.ValId}
     (row : (code.blocks fc.modAtom)[t.frame.point.pc]? =
@@ -794,53 +782,50 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
   have hlen : vals.length = args.length := by
     rw [mapM_some_length _ _ reads, List.length_map]
   have wf := (ok.certWf s.func fc at_.hfc).2
-  obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, post⟩ :=
+  obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, chain, post⟩ :=
     tail_mfa_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
-      wf.parity at_.hfc at_.top wf.modAtom.2 ok.bifOnly ok.xretNe rok f0 row' reads
+      wf.parity at_.hfc at_.top wf.modAtom.2 ok.xretNe rok f0 row' reads
       (by rw [hlen]; exact builtin)
   have running := Run.running_of_callee run at_.rel.running callee
   have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit
-  have callAt := MFlight.atCall (low := FullSsa.step runtime code)
+  have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
-    running callee site noExit (fun h => (h rfl).elim)
+    running callee site chain noExit (fun h => (h rfl).elim)
     (.inr (hHalt sc ⟨running, _, callee, site, rfl⟩)) (a := 3) (fun tr sr sat => by
       obtain ⟨htr, se, run2, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
       have noExit2 : se.proc.pendingExit = none := by
         rw [Run.pendingExit run2, rowSat_pendingExit sat]; exact noExit
-      cases hout : (runtime.invokeBif t.process.world
-          (BifRequest.at runtime.atoms t.frame.point.modAtom m f vals)).1 with
+      cases hout : (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).1 with
       | returned v =>
         simp only [hout] at step htr ends
         subst htr
         have stopped := stopped_of_ends noExit2 ends
-        have re : ∀ _ : [] ++ [BifRequest.event (BifRequest.at runtime.atoms
-            t.frame.point.modAtom m f vals) (.returned v)] ≠ [],
+        have re : ∀ _ : [] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2 ≠ [],
             Realized (stepEdge (resumeStep (FullSsa.step runtime code)))
-              (stepEnds (resumeStep (FullSsa.step runtime code))) t ([] ++ [BifRequest.event
-                (BifRequest.at runtime.atoms t.frame.point.modAtom m f vals) (.returned v)]) :=
+              (stepEnds (resumeStep (FullSsa.step runtime code))) t ([] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2) :=
           fun _ => ⟨0, [], t, .nil t, .inr ⟨_, _, resumeStep_done step, owed_prefix htrc _ _⟩⟩
         exact .inr (MFlight.ofRun re run2 rfl (MFlight.terminal (runtime := runtime) stopped
           (fun out fin e => by
             obtain ⟨rfl, rfl⟩ := returned_ends ok.functional ok.notNonValue ends e
-            exact ⟨0, [], _, t, .nil t, resumeStep_done step, owed_ends htrc _ _⟩)
-          re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (3, 0)))
+            exact ⟨0, [], _, t, .nil t, EndsUpTo.exact (resumeStep_done step), owed_ends htrc _ _⟩)
+          re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (Run.wkAt_end run2 srRun stopped) (3, 0)))
       | raised e =>
         simp only [hout] at step htr ends
         subst htr
         have stopped := stopped_of_ends noExit2 ends
-        have re : ∀ _ : [] ++ [BifRequest.event (BifRequest.at runtime.atoms
-            t.frame.point.modAtom m f vals) (.raised e)] ≠ [],
+        have re : ∀ _ : [] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2 ≠ [],
             Realized (stepEdge (resumeStep (FullSsa.step runtime code)))
-              (stepEnds (resumeStep (FullSsa.step runtime code))) t ([] ++ [BifRequest.event
-                (BifRequest.at runtime.atoms t.frame.point.modAtom m f vals) (.raised e)]) :=
+              (stepEnds (resumeStep (FullSsa.step runtime code))) t ([] ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2) :=
           fun _ => ⟨0, [], t, .nil t, .inr ⟨_, _, resumeStep_done step, owed_prefix htrc _ _⟩⟩
         exact .inr (MFlight.ofRun re run2 rfl (MFlight.terminal (runtime := runtime) stopped
           (fun out fin e' => by
-            obtain ⟨rfl, rfl⟩ :=
-              tail_raised_ends ok.abiOk.noClassZero erased ok.functional ok.notNonValue noExit2 stopped ends e'
-            exact ⟨0, [], _, t, .nil t, resumeStep_done step, owed_ends htrc _ _⟩)
-          re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (3, 0))))
+            obtain ⟨ho, hf⟩ :=
+              tail_raised_ends ok.abiOk.noClassZero ok.functional ok.notNonValue noExit2 stopped ends e'
+            refine ⟨0, [], trc ++ (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).2.2 ++ out, t,
+              .nil t, ⟨_, _, resumeStep_done step, ?_, hf⟩, owed_ends' htrc _ _⟩
+            simp only [List.map_append, ho])
+          re (.inl ⟨_, _, ends⟩) (Run.guard_end run2 srRun stopped) (Run.wkAt_end run2 srRun stopped) (3, 0))))
   exact MFlight.ofRun (fun h => (h rfl).elim) run rfl callAt
 
 end Rows

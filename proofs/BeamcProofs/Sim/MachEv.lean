@@ -196,6 +196,9 @@ structure Prog where
   /-- The linked atom table: the name of each atom id. Its agreement with the runtime's atom
   table is the existing link premise `LinkAgrees`, not a new trusted item. -/
   atomName : Nat → String
+  /-- The number of BEAM parameters of each function (`PhysMachFunction.nparams`): how many
+  `ctx` x registers its x-entry stub loads (`XEntryPost`, MACHEV-XENTRY-ARGS). -/
+  nparams : Nat → Nat
 
 def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=
   p.funcs[f]? >>= fun ops => ops[pc]?
@@ -229,10 +232,12 @@ structure Abi where
   /-- The exception a process exits with when its stack reservation is exhausted at a
   `GrowStack` (`system_limit`, `exports.rs:893-900`). -/
   growExit : Exception
-  /-- `STACK_GUARD - CTX_X_EXTRA_COUNT * 8` (18560 bytes): `stack_limit` stays at least this far
-  above `stackLo`, the lowest address frames may use, so that `stackLo + stackGuard =
-  stack_lo + STACK_GUARD ≤ stack_limit` (`exports.rs:888`); at least the leaf elision bound 512
-  plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/
+  /-- `STACK_GUARD - CTX_X_EXTRA_COUNT * 8 - 16` (18544 bytes, `R-RT-STACK-LIMIT`: the entry and one
+  runtime-call return address also sit below the limit): `stack_limit` stays at least this far
+  above `stackLo`, the lowest address frames may use, so that `stackLo + stackGuard + 16 =
+  stack_lo + STACK_GUARD ≤ stack_limit` (`exports.rs:888`; the 16 bytes are the entry's and one
+  runtime call's return addresses, which a leaf frame leaves above `stackLo`); at least the leaf
+  elision bound 512 plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/
   stackGuard : Nat
 
 /-- The `ctx` fields of `ProcessCtx`: every field but the x registers past `abi.xRegs`
@@ -336,6 +341,27 @@ def TailPost (arch : Arch) (m : MState) (env : MachConsts) (m' : MState) : Prop 
   m'.mem = m.mem ∧ m'.pc = 0 ∧ m'.env = env ∧
   m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
 
+/-- **The x-entry stub** (MACHEV-XENTRY-ARGS; `encode_xentry`, `encode/x86_64.rs:1475-1507`,
+`encode/aarch64.rs:1765`): an indirect call or tail jump to a compiled function enters through its
+x-entry, which loads the first `n = nparams` BEAM arguments from the `ctx` x registers (`xWords i`,
+read before the edge) into the argument registers `cArgs` (`mach::X86_ARGS` / `A64_ARGS`) and
+jumps to op 0. Nothing else changes: the stub touches no other register, flag or memory word.
+Only `n ≤ cArgs.length` is modelled: beyond the argument registers the stub also shifts the
+x registers through scratch registers and `ctx.x_extra`, which has no behaviour here yet (the
+strict selection checker rejects such functions, `ParamsBeyondArgRegs`). -/
+def XEntryPost (arch : Arch) (xWords : Nat → BitVec 64) (n : Nat) (m m' : MState) : Prop :=
+  n ≤ arch.cArgs.length ∧
+  (∀ i r, i < n → arch.cArgs[i]? = some r → m'.regs r = xWords i) ∧
+  (∀ r, r ∉ arch.cArgs.take n → m'.regs r = m.regs r) ∧
+  m'.pc = m.pc ∧ m'.mem = m.mem ∧ m'.env = m.env ∧ m'.flags = m.flags ∧
+  m'.mulOverflow = m.mulOverflow ∧ m'.xflags = m.xflags
+
+/-- A tail post-state exists (keep every register and the memory). -/
+theorem tailPost_exists (arch : Arch) (m : MState) (env : MachConsts) :
+    ∃ m', TailPost arch m env m' :=
+  ⟨{ m with pc := 0, env := env, flags := none, mulOverflow := none, xflags := none },
+    fun _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- `FrameEnter frame` (nonzero): SP drops by `frame`, each saved CSR is stored in its slot (and
 the link register in its slot on AArch64), memory outside `[sp', sp)` is unchanged, other registers
 are unchanged. Other frame bytes (spill area) are unconstrained. -/
@@ -414,6 +440,56 @@ def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
       s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+
+/-- **The heap outside the young generation is in memory** (README `R-RT-OSBODY`,
+`R-RT-CallBifDirect`, `R-GROW`, `R-RT-SEPARATED`): every word of `proc.off` (else the constant
+area) is the machine word at its address. The old generation, `HeapFrag` and the message fragments
+live in the process's memory; `MachEv` keeps them as ghost state, and this ties them to it. Taken
+at boot by `Init` and kept by every runtime row through `RowSat`. -/
+def OffInMem (prog : Prog) (s : State W) : Prop :=
+  ∀ a x, ((s.proc.off a).orElse fun _ => prog.literals a) = some x →
+    Memory.words s.m.mem a = some x
+
+/-- **The heap outside the young generation is separated** from the young generation
+`[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word, and does
+not wrap: each word `[a, a + 8)` of `proc.off` (else the constant area). Taken at boot by `Init`
+and kept by every runtime row through `RowSat` (README `R-RT-SEPARATED`): a collection moves and
+grows `off`, so only the runtime contract gives it. -/
+def OffSeparated (abi : Abi) (prog : Prog) (s : State W) : Prop :=
+  ∀ a, ((s.proc.off a).orElse fun _ => prog.literals a).isSome →
+    a + 8 ≤ 2 ^ 64 ∧
+    (a + 8 ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ a) ∧
+    (a + 8 ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ a) ∧
+    ∀ f, CtxReal abi f →
+      a + 8 ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+
+/-- A byte range `[a, a + len)` does not wrap and lies apart from the young generation
+`[youngLo, heap_limit)`, the process stack `[stackLo, stackTop)` and every `ctx` word. -/
+def RangeApart (abi : Abi) (s : State W) (a len : Nat) : Prop :=
+  a + len ≤ 2 ^ 64 ∧
+  (a + len ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ a) ∧
+  (a + len ≤ s.stackLo.toNat ∨ s.stackTop.toNat ≤ a) ∧
+  ∀ f, CtxReal abi f →
+    a + len ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
+      (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+
+/-- **The off-heap binaries are in memory** (MACHEV-BINS-IN-MEM, README `R-RT-SEPARATED`): for
+every binary of `proc.bins` (keyed by its `RcBinary` address `rc`), the `data` pointer word at
+`rc + 32` (`RC_BINARY_DATA_OFFSET`) is in memory and the payload bytes it points to are the ghost
+bytes, up to the published length. Taken at boot by `Init` and kept by every runtime row through
+`RowSat`; compiled code never writes them (`BinsSeparated`). -/
+def BinsInMem (s : State W) : Prop :=
+  ∀ rc bs, s.proc.bins rc = some bs → ∃ d, Memory.words s.m.mem (rc + 32) = some d ∧
+    ∀ i (h : i < bs.length), s.m.mem (BitVec.ofNat 64 (d.toNat + i)) = bs[i].toBitVec
+
+/-- **The off-heap binaries are separated**: the 40-byte `RcBinary` header of each binary of
+`proc.bins` and its payload `[data, data + len)` lie apart from the young generation, the process
+stack and every `ctx` word, and do not wrap. Taken at boot by `Init` and kept by every runtime row
+through `RowSat` (README `R-RT-SEPARATED`): the runtime allocates them (Rust heap). -/
+def BinsSeparated (abi : Abi) (s : State W) : Prop :=
+  ∀ rc bs, s.proc.bins rc = some bs → RangeApart abi s rc 40 ∧
+    ∀ d, Memory.words s.m.mem (rc + 32) = some d → RangeApart abi s d.toNat bs.length
 
 /-- What a term representation may read (design §1): the words of the young generation
 `[youngLo, heap reg)` (each wholly below the heap top) from machine memory, otherwise `proc.off`, otherwise the constant area; the off-heap binaries
@@ -573,8 +649,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       2 + arity ≤ arch.cArgs.length ∧
       F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
       ArgsRepr (heapView arch prog s) ((List.range arity).map (fun i => arch.arg s.m (2 + i))) vals ∧
-      let req := BifRequest.at runtime.atoms (prog.modAtom s.func) modAtom funAtom vals
-      runtime.invokeBif s.proc.world req = (outcome, w₁) ∧ tr = [req.event outcome] ∧
+      runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
       match outcome with
       | .returned v => FullRepr (heapView arch prog s') (s'.m.regs arch.retReg) v
       | .raised e => s'.m.regs arch.retReg = theNonValue ∧ ExcOf arch abi prog s' e
@@ -584,28 +659,31 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       -- The arguments are the `ctx` x registers only: arguments from `xRegs` on are in
       -- `x_extra` (`Proc.xExtra`), which this row does not read yet (no behaviour past it).
       arity ≤ abi.xRegs ∧
-      match exportOf modAtom funAtom arity with
-      | some entry =>
-        tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
-        (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
-          FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
-      | none =>
-        F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity ∧
+      -- The resolver's order (`exports.rs` `resolve_call` / `lookup_target_miss`): a builtin
+      -- before the exports (an OTP module's export of a BIF is a stub). An installed NIF of the
+      -- builtin's module would come first: none, by R-RT-ApplyMfaPacked's model clause.
+      if F0Builtin (prog.atomName modAtom) (prog.atomName funAtom) arity then
         ∃ vals outcome,
           ArgsRepr (heapView arch prog s)
             ((List.range arity).map (fun i => ctxWord abi s (.xReg i))) vals ∧
-          let req := BifRequest.at runtime.atoms (prog.modAtom s.func) modAtom funAtom vals
-          runtime.invokeBif s.proc.world req = (outcome, w₁) ∧ tr = [req.event outcome] ∧
+          runtime.bifStep s.proc.world (prog.modAtom s.func) modAtom funAtom vals = (outcome, w₁, tr) ∧
           match outcome with
           | .returned v => s'.m.regs arch.retReg = prog.xret ∧
               FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg 0)) v
           | .raised e => s'.m.regs arch.retReg = 0 ∧ ExcOf arch abi prog s' e
+      else
+        match exportOf modAtom funAtom arity with
+        | some entry =>
+          tr = [] ∧ w₁ = s.proc.world ∧ s'.m.regs arch.retReg = entry ∧
+          (∀ i < arity, ∀ v, FullRepr (heapView arch prog s) (ctxWord abi s (.xReg i)) v →
+            FullRepr (heapView arch prog s') (ctxWord abi s' (.xReg i)) v)
+        | none => False
   | .grow, s, tr, w₁, s' =>
     tr = [] ∧ w₁ = s.proc.world ∧
     ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
       (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
         (ctxWord abi s .stackLimit).toNat ∧
-      s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s' .stackLimit).toNat
+      s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -624,8 +702,17 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   (match row.resumes with
     | .next => s'.m.pc = k ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.entered = s.entered ∧
         s'.m.regs arch.spReg = s.m.regs arch.spReg
+    -- From a fresh stack (`R-RT-RESTART-SP`): the runtime re-enters through Rust frames
+    -- (`apply_entry` → `call_xentry`) whose size rustc decides, so SP is not a fixed value; it
+    -- guarantees exactly `Init`'s stack inequalities (`scheduler.rs:2572-2585`,
+    -- `asm_ctx.rs:331-366`, `exports.rs:994-1012`).
     | .restart => s'.m.pc = 0 ∧ s'.frames = [] ∧ s'.entered = false ∧
-        s'.func < prog.funcs.length ∧ raOf arch s'.m = prog.entryRet) ∧
+        s'.func < prog.funcs.length ∧ raOf arch s'.m = prog.entryRet ∧
+        s'.stackLo.toNat ≤ (s'.m.regs arch.spReg).toNat ∧
+        (s'.m.regs arch.spReg).toNat + arch.raPush ≤ s'.stackTop.toNat ∧
+        ((s'.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
+        s'.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat ∧
+        (ctxWord abi s' .stackLimit).toNat ≤ (s'.m.regs arch.spReg).toNat) ∧
   s'.outcome = .running ∧ s'.stackTop = s.stackTop ∧ s'.stackLo = s.stackLo ∧
   s'.m.env = prog.consts s'.func ∧
   s'.m.flags = none ∧ s'.m.mulOverflow = none ∧ s'.m.xflags = none ∧
@@ -635,8 +722,10 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   -- `ctx` frame rule.
   (∀ f, CtxReal abi f → row.ctxWrites f = false → ctxWord abi s' f = ctxWord abi s f ∨
     (row.collects = true ∧ (f = .excReason ∨ f = .excTrace ∨ ∃ i, f = .xReg i))) ∧
-  -- The stack: written slots, else unchanged, else (collecting) a relocated root.
-  (∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
+  -- The stack: written slots, else unchanged, else (collecting) a relocated root. Only for a row
+  -- that resumes at the next op: a restart writes its synthetic and Rust frames over the old
+  -- stack, which keeps nothing once `frames = []`.
+  (row.resumes = .next → ∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
     s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
     (row.collects = true ∧
       Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s k (row.liveX s.m))) ∧
@@ -662,7 +751,12 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
         s'.proc.pendingExit = s.proc.pendingExit) ∧
     s'.proc.cursor = s.proc.cursor ∧
     -- The runtime never places the young generation over the stack or `ctx`.
-    (Separated arch abi s → Separated arch abi s')
+    (Separated arch abi s → Separated arch abi s') ∧
+    -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).
+    -- Taken together: a row keeps the old words in memory because they lie apart from what it writes.
+    (OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s') ∧
+    -- The off-heap binaries stay in memory and separated (R-RT-SEPARATED, MACHEV-BINS-IN-MEM).
+    (BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s')
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
@@ -672,7 +766,7 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
 definition as V5's `failStopAt`. -/
 def CallSiteOk (arch : Arch) (_abi : Abi) (prog : Prog) (row : AbiRow) (c : Callee)
     (s : State W) : Prop :=
-  s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat ∧
   (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat ∧
   (s.m.regs arch.spReg).toNat % arch.callAlign c = 0 ∧
   s.m.regs arch.ctxReg = s.proc.ctxAddr ∧
@@ -681,10 +775,41 @@ def CallSiteOk (arch : Arch) (_abi : Abi) (prog : Prog) (row : AbiRow) (c : Call
     (prog.stackRoots s.func (s.m.pc + 1)).isSome ∧
     ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome)
 
-/-- **The call-site guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
-(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row. -/
-def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
-  ∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s
+/-- The write of op `j` of `ops`, if it writes memory, leaves the `ctx` heap-limit word of `s` as
+it was, run from `s`'s machine state. The local ops that write memory are `Store` and, on x86-64
+with `divCfg.save`, `DivRem` (the expansion's `push rax; push rdx`); every other local step keeps
+the memory (`MachStep.mem_eq_of_not_write`). -/
+def WriteKeptAt (abi : Abi) (s : State W) (ops : List mach.MachOp) (j : Nat) : Prop :=
+  (∀ r b off, ops[j]? = some (.Store r b off) →
+    (s.m.store64 r.val b.val off).mem.read64
+        (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)) =
+      s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit))) ∧
+  (∀ rem, ops[j]? = some (.DivRem rem) →
+    (s.m.divRem rem).mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)) =
+      s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)))
+
+/-- **The heap-limit word at the next write**: the first op at or after the pc that is not a
+`Label` (`nextNonLabel`; the first hop's block `Label* op`) keeps the `ctx` heap-limit word if it
+writes memory (`HeapLimitKept`, the premise of `localOp`). `Label` steps change neither the
+registers nor the memory, so the write is the one run from `s`'s machine state (lead ruling
+12-12 07:43, L1). Non-local edges that write the stack (`callFunc`, `frameEnter`, ...) are not
+`localOp` and need no such fact: the stack is apart from `ctx` (`Separated`). -/
+def StoreKept (abi : Abi) (prog : Prog) (s : State W) : Prop :=
+  ∀ ops, prog.funcs[s.func]? = some ops → WriteKeptAt abi s ops (nextNonLabel ops s.m.pc)
+
+/-- **The entry return address at the next top-level return**: when the first op at or after the
+pc that is not a `Label` returns from the entry activation (a `Ret`, or a tail jump to `beamc_xret`
+when `beamc_xret` is no function entry) with no caller frame, the return address is the boot one
+(`raOf = entryRet`, the premise of the `retTop` / `xretTop` edges). `Label` steps keep the
+registers and the memory. The source side's fact that the return steps (lead ruling 12-12 08:53):
+local stores do not overwrite the entry return address slot. -/
+def RetKept (arch : Arch) (prog : Prog) (s : State W) : Prop :=
+  ∀ ops, prog.funcs[s.func]? = some ops → s.frames = [] →
+    (ops[nextNonLabel ops s.m.pc]? = some .Ret ∨
+      ∃ r, ops[nextNonLabel ops s.m.pc]? = some (.TailJmpInd r) ∧ s.m.regs r.val = prog.xret ∧
+        prog.funcAt prog.xret = none) →
+    raOf arch s.m = prog.entryRet
+
 
 /-- **Table well-formedness** (design §2), decidable row by row: written slots lie in the
 caller's frame below its CSR / LR save area (so never over a save slot or a return address), SP is
@@ -762,11 +887,28 @@ def Prog.FrameFits (arch : Arch) (prog : Prog) : Prop :=
     (8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤ prog.frameSize f ∧
       prog.frameSize f < 2 ^ 31)
 
-/-- A run's initial state: op 0 of the entry function, empty ghost stack, frame not yet entered,
+/-- A function's entry state: op 0 of the function, empty ghost stack, frame not yet entered,
 the boot return address in place, `ctx` in its register, no pending exit; SP inside the mapped
 stack, entry-aligned (a call's SP plus its pushed return address is 16-aligned), and
 `stack_limit` between the guard above `stackLo` and SP (R-STACK; supplied by the boot trampoline,
-R-RT-BOOT-RET), and the young generation separated from the stack and `ctx` (`Separated`). -/
+R-RT-BOOT-RET), and the young generation separated from the stack and `ctx` (`Separated`). The
+entry template starts here, at boot (`Init`) and after a tail call (`Sim/F0/TailDirect.lean`). -/
+def EntryInit (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop :=
+  s.func = f ∧ s.m.pc = 0 ∧ s.frames = [] ∧ s.outcome = .running ∧ s.entered = false ∧
+  raOf arch s.m = prog.entryRet ∧ s.m.env = prog.consts f ∧
+  s.m.regs arch.ctxReg = s.proc.ctxAddr ∧ s.proc.pendingExit = none ∧
+  2 ^ 31 + 64 ≤ s.stackLo.toNat ∧ s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
+  ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
+  s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat ∧
+  (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  Separated arch abi s
+
+/-- A run's initial state (boot): a function's entry state (`EntryInit`) whose heap outside the
+young generation and the off-heap binaries are in memory and separated (`OffInMem`,
+`OffSeparated`, `BinsInMem`, `BinsSeparated`; R-RT-SEPARATED, supplied by the loader and the boot
+trampoline). These facts are taken here, once; every runtime row keeps them (`RowSat`). The flat
+shape extends `EntryInit` by four conjuncts at the end. -/
 def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop :=
   s.func = f ∧ s.m.pc = 0 ∧ s.frames = [] ∧ s.outcome = .running ∧ s.entered = false ∧
   raOf arch s.m = prog.entryRet ∧ s.m.env = prog.consts f ∧
@@ -774,11 +916,34 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   2 ^ 31 + 64 ≤ s.stackLo.toNat ∧ s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
   (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
-  s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
+  s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
-  Separated arch abi s
+  Separated arch abi s ∧ OffInMem prog s ∧ OffSeparated abi prog s ∧
+  BinsInMem s ∧ BinsSeparated abi s
+
+/-- The boot state is a function's entry state. -/
+theorem Init.entry {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat} {s : State W}
+    (init : Init arch abi prog f s) : EntryInit arch abi prog f s := by
+  obtain ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep, -, -, -, -⟩ := init
+  exact ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep⟩
 
 end MachEv
+
+open MachEv in
+/-- A local step leaves the `ctx` heap-limit word as it was. Only the runtime (in a runtime
+call) moves the heap limit; a local op that would change it has no `MachEv` edge (lead ruling
+12-12 06:35 (a)). This is not a runtime guard: native code would run such a store. The SSA →
+`MachEv` hop's progress proves no such store occurs (every store's address is a heap, stack or
+other `ctx` word; no production template writes `CTX_OFF_HEAP_LIMIT`, `abi.rs:105`). -/
+def HeapLimitKept {W : Type} (abi : Abi) (s : State W) (m' : MState) : Prop :=
+  m'.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)) =
+    s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit))
+
+open MachEv in
+/-- A step that keeps the memory keeps the heap-limit word. -/
+theorem HeapLimitKept.of_mem {W : Type} {abi : Abi} {s : State W} {m' : MState}
+    (h : m'.mem = s.m.mem) : HeapLimitKept abi s m' := by
+  unfold HeapLimitKept; rw [h]
 
 open MachEv in
 /-- One `MachEv` edge. Every edge starts from a `running` state. -/
@@ -786,7 +951,7 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
     (runtime : Runtime W) : State W → Trace → State W → Prop where
   /-- Local ops: `MachStep` in the current function. -/
   | localOp {s ops m'} : s.outcome = .running → prog.funcs[s.func]? = some ops →
-      MachStep ops s.m m' →
+      MachStep ops s.m m' → HeapLimitKept abi s m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
   /-- **The runtime-call edge**: the step satisfies its row, at a call site that satisfies
   `CallSiteOk`. -/
@@ -794,17 +959,22 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       CallSiteOk arch abi prog (tbl.row c) c s →
       RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s' →
       MachEvStep arch abi prog tbl runtime s tr s'
+  /-- A call to a function: the return address goes below SP, which must stay at or above
+  `stackLo` (lead ruling 12-12 10:05, as `frameEnter`'s room); otherwise no edge (stuck). -/
   | callFunc {s f sp m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.CallFunc f sp) → tbl.thunkOf f.val = none →
       f.val < prog.funcs.length →
+      s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat →
       CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f.val) m' →
       MachEvStep arch abi prog tbl runtime s []
         { s with m := m', func := f.val, entered := false,
                  frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames }
-  | callInd {s r sp f m'} : s.outcome = .running →
+  | callInd {s r sp f m₁ m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.CallInd r sp) → prog.funcAt (s.m.regs r.val) = some f →
       f < prog.funcs.length →
-      CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m' →
+      s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat →
+      CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m₁ →
+      XEntryPost arch (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
       MachEvStep arch abi prog tbl runtime s []
         { s with m := m', func := f, entered := false,
                  frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames }
@@ -825,9 +995,10 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       f.val < prog.funcs.length →
       TailPost arch s.m (prog.consts f.val) m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m', func := f.val, entered := false }
-  | tailInd {s r f m'} : s.outcome = .running →
+  | tailInd {s r f m₁ m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.funcAt (s.m.regs r.val) = some f →
-      f < prog.funcs.length → TailPost arch s.m (prog.consts f) m' →
+      f < prog.funcs.length → TailPost arch s.m (prog.consts f) m₁ →
+      XEntryPost arch (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m', func := f, entered := false }
   /-- A tail jump to `beamc_xret` (R-RT-XENTRY): returns `x_regs[0]` to the caller, as `Ret`. -/
   | xret {s r fr rest m'} : s.outcome = .running →
@@ -850,6 +1021,7 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.adv, entered := true }
   | frameEnter {s frame m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.FrameEnter frame) → frame.val ≠ 0 →
+      s.stackLo.toNat + frame.val ≤ (s.m.regs arch.spReg).toNat →
       FrameEnterPost arch (prog.saved arch s.func) frame.val s.m m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m', entered := true }
   | frameExit {s frame m'} : s.outcome = .running →
@@ -858,6 +1030,84 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       MachEvStep arch abi prog tbl runtime s [] { s with m := m' }
   | trap {s} : s.outcome = .running → prog.opAt s.func s.m.pc = some .Trap →
       MachEvStep arch abi prog tbl runtime s [] { s with outcome := .fault }
+
+namespace MachEv
+
+variable {W : Type}
+
+/-- **A running state off the runtime calls takes a `MachEv` step** (lead ruling 12-12 09:29):
+at a running state whose op is no runtime call (`tbl.calleeAt prog s.func s.m.pc = none`; the
+runtime calls, `CallRt`, `GrowStack` and a `CallFunc` to a native thunk, step by their rows or
+end by `Ends.exited`), some edge leaves it. The source side's progress (the SSA → `MachEv` hop);
+the first hop builds the native block of that edge. No edge off the runtime calls reads the
+runtime, so the fact is stated for every runtime (`MachEvStep.retarget`). -/
+def CanStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
+  s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = none →
+    ∀ runtime : Runtime W, ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s'
+
+/-- **No indirect entry** (the narrow build, lead ruling 12-12 12:00): a running state is at no
+`CallInd`, and a `TailJmpInd` holds `beamc_xret` (an F0 `tail_mfa` returns through the builtin's
+`xret`); so no `MachEv` path from a guarded state enters an x-entry (`callInd` / `tailInd`). -/
+def NoIndirect (prog : Prog) (s : State W) : Prop :=
+  s.outcome = .running → (∀ r n, prog.opAt s.func s.m.pc ≠ some (.CallInd r n)) ∧
+    ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret
+
+theorem noIndirect_of_op {prog : Prog} {s : State W} {op : mach.MachOp}
+    (hop : prog.opAt s.func s.m.pc = some op) (h1 : ∀ r n, op ≠ .CallInd r n)
+    (h2 : ∀ r, op ≠ .TailJmpInd r) : NoIndirect prog s :=
+  fun _ => ⟨fun r n h => h1 r n (Option.some.inj (hop.symm.trans h)),
+    fun r h => absurd (Option.some.inj (hop.symm.trans h)) (h2 r)⟩
+
+theorem noIndirect_of_stopped {prog : Prog} {s : State W} (stopped : s.outcome ≠ .running) :
+    NoIndirect prog s :=
+  fun h => absurd h stopped
+
+/-- **The guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
+(`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at an op that
+writes memory, the heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31); at a top-level
+return, the return address is the boot one (`RetKept`, 08:53); off the runtime calls, a running
+state steps (`CanStep`, 09:29). All four are facts the source side
+(the SSA → `MachEv` hop) gives about the state's next step, which the first hop needs to build it. -/
+def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
+  (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s) ∧
+    StoreKept abi prog s ∧ RetKept arch prog s ∧ CanStep arch abi prog tbl s ∧ NoIndirect prog s
+
+end MachEv
+
+/-- **An edge off the runtime calls does not read the runtime.** -/
+theorem MachEvStep.retarget {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
+    {tbl : MachEv.AbiTable W} {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace}
+    (e : MachEvStep arch abi prog tbl runtime s tr s')
+    (hc : tbl.calleeAt prog s.func s.m.pc = none) (runtime' : Runtime W) :
+    MachEvStep arch abi prog tbl runtime' s tr s' := by
+  cases e with
+  | localOp a b c d => exact .localOp a b c d
+  | rtCall _ hc' => rw [hc] at hc'; cases hc'
+  | callFunc a b c d e g => exact .callFunc a b c d e g
+  | callInd a b c d e g h => exact .callInd a b c d e g h
+  | ret a b c d e f => exact .ret a b c d e f
+  | retTop a b c d => exact .retTop a b c d
+  | tailFunc a b c d e => exact .tailFunc a b c d e
+  | tailInd a b c d e g => exact .tailInd a b c d e g
+  | xret a b c d e f g => exact .xret a b c d e f g
+  | xretTop a b c d e => exact .xretTop a b c d e
+  | frameNop a b c => exact .frameNop a b c
+  | frameEnter a b c d e => exact .frameEnter a b c d e
+  | frameExit a b c d => exact .frameExit a b c d
+  | trap a b => exact .trap a b
+
+/-- A state with an edge off the runtime calls can step. -/
+theorem MachEv.canStep_of_step {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi} {prog : MachEv.Prog}
+    {tbl : MachEv.AbiTable W} {runtime : Runtime W} {s s' : MachEv.State W} {tr : Trace}
+    (e : MachEvStep arch abi prog tbl runtime s tr s') : MachEv.CanStep arch abi prog tbl s :=
+  fun _ hc runtime' => ⟨tr, s', e.retarget hc runtime'⟩
+
+/-- A state that is not running satisfies `CanStep` vacuously. -/
+theorem MachEv.canStep_of_stopped {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
+    {prog : MachEv.Prog} {tbl : MachEv.AbiTable W} {s : MachEv.State W}
+    (stopped : s.outcome ≠ .running) : MachEv.CanStep arch abi prog tbl s :=
+  fun h => (stopped h).elim
+
 
 /-- How a `MachEv` run ends.
 
@@ -913,7 +1163,7 @@ def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : 
   s.outcome = .running ∧ tbl.calleeAt prog s.func s.m.pc = some .grow ∧
     MachEv.CallSiteOk arch abi prog (tbl.row .grow) .grow s ∧
     (∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
-      (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard +
+      (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard + 16 +
         (frame.val + 15) / 16 * 16) ∧
     trace = [.evExit abi.growExit]
 

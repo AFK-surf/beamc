@@ -25,7 +25,7 @@ namespace BeamcCore.Mach
 open beamc_core BeamcCore.Opt BeamcCore.LowerRt
 
 /-- [beamc_core::abi_names::native_thunk::NativeThunk]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 @[discriminant isize]
 inductive abi_names.native_thunk.NativeThunk where
 | GrowStack : abi_names.native_thunk.NativeThunk
@@ -212,7 +212,7 @@ structure mach.JumpTable where
   targets : alloc.vec.Vec Std.U32
 
 /-- [beamc_core::mach::Sel]
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2447:0-2505:1 -/
 structure mach.Sel where
   prog : lower_rt.LowProgram
   f : ssa.SsaFunction
@@ -252,6 +252,7 @@ structure mach.Sel where
   compact_cold : Bool
   entry_match_ctx : Std.U64
   elide_entry_reds : Bool
+  no_tables : Bool
 
 /-- [beamc_core::mach::MoveRegs]
     Source: 'crates/beamc-core/src/mach.rs' -/
@@ -497,6 +498,16 @@ structure mach.peephole.PeepholeRegs where
   s1 : Std.U8
   first_arg : Std.U8
 
+/-- [beamc_core::mach::RegEffect]
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive mach.RegEffect where
+| Pass : mach.RegEffect
+| Read : mach.RegEffect
+| Write : mach.RegEffect
+| Opaque : mach.RegEffect
+
 /-- [beamc_core::mach::SpillRestore]
     Source: 'crates/beamc-core/src/mach.rs' -/
 structure mach.SpillRestore where
@@ -727,7 +738,7 @@ structure mach.SelectionInputs where
   nothrow : Slice Bool
 
 /-- [beamc_core::mach::SelectionState]
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2205:0-2260:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2447:0-2505:1 -/
 structure mach.SelectionState where
   target : Target
   locs : alloc.vec.Vec (Option BeamcCore.Opt.witness.PhysLoc)
@@ -763,6 +774,7 @@ structure mach.SelectionState where
   compact_cold : Bool
   entry_match_ctx : Std.U64
   elide_entry_reds : Bool
+  no_tables : Bool
 
 /-- [beamc_core::mach::update_bs_bound::{closure}]
     Source: 'crates/beamc-core/src/mach.rs' -/

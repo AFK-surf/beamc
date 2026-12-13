@@ -225,8 +225,8 @@ private theorem MatchedCallContext.invoke
       | mk next event =>
         cases outcome with
         | returned value =>
-          exact (ctx.related.returnInline ctx.adjacent ctx.post next value).prepend [event]
-        | raised exception => exact (ctx.raises next exception).prepend [event]
+          exact (ctx.related.returnInline ctx.adjacent ctx.post next value).prepend event
+        | raised exception => exact (ctx.raises next exception).prepend event
   | undefined =>
     simp only [invokeExport, PcLayout.exports, exported]
     exact ctx.raises process _
@@ -327,8 +327,8 @@ theorem static_import_matches
       cases outcome with
       | returned value =>
         exact (same.returnInlineWith adjacent process value
-          (write process value event resolved returned) (tailReturn process value)).prepend [event]
-      | raised exception => exact (raises process exception).prepend [event]
+          (write process value event resolved returned) (tailReturn process value)).prepend event
+      | raised exception => exact (raises process exception).prepend event
   | undefined =>
     simp only [invokeExport, PcLayout.exports, resolved]
     exact raises charged _

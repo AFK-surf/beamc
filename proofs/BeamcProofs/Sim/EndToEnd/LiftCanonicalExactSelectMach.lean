@@ -82,7 +82,7 @@ private theorem select_destination_related {α β : Type} {input : I64}
 
 /-- Both successors belong to the same production lift. A source label
 can still be pending while the linked state is already at its block PC. -/
-def ExactSelectSuccessor {World : Type} (core : ssa.SsaProgram) (f : ssa.SsaFunction) (base : Nat)
+def ExactSelectSuccessor {World : Type} (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (f : ssa.SsaFunction) (base : Nat)
     (beam lifted : State World) (sourcePc : Nat) (label : U32) : Prop :=
   let sourceFrame := (beam.atPc sourcePc).frame
   let targetFrame := (lifted.atPc (CoreToFullSsa.blockPc f base label.val)).frame
@@ -117,7 +117,7 @@ theorem linked_multi_arm_outside_projection {core : ssa.SsaProgram} {external : 
 output, and the linear production Mach selector all agree on the chosen
 successor. Both integer hits and fallback use the same theorem. -/
 theorem ProductionCompaction.canonical_exact_select_to_mach {World : Type}
-    (runtime : Runtime World) (build : ProductionCompaction)
+    (runtime : Runtime World) (build : ProductionCompaction) [LiftMixed.ProgOf build.original]
     {link : Frontend.Linkage} {literals : Nat → List (Option FullVal)}
     {raw sourceModule : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
     {moduleIndex : Nat} {moduleNames : LiftSourceNames.Names}
@@ -231,7 +231,7 @@ theorem ProductionCompaction.canonical_exact_select_to_mach {World : Type}
     refine ⟨?_, agreement.saved, agreement.process⟩
     rcases sourceMatches with placed | pending
     · exact .inl placed
-    · exact .inr (.inr pending)
+    · exact .inr (.inr (.inl pending))
   have outsideBefore := linked_multi_arm_outside_projection beforePlaced
     (List.mem_of_getElem? build.selected) build.linked beforeAt beforeTerm atLeastTwo
   have outsideAfter := linked_multi_arm_outside_projection afterPlaced build.optimized_member

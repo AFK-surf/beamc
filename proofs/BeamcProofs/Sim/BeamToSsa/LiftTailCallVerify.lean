@@ -18,8 +18,11 @@ theorem verifyCallee : ssa.verify.verify_function callee = ok (.Ok ()) := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals conv_lhs => cbv
 
-theorem finishFromAtoms (table : ssa.atoms.AtomTable) :
-    lift_finish (planFromAtoms table) functions pools = ok (.Ok (core table.names)) := by
+/-- The fixture's atom names as the lifter's table holds them. -/
+def namesVec : alloc.vec.Vec String := vec atoms (by change 35 ≤ Usize.max; scalar_tac)
+
+theorem finishFromAtoms (table : ssa.atoms.AtomTable) (names : table.names = namesVec) :
+    lift_finish (planFromAtoms table) functions pools = ok (.Ok (core namesVec)) := by
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv

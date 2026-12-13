@@ -50,6 +50,7 @@ the contract). -/
   modAtom _ := 0
   bifOfKey _ := none
   atomName _ := ""
+  nparams _ := 0
 
 theorem progWA_yield : progWA.opAt 2 16 = some (.CallRt .Yield 0#u32) := by
   unfold progWA; simp only [Prog.opAt]; rfl
@@ -171,7 +172,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
     ?_⟩
   · show R0 r = Function.update R0 30 RA r
     rw [Function.update_of_ne (hkept r hr)]
-  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_⟩
+  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_, fun _ => ?_, fun _ => ?_⟩
     · simp only [Relocated]
       rw [hview]
       refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_⟩
@@ -198,5 +199,11 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       · rw [hctx .heapLimit trivial]; exact h2
       · obtain ⟨a1, a2, a3⟩ := h3 f hf
         exact ⟨a1, by rw [hctx .heapLimit trivial]; exact a2, a3⟩
+    · -- No heap outside the young generation and no constant area: both clauses hold vacuously.
+      refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
+      · simp [ms1, procW, progWA, Option.orElse] at hx
+      · simp [ms1, procW, progWA, Option.orElse] at ha
+    · -- No off-heap binaries: both clauses hold vacuously.
+      exact ⟨fun _ _ h => by simp [ms1, procW] at h, fun _ _ h => by simp [ms1, procW] at h⟩
 
 end BeamcProofs.Sim.A64YieldWitness

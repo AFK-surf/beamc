@@ -16,7 +16,7 @@ open Spec FullMachine BeamcProofs.Opt.Extracted LiftMixed
 
 /-- At a `try` or `catch` cursor, the schedule start's entry table holds, at
 the handler label's block, the cursor's stack after its effect. -/
-theorem push_entry_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Frame}
+theorem push_entry_production {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t)
     (width : site.state.bstart.val.length ≤ U32.max)
     {st0 : Stack} {stop : Usize} (entered : Recorded site.state site.block.val st0)
@@ -41,7 +41,7 @@ theorem push_entry_production {core : ssa.SsaProgram} {s t : Spec.FullMachine.Fr
     exact ⟨y, isCatch, push0.trans pushed⟩
   have open' : site.state.cur ≠ none := by rw [site.active]; exact Option.some_ne_none _
   obtain ⟨e, st', read, apply, entry⟩ := LiftHandlerEntry.entry_stack_of_push site.lifted site.emission open'
-    analysed (handlers_tables startSame).symm (congrArg (fun x => x.2.2.2.2.2) startSame)
+    analysed (handlers_tables startSame).symm (congrArg (fun x => x.2.2.2.2.2.1) startSame)
     (congrArg (fun x => x.2.2.1) startSame) recorded finStart finStop labelPlain continues inside sitePush
     (label_tables same named)
   have effEq : FnLift.eff site.state site.bytecode = FnLift.eff fin site.bytecode := by

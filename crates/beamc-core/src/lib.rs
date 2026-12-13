@@ -48,31 +48,56 @@ pub(crate) trait RawModules {
     fn module(&self, i: usize) -> &[u8];
 }
 
-/// The non-extracted ends of the pipeline (`compile_program_with`): module reflection is kept
-/// per module (`record`, given the chunks `beam::take_reflection_chunks` took out of it), names
-/// the extra external functions instruction selection must keep (`extra_external`), and the
-/// encoder plus `module_reflection::attach` produce the output (`finish`).
-pub(crate) trait PipelineEnds<O> {
+/// The non-extracted, untrusted ends of the pipeline (`compile_program_with`): module reflection
+/// is kept per module (`record`, given the chunks `beam::take_reflection_chunks` took out of it),
+/// names the extra external functions instruction selection must keep (`extra_external`), the
+/// encoder with its witness (`encode`), and the reflection table's contents (`reflection`).
+/// Nothing they return is trusted: `compile_program_with` validates the encoding itself
+/// (`encode::verify::verify_encoded_layout`) and links the reflection table itself
+/// (`module_reflection::link_reflection`).
+pub(crate) trait PipelineEnds {
     fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]);
     fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId>;
-    fn finish(&mut self, mach: &mach::PhysMachProgram, target: Target) -> Result<O, CompileError>;
+    fn encode(
+        &mut self,
+        mach: &mach::PhysMachProgram,
+        target: Target,
+    ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError>;
+    /// For the validated `out`: the atoms its reflection data yields at run time
+    /// (`reflection_atoms`), the reflection table to append to `.rodata`, and whether it holds a
+    /// local fun table (`module_reflection::reflection_parts`).
+    fn reflection(&mut self, out: &encode::CompiledProgram)
+        -> Result<(Vec<String>, Vec<u8>, bool), CompileError>;
+}
+
+/// The certified build accepts only linux-x86_64 (fail-stop): its AArch64 proofs are not in
+/// place yet, and the AArch64 half of the headline is vacuous by this refusal.
+fn certified_target(mode: u64, target: Target) -> Result<(), CompileError> {
+    if (mode & build_mode::CERTIFIED != 0) & (target != Target::LinuxX86_64) {
+        Err(CompileError::new("certified", String::from("the certified build accepts only linux-x86_64")))
+    } else {
+        Ok(())
+    }
 }
 
 /// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
-/// select and validate, then the ends' `finish`. `mode` is the build mode (`build_mode`:
+/// select and validate, then the ends' `encode`, validated here (`verify_encoded_layout`, fail
+/// closed), and the ends' reflection table, linked here behind the validated export table
+/// (`link_reflection`). `mode` is the build mode (`build_mode`:
 /// `0` production, `CERTIFIED_BUILD` the certified build the top theorems speak about).
 /// In the certified build the optimizer does not run: the lifted program, checked by the
 /// read-only `opt::wf::check_program`, goes to `lower_rt` unchanged. Lowering reads the mode
 /// (`lower_rt::lower_program_mode`), and a certified build checks the lowered program again
 /// (`recheck_lowered`).
-pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
+pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
     inputs: &I,
     target: Target,
     program_witness: &witness::ProgramWitness,
     mode: u64,
     ends: &mut E,
-) -> Result<O, CompileError> {
+) -> Result<encode::CompiledProgram, CompileError> {
+    certified_target(mode, target)?;
     let n = inputs.count();
     let mut modules = Vec::with_capacity(n);
     let mut i = 0;
@@ -84,8 +109,12 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
         modules.push(module);
         i += 1;
     }
+    beam::check_fragment(&modules, mode & build_mode::CERTIFIED != 0)?;
     let beam_prog = beam::BeamProgram { modules };
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
+    let core_atoms = core_ssa.atom_table.clone();
+    ssa::program::check_narrow(&beam_prog, &core_ssa, mode & build_mode::CERTIFIED != 0)?;
+    let core_exports = core_ssa.exports.clone();
     // Certified build v0: the optimizer does not run (no pass hands over a hop yet). The
     // read-only IR contract check the optimizer starts with still runs, so the certified build
     // accepts no program the default build rejects there.
@@ -100,13 +129,150 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds<O>, O>(
         recheck_lowered(&low_ssa)?;
     }
     let extra_external = ends.extra_external(&low_ssa);
-    let mach_prog = mach::select_and_validate_with_external(
+    let mach_prog = mach::select_and_validate_mode(
         &low_ssa,
         target,
         &program_witness.regalloc,
         &extra_external,
+        mode & build_mode::CERTIFIED != 0,
     )?;
-    ends.finish(&mach_prog, target)
+    // Certified build: every function must be accepted by the strict linear checker
+    // (`mach_verify::linear`), whose acceptance the F0 template lemmas assume (`Cert.WellFormed`,
+    // the `*RowOk` mirrors; scoreboard SCOPE-VERIFY-LINEAR / VERIFY-LINEAR-ROWS).
+    if mode & build_mode::CERTIFIED != 0 {
+        let mc = mach::compute_match_ctx_params_with_external(&low_ssa, &extra_external);
+        mach_verify::linear::check_program_strict(&low_ssa, target, &mach_prog, &mc)?;
+    }
+    // The selected program's atom table is the lifted program's, name by name (fail closed):
+    // the validator checks the encoding's atoms against `mach_prog`'s, this ties those to
+    // the program's own.
+    if !same_strings(&mach_prog.atom_table, &core_atoms) {
+        return Err(CompileError::new(
+            "select",
+            String::from("atom table differs from the lifted program's"),
+        ));
+    }
+    // The selected program's export rows are the lifted program's, row by row (fail closed):
+    // the validator checks the encoding's export table against `mach_prog`'s, this ties those
+    // to the program's own (IMAGE-EXPORTS-AGREE).
+    if !same_exports(&mach_prog.exports, &core_exports) {
+        return Err(CompileError::new(
+            "select",
+            String::from("export rows differ from the lifted program's"),
+        ));
+    }
+    finish_checked(ends, &mach_prog, target, mode & build_mode::CERTIFIED != 0)
+}
+
+/// Whether `a` and `b` are the same export rows `(module atom, function atom, arity, function)`
+/// in the same order.
+fn same_exports(a: &[(u32, u32, u32, ssa::FuncId)], b: &[(u32, u32, u32, ssa::FuncId)]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut same = true;
+    let mut i = 0;
+    while i < a.len() {
+        same &= (a[i].0 == b[i].0) & (a[i].1 == b[i].1) & (a[i].2 == b[i].2) & (a[i].3 .0 == b[i].3 .0);
+        i += 1;
+    }
+    same
+}
+
+/// The end of `compile_program_with`: the ends' encoding of `mach`, validated against it
+/// (`verify_encoded_layout`, fail closed), with the walk's reduction-check sites, step addresses
+/// and safepoint return addresses recorded, and the ends' reflection table linked behind the
+/// validated export table (`link_reflection`, fail closed). Nothing the ends return is trusted.
+///
+/// In the certified build (`certified`) the validator also refuses every step outside the
+/// certified rules (`verify_encoded_layout_certified`).
+fn finish_checked<E: PipelineEnds>(
+    ends: &mut E,
+    mach_prog: &mach::PhysMachProgram,
+    target: Target,
+    certified: bool,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let (out, w) = ends.encode(mach_prog, target)?;
+    // The validator reads the target from `out` itself: an encoding for another target (e.g.
+    // macOS for Linux AArch64) would pass it.
+    if out.target != target {
+        return Err(CompileError::new("encode", String::from("encoding is for another target")));
+    }
+    let (sites, steps, rets) = if certified {
+        encode::verify::verify_encoded_layout_certified(mach_prog, &out, &w)?
+    } else {
+        encode::verify::verify_encoded_layout(mach_prog, &out, &w)?
+    };
+    let mut out = out;
+    out.reds_sites = sites;
+    out.step_addrs = steps;
+    out.safepoint_rets = rets;
+    let (atoms, tail, local_funs) = ends.reflection(&out)?;
+    // The ends may only add reflection atoms (the validated program's own stay first), and the
+    // tail's local fun rows are the selected program's closures (`reflection_agrees`).
+    if !reflection_agrees(mach_prog, &out, &atoms, &tail, local_funs, certified) {
+        return Err(CompileError::new(
+            "module reflection",
+            String::from("reflection atoms or local fun table differ from the program's"),
+        ));
+    }
+    // `.rodata` with the export header's room and the tail must stay addressable (fail closed;
+    // `link_reflection` grows it by at most 8 bytes of padding plus the tail).
+    if out.rodata.len() > usize::MAX - 8 || tail.len() > usize::MAX - 8 - out.rodata.len() {
+        return Err(CompileError::new(
+            "module reflection",
+            String::from("reflection table too large"),
+        ));
+    }
+    match encode::verify::export_table_offset(&out) {
+        Some(export_offset) => {
+            out.reflection_atoms = atoms;
+            // `link_reflection` fails closed before changing anything: the export header
+            // outside `.rodata` or not 8-aligned, or the table out of reach.
+            match module_reflection::link_reflection(&mut out.rodata, export_offset, &tail, local_funs) {
+                Ok(()) => Ok(out),
+                Err(_) => Err(CompileError::new(
+                    "module reflection",
+                    String::from("reflection table cannot be linked behind the export table"),
+                )),
+            }
+        }
+        None => Err(CompileError::new("module reflection", String::from("missing export table"))),
+    }
+}
+
+/// The ends' reflection output agrees with the validated `out` of `mach_prog`: its atoms extend
+/// `out`'s reflection atoms (`extends_strings`), and the local fun rows of its tail are
+/// `mach_prog`'s closures (`closure_rows::check_local_funs`, fail closed).
+fn reflection_agrees(
+    mach_prog: &mach::PhysMachProgram,
+    out: &encode::CompiledProgram,
+    atoms: &[String],
+    tail: &[u8],
+    local_funs: bool,
+    certified: bool,
+) -> bool {
+    extends_strings(atoms, &out.reflection_atoms)
+        & closure_rows::check_local_funs(mach_prog, out, tail, local_funs, certified)
+}
+
+/// Whether `a` and `b` are the same strings in the same order.
+fn same_strings(a: &[String], b: &[String]) -> bool {
+    (a.len() == b.len()) & extends_strings(a, b)
+}
+
+/// Whether `prefix` is a prefix of `v`.
+fn extends_strings(v: &[String], prefix: &[String]) -> bool {
+    if v.len() < prefix.len() {
+        return false;
+    }
+    let mut same = true;
+    let mut i = 0;
+    while i < prefix.len() {
+        same &= v[i] == prefix[i];
+        i += 1;
+    }
+    same
 }
 
 /// Certified build: the lowered program passes the optimizer's checks again, per function
@@ -158,13 +324,15 @@ impl RawModules for SliceModules<'_> {
     }
 }
 
-/// The production ends: `ModuleReflection`, `reflected_fun_ids_for_low`, `encode_program` and
-/// `module_reflection::attach`.
+/// The production ends: `ModuleReflection`, `reflected_fun_ids_for_low`,
+/// `encode_program_witness` and `module_reflection::reflection_parts`.
 struct ProductionEnds {
     reflection: Vec<module_reflection::ModuleReflection>,
+    /// The plain encoding (`encode_program_witness_plain`): the certified build's.
+    plain: bool,
 }
 
-impl PipelineEnds<encode::CompiledProgram> for ProductionEnds {
+impl PipelineEnds for ProductionEnds {
     fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]) {
         self.reflection.push(module_reflection::ModuleReflection::from_parts(
             module, attributes, compile, raw,
@@ -173,14 +341,22 @@ impl PipelineEnds<encode::CompiledProgram> for ProductionEnds {
     fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
         module_reflection::reflected_fun_ids_for_low(low, &self.reflection)
     }
-    fn finish(
+    fn encode(
         &mut self,
         mach: &mach::PhysMachProgram,
         target: Target,
-    ) -> Result<encode::CompiledProgram, CompileError> {
-        let mut program = encode::encode_program(mach, target)?;
-        module_reflection::attach(&mut program, core::mem::take(&mut self.reflection))?;
-        Ok(program)
+    ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
+        if self.plain {
+            encode::encode_program_witness_plain(mach, target)
+        } else {
+            encode::encode_program_witness(mach, target)
+        }
+    }
+    fn reflection(
+        &mut self,
+        out: &encode::CompiledProgram,
+    ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
+        module_reflection::reflection_parts(out, core::mem::take(&mut self.reflection))
     }
 }
 
@@ -191,7 +367,7 @@ pub fn compile_program(
     target: Target,
     program_witness: &witness::ProgramWitness,
 ) -> Result<encode::CompiledProgram, CompileError> {
-    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()) };
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: false };
     compile_program_with(&SliceModules(raw_modules), target, program_witness, 0, &mut ends)
 }
 
@@ -205,7 +381,7 @@ pub fn compile_program_certified(
     target: Target,
     program_witness: &witness::ProgramWitness,
 ) -> Result<encode::CompiledProgram, CompileError> {
-    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()) };
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
     compile_program_with(
         &SliceModules(raw_modules),
         target,
@@ -215,11 +391,26 @@ pub fn compile_program_certified(
     )
 }
 
+/// The certified build after selection, for tools that run the earlier stages themselves (the
+/// headline census, the F0 data): `finish_checked` in the certified mode at the certified ends
+/// (the plain encoding, `verify_encoded_layout_certified`, the reflection table linked), the
+/// same code `compile_program_certified` runs, so a tool cannot drift from it.
+#[doc(hidden)]
+pub fn finish_certified(
+    mach_prog: &mach::PhysMachProgram,
+    target: Target,
+    reflection: Vec<module_reflection::ModuleReflection>,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let mut ends = ProductionEnds { reflection, plain: true };
+    finish_checked(&mut ends, mach_prog, target, true)
+}
+
 pub mod abi_names;
 
 // The SSA->SSA certificate format and checker. Declared after every extracted item so that
 // the extracted call graph and its line-numbered comments stay as they are.
 pub mod certcheck;
+pub(crate) mod closure_rows;
 pub mod certcheck_mach;
 pub mod certcheck_word;
 pub mod certfmt;
@@ -228,30 +419,41 @@ pub mod certfmt;
 mod certified_build_tests {
     use super::*;
 
-    /// Ends that keep the selected machine program instead of encoding it.
-    struct MachEnds;
+    /// Ends that keep the selected machine program and stop before encoding.
+    struct MachEnds(Option<mach::PhysMachProgram>);
 
-    impl PipelineEnds<mach::PhysMachProgram> for MachEnds {
+    impl PipelineEnds for MachEnds {
         fn record(&mut self, _: &beam::BeamModule, _: Vec<u8>, _: Vec<u8>, _: &[u8]) {}
         fn extra_external(&self, _: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
             Vec::new()
         }
-        fn finish(
+        fn encode(
             &mut self,
             mach: &mach::PhysMachProgram,
             _: Target,
-        ) -> Result<mach::PhysMachProgram, CompileError> {
-            Ok(mach.clone())
+        ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
+            self.0 = Some(mach.clone());
+            Err(CompileError::new("test", String::from("stop after selection")))
+        }
+        fn reflection(
+            &mut self,
+            _: &encode::CompiledProgram,
+        ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
+            unreachable!("encode stops the pipeline")
         }
     }
 
     /// The certified build is decode → take reflection chunks → lift → `wf` check → `lower_rt`
-    /// in the certified mode (re-checked) → select: the optimizer is not on the path.
+    /// in the certified mode (re-checked) → select → strict linear check: the optimizer is not on
+    /// the path. The F0 sample is in the linear checker's fragment, so the result is the
+    /// selection itself.
     #[test]
     fn certified_build_skips_the_optimizer() {
-        let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
+        // The narrow certified build accepts only the F0 fragment (`ssa::program::check_narrow`).
+        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
         let w = witness::ProgramWitness::default();
-        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+        {
+            let target = Target::LinuxX86_64;
             let mut modules = Vec::new();
             for raw in raws {
                 let mut m = beam::decode_module(raw).expect("decodes");
@@ -263,16 +465,308 @@ mod certified_build_tests {
             let low = lower_rt::lower_program_mode(&core_ssa, target, build_mode::CERTIFIED_BUILD)
                 .expect("lowers");
             let expected =
-                mach::select_and_validate_with_external(&low, target, &w.regalloc, &[]).expect("selects");
-            let certified = compile_program_with(
+                mach::select_and_validate_mode(&low, target, &w.regalloc, &[], true).expect("selects");
+            let mut ends = MachEnds(None);
+            let stopped = compile_program_with(
                 &SliceModules(&raws),
                 target,
                 &w,
                 build_mode::CERTIFIED_BUILD,
-                &mut MachEnds,
-            )
-            .expect("certified build compiles");
-            assert_eq!(certified, expected);
+                &mut ends,
+            );
+            assert!(stopped.is_err_and(|e| e.message == "stop after selection"));
+            assert_eq!(ends.0.expect("certified build selects"), expected);
         }
+    }
+
+    /// The certified build refuses every target but linux-x86_64 before any work.
+    #[test]
+    fn certified_build_refuses_aarch64() {
+        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        let w = witness::ProgramWitness::default();
+        for target in [Target::LinuxAArch64, Target::MacOSAArch64] {
+            let mut ends = MachEnds(None);
+            let r = compile_program_with(&SliceModules(&raws), target, &w, build_mode::CERTIFIED_BUILD, &mut ends);
+            let e = r.expect_err("certified build refuses AArch64");
+            assert_eq!(e.stage, "certified");
+            assert_eq!(e.message, "the certified build accepts only linux-x86_64");
+            assert!(ends.0.is_none(), "refused before selection");
+        }
+    }
+
+    /// The narrow certified build refuses, fail-closed, a label reached by falling through
+    /// (`NO-FALLTHROUGH`): f0 with the `return` before a label replaced by an allowlisted `line`.
+    #[test]
+    fn certified_build_refuses_a_fallthrough_into_a_label() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        ssa::program::check_narrow(&prog, &core_ssa, true).expect("f0 is narrow");
+        let mut wide = prog.clone();
+        let code = &mut wide.modules[0].code;
+        let k = (1..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_LABEL && code[k - 1].opcode == 19)
+            .expect("a label after a return");
+        code[k - 1] = beam::BeamInstr { opcode: beam::opcodes::OP_LINE, args: alloc::vec![beam::BeamArg::Unsigned(0)] };
+        let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("fallthrough"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module whose `func_info` is not
+    /// followed by its entry label (`F0-FUNCTION`).
+    #[test]
+    fn certified_build_refuses_a_function_without_an_entry_label() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let mut wide = prog.clone();
+        let code = &mut wide.modules[0].code;
+        let k = (0..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_FUNC_INFO)
+            .expect("a func_info");
+        code.insert(k + 1, beam::BeamInstr { opcode: 19, args: alloc::vec![] });
+        let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("function range"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module exporting a closed-world
+    /// override name.
+    #[test]
+    fn certified_build_refuses_an_override_export() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let mut renamed = prog.clone();
+        let module = &mut renamed.modules[0];
+        let (mname, fname, arity) = ("code", "is_loaded", 1);
+        assert!(abi_names::is_closed_world_override(mname, fname, arity));
+        module.atoms[0] = alloc::string::String::from(mname);
+        let f = module.exports[0].fun_atom as usize;
+        module.atoms[f] = alloc::string::String::from(fname);
+        module.exports[0].arity = arity;
+        let refused = ssa::program::check_narrow(&renamed, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("override export"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module named `erlang`.
+    #[test]
+    fn certified_build_refuses_an_erlang_module() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let mut renamed = prog.clone();
+        renamed.modules[0].atoms[0] = alloc::string::String::from("erlang");
+        let refused = ssa::program::check_narrow(&renamed, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("erlang module"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module whose atom table names an atom
+    /// twice (`U1`).
+    #[test]
+    fn certified_build_refuses_a_repeated_atom() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        ssa::program::check_narrow(&prog, &core_ssa, true).expect("f0 is narrow");
+        let mut repeated = prog.clone();
+        let last = repeated.modules[0].atoms.last().cloned().expect("an atom");
+        repeated.modules[0].atoms.push(last);
+        let refused = ssa::program::check_narrow(&repeated, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("repeated atom"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a builtin tail call of `erlang:apply/3`.
+    #[test]
+    fn certified_build_refuses_an_apply_builtin_tail_call() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let mut core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let erlang = core_ssa
+            .atom_table
+            .iter()
+            .position(|a| a == "erlang")
+            .expect("erlang atom") as u32;
+        core_ssa.atom_table.push(alloc::string::String::from("apply"));
+        let apply = (core_ssa.atom_table.len() - 1) as u32;
+        let term = core_ssa
+            .functions
+            .iter_mut()
+            .flat_map(|f| f.blocks.iter_mut())
+            .map(|b| &mut b.term)
+            .find(|t| matches!(t, ssa::SsaTerm::TailCallBif { .. }))
+            .expect("a builtin tail call");
+        *term = ssa::SsaTerm::TailCallBif {
+            mod_atom: erlang,
+            fun_atom: apply,
+            args: alloc::vec![ssa::ValId(0), ssa::ValId(0), ssa::ValId(0)],
+        };
+        let refused = ssa::program::check_narrow(&prog, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("apply builtin"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a `ConstSmall` whose value is not a `Term`.
+    #[test]
+    fn certified_build_refuses_a_non_term_constant() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let mut core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let (f, d) = core_ssa
+            .functions
+            .iter()
+            .enumerate()
+            .find_map(|(f, func)| {
+                func.blocks.iter().flat_map(|b| b.instrs.iter()).find_map(|i| match i {
+                    ssa::SsaInstr::ConstSmall { dst, .. } => Some((f, dst.0 as usize)),
+                    _ => None,
+                })
+            })
+            .expect("a ConstSmall");
+        core_ssa.functions[f].val_types[d] = ssa::ValType::I64;
+        let refused = ssa::program::check_narrow(&prog, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("non-Term constant"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module with an instruction outside its
+    /// allowlist.
+    #[test]
+    fn certified_build_refuses_outside_the_allowlist() {
+        let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
+        let w = witness::ProgramWitness::default();
+        let refused = compile_program_with(
+            &SliceModules(&raws),
+            Target::LinuxX86_64,
+            &w,
+            build_mode::CERTIFIED_BUILD,
+            &mut MachEnds(None),
+        );
+        match refused {
+            Err(e) => assert!(e.message.contains("allowlist"), "{e:?}"),
+            Ok(_) => panic!("the certified build must refuse features.beam"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod local_funs_tests {
+    use super::*;
+
+    /// The production ends, with the reflection tail's local fun table changed by `tamper`.
+    struct TamperEnds {
+        inner: ProductionEnds,
+        tamper: fn(&mut Vec<u8>, usize),
+    }
+
+    impl PipelineEnds for TamperEnds {
+        fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]) {
+            self.inner.record(module, attributes, compile, raw)
+        }
+        fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
+            self.inner.extra_external(low)
+        }
+        fn encode(
+            &mut self,
+            mach: &mach::PhysMachProgram,
+            target: Target,
+        ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
+            self.inner.encode(mach, target)
+        }
+        fn reflection(
+            &mut self,
+            out: &encode::CompiledProgram,
+        ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
+            let (atoms, mut tail, local_funs) = self.inner.reflection(out)?;
+            assert!(local_funs, "the fixture has closures");
+            let start = closure_rows::table_start(&tail).expect("tail header");
+            let table = start + (8 - start % 8) % 8;
+            (self.tamper)(&mut tail, table);
+            Ok((atoms, tail, local_funs))
+        }
+    }
+
+    const RING: &[u8] = include_bytes!("../../../tests/fixtures/proc_ring.beam");
+
+    fn build(tamper: fn(&mut Vec<u8>, usize)) -> Result<encode::CompiledProgram, CompileError> {
+        let raws: [&[u8]; 1] = [RING];
+        let mut ends = TamperEnds { inner: ProductionEnds { reflection: Vec::new(), plain: false }, tamper };
+        compile_program_with(&SliceModules(&raws), Target::LinuxX86_64, &witness::ProgramWitness::default(), 0, &mut ends)
+    }
+
+    fn refused(r: Result<encode::CompiledProgram, CompileError>) {
+        match r {
+            Err(e) => assert_eq!(e.message, "reflection atoms or local fun table differ from the program's", "{e:?}"),
+            Ok(_) => panic!("a tampered local fun table must be refused"),
+        }
+    }
+
+    #[test]
+    fn untampered_local_funs_pass() {
+        let out = build(|_, _| {}).expect("proc_ring compiles");
+        assert!(!out.rodata.is_empty());
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            compile_program(&[RING], target, &witness::ProgramWitness::default()).expect("compiles");
+        }
+    }
+
+    #[test]
+    fn tampered_free_count_is_refused() {
+        refused(build(|tail, table| tail[table + 8 + 4] ^= 1));
+    }
+
+    #[test]
+    fn tampered_module_or_name_is_refused() {
+        refused(build(|tail, table| tail[table + 8 + 8] ^= 1));
+        refused(build(|tail, table| tail[table + 8 + 12] ^= 1));
+    }
+
+    #[test]
+    fn dropped_row_is_refused() {
+        refused(build(|tail, table| {
+            let rows = u32::from_le_bytes(tail[table..table + 4].try_into().unwrap());
+            tail[table..table + 4].copy_from_slice(&(rows - 1).to_le_bytes());
+            let len = tail.len() - 28;
+            tail.resize(len, 0);
+        }));
+    }
+
+    #[test]
+    fn duplicated_row_is_refused() {
+        refused(build(|tail, table| {
+            let rows = u32::from_le_bytes(tail[table..table + 4].try_into().unwrap());
+            tail[table..table + 4].copy_from_slice(&(rows + 1).to_le_bytes());
+            let row = tail[table + 8..table + 36].to_vec();
+            tail.extend_from_slice(&row);
+        }));
+    }
+
+    #[test]
+    fn unsorted_rows_are_refused() {
+        refused(build(|tail, table| {
+            let rows = u32::from_le_bytes(tail[table..table + 4].try_into().unwrap()) as usize;
+            assert!(rows >= 2, "the fixture has two closures");
+            let a = table + 8;
+            let first = tail[a..a + 28].to_vec();
+            let second = tail[a + 28..a + 56].to_vec();
+            tail[a..a + 28].copy_from_slice(&second);
+            tail[a + 28..a + 56].copy_from_slice(&first);
+        }));
+    }
+
+    #[test]
+    fn trailing_bytes_are_refused() {
+        refused(build(|tail, _| tail.push(0)));
     }
 }

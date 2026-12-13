@@ -77,46 +77,58 @@ a proof using an address from `off` must check the bytes there itself. -/
 def stepsF0A64 : alloc.vec.Vec (alloc.vec.Vec BeamcCore.Verify.encode.verify.Step) :=
   (vec [
     (vec [
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 0#u32 1#u32 0#u8 0#u8 0#u8 1#u8 0#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 1#u32 1#u32 0#u8 0#u8 0#u8 1#u8 4#u32)]),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 0#u32 1#u32 0#u8 0#u8 0#u8 0#u8 0#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 1#u32 1#u32 0#u8 0#u8 0#u8 0#u8 4#u32)]),
     (vec [
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 0#u32 1#u32 8#u8 0#u8 0#u8 1#u8 0#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 1#u32 1#u32 0#u8 0#u8 0#u8 1#u8 4#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 2#u32 1#u32 0#u8 0#u8 0#u8 1#u8 8#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 3#u32 1#u32 0#u8 0#u8 0#u8 1#u8 12#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 4#u32 1#u32 0#u8 0#u8 0#u8 1#u8 12#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 5#u32 1#u32 0#u8 0#u8 0#u8 1#u8 16#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 6#u32 2#u32 7#u8 0#u8 0#u8 1#u8 20#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 8#u32 2#u32 8#u8 0#u8 0#u8 1#u8 24#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 10#u32 1#u32 8#u8 0#u8 0#u8 1#u8 28#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 11#u32 1#u32 0#u8 0#u8 0#u8 1#u8 32#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 12#u32 1#u32 0#u8 0#u8 0#u8 1#u8 36#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 13#u32 2#u32 7#u8 0#u8 0#u8 1#u8 36#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 15#u32 1#u32 0#u8 0#u8 0#u8 1#u8 40#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 16#u32 1#u32 0#u8 0#u8 0#u8 1#u8 44#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 17#u32 3#u32 7#u8 0#u8 0#u8 1#u8 44#u32)]),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 0#u32 1#u32 0#u8 0#u8 0#u8 0#u8 0#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 1#u32 1#u32 0#u8 0#u8 0#u8 0#u8 8#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 2#u32 1#u32 0#u8 0#u8 0#u8 0#u8 12#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 3#u32 1#u32 0#u8 0#u8 0#u8 0#u8 16#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 4#u32 1#u32 0#u8 0#u8 0#u8 0#u8 16#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 5#u32 1#u32 0#u8 0#u8 0#u8 0#u8 20#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 6#u32 1#u32 0#u8 0#u8 0#u8 0#u8 24#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 7#u32 1#u32 0#u8 0#u8 0#u8 0#u8 36#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 8#u32 1#u32 0#u8 0#u8 0#u8 0#u8 40#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 9#u32 1#u32 0#u8 0#u8 0#u8 0#u8 44#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 10#u32 1#u32 0#u8 0#u8 0#u8 0#u8 48#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 11#u32 1#u32 0#u8 0#u8 0#u8 0#u8 56#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 12#u32 1#u32 0#u8 0#u8 0#u8 0#u8 60#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 13#u32 1#u32 0#u8 0#u8 0#u8 0#u8 60#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 14#u32 1#u32 4#u8 0#u8 0#u8 0#u8 64#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 15#u32 1#u32 0#u8 0#u8 0#u8 0#u8 68#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 16#u32 1#u32 0#u8 0#u8 0#u8 0#u8 72#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 17#u32 1#u32 0#u8 0#u8 0#u8 0#u8 72#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 18#u32 1#u32 0#u8 0#u8 0#u8 0#u8 76#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 19#u32 1#u32 0#u8 0#u8 0#u8 0#u8 84#u32)]),
     (vec [
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 0#u32 1#u32 0#u8 0#u8 0#u8 1#u8 0#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 1#u32 1#u32 0#u8 0#u8 0#u8 1#u8 8#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 2#u32 1#u32 0#u8 0#u8 0#u8 1#u8 12#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 3#u32 1#u32 0#u8 0#u8 0#u8 1#u8 16#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 4#u32 1#u32 0#u8 0#u8 0#u8 1#u8 16#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 5#u32 2#u32 8#u8 0#u8 0#u8 1#u8 20#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 7#u32 2#u32 7#u8 0#u8 0#u8 1#u8 24#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 9#u32 2#u32 8#u8 0#u8 0#u8 1#u8 28#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 11#u32 1#u32 0#u8 0#u8 0#u8 1#u8 32#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 12#u32 1#u32 0#u8 0#u8 0#u8 1#u8 40#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 13#u32 1#u32 0#u8 0#u8 0#u8 1#u8 44#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 14#u32 3#u32 7#u8 0#u8 0#u8 1#u8 44#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 17#u32 1#u32 1#u8 0#u8 0#u8 1#u8 48#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 18#u32 1#u32 0#u8 0#u8 0#u8 1#u8 52#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 19#u32 1#u32 0#u8 0#u8 0#u8 1#u8 56#u32),
-    (_root_.BeamcCore.Verify.encode.verify.Step.mk 20#u32 3#u32 7#u8 0#u8 0#u8 1#u8 56#u32)])])
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 0#u32 1#u32 0#u8 0#u8 0#u8 0#u8 0#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 1#u32 1#u32 0#u8 0#u8 0#u8 0#u8 8#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 2#u32 1#u32 0#u8 0#u8 0#u8 0#u8 12#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 3#u32 1#u32 0#u8 0#u8 0#u8 0#u8 16#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 4#u32 1#u32 0#u8 0#u8 0#u8 0#u8 16#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 5#u32 1#u32 0#u8 0#u8 0#u8 0#u8 20#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 6#u32 1#u32 0#u8 0#u8 0#u8 0#u8 24#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 7#u32 1#u32 0#u8 0#u8 0#u8 0#u8 28#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 8#u32 1#u32 0#u8 0#u8 0#u8 0#u8 40#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 9#u32 1#u32 0#u8 0#u8 0#u8 0#u8 44#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 10#u32 1#u32 0#u8 0#u8 0#u8 0#u8 48#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 11#u32 1#u32 0#u8 0#u8 0#u8 0#u8 52#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 12#u32 1#u32 0#u8 0#u8 0#u8 0#u8 60#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 13#u32 1#u32 0#u8 0#u8 0#u8 0#u8 64#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 14#u32 1#u32 0#u8 0#u8 0#u8 0#u8 64#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 15#u32 1#u32 0#u8 0#u8 0#u8 0#u8 68#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 16#u32 1#u32 4#u8 0#u8 0#u8 0#u8 72#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 17#u32 1#u32 0#u8 0#u8 0#u8 0#u8 76#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 18#u32 1#u32 0#u8 0#u8 0#u8 0#u8 80#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 19#u32 1#u32 0#u8 0#u8 0#u8 0#u8 84#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 20#u32 1#u32 0#u8 0#u8 0#u8 0#u8 84#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 21#u32 1#u32 0#u8 0#u8 0#u8 0#u8 88#u32),
+    (_root_.BeamcCore.Verify.encode.verify.Step.mk 22#u32 1#u32 0#u8 0#u8 0#u8 0#u8 96#u32)])])
 
 /-- Each selected function's `text_offset` in the AArch64 text: the AArch64 encoder's own
 (`FUNCOFF a64`), not extracted; `f0-trace` asserts they are the certified AArch64 build's. -/
 def funcOffsetsF0A64 : List Nat :=
-  [0, 8, 56]
+  [0, 8, 96]
 
 /-- The offset of the `beamc_xret` symbol in the AArch64 text: the Rust run's `XRET a64`, read
 from the certified AArch64 build's symbol table (not extracted). -/
@@ -129,8 +141,11 @@ Rust trace by `--check` (the trace has no AArch64 build tables); only B2's Rust 
 def imgF0A64 : Image := Image.ofCompiled CompiledData.tablesF0A64
 
 /-- The object on AArch64, read back from its bytes (`CompiledData.tablesObjF0A64`; as on x86-64,
-everything but the reduction sites read back; `F0.EncodedRows.f0_obj_driverAgrees_a64`). -/
-def objF0A64 : Image := Image.ofCompiled CompiledData.tablesObjF0A64
+everything but the reduction sites read back, which are the compiler's;
+`F0.EncodedRows.f0_obj_driverAgrees_a64`). -/
+def objF0A64 : Image :=
+  { Image.ofCompiled CompiledData.tablesObjF0A64 with
+    redsSites := (Image.ofCompiled CompiledData.tablesF0A64).redsSites }
 
 /-- The AArch64 run shares every stage before selection with the x86-64 one. -/
 theorem stF0A64_low : stF0A64.low = stF0.low := rfl

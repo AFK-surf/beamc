@@ -1,0 +1,874 @@
+/-
+# Workflow A: the general top theorem
+
+`certified_obligations` / `endToEnd_of_obligations`: for **every** input `raw`, if the production driver returns
+an object in the certified build, the obligations `EndToEndObligations` hold and the loaded object
+refines the source on x86-64 and AArch64. No per-program premise: besides the driver's `Ok` (and,
+inside `compilation`, the extracted stages' `Ok`s that `CompileSpec` records), only `FixedModel` and
+the runtime model's fixed clauses, which do not depend on the program, and `GeneralObligations`.
+
+`GeneralObligations` is the open part, one field per stage interface a workflow owes (owner in the
+field's docstring; the table is `workflow-a.md`, the rows `General.stages.tsv`). Each field is a
+closed `Stmt.*`, stated for any program, its premise the stage that provides it (the checker
+accepting, or the extracted stage returning `Ok`). Nothing here is `sorry`: the master theorems are
+proved from the structure. When an owner proves a field, it lands as `<field>_all : Stmt.<field>`
+(the reserved row name in the tsv); when every field has landed, `generalObligations` builds the
+structure and `endToEnd_all : Stmt.endToEnd` (the headline row) is `endToEnd_of_obligations generalObligations`.
+Until then those constants are missing and the rows count as unproved (`scripts/headline/proved.py`,
+fail-closed). The fields are the general forms of the `OpenObligations` / `BackendParts` rows the
+scoreboard already counts (`top-obligations.sh`), so this file adds no OPEN row.
+
+Two fields cannot be stated for a general program in today's shape and need their definition
+changed first (marked **SHAPE**): `encodedOps` (per op, the encoder emits fused steps:
+`ENCODE-FUSED-SHAPE`) and `redsSites` (`obj.redsSites` is not produced by the compiler:
+`REDS-SITES-SOURCE`). They are inside `backendParts`, stated in today's shape so the skeleton
+composes; it is false or unprovable as stated until the definition changes.
+-/
+import BeamcProofs.Top.LowHop
+import BeamcProofs.Top.Narrow
+import BeamcProofs.Top
+import BeamcProofs.Top.OrchAtoms
+
+namespace BeamcProofs.Top.General
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim
+open BeamcProofs.Sim.BeamToSsa
+open BeamcProofs.Sim.EndToEnd
+open BeamcProofs.Opt.FullPassSound (ExportedCall ProgramReachable)
+open BeamcProofs.Top
+open BeamcProofs.Opt.Extracted
+
+variable {World : Type}
+
+/-- **The fixed premises**: clauses about the models that hold for every program, the only premises
+of `certified_obligations` besides the driver's `Ok`.
+* `driverChecked` (`META-DRIVER`, A; E for `verify_object_tables`): when the driver returns an
+  object, it is what the certified orchestration returns, as loaded (the driver runs
+  `verify_object_tables` and fails closed). Today `EndToEndObligations.driver` asks this per
+  input; as a clause about the driver model it is one statement for all inputs. -/
+structure FixedModel (prod : Production) (target : Target) : Prop where
+  driverChecked : ∀ raw witness obj, prod.driver raw target witness = some obj →
+    ∃ img, prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness = some img ∧
+      DriverAgrees obj img
+
+/-- `FixedModel` is satisfiable for every production ends and module order (R18): the driver
+that returns exactly what the certified orchestration returns. No program parameter. -/
+noncomputable def checkedDriver (prod : Production) : Production :=
+  { prod with driver := fun raw target witness =>
+      prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness }
+
+theorem DriverAgrees.refl (img : Image) : DriverAgrees img img :=
+  ⟨⟨[], by simp⟩, rfl, rfl, rfl, [], by simp, by simp, rfl, rfl, rfl⟩
+
+theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
+    FixedModel (checkedDriver prod) target :=
+  ⟨fun _ _ obj ran => ⟨obj, ran, DriverAgrees.refl obj⟩⟩
+
+/-- **The runtime / loader conventions of the headline**, one named clause: what the native model of
+beamrt loading `obj` is assumed to satisfy, the same for every program. Nothing here is about the
+compiler; each field is trusted in the TCB row named on it (the classification of the top
+theorems' binders is `scoreboard/THEOREM_BINDERS.jsonl`). -/
+structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model : NativeModel St World)
+    (obj : Image) (pc : St → Nat) (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
+    (entered : Nat → List FullVal → Process World → St → Prop) (V : IsaView St)
+    (reloc : Nat → String → Prop) (arch : BeamcProofs.Sim.MachEv.Arch) (literals : Mem) : Prop where
+  /-- The model's message / call events agree with the runtime oracle (`TCB-ORACLE`). -/
+  coherent : model.Coherent
+  /-- beamrt interns `erlang` / `load_nif` after the loader's table (`META-RT`). -/
+  interned : model.InternedAtomsAgree
+  /-- Processes start only at the image's export entries, in the G1 entry state, with the boot
+  frame returning past the text (`META-LOAD`). -/
+  booting : model.BootsAtExports pc ret funs bootRet entered obj.text.length
+  /-- The model's ABI marks the runtime as beamrt does (`META-RT`). -/
+  marks : model.MarksRuntime V reloc arch F0.AbiWitness.abiReal literals obj.text.length bootRet.toNat
+  /-- beamrt registers the object's own `beamc_atom_table` first, in table order (`META-LOAD`). -/
+  loads : model.link.names = obj.atoms
+
+/-- `LoadsImage` on linux-x86_64, as the headline's x86-64 half states it. -/
+abbrev LoadsImageX86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem) : Prop :=
+  model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+    (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
+    x86View (RelocAtX86 obj.relocs) .x86 literals
+
+/-- The certified build's run below the driver: the extracted stages' `Ok`s (`CompileSpec`) and
+the extracted `finish_checked`'s `Ok` (`Production.Finished`), as `EndToEndObligations.compilation`
+receives them. The ends (`encode`, `reflection`) stay arbitrary: every fact about their product is
+owed from the checks `finish_checked` runs on it (`verify_encoded_layout`, `link_reflection`,
+fail closed), and `img` is its output under the fixed reading `Image.ofProgram`. -/
+def CertifiedRun (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : witness.ProgramWitness) (st : Stages) (img : Image) : Prop :=
+  ∃ (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
+    CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
+      (alloc.vec.Vec.deref extra) st ∧
+    prod.ends.extra_external eR st.low = ok extra ∧
+    prod.Finished certifiedMode eR st.mach target img e1
+
+/-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
+
+/-- `LIFT-HOP` in Front C's G0 shape (`Top/LiftHopGeneric.lean`, `liftHop_of_all`): for every
+certified run and every linked lifter output, from the lifter's initial state of a valid exported
+call to the canonical source start, under `SourceBoot` only (no native model). As in G0, the
+linkage is the run's own (`RealOutput st.core link rawMods names`, given by `Stmt.realLift`) and
+the runtime's well-known atoms agree with its names (`RuntimeAtomsAgree`, the headline's
+`InternedAtomsAgree`): for an arbitrary `link` or runtime the statement is false. -/
+def Stmt.liftHop : Prop :=
+  ∀ (W : Type) (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
+    CertifiedRun prod raw target witness st img →
+    ∀ (runtime : Runtime W) (link : Frontend.Linkage) (lifted : LiftSsaExt.Program),
+      LiftSsaExt.program st.core (linkExternal link) = some lifted →
+      ∀ plan rawMods names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+        LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
+          some (rawMods, names) →
+        LiftHopGeneric.RealOutput st.core link rawMods names →
+        RuntimeAtomsAgree link.names runtime →
+        ∀ (call : ExportedCall) (process : Process W) s start,
+          call.entry (LiftVertical.project lifted) = some s →
+          SourceBoot (LiftSourceNames.canonicalModules names rawMods) call process start →
+          SafeHop (FullSsa.step runtime (LiftVertical.project lifted))
+            (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names rawMods))
+            (State.initial s process call.args) start
+
+/-- `LIFT-REAL-NONEMPTY` (A / V5, 12-13 12:00): a certified run's lifter output, projected under a
+linkage whose names are the compiler's atom table, is a `RealLift` (`RealOutput`): its fields are
+the run's (`CompileSpec.decoded`, `lifts`, `inFragment`) except the lifter's closure tail-call
+decision `tailSites` (`TailSitesExact`), which must be shown to exist. -/
+def Stmt.realLift : Prop :=
+  ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
+    CertifiedRun prod raw target witness st img →
+    ∀ (link : Frontend.Linkage), link.names = st.core.atom_table.val →
+    (∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)) →
+    ∀ plan rawMods names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+      LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
+        some (rawMods, names) →
+      LiftHopGeneric.RealOutput st.core link rawMods names
+
+/-- Closed statement of `literalsTotal_general`. -/
+def Stmt.literalsTotal : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    model.link.names = st.core.atom_table.val →
+    ∀ m ∈ st.beam.modules.val, ∀ values,
+      Frontend.literalValues model.link m.literals.val = ok values → ∀ v ∈ values, v.isSome
+
+/-- Closed statement of `sourceProjects_general`. -/
+def Stmt.sourceProjects : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    model.link.names = st.core.atom_table.val →
+    ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+      (∀ i m, st.beam.modules.val[i]? = some m →
+        Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)) →
+      ∃ raw names, LiftSourceNames.projectModules model.link plan
+        (moduleLiterals model.link st.beam.modules.val) = some (raw, names)
+
+/-- `FRAGMENT-DECIDE` (D, E1): the certified compilation accepts only modules inside the modelled
+fragment (`compile_inFragment`, statement by A, `workflow-a.md`). Once proved, the top premise
+`fragment` (`InFragmentAll`) is dropped. -/
+def Stmt.inFragment : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    model.link.names = st.core.atom_table.val →
+    ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)
+
+/-- `IMAGE-ATOMS` (E, V1b; `META-EXTRACT-ENCODE`): the encoder writes the compiler's atom table
+into the image (`encode_program` copies `atom_table` into `beamc_atom_table`). With the loader
+clause `model.link.names = obj.atoms` and `DriverAgrees`, it gives `linkTable` for every certified
+run, so `LinkAgrees` is no longer a per-program premise (`Top/General.lean`, `Stmt.endToEnd`). -/
+def Stmt.imageAtoms : Prop :=
+  ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
+    CertifiedRun prod raw target witness st img → img.atoms = st.core.atom_table.val
+
+/-- `BootsAtExports` (`Top/Boot.lean`) for some return reading, signature table, boot-frame landing,
+entry-state reading (G1) and text length: the stage interfaces only use that the model boots
+through an `ExportBoot` at `pc`, so they take any instance; the headline below fixes them as the top
+theorems do. -/
+def _root_.BeamcProofs.Top.NativeModel.Boots {St World : Type} (model : NativeModel St World) (pc : St → Nat) : Prop :=
+  ∃ (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
+    (isa : Nat → List FullVal → Process World → St → Prop) (textLength : Nat),
+    model.BootsAtExports pc ret funs bootRet isa textLength
+
+/-- Closed statement of `bootExported_general`. -/
+def Stmt.bootExported : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image) (pc : isa.St → Nat),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img) (booting : model.Boots pc),
+    ∀ source, SourceProgramOf model.link st.beam source →
+      ∀ call process native, model.boot obj call process native →
+        ∃ start, SourceBoot source call process start
+
+/-- Closed statement of `exportsEntered_general`. -/
+def Stmt.exportsEntered : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img),
+    ∀ source, SourceProgramOf model.link st.beam source →
+      ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
+        ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry
+
+/-- Closed statement of `liftLinks_general`. -/
+def Stmt.liftLinks : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    ∃ lifted, LiftSsaExt.program st.core (linkExternal model.link) = some lifted
+
+/-- Closed statement of `inputLinks_general`. -/
+def Stmt.inputLinks : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img),
+    ∃ input, CoreToFullSsa.programExt st.core (linkExternal model.link) = some input
+
+/-- Closed statement of `liftProject_general`. -/
+def Stmt.liftProject : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
+    (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
+    LiftVertical.project lifted = input
+
+/-- Closed statement of `entries_general`. -/
+def Stmt.entries : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image) (pc : isa.St → Nat),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img) (booting : model.Boots pc) {input : FullSsa.Program}
+    (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
+    ∃ linkedStart : ExportedCall → Process World → State World,
+      ∀ call process native, model.boot obj call process native →
+        ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
+          linkedStart call process = State.initial s process call.args
+
+/-- Closed statement of `optimizer_general`. -/
+def Stmt.optimizer : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    certified certifiedMode = false →
+      OptimizerParts model.runtime st.core st.optimized witness (linkExternal model.link)
+
+/-- Closed statement of `certOpt_general`. -/
+def Stmt.certOpt : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img obj : Image),
+    ∀ {runtime : Runtime World} {external : Exports} {plan : BeamcCore.Opt.witness.ProgramWitness}
+    {p q : ssa.SsaProgram} (step : OptimizeStep certifiedMode plan p q) {A : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt p external = some A),
+    StageResumable runtime external p q
+
+/-- Closed statement of `lowLinks_general`. -/
+def Stmt.lowLinks : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
+    ∃ lowered, CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) = some lowered
+
+/-- Closed statement of `lowHop_general`. -/
+def Stmt.lowHop : Prop :=
+  ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
+    (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
+    (st : Stages) (img : Image),
+    ∀ (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
+    StageResumable model.runtime (linkExternal model.link) st.optimized
+      (loweredProgram st.optimized st.low)
+
+/-- The backend stage interface at one architecture: `target`, the native machine `isaOf obj`
+(read from the object), its reduction backend and `block`. -/
+def Stmt.backendPartsAt (target : Target) (isaOf : Image → Spec.Mach.LTS)
+    (redsOf : (obj : Image) → RedsBackend (isaOf obj).St)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) : Prop :=
+  ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
+    (model : NativeModel (isaOf obj).St World),
+    ∀ (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img) {lowered : FullSsa.Program}
+    (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) = some lowered),
+    ∃ parts : BackendParts (isaOf obj) (redsOf obj) model block st img obj (linkExternal model.link),
+      parts.lowered = lowered
+
+/-- Closed statement of `backendParts_general`: the backend interface on linux-x86_64, the only
+target the certified build accepts (`Stmt.certifiedX86Only`, SCOPE `CERT-X86-ONLY`). -/
+def Stmt.backendParts : Prop :=
+  Stmt.backendPartsAt .LinuxX86_64 (fun obj => x86LTSR obj.text obj.relocs)
+    (fun obj => x86RedsBackend obj.text) x86Block
+
+/-- Closed statement of `compose_general`, on linux-x86_64 (as `Stmt.backendParts`): the backend
+composes into a native simulation, under the headline's runtime / loader conventions
+(`LoadsImageX86`: G1 at the boot, `MarksRuntime`, the boot frame's return address). -/
+def Stmt.compose : Prop :=
+  ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
+    (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    ∀ (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
+    (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
+      (linkExternal model.link)),
+    LoadsImageX86 model funs bootRet literals →
+    parts.GcCovered → DriverAgrees obj img → model.Coherent →
+      BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered
+
+/-- `CERT-X86-ONLY`: the certified orchestration refuses every target but linux-x86_64
+(`compile_program_with` in `CERTIFIED_BUILD` mode returns `CompileError`, fail-stop), so the
+AArch64 half of the headline holds vacuously until its backend is proved (SCOPE `CERT-X86-ONLY`;
+the AArch64 PR lifts the refusal together with an AArch64 `backendParts` / `compose`). -/
+def Stmt.certifiedX86Only : Prop :=
+  ∀ (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
+    (witness : BeamcCore.Opt.witness.ProgramWitness),
+    target ≠ .LinuxX86_64 → prod.compileProgram certifiedMode raw target witness = none
+
+/-- **The open stage interfaces** (workflow A's open premise): one field per stage a workflow owes,
+each a closed `Stmt.*` for every program. Every field is the general form of rows the scoreboard
+already counts; the owner and the date are in `workflow-a.md` and the row in `General.stages.tsv`
+(lemma `<field>_all`). A field is discharged by proving `<field>_all : Stmt.<field>`; it is never
+assumed anywhere but as this structure, an explicit premise of `endToEnd_of_obligations` and
+`certifiedObligations_of_obligations`.
+
+**Not inhabitable today (R10).** Until the fields below change shape, `GeneralObligations` cannot be
+proved, so `endToEnd_of_obligations` / `certifiedObligations_of_obligations` are the composition
+only, not progress on the headline:
+* `literalsTotal` (`DECODE-LIT-TOTAL`, E1): false for a general program until the decoder fails
+  closed on a missing atom, a native record with flags > 1 and a map with unequal key / value counts;
+* `backendParts`: its `encodedOps` (`ENCODE-FUSED-SHAPE`, V1b, restated per `StepEncoded`, #1242)
+  and `redsSites` (`REDS-SITES-SOURCE`, A shape / E landing: `obj.redsSites` is not compared with
+  `img` by `DriverAgrees`) are false or unprovable as stated;
+* `entries` (`IMAGE-DATA`, V5, 12-14 12:00 UTC): `model.Boots pc` admits a model that boots with
+  any signature table `funs`, so it may start a call that is not `ValidFor input` (`ValidEntryValue
+  (funSignatures input.funs)`); provable once `Image.funs` is read from the `CompiledProgram`,
+  compared by `finish_checked`, and `Boots` / `Stmt.entries` take `funs = obj.funs`.
+Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
+structure GeneralObligations : Prop where
+  /-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
+  missing atom, a native record with flags > 1 and a map with unequal key / value counts
+  (`CompileError`), then it follows from `CompileSpec.decoded`. -/
+  literalsTotal : Stmt.literalsTotal
+  /-- `FRAGMENT-DECIDE` (D, E1; `Top/FragmentDecide.lean`). -/
+  inFragment : Stmt.inFragment
+  /-- `IMAGE-ATOMS` (E, V1b; `META-EXTRACT-ENCODE`). -/
+  imageAtoms : Stmt.imageAtoms
+  /-- `DECODE-PROJ` (D, E1): the reference front end is total on the fragment. -/
+  sourceProjects : Stmt.sourceProjects
+  /-- `BOOT-EXPORT` (A, loader model; D for the source side). -/
+  bootExported : Stmt.bootExported
+  /-- `BOOT-ENTRY` (E1 with E: the encoder's export table is complete). -/
+  exportsEntered : Stmt.exportsEntered
+  /-- `LIFT-LINK` (D, C3). -/
+  liftLinks : Stmt.liftLinks
+  /-- `OPT-IN-LINK` (D, Front C: `CoreToFullSsa` coverage D1). -/
+  inputLinks : Stmt.inputLinks
+  /-- `LIFT-PROJECT` (D, Front C, L1). -/
+  liftProject : Stmt.liftProject
+  /-- `OPT-ENTRY` (A loader model + D lifter entries). -/
+  entries : Stmt.entries
+  /-- `LIFT-HOP` (D, Front C, G0 `liftHop_of_all`). -/
+  liftHop : Stmt.liftHop
+  /-- The `[G]` group of `BackendParts` (B: `selectionRoots`, `frameReturns`; E: `encodedRows`,
+  `encodedOps` **SHAPE**, `redsSites` **SHAPE**; A: `collectorReads`). -/
+  backendParts : Stmt.backendParts
+  /-- `BACKEND-COMPOSE` (B, V2 with P1, B3, P2, RC). -/
+  compose : Stmt.compose
+  /-- `CERT-X86-ONLY` (A with E: the extracted orchestration's target refusal). -/
+  certifiedX86Only : Stmt.certifiedX86Only
+
+section Fields
+
+variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel isa.St World}
+  {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {prod : Production}
+  {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
+  {st : Stages} {img obj : Image}
+
+/-! ### Front end and lifter (workflow D, C3; E1 / Front C) -/
+
+/-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
+missing atom, a native record with flags > 1 and a map with unequal key / value counts
+(`CompileError`), then this follows from `CompileSpec.decoded`. -/
+theorem literalsTotal_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    (names : model.link.names = st.core.atom_table.val) :
+    ∀ m ∈ st.beam.modules.val, ∀ values,
+      Frontend.literalValues model.link m.literals.val = ok values → ∀ v ∈ values, v.isSome :=
+  G.literalsTotal World isa model prod raw target witness st img run names
+
+/-- `FRAGMENT-DECIDE` (D, E1): statement 12-11 23:00 (`Top/FragmentDecide.lean`
+`CompileSpec.inFragment_decided` covers F1/F2/F6/S1 today), proof 12-12 16:00. -/
+theorem inFragment_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    (names : model.link.names = st.core.atom_table.val) :
+    ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i) :=
+  G.inFragment World isa model prod raw target witness st img run names
+
+/-- `IMAGE-ATOMS` (E, V1b): the image's atom table is the compiler's. -/
+theorem imageAtoms_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) :
+    img.atoms = st.core.atom_table.val :=
+  G.imageAtoms prod raw target witness st img run
+
+/-- `DECODE-PROJ` (D, E1): the reference front end is total on the fragment. -/
+theorem sourceProjects_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    (names : model.link.names = st.core.atom_table.val) :
+    ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+      (∀ i m, st.beam.modules.val[i]? = some m →
+        Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)) →
+      ∃ raw names, LiftSourceNames.projectModules model.link plan
+        (moduleLiterals model.link st.beam.modules.val) = some (raw, names) :=
+  G.sourceProjects World isa model prod raw target witness st img run names
+
+/-- `BOOT-EXPORT` (A, loader model; D for the source side). -/
+theorem bootExported_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.Boots pc) :
+    ∀ source, SourceProgramOf model.link st.beam source →
+      ∀ call process native, model.boot obj call process native →
+        ∃ start, SourceBoot source call process start :=
+  G.bootExported World isa model prod raw target witness st img obj pc run agrees booting
+
+/-- `BOOT-ENTRY` (E1 with E: the encoder's export table is complete). -/
+theorem exportsEntered_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img) :
+    ∀ source, SourceProgramOf model.link st.beam source →
+      ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
+        ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry :=
+  G.exportsEntered World isa model prod raw target witness st img obj run agrees
+
+/-- `LIFT-LINK` (D, C3). -/
+theorem liftLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) :
+    ∃ lifted, LiftSsaExt.program st.core (linkExternal model.link) = some lifted :=
+  G.liftLinks World isa model prod raw target witness st img run
+
+/-- `OPT-IN-LINK` (D, Front C: `CoreToFullSsa` coverage D1). -/
+theorem inputLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) :
+    ∃ input, CoreToFullSsa.programExt st.core (linkExternal model.link) = some input :=
+  G.inputLinks World isa model prod raw target witness st img run
+
+/-- `LIFT-PROJECT` (D, Front C, L1; proved inside `CoreToFullSsa.program`'s domain:
+`liftProject_of_program`). -/
+theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
+    (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
+    LiftVertical.project lifted = input :=
+  G.liftProject World isa model prod raw target witness st img run linked full
+
+/-- `OPT-ENTRY` (A loader model + D lifter entries), with the linked entry state of each booted
+call ([W] `linkedStart`): a booted call is a valid exported call of the lifter output, linked at its
+initial state. -/
+theorem entries_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.Boots pc)
+    {input : FullSsa.Program}
+    (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
+    ∃ linkedStart : ExportedCall → Process World → State World,
+      ∀ call process native, model.boot obj call process native →
+        ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
+          linkedStart call process = State.initial s process call.args :=
+  G.entries World isa model prod raw target witness st img obj pc run agrees booting full
+
+private theorem decoded_member {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule}
+    (h : List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+      m = stripReflection decoded) rs ms) :
+    ∀ m ∈ ms, ∃ r decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+      m = stripReflection decoded := by
+  induction h with
+  | nil => simp
+  | cons head _ ih =>
+    intro m inside
+    rcases List.mem_cons.mp inside with rfl | later
+    · obtain ⟨decoded, ok, rfl⟩ := head
+      exact ⟨_, decoded, ok, rfl⟩
+    · exact ih m later
+
+/-- **`LIFT-REAL-NONEMPTY` for every certified run** (narrow build): the run's lifter output is a
+`RealLift`. Its fields are the run's (`CompileSpec.decoded` / `lifted`, the fragment premise, the
+projection); `tailSites` is empty: `TailSitesExact` constrains only `call_fun` / `call_fun2` sites
+(C3 ruling 12-13) and the narrow build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not
+in `F0Opcodes`). Widening the narrow build past `call_fun` replaces `fun _ => false` with the
+lifter's decision. -/
+theorem realLift_all : Stmt.realLift := by
+  intro prod raw target witness st img run link linkNames inFragment plan rawMods nms prep projected
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  refine ⟨
+    { link := link, beam := st.beam, plan := plan, raw := rawMods, names := nms
+      decoded := ?_, lifts := spec.lifted, prepares := prep, inFragment := inFragment
+      projects := projected, linkNames := linkNames, tailSites := fun _ => false
+      tailExact := ?_ }, rfl, rfl, rfl⟩
+  · intro m mem
+    have mem' : m ∈ st.modules := by rw [← spec.program]; exact mem
+    exact decoded_member spec.decoded m mem'
+  · intro inst hprog f lifted context block index state n lo hi pc _ _ callFun
+    exfalso
+    obtain ⟨ins, at_, op⟩ := callFun
+    obtain ⟨_, _, _, _, hm, _⟩ := lifted.origin _ hprog
+    have mmem : lifted.input.m ∈ st.beam.modules.val := List.mem_of_getElem? hm
+    have insMem : ins ∈ lifted.input.m.code.val := List.mem_of_getElem? at_
+    have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).1
+    rcases op with e | e <;> rw [e] at h <;> revert h <;> decide
+
+/-- The obligation field `liftHop` from `Stmt.liftHop`: `entries` fixes `linkedStart` at the
+lifter's initial state, and `liftProject` identifies the lifted program with `input`. -/
+theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    (names : model.link.names = st.core.atom_table.val) (interned : model.InternedAtomsAgree)
+    {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
+    (proj : LiftVertical.project lifted = input)
+    {linkedStart : ExportedCall → Process World → State World}
+    (entries : ∀ call process native, model.boot obj call process native →
+      ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
+        linkedStart call process = State.initial s process call.args) :
+    ∀ plan raw names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
+      LiftSourceNames.projectModules model.link plan (moduleLiterals model.link st.beam.modules.val) =
+        some (raw, names) →
+      ∀ call process native start, model.boot obj call process native →
+        SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
+        SafeHop (FullSsa.step model.runtime (LiftVertical.project lifted))
+          (LiftGuard.sourceStep model.runtime (LiftSourceNames.canonicalModules names raw))
+          (linkedStart call process) start := by
+  intro plan raw' names' prep projected call process native start booted sboot
+  obtain ⟨s, -, hs, hstart⟩ := entries call process native booted
+  rw [hstart]
+  exact G.liftHop World prod raw target witness st img run model.runtime model.link lifted linked
+    plan raw' names' prep projected
+    (realLift_all prod raw target witness st img run model.link names
+      (inFragment_general (model := model) G run names) plan raw' names' prep projected)
+    interned call process s start (proj ▸ hs) sboot
+
+/-! ### The optimizer (workflow C): nothing is owed in the certified build -/
+
+/-- The optimizer field is vacuous in the certified build (proved, no `sorry`). -/
+theorem optimizer_general :
+    certified certifiedMode = false →
+      OptimizerParts model.runtime st.core st.optimized witness (linkExternal model.link) := by
+  intro h
+  rw [certified_certifiedMode] at h
+  cases h
+
+/-- `CERT-OPT` (C, LV: `CertOpt.resumable`): the certified build's optimizer step refines
+resumably. The statement is final: it reads the step through `OptimizeStep certifiedMode`, so when
+W1 + W2 land (`OptimizeStep`'s certified branch becomes `check_program p = ok (.Ok ()) ∧
+opt.optimize_certified p plan = ok (.Ok q)`) this lemma keeps its statement and its proof becomes
+LV's `CertOpt.resumable`, and `OpenObligations.chain`'s certified branch calls it. Today the
+certified step is the identity, so it is proved by `StageResumable.refl` (no `sorry`). -/
+theorem certOpt_general {runtime : Runtime World} {external : Exports} {plan : BeamcCore.Opt.witness.ProgramWitness}
+    {p q : ssa.SsaProgram} (step : OptimizeStep certifiedMode plan p q) {A : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt p external = some A) :
+    StageResumable runtime external p q := by
+  unfold OptimizeStep at step
+  rw [if_pos certified_certifiedMode] at step
+  rw [step.2]
+  exact StageResumable.refl inLinks
+
+/-! ### The backend (workflows B, D, E) -/
+
+/-- In the certified build the optimizer does not run: `st.optimized = st.core` (`OptimizeStep`). -/
+theorem CertifiedRun.optimized_eq {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) : st.optimized = st.core := by
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  have h := spec.optimized
+  unfold OptimizeStep at h
+  rw [if_pos certified_certifiedMode] at h
+  exact h.2
+
+/-- The certified build mode passes `lower_rt`'s certified test. -/
+theorem certified_lowerRt :
+    certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
+  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
+  decide
+
+/-- **`P-LOWSEM-LINK` for every certified run**: the lowered program translates under
+`programExt` (`lowLinks_certified`), the optimized program being the lifted one. -/
+theorem lowLinks_all : Stmt.lowLinks := by
+  intro World isa model prod raw target witness st img run input inLinks
+  have hopt := run.optimized_eq
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  exact Sim.SsaToMach.LowerRtProgram.DomainShape.lowLinks_certified certified_lowerRt spec.lowered
+    (hopt ▸ inLinks)
+
+/-- **`P-LOWSEM` for every certified run**: `lower_rt` is one `StageResumable` stage
+(`lowHop_generic`); `linkExternal` names no function (`EXT-OUTSIDE`, `linkExternal_outside`). -/
+theorem lowHop_all : Stmt.lowHop := by
+  intro World isa model prod raw target witness st img run input inLinks
+  have hopt := run.optimized_eq
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  refine lowHop_generic model.runtime certified_lowerRt spec.lowered (hopt ▸ inLinks) ?_
+  intro f _ n arity pc found
+  unfold linkExternal at found
+  split at found <;> cases found
+
+
+/-- `P-LOWSEM-LINK` (D, C2: `lowHop_generic`, #1223 v3, general: premises the run, the input in
+`programExt`'s domain and `linkExternal_outside`). -/
+theorem lowLinks_general (_G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
+    ∃ lowered, CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) = some lowered :=
+  lowLinks_all World isa model prod raw target witness st img run inLinks
+
+/-- `P-LOWSEM` (D, C2: `lowHop_generic`, #1223 v3). -/
+theorem lowHop_general (_G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
+    StageResumable model.runtime (linkExternal model.link) st.optimized
+      (loweredProgram st.optimized st.low) :=
+  lowHop_all World isa model prod raw target witness st img run inLinks
+
+/-- The GC and encoding witnesses and their `[G]` fields, from `st.low`, `st.mach` and `img`
+(A builds the witnesses; B: `selectionRoots`, `frameReturns`; E: `encodedRows`, `encodedOps`,
+`redsSites`). One lemma per `[G]` field once the witnesses are defined; until then one
+existential over the whole group, so the interface is fixed without fixing the witnesses' shape:
+* `selectionRoots` (B, V2 `verify_selection`);
+* `encodedRows` (E, V1b `verify_encoded` V1.9);
+* `frameReturns` (B, V2 selection simulation);
+* `collectorReads` (A: `frames` is defined as the rows the collector reads, so this holds by
+  construction and R-GC-1 moves into `compose`);
+* `encodedOps` (E; **SHAPE**: restate per encoder step, `ENCODE-FUSED-SHAPE`);
+* `redsSites` (E; **SHAPE**: `obj.redsSites` must come from `img`, `REDS-SITES-SOURCE`). -/
+theorem backendParts_general (G : GeneralObligations) {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
+    (agrees : DriverAgrees obj img) {lowered : FullSsa.Program}
+    (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+      (linkExternal model.link) = some lowered) :
+    ∃ parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
+      (linkExternal model.link), parts.lowered = lowered :=
+  G.backendParts World prod raw witness st img obj model run agrees lowLinks
+
+/-- `BACKEND-COMPOSE` (B, V2 with P1, B3, P2, RC): the backend composes into a native simulation. -/
+theorem compose_general (G : GeneralObligations) {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
+    (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
+      (linkExternal model.link)) {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    (env : LoadsImageX86 model funs bootRet literals) :
+    parts.GcCovered → DriverAgrees obj img → model.Coherent →
+      BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered :=
+  G.compose World prod raw witness st img obj model funs bootRet literals run parts env
+
+end Fields
+
+/-! ### Closed forms for `General.stages.tsv`
+
+Only the proved fields have their `_all` here; the open ones are fields of `GeneralObligations`
+and their `_all` names are reserved for the owners. -/
+
+section
+set_option linter.unusedVariables false
+theorem optimizer_all : Stmt.optimizer := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply optimizer_general <;> assumption
+
+theorem certOpt_all : Stmt.certOpt := by
+  intro World isa reds model block prod raw target witness st img obj
+  intros
+  apply certOpt_general <;> assumption
+end
+
+/-- **`IMAGE-ATOMS`** for every certified run: `finish_checked` returned `out` (`Finished`), whose
+atom table is the lifted program's (`Orch.compiled_atoms`: `check_atoms_sound` through
+`verify_encoded_layout`, then `CompileSpec.atoms`), and the image reads it unchanged
+(`Image.ofProgram`). -/
+theorem imageAtoms_all : Stmt.imageAtoms := by
+  intro prod raw target witness st img run
+  obtain ⟨eR, extra, e1, hs, -, out, hfin, rfl⟩ := run
+  exact Orch.compiled_atoms prod.ends eR e1 hs out hfin
+
+/-! ## The master theorems, from `GeneralObligations` -/
+
+section Master
+
+variable {prod : Production} {raw : List (Slice Std.U8)} {witness : witness.ProgramWitness}
+
+/-- **The open obligations of any certified compilation on linux-x86_64**, from the stage
+interfaces (the only target the certified build accepts, `Stmt.certifiedX86Only`). -/
+theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj : Image}
+    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    (run : CertifiedRun prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
+    (names : model.link.names = st.core.atom_table.val) {funs : FunSignatures} {bootRet : BitVec 64}
+    {literals : Mem} (env : LoadsImageX86 model funs bootRet literals) :
+    Nonempty (OpenObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+      certifiedMode st witness img obj) := by
+  have interned := env.interned
+  have booting : model.Boots (x86RedsBackend obj.text).pc := ⟨_, _, _, _, _, env.booting⟩
+  obtain ⟨lifted, liftLinks⟩ := liftLinks_general (model := model) G run
+  obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) G run
+  obtain ⟨lowered, lowLinks⟩ := lowLinks_general (model := model) G run inputLinks
+  obtain ⟨linkedStart, entries⟩ := entries_general G run agrees booting inputLinks
+  obtain ⟨parts, rfl⟩ := backendParts_general G run agrees lowLinks
+  exact ⟨{
+    literalsTotal := literalsTotal_general G run names
+    sourceProjects := sourceProjects_general G run names
+    bootExported := bootExported_general G run agrees booting
+    exportsEntered := exportsEntered_general G run agrees
+    lifted := lifted
+    liftLinks := liftLinks
+    linkedStart := linkedStart
+    liftHop := liftHop_general G run names interned liftLinks
+      (liftProject_general G run liftLinks inputLinks) entries
+    input := input
+    inputLinks := inputLinks
+    liftProject := liftProject_general G run liftLinks inputLinks
+    entries := entries
+    optimizer := optimizer_general
+    backend := parts
+    compose := compose_general G run parts env }⟩
+
+/-- **Workflow A's theorem**: for every input, a certified driver run on linux-x86_64 meets the
+end-to-end obligations, under the fixed premises and the stage interfaces only. -/
+theorem certified_obligations (G : GeneralObligations) {obj : Image}
+    {model : NativeModel (x86LTSR obj.text obj.relocs).St World} (fixed : FixedModel prod .LinuxX86_64)
+    {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    (env : LoadsImageX86 model funs bootRet literals)
+    (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
+    Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+      prod raw .LinuxX86_64 witness obj) :=
+  ⟨{ driver := fixed.driverChecked raw witness obj
+     compilation := fun st img run agrees names =>
+       Classical.choice (openObligations_general G run agrees names env) }⟩
+
+end Master
+
+/-- Closed statement of `certified_obligations` (stage `obligations`): for every input, a certified
+driver run meets the end-to-end obligations under the fixed premises only. Its row
+`certifiedObligations_all` is reserved: `certifiedObligations_of_obligations generalObligations`. -/
+def Stmt.certifiedObligations : Prop :=
+  ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
+    (witness : BeamcCore.Opt.witness.ProgramWitness) (obj : Image)
+    (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    FixedModel prod .LinuxX86_64 → LoadsImageX86 model funs bootRet literals →
+    prod.driver raw .LinuxX86_64 witness = some obj →
+    Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+      prod raw .LinuxX86_64 witness obj)
+
+theorem certifiedObligations_of_obligations (G : GeneralObligations) : Stmt.certifiedObligations :=
+  fun _ _ _ _ _ _ _ _ _ fixed env ran => certified_obligations G fixed env ran
+
+/-! ## The headline statement
+
+`Stmt.endToEnd` is what the machine headline counts as "the theorem is proved"
+(`General.stages.tsv`, stage `headline`): for every input, if the production driver turns the raw
+modules into `obj`, the loaded object refines the BEAM program the modules denote, on x86-64 and on
+AArch64. Its premises are program-independent only:
+
+* `FixedModel prod target` (the driver is the certified orchestration, `META-DRIVER`);
+* `model.LoadsImage obj …`, the runtime / loader conventions in one named clause, each field with
+  its TCB row: `model.Coherent`, `model.InternedAtomsAgree`, `model.BootsAtExports` (with G1 at the
+  boot, `BootEnteredX86` / `BootEnteredA64`), `model.MarksRuntime`, and the loader clause
+  `model.link.names = obj.atoms` (the runtime registers the object's own atom table,
+  `beamc_atom_table`; a runtime-loader convention for every program alike, trusted in `META-LOAD`).
+
+`funs`, the signature table `BootsAtExports` checks a booted process's arguments against, is any
+table here: the top theorems pin it to the program's own with `FunsAgree`, a fact about the
+compiler's output that the runtime cannot see in `obj` (`Image` has no signature table), so it is
+not a premise of the headline. The refinement conjunct does not depend on `funs`; the boot conjunct
+holds for whatever table the model boots with. Reading it from the image is the open row
+`IMAGE-DATA`.
+
+The per-program premises of `compile_program_sound_x86_64` / `_aarch64` are derived, not assumed:
+`LinkAgrees` (on the certified run) from the loader clause, `DriverAgrees` and
+`imageAtoms_general`; `InFragmentAll` from `inFragment_general`; `EndToEndObligations` from
+`openObligations_general`. `endToEnd_of_obligations` proves it from `GeneralObligations`; the headline row
+`endToEnd_all` is reserved until that structure is proved.
+-/
+
+section Headline
+open BeamcProofs.Sim.EndToEnd
+
+/-- linux-x86_64: a driver run under the fixed premises refines the source. -/
+theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (prod : Production) {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
+    (G : GeneralObligations) (fixed : FixedModel prod .LinuxX86_64) {funs : FunSignatures}
+    {bootRet : BitVec 64} {literals : Mem} (env : LoadsImageX86 model funs bootRet literals)
+    (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
+    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
+      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source := by
+  obtain ⟨img, compiledImg, agrees⟩ := fixed.driverChecked raw witness obj ran
+  obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
+    Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) .LinuxX86_64 witness img compiledImg
+  have run : CertifiedRun prod raw .LinuxX86_64 witness st img := ⟨eR, extra, e1, spec, hextra, hfinish⟩
+  have names : model.link.names = st.core.atom_table.val :=
+    env.loads.trans (agrees.2.2.2.1.trans (imageAtoms_general G run))
+  obtain ⟨obligations⟩ := openObligations_general (model := model) G run agrees names env
+  obtain ⟨source, sourceOf, refines⟩ :=
+    compilation_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block spec agrees
+    env.coherent (inFragment_general (model := model) G run names)
+    env.interned names obligations
+  exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
+
+/-- **The headline statement.** x86-64 and AArch64, premises program-independent only. -/
+def Stmt.endToEnd : Prop :=
+  (∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+      (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    FixedModel prod .LinuxX86_64 →
+    model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
+      x86View (RelocAtX86 obj.relocs) .x86 literals →
+    prod.driver raw .LinuxX86_64 witness = some obj →
+    (∀ call process entry, BootArgs funs call.args process →
+      obj.entries call.modAtom call.funAtom call.args.length = some entry →
+      ∃ native, model.boot obj call process native) ∧
+    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
+      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source) ∧
+  (∀ (World : Type) (obj : Image) (model : NativeModel (a64LTSR obj.text obj.relocs).St World)
+      (prod : Production) (raw : List (Slice Std.U8))
+      (target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64})
+      (witness : BeamcCore.Opt.witness.ProgramWitness)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    FixedModel prod target.1 →
+    model.LoadsImage obj (a64RedsBackend obj.text).pc a64BootRet funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s)
+      a64View (RelocAtA64 obj.relocs) .a64 literals →
+    prod.driver raw target.1 witness = some obj →
+    (∀ call process entry, BootArgs funs call.args process →
+      obj.entries call.modAtom call.funAtom call.args.length = some entry →
+      ∃ native, model.boot obj call process native) ∧
+    ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
+      EndToEndRefines (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj source)
+
+/-- The headline from the stage interfaces. Its row `endToEnd_all : Stmt.endToEnd` is reserved:
+`endToEnd_of_obligations generalObligations`, once every field of `GeneralObligations` is proved. -/
+theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
+  ⟨fun _ obj model prod _ _ _ _ _ fixed env ran =>
+    ⟨fun _ process _ covered found => by
+        obtain ⟨⟨b, booted⟩, _⟩ := env.booting
+        rw [booted]
+        exact b.boot_nonempty covered found,
+      endToEnd_x86 model prod G fixed env ran⟩,
+   fun _ obj _ prod raw target witness _ _ _ fixed _ ran => by
+    -- AArch64: the certified build refuses the target (`CERT-X86-ONLY`), so no driver run exists.
+    exfalso
+    obtain ⟨img, compiled, -⟩ := fixed.driverChecked raw witness obj ran
+    have ne : target.1 ≠ .LinuxX86_64 := by rcases target.2 with h | h <;> rw [h] <;> intro h' <;> cases h'
+    rw [G.certifiedX86Only prod _ _ witness ne] at compiled
+    cases compiled⟩
+
+end Headline
+
+end BeamcProofs.Top.General

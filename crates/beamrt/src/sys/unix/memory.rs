@@ -144,3 +144,158 @@ pub(crate) unsafe fn unmap_stack_slab(base: usize, len: usize) {
 pub(crate) unsafe fn release_stack_slab(base: usize, len: usize) {
     libc::madvise(base as *mut core::ffi::c_void, len, MADV_RELEASE);
 }
+
+/// The carriers' page source: anonymous private mappings, aligned by mapping `align` more and
+/// unmapping the head and tail. Not transparent huge pages (Linux), like the heap blocks above:
+/// a carrier gives back single pages. An unmap the system refuses ends the instance
+/// ([`crate::fatal::unmap_failed`]): the bytes would stay mapped for good.
+pub(crate) struct MmapSource {
+    page: usize,
+}
+
+impl MmapSource {
+    /// Mappings of the system's page size.
+    pub(crate) fn system() -> Self {
+        MmapSource {
+            page: page_size().expect("the system page size"),
+        }
+    }
+}
+
+/// Unmaps `bytes` at `ptr`, ending the instance when the system refuses.
+///
+/// SAFETY: `ptr..ptr + bytes` is mapped and not used afterwards.
+unsafe fn unmap_or_end(ptr: *mut u8, bytes: usize) {
+    if unsafe { munmap(ptr.cast(), bytes) } != 0 {
+        crate::fatal::unmap_failed(bytes);
+    }
+}
+
+use crate::carrier::PageSource;
+
+impl PageSource for MmapSource {
+    fn page(&self) -> usize {
+        self.page
+    }
+
+    fn map(&self, bytes: usize, align: usize) -> *mut u8 {
+        let Some(span) = bytes.checked_add(align - self.page) else {
+            return core::ptr::null_mut();
+        };
+        // SAFETY: an anonymous private mapping; the parts outside the aligned range are
+        // unmapped right away.
+        unsafe {
+            let p = mmap(
+                core::ptr::null_mut(),
+                span,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANON,
+                -1,
+                0,
+            );
+            if p == MAP_FAILED {
+                return core::ptr::null_mut();
+            }
+            let p = p.cast::<u8>();
+            let head = (p as usize).next_multiple_of(align) - p as usize;
+            if head > 0 {
+                unmap_or_end(p, head);
+            }
+            let tail = span - head - bytes;
+            if tail > 0 {
+                unmap_or_end(p.add(head + bytes), tail);
+            }
+            let p = p.add(head);
+            #[cfg(target_os = "linux")]
+            libc::madvise(p.cast(), bytes, MADV_NOHUGEPAGE);
+            p
+        }
+    }
+
+    unsafe fn unmap(&self, ptr: *mut u8, bytes: usize, _align: usize) {
+        // SAFETY: `ptr..ptr + bytes` is a mapping `map` made (caller contract).
+        unsafe { unmap_or_end(ptr, bytes) };
+    }
+}
+
+/// The runtime's binary payload carriers (anonymous mappings): one shard per normal
+/// scheduler of the configured count (`BEAMRT_SCHEDULERS`, else the CPU count) and one more
+/// that every other thread shares.
+pub(crate) fn binary_carriers() -> &'static crate::carrier::Carriers<MmapSource> {
+    static CARRIERS: std::sync::OnceLock<crate::carrier::Carriers<MmapSource>> =
+        std::sync::OnceLock::new();
+    CARRIERS.get_or_init(|| {
+        let schedulers = crate::scheduler::Config::default().schedulers;
+        crate::carrier::Carriers::new(MmapSource::system(), schedulers + 1)
+    })
+}
+
+/// The carrier shard of the calling thread: its normal scheduler's index, or, on any other
+/// thread (dirty schedulers, NIF and driver threads, threads outside the runtime), an index
+/// past every scheduler's, which [`binary_carriers`] takes as its shared shard.
+pub(crate) fn carrier_shard() -> usize {
+    crate::scheduler::current_scheduler_index().unwrap_or(usize::MAX)
+}
+
+/// A mapping of its own for an allocation of at least [`SINGLE_BLOCK_THRESHOLD`](crate::carrier::SINGLE_BLOCK_THRESHOLD) bytes (the
+/// runtime's global allocator, `fatal::FailStop`): the same placement as a single-block
+/// payload, for every large allocation of the runtime, so that a transient buffer (a binary
+/// being built, a read buffer) never stays in the C allocator's arenas either. Null when
+/// the memory is not there. `bytes` is rounded up to whole pages.
+pub(crate) fn map_single(bytes: usize) -> *mut u8 {
+    let source = MmapSource::system();
+    let page = source.page();
+    match bytes.checked_add(page - 1) {
+        Some(b) => source.map(b & !(page - 1), page),
+        None => core::ptr::null_mut(),
+    }
+}
+
+/// Resizes a [`map_single`] block of `old` bytes to `new` bytes (both at least
+/// [`SINGLE_BLOCK_THRESHOLD`](crate::carrier::SINGLE_BLOCK_THRESHOLD)), keeping its contents; it may move. Linux moves the pages
+/// (`mremap`); elsewhere the bytes are copied to a new mapping. Null when the memory is not
+/// there (the old block is then untouched).
+///
+/// # Safety
+/// `ptr` came from `map_single(old)` (or this function with `new == old`).
+pub(crate) unsafe fn remap_single(ptr: *mut u8, old: usize, new: usize) -> *mut u8 {
+    let page = MmapSource::system().page();
+    let (old_r, new_r) = (old.div_ceil(page) * page, new.div_ceil(page) * page);
+    if old_r == new_r {
+        return ptr;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: `ptr..ptr + old_r` is a private anonymous mapping `map_single` made.
+        let p = unsafe { libc::mremap(ptr.cast(), old_r, new_r, libc::MREMAP_MAYMOVE) };
+        if p == libc::MAP_FAILED {
+            core::ptr::null_mut()
+        } else {
+            p.cast()
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let p = map_single(new);
+        if !p.is_null() {
+            // SAFETY: both mappings hold at least the smaller size; the old one is not used
+            // after this.
+            unsafe {
+                core::ptr::copy_nonoverlapping(ptr, p, old.min(new));
+                unmap_single(ptr, old);
+            }
+        }
+        p
+    }
+}
+
+/// Unmaps what [`map_single`] returned for the same `bytes`.
+///
+/// # Safety
+/// `ptr` came from `map_single(bytes)` and is not used afterwards.
+pub(crate) unsafe fn unmap_single(ptr: *mut u8, bytes: usize) {
+    let source = MmapSource::system();
+    let page = source.page();
+    // SAFETY: caller contract.
+    unsafe { source.unmap(ptr, bytes.div_ceil(page) * page, page) };
+}

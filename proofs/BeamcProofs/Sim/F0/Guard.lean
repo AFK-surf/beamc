@@ -40,14 +40,22 @@ theorem machRel_callSiteOk {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {m' : MState} (sp' : m'.regs arch.spReg = s.m.regs arch.spReg)
     (ctx' : m'.regs arch.ctxReg = s.m.regs arch.ctxReg) {c : Callee}
     (call : CallCert arch prog tbl s.func m'.pc c)
-    (callerRoots : ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome) :
+    (callerRoots : ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome)
+    (ra16 : arch.raPush ≤ 16) :
     CallSiteOk arch abi prog (tbl.row c) c { s with m := m' } := by
   obtain ⟨spf, lof⟩ := machRel_spFrame rel
   obtain ⟨aligned, lo, top, _⟩ := rel.entry
   have env := machRel_moveEnv rel
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-  · show s.stackLo.toNat ≤ (m'.regs arch.spReg).toNat
-    rw [sp']; exact env.lo
+  · show s.stackLo.toNat + arch.raPush ≤ (m'.regs arch.spReg).toNat
+    rw [sp']
+    -- Frame up: the frame and a return address fit (`EntryOk`); frame down: SP is the entry SP,
+    -- above `stack_limit`, which is 16 bytes above `stackLo + stackGuard` (R-RT-STACK-LIMIT).
+    obtain ⟨-, -, -, lim, fitsE⟩ := rel.entry
+    have limLo := rel.ctx.2.1
+    rcases rel.entered with h | h
+    · have := fitsE (by simp [MachRel.enteredAt, h]); simp only [MachRel.calleeAt] at this; omega
+    · rw [h] at spf; simp only [Nat.add_zero] at spf; omega
   · show (m'.regs arch.spReg).toNat ≤ s.stackTop.toNat
     rw [sp']; have := env.room; omega
   · show (m'.regs arch.spReg).toNat % _ = 0
@@ -75,8 +83,12 @@ theorem machRel_guard {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {m' : MState} (sp' : m'.regs arch.spReg = s.m.regs arch.spReg)
     (ctx' : m'.regs arch.ctxReg = s.m.regs arch.ctxReg)
     (calls : ∀ c, tbl.calleeAt prog s.func m'.pc = some c → CallCert arch prog tbl s.func m'.pc c)
-    (callerRoots : ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome) :
+    (callerRoots : ∀ fr ∈ s.frames, (prog.stackRoots fr.func fr.retOp).isSome)
+    (kept : StoreKept abi prog { s with m := m' }) (retKept : RetKept arch prog { s with m := m' })
+    (canStep : CanStep arch abi prog tbl { s with m := m' })
+    (noInd : NoIndirect prog { s with m := m' }) (ra16 : arch.raPush ≤ 16) :
     Guard arch abi prog tbl { s with m := m' } :=
-  fun c hc => machRel_callSiteOk rel parity sp' ctx' (calls c hc) callerRoots
+  ⟨fun c hc => machRel_callSiteOk rel parity sp' ctx' (calls c hc) callerRoots ra16, kept, retKept,
+    canStep, noInd⟩
 
 end BeamcProofs.Sim.F0

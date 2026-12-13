@@ -236,15 +236,10 @@ structure encode.verify.Walk where
   rel : encode.verify.RelocIndex
   cov : alloc.vec.Vec Std.U8
   pend : encode.verify.Pending
-  labels : alloc.vec.Vec Std.U32
-  sp_pcs : alloc.vec.Vec Std.U32
-  xentries : alloc.vec.Vec Std.U32
   xret : Std.U32
   prim_rows : Std.U32
   prim_base : Std.Usize
   tails : alloc.vec.Vec (Std.U32 × Std.U32)
-  reds : alloc.vec.Vec (Std.U32 × Std.U32)
-  step_at : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
   stub_at : alloc.vec.Vec (Std.U32 × Std.U32)
   stub_keys : alloc.vec.Vec (String × Std.I64)
   stats : Array Std.U64 32#usize
@@ -274,6 +269,14 @@ structure encode.verify.Cursor where
   in_call_stub : Bool
   next_op : Std.Usize
   label_base : Std.Usize
+
+/-- [beamc_core::encode::verify::WalkOut]
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+structure encode.verify.WalkOut where
+  labels : alloc.vec.Vec Std.U32
+  sp_pcs : alloc.vec.Vec Std.U32
+  reds : alloc.vec.Vec (Std.U32 × Std.U32)
+  step_at : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32)
 
 /-- [beamc_core::encode::verify::Entries]
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -362,6 +365,15 @@ structure encode.verify.meta.LnLayout where
   funs : Std.Usize
   nmods : Std.Usize
   mods : Std.Usize
+
+/-- [beamc_core::encode::x86_64::Prog]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+structure encode.x86_64.Prog where
+  e : encode.x86_64.X86Emitter
+  relocs : alloc.vec.Vec encode.Relocation
+  func_fixups : alloc.vec.Vec encode.FuncFixup
+  sym_fixups : alloc.vec.Vec (Std.U32 × mach.SymRef)
+  prim_fixups : alloc.vec.Vec encode.prim_table.PrimFixup
 
 /-- [beamc_core::encode::verify::objfile::Located]
     Source: 'crates/beamc-core/src/encode/verify/objfile.rs'
@@ -471,20 +483,12 @@ structure encode.verify.X86Em where
   prim_fixups : alloc.vec.Vec encode.prim_table.PrimFixup
   table_fields : alloc.vec.Vec encode.verify.Field
 
-/-- [beamc_core::encode::x86_64::Prog]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-structure encode.x86_64.Prog where
-  e : encode.x86_64.X86Emitter
-  relocs : alloc.vec.Vec encode.Relocation
-  func_fixups : alloc.vec.Vec encode.FuncFixup
-  sym_fixups : alloc.vec.Vec (Std.U32 × mach.SymRef)
-  prim_fixups : alloc.vec.Vec encode.prim_table.PrimFixup
-
 /-- [beamc_core::encode::verify::WalkChunk]
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
 structure encode.verify.WalkChunk where
   w : encode.verify.Walk
+  o : encode.verify.WalkOut
   lo : Std.Usize
   hi : Std.Usize
   sp : alloc.vec.Vec Std.U32

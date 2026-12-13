@@ -8,10 +8,10 @@
 use super::atoms::cmp_bytes;
 
 #[derive(Clone, Copy)]
-struct BifEntry {
-    module: &'static str,
-    function: &'static str,
-    arity: u8,
+pub struct BifEntry {
+    pub module: &'static str,
+    pub function: &'static str,
+    pub arity: u8,
 }
 
 const BIF_COUNT: usize = 559;
@@ -616,7 +616,7 @@ pub fn is_otp_bif(m: &str, f: &str, a: u32) -> bool {
 /// on non-lists/improper lists whereas `b_reverse1` delegates to `b_reverse2` (`badarg`).
 const DIRECT_FAST_BIF_COUNT: usize = 14;
 
-const DIRECT_FAST_BIFS: [BifEntry; DIRECT_FAST_BIF_COUNT] = [
+pub const DIRECT_FAST_BIFS: [BifEntry; DIRECT_FAST_BIF_COUNT] = [
     BifEntry { module: "binary", function: "bin_to_list", arity: 1 },
     BifEntry { module: "binary", function: "bin_to_list", arity: 2 },
     BifEntry { module: "binary", function: "bin_to_list", arity: 3 },
@@ -655,6 +655,20 @@ pub fn is_direct_fast_bif(m: &str, f: &str, a: u32) -> bool {
     }
 }
 
+/// Whether a call to `m:f/a` resolves to the BIF rather than to a module's export: an OTP BIF
+/// (`is_otp_bif`, `BIFS`) or a direct-BIF override of an OTP library wrapper
+/// (`is_direct_fast_bif`, `DIRECT_FAST_BIFS`). The one predicate for the BIF-first resolution:
+/// `program::resolve_import`, `program::visible_exports` and beamrt's `module_info(exports)`
+/// (which lists the rows of these two tables) read it; beamrt registers every name it accepts
+/// (`beamrt/tests/bif_registry.rs`).
+pub fn resolves_to_bif(m: &str, f: &str, a: u32) -> bool {
+    if is_otp_bif(m, f, a) {
+        true
+    } else {
+        is_direct_fast_bif(m, f, a)
+    }
+}
+
 fn compare_bif_row(entry: BifEntry, module: &str, function: &str, arity: u32) -> i32 {
     let order = cmp_bytes(entry.module.as_bytes(), module.as_bytes());
     if order != 0 {
@@ -679,6 +693,18 @@ fn compare_bif(index: usize, module: &str, function: &str, arity: u32) -> i32 {
 
 fn compare_direct_fast_bif(index: usize, module: &str, function: &str, arity: u32) -> i32 {
     compare_bif_row(DIRECT_FAST_BIFS[index], module, function, arity)
+}
+
+/// Whether a call to `m:f/a` goes to the runtime's builtin before any export, on both sides: the
+/// BIF-first names (`resolves_to_bif`) and the closed-world overrides
+/// (`abi_names::is_closed_world_override`, which `program::resolve_import` sends through the
+/// runtime resolver). beamrt's resolver looks up the BIF table first exactly for these names
+/// (`exports.rs` `lookup_target_miss`); any other registered builtin is reached only when the
+/// program has no export of that name (`exports.rs`
+/// `registered_builtins_go_first_exactly_when_bif_first`). Placed after every extracted item of
+/// this file so the extracted models' source lines do not move.
+pub fn bif_first(m: &str, f: &str, a: u32) -> bool {
+    resolves_to_bif(m, f, a) || crate::abi_names::is_closed_world_override(m, f, a)
 }
 
 #[cfg(test)]

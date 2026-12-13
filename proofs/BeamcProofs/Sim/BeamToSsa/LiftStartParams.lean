@@ -332,7 +332,8 @@ theorem entry_schedule {before scheduled : FnLift} {nb : Usize} {total : U32} {b
 /-- The register names of any state are 32-bit, so every state keeps its own
 growth relation with the widest floor. -/
 private theorem keeps_start (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
-  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_, rfl, rfl, LiftEmissionGrowth.frozen_refl state⟩
+  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_, rfl, rfl, LiftEmissionGrowth.frozen_refl state,
+    List.prefix_rfl, List.prefix_rfl⟩
   have : id.val < 2 ^ 32 := by scalar_tac
   exact lt_max_of_lt_left this
 
@@ -801,17 +802,29 @@ theorem prepared_named {input : LiftInput} {info : ssa.program.FuncInfo} {ready 
 
 /-- Every production `lift_function` run that installs a function gives a
 linked lift of it, including the parameter bound at its schedule start. -/
-theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaProgram} {f : ssa.SsaFunction}
-    {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : BeamcCore.Lift.ssa.program.ProgCtx}
+theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaProgram}
+    [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
+    {ctx : BeamcCore.Lift.ssa.program.ProgCtx}
     {lits : Slice ssa.LitNode} {id : ssa.FuncId} {locals : alloc.vec.Vec ssa.LitNode}
-    (run : lift_function prog ctx lits id = ok (.Ok (f, locals)))
+    {src : BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgSource} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    (progNamed : BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf.prog core = some src)
+    (prepared : BeamcCore.Lift.ssa.program.lift_prepare src.beam = ok (.Ok plan))
+    (context : ctx = plan.ctx)
+    (run : lift_function src.beam ctx lits id = ok (.Ok (f, locals)))
     (installed : f ∈ core.functions.val) : Nonempty (LiftMixed.LinkedLift core f) := by
-  obtain ⟨info, m, mc, _, _, _, _, _, _, _, _, _, _, ready, emitted, prepared, all, compact, _, _⟩ :=
+  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, _, _, _, _, _, _, _, ready, emitted, prepared', all, compact, types, _⟩ :=
     LiftFunction.lift_function_emission run
+  obtain ⟨values, rows, literals⟩ :=
+    LiftFunction.lengths_fit_of_lift_function run infoAt moduleAt contextAt prepared' all
   obtain ⟨start, named, slots, effects, tables, schedule, numbers⟩ :=
-    lift_all_start_named all (prepared_named prepared) (prepared_slots prepared) (prepared_numbers prepared)
-  exact ⟨⟨⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩,
-    ready, emitted, installed, ⟨info, prepared⟩, all, compact, start, effects,
-    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers⟩⟩
+    lift_all_start_named all (prepared_named prepared') (prepared_slots prepared') (prepared_numbers prepared')
+  subst context
+  exact ⟨⟨⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, lits⟩,
+    ready, emitted, installed, ⟨info, prepared'⟩, all, compact, start, effects,
+    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
+    fun prog' named' => by
+      obtain rfl := Option.some.inj (named'.symm.trans progNamed)
+      exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩,
+    ⟨values, by omega⟩, rows⟩⟩
 
 end BeamcProofs.Sim.BeamToSsa.LiftStartParams

@@ -48,7 +48,8 @@ macro_rules! native_thunk_ids {
         impl NativeThunk {
             const ALL: &'static [Self] =
                 &[Self::$grow, $(Self::$rt,)* $(Self::$native,)*];
-            const FIRST_FUNC_ID: u32 = u32::MAX - (Self::ALL.len() as u32 - 1);
+            /// The first reserved function id: compiled functions take the ids below it.
+            pub(crate) const FIRST_FUNC_ID: u32 = u32::MAX - (Self::ALL.len() as u32 - 1);
 
             pub(crate) fn from_index(idx: u8) -> Option<Self> {
                 Self::ALL.get(idx as usize).copied()

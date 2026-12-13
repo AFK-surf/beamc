@@ -33,7 +33,7 @@ namespace LiftHopGeneric
 /-- The open parts of the generic lift hop, for one lifter output `core` under linkage `link`,
 with canonical source `canonicalModules names raw` and full-form translation `input`. Owners and
 dates: the workstream D table. -/
-structure LiftHopParts {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+structure LiftHopParts {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (link : Frontend.Linkage) (raw : LiftGuard.SourceProgram) (names : LiftSourceNames.ModuleNames)
     (input : FullSsa.Program) where
   /-- The linked lifted program. -/
@@ -71,7 +71,7 @@ structure LiftHopParts {World : Type} (runtime : Runtime World) (core : BeamcCor
 and from every booted export the full-form translation refines the canonical BEAM source
 resumably, from the entry of the same call in `input`. -/
 theorem liftHop_generic {World : Type} {runtime : Runtime World}
-    {core : BeamcCore.Opt.ssa.SsaProgram} {link : Frontend.Linkage} {raw : LiftGuard.SourceProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {link : Frontend.Linkage} {raw : LiftGuard.SourceProgram}
     {names : LiftSourceNames.ModuleNames} {input : FullSsa.Program}
     (parts : LiftHopParts runtime core link raw names input) :
     ∃ lifted, LiftSsaExt.program core (linkExternal link) = some lifted ∧
@@ -217,6 +217,7 @@ def instrFamily : LiftGuard.SourceInstruction → Family
   | .reference (.raise _ _ _) => .try
   | .reference (.callLocal _ _ _) | .reference (.callExt _ _ _ _) | .reference (.callFun _ _ _)
   | .reference (.apply _ _ _ _) | .reference (.ret _) => .call
+  | .reference (.nifStart _ _ _) => .call
   | .reference (.waitTimeout _ _) | .reference (.wait _) => .receive
   | .reference (.redsCheck _) => .frame
   | .guard _ | .data _ => .arith
@@ -227,16 +228,20 @@ def instrFamily : LiftGuard.SourceInstruction → Family
 
 /-- **The lifter's closure tail-call decision.** `selected` marks exactly the source points where
 the lifter emits a closure tail call: at every source point lowered from bytecode index `index`
-of a linked function (`offsets[index] ≤ pc < offsets[index + 1]`), `selected` holds iff
+of a linked function (`offsets[index] ≤ pc < offsets[index + 1]`) whose instruction is a
+`call_fun` / `call_fun2` (opcodes 75 / 178, the only instructions whose lowering reads it; C3
+ruling 12-13), `selected` holds iff
 `FnLift.tail_after` (`ssa/lift.rs`, `call_fun`/`call_fun2`: the next instructions are
 `[deallocate N] return` in the same block and the handler stack is empty) is positive at the
 emission state of `index`. Only `callFun _ _ (.keep 0)` reads it (`LiftIndirect.foldInstruction`). -/
-def TailSitesExact (core : BeamcCore.Opt.ssa.SsaProgram) (selected : Point → Bool) : Prop :=
+def TailSitesExact (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (selected : Point → Bool) : Prop :=
   ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (lifted : LiftMixed.LinkedLift core f)
     (context : Frontend.Context) (block index : Usize) (state : BeamcCore.Lift.ssa.lift.FnLift)
     (n : Usize) (lo hi pc : Nat),
     context.module = lifted.input.m →
     context.modAtom = f.mod_atom.val →
+    (∃ ins, lifted.input.m.code.val[index.val]? = some ins ∧
+      (ins.opcode = 75#u16 ∨ ins.opcode = 178#u16)) →
     lifted.emitsIn block index state →
     BeamcCore.Lift.ssa.lift.FnLift.tail_after state lifted.input index block = ok n →
     context.offsets[index.val]? = some lo →
@@ -265,9 +270,17 @@ structure RealLift (core : BeamcCore.Opt.ssa.SsaProgram) where
     Fragment.InFragment link m (moduleLiterals link beam.modules.val i)
   projects : LiftSourceNames.projectModules link plan (moduleLiterals link beam.modules.val) =
     some (raw, names)
+  /-- `LINK-NAMES`: the linkage's names are the lifter's atom table. A real output is one the
+  certified run links under the compiler's atom table (`Stmt.realLift`'s premise
+  `link.names = st.core.atom_table.val`, from the headline's loader clause and `imageAtoms`). -/
+  linkNames : link.names = core.atom_table.val
   /-- The source points where the lifter emits a closure tail call. -/
   tailSites : Point → Bool
-  tailExact : TailSitesExact core tailSites
+  /-- Exact for every linked lift of `core` attributed to this source (`ProgOf.prog core` names
+  `⟨beam, link, moduleLiterals link beam.modules.val⟩`, the instance `Setting.prog` uses). -/
+  tailExact : ∀ inst : LiftMixed.ProgOf core,
+    inst.prog = some ⟨beam, link, moduleLiterals link beam.modules.val⟩ →
+    @TailSitesExact core inst tailSites
 
 namespace RealLift
 
@@ -286,6 +299,15 @@ def canonical (real : RealLift core) : LiftGuard.SourceProgram :=
 def folded (real : RealLift core) : LiftGuard.SourceProgram :=
   LiftIndirect.foldClosureTails real.tailSites real.canonical
 
+/-- The program a real lifter output is relative to (`LIFT-PLACEMENT-ORIGIN`): its BEAM program,
+its linkage and each module's literal table. -/
+noncomputable def source (real : RealLift core) : LiftMixed.ProgSource :=
+  ⟨real.beam, real.link, moduleLiterals real.link real.beam.modules.val⟩
+
+/-- The `ProgOf` instance of a real lifter output: it names `real.source`. -/
+@[reducible] noncomputable def progOf (real : RealLift core) : LiftMixed.ProgOf core :=
+  ⟨some real.source⟩
+
 end RealLift
 
 /-- `core` is a real lifter output whose canonical source is `canonicalModules names raw` under
@@ -302,12 +324,15 @@ the names, record table and tail sites a family uses are those of `SourceImage`.
 agree with it (`RuntimeAtomsAgree`, the same clause as the native model's `InternedAtomsAgree`),
 so a family whose source raises or matches a runtime atom (`try_clause`, `EXIT`, ...) can name the
 table entry the lifter emits. -/
-structure Setting {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+structure Setting {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram) : Prop where
   links : LiftSsaExt.program core (linkExternal real.link) = some lifted
   fold : folded = real.folded
   atoms : RuntimeAtomsAgree real.link.names runtime
+  /-- The `ProgOf` instance in scope names this program (`LIFT-PLACEMENT-ORIGIN`): every placement's
+  `LinkedLift.origin` and `FramePlacement.contextOrigin` are about `real`. -/
+  prog : LiftMixed.ProgOf.prog core = some real.source
 
 /-! ### The parts as named statements over every real lifter output
 
@@ -352,7 +377,7 @@ def FoldedHopAll : Prop :=
 closure names (`canonicalInstruction real.names`) and the lifter's closure-tail fold
 (`foldInstruction real.canonical real.tailSites point`). Each is the identity outside its own
 opcodes (`createRecordPending`, `makeFun`, `callFun` in tail position). -/
-def SourceImage {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
+def SourceImage {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] (real : RealLift core)
     (point : Point) (first instruction : LiftGuard.SourceInstruction) : Prop :=
   instruction = LiftIndirect.foldInstruction real.canonical real.tailSites point
     (LiftSourceNames.canonicalInstruction real.names (LiftSourceNames.resolveRecords real.records first))
@@ -364,7 +389,7 @@ of the first piece that the reference front end lowers from the bytecode instruc
 placement's index. Every family uses it to turn `folded.fetch` into the bytecode instruction the
 lifter emitted from. Families take it as a premise (`FamilySites`) until it is proved. -/
 def PlacementDecodes : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (instruction : LiftGuard.SourceInstruction),
@@ -379,7 +404,7 @@ def PlacementDecodes : Prop :=
 before a placed block label (`PendingBlockLabel`: the bytecode `label`, opcode 1) fetches the
 label's lowering, the jump to the next row. -/
 def PendingDecodes : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
     Setting runtime core real lifted folded →
@@ -389,7 +414,7 @@ def PendingDecodes : Prop :=
 /-- At a pending block label the source instruction is in the `jump` family: every other family
 rules out the `PendingBlockLabel` branch of `StatesAgree.active` with this. -/
 theorem pendingBlockLabel_family (pending : PendingDecodes) {World : Type} {runtime : Runtime World}
-    {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
+    {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {s t : State World} {instruction : LiftGuard.SourceInstruction}
     (setting : Setting runtime core real lifted folded)
@@ -402,10 +427,10 @@ theorem pendingBlockLabel_family (pending : PendingDecodes) {World : Type} {runt
 
 /-- **The G4 obligation of one family.** From a safe source entry `entry` agreeing with the
 linked entry `linkedEntry`, every reachable pair of agreeing states whose source instruction is
-in family `fam` and takes a continuing step is a continuing site. -/
+in family `fam` and takes a continuing step is a continuing site, of some target width (`LiftMixed.ContinuingSite` fixes it per constructor: `registers` 0, `literalMove` 1, `jumpToLabel` count + 1, ...). -/
 def FamilySites (fam : Family) : Prop :=
   PlacementDecodes → PendingDecodes →
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
@@ -419,7 +444,7 @@ def FamilySites (fam : Family) : Prop :=
       instrFamily instruction = fam →
       LiftMixed.StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
-      LiftMixed.ContinuingSite runtime folded lifted core s t
+      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
 
 /-- A continuing source step fetched an instruction. -/
 theorem fetch_of_next {World : Type} {runtime : Runtime World} {p : LiftGuard.SourceProgram}
@@ -441,7 +466,7 @@ theorem fetch_of_next {World : Type} {runtime : Runtime World} {p : LiftGuard.So
 (`LiftReverse.Coverage … entry (some linkedEntry)`). -/
 theorem continuing_of_families (bridge : PlacementDecodes) (pending : PendingDecodes) (families : ∀ fam, FamilySites fam)
     {World : Type}
-    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
     (setting : Setting runtime core real lifted folded)
@@ -452,7 +477,7 @@ theorem continuing_of_families (bridge : PlacementDecodes) (pending : PendingDec
       LiftReverse.CoverageTarget runtime lifted (some linkedEntry) t →
       LiftMixed.StatesAgree core lifted s t →
       LiftGuard.sourceStep runtime folded s = .next events s' →
-      LiftMixed.ContinuingSite runtime folded lifted core s t := by
+      ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width := by
   intro s t s' events reached targetReached agree moves
   obtain ⟨instruction, fetched⟩ := fetch_of_next moves
   exact families (instrFamily instruction) bridge pending runtime core real lifted folded entry
@@ -465,7 +490,7 @@ theorem continuing_of_families (bridge : PlacementDecodes) (pending : PendingDec
 folded source is safe, a resumable coverage of the folded source by the linked lifted program
 covers the pair (source entry, entry of the same call in the full-form translation). -/
 def CoverageAll : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded →
@@ -484,11 +509,13 @@ theorem liftHopParts_of_all (links : LinksAll) (representable : RepresentableAll
     {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
     (real : RealLift core) (atoms : RuntimeAtomsAgree real.link.names runtime) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
+      letI : LiftMixed.ProgOf core := real.progOf
       Nonempty (LiftHopParts runtime core real.link real.raw real.names input) := by
   have output : RealOutput core real.link real.raw real.names := ⟨real, rfl, rfl, rfl⟩
   obtain ⟨lifted, linked⟩ := links core real.link real.raw real.names output
   have projected := projects core real.link real.raw real.names lifted output linked
-  have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms⟩
+  letI : LiftMixed.ProgOf core := real.progOf
+  have setting : Setting runtime core real lifted real.folded := ⟨linked, rfl, atoms, rfl⟩
   refine ⟨LiftVertical.project lifted, projected, ⟨{
     lifted := lifted
     links := linked
@@ -516,6 +543,7 @@ theorem liftHop_of_all (links : LinksAll) (representable : RepresentableAll)
           ∃ s, call.entry input = some s ∧
             SafeHop (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
               (State.initial s process call.args) start := by
+  letI : LiftMixed.ProgOf core := real.progOf
   obtain ⟨input, projected, ⟨parts⟩⟩ :=
     liftHopParts_of_all links representable projects entries foldedHop coverage runtime real atoms
   exact ⟨input, projected, liftHop_generic parts⟩

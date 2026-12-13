@@ -254,7 +254,29 @@ theorem f0Source_exports (m n a : Nat) :
             (fun (key, pc) => if key = (n, a) then some pc else none) with
         | some pc => .function pc
         | none => if f0Link.builtin m n a then .builtin else .undefined
-      else if f0Link.builtin m n a then .builtin else .undefined := rfl
+      else if f0Link.builtin m n a then .builtin else .undefined := by
+  -- The reference front end resolves a builtin first (`projectModule`); F0's builtins are names of
+  -- module 25 (`erlang`), not of `f0` (31), so the order does not matter here.
+  have key : f0Source.tables.exports m n a =
+      if f0Link.builtin m n a then .builtin
+      else if m = 31 then
+        match (#[((33, 1), 15), ((33, 0), 9), ((32, 0), 3)] : Array ((Nat × Nat) × Nat)).findSome?
+            (fun (key, pc) => if key = (n, a) then some pc else none) with
+        | some pc => .function pc
+        | none => .undefined
+      else .undefined := rfl
+  rw [key]
+  by_cases hb : f0Link.builtin m n a = true
+  · have hm : m ≠ 31 := by
+      intro e; subst e
+      simp [F0.RunData.f0Link, F0.RunData.f0Imports] at hb
+    simp [hb, hm]
+  · simp only [hb, Bool.false_eq_true, ↓reduceIte]
+    all_goals
+      by_cases hm : m = 31
+      · simp only [hm, ↓reduceIte]
+        try (split <;> rfl)
+      · simp [hm]
 
 set_option maxHeartbeats 3000000 in
 set_option maxRecDepth 8192 in

@@ -18,6 +18,7 @@ template runs is determined:
   `beamc_xret` not a function address), checked by `mach_verify`.
 -/
 import BeamcProofs.Sim.MachRel
+import BeamcProofs.Sim.OffKeep
 
 open Aeneas Aeneas.Std
 
@@ -26,6 +27,102 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec MachEv
 
 variable {W : Type}
+
+/-- The bytes of a frame's CSR save area and, on AArch64, its LR slot (`mach.rs` frame layout). -/
+def saveBytes (arch : Arch) (prog : Prog) (g : Nat) : Nat :=
+  8 * ((prog.saved arch g).length + (if arch.lr.isSome then 1 else 0))
+
+/-- A frame slot of function `g`: below the save area of a frame that fits in 31 bits. -/
+def SlotIn (arch : Arch) (prog : Prog) (g : Nat) (o : BitVec 64) : Prop :=
+  o.toNat + 8 + saveBytes arch prog g ≤ prog.frameSize g ∧ prog.frameSize g < 2 ^ 31
+
+/-- The `ctx` offset of an x register. -/
+def XOff (abi : Abi) (o : BitVec 64) : Prop :=
+  ∃ i, i < abi.xRegs ∧ o.toNat = abi.ctxOff (.xReg i)
+
+/-- A covered memory operand: a frame slot off SP, or a `ctx` x register. -/
+def AddrOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (b : Std.U8) (off : Std.I32) : Prop :=
+  (b.val = arch.spReg ∧ SlotIn arch prog g (off.bv.signExtend 64)) ∨
+  (b.val = arch.ctxReg ∧ XOff abi (off.bv.signExtend 64))
+
+/-- **The store at the state's op, if any, writes a frame slot or a `ctx` x register**
+(`AddrOk`), and the op is no `DivRem`: so it writes no return-address slot, given the frame
+link (`SP + frameSize` is the entry SP). -/
+def StoreShapeAt (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) : Prop :=
+  (∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) →
+      AddrOk arch abi prog s.func b off ∧ (s.entered = true ∨ prog.frameSize s.func = 0)) ∧
+    ∀ rem, prog.opAt s.func s.m.pc ≠ some (.DivRem rem)
+
+/-- **What the state's next edge writes may be written** when the state is separated
+(`StepWritesKeep`, MACHEV-OFF-IN-MEM's premise; `w` of `MachEv.reach_mem`). Carried by every
+in-flight state of a template (`Det`, `MFlight`). -/
+def WKAt (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) : Prop :=
+  (CtxApart abi s → OffSeparated abi prog s → BinsSeparated abi s →
+      StepWritesKeep arch abi prog s) ∧
+    StoreShapeAt arch abi prog s
+
+/-- An op that writes nothing an edge from it may not: no `Store`, no `DivRem`, no call, and no
+nonzero `FrameEnter`. -/
+def Quiet (op : mach.MachOp) : Prop :=
+  (∀ r b off, op ≠ .Store r b off) ∧ (∀ rem, op ≠ .DivRem rem) ∧ (∀ f sp, op ≠ .CallFunc f sp) ∧
+    (∀ r sp, op ≠ .CallInd r sp) ∧ ∀ fr, op = .FrameEnter fr → fr.val = 0
+
+/-- **`WKAt` at a quiet op.** -/
+theorem wkAt_of_op {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {op : mach.MachOp} (hop : prog.opAt s.func s.m.pc = some op) (q : Quiet op) :
+    WKAt arch abi prog s := by
+  obtain ⟨q1, q2, q3, q4, q5⟩ := q
+  refine ⟨fun _ _ _ => ?_, fun r b off h => ?_, fun rem h => ?_⟩
+  rotate_left
+  · rw [hop] at h; cases h; exact absurd rfl (q1 r b off)
+  · rw [hop] at h; cases h; exact absurd rfl (q2 rem)
+  refine ⟨⟨fun r b off h => ?_, fun rem h _ => ?_⟩, fun h _ => ?_, fun fr h p hp => ?_⟩
+  · rw [hop] at h; cases h; exact absurd rfl (q1 r b off)
+  · rw [hop] at h; cases h; exact absurd rfl (q2 rem)
+  · rcases h with ⟨f, sp, h⟩ | ⟨r, sp, h⟩
+    · rw [hop] at h; cases h; exact absurd rfl (q3 f sp)
+    · rw [hop] at h; cases h; exact absurd rfl (q4 r sp)
+  · rw [hop] at h; cases h
+    have := q5 fr rfl
+    omega
+
+/-- `WKAt` at a quiet op of the function's code. -/
+theorem wkAt_ops {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {ops : List mach.MachOp} {op : mach.MachOp} (hops : prog.funcs[s.func]? = some ops)
+    (hk : ops[s.m.pc]? = some op) (q : Quiet op) : WKAt arch abi prog s :=
+  wkAt_of_op (by simp [Prog.opAt, hops, hk]) q
+
+/-- **The stack chain at a runtime call ahead** (x86-64; the narrow build makes no
+non-tail call): when the first op at or after the pc that is not a `Label` is a runtime call other
+than `grow`, there are no caller frames and the word `E` just above the set-up frame
+(`SP + frameSize = E`) holds the boot return address (`FrameChainX86` / `ChainHere`, K2). -/
+def ChainHereF (arch : Arch) (prog : Prog) (tbl : AbiTable W) (s : MachEv.State W) : Prop :=
+  arch = Arch.x86 → ∀ ops, prog.funcs[s.func]? = some ops → ∀ c,
+    tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c → c ≠ .grow →
+      ∃ E : Nat, s.frames = [] ∧ s.m.mem.read64 (BitVec.ofNat 64 E) = prog.entryRet ∧
+        (s.m.regs arch.spReg).toNat + prog.frameSize s.func = E
+
+/-- `ChainHereF` at an op that is neither a `Label` nor a runtime call: nothing to show. -/
+theorem chainHereF_of_op {arch : Arch} {prog : Prog} {tbl : AbiTable W} {s : MachEv.State W}
+    {op : mach.MachOp} (hop : prog.opAt s.func s.m.pc = some op) (nl : ∀ l, op ≠ .Label l)
+    (nc : tbl.calleeAt prog s.func s.m.pc = none) : ChainHereF arch prog tbl s := by
+  intro _ ops hops c hc
+  have h : ops[s.m.pc]? = some op := by
+    simpa only [Prog.opAt, hops, Option.bind_eq_bind, Option.bind_some] using hop
+  rw [nextNonLabel_of_not_label h nl, nc] at hc
+  cases hc
+
+/-- `ChainHereF` across a `Label` step (the machine state only advances the pc). -/
+theorem chainHereF_label {arch : Arch} {prog : Prog} {tbl : AbiTable W} {s : MachEv.State W}
+    {ops : List mach.MachOp} {l : Std.U32} (hops : prog.funcs[s.func]? = some ops)
+    (hl : ops[s.m.pc]? = some (.Label l))
+    (h : ChainHereF arch prog tbl { s with m := s.m.adv }) : ChainHereF arch prog tbl s := by
+  intro ra ops' hops' c hc ng
+  rw [hops] at hops'; cases hops'
+  have e : nextNonLabel ops (s.m.adv.pc) = nextNonLabel ops s.m.pc := by
+    simpa [MState.adv] using nextNonLabel_label hl
+  obtain ⟨E, fr, slot, sp⟩ := h ra ops hops c (by rw [e]; exact hc) ng
+  exact ⟨E, fr, by simpa [MState.adv] using slot, by simpa [MState.adv] using sp⟩
 
 /-- Each label of a function is placed once. -/
 def LabelsUnique (ops : List mach.MachOp) : Prop :=
@@ -84,7 +181,8 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : R
 def Det (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W)
     (s : MachEv.State W) (tr : Trace) (s' : MachEv.State W) : Prop :=
   (∀ tr' s'', MachEvStep arch abi prog tbl runtime s tr' s'' → tr' = tr ∧ s'' = s') ∧
-    ∀ out fin, ¬ MachEv.Ends arch abi prog tbl s out fin
+    (∀ out fin, ¬ MachEv.Ends arch abi prog tbl s out fin) ∧ MachEv.NoIndirect prog s ∧
+    WKAt arch abi prog s ∧ (ChainHereF arch prog tbl s' → ChainHereF arch prog tbl s)
 
 theorem opAt_nonLocal {s : MachEv.State W} {ops : List mach.MachOp}
     (hops : prog.funcs[s.func]? = some ops) {m' : MState} (h : MachStep ops s.m m')
@@ -105,10 +203,21 @@ theorem calleeAt_none {s : MachEv.State W} {ops : List mach.MachOp}
 /-- **A local step is the only step**, and a running state does not end. -/
 theorem step_local {s : MachEv.State W} {ops : List mach.MachOp} (running : s.outcome = .running)
     (hops : prog.funcs[s.func]? = some ops) (u : LabelsUnique ops) {m' : MState}
-    (h : MachStep ops s.m m') :
+    (h : MachStep ops s.m m') (wk : WKAt arch abi prog s) :
     Det arch abi prog tbl runtime s [] { s with m := m' } := by
   have none := calleeAt_none (tbl := tbl) hops h
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, fun _ => ⟨fun r n hop =>
+    (opAt_nonLocal hops h hop trivial).elim, fun r hop => (opAt_nonLocal hops h hop trivial).elim⟩,
+    wk, fun hc => ?_⟩
+  rotate_right
+  · obtain ⟨op, hk, -⟩ := machStep_op_local h
+    by_cases isLabel : ∃ l, op = .Label l
+    · obtain ⟨l, rfl⟩ := isLabel
+      have e : m' = s.m.adv := machStep_det u h (.label hk)
+      subst e
+      exact chainHereF_label hops hk hc
+    · exact chainHereF_of_op (by simp [Prog.opAt, hops, hk])
+        (fun l e => isLabel ⟨l, e⟩) none
   · cases e with
     | localOp _ hops' h' =>
       rw [hops] at hops'; cases hops'
@@ -164,7 +273,9 @@ theorem step_frameExit {s : MachEv.State W} {frame : Std.U32} (running : s.outco
     Det arch abi prog tbl runtime s [] { s with m := m' } := by
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     simp only [AbiTable.calleeAt, hop]
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_,
+    MachEv.noIndirect_of_op hop (by simp) (by simp), wkAt_of_op hop (by simp [Quiet]),
+    fun _ => chainHereF_of_op hop (by simp) none⟩
   · cases e with
     | localOp _ hops' h' =>
       exact (opAt_nonLocal hops' h' hop trivial).elim
@@ -189,7 +300,15 @@ theorem step_frameNop {s : MachEv.State W} {frame : Std.U32} (running : s.outcom
     Det arch abi prog tbl runtime s [] { s with m := s.m.adv, entered := true } := by
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     rcases hop with hop | hop <;> simp only [AbiTable.calleeAt, hop]
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  have wk : WKAt arch abi prog s := by
+    rcases hop with hop | hop
+    · exact wkAt_of_op hop ⟨by simp, by simp, by simp, by simp, fun fr h => by cases h; exact z⟩
+    · exact wkAt_of_op hop (by simp [Quiet])
+  have ch : ChainHereF arch prog tbl s := by
+    rcases hop with hop | hop <;> exact chainHereF_of_op hop (by simp) none
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, by
+    rcases hop with hop | hop <;> exact MachEv.noIndirect_of_op hop (by simp) (by simp), wk,
+    fun _ => ch⟩
   · cases e with
     | localOp _ hops' h' =>
       rcases hop with hop | hop <;> exact (opAt_nonLocal hops' h' hop trivial).elim
@@ -213,7 +332,9 @@ theorem step_retTop {s : MachEv.State W} (running : s.outcome = .running)
     Det arch abi prog tbl runtime s [] { s with outcome := .returned (s.m.regs arch.retReg) } := by
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     simp only [AbiTable.calleeAt, hop]
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_,
+    MachEv.noIndirect_of_op hop (by simp) (by simp), wkAt_of_op hop (by simp [Quiet]),
+    fun _ => chainHereF_of_op hop (by simp) none⟩
   · cases e with
     | localOp _ hops' h' => exact (opAt_nonLocal hops' h' hop trivial).elim
     | rtCall _ hc => rw [none] at hc; cases hc
@@ -236,7 +357,9 @@ theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outco
     Det arch abi prog tbl runtime s [] { s with outcome := .returned (ctxWord abi s (.xReg 0)) } := by
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     simp only [AbiTable.calleeAt, hop]
-  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_⟩
+  refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, fun _ => ⟨(fun r' n h => by rw [hop] at h; cases h),
+    (fun r' h => by rw [hop] at h; cases h; exact hx)⟩, wkAt_of_op hop (by simp [Quiet]),
+    fun _ => chainHereF_of_op hop (by simp) none⟩
   · cases e with
     | localOp _ hops' h' => exact (opAt_nonLocal hops' h' hop trivial).elim
     | rtCall _ hc => rw [none] at hc; cases hc
@@ -258,8 +381,8 @@ theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outco
 /-- A local step is the only step, under `ProgOk`. -/
 theorem step_local' (pok : ProgOk prog) {s : MachEv.State W} {ops : List mach.MachOp}
     (running : s.outcome = .running) (hops : prog.funcs[s.func]? = some ops) {m' : MState}
-    (h : MachStep ops s.m m') :
+    (h : MachStep ops s.m m') (wk : WKAt arch abi prog s) :
     Det arch abi prog tbl runtime s [] { s with m := m' } :=
-  step_local running hops (pok.labels _ _ hops) h
+  step_local running hops (pok.labels _ _ hops) h wk
 
 end BeamcProofs.Sim.F0

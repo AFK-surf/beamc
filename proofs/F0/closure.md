@@ -13,14 +13,14 @@
 | 5 | BOOT-EXPORT / BOOT-ENTRY | no | no | yes | the program's export table against `Image.entries` of its image; needs the encoder's export table (IMAGE-DATA) | E1 (fields); encoder export table B2, ahead of its cost table | 17, 19 |
 | 6 | EXT-OUTSIDE | yes (#1085) | n/a | n/a | — | P1 | — |
 | 7 | LIFT-LINK `liftLinks` | no | no | yes | `LiftSsaExt.program = some` on the program's lift | Front C, 12-11 08:00 | G0 |
-| 8 | LIFT-HOP `liftHop` (spine) | partly (`LiftF0Rows`, lifter side) | no (`F0Function` not instantiated) | yes | `F0Function` on the program's functions (K2 promised), then the F0 lift hop | Front C 08:00; K2 (witness) | 21b |
+| 8 | LIFT-HOP `liftHop` (spine) | partly (`LiftF0Rows`, lifter side) | `F0Function` instantiated from the narrow check (`NarrowFacts.f0Functions_of_narrow`, E1) | yes | `F0Function` on the program's functions (K2 promised), then the F0 lift hop | Front C 08:00; K2 (witness) | 21b |
 | 8' | LIFT-PROJECT | no | no | yes | follows from 7 on the fragment | Front C | 7 |
 | 9 | OPT-IN-LINK `inputLinks` | lifter side yes | no | yes | with #1099 the optimizer does not run, so this is `programExt (lift) = some` on the program (C3 promised `programExt … isSome`) | C3 | P0, 7 |
 | 10 | OPT-RTLINK | yes (#1086, pending) | yes (`echo_agrees`) | n/a | — | P1 | — |
 | 11 | OPT-ENTRY `entries` | no | no | yes | after 5 | E1 | 5 |
 | 12 | optimizer stages | identity under #1099 | n/a | yes | with #1099: `OptimizeStep` = `wf` ok ∧ `q = p` (P3: `hopt`) | P3 | P0 |
-| 13 | P-LOWSEM-LINK `lowLinks` | no | no | yes | `CoreToFullSsa.programExt` on the lowered program | C2 / C3 | 14 |
-| 14 | P-LOWSEM `lowHop` (spine) | L2, L3, L5 | no | L2, L3 yes; L1, L4, L5 off the certified path after C2's PR | L6 on `programExt`; `CheckedLowering` witness by `rfl` on a real function | C2, 12-11 12:00 | P0 |
+| 13 | P-LOWSEM-LINK `lowLinks` | yes (`DomainShape.lowLinks_certified`, no premise) | F0: `F0.LinksWitness.f0_lowLinks` | yes | — | C2 | 14 |
+| 14 | P-LOWSEM `lowHop` (spine) | yes, no premise (`DomainShape.lowHop_certified_ext`, on `programExt`) | F0: `F0.LowHopWitness.f0_lowHop` (any `model.link`) | L2, L3 yes; L1, L4, L5 off the certified path (#1152) | — | C2 | P0 |
 | 15 | P-FNS `fnsPipeline` | no | no | yes | the selector's stack-map data for the program | V2, C2 | 14 |
 | 16 | `selectionRoots` (spine) | no | no | yes | **(c) as stated: not satisfiable.** It quantifies every reachable state, and depth 0 of `callPoint` is the active frame, so an active frame stopped at any instruction (`ConstSmall`, `RedsCheck`) needs a selected safepoint row there. Restatement pending: only at GC points (P1's finding). After that, vacuous on the fragment's frames below the top (`NoKeepCalls`) | P1, after #1028 / #1086 | 21 |
 | 17 | P-B2 `encodedRows` | no | no | yes | the image's stack-map table equals the selected rows (encoder not extracted) | B2, ahead of its cost table | 19 |

@@ -38,9 +38,9 @@ theorem prepared_bs_flags_relocated {base : U32} {state moved : FnLift} {input s
     (sameContext : input.mc = shiftedInput.mc) (sameAtoms : input.atoms = shiftedInput.atoms)
     (pool : DataPoolRelocation input shiftedInput base)
     (prepared : ∀ key root, FnLift.lit_root state input key = ok root → root.val < base.val)
-    {operand : beam.BeamArg} {flags movedFlags : U32}
-    (run : FnLift.bs_flags state input operand = ok flags)
-    (movedRun : FnLift.bs_flags moved shiftedInput operand = ok movedFlags) : movedFlags = flags := by
+    {operand : beam.BeamArg} {pos : Usize} {flags movedFlags : U32}
+    (run : FnLift.bs_flags state input operand pos = ok (.Ok flags))
+    (movedRun : FnLift.bs_flags moved shiftedInput operand pos = ok (.Ok movedFlags)) : movedFlags = flags := by
   obtain ⟨_, prefixEq⟩ := pool.suffix
   exact bitstring_flags_relocated sameContext sameAtoms prefixEq
     (fun key root found => pool.baseEq ▸ prepared key root found) (fun _ _ _ => prepared_cons_bounds pool.children) run movedRun
@@ -99,14 +99,14 @@ private def bitFieldEnd (state : FnLift) (input : LiftInput) (operands : Slice b
         let unit ← BeamcCore.Lift.ssa.lift.uval arg
         ok (UScalar.cast .U32 unit)
     let flag ← Slice.index_usize operands flagArg
-    let flags ← FnLift.bs_flags ready input flag
-    let flags ← match sizeArg with
-      | none => ok flags
-      | some arg => do
-        let sizeFlag ← FnLift.bs_default_size_flag ready input arg
-        ok (flags ||| sizeFlag)
-    let op := if dest.isSome then ssa.PrimOp.BsGet kind unit flags else .BsSkip kind unit flags
-    emitBitPrimitive ready input operands dest op args edge index
+    continueLift (checkedStep (FnLift.bs_flags ready input flag index) ready) fun flags ready => do
+      let flags ← match sizeArg with
+        | none => ok flags
+        | some arg => do
+          let sizeFlag ← FnLift.bs_default_size_flag ready input arg
+          ok (flags ||| sizeFlag)
+      let op := if dest.isSome then ssa.PrimOp.BsGet kind unit flags else .BsSkip kind unit flags
+      emitBitPrimitive ready input operands dest op args edge index
 
 private theorem bit_field_end_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (sameContext : input.mc = shiftedInput.mc)
@@ -122,12 +122,10 @@ private theorem bit_field_end_relocates {base delta : U32} {input shiftedInput :
   apply relocating_bind; intro failure
   apply relocating_continue (relocating_fail sameCode failure index); intro edge
   apply relocating_bind; intro unit
-  apply relocating_bind
-  intro flag source shifted _ _ _ _ paired run movedRun
-  obtain ⟨flags, decoded, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨movedFlags, movedDecoded, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
-  have flagsEq := prepared_bs_flags_relocated sameContext sameAtoms pool (prepared _) decoded movedDecoded
-  subst movedFlags
+  apply relocating_bind; intro flag
+  apply relocating_continue (relocating_checked fun {source _ _ _} _ decoded movedDecoded =>
+    prepared_bs_flags_relocated sameContext sameAtoms pool (prepared source) decoded movedDecoded)
+  intro flags source shifted _ _ _ _ paired run movedRun
   obtain ⟨full, combined, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨movedFull, movedCombined, movedRun⟩ := (bind_eq_ok _ _ _).mp movedRun
   have fullEq : movedFull = full := by
@@ -591,7 +589,7 @@ private theorem bitstring_family_eq (kind : BitstringOpcode) (state : FnLift) (i
       getBitPosition, setBitPosition, testBitSize, testBitString, testStringBytes, fixedBitField, utfBitField,
       binaryBitField,
       readBitOperand, bitFieldEnd, emitBitPrimitive, primitiveWrite, writeResult, writeOperand, finishGuard,
-      continueLift, oneValue, twoValues, Option.isSome, Bool.false_eq_true, ite_true, ite_false,
+      continueLift, checkedStep, uncurry_apply_pair, oneValue, twoValues, Option.isSome, Bool.false_eq_true, ite_true, ite_false,
       Std.bind_assoc, lift, bind_ok,
       BeamcCore.Lift.beam.opcodes.OP_BS_START_MATCH3, BeamcCore.Lift.beam.opcodes.OP_BS_GET_POSITION,
       ite_eq_right (by decide : (170#u16) ≠ 166#u16), ite_eq_right (by decide : (165#u16) ≠ 167#u16)]

@@ -841,7 +841,8 @@ pub unsafe extern "C" fn enif_make_binary(
     if !b.ref_bin.is_null() {
         let blob = b.ref_bin as *mut heap::BinBlob;
         b.ref_bin = core::ptr::null_mut();
-        let term = e.heap.refc_binary_owned(blob, b.data, b.size);
+        let off = (*blob).offset_of(b.data, b.size);
+        let term = e.heap.refc_binary_owned(blob, off, b.size);
         b.set_source(term);
         return r(term);
     }
@@ -1496,7 +1497,7 @@ pub unsafe extern "C" fn enif_make_resource_binary(
     let blob = heap::BinBlob::for_resource(resource::hdr_of(obj), data as *const u8, size);
     r(envr(env)
         .heap
-        .refc_binary_owned(blob, data as *const u8, size))
+        .refc_binary_owned(blob, 0, size))
 }
 
 /// Resource header behind a resource term or resource binary.

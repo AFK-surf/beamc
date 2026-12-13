@@ -392,7 +392,7 @@ fn outside_the_fragment_is_uncovered() {
             &two.atom_table,
             &two.functions,
             &no_mctx(&two),
-            &crate::mach::reg_info(Target::LinuxX86_64)
+            crate::mach::reg_info(Target::LinuxX86_64).args.len()
         ),
         Some("TailCallDirect")
     ));
@@ -452,7 +452,7 @@ fn dead_write(ops: &[MachOp], j: usize, t: Target) -> bool {
                 MachOp::Load { dst, base, .. } => (bit(base), bit(dst)),
                 MachOp::Store { src, base, .. } => (bit(src) | bit(base), 0),
                 MachOp::CmpRI { a, .. } => (bit(a), 0),
-                MachOp::TailJmpInd { reg } => (bit(reg) | args, 0),
+                MachOp::TailJmpInd { reg } => (bit(reg) | bit(ri.s0) | args, 0),
                 MachOp::Ret => (bit(ri.rets[0]), 0),
                 MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::GrowStack { .. } => {
                     (args, 0)
@@ -624,6 +624,32 @@ fn rendered_table_lists_every_entry() {
 }
 
 /// `F0_BUILTINS` is exactly the Lean `f0Builtins` list, name by name.
+/// `table::f0_builtin` (written out for the extraction) accepts exactly `F0_BUILTINS`.
+#[test]
+fn f0_builtin_matches_the_list() {
+    use super::table::{f0_builtin, F0_BUILTINS};
+    for &(m, f, a) in F0_BUILTINS {
+        assert!(f0_builtin(m, f, a), "{m}:{f}/{a}");
+    }
+    let near = [
+        ("erlang", "get_module_info", 0),
+        ("erlang", "get_module_info", 3),
+        ("erlang", "get_module_inf", 1),
+        ("erlan", "get_module_info", 1),
+        ("lists", "get_module_info", 1),
+        ("erlang", "module_info", 1),
+        ("erlang", "display", 0),
+        ("erlang", "display", 2),
+        ("erlang", "displa", 1),
+        ("erlang", "display_string", 1),
+        ("io", "display", 1),
+    ];
+    for (m, f, a) in near {
+        assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
+    }
+    assert_eq!(F0_BUILTINS.len(), 3);
+}
+
 #[test]
 fn f0_builtins_match_the_lean_spec() {
     let text = include_str!(concat!(
@@ -690,6 +716,29 @@ fn inline_bifs_match_the_selector() {
     assert_eq!(sel.len(), table.len(), "{sel:?}");
     for (i, (m, f, a)) in sel.iter().enumerate() {
         assert_eq!((m.as_str(), f.as_str(), *a), table[i], "row {i}");
+    }
+}
+
+/// `direct_bif::is_inline_bif` (written out row by row) agrees with `INLINE_BIFS`: every row
+/// is in, and the same names at another arity, or with one name changed, are not (unless that
+/// is a row too).
+#[test]
+fn is_inline_bif_matches_the_table() {
+    use crate::abi_names::direct_bif::{is_inline_bif, INLINE_BIFS};
+    let row = |m: &str, f: &str, a: usize| INLINE_BIFS.iter().any(|&(rm, rf, ra)| rm == m && rf == f && ra == a);
+    for &(m, f, a) in INLINE_BIFS.iter() {
+        assert!(is_inline_bif(m, f, a), "{m}:{f}/{a}");
+        for a2 in 0..5 {
+            assert_eq!(is_inline_bif(m, f, a2), row(m, f, a2), "{m}:{f}/{a2}");
+        }
+        for &(m2, f2, _) in INLINE_BIFS.iter() {
+            assert_eq!(is_inline_bif(m2, f, a), row(m2, f, a), "{m2}:{f}/{a}");
+            assert_eq!(is_inline_bif(m, f2, a), row(m, f2, a), "{m}:{f2}/{a}");
+        }
+        let longer = alloc::format!("{f}x");
+        assert!(!is_inline_bif(m, &longer, a));
+        let shorter = &f[..f.len() - 1];
+        assert_eq!(is_inline_bif(m, shorter, a), row(m, shorter, a), "{m}:{shorter}/{a}");
     }
 }
 
@@ -1060,7 +1109,7 @@ fn tail_calls_beyond_the_argument_registers_are_uncovered() {
             &prog.atom_table,
             &prog.functions,
             &no_mctx(&prog),
-            &crate::mach::reg_info(Target::LinuxX86_64)
+            crate::mach::reg_info(Target::LinuxX86_64).args.len()
         ),
         Some("TailCallDirect")
     ));
@@ -1088,6 +1137,348 @@ fn certificates_of_accepted_functions_check() {
             }
         }
     }
+}
+
+/// A Mach function of another module than its SSA function is refused (reason 59), whatever
+/// its certificate.
+#[test]
+fn mach_function_of_another_module_is_rejected() {
+    use crate::mach_verify::cert::check_func_cert;
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mut mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                mf.mod_atom = mf.mod_atom.wrapping_add(1);
+                let r = check_func_cert(&prog, i, t, &mf, &c);
+                assert_eq!(r.map_err(|e| e.why), Err(59), "fn {i} on {t:?}");
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
+}
+
+/// The local checks after the rows: a dead `CallFunc; Ret` after the function's code breaks the
+/// frame-depth table (61), a write to SP breaks `PINNED-SAFE` (62), `L: Jmp L` jumps to its own
+/// address (63), and so does a `Jcc` back over labels only. Writes to ctx, the heap top and the
+/// A64 link register, and `DivRem` / `FloatNeg`, are 62. Dead `Trap`s pass.
+#[test]
+fn local_check_mutants_are_rejected() {
+    use crate::mach::MachOp;
+    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                let why = |m: &crate::mach::PhysMachFunction| check_func_cert(&prog, i, t, m, &c).map_err(|e| e.why);
+                let mut traps = mf.clone();
+                traps.ops.push(MachOp::Trap);
+                traps.ops.push(MachOp::Trap);
+                assert_eq!(why(&traps), Ok(()), "traps: fn {i} on {t:?}");
+                let mut dead = mf.clone();
+                dead.ops.push(MachOp::CallFunc { func: 0, safepoint: 0 });
+                dead.ops.push(MachOp::Ret);
+                assert_eq!(why(&dead), Err(61), "dead call: fn {i} on {t:?}");
+                let a = arch_of(t);
+                let mut pinned_writes = vec![
+                    MachOp::MovRI { dst: a.sp, imm: 0 },
+                    MachOp::MovRR { dst: a.ctx, src: 0 },
+                    MachOp::AluRI { op: crate::mach::AluOp::Add, dst: a.heap, imm: 16 },
+                    MachOp::DivRem { rem: false },
+                    MachOp::FloatNeg { dst: 32, src: 33 },
+                ];
+                if a.ra != u8::MAX {
+                    pinned_writes.push(MachOp::Load { dst: a.ra, base: a.sp, off: 0 });
+                }
+                for w in pinned_writes {
+                    let mut m = mf.clone();
+                    m.ops.push(w.clone());
+                    m.ops.push(MachOp::Trap);
+                    assert_eq!(why(&m), Err(62), "{w:?}: fn {i} on {t:?}");
+                }
+                let mut self_jmp = mf.clone();
+                let l = self_jmp.num_labels;
+                self_jmp.num_labels += 1;
+                self_jmp.ops.push(MachOp::Label(l));
+                self_jmp.ops.push(MachOp::Jmp { label: l });
+                assert_eq!(why(&self_jmp), Err(63), "L: Jmp L: fn {i} on {t:?}");
+                let mut self_jcc = mf.clone();
+                let l = self_jcc.num_labels;
+                self_jcc.num_labels += 1;
+                self_jcc.ops.push(MachOp::Label(l));
+                self_jcc.ops.push(MachOp::Label(l + 1));
+                self_jcc.num_labels += 1;
+                self_jcc.ops.push(MachOp::Jcc { cond: crate::mach::Cond::Eq, label: l });
+                self_jcc.ops.push(MachOp::Trap);
+                assert_eq!(why(&self_jcc), Err(63), "L: L': Jcc L: fn {i} on {t:?}");
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
+}
+
+/// Every entry parameter is a `Term` (reason 67): retyping one entry parameter is refused.
+#[test]
+fn entry_param_type_mutants_are_rejected() {
+    use crate::mach_verify::cert::check_func_cert;
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let p = match prog.functions[i].ssa.blocks[0].params.first() {
+                    Some(p) => p.0 as usize,
+                    None => continue,
+                };
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                let mut retyped = prog.clone();
+                retyped.functions[i].ssa.val_types[p] = crate::ssa::ValType::I64;
+                assert_eq!(
+                    check_func_cert(&retyped, i, t, &mf, &c).map_err(|e| e.why),
+                    Err(67),
+                    "fn {i} on {t:?}"
+                );
+            }
+        }
+    }
+    assert!(tried > 0, "{tried}");
+}
+
+/// The certified build takes no literal-pool address (reason 69): a `LeaSym` of a literal is
+/// refused.
+#[test]
+fn literal_lea_mutants_are_rejected() {
+    use crate::mach::{MachOp, SymRef};
+    use crate::mach_verify::cert::check_func_cert;
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                if check_func_cert(&prog, i, t, &mf, &c).is_err() {
+                    continue;
+                }
+                tried += 1;
+                let mut m = mf.clone();
+                m.ops.push(MachOp::LeaSym { dst: 0, sym: SymRef::Literal(0) });
+                m.ops.push(MachOp::Trap);
+                assert_eq!(
+                    check_func_cert(&prog, i, t, &m, &c).map_err(|e| e.why),
+                    Err(69),
+                    "fn {i} on {t:?}"
+                );
+            }
+        }
+    }
+    assert!(tried > 0, "{tried}");
+}
+
+/// Every export naming a function has its entry block's arity (reason 68): an export of the
+/// function with one more argument is refused.
+#[test]
+fn export_arity_mutants_are_rejected() {
+    use crate::mach_verify::cert::check_func_cert;
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                if check_func_cert(&prog, i, t, &mf, &c).is_err() {
+                    continue;
+                }
+                tried += 1;
+                let f = &prog.functions[i].ssa;
+                let n = f.blocks[0].params.len() as u32;
+                let mut wrong = prog.clone();
+                wrong.exports.push((f.mod_atom, f.fun_atom, n + 1, f.id));
+                assert_eq!(
+                    check_func_cert(&wrong, i, t, &mf, &c).map_err(|e| e.why),
+                    Err(68),
+                    "fn {i} on {t:?}"
+                );
+            }
+        }
+    }
+    assert!(tried > 0, "{tried}");
+}
+
+/// The Mach function's parameter count is the entry block's, within the argument registers
+/// (reason 64): one more parameter is refused, and so is a function with more parameters than
+/// argument registers.
+#[test]
+fn parameter_count_mutants_are_rejected() {
+    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                let mut more = mf.clone();
+                more.nparams += 1;
+                assert_eq!(check_func_cert(&prog, i, t, &more, &c).map_err(|e| e.why), Err(64), "fn {i} on {t:?}");
+                // A program whose function has more entry parameters than argument registers.
+                let n = arch_of(t).c_args.len() + 1;
+                let mut wide = prog.clone();
+                let entry = &mut wide.functions[i].ssa.blocks[0].params;
+                while entry.len() < n {
+                    let v = crate::ssa::ValId(100_000 + entry.len() as u32);
+                    entry.push(v);
+                }
+                let mut wmf = mf.clone();
+                wmf.nparams = n as u32;
+                assert_eq!(check_func_cert(&wide, i, t, &wmf, &c).map_err(|e| e.why), Err(64), "fn {i} on {t:?}");
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
+}
+
+/// The saved-CSR mask names only the target's CSRs, and none without a frame (reason 65); on
+/// x86-64 every data op's registers are in the classes `emit_op` encodes (reason 66).
+#[test]
+fn csr_mask_and_register_class_mutants_are_rejected() {
+    use crate::mach::{Cond, FloatBin, MachOp};
+    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    let mut tried = 0;
+    let mut frameless = 0;
+    let mut tail_jumps = 0;
+    let mut x86 = 0;
+    let mut a64 = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                let a = arch_of(t);
+                let why = |m: &crate::mach::PhysMachFunction| check_func_cert(&prog, i, t, m, &c).map_err(|e| e.why);
+                if a.csrs.len() < 8 {
+                    let mut wide = mf.clone();
+                    wide.saved_csr_mask = mf.saved_csr_mask | (1u8 << a.csrs.len());
+                    assert_eq!(why(&wide), Err(65), "mask beyond the CSRs: fn {i} on {t:?}");
+                }
+                if mf.frame_size == 0 {
+                    frameless += 1;
+                    let mut m = mf.clone();
+                    m.saved_csr_mask = 1;
+                    assert_eq!(why(&m), Err(65), "mask without a frame: fn {i} on {t:?}");
+                }
+                if !a.lr {
+                    x86 += 1;
+                    for op in [
+                        MachOp::MovRI { dst: 16, imm: 0 },
+                        MachOp::MovRR { dst: 0, src: 50 },
+                        MachOp::PrimDesc { dst: 16, local: 0 },
+                        MachOp::LeaSym { dst: 16, sym: crate::mach::SymRef::XRet },
+                        MachOp::SetCC { cond: Cond::Unord, dst: 0 },
+                        MachOp::LoadIdx { dst: 0, base: 1, index: 4, size: 8 },
+                        MachOp::FloatBin { op: FloatBin::Sub, dst: 33, lhs: 34, rhs: 33 },
+                        MachOp::FloatCmp { a: 0, b: 33 },
+                    ] {
+                        let mut m = mf.clone();
+                        m.ops.push(op.clone());
+                        m.ops.push(MachOp::Trap);
+                        assert_eq!(why(&m), Err(66), "{op:?}: fn {i} on {t:?}");
+                    }
+                    // Indirect calls and tail jumps: the frame-depth table (reason 61) sees them
+                    // first where the frame does not allow them; elsewhere 66 refuses r16.
+                    for op in [
+                        MachOp::CallInd { reg: 16, safepoint: 0 },
+                        MachOp::TailJmpInd { reg: 16 },
+                    ] {
+                        let mut m = mf.clone();
+                        m.ops.push(op.clone());
+                        m.ops.push(MachOp::Trap);
+                        let w = why(&m);
+                        if w != Err(61) {
+                            tail_jumps += 1;
+                            assert_eq!(w, Err(66), "{op:?}: fn {i} on {t:?}");
+                        }
+                    }
+                    let mut ok = mf.clone();
+                    ok.ops.push(MachOp::FloatBin { op: FloatBin::Add, dst: 33, lhs: 34, rhs: 33 });
+                    ok.ops.push(MachOp::Trap);
+                    assert_eq!(why(&ok), Ok(()), "commuting FloatBin: fn {i} on {t:?}");
+                } else {
+                    a64 += 1;
+                    for op in [
+                        MachOp::MovRI { dst: 16, imm: 0 },
+                        MachOp::MovRI { dst: 40, imm: 0 },
+                        MachOp::MovRR { dst: 0, src: 31 },
+                        MachOp::AluRR { op: crate::mach::AluOp::Add, dst: 17, src: 0 },
+                        MachOp::Load { dst: 0, base: 16, off: 0 },
+                        MachOp::SetCC { cond: Cond::Unord, dst: 0 },
+                        MachOp::LoadIdx { dst: 0, base: 1, index: 31, size: 8 },
+                        MachOp::FloatBin { op: FloatBin::Add, dst: 32, lhs: 33, rhs: 64 },
+                        MachOp::FloatCmp { a: 0, b: 33 },
+                        MachOp::IntToFloat { dst: 32, src: 33 },
+                        MachOp::PrimDesc { dst: 40, local: 0 },
+                        MachOp::PrimDesc { dst: 16, local: 0 },
+                        MachOp::LeaSym { dst: 40, sym: crate::mach::SymRef::XRet },
+                        MachOp::LeaSym { dst: 17, sym: crate::mach::SymRef::XRet },
+                    ] {
+                        let mut m = mf.clone();
+                        m.ops.push(op.clone());
+                        m.ops.push(MachOp::Trap);
+                        assert_eq!(why(&m), Err(66), "{op:?}: fn {i} on {t:?}");
+                    }
+                    let mut ok = mf.clone();
+                    ok.ops.push(MachOp::Load { dst: 0, base: 31, off: 0 });
+                    ok.ops.push(MachOp::Trap);
+                    assert_eq!(why(&ok), Ok(()), "SP base: fn {i} on {t:?}");
+                }
+            }
+        }
+    }
+    assert!(
+        tried > 10 && frameless > 0 && tail_jumps > 0 && x86 > 0 && a64 > 0,
+        "{tried} {frameless} {tail_jumps} {x86} {a64}"
+    );
 }
 
 /// The certificate is untrusted: a tampered one is refused.
@@ -1141,4 +1532,44 @@ fn tampered_certificates_are_rejected() {
         }
     }
     assert!(tried > 10, "{tried}");
+}
+
+/// The certified build's strict check decides on the small checker's verdict: the walk's own
+/// certificate passes `certify` and `strict_result`, a tampered one is a `linear_check` error.
+#[test]
+fn strict_check_refuses_a_tampered_certificate() {
+    use crate::mach_verify::cert::NONE;
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let v = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                if !v.accepted() {
+                    continue;
+                }
+                tried += 1;
+                let ok = super::certify(&prog, i, t, &mf, v.clone(), &cert);
+                assert!(super::strict_result(i, ok).is_ok(), "fn {i} on {t:?}");
+                let mut bad = cert.clone().expect("accepted without a certificate");
+                bad.rows[0].op_at = NONE;
+                let w = super::certify(&prog, i, t, &mf, v.clone(), &Some(bad));
+                assert!(!w.accepted(), "fn {i} on {t:?}: tampered certificate accepted");
+                let e = super::strict_result(i, w).expect_err("tampered certificate passed the strict check");
+                assert_eq!(e.stage, "linear_check", "fn {i} on {t:?}");
+                assert!(super::strict_result(i, super::certify(&prog, i, t, &mf, v, &None)).is_err());
+            }
+        }
+    }
+    assert!(tried > 10, "{tried}");
+}
+
+#[test]
+fn push_u64_matches_display() {
+    for n in [0u64, 7, 9, 10, 99, 100, 1234, 1_000_000, u64::MAX / 10, u64::MAX] {
+        let mut s = alloc::string::String::new();
+        crate::beam::reader::push_u64(&mut s, n);
+        assert_eq!(s, alloc::format!("{n}"));
+    }
 }

@@ -1,0 +1,316 @@
+import BeamcProofs.Top.Narrow
+import BeamcProofs.Top.LiftAtomMap
+import BeamcProofs.Top.LiftHopF0
+
+/-! # The narrow build's facts from `check_narrow` (E1, C3 12-13)
+
+The closed narrow lift hop (`liftHop_f0_closed`) takes `check_narrow real.beam core true = ok (.Ok ())`
+as its one narrow premise. This file reads off it, stated against `real.beam` / `core`:
+
+* `F0Functions real` — every prepared function row is `F0Function` (`f0Functions_of_narrow`);
+* `ConstTyped core` — every `ConstSmall` writes a `Term` value (`constTyped_of_narrow`);
+* `noApplyBif` — no builtin tail call of `erlang:apply/2,3` (`noApplyBif_of_narrow`);
+* `NoErlangModuleF0 real` — no prepared module's atom is `erlang` (`noErlang_of_narrow`, given the
+  linkage names are the program's atom table);
+* the tail-call shape `tailBif` (`tailBif_of_narrow`);
+* no closed-world override export (`noOverrideExport_of_narrow`).
+
+The bodies are stated literally, so they are the definitions the closing theorem names. -/
+
+namespace BeamcProofs.Top.NarrowFacts
+
+open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
+open BeamcCore.Lift
+open BeamcProofs.Top.Narrow
+open BeamcProofs.Top.LiftHopGeneric
+open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post post_loop flow)
+
+/-! ## A prepared module's atom is the first of its atom map -/
+
+/-- `build_module` reads the module atom off the atom map's first entry. -/
+def ModAtomFirst (mc : ssa.program.ModCtx) : Prop := mc.atom_map.val[0]? = some mc.mod_atom
+
+private theorem branch_ok {α E : Type} (value : α) :
+    core.result.Result.Insts.CoreOpsTry.branch (core.result.Result.Ok value : core.result.Result α E) =
+      ok (.Continue value) := rfl
+
+private theorem build_module_first {mi : Usize} {m : beam.BeamModule} {atoms : ssa.atoms.AtomTable}
+    {base : Usize} {decoded : Slice beam.etf.EtfTerm} {tab after : ssa.program.Tables}
+    {mc : ssa.program.ModCtx}
+    (run : ssa.program.build_module mi m atoms base decoded tab = ok (.Ok mc, after)) :
+    ModAtomFirst mc := by
+  unfold ssa.program.build_module at run
+  obtain ⟨⟨atoms1, map1⟩, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨modAtom, hmod, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hmod
+  obtain ⟨⟨literals, pool⟩, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  cases literals with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok _ =>
+    simp only [uncurry_apply_pair] at run
+    rw [branch_ok, bind_ok] at run
+    obtain ⟨⟨functions, tables⟩, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    cases functions with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok labels =>
+      simp only [uncurry_apply_pair] at run
+      rw [branch_ok, bind_ok] at run
+      obtain ⟨⟨exported, keys⟩, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+      cases exported with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok _ =>
+        simp only [uncurry_apply_pair] at run
+        rw [branch_ok, bind_ok] at run
+        obtain ⟨made, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        obtain rfl := core.result.Result.Ok.inj made
+        show map1.val[0]? = some map1.val[(0#usize : Usize).val]
+        exact List.getElem?_eq_getElem inside
+
+private def AllFirst (mods : List ssa.program.ModCtx) : Prop := ∀ mc ∈ mods, ModAtomFirst mc
+
+private theorem module_tables_first {prog : beam.BeamProgram} {atoms : ssa.atoms.AtomTable}
+    {base : Slice U32} {decoded : Slice (alloc.vec.Vec beam.etf.EtfTerm)} {tab : ssa.program.Tables} :
+    Post (ssa.program.build_module_tables prog atoms base decoded tab) (fun out =>
+      match out.1 with
+      | .Ok (mods, _) => AllFirst mods.val
+      | .Err _ => True) := by
+  intro out run
+  unfold ssa.program.build_module_tables at run
+  refine post_loop (invariant := fun (state : ssa.program.Tables × alloc.vec.Vec ssa.program.ModCtx ×
+        alloc.vec.Vec (U64 × U32) × Usize) => AllFirst state.2.1.val)
+    (property := fun out =>
+      match out.1 with
+      | .Ok (mods, _) => AllFirst mods.val
+      | .Err _ => True)
+    (fun _ found => by cases found) ?_ out run
+  rintro ⟨current, mods, keys, mi⟩ held step stepped
+  change AllFirst mods.val at held
+  dsimp only at stepped
+  unfold ssa.program.build_module_tables_loop.body at stepped
+  dsimp only at stepped
+  split at stepped
+  · obtain rfl := Result.ok_injective stepped
+    exact held
+  · obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    simp only [lift, bind_ok] at stepped
+    obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨result, updated⟩, built, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    cases result with
+    | Err _ =>
+      obtain rfl := Result.ok_injective stepped
+      trivial
+    | Ok mc =>
+      obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+      obtain ⟨added, pushed, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      have fresh := build_module_first built
+      have appended := BeamcProofs.Ssa.push_ok _ _ _ pushed
+      intro x mem
+      change x ∈ added.val at mem
+      rw [appended] at mem
+      rcases List.mem_append.mp mem with old | new
+      · exact held x old
+      · rw [List.mem_singleton] at new
+        subst new
+        exact fresh
+
+private theorem resolve_row_first {module : beam.BeamModule} {keys deferred : Slice (U64 × U32)}
+    {ctx after : ssa.program.ModCtx} {literals literals' : alloc.vec.Vec ssa.LitNode}
+    {records records' : alloc.vec.Vec ssa.SsaRecordDef} {r}
+    (run : ssa.program.resolve_module_tables_row module keys deferred ctx literals records =
+      ok (r, after, literals', records')) : after.atom_map = ctx.atom_map ∧ after.mod_atom = ctx.mod_atom := by
+  unfold ssa.program.resolve_module_tables_row at run
+  obtain ⟨resolved, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  cases resolved with
+  | Ok _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    rw [← (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1]
+    exact ⟨rfl, rfl⟩
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    rw [← (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1]
+    exact ⟨rfl, rfl⟩
+
+private theorem resolve_tables_first {prog : beam.BeamProgram} {keys deferred : Slice (U64 × U32)}
+    {mods : Slice ssa.program.ModCtx} {literals : alloc.vec.Vec ssa.LitNode} (start : AllFirst mods.val) :
+    Post (ssa.program.resolve_module_tables prog keys deferred mods literals)
+      (fun out => AllFirst out.2.1.val) := by
+  intro out run
+  unfold ssa.program.resolve_module_tables ssa.program.resolve_module_tables_loop at run
+  refine post_loop (invariant := fun (state : Slice ssa.program.ModCtx × alloc.vec.Vec ssa.LitNode ×
+        alloc.vec.Vec ssa.SsaRecordDef × Usize) => AllFirst state.1.val)
+    (property := fun out => AllFirst out.2.1.val) start ?_ out run
+  rintro ⟨current, pool, records, mi⟩ held step stepped
+  change AllFirst current.val at held
+  dsimp only at stepped
+  unfold ssa.program.resolve_module_tables_loop.body at stepped
+  dsimp only at stepped
+  split at stepped
+  · obtain rfl := Result.ok_injective stepped
+    exact held
+  · obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨mc, back⟩, opened, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨result, changed, pool', records'⟩, row, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨sameMap, sameAtom⟩ := resolve_row_first row
+    unfold Slice.index_mut_usize at opened
+    obtain ⟨_, read, opened⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp opened
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective opened)
+    obtain ⟨inside, value⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ read
+    have changedFirst : ModAtomFirst changed := by
+      unfold ModAtomFirst
+      rw [sameMap, sameAtom, value]
+      exact held _ (List.getElem_mem inside)
+    have updated : AllFirst (current.set mi changed).val := by
+      intro x mem
+      rw [Slice.set_val_eq] at mem
+      rcases List.mem_or_eq_of_mem_set mem with old | new
+      · exact held x old
+      · subst new; exact changedFirst
+    cases result with
+    | Ok _ =>
+      obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      exact updated
+    | Err _ =>
+      obtain rfl := Result.ok_injective stepped
+      exact updated
+
+/-- **Every prepared module's atom is its atom map's first entry.** -/
+theorem prepared_mod_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
+    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    ∀ mc ∈ plan.ctx.mods.val, ModAtomFirst mc := by
+  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at prepared
+  simp only [lift, bind_ok] at prepared
+  obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨_, _⟩, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨collected, _⟩, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+  cases collected with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+  | Ok result =>
+    obtain ⟨bases, decoded⟩ := result
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (bases, decoded))) _ = _ at prepared
+    rw [bind_ok] at prepared
+    obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨_, _⟩, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨built, tab⟩, tables, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+    have firsts := module_tables_first _ tables
+    cases built with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+    | Ok result =>
+      obtain ⟨mods, modKeys⟩ := result
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (mods, modKeys))) _ = _ at prepared
+      rw [bind_ok] at prepared
+      obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+      obtain ⟨unique, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+      cases unique with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+      | Ok checked =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue checked)) _ = _ at prepared
+        rw [bind_ok] at prepared
+        obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+        simp only [Bool.false_eq_true, ite_false] at prepared
+        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+        have kept := resolve_tables_first firsts _ resolving
+        cases resolved with
+        | Err _ =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+        | Ok records =>
+          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+          rw [bind_ok] at prepared
+          simp at prepared
+          subst plan
+          exact kept
+
+/-! ## The facts -/
+
+variable {core : BeamcCore.Opt.ssa.SsaProgram}
+
+/-- **`F0Functions real`** from the narrow check. -/
+theorem f0Functions_of_narrow (real : RealLift core)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
+    ∀ (fid : Nat) info m, real.plan.ctx.funcs.val[fid]? = some info →
+      real.beam.modules.val[info.module.val]? = some m → BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Function m info := by
+  obtain ⟨modules, _, few, ranges⟩ := check_narrow_ok narrow
+  exact BeamcProofs.Sim.BeamToSsa.LiftFuncRows.f0Function_of_ranges real.prepares
+    (fun m mem ins insMem => narrow_instr_true ((modules m mem).2.1 ins insMem))
+    (fun m mem => (ranges m mem).1) few
+
+/-- **`ConstTyped core`** from the narrow check. -/
+theorem constTyped_of_narrow {prog : beam.BeamProgram}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n,
+      BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
+      f.val_types.val[d.val]? = some .Term := by
+  intro f fMem b bMem d n mem
+  have r := kept_const_term (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
+  rwa [Narrow.deref_val'] at r
+
+/-- **`noApplyBif`** from the narrow check. -/
+theorem noApplyBif_of_narrow {prog : beam.BeamProgram}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
+      ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+         (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
+         (args.val.length = 2 ∨ args.val.length = 3)) :=
+  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2.2
+
+/-- **`tailBif`** from the narrow check: no direct and no fallback-`apply` tail call. -/
+theorem tailBif_of_narrow {prog : beam.BeamProgram}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val,
+      (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args :=
+  fun f fMem b bMem =>
+    have kb := (check_narrow_ok narrow).2.1 f fMem b bMem
+    ⟨kb.2.2.1, kb.1⟩
+
+/-- **`NoErlangModuleF0 real`** from the narrow check, given the linkage names are the program's
+atom table (LINK-NAMES). -/
+theorem noErlang_of_narrow (real : RealLift core)
+    (linkNames : real.link.names = core.atom_table.val)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
+    ∀ (k : Nat) (mc : BeamcCore.Opt.ssa.program.ModCtx), real.plan.ctx.mods.val[k]? = some mc →
+      (alloc.vec.Vec.deref core.atom_table).val[mc.mod_atom.val]? ≠ some "erlang" := by
+  intro k mc atCtx
+  obtain ⟨_, _, _, ranges⟩ := check_narrow_ok narrow
+  have first := prepared_mod_atoms real.prepares mc (List.mem_of_getElem? atCtx)
+  obtain ⟨_, _, _, _, _, maps⟩ := LiftAtomMap.prepared_atom_maps real.prepares
+  obtain ⟨m, _, atModule, _, _⟩ := maps k mc atCtx
+  have linked := RealLift.atomMap_linked real linkNames atModule atCtx first
+  obtain ⟨text, atomText, named⟩ := Frontend.atomId_resolves linked
+  have notErlang := (ranges m (List.mem_of_getElem? atModule)).2.1
+  rw [Narrow.deref_val', ← linkNames, named]
+  intro same
+  apply notErlang
+  rw [atomText, same]
+
+/-- **`noOverrideExport`** from the narrow check (E1, C3 12-13; shape agreed with G4-try): no export
+of a module of `real.beam` is a closed-world override name. -/
+theorem noOverrideExport_of_narrow (real : RealLift core)
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
+    ∀ m ∈ real.beam.modules.val, ∀ e ∈ m.exports.val, ∀ (mn fn : String) (s1 s3 : Str),
+      m.atoms.val[0]? = some mn → m.atoms.val[e.fun_atom.val]? = some fn →
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
+      BeamcCore.Lift.abi_names.is_closed_world_override s1 s3 e.arity = ok false :=
+  fun m mem => ((check_narrow_ok narrow).2.2.2 m mem).2.2
+
+end BeamcProofs.Top.NarrowFacts

@@ -93,7 +93,7 @@ theorem ru_invokeExport_step {World : Type} (runtime : Runtime World)
         simpa only [sB, tB, hstkEqS, hstkEqT] using hstack
       cases outcome with
       | raised exc =>
-        exact env.ru_raise_step runtime (s1 := sB) (t1 := tB) (pre := pre ++ [ev]) (exc := exc)
+        exact env.ru_raise_step runtime (s1 := sB) (t1 := tB) (pre := pre ++ ev) (exc := exc)
           (by rw [hstepS]; simp only [invokeExport, expS, resultS, tracedStep_prepend_prepend]; rfl)
           (by rw [hstepT]; simp only [invokeExport, expT, transform, tracedStep_prepend_prepend]; rfl)
           raisesS raisesT stackB
@@ -107,18 +107,18 @@ theorem ru_invokeExport_step {World : Type} (runtime : Runtime World)
         cases mode with
         | tail =>
           exact env.ru_returnValues_step runtime (s1 := sB) (t1 := tB)
-            (pre := pre ++ [ev]) (vals := [val])
+            (pre := pre ++ ev) (vals := [val])
             (by rw [hstepS]; simp only [invokeExport, expS, resultS, tracedStep_prepend_prepend]; rfl)
             (by rw [hstepT]; simp only [invokeExport, expT, transform, tracedStep_prepend_prepend]; rfl)
             stackB rfl
         | keep dst =>
-          exact .of_lockstep_next (ev := pre ++ [ev])
+          exact .of_lockstep_next (ev := pre ++ ev)
             (s' := sB.advance.withRegs (sB.frame.regs.write dst val))
             (t' := tB.advance.withRegs (tB.frame.regs.write dst val))
             (by rw [hstepS]; simp only [invokeExport, expS, resultS, tracedStep_prepend_prepend];
-                change TracedStep.next (pre ++ [ev] ++ []) _ = _; rw [List.append_nil])
+                change TracedStep.next (pre ++ ev ++ []) _ = _; rw [List.append_nil])
             (by rw [hstepT]; simp only [invokeExport, expT, transform, tracedStep_prepend_prepend];
-                change TracedStep.next (pre ++ [ev] ++ []) _ = _; rw [List.append_nil])
+                change TracedStep.next (pre ++ ev ++ []) _ = _; rw [List.append_nil])
             ⟨keepFrame dst (by simp), stackB, rfl⟩
         | keepMany dsts =>
           cases dsts with
@@ -131,13 +131,13 @@ theorem ru_invokeExport_step {World : Type} (runtime : Runtime World)
               exact .of_stuck (by rw [hstepT]; simp only [invokeExport, expT, transform]; rfl)
                 (by rw [hstepS]; simp only [invokeExport, expS, resultS]; rfl)
             | nil =>
-              exact .of_lockstep_next (ev := pre ++ [ev])
+              exact .of_lockstep_next (ev := pre ++ ev)
                 (s' := sB.advance.withRegs (sB.frame.regs.write dst val))
                 (t' := tB.advance.withRegs (tB.frame.regs.write dst val))
                 (by rw [hstepS]; simp only [invokeExport, expS, resultS, tracedStep_prepend_prepend];
-                    change TracedStep.next (pre ++ [ev] ++ []) _ = _; rw [List.append_nil])
+                    change TracedStep.next (pre ++ ev ++ []) _ = _; rw [List.append_nil])
                 (by rw [hstepT]; simp only [invokeExport, expT, transform, tracedStep_prepend_prepend];
-                    change TracedStep.next (pre ++ [ev] ++ []) _ = _; rw [List.append_nil])
+                    change TracedStep.next (pre ++ ev ++ []) _ = _; rw [List.append_nil])
                 ⟨keepFrame dst (by simp), stackB, rfl⟩
   have hundef : ∀ (expS : source.exports modA funA vals.length = .undefined)
       (expT : target.exports modA funA vals.length = .undefined), RuStepResult runtime env s t := by

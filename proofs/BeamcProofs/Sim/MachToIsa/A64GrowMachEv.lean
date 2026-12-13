@@ -211,13 +211,16 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (hown : ∀ a, owned a → ¬ (ms.stackLo.toNat ≤ a.toNat ∧ a.toNat < ms.stackTop.toNat) ∧
       ¬ (ms.proc.youngLo.toNat ≤ a.toNat ∧ a.toNat < (ms.m.regs 26).toNat) ∧
       ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a)
+    (hownOff : ∀ a, owned a → ∀ w, ((ms.proc.off w).orElse fun _ => prog.literals w).isSome →
+      ¬ (w ≤ a.toNat ∧ a.toNat < w + 8))
+    (hownBins : ∀ a, owned a → ¬ BinsByte ms a)
     (hlo : ms.stackLo.toNat ≤ (ms.m.regs 31).toNat)
     (sp : t'.sp = s.sp) (lr : t'.x 30 = s.x 30) (keep : ∀ r ∈ a64GrowKept, t'.x r = s.x r)
     (mem : ∀ a, t'.mem a ≠ s.mem a →
       InWord (ctxAt abi ms .stackLimit) a ∨ InWord (ctxAt abi ms .savedSp) a ∨ owned a)
     (lower : (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat + (frame.val + 15) / 16 * 16 ≤
       (s.mem.read64 (ctxAt abi ms .stackLimit)).toNat)
-    (guard : ms.stackLo.toNat + abi.stackGuard ≤ (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat) :
+    (guard : ms.stackLo.toNat + abi.stackGuard + 16 ≤ (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat) :
     RowSat Arch.a64 abi prog runtime (abiTable (W := W) Arch.a64 thunkOf unpack exportOf).signals
       ((abiTable (W := W) Arch.a64 thunkOf unpack exportOf).row .grow) ms []
       { ms with m := a64GrowM ms.m t' } := by
@@ -290,7 +293,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rw [if_pos rfl, sp, hr.sp]
   simp only [RowSat, abiTable]
   refine ⟨⟨rfl, trivial, trivial, trivial, hspm⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
-    keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, trivial, ?_⟩
+    keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, trivial, ?_, ?_, ?_⟩
   · rcases hsubK r hr' with h | h
     · exact keepReg r h
     · subst h; exact keep30
@@ -298,7 +301,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     left
     simp only [decide_eq_false_iff_not, not_or] at hw
     exact ctxWordKeep f hf hw.1 hw.2
-  · intro a hin _
+  · intro _ a hin _
     right; left
     unfold InStack at hin
     simp only [Arch.a64] at hin
@@ -328,6 +331,47 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     · rw [heapLim]; exact h2
     · obtain ⟨a1, a2, a3⟩ := h3 f hf
       exact ⟨a1, by rw [heapLim]; exact a2, a3⟩
+  · -- The old words: the thunk wrote the stack, two `ctx` words and its own memory, all apart
+    -- from them (`OffSeparated`, `hownOff`); `off`, `youngLo`, the stack and `heap_limit` stay.
+    rintro ⟨hin, hos⟩
+    refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
+    · have hsome : ((ms.proc.off a).orElse fun _ => prog.literals a).isSome := by rw [hx]; rfl
+      obtain ⟨a1, _, a3, a4⟩ := hos a hsome
+      rw [← hin a x hx]
+      show Memory.words t'.mem a = Memory.words ms.m.mem a
+      unfold Memory.words
+      by_cases ha : a % 8 = 0 ∧ a < 2 ^ 64
+      · rw [if_pos ha, if_pos ha]
+        have hto : (BitVec.ofNat 64 a).toNat = a := by
+          rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt ha.2
+        rw [read64_keep (m := ms.m.mem) (m' := t'.mem) (by rw [hto]; omega) (fun b hb1 hb2 => ?_)]
+        rw [hto] at hb1 hb2
+        rw [← hm]
+        by_contra hne
+        rcases mem b hne with hw | hw | ho
+        · have := a4 .stackLimit trivial; simp only [ctxAt, InWord] at *; omega
+        · have := a4 .savedSp trivial; simp only [ctxAt, InWord] at *; omega
+        · exact hownOff b ho a hsome ⟨hb1, hb2⟩
+      · rw [if_neg ha, if_neg ha]
+    · obtain ⟨a1, a2, a3, a4⟩ := hos a ha
+      exact ⟨a1, by rw [heapLim]; exact a2, a3, a4⟩
+  · -- The binaries: the thunk wrote two `ctx` words other than `heap_limit` and its own memory,
+    -- all apart from them (`BinsSeparated`, `hownBins`).
+    intro hb
+    have bsep := hb.2
+    obtain ⟨nwl, -, -⟩ := hctxs .heapLimit trivial
+    refine bins_keep (s := ms) rfl rfl rfl (fun b hne => ?_) hb
+    have hne' : t'.mem b ≠ s.mem b := by rw [hm]; exact hne
+    rcases mem b hne' with hw | hw | ho
+    · have := hapart .heapLimit trivial (by decide) (by decide) .stackLimit (.inl rfl)
+      simp only [ctxAt, InWord] at hw this
+      exact ⟨not_limitByte nwl fun h => by omega,
+        not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => by have := hc .stackLimit trivial; omega⟩
+    · have := hapart .heapLimit trivial (by decide) (by decide) .savedSp (.inr rfl)
+      simp only [ctxAt, InWord] at hw this
+      exact ⟨not_limitByte nwl fun h => by omega,
+        not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => by have := hc .savedSp trivial; omega⟩
+    · exact ⟨not_limitByte nwl fun h => (hown b ho).2.2 .heapLimit trivial h, hownBins b ho⟩
 
 /-- **`GrowStack` refines `MachEvStep.rtCall` with the `.grow` row** (AArch64). -/
 theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
@@ -348,22 +392,25 @@ theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
           (ctxAt abi ms g).toNat + 8 ≤ (ctxAt abi ms f).toNat)
     (hown : ∀ a, owned a → ¬ (ms.stackLo.toNat ≤ a.toNat ∧ a.toNat < ms.stackTop.toNat) ∧
       ¬ (ms.proc.youngLo.toNat ≤ a.toNat ∧ a.toNat < (ms.m.regs 26).toNat) ∧
-      ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a) :
+      ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a)
+    (hownOff : ∀ a, owned a → ∀ w, ((ms.proc.off w).orElse fun _ => prog.literals w).isSome →
+      ¬ (w ≤ a.toNat ∧ a.toNat < w + 8))
+    (hownBins : ∀ a, owned a → ¬ BinsByte ms a) :
     ∃ t, Star (a64LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
       RelocAtA64 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', A64GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
-          (ms.stackLo.toNat + abi.stackGuard) owned t t' →
+          (ms.stackLo.toNat + abi.stackGuard + 16) owned t t' →
         t'.pc = s.pc + 8 ∧
         MachEvStep Arch.a64 abi prog (abiTable (W := W) Arch.a64 thunkOf unpack exportOf) runtime ms []
           { ms with m := a64GrowM ms.m t' } ∧
         RegsRel (a64GrowM ms.m t') t' := by
   obtain ⟨t, ht, tpc, hrel, -, hres⟩ := a64_grow_resume (ctx := ms.proc.ctxAddr)
     (offLimit := abi.ctxOff .stackLimit) (offSaved := abi.ctxOff .savedSp)
-    (lo := ms.stackLo.toNat + abi.stackGuard) (owned := owned) b hstub hpc
+    (lo := ms.stackLo.toNat + abi.stackGuard + 16) (owned := owned) b hstub hpc
   refine ⟨t, ht, tpc, hrel, fun t' c => ?_⟩
   obtain ⟨rpc, rsp, rlr, rkeep, rmem, rlower, rguard⟩ := hres t' c
   refine ⟨rpc, .rtCall hrun (by simp [AbiTable.calleeAt, hop]) ?_
-    (a64_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hapart hown hlo rsp rlr rkeep
+    (a64_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hapart hown hownOff hownBins hlo rsp rlr rkeep
       rmem rlower rguard), a64GrowM_rel hr t'⟩
   simp only [CallSiteOk, abiTable, Arch.a64]
   exact ⟨hlo, htop, halign, hctx, trivial, fun h => by simp at h⟩
