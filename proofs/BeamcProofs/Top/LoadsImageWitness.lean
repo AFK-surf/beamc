@@ -19,6 +19,8 @@ area for which every field of `NativeModel.LoadsImage objF0 …` holds at once, 
   that `GhostSub` relates to the native state. That value is unique by `GhostSub.bins`: two ghost
   heaps read their stable words and their refc payloads from the same native memory;
 * `loads`: the link table is the object's atoms.
+* `bifTable`: the link's builtins are exactly the BIF-first names other than `erlang:apply/2,3`
+  (`linkF0`'s registry is that table by definition, `linkF0_bifTable`).
 
 Non-vacuity (R10 (a), (b)): `f0_boots` starts F0's `f0/0` export with no arguments and an empty
 mailbox; `f0_landing_returns` shows the landing reports a return, on a landing state built
@@ -398,7 +400,18 @@ def runtimeF0 : Runtime Unit where
   wait w _ _ := (.blocked, w)
   atomNames := objF0.atoms
 
-def linkF0 : Frontend.Linkage := ⟨objF0.atoms, fun _ _ _ => false⟩
+open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstN ApplyNameN BifFirstExactN) in
+/-- The linkage: the object's atoms, and as builtins exactly the BIF-first names that are not
+`erlang:apply/2,3` (beamrt's `bif_first` resolver, `R-RT-BIFTABLE`). -/
+noncomputable def linkF0 : Frontend.Linkage :=
+  ⟨objF0.atoms, fun m f a => by
+    classical exact decide (BifFirstN objF0.atoms m f a ∧ ¬ ApplyNameN objF0.atoms m f a)⟩
+
+open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstExactN) in
+/-- `bifTable` on the witness: its registry is the BIF-first table by definition. -/
+theorem linkF0_bifTable : BifFirstExactN linkF0 linkF0.names := by
+  intro m f a
+  simp [linkF0]
 
 theorem runtimeF0_agrees : RuntimeAtomsAgree objF0.atoms runtimeF0 where
   erlang := Or.inl (by decide)
@@ -544,7 +557,7 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
     exact immWord_repr (each _ (List.getElem_mem hi)).2 h
 
 /-- The native model of the witness. -/
-def modelF0 : NativeModel X86St Unit := ⟨abiF0, runtimeF0, linkF0, exportBootF0.boot⟩
+noncomputable def modelF0 : NativeModel X86St Unit := ⟨abiF0, runtimeF0, linkF0, exportBootF0.boot⟩
 
 theorem marks_f0 :
     modelF0.MarksRuntime x86View (RelocAtX86 objF0.relocs) .x86 abiReal noLiterals
@@ -563,7 +576,8 @@ theorem loadsImage_f0_x86 :
       interned := runtimeF0_agrees
       booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landing⟩
       marks := marks_f0
-      loads := rfl }⟩
+      loads := rfl
+      bifTable := linkF0_bifTable }⟩
 
 /-! ## Non-vacuity (R10) -/
 
