@@ -869,9 +869,12 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     | .rt .Raise => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise
     | .thunk .bifDirect =>
       osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect
+    -- `liveX = 0`: the builtin branch consumes the arguments and returns in `x_regs[0]`, so they are
+    -- no roots after the call; the export branch's argument preservation is `RowSem.applyMfa`'s own
+    -- clause. Roots `liveX` would add are kept by `Relocated`, which the builtin's result in `x0`
+    -- contradicts (G4-try, 12-13: no `RowSat` successor for a builtin whose result ≠ its argument).
     | .thunk .applyMfaPacked =>
-      osBodyRow true true [.excClass, .excReason, .excTrace]
-        (fun m => ((unpack (arch.arg m 1)).map (fun t => t.2.2)).getD 0)
+      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0)
         (.applyMfa unpack exportOf)
     | .grow =>
       { regsKept := arch.growKeeps, collects := false,
