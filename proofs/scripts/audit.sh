@@ -152,6 +152,7 @@ if graph := os.environ.get('AUDIT_IMPORT_GRAPH'):
 sys.exit(1 if bad or orphans else 0)
 PY
 python3 "$HERE/scripts/split-roots.py" --check
+python3 "$HERE/scripts/gen-direct-bif.py" --check
 
 [ "$MODE" = static ] && exit 0
 

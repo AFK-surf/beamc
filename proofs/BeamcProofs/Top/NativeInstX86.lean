@@ -64,7 +64,7 @@ noncomputable def instX86 (st : Stages) (img : Image) (out : encode.CompiledProg
       retAddr := fun g k => BitVec.ofNat 64 (encAddr out addrs g k)
       entryRet := bootRet
       literals := literals
-      stackRoots := machStackRoots st.mach
+      stackRoots := machStackRoots Arch.x86.csrs st.mach
       modAtom := fun g => ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0
       bifOfKey := bifOfKey
       atomName := fun n => st.mach.atom_table.val.getD n ""

@@ -1,5 +1,6 @@
 import BeamcProofs.Top.ThunkReturn
 import BeamcProofs.Top.MachEvInst
+import BeamcProofs.Top.DirectBif
 
 /-!
 # The `MachEv` programs an object describes (owner K2, ruling V5 12-13 03:32)
@@ -13,15 +14,15 @@ landing `bootRet`), so a program the runtime would not run as `obj` is not in it
 
 `retAddr` is not pinned: the native stack holds `prog.retAddr g (k + 1)` (the first hop's
 relation), and the collector looks the stack map up at that address, so the roots agree at it
-(`stackRoots`). `machRoots` reads `stackRoots` only at return points (`IsCallAt`'s `k + 1`: the
-current call site's next op, and each frame's `retOp`), hence the guard; off them an equation would
+(`stackRoots`). `machRoots` reads `stackRoots` only at the return points of calls with a safepoint
+(`SafepointCallAt`'s `k + 1`: the collecting call's next op, and each frame's `retOp`), hence the
+guard; off them an equation would
 be false (a zero-byte `Label` after a call shares the return address).
 
 `Image.funcs` / `Image.xret` default to `[]` / `none` in a hand-written `Image`: an empty `funcs`
 means no x-entry a restart could land at, and `xret = none` admits no program at all (`xret`), so
 the direction is fail-closed: THUNK-RETURN is then vacuous, never wrongly strong.
 
-Still to add: `bifOfKey = directBifKey obj` (INST-BIFKEY, `direct_bif::call_key`).
 -/
 
 namespace BeamcProofs.Top
@@ -30,8 +31,31 @@ open Aeneas Aeneas.Std
 open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 /-- A stack-map row's root locations as `MachEv` reads them (`flocOf` over its roots). -/
-def stackMapRoots (e : beamc_core.abi.StackMapEntry) : List FLoc :=
-  e.roots.val.filterMap flocOf
+def stackMapRoots (arch : Arch) (e : beamc_core.abi.StackMapEntry) : List FLoc :=
+  e.roots.val.filterMap (flocOf arch.csrs)
+
+/-- The direct-BIF key table as beamrt reads a key (`bif_fast::call_direct`): `split_key` gives the
+module atom (the low `MODULE_BITS`) and the registry id; the registry names the function, whose
+atom in the object's table is the first with that name (the compiler interned it when it emitted
+the call). -/
+def directBifKey (obj : Image) (key : Nat) : Option (Nat × Nat × Nat) :=
+  match directBifMfas[key / 2 ^ directBifModuleBits]? with
+  | some (_, f, a) => (obj.atoms.idxOf? f).map fun fa => (key % 2 ^ directBifModuleBits, fa, a)
+  | none => none
+
+/-- `mach::NO_SAFEPOINT` (`u32::MAX`): a call that records no safepoint (the inline-BIF thunk
+calls, `mach/inline_bif.rs`), which `meta::op_safepoint` skips. -/
+def noSafepoint : Nat := 2 ^ 32 - 1
+
+/-- Op `k` of `g` is a call (`CallFunc` / `CallInd` / `CallRt`) with a safepoint: its return
+point is where `machRoots` reads roots (the collecting call's `pc + 1`, a frame's `retOp`).
+`GrowStack` has no safepoint and its row does not collect; a `NO_SAFEPOINT` call is a runtime
+thunk call that pushes no frame, and `CallSiteOk` refuses to collect at it
+(`machStackRoots` is `none` there). -/
+def SafepointCallAt (prog : Prog) (g k : Nat) : Prop :=
+  ((∃ f n, prog.opAt g k = some (.CallFunc f n) ∧ n.val ≠ noSafepoint) ∨
+    (∃ r n, prog.opAt g k = some (.CallInd r n) ∧ n.val ≠ noSafepoint) ∨
+    (∃ s n, prog.opAt g k = some (.CallRt s n) ∧ n.val ≠ noSafepoint))
 
 /-- **The programs `obj` describes** on architecture `arch`, with the runtime table `tbl`. -/
 structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (bootRet : BitVec 64)
@@ -42,16 +66,15 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   /-- The roots at a return point the object has a stack-map row for are that row's, up to order
   (`machRoots` is read only by membership: `Relocated`'s `∀ l ∈`, `RowSat`'s stack clause `∈` and
   CSR clause `∉`; V1b's `P_B2` gives the rows up to `Perm`). -/
-  stackRoots : ∀ g k e, IsCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
-    ∃ l, prog.stackRoots g (k + 1) = some l ∧ l.Perm (stackMapRoots e)
-  /-- A return point the collector may walk has a stack-map row in the object: a function call's
-  (a frame below a collection) and a collecting runtime call's (`CallSiteOk` asks for both; the
-  runtime fail-stops at a collection without one). V1b: such safepoints are always kept
+  stackRoots : ∀ g k e, SafepointCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
+    ∃ l, prog.stackRoots g (k + 1) = some l ∧ l.Perm (stackMapRoots arch e)
+  /-- A return point the collector may walk has a stack-map row in the object: every call with a
+  safepoint but `BifCmp` (a frame below a collection, a collecting runtime call: `CallSiteOk`
+  asks for both; the runtime fail-stops at a collection without one). V1b: such safepoints are
+  always kept
   (`meta.rs` `op_safepoint_need`). `BifCmp` never collects (`cmp_on_os`), and `GrowStack`'s row
   does not collect, so neither needs a row. -/
-  walked : ∀ g k, IsCallAt prog g k →
-    ((∃ f n, prog.opAt g k = some (.CallFunc f n)) ∨ (∃ r n, prog.opAt g k = some (.CallInd r n)) ∨
-      (∃ c, tbl.calleeAt prog g k = some c ∧ (tbl.row c).collects = true ∧ c ≠ .rt .BifCmp)) →
+  walked : ∀ g k, SafepointCallAt prog g k → tbl.calleeAt prog g k ≠ some (.rt .BifCmp) →
     obj.stackMap (prog.retAddr g (k + 1)).toNat ≠ none
   /-- The atom names are the object's atom table. -/
   atomName : ∀ n, prog.atomName n = obj.atoms.getD n ""
@@ -66,6 +89,8 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   funcAt : ∀ g e, (obj.funcs[g]?).map (·.1) = some e → prog.funcAt (BitVec.ofNat 64 e) = some g
   /-- The defining module of each function (the BIF rows' caller module). -/
   modAtom : ∀ g, prog.modAtom g = ((obj.funcs[g]?).map (·.2.1)).getD 0
+  /-- The direct-BIF keys as beamrt reads them (INST-BIFKEY). -/
+  bifOfKey : prog.bifOfKey = directBifKey obj
   /-- `beamc_xret`, where an `apply` the runtime ran returns to. -/
   xret : obj.xret.map (BitVec.ofNat 64) = some prog.xret
 
