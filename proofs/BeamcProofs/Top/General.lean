@@ -30,6 +30,7 @@ import BeamcProofs.Top
 import BeamcProofs.Top.OrchAtoms
 import BeamcProofs.Top.ImageFuns
 import BeamcProofs.Top.EntriesRun
+import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 
 namespace BeamcProofs.Top.General
 
@@ -88,6 +89,22 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   marks : model.MarksRuntime V reloc arch F0.AbiWitness.abiReal literals obj.text.length bootRet.toNat
   /-- beamrt registers the object's own `beamc_atom_table` first, in table order (`META-LOAD`). -/
   loads : model.link.names = obj.atoms
+  /-- beamrt's builtin registry over the loaded names is exactly the compiler's BIF-first table:
+  `m:f/a` is a builtin iff its names are BIF first (`resolves_to_bif` or a closed-world override)
+  and not `erlang:apply/2,3` (`R-RT-BIFTABLE`, beamrt's `bif_first` resolver). It reads only the
+  linkage: the same for every program. -/
+  bifTable : Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN model.link model.link.names
+
+/-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
+take (`env.otpBifTableN`). -/
+theorem _root_.BeamcProofs.Top.NativeModel.LoadsImage.otpBifTableN {St World : Type}
+    {model : NativeModel St World} {obj : Image} {pc : St → Nat} {ret : St → BitVec 64}
+    {funs : FunSignatures} {bootRet : BitVec 64}
+    {entered : Nat → List FullVal → Process World → St → Prop} {V : IsaView St}
+    {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : Mem}
+    (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals) :
+    Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names :=
+  Sim.BeamToSsa.LiftVisibleExports.otpBifTableN_of_exact env.bifTable
 
 /-- `LoadsImage` on linux-x86_64, as the headline's x86-64 half states it. -/
 abbrev LoadsImageX86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
@@ -729,6 +746,24 @@ theorem imageAtoms_all : Stmt.imageAtoms := by
   obtain ⟨eR, extra, e1, hs, -, out, hfin, rfl⟩ := run
   exact Orch.compiled_atoms prod.ends eR e1 hs out hfin
 
+/-- **`R-RT-BIFTABLE` on a certified run, from the headline's loader clause**: the one-way BIF
+table (`OtpBifTableN`) over the run's atom table, read off `LoadsImage.bifTable` through the loader
+clause (`loads`), `DriverAgrees` and `IMAGE-ATOMS`. Every proof that needs the runtime's BIF table
+takes it from here instead of as a premise of its own. -/
+theorem bifTable_of_loads {St World : Type} {model : NativeModel St World} {obj : Image}
+    {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
+    {entered : Nat → List FullVal → Process World → St → Prop} {V : IsaView St}
+    {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : Mem}
+    (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals)
+    {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img) :
+    Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link st.core.atom_table.val := by
+  have names : model.link.names = st.core.atom_table.val :=
+    env.loads.trans (agrees.2.2.2.1.trans (imageAtoms_all prod raw target witness st img run))
+  rw [← names]
+  exact env.otpBifTableN
+
 /-! ## The master theorems, from `GeneralObligations` -/
 
 section Master
@@ -812,7 +847,9 @@ AArch64. Its premises are program-independent only:
   its TCB row: `model.Coherent`, `model.InternedAtomsAgree`, `model.BootsAtExports` (with G1 at the
   boot, `BootEnteredX86` / `BootEnteredA64`), `model.MarksRuntime`, and the loader clause
   `model.link.names = obj.atoms` (the runtime registers the object's own atom table,
-  `beamc_atom_table`; a runtime-loader convention for every program alike, trusted in `META-LOAD`).
+  `beamc_atom_table`; a runtime-loader convention for every program alike, trusted in `META-LOAD`), and
+  the BIF table `model.link.builtin` is exactly the BIF-first names other than `erlang:apply/2,3`
+  (`bifTable`, `R-RT-BIFTABLE`; `bifTable_of_loads` reads it on a certified run).
 
 `funs`, the signature table `BootsAtExports` checks a booted process's arguments against, is the
 object's own (`obj.funs`, the local fun rows the loader reads, `IMAGE-DATA`): `DriverAgrees` ties it

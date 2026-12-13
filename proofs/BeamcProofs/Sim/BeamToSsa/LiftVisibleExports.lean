@@ -178,6 +178,51 @@ def OtpBifTable (link : Frontend.Linkage) (names : Slice String) : Prop :=
   ∀ r : Row, Shadowed names r → ¬ ApplyName names r →
     link.builtin r.1.val r.2.1.val r.2.2.1.val = true
 
+/-- The names at atom indices `m` / `f` of the table `names` (Nat indices, no bound on the table),
+with arity `a`, as the `Str`s and `U32` the compiler's predicates read. -/
+def NamesAt (names : List String) (m f a : Nat) (dm df : Str) (ua : U32) : Prop :=
+  ∃ sm sf, ua.val = a ∧ names[m]? = some sm ∧ names[f]? = some sf ∧
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sm = ok dm ∧
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = ok df
+
+/-- `Shadowed` over Nat indices: `resolves_to_bif` accepts the names at `m` / `f`, arity `a`. -/
+def ShadowedN (names : List String) (m f a : Nat) : Prop :=
+  ∃ dm df ua, NamesAt names m f a dm df ua ∧ BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df ua = ok true
+
+/-- `ApplyName` over Nat indices (`erlang:apply/2,3`). -/
+def ApplyNameN (names : List String) (m f a : Nat) : Prop :=
+  names[m]? = some "erlang" ∧ names[f]? = some "apply" ∧ (a = 2 ∨ a = 3)
+
+/-- **`OtpBifTable` over Nat indices** (the same runtime assumption, `R-RT-BIFTABLE`): no bound on
+the atom table is needed to state or use it. -/
+def OtpBifTableN (link : Frontend.Linkage) (names : List String) : Prop :=
+  ∀ m f a : Nat, ShadowedN names m f a → ¬ ApplyNameN names m f a → link.builtin m f a = true
+
+/-- The Row form follows from the Nat form. -/
+theorem otpBifTable_of_n {link : Frontend.Linkage} {names : Slice String}
+    (table : OtpBifTableN link names.val) : OtpBifTable link names := by
+  rintro r ⟨sm, sf, dm, df, hm, hf, hdm, hdf, hb⟩ notApply
+  exact table _ _ _ ⟨dm, df, r.2.2.1, ⟨sm, sf, rfl, hm, hf, hdm, hdf⟩, hb⟩ notApply
+
+/-- beamrt's BIF-first names (`ssa::bifs::bif_first`, `bif::lookup`'s resolver since #1415): the
+compiler's `resolves_to_bif` or a closed-world override (`abi_names::is_closed_world_override`). -/
+def BifFirstN (names : List String) (m f a : Nat) : Prop :=
+  ∃ dm df ua, NamesAt names m f a dm df ua ∧
+    (BeamcCore.Lift.ssa.bifs.resolves_to_bif dm df ua = ok true ∨
+      BeamcCore.Lift.abi_names.is_closed_world_override dm df ua = ok true)
+
+/-- **`R-RT-BIFTABLE`, both ways** (beamrt `2139d82f`): the linkage resolves `m:f/a` to a builtin
+exactly when its names are BIF first and not `erlang:apply/2,3`. Over the link's own atom table
+(`names := link.names`) it reads only the linkage: the same for every program. -/
+def BifFirstExactN (link : Frontend.Linkage) (names : List String) : Prop :=
+  ∀ m f a : Nat, link.builtin m f a = true ↔ BifFirstN names m f a ∧ ¬ ApplyNameN names m f a
+
+/-- The exact table gives the one-way table. -/
+theorem otpBifTableN_of_exact {link : Frontend.Linkage} {names : List String}
+    (hx : BifFirstExactN link names) : OtpBifTableN link names := by
+  rintro m f a ⟨dm, df, ua, at_, hb⟩ notApply
+  exact (hx m f a).2 ⟨⟨dm, df, ua, at_, .inl hb⟩, notApply⟩
+
 /-- **A shadowed name resolves to the builtin** in the full-form translation linked against the
 runtime's builtins (`linkExternal`), given that the program exports no shadowed row (the lifter's
 `visible_exports`) and the BIF table fact; `erlang:apply/2,3` excepted (`notApply`). -/
