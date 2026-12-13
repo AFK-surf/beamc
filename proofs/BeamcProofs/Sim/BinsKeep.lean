@@ -135,6 +135,39 @@ theorem reach_bins {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, bm, bsp⟩ := init
   exact relSeg_bins seg w ⟨bm, bsp⟩
 
+/-- **Along a run** whose every state writes only writable bytes given its own separation
+(`OffSeparated`, `BinsSeparated`), `OffInMem` / `OffSeparated` / `BinsInMem` / `BinsSeparated`
+hold at its end: a joint induction, each step taking the separation of the state it leaves. -/
+theorem relSeg_mem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {a c : State W} {n : Nat} {tr : Trace}
+    (seg : RelSeg (MachEvStep arch abi prog tbl runtime) a n tr c)
+    (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) a k tr' u →
+      OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u)
+    (ho : OffInMem prog a ∧ OffSeparated abi prog a) (hb : BinsInMem a ∧ BinsSeparated abi a) :
+    (OffInMem prog c ∧ OffSeparated abi prog c) ∧ (BinsInMem c ∧ BinsSeparated abi c) := by
+  induction seg with
+  | nil => exact ⟨ho, hb⟩
+  | cons e rest ih =>
+    have k0 := w _ 0 [] (.nil _) ho.2 hb.2
+    exact ih (fun u k tr' r => w u (k + 1) _ (.cons e r))
+      (machEvStep_off e k0 ho) (machEvStep_bins e k0 hb)
+
+/-- **From boot, the heap outside the young generation and the off-heap binaries stay in memory
+and separated** (`OffInMem`, `OffSeparated`, `BinsInMem`, `BinsSeparated`), for a run whose every
+state writes only writable bytes *given that it is separated*. The premise `w` may use the
+separation of the state it is about, which the region lemmas `byteKeeps_young` /
+`byteKeeps_stack` / `wordKeeps_*` need; a consumer proves `StepWritesKeep` state by state from its
+own facts (where each store lands, `CanStep`'s room below SP) and the separations given here. -/
+theorem reach_mem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {f : Nat} {s0 c : State W} {n : Nat} {tr : Trace}
+    (init : Init arch abi prog f s0)
+    (seg : RelSeg (MachEvStep arch abi prog tbl runtime) s0 n tr c)
+    (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) s0 k tr' u →
+      OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u) :
+    (OffInMem prog c ∧ OffSeparated abi prog c) ∧ (BinsInMem c ∧ BinsSeparated abi c) := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp⟩ := init
+  exact relSeg_mem seg w ⟨om, os⟩ ⟨bm, bsp⟩
+
 end MachEv
 
 end BeamcProofs.Sim
