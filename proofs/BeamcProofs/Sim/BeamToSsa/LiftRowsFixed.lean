@@ -21,15 +21,16 @@ open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post post_mono post_bind post
 /-- The fields the analysis passes leave alone. -/
 def Same (origin state : FnLift) : Prop :=
   state.blocks = origin.blocks ∧ state.ssa_of = origin.ssa_of ∧ state.bstart = origin.bstart ∧
-    state.bend = origin.bend ∧ state.label_block = origin.label_block ∧ state.fi = origin.fi
+    state.bend = origin.bend ∧ state.label_block = origin.label_block ∧ state.fi = origin.fi ∧
+    state.regs = origin.regs
 
-theorem Same.refl (state : FnLift) : Same state state := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem Same.refl (state : FnLift) : Same state state := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem Same.trans {first second third : FnLift} (left : Same first second) (right : Same second third) :
     Same first third :=
   ⟨right.1.trans left.1, right.2.1.trans left.2.1, right.2.2.1.trans left.2.2.1,
     right.2.2.2.1.trans left.2.2.2.1, right.2.2.2.2.1.trans left.2.2.2.2.1,
-    right.2.2.2.2.2.trans left.2.2.2.2.2⟩
+    right.2.2.2.2.2.1.trans left.2.2.2.2.2.1, right.2.2.2.2.2.2.trans left.2.2.2.2.2.2⟩
 
 private theorem post_lift {value : α} {next : α → Result β} {property : β → Prop}
     (rest : Post (next value) property) : Post (Std.bind (lift value) next) property := by

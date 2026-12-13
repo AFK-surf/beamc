@@ -203,7 +203,7 @@ theorem compute_layout_simple {self : FnLift} {input : LiftInput} {out : FnLift}
   · exact ⟨nyZero, rfl, fun j ins ix lj hj atJ ixRun small => nxBound _ (implicit j ins ix lj hj atJ ixRun) small⟩
 
 private theorem keeps_self (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
-  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_, rfl, rfl, LiftEmissionGrowth.frozen_refl state, List.prefix_refl _, List.prefix_refl _⟩
+  refine ⟨rfl, le_refl _, .refl _, ⟨fun _ id _ => ?_, rfl⟩, rfl, rfl, LiftEmissionGrowth.frozen_refl state, List.prefix_refl _, List.prefix_refl _⟩
   have : id.val < 2 ^ 32 := by scalar_tac
   exact lt_max_of_lt_left this
 
@@ -240,7 +240,7 @@ theorem placement_lay {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf co
     (LiftEmissionGrowth.Worker.handler_analysis pruned site.lifted.input (keeps_self pruned) _ handlerRun).1.1
   have handlersFi : handlers.fi = pruned.fi := by
     have := LiftRowsFixed.Worker.handler_analysis pruned site.lifted.input (LiftRowsFixed.Same.refl pruned) _ handlerRun
-    exact this.2.2.2.2.2
+    exact this.2.2.2.2.2.1
   have splitInfo : split.fi = info := by
     unfold FnLift.split_blocks at splitRun
     obtain ⟨⟨_, _, _, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp splitRun
