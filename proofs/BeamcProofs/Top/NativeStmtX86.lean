@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativeMovesEncX86
 import BeamcProofs.Top.NativeLeaSymInstX86
 import BeamcProofs.Top.NativeStubsInstX86
 import BeamcProofs.Top.NativeXRetFactsX86
@@ -53,13 +54,12 @@ structure X86Owed (World : Type) (obj : Image)
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f m.pc)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) m.pc)
   sitePlain : ∀ f k op, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some op →
-      NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
-      (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → reservedThunk g.val = none) →
+      SiteOp op → (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) →
+      (∀ g n, op = .CallFunc g n → reservedThunk g.val = none ∧ g.val < (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs.length) →
+      (∀ g, op = .TailJmpFunc g → reservedThunk g.val = none ∧ g.val < (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs.length) →
       X86PlainZone out.text.val out.relocs.val obj.redsSites
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
-  movesEnc : MovesEnc (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
   -- named: the plain zone at a non-literal `LeaSym` (LV's `leaSymXZone`, read by B3's `leaSym_instX86`)
   leaZone : ∀ f k d x,
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.LeaSym d x) →
@@ -161,6 +161,10 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     have hO := EncodeVerify.Rows.xentryOutsideFuncs_of_layout st.mach out w _ ht hl
     subst hcfv
     exact (hO fi hfi f b fx hx hf hb).2 x h1 h2 j hj
+  have hME := MovesEncX86.movesEnc_of_certified
+    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) ht hv rfl
+    (fun g k => instX86_opAddr_enc g k) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
+    (Sim.F0.CertBridge.hfr_of_strict hstrict)
   have hcT := costsThunk_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
@@ -177,8 +181,8 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     o.plain
     (by rw [hsites]; exact hrA) o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
     (by rw [hsites]; exact hcT)
-    (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) o.movesEnc
-    (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict)
+    (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) hME
+    (movesJump_instX86 hstrict ht hv hME) (frame_instX86 hstrict)
     (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit hXO)
     (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv)
   -- the image text is a prefix of the object's: quiet there too

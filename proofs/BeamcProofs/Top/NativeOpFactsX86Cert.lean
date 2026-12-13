@@ -312,8 +312,9 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
           opAddrOf P f j < opAddrOf P f (k + 1 + 1))) ∧
         opAddrOf P f k < out.text.val.length ∧
         ∀ x : X86St, x.pc = opAddrOf P f k → ∃ taken t, X86Reduction out.text.val x c taken t)
-    (sitePlain : ∀ f k op, P.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
-      (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
+    (sitePlain : ∀ f k op, P.opAt f k = some op → SiteOp op → (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) →
+      (∀ g n, op = .CallFunc g n → thunkOf g.val = none ∧ g.val < P.funcs.length) →
+      (∀ g, op = .TailJmpFunc g → thunkOf g.val = none ∧ g.val < P.funcs.length) →
       X86PlainZone out.text.val out.relocs.val costs (opAddrOf P f k) (localEnd (opAddrOf P f) k))
     (costsRt : ∀ f k s n, P.opAt f k = some (.CallRt s n) → costs (opAddrOf P f k) = none)
     (costsThunk : ∀ f k g n kk, P.opAt f k = some (.CallFunc g n) → thunkOf g.val = some kk →

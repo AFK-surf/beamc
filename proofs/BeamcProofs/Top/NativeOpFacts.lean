@@ -295,8 +295,9 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
           opAddrOf prog f j < opAddrOf prog f (k + 1 + 1))) ∧
         opAddrOf prog f k < code.length ∧
         ∀ x : X86St, x.pc = opAddrOf prog f k → ∃ taken t, X86Reduction code x c taken t)
-    (sitePlain : ∀ f k op, prog.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
-      (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
+    (sitePlain : ∀ f k op, prog.opAt f k = some op → SiteOp op →
+      (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none ∧ g.val < prog.funcs.length) →
+      (∀ g, op = .TailJmpFunc g → thunkOf g.val = none ∧ g.val < prog.funcs.length) →
       X86PlainZone code relocs costs (opAddrOf prog f k) (localEnd (opAddrOf prog f) k))
     (movesEnc : MovesEnc (opAddrOf prog) prog) (movesJump : MovesJump (opAddrOf prog) prog)
     (saved : ∀ f, prog.saved Arch.x86 f = savedCsrs Arch.x86.csrs (mask f))
@@ -333,10 +334,11 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
   have nextAt : ∀ f k op, prog.opAt f k = some op → SiteOp op →
       SiteNext op (maskU8 f) (opAddrOf prog f k) (opAddrOf prog f (k + 1)) := fun f k op h hn => by
     obtain ⟨ops, fn, hop⟩ := opAt_split h; exact next f ops k op fn hop hn
-  have zone1 : ∀ f k op, prog.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
-      (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
+  have zone1 : ∀ f k op, prog.opAt f k = some op → SiteOp op →
+      (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none ∧ g.val < prog.funcs.length) →
+      (∀ g, op = .TailJmpFunc g → thunkOf g.val = none ∧ g.val < prog.funcs.length) →
       X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1) :=
-    fun f k op h hn h1 h2 h3 => X86PlainZone.mono (sitePlain f k op h hn h1 h2 h3) rfl
+    fun f k op h hn h1 h3 h4 => X86PlainZone.mono (sitePlain f k op h hn h1 h3 h4) rfl
       (by unfold localEnd; omega)
   refine
     { layout := lay, envLayout := envL, envConsts := envConsts, plain := plain, redsAt := redsAt,
@@ -351,8 +353,8 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     have hb := site_frameEnter (siteAt f k _ h trivial) (maskLt f) fok.2.1
     have hnx := siteNext_frameEnter (nextAt f k _ h trivial) (maskLt f) fok.2.1
     have pos := frameEnterBytes_pos (m := (maskU8 f).val) fok.1
-    have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
-      (fun _ _ h => by cases h)
+    have z := sitePlain f k _ h trivial
+      (fun _ h' => by rcases h' with h' | h' <;> cases h' <;> exact fok.1) (fun _ _ h => by cases h) (fun _ h => by cases h)
     rw [maskEq]
     refine ⟨hb, X86PlainZone.mono z rfl (by unfold localEnd; omega), hnx⟩
   · intro f k fr h
@@ -361,14 +363,14 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     have hb := site_frameExit (siteAt f k _ h trivial) (maskLt f) fok.2.1
     have hnx := siteNext_frameExit (nextAt f k _ h trivial) (maskLt f) fok.2.1
     have pos := frameExitBytes_pos (m := (maskU8 f).val) fok.1
-    have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
-      (fun _ _ h => by cases h)
+    have z := sitePlain f k _ h trivial
+      (fun _ h' => by rcases h' with h' | h' <;> cases h' <;> exact fok.1) (fun _ _ h => by cases h) (fun _ h => by cases h)
     rw [maskEq]
     refine ⟨hb, X86PlainZone.mono z rfl (by unfold localEnd; omega), hnx⟩
   · intro f k h
     have hn := nonLocal_ret
-    have z := zone1 f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
-      (fun _ _ h => by cases h)
+    have z := zone1 f k _ h trivial (fun _ h => by rcases h with h | h <;> cases h)
+      (fun _ _ h => by cases h) (fun _ h => by cases h)
     obtain ⟨e, r⟩ := z.2.1
     obtain ⟨c, -, -⟩ := z.2.2 _ (Nat.le_refl _) (by omega)
     exact ⟨site_ret (siteAt f k _ h trivial), e, r, c⟩
@@ -378,23 +380,23 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
   · intro f k g n h hth hg
     have hn := nonLocal_callFunc g n
     obtain ⟨d, hb, ht⟩ := site_callFunc (siteAt f k _ h trivial) (thunkNone g hth hg)
-    refine ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h hn (fun _ _ h => by cases h)
-      (fun _ h => by cases h) (fun g' n' h' => by cases h'; exact hth),
+    refine ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h trivial (fun _ h => by rcases h with h | h <;> cases h)
+      (fun g' n' h' => by cases h'; exact ⟨hth, hg⟩) (fun _ h => by cases h),
       siteNext_callFunc (nextAt f k _ h trivial)⟩
   · intro f k g h hth hg
     have hn := nonLocal_tailJmpFunc g
     obtain ⟨d, hb, ht⟩ := site_tailJmpFunc (siteAt f k _ h trivial) (thunkNone g hth hg)
-    exact ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h hn (fun _ _ h => by cases h)
-      (fun _ h => by cases h) (fun _ _ h => by cases h)⟩
+    exact ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h trivial (fun _ h => by rcases h with h | h <;> cases h)
+      (fun _ _ h => by cases h) (fun _ h' => by cases h'; exact ⟨hth, hg⟩)⟩
   · intro f k r n h
     have hn := nonLocal_callInd r n
     obtain ⟨bs, hb, hd, hnx⟩ := site_callInd_next (siteAt f k _ h trivial) (nextAt f k _ h trivial)
-    exact ⟨regLt f k r (.inl ⟨n, h⟩), bs, hb, hd, zone1 f k _ h hn (fun _ _ h => by cases h)
-      (fun _ h => by cases h) (fun _ _ h => by cases h), hnx⟩
+    exact ⟨regLt f k r (.inl ⟨n, h⟩), bs, hb, hd, zone1 f k _ h trivial (fun _ h => by rcases h with h | h <;> cases h)
+      (fun _ _ h => by cases h) (fun _ h => by cases h), hnx⟩
   · intro f k r h
     have hn := nonLocal_tailJmpInd r
     obtain ⟨bs, hb, hd⟩ := site_tailJmpInd (siteAt f k _ h trivial)
-    exact ⟨regLt f k r (.inr h), bs, hb, hd, zone1 f k _ h hn (fun _ _ h => by cases h)
-      (fun _ h => by cases h) (fun _ _ h => by cases h)⟩
+    exact ⟨regLt f k r (.inr h), bs, hb, hd, zone1 f k _ h trivial (fun _ h => by rcases h with h | h <;> cases h)
+      (fun _ _ h => by cases h) (fun _ h => by cases h)⟩
 
 end BeamcProofs.Top
