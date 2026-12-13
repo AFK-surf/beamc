@@ -2219,6 +2219,9 @@ mod path_check {
         if has_none(&ops) {
             return SrcOut::Bad(CC_UNLISTED);
         }
+        if let SsaTerm::Switch { val, kind, cases, default, default_args } = t {
+            return src_switch(ar, f, px, ps, *val, *kind, cases, *default, default_args, arm, work);
+        }
         let ts = term_sym(t, &ops);
         match &ts {
             TermSym::Goto { cond, edges } => {
@@ -2262,6 +2265,47 @@ mod path_check {
                 _ => SrcOut::Bad(CC_UNDEF),
             },
         }
+    }
+
+    /// `Switch { kind: Exact }` on atom / small keys, read as a decision tree: arm `k < n` is
+    /// taken iff `val =:= key_k` and `val =/= key_j` for every `j < k`; the default (arm `n`)
+    /// iff `val =/= key_j` for every key. Each key compared consumes one decision, justified as
+    /// a `Branch` condition (`justifies`: `W_EXACT_EQ_IMM` on the key's immediate word). Any
+    /// other switch kind stays unrelated (fail-closed).
+    fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
+        if kind != crate::ssa::SwitchKind::Exact {
+            return SrcOut::Bad(CC_UNDEF);
+        }
+        let n = cases.len();
+        let a = arm as usize;
+        if a > n {
+            return SrcOut::Bad(CC_FORMAT);
+        }
+        let v = src_val(ar, f, ps, val.0);
+        if v == NONE {
+            return SrcOut::Bad(CC_UNLISTED);
+        }
+        // Keys `0..=a` (the taken one last, `holds`), or all `n` keys for the default.
+        let last = if a < n { a + 1 } else { n };
+        let mut j = 0;
+        while j < last {
+            let k = match cases[j].key {
+                crate::ssa::SwitchKey::Atom(x) => ar.intern(Node::AtomC(x)),
+                crate::ssa::SwitchKey::Small(x) => ar.intern(Node::Int(x)),
+            };
+            // `val =:= key` (`Cmp(EqExact)`, `OP_CMP + 0`, as `instr_sym` builds it).
+            let cond = ar.intern(Node::Op(OP_CMP, v, k));
+            let d = match next_dec(ps, px) {
+                Some(d) => d,
+                None => return SrcOut::Bad(CC_DECIDE),
+            };
+            if !justifies(ar, ps, px, d, cond, j == a, work) {
+                return SrcOut::Bad(CC_DECIDE);
+            }
+            j += 1;
+        }
+        let (tb, targs): (crate::ssa::BlockId, &[ValId]) = if a < n { (cases[a].target, &cases[a].args) } else { (default, default_args) };
+        SrcOut::Edge(tb.0, syms(ar, f, ps, targs))
     }
 
     fn words_equal(ar: &mut Arena, ps: &P, vals: &[u32], words: &[u32], work: &mut u64) -> bool {
@@ -2583,6 +2627,96 @@ mod path_check {
                 paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
                 cut_rank: alloc::vec![0],
             }
+        }
+
+        /// `switch x { a5 -> B1; a6 -> B2; _ -> B3 }`, every arm returning `x`.
+        fn switch_fn(kind: crate::ssa::SwitchKind) -> SsaFunction {
+            use crate::ssa::{SwitchCase, SwitchKey};
+            let ret = |i: u32| SsaBlock { id: BlockId(i), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: Vec::new(),
+                term: SsaTerm::Switch {
+                    val: ValId(0),
+                    kind,
+                    cases: alloc::vec![
+                        SwitchCase { key: SwitchKey::Atom(5), target: BlockId(1), args: Vec::new() },
+                        SwitchCase { key: SwitchKey::Atom(6), target: BlockId(2), args: Vec::new() },
+                    ],
+                    default: BlockId(3),
+                    default_args: Vec::new(),
+                },
+            };
+            func(alloc::vec![b0, ret(1), ret(2), ret(3)], alloc::vec![ValType::Term])
+        }
+
+        /// `cmp r0, k1; je L1; cmp r0, k2; je L2; ret r0` (each arm returns r0).
+        fn switch_seg(ar: &mut Arena, k1: u64, k2: u64) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let a = ar.imm(k1);
+            let b = ar.imm(k2);
+            let c1 = ar.intern(Node::Sub(r0, a));
+            let c2 = ar.intern(Node::Sub(r0, b));
+            Segment {
+                steps: alloc::vec![
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
+                    st(StepKind::Branch { cond: eq, then_step: 2, else_step: 3 }, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c2 }], 4),
+                    st(StepKind::Branch { cond: eq, then_step: 5, else_step: 6 }, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![
+                    (2, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (5, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (6, SegEnd::Return { vals: alloc::vec![r0] }),
+                ],
+            }
+        }
+
+        fn switch_cert() -> Cert {
+            let d = |step: u32| Decision::FromTgtWord { step, rule: W_EXACT_EQ_IMM, first: 0, count: 0 };
+            let path = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![path(alloc::vec![0], 0, 1), path(alloc::vec![1, 0], 1, 2), path(alloc::vec![1, 1], 2, 3)],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![px(alloc::vec![d(1)]), px(alloc::vec![d(1), d(4)]), px(alloc::vec![d(1), d(4)])],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        #[test]
+        fn exact_switch_is_a_compare_chain() {
+            use crate::abi::TAG_ATOM;
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)] };
+            let (w5, w6, w7) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM, (7u64 << 6) | TAG_ATOM);
+            let f = switch_fn(crate::ssa::SwitchKind::Exact);
+            let mut ar = Arena::new();
+            let seg = switch_seg(&mut ar, w5, w6);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &switch_cert(), &one), VALID);
+            // The target tests another key: the arm (and the default) are not justified.
+            let mut ar2 = Arena::new();
+            let wrong = switch_seg(&mut ar2, w5, w7);
+            assert_eq!(check_mach(&mut ar2, &f, &[wrong], &switch_cert(), &one), CC_DECIDE);
+            // Arms swapped against the target's order of tests.
+            let mut ar3 = Arena::new();
+            let swapped = switch_seg(&mut ar3, w6, w5);
+            assert_eq!(check_mach(&mut ar3, &f, &[swapped], &switch_cert(), &one), CC_DECIDE);
+            // A tuple-arity switch is not related.
+            let g = switch_fn(crate::ssa::SwitchKind::TupleArity);
+            let mut ar4 = Arena::new();
+            let seg4 = switch_seg(&mut ar4, w5, w6);
+            assert_eq!(check_mach(&mut ar4, &g, &[seg4], &switch_cert(), &one), CC_UNDEF);
         }
 
         #[test]
