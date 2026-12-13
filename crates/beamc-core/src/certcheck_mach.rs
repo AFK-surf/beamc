@@ -3665,7 +3665,7 @@ mod path_check {
         #[test]
         fn exact_switch_is_a_compare_chain() {
             use crate::abi::TAG_ATOM;
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let (w5, w6, w7) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM, (7u64 << 6) | TAG_ATOM);
             let f = switch_fn(crate::ssa::SwitchKind::Exact);
             let mut ar = Arena::new();
