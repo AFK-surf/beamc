@@ -42,4 +42,37 @@ theorem progChecked_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} 
     (strictMirror_of_compileSpec compiled cert inst) (selHeader_of_compileSpec compiled cert)
     (hexp_of_compileSpec compiled cert (atoms.1.trans atoms.2.1) built table inst)
 
+/-- **The entry-param `Term` premise of `certOf_entryParamsTerm`** for a certified run, from the
+strict check's per-function shape (`e67`: E1's `entryParamsTerm_of_strict`, reason 67; once it is on
+main, K2 passes `fun h _ hg => entryParamsTerm_of_strict h hg`). -/
+theorem entryTerm_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
+    (e67 : ∀ {ctx : Slice U64},
+      BeamcCore.MachVerify.mach_verify.linear.check_program_strict st.low target st.mach ctx =
+        .ok (.Ok ()) →
+      ∀ (g : Nat), g < st.mach.functions.val.length →
+        ∃ lf b0,
+          st.low.functions.val[g]? = some lf ∧ lf.ssa.blocks.val[0]? = some b0 ∧
+          ∀ v ∈ b0.params.val, lf.ssa.val_types.val[v.val]? = some .Term) :
+    ∀ (g : Nat) (f : ssa.SsaFunction), (fnsOf st)[g]? = some f → ∀ b0, f.blocks.val[0]? = some b0 →
+      ∀ v ∈ b0.params.val, f.val_types.val[v.val]? = some .Term := by
+  intro g f hf b0 hb0 v hv
+  obtain ⟨_mc, -, strict⟩ := compiled.strictChecked cert
+  obtain ⟨-, sameLen, -, -⟩ := BeamcProofs.Sim.F0.CertBridge.check_program_strict_ok strict
+  rw [fnsOf, List.getElem?_map] at hf
+  cases e : st.low.functions.val[g]? with
+  | none => rw [e] at hf; cases hf
+  | some lf0 =>
+    rw [e] at hf
+    have hf' : lf0.ssa = f := Option.some.inj hf
+    subst hf'
+    have hlt : g < st.low.functions.val.length := (List.getElem?_eq_some_iff.mp e).1
+    obtain ⟨lf, b1, hlf, hb1, ht⟩ := e67 strict g (by rw [sameLen]; exact hlt)
+    rw [e] at hlf
+    obtain rfl := Option.some.inj hlf
+    rw [hb1] at hb0
+    obtain rfl := Option.some.inj hb0
+    exact ht v hv
+
 end BeamcProofs.Top.General
