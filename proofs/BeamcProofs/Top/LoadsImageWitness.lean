@@ -1,0 +1,590 @@
+/-
+# `LoadsImage` on the real F0 object (x86-64): the headline's loader premise is satisfiable (R10)
+
+`loadsImage_f0_x86` gives a native model, a signature table, a boot return address and a constant
+area for which every field of `NativeModel.LoadsImage objF0 …` holds at once, on the object
+`write_object` writes for F0 (`objF0`, `Top/F0/CompiledData.lean`):
+
+* `coherent`: the model has no message events (`otherEvent` is empty);
+* `interned`: the runtime interns `erlang`, `try_clause`, `all` at the F0 table's ids 25 / 27 / 28
+  and the other well-known atoms past the 35 registered ones;
+* `booting`: an `ExportBoot` whose `entered` is the G1 state `beamrt_call_xentry` builds
+  (`BootEnteredX86`), constructed for every `BootArgs` call (immediate arguments, empty mailbox):
+  `ctx` at `ctxBase`, an empty young block at `youngBase`, the process stack
+  `[stackBase, stackEnd)` with the boot frame's return word `bootRetNat` at `rsp`, the arguments
+  in `ctx.x_regs` / `x_extra`;
+* `marks`: nothing is marked inside the text, the instance fail-stops only at the thunk entries
+  (the targets of `objF0`'s relocations), and at the landing `bootRetNat`
+  the ABI reports the value (exception) the return register (`ctx`) represents in every ghost heap
+  that `GhostSub` relates to the native state. That value is unique by `GhostSub.bins`: two ghost
+  heaps read their stable words and their refc payloads from the same native memory;
+* `loads`: the link table is the object's atoms.
+
+Non-vacuity (R10 (a), (b)): `f0_boots` starts F0's `f0/0` export with no arguments and an empty
+mailbox; `f0_landing_returns` shows the landing reports a return, on a landing state built
+directly (`landed`), not one run to from the boot state.
+
+This is a joint satisfiability witness (R10) with a degenerate model: `abiF0` has no BIF, GC or
+message events. It does not show that beamrt's real model satisfies these premises; that stays in
+`TCB-ORACLE` / `META-RT`.
+-/
+import BeamcProofs.Top.General
+import BeamcProofs.Top.F0.RunData
+import BeamcProofs.Sim.FullReprFacts
+import BeamcProofs.Top.MarksRuntime
+
+namespace BeamcProofs.Top.LoadsImageWitness
+
+open BeamcProofs.Spec
+open BeamcProofs.Sim
+open BeamcProofs.Sim.MachEv (Arch Abi Proc ctxWord theNonValue exitOf CtxReal CtxField)
+open BeamcProofs.Sim.BootEntered
+open BeamcProofs.Sim.F0.AbiWitness (abiReal)
+open BeamcProofs.Top.F0.RunData (objF0)
+
+/-! ## A memory given by its aligned words -/
+
+/-- The memory whose aligned word at byte address `a` (a multiple of 8) is `g a`. -/
+def wordMem (g : Nat → BitVec 64) : Memory :=
+  fun p => (g (p.toNat / 8 * 8)).extractLsb' (8 * (p.toNat % 8)) 8
+
+theorem read64_wordMem (g : Nat → BitVec 64) (p : BitVec 64) (al : p.toNat % 8 = 0) :
+    (wordMem g).read64 p = g p.toNat := by
+  have hp := p.isLt
+  have byte : ∀ i, i < 8 →
+      wordMem g (p + BitVec.ofNat 64 i) = (g p.toNat).extractLsb' (8 * i) 8 := by
+    intro i hi
+    have e : (p + BitVec.ofNat 64 i).toNat = p.toNat + i := by
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : i < 2 ^ 64)]
+      exact Nat.mod_eq_of_lt (by omega)
+    simp only [wordMem, e]
+    rw [show (p.toNat + i) / 8 * 8 = p.toNat by omega, show (p.toNat + i) % 8 = i by omega]
+  unfold Memory.read64
+  have h0 := byte 0 (by decide)
+  change wordMem g (p + 0) = _ at h0
+  rw [add_zero] at h0
+  change
+    wordMem g (p + BitVec.ofNat 64 7) ++ wordMem g (p + BitVec.ofNat 64 6) ++
+    wordMem g (p + BitVec.ofNat 64 5) ++ wordMem g (p + BitVec.ofNat 64 4) ++
+    wordMem g (p + BitVec.ofNat 64 3) ++ wordMem g (p + BitVec.ofNat 64 2) ++
+    wordMem g (p + BitVec.ofNat 64 1) ++ wordMem g p = g p.toNat
+  rw [h0, byte 1 (by decide), byte 2 (by decide), byte 3 (by decide), byte 4 (by decide),
+    byte 5 (by decide), byte 6 (by decide), byte 7 (by decide)]
+  repeat' rw [BitVec.extractLsb'_append_extractLsb'_eq_extractLsb' (by decide)]
+  exact BitVec.extractLsb'_eq_self
+
+theorem words_wordMem (g : Nat → BitVec 64) (a : Nat) (al : a % 8 = 0) (lt : a < 2 ^ 64) :
+    Memory.words (wordMem g) a = some (UInt64.ofNat (g a).toNat) := by
+  unfold Memory.words
+  rw [if_pos ⟨al, lt⟩, read64_wordMem g _ (by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]; exact al),
+    BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt]
+
+/-! ## The boot layout -/
+
+/-- `ProcessCtx`. -/
+def ctxBase : Nat := 0x10000000
+/-- The young block (empty at the entry: `heap_top = heap_limit`). -/
+def youngBase : Nat := 0x20000000
+/-- The process stack `[stackBase, stackEnd)`. -/
+def stackBase : Nat := 0x100000000
+def stackEnd : Nat := 0x100100000
+/-- `rsp` at the x-entry: the boot frame's return word is there (`call rsi`). -/
+def spAt : Nat := stackEnd - 24
+/-- `ctx.stack_limit`: `stack_lo + STACK_GUARD`, the lowest `call_xentry` allows. -/
+def limitAt : Nat := stackBase + 18544
+/-- The return landing in beamrt's boot trampoline, past the text. -/
+def bootRetNat : Nat := 2 ^ 40
+
+def bootRetBV : BitVec 64 := BitVec.ofNat 64 bootRetNat
+
+/-- The memory at the entry for the argument words `ws`: `heap_limit`, `stack_limit`, the x
+registers, the boot frame's return word; zero elsewhere. -/
+def bootWords (ws : List (BitVec 64)) (a : Nat) : BitVec 64 :=
+  if a = ctxBase + 0x08 then BitVec.ofNat 64 youngBase
+  else if a = ctxBase + 0x10 then BitVec.ofNat 64 limitAt
+  else if ctxBase + 0x68 ≤ a ∧ a < ctxBase + 0x68 + 8 * abiReal.xRegs then
+    (ws[(a - (ctxBase + 0x68)) / 8]?).getD 0
+  else if a = spAt then bootRetBV
+  else 0
+
+def bootRegs : Nat → BitVec 64 := fun i =>
+  if i = 15 then BitVec.ofNat 64 ctxBase
+  else if i = 13 then BitVec.ofNat 64 youngBase
+  else if i = 4 then BitVec.ofNat 64 spAt
+  else 0
+
+def bootState (entry : Nat) (ws : List (BitVec 64)) : X86St where
+  pc := entry
+  r := bootRegs
+  flags := ⟨none, none, none, none, none⟩
+  mem := wordMem (bootWords ws)
+
+def bootProc {World : Type} (ws : List (BitVec 64)) (world : World) : Proc World where
+  ctxAddr := BitVec.ofNat 64 ctxBase
+  youngLo := BitVec.ofNat 64 youngBase
+  off := fun _ => none
+  bins := fun _ => none
+  excTrace := []
+  mailbox := []
+  cursor := 0
+  dict := []
+  peers := []
+  xExtra := ws.drop abiReal.xRegs
+  pendingExit := none
+  liveX := 0
+  world := world
+
+/-- The constant area of the witness (the F0 entries need none at the boot). -/
+def noLiterals : Mem := fun _ => none
+
+theorem ctx_field_toNat (f : CtxField) (real : CtxReal abiReal f) :
+    (BitVec.ofNat 64 ctxBase + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat =
+      ctxBase + abiReal.ctxOff f ∧ abiReal.ctxOff f < 0x68 + 8 * abiReal.xRegs ∧
+      abiReal.ctxOff f % 8 = 0 := by
+  have lt : abiReal.ctxOff f < 0x68 + 8 * abiReal.xRegs ∧ abiReal.ctxOff f % 8 = 0 := by
+    cases f with
+    | xReg i =>
+      have : i < 16 := real
+      simp only [abiReal]
+      omega
+    | _ => simp [abiReal]
+  refine ⟨?_, lt⟩
+  simp only [abiReal] at lt
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+  simp only [ctxBase, abiReal] at *
+  omega
+
+theorem ctxWord_boot {World : Type} (ws : List (BitVec 64)) (world : World) (f : CtxField)
+    (real : CtxReal abiReal f) :
+    ctxWord abiReal (bootView (BitVec.ofNat 64 youngBase) (wordMem (bootWords ws))
+      (bootProc ws world) (BitVec.ofNat 64 stackBase) (BitVec.ofNat 64 stackEnd)) f =
+      bootWords ws (ctxBase + abiReal.ctxOff f) := by
+  obtain ⟨e, -, al⟩ := ctx_field_toNat f real
+  unfold ctxWord
+  simp only [bootView, bootProc]
+  rw [read64_wordMem _ _ (by rw [e]; simp only [ctxBase]; omega), e]
+
+theorem bootWords_heapLimit (ws : List (BitVec 64)) :
+    bootWords ws (ctxBase + abiReal.ctxOff .heapLimit) = BitVec.ofNat 64 youngBase := by
+  simp [bootWords, abiReal]
+
+theorem bootWords_stackLimit (ws : List (BitVec 64)) :
+    bootWords ws (ctxBase + abiReal.ctxOff .stackLimit) = BitVec.ofNat 64 limitAt := by
+  simp [bootWords, abiReal, ctxBase]
+
+theorem bootWords_xReg (ws : List (BitVec 64)) (i : Nat) (hi : i < abiReal.xRegs) :
+    bootWords ws (ctxBase + abiReal.ctxOff (.xReg i)) = (ws[i]?).getD 0 := by
+  simp only [abiReal] at hi ⊢
+  unfold bootWords
+  rw [if_neg (by simp only [ctxBase]; omega), if_neg (by simp only [ctxBase]; omega),
+    if_pos (by simp only [ctxBase, abiReal]; omega)]
+  congr 2
+  omega
+
+/-- The x register words of the boot state are the argument words. -/
+theorem xWord_boot {World : Type} (ws : List (BitVec 64)) (world : World) (i : Nat) :
+    xWord abiReal (bootView (BitVec.ofNat 64 youngBase) (wordMem (bootWords ws))
+      (bootProc ws world) (BitVec.ofNat 64 stackBase) (BitVec.ofNat 64 stackEnd)) i =
+      (ws[i]?).getD 0 := by
+  unfold xWord
+  split
+  · next hi =>
+    rw [ctxWord_boot ws world (.xReg i) hi, bootWords_xReg ws i hi]
+  · next hi =>
+    simp only [bootView, bootProc, List.getElem?_drop]
+    congr 2
+    omega
+
+/-- **G1 at the boot state** for immediate arguments `args` whose words are `ws`, and an empty
+mailbox. -/
+theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
+    (len : ws.length = args.length)
+    (repr : ∀ i (hi : i < args.length) (h : HeapView), FullRepr h (ws[i]'(len ▸ hi)) args[i])
+    (process : Process World) (empty : process.mailbox.messages = []) (entry : Nat) :
+    BootEnteredX86 abiReal noLiterals args process (bootState entry ws) := by
+  refine ⟨bootProc ws process.world, BitVec.ofNat 64 stackBase, BitVec.ofNat 64 stackEnd, ?_⟩
+  have regs15 : (bootState entry ws).r Arch.x86.ctxReg = BitVec.ofNat 64 ctxBase := rfl
+  have regs13 : (bootState entry ws).r Arch.x86.heapReg = BitVec.ofNat 64 youngBase := rfl
+  have regs4 : (bootState entry ws).r Arch.x86.spReg = BitVec.ofNat 64 spAt := rfl
+  have memEq : (bootState entry ws).mem = wordMem (bootWords ws) := rfl
+  rw [regs15, regs13, regs4, memEq]
+  have hl : ∀ f, CtxReal abiReal f → _ := fun f real => ctxWord_boot ws process.world f real
+  have limit := hl .stackLimit trivial
+  have heapLimit := hl .heapLimit trivial
+  rw [bootWords_stackLimit] at limit
+  rw [bootWords_heapLimit] at heapLimit
+  have limitLo' : (BitVec.ofNat 64 stackBase).toNat + abiReal.stackGuard ≤
+      (BitVec.ofNat 64 limitAt).toNat := by
+    show (BitVec.ofNat 64 stackBase).toNat + 18544 ≤ (BitVec.ofNat 64 limitAt).toNat
+    rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+    unfold limitAt stackBase
+    norm_num
+  have limitHi' : (BitVec.ofNat 64 limitAt).toNat ≤ (BitVec.ofNat 64 spAt).toNat := by
+    rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+    unfold limitAt stackBase spAt stackEnd
+    norm_num
+  refine
+    { ctx := rfl
+      noExit := rfl
+      lo := by simp [stackBase]
+      spLo := by simp [stackBase, spAt, stackEnd]
+      spHi := by
+        show (BitVec.ofNat 64 spAt).toNat + 8 ≤ (BitVec.ofNat 64 stackEnd).toNat
+        norm_num [spAt, stackEnd]
+      align := by
+        show ((BitVec.ofNat 64 spAt).toNat + 8) % 16 = 0
+        norm_num [spAt, stackEnd]
+      limitLo := limitLo'.trans_eq (congrArg BitVec.toNat limit).symm
+      limitHi := (congrArg BitVec.toNat limit).trans_le limitHi'
+      sep := ?_
+      args := ?_
+      world := rfl
+      mailbox := by rw [empty]; exact List.Forall₂.nil
+      youngHp := le_refl _
+      hpAlign := by simp [youngBase]
+      fresh := fun _ _ => ⟨rfl, rfl⟩
+      noWrap := by rw [heapLimit]; simp [youngBase]
+      offMem := fun _ _ h => by cases h
+      literalsMem := fun _ _ h => by cases h
+      offSep := fun _ h => by simp [bootProc, noLiterals] at h
+      binsMem := fun _ _ h => by simp [bootProc] at h
+      binsSep := fun _ _ h => by simp [bootProc] at h }
+  · refine ⟨?_, Or.inr ?_, fun f real => ?_⟩
+    · rw [heapLimit]; exact le_refl _
+    · rw [heapLimit]
+      show (BitVec.ofNat 64 youngBase).toNat ≤ (BitVec.ofNat 64 stackBase).toNat
+      norm_num [youngBase, stackBase]
+    · obtain ⟨e, lt, -⟩ := ctx_field_toNat f real
+      rw [heapLimit]
+      simp only [bootView, bootProc] at e ⊢
+      rw [e]
+      simp only [abiReal, ctxBase, youngBase, stackBase, stackEnd] at lt ⊢
+      have p64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
+      refine ⟨by omega, Or.inl (by simp; omega), Or.inl (by simp; omega)⟩
+  · rw [List.forall₂_iff_get]
+    refine ⟨by simp, fun i h₁ h₂ => ?_⟩
+    simp only [List.get_eq_getElem, List.getElem_range]
+    rw [xWord_boot ws process.world i, List.getElem?_eq_getElem (len ▸ h₂), Option.getD_some]
+    exact repr i h₂ _
+
+/-! ## Ghost heaps read the native memory: a word represents one value across them -/
+
+/-- The refc payloads `bins` are the bytes at their `RcBinary.data` in `mem` (`GhostSub.bins`). -/
+def BinsInMem (mem : Memory) (bins : Nat → Option (List UInt8)) : Prop :=
+  ∀ rc bs, bins rc = some bs → ∃ d : UInt64, Memory.words mem (rc + 32) = some d ∧
+    ∀ i (hi : i < bs.length), mem (BitVec.ofNat 64 (d.toNat + i)) = (bs[i]'hi).toBitVec
+
+/-- Two payloads read from the same bytes: the shorter is a prefix of the longer. -/
+theorem prefix_of_bins {mem : Memory} {b1 b2 : Nat → Option (List UInt8)}
+    (in1 : BinsInMem mem b1) (in2 : BinsInMem mem b2) {rc : Nat} {a b : List UInt8}
+    (ha : b1 rc = some a) (hb : b2 rc = some b) (le : a.length ≤ b.length) : a <+: b := by
+  obtain ⟨d, hd, ea⟩ := in1 rc a ha
+  obtain ⟨d', hd', eb⟩ := in2 rc b hb
+  rw [hd] at hd'
+  cases hd'
+  rw [List.prefix_iff_eq_take]
+  apply List.ext_getElem (by simp; omega)
+  intro i h₁ h₂
+  rw [List.getElem_take]
+  have x := ea i h₁
+  rw [eb i (by omega)] at x
+  exact (UInt8.toBitVec_inj.mp x).symm
+
+/-- The larger of two payload tables that agree with the same memory. -/
+def joinBins (b1 b2 : Nat → Option (List UInt8)) : Nat → Option (List UInt8) := fun rc =>
+  match b1 rc, b2 rc with
+  | some a, some b => some (if a.length ≤ b.length then b else a)
+  | some a, none => some a
+  | none, b => b
+
+theorem le_join_left {mem : Memory} {b1 b2 : Nat → Option (List UInt8)}
+    (in1 : BinsInMem mem b1) (in2 : BinsInMem mem b2) (rc : Nat) (a : List UInt8)
+    (ha : b1 rc = some a) : ∃ bs', joinBins b1 b2 rc = some bs' ∧ a <+: bs' := by
+  unfold joinBins
+  rw [ha]
+  cases hb : b2 rc with
+  | none => exact ⟨a, rfl, List.prefix_refl a⟩
+  | some b =>
+    refine ⟨_, rfl, ?_⟩
+    split
+    · next le => exact prefix_of_bins in1 in2 ha hb le
+    · exact List.prefix_refl a
+
+theorem le_join_right {mem : Memory} {b1 b2 : Nat → Option (List UInt8)}
+    (in1 : BinsInMem mem b1) (in2 : BinsInMem mem b2) (rc : Nat) (b : List UInt8)
+    (hb : b2 rc = some b) : ∃ bs', joinBins b1 b2 rc = some bs' ∧ b <+: bs' := by
+  unfold joinBins
+  rw [hb]
+  cases ha : b1 rc with
+  | none => exact ⟨b, rfl, List.prefix_refl b⟩
+  | some a =>
+    refine ⟨_, rfl, ?_⟩
+    split
+    · exact List.prefix_refl b
+    · next lt => exact prefix_of_bins in2 in1 hb ha (by omega)
+
+/-- **A word represents at most one value across the ghost heaps of a native state.** Each view
+reads its stable words from the native memory and its refc payloads from the native bytes. -/
+theorem repr_unique {World : Type} {s : X86St} {lit : Mem} {ms1 ms2 : MachEv.State World}
+    (g1 : GhostSub x86View Arch.x86 abiReal lit ms1 s)
+    (g2 : GhostSub x86View Arch.x86 abiReal lit ms2 s)
+    (bins1 : BinsInMem s.mem ms1.proc.bins) (bins2 : BinsInMem s.mem ms2.proc.bins)
+    {w : BitVec 64} {v1 v2 : FullVal}
+    (r1 : FullRepr (landingView Arch.x86 lit ms1) w v1)
+    (r2 : FullRepr (landingView Arch.x86 lit ms2) w v2) : v1 = v2 := by
+  let hj : HeapView := ⟨Memory.words s.mem, joinBins ms1.proc.bins ms2.proc.bins⟩
+  have le1 : (landingView Arch.x86 lit ms1).Le hj :=
+    ⟨g1.stable, le_join_left bins1 bins2⟩
+  have le2 : (landingView Arch.x86 lit ms2).Le hj :=
+    ⟨g2.stable, le_join_right bins1 bins2⟩
+  exact FullRepr.functional (r1.mono le1) (r2.mono le2)
+
+/-- A `ctx` word of a ghost state is the native word at the native `ctx` register. -/
+theorem ctxWord_ghost {World : Type} {s : X86St} {lit : Mem} {ms : MachEv.State World}
+    (g : GhostSub x86View Arch.x86 abiReal lit ms s) (f : CtxField) :
+    ctxWord abiReal ms f = s.mem.read64 (s.r 15 + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
+  unfold ctxWord
+  have em : s.mem = ms.m.mem := g.mem
+  have ec : ms.proc.ctxAddr = s.r 15 := g.ctx
+  rw [em, ec]
+
+/-! ## The model -/
+
+/-- At the landing the process returns the value the return register represents in every ghost
+heap of the state (when it is not `THE_NON_VALUE`). -/
+def landingReturn (s : X86St) (v : FullVal) : Prop :=
+  s.pc = bootRetNat ∧ s.r Arch.x86.retReg ≠ theNonValue ∧
+  ∀ (ms : MachEv.State Unit), GhostSub x86View Arch.x86 abiReal noLiterals ms s →
+    ∀ w, ms.outcome = .returned w → s.r Arch.x86.retReg = w →
+    ∀ v', FullRepr (landingView Arch.x86 noLiterals ms) w v' → v' = v
+
+/-- At the landing with `THE_NON_VALUE` the process exits with the exception recorded in `ctx`, or
+`exit(normal)` when none is. -/
+def landingExit (s : X86St) (e : Exception) : Prop :=
+  s.pc = bootRetNat ∧ s.r Arch.x86.retReg = theNonValue ∧
+  ∀ (ms : MachEv.State Unit), GhostSub x86View Arch.x86 abiReal noLiterals ms s →
+    ms.outcome = .returned (s.r Arch.x86.retReg) → ms.proc.pendingExit = none →
+    ((ctxWord abiReal ms .excClass ≠ 0 ∧
+        ∀ cls reason, ExcHead Arch.x86 abiReal noLiterals ms cls reason →
+          e.cls = cls ∧ e.reason = reason) ∨
+      (ctxWord abiReal ms .excClass = 0 ∧ e = exitOf landingNormal))
+
+/-- The ABI: the landing's return and exit, and a fail-stop at every thunk entry (the target of a
+relocated branch of `objF0`), nothing else. The fail-stop at the thunk entries makes the runtime's
+clause `THUNK-RETURN` hold (its liveness conjunct): this model does not run the runtime. -/
+def abiF0 : EventABI X86St Unit where
+  definingModule _ := 0
+  bifAt _ := none
+  resumeBif _ _ _ := False
+  gcAt _ _ _ := False
+  exitAt := landingExit
+  returnAt := landingReturn
+  otherEvent _ _ _ _ _ := False
+  failStopAt s := ∃ off sym, s.pc = externPc off ∧ RelocAtX86 objF0.relocs off sym
+
+/-- The runtime: the F0 table names `erlang`, `try_clause`, `all` (25, 27, 28); beamrt interns
+`load_nif`, `EXIT`, `infinity`, `timeout_value`, `badfield`, `novalue` after its 35 atoms. -/
+def runtimeF0 : Runtime Unit where
+  atoms := ⟨25, 35⟩
+  tryClauseAtom := 27
+  exceptionExitAtom := 36
+  infinityAtom := 37
+  timeoutValueAtom := 38
+  allAtom := 28
+  badfieldAtom := 39
+  novalueAtom := 40
+  invokeBif w _ := (.returned .nil, w)
+  send w _ _ _ := (.returned .nil, w)
+  wait w _ _ := (.blocked, w)
+  atomNames := objF0.atoms
+
+def linkF0 : Frontend.Linkage := ⟨objF0.atoms, fun _ _ _ => false⟩
+
+theorem runtimeF0_agrees : RuntimeAtomsAgree objF0.atoms runtimeF0 where
+  erlang := Or.inl (by decide)
+  loadNif := Or.inr ⟨by decide, by decide⟩
+  tryClause := Or.inl (by decide)
+  exceptionExit := Or.inr ⟨by decide, by decide⟩
+  infinity := Or.inr ⟨by decide, by decide⟩
+  timeoutValue := Or.inr ⟨by decide, by decide⟩
+  all := Or.inl (by decide)
+  badfield := Or.inr ⟨by decide, by decide⟩
+  novalue := Or.inr ⟨by decide, by decide⟩
+  names := rfl
+
+set_option maxRecDepth 100000 in
+theorem text_below_landing : objF0.text.length < bootRetNat := by decide
+
+theorem bootRetBV_toNat : bootRetBV.toNat = bootRetNat := by decide
+
+theorem codeQuiet_f0 : CodeQuiet x86View abiF0 objF0.text.length := by
+  intro s lt
+  have ne : s.pc ≠ bootRetNat := by
+    have := text_below_landing
+    change s.pc < _ at lt
+    omega
+  refine ⟨rfl, fun _ _ h => h, fun _ _ _ _ h => h, fun _ h => ne h.1, fun _ h => ne h.1, ?_⟩
+  rintro ⟨off, _, hpc, _⟩
+  change s.pc < _ at lt
+  have : objF0.text.length < bootRetNat := text_below_landing
+  unfold externPc at hpc
+  unfold bootRetNat at this
+  omega
+
+theorem failStopScope_f0 : FailStopScope x86View abiF0 (RelocAtX86 objF0.relocs) :=
+  fun _ h => h
+
+theorem coherent_f0 (boot : Image → BeamcProofs.Opt.FullPassSound.ExportedCall → Process Unit →
+    EventState X86St Unit → Prop) :
+    (NativeModel.mk abiF0 runtimeF0 linkF0 boot).Coherent :=
+  ⟨fun _ _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ h _ => h.elim⟩
+
+/-! ## The return landing -/
+
+theorem returnLanding_f0 :
+    ReturnLanding x86View abiF0 Arch.x86 abiReal noLiterals objF0.text.length bootRetBV.toNat where
+  outside := by rw [bootRetBV_toNat]; exact Nat.le_of_lt text_below_landing
+  notThunk off h := by
+    rw [bootRetBV_toNat] at h
+    unfold externPc bootRetNat at h
+    omega
+  quiet s hpc := by
+    refine ⟨rfl, fun _ _ h => h, fun _ _ _ _ h => h, ?_⟩
+    rintro ⟨off, _, h, _⟩
+    rw [bootRetBV_toNat] at hpc
+    change s.pc = bootRetNat at hpc
+    rw [hpc] at h
+    unfold externPc bootRetNat at h
+    omega
+  done := by
+    intro s hpc
+    rw [bootRetBV_toNat] at hpc
+    change s.pc = bootRetNat at hpc
+    by_cases hnv : s.r Arch.x86.retReg = theNonValue
+    · right
+      by_cases c0 : s.mem.read64 (s.r 15 + BitVec.ofNat 64 (abiReal.ctxOff .excClass)) = 0
+      · exact ⟨exitOf landingNormal, hpc, hnv, fun ms g _ _ =>
+          Or.inr ⟨by rw [ctxWord_ghost g]; exact c0, rfl⟩⟩
+      · by_cases ex : ∃ (ms : MachEv.State Unit) (cls : ExcClass) (reason : FullVal),
+            GhostSub x86View Arch.x86 abiReal noLiterals ms s ∧
+              ExcHead Arch.x86 abiReal noLiterals ms cls reason
+        · obtain ⟨ms0, cls0, reason0, g0, h0⟩ := ex
+          refine ⟨⟨cls0, reason0, .nil⟩, hpc, hnv, fun ms g _ _ =>
+            Or.inl ⟨by rw [ctxWord_ghost g]; exact c0, fun cls reason h => ?_⟩⟩
+          have cw : ctxWord abiReal ms .excClass = ctxWord abiReal ms0 .excClass := by
+            rw [ctxWord_ghost g, ctxWord_ghost g0]
+          have rw' : ctxWord abiReal ms .excReason = ctxWord abiReal ms0 .excReason := by
+            rw [ctxWord_ghost g, ctxWord_ghost g0]
+          refine ⟨?_, ?_⟩
+          · have a := h.1
+            have b := h0.1
+            rw [cw] at a
+            rw [a] at b
+            exact (Option.some.inj b).symm
+          · have a := h.2
+            rw [rw'] at a
+            exact repr_unique g0 g g0.bins g.bins h0.2 a
+        · exact ⟨⟨.error, .nil, .nil⟩, hpc, hnv, fun ms g _ _ =>
+            Or.inl ⟨by rw [ctxWord_ghost g]; exact c0,
+              fun cls reason h => (ex ⟨ms, cls, reason, g, h⟩).elim⟩⟩
+    · left
+      by_cases ex : ∃ (ms : MachEv.State Unit) (v : FullVal),
+          GhostSub x86View Arch.x86 abiReal noLiterals ms s ∧
+            FullRepr (landingView Arch.x86 noLiterals ms) (s.r Arch.x86.retReg) v
+      · obtain ⟨ms0, v0, g0, r0⟩ := ex
+        refine ⟨v0, hpc, hnv, fun ms g w _ hw v' r => ?_⟩
+        rw [← hw] at r
+        exact repr_unique g g0 g.bins g0.bins r r0
+      · exact ⟨.nil, hpc, hnv, fun ms g w _ hw v' r =>
+          (ex ⟨ms, v', g, by rw [hw]; exact r⟩).elim⟩
+  nonValue _ _ h := h.2.1
+  repr ms _ _ h g w hw hr v' r := h.2.2 ms g w hw hr v' r
+  exitSound ms _ _ h g hw hp := ⟨h.2.1, h.2.2 ms g hw hp⟩
+
+/-! ## The boot -/
+
+/-- The word an immediate value is (any other value: `0`, never used). -/
+noncomputable def immWord (v : FullVal) : BitVec 64 :=
+  open Classical in if h : ImmediateValue v then Classical.choose h else 0
+
+theorem immWord_repr {v : FullVal} (h : ImmediateValue v) (hv : HeapView) :
+    FullRepr hv (immWord v) v := by
+  unfold immWord
+  rw [dif_pos h]
+  exact Classical.choose_spec h hv
+
+theorem bootState_ret (entry : Nat) (ws : List (BitVec 64)) :
+    x86BootRet (bootState entry ws) = bootRetBV := by
+  unfold x86BootRet
+  change (wordMem (bootWords ws)).read64 (BitVec.ofNat 64 spAt) = _
+  rw [read64_wordMem _ _ (by simp [spAt, stackEnd])]
+  simp [bootWords, spAt, stackEnd, ctxBase, abiReal]
+
+/-- The signature table of the witness (no closure is ever an argument: only immediates boot). -/
+def noFuns : FunSignatures := fun _ _ => none
+
+/-- The state beamrt enters the x-entry `entry` with (G1), its return word `bootRetBV`. -/
+def enteredF0 (entry : Nat) (args : List FullVal) (process : Process Unit) (s : X86St) : Prop :=
+  s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
+    BootEnteredX86 abiReal noLiterals args process s
+
+def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
+    (fun _ args process s => BootEnteredX86 abiReal noLiterals args process s) where
+  entered := enteredF0
+  entered_pc h := h.1
+  entered_ret h := h.2.1
+  entered_valid h := h.2.2.1
+  entered_isa h := h.2.2.2
+  nonempty entry args process covered := by
+    obtain ⟨-, each, empty⟩ := covered
+    refine ⟨bootState entry (args.map immWord), rfl, bootState_ret _ _,
+      fun v m => (each v m).1, ?_⟩
+    refine bootEntered args (args.map immWord) (by simp) (fun i hi h => ?_) process empty entry
+    simp only [List.getElem_map]
+    exact immWord_repr (each _ (List.getElem_mem hi)).2 h
+
+/-- The native model of the witness. -/
+def modelF0 : NativeModel X86St Unit := ⟨abiF0, runtimeF0, linkF0, exportBootF0.boot⟩
+
+theorem marks_f0 :
+    modelF0.MarksRuntime x86View (RelocAtX86 objF0.relocs) .x86 abiReal noLiterals
+      objF0.text.length bootRetBV.toNat :=
+  ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0⟩
+
+/-- **D4: `LoadsImage` holds on the real F0 object (x86-64).** -/
+theorem loadsImage_f0_x86 :
+    ∃ (World : Type) (model : NativeModel (x86LTSR objF0.text objF0.relocs).St World)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      model.LoadsImage objF0 (x86RedsBackend objF0.text).pc x86BootRet funs bootRet
+        (fun _ args process s => BootEnteredX86 abiReal literals args process s)
+        x86View (RelocAtX86 objF0.relocs) .x86 literals :=
+  ⟨Unit, modelF0, noFuns, bootRetBV, noLiterals,
+    { coherent := coherent_f0 _
+      interned := runtimeF0_agrees
+      booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact Nat.le_of_lt text_below_landing⟩
+      marks := marks_f0
+      loads := rfl }⟩
+
+/-! ## Non-vacuity (R10) -/
+
+/-- A process of the witness with an empty mailbox. -/
+def process0 : Process Unit := ⟨⟨0, 0, 0, 0⟩, 0, #[], {}, ()⟩
+
+/-- **R10 (a).** F0's `f0/0` export (`31 32 0`, x-entry 342) boots with no arguments. -/
+theorem f0_boots : ∃ native, modelF0.boot objF0 ⟨31, 32, []⟩ process0 native :=
+  exportBootF0.boot_nonempty (img := objF0) (call := ⟨31, 32, []⟩) (entry := 342)
+    ⟨by decide, fun _ m => (List.not_mem_nil m).elim, rfl⟩ (by decide)
+
+/-- A state at the landing whose return register holds the small integer `0`. -/
+def landed : X86St :=
+  { pc := bootRetNat, r := fun _ => BitVec.ofNat 64 (encodeSmall 0).toNat,
+    flags := ⟨none, none, none, none, none⟩ }
+
+/-- **R10 (b).** The landing reports a return: `0` from the state `landed`. -/
+theorem f0_landing_returns : modelF0.abi.returnAt landed (.int 0) := by
+  have small : IsFixnum (0 : Int) := by unfold IsFixnum fixMin fixMax; norm_num
+  refine ⟨rfl, by decide, fun ms _ w _ hw v' r => ?_⟩
+  rw [← hw] at r
+  exact FullRepr.functional r (fullRepr_small small)
+
+end BeamcProofs.Top.LoadsImageWitness
