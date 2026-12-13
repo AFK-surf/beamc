@@ -278,7 +278,7 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     (envConsts : ∀ f, envOk f (prog.consts f))
     (maskEq : ∀ f, mask f = (maskU8 f).val) (maskLt : ∀ f, (maskU8 f).val < 8)
     (funcAddr : ∀ g, fa g = opAddrOf prog g 0)
-    (thunkNone : ∀ g : Std.U32, thunkOf g.val = none →
+    (thunkNone : ∀ g : Std.U32, thunkOf g.val = none → g.val < prog.funcs.length →
       abi_names.native_thunk.thunk_symbol g = .ok none)
     (plain : ∀ f ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
       (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
@@ -362,15 +362,15 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
   · intro f k h
     have hn := nonLocal_trap
     exact site_trap (siteAt f k _ h trivial)
-  · intro f k g n h hth
+  · intro f k g n h hth hg
     have hn := nonLocal_callFunc g n
-    obtain ⟨d, hb, ht⟩ := site_callFunc (siteAt f k _ h trivial) (thunkNone g hth)
+    obtain ⟨d, hb, ht⟩ := site_callFunc (siteAt f k _ h trivial) (thunkNone g hth hg)
     refine ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h hn (fun _ _ h => by cases h)
       (fun _ h => by cases h) (fun g' n' h' => by cases h'; exact hth),
       siteNext_callFunc (nextAt f k _ h trivial)⟩
-  · intro f k g h hth
+  · intro f k g h hth hg
     have hn := nonLocal_tailJmpFunc g
-    obtain ⟨d, hb, ht⟩ := site_tailJmpFunc (siteAt f k _ h trivial) (thunkNone g hth)
+    obtain ⟨d, hb, ht⟩ := site_tailJmpFunc (siteAt f k _ h trivial) (thunkNone g hth hg)
     exact ⟨d, hb, by rw [ht, funcAddr], zone1 f k _ h hn (fun _ _ h => by cases h)
       (fun _ h => by cases h) (fun _ _ h => by cases h)⟩
   · intro f k r n h

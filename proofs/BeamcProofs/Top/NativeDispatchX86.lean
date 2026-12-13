@@ -110,13 +110,15 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
   trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none
   landing : prog.entryRet.toNat = ret
   /-- A call to a function: `call rel32` to its op 0 (site clause, `field_func`), then the next op. -/
-  callAt : ∀ f k g n, prog.opAt f k = some (.CallFunc g n) → thunkOf g.val = none → ∃ d,
+  callAt : ∀ f k g n, prog.opAt f k = some (.CallFunc g n) → thunkOf g.val = none →
+    g.val < prog.funcs.length → ∃ d,
     X86BytesAt code (opAddrOf prog f k) (call32Bytes d) ∧
     x86Target (opAddrOf prog f k) 5 d = some (opAddrOf prog g.val 0) ∧
     X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1) ∧
     opAddrOf prog f (k + 1) = opAddrOf prog f k + 5
   /-- A tail jump to a function: `jmp rel32` to its op 0. -/
-  tailAt : ∀ f k g, prog.opAt f k = some (.TailJmpFunc g) → thunkOf g.val = none → ∃ d,
+  tailAt : ∀ f k g, prog.opAt f k = some (.TailJmpFunc g) → thunkOf g.val = none →
+    g.val < prog.funcs.length → ∃ d,
     X86BytesAt code (opAddrOf prog f k) (jmp32Bytes d) ∧
     x86Target (opAddrOf prog f k) 5 d = some (opAddrOf prog g.val 0) ∧
     X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1)
@@ -312,7 +314,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
         (D.step fn mstep) zone moves
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc _ hop hth inb room _ =>
-    obtain ⟨d, hb, tgt, zone, next⟩ := F.callAt _ _ _ _ hop hth
+    obtain ⟨d, hb, tgt, zone, next⟩ := F.callAt _ _ _ _ hop hth inb
     rw [← rel.match_.1] at hb tgt zone next
     exact callFuncGen_plan quiet pcOf running pending hw rel top facts allStart hop hth inb
       (by simpa [Arch.x86] using room) (D.callFunc _ _ _ _ hop)
@@ -326,7 +328,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callInd _ _ _ _ hop)
       (D.entry _) hb hd zone next (F.funcEntry _ _ hfun)
   | tailFunc _ hop hth inb _ =>
-    obtain ⟨d, hb, tgt, zone⟩ := F.tailAt _ _ _ hop hth
+    obtain ⟨d, hb, tgt, zone⟩ := F.tailAt _ _ _ hop hth inb
     rw [← rel.match_.1] at hb tgt zone
     exact tailFuncGen_plan quiet pcOf running pending hw rel top facts allStart hop hth inb
       (D.tailFunc _ _ _ hop) (D.entry _) hb tgt zone

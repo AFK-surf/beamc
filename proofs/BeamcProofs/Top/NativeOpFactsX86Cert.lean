@@ -25,16 +25,16 @@ namespace BeamcProofs.Top.OpFactsX86Cert
 open Aeneas Aeneas.Std Result
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcCore.Mach BeamcCore.Verify BeamcProofs.EncodeVerify
+open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Top (encAddr fnMask x86OpsStateMask X86SiteAt SiteOp X86EnvOk x86XSymAddr
   x86FuncAddr x86OpFacts_of_encIn SiteNext)
 
 /-! ## The linker symbols of the runtime callees -/
 
 /-- The symbol `thunk_symbol` names for id `g` (empty when it names none). -/
-def symOfId (g : Std.U32) : String :=
-  match abi_names.native_thunk.thunk_symbol g with
-  | .ok (some S) => S
-  | _ => ""
+noncomputable def symOfId (g : Std.U32) : String :=
+  open Classical in
+  if h : ∃ S, abi_names.native_thunk.thunk_symbol g = .ok (some S) then h.choose else ""
 
 /-- The reserved id of a native thunk (`NativeThunk::FIRST_FUNC_ID + index`, the `@native` group). -/
 def thunkIdOf : ThunkKind → Std.U32
@@ -44,41 +44,59 @@ def thunkIdOf : ThunkKind → Std.U32
   | .flatMapPut1 => ⟨BitVec.ofNat 32 (2 ^ 32 - 2)⟩
   | .flatMapGet1 => ⟨BitVec.ofNat 32 (2 ^ 32 - 1)⟩
 
+/-- The id `runtime_call` lowers `CallRt s` to (`NativeThunk::from_rt`, `func_id`). -/
+noncomputable def rtIdOf (s : mach.RtSym) : Std.U32 :=
+  open Classical in
+  if h : ∃ nt g, abi_names.native_thunk.NativeThunk.from_rt s = .ok nt ∧
+      abi_names.native_thunk.NativeThunk.func_id nt = .ok g then h.choose_spec.choose else 0#u32
+
+/-- The grow thunk's id. -/
+noncomputable def growId : Std.U32 :=
+  open Classical in
+  if h : ∃ g, abi_names.native_thunk.NativeThunk.func_id .GrowStack = .ok g then h.choose else 0#u32
+
 /-- **The x86-64 linker symbol of a runtime callee**: a `CallRt s`'s thunk (`runtime_call`), a native
 thunk's, the grow thunk's, each as `thunk_symbol` names its id. -/
-def x86CalleeSym : Callee → String
-  | .rt s =>
-    match abi_names.native_thunk.NativeThunk.from_rt s with
-    | .ok nt =>
-      match abi_names.native_thunk.NativeThunk.func_id nt with
-      | .ok g => symOfId g
-      | _ => ""
-    | _ => ""
+noncomputable def x86CalleeSym : Callee → String
+  | .rt s => symOfId (rtIdOf s)
   | .thunk k => symOfId (thunkIdOf k)
-  | .grow =>
-    match abi_names.native_thunk.NativeThunk.func_id .GrowStack with
-    | .ok g => symOfId g
-    | _ => ""
+  | .grow => symOfId growId
 
 theorem symOfId_eq {g : Std.U32} {S : String}
-    (h : abi_names.native_thunk.thunk_symbol g = ok (some S)) : symOfId g = S := by
-  simp [symOfId, h]
+    (h : abi_names.native_thunk.thunk_symbol g = .ok (some S)) : symOfId g = S := by
+  have hex : ∃ S, abi_names.native_thunk.thunk_symbol g = .ok (some S) := ⟨S, h⟩
+  unfold symOfId
+  rw [dif_pos hex]
+  exact Option.some.inj (Result.ok_injective (hex.choose_spec.symm.trans h))
 
 theorem x86CalleeSym_rt {s : mach.RtSym} {sp g : Std.U32} {S : String}
-    (hr : encode.thunk_calls.runtime_call s sp = ok (.CallFunc g sp))
-    (hS : abi_names.native_thunk.thunk_symbol g = ok (some S)) : x86CalleeSym (.rt s) = S := by
+    (hr : encode.thunk_calls.runtime_call s sp = .ok (.CallFunc g sp))
+    (hS : abi_names.native_thunk.thunk_symbol g = .ok (some S)) : x86CalleeSym (.rt s) = S := by
   unfold encode.thunk_calls.runtime_call encode.thunk_calls.thunk_call at hr
-  obtain ⟨nt, hnt, hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
-  obtain ⟨g', hg', hr⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hr
+  obtain ⟨nt, hnt, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  obtain ⟨g', hg', hr⟩ := (bind_eq_ok _ _ _).mp hr
   have e := Result.ok_injective hr
   simp only [mach.MachOp.CallFunc.injEq] at e
   obtain ⟨rfl, -⟩ := e
-  simp only [x86CalleeSym, hnt, hg', symOfId_eq hS]
+  have hex : ∃ nt g, abi_names.native_thunk.NativeThunk.from_rt s = .ok nt ∧
+      abi_names.native_thunk.NativeThunk.func_id nt = .ok g := ⟨nt, g', hnt, hg'⟩
+  have hid : rtIdOf s = g' := by
+    unfold rtIdOf
+    rw [dif_pos hex]
+    obtain ⟨h1, h2⟩ := hex.choose_spec.choose_spec
+    have e1 : hex.choose = nt := Result.ok_injective (h1.symm.trans hnt)
+    exact Result.ok_injective (h2.symm.trans (by rw [e1]; exact hg'))
+  simp only [x86CalleeSym, hid, symOfId_eq hS]
 
 theorem x86CalleeSym_grow {g : Std.U32} {S : String}
-    (hg : abi_names.native_thunk.NativeThunk.func_id .GrowStack = ok g)
-    (hS : abi_names.native_thunk.thunk_symbol g = ok (some S)) : x86CalleeSym .grow = S := by
-  simp only [x86CalleeSym, hg, symOfId_eq hS]
+    (hg : abi_names.native_thunk.NativeThunk.func_id .GrowStack = .ok g)
+    (hS : abi_names.native_thunk.thunk_symbol g = .ok (some S)) : x86CalleeSym .grow = S := by
+  have hex : ∃ g, abi_names.native_thunk.NativeThunk.func_id .GrowStack = .ok g := ⟨g, hg⟩
+  have hid : growId = g := by
+    unfold growId
+    rw [dif_pos hex]
+    exact Result.ok_injective (hex.choose_spec.symm.trans hg)
+  simp only [x86CalleeSym, hid, symOfId_eq hS]
 
 /-! ## A function's address is its op 0's -/
 
@@ -186,13 +204,16 @@ theorem funcs_mach {P : Prog} {mp : mach.PhysMachProgram}
 /-- Four in-range bytes are some `le32 d`. -/
 theorem bytesAt_le32 {code : List Std.U8} {p : Nat} (h : p + 4 ≤ code.length) :
     ∃ d : BitVec 32, X86BytesAt code p (le32 d) := by
-  have hb : ∀ k < 4, p + k < code.length := fun k hk => by omega
-  refine ⟨BeamcProofs.X86.le32val (code[p]'(hb 0 (by decide))).bv (code[p + 1]'(hb 1 (by decide))).bv
-    (code[p + 2]'(hb 2 (by decide))).bv (code[p + 3]'(hb 3 (by decide))).bv, ?_⟩
+  refine ⟨BeamcProofs.X86.le32val (code.getD p 0#u8).bv (code.getD (p + 1) 0#u8).bv
+    (code.getD (p + 2) 0#u8).bv (code.getD (p + 3) 0#u8).bv, ?_⟩
   rw [VerifyEnvSym.le32_le32val]
   refine bytesAt_of_get (by simp; omega) fun k hk => ?_
   simp only [List.length_cons, List.length_nil] at hk
-  interval_cases k <;> simp [List.getElem?_eq_getElem (hb _ (by decide))]
+  interval_cases k <;>
+    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show p < code.length by omega),
+      List.getElem?_eq_getElem (show p + 1 < code.length by omega),
+      List.getElem?_eq_getElem (show p + 2 < code.length by omega),
+      List.getElem?_eq_getElem (show p + 3 < code.length by omega)]
 
 /-! ## Block 1 -/
 
@@ -210,7 +231,7 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     (hconsts : ∀ f, X86EnvOk mp out w f (P.consts f))
     (hmaskP : ∀ f, P.savedCsrMask f = (fnMask mp f).val)
     (hland : P.entryRet.toNat = ret)
-    (hthNone : ∀ g : Std.U32, thunkOf g.val = none →
+    (hthNone : ∀ g : Std.U32, thunkOf g.val = none → g.val < P.funcs.length →
       abi_names.native_thunk.thunk_symbol g = .ok none)
     (hthSome : ∀ (g : Std.U32) kk, thunkOf g.val = some kk →
       abi_names.native_thunk.thunk_symbol g = .ok (some (x86CalleeSym (.thunk kk))))
@@ -321,15 +342,17 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     have hrel := hfix.1 _ hS
     have hp1 : pos.val = 1 := by simpa using hpos
     simp only [buf] at hlen hb hnx
-    have hl5 : ([232#u8] ++ le32 (0 : BitVec 32)).length = 5 := by simp [le32]
+    have hl5 : ((alloc.vec.Vec.new Std.U8).val ++ call32Bytes 0).length = 5 := by
+      simp [alloc.vec.Vec.new, call32Bytes, le32]
     rw [hl5] at hnx
     obtain ⟨d, hd⟩ := bytesAt_le32 (code := out.text.val) (p := encAddr out addrs f k + 1)
       (by rw [hl5] at hlen; omega)
     refine ⟨d, ?_, ?_, ?_, ?_⟩
     · rw [haddr]
+      show X86BytesAt _ _ ([232#u8] ++ le32 d)
       refine bytesAt_cons_field ?_ hd
-      have := hb 0 (by simp [le32]) (by simp [X86InField, hff, hff', hp1])
-      simpa using this
+      have := hb 0 (by rw [hl5]; omega) (by simp [X86InField, hff, hp1, x86OpsStateMask, x86OpsState0])
+      simpa [alloc.vec.Vec.new, call32Bytes] using this
     · rw [haddr, ← hp1]; exact hrel
     · rw [← haddr] at *; exact costsThunk f k g n kk hop hth
     · rw [haddr, haddr]; exact hnx
@@ -339,17 +362,13 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     obtain ⟨g, S, mv, v, hg, hS, hmv0, hmvl, hv, hblk, hb, hrel, hnx⟩ :=
       EncInX86.layout_growCall_certified ht h f hlt k fr hop'
     obtain ⟨hz, hc⟩ := growZone f k fr hop
-    rw [haddr, haddr] at hz hc
+    simp only [haddr] at hz hc
     rw [hnx, show encAddr out addrs f k + mv.length + 5 - 5 = encAddr out addrs f k + mv.length
       by omega] at hz hc
-    refine ⟨mv, 0, v, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-    · rw [haddr]; exact hb
-    · exact hmv0
-    · exact fun code s m hb' hr hen => hblk code s m hb' hr trivial
-    · apply BitVec.eq_of_toNat_eq; simp [hv]
-    · rw [haddr]; exact hz
-    · rw [haddr, x86CalleeSym_grow hg hS]; exact hrel
-    · rw [haddr]; exact hc
-    · rw [haddr, haddr]; exact hnx
+    simp only [haddr]
+    refine ⟨mv, 0, v, hb, hmv0, fun code s m hb' hr _ => hblk code s m hb' hr trivial, ?_, hz,
+      by rw [x86CalleeSym_grow hg hS]; exact hrel, hc, hnx⟩
+    apply BitVec.eq_of_toNat_eq; simp [hv]
+    first | scalar_tac | (have := fr.hBounds; omega) | (have := fr.hBounds; simp_all; omega)
 
 end BeamcProofs.Top.OpFactsX86Cert
