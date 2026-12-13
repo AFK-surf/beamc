@@ -246,4 +246,156 @@ theorem rows_inner_val (out : encode.CompiledProgram) (sp_pcs : Slice Std.U32)
       rw [show row.val.length + (j - si.val) = row1.val.length + (j - si1.val) by omega]
       exact e
 
+/-- `safepoint_rows`' per-function loop from `fi`: the row of function `g` reads safepoint `si`
+at `sp_pcs[sp_bases[g] + si]`. -/
+theorem rows_outer_val (v : alloc.vec.Vec mach.PhysMachFunction) (out : encode.CompiledProgram)
+    (sp_pcs : Slice Std.U32) (sbs : Slice Std.Usize) :
+    ∀ m (rows : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))) (clash : Bool) (fi : Std.Usize) {r},
+      v.val.length - fi.val = m →
+      encode.verify.meta.safepoint_rows_loop0 v out sp_pcs sbs rows clash fi = ok r →
+      r.1.val.take rows.val.length = rows.val ∧
+      ∀ g (f : mach.PhysMachFunction), fi.val ≤ g → v.val[g]? = some f →
+        ∃ row, r.1.val[rows.val.length + (g - fi.val)]? = some row ∧
+          ∀ si, si < f.safepoints.val.length → ∃ b, sbs.val[g]? = some b ∧
+            (row.val[si]?).map (·.1) = sp_pcs.val[b.val + si]? := by
+  intro m
+  induction m with
+  | zero =>
+    intro rows clash fi r hm h
+    have hge : ¬ (fi < alloc.vec.Vec.len v) := by
+      intro hc; have : fi.val < v.val.length := hc; omega
+    unfold encode.verify.meta.safepoint_rows_loop0 at h
+    rw [loop] at h
+    obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [encode.verify.meta.safepoint_rows_loop0.body, hge, ite_false] at hb
+    cases Result.ok_injective hb
+    dsimp only at h
+    cases Result.ok_injective h
+    refine ⟨by simp, fun g f hg hf => ?_⟩
+    have := (List.getElem?_eq_some_iff.mp hf).1
+    omega
+  | succ m ih =>
+    intro rows clash fi r hm h
+    have hlt : fi < alloc.vec.Vec.len v := by
+      show fi.val < v.val.length; omega
+    unfold encode.verify.meta.safepoint_rows_loop0 at h
+    rw [loop] at h
+    obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [encode.verify.meta.safepoint_rows_loop0.body, hlt, ite_true] at hstp
+    obtain ⟨f0, hf0, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨_, _, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨⟨clash1, row1⟩, hrow, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨rows1, hrows1, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨fi1, hfi1, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    cases Result.ok_injective hstp
+    dsimp only at h
+    obtain ⟨hfi, rfl⟩ := vidx_ok _ _ _ hf0
+    have vfi1 := uadd_val hfi1
+    have hfi1' : fi1.val = fi.val + 1 := by simpa using vfi1
+    have hrows1v := vpush_ok hrows1
+    obtain ⟨pre, rest⟩ := ih rows1 clash1 fi1 (by omega) (by
+      unfold encode.verify.meta.safepoint_rows_loop0; exact h)
+    obtain ⟨_, inner⟩ := rows_inner_val out sp_pcs sbs fi _ _ _ _ _ _ 0#usize rfl hrow
+    have hpre : r.1.val.take rows.val.length = rows.val := by
+      have := congrArg (List.take rows.val.length) pre
+      rw [List.take_take, hrows1v, List.take_append_of_le_length (by simp)] at this
+      simpa [Nat.min_eq_left (by rw [hrows1v]; simp : rows.val.length ≤ rows1.val.length)] using this
+    refine ⟨hpre, fun g f hg hf => ?_⟩
+    rcases Nat.eq_or_lt_of_le hg with rfl | hg
+    · refine ⟨row1, ?_, fun si hsi => ?_⟩
+      · rw [Nat.sub_self, Nat.add_zero,
+          ← List.getElem?_take_of_lt (j := rows1.val.length) (by rw [hrows1v]; simp), pre,
+          hrows1v]
+        simp
+      · have hfeq : v.val[fi.val] = f := by
+          rw [List.getElem?_eq_getElem hfi] at hf; simpa using hf
+        obtain ⟨b, hb, e⟩ := inner si (by simp) (by rw [hfeq]; exact hsi)
+        refine ⟨b, hb, ?_⟩
+        simpa [alloc.vec.Vec.with_capacity] using e
+    · obtain ⟨row, hrow', e⟩ := rest g f (by omega) hf
+      refine ⟨row, ?_, e⟩
+      rw [show rows.val.length + (g - fi.val) = rows1.val.length + (g - fi1.val) by
+        rw [hrows1v]; simp; omega]
+      exact hrow'
+
+/-- **`safepoint_rows`** accepting: function `g`'s row reads safepoint `si` at
+`sp_pcs[sp_bases[g] + si]`. -/
+theorem safepoint_rows_val {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {sp_pcs : Slice Std.U32} {sbs : Slice Std.Usize} {rows}
+    (h : encode.verify.meta.safepoint_rows prog out sp_pcs sbs = ok (.Ok rows)) :
+    ∀ g (f : mach.PhysMachFunction), prog.functions.val[g]? = some f →
+      ∀ si, si < f.safepoints.val.length → ∃ b, sbs.val[g]? = some b ∧
+        retOf (retsRow rows g) si = (sp_pcs.val[b.val + si]?).map (·.val) := by
+  unfold encode.verify.meta.safepoint_rows at h
+  obtain ⟨⟨rows1, clash⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases clash
+  · have hr : rows1 = rows := by simpa using h
+    subst hr
+    obtain ⟨_, rest⟩ := rows_outer_val prog.functions out sp_pcs sbs _ _ _ 0#usize rfl hl
+    intro g f hf si hsi
+    obtain ⟨row, hrow, e⟩ := rest g f (Nat.zero_le _) hf
+    obtain ⟨b, hb, e⟩ := e si hsi
+    refine ⟨b, hb, ?_⟩
+    have hrow' : rows1.val[g]? = some row := by
+      simpa [alloc.vec.Vec.with_capacity] using hrow
+    unfold retOf retsRow
+    rw [hrow']
+    simp only
+    rw [show (row.val[si]?).map (·.1.val) = ((row.val[si]?).map (·.1)).map (·.val) by
+      cases row.val[si]? <;> rfl, e]
+  · exfalso
+    simp at h
+    all_goals (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h)
+
+/-! ## `absorb_chunk` and the chunk loop -/
+
+/-- **`absorb_chunk`** keeping `ok`: the chunk's safepoint returns are exactly the bases' range
+`[sp_bases[lo], sp_bases[hi])`, copied into `sp_pcs` from `sp_bases[lo]`. -/
+theorem absorb_ok {c : encode.verify.WalkChunk} {cw : encode.verify.Walk}
+    {master : Option encode.verify.Walk} {seen : Slice Bool} {sp : Slice Std.U32}
+    {sbs : Slice Std.Usize} {entries : encode.verify.Entries} {m seen' sp' e'}
+    (h : encode.verify.absorb_chunk c cw master true seen sp sbs entries = ok ((m, true), seen', sp', e')) :
+    ∃ b hb : Std.Usize, sbs.val[c.lo.val]? = some b ∧ sbs.val[c.hi.val]? = some hb ∧
+      c.sp.val.length + b.val = hb.val ∧
+      ∀ j, j < c.sp.val.length → sp'.val[b.val + j]? = c.sp.val[j]? := by
+  unfold encode.verify.absorb_chunk at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [ite_true] at h
+  obtain ⟨⟨bm, seen1⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hb, hhb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hbb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨d, hd, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · rename_i hcond
+    obtain ⟨sp1, hsp1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hsp' : sp' = sp1 := by
+      cases master with
+      | none =>
+        have := Result.ok_injective h
+        simp only [Prod.mk.injEq] at this
+        exact this.2.2.1.symm
+      | some mm =>
+        obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+        have := Result.ok_injective h
+        simp only [Prod.mk.injEq] at this
+        exact this.2.2.1.symm
+    subst hsp'
+    obtain ⟨hhi, rfl⟩ := sidx_ok _ _ _ hhb
+    obtain ⟨hlo, rfl⟩ := sidx_ok _ _ _ hbb
+    have diff := UScalar.sub_equiv sbs.val[c.hi.val] sbs.val[c.lo.val]
+    rw [hd] at diff
+    have hdv : sbs.val[c.hi.val].val = d.val + sbs.val[c.lo.val].val := diff.2.1
+    have hlen : (alloc.vec.Vec.len c.sp) = d := by
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+      exact hcond.2
+    have hlen' : c.sp.val.length = d.val := by
+      rw [← hlen]; rfl
+    refine ⟨_, _, List.getElem?_eq_getElem hlo, List.getElem?_eq_getElem hhi, by omega,
+      fun j hj => ?_⟩
+    exact (absorb_loop_val c.lo c.sp sbs _ (List.getElem?_eq_getElem hlo) _ sp 0#usize rfl hsp1).2 j
+      (by simp) hj
+  · have := Result.ok_injective h
+    simp at this
+
 end BeamcProofs.Top.WalkRets
