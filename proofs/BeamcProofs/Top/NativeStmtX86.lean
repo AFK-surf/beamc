@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativeFrameFits
 import BeamcProofs.Top.NativeGrowZoneInstX86
 
 /-!
@@ -42,8 +43,6 @@ structure X86Owed (World : Type) (obj : Image)
   -- named: the layout (V1b, Front B)
   xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none
   xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0
-  frameFits : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.FrameFits
-      Arch.x86
   -- named: the engine's inputs at the instance
   -- `x86OpFacts_instX86`'s inputs not given by the strict check (`hreg` / `hfreg` / `hpreg` / `hmask` / `hfr`
   -- are, `CertBridgeFits`)
@@ -220,7 +219,9 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
       (x86SymLitName st.mach) (x86XSymAddr out) := by
     rw [etext, erelocs]; exact F0
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
-    hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits D P F o.leaSym
+    hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe
+    (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
+      cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F o.leaSym
     noSite paramsFit o.limit16 o.ahead
 
 end BeamcProofs.Top.General
