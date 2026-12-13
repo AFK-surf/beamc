@@ -3,6 +3,7 @@ import BeamcProofs.Top.NativeLayoutX86
 import BeamcProofs.Top.ProgOfImageInstX86
 import BeamcProofs.Top.CertifiedSame
 import BeamcProofs.Top.NativeMarksX86
+import BeamcProofs.Top.NativePrefixWireX86
 
 /-!
 # The x86-64 conclusion of a certified run at `instX86` (owner K2)
@@ -15,7 +16,8 @@ its owner (12-13 ruling table):
 
 * `xretNotEntry` / `xretNe`: V1b `entry_points`;
 * `frameFits`: Front B `frameFits_of_compileSpec` (over #1363);
-* `F`: `x86OpFacts_instX86` (K2) moved onto `obj` by `X86OpFacts.prefix` (Front B);
+* `F`: `x86OpFacts_instX86` (K2) on the image's text; the engine runs there and Front B's
+  `PrefixX86.nativeMachEvConcl_prefix` moves the conclusion to the object's text `code ++ pad`;
 * THUNK-RETURN from the statement's premise at the instance's `ProgOfImage` (`progOf`, LV);
 * `landOk`: V2 `reach_mem` with P1's `w`; `ahead`: V2 `guardAhead_of_machSim`;
 * `limit16`: G1 (V5); the boot's bins are G1's `binsMem` / `binsSep` (`x86BootState_bins`);
@@ -69,7 +71,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     -- named: the engine's inputs at the instance
     (D : FrameDepth (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog dep)
     (P : PinnedSafe pinnedX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
-    (F : X86OpFacts obj.text obj.relocs obj.redsSites Sim.F0.AbiWitness.abiReal
+    (F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
       reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym)
     (leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
@@ -84,9 +86,11 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World) ms →
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt
         ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
-          obj.redsSites) (EventFinal model.abi) n t u ∧
-        X86Exit obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text) obj.redsSites
+      ∃ n u, Lane (X86Edge (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi
+          model.runtime (x86RedsBackend (Image.ofProgram final).text) obj.redsSites)
+          (EventFinal model.abi) n t u ∧
+        X86Exit (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi model.runtime
+          (x86RedsBackend (Image.ofProgram final).text) obj.redsSites
           Sim.F0.AbiWitness.abiReal
           (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
@@ -120,14 +124,27 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
         model.runtime s0) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
-      st (Image.ofProgram final) obj bootRet literals :=
-  nativeMachEvConcl_x86_of (funs := funs)
+      st (Image.ofProgram final) obj bootRet literals := by
+  have progOf := ProgOfImageX86.instX86_progOfImage (W := World) (bootRet := bootRet)
+    (literals := literals) ht (certified_layout_same _ _ _ _ hv) hsmaps
+    hatoms hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
+    (ExportsX86Cert.xentries_of_certified hv) hP hW rfl
+  obtain ⟨⟨pad, hpad⟩, -, -, -, extra, hrel, hextra, -, -⟩ := agrees
+  have hcode : (Image.ofProgram final).text.length ≤ obj.text.length := by rw [hpad]; simp
+  have hlen : ((Image.ofProgram final).text ++ pad).length ≤ 2 ^ 64 := by
+    rw [← hpad]; exact Nat.le_trans boots.2 (Nat.le_of_lt bootRet.isLt)
+  have th := thunks _ _ progOf
+  rw [hpad, hrel] at th
+  have inner := nativeMachEvConcl_x86_of (funs := funs) (code := (Image.ofProgram final).text)
+    (relocs := (Image.ofProgram final).relocs) (qtext := obj.text)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
-    rfl rfl boots (codeQuietX86_of marks.quiet) D P F
-    (thunks _ _ (ProgOfImageX86.instX86_progOfImage ht (certified_layout_same _ _ _ _ hv) hsmaps hatoms
-      hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
-      (ExportsX86Cert.xentries_of_certified hv) hP hW rfl)) (fun _ _ _ _ h => h.2.1) leaSym
-    (returnLandingX86_of marks.landing rfl) landOk noSite exports limit16
-    (fun _ core => x86BootState_bins core) ahead
+    rfl rfl boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
+    (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode) landOk
+    noSite exports limit16 (fun _ core => x86BootState_bins core) ahead
+  rw [hpad] at inner
+  have outer := PrefixX86.nativeMachEvConcl_prefix (relocs := (Image.ofProgram final).relocs)
+    hextra inner
+  rw [← hpad, ← hrel] at outer
+  exact outer
 
 end BeamcProofs.Top.General

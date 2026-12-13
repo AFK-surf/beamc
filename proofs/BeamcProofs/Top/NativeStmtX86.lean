@@ -39,7 +39,7 @@ structure X86Owed (World : Type) (obj : Image)
   -- named: the engine's inputs at the instance
   D : FrameDepth (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog dep
   P : PinnedSafe pinnedX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-  F : X86OpFacts obj.text obj.relocs obj.redsSites Sim.F0.AbiWitness.abiReal
+  F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
       reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym
   leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
@@ -54,9 +54,11 @@ structure X86Owed (World : Type) (obj : Image)
         ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World) ms →
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt
         ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
-          obj.redsSites) (EventFinal model.abi) n t u ∧
-        X86Exit obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text) obj.redsSites
+      ∃ n u, Lane (X86Edge (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi
+          model.runtime (x86RedsBackend (Image.ofProgram final).text) obj.redsSites)
+          (EventFinal model.abi) n t u ∧
+        X86Exit (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi model.runtime
+          (x86RedsBackend (Image.ofProgram final).text) obj.redsSites
           Sim.F0.AbiWitness.abiReal
           (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)

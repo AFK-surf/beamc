@@ -1,5 +1,7 @@
 import BeamcProofs.Top.NativeMachEv
 import BeamcProofs.Top.NativeBootX86
+import BeamcProofs.Top.NativePrefixX86
+import BeamcProofs.Sim.MachToIsa.X86RelatedStarts
 
 /-!
 # `Stmt.nativeMachEv` on x86-64 from the engine's inputs (owner K2)
@@ -51,7 +53,11 @@ theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : Mem} {ipr
   world := core.world
   mailbox := x86BootState_mailbox core lits
 
-/-- **The x86-64 conclusion from the engine's inputs.** -/
+/-- **The x86-64 conclusion from the engine's inputs**, on the machine over `code` / `relocs` (the
+validated image's text), with the pad transfer's invariant (`PrefixX86.Good`) at the length of
+`qtext`, the text `CodeQuiet` is stated over (the object's): every related state stands at an
+instruction of `code`, an external branch, a reduction site whose two instructions are in `code`,
+or past `qtext` (`x86_related_starts`). -/
 theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U8} {relocs : List Reloc}
     {model : NativeModel (x86LTSR code relocs).St World} {st : Stages} {img : Image}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem} {i : MachEvInst}
@@ -64,7 +70,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
         BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
       obj.text.length)
     -- the engine's inputs on the instance
-    (quiet : CodeQuietX86 code model.abi)
+    {qtext : List Std.U8} (hq : CodeQuietX86 qtext model.abi) (hcode : code.length ≤ qtext.length)
     (D : FrameDepth i.prog dep) (P : PinnedSafe pinnedX86 i.prog)
     (F : X86OpFacts code relocs obj.redsSites i.abi i.prog bootRet.toNat mask
       (i.tbl World).thunkOf sym envOk symName xsym)
@@ -102,8 +108,9 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
         BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top))
     (ahead : ∀ call process s0, MachBoot i st call process s0 →
       X86Ahead i.abi i.prog (i.tbl World) model.runtime s0) :
-    NativeMachEvConcl (x86LTSR code relocs) (x86RedsBackend code) model .LinuxX86_64
+    PrefixX86.NativeMachEvConclX86In code relocs qtext.length model .LinuxX86_64
       st img obj bootRet literals := by
+  have quiet : CodeQuietX86 code model.abi := fun s hs => hq s (Nat.lt_of_lt_of_le hs hcode)
   have harch : i.arch = Arch.x86 := inst.arch
   have habi : i.abi = Sim.F0.AbiWitness.abiReal := inst.abi
   obtain ⟨iarch, iabi, iprog, ithunk, iunpack, iexport⟩ := i
@@ -112,7 +119,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
   let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
     (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
     (ret := bootRet.toNat) quiet (fun _ => rfl) D P F hthunk noExit leaSym land landOk noSite
-  refine ⟨_, inst, landingRet, lits, outer, ?_, ?_⟩
+  refine ⟨_, inst, landingRet, lits, outer, ?_, ?_, ?_⟩
   · -- boot
     intro call process native booted
     obtain ⟨entry, found, g1⟩ := boots.boot_isa booted
@@ -138,4 +145,12 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     · exact Or.inl ⟨out, v, e⟩
     · exact Or.inr (Or.inl h)
     · exact Or.inr (Or.inr h)
+  · -- the pad transfer's invariant
+    intro t m owed rel guarded
+    exact PrefixX86.good_of_related_starts hcode
+      (x86_related_starts (x86Cover (start := fun _ _ => true) (X86Inv _ iprog _ model.runtime)
+        (fun ha e => X86Inv.step ha e)
+        (x86RunningPlan quiet (fun _ => rfl) D P F hthunk noExit (x86Restart D) leaSym)
+        quiet land (fun hi => landOk hi.2) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
+        rel guarded)
 end BeamcProofs.Top.General
