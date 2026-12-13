@@ -505,4 +505,98 @@ theorem sort_inner {S : BitVec 64} {live out : alloc.vec.Vec (Std.U32 × Bool)} 
         · okc step; exact iv
     · okc step; exact iv
 
+theorem sumL_drop (l : List (Std.U32 × Bool)) (i : Nat) (hi : i < l.length) :
+    sumL ρ (l.drop i) = tv ρ l[i] + sumL ρ (l.drop (i + 1)) := by
+  unfold sumL
+  rw [List.drop_eq_getElem_cons hi, List.map_cons, List.sum_cons]
+
+/-- **The sort keeps the live sum**: `live` sums to the cancelled terms, without a cancelled slot. -/
+theorem sort_sound {terms live out : alloc.vec.Vec (Std.U32 × Bool)}
+    (h : ssa_sym.sym.Arena.rebuild_loop1 terms (alloc.vec.Vec.new (Std.U32 × Bool)) 0#usize = ok out) :
+    SortInv (ρ := ρ) (sumL ρ terms.val) out.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize) =>
+      sumL ρ x.1.val + sumL ρ (terms.val.drop x.2.val) = sumL ρ terms.val ∧
+        (∀ y ∈ x.1.val, y.1 ≠ ssa_sym.sym.NONE) ∧ x.2.val ≤ terms.val.length)
+    (fun r => SortInv (ρ := ρ) (sumL ρ terms.val) r.val) ?_ ?_ _ _
+    ⟨by simp [sumL], by simp, by simp⟩ h
+  · rintro ⟨lv, ii⟩ x' ⟨hs, hm, hle⟩ step
+    simp only at hs hm hle
+    unfold ssa_sym.sym.Arena.rebuild_loop1.body at step
+    try dsimp only at step
+    split at step
+    · rename_i hlt
+      have hlt' : ii.val < terms.val.length := by simpa using hlt
+      obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨h2b, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+      replace step : (if (i2 != ssa_sym.sym.NONE) = true then (do
+            let live1 ← alloc.vec.Vec.push lv (i2, b)
+            let live2 ← ssa_sym.sym.Arena.rebuild_loop1_loop0 live1 (alloc.vec.Vec.len lv)
+            let i3 ← ii + 1#usize
+            ok (cont (live2, i3)))
+          else (do
+            let i3 ← ii + 1#usize
+            ok (cont (lv, i3)))) = ok (cont x') := step
+      have hd := sumL_drop (ρ := ρ) terms.val ii.val hlt'
+      rw [← e2] at hd
+      split at step
+      · rename_i hne
+        have hne' : i2 ≠ ssa_sym.sym.NONE := by simpa using hne
+        obtain ⟨live1, hl1, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨live2, hl2, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+        have hi3v := BeamcProofs.Ssa.add1_ok _ _ hi3
+        have hl1' := push_ok _ _ _ hl1
+        have inv1 : SortInv (ρ := ρ) (sumL ρ live1.val) live1.val := by
+          refine ⟨rfl, fun y hy => ?_⟩
+          rw [hl1'] at hy
+          rcases List.mem_append.mp hy with m | m
+          · exact hm y m
+          · rw [List.mem_singleton.mp m]; exact hne'
+        have inv2 := sort_inner inv1 (by rw [hl1']; simp) hl2
+        obtain ⟨s2, m2⟩ := inv2
+        refine ⟨?_, m2, by simp only; omega⟩
+        simp only
+        rw [s2, hl1', sumL_append, hi3v, ← hs, hd]
+        simp [sumL, tv, hne']
+        abel
+      · rename_i hn
+        have hn' : i2 = ssa_sym.sym.NONE := UScalar.eq_of_val_eq (by simpa using hn)
+        obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+        have hi3v := BeamcProofs.Ssa.add1_ok _ _ hi3
+        refine ⟨?_, hm, by simp only; omega⟩
+        simp only
+        rw [hi3v, ← hs, hd, hn', tv_none]
+        abel
+    · okc step
+  · rintro ⟨lv, ii⟩ r ⟨hs, hm, hle⟩ step
+    simp only at hs hm hle
+    unfold ssa_sym.sym.Arena.rebuild_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨i2, b⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      replace step : (if (i2 != ssa_sym.sym.NONE) = true then (do
+            let live1 ← alloc.vec.Vec.push lv (i2, b)
+            let live2 ← ssa_sym.sym.Arena.rebuild_loop1_loop0 live1 (alloc.vec.Vec.len lv)
+            let i3 ← ii + 1#usize
+            ok (cont (live2, i3)))
+          else (do
+            let i3 ← ii + 1#usize
+            ok (cont (lv, i3)))) = ok (done r) := step
+      split at step
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+    · rename_i hge
+      okc step
+      have : terms.val.length ≤ ii.val := by simpa using hge
+      rw [List.drop_eq_nil_of_le this] at hs
+      exact ⟨by simpa [sumL] using hs, hm⟩
+
 end BeamcProofs.CertCheck.AddSound
