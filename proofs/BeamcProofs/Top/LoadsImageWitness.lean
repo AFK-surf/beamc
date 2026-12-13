@@ -13,7 +13,8 @@ area for which every field of `NativeModel.LoadsImage objF0 …` holds at once, 
   `ctx` at `ctxBase`, an empty young block at `youngBase`, the process stack
   `[stackBase, stackEnd)` with the boot frame's return word `bootRetNat` at `rsp`, the arguments
   in `ctx.x_regs` / `x_extra`;
-* `marks`: nothing is marked inside the text, nothing fail-stops, and at the landing `bootRetNat`
+* `marks`: nothing is marked inside the text, the instance fail-stops only at the thunk entries
+  (the targets of `objF0`'s relocations), and at the landing `bootRetNat`
   the ABI reports the value (exception) the return register (`ctx`) represents in every ghost heap
   that `GhostSub` relates to the native state. That value is unique by `GhostSub.bins`: two ghost
   heaps read their stable words and their refc payloads from the same native memory;
@@ -368,7 +369,9 @@ def landingExit (s : X86St) (e : Exception) : Prop :=
           e.cls = cls ∧ e.reason = reason) ∨
       (ctxWord abiReal ms .excClass = 0 ∧ e = exitOf landingNormal))
 
-/-- The ABI: the landing's return and exit, nothing else. -/
+/-- The ABI: the landing's return and exit, and a fail-stop at every thunk entry (the target of a
+relocated branch of `objF0`), nothing else. The fail-stop at the thunk entries makes the runtime's
+clause `THUNK-RETURN` hold (its liveness conjunct): this model does not run the runtime. -/
 def abiF0 : EventABI X86St Unit where
   definingModule _ := 0
   bifAt _ := none
@@ -377,7 +380,7 @@ def abiF0 : EventABI X86St Unit where
   exitAt := landingExit
   returnAt := landingReturn
   otherEvent _ _ _ _ _ := False
-  failStopAt _ := False
+  failStopAt s := ∃ off sym, s.pc = externPc off ∧ RelocAtX86 objF0.relocs off sym
 
 /-- The runtime: the F0 table names `erlang`, `try_clause`, `all` (25, 27, 28); beamrt interns
 `load_nif`, `EXIT`, `infinity`, `timeout_value`, `badfield`, `novalue` after its 35 atoms. -/
@@ -418,10 +421,16 @@ theorem codeQuiet_f0 : CodeQuiet x86View abiF0 objF0.text.length := by
     have := text_below_landing
     change s.pc < _ at lt
     omega
-  exact ⟨rfl, fun _ _ h => h, fun _ _ _ _ h => h, fun _ h => ne h.1, fun _ h => ne h.1, fun h => h⟩
+  refine ⟨rfl, fun _ _ h => h, fun _ _ _ _ h => h, fun _ h => ne h.1, fun _ h => ne h.1, ?_⟩
+  rintro ⟨off, _, hpc, _⟩
+  change s.pc < _ at lt
+  have : objF0.text.length < bootRetNat := text_below_landing
+  unfold externPc at hpc
+  unfold bootRetNat at this
+  omega
 
-theorem failStopScope_f0 (reloc : Nat → String → Prop) : FailStopScope x86View abiF0 reloc :=
-  fun _ h => h.elim
+theorem failStopScope_f0 : FailStopScope x86View abiF0 (RelocAtX86 objF0.relocs) :=
+  fun _ h => h
 
 theorem coherent_f0 (boot : Image → BeamcProofs.Opt.FullPassSound.ExportedCall → Process Unit →
     EventState X86St Unit → Prop) :
@@ -437,7 +446,14 @@ theorem returnLanding_f0 :
     rw [bootRetBV_toNat] at h
     unfold externPc bootRetNat at h
     omega
-  quiet _ _ := ⟨rfl, fun _ _ h => h, fun _ _ _ _ h => h, fun h => h⟩
+  quiet s hpc := by
+    refine ⟨rfl, fun _ _ h => h, fun _ _ _ _ h => h, ?_⟩
+    rintro ⟨off, _, h, _⟩
+    rw [bootRetBV_toNat] at hpc
+    change s.pc = bootRetNat at hpc
+    rw [hpc] at h
+    unfold externPc bootRetNat at h
+    omega
   done := by
     intro s hpc
     rw [bootRetBV_toNat] at hpc
@@ -531,7 +547,7 @@ def modelF0 : NativeModel X86St Unit := ⟨abiF0, runtimeF0, linkF0, exportBootF
 theorem marks_f0 :
     modelF0.MarksRuntime x86View (RelocAtX86 objF0.relocs) .x86 abiReal noLiterals
       objF0.text.length bootRetBV.toNat :=
-  ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0 _⟩
+  ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0⟩
 
 /-- **D4: `LoadsImage` holds on the real F0 object (x86-64).** -/
 theorem loadsImage_f0_x86 :
