@@ -249,7 +249,9 @@ def Stmt.bootExported : Prop :=
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image) (pc : isa.St → Nat),
     ∀ (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) (booting : model.Boots pc),
+    (agrees : DriverAgrees obj img) (booting : model.Boots pc)
+    (names : model.link.names = st.core.atom_table.val)
+    (bifTable : Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN model.link model.link.names),
     ∀ source, SourceProgramOf model.link st.beam source →
       ∀ call process native, model.boot obj call process native →
         ∃ start, SourceBoot source call process start
@@ -260,7 +262,9 @@ def Stmt.exportsEntered : Prop :=
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image),
     ∀ (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img),
+    (agrees : DriverAgrees obj img)
+    (names : model.link.names = st.core.atom_table.val)
+    (bifTable : Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN model.link model.link.names),
     ∀ source, SourceProgramOf model.link st.beam source →
       ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
         ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry
@@ -494,19 +498,22 @@ theorem sourceProjects_general (_G : GeneralObligations) (run : CertifiedRun pro
 
 /-- `BOOT-EXPORT` (A, loader model; D for the source side). -/
 theorem bootExported_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.Boots pc) :
+    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.Boots pc)
+    (names : model.link.names = st.core.atom_table.val)
+    (bifTable : Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN model.link model.link.names) :
     ∀ source, SourceProgramOf model.link st.beam source →
       ∀ call process native, model.boot obj call process native →
         ∃ start, SourceBoot source call process start :=
-  G.bootExported World isa model prod raw target witness st img obj pc run agrees booting
+  G.bootExported World isa model prod raw target witness st img obj pc run agrees booting names bifTable
 
 /-- `BOOT-ENTRY` (E1 with E: the encoder's export table is complete). -/
 theorem exportsEntered_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) :
+    (agrees : DriverAgrees obj img) (names : model.link.names = st.core.atom_table.val)
+    (bifTable : Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN model.link model.link.names) :
     ∀ source, SourceProgramOf model.link st.beam source →
       ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
         ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry :=
-  G.exportsEntered World isa model prod raw target witness st img obj run agrees
+  G.exportsEntered World isa model prod raw target witness st img obj run agrees names bifTable
 
 /-- `OPT-ENTRY` (A loader model + D lifter entries), with the linked entry state of each booted
 call ([W] `linkedStart`): a booted call is a valid exported call of the lifter output, linked at its
@@ -905,8 +912,8 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
   exact ⟨{
     literalsTotal := literalsTotal_general G run names
     sourceProjects := sourceProjects_general G run names
-    bootExported := bootExported_general G run agrees booting
-    exportsEntered := exportsEntered_general G run agrees
+    bootExported := bootExported_general G run agrees booting names env.bifTable
+    exportsEntered := exportsEntered_general G run agrees names env.bifTable
     lifted := lifted
     liftLinks := liftLinks
     linkedStart := linkedStart
