@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativeCallFieldX86
 import BeamcProofs.Top.NativeAheadInstX86
 import BeamcProofs.Top.NativeSitePlainX86
 import BeamcProofs.Top.NativePlainInstX86
@@ -21,12 +22,10 @@ import BeamcProofs.Top.NativeGrowZoneInstX86
 /-!
 # `Stmt.nativeMachEv`, x86-64 half, from a certified run (owner K2)
 
-`nativeMachEv_x86_of_owed`: the x86-64 conjunct of `Stmt.nativeMachEv` for every `CertifiedRun`,
-given what is still owed at the validated encoding the run's `finish_checked` read (`X86Owed`).
-Every field of `X86Owed` is a named input of `nativeMachEvConcl_x86_certified` with its owner
-there; the run, the object agreement, the boot, the marks and THUNK-RETURN are the statement's
-own premises. As the owed fields are discharged they leave `X86Owed`; when it is empty this is
-the conjunct.
+`nativeMachEv_x86`: the x86-64 conjunct of `Stmt.nativeMachEv` for every `CertifiedRun`. Every
+input of `nativeMachEvConcl_x86_certified` is discharged at the encoding the run's `finish_checked`
+validated; the run, the object agreement, the boot, the marks, the runtime's atoms and BIF table
+and THUNK-RETURN are the statement's own (program-independent) premises.
 -/
 
 namespace BeamcProofs.Top.General
@@ -38,27 +37,8 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered
 open BeamcProofs.Top
 
-/-- **What the x86-64 conjunct still owes** at a certified run's validated encoding `out` / `w`
-(step addresses `steps`, safepoint returns `rets`) and finished program `final`. -/
-structure X86Owed (World : Type) (obj : Image)
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (st : Stages)
-    (final out : encode.CompiledProgram) (w : encode.EncodeWitness)
-    (steps : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
-    (bootRet : BitVec 64)
-    (literals : Mem) (dep : Nat → Nat → Bool) : Prop where
-  -- named: the engine's inputs at the instance
-  -- `x86OpFacts_instX86`'s inputs not given by the strict check (`hreg` / `hfreg` / `hpreg` / `hmask` / `hfr`
-  -- are, `CertBridgeFits`)
-  -- named: no relocation on a direct call's / tail jump's rel32 to a function (Front B, 20:00)
-  callField : ∀ f k op,
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some op → Sim.VerifyLocalX86.FuncSite op →
-      (Sim.VerifyLocalX86.funcSiteCallee op).val < (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs.length →
-      ∀ q < 4, Sim.VerifyLocalX86.NoRelocAt out.relocs.val
-        (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k + 1 + q)
-
-/-- **The x86-64 conjunct of `Stmt.nativeMachEv` from a certified run**, given `X86Owed` at the
-encoding its `finish_checked` validated. -/
-theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
+/-- **The x86-64 conjunct of `Stmt.nativeMachEv` from a certified run.** -/
+theorem nativeMachEv_x86 {World : Type} {obj : Image}
     {model : NativeModel (x86LTSR obj.text obj.relocs).St World} {prod : Production}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages}
     {img : Image} {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
@@ -74,13 +54,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
-        (objRows Arch.x86 obj))
-    (owed : ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
-      img = Image.ofProgram final → final.funcs = out.funcs →
-      encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)) →
-      ∀ dep,
-        FrameDepth (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog dep →
-        X86Owed World obj model st final out w steps rets bootRet literals dep) :
+        (objRows Arch.x86 obj)) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl⟩ := run
@@ -96,12 +70,10 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   obtain ⟨out, w, sites, steps, rets, hv, -, htext, hrelocs, hfun, hsyms, hreds, -, -, hsmaps, hatoms, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin
   simp only [ite_true] at hv
-  have owedAt := owed final out w sites steps rets rfl hfun hv
   obtain ⟨dep, D⟩ := frameDepth_of_strict_funcs hstrict
     (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
   have P := pinnedSafe_of_strict_funcs hstrict
     (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
-  have o := owedAt dep D
   have etext : (Image.ofProgram final).text = out.text.val := by
     simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
   have erelocs : (Image.ofProgram final).relocs = out.relocs.val := by
@@ -149,7 +121,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   have hSP := SitePlainX86.sitePlain_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
     (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict) hdj.2
-    o.callField
+    (CallFieldX86.callField_of_certified ht hv rfl (fun g k => instX86_opAddr_enc g k))
   have hcT := costsThunk_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
@@ -200,5 +172,32 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit (fun e => e.limitLo)
     (ahead_instX86 cs hv agrees hatoms loads bifTable)
+
+/-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
+theorem stmt_nativeMachEv_x86 :
+    ∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+      (prod : Production) (raw : List (Slice Std.U8))
+      (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+    CertifiedRun prod raw .LinuxX86_64 witness st img → DriverAgrees obj img → model.Coherent →
+    model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s =>
+        BootEntered.BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
+      obj.text.length →
+    model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
+      literals obj.text.length bootRet.toNat →
+    -- the runtime's atoms are the object's (`LoadsImage.loads`, META-LOAD) and its BIF table agrees
+    -- with the compiler's BIF-first reading on them (`R-RT-BIFTABLE`, `LoadsImage.bifTable`)
+    model.link.names = obj.atoms →
+    Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names →
+    -- THUNK-RETURN (META-RT): for every program the object describes (`ProgOfImage`)
+    (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
+      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+        obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
+    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+      st img obj bootRet literals := by
+  intro World obj model prod raw witness st img funs bootRet literals run agrees _coherent boots marks
+    loads bifTable thunks
+  exact nativeMachEv_x86 run agrees boots marks loads bifTable thunks
 
 end BeamcProofs.Top.General
