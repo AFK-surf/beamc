@@ -1015,12 +1015,14 @@ theorem walk_chunk_cursor {prog : mach.PhysMachProgram} {out : encode.CompiledPr
         RunX86 prog out wit.prims pre (alloc.vec.Vec.deref wit.steps) fi (Ws fi.val) (Cs fi.val) ∧
         lbs.val[fi.val]? = some (Cs fi.val 0).label_base) ∧
       (0 < n.val → (Ws 0 0).pend.branches.val = []) ∧
+      (0 < n.val → (Ws 0 0).cov.val.length = out.text.val.length ∧
+        ∀ v, encode.verify.walk_bases out = ok (.Ok v) → (Ws 0 0).xret = v.1) ∧
       (∀ i, i + 1 < n.val → Ws (i + 1) 0 = Ws i (stepsLen wit.steps.val i)) ∧
       (∃ (wEnd w1 : encode.verify.Walk) (r : encode.verify.Entries),
         (0 < n.val → wEnd = Ws (n.val - 1) (stepsLen wit.steps.val (n.val - 1))) ∧
         (n.val = 0 → wEnd.pend.branches.val = []) ∧
         encode.verify.check_x86_entries prog out wit.prims wEnd 0#usize n = ok (.Ok r, w1) ∧
-        val.w.pend = w1.pend) ∧
+        val.w.pend = w1.pend ∧ val.w.cov = w1.cov ∧ val.w.xret = w1.xret) ∧
       (∀ e ∈ val.o.step_at.val,
         GoodCurX86 prog out wit.prims pre (alloc.vec.Vec.deref wit.steps) Cs 0 e) ∧
       ∀ (idx : Nat) (x : Std.U32), val.o.labels.val[idx]? = some x → x ≠ core.num.U32.MAX →
@@ -1040,12 +1042,19 @@ theorem walk_chunk_cursor {prog : mach.PhysMachProgram} {out : encode.CompiledPr
   vsplit
   vsplit
   obtain ⟨⟨lbs, sbs⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨r, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r, hwbs, h⟩ := (bind_eq_ok _ _ _).mp h
   cases r with
   | Err e => branch_err e
   | Ok vb =>
   branch_ok vb
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cov0, hcov0, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hcovl : cov0.val.length = out.text.val.length := by
+    have spec := alloc.vec.Vec.resize_spec core.clone.CloneU8 (alloc.vec.Vec.new Std.U8)
+      (alloc.vec.Vec.len out.text) 0#u8 rfl
+    rw [hcov0] at spec
+    have content : cov0.val = List.replicate (alloc.vec.Vec.len out.text).val 0#u8 := by
+      simpa [List.resize] using (WP.spec_ok cov0).mp spec
+    rw [content]; simp
   obtain ⟨i4, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨lab0, hlab0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -1090,9 +1099,19 @@ theorem walk_chunk_cursor {prog : mach.PhysMachProgram} {out : encode.CompiledPr
       have h0 := hW0 (by simpa using hn0)
       simp only [show (0#usize : Std.Usize).val = 0 by simp] at h0
       rw [h0]; rfl,
+    fun hn0 => by
+      have h0 := hW0 (by simpa using hn0)
+      simp only [show (0#usize : Std.Usize).val = 0 by simp] at h0
+      rw [h0]
+      refine ⟨hcovl, fun v hv => ?_⟩
+      rw [hwbs] at hv
+      have hv' := Result.ok_injective hv
+      simp only [core.result.Result.Ok.injEq] at hv'
+      subst hv'
+      rfl,
     fun i hi => hWc i (by simp) (by simpa using hi),
     ⟨_, w1, _, fun hn0 => by rw [hWe (by simpa using hn0)]; try simp,
-      fun hn0 => by rw [hWn (by simp; omega)]; rfl, hent, rfl⟩, ?_, ?_⟩
+      fun hn0 => by rw [hWn (by simp; omega)]; rfl, hent, rfl, rfl, rfl⟩, ?_, ?_⟩
   · intro e he
     rcases hnew e he with h1 | h1
     · simp [alloc.vec.Vec.new] at h1
@@ -1127,7 +1146,7 @@ theorem verify_encoded_layout_cursor {prog : mach.PhysMachProgram}
   unfold encode.verify.verify_encoded_layout at h
   obtain ⟨all, _, ⟨val, chunks, t, hwc, hch, hfin, hp⟩, hall⟩ :=
     layout_loop_ok prog out wit _ 0#usize _ rfl (by simp [alloc.vec.Vec.with_capacity]) h
-  obtain ⟨Ws, Cs, _lbs, _sbs, _, hruns, _, _, _, hgood, _⟩ := walk_chunk_cursor ht rfl hnar hwc
+  obtain ⟨Ws, Cs, _lbs, _sbs, _, hruns, _, _, _, _, hgood, _⟩ := walk_chunk_cursor ht rfl hnar hwc
   obtain ⟨sa, hsa, hsbf⟩ := finish_sbf
     (GoodCurX86 prog out wit.prims (alloc.vec.Vec.deref all) (alloc.vec.Vec.deref wit.steps) Cs 0)
     (by intro c hcm e he; rw [hch] at hcm; simp at hcm; subst hcm; exact hgood e he) hfin
@@ -1420,6 +1439,8 @@ theorem verify_encoded_layout_chunk {prog : mach.PhysMachProgram}
         RunX86 prog out wit.prims (alloc.vec.Vec.deref all) (alloc.vec.Vec.deref wit.steps) fi
           (Ws fi.val) (Cs fi.val)) ∧
       (0 < prog.functions.val.length → (Ws 0 0).pend.branches.val = []) ∧
+      (0 < prog.functions.val.length → (Ws 0 0).cov.val.length = out.text.val.length ∧
+        ∀ v, encode.verify.walk_bases out = ok (.Ok v) → (Ws 0 0).xret = v.1) ∧
       (∀ i, i + 1 < prog.functions.val.length → Ws (i + 1) 0 = Ws i (stepsLen wit.steps.val i)) ∧
       (∃ (wEnd w1 : encode.verify.Walk) (r : encode.verify.Entries),
         (0 < prog.functions.val.length →
@@ -1428,7 +1449,7 @@ theorem verify_encoded_layout_chunk {prog : mach.PhysMachProgram}
         (prog.functions.val.length = 0 → wEnd.pend.branches.val = []) ∧
         encode.verify.check_x86_entries prog out wit.prims wEnd 0#usize
           (alloc.vec.Vec.len prog.functions) = ok (.Ok r, w1) ∧
-        val.w.pend = w1.pend) ∧
+        val.w.pend = w1.pend ∧ val.w.cov = w1.cov ∧ val.w.xret = w1.xret) ∧
       ∀ (fi : Std.Usize) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
         (st : encode.verify.Step), wit.steps.val[fi.val]? = some v → v.val[j]? = some st →
         EncodeVerify.stepAddr addrs fi.val j = (Cs fi.val j).cur.val := by
@@ -1460,10 +1481,11 @@ theorem verify_encoded_layout_chunk {prog : mach.PhysMachProgram}
     have := Result.ok_injective hwc0
     simpa using this
   subst hv0
-  obtain ⟨Ws, Cs, lbs, sbs, -, hruns, hW0, hWc, hWe, hgood, -⟩ := walk_chunk_cursor ht rfl hnar hwc
+  obtain ⟨Ws, Cs, lbs, sbs, -, hruns, hW0, hWl, hWc, hWe, hgood, -⟩ := walk_chunk_cursor ht rfl hnar hwc
   have haddr : t0.2.2.2.1 = addrs := by
     simp only [Prod.mk.injEq] at hp; exact hp.2.1.symm
   refine ⟨Ws, Cs, fun fi hfi => (hruns fi (by simpa using hfi)).1, fun h0 => hW0 (by simpa using h0),
+    fun h0 => hWl (by simpa using h0),
     fun i hi => hWc i (by simpa using hi), ?_, addrs_of_good hch hfin haddr hgood⟩
   obtain ⟨wEnd, w1, r, h1, h2, h3, h4⟩ := hWe
   exact ⟨wEnd, w1, r, fun h0 => h1 (by simpa using h0), fun h0 => h2 (by simpa using h0), h3, h4⟩
@@ -1527,7 +1549,7 @@ theorem verify_encoded_layout_labels {prog : mach.PhysMachProgram}
     have := Result.ok_injective hwc0
     simpa using this
   subst hv0
-  obtain ⟨Ws, Cs, lbs, sbs, hwb', hruns, _, _, _, hgood, hlori⟩ := walk_chunk_cursor ht rfl hnar hwc
+  obtain ⟨Ws, Cs, lbs, sbs, hwb', hruns, _, _, _, _, hgood, hlori⟩ := walk_chunk_cursor ht rfl hnar hwc
   rw [hwb] at hwb'
   have hlbs := Result.ok_injective hwb'
   simp only [Prod.mk.injEq] at hlbs

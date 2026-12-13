@@ -258,6 +258,44 @@ theorem kb_claim_stub_relocs {prog out prims w t relocs zf res}
   · vbk_kfin (kb_claim_stub_relocs_loop hx)
   · vbk_bnd; vbk_kfin (kb_claim_stub_relocs_loop hx)
 
+theorem kb_cover_stub_code {prog out prims w t n relocs res}
+    (h : encode.verify.cover_stub_code prog out prims w t n relocs = ok res) :
+    res.pend.branches = w.pend.branches := by
+  unfold encode.verify.cover_stub_code encode.verify.cover_stub_code_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => x.1.pend.branches = w.pend.branches)
+    (fun r => r.pend.branches = w.pend.branches) ?_ ?_ _ _ rfl h
+  · rintro ⟨x, k⟩ ⟨x', k'⟩ hx hb
+    try dsimp only at *
+    change encode.verify.cover_stub_code_loop.body _ _ _ _ _ _ _ _ = _ at hb
+    unfold encode.verify.cover_stub_code_loop.body at hb
+    split at hb
+    swap
+    · simp at hb
+    simp only [lift, bind_ok] at hb
+    obtain ⟨b, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨x1, hx1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    obtain ⟨k1, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+    simp only [ok.injEq, cont.injEq, Prod.mk.injEq] at hb
+    obtain ⟨rfl, rfl⟩ := hb
+    split at hx1
+    · cases Result.ok_injective hx1; exact hx
+    · obtain ⟨_, _, hx1⟩ := (bind_eq_ok _ _ _).mp hx1
+      obtain ⟨⟨_, wc⟩, hc, hx1⟩ := (bind_eq_ok _ _ _).mp hx1
+      cases Result.ok_injective hx1
+      exact (kb_cover hc).trans hx
+  · rintro ⟨x, k⟩ y hx hb
+    try dsimp only at *
+    change encode.verify.cover_stub_code_loop.body _ _ _ _ _ _ _ _ = _ at hb
+    unfold encode.verify.cover_stub_code_loop.body at hb
+    split at hb
+    · simp only [lift, bind_ok] at hb
+      have h := hb
+      clear hb
+      repeat vbk_bnd
+      cases Result.ok_injective h
+    · simp only [ok.injEq, done.injEq] at hb
+      subst hb; exact hx
+
 theorem kb_check_x86_stub {prog out prims w t want relocs res}
     (h : encode.verify.check_x86_stub prog out prims w t want relocs = ok res) :
     res.2.pend.branches = w.pend.branches := by
@@ -275,8 +313,8 @@ theorem kb_check_x86_stub {prog out prims w t want relocs res}
     vbk_bnd
     vbk_spl
     · repeat vbk_bnd
-      vbk_kfin ((kb_claim_stub_relocs hy).trans (kb_cover hx))
-    · vbk_bnd; vbk_kfin ((kb_claim_stub_relocs hy).trans (kb_cover hx))
+      vbk_kfin ((kb_claim_stub_relocs hy).trans (kb_cover_stub_code hx))
+    · vbk_bnd; vbk_kfin ((kb_claim_stub_relocs hy).trans (kb_cover_stub_code hx))
   · vbk_efin
 
 theorem kb_field_func {prog out prims w fi pc field res}

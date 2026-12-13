@@ -149,8 +149,6 @@ theorem cb_loop2_bytes (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
     obtain ⟨i3, hi3, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨i5, hi5, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨ok2, hok2, hb⟩ := (bind_eq_ok _ _ _).mp hb
-    obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
-    obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨⟨_, _⟩, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨p1, hp1, hb⟩ := (bind_eq_ok _ _ _).mp hb
     have vi1 := uadd_val hi1
