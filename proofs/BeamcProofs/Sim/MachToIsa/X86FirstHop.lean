@@ -13,6 +13,7 @@ The two terminal blocks are proved here from the runtime model's premises (`Code
 exit (`RunningPlan`) come from the op at `ms`'s pc: the local ops (`MachEvLocal`), the reduction
 group, Front B's frame / ret / trap edges and the runtime-call edges.
 -/
+import BeamcProofs.Sim.MachEvLanding
 import BeamcProofs.Sim.MachToIsa.NativeLane
 import BeamcProofs.Sim.MachToIsa.F0EdgesX86
 import BeamcProofs.Sim.MachToIsa.X86Reds
@@ -49,10 +50,8 @@ def OffInMemX86 (prog : Prog) (s : State W) : Prop :=
 
 /-- **A returned `MachEv` state's result is representable in its own view** (WIP local form of the
 `MachEv.Guard` conjunct `LandingVal`; owner V2, second hop). -/
-def LandingValX86 (mabi : MachEv.Abi) (prog : Prog) (s : State W) : Prop :=
-  ∀ w, s.outcome = .returned w → s.proc.pendingExit = none →
-    (w ≠ theNonValue → ∃ v, FullRepr (heapView Arch.x86 prog s) w v) ∧
-    (w = theNonValue → ctxWord mabi s .excClass ≠ 0 → ∃ e, ExcOf Arch.x86 mabi prog s e)
+abbrev LandingValX86 (mabi : MachEv.Abi) (prog : Prog) (s : State W) : Prop :=
+  LandingVal Arch.x86 mabi prog s
 
 /-- **The ghost view is a sub-view of the native memory** (B4 local form of V5's `GhostSub`, Q2 r3):
 every stable word the `MachEv` state's view reads is the native memory's word. -/
@@ -91,13 +90,13 @@ structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (mabi :
   nonValue : ∀ (s : X86St) value, abi.returnAt s value → s.r 0 ≠ theNonValue
   /-- Used by `finished`: a value `rax` represents in a sub-view is the returned one. -/
   repr : ∀ (ms : State W) (s : X86St) value, abi.returnAt s value → GhostSubX86 prog ms s →
-    s.mem = ms.m.mem → s.r 15 = ms.proc.ctxAddr → ms.outcome = .returned (s.r 0) →
+    MachEv.BinsInMem ms → s.mem = ms.m.mem → s.r 15 = ms.proc.ctxAddr → ms.outcome = .returned (s.r 0) →
     ∀ value', FullRepr (heapView Arch.x86 prog ms) (s.r 0) value' → value' = value
   /-- Used by `finished`: an exit at the landing of a sub-view state that returned `rax` with no
   pending exit is `THE_NON_VALUE`'s: the recorded exception (class word not `0`) or
   `exit(normal)`. -/
   exitSound : ∀ (ms : State W) (s : X86St) e, abi.exitAt s e → GhostSubX86 prog ms s →
-    s.mem = ms.m.mem → s.r 15 = ms.proc.ctxAddr →
+    MachEv.BinsInMem ms → s.mem = ms.m.mem → s.r 15 = ms.proc.ctxAddr →
     ms.outcome = .returned (s.r 0) → ms.proc.pendingExit = none →
     s.r 0 = theNonValue ∧
       ((ctxWord mabi ms .excClass ≠ 0 ∧ ∀ e', ExcOf Arch.x86 mabi prog ms e' → e'.strip = e.strip) ∨
@@ -311,7 +310,7 @@ variable {code relocs abi runtime reds costs mabi prog tbl ret dep start}
 function's return, with the value `rax` represents. -/
 theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : ∀ s, reds.pc s = s.pc)
     (noSite : costs ret = none) {t : EventState X86St W} {ms : State W} {w : BitVec 64}
-    (off : OffInMemX86 prog ms) (lval : LandingValX86 mabi prog ms)
+    (off : OffInMemX86 prog ms) (lval : LandingValX86 mabi prog ms) (bins : MachEv.BinsInMem ms)
     (returned : ms.outcome = .returned w) (pending : ms.proc.pendingExit = none)
     (atRet : t.cpu.pc = ret) (rax : t.cpu.r 0 = w) (mem : t.cpu.mem = ms.m.mem)
     (ctx : t.cpu.r 15 = ms.proc.ctxAddr) :
@@ -331,7 +330,7 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
   · cases ended with
     | @exited e at_ =>
       obtain ⟨nv, uncaught | normal⟩ :=
-        land.exitSound ms cpu e at_ (ghostSub_of off mem) mem ctx (by rw [rax]; exact returned) pending
+        land.exitSound ms cpu e at_ (ghostSub_of off mem) bins mem ctx (by rw [rax]; exact returned) pending
       · obtain ⟨e', exc'⟩ := (lval w returned pending).2 (by rw [← rax, nv]) uncaught.1
         have he := uncaught.2 e' exc'
         exact ⟨0, [], ms, [.evExit e], .nil ms,
@@ -345,7 +344,7 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
     | @returned value at_ =>
       have nv : w ≠ theNonValue := by rw [← rax]; exact land.nonValue cpu value at_
       obtain ⟨v', r'⟩ := (lval w returned pending).1 nv
-      obtain rfl := land.repr ms cpu value at_ (ghostSub_of off mem) mem ctx (by rw [rax]; exact returned) v' (by rw [rax]; exact r')
+      obtain rfl := land.repr ms cpu value at_ (ghostSub_of off mem) bins mem ctx (by rw [rax]; exact returned) v' (by rw [rax]; exact r')
       exact ⟨0, [], ms, [.evReturn v'], .nil ms, BeamcProofs.Top.EndsUpTo.exact (MachEv.Ends.returned returned pending r'), rfl⟩
   · rcases land.done cpu atRet with ⟨value, returns⟩ | ⟨e, exits⟩
     · exact ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns⟩
@@ -723,12 +722,18 @@ variable (code relocs abi runtime reds costs mabi prog tbl ret dep start) in
 /-- What the running blocks must supply: from a running, related, guarded `MachEv` state, a lane
 and an exit. -/
 def RunningPlan (inv : State W → Prop) : Prop :=
-  ∀ {t : EventState X86St W} {ms : State W}, ms.outcome = .running →
+  ∀ ⦃t : EventState X86St W⦄ ⦃ms : State W⦄, ms.outcome = .running →
     ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
     TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
     t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u
+
+theorem RunningPlan.mono {inv inv' : State W → Prop} (h : ∀ {ms}, inv' ms → inv ms)
+    (p : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv) :
+    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv' :=
+  fun _ _ running pending rel top facts starts hw hinv guarded =>
+    p running pending rel top facts starts hw (h hinv) guarded
 
 /-- **The blocks of the first hop cover the code**, given the running blocks' plans. The block
 starts also keep `inv`, an invariant of the `MachEv` states closed under `MachEvStep` (for F0: the
@@ -738,26 +743,25 @@ def x86Cover (inv : State W → Prop)
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
-    (landOk : ∀ {ms : State W}, Guard Arch.x86 mabi prog tbl ms →
-      OffInMemX86 prog ms ∧ LandingValX86 mabi prog ms)
+    (landOk : ∀ {ms : State W}, inv ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (fun ms => ms.outcome = .fault) (Guard Arch.x86 mabi prog tbl) where
+      (fun ms => ms.outcome = .fault) (GuardL Arch.x86 mabi prog tbl) where
   Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
     rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem, ctx⟩ | ⟨faulted, ud2⟩ |
       ⟨outcome, pending, top, facts, starts, hw, hi, y, zone, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
-      obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded
+      obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded.1
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
-        (returned_exit land pcOf noSite (landOk guarded).1 (landOk guarded).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+        (returned_exit land pcOf noSite (landOk hinv).1 guarded.2 (landOk hinv).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite faulted ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · obtain ⟨x, world⟩ := t
       obtain ⟨n, u, lane, exit⟩ := running (t := ⟨y, world⟩) outcome pending related top facts starts
-        hw hinv guarded
+        hw hinv guarded.1
       have exit' := exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv
       rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨k, u', qrun, qu, last⟩
       · simp only at h; subst h
@@ -772,13 +776,12 @@ noncomputable def x86FirstHop (inv : State W → Prop)
     (closed : ∀ {a tr b}, inv a → MachEvStep Arch.x86 mabi prog tbl runtime a tr b → inv b)
     (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
-    (landOk : ∀ {ms : State W}, Guard Arch.x86 mabi prog tbl ms →
-      OffInMemX86 prog ms ∧ LandingValX86 mabi prog ms)
+    (landOk : ∀ {ms : State W}, inv ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (Guard Arch.x86 mabi prog tbl) :=
+      (GuardL Arch.x86 mabi prog tbl) :=
   (x86Cover inv closed running quiet land landOk
     pcOf noSite trapNoSite).sim
 

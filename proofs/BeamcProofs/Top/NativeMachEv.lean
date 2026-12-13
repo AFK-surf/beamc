@@ -1,4 +1,5 @@
 import BeamcProofs.Top.General
+import BeamcProofs.Sim.MachEvLanding
 import BeamcProofs.Top.MachEvInst
 import BeamcProofs.Top.MarksRuntime
 import BeamcProofs.Top.Boot
@@ -67,7 +68,7 @@ abbrev NativeHop {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St
   RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
     (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
     (EndsUpTo (Ends i.arch i.abi i.prog (i.tbl World)))
-    (Guard i.arch i.abi i.prog (i.tbl World))
+    (GuardL i.arch i.abi i.prog (i.tbl World))
 
 /-- **The conclusion** for one run: an instance of the run with the boot landing `bootRet`, and
 a simulation in it with the boot and local-progress clauses. -/
@@ -82,7 +83,7 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
     -- local progress
     (∀ {t m owed}, outer.related t m owed →
-      Guard i.arch i.abi i.prog (i.tbl World) m →
+      GuardL i.arch i.abi i.prog (i.tbl World) m →
       -- no `fault` ahead (F0's `NoFaultAhead`)
       (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
         m'.outcome ≠ .fault) →

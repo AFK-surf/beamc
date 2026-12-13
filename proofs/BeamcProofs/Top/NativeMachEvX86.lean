@@ -41,10 +41,12 @@ theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : Mem} {ipr
     (landing : iprog.entryRet = x.mem.read64 (x.r Arch.x86.spReg))
     (lits : iprog.literals = literals)
     (hmf : machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g)
-    (hpar : iprog.nparams g = call.args.length) (hfit : call.args.length ≤ Arch.x86.cArgs.length) :
+    (hpar : iprog.nparams g = call.args.length) (hfit : call.args.length ≤ Arch.x86.cArgs.length)
+    (bins : BinsInMem (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top) ∧
+      BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top)) :
     MachBoot ⟨Arch.x86, Sim.F0.AbiWitness.abiReal, iprog, ithunk, iunpack, iexport⟩ st call process
       (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top) where
-  init := ⟨g, hmf, x86BootState_init core limit16 landing lits⟩
+  init := ⟨g, hmf, x86BootState_init core limit16 landing lits bins⟩
   argsRepr := x86BootState_args core lits hpar.symm (by rw [hpar]; exact hfit) (by decide)
   world := core.world
   mailbox := x86BootState_mailbox core lits
@@ -78,8 +80,8 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image}
         X86Exit obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text) obj.redsSites
           i.abi i.prog (i.tbl World) bootRet.toNat dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 obj.text model.abi i.abi i.prog bootRet.toNat)
-    (landOk : ∀ {ms : MachEv.State World}, Guard Arch.x86 i.abi i.prog (i.tbl World) ms →
-      OffInMemX86 i.prog ms ∧ LandingValX86 i.abi i.prog ms)
+    (landOk : ∀ {ms : MachEv.State World}, ReachX86 i.abi i.prog (i.tbl World) model.runtime ms →
+      OffInMemX86 i.prog ms ∧ MachEv.BinsInMem ms)
     (noSite : obj.redsSites bootRet.toNat = none)
     -- the exports and the boot
     (exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
@@ -91,6 +93,13 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image}
       lo.toNat + Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
         (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
           lo top) .stackLimit).toNat)
+    -- the boot's off-heap binaries (G1 `binsMem` / `binsSep`, V5)
+    (bootBins : ∀ {x : X86St} {args : List FullVal} {process : Process World} {proc : Proc World}
+      {lo top : BitVec 64} (g : Nat),
+      BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
+        (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
+      BinsInMem (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top) ∧
+        BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top))
     (ahead : ∀ call process s0, MachBoot i st call process s0 →
       X86Ahead i.abi i.prog (i.tbl World) model.runtime s0) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
@@ -119,9 +128,9 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image}
       rw [landingRet, ← hret]; rfl
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
     · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) D P F hthunk noExit leaSym land landOk
-        noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world ?_
-      exact ahead call process _ (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit)
-    · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit
+        noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
+      exact ahead call process _ (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
+    · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
   · -- local progress
     intro t m owed rel guarded noFault _
     rcases x86FirstHopNative_live quiet (fun _ => rfl) D P F hthunk noExit leaSym land landOk noSite

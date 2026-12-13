@@ -80,7 +80,9 @@ theorem a64BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     (limit16 : lo.toNat + abi.stackGuard + 16 ≤
       (ctxWord abi (bootView (a64Regs x Arch.a64.heapReg) x.mem proc lo top) .stackLimit).toNat)
     (landing : prog.entryRet = x.x 30)
-    (lits : prog.literals = literals) :
+    (lits : prog.literals = literals)
+    (bins : BinsInMem (a64BootState abi prog g x proc lo top) ∧
+      BinsSeparated abi (a64BootState abi prog g x proc lo top)) :
     Init Arch.a64 abi prog g (a64BootState abi prog g x proc lo top) := by
   have sp : (a64BootState abi prog g x proc lo top).m.regs Arch.a64.spReg = a64Regs x Arch.a64.spReg :=
     a64BootState_reg abi prog g x proc lo top (by decide)
@@ -110,7 +112,7 @@ theorem a64BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     | none =>
       simp only [a64BootState, ho, Option.orElse_none] at hv
       exact core.literalsMem a v hv
-  · intro a ha
+  · refine ⟨fun a ha => ?_, bins.1, bins.2⟩
     rw [lits] at ha
     exact core.offSep a ha
 
@@ -210,10 +212,12 @@ theorem a64FirstHopNative_bootEntered
     (flagless : (prog.consts g).logicFlags = false ∧ (prog.consts g).shiftFlags = false)
     (entry : prog.funcAt a = some g) (atEntry : native.cpu.pc = a.toNat)
     (world : native.world = process.world)
+    (bins : BinsInMem (a64BootState mabi prog g native.cpu proc lo top) ∧
+      BinsSeparated mabi (a64BootState mabi prog g native.cpu proc lo top))
     (ahead : A64Ahead mabi prog tbl runtime (a64BootState mabi prog g native.cpu proc lo top)) :
     (a64FirstHopNative quiet pcOf D P F hthunk noExit growPlan leaSym land landOk
       noSite).related native (a64BootState mabi prog g native.cpu proc lo top) [] := by
-  have init := a64BootState_init (prog := prog) (g := g) core limit16 landing lits
+  have init := a64BootState_init (prog := prog) (g := g) core limit16 landing lits bins
   obtain ⟨top0, facts⟩ := a64Init_top init D
   have sep := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   refine a64FirstHopNative_boot quiet pcOf D P F hthunk noExit growPlan leaSym land landOk noSite

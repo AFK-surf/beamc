@@ -116,7 +116,7 @@ theorem frameEnter_heapLimitA64 {ms : State W} {frame : Nat} {saved : List Nat} 
   have hv : (BitVec.ofNat 64 frame).toNat = frame := Nat.mod_eq_of_lt hfr
   have hsp : (ms.m.regs 31 - BitVec.ofNat 64 frame).toNat = (ms.m.regs 31).toNat - frame := by
     rw [BitVec.toNat_sub_of_le (by rw [BitVec.le_def, hv]; omega), hv]
-  apply read64_congr
+  apply MachEv.read64_congr
   intro i hi
   apply out
   intro hlt

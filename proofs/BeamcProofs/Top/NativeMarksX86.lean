@@ -34,18 +34,24 @@ theorem returnLandingX86_of {code : List Aeneas.Std.U8} {abi : EventABI X86St W}
   done := fun s h => L.done s h
   nonValue := fun s v h => L.nonValue s v h
   repr := by
-    intro ms s value hret gsub mem ctx returned v' hv'
+    intro ms s value hret gsub bins mem ctx returned v' hv'
     have hv : heapView Arch.x86 prog ms = landingView Arch.x86 literals ms := by
       rw [heapView_eq_landingView, lits]
     have gs : GhostSub x86View Arch.x86 mabi literals ms s :=
-      ⟨mem, ctx.symm, fun a x h => gsub a x (by rw [hv]; exact h)⟩
+      ⟨mem, ctx.symm, fun a x h => gsub a x (by rw [hv]; exact h), fun rc bs h => by
+        obtain ⟨d, hd, hb⟩ := bins rc bs h
+        rw [← mem] at hd hb
+        exact ⟨d, hd, hb⟩⟩
     exact L.repr ms s value hret gs (s.r 0) returned rfl v' (by rw [← hv]; exact hv')
   exitSound := by
-    intro ms s e hexit gsub mem ctx returned pending
+    intro ms s e hexit gsub bins mem ctx returned pending
     have hv : heapView Arch.x86 prog ms = landingView Arch.x86 literals ms := by
       rw [heapView_eq_landingView, lits]
     have gs : GhostSub x86View Arch.x86 mabi literals ms s :=
-      ⟨mem, ctx.symm, fun a x h => gsub a x (by rw [hv]; exact h)⟩
+      ⟨mem, ctx.symm, fun a x h => gsub a x (by rw [hv]; exact h), fun rc bs h => by
+        obtain ⟨d, hd, hb⟩ := bins rc bs h
+        rw [← mem] at hd hb
+        exact ⟨d, hd, hb⟩⟩
     obtain ⟨nv, h⟩ := L.exitSound ms s e hexit gs returned pending
     refine ⟨nv, ?_⟩
     rcases h with ⟨hc, hh⟩ | ⟨hz, he⟩
