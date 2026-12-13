@@ -210,8 +210,10 @@ fn main() {
         } else {
             "reject:no-mach-function".to_string()
         };
+        let nw = beamc_bench::machcut::NARROW_WRITES.swap(0, std::sync::atomic::Ordering::Relaxed);
+        let mw = beamc_bench::machcut::MEM_WRITES.swap(0, std::sync::atomic::Ordering::Relaxed);
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             c.names[i],
             c.modules[i],
             c.module_info[i] as u8,
@@ -225,7 +227,9 @@ fn main() {
             } else {
                 feats
             },
-            cfc.replace(['\t', '\n'], " ")
+            cfc.replace(['\t', '\n'], " "),
+            mw,
+            nw
         );
     }
 }

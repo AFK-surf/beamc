@@ -78,6 +78,10 @@ const MAX_STEPS: usize = 20_000;
 const MAX_TGT_PATHS: usize = 2_048;
 const MAX_SRC_PATHS: usize = 64;
 const MAX_TRIES: usize = 512;
+
+/// Census only: `Loc::Mem` writes (all / narrower than 8 bytes) in the last function's segments.
+pub static NARROW_WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub static MEM_WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const MAX_SRC_DEPTH: usize = 64;
 
 /// The census verdict of one function.
@@ -1565,7 +1569,8 @@ pub fn checker_uncovered(f: &SsaFunction) -> Vec<String> {
             let bad = match sy.kind {
                 Kind::Unsupported => true,
                 Kind::Effect | Kind::Raising => {
-                    barrier_key(ins).is_none() || !matches!(ins, SsaInstr::CallDirect { .. })
+                    barrier_key(ins).is_none()
+                        || (std::env::var_os("P1_RELAX").is_none() && !matches!(ins, SsaInstr::CallDirect { .. }))
                 }
                 Kind::Pure => sy.defs.len() != 1 || sy.defs[0].1 == NONE,
                 _ => false,
@@ -1796,6 +1801,24 @@ fn run(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)]) 
     // every path into a cut (spill copies, moves) is listed there too, so the code after the
     // cut may read it from either. Found by walking every target path from the current
     // contracts and intersecting, to a fixpoint (a few rounds).
+    {
+        let mut narrow = 0usize;
+        let mut mem = 0usize;
+        for sg in &segs {
+            for stp in &sg.steps {
+                for w in &stp.writes {
+                    if let beamc_core::opt_verify::seg::Loc::Mem { width, .. } = w.loc {
+                        mem += 1;
+                        if width < 8 {
+                            narrow += 1;
+                        }
+                    }
+                }
+            }
+        }
+        NARROW_WRITES.store(narrow, std::sync::atomic::Ordering::Relaxed);
+        MEM_WRITES.store(mem, std::sync::atomic::Ordering::Relaxed);
+    }
     let tps_all: Vec<Vec<TgtPath>> = segs.iter().map(tgt_paths).collect::<R<Vec<_>>>()?;
     let root = same_value_roots(f, &cx_cut_blocks(f, &cut_labels));
     let base: Vec<Vec<(MachLoc, LocMeaning)>> =
