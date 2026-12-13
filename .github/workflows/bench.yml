@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "crates/**"
+      - "!crates/beamc-bench/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain*"
@@ -16,9 +17,11 @@ on:
       - "scripts/bench-*"
       - ".github/workflows/bench.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - "crates/**"
+      - "!crates/beamc-bench/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain*"
@@ -30,12 +33,13 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-bench-${{ github.ref }}
+  group: ci-bench-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   bench:
     name: Bench (${{ matrix.target }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -65,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
-          bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- crates Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo ':(glob)tests/fixtures/*.beam' scripts/ci-bench.py ':(glob)scripts/bench-*' .github/workflows/bench.yml)"
+          bench_sha="$(git log -1 --format=%H "${TARGET_REF}" -- crates ':(exclude)crates/beamc-bench' Cargo.toml Cargo.lock ':(glob)rust-toolchain*' .cargo ':(glob)tests/fixtures/*.beam' scripts/ci-bench.py ':(glob)scripts/bench-*' .github/workflows/bench.yml)"
           if [[ -z "${bench_sha}" ]]; then
             bench_sha="${TARGET_REF}"
           fi

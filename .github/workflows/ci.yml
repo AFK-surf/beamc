@@ -22,6 +22,7 @@ on:
       - '.cargo/**'
       - '.github/workflows/ci.yml'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'crates/**'
       - 'Cargo.toml'
@@ -39,7 +40,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
@@ -145,7 +146,7 @@ jobs:
   # Its own job and timeout: `check` already runs close to its time limit.
   verify-check:
     needs: check
-    if: needs.check.outputs.skip != 'true'
+    if: needs.check.outputs.skip != 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -174,6 +175,7 @@ jobs:
   # the AArch64 runs of the tests (`common::Aarch64Runner`) are native here, where on x86-64
   # they need qemu and show as `ignored` without it.
   check-aarch64:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
@@ -264,6 +266,7 @@ jobs:
           key: ${{ steps.check-cargo-cache.outputs.cache-primary-key }}
 
   wasm:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
