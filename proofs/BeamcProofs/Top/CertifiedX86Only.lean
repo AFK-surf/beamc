@@ -6,7 +6,7 @@ in a mode with the `CERTIFIED` bit and a target other than `LinuxX86_64` it retu
 `(Err ce, ends)` before reading any input or calling any end, so no run of the extracted
 orchestration at the certified mode is `Ok` there, whatever the ends (`Production.ends`, `ends0`).
 `compileProgram_certified_nonX86` is the statement `Stmt.certifiedX86Only` of `Top/General.lean`
-(field `GeneralObligations.certifiedX86Only`), through which the AArch64 half of the headline holds
+(`General.certifiedX86Only_all`), through which the AArch64 half of the headline holds
 vacuously until the AArch64 backend is proved (SCOPE `TARGET-X86-ONLY`).
 -/
 import BeamcProofs.Top.Orch

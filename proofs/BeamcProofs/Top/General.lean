@@ -33,6 +33,7 @@ import BeamcProofs.Top.EntriesRun
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 import BeamcProofs.Top.DecodeProj
 import BeamcProofs.Top.LiftHopF0Wired
+import BeamcProofs.Top.CertifiedX86Only
 
 namespace BeamcProofs.Top.General
 
@@ -402,6 +403,11 @@ def Stmt.certifiedX86Only : Prop :=
     (witness : BeamcCore.Opt.witness.ProgramWitness),
     target ≠ .LinuxX86_64 → prod.compileProgram certifiedMode raw target witness = none
 
+/-- **`CERT-X86-ONLY`, proved**: the extracted orchestration's target refusal
+(`Orch.compileProgram_certified_nonX86`). -/
+theorem certifiedX86Only_all : Stmt.certifiedX86Only :=
+  fun prod raw target witness h => Orch.compileProgram_certified_nonX86 prod raw target witness h
+
 /-- **The open stage interfaces** (workflow A's open premise): one field per stage a workflow owes,
 each a closed `Stmt.*` for every program. Every field is the general form of rows the scoreboard
 already counts; the owner and the date are in `workflow-a.md` and the row in `General.stages.tsv`
@@ -436,8 +442,6 @@ structure GeneralObligations : Prop where
   backendParts : Stmt.backendParts
   /-- `BACKEND-COMPOSE` (B, V2 with P1, B3, P2, RC). -/
   compose : Stmt.compose
-  /-- `CERT-X86-ONLY` (A with E: the extracted orchestration's target refusal). -/
-  certifiedX86Only : Stmt.certifiedX86Only
 
 /-- **`DECODE-PROJ` (D, F-B; `Top/DecodeProj.lean`)**, proved on the narrow build: the reference
 front end projects every program the certified build compiles (`check_narrow`'s
@@ -1045,7 +1049,7 @@ theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
     exfalso
     obtain ⟨img, compiled, -⟩ := fixed.driverChecked raw witness obj ran
     have ne : target.1 ≠ .LinuxX86_64 := by rcases target.2 with h | h <;> rw [h] <;> intro h' <;> cases h'
-    rw [G.certifiedX86Only prod _ _ witness ne] at compiled
+    rw [certifiedX86Only_all prod _ _ witness ne] at compiled
     cases compiled⟩
 
 end Headline
