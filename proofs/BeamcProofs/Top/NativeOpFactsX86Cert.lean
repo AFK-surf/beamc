@@ -67,9 +67,7 @@ theorem symOfId_eq {g : Std.U32} {S : String}
   have hex : ∃ S, abi_names.native_thunk.thunk_symbol g = .ok (some S) := ⟨S, h⟩
   unfold symOfId
   rw [dif_pos hex]
-  have := hex.choose_spec
-  rw [h] at this
-  exact (Option.some.inj (Result.ok_injective this)).symm
+  exact Option.some.inj (Result.ok_injective (hex.choose_spec.symm.trans h))
 
 theorem x86CalleeSym_rt {s : mach.RtSym} {sp g : Std.U32} {S : String}
     (hr : encode.thunk_calls.runtime_call s sp = .ok (.CallFunc g sp))
@@ -86,11 +84,8 @@ theorem x86CalleeSym_rt {s : mach.RtSym} {sp g : Std.U32} {S : String}
     unfold rtIdOf
     rw [dif_pos hex]
     obtain ⟨h1, h2⟩ := hex.choose_spec.choose_spec
-    rw [hnt] at h1
-    have := Result.ok_injective h1
-    rw [← this] at hg'
-    rw [hg'] at h2
-    exact (Result.ok_injective h2).symm
+    have e1 : hex.choose = nt := Result.ok_injective (h1.symm.trans hnt)
+    exact Result.ok_injective (h2.symm.trans (by rw [e1]; exact hg'))
   simp only [x86CalleeSym, hid, symOfId_eq hS]
 
 theorem x86CalleeSym_grow {g : Std.U32} {S : String}
@@ -100,9 +95,7 @@ theorem x86CalleeSym_grow {g : Std.U32} {S : String}
   have hid : growId = g := by
     unfold growId
     rw [dif_pos hex]
-    have := hex.choose_spec
-    rw [hg] at this
-    exact (Result.ok_injective this).symm
+    exact Result.ok_injective (hex.choose_spec.symm.trans hg)
   simp only [x86CalleeSym, hid, symOfId_eq hS]
 
 /-! ## A function's address is its op 0's -/
@@ -211,14 +204,16 @@ theorem funcs_mach {P : Prog} {mp : mach.PhysMachProgram}
 /-- Four in-range bytes are some `le32 d`. -/
 theorem bytesAt_le32 {code : List Std.U8} {p : Nat} (h : p + 4 ≤ code.length) :
     ∃ d : BitVec 32, X86BytesAt code p (le32 d) := by
-  refine ⟨BeamcProofs.X86.le32val (code.getD p 0).bv (code.getD (p + 1) 0).bv
-    (code.getD (p + 2) 0).bv (code.getD (p + 3) 0).bv, ?_⟩
+  refine ⟨BeamcProofs.X86.le32val (code.getD p 0#u8).bv (code.getD (p + 1) 0#u8).bv
+    (code.getD (p + 2) 0#u8).bv (code.getD (p + 3) 0#u8).bv, ?_⟩
   rw [VerifyEnvSym.le32_le32val]
   refine bytesAt_of_get (by simp; omega) fun k hk => ?_
   simp only [List.length_cons, List.length_nil] at hk
   interval_cases k <;>
-    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show p + _ < code.length by omega),
-      List.getElem?_eq_getElem (show p < code.length by omega)]
+    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (show p < code.length by omega),
+      List.getElem?_eq_getElem (show p + 1 < code.length by omega),
+      List.getElem?_eq_getElem (show p + 2 < code.length by omega),
+      List.getElem?_eq_getElem (show p + 3 < code.length by omega)]
 
 /-! ## Block 1 -/
 
@@ -356,7 +351,7 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     · rw [haddr]
       show X86BytesAt _ _ ([232#u8] ++ le32 d)
       refine bytesAt_cons_field ?_ hd
-      have := hb 0 (by rw [hl5]; omega) (by simp [X86InField, hff, hff', hp1])
+      have := hb 0 (by rw [hl5]; omega) (by simp [X86InField, hff, hff', hp1, x86OpsStateMask, x86OpsState0])
       simpa [alloc.vec.Vec.new, call32Bytes] using this
     · rw [haddr, ← hp1]; exact hrel
     · rw [← haddr] at *; exact costsThunk f k g n kk hop hth
@@ -367,7 +362,7 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     obtain ⟨g, S, mv, v, hg, hS, hmv0, hmvl, hv, hblk, hb, hrel, hnx⟩ :=
       EncInX86.layout_growCall_certified ht h f hlt k fr hop'
     obtain ⟨hz, hc⟩ := growZone f k fr hop
-    rw [haddr, haddr] at hz hc
+    simp only [haddr] at hz hc
     rw [hnx, show encAddr out addrs f k + mv.length + 5 - 5 = encAddr out addrs f k + mv.length
       by omega] at hz hc
     simp only [haddr]
