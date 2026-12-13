@@ -1586,7 +1586,7 @@ pub fn checker_uncovered(f: &SsaFunction) -> Vec<String> {
         let ok = match term_sym(&blk.term, &ops) {
             TermSym::Goto { cond, edges } => cond == NONE || edges.len() == 2,
             TermSym::Return(_) | TermSym::TailCall(_, _) => true,
-            _ => matches!(blk.term, SsaTerm::Unreachable),
+            _ => matches!(blk.term, SsaTerm::Unreachable | SsaTerm::Raise { .. }),
         };
         if !ok {
             let name = format!("term:{}", variant(format!("{:?}", blk.term)));
