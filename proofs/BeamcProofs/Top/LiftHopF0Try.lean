@@ -15,7 +15,7 @@ open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable)
 
 /-- **`FamilySitesF0 .try`**: no `try`-family instruction of a reachable F0 state continues. -/
 theorem try_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) : FamilySitesF0 .try := by
-  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ _
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ _ _
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree step
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached

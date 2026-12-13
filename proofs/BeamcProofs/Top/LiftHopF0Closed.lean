@@ -121,8 +121,8 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
     (tailBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val,
       (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args)
-    (_bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table))
-    (_noApplyBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
+    (bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table))
+    (noApplyBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
       ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
          (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
          (args.val.length = 2 ∨ args.val.length = 3)))
@@ -164,7 +164,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
   obtain ⟨std, accepted⟩ := closed.reference core real allowed (fun f fMem b bMem => (tailBif f fMem b bMem).1)
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
-  exact liftHop_f0 coverage runtime real allowed noApply noFall codeFits atoms linked
+  exact liftHop_f0 coverage runtime real allowed noApply noFall ⟨bifTable, tailBif, noApplyBif⟩ codeFits atoms linked
     (LiftVertical.reference_representable std) full
     (fun call process start boot => entryF0_of labelsUniqueF0 closed.uniqueIds core real allowed std full call process start boot)
 
