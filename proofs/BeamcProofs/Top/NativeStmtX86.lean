@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativePlainInstX86
 import BeamcProofs.Top.NativeLeaSymXZoneX86
 import BeamcProofs.Top.NativeMovesEncX86
 import BeamcProofs.Top.NativeLeaSymInstX86
@@ -46,14 +47,6 @@ structure X86Owed (World : Type) (obj : Image)
   -- named: the engine's inputs at the instance
   -- `x86OpFacts_instX86`'s inputs not given by the strict check (`hreg` / `hfreg` / `hpreg` / `hmask` / `hfr`
   -- are, `CertBridgeFits`)
-  plain : ∀ f ops (m m' : MState),
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs[f]? = some ops →
-      MachStep ops m m' →
-      (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
-      obj.redsSites (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f m.pc) = none →
-      X86PlainBody out.text.val out.relocs.val obj.redsSites
-        (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f m.pc)
-        (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) m.pc)
   sitePlain : ∀ f k op, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some op →
       SiteOp op → (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) →
       (∀ g n, op = .CallFunc g n → reservedThunk g.val = none ∧ g.val < (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs.length) →
@@ -158,6 +151,9 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) ht hv rfl
     (fun g k => instX86_opAddr_enc g k) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hfr_of_strict hstrict)
+  have hPl := PlainX86.plain_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
+    (literals := literals) (bifOfKey := directBifKey obj) ht hv
+    (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict) hdj.2
   have hcT := costsThunk_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
@@ -171,7 +167,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (costs := obj.redsSites) (mabi := Sim.F0.AbiWitness.abiReal) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict)
-    o.plain
+    (by rw [hsites]; exact hPl)
     (by rw [hsites]; exact hrA) o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
     (by rw [hsites]; exact hcT)
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) hME
