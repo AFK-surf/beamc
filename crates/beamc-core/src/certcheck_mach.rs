@@ -1340,6 +1340,15 @@ mod path_check {
                     None => CC_END,
                 };
             }
+            SrcOut::Raise(class, reason) => {
+                if ps.next_bar != ps.bars.len() || ps.next_dec != px.decisions.len() || ps.next_pair != px.pairs.len() {
+                    return CC_SYNC;
+                }
+                return match end {
+                    Some(e) => raise_ok(ar, &ps, class, reason, &e, work),
+                    None => CC_END,
+                };
+            }
         };
         if ps.next_bar != ps.bars.len() || ps.next_dec != px.decisions.len() || ps.next_pair != px.pairs.len() {
             return CC_SYNC;
@@ -1548,6 +1557,8 @@ mod path_check {
     enum SrcOut {
         Edge(u32, Vec<u32>),
         Exit(TermSym),
+        /// `Raise { class, reason }`: the constant class and the reason's symbol.
+        Raise(u64, u32),
         Bad(u8),
     }
 
@@ -2043,6 +2054,15 @@ mod path_check {
             }
             _ => match t {
                 SsaTerm::Unreachable => SrcOut::Exit(TermSym::Unreachable),
+                // `Raise { class, reason }` (operand: the reason): the exception leaves the
+                // function; the target raises the same class with the same reason word.
+                SsaTerm::Raise { class, .. } => {
+                    if arm != 0 || ops.len() != 1 {
+                        SrcOut::Bad(CC_FORMAT)
+                    } else {
+                        SrcOut::Raise(*class, ops[0])
+                    }
+                }
                 _ => SrcOut::Bad(CC_UNDEF),
             },
         }
@@ -2057,6 +2077,24 @@ mod path_check {
             i += 1;
         }
         ok
+    }
+
+    /// A source `Raise { class, reason }` against the target's end: a `Raise` whose class node
+    /// is the immediate `class` (the runtime call's class argument, `RtArg::Imm`) and whose reason
+    /// is the reason's word.
+    fn raise_ok(ar: &mut Arena, ps: &P, class: u64, reason: u32, tgt: &SegEnd, work: &mut u64) -> u8 {
+        let ok = match tgt {
+            SegEnd::Raise { class: c, reason: r } => {
+                let k = ar.imm(class);
+                *c == k && words_equal(ar, ps, &[reason], &[*r], work)
+            }
+            _ => false,
+        };
+        if ok {
+            VALID
+        } else {
+            CC_END
+        }
     }
 
     fn exit_ok(ar: &mut Arena, ps: &P, src: &TermSym, tgt: &SegEnd, work: &mut u64) -> u8 {
@@ -2192,6 +2230,65 @@ mod path_check {
             assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
             let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)] };
             assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
+        }
+
+        /// `raise error, r0`: the function raises class `EXC` with the reason in its argument.
+        fn raise_fn() -> SsaFunction {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: Vec::new(),
+                term: SsaTerm::Raise { class: 1, reason: ValId(0) },
+            };
+            func(alloc::vec![b0], alloc::vec![ValType::Term])
+        }
+
+        /// `mov rsi, class; mov rdx, r0; call raise`: the runtime raise with `(class, reason)`.
+        fn raise_seg(ar: &mut Arena, class: u64, reason_reg: u32) -> Segment {
+            let k = ar.imm(class);
+            let r0 = ar.intern(in_reg(reason_reg));
+            let c = ar.intern(in_reg(6));
+            let r = ar.intern(in_reg(2));
+            Segment {
+                steps: alloc::vec![
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(6), val: k }], 1),
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(2), val: r0 }], 2),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![(2, SegEnd::Raise { class: c, reason: r })],
+            }
+        }
+
+        fn raise_cert() -> Cert {
+            let path = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![path],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![px(Vec::new())],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        #[test]
+        fn raise_matches_class_and_reason() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)] };
+            let f = raise_fn();
+            let mut ar = Arena::new();
+            let seg = raise_seg(&mut ar, 1, 0);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &raise_cert(), &one), VALID);
+            // Another class, or another reason word: rejected.
+            let mut ar2 = Arena::new();
+            let wrong_class = raise_seg(&mut ar2, 2, 0);
+            assert_eq!(check_mach(&mut ar2, &f, &[wrong_class], &raise_cert(), &one), CC_END);
+            let mut ar3 = Arena::new();
+            let wrong_reason = raise_seg(&mut ar3, 1, 1);
+            assert_eq!(check_mach(&mut ar3, &f, &[wrong_reason], &raise_cert(), &one), CC_END);
         }
 
         fn atom_test_fn(test: crate::ssa::TypeTest) -> SsaFunction {
