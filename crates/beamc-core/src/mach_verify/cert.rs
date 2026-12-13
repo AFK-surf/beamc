@@ -1789,6 +1789,8 @@ fn op_class_ok(op: &MachOp) -> bool {
         MachOp::FloatCmp { a, b } => xmm(*a) && xmm(*b),
         MachOp::LeaSym { dst, .. } => gpr16(*dst),
         MachOp::PrimDesc { dst, .. } => gpr16(*dst),
+        MachOp::CallInd { reg, .. } => gpr16(*reg),
+        MachOp::TailJmpInd { reg } => gpr16(*reg),
         _ => true,
     }
 }

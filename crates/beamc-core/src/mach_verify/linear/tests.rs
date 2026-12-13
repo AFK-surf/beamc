@@ -1378,6 +1378,8 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
                         MachOp::LoadIdx { dst: 0, base: 1, index: 4, size: 8 },
                         MachOp::FloatBin { op: FloatBin::Sub, dst: 33, lhs: 34, rhs: 33 },
                         MachOp::FloatCmp { a: 0, b: 33 },
+                        MachOp::CallInd { reg: 16, safepoint: 0 },
+                        MachOp::TailJmpInd { reg: 16 },
                     ] {
                         let mut m = mf.clone();
                         m.ops.push(op.clone());
