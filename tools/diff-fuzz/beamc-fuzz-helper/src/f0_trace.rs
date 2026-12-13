@@ -6,9 +6,9 @@
 //! * for x86-64 and AArch64, the encoder's grouping of each selected function's Mach ops
 //!   (`encode_program_witness_plain`, the certified build's encoder; not extracted): `STEP <target> <function> <first> <count> <kind>
 //!   <out> <phase> <aux> <off>`, and each function's `text_offset`: `FUNCOFF <target> <offsets>`.
-//!   On both targets this re-encoding is asserted to give the text and offsets of that target's
-//!   certified build;
-//! * for x86-64 and AArch64, the certified build's `beamc_xret` symbol (`mach::SYM_XRET`, the
+//!   On x86-64 this re-encoding is asserted to give the text and offsets of the certified build
+//!   (the only target it accepts); on AArch64 the lines are that encoder's own;
+//! * for x86-64 and AArch64, the `beamc_xret` symbol of that text (`mach::SYM_XRET`, the
 //!   symbol `verify_encoded` checks against the x-return stub, `encode/verify/meta.rs`):
 //!   `XRET <target> <offset> <size>`.
 //! * on x86-64, the reduction sites `verify_encoded_sites` finds in that text:
@@ -72,30 +72,26 @@ pub fn f0_trace(path: &str) {
         let selected = mach::select_and_validate_mode(&low, t, &witness.regalloc, &extra, true)
             .expect("select");
         let (encoded, w) = encode::encode_program_witness_plain(&selected, t).expect("encode");
-        // The certified build of this target (on x86-64 the run above, `TEXT`, `FUNC`).
-        let certified = if t == target {
-            out.clone()
-        } else {
-            beamc_core::compile_program_certified(&[&bytes], t, &witness).expect("compile")
-        };
-        // This encoding is the certified build's own: same text and function offsets.
-        assert_eq!(
-            encoded.text, certified.text,
-            "re-encoding differs from the certified build ({name})"
-        );
-        assert!(
-            encoded
-                .funcs
-                .iter()
-                .map(|f| f.text_offset)
-                .eq(certified.funcs.iter().map(|f| f.text_offset)),
-            "re-encoded function offsets differ from the certified build ({name})"
-        );
+        // The certified build accepts only linux-x86_64 (`compile_program_certified`): on x86-64
+        // this re-encoding is asserted to be the certified build's own (the run above, `TEXT`,
+        // `FUNC`): same text and function offsets. AArch64 has no certified build; its lines are
+        // the certified build's encoder (`encode_program_witness_plain`) on the same selection.
+        if t == target {
+            assert_eq!(encoded.text, out.text, "re-encoding differs from the certified build ({name})");
+            assert!(
+                encoded
+                    .funcs
+                    .iter()
+                    .map(|f| f.text_offset)
+                    .eq(out.funcs.iter().map(|f| f.text_offset)),
+                "re-encoded function offsets differ from the certified build ({name})"
+            );
+        }
         if t == target {
             // The reduction sites the encode validator's walk finds in the certified text (what
             // `Image.redsSites` of the image reads, `Top/ImageOf.lean`): `REDS <addr:cost,...>`.
             // The certified build's own sites (`finish_checked` records the walk's).
-            let sites = &certified.reds_sites;
+            let sites = &out.reds_sites;
             println!(
                 "REDS {name} {}",
                 join(sites.iter().map(|(a, c)| format!("{a}:{c}")))
@@ -113,8 +109,8 @@ pub fn f0_trace(path: &str) {
             "FUNCOFF {name} {}",
             join(encoded.funcs.iter().map(|f| f.text_offset))
         );
-        let xret: Vec<_> = certified
-            .symbols
+        let symbols = if t == target { &out.symbols } else { &encoded.symbols };
+        let xret: Vec<_> = symbols
             .iter()
             .filter(|s| s.name == mach::SYM_XRET && s.section == encode::SymSection::Text)
             .collect();

@@ -438,6 +438,10 @@ mod tests {
                         "census object differs from compile_program_certified ({target:?})"
                     );
                 }
+                Err(e) if target != Target::LinuxX86_64 => {
+                    // The certified build accepts only linux-x86_64.
+                    assert_eq!(e.stage, "certified", "{target:?}: {e:?}");
+                }
                 Err(e) => {
                     assert_eq!(e.stage, "linear_check", "{target:?}: {e:?}");
                     assert!(
