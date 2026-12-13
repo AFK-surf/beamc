@@ -864,16 +864,16 @@ theorem chunk_loop_false (prog : mach.PhysMachProgram) (out : encode.CompiledPro
     (o : encode.verify.WalkOut) (w : encode.verify.Walk) (s : Str) (s1 : String)
     {sp' : alloc.vec.Vec Std.U32} {o' : encode.verify.WalkOut} {w' : encode.verify.Walk} {b : Bool}
     {s' : Str} {s1' : String}
-    (h : encode.verify.walk_chunk_loop0 prog.atom_table prog.functions prog.exports prog.literals
+    (h : encode.verify.walk_chunk_loop1 prog.atom_table prog.functions prog.exports prog.literals
       prog.on_load prog.records out.target out.atom_table out.text out.relocs out.funcs out.rodata
       out.relro out.literal_bss_size out.relro_relocs out.symbols out.stack_maps out.pcln
       out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets pre hi steps prims a64 lbs sbs k sp o w
       false s s1 = ok (sp', o', w', b, s', s1')) :
     b = false := by
-  unfold encode.verify.walk_chunk_loop0 at h
+  unfold encode.verify.walk_chunk_loop1 at h
   rw [loop] at h
   obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  simp only [encode.verify.walk_chunk_loop0.body, Bool.false_eq_true, ite_false, ite_self] at hb
+  simp only [encode.verify.walk_chunk_loop1.body, Bool.false_eq_true, ite_false, ite_self] at hb
   cases Result.ok_injective hb
   dsimp only at h
   have h := Result.ok_injective h
@@ -891,7 +891,7 @@ theorem chunk_loop_all (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
       {sp' : alloc.vec.Vec Std.U32} {o' : encode.verify.WalkOut} {w' : encode.verify.Walk}
       {s' : Str} {s1' : String},
       hi.val - k.val = n →
-      encode.verify.walk_chunk_loop0 prog.atom_table prog.functions prog.exports prog.literals
+      encode.verify.walk_chunk_loop1 prog.atom_table prog.functions prog.exports prog.literals
         prog.on_load prog.records out.target out.atom_table out.text out.relocs out.funcs out.rodata
         out.relro out.literal_bss_size out.relro_relocs out.symbols out.stack_maps out.pcln
         out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets pre hi steps prims true lbs sbs k sp o w
@@ -910,10 +910,10 @@ theorem chunk_loop_all (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
       show k.val < hi.val; omega
     have hmax := usize_max_ge
     obtain ⟨k1, hk1, vk1⟩ := uadd_ok k 1#usize (by simp; scalar_tac)
-    unfold encode.verify.walk_chunk_loop0 at h
+    unfold encode.verify.walk_chunk_loop1 at h
     rw [loop] at h
     obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [encode.verify.walk_chunk_loop0.body, hlt, ite_true] at hb
+    simp only [encode.verify.walk_chunk_loop1.body, hlt, ite_true] at hb
     obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨⟨s3, back⟩, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -926,7 +926,7 @@ theorem chunk_loop_all (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
       cases Result.ok_injective hstp
       dsimp only at h
       exact absurd (chunk_loop_false prog out pre hi steps prims true lbs sbs _ _ _ _ _ _ (by
-        unfold encode.verify.walk_chunk_loop0; exact h)) (by simp)
+        unfold encode.verify.walk_chunk_loop1; exact h)) (by simp)
     | Ok u =>
       have hstp : ok stp = ok (cont (k1, back s4, o1, w1, true, s, s1)) := by
         rw [← hb]; simp [hk1]
@@ -934,7 +934,7 @@ theorem chunk_loop_all (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
       dsimp only at h
       rcases Nat.lt_or_ge k.val j.val with hkj' | hkj'
       · exact ih k1 _ o1 w1 s s1 (by simp at vk1; omega) (by
-          unfold encode.verify.walk_chunk_loop0; exact h) j pf (by simp at vk1; omega) hj hpf
+          unfold encode.verify.walk_chunk_loop1; exact h) j pf (by simp at vk1; omega) hj hpf
       · have hjk : j = k := UScalar.eq_of_val_eq (by omega)
         subst hjk
         obtain ⟨hi1, rfl⟩ := sidx_ok _ _ _ hpf0
@@ -965,6 +965,8 @@ theorem walk_chunk_a64 {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
   vsplit
   vsplit
   obtain ⟨⟨lbs, sbs⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨r, _, h⟩ := (bind_eq_ok _ _ _).mp h
   cases r with
   | Err e => branch_err e
