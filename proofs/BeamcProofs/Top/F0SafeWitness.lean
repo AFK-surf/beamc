@@ -134,7 +134,7 @@ theorem f0_safeFrom {src : SourceProgram} {A E G : Nat} (shape : F0Shape src A E
     (process : Process World) (start : State World) (boot : SourceBoot src call process start) :
     SafeFrom (sourceStep runtime src) start := by
   obtain ⟨modAtom, funAtom, args⟩ := call
-  obtain ⟨pc, hexp, rfl⟩ := boot
+  obtain ⟨pc, hexp, rfl, -⟩ := boot
   dsimp only at hexp ⊢
   obtain ⟨rfl, hcase⟩ := shape.entry _ _ _ _ hexp
   rcases hcase with ⟨ha, rfl⟩ | ⟨ha, rfl⟩ | ⟨ha, rfl⟩

@@ -371,11 +371,13 @@ def SourceOfModules (link : Frontend.Linkage) (raw : List (Slice Std.U8))
       m = stripReflection decoded) raw beam.modules.val ∧
     SourceProgramOf link beam source
 
-/-- The source process starts the exported function `call` with its arguments. -/
+/-- The source process starts the exported function `call` with its arguments, which are terms
+(a BEAM entry receives terms; `ValidEntryValue.accepts_term`). -/
 def SourceBoot {World : Type} (source : LiftGuard.SourceProgram) (call : ExportedCall)
     (process : Process World) (start : State World) : Prop :=
   ∃ pc, source.tables.exports call.modAtom call.funAtom call.args.length = .function pc ∧
-    start = State.initial ⟨call.modAtom, pc⟩ process call.args
+    start = State.initial ⟨call.modAtom, pc⟩ process call.args ∧
+    call.args.all (CallRep.accepts .term) = true
 
 /-- **The source has defined behavior** (CompCert's "safe source"): no run from `start` reaches a
 state the BEAM semantics gives no transition (`TracedStep.stuck`). In `FullBeam`, a primitive
