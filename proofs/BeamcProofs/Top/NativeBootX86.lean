@@ -107,6 +107,59 @@ theorem x86BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     rw [lits] at ha
     exact core.offSep a ha
 
+/-- The heap view of the boot state is G1's (`bootHeap` on the constant area). -/
+theorem x86BootState_heapView {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem} {x : X86St}
+    {proc : Proc W} {lo top : BitVec 64} (lits : prog.literals = literals) :
+    heapView Arch.x86 prog (x86BootState abi prog g x proc lo top) =
+      bootHeap Arch.x86 literals (bootView (x.r Arch.x86.heapReg) x.mem proc lo top) := by
+  have heap : (x86BootState abi prog g x proc lo top).m.regs Arch.x86.heapReg =
+      x.r Arch.x86.heapReg := x86BootState_reg abi prog g x proc lo top (by decide)
+  unfold heapView bootHeap
+  rw [heap, lits]
+  rfl
+
+/-- **The arguments at the boot state** (`MachBoot.argsRepr`): argument `j` is in `cArgs[j]`,
+loaded by the x-entry from `ctx.x_regs[j]`, where G1 put its representation. -/
+theorem x86BootState_args {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
+    {args : List FullVal} {process : Process W} {x : X86St} {proc : Proc W} {lo top : BitVec 64}
+    (core : BootEnteredCore Arch.x86 abi literals (x.r Arch.x86.ctxReg) (x.r Arch.x86.heapReg)
+      (x.r Arch.x86.spReg) x.mem args process proc lo top)
+    (lits : prog.literals = literals) (arity : args.length = prog.nparams g)
+    (fits : prog.nparams g ≤ Arch.x86.cArgs.length) (xregs : Arch.x86.cArgs.length ≤ abi.xRegs) :
+    ∀ (j r : Nat) (v : FullVal), Arch.x86.cArgs[j]? = some r → args[j]? = some v →
+      LaneRepr (heapView Arch.x86 prog (x86BootState abi prog g x proc lo top)) .Term
+        ((x86BootState abi prog g x proc lo top).m.regs r) v := by
+  intro j r v hr hv
+  have hj : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
+  have post := xentryPost_exists Arch.x86 (by decide) (x86BootXW abi x) fits
+    (x86PreMState x (prog.consts g))
+  have hreg : (x86BootState abi prog g x proc lo top).m.regs r = x86BootXW abi x j :=
+    post.2.1 j r (by omega) hr
+  have hlt : j < Arch.x86.cArgs.length := (List.getElem?_eq_some_iff.mp hr).1
+  have rep := List.forall₂_iff_get.mp core.args
+  have hr2 := rep.2 j (by simp; omega) (by omega)
+  simp only [List.get_eq_getElem, List.getElem_range] at hr2
+  have hvj : args[j] = v := (List.getElem?_eq_some_iff.mp hv).2
+  rw [hvj] at hr2
+  show FullRepr _ _ v
+  rw [x86BootState_heapView lits, hreg]
+  have hx : x86BootXW abi x j = xWord abi (bootView (x.r Arch.x86.heapReg) x.mem proc lo top) j := by
+    unfold xWord x86BootXW ctxWord
+    rw [if_pos (by omega), core.ctx]
+    rfl
+  rw [hx]; exact hr2
+
+/-- The mailbox at the boot state (`MachBoot.mailbox`). -/
+theorem x86BootState_mailbox {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
+    {args : List FullVal} {process : Process W} {x : X86St} {proc : Proc W} {lo top : BitVec 64}
+    (core : BootEnteredCore Arch.x86 abi literals (x.r Arch.x86.ctxReg) (x.r Arch.x86.heapReg)
+      (x.r Arch.x86.spReg) x.mem args process proc lo top)
+    (lits : prog.literals = literals) :
+    ArgsRepr (heapView Arch.x86 prog (x86BootState abi prog g x proc lo top))
+      (x86BootState abi prog g x proc lo top).proc.mailbox
+      (process.mailbox.messages.map (·.value)) := by
+  rw [x86BootState_heapView lits]; exact core.mailbox
+
 variable {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X86St W}
   {runtime : Runtime W} {reds : RedsBackend X86St} {costs : Nat → Option Nat} {mabi : Abi}
   {prog : Prog} {tbl : AbiTable W} {ret : Nat} {dep : Nat → Nat → Bool}
