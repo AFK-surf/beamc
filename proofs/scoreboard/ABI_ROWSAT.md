@@ -12,7 +12,7 @@ Base: K2 `feat/k2-statement-main` `1e748a1d`: THUNK-RETURN call-site premises (`
 `liveX := 0` (`b87e1535`), V2's written-fields roots (`e620ac86`: `machRoots` / `Relocated` take
 the row's written ctx fields, `RowSat` passes `row.ctxWrites`), and the non-degenerate
 THUNK-RETURN witness `thunkReturn_live` (`955a27f4`, `Top/ThunkReturnLive.lean`: `get_module_info/1`
-through `apply_mfa_packed` returns and satisfies `ThunkReturnAllX86`; B 12-13 23:15: its BIF returns its own argument, so `x0` is unchanged and the written-x0 path is not exercised: THUNK-RETURN-NONDEGENERATE stays OPEN until G4-try's #1501 returns a different immediate). beamrt references are `crates/beamrt/src` @ main
+through `apply_mfa_packed` returns and satisfies `ThunkReturnAllX86`; since #1501 `dcc4372b` its BIF returns `ok` over the argument in `x_regs[0]`, so the written-x0 path and `CurRootsInStack` are exercised; THUNK-RETURN-NONDEGENERATE stays OPEN for the raised branch's `excReason` / `excTrace` writes and the Yield / Raise / grow rows, G4-try Draft 12-14 05:00). beamrt references are `crates/beamrt/src` @ main
 `41dbf77e`. Columns: **before** = on `475a9193` (without the written-fields roots); **after** = on `1e748a1d`.
 
 Scope clauses used below (not gaps of a row, recorded once):
