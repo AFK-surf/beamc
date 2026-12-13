@@ -277,7 +277,7 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
       split at hi1
       · rename_i hne
         cases Result.ok_injective hi1
-        dsimp only at h
+        simp only at h
         split at h
         · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
         · obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -292,10 +292,10 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
           · simp only [↓reduceIte] at h
             obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
       · cases Result.ok_injective hi1
-        dsimp only at h; rw [if_pos rfl] at h
+        simp only at h; rw [if_pos rfl] at h
         obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
     · cases Result.ok_injective hi1
-      dsimp only at h; rw [if_pos rfl] at h
+      simp only at h; rw [if_pos rfl] at h
       obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
 
 /-- **A non-literal `LeaSym` on x86-64 at the validator's step address**: an x-entry `g`; the
