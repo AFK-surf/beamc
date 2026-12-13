@@ -319,8 +319,8 @@ theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.Compi
   · intro k op hown hop hls
     exact VerifyLocalX86.local_straight ht h hw hkE hreg i hi k op
       (by simpa [NotEnvAt, hop] using hown) hop hls
-  · exact fun k l _ hop => VerifyBranchLayoutX86.local_jmp ht h hw hbk htext i hi k l hop
-  · exact fun k cc l _ hop => VerifyBranchLayoutX86.local_jcc ht h hw hbk htext i hi k cc l hop
+  · exact fun k l _ hop => VerifyBranchLayoutX86.local_jmp ht h hw hbk i hi k l hop
+  · exact fun k cc l _ hop => VerifyBranchLayoutX86.local_jcc ht h hw hbk i hi k cc l hop
   · intro k op hop hs
     obtain ⟨_, _, _, hsite⟩ := hS k op hop hs
     exact hsite
