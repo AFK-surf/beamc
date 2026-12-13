@@ -89,7 +89,7 @@ theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.v
 /-- **`ENTRY-AGREE-F0`.** -/
 theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique : UniqueIds) : EntryAgreeF0 := by
   intro World runtime core _ real lifted folded setting allowed codeFits input built call process start s boot entryAt
-  obtain ⟨spc, sourceExport, rfl⟩ := boot
+  obtain ⟨spc, sourceExport, rfl, -⟩ := boot
   obtain ⟨tpc, targetExport, rfl⟩ : ∃ tpc, input.exports call.modAtom call.funAtom call.args.length =
       .function tpc ∧ s = ⟨call.modAtom, tpc⟩ := by
     unfold ExportedCall.entry at entryAt
