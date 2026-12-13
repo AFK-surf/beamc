@@ -36,7 +36,8 @@ theorem lowered_functionIds {p : ssa.SsaProgram} {target : Target} {mode : U64}
     BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (loweredProgram p low) := by
   obtain ⟨_, _, hlen, each⟩ := Sim.SsaToMach.LowerRtProgram.lower_program_functions run
   intro i g hg
-  have hg' : (low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[i]? = some g := hg
+  have hg' : (low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[i]? = some g := by
+    simpa only [loweredProgram, alloc.vec.Vec.from_val] using hg
   rw [List.getElem?_map] at hg'
   cases h : low.functions.val[i]? with
   | none => simp [h] at hg'
@@ -47,7 +48,7 @@ theorem lowered_functionIds {p : ssa.SsaProgram} {target : Target} {mode : U64}
   have hp : i < p.functions.val.length := by omega
   obtain ⟨_, withReds, inserted, rebuilt, _⟩ :=
     Sim.SsaToMach.LowerRtProgram.lower_function_certified cert (each i hi hp)
-  have header := (Sim.SsaToMach.LowerRtProgram.certified_function_shape inserted rebuilt).1
+  have header := (Sim.SsaToMach.LowerRtProgram.DomainShape.certified_function_shape inserted rebuilt).1
   have sameId : lf.ssa.id = p.functions.val[i].id := by
     have := congrArg (fun f : ssa.SsaFunction => f.id) header
     rw [hlf] at this
