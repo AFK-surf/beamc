@@ -27,10 +27,11 @@ Named premises, each with its owner (V2's narrow closure table):
   `projectModule` + LiftBridge lemma, then by definition;
 * `xretNotEntry`, `xretNe` — layout (K2's `InstanceOf`).
 
-`ExitStacktraceErased` and `TraceReprTotal` stay **open**: here they are derived from `abiReal`'s
-modelled `traceRepr` (`Sim/MachToIsa/AbiReal.lean`, the erased trace only), which is false of the
-real runtime. That model field carries them (`F0-STACKTRACE`, owner V5); they close only with V5's
-`stripFinal`, not by this modelling (E2E_UNCLOSABLE `compose.erased`, lead #1157).
+`ExitStacktraceErased` is gone (ERASED-STRIP, #1468): the hop matches exits up to their stack trace
+(`EndsUpTo`). `TraceReprTotal` comes from `abiReal`'s modelled `traceRepr` (`Sim/MachToIsa/AbiReal.lean`,
+the empty trace only); under `EndsUpTo` the stack trace is not compared, so this does not bear on
+soundness; it is needed only so that a raise's trace word decodes (`hTrace`, E2E_UNCLOSABLE
+`compose.traces`).
 -/
 import BeamcProofs.Top.MachEvInstFits
 import BeamcProofs.Top.General
