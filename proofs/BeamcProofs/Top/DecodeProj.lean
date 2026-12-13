@@ -1,0 +1,1403 @@
+/-
+`DECODE-PROJ` on the narrow build (`Stmt.sourceProjects`): the reference front end
+(`LiftSourceNames.projectModules`) accepts every program the certified build compiles.
+
+The per-module facts come from three places:
+* `beam::decode_module` (`validate_module` → `check_labels` / `check_instr_operands`): every
+  instruction has its opcode's operand count and kinds, its atoms, registers and labels in range
+  (`Frontend.decode_module_operands`, `Top.Loader`);
+* the narrow check (`ssa::program::check_narrow`): every instruction is an `F0Instr`
+  (`first_wide_module`), the literal table is empty, and the module tables are `TablesNarrow`
+  (`first_untabled_module`: no lambda, no native record, the atom table starts with the module
+  name and has no repeated text, imports name atoms of the table, every `call_ext_only` has its
+  import's arity, every export names an atom and a defined label, no label is defined twice, no
+  two modules share a name);
+* `lift_prepare`: the atoms are names of the linked table (`READ-IMM-LINK`), the module atom is
+  the atom map's first entry (`NarrowFacts.prepared_mod_atoms`), every module has a context.
+-/
+import BeamcProofs.Top.NarrowFacts
+import BeamcProofs.Top.LoaderShapeDecode
+import BeamcProofs.Top.Pipeline
+import BeamcProofs.Top.Fragment
+import BeamcProofs.Lift.AtomCollect
+import BeamcProofs.Sim.BeamToSsa.LiftProgram
+import BeamcProofs.Sim.BeamToSsa.LiftSourceNames
+
+namespace BeamcProofs.Top.DecodeProj
+
+open Aeneas Aeneas.Std Result beamc_core beam
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Frontend
+open BeamcProofs.Sim.BeamToSsa
+
+/-! ### The tables the narrow build accepts -/
+
+/-- What `tables_narrow` checks of a module (`crates/beamc-core/src/ssa/program.rs`). -/
+structure TablesNarrow (m : BeamModule) : Prop where
+  funsEmpty : m.funs.val = []
+  recordsEmpty : m.records.val = []
+  moduleAtom : m.atoms.val[0]? = some m.«name»
+  imports : ∀ e ∈ m.imports.val, e.mod_atom.val < m.atoms.val.length ∧
+    e.fun_atom.val < m.atoms.val.length
+  callArity : ∀ ins ∈ m.code.val, ins.opcode.val = 78 → ∀ a i : U64,
+    ins.args.val = [.Unsigned a, .Unsigned i] →
+      ∃ e, m.imports.val[i.val]? = some e ∧ e.arity.val = a.val
+  exportAtoms : ∀ e ∈ m.exports.val, e.fun_atom.val < m.atoms.val.length
+  exportLabels : ∀ e ∈ m.exports.val, LabelDefined m e.label.val
+  labelsUnique : ((labels m).map Prod.fst).Nodup
+
+/-! ### `tables_narrow` and `first_untabled_module` (`ssa::program`) -/
+
+section NarrowTables
+
+open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post post_loop flow)
+open BeamcProofs.Ssa (bind_eq_ok vidx_ok sidx_ok add1_ok)
+
+private theorem nt_vlen {α : Type} (v : alloc.vec.Vec α) :
+    (alloc.vec.Vec.len v).val = v.val.length := by
+  rw [alloc.vec.Vec.len_val]; try rfl
+
+private theorem nt_slt {α : Type} {s : Slice α} {i : Usize} :
+    i < Slice.len s ↔ i.val < s.val.length := by
+  simp [Slice.len]
+
+private theorem nt_op_label : beam.opcodes.OP_LABEL = 1#u16 := by rw [beam.opcodes.OP_LABEL]
+
+private theorem nt_op_call_ext_only : beam.opcodes.OP_CALL_EXT_ONLY = 78#u16 := by
+  rw [beam.opcodes.OP_CALL_EXT_ONLY]
+
+private theorem nt_cast_u32_usize (x : U32) : (UScalar.cast .Usize x).val = x.val := by
+  have := x.hBounds
+  rw [UScalar.cast_val_eq]
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    simp only [UScalarTy.Usize_numBits_eq, UScalarTy.U32_numBits_eq, bits] at * <;> omega
+
+private theorem nt_cast_u32_u64 (x : U32) : (UScalar.cast .U64 x).val = x.val := by
+  have := x.hBounds
+  rw [UScalar.cast_val_eq]
+  simp only [UScalarTy.U64_numBits_eq, UScalarTy.U32_numBits_eq] at *
+  omega
+
+/-- `as_str` is the string's UTF-8 bytes. -/
+theorem as_str_val {s : String} {x : Str} (h : _root_.alloc.string.String.as_str s = ok x) :
+    x.val = beamc_core.utf8Bytes s := by
+  unfold _root_.alloc.string.String.as_str _root_.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref at h
+  split at h
+  · rw [← Result.ok_injective h, Slice.from_val]
+  · simp at h
+
+/-- `&str` equality of two `as_str` views is equality of the strings. -/
+theorem str_eq_iff {s t : String} {x y : Str} {b : Bool}
+    (hx : _root_.alloc.string.String.as_str s = ok x) (hy : _root_.alloc.string.String.as_str t = ok y)
+    (h : _root_.Str.Insts.CoreCmpPartialEqStr.eq x y = ok b) : b = true ↔ s = t := by
+  unfold _root_.Str.Insts.CoreCmpPartialEqStr.eq at h
+  rw [← Result.ok_injective h, as_str_val hx, as_str_val hy]
+  constructor
+  · intro e; exact BeamcProofs.Lift.AtomTable.utf8Bytes_inj (by simpa using e)
+  · intro e; subst e; simp
+
+/-- `label_number` reads the label a `label` instruction defines (`labelAt`). -/
+theorem label_number_map {ins : BeamInstr} {o : Option U64}
+    (h : BeamcCore.Lift.ssa.program.label_number ins = ok o) : o.map (·.val) = labelAt ins := by
+  unfold BeamcCore.Lift.ssa.program.label_number at h
+  dsimp only at h
+  by_cases hop : ins.opcode = beam.opcodes.OP_LABEL
+  · rw [if_pos hop] at h
+    have opv : ins.opcode.val = 1 := by rw [hop, nt_op_label]; rfl
+    by_cases hlen : alloc.vec.Vec.len ins.args = 1#usize
+    · rw [if_pos hlen] at h
+      have len1 : ins.args.val.length = 1 := by
+        have := congrArg UScalar.val hlen; rw [nt_vlen] at this; exact this
+      obtain ⟨ba, hba, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, e0⟩ := vidx_ok _ _ _ hba
+      obtain ⟨a, ha⟩ : ∃ a, ins.args.val = [a] := List.length_eq_one_iff.mp len1
+      have : ba = a := by rw [e0]; simp [ha]
+      subst this
+      unfold labelAt
+      rw [opv, ha]
+      cases ba <;> simp at h <;> subst h <;> rfl
+    · rw [if_neg hlen] at h
+      cases Result.ok_injective h
+      unfold labelAt
+      split
+      · next label hop' hargs =>
+        exact absurd (UScalar.eq_of_val_eq (by rw [nt_vlen, hargs]; rfl)) hlen
+      · rfl
+  · rw [if_neg hop] at h
+    cases Result.ok_injective h
+    unfold labelAt
+    split
+    · next label hop' hargs =>
+      exact absurd (UScalar.eq_of_val_eq (by rw [nt_op_label]; exact hop')) hop
+    · rfl
+
+/-- A label `labelAt` reads is one a `label` instruction defines. -/
+theorem labelAt_some {ins : BeamInstr} {n : Nat} (h : labelAt ins = some n) :
+    ins.opcode = beam.opcodes.OP_LABEL ∧
+      ∃ v : U64, ins.args.val[0]? = some (.Unsigned v) ∧ v.val = n := by
+  unfold labelAt at h
+  split at h
+  · next label hop hargs =>
+    cases h
+    exact ⟨by rw [nt_op_label]; exact UScalar.eq_of_val_eq hop, label, by rw [hargs]; rfl, rfl⟩
+  · cases h
+
+/-- `label_from code start l`: `true` names a `label` instruction defining `l`; `false` means no
+instruction at `start` or later defines it. -/
+theorem label_from_spec {code : Slice BeamInstr} {start : Usize} {l : U64} {b : Bool}
+    (h : BeamcCore.Lift.ssa.program.label_from code start l = ok b) :
+    (b = true → ∃ j, ∃ (_ : j < code.val.length), labelAt code.val[j] = some l.val) ∧
+    (b = false → ∀ j (hj : j < code.val.length), start.val ≤ j → labelAt code.val[j] ≠ some l.val) := by
+  unfold BeamcCore.Lift.ssa.program.label_from BeamcCore.Lift.ssa.program.label_from_loop at h
+  refine post_loop (invariant := fun (st : Bool × Usize) => start.val ≤ st.2.val ∧
+      (st.1 = true → ∃ j, ∃ (_ : j < code.val.length), labelAt code.val[j] = some l.val) ∧
+      (st.1 = false → ∀ j (hj : j < code.val.length), start.val ≤ j → j < st.2.val →
+        labelAt code.val[j] ≠ some l.val))
+    (property := fun b : Bool =>
+      (b = true → ∃ j, ∃ (_ : j < code.val.length), labelAt code.val[j] = some l.val) ∧
+      (b = false → ∀ j (hj : j < code.val.length), start.val ≤ j → labelAt code.val[j] ≠ some l.val))
+    (by dsimp only; exact ⟨Nat.le_refl _, (fun e => absurd e (by decide)), fun _ j _ a1 a2 => absurd a2 (by omega)⟩)
+    ?_ b h
+  rintro ⟨found, k⟩ ⟨le, tr, fl⟩ out stepped
+  dsimp only at le tr fl ⊢
+  unfold BeamcCore.Lift.ssa.program.label_from_loop.body at stepped
+  cases found
+  · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+    split at stepped
+    · rename_i lt
+      have lt' : k.val < code.val.length := nt_slt.mp lt
+      obtain ⟨bi, hbi, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, rfl⟩ := sidx_ok _ _ _ hbi
+      obtain ⟨o, ho, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      have om := label_number_map ho
+      obtain ⟨found1, hf1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨k1, hk1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      have kv := add1_ok _ _ hk1
+      dsimp only [flow]
+      cases o with
+      | none =>
+        obtain rfl := Result.ok_injective hf1
+        refine ⟨by omega, (fun e => absurd e (by decide)), fun _ j hj a1 a2 => ?_⟩
+        rcases Nat.lt_or_ge j k.val with c | c
+        · exact fl rfl j hj a1 c
+        · have : j = k.val := by omega
+          subst this
+          rw [← om]; simp
+      | some m =>
+        dsimp only at hf1
+        by_cases e : m = l
+        · rw [if_pos e] at hf1
+          obtain rfl := Result.ok_injective hf1
+          refine ⟨by omega, fun _ => ⟨k.val, lt', ?_⟩, (fun e => absurd e (by decide))⟩
+          rw [← om, e]; rfl
+        · rw [if_neg e] at hf1
+          obtain rfl := Result.ok_injective hf1
+          refine ⟨by omega, (fun e => absurd e (by decide)), fun _ j hj a1 a2 => ?_⟩
+          rcases Nat.lt_or_ge j k.val with c | c
+          · exact fl rfl j hj a1 c
+          · have : j = k.val := by omega
+            subst this
+            rw [← om]
+            intro hm
+            exact e (UScalar.eq_of_val_eq (by simpa using hm))
+    · rename_i ge
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      have ge' : code.val.length ≤ k.val := by
+        have : ¬ k.val < code.val.length := fun x => ge (nt_slt.mpr x)
+        omega
+      exact ⟨tr, fun _ j hj a1 => fl rfl j hj a1 (by omega)⟩
+  · simp only [↓reduceIte] at stepped
+    obtain rfl := Result.ok_injective stepped
+    dsimp only [flow]
+    exact ⟨tr, (fun e => absurd e (by decide))⟩
+
+/-- A list whose `f`-values never repeat at a later position has a duplicate-free `filterMap`. -/
+theorem filterMap_nodup_of {α : Type} (f : α → Option Nat) : ∀ (xs : List α),
+    (∀ i j (hi : i < xs.length) (hj : j < xs.length), i < j → ∀ n,
+      f xs[i] = some n → f xs[j] ≠ some n) →
+    (xs.filterMap f).Nodup
+  | [], _ => List.nodup_nil
+  | a :: t, h => by
+    have tail : (t.filterMap f).Nodup := filterMap_nodup_of f t (fun i j hi hj lt n fi fj =>
+      h (i + 1) (j + 1) (by simp; omega) (by simp; omega) (by omega) n (by simpa using fi)
+        (by simpa using fj))
+    rw [List.filterMap_cons]
+    cases fa : f a with
+    | none => exact tail
+    | some n =>
+      refine List.nodup_cons.mpr ⟨?_, tail⟩
+      intro mem
+      obtain ⟨b, bm, fb⟩ := List.mem_filterMap.mp mem
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem bm
+      exact h 0 (j + 1) (by simp) (by simp; omega) (by omega) n (by simpa using fa)
+        (by simpa using fb)
+
+/-- The label numbers of `labels m` are the `labelAt` of the code, in order. -/
+theorem labels_fst (m : BeamModule) : (labels m).map Prod.fst = m.code.val.filterMap labelAt := by
+  unfold labels
+  suffices ∀ (l : List BeamInstr) (n : Nat),
+      ((l.zipIdx n).filterMap fun (ins, pc) => (labelAt ins).map (·, pc)).map Prod.fst =
+        l.filterMap labelAt from this _ 0
+  intro l
+  induction l with
+  | nil => intro n; rfl
+  | cons a t ih =>
+    intro n
+    cases h : labelAt a <;> simp [List.zipIdx_cons, List.filterMap_cons, h, ih]
+
+/-- `repeated_label` answers `false` only on code whose labels are defined once. -/
+theorem repeated_label_false {code : Slice BeamInstr}
+    (h : BeamcCore.Lift.ssa.program.repeated_label code = ok false) :
+    (code.val.filterMap labelAt).Nodup := by
+  unfold BeamcCore.Lift.ssa.program.repeated_label BeamcCore.Lift.ssa.program.repeated_label_loop at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = false →
+      ∀ j (hj : j < code.val.length), j < st.2.val → ∀ n, labelAt code.val[j] = some n →
+        ∀ i (hi : i < code.val.length), j < i → labelAt code.val[i] ≠ some n)
+    (property := fun r : Bool => r = false →
+      ∀ j (hj : j < code.val.length), ∀ n, labelAt code.val[j] = some n →
+        ∀ i (hi : i < code.val.length), j < i → labelAt code.val[i] ≠ some n)
+    (by dsimp only; exact fun _ j _ lt => absurd lt (by simp)) ?_ false h
+  · exact filterMap_nodup_of labelAt code.val
+      (fun i j hi hj lt n fi => done rfl i hi n fi j hj lt)
+  · rintro ⟨bad, j⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.repeated_label_loop.body at stepped
+    cases bad
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : j.val < code.val.length := nt_slt.mp lt
+        obtain ⟨bi, hbi, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨_, rfl⟩ := sidx_ok _ _ _ hbi
+        obtain ⟨o, ho, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        have om := label_number_map ho
+        obtain ⟨b1, hb1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨j1, hj1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have jv := add1_ok _ _ hj1
+        dsimp only [flow]
+        intro f0 j' hj' lt2 n hn i hi ji
+        subst f0
+        rcases Nat.lt_or_ge j' j.val with c | c
+        · exact inv rfl j' hj' c n hn i hi ji
+        · have : j' = j.val := by omega
+          subst this
+          cases o with
+          | none => rw [← om] at hn; simp at hn
+          | some l =>
+            dsimp only at hb1
+            obtain ⟨i1, hi1, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+            obtain ⟨b, hb, hb1⟩ := (bind_eq_ok _ _ _).mp hb1
+            have i1v := add1_ok _ _ hi1
+            cases b
+            · have := (label_from_spec hb).2 rfl i hi (by omega)
+              rw [← om] at hn
+              have nv : l.val = n := by simpa using hn
+              rw [← nv]; exact this
+            · simp at hb1
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        have ge' : code.val.length ≤ j.val := by
+          have : ¬ j.val < code.val.length := fun x => ge (nt_slt.mpr x)
+          omega
+        intro _ j' hj' n hn i hi ji
+        exact inv rfl j' hj' (by omega) n hn i hi ji
+    · simp only [↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+
+/-- A `call_ext_only` (78) with two unsigned operands has its import's arity. -/
+def CallArity (imports : alloc.vec.Vec ImportEntry) (ins : BeamInstr) : Prop :=
+  ins.opcode.val = 78 → ∀ a i : U64, ins.args.val = [.Unsigned a, .Unsigned i] →
+    ∃ e, imports.val[i.val]? = some e ∧ e.arity.val = a.val
+
+/-- `call_arity_ok` answers `true` only on an instruction meeting `CallArity`. -/
+theorem call_arity_true {mm : BeamModule} {ins : BeamInstr}
+    (h : BeamcCore.Lift.ssa.program.call_arity_ok mm ins = ok true) : CallArity mm.imports ins := by
+  intro op a i args
+  unfold BeamcCore.Lift.ssa.program.call_arity_ok at h
+  dsimp only at h
+  have opE : ins.opcode = beam.opcodes.OP_CALL_EXT_ONLY := by
+    rw [nt_op_call_ext_only]; exact UScalar.eq_of_val_eq op
+  rw [if_pos opE] at h
+  have lenE : alloc.vec.Vec.len ins.args = 2#usize :=
+    UScalar.eq_of_val_eq (by rw [nt_vlen, args]; rfl)
+  rw [if_pos lenE] at h
+  obtain ⟨b0, hb0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, e0⟩ := vidx_ok _ _ _ hb0
+  have : b0 = .Unsigned a := by rw [e0]; simp [args]
+  subst this
+  dsimp only at h
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, e1⟩ := vidx_ok _ _ _ hb1
+  have : b1 = .Unsigned i := by rw [e1]; simp [args]
+  subst this
+  simp only [lift, bind_ok] at h
+  split at h
+  · rename_i ilt
+    have ilt' : i.val < mm.imports.val.length := by
+      have : i.val < (UScalar.cast .U64 (alloc.vec.Vec.len mm.imports)).val := ilt
+      rw [UScalar.cast_val_eq, nt_vlen] at this
+      exact Nat.lt_of_lt_of_le this (Nat.mod_le _ _)
+    have ci : (UScalar.cast .Usize i).val = i.val := by
+      rw [UScalar.cast_val_eq]
+      apply Nat.mod_eq_of_lt
+      have := (alloc.vec.Vec.len mm.imports).hBounds
+      rw [nt_vlen] at this
+      omega
+    obtain ⟨ie, hie, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hie
+    have e := Result.ok_injective h
+    simp only [decide_eq_true_eq] at e
+    refine ⟨_, List.getElem?_eq_getElem ilt', ?_⟩
+    have e2 := congrArg UScalar.val e
+    rw [nt_cast_u32_u64] at e2
+    rw [← e2]
+    simp only [ci]
+  · cases Result.ok_injective h
+
+/-- The import loop of `tables_narrow`: `true` only when every import names atoms of the table. -/
+theorem tables_loop0_true {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec ImportEntry} {ok1 r : Bool}
+    (h : BeamcCore.Lift.ssa.program.tables_narrow_loop0 v v1 ok1 0#usize = ok r) :
+    r = true → ok1 = true ∧ ∀ e ∈ v1.val, e.mod_atom.val < v.val.length ∧
+      e.fun_atom.val < v.val.length := by
+  unfold BeamcCore.Lift.ssa.program.tables_narrow_loop0 at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true → ok1 = true ∧
+      ∀ j (hj : j < v1.val.length), j < st.2.val →
+        v1.val[j].mod_atom.val < v.val.length ∧ v1.val[j].fun_atom.val < v.val.length)
+    (property := fun r : Bool => r = true → ok1 = true ∧ ∀ j (hj : j < v1.val.length),
+        v1.val[j].mod_atom.val < v.val.length ∧ v1.val[j].fun_atom.val < v.val.length)
+    (by dsimp only; exact fun e => ⟨e, fun j _ lt => absurd lt (by simp)⟩) ?_ r h
+  · intro rt
+    obtain ⟨o, all⟩ := done rt
+    refine ⟨o, fun e mem => ?_⟩
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    exact all j hj
+  · rintro ⟨flag, k⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.tables_narrow_loop0.body at stepped
+    cases flag
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+    · simp only [↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : k.val < v1.val.length := by
+          have h' : k.val < (alloc.vec.Vec.len v1).val := lt
+          rw [nt_vlen] at h'; exact h'
+        obtain ⟨ie, hie, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hie
+        simp only [lift, bind_ok] at stepped
+        obtain ⟨ok2, hok2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨k1, hk1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have kv := add1_ok _ _ hk1
+        dsimp only [flow]
+        intro t
+        subst t
+        obtain ⟨o, prev⟩ := inv rfl
+        refine ⟨o, fun j hj lt2 => ?_⟩
+        rcases Nat.lt_or_ge j k.val with c | c
+        · exact prev j hj c
+        · have : j = k.val := by omega
+          subst this
+          split at hok2
+          · cases Result.ok_injective hok2
+          · rename_i nge
+            split at hok2
+            · cases Result.ok_injective hok2
+            · rename_i nge2
+              have a1 : ¬ (alloc.vec.Vec.len v).val ≤
+                  (UScalar.cast .Usize v1.val[k.val].mod_atom).val := nge
+              have a2 : ¬ (alloc.vec.Vec.len v).val ≤
+                  (UScalar.cast .Usize v1.val[k.val].fun_atom).val := nge2
+              rw [nt_vlen, nt_cast_u32_usize] at a1 a2
+              exact ⟨by omega, by omega⟩
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _
+        obtain ⟨o, prev⟩ := inv rfl
+        refine ⟨o, fun j hj => prev j hj ?_⟩
+        have ge' : ¬ k.val < (alloc.vec.Vec.len v1).val := ge
+        rw [nt_vlen] at ge'; omega
+
+/-- The instruction loop of `tables_narrow`: `true` only when every instruction meets
+`CallArity` against the imports. -/
+theorem tables_loop1_true {s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v13 v14 o v15 i3}
+    {ok1 r : Bool}
+    (h : BeamcCore.Lift.ssa.program.tables_narrow_loop1 s v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10
+      v11 v12 v13 v14 o v15 i3 ok1 0#usize = ok r) :
+    r = true → ok1 = true ∧ ∀ ins ∈ v8.val, CallArity v2 ins := by
+  unfold BeamcCore.Lift.ssa.program.tables_narrow_loop1 at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true → ok1 = true ∧
+      ∀ j (hj : j < v8.val.length), j < st.2.val → CallArity v2 v8.val[j])
+    (property := fun r : Bool => r = true → ok1 = true ∧
+      ∀ j (hj : j < v8.val.length), CallArity v2 v8.val[j])
+    (by dsimp only; exact fun e => ⟨e, fun j _ lt => absurd lt (by simp)⟩) ?_ r h
+  · intro rt
+    obtain ⟨o, all⟩ := done rt
+    refine ⟨o, fun e mem => ?_⟩
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    exact all j hj
+  · rintro ⟨flag, c⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.tables_narrow_loop1.body at stepped
+    cases flag
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+    · simp only [↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : c.val < v8.val.length := by
+          have h' : c.val < (alloc.vec.Vec.len v8).val := lt
+          rw [nt_vlen] at h'; exact h'
+        obtain ⟨bi, hbi, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hbi
+        obtain ⟨b, hb, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨ok2, hok2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨c1, hc1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have cv := add1_ok _ _ hc1
+        dsimp only [flow]
+        intro t
+        subst t
+        obtain ⟨o', prev⟩ := inv rfl
+        refine ⟨o', fun j hj lt2 => ?_⟩
+        rcases Nat.lt_or_ge j c.val with l | g
+        · exact prev j hj l
+        · have : j = c.val := by omega
+          subst this
+          cases b
+          · simp at hok2
+          · exact call_arity_true hb
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _
+        obtain ⟨o', prev⟩ := inv rfl
+        refine ⟨o', fun j hj => prev j hj ?_⟩
+        have ge' : ¬ c.val < (alloc.vec.Vec.len v8).val := ge
+        rw [nt_vlen] at ge'; omega
+
+/-- The export loop of `tables_narrow`: `true` only when every export names an atom of the
+table and a label some `label` instruction defines. -/
+theorem tables_loop2_true {v : alloc.vec.Vec String} {v1 : alloc.vec.Vec ExportEntry}
+    {v2 : alloc.vec.Vec BeamInstr} {ok1 r : Bool}
+    (h : BeamcCore.Lift.ssa.program.tables_narrow_loop2 v v1 v2 ok1 0#usize = ok r) :
+    r = true → ok1 = true ∧ ∀ e ∈ v1.val, e.fun_atom.val < v.val.length ∧
+      ∃ j, ∃ (_ : j < v2.val.length), labelAt v2.val[j] = some e.label.val := by
+  unfold BeamcCore.Lift.ssa.program.tables_narrow_loop2 at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = true → ok1 = true ∧
+      ∀ k (hk : k < v1.val.length), k < st.2.val → v1.val[k].fun_atom.val < v.val.length ∧
+        ∃ j, ∃ (_ : j < v2.val.length), labelAt v2.val[j] = some v1.val[k].label.val)
+    (property := fun r : Bool => r = true → ok1 = true ∧
+      ∀ k (hk : k < v1.val.length), v1.val[k].fun_atom.val < v.val.length ∧
+        ∃ j, ∃ (_ : j < v2.val.length), labelAt v2.val[j] = some v1.val[k].label.val)
+    (by dsimp only; exact fun e => ⟨e, fun j _ lt => absurd lt (by simp)⟩) ?_ r h
+  · intro rt
+    obtain ⟨o, all⟩ := done rt
+    refine ⟨o, fun e mem => ?_⟩
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    exact all j hj
+  · rintro ⟨flag, e⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold BeamcCore.Lift.ssa.program.tables_narrow_loop2.body at stepped
+    cases flag
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro e; cases e
+    · simp only [↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : e.val < v1.val.length := by
+          have h' : e.val < (alloc.vec.Vec.len v1).val := lt
+          rw [nt_vlen] at h'; exact h'
+        obtain ⟨ee, hee, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨_, rfl⟩ := vidx_ok _ _ _ hee
+        simp only [lift, bind_ok] at stepped
+        obtain ⟨ok2, hok2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨e1, he1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have ev := add1_ok _ _ he1
+        dsimp only [flow]
+        intro t
+        subst t
+        obtain ⟨o, prev⟩ := inv rfl
+        refine ⟨o, fun k hk lt2 => ?_⟩
+        rcases Nat.lt_or_ge k e.val with c | c
+        · exact prev k hk c
+        · have : k = e.val := by omega
+          subst this
+          split at hok2
+          · cases Result.ok_injective hok2
+          · rename_i nge
+            have a1 : ¬ (alloc.vec.Vec.len v).val ≤
+                (UScalar.cast .Usize v1.val[e.val].fun_atom).val := nge
+            rw [nt_vlen, nt_cast_u32_usize] at a1
+            obtain ⟨b, hb, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+            cases b
+            · simp at hok2
+            · obtain ⟨j, hj, lab⟩ := (label_from_spec hb).1 rfl
+              simp only [BeamcProofs.Ssa.deref_val, nt_cast_u32_u64] at hj lab
+              exact ⟨by omega, j, hj, lab⟩
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _
+        obtain ⟨o, prev⟩ := inv rfl
+        refine ⟨o, fun k hk => prev k hk ?_⟩
+        have ge' : ¬ e.val < (alloc.vec.Vec.len v1).val := ge
+        rw [nt_vlen] at ge'; omega
+
+/-- **`tables_narrow` answers `true` only on a module meeting `TablesNarrow`.** -/
+theorem tables_narrow_true {m : BeamModule}
+    (h : BeamcCore.Lift.ssa.program.tables_narrow m = ok true) : TablesNarrow m := by
+  unfold BeamcCore.Lift.ssa.program.tables_narrow at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h
+  rename_i funs0
+  split at h
+  · cases Result.ok_injective h
+  rename_i recs0
+  split at h
+  · cases Result.ok_injective h
+  rename_i atoms0
+  have funsE : m.funs.val = [] := by simpa using funs0
+  have recsE : m.records.val = [] := by simpa using recs0
+  obtain ⟨s, hs, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨s0, rfl⟩ := vidx_ok _ _ _ hs
+  obtain ⟨s1, hs1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨s2, hs2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨named, hnamed, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases named
+  · simp at h
+  have nameE := (str_eq_iff hs1 hs2 hnamed).mp rfl
+  first
+    | rw [if_pos rfl] at h
+    | rw [if_neg (by decide)] at h
+    | simp only [↓reduceIte, Bool.not_true, Bool.false_eq_true, not_true_eq_false] at h
+  obtain ⟨ok1, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok2, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ok3, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok3
+  · simp at h
+  · simp only [↓reduceIte] at h
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1
+    · have lu := repeated_label_false hb1
+      simp only [BeamcProofs.Ssa.deref_val] at lu
+      obtain ⟨t2, exps⟩ := tables_loop2_true h2 rfl
+      subst t2
+      obtain ⟨t1, calls⟩ := tables_loop1_true h1 rfl
+      subst t1
+      obtain ⟨_, imps⟩ := tables_loop0_true h0 rfl
+      exact {
+        funsEmpty := funsE
+        recordsEmpty := recsE
+        moduleAtom := List.getElem?_eq_some_iff.mpr ⟨s0, nameE⟩
+        imports := imps
+        callArity := fun ins mem => calls ins mem
+        exportAtoms := fun e mem => (exps e mem).1
+        exportLabels := fun e mem => by
+          obtain ⟨j, hj, lab⟩ := (exps e mem).2
+          obtain ⟨op, w, arg, wv⟩ := labelAt_some lab
+          exact ⟨_, List.getElem_mem hj, op, w, arg, wv⟩
+        labelsUnique := by rw [labels_fst]; exact lu }
+    · simp at h
+
+/-- `module_from modules start i` answers `false` only when no module at `start` or later has
+the name of module `i`. -/
+theorem module_from_false {modules : Slice BeamModule} {start i : Usize}
+    (h : BeamcCore.Lift.ssa.program.module_from modules start i = ok false) :
+    ∀ k (hk : k < modules.val.length) (hi : i.val < modules.val.length), start.val ≤ k →
+      modules.val[k].«name» ≠ modules.val[i.val].«name» := by
+  unfold BeamcCore.Lift.ssa.program.module_from BeamcCore.Lift.ssa.program.module_from_loop at h
+  refine post_loop (invariant := fun (st : Bool × Usize) => st.1 = false →
+      ∀ k (hk : k < modules.val.length) (hi : i.val < modules.val.length), start.val ≤ k →
+        k < st.2.val → modules.val[k].«name» ≠ modules.val[i.val].«name»)
+    (property := fun r : Bool => r = false →
+      ∀ k (hk : k < modules.val.length) (hi : i.val < modules.val.length), start.val ≤ k →
+        modules.val[k].«name» ≠ modules.val[i.val].«name»)
+    (by dsimp only; exact fun _ k _ _ a1 a2 => absurd a2 (by omega)) ?_ false h rfl
+  rintro ⟨found, k⟩ inv out stepped
+  dsimp only at inv ⊢
+  unfold BeamcCore.Lift.ssa.program.module_from_loop.body at stepped
+  cases found
+  · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+    split at stepped
+    · rename_i lt
+      have lt' : k.val < modules.val.length := nt_slt.mp lt
+      obtain ⟨bm, hbm, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, rfl⟩ := sidx_ok _ _ _ hbm
+      obtain ⟨bm1, hbm1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, rfl⟩ := sidx_ok _ _ _ hbm1
+      obtain ⟨b, hb, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨f1, hf1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨k1, hk1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      have kv := add1_ok _ _ hk1
+      dsimp only [flow]
+      intro f0 k' hk' hi a1 a2
+      subst f0
+      rcases Nat.lt_or_ge k' k.val with c | c
+      · exact inv rfl k' hk' hi a1 c
+      · have : k' = k.val := by omega
+        subst this
+        cases b
+        · unfold BeamcCore.Lift.ssa.program.same_name at hb
+          obtain ⟨x, hx, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨y, hy, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          intro e
+          have := (str_eq_iff hx hy hb).mpr e
+          cases this
+        · simp at hf1
+    · rename_i ge
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      have ge' : modules.val.length ≤ k.val := by
+        have : ¬ k.val < modules.val.length := fun x => ge (nt_slt.mpr x)
+        omega
+      intro _ k' hk' hi a1
+      exact inv rfl k' hk' hi a1 (by omega)
+  · simp only [↓reduceIte] at stepped
+    obtain rfl := Result.ok_injective stepped
+    dsimp only [flow]
+    intro e; cases e
+
+/-- What `first_untabled_module` accepts of module `i`: its tables, and no later module of the
+same name. -/
+def Untabled (modules : List BeamModule) (i : Nat) (hi : i < modules.length) : Prop :=
+  TablesNarrow modules[i] ∧ ∀ k (hk : k < modules.length), i < k → modules[k].«name» ≠ modules[i].«name»
+
+/-- **Every module passes `tables_narrow`, and no two modules share a name**, when
+`first_untabled_module` finds none. -/
+theorem first_untabled_module_ok {prog : BeamcCore.Lift.beam.BeamProgram} {t : Usize}
+    (h : BeamcCore.Lift.ssa.program.first_untabled_module prog = ok t)
+    (ge : prog.modules.val.length ≤ t.val) :
+    ∀ i (hi : i < prog.modules.val.length), Untabled prog.modules.val i hi := by
+  unfold BeamcCore.Lift.ssa.program.first_untabled_module
+    BeamcCore.Lift.ssa.program.first_untabled_module_loop at h
+  dsimp only at h
+  have done := post_loop (invariant := fun (s : Usize × Usize) =>
+      s.1.val ≤ prog.modules.val.length ∧ (s.1.val = prog.modules.val.length →
+        ∀ i (hi : i < prog.modules.val.length), i < s.2.val → Untabled prog.modules.val i hi))
+    (property := fun r : Usize => r.val ≤ prog.modules.val.length ∧
+      (r.val = prog.modules.val.length →
+        ∀ i (hi : i < prog.modules.val.length), Untabled prog.modules.val i hi))
+    (by dsimp only; exact ⟨by rw [nt_vlen], fun _ i _ lt => absurd lt (by simp)⟩) ?_ t h
+  · intro i hi
+    exact done.2 (by have := done.1; omega) i hi
+  · rintro ⟨bad, i⟩ ⟨le, held⟩ out stepped
+    dsimp only at le held ⊢
+    unfold BeamcCore.Lift.ssa.program.first_untabled_module_loop.body at stepped
+    dsimp only at stepped
+    split at stepped
+    · rename_i same
+      have bv : bad.val = prog.modules.val.length := by rw [same, nt_vlen]
+      split at stepped
+      · rename_i lt
+        have lt' : i.val < prog.modules.val.length := by
+          have h' : i.val < (alloc.vec.Vec.len prog.modules).val := lt
+          rw [nt_vlen] at h'; exact h'
+        obtain ⟨bm, hbm, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨iIn, rfl⟩ := vidx_ok _ _ _ hbm
+        obtain ⟨b, hb, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨bad1, hbad1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨i3, hi3, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have iv := add1_ok _ _ hi3
+        cases b
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hbad1
+          obtain rfl := Result.ok_injective hbad1
+          dsimp only [flow]
+          exact ⟨by omega, fun e => absurd e (by omega)⟩
+        · simp only [↓reduceIte] at hbad1
+          obtain ⟨i4, hi4, hbad1⟩ := (bind_eq_ok _ _ _).mp hbad1
+          obtain ⟨b1, hb1, hbad1⟩ := (bind_eq_ok _ _ _).mp hbad1
+          have i4v := add1_ok _ _ hi4
+          cases b1
+          · simp only [Bool.false_eq_true, ↓reduceIte] at hbad1
+            obtain rfl := Result.ok_injective hbad1
+            dsimp only [flow]
+            refine ⟨le, fun e i' hi' lt2 => ?_⟩
+            rcases Nat.lt_or_ge i' i.val with l | g
+            · exact held e i' hi' l
+            · have e2 : i' = i.val := by omega
+              subst e2
+              have later := module_from_false hb1
+              simp only [BeamcProofs.Ssa.deref_val] at later
+              exact ⟨tables_narrow_true hb, fun k hk ik => later k hk lt' (by omega)⟩
+          · simp only [↓reduceIte] at hbad1
+            obtain rfl := Result.ok_injective hbad1
+            dsimp only [flow]
+            exact ⟨by omega, fun e => absurd e (by omega)⟩
+      · rename_i ge
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        have ge' : prog.modules.val.length ≤ i.val := by
+          have h' : ¬ i.val < (alloc.vec.Vec.len prog.modules).val := ge
+          rw [nt_vlen] at h'; omega
+        exact ⟨le, fun e i' hi' => held e i' hi' (by omega)⟩
+    · rename_i differ
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      refine ⟨le, fun e => absurd ?_ differ⟩
+      apply UScalar.eq_of_val_eq
+      rw [nt_vlen]; exact e
+
+end NarrowTables
+
+/-! ### Atoms -/
+
+theorem atomId_isSome {link : Linkage} {m : BeamModule} (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names)
+    {i : Nat} (hi : i < m.atoms.val.length) : (atomId link m i).isSome := by
+  have mem : m.atoms.val[i] ∈ link.names := atomsIn _ (List.getElem_mem hi)
+  have some : (link.names.idxOf? m.atoms.val[i]).isSome := List.isSome_idxOf?.mpr mem
+  simpa [atomId, List.getElem?_eq_getElem hi] using some
+
+/-- Distinct atom indices of a module with distinct atom texts name distinct linked atoms. -/
+theorem atomId_inj {link : Linkage} {m : BeamModule} (nodup : m.atoms.val.Nodup) {i j x : Nat}
+    (hi : atomId link m i = some x) (hj : atomId link m j = some x) : i = j := by
+  obtain ⟨ti, ai, ni⟩ := atomId_resolves hi
+  obtain ⟨tj, aj, nj⟩ := atomId_resolves hj
+  have same : ti = tj := Option.some.inj (ni.symm.trans nj)
+  subst same
+  obtain ⟨hi', ei⟩ := List.getElem?_eq_some_iff.mp ai
+  obtain ⟨hj', ej⟩ := List.getElem?_eq_some_iff.mp aj
+  exact (List.Nodup.getElem_inj_iff nodup).mp (ei.trans ej.symm)
+
+/-- Two modules whose first atoms are different texts get different linked module atoms. -/
+theorem atomId_first_ne {link : Linkage} {m m' : BeamModule} {x : Nat}
+    (hm : atomId link m 0 = some x) (hm' : atomId link m' 0 = some x) :
+    m.atoms.val[0]? = m'.atoms.val[0]? := by
+  obtain ⟨t, a, n⟩ := atomId_resolves hm
+  obtain ⟨t', a', n'⟩ := atomId_resolves hm'
+  have same : t = t' := Option.some.inj (n.symm.trans n')
+  rw [a, a', same]
+
+/-! ### The tables -/
+
+theorem tablesAccepted_of_narrow {m : BeamModule} (narrow : TablesNarrow m)
+    (atomsUnique : m.atoms.val.Nodup)
+    (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
+    (arity : ∀ ins ∈ m.code.val, ∃ oi, beam.opcodes.op_info (UScalar.cast .U32 ins.opcode) =
+      ok (some oi) ∧ ins.args.val.length = oi.arity.val) :
+    tablesAccepted m = true := by
+  have exportsIn : ∀ e ∈ m.exports.val, (target m e.label.val).isSome := by
+    intro e em
+    obtain ⟨index, ht, _⟩ := labelDefined_target arity (narrow.exportLabels e em)
+    simp [ht]
+  have imps : m.imports.val.all
+      (fun e => e.mod_atom.val < m.atoms.length && e.fun_atom.val < m.atoms.length) = true := by
+    apply List.all_eq_true.mpr
+    intro e em
+    have := narrow.imports e em
+    simp only [alloc.vec.Vec.length] at *
+    simp [this.1, this.2]
+  have exps : m.exports.val.all
+      (fun e => e.fun_atom.val < m.atoms.length && (target m e.label.val).isSome) = true := by
+    apply List.all_eq_true.mpr
+    intro e em
+    have := narrow.exportAtoms e em
+    simp only [alloc.vec.Vec.length] at *
+    simp [this, exportsIn e em]
+  have h1 := narrow.moduleAtom
+  have h2 := atomsUnique
+  have h3 := narrow.labelsUnique
+  unfold tablesAccepted
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
+  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, exportsUnique⟩, by simp [narrow.funsEmpty]⟩,
+    by simp [narrow.recordsEmpty]⟩, imps⟩, exps⟩, by simp [narrow.funsEmpty]⟩,
+    by simp [narrow.recordsEmpty]⟩
+
+/-! ### Instructions -/
+
+section Lower
+
+variable {link : Linkage} {m d : BeamModule} {bytes : Slice U8}
+
+/-- An operand of kind `I` (an import index) is unsigned. -/
+private theorem kind_import {m : BeamModule} {op : U16} {a : BeamArg}
+    (h : beam.validate.operand_kind_ok m op 73#u8 a = ok true) : ∃ v, a = .Unsigned v := by
+  have h' : (do
+      let i1 ← lift (UScalar.cast .U64 (alloc.vec.Vec.len m.imports))
+      beam.validate.unsigned_below a i1) = ok true := h
+  simp only [lift, bind_ok] at h'
+  cases a
+  all_goals first
+    | exact ⟨_, rfl⟩
+    | (exfalso
+       unfold beam.validate.unsigned_below at h'
+       have h2 : false = true := Result.ok_injective h'
+       cases h2)
+
+/-- Every F0 instruction of a decoded module lowers under the reference front end. -/
+theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
+    (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
+    {ctx : Context} (hctx : moduleContext link m [] = some ctx)
+    {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftF0Rows.F0Instr ins) (pc : Nat) :
+    (lowerInstruction ctx pc ins).isSome := by
+  subst hm
+  set m := stripReflection d with hmDef
+  obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
+  have hops := ops ins mem
+  obtain ⟨⟨r, hr⟩, _⟩ := check_instr_operands_parts hops
+  have rng : ∀ a ∈ ins.args.val, ArgInRange d (alloc.vec.Vec.deref dv) a := by
+    intro a am; exact check_args_ranges_all hr a (by simpa using am)
+  obtain ⟨oi, hoi, len, kinds⟩ := check_instr_operands_facts hops
+  have kinds' : Loader.Kinds d ins oi.spec := by
+    intro j hj
+    obtain ⟨ha, k⟩ := kinds j hj
+    exact ⟨by simpa using ha, by simpa using k⟩
+  obtain ⟨hlink, hm, hlit, _⟩ := Loader.context_eq hctx
+  have op := f0.opcode
+  simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at op
+  rcases op with op | op | op | op | op | op | op
+  · -- label
+    cases Loader.entry_of hoi (X := 1#u32) (by rw [op]; rfl) opInfo_1
+    obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
+    obtain ⟨v, rfl⟩ := kind_unsigned (Loader.kindAt spec_U kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+    exact lower_label_isSome ctx pc ins v op h
+  · -- func_info
+    cases Loader.entry_of hoi (X := 2#u32) (by rw [op]; rfl) opInfo_2
+    obtain ⟨a0, a1, a2, h⟩ := Loader.len3 (by simpa using len)
+    obtain ⟨a, rfl⟩ := kind_atom (Loader.kindAt spec_AAU kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+    obtain ⟨b, rfl⟩ := kind_atom (Loader.kindAt spec_AAU kinds' 1 (by simp) _ rfl a1 (by simp [h]))
+    obtain ⟨u, rfl⟩ := kind_unsigned (Loader.kindAt spec_AAU kinds' 2 (by simp) _ rfl a2 (by simp [h]))
+    exact lower_func_info_isSome ctx pc ins a b u op h
+  · -- int_code_end
+    cases Loader.entry_of hoi (X := 3#u32) (by rw [op]; rfl) opInfo_3
+    exact lower_int_code_end_isSome ctx pc ins op (List.eq_nil_of_length_eq_zero (by simpa using len))
+  · -- return
+    cases Loader.entry_of hoi (X := 19#u32) (by rw [op]; rfl) opInfo_19
+    exact lower_return_isSome ctx pc ins op (List.eq_nil_of_length_eq_zero (by simpa using len))
+  · -- move
+    cases Loader.entry_of hoi (X := 64#u32) (by rw [op]; rfl) opInfo_64
+    obtain ⟨src, dst, h⟩ := Loader.len2 (by simpa using len)
+    have op' : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using op)
+    obtain ⟨reg, rfl⟩ := f0.moveDst op' src dst h
+    have srcF0 := f0.moveSrc op' src (by simp [h])
+    have srcRng := rng src (by simp [h])
+    have dstRng : reg.val < 1024 := rng (.XReg reg) (by simp [h])
+    refine lower_move_isSome ctx pc ins src (.XReg reg) op h ?_ (by simp [register, dstRng])
+    unfold Context.src
+    rw [hlink, hm, hlit]
+    cases src
+    all_goals first
+      | (exfalso; exact srcF0)
+      | skip
+    · simp [source, register, immediate]
+    · rename_i i
+      have hi : i.val < m.atoms.val.length := srcRng
+      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+      simp [source, register, immediate, hid]
+    · have hr : _ < 1024 := srcRng
+      simp [source, register, hr]
+    · simp [source, register, immediate]
+  · -- call_ext_only
+    cases Loader.entry_of hoi (X := 78#u32) (by rw [op]; rfl) opInfo_78
+    obtain ⟨a0, a1, h⟩ := Loader.len2 (by simpa using len)
+    obtain ⟨n, rfl⟩ := kind_unsigned (Loader.kindAt spec_UI kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+    have k1 := Loader.kindAt spec_UI kinds' 1 (by simp) _ rfl a1 (by simp [h])
+    obtain ⟨i, rfl⟩ := kind_import k1
+    obtain ⟨e, he, earity⟩ := narrow.callArity ins mem op n i h
+    have op' : ins.opcode = 78#u16 := UScalar.eq_of_val_eq (by simpa using op)
+    have small := f0.arity op' n i h
+    have eIn := narrow.imports e (List.mem_of_getElem? he)
+    obtain ⟨ma, hma⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn eIn.1)
+    obtain ⟨fa, hfa⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn eIn.2)
+    refine lower_call_ext_only_isSome ctx pc ins n i op h (modAtom := ma) (funAtom := fa) ?_ small
+    unfold Context.import
+    rw [hlink, hm]
+    simp [he, hma, hfa, earity]
+  · -- line
+    cases Loader.entry_of hoi (X := 153#u32) (by rw [op]; rfl) opInfo_153
+    obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
+    exact lower_line_isSome ctx pc ins a0 op h
+
+end Lower
+
+/-! ### One module -/
+
+private theorem mapM_isSome {α β : Type} {f : α → Option β} :
+    ∀ {l : List α}, (∀ x ∈ l, (f x).isSome) → (l.mapM f).isSome
+  | [], _ => by simp
+  | x :: rest, h => by
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp (h x (by simp))
+    obtain ⟨ys, hys⟩ := Option.isSome_iff_exists.mp
+      (mapM_isSome (l := rest) fun z zm => h z (by simp [zm]))
+    simp [List.mapM_cons, hy, hys]
+
+/-- **A narrow decoded module projects.** -/
+theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8}
+    (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
+    (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
+    (atomsUnique : m.atoms.val.Nodup)
+    (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
+    (f0 : ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins) :
+    ∃ p, projectModule link m [] = some p := by
+  subst hm
+  set m := stripReflection d with hmDef
+  obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
+  have arity := fun ins mem => check_instr_operands_arity (ops ins mem)
+  have accepted := tablesAccepted_of_narrow narrow atomsUnique exportsUnique arity
+  have atoms0 : 0 < m.atoms.val.length := by
+    have := narrow.moduleAtom
+    rcases h : m.atoms.val with _ | ⟨a, rest⟩
+    · rw [h] at this; cases this
+    · simp
+  obtain ⟨modAtom, hmod⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn atoms0)
+  set ctx : Context := { link := link, module := m, modAtom := modAtom, literals := [], offsets := instructionOffsets m } with hctxDef
+  have hctx : moduleContext link m [] = some ctx := by simp [moduleContext, hmod, ctx]
+  have offsetsLen : ctx.offsets.size = m.code.val.length + 1 := by
+    simp [ctx, instructionOffsets, List.length_scanl]
+  -- instructions
+  have pieces : (instructionPieces ctx).isSome := by
+    unfold instructionPieces
+    apply mapM_isSome
+    rintro ⟨ins, i⟩ mem
+    have hi : i < m.code.val.length := (List.mem_zipIdx mem).2.1 |> fun h => by simpa using h
+    have insAt : m.code.val[i]? = some ins := by
+      have := List.mem_zipIdx mem
+      simpa [List.getElem?_eq_getElem hi] using this.2.2.symm
+    have insMem : ins ∈ m.code.val := List.mem_of_getElem? insAt
+    obtain ⟨pc, hpc⟩ : ∃ pc, ctx.offsets[i]? = some pc :=
+      ⟨_, Array.getElem?_eq_getElem (by omega)⟩
+    obtain ⟨out, hout⟩ := Option.isSome_iff_exists.mp
+      (lower_f0 hd rfl atomsIn narrow hctx insMem (f0 ins insMem) pc)
+    simp [hpc, hout]
+  have exportOne : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
+      ctx.pc e.label.val = some pc := by
+    intro e em
+    obtain ⟨atom, hatom⟩ := Option.isSome_iff_exists.mp
+      (atomId_isSome atomsIn (narrow.exportAtoms e em))
+    obtain ⟨index, ht, hlen⟩ := labelDefined_target arity (narrow.exportLabels e em)
+    have pcSome : (ctx.pc e.label.val).isSome := by
+      have codeLen : m.code.val.length = d.code.val.length := rfl
+      have hlt : index < ctx.offsets.size := by omega
+      unfold Context.pc
+      rw [show ctx.module = m from rfl, show target m e.label.val = target d e.label.val from rfl, ht]
+      simp [Array.getElem?_eq_getElem hlt]
+    obtain ⟨pc, hpc⟩ := Option.isSome_iff_exists.mp pcSome
+    exact ⟨atom, pc, hatom, hpc⟩
+  exact Option.isSome_iff_exists.mp (projectModule_isSome accepted hctx pieces exportOne
+    narrow.funsEmpty exportsUnique atomsUnique)
+
+/-! ### Every module has a context -/
+
+section Contexts
+
+open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post post_loop flow)
+
+private theorem module_tables_cover {prog : BeamcCore.Lift.beam.BeamProgram}
+    {atoms : BeamcCore.Lift.ssa.atoms.AtomTable} {base : Slice U32}
+    {decoded : Slice (alloc.vec.Vec beamc_core.beam.etf.EtfTerm)}
+    {tab : BeamcCore.Lift.ssa.program.Tables} :
+    Post (BeamcCore.Lift.ssa.program.build_module_tables prog atoms base decoded tab) (fun out =>
+      match out.1 with
+      | .Ok (mods, _) => prog.modules.val.length ≤ mods.val.length
+      | .Err _ => True) := by
+  intro out run
+  unfold BeamcCore.Lift.ssa.program.build_module_tables at run
+  refine post_loop (invariant := fun (state : BeamcCore.Lift.ssa.program.Tables ×
+        alloc.vec.Vec BeamcCore.Opt.ssa.program.ModCtx × alloc.vec.Vec (U64 × U32) × Usize) =>
+      state.2.1.val.length = state.2.2.2.val)
+    (property := fun out =>
+      match out.1 with
+      | .Ok (mods, _) => prog.modules.val.length ≤ mods.val.length
+      | .Err _ => True)
+    rfl ?_ out run
+  rintro ⟨current, mods, keys, mi⟩ size step stepped
+  change mods.val.length = mi.val at size
+  dsimp only at stepped
+  unfold BeamcCore.Lift.ssa.program.build_module_tables_loop.body at stepped
+  dsimp only at stepped
+  split at stepped
+  · rename_i atEnd
+    obtain rfl := Result.ok_injective stepped
+    show prog.modules.val.length ≤ mods.val.length
+    rw [size, atEnd]
+    simp
+  · obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    simp only [lift, bind_ok] at stepped
+    obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨result, updated⟩, built, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    cases result with
+    | Err _ =>
+      obtain rfl := Result.ok_injective stepped
+      trivial
+    | Ok mc =>
+      obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+      obtain ⟨added, pushed, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+      obtain ⟨next, advanced, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      have appended := BeamcProofs.Ssa.push_ok _ _ _ pushed
+      have counted := BeamcProofs.Ssa.add1_ok _ _ advanced
+      show added.val.length = next.val
+      simp [appended, size, counted]
+
+private theorem resolve_tables_length {prog : BeamcCore.Lift.beam.BeamProgram}
+    {keys deferred : Slice (U64 × U32)} {mods : Slice BeamcCore.Opt.ssa.program.ModCtx}
+    {literals : alloc.vec.Vec BeamcCore.Opt.ssa.LitNode} :
+    Post (BeamcCore.Lift.ssa.program.resolve_module_tables prog keys deferred mods literals)
+      (fun out => out.2.1.val.length = mods.val.length) := by
+  intro out run
+  unfold BeamcCore.Lift.ssa.program.resolve_module_tables
+    BeamcCore.Lift.ssa.program.resolve_module_tables_loop at run
+  refine post_loop (invariant := fun (state : Slice BeamcCore.Opt.ssa.program.ModCtx ×
+        alloc.vec.Vec BeamcCore.Opt.ssa.LitNode × alloc.vec.Vec BeamcCore.Opt.ssa.SsaRecordDef ×
+        Usize) => state.1.val.length = mods.val.length)
+    (property := fun out => out.2.1.val.length = mods.val.length) rfl ?_ out run
+  rintro ⟨current, pool, records, mi⟩ held step stepped
+  change current.val.length = mods.val.length at held
+  dsimp only at stepped
+  unfold BeamcCore.Lift.ssa.program.resolve_module_tables_loop.body at stepped
+  dsimp only at stepped
+  split at stepped
+  · obtain rfl := Result.ok_injective stepped
+    exact held
+  · obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨mc, back⟩, opened, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨result, changed, pool', records'⟩, row, stepped⟩ :=
+      (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+    unfold Slice.index_mut_usize at opened
+    obtain ⟨_, read, opened⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp opened
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective opened)
+    have updated : (current.set mi changed).val.length = mods.val.length := by
+      rw [Slice.set_val_eq, List.length_set]; exact held
+    cases result with
+    | Ok _ =>
+      obtain ⟨_, _, stepped⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      exact updated
+    | Err _ =>
+      obtain rfl := Result.ok_injective stepped
+      exact updated
+
+/-- **Every module of a prepared program has a context.** -/
+theorem prepared_contexts {prog : BeamcCore.Lift.beam.BeamProgram}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    (prepared : BeamcCore.Lift.ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    ∀ k < prog.modules.val.length, ∃ mc, plan.ctx.mods.val[k]? = some mc := by
+  unfold BeamcCore.Lift.ssa.program.lift_prepare
+    BeamcCore.Lift.ssa.program.lift_prepare_with_on_load at prepared
+  simp only [lift, bind_ok] at prepared
+  obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨_, _⟩, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨collected, _⟩, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+  cases collected with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+  | Ok result =>
+    obtain ⟨bases, decoded⟩ := result
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (bases, decoded))) _ = _ at prepared
+    rw [bind_ok] at prepared
+    obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨_, _⟩, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨built, tab⟩, tables, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+    have cover := module_tables_cover _ tables
+    cases built with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+    | Ok result =>
+      obtain ⟨mods, modKeys⟩ := result
+      change prog.modules.val.length ≤ mods.val.length at cover
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (mods, modKeys))) _ = _ at prepared
+      rw [bind_ok] at prepared
+      obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+      obtain ⟨unique, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+      cases unique with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+      | Ok checked =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue checked)) _ = _ at prepared
+        rw [bind_ok] at prepared
+        obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+        simp only [Bool.false_eq_true, ite_false] at prepared
+        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ :=
+          (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+        have kept := resolve_tables_length _ resolving
+        cases resolved with
+        | Err _ =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+        | Ok records =>
+          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+          rw [bind_ok] at prepared
+          simp at prepared
+          subst plan
+          intro k hk
+          change changed.val.length = _ at kept
+          refine ⟨_, List.getElem?_eq_getElem (?_ : k < changed.val.length)⟩
+          have : (alloc.vec.Vec.deref mods).val.length = mods.val.length :=
+            congrArg List.length (BeamcProofs.Ssa.deref_val mods)
+          have : mods.slice.val.length = mods.val.length := rfl
+          omega
+
+end Contexts
+
+/-! ### The program -/
+
+private theorem mapM_forall₂ {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {out : List β}, l.mapM f = some out → List.Forall₂ (fun x y => f x = some y) l out
+  | [], out, h => by simp at h; subst h; exact .nil
+  | x :: rest, out, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨y, hy, ys, hys, h⟩ := h
+    have e : y :: ys = out := Option.some.inj h
+    subst e
+    exact .cons hy (mapM_forall₂ hys)
+
+/-- **`projectModules` accepts** when every module is prepared and no two modules have one atom. -/
+theorem projectModules_some {link : Linkage} {plan : LiftSourceNames.Plan}
+    {literals : Nat → List (Option FullVal)}
+    (each : ∀ k < plan.prog.modules.val.length, ∃ entry,
+      LiftSourceNames.preparedModule link plan literals k = some entry)
+    (distinct : ∀ k k' e e', LiftSourceNames.preparedModule link plan literals k = some e →
+      LiftSourceNames.preparedModule link plan literals k' = some e' → e.1 = e'.1 → k = k') :
+    ∃ raw names, LiftSourceNames.projectModules link plan literals = some (raw, names) := by
+  obtain ⟨entries, hentries⟩ := Option.isSome_iff_exists.mp
+    (mapM_isSome (f := LiftSourceNames.preparedModule link plan literals)
+      (l := List.range plan.prog.modules.val.length) fun k km => by
+        obtain ⟨e, he⟩ := each k (List.mem_range.mp km)
+        simp [he])
+  have rel := mapM_forall₂ hentries
+  have len := rel.length_eq
+  have at_ : ∀ i (hi : i < entries.length),
+      LiftSourceNames.preparedModule link plan literals i = some entries[i] := by
+    intro i hi
+    have := (List.forall₂_iff_get.mp rel).2 i (by simp at len ⊢; omega) hi
+    simpa using this
+  have nodup : (entries.map Prod.fst).Nodup := by
+    rw [List.nodup_iff_injective_get]
+    intro ⟨i, hi⟩ ⟨j, hj⟩ same
+    simp only [List.length_map] at hi hj
+    simp only [List.get_eq_getElem, List.getElem_map] at same
+    exact Fin.ext (distinct i j _ _ (at_ i hi) (at_ j hj) same)
+  have some : (LiftSourceNames.projectModules link plan literals).isSome := by
+    simp [LiftSourceNames.projectModules, hentries, nodup]
+  obtain ⟨⟨raw, names⟩, h⟩ := Option.isSome_iff_exists.mp some
+  exact ⟨raw, names, h⟩
+
+/-! ### The compiled program -/
+
+section Compiled
+
+open BeamcProofs.Lift.AtomSort
+
+/-- `RealLift.atomMap_linked` for a lifted and prepared program (before `projectModules` is known). -/
+theorem atomMap_linked' {beam' : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Linkage}
+    (lifts : BeamcCore.Lift.ssa.program.lift_program beam' = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam' = ok (.Ok plan))
+    (linkNames : link.names = core.atom_table.val)
+    {mi : Nat} {m : beamc_core.beam.BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
+    (atModule : beam'.modules.val[mi]? = some m)
+    (atCtx : plan.ctx.mods.val[mi]? = some mc)
+    {i : Nat} {g : U32} (mapped : mc.atom_map.val[i]? = some g) :
+    Frontend.atomId link m i = some g.val := by
+  obtain ⟨plan', prepared, _, _, atoms, _⟩ := LiftProgram.lift_program_tables lifts
+  have samePlan : plan' = plan := by
+    rw [prepares] at prepared
+    have e := Result.ok_injective prepared
+    injection e with e
+    exact e.symm
+  subst samePlan
+  obtain ⟨col, bases, finished, small, based, maps⟩ := LiftAtomMap.prepared_atom_maps prepares
+  obtain ⟨nd, _, ids⟩ := finish_ids small finished
+  obtain ⟨m', b, hm', hb, len, at_⟩ := maps mi mc atCtx
+  rw [atModule] at hm'
+  obtain rfl := Option.some.inj hm'
+  have hi : i < m.atoms.val.length := by
+    rw [← len]; exact (List.getElem?_eq_some_iff.mp mapped).1
+  have hmi : mi < beam'.modules.val.length := (List.getElem?_eq_some_iff.mp atModule).1
+  obtain ⟨b', hb', fits, sits⟩ := based mi hmi
+  have mEq : beam'.modules.val[mi] = m := by
+    rw [List.getElem?_eq_getElem hmi] at atModule; exact Option.some.inj atModule
+  rw [mEq] at fits sits
+  rw [hb] at hb'
+  obtain rfl := Option.some.inj hb'
+  have idAt : (plan'.ctx.atoms.appearance_ids.val)[b.val + i]? = some g := by
+    rw [← at_ i hi]; exact mapped
+  obtain ⟨g', hg', named⟩ := ids (b.val + i) (by omega)
+  rw [idAt] at hg'
+  obtain rfl := Option.some.inj hg'
+  rw [sits i hi] at named
+  obtain ⟨text, atomText⟩ : ∃ text, m.atoms.val[i]? = some text :=
+    ⟨_, List.getElem?_eq_getElem hi⟩
+  rw [atomText] at named
+  have gLt : g.val < plan'.ctx.atoms.names.val.length := (List.getElem?_eq_some_iff.mp named).1
+  have gName : plan'.ctx.atoms.names.val[g.val] = text := by
+    rw [List.getElem?_eq_getElem gLt] at named; exact Option.some.inj named
+  unfold Frontend.atomId
+  rw [atomText, Option.bind_some, linkNames, atoms]
+  apply List.idxOf?_eq_some_iff.mpr
+  refine ⟨gLt, gName, fun j hj same => ?_⟩
+  have := List.pairwise_iff_getElem.mp nd j g.val (by omega) gLt hj
+  exact this (same.trans gName.symm)
+
+/-- **`DECODE-PROJ` on the narrow build**, from the narrow check's table facts. -/
+theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
+    {link : Linkage} (linked : link.names = st.core.atom_table.val)
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
+    (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
+    (literalsEmpty : ∀ m ∈ st.beam.modules.val, m.literals.val = [])
+    (tables : ∀ m ∈ st.beam.modules.val, TablesNarrow m)
+    (namesDistinct : ∀ (i j : Nat) (m m' : BeamModule), st.beam.modules.val[i]? = some m →
+      st.beam.modules.val[j]? = some m' → m.«name» = m'.«name» → i = j) :
+    ∃ raw names, LiftSourceNames.projectModules link plan
+      (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
+  have planProg : plan.prog = st.beam := LiftProgram.prepared_program (deferOnLoad := false) prepared
+  have f0 := Narrow.CompileSpec.f0Instr compiled
+  -- every module's facts
+  have facts : ∀ k m, st.beam.modules.val[k]? = some m →
+      ∃ mc, plan.ctx.mods.val[k]? = some mc ∧ atomId link m 0 = some mc.mod_atom.val ∧
+        moduleLiterals link st.beam.modules.val k = [] ∧
+        ∃ p, LiftGuard.projectSource link m [] = some p := by
+    intro k m hm
+    have mem : m ∈ st.beam.modules.val := List.mem_of_getElem? hm
+    have hk : k < st.beam.modules.val.length := (List.getElem?_eq_some_iff.mp hm).1
+    obtain ⟨mc, hmc⟩ := prepared_contexts prepared k hk
+    have first := NarrowFacts.prepared_mod_atoms prepared mc (List.mem_of_getElem? hmc)
+    have named := atomMap_linked' compiled.lifted prepared linked hm hmc first
+    have lits : moduleLiterals link st.beam.modules.val k = [] := by
+      unfold moduleLiterals
+      rw [hm]
+      simp only
+      have empty := literalsEmpty m mem
+      have dec : ∃ values, Frontend.literalValues link m.literals.val = ok values :=
+        ⟨[], by rw [empty]; rfl⟩
+      rw [dite_cond_eq_true (eq_true dec)]
+      have spec := Classical.choose_spec dec
+      have e2 : Frontend.literalValues link m.literals.val = ok [] := by rw [empty]; rfl
+      first
+        | exact Result.ok_injective (e2.symm.trans spec)
+        | exact (Result.ok_injective (e2.symm.trans spec)).symm
+    -- decoded
+    have mem' : m ∈ st.modules := by rw [← compiled.program]; exact mem
+    obtain ⟨bytes, d, hd, hmd⟩ : ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧
+        m = stripReflection d := by
+      have related : ∀ {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule},
+          List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+            m = stripReflection decoded) rs ms →
+          ∀ m ∈ ms, ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧
+            m = stripReflection d := by
+        intro rs ms h
+        induction h with
+        | nil => simp
+        | cons head _ ih =>
+          intro m inside
+          rcases List.mem_cons.mp inside with rfl | later
+          · obtain ⟨d, ok, rfl⟩ := head
+            exact ⟨_, d, ok, rfl⟩
+          · exact ih m later
+      exact related compiled.decoded m mem'
+    -- atoms are linked names
+    have atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names := by
+      intro a am
+      obtain ⟨plan', prepared', _, _, atomsEq, _⟩ := LiftProgram.lift_program_tables compiled.lifted
+      have samePlan : plan' = plan := by
+        rw [prepared] at prepared'
+        have e := Result.ok_injective prepared'
+        injection e with e
+        exact e.symm
+      subst samePlan
+      obtain ⟨ea, col1, y, col2, hseed, hcoll, hfin, fits⟩ :=
+        BeamcProofs.Lift.AtomTable.lift_prepare_atoms prepared
+      have inCol := BeamcProofs.Lift.AtomTable.collect_input_atoms hcoll _ mem a am
+      have inNames := BeamcProofs.Lift.AtomTable.finish_names fits hfin a inCol
+      rw [linked, atomsEq]
+      exact inNames
+    have uniq := (inFragment k m hm).exportsUnique
+    obtain ⟨p, hp⟩ := projectModule_some hd hmd atomsIn (tables m mem)
+      (inFragment k m hm).atomsUnique uniq (f0 m mem)
+    exact ⟨mc, hmc, named, lits, _, LiftGuard.project_source_reference hp⟩
+  apply projectModules_some
+  · intro k hk
+    rw [planProg] at hk
+    obtain ⟨m, hm⟩ : ∃ m, st.beam.modules.val[k]? = some m := ⟨_, List.getElem?_eq_getElem hk⟩
+    obtain ⟨mc, hmc, named, lits, p, hp⟩ := facts k m hm
+    have hm' : plan.prog.modules.val[k]? = some m := by rw [planProg]; exact hm
+    have noFuns : LiftIndirect.closureNames m mc = [] := by
+      simp [LiftIndirect.closureNames, (tables m (List.mem_of_getElem? hm)).funsEmpty]
+    refine ⟨_, LiftSourceNames.prepared_module_at hm' hmc named (by rw [lits]; exact hp)
+      (by rw [noFuns]; exact List.nodup_nil) (by rw [noFuns]; exact List.nodup_nil)⟩
+  · intro k k' e e' he he' same
+    have row : ∀ j entry, LiftSourceNames.preparedModule link plan
+        (moduleLiterals link st.beam.modules.val) j = some entry →
+        ∃ m, st.beam.modules.val[j]? = some m ∧ atomId link m 0 = some entry.1 := by
+      intro j entry h
+      unfold LiftSourceNames.preparedModule at h
+      obtain ⟨m, hm, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨mc, _, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨atom, hatom, h⟩ := Option.bind_eq_some_iff.mp h
+      split at h
+      · cases h
+      · obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp h
+        dsimp only at h
+        split at h
+        · rw [planProg] at hm
+          refine ⟨m, hm, ?_⟩
+          rw [← Option.some.inj h]
+          exact hatom
+        · cases h
+    obtain ⟨m, hm, ha⟩ := row k e he
+    obtain ⟨m', hm', ha'⟩ := row k' e' he'
+    rw [same] at ha
+    have firsts := atomId_first_ne ha ha'
+    rw [(tables m (List.mem_of_getElem? hm)).moduleAtom,
+      (tables m' (List.mem_of_getElem? hm')).moduleAtom] at firsts
+    exact namesDistinct k k' m m' hm hm' (Option.some.inj firsts)
+
+/-- **`DECODE-PROJ` in the certified build**: `check_narrow` (`first_wide_module`,
+`first_untabled_module`) gives the narrow check's table facts, so the reference front end projects
+every program the certified build compiles. -/
+theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
+    {link : Linkage} (linked : link.names = st.core.atom_table.val)
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
+    (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)) :
+    ∃ raw names, LiftSourceNames.projectModules link plan
+      (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
+  have h := compiled.narrow
+  rw [certified_certifiedMode] at h
+  obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge⟩ := Narrow.check_narrow_ok' h
+  have untabled := first_untabled_module_ok ht tge
+  refine sourceProjects_narrow compiled linked prepared inFragment
+    (fun m mem => (narrow m mem).1) (fun m mem => ?_) (fun i j m m' hm hm' same => ?_)
+  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
+    exact (untabled i hi).1
+  · obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hm
+    obtain ⟨hj, rfl⟩ := List.getElem?_eq_some_iff.mp hm'
+    rcases Nat.lt_trichotomy i j with lt | eq | gt
+    · exact absurd same.symm ((untabled i hi).2 j hj lt)
+    · exact eq
+    · exact absurd same ((untabled j hj).2 i hi gt)
+
+end Compiled
+
+end BeamcProofs.Top.DecodeProj

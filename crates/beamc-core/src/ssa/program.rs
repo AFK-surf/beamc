@@ -1312,6 +1312,144 @@ fn first_repeated_atoms_module(prog: &BeamProgram) -> usize {
     bad
 }
 
+/// The label number a `label` instruction defines (`label [Unsigned l]`), else `None`.
+fn label_number(ins: &crate::beam::BeamInstr) -> Option<u64> {
+    if ins.opcode == OP_LABEL && ins.args.len() == 1 {
+        match ins.args[0] {
+            BeamArg::Unsigned(l) => Some(l),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// Whether some `label` instruction of `code` at index `from` or later defines `l`.
+fn label_from(code: &[crate::beam::BeamInstr], from: usize, l: u64) -> bool {
+    let mut found = false;
+    let mut k = from;
+    while !found && k < code.len() {
+        if let Some(m) = label_number(&code[k]) {
+            if m == l {
+                found = true;
+            }
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Whether two `label` instructions of `code` define the same number.
+fn repeated_label(code: &[crate::beam::BeamInstr]) -> bool {
+    let mut bad = false;
+    let mut j = 0;
+    while !bad && j < code.len() {
+        if let Some(l) = label_number(&code[j]) {
+            if label_from(code, j + 1, l) {
+                bad = true;
+            }
+        }
+        j += 1;
+    }
+    bad
+}
+
+/// A `call_ext_only` (78) `[Unsigned a, Unsigned i]` names an import of arity `a`; every other
+/// instruction passes.
+fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
+    if ins.opcode == crate::beam::opcodes::OP_CALL_EXT_ONLY && ins.args.len() == 2 {
+        match ins.args[0] {
+            BeamArg::Unsigned(a) => match ins.args[1] {
+                BeamArg::Unsigned(i) => {
+                    i < m.imports.len() as u64 && m.imports[i as usize].arity as u64 == a
+                }
+                _ => true,
+            },
+            _ => true,
+        }
+    } else {
+        true
+    }
+}
+
+/// The tables of `m` that the reference front end resolves (`Frontend.tablesAccepted`) are
+/// trivially in bounds: no lambda (`FunT`) and no native record (`Recs`), the atom table starts
+/// with the module name, every import names atoms of the table, every `call_ext_only` has its
+/// import's arity, every export names an atom of the table and a label some `label` instruction
+/// defines, and no label is defined twice. Repeated atom text is refused separately
+/// (`first_repeated_atoms_module`, `U1`).
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
+pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
+    if m.funs.len() != 0 || m.records.len() != 0 || m.atoms.len() == 0 {
+        return false;
+    }
+    let named = m.atoms[0].as_str() == m.name.as_str();
+    if !named {
+        return false;
+    }
+    let mut ok = true;
+    let mut k = 0;
+    while ok && k < m.imports.len() {
+        if m.imports[k].mod_atom as usize >= m.atoms.len()
+            || m.imports[k].fun_atom as usize >= m.atoms.len()
+        {
+            ok = false;
+        }
+        k += 1;
+    }
+    let mut c = 0;
+    while ok && c < m.code.len() {
+        if !call_arity_ok(m, &m.code[c]) {
+            ok = false;
+        }
+        c += 1;
+    }
+    let mut e = 0;
+    while ok && e < m.exports.len() {
+        if m.exports[e].fun_atom as usize >= m.atoms.len()
+            || !label_from(&m.code, 0, m.exports[e].label as u64)
+        {
+            ok = false;
+        }
+        e += 1;
+    }
+    ok && !repeated_label(&m.code)
+}
+
+/// Whether two modules have the same name.
+fn same_name(a: &BeamModule, b: &BeamModule) -> bool {
+    a.name.as_str() == b.name.as_str()
+}
+
+/// Whether module `k >= from` of `modules` has the name of module `i`.
+fn module_from(modules: &[BeamModule], from: usize, i: usize) -> bool {
+    let mut found = false;
+    let mut k = from;
+    while !found && k < modules.len() {
+        if same_name(&modules[k], &modules[i]) {
+            found = true;
+        }
+        k += 1;
+    }
+    found
+}
+
+/// Index of the first module whose tables are not `tables_narrow`, or whose name a later module
+/// repeats (`len` if none).
+fn first_untabled_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while bad == prog.modules.len() && i < prog.modules.len() {
+        if !tables_narrow(&prog.modules[i])
+            || module_from(&prog.modules, i + 1, i)
+        {
+            bad = i;
+        }
+        i += 1;
+    }
+    bad
+}
+
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
 /// - every module has an empty literal table, and every instruction of it is in the narrow
@@ -1324,7 +1462,10 @@ fn first_repeated_atoms_module(prog: &BeamProgram) -> usize {
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
 ///   module exports a closed-world override name;
-/// - no module's atom table names an atom twice (`U1`).
+/// - no module's atom table names an atom twice (`U1`);
+/// - every module's tables pass `tables_narrow`: no lambda (`FunT`), no native record (`Recs`),
+///   and atoms, imports, exports and labels the reference front end resolves (`DECODE-PROJ`);
+///   no two modules have the same name.
 pub fn check_narrow(
     prog: &BeamProgram,
     lifted: &SsaProgram,
@@ -1353,6 +1494,10 @@ pub fn check_narrow(
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
         return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+    }
+    let t = first_untabled_module(prog);
+    if t < prog.modules.len() {
+        return Err(lerr("lambda, native record, module table or repeated module name outside the certified build's shape"));
     }
     Ok(())
 }

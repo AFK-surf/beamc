@@ -100,4 +100,79 @@ theorem decodedModuleRefines_unique {link : Linkage} {m : BeamModule} {p q : Ful
     (hp : DecodedModuleRefines link m p) (hq : DecodedModuleRefines link m q) : p = q :=
   Option.some.inj (Result.ok_injective (hp.symm.trans hq))
 
+/-- **When `projectModule` accepts** (`DECODE-PROJ`): the tables pass, the context and every
+instruction resolve, every export resolves its atom and label, there is no lambda, and the
+module's export keys and atom texts are distinct. -/
+theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List (Option FullVal)}
+    {ctx : Context} (accepted : tablesAccepted m = true)
+    (hctx : moduleContext link m literals = some ctx) (pieces : (instructionPieces ctx).isSome)
+    (exports : ∀ e ∈ m.exports.val, ∃ atom pc, atomId link m e.fun_atom.val = some atom ∧
+      ctx.pc e.label.val = some pc)
+    (funsEmpty : m.funs.val = [])
+    (keysUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
+    (atomsUnique : m.atoms.val.Nodup) :
+    (projectModule link m literals).isSome := by
+  have hm : ctx.module = m ∧ ctx.link = link := by
+    unfold moduleContext at hctx
+    cases ha : atomId link m 0 with
+    | none => simp [ha] at hctx
+    | some a =>
+      simp only [ha] at hctx
+      have e := Option.some.inj hctx
+      subst e
+      exact ⟨rfl, rfl⟩
+  obtain ⟨hmod, hlink⟩ := hm
+  obtain ⟨ps, hps⟩ := Option.isSome_iff_exists.mp pieces
+  -- the export entries, one per export
+  have entriesOf : ∀ (l : List ExportEntry), (∀ e ∈ l, ∃ atom pc,
+      atomId link m e.fun_atom.val = some atom ∧ ctx.pc e.label.val = some pc) →
+      ∃ out, l.mapM (fun e => do
+        let atom ← atomId ctx.link ctx.module e.fun_atom.val
+        let pc ← ctx.pc e.label.val
+        return ((atom, e.arity.val), pc)) = some out ∧
+        out.map Prod.fst = l.map (fun e => ((atomId link m e.fun_atom.val).getD 0, e.arity.val)) := by
+    intro l hl
+    induction l with
+    | nil => exact ⟨[], rfl, rfl⟩
+    | cons e rest ih =>
+      obtain ⟨atom, pc, ha, hp⟩ := hl e (by simp)
+      obtain ⟨out, hout, hmap⟩ := ih (fun x xm => hl x (by simp [xm]))
+      refine ⟨((atom, e.arity.val), pc) :: out, ?_, ?_⟩
+      · rw [List.mapM_cons, hout]
+        simp [hmod, hlink, ha, hp]
+      · simp [hmap, ha]
+  obtain ⟨entries, hentries, hkeys⟩ := entriesOf m.exports.val exports
+  have hentries' : exportEntries ctx = some entries := by
+    unfold exportEntries
+    rw [show ctx.module.exports = m.exports by rw [hmod]]
+    exact hentries
+  have hfuns : localFunEntries ctx = some [] := by
+    unfold localFunEntries; simp [hmod, funsEmpty]
+  -- distinct export keys name distinct linked keys
+  have nodup : (entries.map Prod.fst).Nodup := by
+    rw [hkeys]
+    have eq : m.exports.val.map (fun e => ((atomId link m e.fun_atom.val).getD 0, e.arity.val)) =
+        (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).map
+          (fun p => ((atomId link m p.1).getD 0, p.2)) := by
+      simp [List.map_map, Function.comp_def]
+    rw [eq]
+    refine List.Nodup.map_on ?_ keysUnique
+    intro x xm y ym same
+    obtain ⟨e, em, rfl⟩ := List.mem_map.mp xm
+    obtain ⟨e', em', rfl⟩ := List.mem_map.mp ym
+    obtain ⟨a, _, ha, _⟩ := exports e em
+    obtain ⟨a', _, ha', _⟩ := exports e' em'
+    simp only [ha, ha', Option.getD_some, Prod.mk.injEq] at same
+    obtain ⟨sa, sar⟩ := same
+    subst sa
+    obtain ⟨t, at1, n1⟩ := atomId_resolves ha
+    obtain ⟨t', at2, n2⟩ := atomId_resolves ha'
+    have tt : t = t' := Option.some.inj (n1.symm.trans n2)
+    subst tt
+    obtain ⟨h1, e1⟩ := List.getElem?_eq_some_iff.mp at1
+    obtain ⟨h2, e2⟩ := List.getElem?_eq_some_iff.mp at2
+    have same := (List.Nodup.getElem_inj_iff atomsUnique).mp (e1.trans e2.symm)
+    simp [same, sar]
+  simp [projectModule, accepted, hctx, hps, hentries', hfuns, nodup]
+
 end BeamcProofs.Frontend

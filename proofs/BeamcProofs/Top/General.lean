@@ -33,6 +33,7 @@ import BeamcProofs.Top.ProgOfImage
 import BeamcProofs.Top.NativeOpFactsX86Cert
 import BeamcProofs.Top.ImageFuns
 import BeamcProofs.Top.EntriesRun
+import BeamcProofs.Top.DecodeProj
 
 namespace BeamcProofs.Top.General
 
@@ -438,8 +439,6 @@ structure GeneralObligations : Prop where
   inFragment : Stmt.inFragment
   /-- `IMAGE-ATOMS` (E, V1b; `META-EXTRACT-ENCODE`). -/
   imageAtoms : Stmt.imageAtoms
-  /-- `DECODE-PROJ` (D, E1): the reference front end is total on the fragment. -/
-  sourceProjects : Stmt.sourceProjects
   /-- `BOOT-EXPORT` (A, loader model; D for the source side). -/
   bootExported : Stmt.bootExported
   /-- `BOOT-ENTRY` (E1 with E: the encoder's export table is complete). -/
@@ -459,6 +458,14 @@ structure GeneralObligations : Prop where
   compose : Stmt.compose
   /-- `CERT-X86-ONLY` (A with E: the extracted orchestration's target refusal). -/
   certifiedX86Only : Stmt.certifiedX86Only
+
+/-- **`DECODE-PROJ` (D, F-B; `Top/DecodeProj.lean`)**, proved on the narrow build: the reference
+front end projects every program the certified build compiles (`check_narrow`'s
+`first_untabled_module` and `first_wide_module`, with `decode_module` and `lift_prepare`). -/
+theorem sourceProjects_all : Stmt.sourceProjects := by
+  intro World isa model prod raw target witness st img run names plan prepared inFragment
+  obtain ⟨_, _, _, compiled, _, _⟩ := run
+  exact DecodeProj.CompileSpec.sourceProjects compiled names prepared inFragment
 
 section Fields
 
@@ -491,15 +498,15 @@ theorem imageAtoms_general (G : GeneralObligations) (run : CertifiedRun prod raw
     img.atoms = st.core.atom_table.val :=
   G.imageAtoms prod raw target witness st img run
 
-/-- `DECODE-PROJ` (D, E1): the reference front end is total on the fragment. -/
-theorem sourceProjects_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+/-- `DECODE-PROJ` (D, F-B): the reference front end is total on the fragment (`sourceProjects_all`). -/
+theorem sourceProjects_general (_G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
     (names : model.link.names = st.core.atom_table.val) :
     ∀ plan, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
       (∀ i m, st.beam.modules.val[i]? = some m →
         Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i)) →
       ∃ raw names, LiftSourceNames.projectModules model.link plan
         (moduleLiterals model.link st.beam.modules.val) = some (raw, names) :=
-  G.sourceProjects World isa model prod raw target witness st img run names
+  sourceProjects_all World isa model prod raw target witness st img run names
 
 /-- `BOOT-EXPORT` (A, loader model; D for the source side). -/
 theorem bootExported_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
