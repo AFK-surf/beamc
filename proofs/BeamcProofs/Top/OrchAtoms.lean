@@ -82,7 +82,8 @@ theorem finish_walk_sites_meta (prog : mach.PhysMachProgram)
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨spPcs1, seen1, master, entries, ok1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨spPcs1, seen1, master, mout1, entries, ok1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok2, -, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   split at h
@@ -91,10 +92,10 @@ theorem finish_walk_sites_meta (prog : mach.PhysMachProgram)
   · split at h
     · qok h1 v1
       qok h2 v2
-      qok h3 v3
       try dsimp only at h
       obtain ⟨⟨rr, m1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       qbr rr val
+      qok h3 v3
       qok h4 v4
       try dsimp only at h
       obtain ⟨rr5, hr5, h⟩ := (bind_eq_ok _ _ _).mp h

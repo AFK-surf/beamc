@@ -596,8 +596,6 @@ theorem walk_chunk_text_len {prog : mach.PhysMachProgram} {out : encode.Compiled
   vsplit
   obtain ⟨⟨_, _⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
   rcases r with v | e
   · exact BeamcProofs.EncodeVerify.PrimId.walk_bases_text hr

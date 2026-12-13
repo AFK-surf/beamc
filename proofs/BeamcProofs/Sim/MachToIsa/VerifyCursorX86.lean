@@ -850,7 +850,7 @@ theorem chunk_loop_cursor (prog : mach.PhysMachProgram) (out : encode.CompiledPr
       {sp' : alloc.vec.Vec Std.U32} {o' : encode.verify.WalkOut} {w' : encode.verify.Walk}
       {s' : Str} {s1' : String},
       hi.val - k.val = n →
-      encode.verify.walk_chunk_loop1 prog.atom_table prog.functions prog.exports prog.literals
+      encode.verify.walk_chunk_loop0 prog.atom_table prog.functions prog.exports prog.literals
         prog.on_load prog.records out.target out.atom_table out.text out.relocs out.funcs out.rodata
         out.relro out.literal_bss_size out.relro_relocs out.symbols out.stack_maps out.pcln
         out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets pre hi steps prims false
@@ -879,10 +879,10 @@ theorem chunk_loop_cursor (prog : mach.PhysMachProgram) (out : encode.CompiledPr
     intro k sp o w s s1 sp' o' w' s' s1' hn h
     have hge : ¬ (k < hi) := by
       intro hc; have : k.val < hi.val := hc; omega
-    unfold encode.verify.walk_chunk_loop1 at h
+    unfold encode.verify.walk_chunk_loop0 at h
     rw [loop] at h
     obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [encode.verify.walk_chunk_loop1.body, hge, ite_false] at hb
+    simp only [encode.verify.walk_chunk_loop0.body, hge, ite_false] at hb
     cases Result.ok_injective hb
     dsimp only at h
     have h := Result.ok_injective h
@@ -898,10 +898,10 @@ theorem chunk_loop_cursor (prog : mach.PhysMachProgram) (out : encode.CompiledPr
       show k.val < hi.val; omega
     have hmax := usize_max_ge
     obtain ⟨k1, hk1, vk1⟩ := uadd_ok k 1#usize (by simp; scalar_tac)
-    unfold encode.verify.walk_chunk_loop1 at h
+    unfold encode.verify.walk_chunk_loop0 at h
     rw [loop] at h
     obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [encode.verify.walk_chunk_loop1.body, hlt, ite_true] at hb
+    simp only [encode.verify.walk_chunk_loop0.body, hlt, ite_true] at hb
     obtain ⟨lbk, hlbk, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨⟨s3, back⟩, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -914,7 +914,7 @@ theorem chunk_loop_cursor (prog : mach.PhysMachProgram) (out : encode.CompiledPr
       cases Result.ok_injective hstp
       dsimp only at h
       exact absurd (VerifyX86.chunk_loop_false prog out pre hi steps prims false lbs sbs _ _ _ _ _ _
-        (by unfold encode.verify.walk_chunk_loop1; exact h)) (by simp)
+        (by unfold encode.verify.walk_chunk_loop0; exact h)) (by simp)
     | Ok u =>
       have hstp : ok stp = ok (cont (k1, back s4, o1, w1, true, s, s1)) := by
         rw [← hb]; simp [hk1]
@@ -922,7 +922,7 @@ theorem chunk_loop_cursor (prog : mach.PhysMachProgram) (out : encode.CompiledPr
       dsimp only at h
       have vk1' : k1.val = k.val + 1 := by simp at vk1; omega
       obtain ⟨Ws, Cs, hruns, hW0, hWc, hWe, hWn, hrest, hlori⟩ := ih k1 _ o1 w1 s s1 (by omega) (by
-        unfold encode.verify.walk_chunk_loop1; exact h)
+        unfold encode.verify.walk_chunk_loop0; exact h)
       obtain ⟨hlbi, rfl⟩ := vidx_ok _ _ _ hlbk
       cases u
       obtain ⟨hi1, rfl⟩ := sidx_ok _ _ _ hpf0
@@ -1040,8 +1040,6 @@ theorem walk_chunk_cursor {prog : mach.PhysMachProgram} {out : encode.CompiledPr
   vsplit
   vsplit
   obtain ⟨⟨lbs, sbs⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨r, _, h⟩ := (bind_eq_ok _ _ _).mp h
   cases r with
   | Err e => branch_err e

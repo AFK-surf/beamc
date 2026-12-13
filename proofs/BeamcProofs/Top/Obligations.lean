@@ -157,8 +157,8 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   env-reading data op (`EnvEffectOp`: `DivRem`, `FloatNeg`, `PrimDesc`, `LeaSym` of a literal) the
   image holds what `envBlock` says (`Top.x86EnvBlock` / `Top.a64EnvBlock`): the bytes implement the
   op under the target's `env` configuration, the primitive id field, or the literal relocation
-  whose linking to `env.syms` is `TCB-LINK`. On x86-64, `LeaSym` of a function entry or the return
-  trampoline is row `ENCODE-ENV-XSYM` (`x86EnvBlock` asks nothing there). -/
+  whose linking to `env.syms` is `TCB-LINK`. On x86-64, `LeaSym` of a function entry is carried by
+  `X86EnvLayout.leaSymX` (`local_env_leaX`; `x86EnvBlock` asks nothing there). -/
   encodedEnvOps : ∀ i f k op, st.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
     EnvEffectOp op → envBlock st.mach img.text img.relocs (opAddr i k) op
   /-- [G] `REDS-SITE` (Front B / B2): every reduction-check site recorded in the image decodes as

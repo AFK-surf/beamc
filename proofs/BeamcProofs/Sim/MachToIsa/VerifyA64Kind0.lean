@@ -88,12 +88,51 @@ theorem emit_op_one_nofuse {e e' : encode.aarch64.A64Emitter} {st st' : encode.a
 
 /-! ## `rule_op` / `a64_rule` on a kind-0 effect step -/
 
+/-- The first element of an accepted range index `v[a..b]` with `a < b` is `v[a]`. -/
+theorem range_get0 {α : Type} {v : alloc.vec.Vec α} {a b : Std.Usize} {sub : Slice α} {x : α}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice α) v
+      { start := a, «end» := b } = ok sub)
+    (hab : a.val < b.val) (hx : v.val[a.val]? = some x) : sub.val[0]? = some x := by
+  simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeUsizeSlice.index] at h
+  split at h
+  · rename_i hc
+    have hb : b.val ≤ v.slice.val.length := by
+      have := hc.2; simpa [Slice.length, alloc.vec.Vec.deref] using this
+    have h' := Result.ok_injective h
+    rw [← h', Slice.from_val, List.getElem?_slice _ _ _ _ ⟨hb, by omega⟩]
+    exact hx
+  · simp at h
+
+/-- The one-element slice `[x]`. -/
+def slice1 {α : Type} (x : α) : Slice α := Slice.from [x] (by scalar_tac)
+
+@[simp] theorem slice1_val {α : Type} (x : α) : (slice1 x).val = [x] := by simp [slice1]
+
+/-- An accepted range index `v[a..a+1]` is the one-element slice `[v[a]]`. -/
+theorem range_one {α : Type} {v : alloc.vec.Vec α} {a b : Std.Usize} {sub : Slice α} {x : α}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice α) v
+      { start := a, «end» := b } = ok sub)
+    (hab : b.val = a.val + 1) (hx : v.val[a.val]? = some x) : sub = slice1 x := by
+  have h0 := range_get0 h (by omega) hx
+  simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeUsizeSlice.index] at h
+  split at h
+  · rename_i hc
+    have hb : b.val ≤ v.slice.val.length := by
+      have := hc.2; simpa [Slice.length, alloc.vec.Vec.deref] using this
+    have h' := Result.ok_injective h
+    have hl : sub.val.length = 1 := by
+      rw [← h', Slice.from_val, List.slice_length]; omega
+    rw [Slice.eq_iff, slice1_val]
+    match hs : sub.val, hl with
+    | [y], _ => rw [hs] at h0; simpa using h0
+  · simp at h
+
 /-- `a64_rule` on a kind-0 effect step is `emit_op` from the given emitter; when it consumed one
 op, it appended a block of the op and left the rest of the state alone. -/
 theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
     {em em' : encode.verify.a64.A64Em} {state state' : encode.verify.a64.State} {wide : Bool}
     {r : core.result.Result Std.Usize BeamcCore.Opt.CompileError} {op : mach.MachOp}
-    (hk : s.kind = encode.verify.STEP_OP)
+    (hk : s.kind = encode.verify.STEP_OP) (hc : s.count = 1#u32)
     (hop : f.ops.val[s.first.val]? = some op) (hE : EffectOp op) (hF : EncodedA64 op)
     (hb : em.e.buf.val.length + 20 ≤ U32.max)
     (hr : encode.verify.a64.a64_rule f s em state wide = ok (r, em', state'))
@@ -118,6 +157,11 @@ theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
     if_neg (hne encode.verify.STEP_TABLE (by simp [encode.verify.STEP_TABLE])), if_pos hk] at hr
   unfold encode.verify.a64.rule_op at hr
   simp only [lift, bind_ok] at hr
+  obtain ⟨en, hen, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have ven := uadd_val hen
+  obtain ⟨sub, hsub, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have hop0 : sub.val[(0#usize : Std.Usize).val]? = some op :=
+    range_get0 hsub (by rw [ven, hc]; simp) (by simpa using hop)
   obtain ⟨⟨n, ae, os⟩, hrun, hr⟩ := (bind_eq_ok _ _ _).mp hr
   have hr' := Result.ok_injective hr
   simp only [Prod.mk.injEq] at hr'
@@ -126,9 +170,9 @@ theorem a64_rule_kind0 {f : mach.PhysMachFunction} {s : encode.verify.Step}
   rw [h1] at hr1
   have hn : n = 1#usize := by injection hr1
   subst hn
-  have hnf := emit_op_one_nofuse hop' hrun
-  obtain ⟨e'', ws, run, buf, blk⟩ := a64_emit_op_block em.e em.st (alloc.vec.Vec.deref f.ops)
-    (UScalar.cast .Usize s.first) 0#u32 op hop' (straight_of_effectOp hE) hF hnf hb
+  have hnf := emit_op_one_nofuse hop0 hrun
+  obtain ⟨e'', ws, run, buf, blk⟩ := a64_emit_op_block em.e em.st sub
+    0#usize 0#u32 op hop0 (straight_of_effectOp hE) hF hnf hb
   rw [run] at hrun
   have he := Result.ok_injective hrun
   simp only [Prod.mk.injEq] at he
@@ -229,7 +273,7 @@ theorem expect_a64_kind0 {prog : mach.PhysMachProgram} {f : mach.PhysMachFunctio
   · rw [if_pos (by simpa using hv1)] at h; verr_absurd
   subst hv1
   rw [if_neg (by simp)] at h
-  obtain ⟨hst, hrel, hpf, htbz, hfl, ws, hbuf, hblk⟩ := a64_rule_kind0 hk hop hE hF
+  obtain ⟨hst, hrel, hpf, htbz, hfl, ws, hbuf, hblk⟩ := a64_rule_kind0 hk hc hop hE hF
     (by simp [alloc.vec.Vec.new, U32.max_eq]) hr rfl
   vsplit
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -820,16 +864,16 @@ theorem chunk_loop_false (prog : mach.PhysMachProgram) (out : encode.CompiledPro
     (o : encode.verify.WalkOut) (w : encode.verify.Walk) (s : Str) (s1 : String)
     {sp' : alloc.vec.Vec Std.U32} {o' : encode.verify.WalkOut} {w' : encode.verify.Walk} {b : Bool}
     {s' : Str} {s1' : String}
-    (h : encode.verify.walk_chunk_loop1 prog.atom_table prog.functions prog.exports prog.literals
+    (h : encode.verify.walk_chunk_loop0 prog.atom_table prog.functions prog.exports prog.literals
       prog.on_load prog.records out.target out.atom_table out.text out.relocs out.funcs out.rodata
       out.relro out.literal_bss_size out.relro_relocs out.symbols out.stack_maps out.pcln
       out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets pre hi steps prims a64 lbs sbs k sp o w
       false s s1 = ok (sp', o', w', b, s', s1')) :
     b = false := by
-  unfold encode.verify.walk_chunk_loop1 at h
+  unfold encode.verify.walk_chunk_loop0 at h
   rw [loop] at h
   obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-  simp only [encode.verify.walk_chunk_loop1.body, Bool.false_eq_true, ite_false, ite_self] at hb
+  simp only [encode.verify.walk_chunk_loop0.body, Bool.false_eq_true, ite_false, ite_self] at hb
   cases Result.ok_injective hb
   dsimp only at h
   have h := Result.ok_injective h
@@ -847,7 +891,7 @@ theorem chunk_loop_all (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
       {sp' : alloc.vec.Vec Std.U32} {o' : encode.verify.WalkOut} {w' : encode.verify.Walk}
       {s' : Str} {s1' : String},
       hi.val - k.val = n →
-      encode.verify.walk_chunk_loop1 prog.atom_table prog.functions prog.exports prog.literals
+      encode.verify.walk_chunk_loop0 prog.atom_table prog.functions prog.exports prog.literals
         prog.on_load prog.records out.target out.atom_table out.text out.relocs out.funcs out.rodata
         out.relro out.literal_bss_size out.relro_relocs out.symbols out.stack_maps out.pcln
         out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets pre hi steps prims true lbs sbs k sp o w
@@ -866,10 +910,10 @@ theorem chunk_loop_all (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
       show k.val < hi.val; omega
     have hmax := usize_max_ge
     obtain ⟨k1, hk1, vk1⟩ := uadd_ok k 1#usize (by simp; scalar_tac)
-    unfold encode.verify.walk_chunk_loop1 at h
+    unfold encode.verify.walk_chunk_loop0 at h
     rw [loop] at h
     obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [encode.verify.walk_chunk_loop1.body, hlt, ite_true] at hb
+    simp only [encode.verify.walk_chunk_loop0.body, hlt, ite_true] at hb
     obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨_, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨⟨s3, back⟩, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -882,7 +926,7 @@ theorem chunk_loop_all (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
       cases Result.ok_injective hstp
       dsimp only at h
       exact absurd (chunk_loop_false prog out pre hi steps prims true lbs sbs _ _ _ _ _ _ (by
-        unfold encode.verify.walk_chunk_loop1; exact h)) (by simp)
+        unfold encode.verify.walk_chunk_loop0; exact h)) (by simp)
     | Ok u =>
       have hstp : ok stp = ok (cont (k1, back s4, o1, w1, true, s, s1)) := by
         rw [← hb]; simp [hk1]
@@ -890,7 +934,7 @@ theorem chunk_loop_all (prog : mach.PhysMachProgram) (out : encode.CompiledProgr
       dsimp only at h
       rcases Nat.lt_or_ge k.val j.val with hkj' | hkj'
       · exact ih k1 _ o1 w1 s s1 (by simp at vk1; omega) (by
-          unfold encode.verify.walk_chunk_loop1; exact h) j pf (by simp at vk1; omega) hj hpf
+          unfold encode.verify.walk_chunk_loop0; exact h) j pf (by simp at vk1; omega) hj hpf
       · have hjk : j = k := UScalar.eq_of_val_eq (by omega)
         subst hjk
         obtain ⟨hi1, rfl⟩ := sidx_ok _ _ _ hpf0
@@ -921,8 +965,6 @@ theorem walk_chunk_a64 {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
   vsplit
   vsplit
   obtain ⟨⟨lbs, sbs⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨r, _, h⟩ := (bind_eq_ok _ _ _).mp h
   cases r with
   | Err e => branch_err e

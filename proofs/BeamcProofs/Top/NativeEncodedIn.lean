@@ -205,13 +205,13 @@ structure X86EnvLayout (ops : List mach.MachOp) (code : List Std.U8) (relocs : L
     X86BytesAt code (addr k) (BeamcProofs.X86.leaRipBytes d disp) ∧
       RelocAtX86Pc32 relocs (addr k + 3) (symName (.Literal n)) ∧ addr (k + 1) = addr k + 7
   /-- An x-entry's or `beamc_xret`'s address: a resolved `rip` displacement, no relocation
-  (`ENCODE-ENV-XSYM`). -/
+  (`local_env_leaX`; the validator accepts only x-entries here). -/
   leaSymX : ∀ k d x, ops[k]? = some (.LeaSym d x) → (∀ n, x ≠ .Literal n) → ∃ disp,
     X86BytesAt code (addr k) (BeamcProofs.X86.leaRipBytes d disp) ∧
       x86Target (addr k) 7 disp = some (xsym x) ∧ addr (k + 1) = addr k + 7
 
-/-- `beamc_xret`'s text offset (the verifier's walk, `check_xret`); Front B pins it with
-`ENCODE-ENV-XSYM`. -/
+/-- `beamc_xret`'s text offset (the verifier's walk, `check_xret`). No validated `LeaSym` names
+it (`field_sym` rejects `XRet`), so `leaSymX` never reads it. -/
 opaque x86XRetAddr : encode.CompiledProgram → Nat
 
 /-- The address an x-entry / `beamc_xret` reference resolves to. -/

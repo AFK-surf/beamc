@@ -3,6 +3,7 @@ import BeamcProofs.Sim.MachToIsa.VerifyBranchLayoutX86
 import BeamcProofs.Sim.MachToIsa.VerifyKindX86
 import BeamcProofs.Sim.MachToIsa.VerifyLocalStraightX86
 import BeamcProofs.Sim.MachToIsa.VerifyLocalEnvX86
+import BeamcProofs.Sim.MachToIsa.VerifyEnvSymX
 import BeamcProofs.Sim.MachToIsa.VerifyLocalPrimX86
 import BeamcProofs.Sim.MachToIsa.VerifySiteCallX86
 import BeamcProofs.Sim.MachToIsa.VerifySiteFuncX86
@@ -22,7 +23,6 @@ lands:
 - `hmask` / `hfr`: the saved-CSR mask and the frame sizes (`FrameFits`, the cert check);
 - `hpk`: a `PrimDesc` sits on a `PRIM` step (V1b, the certified build);
 - `SiteNoReloc`: no relocation on a site op's bytes outside its fields (clause 5, LV);
-- `LeaSymXAt`: an x-entry / `beamc_xret` `LeaSym` (`ENCODE-ENV-XSYM`).
 -/
 
 namespace BeamcProofs.Top.EncInX86
@@ -48,15 +48,6 @@ def SiteNoReloc (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
     ∀ q < r.2.1.buf.val.length,
       ¬ X86InField (r.2.2.func_fixups.val.map (fun x => x.pos.val) ++ r.2.2.relocs.val.map x86ReqPos) q →
       ∀ rr ∈ out.relocs.val, rr.offset.val ≠ encAddr out addrs i k + q
-
-/-- `ENCODE-ENV-XSYM`: an x-entry's or `beamc_xret`'s `LeaSym` (`X86EnvLayout.leaSymX`). -/
-def LeaSymXAt (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
-    (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)) : Prop :=
-  ∀ i < prog.functions.val.length, ∀ k d x, (fnOps prog i)[k]? = some (.LeaSym d x) →
-    (∀ n, x ≠ .Literal n) → ∃ disp,
-      X86BytesAt out.text.val (encAddr out addrs i k) (leaRipBytes d disp) ∧
-      x86Target (encAddr out addrs i k) 7 disp = some (x86XSymAddr out x) ∧
-      encAddr out addrs i (k + 1) = encAddr out addrs i k + 7
 
 theorem bytesAt_get {code : List Std.U8} {addr : Nat} {bs : List Std.U8}
     (h : X86BytesAt code addr bs) :
@@ -177,7 +168,7 @@ theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.Compi
       (j : Nat) (st : encode.verify.Step) (d : Std.U8) (l : Std.U32),
       prog.functions.val[i]? = some f → w.steps.val[i]? = some v → v.val[j]? = some st →
       f.ops.val[st.first.val]? = some (.PrimDesc d l) → st.kind = encode.verify.STEP_PRIM)
-    (hnr : SiteNoReloc prog out addrs) (hx : LeaSymXAt prog out addrs) :
+    (hnr : SiteNoReloc prog out addrs) :
     ∀ i < prog.functions.val.length,
       X86LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (NotEnvAt (fnOps prog i)) ∧
       (∀ k op, (fnOps prog i)[k]? = some op → SiteOp op →
@@ -294,6 +285,6 @@ theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.Compi
       exact ⟨bs, hb, hnx, hblk.mono fun m hm => ⟨hm.1, hm.2.2.2.2 l hlt⟩⟩
     case LeaSym d sym => exact absurd rfl (hnl d sym)
   · exact fun k d n hop => VerifyLocalX86.local_env_leaLit ht h hw hkEnv i hi k d n hop
-  · exact hx i hi
+  · exact VerifyLocalX86.local_env_leaX ht h hw hkEnv i hi
 
 end BeamcProofs.Top.EncInX86

@@ -65,10 +65,11 @@ theorem a64_emit_leaSym_req (e : encode.aarch64.A64Emitter) (st : encode.aarch64
 theorem a64_rule_emit_st {f : mach.PhysMachFunction} {s : encode.verify.Step}
     {em em' : encode.verify.a64.A64Em} {state state' : encode.verify.a64.State} {wide : Bool}
     {r : core.result.Result Std.Usize BeamcCore.Opt.CompileError}
-    (hk : s.kind = encode.verify.STEP_OP) {e' : encode.aarch64.A64Emitter}
+    (hk : s.kind = encode.verify.STEP_OP) (hc : s.count = 1#u32) {op : mach.MachOp}
+    (hop : f.ops.val[s.first.val]? = some op) {e' : encode.aarch64.A64Emitter}
     {st' : encode.aarch64.OpsState}
-    (hemit : encode.aarch64.emit_op em.e em.st (alloc.vec.Vec.deref f.ops)
-      (UScalar.cast .Usize s.first) 0#u32 = ok (1#usize, e', st'))
+    (hemit : encode.aarch64.emit_op em.e em.st (VerifyA64.slice1 op) 0#usize 0#u32 =
+      ok (1#usize, e', st'))
     (hr : encode.verify.a64.a64_rule f s em state wide = ok (r, em', state')) :
     r = .Ok 1#usize ∧ em'.st = st' ∧ em'.e = e' ∧ em'.relocs = em.relocs ∧
       em'.prim_fixups = em.prim_fixups ∧ em'.tbz = em.tbz ∧ em'.fields = em.fields := by
@@ -86,6 +87,12 @@ theorem a64_rule_emit_st {f : mach.PhysMachFunction} {s : encode.verify.Step}
     if_neg (hne encode.verify.STEP_TABLE (by simp [encode.verify.STEP_TABLE])), if_pos hk] at hr
   unfold encode.verify.a64.rule_op at hr
   simp only [lift, bind_ok] at hr
+  obtain ⟨en, hen, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have ven := uadd_val hen
+  obtain ⟨sub, hsub, hr⟩ := (bind_eq_ok _ _ _).mp hr
+  have hs1 : sub = VerifyA64.slice1 op :=
+    VerifyA64.range_one hsub (by rw [ven, hc]; simp) (by simpa using hop)
+  subst hs1
   obtain ⟨⟨n, ae, os⟩, hrun, hr⟩ := (bind_eq_ok _ _ _).mp hr
   rw [hemit] at hrun
   have he := Result.ok_injective hrun
@@ -100,7 +107,7 @@ theorem a64_rule_emit_st {f : mach.PhysMachFunction} {s : encode.verify.Step}
 theorem a64_rule_leaSym {f : mach.PhysMachFunction} {s : encode.verify.Step}
     {em em' : encode.verify.a64.A64Em} {state state' : encode.verify.a64.State} {wide : Bool}
     {r : core.result.Result Std.Usize BeamcCore.Opt.CompileError} {d : Std.U8} {sym : mach.SymRef}
-    (hk : s.kind = encode.verify.STEP_OP)
+    (hk : s.kind = encode.verify.STEP_OP) (hc : s.count = 1#u32)
     (hop : f.ops.val[s.first.val]? = some (.LeaSym d sym))
     (he : em.e.buf.val = []) (hrq : em.st.relocs.val = [])
     (hr : encode.verify.a64.a64_rule f s em state wide = ok (r, em', state')) :
@@ -111,12 +118,9 @@ theorem a64_rule_leaSym {f : mach.PhysMachFunction} {s : encode.verify.Step}
       em'.st.fix_pos = em.st.fix_pos ∧ em'.st.func_fixups = em.st.func_fixups ∧
       em'.st.bad = em.st.bad ∧ em'.relocs = em.relocs ∧ em'.prim_fixups = em.prim_fixups ∧
       em'.tbz = em.tbz ∧ em'.fields = em.fields := by
-  have hop' : (alloc.vec.Vec.deref f.ops).val[(UScalar.cast .Usize s.first).val]? =
-      some (.LeaSym d sym) := by
-    simpa [alloc.vec.Vec.deref] using hop
   obtain ⟨e', st', w1, w2, hem, hbuf, hd1, hd2, hrel, hfp, hff, hbad⟩ := a64_emit_leaSym_req em.e
-    em.st (alloc.vec.Vec.deref f.ops) (UScalar.cast .Usize s.first) 0#u32 d sym hop' he hrq
-  obtain ⟨hr1, hst, hee, hrl, hpf, htbz, hfl⟩ := a64_rule_emit_st hk hem hr
+    em.st (VerifyA64.slice1 (mach.MachOp.LeaSym d sym)) 0#usize 0#u32 d sym (by simp) he hrq
+  obtain ⟨hr1, hst, hee, hrl, hpf, htbz, hfl⟩ := a64_rule_emit_st hk hc hop hem hr
   rw [hst, hee]
   exact ⟨w1, w2, hr1, hbuf, hd1, hd2, hrel, hfp, hff, hbad, hrl, hpf, htbz, hfl⟩
 
@@ -227,7 +231,7 @@ theorem expect_a64_leaSym {prog : mach.PhysMachProgram} {f : mach.PhysMachFuncti
   obtain ⟨v, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨r, em, state1⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨w1, w2, rfl, hbuf, hd1, hd2, hrel, hfp, hff, hbad, hrl, hpf, htbz, hfl⟩ :=
-    a64_rule_leaSym hk hop (by simp [alloc.vec.Vec.new]) (by simp [alloc.vec.Vec.new]) hr
+    a64_rule_leaSym hk hc hop (by simp [alloc.vec.Vec.new]) (by simp [alloc.vec.Vec.new]) hr
   branch_ok 1#usize
   rw [if_neg (by simp)] at h
   vsplit
