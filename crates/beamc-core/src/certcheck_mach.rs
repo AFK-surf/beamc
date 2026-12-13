@@ -534,7 +534,8 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc]) ->
     let mut r = 0;
     while r < st.regs.len() {
         let l = Loc::Reg(st.regs[r].0);
-        let keep = (loc_in(roots, &l) && is_value_node(ar, st.regs[r].1)) || loc_in(kept, &l);
+        let keep = (loc_in(roots, &l) && (is_value_node(ar, st.regs[r].1) || is_immediate_word(ar, st.regs[r].1)))
+            || loc_in(kept, &l);
         if !keep {
             st.regs[r].1 = ar.fresh();
         }
@@ -544,6 +545,15 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc]) ->
     new_epoch(st);
     st.mem = carry;
     ok
+}
+
+/// Is `x` a constant word with an immediate primary tag (`0b11`: small, atom, pid, port, nil)?
+/// A collection never moves such a root: its word is the same after the GC.
+pub fn is_immediate_word(ar: &Arena, x: u32) -> bool {
+    match ar.get(x) {
+        Node::Imm(c) => c & crate::abi::TAG_PRIMARY_MASK == crate::abi::TAG_PRIMARY_IMMED,
+        _ => false,
+    }
 }
 
 /// What the walk stops at.
@@ -873,6 +883,22 @@ mod tests {
         let s = ar.intern(Node::Sub(b, kmin));
         let t = ar.intern(Node::Add(b, kmin));
         assert!(!disjoint(&ar, s, 8, t, 8));
+    }
+
+    #[test]
+    fn gc_keeps_immediate_roots_only() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let atom = ar.imm(139);
+        let boxed = ar.imm(0x1002);
+        reg_set(&mut st, 1, atom);
+        reg_set(&mut st, 2, boxed);
+        reg_set(&mut st, 3, atom);
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(1), Loc::Reg(2)], &[]));
+        // An immediate root keeps its word; a boxed-looking constant root and a non-root do not.
+        assert_eq!(reg_get(&mut ar, &mut st, 1), atom);
+        assert_ne!(reg_get(&mut ar, &mut st, 2), boxed);
+        assert_ne!(reg_get(&mut ar, &mut st, 3), atom);
     }
 
     #[test]
