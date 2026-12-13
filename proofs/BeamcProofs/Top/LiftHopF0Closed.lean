@@ -19,6 +19,7 @@ import BeamcProofs.Top.LiftHopF0EntryExists
 import BeamcProofs.Top.LiftHopF0Inside
 import BeamcProofs.Top.LiftHopF0Try
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
+import BeamcProofs.Top.LiftHopF0Reference
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
@@ -31,17 +32,8 @@ open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
-/-- **`REFERENCE-F0` (C3).** An F0 real lifter output without direct tail calls is in the domain of
-the reference translation (C3 moves it to `Top/LiftHopF0Reference.lean`). -/
-def ReferenceF0 : Prop :=
-  ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Only real →
-    (∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args) →
-    ∃ std, Opt.Extracted.CoreToFullSsa.program core (linkExternal real.link) = some std
-
 /-- **The lift-hop inputs the narrow closure still takes** (one row each in `LIFTHOP_OPEN`). -/
 structure ClosedInputsF0 : Prop where
-  /-- `REFERENCE-F0` (C3): G8a / G1 / G8b on F0, through the reference translation. -/
-  reference : ReferenceF0
   /-- G3b `RegistersBelow` (C2). -/
   below : RegistersBelow
   /-- G3b `UniqueIds` (C2). -/
@@ -126,6 +118,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
       ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
          (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
          (args.val.length = 2 ∨ args.val.length = 3)))
+    (f0Functions : F0Functions real) (constTyped : ConstTyped core)
     (atoms : RuntimeAtomsAgree real.link.names runtime) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
@@ -161,7 +154,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) closed.uniqueIds
   have coverage := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0 inputs closed.consts f0PlacedOrLabel) neverBlocksF0
-  obtain ⟨std, accepted⟩ := closed.reference core real allowed (fun f fMem b bMem => (tailBif f fMem b bMem).1)
+  obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions (fun f fMem b bMem => (tailBif f fMem b bMem).1) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
   exact liftHop_f0 coverage runtime real allowed noApply noFall ⟨bifTable, tailBif, noApplyBif⟩ codeFits atoms linked
