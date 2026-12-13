@@ -406,6 +406,11 @@ theorem verify_certified_narrowKinds (prog : BeamcCore.Mach.mach.PhysMachProgram
     · exfalso
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases Result.ok_injective h
+    obtain ⟨rb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases rb
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
     refine ⟨fun row hrow s hs => ?_, h⟩
     obtain ⟨g, hg, rfl⟩ := List.getElem_of_mem hrow
     exact (hb rfl g _ (List.getElem?_eq_getElem hg) s hs).1

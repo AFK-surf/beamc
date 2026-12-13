@@ -1779,7 +1779,71 @@ pub fn verify_encoded_layout_certified(
     if !exports_certified(prog) {
         return Err(verr("certified build: an export key twice, or an export of another arity or function"));
     }
+    if !runtime_relocs_modeled(out) {
+        return Err(verr("certified build: a runtime relocation outside the machine model's rows"));
+    }
     verify_encoded_layout(prog, out, w)
+}
+
+/// The runtime callees of the certified build: those the machine model gives a row
+/// (`MachEv.abiTable`: `rt Yield`, `rt Raise`, `grow`, `thunk applyMfaPacked`) and the certified
+/// row templates call (`mach_verify::cert`: the reduction check, `raise_row`, the entry probe,
+/// `tail_mfa_row`). `thunk bifDirect` has a row but no template calls it, so it is not admitted.
+/// The symbol of each is the encoder's (`NativeThunk::func_symbol`), the one source of the names.
+const CERTIFIED_RT_THUNKS: [crate::abi_names::native_thunk::NativeThunk; 4] = [
+    crate::abi_names::native_thunk::NativeThunk::Yield,
+    crate::abi_names::native_thunk::NativeThunk::Raise,
+    crate::abi_names::native_thunk::NativeThunk::GrowStack,
+    crate::abi_names::native_thunk::NativeThunk::ApplyMfaPacked,
+];
+
+/// `name` is the symbol of a certified runtime callee (`CERTIFIED_RT_THUNKS`).
+fn certified_rt_symbol(name: &str) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < CERTIFIED_RT_THUNKS.len() {
+        if let Some(symbol) = crate::abi_names::native_thunk::NativeThunk::func_symbol(CERTIFIED_RT_THUNKS[i].func_id()) {
+            found |= symbol == name;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// `name` is defined by the compiled program itself.
+fn defined_symbol(out: &CompiledProgram, name: &str) -> bool {
+    let mut found = false;
+    let mut j = 0;
+    while j < out.symbols.len() {
+        if out.symbols[j].name.as_str() == name {
+            found = true;
+        }
+        j += 1;
+    }
+    found
+}
+
+/// Every relocation of `relocs` names a symbol of the program or a certified runtime callee.
+fn relocs_modeled(out: &CompiledProgram, relocs: &[super::Relocation]) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while k < relocs.len() {
+        let name = relocs[k].symbol.as_str();
+        if !defined_symbol(out, name) && !certified_rt_symbol(name) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// **The certified image relocates only against modelled runtime callees** (a general
+/// invariant of the certified build): every `.text` and `.data.rel.ro` relocation names a symbol
+/// the program defines or one of `CERTIFIED_RT_THUNKS`. The machine model's trusted thunk-return
+/// clause quantifies over the object's runtime relocations; a callee without a row would make it
+/// unsatisfiable.
+pub(crate) fn runtime_relocs_modeled(out: &CompiledProgram) -> bool {
+    relocs_modeled(out, &out.relocs) & relocs_modeled(out, &out.relro_relocs)
 }
 
 /// The export table and the functions agree: every function's id is its index, every export

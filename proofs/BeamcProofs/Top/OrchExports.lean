@@ -605,6 +605,109 @@ theorem finish_checked_link {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e
               obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
               simp at h
 
+/-- `finish_checked` accepting in the certified build: the image is the ends' encoding `out`
+(same relocations and symbols) that the certified validator `verify_encoded_layout_certified`
+accepted. -/
+theorem finish_checked_certified {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
+    (m : mach.PhysMachProgram) (target : Target) (c : Bool) (hc : c = true)
+    (img : BeamcCore.Verify.encode.CompiledProgram)
+    (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1)) :
+    ∃ out w x, BeamcCore.Verify.encode.verify.verify_encoded_layout_certified m out w = ok (.Ok x) ∧
+      img.relocs = out.relocs ∧ img.relro_relocs = out.relro_relocs ∧ img.symbols = out.symbols := by
+  unfold BeamcCore.Orch.finish_checked at h
+  try dsimp only at h
+  obtain ⟨⟨rr, ends1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rr with
+  | Err e =>
+    exfalso
+    have hcf' := Result.ok_injective ((branch_err e).symm.trans hcf)
+    subst hcf'
+    simp [residual_err, bind_ok] at h
+  | Ok val =>
+    have hcf' := Result.ok_injective ((branch_ok val).symm.trans hcf)
+    subst hcf'
+    obtain ⟨out, w⟩ := val
+    try dsimp only at h
+    obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
+    split at h
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp at h
+    · cases c
+      · exact absurd hc (by decide)
+      · obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases r1 with
+        | Err e =>
+          exfalso
+          have hcf' := Result.ok_injective ((branch_err e).symm.trans hcf1)
+          subst hcf'
+          simp [residual_err, bind_ok] at h
+        | Ok val1 =>
+          refine ⟨out, w, val1, hr1, ?_⟩
+          have hcf' := Result.ok_injective ((branch_ok val1).symm.trans hcf1)
+          subst hcf'
+          obtain ⟨sites, steps, rets⟩ := val1
+          try dsimp only at h
+          obtain ⟨⟨r2, ends2⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases r2 with
+          | Err e =>
+            exfalso
+            have hcf' := Result.ok_injective ((branch_err e).symm.trans hcf2)
+            subst hcf'
+            simp [residual_err, bind_ok] at h
+          | Ok val2 =>
+            have hcf' := Result.ok_injective ((branch_ok val2).symm.trans hcf2)
+            subst hcf'
+            obtain ⟨atoms, tail, localFuns⟩ := val2
+            try dsimp only at h
+            obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            try dsimp only at h
+            split at h
+            · obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+              try dsimp only at h
+              split at h
+              · exfalso
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                simp at h
+              rename_i hl1
+              obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
+              try dsimp only at h
+              split at h
+              · exfalso
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                simp at h
+              rename_i hl2
+              obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+              try dsimp only at h
+              split at h
+              · exfalso
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                simp at h
+              · rename_i off
+                try dsimp only at h
+                obtain ⟨⟨r3, v⟩, hlink, h⟩ := (bind_eq_ok _ _ _).mp h
+                cases r3
+                · have h' := Result.ok_injective h
+                  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at h'
+                  rw [← h'.1]
+                  exact ⟨rfl, rfl, rfl⟩
+                · exfalso
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                  simp at h
+            · exfalso
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              simp at h
+
 end BeamcProofs.Top.Orch.Exports
 
 namespace BeamcProofs.Top

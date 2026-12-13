@@ -367,33 +367,6 @@ def abi_names.desc_mode.pcln_form
             then ok (some (abi_names.desc_mode.PclnForm.Compact has_paged))
             else ok (some abi_names.desc_mode.PclnForm.Flat)
 
-/-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
-def abi_names.native_thunk.NativeThunk.from_rt
-  (sym : mach.RtSym) : Result abi_names.native_thunk.NativeThunk := do
-  match sym with
-  | mach.RtSym.Yield => ok abi_names.native_thunk.NativeThunk.Yield
-  | mach.RtSym.GcAlloc => ok abi_names.native_thunk.NativeThunk.GcAlloc
-  | mach.RtSym.GrowStack => ok abi_names.native_thunk.NativeThunk.GrowStack
-  | mach.RtSym.Raise => ok abi_names.native_thunk.NativeThunk.Raise
-  | mach.RtSym.ApplyMfa => ok abi_names.native_thunk.NativeThunk.ApplyMfa
-  | mach.RtSym.Send => ok abi_names.native_thunk.NativeThunk.Send
-  | mach.RtSym.RecvPeek => ok abi_names.native_thunk.NativeThunk.RecvPeek
-  | mach.RtSym.RecvWait => ok abi_names.native_thunk.NativeThunk.RecvWait
-  | mach.RtSym.RecvRemove => ok abi_names.native_thunk.NativeThunk.RecvRemove
-  | mach.RtSym.BifAdd => ok abi_names.native_thunk.NativeThunk.BifAdd
-  | mach.RtSym.BifSub => ok abi_names.native_thunk.NativeThunk.BifSub
-  | mach.RtSym.BifMul => ok abi_names.native_thunk.NativeThunk.BifMul
-  | mach.RtSym.BifDiv => ok abi_names.native_thunk.NativeThunk.BifDiv
-  | mach.RtSym.BifRem => ok abi_names.native_thunk.NativeThunk.BifRem
-  | mach.RtSym.BifCmp => ok abi_names.native_thunk.NativeThunk.BifCmp
-  | mach.RtSym.ApplyFun => ok abi_names.native_thunk.NativeThunk.ApplyFun
-  | mach.RtSym.MakeFun => ok abi_names.native_thunk.NativeThunk.MakeFun
-  | mach.RtSym.Prim => ok abi_names.native_thunk.NativeThunk.Prim
-  | mach.RtSym.BsStartMatch =>
-    ok abi_names.native_thunk.NativeThunk.BsStartMatch
-  | mach.RtSym.BsMatch => ok abi_names.native_thunk.NativeThunk.BsMatch
-
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_symbol]:
     Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.func_symbol
@@ -519,6 +492,33 @@ def abi_names.native_thunk.NativeThunk.func_symbol
                                                       ok (some (toStr
                                                         "beamrt_flatmap_get1_thunk"))
                                                     else ok none
+
+/-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+def abi_names.native_thunk.NativeThunk.from_rt
+  (sym : mach.RtSym) : Result abi_names.native_thunk.NativeThunk := do
+  match sym with
+  | mach.RtSym.Yield => ok abi_names.native_thunk.NativeThunk.Yield
+  | mach.RtSym.GcAlloc => ok abi_names.native_thunk.NativeThunk.GcAlloc
+  | mach.RtSym.GrowStack => ok abi_names.native_thunk.NativeThunk.GrowStack
+  | mach.RtSym.Raise => ok abi_names.native_thunk.NativeThunk.Raise
+  | mach.RtSym.ApplyMfa => ok abi_names.native_thunk.NativeThunk.ApplyMfa
+  | mach.RtSym.Send => ok abi_names.native_thunk.NativeThunk.Send
+  | mach.RtSym.RecvPeek => ok abi_names.native_thunk.NativeThunk.RecvPeek
+  | mach.RtSym.RecvWait => ok abi_names.native_thunk.NativeThunk.RecvWait
+  | mach.RtSym.RecvRemove => ok abi_names.native_thunk.NativeThunk.RecvRemove
+  | mach.RtSym.BifAdd => ok abi_names.native_thunk.NativeThunk.BifAdd
+  | mach.RtSym.BifSub => ok abi_names.native_thunk.NativeThunk.BifSub
+  | mach.RtSym.BifMul => ok abi_names.native_thunk.NativeThunk.BifMul
+  | mach.RtSym.BifDiv => ok abi_names.native_thunk.NativeThunk.BifDiv
+  | mach.RtSym.BifRem => ok abi_names.native_thunk.NativeThunk.BifRem
+  | mach.RtSym.BifCmp => ok abi_names.native_thunk.NativeThunk.BifCmp
+  | mach.RtSym.ApplyFun => ok abi_names.native_thunk.NativeThunk.ApplyFun
+  | mach.RtSym.MakeFun => ok abi_names.native_thunk.NativeThunk.MakeFun
+  | mach.RtSym.Prim => ok abi_names.native_thunk.NativeThunk.Prim
+  | mach.RtSym.BsStartMatch =>
+    ok abi_names.native_thunk.NativeThunk.BsStartMatch
+  | mach.RtSym.BsMatch => ok abi_names.native_thunk.NativeThunk.BsMatch
 
 /-- [beamc_core::abi_names::native_thunk::X86_GROW_FRAME]
     Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'
@@ -31236,6 +31236,160 @@ def encode.verify.exports_certified
   encode.verify.exports_certified_loop1 prog.functions prog.exports nf ok1 n
     0#usize
 
+/-- [beamc_core::encode::verify::defined_symbol]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.defined_symbol_loop.body
+  (out : encode.CompiledProgram) («name» : Str) (found : Bool)
+  (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len out.symbols
+  if j < i
+  then
+    let ds ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.DefinedSymbol) out.symbols j
+    let s ← alloc.string.String.as_str ds.name
+    let b ← Str.Insts.CoreCmpPartialEqStr.eq s «name»
+    let found1 ← if b
+                   then ok true
+                   else ok found
+    let j1 ← j + 1#usize
+    ok (cont (found1, j1))
+  else ok (done found)
+
+/-- [beamc_core::encode::verify::defined_symbol]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.defined_symbol_loop
+  (out : encode.CompiledProgram) («name» : Str) (found : Bool)
+  (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => encode.verify.defined_symbol_loop.body out «name»
+      found1 j1)
+    (found, j)
+
+/-- [beamc_core::encode::verify::defined_symbol]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[reducible]
+def encode.verify.defined_symbol
+  (out : encode.CompiledProgram) («name» : Str) : Result Bool := do
+  encode.verify.defined_symbol_loop out «name» false 0#usize
+
+/-- [beamc_core::encode::verify::CERTIFIED_RT_THUNKS]
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[global_simps, irreducible]
+def encode.verify.CERTIFIED_RT_THUNKS
+  : Array abi_names.native_thunk.NativeThunk 4#usize :=
+  Array.make 4#usize [
+    abi_names.native_thunk.NativeThunk.Yield,
+    abi_names.native_thunk.NativeThunk.Raise,
+    abi_names.native_thunk.NativeThunk.GrowStack,
+    abi_names.native_thunk.NativeThunk.ApplyMfaPacked
+    ]
+
+/-- [beamc_core::encode::verify::certified_rt_symbol]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.certified_rt_symbol_loop.body
+  («name» : Str) (found : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let s ← lift (Array.to_slice encode.verify.CERTIFIED_RT_THUNKS)
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let nt ← Array.index_usize encode.verify.CERTIFIED_RT_THUNKS i
+    let i2 ← abi_names.native_thunk.NativeThunk.func_id nt
+    let o ← abi_names.native_thunk.NativeThunk.func_symbol i2
+    let found1 ←
+      match o with
+      | none => ok found
+      | some symbol =>
+        do
+        let b ← Str.Insts.CoreCmpPartialEqStr.eq symbol «name»
+        ok (found || b)
+    let i3 ← i + 1#usize
+    ok (cont (found1, i3))
+  else ok (done found)
+
+/-- [beamc_core::encode::verify::certified_rt_symbol]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.certified_rt_symbol_loop
+  («name» : Str) (found : Bool) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun (found1, i1) => encode.verify.certified_rt_symbol_loop.body «name»
+      found1 i1)
+    (found, i)
+
+/-- [beamc_core::encode::verify::certified_rt_symbol]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[reducible]
+def encode.verify.certified_rt_symbol («name» : Str) : Result Bool := do
+  encode.verify.certified_rt_symbol_loop «name» false 0#usize
+
+/-- [beamc_core::encode::verify::relocs_modeled]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.relocs_modeled_loop.body
+  (out : encode.CompiledProgram) (relocs : Slice encode.Relocation)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len relocs
+  if k < i
+  then
+    let r ← Slice.index_usize relocs k
+    let «name» ← alloc.string.String.as_str r.symbol
+    let b ← encode.verify.defined_symbol out «name»
+    let ok2 ←
+      if b
+      then ok ok1
+      else
+        do
+        let b1 ← encode.verify.certified_rt_symbol «name»
+        if b1
+        then ok ok1
+        else ok false
+    let k1 ← k + 1#usize
+    ok (cont (ok2, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::relocs_modeled]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.relocs_modeled_loop
+  (out : encode.CompiledProgram) (relocs : Slice encode.Relocation)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => encode.verify.relocs_modeled_loop.body out relocs ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::encode::verify::relocs_modeled]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[reducible]
+def encode.verify.relocs_modeled
+  (out : encode.CompiledProgram) (relocs : Slice encode.Relocation) :
+  Result Bool
+  := do
+  encode.verify.relocs_modeled_loop out relocs true 0#usize
+
+/-- [beamc_core::encode::verify::runtime_relocs_modeled]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.runtime_relocs_modeled
+  (out : encode.CompiledProgram) : Result Bool := do
+  let s := alloc.vec.Vec.deref out.relocs
+  let b ← encode.verify.relocs_modeled out s
+  let s1 := alloc.vec.Vec.deref out.relro_relocs
+  let b1 ← encode.verify.relocs_modeled out s1
+  ok (b && b1)
+
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
@@ -31338,8 +31492,16 @@ def encode.verify.verify_encoded_layout_certified
         let b2 ← encode.verify.exports_certified prog
         if b2
         then
-          encode.verify.verify_encoded_layout prog out
-            { steps := v, prims := pt }
+          let b3 ← encode.verify.runtime_relocs_modeled out
+          if b3
+          then
+            encode.verify.verify_encoded_layout prog out
+              { steps := v, prims := pt }
+          else
+            let ce ←
+              encode.verify.verr (toStr
+                "certified build: a runtime relocation outside the machine model\'s rows")
+            ok (core.result.Result.Err ce)
         else
           let ce ←
             encode.verify.verr (toStr
