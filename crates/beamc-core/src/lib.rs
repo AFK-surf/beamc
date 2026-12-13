@@ -419,6 +419,39 @@ pub mod certfmt;
 mod certified_build_tests {
     use super::*;
 
+    /// The certified F0 image relocates only against modelled runtime callees; a relocation
+    /// against any other runtime symbol (text or relro) is refused, a program symbol is not.
+    #[test]
+    fn certified_runtime_relocs_are_modeled() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let out = compile_program_certified(&[raw], Target::LinuxX86_64, &witness::ProgramWitness::default())
+            .expect("certified build");
+        assert!(encode::verify::runtime_relocs_modeled(&out));
+        let extra = |symbol: &str| encode::Relocation {
+            offset: 0,
+            symbol: String::from(symbol),
+            kind: encode::RelocKind::X86PcRel32,
+            addend: -4,
+        };
+        for unmodeled in ["beamrt_gc_alloc_thunk", "beamrt_call_bif_direct", "beamrt_yield", "memcpy"] {
+            let mut text = out.clone();
+            text.relocs.push(extra(unmodeled));
+            assert!(!encode::verify::runtime_relocs_modeled(&text), "{unmodeled} in .text");
+            let mut relro = out.clone();
+            relro.relro_relocs.push(extra(unmodeled));
+            assert!(!encode::verify::runtime_relocs_modeled(&relro), "{unmodeled} in relro");
+        }
+        for modeled in ["beamrt_yield_thunk", "beamrt_raise_thunk", "beamrt_grow_stack_thunk", "beamrt_apply_mfa_packed_thunk"] {
+            let mut text = out.clone();
+            text.relocs.push(extra(modeled));
+            assert!(encode::verify::runtime_relocs_modeled(&text), "{modeled}");
+        }
+        let own = out.symbols[0].name.clone();
+        let mut text = out.clone();
+        text.relocs.push(extra(&own));
+        assert!(encode::verify::runtime_relocs_modeled(&text));
+    }
+
     /// Ends that keep the selected machine program and stop before encoding.
     struct MachEnds(Option<mach::PhysMachProgram>);
 
