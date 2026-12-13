@@ -13,8 +13,9 @@ landing `bootRet`), so a program the runtime would not run as `obj` is not in it
 
 `retAddr` is not pinned: the native stack holds `prog.retAddr g (k + 1)` (the first hop's
 relation), and the collector looks the stack map up at that address, so the roots agree at it
-(`stackRoots`). `machRoots` reads `stackRoots` only at return points (`IsCallAt`'s `k + 1`: the
-current call site's next op, and each frame's `retOp`), hence the guard; off them an equation would
+(`stackRoots`). `machRoots` reads `stackRoots` only at the return points of calls with a safepoint
+(`SafepointCallAt`'s `k + 1`: the collecting call's next op, and each frame's `retOp`), hence the
+guard; off them an equation would
 be false (a zero-byte `Label` after a call shares the return address).
 
 `Image.funcs` / `Image.xret` default to `[]` / `none` in a hand-written `Image`: an empty `funcs`
@@ -30,8 +31,15 @@ open Aeneas Aeneas.Std
 open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 
 /-- A stack-map row's root locations as `MachEv` reads them (`flocOf` over its roots). -/
-def stackMapRoots (e : beamc_core.abi.StackMapEntry) : List FLoc :=
-  e.roots.val.filterMap flocOf
+def stackMapRoots (arch : Arch) (e : beamc_core.abi.StackMapEntry) : List FLoc :=
+  e.roots.val.filterMap (flocOf arch.csrs)
+
+/-- Op `k` of `g` is a call with a safepoint (`CallFunc` / `CallInd` / `CallRt`): its return point
+is where `machRoots` reads roots (the collecting call's `pc + 1`, a frame's `retOp`); `GrowStack`
+has no safepoint and its row does not collect, so its return point is never read. -/
+def SafepointCallAt (prog : Prog) (g k : Nat) : Prop :=
+  (∃ f n, prog.opAt g k = some (.CallFunc f n)) ∨ (∃ r n, prog.opAt g k = some (.CallInd r n)) ∨
+    (∃ s n, prog.opAt g k = some (.CallRt s n))
 
 /-- **The programs `obj` describes** on architecture `arch`, with the runtime table `tbl`. -/
 structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (bootRet : BitVec 64)
@@ -42,8 +50,8 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   /-- The roots at a return point the object has a stack-map row for are that row's, up to order
   (`machRoots` is read only by membership: `Relocated`'s `∀ l ∈`, `RowSat`'s stack clause `∈` and
   CSR clause `∉`; V1b's `P_B2` gives the rows up to `Perm`). -/
-  stackRoots : ∀ g k e, IsCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
-    ∃ l, prog.stackRoots g (k + 1) = some l ∧ l.Perm (stackMapRoots e)
+  stackRoots : ∀ g k e, SafepointCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
+    ∃ l, prog.stackRoots g (k + 1) = some l ∧ l.Perm (stackMapRoots arch e)
   /-- A return point the collector may walk has a stack-map row in the object: a function call's
   (a frame below a collection) and a collecting runtime call's (`CallSiteOk` asks for both; the
   runtime fail-stops at a collection without one). V1b: such safepoints are always kept

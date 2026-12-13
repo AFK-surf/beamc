@@ -54,7 +54,7 @@ structure InstX86Layout (st : Stages) (img : Image) (out : encode.CompiledProgra
     BitVec.ofNat 64 (encAddr out addrs g (k + 1)) = BitVec.ofNat 64 (encAddr out addrs g' (k' + 1)) →
     g = g' ∧ k = k'
   retAddrBoot : ∀ g k, BitVec.ofNat 64 (encAddr out addrs g k) ≠ bootRet
-  retAddrNotEntry : ∀ g k,
+  retAddrNotEntry : ∀ g k, IsCallAt (instX86 st img out w addrs bootRet literals bifOfKey).prog g k →
     x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (encAddr out addrs g (k + 1))) = none
   xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none
   xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0
