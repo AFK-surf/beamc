@@ -34,8 +34,7 @@ certified x86-64 run whose encoding the certified validator accepted. It is V2's
   table by `loads` (`LoadsImage.loads`), `DriverAgrees` and `IMAGE-ATOMS` (`atomsOf_layout`);
 * `init` / `argsRepr` / `world` / `mailbox`: the boot (`MachBoot`).
 
-Named: only `erased : ExitStacktraceErased abiReal`, V5's temporary premise (`HopRows.lean`, false
-of the real runtime), removed (not discharged) when `stripFinal` lands.
+No named premise: `ExitStacktraceErased` went with ERASED-STRIP (P2, #1468).
 -/
 
 namespace BeamcProofs.Top.General
@@ -91,8 +90,7 @@ theorem ahead_instX86 {World : Type} {obj : Image}
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)))
     (agrees : DriverAgrees obj (Image.ofProgram final)) (hatoms : final.atom_table = out.atom_table)
     (loads : model.link.names = obj.atoms)
-    (bifTable : OtpBifTableN model.link model.link.names)
-    (erased : ExitStacktraceErased Sim.F0.AbiWitness.abiReal) :
+    (bifTable : OtpBifTableN model.link model.link.names) :
     ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) = some lowered →
@@ -131,7 +129,7 @@ theorem ahead_instX86 {World : Type} {obj : Image}
       entryLink_of_compileSpec cs mirror cs.functionIds (selId_of_compileSpec cs cert)
         (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
   have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
-  exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 erased entered
+  exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 entered
     safe init entryLink boot.argsRepr boot.world boot.mailbox
 
 end BeamcProofs.Top.General

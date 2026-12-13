@@ -56,11 +56,10 @@ structure X86Owed (World : Type) (obj : Image)
       ∀ q < 4, Sim.VerifyLocalX86.NoRelocAt out.relocs.val
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k + 1 + q)
   -- named, program-independent: the runtime's BIF table and atom names (L1's `LoadsImage.bifTable`,
-  -- `LoadsImage.loads`, #1464) and ERASED-STRIP (P2); `ahead` is P1's `ahead_instX86` (#1404 / #1445 /
+  -- `LoadsImage.loads`, #1464); `ahead` is P1's `ahead_instX86` (#1404 / #1445 /
   -- #1449 / #1453)
   loads : model.link.names = obj.atoms
   bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names
-  erased : Sim.F0.ExitStacktraceErased Sim.F0.AbiWitness.abiReal
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv` from a certified run**, given `X86Owed` at the
 encoding its `finish_checked` validated. -/
@@ -203,6 +202,6 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit (fun e => e.limitLo)
-    (ahead_instX86 cs hv agrees hatoms o.loads o.bifTable o.erased)
+    (ahead_instX86 cs hv agrees hatoms o.loads o.bifTable)
 
 end BeamcProofs.Top.General

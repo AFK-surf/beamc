@@ -335,12 +335,11 @@ theorem machSim_run {W : Type} {target : Target} {st : Stages} {img : Image} {i 
   have chk := checked_of_prog (W := W) (exportOf := i.exportOf) lowLinks pc
   rw [inst.abi] at init boot ⊢
   -- `abiReal`'s modelled `traceRepr` (`AbiReal.lean`: the erased trace only) gives both.
-  have erased : ExitStacktraceErased AbiWitness.abiReal := fun _ _ _ _ h => h
   have traces : TraceReprTotal AbiWitness.abiReal := fun _ _ _ => ⟨.nil, rfl⟩
   have real : i.arch = Arch.x86 ∨ i.arch = Arch.a64 := by
     rw [inst.arch]; cases target <;> simp [archOf]
   exact machSim_narrow_live (archOk_of real) AbiWitness.abiOk_real real inst.xretNotEntry chk
-    inst.xretNe ⟨e, lowLinks⟩ erased traces init hfc boot safe
+    inst.xretNe ⟨e, lowLinks⟩ traces init hfc boot safe
 
 /-- Wiring: `archOf` (K2's `InstanceOf`) and the Bridge's `archOfTarget` are the same map. To be
 merged into one definition (`archOf`) once both are on main (owner P1). -/
