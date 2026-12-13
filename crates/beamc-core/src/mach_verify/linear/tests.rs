@@ -1260,6 +1260,41 @@ fn entry_param_type_mutants_are_rejected() {
     assert!(tried > 0, "{tried}");
 }
 
+/// The certified build takes no literal-pool address (reason 69): a `LeaSym` of a literal is
+/// refused.
+#[test]
+fn literal_lea_mutants_are_rejected() {
+    use crate::mach::{MachOp, SymRef};
+    use crate::mach_verify::cert::check_func_cert;
+    let mut tried = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                if check_func_cert(&prog, i, t, &mf, &c).is_err() {
+                    continue;
+                }
+                tried += 1;
+                let mut m = mf.clone();
+                m.ops.push(MachOp::LeaSym { dst: 0, sym: SymRef::Literal(0) });
+                m.ops.push(MachOp::Trap);
+                assert_eq!(
+                    check_func_cert(&prog, i, t, &m, &c).map_err(|e| e.why),
+                    Err(69),
+                    "fn {i} on {t:?}"
+                );
+            }
+        }
+    }
+    assert!(tried > 0, "{tried}");
+}
+
 /// Every export naming a function has its entry block's arity (reason 68): an export of the
 /// function with one more argument is refused.
 #[test]

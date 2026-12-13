@@ -22,7 +22,7 @@ use crate::abi::{
 };
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
-use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, A64_CSR, X86_CSR};
+use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_CSR, X86_CSR};
 use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::Target;
 
@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 68 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 69 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -147,6 +147,7 @@ pub fn why_text(why: u16) -> &'static str {
         66 => "register class",
         67 => "entry params",
         68 => "export arity",
+        69 => "literal address",
         _ => "unknown",
     }
 }
@@ -616,6 +617,19 @@ fn export_arities_ok(prog: &LowProgram, f: &SsaFunction) -> bool {
             ok = false;
         }
         e += 1;
+    }
+    ok
+}
+
+/// No op of `mf` is `LeaSym _ (Literal _)` (reason 69).
+fn no_literal_lea(mf: &PhysMachFunction) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while ok && k < mf.ops.len() {
+        if matches!(mf.ops[k], MachOp::LeaSym { sym: SymRef::Literal(_), .. }) {
+            ok = false;
+        }
+        k += 1;
     }
     ok
 }
@@ -1636,6 +1650,11 @@ pub fn check_func_cert(
     // Every export naming this function calls it with its entry block's arity (ENTRY-LINK).
     if !export_arities_ok(prog, f) {
         return Err(CertReject { why: 68, row: 0 });
+    }
+    // The certified build takes no literal-pool address (`LeaSym _ (Literal _)`): the image's
+    // data relocations for it are not modelled yet (ISA-DATA-RELOC).
+    if !no_literal_lea(mf) {
+        return Err(CertReject { why: 69, row: 0 });
     }
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
