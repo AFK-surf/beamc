@@ -2181,6 +2181,7 @@ fn run(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)]) 
     let abi = Abi {
         arg_locs,
         names: low.atom_table.clone(),
+        heap_reg: ri.heap as u32,
     };
     let cuts: Vec<(u32, u32)> = cut_labels.iter().map(|&l| (l, l)).collect();
     let inv: Vec<CutInv> = cuts
