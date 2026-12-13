@@ -19,7 +19,7 @@ builtin or dynamic application terminator. -/
 theorem external_tail_dispatch (state resolvedState : FnLift) (input : LiftInput)
     (index block : Usize) {ins : beam.BeamInstr} {arity : U64} {imported : beam.BeamArg}
     {callee : ssa.program.Callee} {target : ssa.lift.CallTarget}
-    {args : alloc.vec.Vec ssa.ValId} {current : U32}
+    {args : alloc.vec.Vec ssa.ValId} {current : U32} {row : ssa.SsaBlock}
     (atIndex : input.m.code.val[index.val]? = some ins)
     (opcode : ins.opcode = 8#u16 ∨ ins.opcode = 78#u16)
     (arityOperand : ins.args.val[0]? = some (.Unsigned arity))
@@ -28,18 +28,17 @@ theorem external_tail_dispatch (state resolvedState : FnLift) (input : LiftInput
     (resolved : FnLift.import state input imported = ok callee)
     (selected : FnLift.call_target state callee = ok (target, resolvedState))
     (active : resolvedState.cur = some current)
-    (inside : current.val < resolvedState.blocks.val.length) :
-    ∃ (after : FnLift) (output : ssa.SsaBlock),
+    (rowAt : resolvedState.blocks.val[current.val]? = some row) :
+    ∃ after : FnLift,
       FnLift.lift_instr state input index block = ok (.Ok 0#usize, after) ∧
-      after.cur = none ∧ after.blocks.val[current.val]? = some output ∧
-      output.term = tailTerm args target := by
+      after.cur = none ∧ after.blocks.val[current.val]? = some { row with term := tailTerm args target } := by
+  have inside : current.val < resolvedState.blocks.val.length := (List.getElem?_eq_some_iff.mp rowAt).1
   have insideSlice : current.val < (alloc.vec.Vec.deref resolvedState.blocks).val.length := by
     simpa only [BeamcProofs.Ssa.deref_val] using inside
   obtain ⟨out, closed, contents⟩ := LiftEmission.terminate_block_spec
     (alloc.vec.Vec.deref resolvedState.blocks) current (tailTerm args target) insideSlice
   let after : FnLift := { resolvedState with blocks := ⟨out⟩, cur := none }
-  refine ⟨after, { (alloc.vec.Vec.deref resolvedState.blocks).val[current.val] with
-    term := tailTerm args target }, ?_, rfl, ?_, rfl⟩
+  refine ⟨after, ?_, rfl, ?_⟩
   · have finish : ssa.lift.finish_tail_call (alloc.vec.Vec.deref resolvedState.blocks)
         resolvedState.cur target args = ok (out, none) := by
       cases target <;> simpa only [ssa.lift.finish_tail_call, active, tailTerm, bind_ok] using closed
@@ -99,8 +98,11 @@ theorem external_tail_dispatch (state resolvedState : FnLift) (input : LiftInput
       rw [bind_ok]
       change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue ())) _ = _
       rw [bind_ok]
-  · change out.val[current.val]? = _
-    rw [contents, List.getElem?_set_self insideSlice]
+  · have atRow : (alloc.vec.Vec.deref resolvedState.blocks).val[current.val] = row := by
+      have := (List.getElem?_eq_some_iff.mp rowAt).2
+      simpa only [BeamcProofs.Ssa.deref_val] using this
+    change out.val[current.val]? = _
+    rw [contents, List.getElem?_set_self insideSlice, atRow]
 
 /-- Successful ordinary local and external calls emit the production call
 instruction and put its destination in X0 after clobbering the X bank. -/
