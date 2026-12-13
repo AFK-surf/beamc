@@ -961,7 +961,8 @@ mod path_check {
     use crate::certcheck_word::{is_small, no_ovf, wexpand, Lits, W_EXACT_EQ_IMM, W_I64_CMP, W_TAG_BITS, W_TERM_ORDER};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
-    use crate::opt_verify::cut::{failure_row, find_cut, PathEnd, ValExpr};
+    use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
+    use crate::opt_verify::seg::SymStep;
     use crate::opt_verify::seg::{check_segment, Callee};
     use crate::opt_verify::VALID;
     use crate::ssa::verify::{instr_edge, instr_uses, term_uses};
@@ -1330,6 +1331,28 @@ mod path_check {
         ok
     }
 
+    /// Does segment `s` have a call with an exception handler (`Barrier` with `exit`)?
+    fn has_handler(s: &Segment) -> bool {
+        let mut found = false;
+        let mut k = 0;
+        while k < s.steps.len() && !found {
+            found = handler_step(&s.steps[k]);
+            k += 1;
+        }
+        found
+    }
+
+    /// Is `stp` a call with an exception handler? (Loop-free so Aeneas can join the `&&`.)
+    fn handler_step(stp: &SymStep) -> bool {
+        is_barrier(&stp.kind) && stp.exit != NONE
+    }
+
+    /// Is path `p` of `c` a one-block path starting at cut `ci`? (Loop-free, as above.)
+    fn path_of_cut(c: &CutCert, p: usize, ci: usize) -> bool {
+        let pc = &c.paths[p];
+        pc.g_blocks.len() == 1 && find_cut(&c.cuts, pc.g_blocks[0]) == ci as u32
+    }
+
     /// **Target coverage, fail-closed**: for every segment (cut) the paths starting there take
     /// arm sequences that each drive the segment to an end, no two the same, and at every choice
     /// a path makes (a `Branch` or a fallible `Float`), the other arm is the prefix of some
@@ -1345,13 +1368,8 @@ mod path_check {
         // propagation is related (fail-closed).
         let mut si = 0;
         while si < segs.len() && code == VALID {
-            let mut k = 0;
-            while k < segs[si].steps.len() && code == VALID {
-                let stp = &segs[si].steps[k];
-                if is_barrier(&stp.kind) && stp.exit != NONE {
-                    code = CC_COVER;
-                }
-                k += 1;
+            if has_handler(&segs[si]) {
+                code = CC_COVER;
             }
             si += 1;
         }
@@ -1361,8 +1379,7 @@ mod path_check {
             let mut mine: Vec<usize> = Vec::new();
             let mut p = 0;
             while p < c.paths.len() {
-                let pc = &c.paths[p];
-                if pc.g_blocks.len() == 1 && find_cut(&c.cuts, pc.g_blocks[0]) == ci as u32 {
+                if path_of_cut(c, p, ci) {
                     mine.push(p);
                 }
                 p += 1;

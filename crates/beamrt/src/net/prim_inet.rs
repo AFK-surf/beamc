@@ -586,6 +586,11 @@ struct State {
     connecting: Option<Operation>,
     inbuf: Vec<u8>,
     inbuf_pos: usize,
+    /// The head of the unread input while a passive raw `recv(N)` of at least a page waits:
+    /// the binary it will return, read into in place (`Driver::pump_fill`). While it holds
+    /// bytes, `inbuf` is empty; anything else that reads the input first moves them to
+    /// `inbuf` (`State::spill`).
+    fill: Option<Fill>,
     http_headers: bool,
     eof: bool,
     /// A passive TCP write failure is reported once after buffered frames are read.
@@ -844,6 +849,7 @@ impl Driver {
                 connecting: None,
                 inbuf: Vec::new(),
                 inbuf_pos: 0,
+                fill: None,
                 http_headers: false,
                 eof: false,
                 delayed_close_recv: None,
@@ -1046,6 +1052,8 @@ impl Driver {
         let mut wr = self.wr();
         st.phase = Phase::Closed;
         st.eof = true;
+        // Unread input (and a fill's run) go with the port, as OTP frees `i_buf` on close.
+        st.inbuf_clear();
         st.opts.active = Active::No;
         st.armed = [None; 3];
         wr.closed = true;
@@ -2310,18 +2318,19 @@ impl Driver {
         // Drain up to `MAX_TCP_READ_ITERS` (4) full 32 KiB TCP chunks (128 KiB cap for
         // cross-socket fairness) under one driver lock and one batched owner wakeup; break
         // immediately on any short read so light/uncontended traffic pays zero extra `recv`
-        // syscalls. Use a 1-slot thread-local `Vec<u8>` (0 OS stack pressure; re-entry/teardown
-        // falls back to `pump_read_tcp_fallback` with a 16 KiB stack buffer): large raw binary
-        // chunks (>= 16 KiB) hand off zero-copy into `RcBinary::from_vec`, while smaller chunks
-        // reuse the cached buffer without memory bloat.
+        // syscalls. Use a 1-slot thread-local read buffer, an empty carrier-backed binary
+        // (`ReadBuf`; re-entry/teardown falls back to `pump_read_tcp_fallback` with a 16 KiB
+        // stack buffer): a large raw binary chunk (at least half the buffer) is handed over as
+        // it is, zero-copy, a binary with the buffer's spare room for in-place appends; smaller
+        // chunks are copied out and the buffer is kept for the next read.
         const READ_BUF_LEN: usize = 32768;
         thread_local! {
-            static TCP_READ_VEC: std::cell::RefCell<Vec<u8>> =
-                std::cell::RefCell::new(Vec::with_capacity(READ_BUF_LEN));
+            static TCP_READ_BUF: std::cell::RefCell<Option<ReadBuf>> =
+                const { std::cell::RefCell::new(None) };
         }
         let read_limit = st.read_limit();
         let mut batch_owner: BatchOwner = None;
-        let used_tls = TCP_READ_VEC
+        let used_tls = TCP_READ_BUF
             .try_with(|cell| {
                 let Ok(mut slot) = cell.try_borrow_mut() else {
                     return false;
@@ -2330,62 +2339,64 @@ impl Driver {
                     if st.recv.is_none() && st.opts.active == Active::No {
                         break;
                     }
-                    let Some(fd) = st.fd.as_ref() else { break };
-                    let mut vec = std::mem::take(&mut *slot);
-                    if vec.capacity() < READ_BUF_LEN {
-                        vec = Vec::with_capacity(READ_BUF_LEN);
+                    if st.fd.is_none() {
+                        break;
                     }
-                    let cap = vec.capacity().min(read_limit);
-                    let res = fd
-                        .recv_into_uninit(&mut vec.spare_capacity_mut()[..cap])
-                        .map(|b| b.len());
+                    if let Some(want) = st.fill_length(crate::sys::memory::binary_carriers().page()) {
+                        match self.pump_fill(st, want, read_limit, caller_proc.as_deref_mut(), &mut batch_owner) {
+                            FillRead::More => continue,
+                            FillRead::Stop => break,
+                        }
+                    }
+                    let Some(fd) = st.fd.as_ref() else { break };
+                    let mut buf = slot.take().unwrap_or_else(|| ReadBuf::new(READ_BUF_LEN));
+                    let cap = buf.capacity().min(read_limit);
+                    let res = fd.recv_into_uninit(buf.spare(cap)).map(|b| b.len());
                     match res {
                         Ok(0) => {
-                            *slot = vec;
+                            *slot = Some(buf);
                             flush_batched(&mut batch_owner);
                             self.fail_read(st, self.eof_reason(), true);
                             break;
                         }
                         Ok(n) => {
                             let full = n == cap;
-                            // SAFETY: `recv_into_uninit` initialized `n` bytes at the start of
-                            // `vec`'s spare capacity (offset 0 since `vec.len() == 0`).
-                            unsafe { vec.set_len(n) };
                             let raw_bin = st.inbuf_empty()
                                 && st.packet() == Ty::Raw
                                 && st.recv.as_ref().is_none_or(|op| op.length == 0);
                             if raw_bin
                                 && st.opts.binary
                                 && st.distribution.is_none()
-                                && n >= vec.capacity() / 2
+                                && n >= buf.capacity() / 2
                             {
                                 self.deliver(
                                     st,
-                                    Payload::OwnedBytes(vec),
+                                    Payload::Owned(buf.filled(n)),
                                     caller_proc.as_deref_mut(),
                                     Some(&mut batch_owner),
                                 );
                             } else {
+                                // SAFETY: `recv_into_uninit` initialized the first `n` bytes.
+                                let bytes = unsafe { buf.read(n) };
                                 self.deliver_tcp_slice(
                                     st,
-                                    &vec,
+                                    bytes,
                                     raw_bin,
                                     caller_proc.as_deref_mut(),
                                     &mut batch_owner,
                                 );
-                                vec.clear();
-                                *slot = vec;
+                                *slot = Some(buf);
                             }
                             if !full {
                                 break;
                             }
                         }
                         Err(e) if would_block(&e) => {
-                            *slot = vec;
+                            *slot = Some(buf);
                             break;
                         }
                         Err(e) => {
-                            *slot = vec;
+                            *slot = Some(buf);
                             flush_batched(&mut batch_owner);
                             self.fail_read(st, errno(&e), true);
                             break;
@@ -2410,6 +2421,57 @@ impl Driver {
                 if b.is_empty() {
                     self.fail_read(st, "closed", false);
                 }
+            }
+        }
+    }
+
+    /// One read of a passive raw `recv(want)` into its [`Fill`], which becomes the reply
+    /// once full (no copy). A short read waits for more; EOF and errors end the read as
+    /// any read does, the bytes so far staying unread input (`State::spill`).
+    fn pump_fill(
+        &self,
+        st: &mut State,
+        want: usize,
+        read_limit: usize,
+        caller_proc: Option<&mut Process>,
+        batch_owner: &mut BatchOwner,
+    ) -> FillRead {
+        if st.fill.as_ref().is_some_and(|f| f.want != want) {
+            st.spill();
+            return FillRead::More;
+        }
+        let fill = st.fill.get_or_insert_with(|| Fill {
+            buf: ReadBuf::new(want),
+            filled: 0,
+            want,
+        });
+        let Some(fd) = st.fd.as_ref() else {
+            return FillRead::Stop;
+        };
+        let cap = (fill.want - fill.filled).min(read_limit);
+        match fd.recv_into_uninit(fill.buf.spare_at(fill.filled, cap)).map(|b| b.len()) {
+            Ok(0) => {
+                flush_batched(batch_owner);
+                self.fail_read(st, self.eof_reason(), true);
+                FillRead::Stop
+            }
+            Ok(n) => {
+                fill.filled += n;
+                if fill.filled == fill.want {
+                    let fill = st.fill.take().expect("the fill just read into");
+                    self.deliver(st, Payload::Owned(fill.buf.filled(want)), caller_proc, Some(batch_owner));
+                }
+                if n == cap {
+                    FillRead::More
+                } else {
+                    FillRead::Stop
+                }
+            }
+            Err(e) if would_block(&e) => FillRead::Stop,
+            Err(e) => {
+                flush_batched(batch_owner);
+                self.fail_read(st, errno(&e), true);
+                FillRead::Stop
             }
         }
     }
@@ -2508,6 +2570,13 @@ impl Driver {
         caller_proc: Option<&mut Process>,
         batch_owner: &mut BatchOwner,
     ) {
+        // A fill that the pending recv still reads into stays a fill (its bytes are the head
+        // of that recv's reply, nothing to deliver yet); any other fill is unread input now.
+        let page = crate::sys::memory::binary_carriers().page();
+        if st.fill.as_ref().is_some_and(|f| st.fill_length(page) == Some(f.want)) {
+            return;
+        }
+        st.spill();
         if st.inbuf_empty() {
             return;
         }
@@ -2600,7 +2669,7 @@ impl Driver {
     ) {
         let size = match &payload {
             Payload::Bytes(b) | Payload::Http(b, _) | Payload::Datagram(_, b) => b.len(),
-            Payload::OwnedBytes(v) => v.len(),
+            Payload::Owned(b) => b.len(),
         };
         st.recv_stat.add(size);
         if let (Some(input), Payload::Bytes(bytes)) = (&mut st.distribution, &payload) {
@@ -2681,13 +2750,8 @@ impl Driver {
                     3
                 }
             }
-            Payload::OwnedBytes(v) if binary => {
-                4 + if v.len() <= 64 {
-                    2 + v.len().div_ceil(8)
-                } else {
-                    3
-                }
-            }
+            // `{tcp, Port, Data}` + a ProcBin (an owned chunk is at least half a read buffer).
+            Payload::Owned(_) if binary => 4 + 3,
             _ => 0,
         };
         let port = self.port;
@@ -2758,8 +2822,7 @@ impl Driver {
         st.eof = true;
         Self::disconnect_distribution(st);
         if self.should_disconnect_passive_tcp(st) {
-            st.inbuf.clear();
-            st.inbuf_pos = 0;
+            st.inbuf_clear();
             let mut wr = self.wr();
             wr.delayed_close_send =
                 (reason == "closed" && !wr.busy && !wr.sending_file()).then_some("closed");
@@ -2797,8 +2860,7 @@ impl Driver {
     fn take_delayed_close_recv(&self, st: &mut State) -> Option<&'static str> {
         let reason = st.delayed_close_recv.take()?;
         // An incomplete final frame cannot be delivered after the descriptor closes.
-        st.inbuf.clear();
-        st.inbuf_pos = 0;
+        st.inbuf_clear();
         self.wr().delayed_close_send = None;
         Some(reason)
     }
@@ -3261,8 +3323,7 @@ impl Driver {
                     st.eof = true;
                     let recv = st.recv.take();
                     if recv.is_some() {
-                        st.inbuf.clear();
-                        st.inbuf_pos = 0;
+                        st.inbuf_clear();
                     } else {
                         st.delayed_close_recv = Some(reason);
                     }
@@ -3857,10 +3918,41 @@ impl WriteState {
 impl State {
     #[inline]
     fn inbuf_empty(&self) -> bool {
-        self.inbuf_pos >= self.inbuf.len()
+        self.inbuf_pos >= self.inbuf.len() && self.fill.as_ref().is_none_or(|f| f.filled == 0)
+    }
+
+    /// Drops all unread input.
+    fn inbuf_clear(&mut self) {
+        self.inbuf.clear();
+        self.inbuf_pos = 0;
+        self.fill = None;
+    }
+
+    /// Moves the bytes of `fill` to `inbuf` (empty while `fill` holds bytes) and drops it.
+    fn spill(&mut self) {
+        let Some(fill) = self.fill.take() else { return };
+        if fill.filled > 0 {
+            debug_assert!(self.inbuf_pos >= self.inbuf.len());
+            self.inbuf.clear();
+            self.inbuf_pos = 0;
+            // SAFETY: reads initialized the first `filled` bytes.
+            self.inbuf.extend_from_slice(unsafe { fill.buf.read(fill.filled) });
+        }
+    }
+
+    /// The length of the pending passive raw `recv` when it reads into a [`Fill`]: at least a
+    /// page (the smallest carrier run; shorter ones are copied as any small binary is) and no
+    /// other unread input before it (a `Fill` already holding the head of it counts).
+    fn fill_length(&self, page: usize) -> Option<usize> {
+        if self.packet() != Ty::Raw || self.distribution.is_some() || self.inbuf_pos < self.inbuf.len() {
+            return None;
+        }
+        let n = self.recv.as_ref()?.length;
+        (n >= page).then_some(n)
     }
 
     fn inbuf_append(&mut self, bytes: &[u8]) {
+        self.spill();
         if self.inbuf_pos >= self.inbuf.len() {
             self.inbuf.clear();
             self.inbuf_pos = 0;
@@ -3874,6 +3966,7 @@ impl State {
     }
 
     fn inbuf_prepend(&mut self, bytes: &[u8]) {
+        self.spill();
         let mut unread = Vec::with_capacity(bytes.len() + self.inbuf.len().saturating_sub(self.inbuf_pos));
         unread.extend_from_slice(bytes);
         if self.inbuf_pos < self.inbuf.len() {
@@ -4038,9 +4131,105 @@ fn ip_term<A: TermAlloc + ?Sized>(f: &mut A, address: SocketAddr) -> Eterm {
     heap::make_tuple(f, &nums)
 }
 
+/// A TCP read buffer: a carrier-backed binary with one reference (`RcBinary::carrier_buffer`)
+/// that a read fills in place. Its published length is the bytes read once it is
+/// [`ReadBuf::filled`], zero before.
+struct ReadBuf(*mut crate::binary::RcBinary);
+
+// SAFETY: the buffer is an unshared refc binary whose one reference `ReadBuf` owns; refc
+// binaries are freed from any thread (their refcount is atomic).
+unsafe impl Send for ReadBuf {}
+
+impl ReadBuf {
+    fn new(capacity: usize) -> Self {
+        let rc = crate::binary::RcBinary::carrier_buffer(capacity)
+            .unwrap_or_else(|| crate::fatal::out_of_memory(capacity));
+        ReadBuf(rc)
+    }
+
+    fn capacity(&self) -> usize {
+        // SAFETY: the binary lives as long as `self` holds its one reference.
+        unsafe { (*self.0).cap() }
+    }
+
+    /// The buffer's first `n` bytes (at most its capacity), to read into.
+    fn spare(&mut self, n: usize) -> &mut [std::mem::MaybeUninit<u8>] {
+        assert!(n <= self.capacity());
+        // SAFETY: nothing else references the unshared buffer; `n` is within the run.
+        unsafe { std::slice::from_raw_parts_mut((*self.0).data().cast(), n) }
+    }
+
+    /// `n` bytes from `at` (within its capacity), to read into.
+    fn spare_at(&mut self, at: usize, n: usize) -> &mut [std::mem::MaybeUninit<u8>] {
+        assert!(at.checked_add(n).is_some_and(|end| end <= self.capacity()));
+        // SAFETY: nothing else references the unshared buffer; the range is within the run.
+        unsafe { std::slice::from_raw_parts_mut((*self.0).data().add(at).cast(), n) }
+    }
+
+    /// The first `n` bytes, which a read initialized.
+    ///
+    /// # Safety
+    /// The first `n` bytes were written.
+    unsafe fn read(&self, n: usize) -> &[u8] {
+        assert!(n <= self.capacity());
+        // SAFETY: caller contract; within the run.
+        unsafe { std::slice::from_raw_parts((*self.0).data(), n) }
+    }
+
+    /// The buffer as the binary of its first `n` bytes, which a read initialized.
+    fn filled(self, n: usize) -> Self {
+        assert!(n <= self.capacity());
+        // SAFETY: unshared carrier binary; `n` is within its run (`realloc` only publishes it).
+        let ok = unsafe { crate::binary::RcBinary::realloc(self.0, n) };
+        debug_assert!(ok);
+        self
+    }
+
+    fn len(&self) -> usize {
+        // SAFETY: as in `capacity`.
+        unsafe { (*self.0).len() }
+    }
+
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: the published length was written (`filled`).
+        unsafe { self.read(self.len()) }
+    }
+
+    /// Gives up the buffer's reference (to a ProcBin).
+    fn into_raw(self) -> *mut crate::binary::RcBinary {
+        let rc = self.0;
+        std::mem::forget(self);
+        rc
+    }
+}
+
+/// What [`Driver::pump_fill`] leaves the read loop to do.
+enum FillRead {
+    More,
+    Stop,
+}
+
+/// The binary a passive raw `recv(N)` returns, filled by reads in place (OTP's `inet_drv`
+/// allocates the receive binary of the asked length and reads into it, `tcp_recv`): `want`
+/// bytes once full, then handed over as it is.
+struct Fill {
+    buf: ReadBuf,
+    filled: usize,
+    want: usize,
+}
+
+impl Drop for ReadBuf {
+    fn drop(&mut self) {
+        // SAFETY: `self` holds the binary's one reference.
+        unsafe { heap::offheap_decref(self.0.cast()) };
+    }
+}
+
 enum Payload<'a> {
     Bytes(&'a [u8]),
-    OwnedBytes(Vec<u8>),
+    /// A read buffer that became the binary of what was read into it (`pump_read`, binary
+    /// mode only).
+    Owned(ReadBuf),
     Http(&'a [u8], bool),
     Datagram(Address, &'a [u8]),
 }
@@ -4048,7 +4237,7 @@ enum Payload<'a> {
 impl Payload<'_> {
     fn tag(&self) -> Eterm {
         match self {
-            Self::Bytes(_) | Self::OwnedBytes(_) => crate::atom!("tcp"),
+            Self::Bytes(_) | Self::Owned(_) => crate::atom!("tcp"),
             Self::Http(..) => crate::atom!("http"),
             Self::Datagram(..) => crate::atom!("udp"),
         }
@@ -4063,14 +4252,13 @@ impl Payload<'_> {
     ) -> Eterm {
         match self {
             Self::Bytes(b) => data_term(f, b, binary),
-            Self::OwnedBytes(v) => {
+            Self::Owned(b) => {
                 if binary {
-                    heap::make_binary_from_vec(f, v)
+                    let n = b.len();
+                    heap::make_refc_binary(f, b.into_raw(), n)
                 } else {
-                    // Unreachable via `pump_read` (which only constructs `OwnedBytes` when
-                    // `st.opts.binary` is true), kept as a defensive fallback if a future
-                    // caller ever passes `OwnedBytes` with `binary == false`.
-                    data_term(f, &v, false)
+                    // Not built by `pump_read`, which hands a buffer over in binary mode only.
+                    data_term(f, b.bytes(), false)
                 }
             }
             Self::Http(b, bin) => packet::http_parse(f, b, &mut st.http_headers, bin),
@@ -5843,23 +6031,26 @@ mod tests {
     }
 
     #[test]
-    fn tcp_owned_bytes_recv_supports_inplace_binary_append() {
-        // Exercises the `Payload::OwnedBytes` (`RcBinary::from_vec`) path when a raw binary
-        // TCP recv delivers a chunk >= 16 KiB and < 32 KiB (leaving spare Vec capacity), then
-        // verifies `binary::bs_create` appends in place into the spare capacity while keeping
-        // the original received binary immutable.
+    fn tcp_read_buffer_becomes_the_binary_and_appends_in_place() {
+        // A raw binary chunk of at least half the read buffer is handed over as it is
+        // (`Payload::Owned`): no copy, the binary's capacity is the buffer's, and an append
+        // goes into its spare room in place while the received binary keeps its bytes.
         let mut frag = heap::HeapFrag::new();
         let driver = Driver::new(Eterm::NIL, Eterm::NIL, Protocol::Tcp);
         let mut st = driver.state();
         let payload_len = 20_000usize;
-        let mut vec = Vec::with_capacity(32_768);
-        vec.extend((0..payload_len).map(|i| (i % 251) as u8));
-        assert!(vec.len() < vec.capacity());
-
-        let recv_bin = Payload::OwnedBytes(vec).term(&mut frag, &mut st, true, true);
+        let mut buf = ReadBuf::new(32_768);
+        let data = buf.spare(payload_len);
+        for (i, b) in data.iter_mut().enumerate() {
+            b.write((i % 251) as u8);
+        }
+        let base = data.as_ptr() as usize;
+        let recv_bin = Payload::Owned(buf.filled(payload_len)).term(&mut frag, &mut st, true, true);
         let orig_rc = recv_bin.word(1);
         let orig_bytes = crate::binary::as_bytes(recv_bin).unwrap().to_vec();
         assert_eq!(orig_bytes.len(), payload_len);
+        assert_eq!(crate::binary::as_bytes(recv_bin).unwrap().as_ptr() as usize, base);
+        assert!(orig_bytes.iter().enumerate().all(|(i, &b)| b == (i % 251) as u8));
 
         let segs = [
             crate::binary::BsSegment {
@@ -5880,16 +6071,8 @@ mod tests {
             },
         ];
         let appended = crate::binary::bs_create(&mut frag, &segs).unwrap();
-        assert_eq!(
-            appended.word(1),
-            orig_rc,
-            "OwnedBytes RcBinary with spare capacity must append in place"
-        );
-        assert_eq!(
-            crate::binary::as_bytes(recv_bin).unwrap(),
-            &orig_bytes[..],
-            "original received binary must remain immutable"
-        );
+        assert_eq!(appended.word(1), orig_rc, "the read buffer's spare room takes the append");
+        assert_eq!(crate::binary::as_bytes(recv_bin).unwrap(), &orig_bytes[..]);
         let mut expected = orig_bytes;
         expected.push(0x5A);
         assert_eq!(crate::binary::as_bytes(appended).unwrap(), &expected[..]);
@@ -7251,6 +7434,240 @@ mod tests {
             assert_eq!(status[1], crate::atom!("econnreset"));
             driver.close();
         }
+    }
+
+    /// A connected passive binary TCP port and its peer, for the `recv(N)` fill tests.
+    #[cfg(target_os = "linux")]
+    struct FillHarness {
+        owner: crate::scheduler::TestProcGuard,
+        peer: std::net::TcpStream,
+        driver: Arc<Driver>,
+        port: Eterm,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl FillHarness {
+        fn new(id: u64) -> Self {
+            use std::net::{TcpListener, TcpStream};
+            let owner = crate::scheduler::TestProcGuard::register(id);
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            server.set_nonblocking(true).unwrap();
+            // The driver holds the only descriptor of the socket, so its close (EOF, `close`)
+            // ends the socket and its poller registration as a port's close does.
+            let fd = SocketFd::from_existing(server.as_raw_fd(), true).unwrap();
+            drop(server);
+            let port = Eterm::from_port(id);
+            let driver = Driver::new(port, owner.pid(), Protocol::Tcp);
+            {
+                let mut st = driver.state();
+                let mut wr = driver.wr();
+                let fd = Arc::new(fd);
+                st.fd = Some(Arc::clone(&fd));
+                wr.fd = Some(fd);
+                st.phase = Phase::Connected;
+                st.opts.binary = true;
+            }
+            FillHarness { owner, peer, driver, port }
+        }
+
+        fn recv(&self, timeout_ms: u32, len: u32) {
+            let mut args = timeout_ms.to_be_bytes().to_vec();
+            args.extend(len.to_be_bytes());
+            let reply = self.driver.control_with_proc(self.owner.pid(), None, CONTROL_MAGIC + TCP_RECV, &args);
+            assert_eq!(reply[0], 1);
+        }
+
+        fn setopt(&self, opt: u8, value: u32) {
+            let mut args = vec![opt];
+            args.extend(value.to_be_bytes());
+            let reply = self.driver.control_with_proc(self.owner.pid(), None, CONTROL_MAGIC + SETOPTS, &args);
+            assert_eq!(reply[0], 1, "setopts: INET_REP_OK");
+        }
+
+        fn send(&mut self, bytes: &[u8]) {
+            use std::io::Write as _;
+            self.peer.write_all(bytes).unwrap();
+        }
+
+        /// The next message: its elements (the message is kept alive by the returned owner).
+        fn next(&self) -> (Vec<Eterm>, crate::heap::OwnedTerm) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let p = unsafe { self.owner.cell.proc_mut() };
+                scheduler::fetch_signals(p);
+                if p.mbox.peek().is_some() {
+                    let msg = p.mbox.remove().unwrap();
+                    return (msg.term.tuple_elems().to_vec(), msg);
+                }
+                assert!(std::time::Instant::now() < deadline, "no message");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+
+        /// The next `{inet_async, Port, Ref, Status}`: `(ok | error, Data | Reason)`.
+        fn next_async(&self) -> (Eterm, Eterm, crate::heap::OwnedTerm) {
+            let (m, msg) = self.next();
+            assert_eq!(m[0], crate::atom!("inet_async"));
+            assert_eq!(m[1], self.port);
+            let status = m[3].tuple_elems();
+            (status[0], status[1], msg)
+        }
+
+        fn wait_fill(&self, filled: usize) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while self.driver.state().fill.as_ref().map_or(0, |f| f.filled) < filled {
+                if std::time::Instant::now() >= deadline {
+                    let st = self.driver.state();
+                    let mut avail: libc::c_int = 0;
+                    if let Some(fd) = st.fd.as_ref() {
+                        unsafe { libc::ioctl(fd.as_raw_fd(), libc::FIONREAD, &mut avail) };
+                    }
+                    panic!(
+                        "fill never reached {filled}: fill={:?} recv={} recv_len={:?} inbuf={}/{} connected={} passive={} fd={:?} kernel_unread={} read_persistent={} raw={}",
+                        st.fill.as_ref().map(|f| (f.filled, f.want)),
+                        st.recv.is_some(),
+                        st.recv.as_ref().map(|r| r.length),
+                        st.inbuf_pos,
+                        st.inbuf.len(),
+                        st.phase == Phase::Connected,
+                        st.opts.active == Active::No,
+                        st.fd.as_ref().map(|f| f.as_raw_fd()),
+                        avail,
+                        self.driver.read_persistent.load(Ordering::Acquire),
+                        st.packet() == Ty::Raw,
+                    );
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn fill_data(n: u32) -> Vec<u8> {
+        (0..n).map(|i| (i % 253) as u8).collect()
+    }
+
+    /// A passive raw `recv(N)` of at least a page reads into the binary it returns (OTP
+    /// `tcp_recv` reads into a receive binary of the asked length): the reply is one
+    /// carrier-backed binary of N bytes whatever the reads were (short reads wait for more),
+    /// and bytes past N stay for the next `recv`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn passive_recv_of_a_length_fills_the_binary_it_returns() {
+        let mut h = FillHarness::new(990_341);
+        let data = fill_data(100_010);
+        h.recv(5_000, 100_000);
+        h.send(&data[..40_000]);
+        h.wait_fill(40_000);
+        h.send(&data[40_000..]);
+        let (tag, bin, _msg) = h.next_async();
+        assert_eq!(tag, crate::atom!("ok"));
+        assert_eq!(crate::binary::as_bytes(bin).unwrap(), &data[..100_000]);
+        let rc = bin.word(1) as *const crate::binary::RcBinary;
+        assert!(unsafe { matches!((*rc).owner, crate::binary::BlobOwner::Carrier { .. }) && (*rc).cap() >= 100_000 });
+        h.recv(5_000, 0);
+        let (tag, bin, _msg) = h.next_async();
+        assert_eq!(tag, crate::atom!("ok"));
+        assert_eq!(crate::binary::as_bytes(bin).unwrap(), &data[100_000..]);
+        h.driver.close();
+    }
+
+    /// What a `recv(N)` that does not complete leaves: its filled bytes are unread input, in
+    /// order, for whatever reads next (OTP keeps them in the port's buffer): a `recv` of the
+    /// same length goes on filling, a `recv` of another length, `{active, once}`, `{active,
+    /// true}` and a `packet` change see them first.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn passive_recv_fill_bytes_stay_unread_input_when_the_recv_ends() {
+        let mut h = FillHarness::new(990_342);
+        let data = fill_data(200_000);
+        // Timeout, then the same length again: it goes on from what was read.
+        h.recv(1_000, 100_000);
+        h.send(&data[..30_000]);
+        h.wait_fill(30_000);
+        let (tag, reason, _msg) = h.next_async();
+        assert_eq!((tag, reason), (crate::atom!("error"), crate::atom!("timeout")));
+        h.recv(5_000, 100_000);
+        h.send(&data[30_000..100_000]);
+        let (tag, bin, _msg) = h.next_async();
+        assert_eq!(tag, crate::atom!("ok"));
+        assert_eq!(crate::binary::as_bytes(bin).unwrap(), &data[..100_000]);
+
+        // Timeout, then a shorter recv: answered from the bytes already read, no new input.
+        h.recv(1_000, 100_000);
+        h.send(&data[100_000..130_000]);
+        h.wait_fill(30_000);
+        let (tag, _, _msg) = h.next_async();
+        assert_eq!(tag, crate::atom!("error"));
+        h.recv(5_000, 20_000);
+        let (tag, bin, _msg) = h.next_async();
+        assert_eq!(tag, crate::atom!("ok"));
+        assert_eq!(crate::binary::as_bytes(bin).unwrap(), &data[100_000..120_000]);
+        assert!(h.driver.state().fill.is_none());
+
+        // {active, once}: the 10,000 bytes left are the next message.
+        h.setopt(ACTIVE, 2);
+        let (m, _msg) = h.next();
+        assert_eq!(m[0], crate::atom!("tcp"));
+        assert_eq!(crate::binary::as_bytes(m[2]).unwrap(), &data[120_000..130_000]);
+
+        // Filled bytes, then {active, true}: delivered first, in order.
+        h.recv(1_000, 100_000);
+        h.send(&data[130_000..150_000]);
+        h.wait_fill(20_000);
+        let (tag, _, _msg) = h.next_async();
+        assert_eq!(tag, crate::atom!("error"));
+        h.setopt(ACTIVE, 1);
+        let mut got = Vec::new();
+        while got.len() < 20_000 {
+            let (m, _msg) = h.next();
+            assert_eq!(m[0], crate::atom!("tcp"));
+            got.extend_from_slice(crate::binary::as_bytes(m[2]).unwrap());
+        }
+        assert_eq!(&got[..], &data[130_000..150_000]);
+        h.setopt(ACTIVE, 0);
+
+        // Filled bytes, then {packet, line}: framed from the first filled byte.
+        let mut lines = b"one\ntwo\n".to_vec();
+        lines.extend(std::iter::repeat_n(b'x', 9_000));
+        lines.push(b'\n');
+        h.recv(1_000, 100_000);
+        h.send(&lines);
+        h.wait_fill(lines.len());
+        let (tag, _, _msg) = h.next_async();
+        assert_eq!(tag, crate::atom!("error"));
+        h.setopt(PACKET, 8);
+        h.recv(5_000, 0);
+        let (tag, line, _msg) = h.next_async();
+        assert_eq!(tag, crate::atom!("ok"));
+        assert_eq!(crate::binary::as_bytes(line).unwrap(), b"one\n");
+        h.driver.close();
+    }
+
+    /// The peer ends its side while a `recv(N)` is filling: the recv gets `{error, closed}`,
+    /// as OTP's does when the socket closes before N bytes; closing the port with a partial
+    /// fill is an ordinary close (the fill goes with the port).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn passive_recv_fill_ends_with_the_connection() {
+        let mut h = FillHarness::new(990_343);
+        let data = fill_data(30_000);
+        h.recv(5_000, 100_000);
+        h.send(&data);
+        h.wait_fill(30_000);
+        h.peer.shutdown(std::net::Shutdown::Write).unwrap();
+        let (tag, reason, _msg) = h.next_async();
+        assert_eq!((tag, reason), (crate::atom!("error"), crate::atom!("closed")));
+        drop(h);
+
+        let mut h = FillHarness::new(990_344);
+        h.recv(5_000, 100_000);
+        h.send(&data);
+        h.wait_fill(30_000);
+        h.driver.close();
+        assert!(h.driver.state().fd.is_none());
     }
 
     #[cfg(target_os = "linux")]

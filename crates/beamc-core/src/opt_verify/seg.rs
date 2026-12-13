@@ -238,21 +238,26 @@ pub fn flags_shape_ok(ar: &Arena, ws: &[Write]) -> bool {
     let mut ok = true;
     let mut w = 0;
     while w < ws.len() && ok {
-        if ws[w].loc == Loc::Flags && ws[w].val != NONE {
-            if (ws[w].val as usize) >= ar.nodes.len() {
-                ok = false;
-            } else {
-                let n = ar.get(ws[w].val);
-                ok = match n {
-                    Node::Sub(_, _) => true,
-                    Node::Add(_, _) => true,
-                    _ => n == crate::certcheck_mach::in_flags(),
-                };
-            }
-        }
+        ok = flags_write_ok(ar, &ws[w]);
         w += 1;
     }
     ok
+}
+
+/// One write of `flags_shape_ok` (loop-free so Aeneas can join its branches).
+fn flags_write_ok(ar: &Arena, wr: &Write) -> bool {
+    if wr.loc != Loc::Flags || wr.val == NONE {
+        return true;
+    }
+    if (wr.val as usize) >= ar.nodes.len() {
+        return false;
+    }
+    let n = ar.get(wr.val);
+    match n {
+        Node::Sub(_, _) => true,
+        Node::Add(_, _) => true,
+        _ => n == crate::certcheck_mach::in_flags(),
+    }
 }
 
 /// Is `t` a step index after `i` within `n` steps?

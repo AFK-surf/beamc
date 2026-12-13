@@ -167,6 +167,10 @@ pub enum BlobOwner {
     Static,
     /// Payload bytes are allocated contiguously immediately after `RcBinary` in a single allocation.
     Inline,
+    /// A run of pages in the runtime's binary carriers (`crate::carrier`): every payload of at
+    /// least one page, whoever builds it. `cap` is the run's size; `shard` and `slot` say which
+    /// carrier holds it (`crate::carrier::Run`).
+    Carrier { shard: u32, slot: u32 },
 }
 
 /// Published byte length of a refc binary, with an exclusive append bit.
@@ -252,12 +256,27 @@ impl RcBinary {
     }
 
     #[inline(always)]
-    fn cap(&self) -> usize {
+    pub(crate) fn cap(&self) -> usize {
         abi_slot::unpack(&self.cap)
     }
 
-    /// Takes ownership of `v`; returns a binary with refcount 1.
+    /// Takes ownership of `v`; returns a binary with refcount 1. A buffer of at least a page
+    /// and below OTP's single-block threshold is copied into a carrier run of its capacity
+    /// (room for later appends included) and freed: payloads of that size never stay in the
+    /// C allocator's arenas.
     pub fn from_vec(v: Vec<u8>) -> *mut RcBinary {
+        // From OTP's single-block threshold on, the runtime's allocator already gave the
+        // buffer a mapping of its own (`fatal::FailStop`): it is kept as it is.
+        #[cfg(not(target_arch = "wasm32"))]
+        if v.capacity() >= crate::sys::memory::binary_carriers().page()
+            && v.capacity() < crate::carrier::SINGLE_BLOCK_THRESHOLD
+        {
+            let rc = Self::carrier(v.capacity(), v.len())
+                .unwrap_or_else(|| crate::fatal::out_of_memory(v.capacity()));
+            // SAFETY: the run holds at least `v.capacity()` bytes.
+            unsafe { core::ptr::copy_nonoverlapping(v.as_ptr(), (*rc).data(), v.len()) };
+            return rc;
+        }
         LIVE_RC_BINARIES.add(1);
         crate::alloc_info::binary_new(size_of::<RcBinary>() + v.capacity());
         let mut v = std::mem::ManuallyDrop::new(v);
@@ -270,6 +289,37 @@ impl RcBinary {
             owner: BlobOwner::Vec,
         });
         Box::into_raw(rc)
+    }
+
+    /// An empty carrier-backed binary with refcount 1 and room for `capacity` bytes (at least
+    /// a page): a read buffer that is filled in place and can become the binary of what was
+    /// read as it is (its length published with [`RcBinary::realloc`]), with no copy. `None`
+    /// when the memory is not there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn carrier_buffer(capacity: usize) -> Option<*mut RcBinary> {
+        Self::carrier(capacity, 0)
+    }
+
+    /// A carrier-backed binary with refcount 1: a run of at least `capacity` bytes (at least a
+    /// page), `len` of them published (uninitialized; the caller writes them). `None` when
+    /// the memory is not there.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn carrier(capacity: usize, len: usize) -> Option<*mut RcBinary> {
+        let run = crate::sys::memory::binary_carriers()
+            .alloc(crate::sys::memory::carrier_shard(), capacity)?;
+        LIVE_RC_BINARIES.add(1);
+        crate::alloc_info::binary_new(size_of::<RcBinary>() + run.bytes);
+        Some(Box::into_raw(Box::new(RcBinary {
+            hdr: OffHeapHeader::new(Self::destroy),
+            len: abi_slot::pack(len),
+            cap: abi_slot::pack(run.bytes),
+            data: abi_slot::pack(run.ptr),
+            used: BinaryUsage::new(len),
+            owner: BlobOwner::Carrier {
+                shard: run.shard,
+                slot: run.slot,
+            },
+        })))
     }
 
     /// A binary with refcount 1 over bytes that live as long as the program (a file in the
@@ -291,6 +341,10 @@ impl RcBinary {
     /// Allocates a `malloc`-backed binary with refcount 1 and `size` uninitialized bytes
     /// (`None` on OOM; safe for `enif_*` FFI entry points).
     pub fn alloc(size: usize) -> Option<*mut RcBinary> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if size >= crate::sys::memory::binary_carriers().page() {
+            return Self::carrier(size, size);
+        }
         let cap = size.max(1);
         // SAFETY: plain malloc; size 0 is bumped to 1 to get a unique non-null pointer.
         let data = unsafe { crate::nif::sys::malloc(cap) } as *mut u8;
@@ -312,10 +366,20 @@ impl RcBinary {
     /// Allocates a single-allocation inline binary (`[RcBinary | payload]`) with `len`
     /// uninitialized payload bytes. Payloads `<= 448 B` use the bounded thread-local slab pool
     /// (avoiding cross-thread allocator contention); larger payloads allocate directly.
-    /// `None` only when `len` is beyond what can be allocated at all (the size overflows):
-    /// memory that is not there ends the instance in the global allocator
-    /// (`fatal::FailStop`).
+    /// Payloads of at least a page are carrier runs. `None` only when `len` is beyond what can
+    /// be allocated at all (the size overflows): memory that is not there ends the instance
+    /// (`fatal::out_of_memory`, or the global allocator `fatal::FailStop`).
     pub fn try_alloc_inline_uninit(len: usize) -> Option<*mut RcBinary> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let page = crate::sys::memory::binary_carriers().page();
+            if len >= page {
+                if len > isize::MAX as usize - page {
+                    return None;
+                }
+                return Some(Self::carrier(len, len).unwrap_or_else(|| crate::fatal::out_of_memory(len)));
+            }
+        }
         let header_size = size_of::<RcBinary>();
         let (raw, cap, destroy): (*mut u8, usize, unsafe fn(*mut OffHeapHeader)) =
             if let Some(class) = inline_slab_class(len) {
@@ -412,9 +476,32 @@ impl RcBinary {
     /// Grows/shrinks an unshared `malloc`'d binary in place (`enif_realloc_binary`).
     ///
     /// # Safety
-    /// `b` must be a live binary with refcount 1 and `BlobOwner::Malloc` ownership.
+    /// `b` must be a live binary with refcount 1 (`BlobOwner::Malloc` or `Carrier` ownership).
     pub unsafe fn realloc(b: *mut RcBinary, size: usize) -> bool {
         let blob = &mut *b;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let BlobOwner::Carrier { shard, slot } = blob.owner {
+            if size > blob.cap() {
+                let carriers = crate::sys::memory::binary_carriers();
+                let Some(run) = carriers.alloc(crate::sys::memory::carrier_shard(), size) else {
+                    return false;
+                };
+                let keep = blob.len().min(size);
+                core::ptr::copy_nonoverlapping(blob.data(), run.ptr, keep);
+                let old = crate::carrier::Run { ptr: blob.data(), bytes: blob.cap(), shard, slot };
+                carriers.free(old);
+                crate::alloc_info::binary_resized(run.bytes as i64 - blob.cap() as i64);
+                blob.data = abi_slot::pack(run.ptr);
+                blob.cap = abi_slot::pack(run.bytes);
+                blob.owner = BlobOwner::Carrier {
+                    shard: run.shard,
+                    slot: run.slot,
+                };
+            }
+            blob.len = abi_slot::pack(size);
+            blob.used.0.store(size, AO::Relaxed);
+            return true;
+        }
         if blob.owner != BlobOwner::Malloc {
             return false;
         }
@@ -463,7 +550,7 @@ impl RcBinary {
     unsafe fn destroy(oh: *mut OffHeapHeader) {
         let rc = Box::from_raw(oh as *mut RcBinary);
         let payload = match rc.owner {
-            BlobOwner::Vec | BlobOwner::Malloc => rc.cap(),
+            BlobOwner::Vec | BlobOwner::Malloc | BlobOwner::Carrier { .. } => rc.cap(),
             _ => 0,
         };
         crate::alloc_info::binary_drop(size_of::<RcBinary>() + payload);
@@ -473,6 +560,18 @@ impl RcBinary {
             BlobOwner::Resource(r) => crate::nif::resource::release(r),
             BlobOwner::Static => {}
             BlobOwner::Inline => unreachable!("inline RcBinary uses destroy_inline"),
+            // Each run is freed exactly once: here, when the binary's last reference goes.
+            #[cfg(not(target_arch = "wasm32"))]
+            BlobOwner::Carrier { shard, slot } => {
+                crate::sys::memory::binary_carriers().free(crate::carrier::Run {
+                    ptr: rc.data(),
+                    bytes: rc.cap(),
+                    shard,
+                    slot,
+                })
+            }
+            #[cfg(target_arch = "wasm32")]
+            BlobOwner::Carrier { .. } => unreachable!("no carriers on Wasm"),
         }
         LIVE_RC_BINARIES.add(-1);
     }
@@ -1611,7 +1710,9 @@ fn bs_append(
     // unpublished suffix. It publishes the resulting length only after success
     // and restores the old length on error or fallback.
     unsafe {
-        if (*rc).owner == BlobOwner::Vec && size < (*rc).cap() {
+        // A carrier run's spare bytes take appends as a Vec's spare capacity does; past the
+        // run, `copy_append` makes a new binary.
+        if matches!((*rc).owner, BlobOwner::Vec | BlobOwner::Carrier { .. }) && size < (*rc).cap() {
             if let Some(mut reservation) = (*rc).used.begin_append(size) {
                 let dst =
                     core::slice::from_raw_parts_mut((*rc).data().add(size).cast(), (*rc).cap() - size);
@@ -1707,7 +1808,7 @@ fn append_packed_tail(bin: Eterm, size: usize, packed: &[u8]) -> Option<usize> {
     let len = size.checked_add(packed.len())?;
     // A successful reservation exclusively owns this suffix.
     unsafe {
-        if (*rc).owner == BlobOwner::Vec && len <= (*rc).cap() {
+        if matches!((*rc).owner, BlobOwner::Vec | BlobOwner::Carrier { .. }) && len <= (*rc).cap() {
             let mut reservation = (*rc).used.begin_append(size)?;
             core::ptr::copy_nonoverlapping(packed.as_ptr(), (*rc).data().add(size), packed.len());
             reservation.end = len;
