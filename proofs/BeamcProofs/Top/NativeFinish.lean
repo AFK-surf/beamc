@@ -1,0 +1,112 @@
+import BeamcProofs.Top.Orch
+
+/-!
+# What `finish_checked` accepting gives the native statement (owner K2)
+
+`finish_checked_ok`: the ends' encoding `(out, w)` of the selected program passed
+`verify_encoded_layout_certified` (the certified build, `certified = true`) or
+`verify_encoded_layout`, and the finished program is `out` with the validator's sites, step
+addresses and safepoint returns written in (the text, relocations, functions and target are
+`out`'s). `Stmt.nativeMachEv` reads its instance (`instX86`) off these.
+-/
+
+namespace BeamcProofs.Top
+
+open Aeneas Aeneas.Std Result
+open beamc_core BeamcCore.Opt BeamcCore.Mach BeamcCore.Verify
+open BeamcProofs.Top.Orch
+
+/-- The extracted `Target` `!=` answering `false` means the targets are equal. -/
+theorem target_eq_of_ne_false {a b : Target} {r : Bool}
+    (h : core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget a b = ok r)
+    (hr : ¬ r = true) : a = b := by
+  cases a <;> cases b <;> first
+    | rfl
+    | (exfalso
+       simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+         Target.Insts.CoreCmpPartialEqTarget.eq, read_discriminant,
+         BeamcCore.Opt.Target.read_discriminant] at h
+       simp_all)
+
+theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR : E)
+    (mach : mach.PhysMachProgram) (target : Target) (c : Bool) (final : encode.CompiledProgram)
+    (e1 : E) (h : BeamcCore.Orch.finish_checked ends eR mach target c = ok (.Ok final, e1)) :
+    ∃ (out : encode.CompiledProgram) (w : encode.EncodeWitness)
+      (sites : alloc.vec.Vec (Std.U32 × Std.U32)) (steps : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+      (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool))),
+      (if c then encode.verify.verify_encoded_layout_certified mach out w
+        else encode.verify.verify_encoded_layout mach out w) = ok (.Ok (sites, steps, rets)) ∧
+      final.target = out.target ∧ final.text = out.text ∧
+      final.relocs = out.relocs ∧ final.funcs = out.funcs ∧ final.symbols = out.symbols ∧
+      final.reds_sites = sites ∧ final.step_addrs = steps ∧ final.safepoint_rets = rets ∧
+      final.stack_maps = out.stack_maps ∧ final.atom_table = out.atom_table ∧
+      out.target = target := by
+  unfold BeamcCore.Orch.finish_checked at h
+  rw [bind_eq_ok] at h
+  obtain ⟨⟨r, ends1⟩, -, h⟩ := h
+  cases r with
+  | Err e =>
+    try dsimp only at h
+    simp [branch_err, residual_err] at h
+  | Ok val =>
+    obtain ⟨out, w⟩ := val
+    simp [branch_ok] at h
+    rw [bind_eq_ok] at h
+    obtain ⟨b, hb, h⟩ := h
+    split at h
+    · simp only [bind_eq_ok] at h
+      obtain ⟨_, -, _, -, h⟩ := h
+      simp at h
+    · rename_i hne
+      have htgt := target_eq_of_ne_false hb hne
+      cases c <;> simp only [Bool.false_eq_true, ite_true, ite_false, if_true, if_false] at h ⊢
+      all_goals
+        rw [bind_eq_ok] at h
+        obtain ⟨r1, hv, h⟩ := h
+        cases r1 with
+        | Err e =>
+          try dsimp only at h
+          simp [branch_err, residual_err] at h
+        | Ok val1 =>
+          obtain ⟨sites, steps, rets⟩ := val1
+          simp [branch_ok] at h
+          try dsimp only at h
+          refine ⟨out, w, sites, steps, rets, hv, ?_⟩
+          rw [bind_eq_ok] at h
+          obtain ⟨⟨r2, ends2⟩, -, h⟩ := h
+          cases r2 with
+          | Err e =>
+            try dsimp only at h
+            simp [branch_err, residual_err] at h
+          | Ok val2 =>
+            obtain ⟨atoms, tail, local_funs⟩ := val2
+            simp [branch_ok] at h
+            try dsimp only at h
+            rw [bind_eq_ok] at h
+            obtain ⟨b1, -, h⟩ := h
+            split at h
+            · rw [bind_eq_ok] at h
+              obtain ⟨o, -, h⟩ := h
+              cases o with
+              | none =>
+                simp only [bind_eq_ok] at h
+                obtain ⟨_, -, _, -, h⟩ := h
+                simp at h
+              | some off =>
+                simp only at h
+                rw [bind_eq_ok] at h
+                obtain ⟨⟨r3, v⟩, -, h⟩ := h
+                cases r3 with
+                | Ok _ =>
+                  try simp only at h
+                  have := Result.ok_injective h
+                  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at this
+                  obtain ⟨rfl, -⟩ := this
+                  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, htgt⟩
+                | Err _ =>
+                  simp [bind_eq_ok] at h
+            · simp only [bind_eq_ok] at h
+              obtain ⟨_, -, _, -, h⟩ := h
+              simp at h
+
+end BeamcProofs.Top

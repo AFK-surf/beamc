@@ -73,7 +73,7 @@ theorem a64_emit_frameEnter (e : encode.aarch64.A64Emitter) (st : encode.aarch64
     (hf : A64FrameOk frame.val st.saved_csr_mask.val)
     (hbuf : e.buf.val.length + 128 ≤ U32.max) :
     ∃ e' ws, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
-      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 12 ∧
+      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 12 ∧ (∀ w ∈ ws, A64Falls w) ∧
       ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
         { s with pc := s.pc + 4 * ws.length, sp := s.sp - BitVec.ofNat 64 frame.val,
                  mem := storeSeq s.mem (s.sp - BitVec.ofNat 64 frame.val)
@@ -82,20 +82,23 @@ theorem a64_emit_frameEnter (e : encode.aarch64.A64Emitter) (st : encode.aarch64
   have hfv := frame_i32 frame hf.le
   have hroom := hf.room; have hal : frame.val % 8 = 0 := (by have := hf.al; omega); have hle := hf.le; have hne0 := hf.ne
   have hn7 := selCsrs_len7 st.saved_csr_mask.val
-  obtain ⟨e1, ws1, he1, hb1, hl1, hr1⟩ := sp_adjust_run e true frame hf.ne (by omega) (by omega)
+  obtain ⟨e1, ws1, he1, hb1, hl1, hf1, hr1⟩ := sp_adjust_run e true frame hf.ne (by omega) (by omega)
   have hbuf1 : e1.buf.val.length + 64 ≤ U32.max := by rw [hb1, List.length_append, flat_len]; omega
   have combine : ∀ ws2, StoresRun ws2 (a64SlotBase frame.val st.saved_csr_mask.val)
-      (a64FrameSaves st.saved_csr_mask.val) → ∀ code (s : A64St), CodeAt code s.pc (ws1 ++ ws2) →
+      (a64FrameSaves st.saved_csr_mask.val) → (∀ w ∈ ws1 ++ ws2, A64Falls w) ∧
+      ∀ code (s : A64St), CodeAt code s.pc (ws1 ++ ws2) →
       Star (a64LTS code) s []
         { s with pc := s.pc + 4 * (ws1 ++ ws2).length, sp := s.sp - BitVec.ofNat 64 frame.val,
                  mem := storeSeq s.mem (s.sp - BitVec.ofNat 64 frame.val)
                    (a64SlotBase frame.val st.saved_csr_mask.val)
                    ((a64FrameSaves st.saved_csr_mask.val).map s.x) } := by
-    intro ws2 h2 code s hc
+    intro ws2 h2
+    refine ⟨a64Falls_append hf1 h2.1, ?_⟩
+    intro code s hc
     obtain ⟨hc1, hc2⟩ := codeAt_append hc
     have r1 := hr1 code s hc1
     let s1 : A64St := { s with pc := s.pc + 4 * ws1.length, sp := spMove true s.sp frame.val }
-    have r2 := h2 code s1 hc2
+    have r2 := h2.2 code s1 hc2
     refine star_eq (star_trans0 r1 r2) ?_
     simp only [s1, spMove, ite_true, List.length_append]
     congr 1; ring
@@ -227,7 +230,7 @@ any state they load `a64FrameSaves mask` from `sp + a64SlotBase frame mask + 8k`
 theorem a64_frame_exit_words (e : encode.aarch64.A64Emitter) (frame : Std.U32) (mask : Std.U8)
     (hf : A64FrameOk frame.val mask.val) (hbuf : e.buf.val.length + 128 ≤ U32.max) :
     ∃ e' ws, encode.aarch64.emit_frame_exit e frame mask = ok e' ∧
-      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 12 ∧
+      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 12 ∧ (∀ w ∈ ws, A64Falls w) ∧
       ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
         { s with pc := s.pc + 4 * ws.length,
                  x := loadSeq s.x s.mem s.sp (a64SlotBase frame.val mask.val)
@@ -240,19 +243,20 @@ theorem a64_frame_exit_words (e : encode.aarch64.A64Emitter) (frame : Std.U32) (
       e2.buf.val = e.buf.val ++ (ws2.map le32).flatten → ws2.length ≤ 9 →
       LoadsRun ws2 (a64SlotBase frame.val mask.val) (a64FrameSaves mask.val) →
       ∃ e' ws, encode.aarch64.A64Emitter.sp_adjust e2 false frame = ok e' ∧
-        e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 12 ∧
+        e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 12 ∧ (∀ w ∈ ws, A64Falls w) ∧
         ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
           { s with pc := s.pc + 4 * ws.length,
                    x := loadSeq s.x s.mem s.sp (a64SlotBase frame.val mask.val)
                      (a64FrameSaves mask.val),
                    sp := s.sp + BitVec.ofNat 64 frame.val } := by
     intro e2 ws2 hb2 hl2 hr2
-    obtain ⟨e3, ws3, he3, hb3, hl3, hr3⟩ := sp_adjust_run e2 false frame hne0 (by omega)
+    obtain ⟨e3, ws3, he3, hb3, hl3, hf3, hr3⟩ := sp_adjust_run e2 false frame hne0 (by omega)
       (by rw [hb2, List.length_append, flat_len]; omega)
-    refine ⟨e3, ws2 ++ ws3, he3, by rw [hb3, hb2]; simp, by simp; omega, ?_⟩
+    refine ⟨e3, ws2 ++ ws3, he3, by rw [hb3, hb2]; simp, by simp; omega,
+      a64Falls_append hr2.1 hf3, ?_⟩
     intro code s hc
     obtain ⟨hc2, hc3⟩ := codeAt_append hc
-    have r2 := hr2 code s hc2
+    have r2 := hr2.2 code s hc2
     let s2 : A64St := { s with pc := s.pc + 4 * ws2.length, x := loadSeq s.x s.mem s.sp (a64SlotBase frame.val mask.val) (a64FrameSaves mask.val) }
     have r3 := hr3 code s2 hc3
     refine star_eq (star_trans0 r2 r3) ?_
@@ -270,12 +274,12 @@ theorem a64_frame_exit_words (e : encode.aarch64.A64Emitter) (frame : Std.U32) (
     have vo' : o.val = frame.val - 8 := by rw [vo, hfv]; simp
     obtain ⟨e2, w, he2, hb2, hr2⟩ := load_slot e encode.aarch64.LR o (by rw [lr_val]; omega)
       ⟨by omega, by omega, by omega⟩ (by omega)
-    obtain ⟨e', ws, hfin, hb', hl', hr'⟩ := finish e2 [w] (by simpa using hb2) (by simp) (by
+    obtain ⟨e', ws, hfin, hb', hl', hf', hr'⟩ := finish e2 [w] (by simpa using hb2) (by simp) (by
       simp only [a64SlotBase, a64FrameSaves, hm0, selCsrs_zero, List.nil_append, List.length_nil]
       rw [lr_val] at hr2
       convert hr2 using 2; omega)
     simp only [lift, bind_ok, ho, he2, hfin]
-    exact ⟨e', ws, rfl, hb', hl', hr'⟩
+    exact ⟨e', ws, rfl, hb', hl', hf', hr'⟩
   · rw [if_neg hm]
     obtain ⟨csrs, n, hl0, hn, hmap⟩ := csr_loop0 mask
     rw [exit_loop0_eq]
@@ -333,11 +337,11 @@ theorem a64_frame_exit_words (e : encode.aarch64.A64Emitter) (frame : Std.U32) (
         obtain ⟨w, hw, hrw⟩ := ldp_slot c encode.aarch64.LR o hc31 (by rw [lr_val]; omega)
           (by rw [lr_val]; exact hc30) (by omega) (by omega) h504
         obtain ⟨e3, he3, hb3⟩ := w_spec e2 w (by omega)
-        obtain ⟨e', ws, hfin, hb', hl', hr'⟩ := finish e3 (ws2 ++ [w.bv])
+        obtain ⟨e', ws, hfin, hb', hl', hf', hr'⟩ := finish e3 (ws2 ++ [w.bv])
           (by rw [hb3, hb2]; simp) (by simp; omega)
           (tail _ (by rw [lr_val] at hrw; exact hrw))
         simp only [hc, hw, he3, bind_ok, hfin]
-        exact ⟨e', ws, rfl, hb', hl', hr'⟩
+        exact ⟨e', ws, rfl, hb', hl', hf', hr'⟩
       · rw [if_neg (fun h => h504 ((i32_le504 o).1 h))]
         obtain ⟨o8, ho8, vo8⟩ := iadd_ok o 8#i32 (by
           simp only [IScalar.inBounds, vo']; simp [I32.min, I32.max, I32.numBits]; omega)
@@ -350,10 +354,10 @@ theorem a64_frame_exit_words (e : encode.aarch64.A64Emitter) (frame : Std.U32) (
         rw [lr_val] at hr4
         have h34 := loadsRun_append (ws1 := [w1]) (ws2 := [w2]) hr3
           (by convert hr4 using 2; simp; omega)
-        obtain ⟨e', ws, hfin, hb', hl', hr'⟩ := finish e4 (ws2 ++ [w1, w2])
+        obtain ⟨e', ws, hfin, hb', hl', hf', hr'⟩ := finish e4 (ws2 ++ [w1, w2])
           (by rw [hb4, hb3, hb2]; simp) (by simp; omega) (tail _ (by simpa using h34))
         simp only [hc, he3, ho8, he4, bind_ok, hfin]
-        exact ⟨e', ws, rfl, hb', hl', hr'⟩
+        exact ⟨e', ws, rfl, hb', hl', hf', hr'⟩
     · have hkn' : k.val = n.val := by have : ¬ (k.val < n.val) := hkn; omega
       rw [if_neg hkn]
       obtain ⟨o, ho, vo⟩ := isub_ok (UScalar.hcast .I32 frame) 8#i32 (by
@@ -369,10 +373,10 @@ theorem a64_frame_exit_words (e : encode.aarch64.A64Emitter) (frame : Std.U32) (
         rw [lr_val] at hr3
         convert hr3 using 2
         rw [vo', List.length_take, hlay.len, hkn', vb]; omega
-      obtain ⟨e', ws, hfin, hb', hl', hr'⟩ := finish e3 (ws2 ++ [w])
+      obtain ⟨e', ws, hfin, hb', hl', hf', hr'⟩ := finish e3 (ws2 ++ [w])
         (by rw [hb3, hb2]; simp) (by simp; omega) hrun
       simp only [ho, he3, bind_ok, hfin]
-      exact ⟨e', ws, rfl, hb', hl', hr'⟩
+      exact ⟨e', ws, rfl, hb', hl', hf', hr'⟩
 
 /-- **`FrameExit frame`** through the extracted `emit_op`. -/
 theorem a64_emit_frameExit (e : encode.aarch64.A64Emitter) (st : encode.aarch64.OpsState)
@@ -381,14 +385,14 @@ theorem a64_emit_frameExit (e : encode.aarch64.A64Emitter) (st : encode.aarch64.
     (hf : A64FrameOk frame.val st.saved_csr_mask.val)
     (hbuf : e.buf.val.length + 128 ≤ U32.max) :
     ∃ e' ws, encode.aarch64.emit_op e st ops i pb = ok (1#usize, e', st) ∧
-      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 12 ∧
+      e'.buf.val = e.buf.val ++ (ws.map le32).flatten ∧ ws.length ≤ 12 ∧ (∀ w ∈ ws, A64Falls w) ∧
       ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
         { s with pc := s.pc + 4 * ws.length,
                  x := loadSeq s.x s.mem s.sp (a64SlotBase frame.val st.saved_csr_mask.val)
                    (a64FrameSaves st.saved_csr_mask.val),
                  sp := s.sp + BitVec.ofNat 64 frame.val } := by
-  obtain ⟨e', ws, he, hb, hl, hr⟩ := a64_frame_exit_words e frame st.saved_csr_mask hf hbuf
-  refine ⟨e', ws, ?_, hb, hl, hr⟩
+  obtain ⟨e', ws, he, hb, hl, hfa, hr⟩ := a64_frame_exit_words e frame st.saved_csr_mask hf hbuf
+  refine ⟨e', ws, ?_, hb, hl, hfa, hr⟩
   unfold encode.aarch64.emit_op
   rw [slice_index_ok' ops i _ hop, bind_ok]
   dsimp only

@@ -1,0 +1,154 @@
+import BeamcProofs.Top.NativeMachEv
+import BeamcProofs.Top.NativeBootX86
+import BeamcProofs.Top.NativePrefixX86
+import BeamcProofs.Sim.MachToIsa.X86RelatedStarts
+
+/-!
+# `Stmt.nativeMachEv` on x86-64 from the engine's inputs (owner K2)
+
+`nativeMachEvConcl_x86_of` assembles the x86-64 conclusion `NativeMachEvConcl` of one run from an
+instance `i` of the run and the inputs of the first-hop engine (`Top/NativeFirstHopX86.lean`), the
+boot clause from G1 (`Top/NativeBootX86.lean`):
+
+* the engine's premises on `i.prog` (`X86OpFacts` from ENC-IN-X86 and E4, THUNK-RETURN, the
+  frame and pinned-register facts, `ReturnLandingX86`, `CodeQuietX86`, ...);
+* `exports`: an export of the object enters the x-entry of the selected function
+  `machFuncOfExport` names, with the export's arity as its parameter count (E3-In / `InstanceOf`);
+* `ahead`: every `MachBoot` state is guarded on every path (compose (A), V2's `machSim` through
+  `guardAhead_of_machSim`).
+
+What is left for `Stmt.nativeMachEv` is to discharge these from the fixed premises: the instance
+(`opAddr := encAddr`) and the named inputs, each with its owner in #1354's table.
+-/
+
+namespace BeamcProofs.Top.General
+
+open Aeneas Aeneas.Std
+open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.BootEntered
+open BeamcProofs.Top
+
+/-- **`MachBoot` at the x86-64 boot state.** -/
+theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : Mem} {iprog : Prog}
+    {ithunk : Nat → Option ThunkKind} {iunpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {iexport : Nat → Nat → Nat → Option (BitVec 64)}
+    {process : Process World} {call : Opt.FullPassSound.ExportedCall} {x : X86St}
+    {proc : Proc World} {lo top : BitVec 64} {g : Nat}
+    (core : BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
+      (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem call.args process proc lo top)
+    (limit16 : lo.toNat + Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
+      (ctxWord Sim.F0.AbiWitness.abiReal (bootView (x.r Arch.x86.heapReg) x.mem proc lo top)
+        .stackLimit).toNat)
+    (landing : iprog.entryRet = x.mem.read64 (x.r Arch.x86.spReg))
+    (lits : iprog.literals = literals)
+    (hmf : machFuncOfExport st.mach call.modAtom call.funAtom call.args.length = some g)
+    (hpar : iprog.nparams g = call.args.length) (hfit : call.args.length ≤ Arch.x86.cArgs.length)
+    (bins : BinsInMem (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top) ∧
+      BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top)) :
+    MachBoot ⟨Arch.x86, Sim.F0.AbiWitness.abiReal, iprog, ithunk, iunpack, iexport⟩ st call process
+      (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top) where
+  init := ⟨g, hmf, x86BootState_init core limit16 landing lits bins⟩
+  argsRepr := x86BootState_args core lits hpar.symm (by rw [hpar]; exact hfit) (by decide)
+  world := core.world
+  mailbox := x86BootState_mailbox core lits
+
+/-- **The x86-64 conclusion from the engine's inputs**, on the machine over `code` / `relocs` (the
+validated image's text), with the pad transfer's invariant (`PrefixX86.Good`) at the length of
+`qtext`, the text `CodeQuiet` is stated over (the object's): every related state stands at an
+instruction of `code`, an external branch, a reduction site whose two instructions are in `code`,
+or past `qtext` (`x86_related_starts`). -/
+theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U8} {relocs : List Reloc}
+    {model : NativeModel (x86LTSR code relocs).St World} {st : Stages} {img : Image}
+    {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem} {i : MachEvInst}
+    {dep : Nat → Nat → Bool} {mask : Nat → Nat} {sym : Callee → String}
+    {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
+    (inst : InstanceOf .LinuxX86_64 st img i) (landingRet : i.prog.entryRet = bootRet)
+    (lits : i.prog.literals = literals)
+    (boots : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s =>
+        BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
+      obj.text.length)
+    -- the engine's inputs on the instance
+    {qtext : List Std.U8} (hq : CodeQuietX86 qtext model.abi) (hcode : code.length ≤ qtext.length)
+    (D : FrameDepth i.prog dep) (P : PinnedSafe pinnedX86 i.prog)
+    (F : X86OpFacts code relocs obj.redsSites i.abi i.prog bootRet.toNat mask
+      (i.tbl World).thunkOf sym envOk symName xsym)
+    (hthunk : ThunkReturnX86 code relocs model.abi model.runtime (x86RedsBackend code)
+      obj.redsSites i.abi i.prog (i.tbl World) sym x86Scratch (objRows Arch.x86 obj))
+    (noExit : ∀ w msgs e w', (i.tbl World).signals w msgs e w' → e = none)
+    (leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
+      ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 i.abi i.prog ms t.cpu →
+      TopRet i.abi dep i.prog ms → TopFacts dep i.prog ms → Guard Arch.x86 i.abi i.prog (i.tbl World) ms →
+      i.prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
+      ∃ n u, Lane (X86Edge code relocs model.abi model.runtime (x86RedsBackend code)
+          obj.redsSites) (EventFinal model.abi) n t u ∧
+        X86Exit code relocs model.abi model.runtime (x86RedsBackend code) obj.redsSites
+          i.abi i.prog (i.tbl World) bootRet.toNat dep (fun _ _ => true) ms u)
+    (land : ReturnLandingX86 code model.abi i.abi i.prog bootRet.toNat)
+    (noSite : obj.redsSites bootRet.toNat = none)
+    -- the exports and the boot
+    (exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
+      machFuncOfExport st.mach m f a = some g ∧ i.prog.funcAt (BitVec.ofNat 64 e) = some g ∧
+      (BitVec.ofNat 64 e).toNat = e ∧ i.prog.nparams g = a ∧ a ≤ Arch.x86.cArgs.length)
+    (limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
+      BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
+        (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
+      lo.toNat + Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
+        (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
+          lo top) .stackLimit).toNat)
+    -- the boot's off-heap binaries (G1 `binsMem` / `binsSep`, V5)
+    (bootBins : ∀ {x : X86St} {args : List FullVal} {process : Process World} {proc : Proc World}
+      {lo top : BitVec 64} (g : Nat),
+      BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
+        (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
+      BinsInMem (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top) ∧
+        BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top))
+    (ahead : ∀ call process s0, MachBoot i st call process s0 →
+      X86Ahead i.abi i.prog (i.tbl World) model.runtime s0) :
+    PrefixX86.NativeMachEvConclX86In code relocs qtext.length model .LinuxX86_64
+      st img obj bootRet literals := by
+  have quiet : CodeQuietX86 code model.abi := fun s hs => hq s (Nat.lt_of_lt_of_le hs hcode)
+  have harch : i.arch = Arch.x86 := inst.arch
+  have habi : i.abi = Sim.F0.AbiWitness.abiReal := inst.abi
+  obtain ⟨iarch, iabi, iprog, ithunk, iunpack, iexport⟩ := i
+  simp only at harch habi
+  subst harch habi
+  let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
+    (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
+    (ret := bootRet.toNat) quiet (fun _ => rfl) D P F hthunk noExit leaSym land noSite
+  refine ⟨_, inst, landingRet, lits, outer, ?_, ?_, ?_⟩
+  · -- boot
+    intro call process native booted
+    obtain ⟨entry, found, g1⟩ := boots.boot_isa booted
+    have hret := boots.boot_ret booted
+    obtain ⟨⟨b, beq⟩, _⟩ := boots
+    rw [beq] at booted
+    obtain ⟨entry', found', entered, world⟩ := booted
+    have hpc : native.cpu.pc = entry' := b.entered_pc entered
+    obtain ⟨proc, lo, top, core⟩ := g1
+    rw [found] at found'; cases found'
+    obtain ⟨g, hmf, hfa, hnat, hpar, hfit⟩ := exports _ _ _ _ found
+    have hland : iprog.entryRet = native.cpu.mem.read64 (native.cpu.r Arch.x86.spReg) := by
+      rw [landingRet, ← hret]; rfl
+    refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
+    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) D P F hthunk noExit leaSym land
+        noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
+      exact ahead call process _ (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
+    · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
+  · -- local progress
+    intro t m owed rel guarded noFault _
+    rcases x86FirstHopNative_live quiet (fun _ => rfl) D P F hthunk noExit leaSym land noSite
+      rel guarded noFault with ⟨out, v, e⟩ | h | h
+    · exact Or.inl ⟨out, v, e⟩
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr h)
+  · -- the pad transfer's invariant
+    intro t m owed rel guarded
+    exact PrefixX86.good_of_related_starts hcode
+      (x86_related_starts (x86Cover (start := fun _ _ => true) (X86Inv _ iprog _ model.runtime)
+        (fun ha e => X86Inv.step ha e)
+        (x86RunningPlan quiet (fun _ => rfl) D P F hthunk noExit (x86Restart D) leaSym)
+        quiet land (fun c => c.2) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
+        rel guarded)
+end BeamcProofs.Top.General
