@@ -116,6 +116,9 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   /-- The selected program's atom table is the lifted program's, name by name (the orchestration
   checks it, fail closed, before `finish_checked`). -/
   atoms : st.mach.atom_table.val = st.core.atom_table.val
+  /-- The selected program's export rows are the lifted program's, row by row (the orchestration
+  checks it, fail closed, before `finish_checked`; IMAGE-EXPORTS-AGREE). -/
+  exports : st.mach.exports.val = st.core.exports.val
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder

@@ -315,46 +315,68 @@ def finish_checked
             let b1 ← extends_strings s s1
             if b1
             then
-              let o ←
-                encode.verify.export_table_offset
-                  {
-                    out
-                      with
-                      reds_sites := sites,
-                      step_addrs := steps,
-                      safepoint_rets := rets
-                  }
-              match o with
-              | none =>
+              let i := alloc.vec.Vec.len out.rodata
+              let i1 ← core.num.Usize.MAX - 8#usize
+              if i > i1
+              then
                 let s2 ←
                   alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                    (toStr "missing export table")
+                    (toStr "reflection table too large")
                 let ce ← CompileError.new (toStr "module reflection") s2
                 ok (core.result.Result.Err ce, ends2)
-              | some export_offset =>
-                let s2 := alloc.vec.Vec.deref tail
-                let (r3, v) ←
-                  module_reflection.link_reflection out.rodata export_offset s2
-                    local_funs
-                match r3 with
-                | core.result.Result.Ok _ =>
-                  ok (core.result.Result.Ok
-                    {
-                      out
-                        with
-                        rodata := v,
-                        reflection_atoms := atoms,
-                        reds_sites := sites,
-                        step_addrs := steps,
-                        safepoint_rets := rets
-                    }, ends2)
-                | core.result.Result.Err _ =>
-                  let s3 ←
+              else
+                let i2 := alloc.vec.Vec.len tail
+                let i3 := alloc.vec.Vec.len out.rodata
+                let i4 ← i1 - i3
+                if i2 > i4
+                then
+                  let s2 ←
                     alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                      (toStr
-                      "reflection table cannot be linked behind the export table")
-                  let ce ← CompileError.new (toStr "module reflection") s3
+                      (toStr "reflection table too large")
+                  let ce ← CompileError.new (toStr "module reflection") s2
                   ok (core.result.Result.Err ce, ends2)
+                else
+                  let o ←
+                    encode.verify.export_table_offset
+                      {
+                        out
+                          with
+                          reds_sites := sites,
+                          step_addrs := steps,
+                          safepoint_rets := rets
+                      }
+                  match o with
+                  | none =>
+                    let s2 ←
+                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                        (toStr "missing export table")
+                    let ce ← CompileError.new (toStr "module reflection") s2
+                    ok (core.result.Result.Err ce, ends2)
+                  | some export_offset =>
+                    let s2 := alloc.vec.Vec.deref tail
+                    let (r3, v) ←
+                      module_reflection.link_reflection out.rodata
+                        export_offset s2 local_funs
+                    match r3 with
+                    | core.result.Result.Ok _ =>
+                      ok (core.result.Result.Ok
+                        {
+                          out
+                            with
+                            rodata := v,
+                            reflection_atoms := atoms,
+                            reds_sites := sites,
+                            step_addrs := steps,
+                            safepoint_rets := rets
+                        }, ends2)
+                    | core.result.Result.Err _ =>
+                      let s3 ←
+                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                          (toStr
+                          "reflection table cannot be linked behind the export table")
+                      let ce ←
+                        CompileError.new (toStr "module reflection") s3
+                      ok (core.result.Result.Err ce, ends2)
             else
               let s2 ←
                 alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
@@ -397,46 +419,68 @@ def finish_checked
             let b1 ← extends_strings s s1
             if b1
             then
-              let o ←
-                encode.verify.export_table_offset
-                  {
-                    out
-                      with
-                      reds_sites := sites,
-                      step_addrs := steps,
-                      safepoint_rets := rets
-                  }
-              match o with
-              | none =>
+              let i := alloc.vec.Vec.len out.rodata
+              let i1 ← core.num.Usize.MAX - 8#usize
+              if i > i1
+              then
                 let s2 ←
                   alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                    (toStr "missing export table")
+                    (toStr "reflection table too large")
                 let ce ← CompileError.new (toStr "module reflection") s2
                 ok (core.result.Result.Err ce, ends2)
-              | some export_offset =>
-                let s2 := alloc.vec.Vec.deref tail
-                let (r3, v) ←
-                  module_reflection.link_reflection out.rodata export_offset s2
-                    local_funs
-                match r3 with
-                | core.result.Result.Ok _ =>
-                  ok (core.result.Result.Ok
-                    {
-                      out
-                        with
-                        rodata := v,
-                        reflection_atoms := atoms,
-                        reds_sites := sites,
-                        step_addrs := steps,
-                        safepoint_rets := rets
-                    }, ends2)
-                | core.result.Result.Err _ =>
-                  let s3 ←
+              else
+                let i2 := alloc.vec.Vec.len tail
+                let i3 := alloc.vec.Vec.len out.rodata
+                let i4 ← i1 - i3
+                if i2 > i4
+                then
+                  let s2 ←
                     alloc.string.String.Insts.CoreConvertFromShared0Str.from
-                      (toStr
-                      "reflection table cannot be linked behind the export table")
-                  let ce ← CompileError.new (toStr "module reflection") s3
+                      (toStr "reflection table too large")
+                  let ce ← CompileError.new (toStr "module reflection") s2
                   ok (core.result.Result.Err ce, ends2)
+                else
+                  let o ←
+                    encode.verify.export_table_offset
+                      {
+                        out
+                          with
+                          reds_sites := sites,
+                          step_addrs := steps,
+                          safepoint_rets := rets
+                      }
+                  match o with
+                  | none =>
+                    let s2 ←
+                      alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                        (toStr "missing export table")
+                    let ce ← CompileError.new (toStr "module reflection") s2
+                    ok (core.result.Result.Err ce, ends2)
+                  | some export_offset =>
+                    let s2 := alloc.vec.Vec.deref tail
+                    let (r3, v) ←
+                      module_reflection.link_reflection out.rodata
+                        export_offset s2 local_funs
+                    match r3 with
+                    | core.result.Result.Ok _ =>
+                      ok (core.result.Result.Ok
+                        {
+                          out
+                            with
+                            rodata := v,
+                            reflection_atoms := atoms,
+                            reds_sites := sites,
+                            step_addrs := steps,
+                            safepoint_rets := rets
+                        }, ends2)
+                    | core.result.Result.Err _ =>
+                      let s3 ←
+                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                          (toStr
+                          "reflection table cannot be linked behind the export table")
+                      let ce ←
+                        CompileError.new (toStr "module reflection") s3
+                      ok (core.result.Result.Err ce, ends2)
             else
               let s2 ←
                 alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
@@ -460,6 +504,51 @@ def finish_checked
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError) residual
     ok (r1, ends1)
+
+/-- [beamc_core::same_exports]: loop body 0:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+@[rust_loop_body]
+def same_exports_loop.body
+  (a : Slice (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+  (b : Slice (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId)) (same : Bool)
+  (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := Slice.len a
+  if i < i1
+  then
+    let (i2, i3, i4, fi) ← Slice.index_usize a i
+    let (i5, i6, i7, fi1) ← Slice.index_usize b i
+    let i8 ← i + 1#usize
+    ok (cont (same && ((((i2 = i5) && (i3 = i6)) && (i4 = i7)) && (fi = fi1)),
+      i8))
+  else ok (done same)
+
+/-- [beamc_core::same_exports]: loop 0:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+@[rust_loop]
+def same_exports_loop
+  (a : Slice (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+  (b : Slice (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId)) (same : Bool)
+  (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (same1, i1) => same_exports_loop.body a b same1 i1)
+    (same, i)
+
+/-- [beamc_core::same_exports]:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+def same_exports
+  (a : Slice (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+  (b : Slice (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId)) :
+  Result Bool
+  := do
+  let i := Slice.len a
+  let i1 := Slice.len b
+  if i != i1
+  then ok false
+  else same_exports_loop a b true 0#usize
 
 /-- [beamc_core::compile_program_with]: loop body 0:
     Source: 'crates/beamc-core/src/lib.rs' -/
@@ -497,6 +586,9 @@ def compile_program_with_loop.body
       let core_atoms ←
         alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone
           val.atom_table
+      let core_exports ←
+        alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32 × Std.U32
+          × BeamcCore.Opt.ssa.FuncId)) val.exports
       let i1 ← lift (mode &&& build_mode.CERTIFIED)
       if i1 != 0#u64
       then
@@ -544,11 +636,23 @@ def compile_program_with_loop.body
                       let b ← same_strings s4 s5
                       if b
                       then
-                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                        let (r6, ends1) ←
-                          finish_checked PipelineEndsInst ends val2 target (i5
-                            != 0#u64)
-                        ok (done (r6, ends1))
+                        let s6 := alloc.vec.Vec.deref val2.exports
+                        let s7 := alloc.vec.Vec.deref core_exports
+                        let b1 ← same_exports s6 s7
+                        if b1
+                        then
+                          let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                          let (r6, ends1) ←
+                            finish_checked PipelineEndsInst ends val2 target
+                              (i5 != 0#u64)
+                          ok (done (r6, ends1))
+                        else
+                          let s8 ←
+                            alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                              (toStr
+                              "export rows differ from the lifted program\'s")
+                          let ce ← CompileError.new (toStr "select") s8
+                          ok (done (core.result.Result.Err ce, ends))
                       else
                         let s6 ←
                           alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -568,11 +672,23 @@ def compile_program_with_loop.body
                     let b ← same_strings s2 s3
                     if b
                     then
-                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                      let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val2 target (i5 !=
-                          0#u64)
-                      ok (done (r5, ends1))
+                      let s4 := alloc.vec.Vec.deref val2.exports
+                      let s5 := alloc.vec.Vec.deref core_exports
+                      let b1 ← same_exports s4 s5
+                      if b1
+                      then
+                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                        let (r5, ends1) ←
+                          finish_checked PipelineEndsInst ends val2 target (i5
+                            != 0#u64)
+                        ok (done (r5, ends1))
+                      else
+                        let s6 ←
+                          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                            (toStr
+                            "export rows differ from the lifted program\'s")
+                        let ce ← CompileError.new (toStr "select") s6
+                        ok (done (core.result.Result.Err ce, ends))
                     else
                       let s4 ←
                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -620,11 +736,23 @@ def compile_program_with_loop.body
                     let b ← same_strings s4 s5
                     if b
                     then
-                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                      let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val2 target (i5 !=
-                          0#u64)
-                      ok (done (r5, ends1))
+                      let s6 := alloc.vec.Vec.deref val2.exports
+                      let s7 := alloc.vec.Vec.deref core_exports
+                      let b1 ← same_exports s6 s7
+                      if b1
+                      then
+                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                        let (r5, ends1) ←
+                          finish_checked PipelineEndsInst ends val2 target (i5
+                            != 0#u64)
+                        ok (done (r5, ends1))
+                      else
+                        let s8 ←
+                          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                            (toStr
+                            "export rows differ from the lifted program\'s")
+                        let ce ← CompileError.new (toStr "select") s8
+                        ok (done (core.result.Result.Err ce, ends))
                     else
                       let s6 ←
                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -644,11 +772,23 @@ def compile_program_with_loop.body
                   let b ← same_strings s2 s3
                   if b
                   then
-                    let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                    let (r4, ends1) ←
-                      finish_checked PipelineEndsInst ends val2 target (i5 !=
-                        0#u64)
-                    ok (done (r4, ends1))
+                    let s4 := alloc.vec.Vec.deref val2.exports
+                    let s5 := alloc.vec.Vec.deref core_exports
+                    let b1 ← same_exports s4 s5
+                    if b1
+                    then
+                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                      let (r4, ends1) ←
+                        finish_checked PipelineEndsInst ends val2 target (i5 !=
+                          0#u64)
+                      ok (done (r4, ends1))
+                    else
+                      let s6 ←
+                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                          (toStr
+                          "export rows differ from the lifted program\'s")
+                      let ce ← CompileError.new (toStr "select") s6
+                      ok (done (core.result.Result.Err ce, ends))
                   else
                     let s4 ←
                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -718,11 +858,23 @@ def compile_program_with_loop.body
                       let b ← same_strings s4 s5
                       if b
                       then
-                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                        let (r6, ends1) ←
-                          finish_checked PipelineEndsInst ends val3 target (i5
-                            != 0#u64)
-                        ok (done (r6, ends1))
+                        let s6 := alloc.vec.Vec.deref val3.exports
+                        let s7 := alloc.vec.Vec.deref core_exports
+                        let b1 ← same_exports s6 s7
+                        if b1
+                        then
+                          let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                          let (r6, ends1) ←
+                            finish_checked PipelineEndsInst ends val3 target
+                              (i5 != 0#u64)
+                          ok (done (r6, ends1))
+                        else
+                          let s8 ←
+                            alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                              (toStr
+                              "export rows differ from the lifted program\'s")
+                          let ce ← CompileError.new (toStr "select") s8
+                          ok (done (core.result.Result.Err ce, ends))
                       else
                         let s6 ←
                           alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -742,11 +894,23 @@ def compile_program_with_loop.body
                     let b ← same_strings s2 s3
                     if b
                     then
-                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                      let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val3 target (i5 !=
-                          0#u64)
-                      ok (done (r5, ends1))
+                      let s4 := alloc.vec.Vec.deref val3.exports
+                      let s5 := alloc.vec.Vec.deref core_exports
+                      let b1 ← same_exports s4 s5
+                      if b1
+                      then
+                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                        let (r5, ends1) ←
+                          finish_checked PipelineEndsInst ends val3 target (i5
+                            != 0#u64)
+                        ok (done (r5, ends1))
+                      else
+                        let s6 ←
+                          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                            (toStr
+                            "export rows differ from the lifted program\'s")
+                        let ce ← CompileError.new (toStr "select") s6
+                        ok (done (core.result.Result.Err ce, ends))
                     else
                       let s4 ←
                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -794,11 +958,23 @@ def compile_program_with_loop.body
                     let b ← same_strings s4 s5
                     if b
                     then
-                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                      let (r5, ends1) ←
-                        finish_checked PipelineEndsInst ends val3 target (i5 !=
-                          0#u64)
-                      ok (done (r5, ends1))
+                      let s6 := alloc.vec.Vec.deref val3.exports
+                      let s7 := alloc.vec.Vec.deref core_exports
+                      let b1 ← same_exports s6 s7
+                      if b1
+                      then
+                        let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                        let (r5, ends1) ←
+                          finish_checked PipelineEndsInst ends val3 target (i5
+                            != 0#u64)
+                        ok (done (r5, ends1))
+                      else
+                        let s8 ←
+                          alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                            (toStr
+                            "export rows differ from the lifted program\'s")
+                        let ce ← CompileError.new (toStr "select") s8
+                        ok (done (core.result.Result.Err ce, ends))
                     else
                       let s6 ←
                         alloc.string.String.Insts.CoreConvertFromShared0Str.from
@@ -818,11 +994,23 @@ def compile_program_with_loop.body
                   let b ← same_strings s2 s3
                   if b
                   then
-                    let i5 ← lift (mode &&& build_mode.CERTIFIED)
-                    let (r4, ends1) ←
-                      finish_checked PipelineEndsInst ends val3 target (i5 !=
-                        0#u64)
-                    ok (done (r4, ends1))
+                    let s4 := alloc.vec.Vec.deref val3.exports
+                    let s5 := alloc.vec.Vec.deref core_exports
+                    let b1 ← same_exports s4 s5
+                    if b1
+                    then
+                      let i5 ← lift (mode &&& build_mode.CERTIFIED)
+                      let (r4, ends1) ←
+                        finish_checked PipelineEndsInst ends val3 target (i5 !=
+                          0#u64)
+                      ok (done (r4, ends1))
+                    else
+                      let s6 ←
+                        alloc.string.String.Insts.CoreConvertFromShared0Str.from
+                          (toStr
+                          "export rows differ from the lifted program\'s")
+                      let ce ← CompileError.new (toStr "select") s6
+                      ok (done (core.result.Result.Err ce, ends))
                   else
                     let s4 ←
                       alloc.string.String.Insts.CoreConvertFromShared0Str.from
