@@ -562,8 +562,8 @@ def WalkedRows (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
   ∀ (g : Nat) (f : mach.PhysMachFunction), prog.functions.val[g]? = some f →
     ∀ (k : Nat) (hk : k < f.ops.val.length) (sp : Std.U32),
       encode.verify.meta.op_safepoint_need f.ops.val[k] = ok (sp, true) →
-      sp.val < f.safepoints.val.length → ∀ pc, retOf (retsRow rets g) sp.val = some pc →
-      stackMapOf out pc ≠ none
+      sp.val < f.safepoints.val.length ∧
+      ∃ pc, retOf (retsRow rets g) sp.val = some pc ∧ stackMapOf out pc ≠ none
 
 /-- **`ProgOfImage` at `instX86`** (x86-64, narrow build): when `verify_encoded_layout` accepts
 `out` for the selected program and the written object agrees with the finished program
@@ -621,7 +621,9 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     obtain ⟨hlt, hret⟩ := hrets g f k op sp hf hop hsp hne
     have hk : k < f.ops.val.length := (List.getElem?_eq_some_iff.mp hop).1
     have hopk : f.ops.val[k] = op := (List.getElem?_eq_some_iff.mp hop).2
-    have := hW g f hf k hk sp (by rw [hopk]; exact hneed hnb) hlt _ hret
+    obtain ⟨-, pc, hpc, this⟩ := hW g f hf k hk sp (by rw [hopk]; exact hneed hnb)
+    rw [hret, Option.some.injEq] at hpc
+    subst hpc
     show obj.stackMap (BitVec.ofNat 64 (VerifyLocalX86.encAddr out addrs g (k + 1))).toNat ≠ none
     rw [hsm', hto]; exact this
   · intro n
