@@ -37,28 +37,6 @@ open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt BeamcProofs.Top BeamcProofs.
 /-- `u32::MAX`: "no count" in `make_fun_counts` and the row matcher. -/
 abbrev NO : Nat := 4294967295
 
-/-- The little-endian `u32` at byte `i` of `t`, `0` past the end (`closure_rows::rd32`). -/
-def rdv (t : List Std.U8) (i : Nat) : Nat := (rdLe32 t i).getD 0
-
-/-- The `rows` local fun rows from byte `first` of `t`: `(xentry, num_free, mod_atom)` of each
-28-byte `LocalFunEntry`. -/
-def rowsOf (t : List Std.U8) (first rows : Nat) : List (Nat × Nat × Nat) :=
-  (List.range rows).map fun r =>
-    (rdv t (first + 28 * r), rdv t (first + 28 * r + 4), rdv t (first + 28 * r + 8))
-
-/-- The free count of the closure of function `fid` in module `m` the runtime finds in the local fun
-rows `rows`: the row with `fid`'s x-entry (`funcs`, by function index; `0` is no x-entry), if its
-module is `m`. -/
-def tailFuns (funcs : List BeamcCore.Verify.encode.CompiledFunc) (rows : List (Nat × Nat × Nat))
-    (m fid : Nat) : Option Nat :=
-  match funcs[fid]? with
-  | none => none
-  | some cf =>
-    if cf.xentry.val = 0 then none else
-    match rows.find? (fun r => r.1 == cf.xentry.val) with
-    | none => none
-    | some r => if r.2.2 = m then some r.2.1 else none
-
 /-- A `beamrt_make_fun` call of `prog` (`ops[k]` of some function), with the argument loads
 `sel_make_fun` emits right before it (`closure_rows::make_fun_site`, registers `args`): code of
 function `g`, user arity `u`, `n` free variables. -/
@@ -1186,37 +1164,6 @@ theorem finish_checked_no_closures_certified {E : Type} (ends : BeamcCore.Orch.P
   exact hnone rfl
 
 /-! ## Reading the rows back from the linked `.rodata` -/
-
-/-- The local fun rows of the reflection tail `t` (`table_rows`' format, `lf` the format word's
-`LOCAL_FUNS` flag); `none` when `t` is not so shaped. A fixed reading: the extracted `table_rows`
-on `t`, then `rowsOf`. -/
-noncomputable def tailRowsOf (t : List Std.U8) (lf : Bool) : Option (List (Nat × Nat × Nat)) :=
-  open Classical in
-  if hb : t.length ≤ Usize.max then
-    if hp : ∃ p : Std.Usize × Std.Usize,
-        BeamcCore.Orch.closure_rows.table_rows (Slice.from t hb) lf = ok (some p) then
-      some (rowsOf t hp.choose.1.val hp.choose.2.val)
-    else none
-  else none
-
-/-- **The local fun rows of a compiled program's `.rodata`**, read as the runtime reads them: the
-export table at the `beamc_export_table` symbol (`meta::table`, as `CompiledTables.ofProgram`
-reads the exports), its header's format word (`rdLe32` at `+ 4`: `REFLECTION` set, the
-displacement `fmt % 2^31 - fmt % 8` to the reflection tail, `LOCAL_FUNS` the low bit), the tail
-from there to the end of `.rodata`, and its rows (`tailRowsOf`). A fixed definition of `out`:
-no proof chooses how it is read. -/
-noncomputable def localFunRows (out : BeamcCore.Verify.encode.CompiledProgram) :
-    Option (List (Nat × Nat × Nat)) :=
-  open Classical in
-  if h : ∃ ab : Std.Usize × Std.Usize,
-      BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok ab) then
-    match rdLe32 out.rodata.val (h.choose.1.val + 4) with
-    | none => none
-    | some fmt =>
-      if fmt / 2 ^ 31 = 1 then
-        tailRowsOf (out.rodata.val.drop (h.choose.1.val + (fmt % 2 ^ 31 - fmt % 8))) (fmt % 8 = 1)
-      else none
-  else none
 
 /-- Four bytes `fmt.bv.toLEBytes` read little-endian are `fmt`. -/
 theorem rdLe32_fmt {r : List Std.U8} {p : Nat} {fmt : Std.U32}

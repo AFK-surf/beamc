@@ -205,6 +205,11 @@ structure Image where
   these x-entries (restart, apply) is `META-RT` (`THUNK-RETURN`, `ProgOfImage`); `DriverAgrees`
   ties the table to the compiled image (`IMAGE-DATA`). -/
   funcs : List (Nat × Nat × Nat) := []
+  /-- The object's local fun signature table (`IMAGE-DATA`): for module atom `m` and function `fid`,
+  the closure signature the runtime finds in the object's local fun rows (`programFuns`). What the
+  loader reads (`LoadsImage.booting` boots with it, `META-LOAD`); `DriverAgrees` ties it to the
+  compiled image. -/
+  funs : FunSignatures := fun _ _ => none
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
@@ -277,10 +282,75 @@ noncomputable def CompiledTables.ofProgram (out : BeamcCore.Verify.encode.Compil
   xret := (out.symbols.val.find? fun s =>
     s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)).map (·.offset.val)
 
+/-! ## The local fun rows of a compiled program (`IMAGE-DATA`, F-A #1451) -/
+
+/-- The little-endian `u32` at byte `i` of `t`, `0` past the end (`closure_rows::rd32`). -/
+def rdv (t : List Std.U8) (i : Nat) : Nat := (rdLe32 t i).getD 0
+
+/-- The `rows` local fun rows from byte `first` of `t`: `(xentry, num_free, mod_atom)` of each
+28-byte `LocalFunEntry`. -/
+def rowsOf (t : List Std.U8) (first rows : Nat) : List (Nat × Nat × Nat) :=
+  (List.range rows).map fun r =>
+    (rdv t (first + 28 * r), rdv t (first + 28 * r + 4), rdv t (first + 28 * r + 8))
+
+/-- The free count of the closure of function `fid` in module `m` the runtime finds in the local fun
+rows `rows`: the row with `fid`'s x-entry (`funcs`, by function index; `0` is no x-entry), if its
+module is `m`. -/
+def tailFuns (funcs : List BeamcCore.Verify.encode.CompiledFunc) (rows : List (Nat × Nat × Nat))
+    (m fid : Nat) : Option Nat :=
+  match funcs[fid]? with
+  | none => none
+  | some cf =>
+    if cf.xentry.val = 0 then none else
+    match rows.find? (fun r => r.1 == cf.xentry.val) with
+    | none => none
+    | some r => if r.2.2 = m then some r.2.1 else none
+
+/-- The local fun rows of the reflection tail `t` (`table_rows`' format, `lf` the format word's
+`LOCAL_FUNS` flag); `none` when `t` is not so shaped. A fixed reading: the extracted `table_rows`
+on `t`, then `rowsOf`. -/
+noncomputable def tailRowsOf (t : List Std.U8) (lf : Bool) : Option (List (Nat × Nat × Nat)) :=
+  open Classical in
+  if hb : t.length ≤ Usize.max then
+    if hp : ∃ p : Std.Usize × Std.Usize,
+        BeamcCore.Orch.closure_rows.table_rows (Slice.from t hb) lf = ok (some p) then
+      some (rowsOf t hp.choose.1.val hp.choose.2.val)
+    else none
+  else none
+
+/-- **The local fun rows of a compiled program's `.rodata`**, read as the runtime reads them: the
+export table at the `beamc_export_table` symbol (`meta::table`, as `CompiledTables.ofProgram`
+reads the exports), its header's format word (`rdLe32` at `+ 4`: `REFLECTION` set, the
+displacement `fmt % 2^31 - fmt % 8` to the reflection tail, `LOCAL_FUNS` the low bit), the tail
+from there to the end of `.rodata`, and its rows (`tailRowsOf`). A fixed definition of `out`:
+no proof chooses how it is read. -/
+noncomputable def localFunRows (out : BeamcCore.Verify.encode.CompiledProgram) :
+    Option (List (Nat × Nat × Nat)) :=
+  open Classical in
+  if h : ∃ ab : Std.Usize × Std.Usize,
+      BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok ab) then
+    match rdLe32 out.rodata.val (h.choose.1.val + 4) with
+    | none => none
+    | some fmt =>
+      if fmt / 2 ^ 31 = 1 then
+        tailRowsOf (out.rodata.val.drop (h.choose.1.val + (fmt % 2 ^ 31 - fmt % 8))) (fmt % 8 = 1)
+      else none
+  else none
+
+/-- The local fun signature table of a compiled program (`IMAGE-DATA`, `Image.funs`): the closure
+of function `fid` of module `m` the runtime finds in the linked local fun rows (`localFunRows`,
+`tailFuns`), with `n` free variables and the function's arity less `n` user arguments. -/
+noncomputable def programFuns (out : BeamcCore.Verify.encode.CompiledProgram) : FunSignatures :=
+  fun m fid => do
+    let rows ← localFunRows out
+    let n ← tailFuns out.funcs.val rows m fid
+    let cf ← out.funcs.val[fid]?
+    pure ⟨cf.arity.val - n, n⟩
+
 /-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
 read as an `Image`. -/
 noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
-  Image.ofCompiled (CompiledTables.ofProgram out)
+  { Image.ofCompiled (CompiledTables.ofProgram out) with funs := programFuns out }
 
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`
