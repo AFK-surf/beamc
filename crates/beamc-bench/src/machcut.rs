@@ -1493,6 +1493,16 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
             // A tail BIF call: the BIF barrier at the terminator's step, then the return.
             p.barrier_rows.push(row);
         }
+        if let SsaTerm::Switch { cases, .. } = &blk.term {
+            // An exact switch: one decision per key compared, up to the taken one (all keys for
+            // the default arm).
+            let nfail = blk.instrs.iter().filter(|i| instr_edge(i).is_some()).count() as u32;
+            let a = arm.saturating_sub(nfail) as usize;
+            let keys = if a < cases.len() { a + 1 } else { cases.len() };
+            for _ in 0..keys {
+                p.decisions.push(vec![W_EXACT_EQ_IMM, W_TAG_BITS]);
+            }
+        }
         if let TermSym::Goto { cond, edges } = term_sym(&blk.term, &ops) {
             if cond != NONE && edges.len() == 2 {
                 let cv = match &blk.term {
@@ -1812,6 +1822,7 @@ pub fn checker_uncovered(f: &SsaFunction, names: &[String]) -> Vec<String> {
         let ok = match term_sym(&blk.term, &ops) {
             TermSym::Goto { cond, edges } => cond == NONE || edges.len() == 2,
             TermSym::Return(_) | TermSym::TailCall(_, _) => true,
+            _ if matches!(&blk.term, SsaTerm::Switch { kind: beamc_core::ssa::SwitchKind::Exact, .. }) => true,
             _ if matches!(&blk.term, SsaTerm::TailCallBif { mod_atom, fun_atom, args }
                 if bif_first(names, *mod_atom, *fun_atom, args.len())) => true,
             _ => matches!(blk.term, SsaTerm::Unreachable | SsaTerm::Raise { .. }),
