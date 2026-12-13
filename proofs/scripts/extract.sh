@@ -12,6 +12,7 @@
 #   bash proofs/scripts/extract.sh --slice attach     # module_reflection::link_reflection (how attach links the reflection table)
 #   bash proofs/scripts/extract.sh --slice orch       # compile_program's orchestration over the stage slices
 #   bash proofs/scripts/extract.sh --slice mach-verify # the F0 selection checker mach_verify::linear
+#   bash proofs/scripts/extract.sh --slice certcheck   # the cut checkers certcheck / certcheck_mach / certcheck_word
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #   bash proofs/scripts/extract.sh --check-inputs  # Charon only: fail if an input changed (CI)
 #   bash proofs/scripts/extract.sh --affected-since origin/main  # Charon only: slices whose inputs
@@ -67,7 +68,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect attach orch mach-verify)
+ALL_SLICES=(abi encode opt beam lower-rt lift mach regcheck-ext bsm-ext verify reflect attach orch mach-verify certcheck)
 if [ ${#SLICES[@]} -eq 0 ]; then SLICES=("${ALL_SLICES[@]}"); fi
 # A check regenerates from scratch: it must not depend on a shared, mutable output cache.
 if [ "$CHECK" -eq 1 ]; then export AENEAS_OUTPUT_CACHE=; fi
@@ -607,6 +608,43 @@ extract_mach_verify() {
   fi
 }
 
+# The cut checkers (`certcheck::check_ssa` / `check_ssa_work`, `certcheck_mach::path_check::check_mach`,
+# with `certcheck_word`, `certfmt`, `opt_verify::{cut,seg}`), the widening's selection gate.
+# `opt_verify::shape` and `ssa::verify` are the Opt slice's: they are `--opaque` here and
+# `BeamcCore/CertCheck/FunsExternal.lean` resolves them to those translations; `project-slice.py`
+# drops the types the stage slices already translate. The symbolic arena's methods
+# (`ssa_sym::sym::Arena`) are translated here, over the Opt slice's `Arena` type: the Opt slice
+# translates only `new` / `clear` / `intern` / `grow` of them, not `get` / `val` / `add` / ...
+extract_certcheck() {
+  local raw="$WORK/out-certcheck" generated="$WORK/certcheck" dst="$HERE/BeamcCore/CertCheck"
+  local llbc="$WORK/certcheck.llbc" log="$WORK/certcheck.log"
+  local -a args=(--start-from crate::certcheck::check_ssa
+    --start-from crate::certcheck::check_ssa_work
+    --start-from crate::certcheck_mach::path_check::check_mach
+    --opaque crate::opt_verify::shape
+    --opaque crate::ssa::verify)
+  (cd "$CRATE" && charon cargo --preset=aeneas --sysroot default "${args[@]}" \
+    --dest-file "$llbc") >"$log" 2>&1 || { cat "$log" >&2; return 1; }
+  rm -rf "$raw"
+  if ! aeneas -backend lean -split-files -no-progress-bar -sequential -dest "$raw" \
+    -subdir BeamcCore/CertCheck -namespace BeamcCore.CertCheck "$llbc" >>"$log" 2>&1 ||
+    grep -q 'Error' "$log"; then
+    cat "$log" >&2
+    return 1
+  fi
+  rm -rf "$generated"
+  mkdir -p "$generated"
+  python3 "$HERE/scripts/project-slice.py" "$raw/BeamcCore/CertCheck" "$HERE/BeamcCore" "$generated" \
+    BeamcCore.CertCheck || return 1
+  if [ "$CHECK" -eq 1 ]; then
+    diff -u "$dst/Types.lean" "$generated/Types.lean" &&
+      diff -u "$dst/Funs.lean" "$generated/Funs.lean"
+  else
+    mkdir -p "$dst"
+    cp "$generated/Types.lean" "$generated/Funs.lean" "$dst/"
+  fi
+}
+
 # Extract one `--opaque`-bounded sub-slice of `crate::mach` into `$WORK/out-mach-<name>`.
 extract_mach_part() {
   local name="$1" starts="$2" opaques="$3"
@@ -924,6 +962,14 @@ for s in "${SLICES[@]}"; do
   if [ "$s" = mach-verify ]; then
     if extract_mach_verify; then
       report mach-verify proofs/BeamcCore/MachVerify
+    else
+      STATUS=1
+    fi
+    continue
+  fi
+  if [ "$s" = certcheck ]; then
+    if extract_certcheck; then
+      report certcheck proofs/BeamcCore/CertCheck
     else
       STATUS=1
     fi

@@ -155,7 +155,7 @@ pub fn reg_get(ar: &mut Arena, st: &mut MState, r: u32) -> u32 {
         st.regs[i].1
     } else {
         let x = ar.fresh();
-        st.regs.insert(i, (r, x));
+        crate::certcheck_word::insert_pair(&mut st.regs, i, (r, x));
         x
     }
 }
@@ -165,7 +165,7 @@ pub fn reg_set(st: &mut MState, r: u32, x: u32) {
     if i < st.regs.len() && st.regs[i].0 == r {
         st.regs[i].1 = x;
     } else {
-        st.regs.insert(i, (r, x));
+        crate::certcheck_word::insert_pair(&mut st.regs, i, (r, x));
     }
 }
 
@@ -317,7 +317,7 @@ fn memo_get(memo: &[(u32, u32)], x: u32) -> u32 {
 
 fn memo_put(memo: &mut Vec<(u32, u32)>, x: u32, r: u32) {
     let i = memo_find(memo, x);
-    memo.insert(i, (x, r));
+    crate::certcheck_word::insert_pair(memo, i, (x, r));
 }
 
 /// Operand nodes of a node (`NONE` where absent).
@@ -1085,6 +1085,19 @@ mod path_check {
     }
 
     /// The node of the constant instruction defining `u` (`NONE` if `u` is not one).
+    /// `ins` is a constant instruction defining `u`. Its own function: a `match` yielding a
+    /// `bool` inside `const_node`'s loop extracts as a `Prop` with no `Decidable` instance.
+    fn defines_const(ins: &SsaInstr, u: u32) -> bool {
+        match ins {
+            SsaInstr::ConstSmall { dst, .. } => dst.0 == u,
+            SsaInstr::ConstAtom { dst, .. } => dst.0 == u,
+            SsaInstr::ConstNil { dst } => dst.0 == u,
+            SsaInstr::ConstFloatBits { dst, .. } => dst.0 == u,
+            SsaInstr::ConstLiteral { dst, .. } => dst.0 == u,
+            _ => false,
+        }
+    }
+
     fn const_node(ar: &mut Arena, f: &SsaFunction, u: u32) -> u32 {
         let mut out = NONE;
         let mut b = 0;
@@ -1092,15 +1105,7 @@ mod path_check {
             let mut k = 0;
             while k < f.blocks[b].instrs.len() && out == NONE {
                 let ins = &f.blocks[b].instrs[k];
-                let is_const = match ins {
-                    SsaInstr::ConstSmall { dst, .. } => dst.0 == u,
-                    SsaInstr::ConstAtom { dst, .. } => dst.0 == u,
-                    SsaInstr::ConstNil { dst } => dst.0 == u,
-                    SsaInstr::ConstFloatBits { dst, .. } => dst.0 == u,
-                    SsaInstr::ConstLiteral { dst, .. } => dst.0 == u,
-                    _ => false,
-                };
-                if is_const {
+                if defines_const(ins, u) {
                     let s = instr_sym(ar, f, ins, &[]);
                     if s.defs.len() == 1 {
                         out = s.defs[0].1;
