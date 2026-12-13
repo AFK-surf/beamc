@@ -745,4 +745,123 @@ theorem fold2_sound {ar0 out : Arena} {live : alloc.vec.Vec (Std.U32 × Bool)} {
       refine ⟨hp0, hs0, fun T hv hT ho => ?_⟩
       rw [hacc T hv hT ho, List.take_of_length_le this]
 
+theorem imm_node {ar ar' T : Arena} {c : Std.U64} {id : Std.U32}
+    (h : ssa_sym.sym.Arena.imm ar c = ok (id, ar')) (hT : ar'.nodes.val <+: T.nodes.val)
+    (ho : ar'.overflow = false) (hv : SumVal ρ T) :
+    ρ id.val = c.bv ∧ ar.nodes.val <+: T.nodes.val ∧ ar.overflow = false ∧ id ≠ ssa_sym.sym.NONE := by
+  unfold ssa_sym.sym.Arena.imm at h
+  obtain ⟨hn, hp, ho0⟩ := intern_node h hT ho
+  exact ⟨hv.imm _ _ hn, hp, ho0, id_ne_none hv hn⟩
+
+theorem imm_grow {ar ar' : Arena} {c : Std.U64} {id : Std.U32}
+    (h : ssa_sym.sym.Arena.imm ar c = ok (id, ar')) :
+    ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true) := by
+  unfold ssa_sym.sym.Arena.imm at h
+  obtain ⟨hp, hs, -⟩ := intern_ok h
+  exact ⟨hp, hs⟩
+
+/-- What the negative fold keeps. -/
+def Fold3 (ar0 : Arena) (live : List (Std.U32 × Bool)) (x : Arena × Std.U32 × Std.Usize) : Prop :=
+  x.2.2.val ≤ live.length ∧ ar0.nodes.val <+: x.1.nodes.val ∧ (ar0.overflow = true → x.1.overflow = true) ∧
+    ∀ T, SumVal ρ T → x.1.nodes.val <+: T.nodes.val → x.1.overflow = false →
+      accVal ρ x.2.1 = posS ρ live - negS ρ (live.take x.2.2.val)
+
+theorem fold3_sound {ar0 out : Arena} {live : alloc.vec.Vec (Std.U32 × Bool)} {acc0 accOut : Std.U32}
+    (hm : ∀ x ∈ live.val, x.1 ≠ ssa_sym.sym.NONE)
+    (h0 : ∀ T, SumVal ρ T → ar0.nodes.val <+: T.nodes.val → ar0.overflow = false →
+      accVal ρ acc0 = posS ρ live.val)
+    (h : ssa_sym.sym.Arena.rebuild_loop3 ar0 live acc0 0#usize = ok (out, accOut)) :
+    ar0.nodes.val <+: out.nodes.val ∧ (ar0.overflow = true → out.overflow = true) ∧
+      ∀ T, SumVal ρ T → out.nodes.val <+: T.nodes.val → out.overflow = false →
+        accVal ρ accOut = posS ρ live.val - negS ρ live.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop3 at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (Fold3 (ρ := ρ) ar0 live.val)
+    (fun (r : Arena × Std.U32) => ar0.nodes.val <+: r.1.nodes.val ∧ (ar0.overflow = true → r.1.overflow = true) ∧
+      ∀ T, SumVal ρ T → r.1.nodes.val <+: T.nodes.val → r.1.overflow = false →
+        accVal ρ r.2 = posS ρ live.val - negS ρ live.val) ?_ ?_ _ _ ⟨by simp, List.prefix_refl _, id,
+          fun T hv hT ho => by rw [h0 T hv hT ho]; simp [negS]⟩ h
+  · rintro ⟨self, acc, i⟩ x' ⟨hle, hp0, hs0, hacc⟩ step
+    simp only at hle hp0 hs0 hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop3.body at step
+    try dsimp only at step
+    split at step
+    · rename_i hlt
+      have hlt' : i.val < live.val.length := by simpa using hlt
+      obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨h2b, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+      obtain ⟨⟨self1, acc1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hi3v := BeamcProofs.Ssa.add1_ok _ _ hi3
+      okc step
+      have ts := take_succ_sum hlt' (fun x => if x.2 then ρ x.1.val else 0)
+      rw [← e2] at ts
+      refine ⟨by simp only; omega, ?_⟩
+      simp only
+      split at hbr
+      · rename_i hb
+        obtain ⟨⟨self2, base⟩, hbase, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        obtain ⟨⟨acc2, self3⟩, hint, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        okc hbr
+        obtain ⟨hp3, hs3, -⟩ := intern_ok hint
+        split at hbase
+        · rename_i hn
+          obtain ⟨⟨base1, s3⟩, himm, hbase⟩ := (bind_eq_ok _ _ _).mp hbase
+          okc hbase
+          obtain ⟨hpi, hsi⟩ := imm_grow himm
+          refine ⟨(hp0.trans hpi).trans hp3, fun e => hs3 (hsi (hs0 e)), fun T hv hT ho => ?_⟩
+          obtain ⟨hnode, hpT, ho2⟩ := intern_node hint hT ho
+          obtain ⟨hb0, hpT0, ho0, -⟩ := imm_node himm hpT ho2 hv
+          have h1 := hacc T hv hpT0 ho0
+          unfold negS at h1 ⊢
+          rw [hi3v, ts]
+          have hne := id_ne_none hv hnode
+          simp only [accVal, hne, if_false]
+          rw [hv.sub _ _ _ hnode, hb0]
+          simp only [accVal, hn, if_true] at h1
+          rw [show posS ρ live.val - ((List.map (fun x => if x.2 = true then ρ ↑x.1 else 0)
+              (List.take (↑i) live.val)).sum + (if (i2, b).2 = true then ρ ↑(i2, b).1 else 0)) =
+            (posS ρ live.val - (List.map (fun x => if x.2 = true then ρ ↑x.1 else 0)
+              (List.take (↑i) live.val)).sum) - (if (i2, b).2 = true then ρ ↑(i2, b).1 else 0) by abel,
+            ← h1]
+          simp [hb]
+        · rename_i hn
+          okc hbase
+          refine ⟨hp0.trans hp3, fun e => hs3 (hs0 e), fun T hv hT ho => ?_⟩
+          obtain ⟨hnode, hpT, ho2⟩ := intern_node hint hT ho
+          have h1 := hacc T hv hpT ho2
+          unfold negS at h1 ⊢
+          rw [hi3v, ts]
+          have hne := id_ne_none hv hnode
+          simp only [accVal, hne, if_false]
+          rw [hv.sub _ _ _ hnode]
+          simp only [accVal, hn, if_false] at h1
+          rw [show posS ρ live.val - ((List.map (fun x => if x.2 = true then ρ ↑x.1 else 0)
+              (List.take (↑i) live.val)).sum + (if (i2, b).2 = true then ρ ↑(i2, b).1 else 0)) =
+            (posS ρ live.val - (List.map (fun x => if x.2 = true then ρ ↑x.1 else 0)
+              (List.take (↑i) live.val)).sum) - (if (i2, b).2 = true then ρ ↑(i2, b).1 else 0) by abel,
+            ← h1]
+          simp [hb]
+      · rename_i hb
+        okc hbr
+        refine ⟨hp0, hs0, fun T hv hT ho => ?_⟩
+        have h1 := hacc T hv hT ho
+        unfold negS at h1 ⊢
+        rw [hi3v, ts, h1]
+        simp [hb]
+    · okc step
+  · rintro ⟨self, acc, i⟩ r ⟨hle, hp0, hs0, hacc⟩ step
+    simp only at hle hp0 hs0 hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop3.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · rename_i hge
+      okc step
+      have : live.val.length ≤ i.val := by simpa using hge
+      refine ⟨hp0, hs0, fun T hv hT ho => ?_⟩
+      rw [hacc T hv hT ho, List.take_of_length_le this]
+
 end BeamcProofs.CertCheck.AddSound
