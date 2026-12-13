@@ -581,6 +581,32 @@ fn unbox_row(ins: &SsaInstr) -> bool {
     }
 }
 
+/// `cover_ok`'s marks for one path: its blocks visited, each arm used inside the path or
+/// ending it (`REJECT_COVER` on a second end or an end reused inside).
+fn cover_path(eg: &Edges, path: &PathCert, used: &mut [u8], visited: &mut [bool]) -> u8 {
+    let mut code = VALID;
+    let n = path.g_blocks.len();
+    let mut i = 0;
+    while i < n && code == VALID {
+        let b = path.g_blocks[i] as usize;
+        visited[b] = true;
+        let slot = eg.base[b] + path.g_arms[i] as usize;
+        if i + 1 == n {
+            if used[slot] != 0 {
+                code = REJECT_COVER;
+            }
+            used[slot] = 2;
+        } else {
+            if used[slot] == 2 {
+                code = REJECT_COVER;
+            }
+            used[slot] = 1;
+        }
+        i += 1;
+    }
+    code
+}
+
 /// Every arm of every `g` block a path visits ends exactly one path when its target is a cut
 /// or an exit, and is followed by some path otherwise; every reachable cut starts a path.
 fn cover_ok(g: &SsaFunction, eg: &Edges, c: &CutCert, reach: &[bool]) -> u8 {
@@ -592,26 +618,7 @@ fn cover_ok(g: &SsaFunction, eg: &Edges, c: &CutCert, reach: &[bool]) -> u8 {
     let mut code = VALID;
     let mut p = 0;
     while p < c.paths.len() && code == VALID {
-        let path = &c.paths[p];
-        let n = path.g_blocks.len();
-        let mut i = 0;
-        while i < n && code == VALID {
-            let b = path.g_blocks[i] as usize;
-            visited[b] = true;
-            let slot = eg.base[b] + path.g_arms[i] as usize;
-            if i + 1 == n {
-                if used[slot] != 0 {
-                    code = REJECT_COVER;
-                }
-                used[slot] = 2;
-            } else {
-                if used[slot] == 2 {
-                    code = REJECT_COVER;
-                }
-                used[slot] = 1;
-            }
-            i += 1;
-        }
+        code = cover_path(eg, &c.paths[p], &mut used, &mut visited);
         p += 1;
     }
     let mut b = 0;
@@ -671,25 +678,31 @@ fn inv_ok(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
     }
     let mut i = 0;
     while i < c.inv.len() && code == VALID {
-        let inv = &c.inv[i];
-        let mut k = 0;
-        while k < inv.eqs.len() && code == VALID {
-            let gv = inv.eqs[k].0;
-            let e = &inv.eqs[k].1;
-            if gv as usize >= g.val_types.len() || (k > 0 && inv.eqs[k - 1].0 >= gv) || !expr_ok(f, c, e) {
-                code = REJECT_INV;
-            }
-            k += 1;
-        }
-        k = 0;
-        while k < inv.facts.len() && code == VALID {
-            let v = inv.facts[k].0;
-            if !fval_ok(f, v) || (k > 0 && inv.facts[k - 1].0 >= v) {
-                code = REJECT_INV;
-            }
-            k += 1;
-        }
+        code = cut_inv_ok(f, g, c, &c.inv[i]);
         i += 1;
+    }
+    code
+}
+
+/// `inv_ok` for one cut's invariant: its equations and facts sorted and well-formed.
+fn cut_inv_ok(f: &SsaFunction, g: &SsaFunction, c: &CutCert, inv: &CutInv) -> u8 {
+    let mut code = VALID;
+    let mut k = 0;
+    while k < inv.eqs.len() && code == VALID {
+        let gv = inv.eqs[k].0;
+        let e = &inv.eqs[k].1;
+        if gv as usize >= g.val_types.len() || (k > 0 && inv.eqs[k - 1].0 >= gv) || !expr_ok(f, c, e) {
+            code = REJECT_INV;
+        }
+        k += 1;
+    }
+    k = 0;
+    while k < inv.facts.len() && code == VALID {
+        let v = inv.facts[k].0;
+        if !fval_ok(f, v) || (k > 0 && inv.facts[k - 1].0 >= v) {
+            code = REJECT_INV;
+        }
+        k += 1;
     }
     code
 }
@@ -732,6 +745,19 @@ pub fn check_structure(f: &SsaFunction, g: &SsaFunction, c: &CutCert) -> u8 {
     code
 }
 
+/// `stutter_cycle`'s edge of one path: `(start cut, end cut)` when its `f` walk is empty
+/// (a structurally valid stutter path ends at a cut, `PathEnd::Block`), else `(NONE, NONE)`.
+fn stutter_cycle_edge(g: &SsaFunction, eg: &Edges, c: &CutCert, path: &PathCert) -> (u32, u32) {
+    if path.f_blocks.is_empty() {
+        let a = find_cut(&c.cuts, path.g_blocks[0]);
+        let tgt = walk(g, eg, &path.g_blocks, &path.g_arms);
+        let b = if tgt >= NONE - 1 { NONE } else { find_cut(&c.cuts, tgt) };
+        (a, b)
+    } else {
+        (NONE, NONE)
+    }
+}
+
 /// Is there a cycle of cuts made only of paths with an empty `f` walk? (Kahn's algorithm on
 /// the graph of such paths, start cut -> end cut: a cycle leaves nodes never freed.)
 fn stutter_cycle(g: &SsaFunction, eg: &Edges, c: &CutCert) -> bool {
@@ -742,17 +768,11 @@ fn stutter_cycle(g: &SsaFunction, eg: &Edges, c: &CutCert) -> bool {
     let mut to: Vec<u32> = Vec::new();
     let mut p = 0;
     while p < c.paths.len() {
-        let path = &c.paths[p];
-        if path.f_blocks.is_empty() {
-            // A structurally valid stutter path ends at a cut (`PathEnd::Block`).
-            let a = find_cut(&c.cuts, path.g_blocks[0]);
-            let tgt = walk(g, eg, &path.g_blocks, &path.g_arms);
-            let b = if tgt >= NONE - 1 { NONE } else { find_cut(&c.cuts, tgt) };
-            if a != NONE && b != NONE {
-                from.push(a);
-                to.push(b);
-                indeg[b as usize] += 1;
-            }
+        let (a, b) = stutter_cycle_edge(g, eg, c, &c.paths[p]);
+        if a != NONE && b != NONE {
+            from.push(a);
+            to.push(b);
+            indeg[b as usize] += 1;
         }
         p += 1;
     }
