@@ -56,8 +56,10 @@ Runtime check (SF, MachEv ↔ beamrt differential probe at the runtime entries, 
 clause per transition): on main `5dfc4b21` the root-preservation clause reproduces P0#2
 (hello82: 443) and P0#3 (hello82: 7; sfrows throw / error / exit: 3); on K2 `f477b9d2` both are 0
 and C1–C7 (resume point, ctxReg, CSRs, regsKept, ctx frame rule, raise / grow semantics) pass on
-both. Open in SF's second pass: 11 CSR changes on collecting rows, to be checked against the
-site's StackMap `PhysReg` roots.
+both. SF's second pass (12-13 23:16) checked the 11 CSR changes on collecting rows against the decoded
+`beamc_stackmap_table`: all are `PhysReg` roots (8 of the site's own row, 3 of a caller frame's row
+whose CSR no younger frame saved, `machRoots`' `s.frames` part); C1–C8 hard failures are 0 on
+hello82 and sfrows under the `1e748a1d` model.
 
 Sources: V2 (beamrt reading), RC (`exc_*` facts, `chat:c-a7ecaf41fc`), G4-try (row review on
 `475a9193`, `chat:c-a01c6c42f3`).
