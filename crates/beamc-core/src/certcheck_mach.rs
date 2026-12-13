@@ -121,6 +121,8 @@ pub struct MState {
     /// Writes of the current epoch in program order: `(address node, width, value node)`.
     pub mem: Vec<(u32, u8, u32)>,
     pub epoch: u32,
+    /// The registers when the current epoch began (`new_epoch`, or the path's start state).
+    pub epoch_regs: Vec<(u32, u32)>,
 }
 
 impl MState {
@@ -130,6 +132,7 @@ impl MState {
             flags: NONE,
             mem: Vec::new(),
             epoch: 0,
+            epoch_regs: Vec::new(),
         }
     }
 }
@@ -478,6 +481,7 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
 pub fn new_epoch(st: &mut MState) {
     st.mem = Vec::new();
     st.epoch += 1;
+    st.epoch_regs = st.regs.clone();
 }
 
 /// Is `x` a value-layer node (it denotes a value's representation in the current heap and so
@@ -537,7 +541,8 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc]) ->
     let mut r = 0;
     while r < st.regs.len() {
         let l = Loc::Reg(st.regs[r].0);
-        let keep = (loc_in(roots, &l) && is_value_node(ar, st.regs[r].1)) || loc_in(kept, &l);
+        let keep = (loc_in(roots, &l) && (is_value_node(ar, st.regs[r].1) || is_immediate_word(ar, st.regs[r].1)))
+            || loc_in(kept, &l);
         if !keep {
             st.regs[r].1 = ar.fresh();
         }
@@ -547,6 +552,15 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc]) ->
     new_epoch(st);
     st.mem = carry;
     ok
+}
+
+/// Is `x` a constant word with an immediate primary tag (`0b11`: small, atom, pid, port, nil)?
+/// A collection never moves such a root: its word is the same after the GC.
+pub fn is_immediate_word(ar: &Arena, x: u32) -> bool {
+    match ar.get(x) {
+        Node::Imm(c) => c & crate::abi::TAG_PRIMARY_MASK == crate::abi::TAG_PRIMARY_IMMED,
+        _ => false,
+    }
 }
 
 /// What the walk stops at.
@@ -879,6 +893,22 @@ mod tests {
     }
 
     #[test]
+    fn gc_keeps_immediate_roots_only() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let atom = ar.imm(139);
+        let boxed = ar.imm(0x1002);
+        reg_set(&mut st, 1, atom);
+        reg_set(&mut st, 2, boxed);
+        reg_set(&mut st, 3, atom);
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(1), Loc::Reg(2)], &[]));
+        // An immediate root keeps its word; a boxed-looking constant root and a non-root do not.
+        assert_eq!(reg_get(&mut ar, &mut st, 1), atom);
+        assert_ne!(reg_get(&mut ar, &mut st, 2), boxed);
+        assert_ne!(reg_get(&mut ar, &mut st, 3), atom);
+    }
+
+    #[test]
     fn memory_versioned_and_aliasing_rejects() {
         let mut ar = Arena::new();
         let sp = ar.intern(Node::SpEntry);
@@ -1060,6 +1090,9 @@ mod path_check {
         /// The program's atom table (trusted, the image's): a `TailCallBif` is related only when
         /// its name resolves BIF first (`ssa::bifs::resolves_to_bif`, the lift's own test).
         pub names: Vec<String>,
+        /// The heap-top register (trusted ABI data, `mach::reg_info`), for `W_ALLOC`
+        /// (`alloc_word`); `NONE`: no allocation is related.
+        pub heap_reg: u32,
     }
 
     /// `m:f/a` is a BIF-first name of the atom table `names` that this checker relates as a BIF
@@ -1191,6 +1224,12 @@ mod path_check {
         epoch: u32,
         /// `bif_keys`: the BIF-first names of `f`'s BIF calls.
         bifs: Vec<(u32, u32, usize)>,
+        /// The target's writes of the last epoch, in program order (`W_ALLOC`).
+        mem: Vec<(u32, u8, u32)>,
+        /// The heap-top register's word at the end of the target walk (`NONE`: unknown).
+        heap: u32,
+        /// The heap-top register's word when the last epoch began (`NONE`: unknown).
+        heap0: u32,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -1392,7 +1431,7 @@ mod path_check {
         let mut work: u64 = 0;
         let mut p = 0;
         while p < c.paths.len() && code == VALID {
-            code = path_code(ar, f, segs, cert, p, budget, &bifs, &mut work);
+            code = path_code(ar, f, segs, cert, p, budget, &bifs, abi.heap_reg, &mut work);
             p += 1;
         }
         // An overflowed arena interns every new node as node 0, so node equality (and every
@@ -1571,7 +1610,7 @@ mod path_check {
     }
 
     /// Path `p`: its start cut, its work charged before the walk, then the walk.
-    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], work: &mut u64) -> u8 {
+    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], heap_reg: u32, work: &mut u64) -> u8 {
         let pc = &cert.cut.paths[p];
         if pc.g_blocks.len() != 1 {
             return CC_FORMAT;
@@ -1584,7 +1623,7 @@ mod path_check {
         if *work > budget {
             return CC_WORK;
         }
-        let code = path(ar, f, segs, cert, p, ci as usize, bifs, work);
+        let code = path(ar, f, segs, cert, p, ci as usize, bifs, heap_reg, work);
         if code == VALID && *work > budget {
             CC_WORK
         } else {
@@ -1592,7 +1631,7 @@ mod path_check {
         }
     }
 
-    fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], work: &mut u64) -> u8 {
+    fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], heap_reg: u32, work: &mut u64) -> u8 {
         let c = &cert.cut;
         let pc = &c.paths[pi];
         let px = &cert.paths[pi];
@@ -1609,6 +1648,11 @@ mod path_check {
         if code != VALID {
             return code;
         }
+        // Bind the heap-top register before the walk, so every epoch's start snapshot holds it.
+        if heap_reg != NONE {
+            let _ = reg_get(ar, &mut st, heap_reg);
+        }
+        st.epoch_regs = st.regs.clone();
         let mut ps = P {
             env: Vec::new(),
             readable: Vec::new(),
@@ -1621,6 +1665,9 @@ mod path_check {
             step: 0,
             epoch: 0,
             bifs: bifs.to_vec(),
+            mem: Vec::new(),
+            heap: NONE,
+            heap0: NONE,
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
@@ -1651,6 +1698,15 @@ mod path_check {
             return CC_SYNC;
         }
         ps.epoch = st.epoch;
+        ps.mem = st.mem.clone();
+        ps.heap = if heap_reg == NONE { NONE } else { reg_get(ar, &mut st, heap_reg) };
+        ps.heap0 = if heap_reg == NONE {
+            NONE
+        } else {
+            let mut at0 = MState::new();
+            at0.regs = st.epoch_regs.clone();
+            reg_get(ar, &mut at0, heap_reg)
+        };
         // 2. The src walk.
         let fo = src_walk(ar, f, cert, ci, px, pc, &mut ps, work);
         let (tb, targs) = match fo {
@@ -1857,6 +1913,8 @@ mod path_check {
                 };
                 if v == NONE {
                     NONE
+                } else if epoch == ps.epoch {
+                    vword(ar, ps, v, work)
                 } else {
                     wexpand(ar, &ps.lits, v, epoch, work)
                 }
@@ -2365,7 +2423,7 @@ mod path_check {
         if v == NONE {
             NONE
         } else {
-            wexpand(ar, &ps.lits, v, ps.epoch, work)
+            vword(ar, ps, v, work)
         }
     }
 
@@ -2493,11 +2551,172 @@ mod path_check {
         SrcOut::Edge(tb.0, syms(ar, f, ps, targs))
     }
 
+    /// The word of value node `v` on this path: `wexpand`, or for a fresh tuple / cons the
+    /// boxed / list pointer of its allocation (`alloc_word`, `W_ALLOC`).
+    fn vword(ar: &mut Arena, ps: &P, v: u32, work: &mut u64) -> u32 {
+        let w = wexpand(ar, &ps.lits, v, ps.epoch, work);
+        if w != NONE {
+            w
+        } else {
+            alloc_word(ar, ps, v, 0, work)
+        }
+    }
+
+    /// **`W_ALLOC`**: the word of a fresh `MakeTuple(vs)` (`Op(OP_MAKE_TUPLE, list, Int(n))`) or
+    /// `MakeCons(h, t)` value, read off the target's writes of the last epoch (`ps.mem`). There
+    /// must be a base `h` such that, at `h`, the epoch wrote (8 bytes each, exactly once, no
+    /// other write of the epoch at those bytes or after them overlapping the object):
+    /// - tuple: the header `make_header(HDR_TUPLE, n)` at `h` and field `i`'s word at
+    ///   `h + 8(i+1)`; the word is `h + TAG_PRIMARY_BOXED`;
+    /// - cons: the head's word at `h`, the tail's at `h + 8`; the word is `h + TAG_PRIMARY_LIST`;
+    ///
+    /// and the object lies in the region this epoch pushed the heap top over: the heap-top
+    /// register held `top0` when the epoch began and holds `top_final` at the end of the walk,
+    /// on the same base as `h`, with `top0 <= h` and `h + size <= top_final` (so `h` is fresh
+    /// heap, not some other live object). That `[top0, top_final)` is below the heap limit is
+    /// the target's own heap check (the `Gc` barrier before the allocation; the Lean side's
+    /// guard on the write), not checked here. Field words are `vword`s (nested allocations, up
+    /// to depth 8). `NONE` when no such allocation is there (fail-closed).
+    fn alloc_word(ar: &mut Arena, ps: &P, v: u32, depth: u32, work: &mut u64) -> u32 {
+        use crate::abi::{make_header, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_LIST};
+        if depth > 8 || ps.heap == NONE || ps.heap0 == NONE {
+            return NONE;
+        }
+        // The object's words at offsets 0, 8, ..., and its pointer tag.
+        let mut want: Vec<u32> = Vec::new();
+        let tag: u64 = match ar.get(v) {
+            Node::Op(op, l, n) if op == crate::ssa_sym::ssa::OP_MAKE_TUPLE => {
+                let arity = match ar.get(n) {
+                    Node::Int(k) if k >= 0 && (k as u64) < (1u64 << 32) => k as u64,
+                    _ => return NONE,
+                };
+                let mut items: Vec<u32> = Vec::new();
+                if !crate::ssa_sym::ssa::list_items(ar, l, &mut items) || items.len() as u64 != arity {
+                    return NONE;
+                }
+                want.push(ar.imm(make_header(HDR_TUPLE, arity)));
+                let mut i = 0;
+                while i < items.len() {
+                    let w = field_word(ar, ps, items[i], depth, work);
+                    if w == NONE {
+                        return NONE;
+                    }
+                    want.push(w);
+                    i += 1;
+                }
+                TAG_PRIMARY_BOXED
+            }
+            Node::Op(op, hd, tl) if op == crate::ssa_sym::ssa::OP_MAKE_CONS => {
+                let a = field_word(ar, ps, hd, depth, work);
+                let b = field_word(ar, ps, tl, depth, work);
+                if a == NONE || b == NONE {
+                    return NONE;
+                }
+                want.push(a);
+                want.push(b);
+                TAG_PRIMARY_LIST
+            }
+            _ => return NONE,
+        };
+        let size = 8 * want.len() as i64;
+        // Candidate bases: the base of each 8-byte write at offset 0 of the epoch whose value is
+        // the object's first word.
+        let mut c = 0;
+        while c < ps.mem.len() {
+            *work += 1;
+            let (a, w, val) = ps.mem[c];
+            let (h, off) = base_off(ar, a);
+            // `a` = `h + off` is the object's start (its first word).
+            if w == 8 && val == want[0] {
+                // The object `[a, a + size)` lies in the region this epoch pushed the heap top
+                // over: `top0 <= a` and `a + size <= top_final`, on one base.
+                let (tb, t0) = base_off(ar, ps.heap0);
+                let (fb, tf) = base_off(ar, ps.heap);
+                let rel = off.wrapping_sub(t0);
+                if h == tb && fb == tb && rel >= 0 && rel.saturating_add(size) <= tf.wrapping_sub(t0) && alloc_at(ar, ps, h, off, &want) {
+                    let t = ar.imm(tag);
+                    return ar.add(a, t, false);
+                }
+            }
+            c += 1;
+        }
+        NONE
+    }
+
+    /// `vword` of a field, one allocation level deeper.
+    fn field_word(ar: &mut Arena, ps: &P, x: u32, depth: u32, work: &mut u64) -> u32 {
+        let w = wexpand(ar, &ps.lits, x, ps.epoch, work);
+        if w != NONE {
+            w
+        } else {
+            alloc_word(ar, ps, x, depth + 1, work)
+        }
+    }
+
+    /// Base `h` holds exactly `want` (word `k` at `h + 8k`): every epoch write on base `h`
+    /// overlapping `[h, h + 8 len)` is an aligned 8-byte write of one word, each word is written
+    /// exactly once with its value, and every write on another base after the first of them is
+    /// provably outside the object (`disjoint`).
+    fn alloc_at(ar: &mut Arena, ps: &P, h: u32, o: i64, want: &[u32]) -> bool {
+        let n = want.len();
+        let size = 8 * n as i64;
+        // Offsets below are relative to the object's start `h + o`.
+        // The epoch's writes into `[h, h + size)` on base `h`, and the earliest of them.
+        let mut first = ps.mem.len();
+        let mut i = 0;
+        while i < ps.mem.len() {
+            let (a, w, _) = ps.mem[i];
+            let (b, off0) = base_off(ar, a);
+            let off = off0.wrapping_sub(o);
+            if b == h && off.saturating_add(w as i64) > 0 && off < size && i < first {
+                first = i;
+            }
+            i += 1;
+        }
+        let mut seen: Vec<bool> = Vec::new();
+        seen.resize(n, false);
+        let mut ok = first < ps.mem.len();
+        let mut i = 0;
+        while i < ps.mem.len() && ok {
+            let (a, w, val) = ps.mem[i];
+            let (b, off0) = base_off(ar, a);
+            let off = off0.wrapping_sub(o);
+            if b == h {
+                if off.saturating_add(w as i64) > 0 && off < size {
+                    // Inside the object: exactly one whole word, written once, the right value.
+                    if w != 8 || off % 8 != 0 || off < 0 {
+                        ok = false;
+                    } else {
+                        let k = (off / 8) as usize;
+                        ok = !seen[k] && val == want[k];
+                        seen[k] = true;
+                    }
+                }
+            } else if i > first {
+                // A write elsewhere once the object is being written must be provably outside it.
+                let mut k = 0;
+                while k < n && ok {
+                    let kk = ar.imm((o as u64).wrapping_add(8 * k as u64));
+                    let wa = ar.add(h, kk, false);
+                    ok = disjoint(ar, a, w, wa, 8);
+                    k += 1;
+                }
+            }
+            i += 1;
+        }
+        let mut k = 0;
+        while k < n && ok {
+            ok = seen[k];
+            k += 1;
+        }
+        ok
+    }
+
     fn words_equal(ar: &mut Arena, ps: &P, vals: &[u32], words: &[u32], work: &mut u64) -> bool {
         let mut ok = vals.len() == words.len();
         let mut i = 0;
         while ok && i < vals.len() {
-            let w = wexpand(ar, &ps.lits, vals[i], ps.epoch, work);
+            let w = vword(ar, ps, vals[i], work);
             ok = w != NONE && w == words[i];
             i += 1;
         }
@@ -2633,7 +2852,7 @@ mod path_check {
         }
 
         fn abi() -> Abi {
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new() }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE }
         }
 
         #[test]
@@ -2662,7 +2881,7 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
-            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new() };
+            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
             assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
 
@@ -2711,7 +2930,7 @@ mod path_check {
 
         #[test]
         fn target_paths_must_cover_every_arm() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
             // Only the `then` arm of the target branch listed: the `else` arm is unchecked.
             let mut ar = Arena::new();
@@ -2751,7 +2970,7 @@ mod path_check {
 
         #[test]
         fn raise_matches_class_and_reason() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
             let f = raise_fn();
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
@@ -2883,7 +3102,7 @@ mod path_check {
         #[test]
         fn exact_switch_is_a_compare_chain() {
             use crate::abi::TAG_ATOM;
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
             let (w5, w6, w7) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM, (7u64 << 6) | TAG_ATOM);
             let f = switch_fn(crate::ssa::SwitchKind::Exact);
             let mut ar = Arena::new();
@@ -2911,7 +3130,7 @@ mod path_check {
             for n in ["erlang", "abs", "lists", "reverse", "apply"] {
                 names.push(String::from(n));
             }
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE }
         }
 
         /// `f(x) -> m:n(x)` as a `TailCallBif` (`tail`) or as `y = CallBif m:n(x); return y`.
@@ -2982,7 +3201,7 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 2, 3, 0);
             assert_eq!(check_mach(&mut ar4, &g, &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
-            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
+            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);
             assert_eq!(check_mach(&mut ar5, &f, &[seg5], &bif_cert(), &no_names), CC_UNDEF);
@@ -3040,7 +3259,7 @@ mod path_check {
                 term: SsaTerm::Return(alloc::vec![ValId(2)]),
             };
             let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
-            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new() };
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE };
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             // The target returns the message register (`ret_reg`), not the runtime's result.
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
@@ -3074,9 +3293,83 @@ mod path_check {
             assert_eq!(check_mach(&mut ar4, &f, &[result], &cert, &two), CC_END);
         }
 
+        /// `f(x, y) -> {x, y}` (`MakeTuple`), the target allocating it at the heap top r13.
+        fn tuple_fn() -> SsaFunction {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![SsaInstr::MakeTuple { dst: ValId(2), elems: alloc::vec![ValId(0), ValId(1)], stack_alloc: false }],
+                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+            };
+            func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term])
+        }
+
+        /// `[h+8] = r0; [h+16] = r1; [h] = header; r13 = h + bump; r0 = h + 2; ret r0`, with the
+        /// field writes as listed (`(offset, source register)`).
+        fn tuple_seg(ar: &mut Arena, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
+            tuple_seg_at(ar, 13, fields, header, bump)
+        }
+
+        fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
+            let h = ar.intern(in_reg(base));
+            let mut steps = Vec::new();
+            for &(off, r) in fields {
+                let k = ar.imm(off);
+                let a = ar.add(h, k, false);
+                let v = ar.intern(in_reg(r));
+                let next = steps.len() as u32 + 1;
+                steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: a, width: 8 }, val: v }], next));
+            }
+            let hv = ar.imm(header);
+            let next = steps.len() as u32 + 1;
+            steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: h, width: 8 }, val: hv }], next));
+            let kb = ar.imm(bump);
+            let top = ar.add(h, kb, false);
+            let k2 = ar.imm(2);
+            let ptr = ar.add(h, k2, false);
+            let next = steps.len() as u32 + 1;
+            steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(13), val: top }, Write { loc: Loc::Reg(0), val: ptr }], next));
+            let end = steps.len() as u32;
+            steps.push(st(StepKind::End, Vec::new(), NONE));
+            let r0 = ar.intern(in_reg(0));
+            Segment { steps, ends: alloc::vec![(end, SegEnd::Return { vals: alloc::vec![r0] })] }
+        }
+
+        #[test]
+        fn alloc_word_is_the_written_tuple() {
+            let f = tuple_fn();
+            let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            let mut cert = bif_cert();
+            cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
+            cert.paths = alloc::vec![px(Vec::new())];
+            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg };
+            let hdr = crate::abi::make_header(crate::abi::HDR_TUPLE, 2);
+            let check = |fields: &[(u64, u32)], header: u64, bump: u64, heap_reg: u32| {
+                let mut ar = Arena::new();
+                let seg = tuple_seg(&mut ar, fields, header, bump);
+                check_mach(&mut ar, &f, &[seg], &cert, &abi(heap_reg))
+            };
+            assert_eq!(check(&[(8, 0), (16, 1)], hdr, 24, 13), VALID);
+            // Fields in another order of writes: still the same object.
+            assert_eq!(check(&[(16, 1), (8, 0)], hdr, 24, 13), VALID);
+            // Fields swapped, a wrong header, a field missing or written twice, the heap top not
+            // past the object, no heap register: no word for the tuple.
+            assert_eq!(check(&[(8, 1), (16, 0)], hdr, 24, 13), CC_END);
+            assert_eq!(check(&[(8, 0), (16, 1)], hdr + 64, 24, 13), CC_END);
+            assert_eq!(check(&[(8, 0)], hdr, 24, 13), CC_END);
+            assert_eq!(check(&[(8, 0), (16, 1), (16, 1)], hdr, 24, 13), CC_END);
+            assert_eq!(check(&[(8, 0), (16, 1)], hdr, 16, 13), CC_END);
+            assert_eq!(check(&[(8, 0), (16, 1)], hdr, 24, NONE), CC_END);
+            // Built at another register's address (not the heap top), the heap top then moved
+            // past it: not a fresh object.
+            let mut ar = Arena::new();
+            let seg = tuple_seg_at(&mut ar, 5, &[(8, 0), (16, 1)], hdr, 24);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &cert, &abi(13)), CC_END);
+        }
+
         #[test]
         fn tag_bits_decide_immediate_type_tests_only() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
