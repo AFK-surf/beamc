@@ -24,6 +24,7 @@ changed first (marked **SHAPE**): `encodedOps` (per op, the encoder emits fused 
 `REDS-SITES-SOURCE`). They are inside `backendParts`, stated in today's shape so the skeleton
 composes; it is false or unprovable as stated until the definition changes.
 -/
+import BeamcProofs.Top.LowHop
 import BeamcProofs.Top
 import BeamcProofs.Top.OrchAtoms
 
@@ -392,10 +393,6 @@ structure GeneralObligations : Prop where
   liftHop : Stmt.liftHop
   /-- `LIFT-REAL-NONEMPTY` (A / V5, 12-13 12:00): the run's lifter output is a `RealLift`. -/
   realLift : Stmt.realLift
-  /-- `P-LOWSEM-LINK` (D, C2: `lowHop_generic`). -/
-  lowLinks : Stmt.lowLinks
-  /-- `P-LOWSEM` (D, C2: `lowHop_generic`). -/
-  lowHop : Stmt.lowHop
   /-- The `[G]` group of `BackendParts` (B: `selectionRoots`, `frameReturns`; E: `encodedRows`,
   `encodedOps` **SHAPE**, `redsSites` **SHAPE**; A: `collectorReads`). -/
   backendParts : Stmt.backendParts
@@ -547,20 +544,58 @@ theorem certOpt_general {runtime : Runtime World} {external : Exports} {plan : B
 
 /-! ### The backend (workflows B, D, E) -/
 
+/-- In the certified build the optimizer does not run: `st.optimized = st.core` (`OptimizeStep`). -/
+theorem CertifiedRun.optimized_eq {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) : st.optimized = st.core := by
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  have h := spec.optimized
+  unfold OptimizeStep at h
+  rw [if_pos certified_certifiedMode] at h
+  exact h.2
+
+/-- The certified build mode passes `lower_rt`'s certified test. -/
+theorem certified_lowerRt :
+    certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
+  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
+  decide
+
+/-- **`P-LOWSEM-LINK` for every certified run**: the lowered program translates under
+`programExt` (`lowLinks_certified`), the optimized program being the lifted one. -/
+theorem lowLinks_all : Stmt.lowLinks := by
+  intro World isa model prod raw target witness st img run input inLinks
+  have hopt := run.optimized_eq
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  exact Sim.SsaToMach.LowerRtProgram.DomainShape.lowLinks_certified certified_lowerRt spec.lowered
+    (hopt ▸ inLinks)
+
+/-- **`P-LOWSEM` for every certified run**: `lower_rt` is one `StageResumable` stage
+(`lowHop_generic`); `linkExternal` names no function (`EXT-OUTSIDE`, `linkExternal_outside`). -/
+theorem lowHop_all : Stmt.lowHop := by
+  intro World isa model prod raw target witness st img run input inLinks
+  have hopt := run.optimized_eq
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  refine lowHop_generic model.runtime certified_lowerRt spec.lowered (hopt ▸ inLinks) ?_
+  intro f _ n arity pc found
+  unfold linkExternal at found
+  split at found <;> cases found
+
+
 /-- `P-LOWSEM-LINK` (D, C2: `lowHop_generic`, #1223 v3, general: premises the run, the input in
 `programExt`'s domain and `linkExternal_outside`). -/
-theorem lowLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
+theorem lowLinks_general (_G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
     ∃ lowered, CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
       (linkExternal model.link) = some lowered :=
-  G.lowLinks World isa model prod raw target witness st img run inLinks
+  lowLinks_all World isa model prod raw target witness st img run inLinks
 
 /-- `P-LOWSEM` (D, C2: `lowHop_generic`, #1223 v3). -/
-theorem lowHop_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
+theorem lowHop_general (_G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) {input : FullSsa.Program}
     (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
     StageResumable model.runtime (linkExternal model.link) st.optimized
       (loweredProgram st.optimized st.low) :=
-  G.lowHop World isa model prod raw target witness st img run inLinks
+  lowHop_all World isa model prod raw target witness st img run inLinks
 
 /-- The GC and encoding witnesses and their `[G]` fields, from `st.low`, `st.mach` and `img`
 (A builds the witnesses; B: `selectionRoots`, `frameReturns`; E: `encodedRows`, `encodedOps`,

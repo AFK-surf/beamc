@@ -160,7 +160,11 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV
   spLo : stackLo.toNat ≤ spV.toNat
   spHi : spV.toNat + arch.raPush ≤ stackTop.toNat
   align : (spV.toNat + arch.raPush) % 16 = 0
-  limitLo : stackLo.toNat + abi.stackGuard ≤
+  /-- The stack limit leaves the certified guard plus 16 bytes (the entry and one runtime-call
+  return address) above `stackLo`, `Init`'s `limitLo`: beamrt keeps `stack_limit ≥ stack_lo +
+  STACK_GUARD` (R-RT-STACK-LIMIT, `exports.rs`), and `cert::STACK_GUARD + 8 + 8 + CTX_X_EXTRA_COUNT * 8
+  = STACK_GUARD` is a compile-time assert there (`META-LOAD`). -/
+  limitLo : stackLo.toNat + abi.stackGuard + 16 ≤
     (ctxWord abi (bootView heapV mem proc stackLo stackTop) .stackLimit).toNat
   limitHi : (ctxWord abi (bootView heapV mem proc stackLo stackTop) .stackLimit).toNat ≤ spV.toNat
   sep : Separated arch abi (bootView heapV mem proc stackLo stackTop)

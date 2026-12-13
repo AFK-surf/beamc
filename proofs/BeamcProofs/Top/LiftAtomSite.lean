@@ -8,8 +8,8 @@ site.context.module i`). The program-level map fact is `RealLift.atomMap_linked`
 and its `ModCtx` come from `lift_prepare real.beam`, which is `real.plan`) and
 `FramePlacement.contextOrigin` (the context is `moduleContext real.link m _`).
 
-The linkage names (`LINK-NAMES`, `real.link.names = core.atom_table.val`) stay a named input
-until `RealLift` carries them.
+The linkage names (`LINK-NAMES`, `real.link.names = core.atom_table.val`) are the field
+`RealLift.linkNames`.
 -/
 import BeamcProofs.Top.LiftAtomMap
 
@@ -36,7 +36,6 @@ theorem moduleContext_fields {link : Frontend.Linkage} {m : beamc_core.beam.Beam
 theorem placement_atoms {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {s t : Frame}
-    (linkNames : real.link.names = core.atom_table.val)
     (setting : Setting runtime core real lifted folded) (site : LiftMixed.FramePlacement core s t)
     {i : Nat} {g : U32} (mapped : site.lifted.input.mc.atom_map.val[i]? = some g) :
     Frontend.atomId site.context.link site.context.module i = some g.val := by
@@ -46,23 +45,20 @@ theorem placement_atoms {World : Type} {runtime : Runtime World} {core : BeamcCo
     have e := Result.ok_injective h
     injection e
   subst samePlan
-  have linked := RealLift.atomMap_linked real linkNames atModule atCtx mapped
+  have linked := RealLift.atomMap_linked real real.linkNames atModule atCtx mapped
   obtain ⟨j, -, ctxOf⟩ := site.contextOrigin _ setting.prog
   obtain ⟨hlink, hmod⟩ := moduleContext_fields ctxOf
   rw [hlink, hmod]
   exact linked
 
-/-- **`ConstInputs.atoms`** in the shape of the closing table (`LiftF0Sites.ConstInputs.atoms`),
-given `LINK-NAMES`. -/
-theorem constAtoms
-    (linkNames : ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core),
-      real.link.names = core.atom_table.val) :
+/-- **`ConstInputs.atoms`** in the shape of the closing table (`LiftF0Sites.ConstInputs.atoms`). -/
+theorem constAtoms :
     ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
       [LiftMixed.ProgOf core] (real : RealLift core)
       (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
       Setting runtime core real lifted folded → (site : LiftMixed.FramePlacement core s t) →
       ∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
         Frontend.atomId site.context.link site.context.module i = some g.val :=
-  fun _ core _ real _ _ _ _ setting site _ _ mapped => placement_atoms (linkNames core real) setting site mapped
+  fun _ core _ real _ _ _ _ setting site _ _ mapped => placement_atoms setting site mapped
 
 end BeamcProofs.Top.LiftAtomSite

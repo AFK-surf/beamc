@@ -137,7 +137,7 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   constant area yet; once it does, the theorems pass it instead (`BOOT-LITERALS`, with
   `IMAGE-DATA`). The `ProcessCtx` layout is fixed: `abiReal` (`Sim/MachToIsa/AbiReal.lean`);
 * `bootRet` lies inside the object's text: a return from the entry would land in compiled code.
-  `BootsAtExports` requires `text.length ≤ bootRet` (`R-RT-BOOT-RET`);
+  `BootsAtExports` requires `text.length < bootRet` (`R-RT-BOOT-RET`);
 * `boot` misses real start states (a `beamrt` spawn path it does not model): those processes are
   not covered (`META-LOAD`; closure starts are `BOOT-CLOSURE`);
 * `abi` declares arbitrary states final (`EventFinal`): `progress` holds trivially there, and
