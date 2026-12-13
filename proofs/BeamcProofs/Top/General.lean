@@ -161,13 +161,22 @@ def Stmt.imageAtoms : Prop :=
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
     CertifiedRun prod raw target witness st img → img.atoms = st.core.atom_table.val
 
+/-- `BootsAtExports` (`Top/Boot.lean`) for some return reading, signature table, boot-frame landing,
+entry-state reading (G1) and text length: the stage interfaces only use that the model boots
+through an `ExportBoot` at `pc`, so they take any instance; the headline below fixes them as the top
+theorems do. -/
+def _root_.BeamcProofs.Top.NativeModel.Boots {St World : Type} (model : NativeModel St World) (pc : St → Nat) : Prop :=
+  ∃ (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
+    (isa : Nat → List FullVal → Process World → St → Prop) (textLength : Nat),
+    model.BootsAtExports pc ret funs bootRet isa textLength
+
 /-- Closed statement of `bootExported_general`. -/
 def Stmt.bootExported : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (model : NativeModel isa.St World) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image) (pc : isa.St → Nat),
     ∀ (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) (booting : model.BootsAtExports pc),
+    (agrees : DriverAgrees obj img) (booting : model.Boots pc),
     ∀ source, SourceProgramOf model.link st.beam source →
       ∀ call process native, model.boot obj call process native →
         ∃ start, SourceBoot source call process start
@@ -216,7 +225,7 @@ def Stmt.entries : Prop :=
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image) (pc : isa.St → Nat),
     ∀ (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) (booting : model.BootsAtExports pc) {input : FullSsa.Program}
+    (agrees : DriverAgrees obj img) (booting : model.Boots pc) {input : FullSsa.Program}
     (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
     ∃ linkedStart : ExportedCall → Process World → State World,
       ∀ call process native, model.boot obj call process native →
@@ -383,7 +392,7 @@ theorem sourceProjects_general (G : GeneralObligations) (run : CertifiedRun prod
 
 /-- `BOOT-EXPORT` (A, loader model; D for the source side). -/
 theorem bootExported_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.BootsAtExports pc) :
+    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.Boots pc) :
     ∀ source, SourceProgramOf model.link st.beam source →
       ∀ call process native, model.boot obj call process native →
         ∃ start, SourceBoot source call process start :=
@@ -420,7 +429,7 @@ theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod ra
 call ([W] `linkedStart`): a booted call is a valid exported call of the lifter output, linked at its
 initial state. -/
 theorem entries_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.BootsAtExports pc)
+    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.Boots pc)
     {input : FullSsa.Program}
     (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
     ∃ linkedStart : ExportedCall → Process World → State World,
@@ -556,7 +565,7 @@ variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel 
 theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj : Image}
     (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
     (names : model.link.names = st.core.atom_table.val) (interned : model.InternedAtomsAgree)
-    (booting : model.BootsAtExports reds.pc) :
+    (booting : model.Boots reds.pc) :
     Nonempty (OpenObligations isa reds model block certifiedMode st witness img obj) := by
   obtain ⟨lifted, liftLinks⟩ := liftLinks_general (model := model) G run
   obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) G run
@@ -585,7 +594,7 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
 /-- **Workflow A's theorem**: for every input, a certified driver run meets the end-to-end
 obligations, under the fixed premises and the stage interfaces only. -/
 theorem certified_obligations (G : GeneralObligations) {obj : Image} (fixed : FixedModel prod target)
-    (interned : model.InternedAtomsAgree) (booting : model.BootsAtExports reds.pc)
+    (interned : model.InternedAtomsAgree) (booting : model.Boots reds.pc)
     (ran : prod.driver raw target witness = some obj) :
     Nonempty (EndToEndObligations isa reds model block prod raw target witness obj) :=
   ⟨{ driver := fixed.driverChecked raw witness obj
@@ -601,7 +610,7 @@ def Stmt.certifiedObligations : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
-    (obj : Image), FixedModel prod target → model.InternedAtomsAgree → model.BootsAtExports reds.pc →
+    (obj : Image), FixedModel prod target → model.InternedAtomsAgree → model.Boots reds.pc →
     prod.driver raw target witness = some obj →
     Nonempty (EndToEndObligations isa reds model block prod raw target witness obj)
 
@@ -616,9 +625,12 @@ modules into `obj`, the loaded object refines the BEAM program the modules denot
 AArch64. Its premises are program-independent only:
 
 * `FixedModel prod target` (the driver is the certified orchestration, `META-DRIVER`);
-* the runtime model's fixed clauses: `model.Coherent`, `model.InternedAtomsAgree`,
-  `model.BootsAtExports`, and the loader clause `model.link.names = obj.atoms` (the runtime
-  registers the object's own atom table, `beamc_atom_table`).
+* the runtime model's fixed clauses, as `compile_program_sound_x86_64` / `_aarch64` state them:
+  `model.Coherent`, `model.InternedAtomsAgree`, `model.BootsAtExports` (with G1 at the boot,
+  `BootEnteredX86` / `BootEnteredA64`), `model.MarksRuntime`, and the loader clauses
+  `model.link.names = obj.atoms` (the runtime registers the object's own atom table,
+  `beamc_atom_table`) and `FunsAgree` (the signature table booting checks arguments against is the
+  program's own, as the top theorems take it).
 
 The per-program premises of `compile_program_sound_x86_64` / `_aarch64` are derived, not assumed:
 `LinkAgrees` (on the certified run) from the loader clause, `DriverAgrees` and
@@ -636,7 +648,7 @@ theorem endToEnd_generic {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacken
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     {raw : List (Slice Std.U8)} {target : Target} {witness : BeamcCore.Opt.witness.ProgramWitness} {obj : Image}
     (G : GeneralObligations) (fixed : FixedModel prod target) (coherent : model.Coherent)
-    (interned : model.InternedAtomsAgree) (booting : model.BootsAtExports reds.pc)
+    (interned : model.InternedAtomsAgree) (booting : model.Boots reds.pc)
     (loads : model.link.names = obj.atoms) (ran : prod.driver raw target witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines isa reds model obj source := by
@@ -657,11 +669,19 @@ theorem endToEnd_generic {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacken
 /-- **The headline statement.** x86-64 and AArch64, premises program-independent only. -/
 def Stmt.endToEnd : Prop :=
   (∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
-      (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness),
+      (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
     FixedModel prod .LinuxX86_64 → model.Coherent → model.InternedAtomsAgree →
-    model.BootsAtExports (x86RedsBackend obj.text).pc → model.link.names = obj.atoms →
+    FunsAgree model.link funs (prod.canonicalOrder raw) .LinuxX86_64 witness →
+    model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
+      obj.text.length →
+    model.MarksRuntime x86View (RelocAtX86 obj.relocs) .x86 F0.AbiWitness.abiReal literals
+      obj.text.length bootRet.toNat →
+    model.link.names = obj.atoms →
     prod.driver raw .LinuxX86_64 witness = some obj →
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
+      (∀ value ∈ call.args, ValidEntryValue funs value) →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -669,11 +689,19 @@ def Stmt.endToEnd : Prop :=
   (∀ (World : Type) (obj : Image) (model : NativeModel (a64LTSR obj.text obj.relocs).St World)
       (prod : Production) (raw : List (Slice Std.U8))
       (target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64})
-      (witness : BeamcCore.Opt.witness.ProgramWitness),
+      (witness : BeamcCore.Opt.witness.ProgramWitness)
+      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
     FixedModel prod target.1 → model.Coherent → model.InternedAtomsAgree →
-    model.BootsAtExports (a64RedsBackend obj.text).pc → model.link.names = obj.atoms →
+    FunsAgree model.link funs (prod.canonicalOrder raw) target.1 witness →
+    model.BootsAtExports (a64RedsBackend obj.text).pc a64BootRet funs bootRet
+      (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s)
+      obj.text.length →
+    model.MarksRuntime a64View (RelocAtA64 obj.relocs) .a64 F0.AbiWitness.abiReal literals
+      obj.text.length bootRet.toNat →
+    model.link.names = obj.atoms →
     prod.driver raw target.1 witness = some obj →
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
+      (∀ value ∈ call.args, ValidEntryValue funs value) →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -682,20 +710,20 @@ def Stmt.endToEnd : Prop :=
 /-- The headline from the stage interfaces. Its row `endToEnd_all : Stmt.endToEnd` is reserved:
 `endToEnd_of_obligations generalObligations`, once every field of `GeneralObligations` is proved. -/
 theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
-  ⟨fun _ obj model prod _ _ fixed coherent interned booting loads ran =>
-    ⟨fun _ process _ accepted found => by
-        obtain ⟨b, booted⟩ := booting
+  ⟨fun _ obj model prod _ _ _ _ _ fixed coherent interned _ booting _ loads ran =>
+    ⟨fun _ process _ accepted valid found => by
+        obtain ⟨⟨b, booted⟩, _⟩ := booting
         rw [booted]
-        exact b.boot_nonempty process accepted found,
+        exact b.boot_nonempty process accepted valid found,
       endToEnd_generic (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod
-        G fixed coherent interned booting loads ran⟩,
-   fun _ obj model prod _ _ _ fixed coherent interned booting loads ran =>
-    ⟨fun _ process _ accepted found => by
-        obtain ⟨b, booted⟩ := booting
+        G fixed coherent interned ⟨_, _, _, _, _, booting⟩ loads ran⟩,
+   fun _ obj model prod _ _ _ _ _ _ fixed coherent interned _ booting _ loads ran =>
+    ⟨fun _ process _ accepted valid found => by
+        obtain ⟨⟨b, booted⟩, _⟩ := booting
         rw [booted]
-        exact b.boot_nonempty process accepted found,
+        exact b.boot_nonempty process accepted valid found,
       endToEnd_generic (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block prod
-        G fixed coherent interned booting loads ran⟩⟩
+        G fixed coherent interned ⟨_, _, _, _, _, booting⟩ loads ran⟩⟩
 
 end Headline
 
