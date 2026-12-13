@@ -366,6 +366,15 @@ structure encode.verify.meta.LnLayout where
   nmods : Std.Usize
   mods : Std.Usize
 
+/-- [beamc_core::encode::x86_64::Prog]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+structure encode.x86_64.Prog where
+  e : encode.x86_64.X86Emitter
+  relocs : alloc.vec.Vec encode.Relocation
+  func_fixups : alloc.vec.Vec encode.FuncFixup
+  sym_fixups : alloc.vec.Vec (Std.U32 × mach.SymRef)
+  prim_fixups : alloc.vec.Vec encode.prim_table.PrimFixup
+
 /-- [beamc_core::encode::verify::objfile::Located]
     Source: 'crates/beamc-core/src/encode/verify/objfile.rs'
     Visibility: public -/
@@ -473,15 +482,6 @@ structure encode.verify.X86Em where
   st : encode.x86_64.OpsState
   prim_fixups : alloc.vec.Vec encode.prim_table.PrimFixup
   table_fields : alloc.vec.Vec encode.verify.Field
-
-/-- [beamc_core::encode::x86_64::Prog]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-structure encode.x86_64.Prog where
-  e : encode.x86_64.X86Emitter
-  relocs : alloc.vec.Vec encode.Relocation
-  func_fixups : alloc.vec.Vec encode.FuncFixup
-  sym_fixups : alloc.vec.Vec (Std.U32 × mach.SymRef)
-  prim_fixups : alloc.vec.Vec encode.prim_table.PrimFixup
 
 /-- [beamc_core::encode::verify::WalkChunk]
     Source: 'crates/beamc-core/src/encode/verify.rs'

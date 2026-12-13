@@ -671,20 +671,41 @@ fn same_roots(a: &[crate::abi::StackMapRoot], b: &[crate::abi::StackMapRoot]) ->
 
 /// The code ranges of the layout: every function's `[text_offset, text_offset + text_len)`, then
 /// every x-entry stub `[offset, offset + len)`, then the `beamc_xret` stub.
-fn layout_ranges(out: &CompiledProgram, entries: &Entries) -> Vec<(u32, u32)> {
-    let mut r = Vec::with_capacity(out.funcs.len() + entries.xentries.len() + 1);
+fn layout_ranges(prog: &PhysMachProgram, out: &CompiledProgram, entries: &Entries) -> Option<Vec<(u32, u32)>> {
+    let mut r = Vec::with_capacity(2 * out.funcs.len() + 1);
     let mut i = 0;
     while i < out.funcs.len() {
         r.push((out.funcs[i].text_offset, out.funcs[i].text_len));
         i += 1;
     }
-    let mut e = 0;
-    while e < entries.xentries.len() {
-        r.push((entries.xentries[e].1, entries.xentries[e].2));
-        e += 1;
+    // Each x-entry stub's range is `[xentry, xentry + |expected_entry(fi, f, 1)|)`, from the
+    // program itself rather than from the walk's records, so the range is the stub's for every
+    // function with an x-entry.
+    let is_a64 = out.target != crate::Target::LinuxX86_64;
+    let mut ok = out.funcs.len() == prog.functions.len();
+    let mut fi = 0;
+    while fi < out.funcs.len() && ok {
+        let xe = out.funcs[fi].xentry;
+        if xe != 0 {
+            let len = if is_a64 {
+                super::super::aarch64::expected_entry(fi, &prog.functions[fi], 1).0.len()
+            } else {
+                super::super::x86_64::expected_entry(fi, &prog.functions[fi], 1).0.len()
+            };
+            if len > u32::MAX as usize {
+                ok = false;
+            } else {
+                r.push((xe, len as u32));
+            }
+        }
+        fi += 1;
     }
     r.push(entries.xret);
-    r
+    if ok {
+        Some(r)
+    } else {
+        None
+    }
 }
 
 /// The ranges lie inside `.text` (`n` bytes) and are pairwise disjoint (in any order): each
@@ -775,7 +796,11 @@ pub(super) fn check(
     check_pcln(prog, out, &ln)?;
     // Function bodies, x-entry stubs and `beamc_xret` are disjoint code ranges inside `.text`, and
     // `beamc_xret` is not at offset 0 (InstX86Layout: no return address is an entry, xret ≠ 0).
-    if !ranges_disjoint(out.text.len(), &layout_ranges(out, entries)) || entries.xret.0 == 0 {
+    let disjoint = match layout_ranges(prog, out, entries) {
+        Some(r) => ranges_disjoint(out.text.len(), &r),
+        None => false,
+    };
+    if !disjoint || entries.xret.0 == 0 {
         return Err(verr("code ranges overlap or leave the text"));
     }
     check_exports(prog, out, entries)?;

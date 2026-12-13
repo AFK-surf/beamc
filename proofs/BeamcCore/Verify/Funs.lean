@@ -15188,6 +15188,488 @@ def encode.verify.meta.safepoint_rows
           "a safepoint returns to an x-entry, or beamc_xret is missing, at 0 or an x-entry")
       ok (core.result.Result.Err ce)
 
+/-- [beamc_core::encode::x86_64::encode_xret]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_xret_loop.body
+  (p : encode.x86_64.Prog) :
+  Result (ControlFlow encode.x86_64.Prog ((alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.FuncFixup) ×
+    (alloc.vec.Vec (Std.U32 × mach.SymRef)) × (alloc.vec.Vec
+    encode.prim_table.PrimFixup)))
+  := do
+  let i := alloc.vec.Vec.len p.e.buf
+  let i1 ← i % 16#usize
+  if i1 != 0#usize
+  then
+    let v ← alloc.vec.Vec.push p.e.buf 204#u8
+    ok (cont { p with e := { buf := v } })
+  else
+    ok (done (p.e.buf, p.relocs, p.func_fixups, p.sym_fixups, p.prim_fixups))
+
+/-- [beamc_core::encode::x86_64::encode_xret]: loop 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_xret_loop
+  (p : encode.x86_64.Prog) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.Relocation) ×
+    (alloc.vec.Vec encode.FuncFixup) × (alloc.vec.Vec (Std.U32 ×
+    mach.SymRef)) × (alloc.vec.Vec encode.prim_table.PrimFixup))
+  := do
+  loop
+    (fun p1 => encode.x86_64.encode_xret_loop.body p1)
+    p
+
+/-- [beamc_core::encode::x86_64::encode_xret]:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+def encode.x86_64.encode_xret
+  (p : encode.x86_64.Prog) :
+  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
+  := do
+  let (v, v1, v2, v3, v4) ← encode.x86_64.encode_xret_loop p
+  let i := alloc.vec.Vec.len v
+  let start ← lift (UScalar.cast .U32 i)
+  let xe ←
+    encode.x86_64.X86Emitter.load { buf := v } encode.x86_64.RAX
+      encode.x86_64.R15 beamc_core.abi.CTX_OFF_X_REGS
+  let xe1 ← encode.x86_64.X86Emitter.ret xe
+  let i1 := alloc.vec.Vec.len xe1.buf
+  let i2 ← lift (UScalar.cast .U32 i1)
+  let i3 ← i2 - start
+  ok ((start, i3),
+    {
+      e := xe1,
+      relocs := v1,
+      func_fixups := v2,
+      sym_fixups := v3,
+      prim_fixups := v4
+    })
+
+/-- [beamc_core::encode::x86_64::encode_xentry]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_xentry_loop0.body
+  (n : Std.Usize) (nreg : Std.Usize) (xe : encode.x86_64.X86Emitter)
+  (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    (encode.x86_64.X86Emitter × Std.Usize))
+  := do
+  if i < n
+  then
+    if i < nreg
+    then
+      let i1 ← Array.index_usize encode.X86_ARGS i
+      let i2 ← lift (UScalar.hcast .I32 i)
+      let i3 ← 8#i32 * i2
+      let i4 ← beamc_core.abi.CTX_OFF_X_REGS + i3
+      let xe1 ← encode.x86_64.X86Emitter.load xe i1 encode.x86_64.R15 i4
+      let i5 ← i + 1#usize
+      ok (cont (xe1, i5))
+    else ok (done (xe, i))
+  else ok (done (xe, i))
+
+/-- [beamc_core::encode::x86_64::encode_xentry]: loop 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_xentry_loop0
+  (xe : encode.x86_64.X86Emitter) (n : Std.Usize) (nreg : Std.Usize)
+  (i : Std.Usize) :
+  Result (encode.x86_64.X86Emitter × Std.Usize)
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_xentry_loop0.body n nreg xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_xentry]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_xentry_loop1.body
+  (n : Std.Usize) (nreg : Std.Usize) (xe : encode.x86_64.X86Emitter)
+  (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    encode.x86_64.X86Emitter)
+  := do
+  if i < n
+  then
+    let xe1 ←
+      if i < beamc_core.abi.CTX_X_REG_COUNT
+      then
+        do
+        let i1 ← lift (UScalar.hcast .I32 i)
+        let i2 ← 8#i32 * i1
+        let i3 ← beamc_core.abi.CTX_OFF_X_REGS + i2
+        encode.x86_64.X86Emitter.load xe encode.x86_64.R10 encode.x86_64.R15 i3
+      else
+        do
+        let i1 ← beamc_core.abi.CTX_OFF_X_EXTRA
+        let xe2 ←
+          encode.x86_64.X86Emitter.load xe encode.x86_64.R11 encode.x86_64.R15
+            i1
+        let i2 ← i - beamc_core.abi.CTX_X_REG_COUNT
+        let i3 ← lift (UScalar.hcast .I32 i2)
+        let i4 ← 8#i32 * i3
+        encode.x86_64.X86Emitter.load xe2 encode.x86_64.R10 encode.x86_64.R11
+          i4
+    let j ← i - nreg
+    let xe2 ←
+      if j < beamc_core.abi.CTX_X_REG_COUNT
+      then
+        do
+        let i1 ← lift (UScalar.hcast .I32 j)
+        let i2 ← 8#i32 * i1
+        let i3 ← beamc_core.abi.CTX_OFF_X_REGS + i2
+        encode.x86_64.X86Emitter.store xe1 encode.x86_64.R10 encode.x86_64.R15
+          i3
+      else
+        do
+        let i1 ← beamc_core.abi.CTX_OFF_X_EXTRA
+        let xe3 ←
+          encode.x86_64.X86Emitter.load xe1 encode.x86_64.R11 encode.x86_64.R15
+            i1
+        let i2 ← j - beamc_core.abi.CTX_X_REG_COUNT
+        let i3 ← lift (UScalar.hcast .I32 i2)
+        let i4 ← 8#i32 * i3
+        encode.x86_64.X86Emitter.store xe3 encode.x86_64.R10 encode.x86_64.R11
+          i4
+    let i1 ← i + 1#usize
+    ok (cont (xe2, i1))
+  else ok (done xe)
+
+/-- [beamc_core::encode::x86_64::encode_xentry]: loop 1:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_xentry_loop1
+  (xe : encode.x86_64.X86Emitter) (n : Std.Usize) (nreg : Std.Usize)
+  (i : Std.Usize) :
+  Result encode.x86_64.X86Emitter
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_xentry_loop1.body n nreg xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_xentry]:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+def encode.x86_64.encode_xentry
+  (p : encode.x86_64.Prog) (fi : Std.Usize) (f : mach.PhysMachFunction) :
+  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
+  := do
+  let i := alloc.vec.Vec.len p.e.buf
+  let start ← lift (UScalar.cast .U32 i)
+  let n ← lift (UScalar.cast .Usize f.nparams)
+  let s ← lift (Array.to_slice encode.X86_ARGS)
+  let nreg := Slice.len s
+  let (xe, i1) ← encode.x86_64.encode_xentry_loop0 p.e n nreg 0#usize
+  let xe1 ← encode.x86_64.encode_xentry_loop1 xe n nreg i1
+  let (pos, xe2) ← encode.x86_64.X86Emitter.jmp32 xe1
+  let i2 ← lift (UScalar.cast .U32 pos)
+  let i3 ← lift (UScalar.cast .U32 fi)
+  let v ←
+    alloc.vec.Vec.push p.func_fixups ({ pos := i2, func := i3 } :
+      encode.FuncFixup)
+  let i4 := alloc.vec.Vec.len xe2.buf
+  let i5 ← lift (UScalar.cast .U32 i4)
+  let i6 ← i5 - start
+  ok ((start, i6), { p with e := xe2, func_fixups := v })
+
+/-- [beamc_core::encode::x86_64::R12]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.R12 : Std.U8 := 12#u8
+
+/-- [beamc_core::encode::x86_64::R9]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.R9 : Std.U8 := 9#u8
+
+/-- [beamc_core::encode::x86_64::R8]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.R8 : Std.U8 := 8#u8
+
+/-- [beamc_core::encode::x86_64::RBP]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.RBP : Std.U8 := 5#u8
+
+/-- [beamc_core::encode::x86_64::RBX]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.RBX : Std.U8 := 3#u8
+
+/-- [beamc_core::encode::x86_64::RCX]
+    Source: 'crates/beamc-core/src/encode/x86_64.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def encode.x86_64.RCX : Std.U8 := 1#u8
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop0.body
+  (p : encode.x86_64.Prog) :
+  Result (ControlFlow encode.x86_64.Prog ((alloc.vec.Vec Std.U8) ×
+    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.FuncFixup) ×
+    (alloc.vec.Vec (Std.U32 × mach.SymRef)) × (alloc.vec.Vec
+    encode.prim_table.PrimFixup)))
+  := do
+  let i := alloc.vec.Vec.len p.e.buf
+  let i1 ← i % 16#usize
+  if i1 != 0#usize
+  then
+    let v ← alloc.vec.Vec.push p.e.buf 204#u8
+    ok (cont { p with e := { buf := v } })
+  else
+    ok (done (p.e.buf, p.relocs, p.func_fixups, p.sym_fixups, p.prim_fixups))
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 0:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop0
+  (p : encode.x86_64.Prog) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.Relocation) ×
+    (alloc.vec.Vec encode.FuncFixup) × (alloc.vec.Vec (Std.U32 ×
+    mach.SymRef)) × (alloc.vec.Vec encode.prim_table.PrimFixup))
+  := do
+  loop
+    (fun p1 => encode.x86_64.encode_wrapper_loop0.body p1)
+    p
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop1.body
+  (saved : Array Std.U8 6#usize) (xe : encode.x86_64.X86Emitter)
+  (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    encode.x86_64.X86Emitter)
+  := do
+  let s ← lift (Array.to_slice saved)
+  let i1 := Slice.len s
+  if i < i1
+  then
+    let i2 ← Array.index_usize saved i
+    let xe1 ← encode.x86_64.X86Emitter.push_reg xe i2
+    let i3 ← i + 1#usize
+    ok (cont (xe1, i3))
+  else ok (done xe)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 1:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop1
+  (xe : encode.x86_64.X86Emitter) (saved : Array Std.U8 6#usize)
+  (i : Std.Usize) :
+  Result encode.x86_64.X86Emitter
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop1.body saved xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop2.body
+  (f : mach.PhysMachFunction) (c_args : Array Std.U8 5#usize)
+  (xe : encode.x86_64.X86Emitter) (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    (encode.x86_64.X86Emitter × Std.U32))
+  := do
+  let i1 ← lift (UScalar.cast .Usize f.nparams)
+  if i < i1
+  then
+    let i2 ← Array.index_usize encode.X86_ARGS i
+    let i3 ← Array.index_usize c_args i
+    let xe1 ← encode.x86_64.X86Emitter.mov_rr xe i2 i3
+    let i4 ← i + 1#usize
+    ok (cont (xe1, i4))
+  else ok (done (xe, f.nrets))
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 2:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop2
+  (xe : encode.x86_64.X86Emitter) (f : mach.PhysMachFunction) (i : Std.Usize)
+  (c_args : Array Std.U8 5#usize) :
+  Result (encode.x86_64.X86Emitter × Std.U32)
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop2.body f c_args xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 3:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop3.body
+  (i : Std.U32) (xe : encode.x86_64.X86Emitter) (i1 : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    encode.x86_64.X86Emitter)
+  := do
+  let i2 ← lift (UScalar.cast .Usize i)
+  if i1 < i2
+  then
+    let i3 ← Array.index_usize mach.X86_RETS i1
+    let i4 ← lift (UScalar.hcast .I32 i1)
+    let i5 ← 8#i32 * i4
+    let i6 ← beamc_core.abi.CTX_OFF_X_REGS + i5
+    let xe1 ← encode.x86_64.X86Emitter.store xe i3 encode.x86_64.R15 i6
+    let i7 ← i1 + 1#usize
+    ok (cont (xe1, i7))
+  else ok (done xe)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 3:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop3
+  (xe : encode.x86_64.X86Emitter) (i : Std.U32) (i1 : Std.Usize) :
+  Result encode.x86_64.X86Emitter
+  := do
+  loop
+    (fun (xe1, i2) => encode.x86_64.encode_wrapper_loop3.body i xe1 i2)
+    (xe, i1)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 4:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop_body]
+def encode.x86_64.encode_wrapper_loop4.body
+  (saved : Array Std.U8 6#usize) (xe : encode.x86_64.X86Emitter)
+  (i : Std.Usize) :
+  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
+    encode.x86_64.X86Emitter)
+  := do
+  if i > 0#usize
+  then
+    let i1 ← i - 1#usize
+    let i2 ← Array.index_usize saved i1
+    let xe1 ← encode.x86_64.X86Emitter.pop_reg xe i2
+    ok (cont (xe1, i1))
+  else ok (done xe)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 4:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+@[rust_loop]
+def encode.x86_64.encode_wrapper_loop4
+  (xe : encode.x86_64.X86Emitter) (saved : Array Std.U8 6#usize)
+  (i : Std.Usize) :
+  Result encode.x86_64.X86Emitter
+  := do
+  loop
+    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop4.body saved xe1 i1)
+    (xe, i)
+
+/-- [beamc_core::encode::x86_64::encode_wrapper]:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+def encode.x86_64.encode_wrapper
+  (p : encode.x86_64.Prog) (fi : Std.Usize) (f : mach.PhysMachFunction) :
+  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
+  := do
+  let (v, v1, v2, v3, v4) ← encode.x86_64.encode_wrapper_loop0 p
+  let i := alloc.vec.Vec.len v
+  let start ← lift (UScalar.cast .U32 i)
+  let xe ←
+    encode.x86_64.encode_wrapper_loop1 { buf := v }
+      (Array.make 6#usize [
+        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
+        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
+        ]) 0#usize
+  let xe1 ←
+    encode.x86_64.X86Emitter.alu_ri xe mach.AluOp.Sub encode.x86_64.RSP 8#i32
+  let xe2 ←
+    encode.x86_64.X86Emitter.mov_rr xe1 encode.x86_64.R15 encode.x86_64.RDI
+  let xe3 ←
+    encode.x86_64.X86Emitter.load xe2 encode.x86_64.R14 encode.x86_64.R15
+      encode.CTX_OFF_REDS_LEFT
+  let xe4 ←
+    encode.x86_64.X86Emitter.load xe3 encode.x86_64.R13 encode.x86_64.R15
+      encode.CTX_OFF_HEAP_TOP
+  let (xe5, i1) ←
+    encode.x86_64.encode_wrapper_loop2 xe4 f 0#usize
+      (Array.make 5#usize [
+        encode.x86_64.RSI, encode.x86_64.RDX, encode.x86_64.RCX,
+        encode.x86_64.R8, encode.x86_64.R9
+        ])
+  let (pos, xe6) ← encode.x86_64.X86Emitter.call32 xe5
+  let i2 ← lift (UScalar.cast .U32 pos)
+  let i3 ← lift (UScalar.cast .U32 fi)
+  let v5 ←
+    alloc.vec.Vec.push v2 ({ pos := i2, func := i3 } : encode.FuncFixup)
+  let xe7 ← encode.x86_64.encode_wrapper_loop3 xe6 i1 1#usize
+  let xe8 ←
+    encode.x86_64.X86Emitter.store xe7 encode.x86_64.R14 encode.x86_64.R15
+      encode.CTX_OFF_REDS_LEFT
+  let xe9 ←
+    encode.x86_64.X86Emitter.store xe8 encode.x86_64.R13 encode.x86_64.R15
+      encode.CTX_OFF_HEAP_TOP
+  let xe10 ←
+    encode.x86_64.X86Emitter.alu_ri xe9 mach.AluOp.Add encode.x86_64.RSP 8#i32
+  let s ←
+    lift (Array.to_slice
+      (Array.make 6#usize [
+        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
+        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
+        ]))
+  let i4 := Slice.len s
+  let xe11 ←
+    encode.x86_64.encode_wrapper_loop4 xe10
+      (Array.make 6#usize [
+        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
+        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
+        ]) i4
+  let xe12 ← encode.x86_64.X86Emitter.ret xe11
+  let i5 := alloc.vec.Vec.len xe12.buf
+  let i6 ← lift (UScalar.cast .U32 i5)
+  let i7 ← i6 - start
+  ok ((start, i7),
+    {
+      e := xe12,
+      relocs := v1,
+      func_fixups := v5,
+      sym_fixups := v3,
+      prim_fixups := v4
+    })
+
+/-- [beamc_core::encode::x86_64::expected_entry]:
+    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
+def encode.x86_64.expected_entry
+  (fi : Std.Usize) (f : mach.PhysMachFunction) (kind : Std.U8) :
+  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.FuncFixup))
+  := do
+  let xe ← encode.x86_64.X86Emitter.new
+  if kind = 0#u8
+  then
+    let (_, p) ←
+      encode.x86_64.encode_wrapper
+        {
+          e := xe,
+          relocs := (alloc.vec.Vec.new encode.Relocation),
+          func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
+          sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
+          prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
+        } fi f
+    ok (p.e.buf, p.func_fixups)
+  else
+    if kind = 1#u8
+    then
+      let (_, p) ←
+        encode.x86_64.encode_xentry
+          {
+            e := xe,
+            relocs := (alloc.vec.Vec.new encode.Relocation),
+            func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
+            sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
+            prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
+          } fi f
+      ok (p.e.buf, p.func_fixups)
+    else
+      let (_, p) ←
+        encode.x86_64.encode_xret
+          {
+            e := xe,
+            relocs := (alloc.vec.Vec.new encode.Relocation),
+            func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
+            sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
+            prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
+          }
+      ok (p.e.buf, p.func_fixups)
+
 /-- [beamc_core::encode::verify::meta::layout_ranges]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
@@ -15224,48 +15706,92 @@ def encode.verify.meta.layout_ranges_loop0
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
 def encode.verify.meta.layout_ranges_loop1.body
-  (v : alloc.vec.Vec (Std.Usize × Std.U32 × Std.U32))
-  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (e : Std.Usize) :
-  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
-    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  (v : alloc.vec.Vec mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec encode.CompiledFunc) (is_a64 : Bool)
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (ok1 : Bool) (fi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Bool ×
+    Std.Usize) ((alloc.vec.Vec (Std.U32 × Std.U32)) × Bool))
   := do
-  let i := alloc.vec.Vec.len v
-  if e < i
+  let i := alloc.vec.Vec.len v1
+  if fi < i
   then
-    let (_, i1, i2) ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.Usize ×
-        Std.U32 × Std.U32)) v e
-    let r1 ← alloc.vec.Vec.push r (i1, i2)
-    let e1 ← e + 1#usize
-    ok (cont (r1, e1))
-  else ok (done r)
+    if ok1
+    then
+      let cf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          encode.CompiledFunc) v1 fi
+      let (r1, ok2) ←
+        if cf.xentry != 0#u32
+        then
+          do
+          let len ←
+            if is_a64
+            then
+              do
+              let pmf ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  mach.PhysMachFunction) v fi
+              let (v2, _) ← encode.aarch64.expected_entry fi pmf 1#u8
+              ok (alloc.vec.Vec.len v2)
+            else
+              do
+              let pmf ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  mach.PhysMachFunction) v fi
+              let (v2, _) ← encode.x86_64.expected_entry fi pmf 1#u8
+              ok (alloc.vec.Vec.len v2)
+          let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+          if len > i1
+          then ok (r, false)
+          else
+            let i2 ← lift (UScalar.cast .U32 len)
+            let r2 ← alloc.vec.Vec.push r (cf.xentry, i2)
+            ok (r2, ok1)
+        else ok (r, ok1)
+      let fi1 ← fi + 1#usize
+      ok (cont (r1, ok2, fi1))
+    else ok (done (r, ok1))
+  else ok (done (r, ok1))
 
 /-- [beamc_core::encode::verify::meta::layout_ranges]: loop 1:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop]
 def encode.verify.meta.layout_ranges_loop1
-  (v : alloc.vec.Vec (Std.Usize × Std.U32 × Std.U32))
-  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (e : Std.Usize) :
-  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  (v : alloc.vec.Vec mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec encode.CompiledFunc)
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (is_a64 : Bool) (ok1 : Bool)
+  (fi : Std.Usize) :
+  Result ((alloc.vec.Vec (Std.U32 × Std.U32)) × Bool)
   := do
   loop
-    (fun (r1, e1) => encode.verify.meta.layout_ranges_loop1.body v r1 e1)
-    (r, e)
+    (fun (r1, ok2, fi1) => encode.verify.meta.layout_ranges_loop1.body v v1
+      is_a64 r1 ok2 fi1)
+    (r, ok1, fi)
 
 /-- [beamc_core::encode::verify::meta::layout_ranges]:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 def encode.verify.meta.layout_ranges
-  (out : encode.CompiledProgram) (entries : encode.verify.Entries) :
-  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (entries : encode.verify.Entries) :
+  Result (Option (alloc.vec.Vec (Std.U32 × Std.U32)))
   := do
   let i := alloc.vec.Vec.len out.funcs
-  let i1 := alloc.vec.Vec.len entries.xentries
-  let i2 ← i + i1
-  let i3 ← i2 + 1#usize
-  let r := alloc.vec.Vec.with_capacity (Std.U32 × Std.U32) i3
+  let i1 ← 2#usize * i
+  let i2 ← i1 + 1#usize
+  let r := alloc.vec.Vec.with_capacity (Std.U32 × Std.U32) i2
   let r1 ← encode.verify.meta.layout_ranges_loop0 out.funcs r 0#usize
-  let r2 ← encode.verify.meta.layout_ranges_loop1 entries.xentries r1 0#usize
-  alloc.vec.Vec.push r2 entries.xret
+  let is_a64 ←
+    core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget
+      out.target Target.LinuxX86_64
+  let i3 := alloc.vec.Vec.len out.funcs
+  let i4 := alloc.vec.Vec.len prog.functions
+  let (r2, ok1) ←
+    encode.verify.meta.layout_ranges_loop1 prog.functions out.funcs r1 is_a64
+      (i3 = i4) 0#usize
+  let r3 ← alloc.vec.Vec.push r2 entries.xret
+  if ok1
+  then ok (some r3)
+  else ok none
 
 /-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -17680,14 +18206,18 @@ def encode.verify.meta.check
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let i := alloc.vec.Vec.len out.text
-          let v ← encode.verify.meta.layout_ranges out entries
-          let s5 := alloc.vec.Vec.deref v
-          let b1 ← encode.verify.meta.ranges_disjoint i s5
-          if b1
+          let o ← encode.verify.meta.layout_ranges prog out entries
+          let disjoint ←
+            match o with
+            | none => ok false
+            | some r2 =>
+              let i := alloc.vec.Vec.len out.text
+              let s5 := alloc.vec.Vec.deref r2
+              encode.verify.meta.ranges_disjoint i s5
+          if disjoint
           then
-            let (i1, _) := entries.xret
-            if i1 = 0#u32
+            let (i, _) := entries.xret
+            if i = 0#u32
             then
               let ce ←
                 encode.verify.verr (toStr
@@ -27429,488 +27959,6 @@ def encode.verify.find_symbol
   Result (Option Std.Usize)
   := do
   encode.verify.find_symbol_loop out «name» none 0#usize
-
-/-- [beamc_core::encode::x86_64::encode_xret]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_xret_loop.body
-  (p : encode.x86_64.Prog) :
-  Result (ControlFlow encode.x86_64.Prog ((alloc.vec.Vec Std.U8) ×
-    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.FuncFixup) ×
-    (alloc.vec.Vec (Std.U32 × mach.SymRef)) × (alloc.vec.Vec
-    encode.prim_table.PrimFixup)))
-  := do
-  let i := alloc.vec.Vec.len p.e.buf
-  let i1 ← i % 16#usize
-  if i1 != 0#usize
-  then
-    let v ← alloc.vec.Vec.push p.e.buf 204#u8
-    ok (cont { p with e := { buf := v } })
-  else
-    ok (done (p.e.buf, p.relocs, p.func_fixups, p.sym_fixups, p.prim_fixups))
-
-/-- [beamc_core::encode::x86_64::encode_xret]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_xret_loop
-  (p : encode.x86_64.Prog) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.Relocation) ×
-    (alloc.vec.Vec encode.FuncFixup) × (alloc.vec.Vec (Std.U32 ×
-    mach.SymRef)) × (alloc.vec.Vec encode.prim_table.PrimFixup))
-  := do
-  loop
-    (fun p1 => encode.x86_64.encode_xret_loop.body p1)
-    p
-
-/-- [beamc_core::encode::x86_64::encode_xret]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-def encode.x86_64.encode_xret
-  (p : encode.x86_64.Prog) :
-  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
-  := do
-  let (v, v1, v2, v3, v4) ← encode.x86_64.encode_xret_loop p
-  let i := alloc.vec.Vec.len v
-  let start ← lift (UScalar.cast .U32 i)
-  let xe ←
-    encode.x86_64.X86Emitter.load { buf := v } encode.x86_64.RAX
-      encode.x86_64.R15 beamc_core.abi.CTX_OFF_X_REGS
-  let xe1 ← encode.x86_64.X86Emitter.ret xe
-  let i1 := alloc.vec.Vec.len xe1.buf
-  let i2 ← lift (UScalar.cast .U32 i1)
-  let i3 ← i2 - start
-  ok ((start, i3),
-    {
-      e := xe1,
-      relocs := v1,
-      func_fixups := v2,
-      sym_fixups := v3,
-      prim_fixups := v4
-    })
-
-/-- [beamc_core::encode::x86_64::encode_xentry]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_xentry_loop0.body
-  (n : Std.Usize) (nreg : Std.Usize) (xe : encode.x86_64.X86Emitter)
-  (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    (encode.x86_64.X86Emitter × Std.Usize))
-  := do
-  if i < n
-  then
-    if i < nreg
-    then
-      let i1 ← Array.index_usize encode.X86_ARGS i
-      let i2 ← lift (UScalar.hcast .I32 i)
-      let i3 ← 8#i32 * i2
-      let i4 ← beamc_core.abi.CTX_OFF_X_REGS + i3
-      let xe1 ← encode.x86_64.X86Emitter.load xe i1 encode.x86_64.R15 i4
-      let i5 ← i + 1#usize
-      ok (cont (xe1, i5))
-    else ok (done (xe, i))
-  else ok (done (xe, i))
-
-/-- [beamc_core::encode::x86_64::encode_xentry]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_xentry_loop0
-  (xe : encode.x86_64.X86Emitter) (n : Std.Usize) (nreg : Std.Usize)
-  (i : Std.Usize) :
-  Result (encode.x86_64.X86Emitter × Std.Usize)
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_xentry_loop0.body n nreg xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_xentry]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_xentry_loop1.body
-  (n : Std.Usize) (nreg : Std.Usize) (xe : encode.x86_64.X86Emitter)
-  (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    encode.x86_64.X86Emitter)
-  := do
-  if i < n
-  then
-    let xe1 ←
-      if i < beamc_core.abi.CTX_X_REG_COUNT
-      then
-        do
-        let i1 ← lift (UScalar.hcast .I32 i)
-        let i2 ← 8#i32 * i1
-        let i3 ← beamc_core.abi.CTX_OFF_X_REGS + i2
-        encode.x86_64.X86Emitter.load xe encode.x86_64.R10 encode.x86_64.R15 i3
-      else
-        do
-        let i1 ← beamc_core.abi.CTX_OFF_X_EXTRA
-        let xe2 ←
-          encode.x86_64.X86Emitter.load xe encode.x86_64.R11 encode.x86_64.R15
-            i1
-        let i2 ← i - beamc_core.abi.CTX_X_REG_COUNT
-        let i3 ← lift (UScalar.hcast .I32 i2)
-        let i4 ← 8#i32 * i3
-        encode.x86_64.X86Emitter.load xe2 encode.x86_64.R10 encode.x86_64.R11
-          i4
-    let j ← i - nreg
-    let xe2 ←
-      if j < beamc_core.abi.CTX_X_REG_COUNT
-      then
-        do
-        let i1 ← lift (UScalar.hcast .I32 j)
-        let i2 ← 8#i32 * i1
-        let i3 ← beamc_core.abi.CTX_OFF_X_REGS + i2
-        encode.x86_64.X86Emitter.store xe1 encode.x86_64.R10 encode.x86_64.R15
-          i3
-      else
-        do
-        let i1 ← beamc_core.abi.CTX_OFF_X_EXTRA
-        let xe3 ←
-          encode.x86_64.X86Emitter.load xe1 encode.x86_64.R11 encode.x86_64.R15
-            i1
-        let i2 ← j - beamc_core.abi.CTX_X_REG_COUNT
-        let i3 ← lift (UScalar.hcast .I32 i2)
-        let i4 ← 8#i32 * i3
-        encode.x86_64.X86Emitter.store xe3 encode.x86_64.R10 encode.x86_64.R11
-          i4
-    let i1 ← i + 1#usize
-    ok (cont (xe2, i1))
-  else ok (done xe)
-
-/-- [beamc_core::encode::x86_64::encode_xentry]: loop 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_xentry_loop1
-  (xe : encode.x86_64.X86Emitter) (n : Std.Usize) (nreg : Std.Usize)
-  (i : Std.Usize) :
-  Result encode.x86_64.X86Emitter
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_xentry_loop1.body n nreg xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_xentry]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-def encode.x86_64.encode_xentry
-  (p : encode.x86_64.Prog) (fi : Std.Usize) (f : mach.PhysMachFunction) :
-  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
-  := do
-  let i := alloc.vec.Vec.len p.e.buf
-  let start ← lift (UScalar.cast .U32 i)
-  let n ← lift (UScalar.cast .Usize f.nparams)
-  let s ← lift (Array.to_slice encode.X86_ARGS)
-  let nreg := Slice.len s
-  let (xe, i1) ← encode.x86_64.encode_xentry_loop0 p.e n nreg 0#usize
-  let xe1 ← encode.x86_64.encode_xentry_loop1 xe n nreg i1
-  let (pos, xe2) ← encode.x86_64.X86Emitter.jmp32 xe1
-  let i2 ← lift (UScalar.cast .U32 pos)
-  let i3 ← lift (UScalar.cast .U32 fi)
-  let v ←
-    alloc.vec.Vec.push p.func_fixups ({ pos := i2, func := i3 } :
-      encode.FuncFixup)
-  let i4 := alloc.vec.Vec.len xe2.buf
-  let i5 ← lift (UScalar.cast .U32 i4)
-  let i6 ← i5 - start
-  ok ((start, i6), { p with e := xe2, func_fixups := v })
-
-/-- [beamc_core::encode::x86_64::R12]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.R12 : Std.U8 := 12#u8
-
-/-- [beamc_core::encode::x86_64::R9]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.R9 : Std.U8 := 9#u8
-
-/-- [beamc_core::encode::x86_64::R8]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.R8 : Std.U8 := 8#u8
-
-/-- [beamc_core::encode::x86_64::RBP]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.RBP : Std.U8 := 5#u8
-
-/-- [beamc_core::encode::x86_64::RBX]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.RBX : Std.U8 := 3#u8
-
-/-- [beamc_core::encode::x86_64::RCX]
-    Source: 'crates/beamc-core/src/encode/x86_64.rs'
-    Visibility: public -/
-@[global_simps, irreducible] def encode.x86_64.RCX : Std.U8 := 1#u8
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop0.body
-  (p : encode.x86_64.Prog) :
-  Result (ControlFlow encode.x86_64.Prog ((alloc.vec.Vec Std.U8) ×
-    (alloc.vec.Vec encode.Relocation) × (alloc.vec.Vec encode.FuncFixup) ×
-    (alloc.vec.Vec (Std.U32 × mach.SymRef)) × (alloc.vec.Vec
-    encode.prim_table.PrimFixup)))
-  := do
-  let i := alloc.vec.Vec.len p.e.buf
-  let i1 ← i % 16#usize
-  if i1 != 0#usize
-  then
-    let v ← alloc.vec.Vec.push p.e.buf 204#u8
-    ok (cont { p with e := { buf := v } })
-  else
-    ok (done (p.e.buf, p.relocs, p.func_fixups, p.sym_fixups, p.prim_fixups))
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 0:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop0
-  (p : encode.x86_64.Prog) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.Relocation) ×
-    (alloc.vec.Vec encode.FuncFixup) × (alloc.vec.Vec (Std.U32 ×
-    mach.SymRef)) × (alloc.vec.Vec encode.prim_table.PrimFixup))
-  := do
-  loop
-    (fun p1 => encode.x86_64.encode_wrapper_loop0.body p1)
-    p
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop1.body
-  (saved : Array Std.U8 6#usize) (xe : encode.x86_64.X86Emitter)
-  (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    encode.x86_64.X86Emitter)
-  := do
-  let s ← lift (Array.to_slice saved)
-  let i1 := Slice.len s
-  if i < i1
-  then
-    let i2 ← Array.index_usize saved i
-    let xe1 ← encode.x86_64.X86Emitter.push_reg xe i2
-    let i3 ← i + 1#usize
-    ok (cont (xe1, i3))
-  else ok (done xe)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 1:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop1
-  (xe : encode.x86_64.X86Emitter) (saved : Array Std.U8 6#usize)
-  (i : Std.Usize) :
-  Result encode.x86_64.X86Emitter
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop1.body saved xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 2:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop2.body
-  (f : mach.PhysMachFunction) (c_args : Array Std.U8 5#usize)
-  (xe : encode.x86_64.X86Emitter) (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    (encode.x86_64.X86Emitter × Std.U32))
-  := do
-  let i1 ← lift (UScalar.cast .Usize f.nparams)
-  if i < i1
-  then
-    let i2 ← Array.index_usize encode.X86_ARGS i
-    let i3 ← Array.index_usize c_args i
-    let xe1 ← encode.x86_64.X86Emitter.mov_rr xe i2 i3
-    let i4 ← i + 1#usize
-    ok (cont (xe1, i4))
-  else ok (done (xe, f.nrets))
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 2:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop2
-  (xe : encode.x86_64.X86Emitter) (f : mach.PhysMachFunction) (i : Std.Usize)
-  (c_args : Array Std.U8 5#usize) :
-  Result (encode.x86_64.X86Emitter × Std.U32)
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop2.body f c_args xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 3:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop3.body
-  (i : Std.U32) (xe : encode.x86_64.X86Emitter) (i1 : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    encode.x86_64.X86Emitter)
-  := do
-  let i2 ← lift (UScalar.cast .Usize i)
-  if i1 < i2
-  then
-    let i3 ← Array.index_usize mach.X86_RETS i1
-    let i4 ← lift (UScalar.hcast .I32 i1)
-    let i5 ← 8#i32 * i4
-    let i6 ← beamc_core.abi.CTX_OFF_X_REGS + i5
-    let xe1 ← encode.x86_64.X86Emitter.store xe i3 encode.x86_64.R15 i6
-    let i7 ← i1 + 1#usize
-    ok (cont (xe1, i7))
-  else ok (done xe)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 3:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop3
-  (xe : encode.x86_64.X86Emitter) (i : Std.U32) (i1 : Std.Usize) :
-  Result encode.x86_64.X86Emitter
-  := do
-  loop
-    (fun (xe1, i2) => encode.x86_64.encode_wrapper_loop3.body i xe1 i2)
-    (xe, i1)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop body 4:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop_body]
-def encode.x86_64.encode_wrapper_loop4.body
-  (saved : Array Std.U8 6#usize) (xe : encode.x86_64.X86Emitter)
-  (i : Std.Usize) :
-  Result (ControlFlow (encode.x86_64.X86Emitter × Std.Usize)
-    encode.x86_64.X86Emitter)
-  := do
-  if i > 0#usize
-  then
-    let i1 ← i - 1#usize
-    let i2 ← Array.index_usize saved i1
-    let xe1 ← encode.x86_64.X86Emitter.pop_reg xe i2
-    ok (cont (xe1, i1))
-  else ok (done xe)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]: loop 4:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-@[rust_loop]
-def encode.x86_64.encode_wrapper_loop4
-  (xe : encode.x86_64.X86Emitter) (saved : Array Std.U8 6#usize)
-  (i : Std.Usize) :
-  Result encode.x86_64.X86Emitter
-  := do
-  loop
-    (fun (xe1, i1) => encode.x86_64.encode_wrapper_loop4.body saved xe1 i1)
-    (xe, i)
-
-/-- [beamc_core::encode::x86_64::encode_wrapper]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-def encode.x86_64.encode_wrapper
-  (p : encode.x86_64.Prog) (fi : Std.Usize) (f : mach.PhysMachFunction) :
-  Result ((Std.U32 × Std.U32) × encode.x86_64.Prog)
-  := do
-  let (v, v1, v2, v3, v4) ← encode.x86_64.encode_wrapper_loop0 p
-  let i := alloc.vec.Vec.len v
-  let start ← lift (UScalar.cast .U32 i)
-  let xe ←
-    encode.x86_64.encode_wrapper_loop1 { buf := v }
-      (Array.make 6#usize [
-        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
-        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
-        ]) 0#usize
-  let xe1 ←
-    encode.x86_64.X86Emitter.alu_ri xe mach.AluOp.Sub encode.x86_64.RSP 8#i32
-  let xe2 ←
-    encode.x86_64.X86Emitter.mov_rr xe1 encode.x86_64.R15 encode.x86_64.RDI
-  let xe3 ←
-    encode.x86_64.X86Emitter.load xe2 encode.x86_64.R14 encode.x86_64.R15
-      encode.CTX_OFF_REDS_LEFT
-  let xe4 ←
-    encode.x86_64.X86Emitter.load xe3 encode.x86_64.R13 encode.x86_64.R15
-      encode.CTX_OFF_HEAP_TOP
-  let (xe5, i1) ←
-    encode.x86_64.encode_wrapper_loop2 xe4 f 0#usize
-      (Array.make 5#usize [
-        encode.x86_64.RSI, encode.x86_64.RDX, encode.x86_64.RCX,
-        encode.x86_64.R8, encode.x86_64.R9
-        ])
-  let (pos, xe6) ← encode.x86_64.X86Emitter.call32 xe5
-  let i2 ← lift (UScalar.cast .U32 pos)
-  let i3 ← lift (UScalar.cast .U32 fi)
-  let v5 ←
-    alloc.vec.Vec.push v2 ({ pos := i2, func := i3 } : encode.FuncFixup)
-  let xe7 ← encode.x86_64.encode_wrapper_loop3 xe6 i1 1#usize
-  let xe8 ←
-    encode.x86_64.X86Emitter.store xe7 encode.x86_64.R14 encode.x86_64.R15
-      encode.CTX_OFF_REDS_LEFT
-  let xe9 ←
-    encode.x86_64.X86Emitter.store xe8 encode.x86_64.R13 encode.x86_64.R15
-      encode.CTX_OFF_HEAP_TOP
-  let xe10 ←
-    encode.x86_64.X86Emitter.alu_ri xe9 mach.AluOp.Add encode.x86_64.RSP 8#i32
-  let s ←
-    lift (Array.to_slice
-      (Array.make 6#usize [
-        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
-        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
-        ]))
-  let i4 := Slice.len s
-  let xe11 ←
-    encode.x86_64.encode_wrapper_loop4 xe10
-      (Array.make 6#usize [
-        encode.x86_64.RBX, encode.x86_64.RBP, encode.x86_64.R12,
-        encode.x86_64.R13, encode.x86_64.R14, encode.x86_64.R15
-        ]) i4
-  let xe12 ← encode.x86_64.X86Emitter.ret xe11
-  let i5 := alloc.vec.Vec.len xe12.buf
-  let i6 ← lift (UScalar.cast .U32 i5)
-  let i7 ← i6 - start
-  ok ((start, i7),
-    {
-      e := xe12,
-      relocs := v1,
-      func_fixups := v5,
-      sym_fixups := v3,
-      prim_fixups := v4
-    })
-
-/-- [beamc_core::encode::x86_64::expected_entry]:
-    Source: 'crates/beamc-core/src/encode/x86_64.rs' -/
-def encode.x86_64.expected_entry
-  (fi : Std.Usize) (f : mach.PhysMachFunction) (kind : Std.U8) :
-  Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec encode.FuncFixup))
-  := do
-  let xe ← encode.x86_64.X86Emitter.new
-  if kind = 0#u8
-  then
-    let (_, p) ←
-      encode.x86_64.encode_wrapper
-        {
-          e := xe,
-          relocs := (alloc.vec.Vec.new encode.Relocation),
-          func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
-          sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
-          prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
-        } fi f
-    ok (p.e.buf, p.func_fixups)
-  else
-    if kind = 1#u8
-    then
-      let (_, p) ←
-        encode.x86_64.encode_xentry
-          {
-            e := xe,
-            relocs := (alloc.vec.Vec.new encode.Relocation),
-            func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
-            sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
-            prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
-          } fi f
-      ok (p.e.buf, p.func_fixups)
-    else
-      let (_, p) ←
-        encode.x86_64.encode_xret
-          {
-            e := xe,
-            relocs := (alloc.vec.Vec.new encode.Relocation),
-            func_fixups := (alloc.vec.Vec.new encode.FuncFixup),
-            sym_fixups := (alloc.vec.Vec.new (Std.U32 × mach.SymRef)),
-            prim_fixups := (alloc.vec.Vec.new encode.prim_table.PrimFixup)
-          }
-      ok (p.e.buf, p.func_fixups)
 
 /-- [beamc_core::encode::verify::in_fixup]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/

@@ -47,7 +47,7 @@ accepted. -/
 theorem meta_check_parts (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram)
     (a : Slice Std.U32) (b : Slice Std.Usize) (e : BeamcCore.Verify.encode.verify.Entries)
     (h : BeamcCore.Verify.encode.verify.meta.check prog out a b e = ok (.Ok ())) :
-    (∃ v, BeamcCore.Verify.encode.verify.meta.layout_ranges out e = ok v ∧
+    (∃ v, BeamcCore.Verify.encode.verify.meta.layout_ranges prog out e = ok (some v) ∧
       BeamcCore.Verify.encode.verify.meta.ranges_disjoint (alloc.vec.Vec.len out.text)
         (alloc.vec.Vec.deref v) = ok true ∧ e.xret.1 ≠ 0#u32) ∧
     BeamcCore.Verify.encode.verify.meta.check_atoms prog out = ok (.Ok ()) := by
@@ -67,7 +67,21 @@ theorem meta_check_parts (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.e
       cases Result.ok_injective h
     qok h2 v2
     try dsimp only at h
-    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨o, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o with
+    | none =>
+      exfalso
+      dsimp only at h
+      first
+        | (simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           cases Result.ok_injective h)
+        | (obtain ⟨bd, hbd, h⟩ := (bind_eq_ok _ _ _).mp h
+           cases Result.ok_injective hbd
+           obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+           cases Result.ok_injective h)
+    | some v =>
+    dsimp only at h
     obtain ⟨bd, hbd, h⟩ := (bind_eq_ok _ _ _).mp h
     cases bd
     · exfalso
