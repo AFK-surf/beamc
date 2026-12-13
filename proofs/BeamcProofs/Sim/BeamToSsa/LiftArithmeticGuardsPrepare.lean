@@ -96,7 +96,25 @@ private theorem mul_is_otp_bif :
 
 end
 
-attribute [local cbv_opaque] ssa.bifs.is_otp_bif_loop
+private theorem add_resolves :
+    ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "+") 2#u32 = ok true := by
+  unfold ssa.bifs.resolves_to_bif
+  rw [ssa.bifs.is_otp_bif, add_is_otp_bif, bind_ok]
+  rfl
+
+private theorem sub_resolves :
+    ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "-") 2#u32 = ok true := by
+  unfold ssa.bifs.resolves_to_bif
+  rw [ssa.bifs.is_otp_bif, sub_is_otp_bif, bind_ok]
+  rfl
+
+private theorem mul_resolves :
+    ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "*") 2#u32 = ok true := by
+  unfold ssa.bifs.resolves_to_bif
+  rw [ssa.bifs.is_otp_bif, mul_is_otp_bif, bind_ok]
+  rfl
+
+attribute [local cbv_opaque] ssa.bifs.is_otp_bif_loop ssa.bifs.resolves_to_bif
 private theorem seeded : seed_atom_names ⟨alloc.vec.Vec.new String⟩ = ok (extraAppearances, seedCollector) := by
   rcases System.Platform.numBits_eq with bits | bits
   · have equation := (LiftFixtureAtoms.seeded32 bits).2
@@ -135,9 +153,8 @@ private theorem resolvedAdd (keys deferred : Slice (U64 × U32)) :
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
-    with_unfolding_all change Std.bind (ssa.bifs.is_otp_bif_loop (toStr "erlang") (toStr "+")
-      2#u32 0#usize ssa.bifs.BIF_COUNT) _ = _
-    rw [add_is_otp_bif, bind_ok]
+    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "+") (2#u32)) _ = _
+    rw [add_resolves, bind_ok]
     rfl
 
 private theorem resolvedSub (keys deferred : Slice (U64 × U32)) :
@@ -145,9 +162,8 @@ private theorem resolvedSub (keys deferred : Slice (U64 × U32)) :
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
-    with_unfolding_all change Std.bind (ssa.bifs.is_otp_bif_loop (toStr "erlang") (toStr "-")
-      2#u32 0#usize ssa.bifs.BIF_COUNT) _ = _
-    rw [sub_is_otp_bif, bind_ok]
+    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "-") (2#u32)) _ = _
+    rw [sub_resolves, bind_ok]
     rfl
 
 private theorem resolvedMul (keys deferred : Slice (U64 × U32)) :
@@ -155,9 +171,8 @@ private theorem resolvedMul (keys deferred : Slice (U64 × U32)) :
   rcases System.Platform.numBits_eq with bits | bits
   all_goals
     conv_lhs => cbv
-    with_unfolding_all change Std.bind (ssa.bifs.is_otp_bif_loop (toStr "erlang") (toStr "*")
-      2#u32 0#usize ssa.bifs.BIF_COUNT) _ = _
-    rw [mul_is_otp_bif, bind_ok]
+    with_unfolding_all change Std.bind (ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "*") (2#u32)) _ = _
+    rw [mul_resolves, bind_ok]
     rfl
 
 attribute [local cbv_opaque] resolve_import
