@@ -32,6 +32,7 @@ import BeamcProofs.Top.ImageFuns
 import BeamcProofs.Top.EntriesRun
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 import BeamcProofs.Top.DecodeProj
+import BeamcProofs.Top.LiftHopF0Wired
 
 namespace BeamcProofs.Top.General
 
@@ -145,20 +146,26 @@ theorem CertifiedRun.funs_empty {prod : Production} {raw : List (Slice Std.U8)} 
 /-- `LIFT-HOP` in Front C's G0 shape (`Top/LiftHopGeneric.lean`, `liftHop_of_all`): for every
 certified run and every linked lifter output, from the lifter's initial state of a valid exported
 call to the canonical source start, under `SourceBoot` only (no native model). As in G0, the
-linkage is the run's own (`RealOutput st.core link rawMods names`, given by `Stmt.realLift`) and
-the runtime's well-known atoms agree with its names (`RuntimeAtomsAgree`, the headline's
-`InternedAtomsAgree`): for an arbitrary `link` or runtime the statement is false. -/
+linkage is the run's own: named by the run's atom table, the run's modules in the fragment under it
+and the canonical source projected from the run's plan (`Stmt.realLift`'s premises; the proof
+builds the run's `RealLift`, `realLiftOfRun`); the runtime's well-known atoms agree with its names
+(`RuntimeAtomsAgree`, the headline's `InternedAtomsAgree`) and its builtins cover the BIF-first
+table (`OtpBifTable`, `R-RT-BIFTABLE`, the headline's `LoadsImage.bifTable`): for an arbitrary
+`link` or runtime the statement is false. -/
 def Stmt.liftHop : Prop :=
   ∀ (W : Type) (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
     CertifiedRun prod raw target witness st img →
     ∀ (runtime : Runtime W) (link : Frontend.Linkage) (lifted : LiftSsaExt.Program),
       LiftSsaExt.program st.core (linkExternal link) = some lifted →
+      link.names = st.core.atom_table.val →
+      (∀ i m, st.beam.modules.val[i]? = some m →
+        Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)) →
       ∀ plan rawMods names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
         LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
           some (rawMods, names) →
-        LiftHopGeneric.RealOutput st.core link rawMods names →
         RuntimeAtomsAgree link.names runtime →
+        LiftVisibleExports.OtpBifTable link (alloc.vec.Vec.deref st.core.atom_table) →
         ∀ (call : ExportedCall) (process : Process W) s start,
           call.entry (LiftVertical.project lifted) = some s →
           SourceBoot (LiftSourceNames.canonicalModules names rawMods) call process start →
@@ -424,14 +431,6 @@ structure GeneralObligations : Prop where
   bootExported : Stmt.bootExported
   /-- `BOOT-ENTRY` (E1 with E: the encoder's export table is complete). -/
   exportsEntered : Stmt.exportsEntered
-  /-- `LIFT-LINK` (D, C3). -/
-  liftLinks : Stmt.liftLinks
-  /-- `OPT-IN-LINK` (D, Front C: `CoreToFullSsa` coverage D1). -/
-  inputLinks : Stmt.inputLinks
-  /-- `LIFT-PROJECT` (D, Front C, L1). -/
-  liftProject : Stmt.liftProject
-  /-- `LIFT-HOP` (D, Front C, G0 `liftHop_of_all`). -/
-  liftHop : Stmt.liftHop
   /-- The `[G]` group of `BackendParts` (B: `selectionRoots`, `frameReturns`; E: `encodedRows`,
   `encodedOps` **SHAPE**, `redsSites` **SHAPE**; A: `collectorReads`). -/
   backendParts : Stmt.backendParts
@@ -505,25 +504,6 @@ theorem exportsEntered_general (G : GeneralObligations) (run : CertifiedRun prod
         ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry :=
   G.exportsEntered World isa model prod raw target witness st img obj run agrees
 
-/-- `LIFT-LINK` (D, C3). -/
-theorem liftLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) :
-    ∃ lifted, LiftSsaExt.program st.core (linkExternal model.link) = some lifted :=
-  G.liftLinks World isa model prod raw target witness st img run
-
-/-- `OPT-IN-LINK` (D, Front C: `CoreToFullSsa` coverage D1). -/
-theorem inputLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) :
-    ∃ input, CoreToFullSsa.programExt st.core (linkExternal model.link) = some input :=
-  G.inputLinks World isa model prod raw target witness st img run
-
-/-- `LIFT-PROJECT` (D, Front C, L1; proved inside `CoreToFullSsa.program`'s domain:
-`liftProject_of_program`). -/
-theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
-    (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
-    (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
-    LiftVertical.project lifted = input :=
-  G.liftProject World isa model prod raw target witness st img run linked full
-
 /-- `OPT-ENTRY` (A loader model + D lifter entries), with the linked entry state of each booted
 call ([W] `linkedStart`): a booted call is a valid exported call of the lifter output, linked at its
 initial state. -/
@@ -560,36 +540,163 @@ private theorem decoded_member {rs : List (Slice Std.U8)} {ms : List beamc_core.
       exact ⟨_, decoded, ok, rfl⟩
     · exact ih m later
 
+/-- The run's own `RealLift` (`LIFT-REAL-NONEMPTY`, narrow build): its fields are the run's
+(`CompileSpec.decoded` / `lifted`, the fragment premise, the projection); `tailSites` is empty:
+`TailSitesExact` constrains only `call_fun` / `call_fun2` sites (C3 ruling 12-13) and the narrow
+build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not in `F0Opcodes`). Widening the
+narrow build past `call_fun` replaces `fun _ => false` with the lifter's decision. -/
+noncomputable def realLiftOfRun {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) (link : Frontend.Linkage)
+    (linkNames : link.names = st.core.atom_table.val)
+    (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
+    (plan : BeamcCore.Lift.ssa.program.LiftPlan) (rawMods : LiftGuard.SourceProgram)
+    (nms : LiftSourceNames.ModuleNames)
+    (prep : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
+    (projected : LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
+      some (rawMods, nms)) : LiftHopGeneric.RealLift st.core :=
+  have spec := (Classical.choose_spec (Classical.choose_spec (Classical.choose_spec run))).1
+  { link := link, beam := st.beam, plan := plan, raw := rawMods, names := nms
+    decoded := by
+      intro m mem
+      have mem' : m ∈ st.modules := by rw [← spec.program]; exact mem
+      exact decoded_member spec.decoded m mem'
+    lifts := spec.lifted, prepares := prep, inFragment := inFragment
+    projects := projected, linkNames := linkNames, tailSites := fun _ => false
+    tailExact := by
+      intro inst hprog f lifted context block index state n lo hi pc _ _ callFun
+      exfalso
+      obtain ⟨ins, at_, op⟩ := callFun
+      obtain ⟨_, _, _, _, hm, _⟩ := lifted.origin _ hprog
+      have mmem : lifted.input.m ∈ st.beam.modules.val := List.mem_of_getElem? hm
+      have insMem : ins ∈ lifted.input.m.code.val := List.mem_of_getElem? at_
+      have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).1
+      rcases op with e | e <;> rw [e] at h <;> revert h <;> decide }
+
+/-- `realLiftOfRun`'s beam program is the run's. -/
+theorem realLiftOfRun_beam {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) (link : Frontend.Linkage) linkNames inFragment
+    plan rawMods nms prep projected :
+    (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected).beam = st.beam := rfl
+
 /-- **`LIFT-REAL-NONEMPTY` for every certified run** (narrow build): the run's lifter output is a
-`RealLift`. Its fields are the run's (`CompileSpec.decoded` / `lifted`, the fragment premise, the
-projection); `tailSites` is empty: `TailSitesExact` constrains only `call_fun` / `call_fun2` sites
-(C3 ruling 12-13) and the narrow build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not
-in `F0Opcodes`). Widening the narrow build past `call_fun` replaces `fun _ => false` with the
-lifter's decision. -/
+`RealLift`, `realLiftOfRun`. -/
 theorem realLift_all : Stmt.realLift := by
   intro prod raw target witness st img run link linkNames inFragment plan rawMods nms prep projected
-  obtain ⟨_, _, _, spec, _, _⟩ := run
-  refine ⟨
-    { link := link, beam := st.beam, plan := plan, raw := rawMods, names := nms
-      decoded := ?_, lifts := spec.lifted, prepares := prep, inFragment := inFragment
-      projects := projected, linkNames := linkNames, tailSites := fun _ => false
-      tailExact := ?_ }, rfl, rfl, rfl⟩
-  · intro m mem
-    have mem' : m ∈ st.modules := by rw [← spec.program]; exact mem
-    exact decoded_member spec.decoded m mem'
-  · intro inst hprog f lifted context block index state n lo hi pc _ _ callFun
-    exfalso
-    obtain ⟨ins, at_, op⟩ := callFun
-    obtain ⟨_, _, _, _, hm, _⟩ := lifted.origin _ hprog
-    have mmem : lifted.input.m ∈ st.beam.modules.val := List.mem_of_getElem? hm
-    have insMem : ins ∈ lifted.input.m.code.val := List.mem_of_getElem? at_
-    have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).1
-    rcases op with e | e <;> rw [e] at h <;> revert h <;> decide
+  exact ⟨realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected, rfl, rfl, rfl⟩
 
-/-- The obligation field `liftHop` from `Stmt.liftHop`: `entries` fixes `linkedStart` at the
-lifter's initial state, and `liftProject` identifies the lifted program with `input`. -/
+/-- `REFERENCE-F0` at a certified run, under any external table: the lifter's output is in
+`CoreToFullSsa.program`'s domain. `referenceF0`'s argument reads only the run's beam program, plan
+and lift, never the linkage; the narrow check gives its three inputs (`NarrowFacts`). -/
+theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    (run : CertifiedRun prod raw target witness st img) (external : Exports) :
+    ∃ std, CoreToFullSsa.program st.core external = some std := by
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  have narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core true = ok (.Ok ()) := by
+    have h := spec.narrow
+    rw [certified_certifiedMode] at h
+    exact h
+  obtain ⟨plan, prepared, -⟩ := LiftProgram.lift_program_tables spec.lifted
+  have shapes : ∀ (fid : Nat) info m, plan.ctx.funcs.val[fid]? = some info →
+      st.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
+    obtain ⟨modules, _, few, ranges⟩ := Narrow.check_narrow_ok narrow
+    exact LiftFuncRows.f0Function_of_ranges prepared
+      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem))
+      (fun m mem => (ranges m mem).1) few
+  have noDirect := fun f fMem b bMem => (NarrowFacts.tailBif_of_narrow narrow f fMem b bMem).1
+  have typed := NarrowFacts.constTyped_of_narrow narrow
+  apply CoreToFullSsa.program_some
+  intro f member
+  obtain ⟨i, atI⟩ := List.getElem?_of_mem member
+  obtain ⟨plan', prepared', -, lifted, -⟩ := LiftProgram.lift_program_tables spec.lifted
+  obtain rfl : plan' = plan := by
+    have h := prepared'.symm.trans prepared
+    exact Std.core.result.Result.Ok.inj (Result.ok_injective h)
+  have iLt : i < st.core.functions.val.length := (List.getElem?_eq_some_iff.mp atI).1
+  obtain ⟨index, indexVal⟩ : ∃ index : Usize, index.val = i :=
+    ⟨⟨BitVec.ofNat _ i⟩, by
+      simp only [UScalar.val]; rw [BitVec.toNat_ofNat]
+      exact Nat.mod_eq_of_lt (by have := st.core.functions.property; scalar_tac)⟩
+  obtain ⟨_, _, run', verified⟩ :=
+    (LiftProgram.lift_program_functions_rows lifted).2 index f (by rw [indexVal]; exact atI)
+  have shape : ∀ info m, plan'.ctx.funcs.val[(UScalar.cast .U32 index : U32).val]? = some info →
+      st.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
+    intro info m atInfo atModule
+    exact shapes _ info m atInfo atModule
+  have rows := LiftF0Rows.lift_function_f0 shape run'
+  exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
+    (noDirect f member) (typed f member)
+
+/-- **`LIFT-LINK` for every certified run** (narrow build): the lifter takes its reference rows
+(`reference_of_run`, `LiftSsaExt.program_reference`), under any linkage. -/
+theorem liftLinks_all : Stmt.liftLinks := by
+  intro World isa model prod raw target witness st img run
+  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal model.link)
+  exact ⟨_, LiftSsaExt.program_reference accepted⟩
+
+/-- **`OPT-IN-LINK` for every certified run** (narrow build): `programExt` agrees with the
+reference translation on its domain (`programExt_of_program`). -/
+theorem inputLinks_all : Stmt.inputLinks := by
+  intro World isa model prod raw target witness st img run
+  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal model.link)
+  exact ⟨_, CoreToFullSsa.programExt_of_program accepted⟩
+
+/-- **`LIFT-PROJECT` for every certified run** (narrow build): inside the reference translation's
+domain (`liftProject_of_program`). -/
+theorem liftProject_all : Stmt.liftProject := by
+  intro World isa model prod raw target witness st img run lifted input linked full
+  obtain ⟨std, accepted⟩ := reference_of_run run (linkExternal model.link)
+  exact liftProject_of_program linked accepted full
+
+/-- **`LIFT-HOP` for every certified run** (narrow build): `liftHop_f0_wired` at the run's own
+`RealLift` (`realLiftOfRun`, whose beam program is the run's), narrow from the run's
+`CompileSpec`. -/
+theorem liftHop_all : Stmt.liftHop := by
+  intro W prod raw target witness st img run runtime link lifted linked linkNames inFragment
+    plan rawMods nms prep projected atoms bifTable call process s start entry sboot
+  have run' := run
+  obtain ⟨_, _, _, spec, _, _⟩ := run'
+  obtain ⟨input, -, lifted', linked', proj, hop⟩ := LiftHopGeneric.liftHop_f0_wired spec runtime
+    (realLiftOfRun run link linkNames inFragment plan rawMods nms prep projected) rfl atoms bifTable
+  obtain rfl : lifted' = lifted := Option.some.inj (linked'.symm.trans linked)
+  have hargs : call.args.all (CallRep.accepts .term) = true := by
+    cases h : call.args.all (CallRep.accepts .term) with
+    | true => rfl
+    | false => simp [ExportedCall.entry, h] at entry
+  obtain ⟨s', entry', safe⟩ := hop call process start sboot hargs
+  rw [proj] at entry
+  obtain rfl : s' = s := Option.some.inj (entry'.symm.trans entry)
+  rw [proj]
+  exact safe
+
+/-- `LIFT-LINK` (D, C3). -/
+theorem liftLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) :
+    ∃ lifted, LiftSsaExt.program st.core (linkExternal model.link) = some lifted :=
+  liftLinks_all World isa model prod raw target witness st img run
+
+/-- `OPT-IN-LINK` (D, Front C: `CoreToFullSsa` coverage D1). -/
+theorem inputLinks_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img) :
+    ∃ input, CoreToFullSsa.programExt st.core (linkExternal model.link) = some input :=
+  inputLinks_all World isa model prod raw target witness st img run
+
+/-- `LIFT-PROJECT` (D, Front C, L1; proved inside `CoreToFullSsa.program`'s domain:
+`liftProject_of_program`). -/
+theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+    {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
+    (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
+    (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
+    LiftVertical.project lifted = input :=
+  liftProject_all World isa model prod raw target witness st img run linked full
+
+/-- The obligation field `liftHop` from `liftHop_all`: `entries` fixes `linkedStart` at the
+lifter's initial state, and `liftProject` identifies the lifted program with `input`. The runtime's
+BIF table (`bifTable`) is the headline's `LoadsImage.bifTable` (`bifTable_of_loads`). -/
 theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
     (names : model.link.names = st.core.atom_table.val) (interned : model.InternedAtomsAgree)
+    (bifTable : LiftVisibleExports.OtpBifTable model.link (alloc.vec.Vec.deref st.core.atom_table))
     {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
     (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
     (proj : LiftVertical.project lifted = input)
@@ -608,11 +715,9 @@ theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw ta
   intro plan raw' names' prep projected call process native start booted sboot
   obtain ⟨s, -, hs, hstart⟩ := entries call process native booted
   rw [hstart]
-  exact G.liftHop World prod raw target witness st img run model.runtime model.link lifted linked
-    plan raw' names' prep projected
-    (realLift_all prod raw target witness st img run model.link names
-      (inFragment_general (model := model) G run names) plan raw' names' prep projected)
-    interned call process s start (proj ▸ hs) sboot
+  exact liftHop_all World prod raw target witness st img run model.runtime model.link lifted linked
+    names (inFragment_general (model := model) G run names) plan raw' names' prep projected
+    interned bifTable call process s start (proj ▸ hs) sboot
 
 /-! ### The optimizer (workflow C): nothing is owed in the certified build -/
 
@@ -801,7 +906,9 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
     lifted := lifted
     liftLinks := liftLinks
     linkedStart := linkedStart
-    liftHop := liftHop_general G run names interned liftLinks
+    liftHop := liftHop_general G run names interned
+      (LiftVisibleExports.otpBifTable_of_n (by
+        simpa [alloc.vec.Vec.deref] using bifTable_of_loads env run agrees)) liftLinks
       (liftProject_general G run liftLinks inputLinks) entries
     input := input
     inputLinks := inputLinks
