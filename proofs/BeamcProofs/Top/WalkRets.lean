@@ -545,8 +545,8 @@ theorem retsRow_of_finish {prog : mach.PhysMachProgram} {out : encode.CompiledPr
     sbs_at prog.functions.val.length (Nat.le_refl _) hb (by rw [← hhi]; exact hbhi)
   chk u0
   chk u1
-  chk u2
   chk2 val m1
+  chk u2
   chk u4
   chk u5
   chk u6

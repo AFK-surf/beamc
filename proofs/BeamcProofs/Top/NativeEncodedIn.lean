@@ -210,9 +210,16 @@ structure X86EnvLayout (ops : List mach.MachOp) (code : List Std.U8) (relocs : L
     X86BytesAt code (addr k) (BeamcProofs.X86.leaRipBytes d disp) ∧
       x86Target (addr k) 7 disp = some (xsym x) ∧ addr (k + 1) = addr k + 7
 
-/-- `beamc_xret`'s text offset (the verifier's walk, `check_xret`). No validated `LeaSym` names
-it (`field_sym` rejects `XRet`), so `leaSymX` never reads it. -/
-opaque x86XRetAddr : encode.CompiledProgram → Nat
+/-- `beamc_xret`'s text offset: the first `.text` symbol named `beamc_xret`, as the object's
+reading (`CompiledTables.ofProgram`'s `xret`) and the verifier's walk (`walk_bases`, `check_xret`)
+find it. No validated `LeaSym` names it (`field_sym` rejects `XRet`), so `leaSymX` never reads it. -/
+def x86XRetAddr (out : encode.CompiledProgram) : Nat :=
+  ((out.symbols.val.find? fun s =>
+    s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)).map
+      (·.offset.val)).getD 0
+
+theorem x86XRetAddr_eq (out : encode.CompiledProgram) :
+    x86XRetAddr out = ((CompiledTables.ofProgram out).xret).getD 0 := rfl
 
 /-- The address an x-entry / `beamc_xret` reference resolves to. -/
 def x86XSymAddr (out : encode.CompiledProgram) : mach.SymRef → Nat

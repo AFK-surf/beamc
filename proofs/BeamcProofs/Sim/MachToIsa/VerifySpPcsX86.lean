@@ -826,7 +826,7 @@ theorem chunk_loop_sp (prog : mach.PhysMachProgram) (out : encode.CompiledProgra
       {sp' : alloc.vec.Vec Std.U32} {o' : encode.verify.WalkOut} {w' : encode.verify.Walk}
       {s' : Str} {s1' : String},
       hi.val - k.val = n →
-      encode.verify.walk_chunk_loop1 prog.atom_table prog.functions prog.exports prog.literals
+      encode.verify.walk_chunk_loop0 prog.atom_table prog.functions prog.exports prog.literals
         prog.on_load prog.records out.target out.atom_table out.text out.relocs out.funcs out.rodata
         out.relro out.literal_bss_size out.relro_relocs out.symbols out.stack_maps out.pcln
         out.reflection_atoms out.reds_sites out.step_addrs out.safepoint_rets pre hi steps prims false
@@ -846,10 +846,10 @@ theorem chunk_loop_sp (prog : mach.PhysMachProgram) (out : encode.CompiledProgra
     intro k sp o w s s1 sp' o' w' s' s1' hn h
     have hge : ¬ (k < hi) := by
       intro hc; have : k.val < hi.val := hc; omega
-    unfold encode.verify.walk_chunk_loop1 at h
+    unfold encode.verify.walk_chunk_loop0 at h
     rw [loop] at h
     obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [encode.verify.walk_chunk_loop1.body, hge, ite_false] at hb
+    simp only [encode.verify.walk_chunk_loop0.body, hge, ite_false] at hb
     cases Result.ok_injective hb
     dsimp only at h
     have h := Result.ok_injective h
@@ -866,10 +866,10 @@ theorem chunk_loop_sp (prog : mach.PhysMachProgram) (out : encode.CompiledProgra
       show k.val < hi.val; omega
     have hmax := usize_max_ge
     obtain ⟨k1, hk1, vk1⟩ := uadd_ok k 1#usize (by simp; scalar_tac)
-    unfold encode.verify.walk_chunk_loop1 at h
+    unfold encode.verify.walk_chunk_loop0 at h
     rw [loop] at h
     obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [encode.verify.walk_chunk_loop1.body, hlt, ite_true] at hb
+    simp only [encode.verify.walk_chunk_loop0.body, hlt, ite_true] at hb
     obtain ⟨lbk, hlbk, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨sbk, hsbk, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨⟨s3, back⟩, hsd, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -890,7 +890,7 @@ theorem chunk_loop_sp (prog : mach.PhysMachProgram) (out : encode.CompiledProgra
       cases Result.ok_injective hstp
       dsimp only at h
       exact absurd (VerifyX86.chunk_loop_false prog out pre hi steps prims false lbs sbs _ _ _ _ _ _
-        (by unfold encode.verify.walk_chunk_loop1; exact h)) (by simp)
+        (by unfold encode.verify.walk_chunk_loop0; exact h)) (by simp)
     | Ok u =>
       have hstp : ok stp = ok (cont (k1, back s4, o1, w1, true, s, s1)) := by
         rw [← hb]; simp [hk1]
@@ -898,7 +898,7 @@ theorem chunk_loop_sp (prog : mach.PhysMachProgram) (out : encode.CompiledProgra
       dsimp only at h
       have vk1' : k1.val = k.val + 1 := by simp at vk1; omega
       obtain ⟨Ws, Cs, hruns, hrest, hlen', hframe, hspat⟩ := ih k1 _ o1 w1 s s1 (by omega) (by
-        unfold encode.verify.walk_chunk_loop1; exact h)
+        unfold encode.verify.walk_chunk_loop0; exact h)
       obtain ⟨hlbi, rfl⟩ := vidx_ok _ _ _ hlbk
       obtain ⟨hsbi, rfl⟩ := vidx_ok _ _ _ hsbk
       cases u
@@ -948,7 +948,7 @@ theorem chunk_loop_sp (prog : mach.PhysMachProgram) (out : encode.CompiledProgra
             rw [loop] at h
             obtain ⟨stp, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
             have hge' : ¬ (k1 < hi) := by intro hc; have : k1.val < hi.val := hc; omega
-            simp only [encode.verify.walk_chunk_loop1.body, hge', ite_false] at hb2
+            simp only [encode.verify.walk_chunk_loop0.body, hge', ite_false] at hb2
             cases Result.ok_injective hb2
             dsimp only at h
             have h := Result.ok_injective h
@@ -986,7 +986,7 @@ theorem chunk_loop_sp (prog : mach.PhysMachProgram) (out : encode.CompiledProgra
               rw [loop] at h
               obtain ⟨stp, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
               have hge' : ¬ (k1 < hi) := by intro hc; have : k1.val < hi.val := hc; omega
-              simp only [encode.verify.walk_chunk_loop1.body, hge', ite_false] at hb2
+              simp only [encode.verify.walk_chunk_loop0.body, hge', ite_false] at hb2
               cases Result.ok_injective hb2
               dsimp only at h
               have h := Result.ok_injective h
@@ -1002,7 +1002,7 @@ theorem chunk_loop2_spec (hi : Std.Usize) (sbs : alloc.vec.Vec Std.Usize)
     (hle : e.val ≤ spp.val.length) :
     ∀ n (acc : alloc.vec.Vec Std.U32) (k : Std.Usize) {r : alloc.vec.Vec Std.U32},
       e.val - k.val = n →
-      encode.verify.walk_chunk_loop2 hi sbs spp acc k = ok r →
+      encode.verify.walk_chunk_loop1 hi sbs spp acc k = ok r →
       r.val = acc.val ++ (spp.val.drop k.val).take (e.val - k.val) := by
   have hmax := usize_max_ge
   have hix : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize) sbs hi = ok e :=
@@ -1012,10 +1012,10 @@ theorem chunk_loop2_spec (hi : Std.Usize) (sbs : alloc.vec.Vec Std.Usize)
   | zero =>
     intro acc k r hn h
     have hge : ¬ (k < e) := by intro hc; have : k.val < e.val := hc; omega
-    unfold encode.verify.walk_chunk_loop2 at h
+    unfold encode.verify.walk_chunk_loop1 at h
     rw [loop] at h
     obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [encode.verify.walk_chunk_loop2.body, hix, bind_ok, hge, ite_false] at hb
+    simp only [encode.verify.walk_chunk_loop1.body, hix, bind_ok, hge, ite_false] at hb
     cases Result.ok_injective hb
     dsimp only at h
     rw [← Result.ok_injective h, hn]
@@ -1023,10 +1023,10 @@ theorem chunk_loop2_spec (hi : Std.Usize) (sbs : alloc.vec.Vec Std.Usize)
   | succ n ih =>
     intro acc k r hn h
     have hlt : k < e := by show k.val < e.val; omega
-    unfold encode.verify.walk_chunk_loop2 at h
+    unfold encode.verify.walk_chunk_loop1 at h
     rw [loop] at h
     obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp only [encode.verify.walk_chunk_loop2.body, hix, bind_ok, hlt, ite_true] at hb
+    simp only [encode.verify.walk_chunk_loop1.body, hix, bind_ok, hlt, ite_true] at hb
     obtain ⟨x, hx, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨acc1, hacc1, hb⟩ := (bind_eq_ok _ _ _).mp hb
     obtain ⟨k1, hk1, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -1036,7 +1036,7 @@ theorem chunk_loop2_spec (hi : Std.Usize) (sbs : alloc.vec.Vec Std.Usize)
     have va := vpush_ok hacc1
     obtain ⟨hxl, rfl⟩ := vidx_ok _ _ _ hx
     have vk1' : k1.val = k.val + 1 := by simp at vk1; omega
-    rw [ih acc1 k1 (by omega) (by unfold encode.verify.walk_chunk_loop2; exact h), va, vk1',
+    rw [ih acc1 k1 (by omega) (by unfold encode.verify.walk_chunk_loop1; exact h), va, vk1',
       List.drop_eq_getElem_cons hxl, show e.val - k.val = (e.val - (k.val + 1)) + 1 by omega,
       List.take_succ_cons]
     simp
@@ -1079,8 +1079,6 @@ theorem walk_chunk_sp {prog : mach.PhysMachProgram} {out : encode.CompiledProgra
   obtain ⟨⟨lbs, sbs⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨z0, hz0, hsbf⟩ := (hsb lbs sbs hwb).1
   have hsbf' := (hsb lbs sbs hwb).2
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨r, hwbs, h⟩ := (bind_eq_ok _ _ _).mp h
   cases r with
   | Err e => branch_err e
@@ -1211,9 +1209,12 @@ theorem call_sp_of_walk {prog : mach.PhysMachProgram} {out : encode.CompiledProg
       ∀ g (f : mach.PhysMachFunction), prog.functions.val[g]? = some f →
         ∃ b b' : Std.Usize, sbs.val[g]? = some b ∧ sbs.val[g + 1]? = some b' ∧
           b.val + f.safepoints.val.length = b'.val)
-    (hbl : ∀ (fi : Std.Usize) (pf : encode.verify.PreparedFunc) (j : Nat) (ex : encode.verify.Expect),
+    (hbl : ∀ (fi : Std.Usize) (f : mach.PhysMachFunction) (pf : encode.verify.PreparedFunc) (k : Nat)
+      (op : mach.MachOp) (sp0 : Std.U32) (ex : encode.verify.Expect),
+      prog.functions.val[fi.val]? = some f → f.ops.val[k]? = some op →
+      encode.verify.op_safepoint op = ok sp0 → sp0 ≠ core.num.U32.MAX →
       encode.verify.prepare_function prog wit out.target fi = ok (.Ok pf) →
-      pf.x86.val[j]? = some (some ex) → ex.bytes.val.length ≤ U32.max)
+      pf.x86.val[k]? = some (some ex) → ex.bytes.val.length ≤ U32.max)
     {all : alloc.vec.Vec encode.verify.PreparedFunc} {val : encode.verify.WalkChunk}
     {chunks : alloc.vec.Vec encode.verify.WalkChunk} {t : _}
     (hall : ∀ (j : Std.Usize), j.val < prog.functions.val.length → ∃ pf,
@@ -1224,7 +1225,7 @@ theorem call_sp_of_walk {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     (hfin : encode.verify.finish_walk_sites prog out wit chunks = ok (.Ok t))
     (haddr : t.2.2.2.1 = addrs) :
     val.lo = 0#usize ∧ val.hi = alloc.vec.Vec.len prog.functions ∧
-    ∀ lbs sbs, encode.verify.walk_bases_of prog = ok (lbs, sbs) →
+    ∃ lbs sbs, encode.verify.walk_bases_of prog = ok (lbs, sbs) ∧
       ∀ (g : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp) (sp0 : Std.U32),
         prog.functions.val[g]? = some f → f.ops.val[k]? = some op →
         encode.verify.op_safepoint op = ok sp0 → sp0 ≠ core.num.U32.MAX →
@@ -1254,11 +1255,7 @@ theorem call_sp_of_walk {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     subst hfi hjj
     obtain ⟨row, hrow, hpcj⟩ := Option.bind_eq_some_iff.mp hae
     simp [EncodeVerify.stepAddr, hrow, hpcj]
-  refine ⟨hlo, hhi, fun lbs' sbs' hwb' g f k op sp0 hf hop hsp hne => ?_⟩
-  rw [hwb] at hwb'
-  have e := Result.ok_injective hwb'
-  simp only [Prod.mk.injEq] at e
-  obtain ⟨rfl, rfl⟩ := e
+  refine ⟨hlo, hhi, lbs, sbs, hwb, fun g f k op sp0 hf hop hsp hne => ?_⟩
   have hgl : g < prog.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
   obtain ⟨fi, rfl⟩ := VerifyLocalX86.fn_usize hgl
   have hr := hruns fi (by simpa using hgl)
@@ -1298,7 +1295,7 @@ theorem call_sp_of_walk {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   obtain ⟨ex, sites1, rfl, hexp⟩ := VerifyLocalX86.prepare_step_gen
     (by rw [hstk]; exact hop) hbr (by rw [hout]; simp [encode.verify.OUT_NONE, encode.verify.OUT_CALL_FIRST])
     (by rw [hout]; simp [encode.verify.OUT_NONE, encode.verify.OUT_CALL_NEXT]) hps
-  have hbl' : ex.bytes.val.length ≤ U32.max := hbl fi pf k ex hprep hej
+  have hbl' : ex.bytes.val.length ≤ U32.max := hbl fi f pf k op sp0 ex hf hop hsp hne hprep hej
   have hc1 := hw.count_one _ v k st hv hst
   obtain ⟨len', b2, hlen', hss⟩ := expect_x86_sps hc1 (by rw [hstk]; exact hop) hnl hbl' hexp
   have hsps : ex.sps.val = [(sp0, len')] := by
