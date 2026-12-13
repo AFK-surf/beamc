@@ -957,7 +957,7 @@ pub use path_check::{barrier_key, check_mach, Abi};
 
 mod path_check {
     use super::*;
-    use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_UNLISTED, CC_WORK};
+    use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
     use crate::certcheck_word::{is_small, no_ovf, wexpand, Lits, W_EXACT_EQ_IMM, W_I64_CMP, W_TAG_BITS, W_TERM_ORDER};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
@@ -1225,6 +1225,12 @@ mod path_check {
         if entry == NONE || c.cuts[entry as usize].1 != 0 || !entry_ok(f, &cert.contracts[entry as usize], abi) {
             return CC_ENTRY;
         }
+        // Every target path of every segment is listed (fail-closed): the walks below check only
+        // the listed ones.
+        let cov = tgt_cover(segs, cert);
+        if cov != VALID {
+            return cov;
+        }
         let mut size: u64 = 0;
         let mut s = 0;
         while s < n {
@@ -1242,6 +1248,133 @@ mod path_check {
         while p < c.paths.len() && code == VALID {
             code = path_code(ar, f, segs, cert, p, budget, &mut work);
             p += 1;
+        }
+        code
+    }
+
+    /// Whether the arm sequence `arms` drives segment `s` from step 0 exactly to an end: an
+    /// `End` step, or the failure exit of a fallible `Float` step (arm 1), consuming every arm
+    /// (one per `Branch` and per fallible `Float`, as `next_event` does). `s` passed
+    /// `check_segment` (step indices increase), so the walk terminates.
+    fn arms_reach_end(s: &Segment, arms: &[u32]) -> bool {
+        let mut step = 0usize;
+        let mut k = 0usize;
+        let mut ok = true;
+        let mut done = false;
+        while ok && !done {
+            if step >= s.steps.len() {
+                ok = false;
+            } else {
+                let stp = &s.steps[step];
+                match &stp.kind {
+                    StepKind::Branch { then_step, else_step, .. } => {
+                        if k >= arms.len() || arms[k] > 1 {
+                            ok = false;
+                        } else {
+                            step = if arms[k] == 0 { *then_step as usize } else { *else_step as usize };
+                            k += 1;
+                        }
+                    }
+                    StepKind::Float => {
+                        if stp.fails != NONE {
+                            if k >= arms.len() || arms[k] > 1 {
+                                ok = false;
+                            } else {
+                                if arms[k] == 1 {
+                                    done = true;
+                                } else {
+                                    step = stp.next as usize;
+                                }
+                                k += 1;
+                            }
+                        } else {
+                            step = stp.next as usize;
+                        }
+                    }
+                    StepKind::End => {
+                        done = true;
+                    }
+                    _ => {
+                        step = stp.next as usize;
+                    }
+                }
+            }
+        }
+        ok && k == arms.len()
+    }
+
+    /// Whether `pre` is a prefix of `xs`.
+    fn is_prefix(pre: &[u32], xs: &[u32]) -> bool {
+        let mut ok = pre.len() <= xs.len();
+        let mut i = 0;
+        while ok && i < pre.len() {
+            ok = pre[i] == xs[i];
+            i += 1;
+        }
+        ok
+    }
+
+    /// **Target coverage, fail-closed**: for every segment (cut) the paths starting there take
+    /// arm sequences that each drive the segment to an end, no two the same, and at every choice
+    /// a path makes (a `Branch` or a fallible `Float`), the other arm is the prefix of some
+    /// listed path of the same segment. So the listed paths are exactly the segment's arm tree:
+    /// every target path is checked (an infeasible one too, refuted by its own decisions).
+    fn tgt_cover(segs: &[Segment], cert: &Cert) -> u8 {
+        let c = &cert.cut;
+        let mut code = VALID;
+        let mut ci = 0;
+        while ci < segs.len() && code == VALID {
+            // The paths of cut `ci`.
+            let mut mine: Vec<usize> = Vec::new();
+            let mut p = 0;
+            while p < c.paths.len() {
+                let pc = &c.paths[p];
+                if pc.g_blocks.len() == 1 && find_cut(&c.cuts, pc.g_blocks[0]) == ci as u32 {
+                    mine.push(p);
+                }
+                p += 1;
+            }
+            if mine.is_empty() {
+                code = CC_COVER;
+            }
+            let mut i = 0;
+            while i < mine.len() && code == VALID {
+                let arms = &c.paths[mine[i]].g_arms;
+                if !arms_reach_end(&segs[ci], arms) {
+                    code = CC_COVER;
+                }
+                // No duplicate.
+                let mut j = i + 1;
+                while j < mine.len() && code == VALID {
+                    if c.paths[mine[j]].g_arms == *arms {
+                        code = CC_COVER;
+                    }
+                    j += 1;
+                }
+                // Every sibling arm is listed.
+                let mut d = 0;
+                while d < arms.len() && code == VALID {
+                    let mut sib: Vec<u32> = Vec::new();
+                    let mut t = 0;
+                    while t < d {
+                        sib.push(arms[t]);
+                        t += 1;
+                    }
+                    sib.push(1 - arms[d]);
+                    let mut found = false;
+                    let mut q = 0;
+                    while q < mine.len() && !found {
+                        found = is_prefix(&sib, &c.paths[mine[q]].g_arms);
+                        q += 1;
+                    }
+                    if !found {
+                        code = CC_COVER;
+                    }
+                    d += 1;
+                }
+                i += 1;
+            }
+            ci += 1;
         }
         code
     }
@@ -2273,6 +2406,31 @@ mod path_check {
                 paths: alloc::vec![px(Vec::new())],
                 cut_rank: alloc::vec![0],
             }
+        }
+
+        #[test]
+        fn target_paths_must_cover_every_arm() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)] };
+            let f = atom_test_fn(crate::ssa::TypeTest::Atom);
+            // Only the `then` arm of the target branch listed: the `else` arm is unchecked.
+            let mut ar = Arena::new();
+            let seg = atom_test_seg(&mut ar);
+            let mut half = atom_cert();
+            half.cut.paths = alloc::vec![half.cut.paths[0].clone()];
+            half.paths = alloc::vec![half.paths[0].clone()];
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &half, &one), CC_COVER);
+            // The same arms twice.
+            let mut ar2 = Arena::new();
+            let seg2 = atom_test_seg(&mut ar2);
+            let mut dup = atom_cert();
+            dup.cut.paths[1] = dup.cut.paths[0].clone();
+            assert_eq!(check_mach(&mut ar2, &f, core::slice::from_ref(&seg2), &dup, &one), CC_COVER);
+            // Arms that stop short of an end.
+            let mut ar3 = Arena::new();
+            let seg3 = atom_test_seg(&mut ar3);
+            let mut short = atom_cert();
+            short.cut.paths[0].g_arms = Vec::new();
+            assert_eq!(check_mach(&mut ar3, &f, core::slice::from_ref(&seg3), &short, &one), CC_COVER);
         }
 
         #[test]
