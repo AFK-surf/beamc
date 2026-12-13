@@ -292,10 +292,10 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
           · simp only [↓reduceIte] at h
             obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
       · cases Result.ok_injective hi1
-        simp only [Aeneas.Std.uncurry_apply_pair] at h; rw [if_pos rfl] at h
+        simp only [Aeneas.Std.uncurry_apply_pair] at h; rw [if_pos trivial] at h
         obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
     · cases Result.ok_injective hi1
-      simp only [Aeneas.Std.uncurry_apply_pair] at h; rw [if_pos rfl] at h
+      simp only [Aeneas.Std.uncurry_apply_pair] at h; rw [if_pos trivial] at h
       obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
 
 /-- **A non-literal `LeaSym` on x86-64 at the validator's step address**: an x-entry `g`; the
