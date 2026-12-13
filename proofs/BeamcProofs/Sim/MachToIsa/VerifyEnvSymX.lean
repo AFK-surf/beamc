@@ -255,17 +255,18 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   have vq := uadd_val hq
   cases sym with
   | Literal n =>
-    simp only [bind_ok, ite_true] at h
+    dsimp only at h; rw [if_pos rfl] at h
     obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | XRet =>
-    simp only [bind_ok, ite_true] at h
+    dsimp only at h; rw [if_pos rfl] at h
     obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | XEntry g =>
     simp only [bind_ok, lift] at h
     obtain ⟨⟨out1, t⟩, ht, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i1, hi1, ht⟩ := (bind_eq_ok _ _ _).mp ht
     cases Result.ok_injective ht
-    have hg : (UScalar.cast .Usize g).val = g.val := by simp; scalar_tac
+    dsimp only at h
+    have hg : (UScalar.cast .Usize g).val = g.val := by simp
     split at hi1
     · rename_i hlt
       have hlt' : g.val < out.funcs.val.length := by
@@ -277,8 +278,7 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
       · rename_i hne
         cases Result.ok_injective hi1
         split at h
-        · rename_i hmax
-          obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+        · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
         · obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
           cases b
@@ -288,13 +288,13 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
             intro h0
             apply hne
             exact UScalar.eq_of_val_eq (by simpa using h0)
-          · simp only [ite_true] at h
+          · rw [if_pos rfl] at h
             obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
       · cases Result.ok_injective hi1
-        simp only [ite_true] at h
+        rw [if_pos rfl] at h
         obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
     · cases Result.ok_injective hi1
-      simp only [ite_true] at h
+      rw [if_pos rfl] at h
       obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
 
 /-- **A non-literal `LeaSym` on x86-64 at the validator's step address**: an x-entry `g`; the
@@ -324,7 +324,8 @@ theorem verify_encoded_layout_leaX {prog : mach.PhysMachProgram} {out : encode.C
   obtain ⟨w2, w3, hcf⟩ := hfld (.Sym r sym) (by rw [hfs]; simp)
   obtain ⟨g, cf, q, rfl, hcf', -, hq, htg⟩ := check_field_sym hcf
   obtain ⟨dd, hq4, hbytes, htv⟩ :=
-    VerifyBranchLayoutX86.x86_target_val (VerifyLocalX86.layout_text_len h) htg
+    VerifyBranchLayoutX86.x86_target_val (text := alloc.vec.Vec.deref out.text)
+      (by simpa [alloc.vec.Vec.deref] using VerifyLocalX86.layout_text_len h) htg
   rw [hbs, leaRipBytes_length] at hle
   refine ⟨dd.bv, g, cf, rfl, hcf', x86BytesAt_of_prefix (prefix_of_getElem? ?_ fun q' hq' => ?_)
     (by omega), ?_⟩
