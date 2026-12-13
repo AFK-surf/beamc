@@ -91,7 +91,7 @@ structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (mabi :
   nonValue : ∀ (s : X86St) value, abi.returnAt s value → s.r 0 ≠ theNonValue
   /-- Used by `finished`: a value `rax` represents in a sub-view is the returned one. -/
   repr : ∀ (ms : State W) (s : X86St) value, abi.returnAt s value → GhostSubX86 prog ms s →
-    s.mem = ms.m.mem → s.r 15 = ms.proc.ctxAddr →
+    s.mem = ms.m.mem → s.r 15 = ms.proc.ctxAddr → ms.outcome = .returned (s.r 0) →
     ∀ value', FullRepr (heapView Arch.x86 prog ms) (s.r 0) value' → value' = value
   /-- Used by `finished`: an exit at the landing of a sub-view state that returned `rax` with no
   pending exit is `THE_NON_VALUE`'s: the recorded exception (class word not `0`) or
@@ -345,7 +345,7 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
     | @returned value at_ =>
       have nv : w ≠ theNonValue := by rw [← rax]; exact land.nonValue cpu value at_
       obtain ⟨v', r'⟩ := (lval w returned pending).1 nv
-      obtain rfl := land.repr ms cpu value at_ (ghostSub_of off mem) mem ctx v' (by rw [rax]; exact r')
+      obtain rfl := land.repr ms cpu value at_ (ghostSub_of off mem) mem ctx (by rw [rax]; exact returned) v' (by rw [rax]; exact r')
       exact ⟨0, [], ms, [.evReturn v'], .nil ms, BeamcProofs.Top.EndsUpTo.exact (MachEv.Ends.returned returned pending r'), rfl⟩
   · rcases land.done cpu atRet with ⟨value, returns⟩ | ⟨e, exits⟩
     · exact ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns⟩

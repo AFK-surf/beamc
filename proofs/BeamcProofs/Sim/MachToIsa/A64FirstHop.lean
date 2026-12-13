@@ -73,7 +73,7 @@ structure ReturnLandingA64 (code : List Std.U8) (abi : EventABI A64St W) (mabi :
   done : ∀ s : A64St, s.pc = ret → (∃ value, abi.returnAt s value) ∨ (∃ e, abi.exitAt s e)
   nonValue : ∀ (s : A64St) value, abi.returnAt s value → s.x 0 ≠ theNonValue
   repr : ∀ (ms : State W) (s : A64St) value, abi.returnAt s value → GhostSubA64 prog ms s →
-    s.mem = ms.m.mem → s.x 28 = ms.proc.ctxAddr →
+    s.mem = ms.m.mem → s.x 28 = ms.proc.ctxAddr → ms.outcome = .returned (s.x 0) →
     ∀ value', FullRepr (heapView Arch.a64 prog ms) (s.x 0) value' → value' = value
   exitSound : ∀ (ms : State W) (s : A64St) e, abi.exitAt s e → GhostSubA64 prog ms s →
     s.mem = ms.m.mem → s.x 28 = ms.proc.ctxAddr →
@@ -290,7 +290,7 @@ theorem returned_exitA64 (land : ReturnLandingA64 code abi mabi prog ret)
     | @returned value at_ =>
       have nv : w ≠ theNonValue := by rw [← rx]; exact land.nonValue cpu value at_
       obtain ⟨v', r'⟩ := (lval w returned pending).1 nv
-      obtain rfl := land.repr ms cpu value at_ (ghostSubA64_of off mem) mem ctx v' (by rw [rx]; exact r')
+      obtain rfl := land.repr ms cpu value at_ (ghostSubA64_of off mem) mem ctx (by rw [rx]; exact returned) v' (by rw [rx]; exact r')
       exact ⟨0, [], ms, [.evReturn v'], .nil ms,
         BeamcProofs.Top.EndsUpTo.exact (MachEv.Ends.returned returned pending r'), rfl⟩
   · rcases land.done cpu atRet with ⟨value, returns⟩ | ⟨e, exits⟩
