@@ -255,6 +255,28 @@ impl RcBinary {
         abi_slot::unpack(&self.data)
     }
 
+    /// The bytes terms may name: the published length, which in-place appends grow past
+    /// [`RcBinary::len`] (every constructor and `realloc` publish `len`; an append only grows it).
+    #[inline]
+    pub(crate) fn published(&self) -> usize {
+        self.used.load(AO::Acquire)
+    }
+
+    /// Byte offset of `data..data + len` inside this binary. Inside the runtime a binary's bytes
+    /// are named as (blob, offset, length), never by an address kept from elsewhere (a constructor
+    /// such as [`RcBinary::from_vec`] may move the bytes); an address from outside (a NIF's
+    /// `ErlNifBinary` or `SysIOVec`) becomes an offset here, once. A range outside the published
+    /// bytes is a defect: fail-stop.
+    pub(crate) fn offset_of(&self, data: *const u8, len: usize) -> usize {
+        let (base, addr) = (self.data() as usize, data as usize);
+        let off = addr.wrapping_sub(base);
+        assert!(
+            addr >= base && off.checked_add(len).is_some_and(|end| end <= self.published()),
+            "binary range outside its blob"
+        );
+        off
+    }
+
     #[inline(always)]
     pub(crate) fn cap(&self) -> usize {
         abi_slot::unpack(&self.cap)
@@ -2480,6 +2502,33 @@ mod tests {
         assert_eq!(&bytes[..3], &[0, b'!', 0x55]);
         assert_eq!(&bytes[3..], &[b'.'; 80]);
         assert_eq!(flatten_iolist(bitstring, &mut bytes), Err(BadArg));
+    }
+
+    /// A binary appended in place names bytes past its blob's `len`: slicing it and queueing
+    /// it (NIF sub-binaries, `enif_ioq_enqv`) address them by the published length.
+    #[test]
+    fn a_binary_appended_in_place_can_be_sliced_and_queued() {
+        use crate::nif::env::{EnvKind, ErlNifEnv};
+        use crate::nif::ioq::ErlNifIOQueue;
+
+        let mut f = crate::heap::HeapFrag::new();
+        let base = crate::heap::make_binary(&mut f, &[7u8; 100]);
+        let b1 = bs_create(&mut f, &[whole(base), byte(1)]).unwrap();
+        let b2 = bs_create(&mut f, &[whole(b1), byte(2), byte(3)]).unwrap();
+        assert_eq!(b2.word(1), b1.word(1), "appended in place");
+        let mut want = vec![7u8; 100];
+        want.extend([1, 2, 3]);
+
+        let mut env = ErlNifEnv::new(EnvKind::Independent);
+        let whole_slice = env.heap.slice_binary(b2.0, 0, 103).expect("slice");
+        assert_eq!(crate::nif::heap::binary_bytes(whole_slice), Some(&want[..]));
+        let tail = env.heap.slice_binary(b2.0, 100, 3).expect("tail slice");
+        assert_eq!(crate::nif::heap::binary_bytes(tail), Some(&want[100..]));
+
+        let mut queue = ErlNifIOQueue::default();
+        let list = env.heap.list(&[b2.0]);
+        assert!(queue.enqueue_iovec(list, usize::MAX).is_some());
+        assert_eq!(queue.chunks().flatten().copied().collect::<Vec<u8>>(), want);
     }
 
     /// `<<Acc/binary, Tail/binary>>` appends in place only from the longest binary over a

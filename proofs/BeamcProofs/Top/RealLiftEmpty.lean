@@ -108,7 +108,7 @@ noncomputable def realLiftOfEmpty {plan : LiftPlan} {p : BeamcCore.Opt.ssa.SsaPr
     linkNames := rfl
     tailSites := fun _ => false
     tailExact := by
-      intro _ f lifted
+      intro _ _ f lifted
       have := lifted.installed
       rw [noFunctions] at this
       simp at this }

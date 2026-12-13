@@ -594,7 +594,7 @@ theorem funcs_disjoint_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
 
 /-- x86-64: every function `fi` with an x-entry (`xentry ≠ 0`) has its stub
 `[xentry, xentry + |expected_entry fi f 1|)` inside `.text`, and no byte of it lies in any
-function's text range. -/
+function's text range (meaningful because the stub is never empty: `encode_xentry` always ends in a jump). -/
 def XEntryOutside (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram) : Prop :=
   ∀ (fi : Std.Usize) (hfi : fi.val < out.funcs.val.length) (f : BeamcCore.Mach.mach.PhysMachFunction)
     (b : alloc.vec.Vec Std.U8) (fx : alloc.vec.Vec beamc_core.encode.FuncFixup),
@@ -604,7 +604,7 @@ def XEntryOutside (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.Com
     ∀ x, out.funcs.val[fi.val].xentry.val ≤ x → x < out.funcs.val[fi.val].xentry.val + b.val.length →
       ∀ j (hj : j < out.funcs.val.length), ¬ InRange out.funcs.val[j] x
 
-/-- **`xentryOutsideFuncs_of_layout`** (K2, `nativeMachEv_x86`'s `funcEntry` input): on x86-64, when
+/-- **`xentryOutsideFuncs_of_layout`** (K2, `X86Owed.funcEntry`): on x86-64, when
 `verify_encoded_layout` accepts, every x-entry stub lies inside `.text` and outside every
 function's text range (`meta::layout_ranges` reads each stub's range from the program's own
 `expected_entry fi f 1`, and `ranges_disjoint` accepted). -/

@@ -56,13 +56,6 @@ theorem lowered_functionIds {p : ssa.SsaProgram} {target : Target} {mode : U64}
   rw [sameId]
   exact ids i _ (List.getElem?_eq_getElem hp)
 
-/-- The certified build mode passes `lower_rt`'s certified test. -/
-theorem certifiedMode_lowerRt' :
-    certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
-  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
-    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
-  decide
-
 /-- **`FunctionIds` of the lowered program for every certified compilation** (ENTRY-LINK's `ids`
 input, `Top/EntryLink.lean`). -/
 theorem CompileSpec.functionIds {raw : List (Slice Std.U8)} {target : Target}
@@ -73,6 +66,6 @@ theorem CompileSpec.functionIds {raw : List (Slice Std.U8)} {target : Target}
   simp only [OptimizeStep, certified_certifiedMode, ↓reduceIte] at opt
   have core : BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds st.optimized := by
     rw [opt.2]; exact lift_functionIds compiled.lifted
-  exact lowered_functionIds certifiedMode_lowerRt' compiled.lowered core
+  exact lowered_functionIds certifiedMode_lowerRt compiled.lowered core
 
 end BeamcProofs.Top

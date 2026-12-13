@@ -25,6 +25,7 @@ changed first (marked **SHAPE**): `encodedOps` (per op, the encoder emits fused 
 composes; it is false or unprovable as stated until the definition changes.
 -/
 import BeamcProofs.Top.LowHop
+import BeamcProofs.Top.Narrow
 import BeamcProofs.Top
 import BeamcProofs.Top.OrchAtoms
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
@@ -177,6 +178,8 @@ def Stmt.realLift : Prop :=
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image),
     CertifiedRun prod raw target witness st img →
     ∀ (link : Frontend.Linkage), link.names = st.core.atom_table.val →
+    (∀ i m, st.beam.modules.val[i]? = some m →
+      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)) →
     ∀ plan rawMods names, BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan) →
       LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
         some (rawMods, names) →
@@ -427,8 +430,6 @@ structure GeneralObligations : Prop where
   entries : Stmt.entries
   /-- `LIFT-HOP` (D, Front C, G0 `liftHop_of_all`). -/
   liftHop : Stmt.liftHop
-  /-- `LIFT-REAL-NONEMPTY` (A / V5, 12-13 12:00): the run's lifter output is a `RealLift`. -/
-  realLift : Stmt.realLift
   /-- The `[G]` group of `BackendParts` (B: `selectionRoots`, `frameReturns`; E: `encodedRows`,
   `encodedOps` **SHAPE**, `redsSites` **SHAPE**; A: `collectorReads`). -/
   backendParts : Stmt.backendParts
@@ -526,6 +527,46 @@ theorem entries_general (G : GeneralObligations) (run : CertifiedRun prod raw ta
           linkedStart call process = State.initial s process call.args :=
   G.entries World isa model prod raw target witness st img obj pc run agrees booting full
 
+private theorem decoded_member {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule}
+    (h : List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+      m = stripReflection decoded) rs ms) :
+    ∀ m ∈ ms, ∃ r decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
+      m = stripReflection decoded := by
+  induction h with
+  | nil => simp
+  | cons head _ ih =>
+    intro m inside
+    rcases List.mem_cons.mp inside with rfl | later
+    · obtain ⟨decoded, ok, rfl⟩ := head
+      exact ⟨_, decoded, ok, rfl⟩
+    · exact ih m later
+
+/-- **`LIFT-REAL-NONEMPTY` for every certified run** (narrow build): the run's lifter output is a
+`RealLift`. Its fields are the run's (`CompileSpec.decoded` / `lifted`, the fragment premise, the
+projection); `tailSites` is empty: `TailSitesExact` constrains only `call_fun` / `call_fun2` sites
+(C3 ruling 12-13) and the narrow build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not
+in `F0Opcodes`). Widening the narrow build past `call_fun` replaces `fun _ => false` with the
+lifter's decision. -/
+theorem realLift_all : Stmt.realLift := by
+  intro prod raw target witness st img run link linkNames inFragment plan rawMods nms prep projected
+  obtain ⟨_, _, _, spec, _, _⟩ := run
+  refine ⟨
+    { link := link, beam := st.beam, plan := plan, raw := rawMods, names := nms
+      decoded := ?_, lifts := spec.lifted, prepares := prep, inFragment := inFragment
+      projects := projected, linkNames := linkNames, tailSites := fun _ => false
+      tailExact := ?_ }, rfl, rfl, rfl⟩
+  · intro m mem
+    have mem' : m ∈ st.modules := by rw [← spec.program]; exact mem
+    exact decoded_member spec.decoded m mem'
+  · intro inst hprog f lifted context block index state n lo hi pc _ _ callFun
+    exfalso
+    obtain ⟨ins, at_, op⟩ := callFun
+    obtain ⟨_, _, _, _, hm, _⟩ := lifted.origin _ hprog
+    have mmem : lifted.input.m ∈ st.beam.modules.val := List.mem_of_getElem? hm
+    have insMem : ins ∈ lifted.input.m.code.val := List.mem_of_getElem? at_
+    have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).1
+    rcases op with e | e <;> rw [e] at h <;> revert h <;> decide
+
 /-- The obligation field `liftHop` from `Stmt.liftHop`: `entries` fixes `linkedStart` at the
 lifter's initial state, and `liftProject` identifies the lifted program with `input`. -/
 theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
@@ -550,7 +591,8 @@ theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw ta
   rw [hstart]
   exact G.liftHop World prod raw target witness st img run model.runtime model.link lifted linked
     plan raw' names' prep projected
-    (G.realLift prod raw target witness st img run model.link names plan raw' names' prep projected)
+    (realLift_all prod raw target witness st img run model.link names
+      (inFragment_general (model := model) G run names) plan raw' names' prep projected)
     interned call process s start (proj ▸ hs) sboot
 
 /-! ### The optimizer (workflow C): nothing is owed in the certified build -/

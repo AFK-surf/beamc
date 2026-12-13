@@ -2,6 +2,7 @@
 -- [beamc_core]: type definitions
 module
 public import BeamcCore.Beam.Funs
+public import BeamcCore.Encode.Types
 public import BeamcCore.Mach.Funs
 public import BeamcCore.Opt.Stages
 public import BeamcCore.Verify.Funs

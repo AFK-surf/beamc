@@ -770,4 +770,176 @@ theorem first_unranged_module_ok {prog : beam.BeamProgram} {r : Usize}
       obtain rfl := Result.ok_injective stepped
       refine ⟨le, fun e => absurd (UScalar.eq_of_val_eq (by rw [vlen']; exact e)) ne⟩
 
+/-! ### Distinct atom names (`U1`) -/
+
+/-- `atom_repeats_before atoms i` answers `false` only when no entry before `i` equals entry `i`. -/
+theorem atom_repeats_before_false {atoms : Slice String} {i : Usize}
+    (h : ssa.program.atom_repeats_before atoms i = ok false) (hi : i.val < atoms.val.length) :
+    ∀ k (hk : k < i.val), atoms.val[k]'(by omega) ≠ atoms.val[i.val] := by
+  unfold ssa.program.atom_repeats_before ssa.program.atom_repeats_before_loop at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = false →
+      ∀ k (hk : k < i.val), k < st.2.val → atoms.val[k]'(by omega) ≠ atoms.val[i.val])
+    (property := fun r : Bool => r = false →
+      ∀ k (hk : k < i.val), atoms.val[k]'(by omega) ≠ atoms.val[i.val])
+    (by intro _ k _ lt; simp at lt) ?_ false h rfl
+  · exact done
+  · rintro ⟨found, j⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold ssa.program.atom_repeats_before_loop.body at stepped
+    cases found
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : j.val < i.val := lt
+        obtain ⟨s, hs, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨jIn, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hs
+        obtain ⟨s1, hs1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨s2, hs2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨iIn, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hs2
+        obtain ⟨s3, hs3, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨b, hb, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨found1, hfound1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨j1, hj1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have jv := BeamcProofs.Ssa.add1_ok _ _ hj1
+        unfold Str.Insts.CoreCmpPartialEqStr.eq at hb
+        obtain rfl := Result.ok_injective hb
+        dsimp only [flow]
+        intro f0 k hk lt2
+        subst f0
+        rcases Nat.lt_or_ge k j.val with l | g
+        · exact inv rfl k hk l
+        · have kj : k = j.val := by omega
+          subst kj
+          intro same
+          have e : s1 = s3 := by
+            rw [same] at hs1
+            exact Result.ok_injective (hs1.symm.trans hs3)
+          subst e
+          exact absurd hfound1 (by simp)
+      · rename_i ge
+        have ge' : i.val ≤ j.val := by
+          have : ¬ j.val < i.val := ge
+          omega
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _ k hk
+        exact inv rfl k hk (by omega)
+    · simp only [↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro h; cases h
+
+/-- `atoms_repeat` answers `false` only on a module whose atom names are pairwise distinct. -/
+theorem atoms_repeat_false {m : beam.BeamModule} (h : ssa.program.atoms_repeat m = ok false) :
+    m.atoms.val.Nodup := by
+  unfold ssa.program.atoms_repeat ssa.program.atoms_repeat_loop at h
+  have done := post_loop (invariant := fun (st : Bool × Usize) => st.1 = false →
+      ∀ i (hi : i < m.atoms.val.length), i < st.2.val → ∀ k (hk : k < i),
+        m.atoms.val[k] ≠ m.atoms.val[i])
+    (property := fun r : Bool => r = false →
+      ∀ i (hi : i < m.atoms.val.length), ∀ k (hk : k < i), m.atoms.val[k] ≠ m.atoms.val[i])
+    (by intro _ i _ lt; simp at lt) ?_ false h rfl
+  · refine List.pairwise_iff_getElem.mpr ?_
+    intro k i hk hi lt
+    exact done i hi k lt
+  · rintro ⟨found, i⟩ inv out stepped
+    dsimp only at inv ⊢
+    unfold ssa.program.atoms_repeat_loop.body at stepped
+    cases found
+    · simp only [Bool.false_eq_true, ↓reduceIte] at stepped
+      split at stepped
+      · rename_i lt
+        have lt' : i.val < m.atoms.val.length := by
+          have h' : i.val < (alloc.vec.Vec.len m.atoms).val := lt
+          rw [vlen'] at h'; exact h'
+        obtain ⟨b, hb, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨found1, hfound1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨i2, hi2, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have iv := BeamcProofs.Ssa.add1_ok _ _ hi2
+        dsimp only [flow]
+        intro f0 i' hi' lt2 k hk
+        subst f0
+        rcases Nat.lt_or_ge i' i.val with l | g
+        · exact inv rfl i' hi' l k hk
+        · have e : i' = i.val := by omega
+          subst e
+          cases b
+          · have lenEq : (alloc.vec.Vec.deref m.atoms).val.length = m.atoms.val.length := by
+              rw [BeamcProofs.Ssa.deref_val]
+            have := atom_repeats_before_false hb (by rw [lenEq]; exact lt') k hk
+            simpa [BeamcProofs.Ssa.deref_val] using this
+          · exact absurd hfound1 (by simp)
+      · rename_i ge
+        have ge' : m.atoms.val.length ≤ i.val := by
+          have h' : ¬ i.val < (alloc.vec.Vec.len m.atoms).val := ge
+          rw [vlen'] at h'; omega
+        obtain rfl := Result.ok_injective stepped
+        dsimp only [flow]
+        intro _ i' hi'
+        exact inv rfl i' hi' (by omega)
+    · simp only [↓reduceIte] at stepped
+      obtain rfl := Result.ok_injective stepped
+      dsimp only [flow]
+      intro h; cases h
+
+/-- **Every module's atom names are distinct** when `first_repeated_atoms_module` finds none. -/
+theorem first_repeated_atoms_module_ok {prog : beam.BeamProgram} {r : Usize}
+    (h : ssa.program.first_repeated_atoms_module prog = ok r) (ge : prog.modules.val.length ≤ r.val) :
+    ∀ m ∈ prog.modules.val, m.atoms.val.Nodup := by
+  unfold ssa.program.first_repeated_atoms_module ssa.program.first_repeated_atoms_module_loop at h
+  dsimp only at h
+  have done := post_loop (invariant := fun (s : Usize × Usize) => s.1.val ≤ prog.modules.val.length ∧
+      (s.1.val = prog.modules.val.length → ∀ i (hi : i < prog.modules.val.length), i < s.2.val →
+        prog.modules.val[i].atoms.val.Nodup))
+    (property := fun r : Usize => r.val ≤ prog.modules.val.length ∧ (r.val = prog.modules.val.length →
+      ∀ i (hi : i < prog.modules.val.length), prog.modules.val[i].atoms.val.Nodup))
+    (by dsimp only; exact ⟨by rw [vlen'], fun _ i _ lt => absurd lt (by simp)⟩) ?_ r h
+  · intro m mem
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
+    exact done.2 (by have := done.1; omega) i hi
+  · rintro ⟨bad, i⟩ ⟨le, held⟩ out stepped
+    dsimp only at le held ⊢
+    unfold ssa.program.first_repeated_atoms_module_loop.body at stepped
+    dsimp only at stepped
+    split at stepped
+    · rename_i same
+      have bv : bad.val = prog.modules.val.length := by rw [same, vlen']
+      split at stepped
+      · rename_i lt
+        have lt' : i.val < prog.modules.val.length := by
+          have h' : i.val < (alloc.vec.Vec.len prog.modules).val := lt
+          rw [vlen'] at h'; exact h'
+        obtain ⟨bm, hbm, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨iIn, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hbm
+        obtain ⟨b, hb, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨bad1, hbad1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain ⟨i3, hi3, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+        obtain rfl := Result.ok_injective stepped
+        have iv := BeamcProofs.Ssa.add1_ok _ _ hi3
+        cases b
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hbad1
+          obtain rfl := Result.ok_injective hbad1
+          dsimp only [flow]
+          refine ⟨le, fun e i' hi' lt2 => ?_⟩
+          rcases Nat.lt_or_ge i' i.val with l | g
+          · exact held e i' hi' l
+          · have e2 : i' = i.val := by omega
+            subst e2
+            exact atoms_repeat_false hb
+        · simp only [↓reduceIte] at hbad1
+          obtain rfl := Result.ok_injective hbad1
+          dsimp only [flow]
+          exact ⟨by omega, fun e => absurd e (by omega)⟩
+      · rename_i ge'
+        have ge'' : prog.modules.val.length ≤ i.val := by
+          have h' : ¬ i.val < (alloc.vec.Vec.len prog.modules).val := ge'
+          rw [vlen'] at h'; omega
+        obtain rfl := Result.ok_injective stepped
+        exact ⟨le, fun e i' hi' => held e i' hi' (by omega)⟩
+    · rename_i ne
+      obtain rfl := Result.ok_injective stepped
+      refine ⟨le, fun e => absurd (UScalar.eq_of_val_eq (by rw [vlen']; exact e)) ne⟩
+
 end BeamcProofs.Sim.BeamToSsa.LiftFuncRows

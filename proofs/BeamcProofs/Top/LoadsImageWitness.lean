@@ -539,7 +539,7 @@ def noFuns : FunSignatures := fun _ _ => none
 /-- The state beamrt enters the x-entry `entry` with (G1), its return word `bootRetBV`. -/
 def enteredF0 (entry : Nat) (args : List FullVal) (process : Process Unit) (s : X86St) : Prop :=
   s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
-    BootEnteredX86 abiReal noLiterals args process s
+    BootEnteredX86 abiReal noLiterals args process s ∧ args.length ≤ maxEntryArgs
 
 def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
     (fun _ args process s => BootEnteredX86 abiReal noLiterals args process s) where
@@ -547,11 +547,12 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
   entered_pc h := h.1
   entered_ret h := h.2.1
   entered_valid h := h.2.2.1
-  entered_isa h := h.2.2.2
+  entered_isa h := h.2.2.2.1
+  entered_args h := h.2.2.2.2
   nonempty entry args process covered := by
-    obtain ⟨-, each, empty⟩ := covered
+    obtain ⟨len, each, empty⟩ := covered
     refine ⟨bootState entry (args.map immWord), rfl, bootState_ret _ _,
-      fun v m => (each v m).1, ?_⟩
+      fun v m => (each v m).1, ?_, len⟩
     refine bootEntered args (args.map immWord) (by simp) (fun i hi h => ?_) process empty entry
     simp only [List.getElem_map]
     exact immWord_repr (each _ (List.getElem_mem hi)).2 h

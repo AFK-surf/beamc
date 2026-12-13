@@ -81,6 +81,14 @@ theorem certified_certifiedMode : certified certifiedMode = true := by
     BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
   first | decide | rfl
 
+/-- The certified build mode passes `lower_rt`'s certified test (`mode & build_mode::CERTIFIED != 0`
+in `lower_program_mode`). -/
+theorem certifiedMode_lowerRt :
+    certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
+  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
+  decide
+
 /-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every
 stage is the extracted function the Rust orchestration calls, applied to the previous stage's
 `Ok` result (`compile_program_with`, `crates/beamc-core/src/lib.rs`).
@@ -125,6 +133,9 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   certified build every instruction is in the allowlist and the lifted program has no fallback
   `apply` and no caught `send`; otherwise it checks nothing. -/
   narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core (certified mode) = ok (.Ok ())
+  /-- The selected program's export rows are the lifted program's, row by row (the orchestration
+  checks it, fail closed, before `finish_checked`; IMAGE-EXPORTS-AGREE). -/
+  exports : st.mach.exports.val = st.core.exports.val
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder

@@ -453,8 +453,8 @@ fn main() {
         if cache_dir.is_some() {
             fail("--certified builds use no build cache; drop --cache-dir");
         }
-        if target.is_wasm() {
-            fail(format!("--certified: core has no {target} target"));
+        if target != BuildTarget::LinuxX86_64 {
+            fail(format!("--certified: the certified build accepts only linux-x86_64, not {target}"));
         }
         if defer_on_load {
             fail("--certified does not support the init:boot/1 entry yet (deferred on_load lift)");

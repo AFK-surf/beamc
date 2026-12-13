@@ -16502,6 +16502,83 @@ def encode.verify.meta.check_on_load
     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
       Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
 
+/-- [beamc_core::encode::verify::meta::export_row_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.export_row_ok
+  (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+  (t : Slice Std.U8) (cabi : Slice Std.U32) (k : Std.Usize) (idx : Std.Usize) :
+  Result Bool
+  := do
+  let (m, f, ar, fid) ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+      Std.U32 × Std.U32 × ssa.FuncId)) prog.exports idx
+  let g ← lift (UScalar.cast .Usize fid)
+  let i ← 24#usize * k
+  let row ← 8#usize + i
+  let i1 := alloc.vec.Vec.len prog.functions
+  if g < i1
+  then
+    let i2 := alloc.vec.Vec.len out.funcs
+    if g < i2
+    then
+      let i3 := Slice.len cabi
+      if g < i3
+      then
+        let o ← encode.verify.rd32 t row
+        let b ←
+          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+            core.cmp.PartialEqU32 o (some m)
+        if b
+        then
+          let i4 ← row + 4#usize
+          let o1 ← encode.verify.rd32 t i4
+          let b1 ←
+            core.option.Option.Insts.CoreCmpPartialEqOption.eq
+              core.cmp.PartialEqU32 o1 (some f)
+          if b1
+          then
+            let i5 ← row + 8#usize
+            let o2 ← encode.verify.rd32 t i5
+            let b2 ←
+              core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                core.cmp.PartialEqU32 o2 (some ar)
+            if b2
+            then
+              let i6 ← row + 12#usize
+              let o3 ← encode.verify.rd32 t i6
+              let cf ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  encode.CompiledFunc) out.funcs g
+              let b3 ←
+                core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  core.cmp.PartialEqU32 o3 (some cf.text_offset)
+              if b3
+              then
+                let i7 ← row + 16#usize
+                let o4 ← encode.verify.rd32 t i7
+                let i8 ← Slice.index_usize cabi g
+                let b4 ←
+                  core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                    core.cmp.PartialEqU32 o4 (some i8)
+                if b4
+                then
+                  let i9 ← row + 20#usize
+                  let o5 ← encode.verify.rd32 t i9
+                  let b5 ←
+                    core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                      core.cmp.PartialEqU32 o5 (some cf.xentry)
+                  if b5
+                  then ok (cf.xentry != 0#u32)
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::encode::verify::meta::export_rows]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
@@ -16580,12 +16657,15 @@ def encode.verify.meta.export_rows_loop1
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
 def encode.verify.meta.export_rows_loop2.body
-  (v : alloc.vec.Vec mach.PhysMachFunction)
-  (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
-  (t : Slice Std.U8) (cabi : Slice Std.U32) (n : Std.Usize) (nf : Std.Usize)
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec mach.PhysMachFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (out : encode.CompiledProgram)
+  (t : Slice Std.U8) (cabi : Slice Std.U32) (n : Std.Usize)
   (by_arity : alloc.vec.Vec Std.U32) (by_mf : alloc.vec.Vec Std.U32)
-  (out : encode.CompiledProgram) (ok1 : Bool) (k : Std.Usize) :
-  Result (ControlFlow (encode.CompiledProgram × Bool × Std.Usize) Bool)
+  (ok1 : Bool) (seen : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × (alloc.vec.Vec Bool) × Std.Usize) (Bool ×
+    (alloc.vec.Vec Bool)))
   := do
   if k < n
   then
@@ -16597,9 +16677,9 @@ def encode.verify.meta.export_rows_loop2.body
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
         by_arity i1
     let idx ← lift (UScalar.cast .Usize i2)
-    let (m, f, ar, fid) ←
+    let (m, f, ar, _) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-        Std.U32 × Std.U32 × ssa.FuncId)) v1 idx
+        Std.U32 × Std.U32 × ssa.FuncId)) v2 idx
     let ok2 ←
       if k > 0#usize
       then
@@ -16615,7 +16695,7 @@ def encode.verify.meta.export_rows_loop2.body
         let i7 ← lift (UScalar.cast .Usize i6)
         let (pm, pf, par, _) ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32
-            × Std.U32 × Std.U32 × ssa.FuncId)) v1 i7
+            × Std.U32 × Std.U32 × ssa.FuncId)) v2 i7
         if pm = m
         then if pf = f
              then if par = ar
@@ -16624,103 +16704,67 @@ def encode.verify.meta.export_rows_loop2.body
              else ok ok1
         else ok ok1
       else ok ok1
-    let g ← lift (UScalar.cast .Usize fid)
-    let i3 ← 24#usize * k
-    let row ← 8#usize + i3
-    let (out1, ok3) ←
-      if g >= nf
-      then ok (out, false)
-      else
-        do
-        let o ← encode.verify.rd32 t row
-        let b ←
-          core.cmp.PartialEq.ne.trait_default
-            (core.option.Option.Insts.CoreCmpPartialEqOption
-            core.cmp.PartialEqU32) o (some m)
-        if b
-        then ok (out, false)
-        else
-          let i4 ← row + 4#usize
-          let o1 ← encode.verify.rd32 t i4
-          let b1 ←
-            core.cmp.PartialEq.ne.trait_default
-              (core.option.Option.Insts.CoreCmpPartialEqOption
-              core.cmp.PartialEqU32) o1 (some f)
-          if b1
-          then ok (out, false)
-          else
-            let i5 ← row + 8#usize
-            let o2 ← encode.verify.rd32 t i5
-            let b2 ←
-              core.cmp.PartialEq.ne.trait_default
-                (core.option.Option.Insts.CoreCmpPartialEqOption
-                core.cmp.PartialEqU32) o2 (some ar)
-            if b2
-            then ok (out, false)
-            else
-              let i6 ← row + 12#usize
-              let o3 ← encode.verify.rd32 t i6
-              let cf ←
-                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-                  encode.CompiledFunc) out.funcs g
-              let b3 ←
-                core.cmp.PartialEq.ne.trait_default
-                  (core.option.Option.Insts.CoreCmpPartialEqOption
-                  core.cmp.PartialEqU32) o3 (some cf.text_offset)
-              let b4 ←
-                if b3
-                then ok false
-                else
-                  do
-                  let i7 ← row + 16#usize
-                  let o4 ← encode.verify.rd32 t i7
-                  let i8 ← Slice.index_usize cabi g
-                  let b5 ←
-                    core.cmp.PartialEq.ne.trait_default
-                      (core.option.Option.Insts.CoreCmpPartialEqOption
-                      core.cmp.PartialEqU32) o4 (some i8)
-                  if b5
-                  then ok false
-                  else
-                    let i9 ← row + 20#usize
-                    let o5 ← encode.verify.rd32 t i9
-                    let b6 ←
-                      core.cmp.PartialEq.ne.trait_default
-                        (core.option.Option.Insts.CoreCmpPartialEqOption
-                        core.cmp.PartialEqU32) o5 (some cf.xentry)
-                    if b6
-                    then ok false
-                    else
-                      let pmf ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice
-                          mach.PhysMachFunction) v g
-                      let i10 ← lift (UScalar.cast .Usize pmf.nparams)
-                      if i10 < beamc_core.abi.CTX_X_MAX_ARGS
-                      then if cf.xentry = 0#u32
-                           then ok false
-                           else ok ok2
-                      else ok ok2
-              ok (out, b4)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool) seen
+        idx
+    let b ←
+      encode.verify.meta.export_row_ok
+        {
+          atom_table := v,
+          functions := v1,
+          exports := v2,
+          literals := v3,
+          on_load := v4,
+          records := v5
+        } out t cabi k idx
     let k1 ← k + 1#usize
-    ok (cont (out1, ok3, k1))
-  else ok (done ok1)
+    let seen1 := index_mut_back true
+    ok (cont (ok2 && b, seen1, k1))
+  else ok (done (ok1, seen))
 
 /-- [beamc_core::encode::verify::meta::export_rows]: loop 2:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop]
 def encode.verify.meta.export_rows_loop2
-  (v : alloc.vec.Vec mach.PhysMachFunction)
-  (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
-  (out : encode.CompiledProgram) (t : Slice Std.U8) (cabi : Slice Std.U32)
-  (n : Std.Usize) (nf : Std.Usize) (by_arity : alloc.vec.Vec Std.U32)
-  (by_mf : alloc.vec.Vec Std.U32) (ok1 : Bool) (k : Std.Usize) :
+  (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec mach.PhysMachFunction)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
+  (v5 : alloc.vec.Vec ssa.SsaRecordDef) (out : encode.CompiledProgram)
+  (t : Slice Std.U8) (cabi : Slice Std.U32) (n : Std.Usize)
+  (by_arity : alloc.vec.Vec Std.U32) (by_mf : alloc.vec.Vec Std.U32)
+  (ok1 : Bool) (seen : alloc.vec.Vec Bool) (k : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Bool))
+  := do
+  loop
+    (fun (ok2, seen1, k1) => encode.verify.meta.export_rows_loop2.body v v1 v2
+      v3 v4 v5 out t cabi n by_arity by_mf ok2 seen1 k1)
+    (ok1, seen, k)
+
+/-- [beamc_core::encode::verify::meta::export_rows]: loop body 3:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.export_rows_loop3.body
+  (n : Std.Usize) (seen : alloc.vec.Vec Bool) (ok1 : Bool) (e : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if e < n
+  then
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) seen e
+    let e1 ← e + 1#usize
+    ok (cont (ok1 && b, e1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::export_rows]: loop 3:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.export_rows_loop3
+  (n : Std.Usize) (ok1 : Bool) (seen : alloc.vec.Vec Bool) (e : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (out1, ok2, k1) => encode.verify.meta.export_rows_loop2.body v v1 t
-      cabi n nf by_arity by_mf out1 ok2 k1)
-    (out, ok1, k)
+    (fun (ok2, e1) => encode.verify.meta.export_rows_loop3.body n seen ok2 e1)
+    (ok1, e)
 
 /-- [beamc_core::encode::verify::meta::export_rows]:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -16730,55 +16774,65 @@ def encode.verify.meta.export_rows
   Result (core.result.Result Unit BeamcCore.Opt.CompileError)
   := do
   let n := alloc.vec.Vec.len prog.exports
-  let i := Slice.len t
-  let i1 ← 24#usize * n
-  let i2 ← 8#usize + i1
-  if i != i2
+  let i ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if n > i
   then
     let ce ← encode.verify.verr (toStr "export table size differs")
     ok (core.result.Result.Err ce)
   else
-    let o ← encode.verify.rd32 t 0#usize
-    let i3 ← lift (UScalar.cast .U32 n)
-    let b ←
-      core.cmp.PartialEq.ne.trait_default
-        (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32)
-        o (some i3)
-    if b
+    let i1 := Slice.len t
+    let i2 ← 24#usize * n
+    let i3 ← 8#usize + i2
+    if i1 != i3
     then
       let ce ← encode.verify.verr (toStr "export table size differs")
       ok (core.result.Result.Err ce)
     else
-      let o1 ← encode.verify.rd32 t 4#usize
-      let b1 ←
+      let o ← encode.verify.rd32 t 0#usize
+      let i4 ← lift (UScalar.cast .U32 n)
+      let b ←
         core.cmp.PartialEq.ne.trait_default
           (core.option.Option.Insts.CoreCmpPartialEqOption
-          core.cmp.PartialEqU32) o1 (some abi_names.tables.CODE_OFFSET_TABLE)
-      if b1
+          core.cmp.PartialEqU32) o (some i4)
+      if b
       then
         let ce ← encode.verify.verr (toStr "export table size differs")
         ok (core.result.Result.Err ce)
       else
-        let nf := alloc.vec.Vec.len prog.functions
-        let k1 := alloc.vec.Vec.with_capacity Std.U64 n
-        let k11 ←
-          encode.verify.meta.export_rows_loop0 prog.exports n k1 0#usize
-        let s := alloc.vec.Vec.deref k11
-        let by_arity ← encode.verify.meta.sort_idx s
-        let k2 := alloc.vec.Vec.with_capacity Std.U64 n
-        let k21 ←
-          encode.verify.meta.export_rows_loop1 prog.exports n 0#usize by_arity
-            k2
-        let s1 := alloc.vec.Vec.deref k21
-        let by_mf ← encode.verify.meta.sort_idx s1
-        let ok1 ←
-          encode.verify.meta.export_rows_loop2 prog.functions prog.exports out
-            t cabi n nf by_arity by_mf true 0#usize
-        if ok1
-        then ok (core.result.Result.Ok ())
-        else
-          let ce ← encode.verify.verr (toStr "export entry differs")
+        let o1 ← encode.verify.rd32 t 4#usize
+        let b1 ←
+          core.cmp.PartialEq.ne.trait_default
+            (core.option.Option.Insts.CoreCmpPartialEqOption
+            core.cmp.PartialEqU32) o1 (some abi_names.tables.CODE_OFFSET_TABLE)
+        if b1
+        then
+          let ce ← encode.verify.verr (toStr "export table size differs")
           ok (core.result.Result.Err ce)
+        else
+          let k1 := alloc.vec.Vec.with_capacity Std.U64 n
+          let k11 ←
+            encode.verify.meta.export_rows_loop0 prog.exports n k1 0#usize
+          let s := alloc.vec.Vec.deref k11
+          let by_arity ← encode.verify.meta.sort_idx s
+          let k2 := alloc.vec.Vec.with_capacity Std.U64 n
+          let k21 ←
+            encode.verify.meta.export_rows_loop1 prog.exports n 0#usize
+              by_arity k2
+          let s1 := alloc.vec.Vec.deref k21
+          let by_mf ← encode.verify.meta.sort_idx s1
+          let seen ←
+            alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool)
+              n false
+          let (ok1, seen1) ←
+            encode.verify.meta.export_rows_loop2 prog.atom_table prog.functions
+              prog.exports prog.literals prog.on_load prog.records out t cabi n
+              by_arity by_mf true seen 0#usize
+          let ok2 ← encode.verify.meta.export_rows_loop3 n ok1 seen1 0#usize
+          if ok2
+          then ok (core.result.Result.Ok ())
+          else
+            let ce ← encode.verify.verr (toStr "export entry differs")
+            ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::meta::cabi_offsets]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/

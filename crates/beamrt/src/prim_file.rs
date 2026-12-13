@@ -188,7 +188,7 @@ fn static_binary(env: &mut ErlNifEnv, bytes: &'static [u8]) -> Term {
         return env.heap.binary(bytes);
     }
     let blob = crate::binary::RcBinary::from_static(bytes);
-    env.heap.refc_binary_owned(blob, bytes.as_ptr(), bytes.len())
+    env.heap.refc_binary_owned(blob, 0, bytes.len())
 }
 
 /// The part of an embedded file a read of at most `limit` bytes at `offset` gives.

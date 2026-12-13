@@ -20,13 +20,6 @@ open BeamcProofs.Opt.Extracted
 open BeamcProofs.Top BeamcProofs.Top.F0.RunData
 
 
-/-- The certified build mode passes `lower_rt`'s certified test. -/
-theorem certifiedMode_lowerRt :
-    certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
-  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
-    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
-  decide
-
 /-- **`lowHop` on the F0 run.** -/
 theorem f0_lowHop {World St : Type} {plan : BeamcCore.Lift.ssa.program.LiftPlan} {enc : CompiledTables} {img obj : Image}
     (model : NativeModel St World) {prod : Production}

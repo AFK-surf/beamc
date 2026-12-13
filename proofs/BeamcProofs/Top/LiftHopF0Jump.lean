@@ -50,7 +50,7 @@ theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : J
       empty entryAgree s t reached agree with placedSite | label
   · obtain ⟨site⟩ : Nonempty (LiftMixed.FramePlacement core s.frame t.frame) := placedSite
     obtain ⟨ins, first, rest, code, lowered, image⟩ :=
-      bridge runtime core real lifted folded s t instruction setting site fetched
+      bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
     rcases f0_lowered f0 lowered with ⟨op, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
         ⟨_, _, _, _, _, _, _, _, hl⟩
@@ -66,13 +66,13 @@ theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : J
         simp [h, LiftIndirect.foldInstruction] at image <;> subst image <;>
         simp [instrFamily, primFamily_ne_jump] at family
     · subst image; simp [LiftIndirect.foldInstruction, instrFamily] at family
-  · exact ⟨some 0, .blockLabel label (pending runtime core real lifted folded s t setting label)⟩
+  · exact ⟨some 0, .blockLabel label (pending runtime core real lifted folded s t setting allowed label)⟩
 
 /-- **The families an F0 program reaches.** Every instruction fetched at a reachable agreeing
 pair of an F0 program is a `jump` (label / line / int_code_end), a `try` (`func_info`'s raise),
 a `call` (`return`, `call_ext_only`) or an `arith` (`move`). -/
 theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed)
-    (bridge : PlacementDecodes) (pending : PendingDecodes)
+    (bridge : PlacementDecodesF0) (pending : PendingDecodesF0)
     {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {entry linkedEntry s t : State World}
     {instruction : LiftGuard.SourceInstruction}
@@ -89,7 +89,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
       empty entryAgree s t reached agree with placedSite | label
   · obtain ⟨site⟩ : Nonempty (LiftMixed.FramePlacement core s.frame t.frame) := placedSite
     obtain ⟨ins, first, rest, code, lowered, image⟩ :=
-      bridge runtime core real lifted folded s t instruction setting site fetched
+      bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
     rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
         ⟨_, _, _, _, _, _, _, _, hl⟩
@@ -99,7 +99,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
         LiftSourceNames.canonicalPrimitive, Option.map_some, Option.getD_some] at image
       subst image
       simp [LiftIndirect.foldInstruction, instrFamily, primFamily]
-  · rw [pending runtime core real lifted folded s t setting label] at fetched
+  · rw [pending runtime core real lifted folded s t setting allowed label] at fetched
     cases fetched
     simp [instrFamily]
 

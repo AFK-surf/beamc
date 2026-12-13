@@ -203,9 +203,10 @@ fn gate_report_cli_creates_fails_closed_and_refuses_certified() {
         "{rs:?}"
     );
 
-    // `--certified` does not select through the gated pipeline: refused, nothing written.
+    // `--certified` does not select through the gated pipeline: refused, nothing written (on
+    // linux-x86_64, the only target the certified build accepts, whatever the host).
     let certified = dir.join("certified.tsv");
-    let (ok, err) = beamc_cli(&dir, &certified, &["--certified"]);
+    let (ok, err) = beamc_cli(&dir, &certified, &["--certified", "--target", "linux-x86_64"]);
     assert!(!ok && err.contains("BEAMC_GATE_REPORT"), "{err}");
     assert!(!certified.exists());
 

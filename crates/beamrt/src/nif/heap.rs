@@ -398,37 +398,37 @@ impl<A: TermAlloc> TermHeap<A> {
             let blob = BinBlob::alloc(size)?;
             // SAFETY: fresh blob.
             let data = unsafe { (*blob).data() };
-            Some((self.refc_binary_owned(blob, data, size), data))
+            Some((self.refc_binary_owned(blob, 0, size), data))
         }
     }
 
     /// Wraps an owned `RcBinary` reference (no refcount increment) into a canonical
-    /// `HDR_REFC_BIN` (or `HDR_SUB_BIN` over `HDR_REFC_BIN` when `data` is offset into `blob`).
+    /// `HDR_REFC_BIN` over bytes `off..off + size` of `blob` (an `HDR_SUB_BIN` over the whole
+    /// `HDR_REFC_BIN` when `off` is not 0). The bytes are named by offset, never by an address:
+    /// a range outside `blob` is a defect and stops the instance.
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
-    pub fn refc_binary_owned(&mut self, blob: *mut BinBlob, data: *const u8, size: usize) -> Term {
+    pub fn refc_binary_owned(&mut self, blob: *mut BinBlob, off: usize, size: usize) -> Term {
         // SAFETY: `blob` is a live `RcBinary` whose ownership transfers to this heap.
-        let (base, full_len) = unsafe { ((*blob).data() as *const u8, (*blob).len()) };
-        if data == base {
+        let full_len = unsafe { (*blob).published() };
+        assert!(
+            off.checked_add(size).is_some_and(|end| end <= full_len),
+            "refc binary range outside its blob"
+        );
+        if off == 0 {
             rt_heap::make_refc_binary(self, blob, size).0
         } else {
-            let byte_off = (data as usize).saturating_sub(base as usize);
             let orig = rt_heap::make_refc_binary(self, blob, full_len);
-            rt_heap::make_sub_binary(self, orig, (byte_off as u64) * 8, (size as u64) * 8).0
+            rt_heap::make_sub_binary(self, orig, (off as u64) * 8, (size as u64) * 8).0
         }
     }
 
     /// A refc binary sharing `blob` (refcount incremented).
     ///
     /// # Safety
-    /// `blob` must be live and `data..data+size` must lie inside it.
-    pub unsafe fn refc_binary_shared(
-        &mut self,
-        blob: *mut BinBlob,
-        data: *const u8,
-        size: usize,
-    ) -> Term {
+    /// `blob` must be live.
+    pub unsafe fn refc_binary_shared(&mut self, blob: *mut BinBlob, off: usize, size: usize) -> Term {
         BinBlob::inc(blob);
-        self.refc_binary_owned(blob, data, size)
+        self.refc_binary_owned(blob, off, size)
     }
 
     /// A canonical `HDR_SUB_BIN` view of `bit_size` bits starting at byte pointer `data`
@@ -466,7 +466,8 @@ impl<A: TermAlloc> TermHeap<A> {
         if let Some(rc) = binary::root_rc_binary(t) {
             // SAFETY: `bin` is a live refc-backed binary and `[pos, pos+len)` is in bounds.
             let start = unsafe { base.add((off / 8) as usize + pos) };
-            return Some(unsafe { self.refc_binary_shared(rc, start, len) });
+            let rc_off = unsafe { (*rc).offset_of(start, len) };
+            return Some(unsafe { self.refc_binary_shared(rc, rc_off, len) });
         }
         let (root, root_off) = binary::unwrap_root(t);
         let new_off = root_off.checked_add((pos as u64).checked_mul(8)?)?;

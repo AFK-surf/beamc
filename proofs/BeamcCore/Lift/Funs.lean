@@ -31796,6 +31796,130 @@ def ssa.program.first_unranged_module
   let bad := alloc.vec.Vec.len prog.modules
   ssa.program.first_unranged_module_loop prog.modules bad 0#usize
 
+/-- [beamc_core::ssa::program::atom_repeats_before]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.atom_repeats_before_loop.body
+  (atoms : Slice String) (i : Std.Usize) (found : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if found
+  then ok (done found)
+  else
+    if j < i
+    then
+      let s ← Slice.index_usize atoms j
+      let s1 ← alloc.string.String.as_str s
+      let s2 ← Slice.index_usize atoms i
+      let s3 ← alloc.string.String.as_str s2
+      let b ← Str.Insts.CoreCmpPartialEqStr.eq s1 s3
+      let found1 ← if b
+                     then ok true
+                     else ok found
+      let j1 ← j + 1#usize
+      ok (cont (found1, j1))
+    else ok (done found)
+
+/-- [beamc_core::ssa::program::atom_repeats_before]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.atom_repeats_before_loop
+  (atoms : Slice String) (i : Std.Usize) (found : Bool) (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, j1) => ssa.program.atom_repeats_before_loop.body atoms i
+      found1 j1)
+    (found, j)
+
+/-- [beamc_core::ssa::program::atom_repeats_before]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.atom_repeats_before
+  (atoms : Slice String) (i : Std.Usize) : Result Bool := do
+  ssa.program.atom_repeats_before_loop atoms i false 0#usize
+
+/-- [beamc_core::ssa::program::atoms_repeat]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.atoms_repeat_loop.body
+  (m : beam.BeamModule) (found : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if found
+  then ok (done found)
+  else
+    let i1 := alloc.vec.Vec.len m.atoms
+    if i < i1
+    then
+      let s := alloc.vec.Vec.deref m.atoms
+      let b ← ssa.program.atom_repeats_before s i
+      let found1 ← if b
+                     then ok true
+                     else ok found
+      let i2 ← i + 1#usize
+      ok (cont (found1, i2))
+    else ok (done found)
+
+/-- [beamc_core::ssa::program::atoms_repeat]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.atoms_repeat_loop
+  (m : beam.BeamModule) (found : Bool) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun (found1, i1) => ssa.program.atoms_repeat_loop.body m found1 i1)
+    (found, i)
+
+/-- [beamc_core::ssa::program::atoms_repeat]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.atoms_repeat (m : beam.BeamModule) : Result Bool := do
+  ssa.program.atoms_repeat_loop m false 0#usize
+
+/-- [beamc_core::ssa::program::first_repeated_atoms_module]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.first_repeated_atoms_module_loop.body
+  (v : alloc.vec.Vec beam.BeamModule) (bad : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if bad = i1
+  then
+    let i2 := alloc.vec.Vec.len v
+    if i < i2
+    then
+      let bm ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamModule) v i
+      let b ← ssa.program.atoms_repeat bm
+      let bad1 ← if b
+                   then ok i
+                   else ok bad
+      let i3 ← i + 1#usize
+      ok (cont (bad1, i3))
+    else ok (done bad)
+  else ok (done bad)
+
+/-- [beamc_core::ssa::program::first_repeated_atoms_module]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.first_repeated_atoms_module_loop
+  (v : alloc.vec.Vec beam.BeamModule) (bad : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (bad1, i1) => ssa.program.first_repeated_atoms_module_loop.body v bad1
+      i1)
+    (bad, i)
+
+/-- [beamc_core::ssa::program::first_repeated_atoms_module]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.first_repeated_atoms_module
+  (prog : beam.BeamProgram) : Result Std.Usize := do
+  let bad := alloc.vec.Vec.len prog.modules
+  ssa.program.first_repeated_atoms_module_loop prog.modules bad 0#usize
+
 /-- [beamc_core::ssa::program::check_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
@@ -31832,15 +31956,24 @@ def ssa.program.check_narrow
               "function range, erlang module or override export outside the certified build\'s shape")
           ok (core.result.Result.Err ce)
         else
-          let f ← ssa.program.first_refused_function lifted
-          let i4 := alloc.vec.Vec.len lifted.functions
-          if f < i4
+          let a ← ssa.program.first_repeated_atoms_module prog
+          let i4 := alloc.vec.Vec.len prog.modules
+          if a < i4
           then
             let ce ←
               ssa.program.lerr (toStr
-                "fallback apply, apply builtin, caught send or non-Term constant in the certified build")
+                "repeated atom name in a module\'s atom table in the certified build")
             ok (core.result.Result.Err ce)
-          else ok (core.result.Result.Ok ())
+          else
+            let f ← ssa.program.first_refused_function lifted
+            let i5 := alloc.vec.Vec.len lifted.functions
+            if f < i5
+            then
+              let ce ←
+                ssa.program.lerr (toStr
+                  "fallback apply, apply builtin, caught send or non-Term constant in the certified build")
+              ok (core.result.Result.Err ce)
+            else ok (core.result.Result.Ok ())
   else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::ssa::program::append_lifted_function]:

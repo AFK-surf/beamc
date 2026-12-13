@@ -286,13 +286,18 @@ fn lean(raw: &[u8]) -> String {
     s.push_str("open Aeneas Aeneas.Std beamc_core BeamcProofs.Top\n\nset_option maxRecDepth 100000\n\n");
     for (target, suffix) in [(Target::LinuxX86_64, "F0"), (Target::LinuxAArch64, "F0A64")] {
         let (_machp, out, returns, sites) = stages(raw, target);
-        let certified = beamc_core::compile_program_certified(&[raw], target, &witness::ProgramWitness::default())
-            .expect("certified build");
-        assert_eq!(out.stack_maps, certified.stack_maps, "{target:?}: the stages reproduce the certified image's table");
-        assert_eq!(out.text, certified.text, "{target:?}: the stages reproduce the certified image's text");
-        assert_eq!(out.rodata, certified.rodata, "{target:?}: the stages reproduce the certified image's rodata");
-        assert_eq!(out.atom_table, certified.atom_table, "{target:?}: the stages reproduce the certified image's atoms");
-        assert_eq!(out.relocs, certified.relocs, "{target:?}: the stages reproduce the certified image's relocations");
+        let certified = beamc_core::compile_program_certified(&[raw], target, &witness::ProgramWitness::default());
+        if target == Target::LinuxX86_64 {
+            let certified = certified.expect("certified build");
+            assert_eq!(out.stack_maps, certified.stack_maps, "{target:?}: the stages reproduce the certified image's table");
+            assert_eq!(out.text, certified.text, "{target:?}: the stages reproduce the certified image's text");
+            assert_eq!(out.rodata, certified.rodata, "{target:?}: the stages reproduce the certified image's rodata");
+            assert_eq!(out.atom_table, certified.atom_table, "{target:?}: the stages reproduce the certified image's atoms");
+            assert_eq!(out.relocs, certified.relocs, "{target:?}: the stages reproduce the certified image's relocations");
+        } else {
+            // The certified build accepts only linux-x86_64; the AArch64 data are the stages'.
+            assert_eq!(certified.expect_err("certified build refuses AArch64").stage, "certified");
+        }
         let text: Vec<String> = out.text.iter().map(|b| format!("{b}#u8")).collect();
         let rows: Vec<String> = out.stack_maps.iter().map(row).collect();
         let sites: Vec<String> = sites.iter().map(|(a, c)| format!("({a}, {c})")).collect();

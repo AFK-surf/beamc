@@ -2821,8 +2821,14 @@ mod xentry_tests {
         check(Target::LinuxX86_64);
     }
 
+    /// The certified build accepts only linux-x86_64 (AArch64 opens once its proofs land): an
+    /// AArch64 certified build is refused before any x-entry is laid out.
     #[test]
-    fn certified_xentries_fail_closed_a64() {
-        check(Target::LinuxAArch64);
+    fn certified_a64_is_refused() {
+        let raw: &[u8] = include_bytes!("../../../../tests/fixtures/f0/f0.beam");
+        match compile_program_certified(&[raw], Target::LinuxAArch64, &ProgramWitness::default()) {
+            Err(e) => assert_eq!(e.message, "the certified build accepts only linux-x86_64", "{e:?}"),
+            Ok(_) => panic!("an AArch64 certified build must be refused"),
+        }
     }
 }

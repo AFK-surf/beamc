@@ -95,6 +95,10 @@ structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64
   alignment, `stack_limit`, separation, the arguments in `ctx.x_regs`, the world and the mailbox
   (`BootEntered.lean`, each clause tied to `beamrt_call_xentry`). Trusted: `META-LOAD`. -/
   entered_isa : ∀ {entry args process s}, entered entry args process s → isa entry args process s
+  /-- At most `maxEntryArgs` arguments: the entry state holds every argument in `ctx.x_regs`
+  (`CTX_X_MAX_ARGS`), so no entry state exists for a longer argument list (`prepare_apply_entry`
+  truncates to `CTX_X_MAX_ARGS - 1`, the spawn path refuses more). Trusted: `META-LOAD`. -/
+  entered_args : ∀ {entry args process s}, entered entry args process s → args.length ≤ maxEntryArgs
   /-- The runtime can start a process at an entry for every call the boot promise covers
   (`BootArgs`: immediate arguments, empty mailbox). -/
   nonempty : ∀ entry args process, BootArgs funs args process → ∃ s, entered entry args process s
@@ -130,6 +134,18 @@ theorem ExportBoot.boot_nonempty {St World : Type} {pc : St → Nat} {ret : St �
   obtain ⟨s, entered⟩ := b.nonempty entry call.args process covered
   exact ⟨⟨s, process.world⟩, entry, found, entered, rfl⟩
 
+/-- A booted process starts at an entry of the image's export table, with at most `maxEntryArgs`
+arguments (`bootAtEntries`, the premise of `bootExported_narrow`). -/
+theorem ExportBoot.boot_at_entry {St World : Type} {pc : St → Nat} {ret : St → BitVec 64}
+    {funs : FunSignatures} {bootRet : BitVec 64} {isa : Nat → List FullVal → Process World → St → Prop}
+    {b : ExportBoot St World pc ret funs bootRet isa}
+    {img : Image} {call : ExportedCall} {process : Process World} {native : EventState St World}
+    (booted : b.boot img call process native) :
+    call.args.length ≤ maxEntryArgs ∧
+      ∃ entry, img.entries call.modAtom call.funAtom call.args.length = some entry := by
+  obtain ⟨entry, found, entered, _⟩ := booted
+  exact ⟨b.entered_args entered, entry, found⟩
+
 /-- **The model starts processes as the runtime does** (explicit premise of the top theorems):
 its `boot` is the boot relation of some `ExportBoot` for the target's program counter `pc`,
 return word `ret` and entry-state reading `isa` (G1), with arguments valid for `funs` and the boot
@@ -153,6 +169,20 @@ theorem NativeModel.BootsAtExports.boot_ret {St World : Type} {model : NativeMod
   rw [eq] at booted
   obtain ⟨_, _, entered, _⟩ := booted
   exact b.entered_ret entered
+
+/-- **`bootAtEntries`** (the premise of `bootExported_narrow`, #1386): a booted process starts at
+an entry of the image's export table with at most `maxEntryArgs` arguments. -/
+theorem NativeModel.BootsAtExports.boot_at_entries {St World : Type} {model : NativeModel St World}
+    {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
+    {isa : Nat → List FullVal → Process World → St → Prop} {textLength : Nat}
+    (booting : model.BootsAtExports pc ret funs bootRet isa textLength) {img : Image} :
+    ∀ call process native, model.boot img call process native →
+      call.args.length ≤ maxEntryArgs ∧
+        ∃ entry, img.entries call.modAtom call.funAtom call.args.length = some entry := by
+  intro call process native booted
+  obtain ⟨⟨b, eq⟩, _⟩ := booting
+  rw [eq] at booted
+  exact b.boot_at_entry booted
 
 /-- A booted process starts with arguments valid for `funs`. -/
 theorem NativeModel.BootsAtExports.boot_valid {St World : Type} {model : NativeModel St World}
