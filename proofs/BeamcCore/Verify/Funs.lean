@@ -30572,6 +30572,137 @@ def encode.verify.func_ids_unreserved (n : Std.Usize) : Result Bool := do
       then ok false
       else ok true
 
+/-- [beamc_core::encode::verify::exports_certified]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.exports_certified_loop0.body
+  (v : alloc.vec.Vec mach.PhysMachFunction) (nf : Std.Usize) (ok1 : Bool)
+  (g : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if g < nf
+  then
+    let pmf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        mach.PhysMachFunction) v g
+    let i := pmf.id
+    let i1 ← lift (UScalar.cast .Usize i)
+    let ok2 ← if i1 != g
+                then ok false
+                else ok ok1
+    let g1 ← g + 1#usize
+    ok (cont (ok2, g1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.exports_certified_loop0
+  (v : alloc.vec.Vec mach.PhysMachFunction) (nf : Std.Usize) (ok1 : Bool)
+  (g : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, g1) => encode.verify.exports_certified_loop0.body v nf ok2 g1)
+    (ok1, g)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop body 2:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.exports_certified_loop1_loop0.body
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (n : Std.Usize) (m : Std.U32) (f : Std.U32) (ar : Std.U32) (ok1 : Bool)
+  (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if j < n
+  then
+    let (m2, f2, a2, _) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32 × Std.U32 × ssa.FuncId)) v j
+    let ok2 ←
+      if m2 = m
+      then if f2 = f
+           then if a2 = ar
+                then ok false
+                else ok ok1
+           else ok ok1
+      else ok ok1
+    let j1 ← j + 1#usize
+    ok (cont (ok2, j1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop 2:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.exports_certified_loop1_loop0
+  (v : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (ok1 : Bool) (n : Std.Usize) (m : Std.U32) (f : Std.U32) (ar : Std.U32)
+  (j : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, j1) => encode.verify.exports_certified_loop1_loop0.body v n m f
+      ar ok2 j1)
+    (ok1, j)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.exports_certified_loop1.body
+  (v : alloc.vec.Vec mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (nf : Std.Usize) (n : Std.Usize) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if i < n
+  then
+    let (m, f, ar, fid) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+        Std.U32 × Std.U32 × ssa.FuncId)) v1 i
+    let k ← lift (UScalar.cast .Usize fid)
+    let ok2 ←
+      if k < nf
+      then
+        do
+        let pmf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            mach.PhysMachFunction) v k
+        if pmf.nparams != ar
+        then ok false
+        else ok ok1
+      else ok false
+    let j ← i + 1#usize
+    let ok3 ← encode.verify.exports_certified_loop1_loop0 v1 ok2 n m f ar j
+    let i1 ← i + 1#usize
+    ok (cont (ok3, i1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::exports_certified]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.exports_certified_loop1
+  (v : alloc.vec.Vec mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (nf : Std.Usize) (ok1 : Bool) (n : Std.Usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => encode.verify.exports_certified_loop1.body v v1 nf n ok2
+      i1)
+    (ok1, i)
+
+/-- [beamc_core::encode::verify::exports_certified]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.exports_certified
+  (prog : mach.PhysMachProgram) : Result Bool := do
+  let nf := alloc.vec.Vec.len prog.functions
+  let ok1 ←
+    encode.verify.exports_certified_loop0 prog.functions nf true 0#usize
+  let n := alloc.vec.Vec.len prog.exports
+  encode.verify.exports_certified_loop1 prog.functions prog.exports nf ok1 n
+    0#usize
+
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
@@ -30671,8 +30802,16 @@ def encode.verify.verify_encoded_layout_certified
       let b1 ← encode.verify.func_ids_unreserved i
       if b1
       then
-        encode.verify.verify_encoded_layout prog out
-          { steps := v, prims := pt }
+        let b2 ← encode.verify.exports_certified prog
+        if b2
+        then
+          encode.verify.verify_encoded_layout prog out
+            { steps := v, prims := pt }
+        else
+          let ce ←
+            encode.verify.verr (toStr
+              "certified build: an export key twice, or an export of another arity or function")
+          ok (core.result.Result.Err ce)
       else
         let ce ←
           encode.verify.verr (toStr

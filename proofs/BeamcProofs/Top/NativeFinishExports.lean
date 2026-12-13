@@ -434,4 +434,32 @@ theorem exportsAtEntries_of_finish {E : Type} (ends : BeamcCore.Orch.PipelineEnd
   rw [hx]
   simp [x86XEntryOf, hfun]
 
+theorem x86FuncAt_funcs {o o' : encode.CompiledProgram} (h : o.funcs = o'.funcs) :
+    x86FuncAt o = x86FuncAt o' := by
+  have hx : x86XEntryOf o = x86XEntryOf o' := by funext g; simp [x86XEntryOf, h]
+  unfold x86FuncAt
+  rw [hx]
+
+/-- **`X86Owed.exports` at the certified build's finished image**: for any encoding `out` with the
+finished program's functions (`final.funcs = out.funcs`, as `finish_checked_ok` gives), an export's
+entry `e` is where `x86FuncAt out` finds the function the export names, `e` fits 64 bits, and that
+function takes the export's arity in parameters. -/
+theorem exports_of_finish {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR : E)
+    (mach : mach.PhysMachProgram) (target : Target) (final : encode.CompiledProgram)
+    (e1 : E) (h : BeamcCore.Orch.finish_checked ends eR mach target true = ok (.Ok final, e1))
+    {out : encode.CompiledProgram} (hfun : final.funcs = out.funcs) :
+    ∀ m f a e, (BeamcProofs.Top.Image.ofProgram final).entries m f a = some e → ∃ g,
+      machFuncOfExport mach m f a = some g ∧
+      x86FuncAt out mach.functions.val.length (BitVec.ofNat 64 e) = some g ∧
+      (BitVec.ofNat 64 e).toNat = e ∧
+      ((mach.functions.val[g]?).map (·.nparams.val)).getD 0 = a := by
+  obtain ⟨out', w, sites, steps, rets, hv, hfun', hent⟩ :=
+    finish_exports_same ends eR mach target true final e1 h
+  intro m f a e he
+  rw [hent] at he
+  obtain ⟨g, h1, h2, h3, h4⟩ := ExportsX86Cert.exports_of_certified (by simpa using hv) m f a e he
+  refine ⟨g, h1, ?_, h3, h4⟩
+  rw [x86FuncAt_funcs (hfun.symm.trans hfun')]
+  exact h2
+
 end BeamcProofs.Top.FinishExports
