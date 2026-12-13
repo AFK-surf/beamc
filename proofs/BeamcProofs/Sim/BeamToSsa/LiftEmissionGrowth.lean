@@ -81,7 +81,8 @@ def Names (floor values : Nat) (regs : List (Option ssa.ValId)) : Prop :=
 private def KeepsFields (floor : Nat) (origin : FnLift) (lay : ssa.lift.Layout) (values : Nat)
     (blocks : List ssa.SsaBlock) (regs : List (Option ssa.ValId)) (params : alloc.vec.Vec (alloc.vec.Vec U32))
     (numbers : alloc.vec.Vec U32) (cur : Option U32) (types : List ssa.ValType) (lits : List ssa.LitNode) : Prop :=
-  lay = origin.lay ∧ count origin ≤ values ∧ RowsGrow origin.blocks.val blocks ∧ Names floor values regs ∧
+  lay = origin.lay ∧ count origin ≤ values ∧ RowsGrow origin.blocks.val blocks ∧
+    (Names floor values regs ∧ regs.length = origin.regs.val.length) ∧
     params = origin.param_regs ∧ numbers = origin.ssa_of ∧ Frozen origin blocks cur ∧
     origin.val_types.val <+: types ∧ origin.new_lits.val <+: lits
 
@@ -94,7 +95,11 @@ def Keeps (floor : Nat) (origin state : FnLift) : Prop :=
     state.cur state.val_types.val state.new_lits.val
 
 theorem Keeps.names {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
-    Names floor (count state) state.regs.val := held.2.2.2.1
+    Names floor (count state) state.regs.val := held.2.2.2.1.1
+
+/-- Emission keeps the number of BEAM register slots. -/
+theorem Keeps.width {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
+    state.regs.val.length = origin.regs.val.length := held.2.2.2.1.2
 
 theorem Keeps.frame {floor : Nat} {origin state : FnLift} (held : Keeps floor origin state) :
     state.param_regs = origin.param_regs ∧ state.ssa_of = origin.ssa_of := ⟨held.2.2.2.2.1, held.2.2.2.2.2.1⟩
@@ -233,8 +238,20 @@ private theorem Names.clear {values : Nat} {regs : alloc.vec.Vec (Option ssa.Val
   fun j other bound => names j other ((updated_entry bound).resolve_left nofun)
 
 theorem keeps_regs {regs : alloc.vec.Vec (Option ssa.ValId)} (held : Keeps floor origin state)
+    (width : regs.val.length = state.regs.val.length)
     (names : Names floor (count state) regs.val) : Keeps floor origin { state with regs } :=
-  ⟨held.1, held.2.1, held.2.2.1, names, held.2.2.2.2⟩
+  ⟨held.1, held.2.1, held.2.2.1, ⟨names, width.trans held.width⟩, held.2.2.2.2⟩
+
+/-- Writing a register slot keeps the number of slots. -/
+theorem write_register_width {regs : Slice (Option ssa.ValId)} {r : U32} {v : ssa.ValId}
+    {out : Slice (Option ssa.ValId)} (run : ssa.lift.write_register regs r v = ok out) :
+    out.val.length = regs.val.length := by
+  simp only [ssa.lift.write_register, lift, bind_ok] at run
+  unfold Slice.update at run
+  split at run
+  · simp at run
+  · rw [← Result.ok_injective run]
+    simp only [Slice.from_val, List.length_set]
 
 /-- A step that keeps every frozen row and moves the cursor only to rows
 that were not frozen keeps the frozen part. -/
@@ -364,6 +381,25 @@ theorem index_mut_post {α : Type} (items : alloc.vec.Vec α) (i : Usize) :
   rintro ⟨item, put⟩ run
   obtain ⟨inside, read, stored⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ run
   exact ⟨by rw [List.getElem?_eq_getElem inside, read], stored⟩
+
+/-- TRIM shifts the Y bank in place: the register count stays. -/
+theorem lift_stack_loop_width {i n ny y : U32} {v out : alloc.vec.Vec (Option ssa.ValId)}
+    (run : FnLift.lift_stack_loop i v n ny y = ok out) : out.val.length = v.val.length := by
+  unfold FnLift.lift_stack_loop at run
+  refine post_loop (invariant := fun cursor => cursor.1.val.length = v.val.length)
+    (property := fun out => out.val.length = v.val.length) rfl ?_ _ run
+  rintro ⟨regs, y⟩ width
+  change regs.val.length = v.val.length at width
+  change Post (FnLift.lift_stack_loop.body i n ny regs y) _
+  unfold FnLift.lift_stack_loop.body
+  refine post_ite (fun _ => ?_) (fun _ => post_ok width)
+  simp only [lift, bind_ok]
+  refine post_pure fun _ => post_pure fun _ => post_bind (index_mut_post _ _) ?_
+  rintro ⟨_, put⟩ ⟨_, rfl⟩
+  refine post_pure fun _ => post_ok ?_
+  change (regs.set _ _).val.length = _
+  rw [alloc.vec.Vec.set_val_eq, List.length_set]
+  exact width
 
 /-- A terminator grows the rows, keeps their number, writes only the open row
 and clears the cursor. -/
@@ -576,7 +612,11 @@ private partial def proveFact (goal : MVarId) : TacticM Unit := goal.withContext
         | exact keeps_cur (by assumption) (by omega)))
     else
       evalTactic (← `(tactic| (
-        refine keeps_regs (by assumption) ?_
+        refine keeps_regs (by assumption) (by first
+          | rfl
+          | (simp only [alloc.vec.Vec.set_val_eq, List.length_set]; done)
+          | (simp only [alloc.vec.Vec.set_val_eq, List.length_set] at *; omega)
+          | assumption) ?_
         repeat first
           | refine Names.set ?_ (by omega)
           | refine Names.clear ?_
@@ -848,8 +888,8 @@ theorem new_val (self : FnLift) (ty : ssa.ValType) {floor : Nat} {origin : FnLif
   change (UScalar.cast .U32 last).val < max floor types.val.length ∧ _ ∧ count self ≤ types.val.length ∧
     rows self ≤ rows self
   have pushedTypes := BeamcProofs.Ssa.push_ok _ _ _ pushed
-  obtain ⟨lay, values, rows, names, params, numbers, frozen, types', lits⟩ := held
-  refine ⟨by omega, ⟨lay, ?_, rows, fun i id bound => ?_, params, numbers, frozen,
+  obtain ⟨lay, values, rows, ⟨names, width⟩, params, numbers, frozen, types', lits⟩ := held
+  refine ⟨by omega, ⟨lay, ?_, rows, ⟨fun i id bound => ?_, width⟩, params, numbers, frozen,
     types'.trans (by rw [pushedTypes]; exact List.prefix_append _ _), lits⟩, by omega, le_refl _⟩
   · change count origin ≤ types.val.length
     omega
@@ -904,23 +944,23 @@ theorem clobber_x (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps 
     Post (FnLift.clobber_x self)
       (fun out => Keeps floor origin out ∧ count self ≤ count out ∧ rows self ≤ rows out) := by
   intro out run
-  obtain ⟨shape, _, high, low⟩ := LiftFrame.clobber_x_fields run
+  obtain ⟨shape, width, high, low⟩ := LiftFrame.clobber_x_fields run
   rw [shape]
-  refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
+  refine ⟨keeps_regs held width fun i id bound => ?_, le_refl _, le_refl _⟩
   by_cases inside : i < self.lay.nx.val
   · rw [low i inside] at bound
     cases bound
-  · exact held.2.2.2.1 i id ((high i (by omega)).symm.trans bound)
+  · exact held.names i id ((high i (by omega)).symm.trans bound)
 
 theorem kill_y (self : FnLift) {floor : Nat} {origin : FnLift} (held : Keeps floor origin self) :
     Post (FnLift.kill_y self)
       (fun out => Keeps floor origin out ∧ count self ≤ count out ∧ rows self ≤ rows out) := by
   intro out run
-  obtain ⟨shape, _, kept, cleared⟩ := LiftFrame.kill_y_fields run
+  obtain ⟨shape, width, kept, cleared⟩ := LiftFrame.kill_y_fields run
   rw [shape]
-  refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
+  refine ⟨keeps_regs held width fun i id bound => ?_, le_refl _, le_refl _⟩
   by_cases inside : i < self.lay.nx.val ∨ self.lay.nx.val + self.lay.ny.val ≤ i
-  · exact held.2.2.2.1 i id ((kept i inside).symm.trans bound)
+  · exact held.names i id ((kept i inside).symm.trans bound)
   · have row := cleared (i - self.lay.nx.val) (by omega)
     rw [show self.lay.nx.val + (i - self.lay.nx.val) = i by omega, bound] at row
     cases row
@@ -938,7 +978,8 @@ theorem write (self : FnLift) (input : LiftInput) (a : beam.BeamArg) (v : ssa.Va
     intro out run
     obtain ⟨regs, updated, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := Result.ok_injective run
-    refine ⟨keeps_regs held fun i id bound => ?_, le_refl _, le_refl _⟩
+    refine ⟨keeps_regs held (by have w := write_register_width updated; exact w) fun i id bound => ?_,
+      le_refl _, le_refl _⟩
     change regs.val[i]? = some (some id) at bound
     by_cases inside : slot.val < self.regs.val.length
     · obtain ⟨actual, done, rows⟩ :=
@@ -950,7 +991,7 @@ theorem write (self : FnLift) (input : LiftInput) (a : beam.BeamArg) (v : ssa.Va
         · obtain rfl := Option.some.inj (Option.some.inj bound)
           exact named
         · cases bound
-      · exact held.2.2.2.1 i id bound
+      · exact held.names i id bound
     · simp only [ssa.lift.write_register, lift, bind_ok, Slice.update] at updated
       split at updated
       · exact (fail_not_ok updated).elim
@@ -990,8 +1031,8 @@ theorem reg_val (self : FnLift) (input : LiftInput) (r : U32) (index : Usize) {f
         exact held.names _ _ found
 
 /-- TRIM shifts the Y bank. Every surviving entry was already in it. -/
-theorem lift_stack_loop (i : U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n ny y : U32) {floor : Nat} {_origin : FnLift}
-    {values : Nat} (names : Names floor values v.val) :
+private theorem lift_stack_loop_names (i : U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n ny y : U32)
+    {floor : Nat} {values : Nat} (names : Names floor values v.val) :
     Post (FnLift.lift_stack_loop i v n ny y) (fun out => Names floor values out.val) := by
   unfold FnLift.lift_stack_loop
   refine post_loop (invariant := fun cursor => Names floor values cursor.1.val) names ?_
@@ -1009,6 +1050,12 @@ theorem lift_stack_loop (i : U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n ny y
     refine post_pure fun _ => post_bind (index_mut_post _ _) ?_
     rintro ⟨_, put⟩ ⟨_, rfl⟩
     exact post_pure fun _ => post_ok fun j id bound => (updated_entry bound).elim (named id) (names j id)
+
+/-- TRIM shifts the Y bank in place. Every surviving entry was already in it. -/
+theorem lift_stack_loop (i : U32) (v : alloc.vec.Vec (Option ssa.ValId)) (n ny y : U32) {floor : Nat} {_origin : FnLift}
+    {values : Nat} (names : Names floor values v.val) :
+    Post (FnLift.lift_stack_loop i v n ny y) (fun out => Names floor values out.val ∧ out.val.length = v.val.length) :=
+  fun out run => ⟨lift_stack_loop_names i v n ny y names out run, lift_stack_loop_width run⟩
 
 end Worker
 

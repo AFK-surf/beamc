@@ -63,6 +63,33 @@ pub(super) fn base_clause(
     remat: &[Option<Remat>],
     webs: &lower_rt::BsWebs,
 ) -> Option<BaseClause> {
+    let (clause, values) = search_clause(f, elide_reds, remat)?;
+    // Match contexts live in frame slots of the callee, which the caller does not have.
+    if values.iter().any(|&v| webs.of(v) != BS_WEB_NONE) {
+        return None;
+    }
+    Some(clause)
+}
+
+/// The most Wasm locals a call site's evaluation of `f`'s base clause adds to the caller's
+/// body (`Emitter::base_guard`): one per callee value the clause names, plus the result
+/// local. `None` when `f` has no base clause. A caller's frame weight counts it for each of
+/// its call sites to `f` (`direct::frame_weight`). It ignores the match-context filter of
+/// [`base_clause`], so it bounds the clause that the call site really inlines.
+pub(super) fn clause_locals(f: &SsaFunction, remat: &[Option<Remat>]) -> Option<usize> {
+    let (_, mut values) = search_clause(f, false, remat)?;
+    values.sort_unstable();
+    values.dedup();
+    Some(values.len() + 1)
+}
+
+/// The base clause of `f` and every callee value it names (entry parameters, result, values
+/// defined or bound on the path).
+fn search_clause(
+    f: &SsaFunction,
+    elide_reds: bool,
+    remat: &[Option<Remat>],
+) -> Option<(BaseClause, Vec<ValId>)> {
     if f.ret_types.len() != 1 || f.blocks.is_empty() {
         return None;
     }
@@ -95,7 +122,6 @@ pub(super) fn base_clause(
         visited: Vec::new(),
     };
     let result = search.block(0, start)?;
-    // Match contexts live in frame slots of the callee, which the caller does not have.
     let mut values = f.blocks[0].params.clone();
     values.push(result);
     for step in &search.steps {
@@ -107,16 +133,14 @@ pub(super) fn base_clause(
             Step::Require(..) | Step::Key(..) => {}
         }
     }
-    if values.iter().any(|&v| webs.of(v) != BS_WEB_NONE) {
-        return None;
-    }
     let steps = search.steps;
-    Some(BaseClause {
+    let clause = BaseClause {
         cost,
         steps,
         result,
         constant,
-    })
+    };
+    Some((clause, values))
 }
 
 impl Search<'_> {
@@ -740,6 +764,140 @@ mod tests {
             let guard_at = find(&guard).expect("base clause guard");
             assert!(find(&clear).expect("exception class reset") < guard_at);
         }
+    }
+
+    /// Every call site evaluates the callee's base clause in locals of its own (one per callee
+    /// parameter and clause value), so a caller with such sites needs them in its frame weight:
+    /// the direct body must stay within the locals its weight counts (`direct::emit` checks it).
+    #[test]
+    fn inlined_base_clauses_count_in_the_frame_weight() {
+        const ARITY: u32 = 6;
+        const SITES: u32 = 6;
+        let mut atoms: Vec<_> = ssa::WELL_KNOWN_ATOM_NAMES
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        let module = atoms.len() as u32;
+        atoms.extend(["weight".into(), "caller".into(), "callee".into()]);
+        let block = |id, params, instrs, term| SsaBlock {
+            id: BlockId(id),
+            params,
+            instrs,
+            term,
+        };
+        let params: Vec<_> = (0..ARITY).map(ValId).collect();
+        let (zero, test, seven) = (ValId(ARITY), ValId(ARITY + 1), ValId(ARITY + 2));
+        let mut callee_types = vec![ssa::ValType::I64; ARITY as usize];
+        callee_types.extend([ssa::ValType::I64, ssa::ValType::Bool, ssa::ValType::I64]);
+        // callee(X, ...) -> if X =:= 0 -> 7; true -> callee(X, ...) end. The call keeps the
+        // callee out of the leaves, which have no base clause.
+        let callee = LowFunction {
+            ssa: SsaFunction {
+                id: FuncId(1),
+                mod_atom: module,
+                fun_atom: module + 2,
+                arity: ARITY as u16,
+                conv: CallConv::UnboxedWorker,
+                param_types: vec![ssa::ValType::I64; ARITY as usize],
+                ret_types: vec![ssa::ValType::I64],
+                val_types: callee_types,
+                blocks: vec![
+                    block(
+                        0,
+                        params.clone(),
+                        vec![
+                            SsaInstr::RedsCheck { cost: 1 },
+                            SsaInstr::ConstSmall { dst: zero, val: 0 },
+                            SsaInstr::CmpEq {
+                                dst: test,
+                                lhs: params[0],
+                                rhs: zero,
+                            },
+                        ],
+                        branch(test.0, 1, 2),
+                    ),
+                    block(
+                        1,
+                        vec![],
+                        vec![SsaInstr::ConstSmall { dst: seven, val: 7 }],
+                        SsaTerm::Return(vec![seven]),
+                    ),
+                    block(
+                        2,
+                        vec![],
+                        vec![],
+                        SsaTerm::TailCallDirect {
+                            callee: FuncId(1),
+                            args: params.clone(),
+                        },
+                    ),
+                ],
+            },
+            safepoints: vec![
+                lower_rt::Safepoint { block: 0, instr: 0, line: 0, roots: vec![] },
+                lower_rt::Safepoint { block: 2, instr: 0, line: 0, roots: vec![] },
+            ],
+        };
+        // caller(T) -> callee(0, ..., 0), ... (SITES times), T. The entry check lets a caller
+        // with non-leaf calls take the direct tier.
+        let root = |instr| lower_rt::Safepoint {
+            block: 0,
+            instr,
+            line: 0,
+            roots: vec![(ValId(0), GcRootKind::TaggedTerm)],
+        };
+        let arg = ValId(1);
+        let mut instrs = vec![
+            SsaInstr::RedsCheck { cost: 1 },
+            SsaInstr::ConstSmall { dst: arg, val: 0 },
+        ];
+        let mut val_types = vec![ssa::ValType::Term, ssa::ValType::I64];
+        let mut safepoints = vec![root(0)];
+        for i in 0..SITES {
+            safepoints.push(root(instrs.len() as u32));
+            instrs.push(SsaInstr::CallDirect {
+                dsts: vec![ValId(2 + i)],
+                callee: FuncId(1),
+                args: vec![arg; ARITY as usize],
+                exc: None,
+            });
+            val_types.push(ssa::ValType::I64);
+        }
+        let caller = LowFunction {
+            ssa: SsaFunction {
+                id: FuncId(0),
+                mod_atom: module,
+                fun_atom: module + 1,
+                arity: 1,
+                conv: CallConv::Boxed,
+                param_types: vec![ssa::ValType::Term],
+                ret_types: vec![ssa::ValType::Term],
+                val_types,
+                blocks: vec![block(0, vec![ValId(0)], instrs, SsaTerm::Return(vec![ValId(0)]))],
+            },
+            safepoints,
+        };
+        let program = LowProgram {
+            atom_table: atoms,
+            functions: vec![caller, callee],
+            exports: vec![],
+            literals: vec![],
+            on_load: vec![],
+            records: vec![],
+        };
+        let object = super::super::compile(
+            &program,
+            vec![],
+            &CompileOptions {
+                tier: Tier::Direct,
+                ..CompileOptions::default()
+            },
+        )
+        .unwrap();
+        // The sites still evaluate the base clause: block (result i32); i32.const 0.
+        let guard = [0x02, I32 as u8, 0x41, 0x00];
+        let guards = object.windows(guard.len()).filter(|w| *w == guard).count();
+        assert!(guards >= SITES as usize, "{guards} base clause guards");
     }
 
     #[test]

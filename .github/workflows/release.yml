@@ -25,12 +25,20 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Pin SOURCE_DATE_EPOCH to the commit time
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "${GITHUB_ENV}"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1, wasm32-unknown-unknown
+          components: llvm-tools
 
       - name: Build Wasm runtime archives
-        run: cargo build --locked --profile runtime --lib -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile runtime --lib -p beamrt-static --target wasm32-wasip1 --target wasm32-unknown-unknown
+          bash scripts/release-package.sh strip-bitcode \
+            target/wasm32-wasip1/runtime/libbeamrt.a target/wasm32-unknown-unknown/runtime/libbeamrt.a
 
       - name: Upload WASI runtime archive
         uses: actions/upload-artifact@v4
@@ -53,6 +61,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Pin SOURCE_DATE_EPOCH to the commit time
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "${GITHUB_ENV}"
 
       - name: Determine release version
         shell: bash
@@ -191,6 +202,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      - name: Pin SOURCE_DATE_EPOCH to the commit time
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "${GITHUB_ENV}"
 
       - name: Determine release version
         id: version
@@ -216,12 +230,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.triple }}
+          components: llvm-tools
 
       - name: Install Rust toolchain (OpenBSD cross)
         if: ${{ matrix.cross_openbsd }}
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: rust-src
+          components: rust-src, llvm-tools
 
       - name: Prepare OpenBSD sysroot and cross-linker
         if: ${{ matrix.cross_openbsd }}
@@ -278,7 +293,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo build --locked --release --bin beamc --target "${{ matrix.triple }}"
+          # Strip at link time: the build id then hashes the shipped bytes, not a symbol table
+          # that differs between two builds of the same commit and is stripped afterwards.
+          CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --bin beamc --target "${{ matrix.triple }}"
           cargo build --locked --profile runtime --lib -p beamrt-static --target "${{ matrix.triple }}"
 
       - name: Build beamc and libbeamrt.a (OpenBSD cross)
@@ -290,7 +307,7 @@ jobs:
           export "${LINKER_ENV}=${PWD}/scripts/openbsd-cross-link.sh"
           export RUSTC_BOOTSTRAP=1
           export CARGO_PROFILE_RELEASE_PANIC=abort
-          cargo build --locked --release --bin beamc --target "${{ matrix.triple }}" -Z build-std=std,panic_abort
+          CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --bin beamc --target "${{ matrix.triple }}" -Z build-std=std,panic_abort
           bash scripts/build-cross-runtime.sh "${{ matrix.target }}"
 
       - name: Download Wasm runtime archives
@@ -315,6 +332,7 @@ jobs:
 
           cp "target/${{ matrix.triple }}/release/beamc" "${STAGE}/bin/beamc"
           cp "target/${{ matrix.triple }}/runtime/libbeamrt.a" "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
+          bash scripts/release-package.sh strip-bitcode "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a"
           for wasm_target in wasm32-wasip1 wasm32-unknown-unknown; do
             mkdir -p "${STAGE}/lib/beamc/${wasm_target}"
             cp "wasm-runtimes/runtime-${wasm_target}/libbeamrt.a" "${STAGE}/lib/beamc/${wasm_target}/libbeamrt.a"
@@ -379,7 +397,7 @@ jobs:
           fi
 
           mkdir -p dist/packages "dist/runtimes/${{ matrix.target }}"
-          tar -C "${RUNNER_TEMP}/stage" -czf "dist/packages/${PKG_NAME}.tar.gz" "${PKG_NAME}"
+          bash scripts/release-package.sh tar "${RUNNER_TEMP}/stage" "${PKG_NAME}" "dist/packages/${PKG_NAME}.tar.gz"
           cp "${STAGE}/lib/beamc/${{ matrix.target }}/libbeamrt.a" "dist/runtimes/${{ matrix.target }}/libbeamrt.a"
           ls -lh "dist/packages/${PKG_NAME}.tar.gz" "dist/runtimes/${{ matrix.target }}/libbeamrt.a"
 
@@ -403,6 +421,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+      - name: Pin SOURCE_DATE_EPOCH to the commit time
+        shell: bash
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "${GITHUB_ENV}"
+
       - name: Determine release version
         shell: bash
         env:
@@ -453,7 +476,7 @@ jobs:
             wasm32-wasip1 wasm32-unknown-unknown; do
             test -s "runtimes-bundle/lib/beamc/${target}/libbeamrt.a"
           done
-          tar -C runtimes-bundle -czf "release-assets/beamc-${BEAMC_VERSION}-runtimes.tar.gz" lib
+          bash scripts/release-package.sh tar runtimes-bundle lib "release-assets/beamc-${BEAMC_VERSION}-runtimes.tar.gz"
           (
             cd release-assets
             sha256sum -- *.tar.gz *.tgz > SHA256SUMS.txt
