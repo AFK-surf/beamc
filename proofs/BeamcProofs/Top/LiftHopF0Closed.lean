@@ -15,6 +15,7 @@ import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.NarrowApply
 import BeamcProofs.Frontend.LabelsUnique
+import BeamcProofs.Top.LiftHopF0EntryExists
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
@@ -34,20 +35,10 @@ def ReferenceF0 : Prop :=
     (∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args) →
     ∃ std, Opt.Extracted.CoreToFullSsa.program core (linkExternal real.link) = some std
 
-/-- **`ENTRY-F0` (Front C, G2a on F0).** A booted export of the canonical source of an F0 real
-lifter output has an entry in the full-form translation. -/
-def EntryF0 : Prop :=
-  ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Only real →
-    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
-    ∀ {World : Type} call (process : Process World) start,
-      SourceBoot real.canonical call process start → ∃ s, call.entry input = some s
-
 /-- **The lift-hop inputs the narrow closure still takes** (one row each in `LIFTHOP_OPEN`). -/
 structure ClosedInputsF0 : Prop where
   /-- `REFERENCE-F0` (C3): G8a / G1 / G8b on F0, through the reference translation. -/
   reference : ReferenceF0
-  /-- G2a on F0 (Front C). -/
-  entries : EntryF0
   /-- G3b `PlacementInsideAll` (Front C). -/
   inside : PlacementInsideAll
   /-- G3b `InBlock` (Front C). -/
@@ -172,6 +163,6 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
   exact liftHop_f0 coverage runtime real allowed noApply noFall codeFits atoms linked
     (LiftVertical.reference_representable std) full
-    (fun call process start boot => closed.entries core real allowed std full call process start boot)
+    (fun call process start boot => entryF0_of labelsUniqueF0 closed.uniqueIds core real allowed std full call process start boot)
 
 end BeamcProofs.Top.LiftHopGeneric
