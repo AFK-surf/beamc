@@ -502,9 +502,9 @@ theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} [B
     rw [originalInstrs]; exact ⟨_, rfl⟩
   obtain ⟨ready, events, prefixRun, done, operandRead⟩ :=
     BeamcProofs.Top.LiftReadPrefix.read_prefix (runtime := runtime) site projected unique fits readRun decoded value
-      (reads.inRange ins _ bytecode (List.mem_of_getElem? argAt)) reads.linked
+      (reads.inRange ins _ bytecode (List.mem_of_getElem? argAt)) reads.below reads.linked
       (by rw [← afterLits]; exact reads.lits) readAt later
-      (fun id ty typed => reads.types id ty (prefix_get readTypes typed)) reads.litsFit
+      (fun id ty typed => reads.types id ty (prefix_get readTypes typed)) reads.leaves reads.encodings reads.litsFit
       (by have := readTypes.length_le; have := reads.valuesFit; omega)
   have longer := done.grows.length_le
   have located := LiftSsaExt.module_function_at_of_callee unique site.linked
