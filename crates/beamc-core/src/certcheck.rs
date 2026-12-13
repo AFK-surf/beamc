@@ -87,6 +87,9 @@ pub const CC_UNDEF: u8 = 49;
 pub const CC_FACT: u8 = 50;
 /// A path whose `f` walk is empty does not end at a cut of lower `cut_rank` than its start.
 pub const CC_RANK: u8 = 51;
+/// The target side is not covered: some segment's branch or failure arm, or some segment, has
+/// no listed path (`check_mach`'s fail-closed target coverage), or two paths take the same arms.
+pub const CC_COVER: u8 = 52;
 
 const ARENA_SOFT_LIMIT: usize = 1 << 16;
 
