@@ -43,19 +43,8 @@ def directBifKey (obj : Image) (key : Nat) : Option (Nat × Nat × Nat) :=
   | some (_, f, a) => (obj.atoms.idxOf? f).map fun fa => (key % 2 ^ directBifModuleBits, fa, a)
   | none => none
 
-/-- `mach::NO_SAFEPOINT` (`u32::MAX`): a call that records no safepoint (the inline-BIF thunk
-calls, `mach/inline_bif.rs`), which `meta::op_safepoint` skips. -/
-def noSafepoint : Nat := 2 ^ 32 - 1
+-- `noSafepoint` and `SafepointCallAt` are `MachEv`'s (`Sim/MachEvFrameChain.lean`).
 
-/-- Op `k` of `g` is a call (`CallFunc` / `CallInd` / `CallRt`) with a safepoint: its return
-point is where `machRoots` reads roots (the collecting call's `pc + 1`, a frame's `retOp`).
-`GrowStack` has no safepoint and its row does not collect; a `NO_SAFEPOINT` call is a runtime
-thunk call that pushes no frame, and `CallSiteOk` refuses to collect at it
-(`machStackRoots` is `none` there). -/
-def SafepointCallAt (prog : Prog) (g k : Nat) : Prop :=
-  ((∃ f n, prog.opAt g k = some (.CallFunc f n) ∧ n.val ≠ noSafepoint) ∨
-    (∃ r n, prog.opAt g k = some (.CallInd r n) ∧ n.val ≠ noSafepoint) ∨
-    (∃ s n, prog.opAt g k = some (.CallRt s n) ∧ n.val ≠ noSafepoint))
 
 /-- **The programs `obj` describes** on architecture `arch`, with the runtime table `tbl`. -/
 structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (bootRet : BitVec 64)

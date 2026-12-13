@@ -246,8 +246,8 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch)
-    (chain : ∀ ms, inv ms → ∀ c, tbl.calleeAt prog ms.func ms.m.pc = some c →
-      ∃ entrySp, FrameChain Arch.x86 prog entrySp ms ∧ CurLink Arch.x86 prog entrySp ms)
+    (safeAt : ∀ ms c, Guard Arch.x86 mabi prog tbl ms → tbl.calleeAt prog ms.func ms.m.pc = some c →
+      (tbl.row c).collects = true → SafepointCallAt prog ms.func ms.m.pc)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
       (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
@@ -261,6 +261,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
+    (ch : ChainHere Arch.x86 prog tbl ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
@@ -268,6 +269,13 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
   case neg =>
     obtain ⟨c, hcc⟩ := Option.ne_none_iff_exists'.mp hc
     have csok := guard.1 c hcc
+    have chainAt : (c ≠ .grow → ∃ entrySp, FrameChain Arch.x86 prog entrySp ms ∧
+        CurLink Arch.x86 prog entrySp ms) ∧
+        ((tbl.row c).collects = true → SafepointCallAt prog ms.func ms.m.pc) := by
+      refine ⟨fun hng => ?_, safeAt ms c guard hcc⟩
+      rcases calleeAt_cases hcc with ⟨s, n, hop, -⟩ | ⟨fr, hop, -⟩ | ⟨g, n, k, hop, -, -⟩ <;>
+      · obtain ⟨ops, hf, hop', -⟩ := Prog.opAt_lt hop
+        exact ch ops hf c (by rw [nextNonLabel_of_not_label hop' (fun l h => by cases h)]; exact hcc) hng
     obtain ⟨x, world⟩ := t
     simp only at hw rel
     subst hw
@@ -277,7 +285,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
-        (chain ms hinv _ hcc) run hr upc enter noExit
+        chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
     · obtain ⟨bs, d, v, hb, hne, hmov, hv, zone, hr0, noSite, next⟩ := F.growAt _ _ _ hop
@@ -285,7 +293,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨n, u, off, run, hr, upc, enter⟩ := growLane_x86 (reds := reds) (abi := abi) quiet pcOf
         hop rel hb hne hmov hv zone hr0 noSite next
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
-        (chain ms hinv _ hcc) run hr upc enter noExit
+        chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
     · obtain ⟨d, hb, hr, noSite, next⟩ := F.thunkCallAt _ _ _ _ _ hop hk
@@ -293,7 +301,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
       exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
-        (chain ms hinv _ hcc) run hr upc enter noExit
+        chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
   obtain ⟨tr, ms', edge⟩ := guard.2.2.2.1 running hc runtime

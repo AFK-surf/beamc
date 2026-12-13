@@ -91,7 +91,8 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X8
     ∀ (t : X86St) (ms1 : State W), t.pc = externPc off →
       ms1.outcome = .running → tbl.calleeAt prog ms1.func ms1.m.pc = some c →
       CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms1 →
-      (∃ entrySp, FrameChain Arch.x86 prog entrySp ms1 ∧ CurLink Arch.x86 prog entrySp ms1) →
+      ((c ≠ .grow → ∃ entrySp, FrameChain Arch.x86 prog entrySp ms1 ∧ CurLink Arch.x86 prog entrySp ms1) ∧
+        ((tbl.row c).collects = true → SafepointCallAt prog ms1.func ms1.m.pc)) →
       X86RtEnter prog (scratch c) ms1 t →
       (∀ out v, X86Edge code relocs abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
         X86RtReturn mabi prog runtime tbl c ms1 out v) ∧
@@ -120,7 +121,8 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hc : tbl.calleeAt prog ms.func ms.m.pc = some c)
     (csok : CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms)
-    (chain : ∃ entrySp, FrameChain Arch.x86 prog entrySp ms ∧ CurLink Arch.x86 prog entrySp ms)
+    (chain : (c ≠ .grow → ∃ entrySp, FrameChain Arch.x86 prog entrySp ms ∧ CurLink Arch.x86 prog entrySp ms) ∧
+      ((tbl.row c).collects = true → SafepointCallAt prog ms.func ms.m.pc))
     (run : QuietN (x86LTSR code relocs) abi reds costs n x u)
     (hrel : RelocAtX86 relocs off (sym c)) (atThunk : u.pc = externPc off)
     (enter : X86RtEnter prog (scratch c) ms u)

@@ -725,15 +725,15 @@ def RunningPlan (inv : State W → Prop) : Prop :=
   ∀ ⦃t : EventState X86St W⦄ ⦃ms : State W⦄, ms.outcome = .running →
     ms.proc.pendingExit = none → IsaMachEvRelX86 mabi prog ms t.cpu →
     TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
-    t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms →
+    t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → ChainHere Arch.x86 prog tbl ms →
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u
 
 theorem RunningPlan.mono {inv inv' : State W → Prop} (h : ∀ {ms}, inv' ms → inv ms)
     (p : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv) :
     RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv' :=
-  fun _ _ running pending rel top facts starts hw hinv guarded =>
-    p running pending rel top facts starts hw (h hinv) guarded
+  fun _ _ running pending rel top facts starts hw hinv guarded ch =>
+    p running pending rel top facts starts hw (h hinv) guarded ch
 
 /-- **The blocks of the first hop cover the code**, given the running blocks' plans. The block
 starts also keep `inv`, an invariant of the `MachEv` states closed under `MachEvStep` (for F0: the
@@ -754,14 +754,14 @@ def x86Cover (inv : State W → Prop)
     rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem, ctx⟩ | ⟨faulted, ud2⟩ |
       ⟨outcome, pending, top, facts, starts, hw, hi, y, zone, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
-      obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded.1
+      obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded.1 guarded.2.2
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
-        (returned_exit land pcOf noSite (landOk hinv).1 guarded.2 (landOk hinv).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+        (returned_exit land pcOf noSite (landOk hinv).1 guarded.2.1 (landOk hinv).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite faulted ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · obtain ⟨x, world⟩ := t
       obtain ⟨n, u, lane, exit⟩ := running (t := ⟨y, world⟩) outcome pending related top facts starts
-        hw hinv guarded.1
+        hw hinv guarded.1 guarded.2.2
       have exit' := exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv
       rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨k, u', qrun, qu, last⟩
       · simp only at h; subst h

@@ -52,8 +52,8 @@ theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : Mem} {ipr
   mailbox := x86BootState_mailbox core lits
 
 /-- **The x86-64 conclusion from the engine's inputs.** -/
-theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World} {st : Stages} {img : Image}
+theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U8} {relocs : List Reloc}
+    {model : NativeModel (x86LTSR code relocs).St World} {st : Stages} {img : Image}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem} {i : MachEvInst}
     {dep : Nat → Nat → Bool} {mask : Nat → Nat} {sym : Callee → String}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
@@ -64,26 +64,26 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image}
         BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
       obj.text.length)
     -- the engine's inputs on the instance
-    (quiet : CodeQuietX86 obj.text model.abi)
+    (quiet : CodeQuietX86 code model.abi)
     (D : FrameDepth i.prog dep) (P : PinnedSafe pinnedX86 i.prog)
-    (F : X86OpFacts obj.text obj.relocs obj.redsSites i.abi i.prog bootRet.toNat mask
+    (F : X86OpFacts code relocs obj.redsSites i.abi i.prog bootRet.toNat mask
       (i.tbl World).thunkOf sym envOk symName xsym)
-    (hthunk : ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+    (hthunk : ThunkReturnX86 code relocs model.abi model.runtime (x86RedsBackend code)
       obj.redsSites i.abi i.prog (i.tbl World) sym x86Scratch)
-    -- the stack chain at runtime calls (P1, `narrow_frameChain`)
-    (chain : ∀ ms, ReachX86 i.abi i.prog (i.tbl World) model.runtime ms →
-      ∀ c, (i.tbl World).calleeAt i.prog ms.func ms.m.pc = some c →
-      ∃ entrySp, FrameChain Arch.x86 i.prog entrySp ms ∧ CurLink Arch.x86 i.prog entrySp ms)
+    -- a collecting runtime call has a safepoint (G4-try, `CallSiteOk` at the instance)
+    (safeAt : ∀ ms c, Guard Arch.x86 i.abi i.prog (i.tbl World) ms →
+      (i.tbl World).calleeAt i.prog ms.func ms.m.pc = some c →
+      ((i.tbl World).row c).collects = true → SafepointCallAt i.prog ms.func ms.m.pc)
     (noExit : ∀ w msgs e w', (i.tbl World).signals w msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 i.abi i.prog ms t.cpu →
       TopRet i.abi dep i.prog ms → TopFacts dep i.prog ms → Guard Arch.x86 i.abi i.prog (i.tbl World) ms →
       i.prog.opAt ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      ∃ n u, Lane (X86Edge code relocs model.abi model.runtime (x86RedsBackend code)
           obj.redsSites) (EventFinal model.abi) n t u ∧
-        X86Exit obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text) obj.redsSites
+        X86Exit code relocs model.abi model.runtime (x86RedsBackend code) obj.redsSites
           i.abi i.prog (i.tbl World) bootRet.toNat dep (fun _ _ => true) ms u)
-    (land : ReturnLandingX86 obj.text model.abi i.abi i.prog bootRet.toNat)
+    (land : ReturnLandingX86 code model.abi i.abi i.prog bootRet.toNat)
     (landOk : ∀ {ms : MachEv.State World}, ReachX86 i.abi i.prog (i.tbl World) model.runtime ms →
       OffInMemX86 i.prog ms ∧ MachEv.BinsInMem ms)
     (noSite : obj.redsSites bootRet.toNat = none)
@@ -106,16 +106,16 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image}
         BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top))
     (ahead : ∀ call process s0, MachBoot i st call process s0 →
       X86Ahead i.abi i.prog (i.tbl World) model.runtime s0) :
-    NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
+    NativeMachEvConcl (x86LTSR code relocs) (x86RedsBackend code) model .LinuxX86_64
       st img obj bootRet literals := by
   have harch : i.arch = Arch.x86 := inst.arch
   have habi : i.abi = Sim.F0.AbiWitness.abiReal := inst.abi
   obtain ⟨iarch, iabi, iprog, ithunk, iunpack, iexport⟩ := i
   simp only at harch habi
   subst harch habi
-  let outer := x86FirstHopNative (code := obj.text) (relocs := obj.relocs) (abi := model.abi)
-    (runtime := model.runtime) (reds := x86RedsBackend obj.text) (costs := obj.redsSites)
-    (ret := bootRet.toNat) quiet (fun _ => rfl) D P F hthunk chain noExit leaSym land landOk noSite
+  let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
+    (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
+    (ret := bootRet.toNat) quiet (fun _ => rfl) D P F hthunk safeAt noExit leaSym land landOk noSite
   refine ⟨_, inst, landingRet, lits, outer, ?_, ?_⟩
   · -- boot
     intro call process native booted
@@ -131,13 +131,13 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image}
     have hland : iprog.entryRet = native.cpu.mem.read64 (native.cpu.r Arch.x86.spReg) := by
       rw [landingRet, ← hret]; rfl
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
-    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) D P F hthunk chain noExit leaSym land landOk
+    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) D P F hthunk safeAt noExit leaSym land landOk
         noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
       exact ahead call process _ (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
     · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
   · -- local progress
     intro t m owed rel guarded noFault _
-    rcases x86FirstHopNative_live quiet (fun _ => rfl) D P F hthunk chain noExit leaSym land landOk noSite
+    rcases x86FirstHopNative_live quiet (fun _ => rfl) D P F hthunk safeAt noExit leaSym land landOk noSite
       rel guarded noFault with ⟨out, v, e⟩ | h | h
     · exact Or.inl ⟨out, v, e⟩
     · exact Or.inr (Or.inl h)
