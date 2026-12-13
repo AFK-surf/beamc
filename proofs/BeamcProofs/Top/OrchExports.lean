@@ -183,7 +183,16 @@ theorem meta_check_exports (prog : mach.PhysMachProgram) (out : BeamcCore.Verify
       cases Result.ok_injective h
     xqok h2 v2
     try dsimp only at h
-    obtain ⟨v, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases o with
+    | none =>
+      exfalso
+      dsimp only at h
+      simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    | some v =>
+    dsimp only at h
     obtain ⟨bd, -, h⟩ := (bind_eq_ok _ _ _).mp h
     cases bd
     · exfalso

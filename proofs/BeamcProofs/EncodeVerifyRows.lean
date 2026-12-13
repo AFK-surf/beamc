@@ -358,94 +358,207 @@ theorem layout_ranges_loop0_ok (v : alloc.vec.Vec encode.CompiledFunc) (r : allo
     · intro x' hx
       cases Result.ok_injective hx
 
-/-- The second loop of `layout_ranges`: from `e`, it appends every remaining x-entry stub's
-`(offset, length)`. -/
-theorem layout_ranges_loop1_ok (v : alloc.vec.Vec (Std.Usize × Std.U32 × Std.U32))
-    (r : alloc.vec.Vec (Std.U32 × Std.U32))
-    (i : Std.Usize) (res : alloc.vec.Vec (Std.U32 × Std.U32)) (hi : i.val ≤ v.val.length)
-    (h : encode.verify.meta.layout_ranges_loop1 v r i = ok res) :
-    res.val = r.val ++ (v.val.drop i.val).map (fun x => (x.2.1, x.2.2)) := by
+/-- The x-entry stub `meta::layout_ranges` reads for function `fi` (`f`): `expected_entry fi f 1`
+of the target family (`a64`: AArch64, else x86-64). -/
+def stubOf (a64 : Bool) (fi : Std.Usize) (f : BeamcCore.Mach.mach.PhysMachFunction) :
+    Result ((alloc.vec.Vec Std.U8) × (alloc.vec.Vec beamc_core.encode.FuncFixup)) :=
+  if a64 then encode.aarch64.expected_entry fi f 1#u8 else encode.x86_64.expected_entry fi f 1#u8
+
+/-- Function `fi` with an x-entry has its stub's range `(xentry, |stub|)` among `ys`. -/
+def StubIn (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction)
+    (v1 : alloc.vec.Vec encode.CompiledFunc) (a64 : Bool) (ys : List (Std.U32 × Std.U32))
+    (fi : Nat) : Prop :=
+  ∀ (hf : fi < v1.val.length), v1.val[fi].xentry ≠ 0#u32 →
+    ∀ (fu : Std.Usize) f b fx, fu.val = fi → v.val[fi]? = some f → stubOf a64 fu f = ok (b, fx) →
+      ∃ y ∈ ys, y.1 = v1.val[fi].xentry ∧ y.2.val = b.val.length
+
+theorem StubIn.append {v v1 a64 ys fi} (h : StubIn v v1 a64 ys fi) (zs : List (Std.U32 × Std.U32)) :
+    StubIn v v1 a64 (ys ++ zs) fi := by
+  intro hf hx fu f b fx hfu hfv hs
+  obtain ⟨y, hy, h1, h2⟩ := h hf hx fu f b fx hfu hfv hs
+  exact ⟨y, List.mem_append_left _ hy, h1, h2⟩
+
+/-- The second loop of `layout_ranges`: from `i`, if it ends accepting, it appended every remaining
+function's x-entry stub range `(xentry, |expected_entry fi f 1|)` (`StubIn`). -/
+theorem layout_ranges_loop1_ok (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction)
+    (v1 : alloc.vec.Vec encode.CompiledFunc) (r : alloc.vec.Vec (Std.U32 × Std.U32)) (a64 ok0 : Bool)
+    (i : Std.Usize) (res : alloc.vec.Vec (Std.U32 × Std.U32)) (okr : Bool)
+    (h : encode.verify.meta.layout_ranges_loop1 v v1 r a64 ok0 i = ok (res, okr)) (hok : okr = true) :
+    ∃ ys, res.val = r.val ++ ys ∧
+      ∀ fi, i.val ≤ fi → fi < v1.val.length → StubIn v v1 a64 ys fi := by
   unfold encode.verify.meta.layout_ranges_loop1 at h
-  refine loop_ind _ (fun (z : alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize) => v.val.length + 1 - z.2.val)
-    (fun z => z.2.val ≤ v.val.length ∧
-      z.1.val ++ (v.val.drop z.2.val).map (fun x => (x.2.1, x.2.2)) =
-        r.val ++ (v.val.drop i.val).map (fun x => (x.2.1, x.2.2)))
-    (fun y => y.val = r.val ++ (v.val.drop i.val).map (fun x => (x.2.1, x.2.2)))
-    ?_ (r, i) res ⟨hi, rfl⟩ h
-  rintro ⟨r', i'⟩ ⟨hle, hinv⟩
+  have hlen : (alloc.vec.Vec.len v1).val = v1.val.length := by simp [alloc.vec.Vec.len]
+  refine loop_ind _
+    (fun (z : alloc.vec.Vec (Std.U32 × Std.U32) × Bool × Std.Usize) => v1.val.length + 1 - z.2.2.val)
+    (fun z => i.val ≤ z.2.2.val ∧ (z.2.1 = true → ∃ ys, z.1.val = r.val ++ ys ∧
+      ∀ fi, i.val ≤ fi → fi < z.2.2.val → StubIn v v1 a64 ys fi))
+    (fun (y : alloc.vec.Vec (Std.U32 × Std.U32) × Bool) => y.2 = true → ∃ ys, y.1.val = r.val ++ ys ∧
+      ∀ fi, i.val ≤ fi → fi < v1.val.length → StubIn v v1 a64 ys fi)
+    ?_ (r, ok0, i) (res, okr) ⟨le_refl _, fun _ => ⟨[], by simp, fun fi h1 h2 => by simp only at h2; omega⟩⟩ h hok
+  rintro ⟨r', ok', i'⟩ ⟨hle, hinv⟩
   dsimp only at hle hinv
   simp only [encode.verify.meta.layout_ranges_loop1.body]
-  by_cases hlt : i' < alloc.vec.Vec.len v
-  · have hltv : i'.val < v.val.length := by have : i'.val < (alloc.vec.Vec.len v).val := hlt; simpa [alloc.vec.Vec.len] using this
+  by_cases hlt : i' < alloc.vec.Vec.len v1
+  · have hltv : i'.val < v1.val.length := by have : i'.val < (alloc.vec.Vec.len v1).val := hlt; omega
     simp only [hlt, ↓reduceIte]
-    constructor
-    · intro y hy
-      obtain ⟨⟨_, _, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      cases Result.ok_injective hy
-    · intro x' hx
-      obtain ⟨⟨x0, x1, x2⟩, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨_, hcfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcf
-      obtain ⟨r1, hr1, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      have hr1v := BeamcProofs.Top.Orch.push_ok _ _ _ hr1
-      obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      have hi2v := add1_ok _ _ hi2
-      have hx' := Result.ok_injective hx
-      simp only [cont.injEq] at hx'
-      subst hx'
-      dsimp only
-      refine ⟨⟨by omega, ?_⟩, by omega⟩
-      rw [hr1v, hi2v, ← hinv, List.drop_eq_getElem_cons hltv, ← hcfv]
-      simp
+    cases ok'
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      constructor
+      · intro y hy
+        cases Result.ok_injective hy
+        intro hc; cases hc
+      · intro x' hx
+        cases Result.ok_injective hx
+    · simp only [↓reduceIte, eq_self_iff_true]
+      obtain ⟨ys, hys, hall⟩ := hinv rfl
+      constructor
+      · intro y hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        cases Result.ok_injective hy
+      · intro x' hx
+        obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨_, hcfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcf
+        obtain ⟨⟨r1, ok2⟩, hro, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hi2v := add1_ok _ _ hi2
+        have hx' := Result.ok_injective hx
+        simp only [cont.injEq] at hx'
+        subst hx'
+        dsimp only
+        refine ⟨⟨by omega, ?_⟩, by omega⟩
+        intro hok2
+        by_cases hx0 : cf.xentry = 0#u32
+        · simp only [hx0, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hro
+          obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hro)
+          refine ⟨ys, hys, fun fi h1 h2 => ?_⟩
+          by_cases hfi : fi < i'.val
+          · exact hall fi h1 hfi
+          · have : fi = i'.val := by omega
+            subst this
+            intro hf hxe
+            exact absurd (by rw [← hcfv]; exact hx0) hxe
+        · have hne : (cf.xentry != 0#u32) = true := by simpa using hx0
+          simp only [hne, ↓reduceIte] at hro
+          obtain ⟨len, hlenr, hro⟩ := (bind_eq_ok _ _ _).mp hro
+          obtain ⟨m, hm, hro⟩ := (bind_eq_ok _ _ _).mp hro
+          have hmv : m.val = 4294967295 := by
+            have := Result.ok_injective hm
+            subst this
+            rw [cast_val]
+            rfl
+          by_cases hgt : len > m
+          · simp only [hgt, ↓reduceIte] at hro
+            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hro)
+            cases hok2
+          · simp only [hgt, ↓reduceIte] at hro
+            obtain ⟨c, hc, hro⟩ := (bind_eq_ok _ _ _).mp hro
+            obtain ⟨r2, hr2, hro⟩ := (bind_eq_ok _ _ _).mp hro
+            obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hro)
+            have hlm : len.val ≤ m.val := by scalar_tac
+            have hcv : c.val = len.val := by
+              have := Result.ok_injective hc
+              subst this
+              exact BeamcProofs.Lift.AtomTable.cast_usize_u32 len (by omega)
+            refine ⟨ys ++ [(cf.xentry, c)], by rw [BeamcProofs.Top.Orch.push_ok _ _ _ hr2, hys]; simp,
+              fun fi h1 h2 => ?_⟩
+            by_cases hfi : fi < i'.val
+            · exact (hall fi h1 hfi).append _
+            · have : fi = i'.val := by omega
+              subst this
+              intro hf _ fu f b fx hfu hfv hs
+              have hfu' : fu = i' := UScalar.eq_of_val_eq hfu
+              subst hfu'
+              refine ⟨(cf.xentry, c), by simp, by rw [hcfv], ?_⟩
+              rw [hcv]
+              unfold stubOf at hs
+              cases a64
+              · simp only [Bool.false_eq_true, ↓reduceIte] at hlenr hs
+                obtain ⟨pmf, hpmf, hlenr⟩ := (bind_eq_ok _ _ _).mp hlenr
+                obtain ⟨hpl, hpmfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hpmf
+                have hfp : f = pmf := by
+                  rw [List.getElem?_eq_getElem hpl] at hfv
+                  exact (Option.some.inj hfv).symm.trans hpmfv.symm
+                subst hfp
+                obtain ⟨⟨bb, ff⟩, hbb, hlenr⟩ := (bind_eq_ok _ _ _).mp hlenr
+                try dsimp only at hlenr
+                rw [hs] at hbb
+                obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hbb)
+                cases Result.ok_injective hlenr
+                simp [alloc.vec.Vec.len]
+              · simp only [↓reduceIte] at hlenr hs
+                obtain ⟨pmf, hpmf, hlenr⟩ := (bind_eq_ok _ _ _).mp hlenr
+                obtain ⟨hpl, hpmfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hpmf
+                have hfp : f = pmf := by
+                  rw [List.getElem?_eq_getElem hpl] at hfv
+                  exact (Option.some.inj hfv).symm.trans hpmfv.symm
+                subst hfp
+                obtain ⟨⟨bb, ff⟩, hbb, hlenr⟩ := (bind_eq_ok _ _ _).mp hlenr
+                try dsimp only at hlenr
+                rw [hs] at hbb
+                obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective hbb)
+                cases Result.ok_injective hlenr
+                simp [alloc.vec.Vec.len]
   · simp only [hlt, ↓reduceIte]
     constructor
     · intro y hy
-      have hy' := Result.ok_injective hy
-      simp only [done.injEq] at hy'
-      subst hy'
-      have : ¬ i'.val < v.val.length := by
-        have : ¬ i'.val < (alloc.vec.Vec.len v).val := hlt; simpa [alloc.vec.Vec.len] using this
-      rw [← hinv, List.drop_eq_nil_of_le (by omega)]
-      simp
+      cases Result.ok_injective hy
+      intro hok'
+      obtain ⟨ys, hys, hall⟩ := hinv hok'
+      have : ¬ i'.val < v1.val.length := by have : ¬ i'.val < (alloc.vec.Vec.len v1).val := hlt; omega
+      exact ⟨ys, hys, fun fi h1 h2 => hall fi h1 (by omega)⟩
     · intro x' hx
       cases Result.ok_injective hx
 
-/-- `layout_ranges`: the functions' ranges, then the x-entry stubs', then `beamc_xret`'s. -/
-theorem layout_ranges_ok (out : encode.CompiledProgram) (e : encode.verify.Entries)
-    (v : alloc.vec.Vec (Std.U32 × Std.U32)) (h : encode.verify.meta.layout_ranges out e = ok v) :
-    v.val = out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++
-      e.xentries.val.map (fun x => (x.2.1, x.2.2)) ++ [e.xret] := by
+/-- `layout_ranges` returning ranges: the functions' ranges, then the x-entry stubs' (`ys`, with
+`StubIn` for every function), then `beamc_xret`'s. -/
+theorem layout_ranges_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (e : encode.verify.Entries) (v : alloc.vec.Vec (Std.U32 × Std.U32))
+    (h : encode.verify.meta.layout_ranges prog out e = ok (some v)) :
+    ∃ a64 ys, core.cmp.PartialEq.ne.trait_default BeamcCore.Mach.Target.Insts.CoreCmpPartialEqTarget out.target
+        BeamcCore.Opt.Target.LinuxX86_64 = ok a64 ∧
+      v.val = out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++ ys ++ [e.xret] ∧
+      ∀ fi, fi < out.funcs.val.length → StubIn prog.functions out.funcs a64 ys fi := by
   unfold encode.verify.meta.layout_ranges at h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨a64, ha, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r2, ok1⟩, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r3, hr3, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ok1
+  · simp at h
+  simp only [↓reduceIte, ok.injEq, Option.some.injEq] at h
+  subst h
   have e1 := layout_ranges_loop0_ok _ _ _ _ (by simp) hr1
-  have e2 := layout_ranges_loop1_ok _ _ _ _ (by simp) hr2
-  rw [BeamcProofs.Top.Orch.push_ok _ _ _ h, e2, e1]
+  obtain ⟨ys, hys, hall⟩ := layout_ranges_loop1_ok _ _ _ _ _ _ _ _ hr2 rfl
+  refine ⟨a64, ys, ha, ?_, fun fi hfi => hall fi (by simp) hfi⟩
+  rw [BeamcProofs.Top.Orch.push_ok _ _ _ hr3, hys, e1]
   simp [alloc.vec.Vec.with_capacity]
 
 /-- **The layout's code ranges** (`meta::check`'s `ranges_disjoint` over `layout_ranges`): when
-`verify_encoded_layout` accepts, there are entries `e` (the walk's x-entry stubs and `beamc_xret`)
-such that every function body, every x-entry stub and `beamc_xret` lies inside `.text`, no two of
-them share a byte, and `beamc_xret` is not at offset 0. -/
+`verify_encoded_layout` accepts, every function body, every x-entry stub (the program's own
+`expected_entry fi f 1`, one range per function with an x-entry: `StubIn`) and `beamc_xret` lies
+inside `.text`, no two of them share a byte, and `beamc_xret` is not at offset 0. -/
 theorem layout_ranges_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
     (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
     (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok x)) :
-    ∃ e : encode.verify.Entries,
-      let rs := out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++
-        e.xentries.val.map (fun x => (x.2.1, x.2.2)) ++ [e.xret]
+    ∃ (e : encode.verify.Entries) (a64 : Bool) (ys : List (Std.U32 × Std.U32)),
+      core.cmp.PartialEq.ne.trait_default BeamcCore.Mach.Target.Insts.CoreCmpPartialEqTarget out.target
+        BeamcCore.Opt.Target.LinuxX86_64 = ok a64 ∧
+      (∀ fi, fi < out.funcs.val.length → StubIn prog.functions out.funcs a64 ys fi) ∧
+      let rs := out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++ ys ++ [e.xret]
       (∀ j (hj : j < rs.length), rs[j].1.val + rs[j].2.val ≤ out.text.val.length) ∧
       (∀ j k (hj : j < rs.length) (hk : k < rs.length), j ≠ k → ∀ x, InR rs[j] x → ¬ InR rs[k] x) ∧
       e.xret.1 ≠ 0#u32 := by
   obtain ⟨a, b, e, hm⟩ := BeamcProofs.Top.Orch.verify_encoded_layout_meta prog out w x h
   obtain ⟨⟨v, hv, hd, hx0⟩, -⟩ := BeamcProofs.Top.Orch.meta_check_parts prog out a b e hm
   obtain ⟨h1, h2⟩ := ranges_disjoint_sound _ _ hd
-  have hvv := layout_ranges_ok out e v hv
+  obtain ⟨a64, ys, ha, hvv, hall⟩ := layout_ranges_ok prog out e v hv
   have hdv : (alloc.vec.Vec.deref v).val = v.val := BeamcProofs.Top.Orch.deref_val_orch v
   have hn : (alloc.vec.Vec.len out.text).val = out.text.val.length := by simp [alloc.vec.Vec.len]
-  refine ⟨e, ?_, ?_, hx0⟩
+  refine ⟨e, a64, ys, ha, hall, ?_, ?_, hx0⟩
   · intro j hj
     have := h1 j (by rw [hdv, hvv]; exact hj)
     simp only [hdv, hvv, hn] at this
@@ -464,10 +577,9 @@ theorem funcs_disjoint_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
       out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length) ∧
     (∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
       ∀ x, InRange out.funcs.val[j] x → ¬ InRange out.funcs.val[k] x) := by
-  obtain ⟨e, h1, h2, -⟩ := layout_ranges_of_layout prog out w x h
+  obtain ⟨e, -, ys, -, -, h1, h2, -⟩ := layout_ranges_of_layout prog out w x h
   have hget : ∀ j (hj : j < out.funcs.val.length),
-      (out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++
-        e.xentries.val.map (fun x => (x.2.1, x.2.2)) ++ [e.xret])[j]'(by simp; omega) =
+      (out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++ ys ++ [e.xret])[j]'(by simp; omega) =
         (out.funcs.val[j].text_offset, out.funcs.val[j].text_len) := by
     intro j hj
     rw [List.getElem_append_left (by simp; omega), List.getElem_append_left (by simp; omega)]
@@ -479,6 +591,56 @@ theorem funcs_disjoint_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
   · have := h2 j k (by simp; omega) (by simp; omega) hne x
     rw [hget j hj, hget k hk] at this
     exact this hxj hxk
+
+/-- x86-64: every function `fi` with an x-entry (`xentry ≠ 0`) has its stub
+`[xentry, xentry + |expected_entry fi f 1|)` inside `.text`, and no byte of it lies in any
+function's text range (meaningful because the stub is never empty: `encode_xentry` always ends in a jump). -/
+def XEntryOutside (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram) : Prop :=
+  ∀ (fi : Std.Usize) (hfi : fi.val < out.funcs.val.length) (f : BeamcCore.Mach.mach.PhysMachFunction)
+    (b : alloc.vec.Vec Std.U8) (fx : alloc.vec.Vec beamc_core.encode.FuncFixup),
+    out.funcs.val[fi.val].xentry ≠ 0#u32 → prog.functions.val[fi.val]? = some f →
+    encode.x86_64.expected_entry fi f 1#u8 = ok (b, fx) →
+    out.funcs.val[fi.val].xentry.val + b.val.length ≤ out.text.val.length ∧
+    ∀ x, out.funcs.val[fi.val].xentry.val ≤ x → x < out.funcs.val[fi.val].xentry.val + b.val.length →
+      ∀ j (hj : j < out.funcs.val.length), ¬ InRange out.funcs.val[j] x
+
+/-- **`xentryOutsideFuncs_of_layout`** (K2, `X86Owed.funcEntry`): on x86-64, when
+`verify_encoded_layout` accepts, every x-entry stub lies inside `.text` and outside every
+function's text range (`meta::layout_ranges` reads each stub's range from the program's own
+`expected_entry fi f 1`, and `ranges_disjoint` accepted). -/
+theorem xentryOutsideFuncs_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (ht : out.target = .LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok x)) :
+    XEntryOutside prog out := by
+  obtain ⟨e, a64, ys, ha, hall, h1, h2, -⟩ := layout_ranges_of_layout prog out w x h
+  have ha64 : a64 = false := by
+    cases a64
+    · rfl
+    · exfalso
+      rw [ht] at ha
+      simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+        BeamcCore.Mach.Target.Insts.CoreCmpPartialEqTarget.eq] at ha
+  subst ha64
+  intro fi hfi f b fx hx hf hs
+  obtain ⟨y, hy, hy1, hy2⟩ := hall fi.val hfi hfi hx fi f b fx rfl hf (by unfold stubOf; simpa using hs)
+  obtain ⟨i, hi, hyi⟩ := List.getElem_of_mem hy
+  have hk : (out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++ ys ++ [e.xret])[out.funcs.val.length + i]'(by simp; omega) = y := by
+    rw [List.getElem_append_left (by simp; omega), List.getElem_append_right (by simp)]
+    simp [hyi]
+  have hget : ∀ j (hj : j < out.funcs.val.length),
+      (out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++ ys ++ [e.xret])[j]'(by simp; omega) =
+        (out.funcs.val[j].text_offset, out.funcs.val[j].text_len) := by
+    intro j hj
+    rw [List.getElem_append_left (by simp; omega), List.getElem_append_left (by simp; omega)]
+    simp
+  refine ⟨?_, fun z hz1 hz2 j hj hin => ?_⟩
+  · have := h1 (out.funcs.val.length + i) (by simp; omega)
+    rw [hk, hy1, hy2] at this
+    exact this
+  · have := h2 (out.funcs.val.length + i) j (by simp; omega) (by simp; omega) (by omega) z
+    rw [hk, hget j hj] at this
+    exact this ⟨by rw [hy1]; exact hz1, by rw [hy1, hy2]; exact hz2⟩ hin
 
 /-! ## The StackMap rows at a pc -/
 
