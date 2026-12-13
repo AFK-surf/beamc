@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativeXRetFactsX86
 import BeamcProofs.Top.NativeFrameFits
 import BeamcProofs.Top.NativeGrowZoneInstX86
 
@@ -38,11 +39,6 @@ structure X86Owed (World : Type) (obj : Image)
     (steps : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
     (bootRet : BitVec 64)
     (literals : Mem) (dep : Nat → Nat → Bool) : Prop where
-  hP : EncodeVerify.EncodedRowsSound
-  hW : ProgOfImageX86.WalkedRows st.mach out rets
-  -- named: the layout (V1b, Front B)
-  xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none
-  xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0
   -- named: the engine's inputs at the instance
   -- `x86OpFacts_instX86`'s inputs not given by the strict check (`hreg` / `hfreg` / `hpreg` / `hmask` / `hfr`
   -- are, `CertBridgeFits`)
@@ -54,15 +50,6 @@ structure X86Owed (World : Type) (obj : Image)
       X86PlainBody out.text.val out.relocs.val obj.redsSites
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f m.pc)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) m.pc)
-  -- named: the functions' text ranges lie in `.text` and are pairwise disjoint (V1b #1438's
-  -- `funcs_disjoint_of_layout`, read by `redsAt_instX86`)
-  funcsIn : ∀ j (hj : j < out.funcs.val.length),
-      out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length
-  funcsDisj : ∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
-      ∀ x, (out.funcs.val[j].text_offset.val ≤ x ∧
-          x < out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val) →
-        ¬ (out.funcs.val[k].text_offset.val ≤ x ∧
-          x < out.funcs.val[k].text_offset.val + out.funcs.val[k].text_len.val)
   sitePlain : ∀ f k op, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some op →
       NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
       (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → reservedThunk g.val = none) →
@@ -192,6 +179,9 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
       have h4 : obj.text.length = out.text.val.length + pad.length := by
         rw [hpad, List.length_append, etext]
       omega
+  have hl := certified_layout_same _ _ _ _ hv
+  have hdj := EncodeVerify.Rows.funcs_disjoint_of_layout _ _ _ _ hl
+  have hxr := XRetFactsX86.xret_facts hl st.mach.functions.val.length
   have hcT := costsThunk_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
@@ -199,7 +189,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (Sim.F0.CertBridge.hfr_of_strict hstrict)
   have hrA := RedsAtInstX86.redsAt_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
-    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) o.funcsIn o.funcsDisj
+    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) hdj.1 hdj.2
   have F0 := x86OpFacts_instX86 (st := st) (img := Image.ofProgram final)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
     (costs := obj.redsSites) (mabi := Sim.F0.AbiWitness.abiReal) ht hv
@@ -208,7 +198,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     o.plain
     (by rw [hsites]; exact hrA) o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
     (by rw [hsites]; exact hcT)
-    (by rw [hsites]; exact growZone_instX86 ht hv o.funcsDisj) (by rw [hsites]; exact trapNoSite_certified ht hv) o.movesEnc
+    (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) o.movesEnc
     (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict)
     (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) o.funcEntry o.xretStub
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
@@ -219,7 +209,9 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
       (x86SymLitName st.mach) (x86XSymAddr out) := by
     rw [etext, erelocs]; exact F0
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
-    hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe
+    hatoms hsyms agrees EncodeVerify.Rows.encodedRowsSound
+    (fun g f hf k hk sp hop => EncodeVerify.Rows.walked st.mach out w sites steps rets hl g f hf k hk sp hop)
+    hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F o.leaSym
     noSite paramsFit o.limit16 o.ahead
