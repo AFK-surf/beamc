@@ -218,4 +218,41 @@ def Extends (ar ar' : WArena) (E E' : WEnv) (ρ ρ' : Nat → BitVec 64) : Prop 
   ar <+: ar' ∧ (∀ x, x < ar.length → ρ' x = ρ x) ∧
     (∀ e, e ≤ E.epoch → E'.memAt e = E.memAt e)
 
+/-! ## What one segment step does to the machine (the L1 / E2 interface, P1 / V2 12-13 23:35) -/
+
+abbrev SegWrite := BeamcCore.CertCheck.opt_verify.seg.Write
+abbrev SegLoc := BeamcCore.CertCheck.opt_verify.seg.Loc
+
+/-- `NONE` as a node index. -/
+def noneIdx : Nat := 4294967295
+
+/-- The last write of the step to location `l` stores node `i` (not a clobber). -/
+def LastWrite (ws : List SegWrite) (l : SegLoc) (i : Nat) : Prop :=
+  ∃ k, ∃ hk : k < ws.length, ws[k].loc = l ∧ ws[k].val.val = i ∧ i ≠ noneIdx ∧
+    ∀ k' (hk' : k' < ws.length), k < k' → ws[k'].loc ≠ l
+
+/-- The step does not write location `l`. -/
+def NoWrite (ws : List SegWrite) (l : SegLoc) : Prop := ∀ w ∈ ws, w.loc ≠ l
+
+/-- The memory writes of the step in order: (address node, value node). -/
+def memW (ws : List SegWrite) : List (U32 × U32) :=
+  ws.filterMap fun w => match w.loc with
+    | .Mem a _ => some (a, w.val)
+    | _ => none
+
+/-- **The effect of one segment step on the machine** (`R`: the reads before the step, `R'`: the
+state after; every value is read before any write). Values are the functional words `evalW`
+(fuel `i + 1`) under any coherent ρ: on a machine tree they depend only on `E` and `R`
+(`denote_eval`). Delivered per `SymStep` pattern by L1 / E2 (LV), consumed by the walk. -/
+structure StepEffect (A : WArena) (E : WEnv) (R R' : Reads) (ws : List SegWrite) : Prop where
+  regW : ∀ r i, LastWrite ws (.Reg r) i → ∀ ρ, PathVal A E ρ → R'.reg r.val = evalW A E ρ R (i + 1) i
+  regK : ∀ r, NoWrite ws (.Reg r) → R'.reg r.val = R.reg r.val
+  flagsW : ∀ i, LastWrite ws .Flags i → FlagsW A E R i R'
+  flagsK : NoWrite ws .Flags → R'.flagState = R.flagState
+  mem : ∀ ρ, PathVal A E ρ → ∃ vs : List (BitVec 64), vs.length = (memW ws).length ∧
+    (∀ k (hk : k < (memW ws).length) (hv : k < vs.length), ((memW ws)[k]).2.val ≠ noneIdx →
+      vs[k] = evalW A E ρ R (((memW ws)[k]).2.val + 1) ((memW ws)[k]).2.val) ∧
+    R'.mem = ((memW ws).zip vs).foldl
+      (fun m p => m.write64 (evalW A E ρ R (p.1.1.val + 1) p.1.1.val) p.2) R.mem
+
 end BeamcProofs.RouteB.Checker.MachInv
