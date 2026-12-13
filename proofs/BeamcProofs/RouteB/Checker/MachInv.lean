@@ -107,44 +107,47 @@ structure PathVal (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
   opaqueOp : ∀ i k a b w, ar[i]? = some (.Opaque k a b) →
     E.opaqueOp (u k) (ρ (u a)) (ρ (u b)) = some w → ρ i = w
 
+/-- One node of `evalW`, its children's words given by `g`. -/
+def evalNode (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) (g : Nat → BitVec 64)
+    (i : Nat) : Option WNode → BitVec 64
+  | some (.InReg r) => R.reg (u r)
+  | some (.InMem a w) => R.mem.readSized (g (u a)) w.val
+  | some (.Add a b) => g (u a) + g (u b)
+  | some (.Sub a b) => g (u a) - g (u b)
+  | some (.And a b) => g (u a) &&& g (u b)
+  | some (.Or a b) => g (u a) ||| g (u b)
+  | some (.Xor a b) => g (u a) ^^^ g (u b)
+  | some (.Mul a b) => g (u a) * g (u b)
+  | some (.Shift s a k) =>
+    match shiftOfCode s.val with
+    | some op => shiftVal op (g (u a)) (k.val % 64)
+    | none => ρ i
+  | some (.Load a e) =>
+    match E.memAt (u e) with
+    | some m => m.read64 (g (u a))
+    | none => ρ i
+  | some (.SetCC c a b) =>
+    match condOfCode c.val with
+    | some cond =>
+      if isFlagsLeaf (ar[u a]?) = true ∧ isFlagsLeaf (ar[u b]?) = true then
+        optWord (R.condition cond)
+      else
+        match cmpCond cond (g (u a)) (g (u b)) with
+        | some r => boolWord r
+        | none => ρ i
+    | none => ρ i
+  | some (.Opaque k a b) =>
+    match E.opaqueOp (u k) (g (u a)) (g (u b)) with
+    | some w => w
+    | none => ρ i
+  | _ => ρ i
+
 /-- **The word of a segment node at a step** with reads `R` (the state before the step): read
-leaves read `R`, structural nodes compute from their children, every other node is ρ's. `fuel`
-bounds the depth (children are earlier nodes, so `ar.length` suffices). -/
+leaves read `R`, structural nodes compute from their children (`evalNode`), every other node is
+ρ's. `fuel` bounds the depth (children are earlier nodes, so `ar.length` suffices). -/
 def evalW (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) : Nat → Nat → BitVec 64
   | 0, i => ρ i
-  | f + 1, i =>
-    match ar[i]? with
-    | some (.InReg r) => R.reg (u r)
-    | some (.InMem a w) => R.mem.readSized (evalW ar E ρ R f (u a)) w.val
-    | some (.Add a b) => evalW ar E ρ R f (u a) + evalW ar E ρ R f (u b)
-    | some (.Sub a b) => evalW ar E ρ R f (u a) - evalW ar E ρ R f (u b)
-    | some (.And a b) => evalW ar E ρ R f (u a) &&& evalW ar E ρ R f (u b)
-    | some (.Or a b) => evalW ar E ρ R f (u a) ||| evalW ar E ρ R f (u b)
-    | some (.Xor a b) => evalW ar E ρ R f (u a) ^^^ evalW ar E ρ R f (u b)
-    | some (.Mul a b) => evalW ar E ρ R f (u a) * evalW ar E ρ R f (u b)
-    | some (.Shift s a k) =>
-      match shiftOfCode s.val with
-      | some op => shiftVal op (evalW ar E ρ R f (u a)) (k.val % 64)
-      | none => ρ i
-    | some (.Load a e) =>
-      match E.memAt (u e) with
-      | some m => m.read64 (evalW ar E ρ R f (u a))
-      | none => ρ i
-    | some (.SetCC c a b) =>
-      match condOfCode c.val with
-      | some cond =>
-        if isFlagsLeaf (ar[u a]?) = true ∧ isFlagsLeaf (ar[u b]?) = true then
-          optWord (R.condition cond)
-        else
-          match cmpCond cond (evalW ar E ρ R f (u a)) (evalW ar E ρ R f (u b)) with
-          | some r => boolWord r
-          | none => ρ i
-      | none => ρ i
-    | some (.Opaque k a b) =>
-      match E.opaqueOp (u k) (evalW ar E ρ R f (u a)) (evalW ar E ρ R f (u b)) with
-      | some w => w
-      | none => ρ i
-    | _ => ρ i
+  | f + 1, i => evalNode ar E ρ R (fun j => evalW ar E ρ R f j) i ar[i]?
 
 /-- The flag state a branch reads (`Reads.flags`, `Reads.xflags`). -/
 abbrev FlagState := Option (BitVec 64 × BitVec 64) × Option FlagSrc
