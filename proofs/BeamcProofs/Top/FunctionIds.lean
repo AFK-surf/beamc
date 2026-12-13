@@ -13,7 +13,7 @@ optimizer (`OptimizeStep`), and certified lowering keeps every function header
 namespace BeamcProofs.Top
 
 open Aeneas Aeneas.Std Result
-open BeamcCore.Opt BeamcCore.LowerRt
+open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 
 /-- A successful lift numbers every function by its row. -/
 theorem lift_functionIds {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.SsaProgram}
@@ -36,15 +36,21 @@ theorem lowered_functionIds {p : ssa.SsaProgram} {target : Target} {mode : U64}
     BeamcProofs.Opt.FullPassSound.Gvn.FunctionIds (loweredProgram p low) := by
   obtain ⟨_, _, hlen, each⟩ := Sim.SsaToMach.LowerRtProgram.lower_program_functions run
   intro i g hg
-  simp only [loweredProgram, alloc.vec.Vec.from, List.getElem?_map] at hg
-  obtain ⟨lf, hlf, rfl⟩ := Option.map_eq_some_iff.mp hg
-  obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hlf
+  have hg' : (low.functions.val.map (fun lf : lower_rt.LowFunction => lf.ssa))[i]? = some g := hg
+  rw [List.getElem?_map] at hg'
+  cases h : low.functions.val[i]? with
+  | none => simp [h] at hg'
+  | some lf =>
+  simp only [h, Option.map_some, Option.some.injEq] at hg'
+  subst hg'
+  obtain ⟨hi, hlf⟩ := List.getElem?_eq_some_iff.mp h
   have hp : i < p.functions.val.length := by omega
   obtain ⟨_, withReds, inserted, rebuilt, _⟩ :=
     Sim.SsaToMach.LowerRtProgram.lower_function_certified cert (each i hi hp)
   have header := (Sim.SsaToMach.LowerRtProgram.certified_function_shape inserted rebuilt).1
-  have sameId : low.functions.val[i].ssa.id = p.functions.val[i].id := by
+  have sameId : lf.ssa.id = p.functions.val[i].id := by
     have := congrArg (fun f : ssa.SsaFunction => f.id) header
+    rw [hlf] at this
     simpa [Sim.SsaToMach.LowerRtPlacement.functionHeader] using this
   rw [sameId]
   exact ids i _ (List.getElem?_eq_getElem hp)
