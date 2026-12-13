@@ -12,8 +12,9 @@ premise. The proof below only composes the fields with proved theorems:
 
 The hop is stated on `input = programExt core (linkExternal link)` from the entry of the call in
 `input`, not on a witness `linkedStart`, and it needs no native model: only `SourceBoot`.
-`call.entry input = some s` already makes the arguments terms (`ExportedCall.entry`), so there is
-no separate `CallRep` premise.
+`ExportedCall.entry` needs the arguments to be terms, which `SourceBoot` does not say, so G2a and
+the hop take it as the premise `call.args.all (CallRep.accepts .term) = true` (a booted process's
+arguments are external entry values, `BootsAtExports.boot_valid`, discharged at the top).
 -/
 import BeamcProofs.Top.Obligations
 import BeamcProofs.Sim.BeamToSsa.LiftResumable
@@ -47,6 +48,7 @@ structure LiftHopParts {World : Type} (runtime : Runtime World) (core : BeamcCor
   /-- G2a (Front C): an export of the source is an export of `input` with an entry. -/
   entry : ∀ call (process : Process World) start,
     SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
+    call.args.all (CallRep.accepts .term) = true →
     ∃ s, call.entry input = some s
   /-- The folded source the coverage is stated against (`LiftIndirect.foldClosureTails`). -/
   folded : LiftGuard.SourceProgram
@@ -78,13 +80,14 @@ theorem liftHop_generic {World : Type} {runtime : Runtime World}
       LiftVertical.project lifted = input ∧
       ∀ call (process : Process World) start,
         SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
+        call.args.all (CallRep.accepts .term) = true →
         ∃ s, call.entry input = some s ∧
           SafeHop (FullSsa.step runtime input)
             (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
             (State.initial s process call.args) start := by
   refine ⟨parts.lifted, parts.links, parts.projects, ?_⟩
-  intro call process start boot
-  obtain ⟨s, entry⟩ := parts.entry call process start boot
+  intro call process start boot terms
+  obtain ⟨s, entry⟩ := parts.entry call process start boot terms
   refine ⟨s, entry, fun safe => ?_⟩
   obtain ⟨foldedHop⟩ := parts.foldedHop start safe
   obtain ⟨rc, covered⟩ := parts.coverage call process start s boot entry (foldedHop.safe safe)
@@ -362,6 +365,7 @@ def EntryAll : Prop :=
     Opt.Extracted.CoreToFullSsa.programExt core (linkExternal link) = some input →
     ∀ {World : Type} call (process : Process World) start,
       SourceBoot (LiftSourceNames.canonicalModules names raw) call process start →
+      call.args.all (CallRep.accepts .term) = true →
       ∃ s, call.entry input = some s
 
 /-- G7: closure-tail folding refines any source resumably from every safe state. -/
@@ -521,8 +525,8 @@ theorem liftHopParts_of_all (links : LinksAll) (representable : RepresentableAll
     links := linked
     representable := representable core real.link real.raw real.names lifted output linked
     projects := rfl
-    entry := fun call process start boot =>
-      entries core real.link real.raw real.names _ output projected call process start boot
+    entry := fun call process start boot terms =>
+      entries core real.link real.raw real.names _ output projected call process start boot terms
     folded := real.folded
     foldedHop := fun start safe => foldedHop runtime real.tailSites real.canonical start safe
     coverage := fun call process start s boot entry safe =>
@@ -540,6 +544,7 @@ theorem liftHop_of_all (links : LinksAll) (representable : RepresentableAll)
         LiftVertical.project lifted = input ∧
         ∀ call (process : Process World) start,
           SourceBoot real.canonical call process start →
+          call.args.all (CallRep.accepts .term) = true →
           ∃ s, call.entry input = some s ∧
             SafeHop (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
               (State.initial s process call.args) start := by

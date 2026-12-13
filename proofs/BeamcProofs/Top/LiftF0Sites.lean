@@ -293,11 +293,36 @@ def ImportResolvesF0 : Prop :=
       ma.val = m ∧ fa.val = f ∧
       folded.tables.exports m f n.val = .builtin ∧ lifted.tables.exports m f n.val = .builtin
 
+/-- **`placement_inside` on F0 (Front C, G3b).** `PlacementInsideAll` for a program whose labels
+follow a `func_info`, `return` or `call_ext_only` (`F0NoFallthrough`). -/
+def PlacementInsideF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
+    (instruction : LiftGuard.SourceInstruction),
+    Setting runtime core real lifted folded → F0NoFallthrough real →
+    (site : FramePlacement core s.frame t.frame) →
+    folded.fetch s.frame.point = some instruction →
+    PlacementInside instruction site
+
+/-- **`FramePlacement.inBlock` on F0 (Front C, G3b).** `InBlock` for an F0 program: an
+instruction that lowers to one piece advances the source PC by one. -/
+def InBlockF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
+    (ins : beam.BeamInstr) (first : LiftGuard.SourceInstruction),
+    Setting runtime core real lifted folded → F0Only real →
+    (site : FramePlacement core s.frame t.frame) →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+    LiftGuard.lowerSource site.context s.frame.point.pc ins = some [first] →
+    site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)
+
 /-- The named inputs of the narrow `arith` / `call` sites. -/
 structure F0Inputs : Prop where
   placed : F0Placed
-  inside : PlacementInsideAll
-  inBlock : InBlock
+  inside : PlacementInsideF0
+  inBlock : InBlockF0
   below : RegistersBelow
   noY : F0NoY
   dstPlain : MoveDstPlain
@@ -313,7 +338,7 @@ theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} {instruction : LiftGuard.SourceInstruction}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (noFall : F0NoFallthrough real)
     (site : FramePlacement core s.frame t.frame)
     (fetched : folded.fetch s.frame.point = some instruction)
     (family : instrFamily instruction = .arith)
@@ -331,12 +356,12 @@ theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
     simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
     split at srcOk <;> simp_all [Frontend.immediate]
   subst srcEq
-  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting site
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting noFall site
     fetched (by rw [family]; decide)
   have regs := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
   have srcRange : r.val < site.state.lay.nx.val := regs (.XReg r) (by simp [args])
   have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
-  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site found lowered
+  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   rw [isMove] at fetched
   obtain ⟨value, sourceRead⟩ := move_read fetched moves
@@ -394,6 +419,7 @@ structure ConstInputs : Prop where
   kept : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded → (site : FramePlacement core s t) →
+    ∀ stop, site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
     ∀ skip after, FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
     ∀ (id : ssa.ValId) ty, after.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty
   /-- E1 `lengths_fit_of_lift_function` + `typesKept` (READ-WIDTH). -/
@@ -419,7 +445,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} {instruction : LiftGuard.SourceInstruction}
-    (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (noFall : F0NoFallthrough real)
     (site : FramePlacement core s.frame t.frame)
     (fetched : folded.fetch s.frame.point = some instruction)
     (family : instrFamily instruction = .arith)
@@ -433,9 +459,9 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
     (isMove : instruction = .reference (.exec .move [src] [dst])) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
   have opcode16 : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
-  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting site
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting noFall site
     fetched (by rw [family]; decide)
-  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site found lowered
+  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨skipZero, a', b', id, readState, aAt, bAt, read, write⟩ := move_parts found opcode16 dispatch
   have aEq : a' = a := Result.ok_injective
@@ -499,7 +525,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
     simp only [ssa.lift.constant_instr] at built
     obtain rfl := (Result.ok_injective built).symm
     have typed : site.fn.val_types.val[id.val]? = some .Term := by
-      apply consts.kept runtime core real lifted folded s.frame t.frame setting site skip after dispatch
+      apply consts.kept runtime core real lifted folded s.frame t.frame setting site stop stopAt within skip after dispatch
       rw [afterShape, types, idEq]
       simp
     exact constant_move_step site projected unique fitsRows stopAt within dispatch width afterCur nextAt appended
@@ -544,7 +570,7 @@ private theorem image_family {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.
 its sites are the register move (`move_register_f0`) and the constant move (`move_literal_f0`). -/
 theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0PlacedOrLabel) :
     FamilySitesF0 .arith := by
-  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply _noFall _tailBif noHandlers
+  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noFall _tailBif noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree moves
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
     empty entryAgree s t reached agree with placed | label
@@ -566,9 +592,9 @@ theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0P
       have f0src : LiftF0Rows.F0Src a := f0.moveSrc (UScalar.eq_of_val_eq (by simpa using op)) a (by simp [args])
       by_cases register : ∃ r, a = .XReg r
       · obtain ⟨r, rfl⟩ := register
-        exact move_register_f0 inputs bridge setting allowed site fetched family moves found op args srcOk dstOk
+        exact move_register_f0 inputs bridge setting allowed noFall site fetched family moves found op args srcOk dstOk
           lowered isMove
-      · exact move_literal_f0 inputs consts setting allowed site fetched family moves found op args f0src
+      · exact move_literal_f0 inputs consts setting allowed noFall site fetched family moves found op args f0src
           (fun r same => register ⟨r, same⟩) srcOk dstOk lowered isMove
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_family image (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
@@ -707,7 +733,7 @@ theorem return_f0 (inputs : F0Inputs)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace}
-    (setting : Setting runtime core real lifted folded)
+    (setting : Setting runtime core real lifted folded) (noFall : F0NoFallthrough real)
     (site : FramePlacement core s.frame t.frame)
     (fetched : folded.fetch s.frame.point = some (.reference (.ret (.reg 0))))
     (returns : LiftGuard.sourceStep runtime folded s = .next events s')
@@ -715,7 +741,7 @@ theorem return_f0 (inputs : F0Inputs)
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 19) :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
   have opcode16 : ins.opcode = 19#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
-  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting site
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting noFall site
     fetched (by decide)
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨id, binding, targetAt⟩ := return_target site setting.links (inputs.uniqueIds core real)
@@ -896,7 +922,7 @@ theorem call_ext_f0 (inputs : F0Inputs)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
-    (tailBif : F0TailBif real) (site : FramePlacement core s.frame t.frame)
+    (noFall : F0NoFallthrough real) (tailBif : F0TailBif real) (site : FramePlacement core s.frame t.frame)
     {ins : beam.BeamInstr} {n i : U64} {m f : Nat}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 78)
     (operands : ins.args.val = [.Unsigned n, .Unsigned i])
@@ -907,7 +933,7 @@ theorem call_ext_f0 (inputs : F0Inputs)
     (step : LiftGuard.sourceStep runtime folded s = .next events s') :
     ∃ width, ContinuingSite runtime folded lifted core s t width := by
   have opcode16 : ins.opcode = 78#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
-  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting site
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting noFall site
     fetched (by simp [instrFamily])
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have sourceAt := fetched
@@ -973,7 +999,7 @@ theorem image_not_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMi
 /-- **`FamilySitesF0 .call`** (C3): on an F0 program the `call` family is `return` (19) and the tail
 `call_ext_only` (78); every reachable state is handler-free (`f0Unhandled`). -/
 theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySitesF0 .call := by
-  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply _noFall tailBif noHandlers
+  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noFall tailBif noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree step
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
@@ -991,12 +1017,12 @@ theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySi
       exact absurd family (image_not_call image (.inr (.inl rfl)))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_ret image] at fetched
-      exact return_f0 inputs setting site fetched step found op
+      exact return_f0 inputs setting noFall site fetched step found op
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_not_call image (.inr (.inr ⟨_, _, rfl⟩)))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_callExt image] at fetched
-      exact call_ext_f0 inputs setting allowed tailBif site found op args imports byte fetched clear stackClear step
+      exact call_ext_f0 inputs setting allowed noFall tailBif site found op args imports byte fetched clear stackClear step
   · have jumpFamily := pendingBlockLabel_familyF0 pending setting allowed label fetched
     rw [family] at jumpFamily
     cases jumpFamily
