@@ -184,6 +184,7 @@ theorem meta_check_sound {prog : mach.PhysMachProgram} {out : encode.CompiledPro
     out.atom_table.val = prog.atom_table.val ∧
     ∀ j, j < prog.functions.val.length → ∃ f c,
       prog.functions.val[j]? = some f ∧ out.funcs.val[j]? = some c ∧ c.mod_atom = f.mod_atom := by
+  have hparts := BeamcProofs.Top.Orch.meta_check_parts prog out sp sbs entries h
   unfold encode.verify.meta.check at h
   obtain ⟨re, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨sm, ln, ro, s, s1⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -191,18 +192,8 @@ theorem meta_check_sound {prog : mach.PhysMachProgram} {out : encode.CompiledPro
   cases ro with
   | false => simp at h
   | true =>
-  try simp only [ite_true] at h
   have hmod := check_loop_modAtom prog out sp sbs _ _ _ _ _ 0#usize rfl hl rfl
-  chk u0
-  chk u1
-  chk u2
-  chk u3
-  obtain ⟨r4, h4, h⟩ := (bind_eq_ok _ _ _).mp h
-  rcases r4 with u4 | e4
-  rotate_left
-  · branch_err' e4
-  cases u4
-  exact ⟨BeamcProofs.EncodeVerify.Atoms.check_atoms_sound prog out h4, fun j hj => hmod j (Nat.zero_le _) hj⟩
+  exact ⟨BeamcProofs.EncodeVerify.Atoms.check_atoms_sound prog out hparts.2, fun j hj => hmod j (Nat.zero_le _) hj⟩
 
 /-- An accepted `walk_chunk`: one compiled function row per selected function. -/
 theorem walk_chunk_funcs_len {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
@@ -508,14 +499,19 @@ theorem noSafepoint_max {n : Std.U32} : n.val ≠ noSafepoint ↔ n ≠ core.num
   · intro h he; apply h; rw [he, hm]; rfl
   · intro h he; apply h; apply UScalar.eq_of_val_eq; rw [hm, he]; rfl
 
-theorem need_callRt {s : mach.RtSym} {n : Std.U32} (h : s ≠ .BifCmp) :
+theorem need_bne {n : Std.U32} (hn : n ≠ core.num.U32.MAX) : (n != core.num.U32.MAX) = true := by
+  simpa [bne_iff_ne] using hn
+
+theorem need_callRt {s : mach.RtSym} {n : Std.U32} (h : s ≠ .BifCmp) (hn : n ≠ core.num.U32.MAX) :
     encode.verify.meta.op_safepoint_need (.CallRt s n) = ok (n, true) := by
-  cases s <;> first
-    | exact absurd rfl h
-    | (simp (config := {decide := true}) [encode.verify.meta.op_safepoint_need,
-        core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
-        mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq, read_discriminant,
-        mach.RtSym.read_discriminant] <;> decide)
+  have hb : core.cmp.PartialEq.ne.trait_default mach.RtSym.Insts.CoreCmpPartialEqRtSym s
+      mach.RtSym.BifCmp = ok true := by
+    cases s <;> first
+      | exact absurd rfl h
+      | (simp (config := {decide := true}) [core.cmp.PartialEq.ne.trait_default,
+          core.cmp.PartialEq.ne.default, mach.RtSym.Insts.CoreCmpPartialEqRtSym.eq,
+          read_discriminant, mach.RtSym.read_discriminant] <;> decide)
+  simp only [encode.verify.meta.op_safepoint_need, hb, bind_ok, need_bne hn, Bool.true_and]
 
 /-- A call with a safepoint at the instance (`SafepointCallAt`): its op, which `op_safepoint`
 gives a safepoint other than `NO_SAFEPOINT`, the one `callSafepoint` reads at its return point;
@@ -540,14 +536,16 @@ theorem safepointCall_op {W : Type} {st : Stages} {img : Image} {out : encode.Co
     | some f => simp [hfg] at hh; exact ⟨f, rfl, hh⟩
   rcases h with ⟨fn, n, hh, hn⟩ | ⟨r, n, hh, hn⟩ | ⟨s, n, hh, hn⟩
   · obtain ⟨f, hf, hop⟩ := hopat _ hh
-    exact ⟨f, _, n, hf, hop, rfl, noSafepoint_max.mp hn, by simp [callSafepoint, hop], fun _ => rfl⟩
+    exact ⟨f, _, n, hf, hop, rfl, noSafepoint_max.mp hn, by simp [callSafepoint, hop], fun _ => by
+      simp only [encode.verify.meta.op_safepoint_need, need_bne (noSafepoint_max.mp hn)]⟩
   · obtain ⟨f, hf, hop⟩ := hopat _ hh
-    exact ⟨f, _, n, hf, hop, rfl, noSafepoint_max.mp hn, by simp [callSafepoint, hop], fun _ => rfl⟩
+    exact ⟨f, _, n, hf, hop, rfl, noSafepoint_max.mp hn, by simp [callSafepoint, hop], fun _ => by
+      simp only [encode.verify.meta.op_safepoint_need, need_bne (noSafepoint_max.mp hn)]⟩
   · obtain ⟨f, hf, hop⟩ := hopat _ hh
     refine ⟨f, _, n, hf, hop, rfl, noSafepoint_max.mp hn, by simp [callSafepoint, hop], fun hnb => ?_⟩
     have hs : s ≠ .BifCmp := by
       rintro rfl; apply hnb; simp [AbiTable.calleeAt, hh]
-    exact need_callRt hs
+    exact need_callRt hs (noSafepoint_max.mp hn)
 
 /-! ## `ProgOfImage` at `instX86` -/
 
