@@ -50,8 +50,7 @@ Satisfiability (R16–R18):
   `ExportBoot` whose `entered` is `BootEnteredX86` (B3's `BootEnteredCore` witness);
   `CertifiedRun` on the F0 run (`Top/F0/RunData.lean`).
 * R17: `InstanceOf .LinuxX86_64 stF0 imgF0 instF0` from `Sim/F0/WitnessStF0.lean`'s
-  `progS` / `thunkOfS` / `unpackS` / `exportOfS`; the F0 layout's return addresses discharge
-  `retAddrNotEntry` by `decide`.
+  `progS` / `thunkOfS` / `unpackS` / `exportOfS`.
 * R18: on F0 the conclusion is the existing first hop (`firstHopObjF0`, `wip/k2-b4-live`).
 -/
 

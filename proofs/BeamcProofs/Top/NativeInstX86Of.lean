@@ -48,8 +48,6 @@ structure InstX86Layout (st : Stages) (img : Image) (out : encode.CompiledProgra
     (w : encode.EncodeWitness) (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
     (bootRet : BitVec 64) (literals : Spec.Mem) (bifOfKey : Nat → Option (Nat × Nat × Nat)) :
     Prop where
-  retAddrNotEntry : ∀ g k, IsCallAt (instX86 st img out w addrs bootRet literals bifOfKey).prog g k →
-    x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (encAddr out addrs g (k + 1))) = none
   xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none
   xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0
   xentries : XEntriesDistinct out st.mach.functions.val.length
@@ -76,7 +74,6 @@ theorem instX86_instanceOf {st : Stages} {img : Image} {out : encode.CompiledPro
   atomName := fun _ => rfl
   stackRoots := fun _ _ => rfl
   consts := fun _ => ⟨rfl, rfl, rfl, rfl⟩
-  retAddrNotEntry := L.retAddrNotEntry
   xretNotEntry := L.xretNotEntry
   xretNe := L.xretNe
   entryAddr := ⟨fun g => BitVec.ofNat 64 (x86XEntryOf out g),
