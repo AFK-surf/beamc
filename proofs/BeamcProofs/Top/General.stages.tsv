@@ -17,7 +17,7 @@
 headline	BeamcProofs.Top.General.endToEnd_all	BeamcProofs.Top.General.Stmt.endToEnd	lib::compile_program_with (crates/beamc-core/src/lib.rs:67) + beamc-driver	END-TO-END
 obligations	BeamcProofs.Top.General.certifiedObligations_all	BeamcProofs.Top.General.Stmt.certifiedObligations	lib::compile_program_with (crates/beamc-core/src/lib.rs:67)	END-TO-END
 decode	BeamcProofs.Top.General.literalsTotal_all	BeamcProofs.Top.General.Stmt.literalsTotal	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-LIT-TOTAL
-decode	BeamcProofs.Top.General.sourceProjects_all	BeamcProofs.Top.General.Stmt.sourceProjects	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-PROJ
+decode	BeamcProofs.Top.General.sourceProjects_all	BeamcProofs.Top.General.Stmt.sourceProjects	beam::decode_module (crates/beamc-core/src/beam/mod.rs:1204)	DECODE-PROJ (F-B; proved for the narrow build in #1482, Top/DecodeProj.lean: check_narrow's first_untabled_module and first_repeated_atoms_module with InFragment)
 fragment	BeamcProofs.Top.General.inFragment_all	BeamcProofs.Top.General.Stmt.inFragment	beam::validate (crates/beamc-core/src/beam/validate.rs)	FRAGMENT-DECIDE
 fragment	BeamcProofs.Top.General.atomsFit_all	BeamcProofs.Top.General.Stmt.atomsFit	ssa::program collect_input_modules: appearances.len() <= u32 fail-closed (lift slice re-extraction)	ATOMS-FIT (E1, 12-12 12:00; also discharges CompileSpec.loaderShape's fits)
 reflection	BeamcProofs.Top.General.reflectionAttach_all	BeamcProofs.Top.General.Stmt.reflectionAttach	beam::take_reflection_chunks + module_reflection::attach (crates/beamc-core/src/module_reflection.rs:196)	REFLECTION-ATTACH

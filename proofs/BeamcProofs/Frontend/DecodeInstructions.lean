@@ -809,4 +809,48 @@ theorem lower_loop_rec_end (ctx : Context) (pc : Nat) (ins : BeamInstr) (label :
       .jump (← ctx.jumpTarget label)]) := by
   simp [lowerInstruction, op, args]
 
+
+/-! ### The F0 opcodes lower (`DECODE-PROJ` on the narrow build) -/
+
+theorem lower_label_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (v : U64)
+    (op : ins.opcode.val = 1) (args : ins.args.val = [.Unsigned v]) :
+    (lowerInstruction ctx pc ins).isSome := by
+  simp [lowerInstruction, op, args, lowerSingle]
+
+theorem lower_func_info_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (a b : U32) (u : U64)
+    (op : ins.opcode.val = 2) (args : ins.args.val = [.Atom a, .Atom b, .Unsigned u]) :
+    (lowerInstruction ctx pc ins).isSome := by
+  simp [lowerInstruction, op, args, lowerSingle]
+
+theorem lower_int_code_end_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr)
+    (op : ins.opcode.val = 3) (args : ins.args.val = []) :
+    (lowerInstruction ctx pc ins).isSome := by
+  simp [lowerInstruction, op, args, lowerSingle]
+
+theorem lower_return_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr)
+    (op : ins.opcode.val = 19) (args : ins.args.val = []) :
+    (lowerInstruction ctx pc ins).isSome := by
+  simp [lowerInstruction, op, args, lowerSingle]
+
+theorem lower_line_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (a : BeamArg)
+    (op : ins.opcode.val = 153) (args : ins.args.val = [a]) :
+    (lowerInstruction ctx pc ins).isSome := by
+  simp [lowerInstruction, op, args, lowerSingle]
+
+theorem lower_move_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (src dst : BeamArg)
+    (op : ins.opcode.val = 64) (args : ins.args.val = [src, dst])
+    (hsrc : (ctx.src src).isSome) (hdst : (register dst).isSome) :
+    (lowerInstruction ctx pc ins).isSome := by
+  rw [lower_move ctx pc ins src dst op args]
+  obtain ⟨s, hs⟩ := Option.isSome_iff_exists.mp hsrc
+  obtain ⟨d, hd⟩ := Option.isSome_iff_exists.mp hdst
+  simp [hs, hd]
+
+theorem lower_call_ext_only_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (n i : U64)
+    (op : ins.opcode.val = 78) (args : ins.args.val = [.Unsigned n, .Unsigned i])
+    {modAtom funAtom : Nat} (imported : ctx.import i.val = some (modAtom, funAtom, n.val))
+    (small : n.val ≤ 255) :
+    (lowerInstruction ctx pc ins).isSome := by
+  simp [lowerInstruction, op, args, lowerSingle, callExt, imported, arguments, small]
+
 end BeamcProofs.Frontend

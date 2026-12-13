@@ -254,4 +254,88 @@ theorem spec_UU : (toStr "UU").val = [85#u8, 85#u8] := by
 theorem spec_l : (toStr "l").val = [108#u8] := by
   first | rfl | decide +kernel
 
+/-! ### The F0 opcodes (`DECODE-PROJ` on the narrow build) -/
+
+set_option maxRecDepth 4096 in
+theorem opInfo_1 :
+    beam.opcodes.op_info 1#u32 = ok (some
+      { «name» := toStr "label", arity := 1#u8, spec := toStr "U", obsolete := false }) := by
+  apply lookupOp _ 1#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_2 :
+    beam.opcodes.op_info 2#u32 = ok (some
+      { «name» := toStr "func_info", arity := 3#u8, spec := toStr "AAU", obsolete := false }) := by
+  apply lookupOp _ 2#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_3 :
+    beam.opcodes.op_info 3#u32 = ok (some
+      { «name» := toStr "int_code_end", arity := 0#u8, spec := toStr "", obsolete := false }) := by
+  apply lookupOp _ 3#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_19 :
+    beam.opcodes.op_info 19#u32 = ok (some
+      { «name» := toStr "return", arity := 0#u8, spec := toStr "", obsolete := false }) := by
+  apply lookupOp _ 19#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_64 :
+    beam.opcodes.op_info 64#u32 = ok (some
+      { «name» := toStr "move", arity := 2#u8, spec := toStr "SD", obsolete := false }) := by
+  apply lookupOp _ 64#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_78 :
+    beam.opcodes.op_info 78#u32 = ok (some
+      { «name» := toStr "call_ext_only", arity := 2#u8, spec := toStr "UI", obsolete := false }) := by
+  apply lookupOp _ 78#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+set_option maxRecDepth 4096 in
+theorem opInfo_153 :
+    beam.opcodes.op_info 153#u32 = ok (some
+      { «name» := toStr "line", arity := 1#u8, spec := toStr "N", obsolete := false }) := by
+  apply lookupOp _ 153#usize
+  · scalar_tac
+  · rw [beam.opcodes.MAX_GENERIC_OPCODE]; scalar_tac
+  · apply UScalar.eq_of_val_eq; simp
+  · unfold beam.opcodes.OPCODES; rfl
+
+theorem spec_U : (toStr "U").val = [85#u8] := by
+  first | rfl | decide +kernel
+
+theorem spec_AAU : (toStr "AAU").val = [65#u8, 65#u8, 85#u8] := by
+  first | rfl | decide +kernel
+
+theorem spec_SD : (toStr "SD").val = [83#u8, 68#u8] := by
+  first | rfl | decide +kernel
+
+theorem spec_UI : (toStr "UI").val = [85#u8, 73#u8] := by
+  first | rfl | decide +kernel
+
 end BeamcProofs.Frontend

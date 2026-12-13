@@ -514,6 +514,104 @@ mod certified_build_tests {
         assert!(refused.message.contains("fallthrough"), "{refused:?}");
     }
 
+    /// The F0 sample, decoded and stripped as `compile_program_with` sees it.
+    fn f0_module() -> beam::BeamModule {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        m
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module with a lambda (`FunT` entry).
+    #[test]
+    fn certified_build_refuses_a_lambda_table() {
+        let m = f0_module();
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        assert!(ssa::program::check_narrow(&prog, &core_ssa, true).is_ok());
+        let mut wide = prog.clone();
+        let e = wide.modules[0].exports[0];
+        wide.modules[0].funs.push(beam::FunEntry {
+            fun_atom: e.fun_atom,
+            arity: e.arity,
+            label: e.label,
+            index: 0,
+            num_free: 0,
+            old_uniq: 0,
+        });
+        let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("lambda, native record"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, two modules with one name.
+    #[test]
+    fn certified_build_refuses_a_repeated_module_name() {
+        let m = f0_module();
+        let prog = beam::BeamProgram { modules: alloc::vec![m.clone()] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let twice = beam::BeamProgram { modules: alloc::vec![m.clone(), m] };
+        let refused = ssa::program::check_narrow(&twice, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("lambda, native record"), "{refused:?}");
+    }
+
+    /// `tables_narrow` refuses each table shape outside the narrow build, one at a time.
+    #[test]
+    fn tables_narrow_refuses_each_wide_table() {
+        let m = f0_module();
+        assert!(ssa::program::tables_narrow(&m));
+        // A native record.
+        let mut r = m.clone();
+        r.records.push(beam::NativeRecordDef {
+            name_atom: 0,
+            exported: false,
+            field_atoms: alloc::vec![],
+            field_defaults: alloc::vec![],
+        });
+        assert!(!ssa::program::tables_narrow(&r));
+        // A lambda.
+        let mut f = m.clone();
+        f.funs.push(beam::FunEntry { fun_atom: 0, arity: 0, label: 1, index: 0, num_free: 0, old_uniq: 0 });
+        assert!(!ssa::program::tables_narrow(&f));
+        // The first atom is not the module name.
+        let mut n = m.clone();
+        n.name = alloc::string::String::from("not_the_first_atom");
+        assert!(!ssa::program::tables_narrow(&n));
+        // An import naming an atom past the table.
+        let mut i = m.clone();
+        let past = i.atoms.len() as u32;
+        i.imports.push(beam::ImportEntry { mod_atom: past, fun_atom: 0, arity: 0 });
+        assert!(!ssa::program::tables_narrow(&i));
+        // A `call_ext_only` whose arity is not its import's.
+        let mut c = m.clone();
+        let k = c
+            .code
+            .iter()
+            .position(|ins| ins.opcode == beam::opcodes::OP_CALL_EXT_ONLY)
+            .expect("a call_ext_only");
+        if let beam::BeamArg::Unsigned(a) = c.code[k].args[0] {
+            c.code[k].args[0] = beam::BeamArg::Unsigned(a + 1);
+        }
+        assert!(!ssa::program::tables_narrow(&c));
+        // An export naming an atom past the table.
+        let mut x = m.clone();
+        x.exports[0].fun_atom = x.atoms.len() as u32;
+        assert!(!ssa::program::tables_narrow(&x));
+        // An export naming a label no `label` instruction defines.
+        let mut e = m.clone();
+        e.exports[0].label = e.label_count + 7;
+        assert!(!ssa::program::tables_narrow(&e));
+        // A label defined twice.
+        let mut l = m.clone();
+        let first = l
+            .code
+            .iter()
+            .position(|ins| ins.opcode == beam::opcodes::OP_LABEL)
+            .expect("a label");
+        let copy = l.code[first].clone();
+        l.code.insert(first + 1, copy);
+        assert!(!ssa::program::tables_narrow(&l));
+    }
+
     /// The narrow certified build refuses, fail-closed, a module whose `func_info` is not
     /// followed by its entry label (`F0-FUNCTION`).
     #[test]
