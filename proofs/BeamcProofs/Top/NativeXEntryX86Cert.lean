@@ -146,7 +146,9 @@ theorem layout_xentry_stub {prog : mach.PhysMachProgram} {out : encode.CompiledP
           ((List.range f.nparams.val).flatMap bss ++ jmp32Bytes de) ∧
         x86Target (cf.xentry.val + ((List.range f.nparams.val).flatMap bss).length) 5 de =
           some cf.text_offset.val ∧
-        NoRelocIn out.relocs.val cf.xentry.val (((List.range f.nparams.val).flatMap bss).length + 5) := by
+        NoRelocIn out.relocs.val cf.xentry.val (((List.range f.nparams.val).flatMap bss).length + 5) ∧
+        ∃ fi : Std.Usize, ∃ b fx, fi.val = i ∧ encode.x86_64.expected_entry fi f 1#u8 = ok (b, fx) ∧
+          b.val.length = ((List.range f.nparams.val).flatMap bss).length + 5 := by
   intro i f cf hf hcf hxe hn
   have hnfn := layout_fn_count h
   have hi : i < prog.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
@@ -163,7 +165,8 @@ theorem layout_xentry_stub {prog : mach.PhysMachProgram} {out : encode.CompiledP
   obtain ⟨bss, de, hloads, hbytes, htgt, hlen⟩ :=
     x86_entry_stub_len hxe' hf hcf hxe hn (by omega) htext
   have hbl := hlen b' fx' hex'
-  refine ⟨bss, de, hloads, hbytes, htgt, noRelocIn_of_bytes (by omega) fun q hq => ?_⟩
+  refine ⟨bss, de, hloads, hbytes, htgt, noRelocIn_of_bytes (by omega) fun q hq => ?_,
+    fi, b', fx', rfl, hex', hbl⟩
   exact hno _ (hk2.2 _ (hm q (by omega)))
 
 /-- A small non-negative `i32` displacement sign-extends to its value. -/
@@ -198,16 +201,18 @@ theorem xentryStub_of_layout {prog : mach.PhysMachProgram} {out : encode.Compile
     (hxe : cf.xentry ≠ 0#u32) (hn : f.nparams.val ≤ 6)
     (hnp : P.nparams i = f.nparams.val) (hop0 : opAddrOf P i 0 = cf.text_offset.val) :
     ∃ L, cf.xentry.val + L ≤ out.text.val.length ∧
+      (∃ fi : Std.Usize, ∃ b fx, fi.val = i ∧ encode.x86_64.expected_entry fi f 1#u8 = ok (b, fx) ∧
+        b.val.length = L) ∧
       ((∀ p, cf.xentry.val ≤ p → p < cf.xentry.val + L → costs p = none) →
         XEntryStub out.text.val out.relocs.val costs F0.AbiWitness.abiReal P cf.xentry.val i) := by
-  obtain ⟨bss, de, hloads, hbytes, htgt, hnr⟩ := layout_xentry_stub ht h hw i f cf hf hcf hxe hn
+  obtain ⟨bss, de, hloads, hbytes, htgt, hnr, hexp⟩ := layout_xentry_stub ht h hw i f cf hf hcf hxe hn
   set L := ((List.range f.nparams.val).flatMap bss).length with hL
   have hlen : cf.xentry.val + (L + 5) ≤ out.text.val.length := by
     obtain ⟨pre, post, he, hp⟩ := hbytes
     have := congrArg List.length he
     simp [jmp32Bytes, le32, ← hL] at this
     omega
-  refine ⟨L + 5, hlen, fun noSite => ?_⟩
+  refine ⟨L + 5, hlen, hexp, fun noSite => ?_⟩
   unfold VerifyLocalX86.XEntryLoad at hloads
   choose regOf off hr hd hpos hdec using hloads
   unfold XEntryStub
