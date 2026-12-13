@@ -402,7 +402,13 @@ theorem kc_field_prim {prog out prims w fi pc field res}
   vbk_bnd; vbk_bnd; vbk_bnd; vbk_bnd
   vbk_spl
   · vbk_efin
-  · exact kc_check_prim h
+  · vbk_bndx x hx
+    have hkx := kc_check_prim hx
+    vbk_bnd
+    vbk_spl
+    · vbk_bndx y hy
+      vbk_kfin ((kc_cover hy).trans hkx)
+    · vbk_bnd; vbk_kfin hkx
 
 theorem kc_field_reloc {prog out prims w fi pc field res}
     (h : encode.verify.field_reloc prog out prims w fi pc field = ok res) :
@@ -461,7 +467,8 @@ theorem kc_field_sym {prog out prims w fi pc field res}
   vbk_bnd
   vbk_spl
   · vbk_efin
-  · vbk_rfin
+  · vbk_bndx y hy
+    vbk_kfin (kc_cover hy)
 
 theorem kc_check_field {prog out prims w fi pc field res}
     (h : encode.verify.check_field prog out prims w fi pc field = ok res) :
@@ -1302,7 +1309,13 @@ theorem kx_field_prim {prog out prims w fi pc field res}
   vbk_bnd; vbk_bnd; vbk_bnd; vbk_bnd
   vbk_spl
   · vbk_efin
-  · exact kx_check_prim h
+  · vbk_bndx x hx
+    have hkx := kx_check_prim hx
+    vbk_bnd
+    vbk_spl
+    · vbk_bndx y hy
+      vbk_kfin ((kx_cover hy).trans hkx)
+    · vbk_bnd; vbk_kfin hkx
 
 theorem kx_field_reloc {prog out prims w fi pc field res}
     (h : encode.verify.field_reloc prog out prims w fi pc field = ok res) :
@@ -1361,7 +1374,8 @@ theorem kx_field_sym {prog out prims w fi pc field res}
   vbk_bnd
   vbk_spl
   · vbk_efin
-  · vbk_rfin
+  · vbk_bndx y hy
+    vbk_kfin (kx_cover hy)
 
 theorem kx_check_field {prog out prims w fi pc field res}
     (h : encode.verify.check_field prog out prims w fi pc field = ok res) :

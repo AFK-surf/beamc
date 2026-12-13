@@ -314,9 +314,9 @@ theorem check_field_prim {prog : mach.PhysMachProgram} {out : encode.CompiledPro
     {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {fi : Std.Usize}
     {pc p l : Std.U32}
     (h : encode.verify.check_field prog out prims w fi pc (.Prim p l) = ok (.Ok (), w')) :
-    ∃ v : Std.U32, pc.val + p.val + 4 ≤ out.text.val.length ∧
+    ∃ (v : Std.U32) (w1 : encode.verify.Walk), pc.val + p.val + 4 ≤ out.text.val.length ∧
       (∀ k < 4, out.text.val[pc.val + p.val + k]? = (le32 v.bv)[k]?) ∧
-      encode.verify.check_prim prog out prims w fi l v = ok (.Ok (), w') := by
+      encode.verify.check_prim prog out prims w fi l v = ok (.Ok (), w1) := by
   unfold encode.verify.check_field encode.verify.field_prim at h
   simp only [bind_ok, lift] at h
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -331,8 +331,15 @@ theorem check_field_prim {prog : mach.PhysMachProgram} {out : encode.CompiledPro
       have := usize_max_ge; rw [← vi]; simp <;> scalar_tac
     obtain ⟨hle, hk⟩ := rd32_spec ho
     rw [hci] at hle hk
-    exact ⟨v, by simpa [alloc.vec.Vec.deref] using hle,
-      fun k hk4 => by simpa [alloc.vec.Vec.deref] using hk k hk4, h⟩
+    obtain ⟨⟨r, w1⟩, hcp, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases r with
+    | Err e =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+    | Ok u =>
+      cases u
+      exact ⟨v, w1, by simpa [alloc.vec.Vec.deref] using hle,
+        fun k hk4 => by simpa [alloc.vec.Vec.deref] using hk k hk4, hcp⟩
 
 /-- **`PrimDesc` on x86-64 at the validator's step address.** The bytes there are
 `mov dst32, id` with `id` the 32-bit field `verify_encoded` checked against the primitive
@@ -365,9 +372,9 @@ theorem verify_encoded_layout_primDesc {prog : mach.PhysMachProgram} {out : enco
   obtain ⟨hle, hout, hfld⟩ := check_bytes_fields (by rw [hfs]; simp)
     (by rw [hbs]; simp only [U32.max_eq]; omega) hcb
   obtain ⟨w2, w3, hcf⟩ := hfld (.Prim p l) (by rw [hfs]; simp)
-  obtain ⟨v, hle4, hv, hcp⟩ := check_field_prim hcf
+  obtain ⟨v, w4, hle4, hv, hcp⟩ := check_field_prim hcf
   refine ⟨v, x86BytesAt_of_prefix (prefix_of_getElem? ?_ fun q hq => ?_) (by omega),
-    x86_primDesc_block d l v.bv hd, w2, w3, hcp⟩
+    x86_primDesc_block d l v.bv hd, w2, w4, hcp⟩
   · simp only [List.length_drop]; rw [hbs] at hle
     have : (primIdBytes d v.bv).length = (primIdBytes d 0).length := by simp [primIdBytes, le32]
     omega

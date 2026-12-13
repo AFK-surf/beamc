@@ -26139,7 +26139,19 @@ def encode.verify.field_prim
   | none =>
     let ce ← encode.verify.verr (toStr "x86-64: primitive ID past .text")
     ok (core.result.Result.Err ce, w)
-  | some v => encode.verify.check_prim prog out prims w fi «local» v
+  | some v =>
+    let (r, w1) ← encode.verify.check_prim prog out prims w fi «local» v
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue _ =>
+      let (_, w2) ←
+        encode.verify.cover prog out prims w1 i 4#u32 encode.verify.COV_CODE
+      ok (core.result.Result.Ok (), w2)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r1 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+      ok (r1, w1)
 
 /-- [beamc_core::encode::verify::field_sym]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -26201,7 +26213,10 @@ def encode.verify.field_sym
         let ce ←
           encode.verify.verr (toStr "x86-64: symbol reference differs")
         ok (core.result.Result.Err ce, w)
-      else ok (core.result.Result.Ok (), w)
+      else
+        let (_, w1) ←
+          encode.verify.cover prog out1 prims w p 4#u32 encode.verify.COV_CODE
+        ok (core.result.Result.Ok (), w1)
 
 /-- [beamc_core::encode::verify::field_reloc]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -27046,7 +27061,7 @@ def encode.verify.check_x86_branch
           encode.verify.cover prog out prims w «at» i6 encode.verify.COV_CODE
         let (_, w2) ←
           encode.verify.cover prog out prims w1 field width
-            encode.verify.COV_FIELD
+            encode.verify.COV_CODE
         let w3 ←
           if width = 1#u32
           then

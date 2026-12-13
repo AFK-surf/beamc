@@ -1224,6 +1224,8 @@ fn field_sym(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
     if t == u32::MAX || x86_target(&out.text, p) != Some(t) || find_reloc(out, &w.rel, p).is_some() {
         return Err(verr("x86-64: symbol reference differs"));
     }
+    // No relocation patches a resolved `rip` displacement: its bytes count as code.
+    cover(prog, out, prims, w, p, 4, COV_CODE);
     Ok(())
 }
 
@@ -1236,7 +1238,10 @@ fn field_prim(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
         Some(v) => v,
         None => return Err(verr("x86-64: primitive ID past .text")),
     };
-    check_prim(prog, out, prims, w, fi, local, id)
+    check_prim(prog, out, prims, w, fi, local, id)?;
+    // The primitive table patches the ID, no relocation: its bytes count as code.
+    cover(prog, out, prims, w, at + pos, 4, COV_CODE);
+    Ok(())
 }
 
 fn field_stub(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, fi: usize, at: u32, field: &Field) -> Result<(), CompileError> {
@@ -1442,8 +1447,9 @@ fn check_x86_branch(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate
     if a + len as usize > text.len() {
         return Err(verr("x86-64: branch past .text"));
     }
+    // A local branch's displacement is resolved here, never relocated: all its bytes are code.
     cover(prog, out, prims, w, at, field - at, COV_CODE);
-    cover(prog, out, prims, w, field, width, COV_FIELD);
+    cover(prog, out, prims, w, field, width, COV_CODE);
     if width == 1 {
         w.stats[1] += 1;
     }

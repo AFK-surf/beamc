@@ -691,7 +691,7 @@ theorem finish_reloc {prog : mach.PhysMachProgram} {out : encode.CompiledProgram
 
 set_option maxHeartbeats 1600000 in
 /-- **An accepted `check_x86_branch`** (on a `.text`-long walk) marks code its bytes before the
-displacement field it appends. -/
+displacement field it appends, and its displacement too: all its `len` bytes. -/
 theorem check_x86_branch_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {fi : Std.Usize}
     {pc : Std.U32} {op : mach.MachOp} {len : Std.U32}
@@ -699,7 +699,8 @@ theorem check_x86_branch_marks {prog : mach.PhysMachProgram} {out : encode.Compi
     (h : encode.verify.check_x86_branch prog out prims w fi pc op = ok (.Ok len, w')) :
     ∃ (field : Std.U32) (x : Std.U32 × Std.U32 × Std.U32 × Std.U8),
       w'.pend.branches.val = w.pend.branches.val ++ [x] ∧ x.1 = field ∧
-      ∀ j, pc.val ≤ j → j < field.val → Code w'.cov j := by
+      (∀ j, pc.val ≤ j → j < field.val → Code w'.cov j) ∧
+      ∀ j, pc.val ≤ j → j < pc.val + len.val → Code w'.cov j := by
   have hmax := usize_max_ge
   have h0 := h
   unfold encode.verify.check_x86_branch at h
@@ -711,8 +712,24 @@ theorem check_x86_branch_marks {prog : mach.PhysMachProgram} {out : encode.Compi
   obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨len0, field, width⟩, htri, h⟩ := (bind_eq_ok _ _ _).mp h
+  -- the opcode's length, field and width: the field and the width end the branch
+  have hfw : len0.val = 0 ∨ field.val + width.val = pc.val + len0.val := by
+    clear h
+    simp only [lift, bind_ok] at htri
+    split_ifs at htri
+    all_goals first
+      | (left; cases Result.ok_injective htri; first | rfl | simp)
+      | (right
+         obtain ⟨i, hi, htri⟩ := (bind_eq_ok _ _ _).mp htri
+         have vi := uadd_val hi
+         cases Result.ok_injective htri
+         first | omega | (simp at vi ⊢ <;> omega))
   change (if len0 = 0#u32 then _ else _) = _ at h
   vbx_esplit hlen0 (len0 = 0#u32)
+  have hfw' : field.val + width.val = pc.val + len0.val := by
+    rcases hfw with h0 | h0
+    · exact absurd (UScalar.eq_of_val_eq (by simp [h0]) : len0 = 0#u32) hlen0
+    · exact h0
   obtain ⟨i3, hi3, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i4, hi4, h⟩ := (bind_eq_ok _ _ _).mp h
   have hi3v : i3.val = len0.val := VerifyBranchX86.lift_u32_usize hi3
@@ -761,13 +778,19 @@ theorem check_x86_branch_marks {prog : mach.PhysMachProgram} {out : encode.Compi
   have a6 := UScalar.sub_equiv field' pc
   rw [hi6] at a6
   simp at a6
-  refine ⟨field', _, hpend, rfl, fun j h1 h2 => ?_⟩
-  have hm := cover_marks (by rw [cov_two]) (by rw [hl]; omega) hc1 j h1 (by omega)
-  exact k3.2 _ ((kc_cover hc2).2 _ hm)
+  refine ⟨field', _, hpend, rfl, fun j h1 h2 => ?_, fun j h1 h2 => ?_⟩
+  · have hm := cover_marks (by rw [cov_two]) (by rw [hl]; omega) hc1 j h1 (by omega)
+    exact k3.2 _ ((kc_cover hc2).2 _ hm)
+  · rcases Nat.lt_or_ge j field'.val with hj | hj
+    · have hm := cover_marks (by rw [cov_two]) (by rw [hl]; omega) hc1 j h1 (by omega)
+      exact k3.2 _ ((kc_cover hc2).2 _ hm)
+    · have hm := cover_marks (by rw [cov_two]) (by rw [(kc_cover hc1).1, hl]; omega) hc2 j hj
+        (by omega)
+      exact k3.2 _ hm
 
 
 /-- **An accepted `x86_branch_len`** (on a `.text`-long walk) marks code the branch's bytes
-before the displacement field it appends. -/
+before the displacement field it appends, and all its `len` bytes. -/
 theorem x86_branch_len_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {prims : encode.prim_table.PrimTable} {w w1 : encode.verify.Walk} {fi : Std.Usize}
     {s : encode.verify.Step} {pc len : Std.U32}
@@ -775,7 +798,8 @@ theorem x86_branch_len_marks {prog : mach.PhysMachProgram} {out : encode.Compile
     (h : encode.verify.x86_branch_len prog out prims w fi s pc false = ok (.Ok len, w1)) :
     ∃ (field : Std.U32) (x : Std.U32 × Std.U32 × Std.U32 × Std.U8),
       w1.pend.branches.val = w.pend.branches.val ++ [x] ∧ x.1 = field ∧
-      ∀ j, pc.val ≤ j → j < field.val → Code w1.cov j := by
+      (∀ j, pc.val ≤ j → j < field.val → Code w1.cov j) ∧
+      ∀ j, pc.val ≤ j → j < pc.val + len.val → Code w1.cov j := by
   unfold encode.verify.x86_branch_len at h
   simp only [Bool.false_eq_true, ↓reduceIte] at h
   split at h
@@ -807,7 +831,7 @@ theorem branch_at {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     ∃ (bs : List Std.U8) (disp : BitVec 32),
       X86BytesAt out.text.val (encAddr out addrs fi.val k) bs ∧
       X86BranchDecode cc (bs.map (·.bv)) disp ∧
-      (∀ q, q < VerifyLocalX86.x86BranchOpcLen bs.length →
+      (∀ q, q < bs.length →
         VerifyLocalX86.NoRelocAt out.relocs.val (encAddr out addrs fi.val k + q)) ∧
       encAddr out addrs fi.val (k + 1) = encAddr out addrs fi.val k + bs.length ∧
       (∀ k', LabelAt f.ops.val l k' →
@@ -978,13 +1002,11 @@ theorem branch_at {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
   -- the addresses
   have hak : encAddr out addrs fi.val k = (Cs fi.val k).cur.val := haddr k hk.le
   have hak1 : encAddr out addrs fi.val (k + 1) = (Cs fi.val (k + 1)).cur.val := haddr (k + 1) hk
-  -- the opcode bytes are code of the master walk, so under no relocation
-  have hnr : ∀ q, q < VerifyLocalX86.x86BranchOpcLen (opc ++ dbs).length →
+  -- the branch's bytes, displacement included, are code of the master walk, so under no
+  -- relocation
+  have hnr : ∀ q, q < (opc ++ dbs).length →
       VerifyLocalX86.NoRelocAt out.relocs.val (encAddr out addrs fi.val k + q) := by
     intro q hq
-    have hqo : q < opc.length := by
-      unfold VerifyLocalX86.x86BranchOpcLen at hq
-      rcases hbd with ⟨a, rfl, -⟩ | ⟨a, b', c', d', rfl, -⟩ <;> simp at hq <;> (try split at hq) <;> omega
     have hn0 : 0 < prog.functions.val.length := by omega
     have hsl : stepsLen wit.steps.val fi.val = v.val.length := by simp [stepsLen, hv']
     have hcA := chain_ck hruns hchain (prog.functions.val.length - 1 - fi.val) fi.val (by omega) k
@@ -997,7 +1019,7 @@ theorem branch_at {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     rw [show 0 + (prog.functions.val.length - 1) = prog.functions.val.length - 1 by omega] at hc0
     have hl : (Ws fi.val k).cov.val.length = out.text.val.length := by
       rw [← hcA.1, hc0.1]; exact (hW0l hn0).1
-    obtain ⟨fld, x, hx, hx1, hmk⟩ := x86_branch_len_marks hl hbl
+    obtain ⟨fld, x, hx, hx1, -, hmk⟩ := x86_branch_len_marks hl hbl
     have hxe : x = (field, l, UScalar.cast .U32 fi, UScalar.cast .U8 width) := by
       have e := hx.symm.trans hpost
       simpa using e
@@ -1005,7 +1027,7 @@ theorem branch_at {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     simp only at hx1
     subst hx1
     have hc : Code (Ws fi.val (k + 1)).cov ((Cs fi.val k).cur.val + q) := by
-      rw [hcw]; exact hmk _ (by omega) (by rw [hfield]; omega)
+      rw [hcw]; exact hmk _ (by omega) (by omega)
     have hkE := kc_check_x86_entries hent
     rw [← hEnd hn0] at hcB
     rw [hak]
