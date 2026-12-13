@@ -37,7 +37,7 @@ theorem QuietPoint.edge {s : I.St} (quiet : QuietPoint I abi reds costs s) {worl
   cases stepped with
   | instruction _ step => exact ⟨rfl, rfl, step⟩
   | reduction site _ => rw [quiet.noSite] at site; cases site
-  | «bif» at_ _ _ _ => rw [quiet.noBif] at at_; cases at_
+  | «bif» at_ _ _ => rw [quiet.noBif] at at_; cases at_
   | gc at_ => exact absurd at_ (quiet.noGc _ _)
   | observable _ at_ => exact absurd at_ (quiet.noOther _ _ _ _)
 

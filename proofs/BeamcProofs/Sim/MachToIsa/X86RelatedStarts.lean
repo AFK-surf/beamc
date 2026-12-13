@@ -49,7 +49,7 @@ theorem x86Edge_from {code : List Std.U8} {relocs : List Reloc} {abi : EventABI 
     · exact .inr (.inr (.inl ⟨hc, ext⟩))
     · exact .inr (.inl ⟨hc, bs, i, hb, hd⟩)
   | reduction hc hr => rw [pcOf] at hc; exact .inr (.inr (.inr ⟨_, _, _, hc, hr⟩))
-  | «bif» hb _ _ _ =>
+  | «bif» hb _ _ =>
     refine .inl (Nat.le_of_not_lt fun lt => ?_)
     rw [(hq cpu lt).1] at hb; cases hb
   | gc hg =>

@@ -269,7 +269,7 @@ theorem returned_exitA64 (land : ReturnLandingA64 code abi mabi prog ret)
     cases stepped with
     | instruction _ step => exact a64LTSR_no_step_outside (by rw [atRet]; exact land.outside) step
     | reduction site _ => rw [pcOf, atRet, noSite] at site; cases site
-    | «bif» at_ _ _ _ => rw [land.noBif _ atRet] at at_; cases at_
+    | «bif» at_ _ _ => rw [land.noBif _ atRet] at at_; cases at_
     | gc at_ => exact land.noGc _ atRet _ _ at_
     | observable _ at_ => exact land.noOther _ atRet _ _ _ _ at_
   · cases ended with
@@ -318,7 +318,7 @@ theorem fault_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s =
     cases stepped with
     | instruction _ step => exact a64LTSR_no_step_brk brk step
     | reduction site _ => rw [pcOf, trapNoSite _ brk] at site; cases site
-    | «bif» at_ _ _ _ => rw [noBif] at at_; cases at_
+    | «bif» at_ _ _ => rw [noBif] at at_; cases at_
     | gc at_ => exact noGc _ _ at_
     | observable _ at_ => exact noOther _ _ _ _ at_
   · exfalso

@@ -350,7 +350,7 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
     cases stepped with
     | instruction _ step => exact x86LTSR_no_step_outside (by rw [atRet]; exact land.outside) step
     | reduction site _ => rw [pcOf, atRet, noSite] at site; cases site
-    | «bif» at_ _ _ _ => rw [land.noBif _ atRet] at at_; cases at_
+    | «bif» at_ _ _ => rw [land.noBif _ atRet] at at_; cases at_
     | gc at_ => exact land.noGc _ atRet _ _ at_
     | observable _ at_ => exact land.noOther _ atRet _ _ _ _ at_
   · cases ended with
@@ -394,7 +394,7 @@ theorem fault_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     cases stepped with
     | instruction _ step => exact x86LTSR_no_step_ud2 ud2 step
     | reduction site _ => rw [pcOf, trapNoSite _ ud2] at site; cases site
-    | «bif» at_ _ _ _ => rw [noBif] at at_; cases at_
+    | «bif» at_ _ _ => rw [noBif] at at_; cases at_
     | gc at_ => exact noGc _ _ at_
     | observable _ at_ => exact noOther _ _ _ _ at_
   · exfalso
@@ -647,7 +647,7 @@ theorem reds_exit (quiet : CodeQuietX86 code abi)
       subst e₂
       refine ⟨k, [], ms', [], pos, path, block, ?_⟩
       cases taken' <;> rfl
-    | «bif» at_ _ _ _ => rw [noBif] at at_; cases at_
+    | «bif» at_ _ _ => rw [noBif] at at_; cases at_
     | gc at_ => exact absurd at_ (noGc _ _)
     | observable _ at_ => exact absurd at_ (noOther _ _ _ _)
   · exfalso
