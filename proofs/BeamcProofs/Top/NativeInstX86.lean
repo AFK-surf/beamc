@@ -26,9 +26,14 @@ open Aeneas Aeneas.Std
 open beamc_core BeamcCore.Opt BeamcCore.Mach BeamcCore.Verify
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.EncodeVerify
 
-/-- The selected function whose x-entry is at `w` (the first, if several). -/
-def x86FuncAt (out : encode.CompiledProgram) (n : Nat) (w : BitVec 64) : Option Nat :=
-  (List.range n).find? fun g => ((out.funcs.val[g]?).map (·.xentry.val)).getD 0 = w.toNat
+/-- The x-entry address of selected function `g`. -/
+def x86XEntryOf (out : encode.CompiledProgram) (g : Nat) : Nat :=
+  ((out.funcs.val[g]?).map (·.xentry.val)).getD 0
+
+open Classical in
+/-- The selected function whose x-entry is at `w` (the least, if several). -/
+noncomputable def x86FuncAt (out : encode.CompiledProgram) (n : Nat) (w : BitVec 64) : Option Nat :=
+  if h : ∃ g, g < n ∧ x86XEntryOf out g = w.toNat then some (Nat.find h) else none
 
 /-- Function `g`'s constants on x86-64 (`X86EnvOk`'s values). -/
 def x86ConstsOf (_prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
