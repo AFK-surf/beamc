@@ -100,7 +100,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
         InWord (ctxAt abi ms .savedSp) a ∨ owned a)
     (lower : (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat + (frame.val + 15) / 16 * 16 ≤
       (s.mem.read64 (ctxAt abi ms .stackLimit)).toNat)
-    (guard : ms.stackLo.toNat + abi.stackGuard ≤ (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat) :
+    (guard : ms.stackLo.toNat + abi.stackGuard + 16 ≤ (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat) :
     RowSat Arch.x86 abi prog runtime (abiTable (W := W) Arch.x86 thunkOf unpack exportOf).signals
       ((abiTable (W := W) Arch.x86 thunkOf unpack exportOf).row .grow) ms []
       { ms with m := x86GrowM ms.m t' } := by
@@ -274,14 +274,14 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     ∃ t off, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
       RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', X86GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
-          (ms.stackLo.toNat + abi.stackGuard) owned t t' →
+          (ms.stackLo.toNat + abi.stackGuard + 16) owned t t' →
         t'.pc = s.pc + 5 ∧
         MachEvStep Arch.x86 abi prog (abiTable (W := W) Arch.x86 thunkOf unpack exportOf) runtime ms []
           { ms with m := x86GrowM ms.m t' } ∧
         RegsRelX86 (x86GrowM ms.m t') t' := by
   obtain ⟨t, off, ht, tpc, hrel, tmem, hres⟩ := x86_grow_resume (ctx := ms.proc.ctxAddr)
     (offLimit := abi.ctxOff .stackLimit) (offSaved := abi.ctxOff .savedSp)
-    (lo := ms.stackLo.toNat + abi.stackGuard) (owned := owned) b hpc
+    (lo := ms.stackLo.toNat + abi.stackGuard + 16) (owned := owned) b hpc
   refine ⟨t, off, ht, tpc, hrel, fun t' c => ?_⟩
   obtain ⟨rpc, rsp, rkeep, rmem, rlower, rguard⟩ := hres t' c
   have h4 : s.r 4 = ms.m.regs 4 := hr.regs 4 (by decide)

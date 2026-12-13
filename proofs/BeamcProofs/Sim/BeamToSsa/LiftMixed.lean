@@ -52,6 +52,9 @@ structure LinkedLift (core : ssa.SsaProgram) (f : ssa.SsaFunction) where
   startTables : analysisTables start = analysisTables ready
   /-- The block numbers at the schedule start name distinct rows that exist. -/
   startNumbers : NumbersFit start := by with_unfolding_all decide
+  /-- The installed function's value types are the emitted state's (`lift_function` copies them;
+  `LiftFunction.lift_function_emission`). -/
+  types : f.val_types = emitted.val_types := by first | rfl | with_unfolding_all decide
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/

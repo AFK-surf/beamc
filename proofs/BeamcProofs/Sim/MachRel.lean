@@ -209,7 +209,7 @@ def EntryOk (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) (bootSp
   (ctxWord abi s .stackLimit).toNat ≤ e.toNat ∧
   -- An activation that has run `FrameEnter` fits above `stackLo` (no wrap): the prologue check
   -- or the leaf bound established it, and `stack_limit` only decreases.
-  (enteredAt s d = true → s.stackLo.toNat + prog.frameSize (calleeAt s d) ≤ e.toNat)
+  (enteredAt s d = true → s.stackLo.toNat + prog.frameSize (calleeAt s d) + arch.raPush ≤ e.toNat)
 
 /-- The caller's SP at the call into boundary `d` is the callee's entry SP plus the pushed return
 address, and is the caller's body SP. -/
@@ -265,7 +265,7 @@ structure MachRel {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cer
   ras : ∀ d, d ≤ s.frames.length → s.read (raLoc arch prog s bootSp d) = retAddrAt prog s d
   frames : FramesRel arch abi prog cert bootSp s 0 s.frames t.stack
   entry : EntryOk arch abi prog s bootSp 0
-  ctx : s.m.regs arch.ctxReg = s.proc.ctxAddr ∧ s.stackLo.toNat + abi.stackGuard ≤
+  ctx : s.m.regs arch.ctxReg = s.proc.ctxAddr ∧ s.stackLo.toNat + abi.stackGuard + 16 ≤
     (ctxWord abi s .stackLimit).toNat ∧
     -- The prologue check `sp - (frame + slack)` cannot wrap (frames are below 2^31, R-STACK).
     2 ^ 31 + 64 ≤ s.stackLo.toNat

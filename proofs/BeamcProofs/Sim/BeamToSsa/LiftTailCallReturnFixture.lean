@@ -42,7 +42,8 @@ theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
       calleeEmitAll plan mc, echoCompact, calleeScheduled l, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
-      by dsimp only [LiftMixed.NumbersFit, calleeScheduled]; with_unfolding_all decide⟩
+      by dsimp only [LiftMixed.NumbersFit, calleeScheduled]; with_unfolding_all decide,
+      by first | rfl | with_unfolding_all decide⟩
   exact ⟨linked, rfl, rfl, 2#usize, calleeAfterInfo l, calleeEmitted plan mc,
     (returnCursor plan mc, 7#usize), (calleeEmitted plan mc, 8#usize), schedule, last, rfl, .refl,
     calleeStarted plan mc, .refl, calleeReturnSteps plan mc, calleeReturnDone plan mc⟩

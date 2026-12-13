@@ -151,7 +151,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
     simp [AbiTable.calleeAt, callAt]
   have siteOk : CallSiteOk arch abi prog (tbl.row (.rt .Raise)) (.rt .Raise) sc :=
     machRel_callSiteOk rel parity (keep1 _ spP) (keep1 _ ctxP) (by rw [pc1]; exact hcc)
-      (by intro fr h; rw [top] at h; cases h)
+      (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
   refine ⟨sc, run1, callee, siteOk, ?_⟩
   intro tr sr sat
   obtain ⟨quiet, w₁, holds, -, -⟩ :=

@@ -38,9 +38,9 @@ def abiReal : Abi where
   -- `exit(system_limit)` (exports.rs:897-899); `system_limit` is the fixed atom 17
   -- (abi.rs:63 ATOM_SYSTEM_LIMIT).
   growExit := ⟨.exit, .atom 17, .nil⟩
-  -- exports.rs:875 STACK_GUARD = 16384 + 4096 = 20480, less CTX_X_EXTRA_COUNT * 8 = 1920
-  -- (abi.rs:118; README R-STACK)
-  stackGuard := 18560
+  -- exports.rs STACK_GUARD = 16384 + 4096 = 20480, less CTX_X_EXTRA_COUNT * 8 = 1920 (abi.rs),
+  -- the entry return address and one runtime-call return address (8 each; R-RT-STACK-LIMIT)
+  stackGuard := 18544
 
 /-- **R10 witness.** The real `ProcessCtx` layout satisfies `AbiOk`. -/
 theorem abiOk_real : AbiOk abiReal where
