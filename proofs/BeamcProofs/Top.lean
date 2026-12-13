@@ -322,8 +322,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
       obj.text.length bootRet.toNat)
     (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock
       prod raw .LinuxX86_64 witness obj) :
-    (∀ call process entry, call.args.length ≤ maxEntryArgs →
-      (∀ value ∈ call.args, ValidEntryValue funs value) →
+    (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -333,10 +332,10 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefinesObs (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) model.abi
             native (LiftGuard.sourceStep model.runtime source) start :=
-  ⟨fun _ process _ accepted valid found => by
+  ⟨fun _ process _ covered found => by
       obtain ⟨⟨b, booted⟩, _⟩ := booting
       rw [booted]
-      exact b.boot_nonempty process accepted valid found,
+      exact b.boot_nonempty covered found,
     compile_program_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock prod ran
       coherent linked fragment interned obligations⟩
 
@@ -358,8 +357,7 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSi
       obj.text.length bootRet.toNat)
     (obligations : EndToEndObligations (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block a64EnvBlock
       prod raw target.1 witness obj) :
-    (∀ call process entry, call.args.length ≤ maxEntryArgs →
-      (∀ value ∈ call.args, ValidEntryValue funs value) →
+    (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -369,10 +367,10 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSi
           SafeFrom (LiftGuard.sourceStep model.runtime source) start →
           NativeRefinesObs (NativeEdge (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model obj) model.abi
             native (LiftGuard.sourceStep model.runtime source) start :=
-  ⟨fun _ process _ accepted valid found => by
+  ⟨fun _ process _ covered found => by
       obtain ⟨⟨b, booted⟩, _⟩ := booting
       rw [booted]
-      exact b.boot_nonempty process accepted valid found,
+      exact b.boot_nonempty covered found,
     compile_program_sound (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block a64EnvBlock prod ran
       coherent linked fragment interned obligations⟩
 

@@ -714,8 +714,7 @@ def Stmt.endToEnd : Prop :=
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
       x86View (RelocAtX86 obj.relocs) .x86 literals →
     prod.driver raw .LinuxX86_64 witness = some obj →
-    (∀ call process entry, call.args.length ≤ maxEntryArgs →
-      (∀ value ∈ call.args, ValidEntryValue funs value) →
+    (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -730,8 +729,7 @@ def Stmt.endToEnd : Prop :=
       (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s)
       a64View (RelocAtA64 obj.relocs) .a64 literals →
     prod.driver raw target.1 witness = some obj →
-    (∀ call process entry, call.args.length ≤ maxEntryArgs →
-      (∀ value ∈ call.args, ValidEntryValue funs value) →
+    (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -741,17 +739,17 @@ def Stmt.endToEnd : Prop :=
 `endToEnd_of_obligations generalObligations`, once every field of `GeneralObligations` is proved. -/
 theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
   ⟨fun _ obj model prod _ _ _ _ _ fixed env ran =>
-    ⟨fun _ process _ accepted valid found => by
+    ⟨fun _ process _ covered found => by
         obtain ⟨⟨b, booted⟩, _⟩ := env.booting
         rw [booted]
-        exact b.boot_nonempty process accepted valid found,
+        exact b.boot_nonempty covered found,
       endToEnd_generic (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock prod
         G fixed env.coherent env.interned ⟨_, _, _, _, _, env.booting⟩ env.loads ran⟩,
    fun _ obj model prod _ _ _ _ _ _ fixed env ran =>
-    ⟨fun _ process _ accepted valid found => by
+    ⟨fun _ process _ covered found => by
         obtain ⟨⟨b, booted⟩, _⟩ := env.booting
         rw [booted]
-        exact b.boot_nonempty process accepted valid found,
+        exact b.boot_nonempty covered found,
       endToEnd_generic (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block a64EnvBlock prod
         G fixed env.coherent env.interned ⟨_, _, _, _, _, env.booting⟩ env.loads ran⟩⟩
 
