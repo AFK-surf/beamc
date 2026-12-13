@@ -29,36 +29,88 @@ structure SumVal (ar : Arena) : Prop where
   imm : ∀ (i : Nat) (c : Std.U64), ar.nodes.val[i]? = some (.Imm c) → ρ i = c.bv
   add : ∀ (i : Nat) (a b : Std.U32), ar.nodes.val[i]? = some (.Add a b) → ρ i = ρ a.val + ρ b.val
   sub : ∀ (i : Nat) (a b : Std.U32), ar.nodes.val[i]? = some (.Sub a b) → ρ i = ρ a.val - ρ b.val
+  /-- No node id reaches `NONE` (`MAX_NODES` keeps the arena far below). -/
+  small : ar.nodes.val.length ≤ 4294967295
 
 /-- A signed word. -/
 def sgn (s : Bool) (w : BitVec 64) : BitVec 64 := if s then -w else w
 
-/-- The sum of signed terms. -/
-def sumT (ts : List (Std.U32 × Bool)) : BitVec 64 := (ts.map fun p => sgn p.2 (ρ p.1.val)).sum
+variable {ρ}
 
-theorem sumT_append (ts us : List (Std.U32 × Bool)) : sumT ρ (ts ++ us) = sumT ρ ts + sumT ρ us := by
-  simp [sumT, List.map_append, List.sum_append]
+theorem none_val : ssa_sym.sym.NONE.val = 4294967295 := by
+  simp [ssa_sym.sym.NONE, core.num.U32.MAX, U32.rMax]
 
-theorem sumT_single (a : Std.U32) (s : Bool) : sumT ρ [(a, s)] = sgn s (ρ a.val) := by
-  simp [sumT]
+variable (ρ) in
+/-- A term's word; a cancelled slot (`NONE`) counts 0. -/
+def tv (p : Std.U32 × Bool) : BitVec 64 := if p.1 = ssa_sym.sym.NONE then 0 else sgn p.2 (ρ p.1.val)
+
+variable (ρ) in
+/-- The sum of the live terms. -/
+def sumL (ts : List (Std.U32 × Bool)) : BitVec 64 := (ts.map (tv ρ)).sum
+
+theorem map_set_sum {α} (f : α → BitVec 64) (l : List α) (j : Nat) (y : α) (hj : j < l.length) :
+    ((l.set j y).map f).sum = (l.map f).sum - f l[j] + f y := by
+  induction l generalizing j with
+  | nil => simp at hj
+  | cons x xs ih =>
+    cases j with
+    | zero => simp; abel
+    | succ j =>
+      simp only [List.set_cons_succ, List.map_cons, List.sum_cons, List.getElem_cons_succ]
+      rw [ih j (by simpa using hj)]
+      abel
+
+theorem sumL_set (l : List (Std.U32 × Bool)) (j : Nat) (y : Std.U32 × Bool) (hj : j < l.length) :
+    sumL ρ (l.set j y) = sumL ρ l - tv ρ l[j] + tv ρ y := map_set_sum _ _ _ _ hj
+
+theorem tv_none (b : Bool) : tv ρ (ssa_sym.sym.NONE, b) = 0 := by simp [tv]
+
+theorem tv_cancel {x y : Std.U32 × Bool} (hid : x.1 = y.1) (hs : x.2 ≠ y.2) : tv ρ x + tv ρ y = 0 := by
+  obtain ⟨a, s⟩ := x
+  obtain ⟨b, t⟩ := y
+  simp only at hid hs
+  subst hid
+  unfold tv
+  split
+  · simp
+  · cases s <;> cases t <;> simp_all [sgn]
+
+theorem sumL_append (ts us : List (Std.U32 × Bool)) : sumL ρ (ts ++ us) = sumL ρ ts + sumL ρ us := by
+  simp [sumL, List.map_append, List.sum_append]
+
+theorem sumL_single (a : Std.U32) (s : Bool) (ha : a ≠ ssa_sym.sym.NONE) :
+    sumL ρ [(a, s)] = sgn s (ρ a.val) := by
+  simp [sumL, tv, ha]
+
+variable (ρ)
 
 /-- The flatten postcondition. -/
 def FlatPost (ar : Arena) (id : Std.U32) (sign : Bool) (terms : alloc.vec.Vec (Std.U32 × Bool))
     (k : Std.U64) (out : Bool × alloc.vec.Vec (Std.U32 × Bool) × Std.U64) : Prop :=
   SumVal ρ ar → out.1 = true →
-    sumT ρ out.2.1.val + out.2.2.bv = sumT ρ terms.val + k.bv + sgn sign (ρ id.val)
+    sumL ρ out.2.1.val + out.2.2.bv = sumL ρ terms.val + k.bv + sgn sign (ρ id.val)
 
 variable {ρ}
 
+/-- A node id of an arena with `SumVal` is not `NONE`. -/
+theorem id_ne_none {ar : Arena} (hv : SumVal ρ ar) {id : Std.U32} {n : Node}
+    (hn : ar.nodes.val[id.val]? = some n) : id ≠ ssa_sym.sym.NONE := by
+  intro e
+  have hlt := (List.getElem?_eq_some_iff.mp hn).1
+  have := hv.small
+  rw [e, none_val] at hlt
+  omega
+
 theorem push_case {ar : Arena} {id : Std.U32} {sign : Bool} {terms t1 : alloc.vec.Vec (Std.U32 × Bool)}
     {k : Std.U64} {out : Bool × alloc.vec.Vec (Std.U32 × Bool) × Std.U64}
-    (run : (ok (true, t1, k) : Result _) = ok out) (ht1 : alloc.vec.Vec.push terms (id, sign) = ok t1) :
+    (run : (ok (true, t1, k) : Result _) = ok out) (ht1 : alloc.vec.Vec.push terms (id, sign) = ok t1)
+    (hid : id ≠ ssa_sym.sym.NONE) :
     FlatPost ρ ar id sign terms k out := by
   intro _ _
   have e := Result.ok_injective run
   subst e
-  show sumT ρ t1.val + k.bv = sumT ρ terms.val + k.bv + sgn sign (ρ id.val)
-  rw [push_ok _ _ _ ht1, sumT_append, sumT_single]
+  show sumL ρ t1.val + k.bv = sumL ρ terms.val + k.bv + sgn sign (ρ id.val)
+  rw [push_ok _ _ _ ht1, sumL_append, sumL_single _ _ hid]
   abel
 
 unseal Result in
@@ -140,50 +192,9 @@ theorem flatten_sound (ar : Arena) : ∀ (id : Std.U32) (sign : Bool)
       -- the leaf cases: push `(id, sign)`
       all_goals
         obtain ⟨t1, ht1, run⟩ := (bind_eq_ok _ _ _).mp run
-        exact push_case run ht1 hv hout
+        exact push_case run ht1 (id_ne_none hv hn') hv hout
 
 /-! ## `rebuild`: cancellation and insertion sort keep the sum -/
-
-theorem none_val : ssa_sym.sym.NONE.val = 4294967295 := by
-  simp [ssa_sym.sym.NONE, core.num.U32.MAX, U32.rMax]
-
-variable (ρ) in
-/-- A term's word; a cancelled slot (`NONE`) counts 0. -/
-def tv (p : Std.U32 × Bool) : BitVec 64 := if p.1 = ssa_sym.sym.NONE then 0 else sgn p.2 (ρ p.1.val)
-
-variable (ρ) in
-/-- The sum of the live terms. -/
-def sumL (ts : List (Std.U32 × Bool)) : BitVec 64 := (ts.map (tv ρ)).sum
-
-theorem map_set_sum {α} (f : α → BitVec 64) (l : List α) (j : Nat) (y : α) (hj : j < l.length) :
-    ((l.set j y).map f).sum = (l.map f).sum - f l[j] + f y := by
-  induction l generalizing j with
-  | nil => simp at hj
-  | cons x xs ih =>
-    cases j with
-    | zero => simp; abel
-    | succ j =>
-      simp only [List.set_cons_succ, List.map_cons, List.sum_cons, List.getElem_cons_succ]
-      rw [ih j (by simpa using hj)]
-      abel
-
-theorem sumL_set (l : List (Std.U32 × Bool)) (j : Nat) (y : Std.U32 × Bool) (hj : j < l.length) :
-    sumL ρ (l.set j y) = sumL ρ l - tv ρ l[j] + tv ρ y := map_set_sum _ _ _ _ hj
-
-theorem tv_none (b : Bool) : tv ρ (ssa_sym.sym.NONE, b) = 0 := by simp [tv]
-
-theorem tv_cancel {x y : Std.U32 × Bool} (hid : x.1 = y.1) (hs : x.2 ≠ y.2) : tv ρ x + tv ρ y = 0 := by
-  obtain ⟨a, s⟩ := x
-  obtain ⟨b, t⟩ := y
-  simp only at hid hs
-  subst hid
-  unfold tv
-  split
-  · simp
-  · cases s <;> cases t <;> simp_all [sgn]
-
-theorem sumL_append (ts us : List (Std.U32 × Bool)) : sumL ρ (ts ++ us) = sumL ρ ts + sumL ρ us := by
-  simp [sumL, List.map_append, List.sum_append]
 
 /-- The cancellation inner loop keeps the sum (`i < j`). -/
 theorem cancel_inner {i : Std.Usize} {terms : alloc.vec.Vec (Std.U32 × Bool)} {j : Std.Usize}
@@ -598,5 +609,140 @@ theorem sort_sound {terms live out : alloc.vec.Vec (Std.U32 × Bool)}
       have : terms.val.length ≤ ii.val := by simpa using hge
       rw [List.drop_eq_nil_of_le this] at hs
       exact ⟨by simpa [sumL] using hs, hm⟩
+
+/-! ## `rebuild`: the folds build the sum in the arena -/
+
+theorem prefix_getElem? {α} {l1 l2 : List α} (h : l1 <+: l2) {i : Nat} {x : α} (hx : l1[i]? = some x) :
+    l2[i]? = some x := by
+  obtain ⟨t, rfl⟩ := h
+  rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp hx).1]
+  exact hx
+
+theorem SumVal.of_prefix {ar T : Arena} (hv : SumVal ρ T) (h : ar.nodes.val <+: T.nodes.val) :
+    SumVal ρ ar :=
+  ⟨fun i c hi => hv.imm i c (prefix_getElem? h hi), fun i a b hi => hv.add i a b (prefix_getElem? h hi),
+    fun i a b hi => hv.sub i a b (prefix_getElem? h hi), le_trans h.length_le hv.small⟩
+
+/-- A node `intern` returns, read in any later arena without overflow. -/
+theorem intern_node {ar ar' T : Arena} {n : Node} {id : Std.U32}
+    (h : ssa_sym.sym.Arena.intern ar n = ok (id, ar')) (hT : ar'.nodes.val <+: T.nodes.val)
+    (ho : ar'.overflow = false) :
+    T.nodes.val[id.val]? = some n ∧ ar.nodes.val <+: T.nodes.val ∧ ar.overflow = false := by
+  obtain ⟨hp, hs, hn⟩ := intern_ok h
+  refine ⟨prefix_getElem? hT (hn ho), hp.trans hT, ?_⟩
+  cases e : ar.overflow
+  · rfl
+  · rw [hs e] at ho; cases ho
+
+variable (ρ) in
+/-- The word an accumulator stands for (`NONE`: nothing yet, 0). -/
+def accVal (acc : Std.U32) : BitVec 64 := if acc = ssa_sym.sym.NONE then 0 else ρ acc.val
+
+variable (ρ) in
+def posS (v : List (Std.U32 × Bool)) : BitVec 64 := (v.map fun x => if x.2 then 0 else ρ x.1.val).sum
+
+variable (ρ) in
+def negS (v : List (Std.U32 × Bool)) : BitVec 64 := (v.map fun x => if x.2 then ρ x.1.val else 0).sum
+
+theorem sumL_pos_neg (v : List (Std.U32 × Bool)) (hm : ∀ x ∈ v, x.1 ≠ ssa_sym.sym.NONE) :
+    sumL ρ v = posS ρ v - negS ρ v := by
+  induction v with
+  | nil => simp [sumL, posS, negS]
+  | cons x xs ih =>
+    have hx := hm x (List.mem_cons_self)
+    have ih' := ih (fun y hy => hm y (List.mem_cons_of_mem _ hy))
+    simp only [sumL, posS, negS, List.map_cons, List.sum_cons] at ih' ⊢
+    rw [ih']
+    obtain ⟨a, s⟩ := x
+    simp only at hx
+    cases s <;> simp [tv, sgn, hx] <;> abel
+
+theorem take_succ_sum {v : List (Std.U32 × Bool)} {i : Nat} (hi : i < v.length) (f : Std.U32 × Bool → BitVec 64) :
+    ((v.take (i + 1)).map f).sum = ((v.take i).map f).sum + f v[i] := by
+  rw [List.take_succ_eq_append_getElem hi, List.map_append, List.sum_append, List.map_singleton,
+    List.sum_singleton]
+
+/-- What the positive fold keeps. -/
+def Fold2 (ar0 : Arena) (live : List (Std.U32 × Bool)) (x : Arena × Std.U32 × Std.Usize) : Prop :=
+  x.2.2.val ≤ live.length ∧ ar0.nodes.val <+: x.1.nodes.val ∧ (ar0.overflow = true → x.1.overflow = true) ∧
+    ∀ T, SumVal ρ T → x.1.nodes.val <+: T.nodes.val → x.1.overflow = false →
+      accVal ρ x.2.1 = posS ρ (live.take x.2.2.val)
+
+theorem fold2_sound {ar0 out : Arena} {live : alloc.vec.Vec (Std.U32 × Bool)} {accOut : Std.U32}
+    (hm : ∀ x ∈ live.val, x.1 ≠ ssa_sym.sym.NONE)
+    (h : ssa_sym.sym.Arena.rebuild_loop2 ar0 live ssa_sym.sym.NONE 0#usize = ok (out, accOut)) :
+    ar0.nodes.val <+: out.nodes.val ∧ (ar0.overflow = true → out.overflow = true) ∧
+      ∀ T, SumVal ρ T → out.nodes.val <+: T.nodes.val → out.overflow = false →
+        accVal ρ accOut = posS ρ live.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (Fold2 (ρ := ρ) ar0 live.val)
+    (fun (r : Arena × Std.U32) => ar0.nodes.val <+: r.1.nodes.val ∧ (ar0.overflow = true → r.1.overflow = true) ∧
+      ∀ T, SumVal ρ T → r.1.nodes.val <+: T.nodes.val → r.1.overflow = false →
+        accVal ρ r.2 = posS ρ live.val) ?_ ?_ _ _ ⟨by simp, List.prefix_refl _, id,
+          fun _ _ _ _ => by simp [accVal, posS]⟩ h
+  · rintro ⟨self, acc, i⟩ x' ⟨hle, hp0, hs0, hacc⟩ step
+    simp only at hle hp0 hs0 hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop2.body at step
+    try dsimp only at step
+    split at step
+    · rename_i hlt
+      have hlt' : i.val < live.val.length := by simpa using hlt
+      obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨h2b, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+      have hi2 : i2 ≠ ssa_sym.sym.NONE := by
+        have := hm _ (List.getElem_mem h2b); rw [← e2] at this; exact this
+      obtain ⟨⟨self1, acc1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hi3v := BeamcProofs.Ssa.add1_ok _ _ hi3
+      okc step
+      have ts := take_succ_sum hlt' (fun x => if x.2 then 0 else ρ x.1.val)
+      rw [← e2] at ts
+      refine ⟨by simp only; omega, ?_⟩
+      simp only
+      split at hbr
+      · rename_i hb
+        okc hbr
+        refine ⟨hp0, hs0, fun T hv hT ho => ?_⟩
+        have h0 := hacc T hv hT ho
+        unfold posS at h0 ⊢
+        rw [hi3v, ts, h0]
+        simp [hb]
+      · rename_i hb
+        split at hbr
+        · rename_i hn
+          okc hbr
+          refine ⟨hp0, hs0, fun T hv hT ho => ?_⟩
+          have h0 := hacc T hv hT ho
+          unfold posS at h0 ⊢
+          rw [hi3v, ts, ← h0, hn]
+          simp [accVal, hi2, hb]
+        · rename_i hn
+          obtain ⟨⟨acc2, self2⟩, hint, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+          okc hbr
+          obtain ⟨hp1, hs1, -⟩ := intern_ok hint
+          refine ⟨hp0.trans hp1, fun e => hs1 (hs0 e), fun T hv hT ho => ?_⟩
+          obtain ⟨hnode, hpT, ho0⟩ := intern_node hint hT ho
+          have h0 := hacc T hv hpT ho0
+          unfold posS at h0 ⊢
+          rw [hi3v, ts, ← h0]
+          have hne := id_ne_none hv hnode
+          simp only [accVal, hne, hn, if_false]
+          rw [hv.add _ _ _ hnode]
+          simp [hb]
+    · okc step
+  · rintro ⟨self, acc, i⟩ r ⟨hle, hp0, hs0, hacc⟩ step
+    simp only at hle hp0 hs0 hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop2.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · rename_i hge
+      okc step
+      have : live.val.length ≤ i.val := by simpa using hge
+      refine ⟨hp0, hs0, fun T hv hT ho => ?_⟩
+      rw [hacc T hv hT ho, List.take_of_length_le this]
 
 end BeamcProofs.CertCheck.AddSound
