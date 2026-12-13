@@ -33,7 +33,7 @@ evaluation is by `decide` / `rfl` (`native_decide` is banned by `audit.sh`).
   constant and the builtin tail call each step, whatever the builtin returns.)
 
 The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `ProcessCtx` layout (`abi.rs:95-125`, cited per field),
-`xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8`).
+`xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8 − 16`).
 **Read from the run** (definitions over `stF0`, no transcription): `prog0.funcs`
 (`[mf0.ops]`), `frameSize` / `savedCsrMask` / `modAtom` (`mf0`'s fields), `stackRoots`
 (`rootsAt mf0`: the roots of the safepoint each `CallFunc` / `CallRt` names), `retAddr`
@@ -202,6 +202,7 @@ def prog0 : Prog where
   modAtom _ := mf0.mod_atom.val
   bifOfKey _ := none
   atomName n := atomTable.getD n ""
+  nparams _ := 0
 
 /-- The packed MFA `erlang:get_module_info/1` the moves load (atoms 25, 34, arity 1). -/
 def packed0 : BitVec 64 := (4297195545#u64).bv
@@ -653,7 +654,7 @@ theorem init0 :
     List.Forall₂.nil⟩, rfl⟩
   · show mem0.read64 sp0 = 7
     exact read_ra
-  · show 0x100000000 + 18544 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
+  · show 0x100000000 + 18544 + 16 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
     rw [read_lim]; decide
   · show (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat ≤ sp0.toNat
     rw [read_lim]; decide
@@ -672,7 +673,7 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
         (stepEnds (resumeStep (FullSsa.step runtime code0))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop (hopOk0 hv functional notNonValue) erased0 init0.1 init0.2.2 init0.2.1 safe
+  f0_hop (hopOk0 hv functional notNonValue) erased0 (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 safe
 
 
 /-! ## The source is safe from its entry -/

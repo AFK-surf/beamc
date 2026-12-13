@@ -28,7 +28,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog}
 
 /-- The boot state, as far as `PreFrame` goes, but for the frame bound. -/
 theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
-    (fit : s0.stackLo.toNat + prog.frameSize s0.func ≤ (s0.m.regs arch.spReg).toNat) :
+    (fit : s0.stackLo.toNat + prog.frameSize s0.func + arch.raPush ≤ (s0.m.regs arch.spReg).toNat) :
     PreFrame arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
     limHi, sep⟩ := init
@@ -42,7 +42,8 @@ theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch 
 
 /-- **Leaf entry**: the stack check is elided because the frame is within the guard. -/
 theorem preFrame_leaf {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
-    (leaf : prog.frameSize s0.func ≤ abi.stackGuard) : PreFrame arch abi prog s0 s0 := by
+    (leaf : prog.frameSize s0.func ≤ abi.stackGuard) (ra16 : arch.raPush ≤ 16) :
+    PreFrame arch abi prog s0 s0 := by
   have init' := init
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, limLo, limHi, -⟩ := init'
   exact preFrame_of_init init (by omega)
@@ -224,9 +225,10 @@ theorem entry_probe (runtime : Runtime W)
     · have := (Run.single e1 de1).trans ((Run.single e2 de2).trans ((Run.single e3 de3).trans
         ((Run.single e4 de4).trans (Run.single e5 de5))))
       simpa only [List.nil_append] using this
-    · show s0.stackLo.toNat + prog.frameSize s0.func ≤ (m5.regs arch.spReg).toNat
+    · show s0.stackLo.toNat + prog.frameSize s0.func + arch.raPush ≤ (m5.regs arch.spReg).toNat
       rw [show m5.regs arch.spReg = s0.m.regs arch.spReg from regs3 _ sp0.symm
         (fun e => p1 (e ▸ spP))]
+      have := archOk.raPush_le
       omega
   | true =>
     -- The check fails: `cold_grow`.
@@ -253,7 +255,7 @@ theorem entry_probe (runtime : Runtime W)
     · -- `CallSiteOk` at the entry SP.
       obtain ⟨ra16, ca16⟩ := archOk.grow_align
       refine ⟨?_, ?_, ?_, ?_, trivial, fun h => by simp [tbl, abiTable] at h⟩
-      · show _ ≤ (mg.regs _).toNat; rw [spG]; exact pre0.lo
+      · show s0.stackLo.toNat + arch.raPush ≤ (mg.regs arch.spReg).toNat; rw [spG]; have := pre0.limitLo; have := pre0.limitHi; have := archOk.raPush_le; omega
       · show (mg.regs arch.spReg).toNat ≤ s0.stackTop.toNat; rw [spG]; have := pre0.hi; omega
       · show (mg.regs _).toNat % _ = 0
         rw [spG]
@@ -303,7 +305,7 @@ theorem entry_probe (runtime : Runtime W)
       rw [ctxG] at hlim
       have hiG := pre0.hi
       have topLt := s0.stackTop.isLt
-      have hlimLo' : s0.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi sr .stackLimit).toNat := hlimLo
+      have hlimLo' : s0.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi sr .stackLimit).toNat := hlimLo
       have stLo : sr.stackLo = s0.stackLo := gr.stackLo
       have stTop : sr.stackTop = s0.stackTop := gr.stackTop
       exact
@@ -347,15 +349,16 @@ theorem entry_probe (runtime : Runtime W)
           aligned := by show ((sr.m.regs _).toNat + _) % 16 = 0; rw [spU]; exact pre0.aligned,
           lo := by show sr.stackLo.toNat ≤ (sr.m.regs _).toNat; rw [spU, stLo]; exact pre0.lo,
           hi := by show (sr.m.regs _).toNat + _ ≤ sr.stackTop.toNat; rw [spU, stTop]; exact pre0.hi,
-          limitLo := by show sr.stackLo.toNat + _ ≤ (ctxWord abi sr .stackLimit).toNat; rw [stLo]; exact hlimLo',
+          limitLo := by show sr.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi sr .stackLimit).toNat; rw [stLo]; exact hlimLo',
           limitHi := by
             show (ctxWord abi sr .stackLimit).toNat ≤ (sr.m.regs arch.spReg).toNat
             rw [spU]; omega,
           bigLo := by show _ ≤ sr.stackLo.toNat; rw [stLo]; exact pre0.bigLo,
           fits := by
-            show sr.stackLo.toNat + prog.frameSize sr.func ≤ (sr.m.regs arch.spReg).toNat
+            show sr.stackLo.toNat + prog.frameSize sr.func + arch.raPush ≤ (sr.m.regs arch.spReg).toNat
             rw [spU, stLo, funcR]
             have : frame.val ≤ (frame.val + 15) / 16 * 16 := by omega
+            have := archOk.raPush_le
             omega }
 
 end BeamcProofs.Sim.F0

@@ -219,7 +219,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       InWord (ctxAt abi ms .stackLimit) a ∨ InWord (ctxAt abi ms .savedSp) a ∨ owned a)
     (lower : (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat + (frame.val + 15) / 16 * 16 ≤
       (s.mem.read64 (ctxAt abi ms .stackLimit)).toNat)
-    (guard : ms.stackLo.toNat + abi.stackGuard ≤ (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat) :
+    (guard : ms.stackLo.toNat + abi.stackGuard + 16 ≤ (t'.mem.read64 (ctxAt abi ms .stackLimit)).toNat) :
     RowSat Arch.a64 abi prog runtime (abiTable (W := W) Arch.a64 thunkOf unpack exportOf).signals
       ((abiTable (W := W) Arch.a64 thunkOf unpack exportOf).row .grow) ms []
       { ms with m := a64GrowM ms.m t' } := by
@@ -300,7 +300,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     left
     simp only [decide_eq_false_iff_not, not_or] at hw
     exact ctxWordKeep f hf hw.1 hw.2
-  · intro a hin _
+  · intro _ a hin _
     right; left
     unfold InStack at hin
     simp only [Arch.a64] at hin
@@ -380,14 +380,14 @@ theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     ∃ t, Star (a64LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
       RelocAtA64 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', A64GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
-          (ms.stackLo.toNat + abi.stackGuard) owned t t' →
+          (ms.stackLo.toNat + abi.stackGuard + 16) owned t t' →
         t'.pc = s.pc + 8 ∧
         MachEvStep Arch.a64 abi prog (abiTable (W := W) Arch.a64 thunkOf unpack exportOf) runtime ms []
           { ms with m := a64GrowM ms.m t' } ∧
         RegsRel (a64GrowM ms.m t') t' := by
   obtain ⟨t, ht, tpc, hrel, -, hres⟩ := a64_grow_resume (ctx := ms.proc.ctxAddr)
     (offLimit := abi.ctxOff .stackLimit) (offSaved := abi.ctxOff .savedSp)
-    (lo := ms.stackLo.toNat + abi.stackGuard) (owned := owned) b hstub hpc
+    (lo := ms.stackLo.toNat + abi.stackGuard + 16) (owned := owned) b hstub hpc
   refine ⟨t, ht, tpc, hrel, fun t' c => ?_⟩
   obtain ⟨rpc, rsp, rlr, rkeep, rmem, rlower, rguard⟩ := hres t' c
   refine ⟨rpc, .rtCall hrun (by simp [AbiTable.calleeAt, hop]) ?_

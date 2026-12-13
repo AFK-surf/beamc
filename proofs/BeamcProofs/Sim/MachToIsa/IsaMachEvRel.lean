@@ -79,7 +79,7 @@ over the pre-link text, so the ISA side of the first hop is `x86LTSR code relocs
 
 **Boot (P2's G2)**: `isaMachEvRel_boot`, to be stated with G1 (the ISA-level `ExportBoot.entered`
 clauses, drafted alongside: SP in `[stackLo + guard, stackTop]` and 16-aligned at entry,
-`stack_limit` in `[stackLo + stackGuard, SP]`, the return address `entryRet` (x86: at SP;
+`stack_limit` in `[stackLo + stackGuard + 16, SP]`, the return address `entryRet` (x86: at SP;
 AArch64: in x30), ctx register = `ctxAddr`, arguments in `cArgs` with `FullRepr`, `Separated`):
 from them the relation holds of the entry state with `MachEv.Init` and an empty frame list.
 Against P2's `BootNative` (`Top/F0/BootEntry.lean`): `outer.related native s0 []` and `Init` are
@@ -119,8 +119,6 @@ structure IsaMachEvRelX86 (abi : Abi) (prog : Prog) (ms : State W) (x : X86St) :
   stackLo : ms.stackLo.toNat ≤ (ms.m.regs Arch.x86.spReg).toNat
   stackTop : (ms.m.regs Arch.x86.spReg).toNat ≤ ms.stackTop.toNat
   sep : Separated Arch.x86 abi ms
-  /-- x86-64: each ghost frame's return address is the word at its entry SP. -/
-  ret : ∀ fr ∈ ms.frames, ms.m.mem.read64 fr.sp = prog.retAddr fr.func fr.retOp
 
 /-- **The first-hop relation on AArch64** (draft, B1). The return-address clause follows the
 LR convention: the innermost frame keeps it in `x30` until its `FrameEnter` saves it at

@@ -59,16 +59,24 @@ theorem tracked_ne31 {r : Nat} (h : A64Tracked r) : r ≠ 31 := by
   · have := h.1; omega
   · have := h.1; omega
 
-/-- **`FrameEnter` refines `MachEv.FrameEnterPost`** (AArch64). -/
-theorem a64_frameEnter_post {code : List Std.U8} {ws : List (BitVec 32)} {frame mask : Nat}
-    (hf : A64FrameOk frame mask)
-    (hrun : ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
-        { s with pc := s.pc + 4 * ws.length, sp := s.sp - BitVec.ofNat 64 frame,
-                 mem := storeSeq s.mem (s.sp - BitVec.ofNat 64 frame) (a64SlotBase frame mask)
-                   ((a64FrameSaves mask).map s.x) })
-    (s : A64St) (m : MState) (hc : CodeAt code s.pc ws) (hr : RegsRel m s) :
-    ∃ s' m', Star (a64LTS code) s [] s' ∧ s'.pc = s.pc + 4 * ws.length ∧
-      FrameEnterPost Arch.a64 (savedCsrs Arch.a64.csrs mask) frame m m' ∧ RegsRel m' s' := by
+/-- The state after the `FrameEnter` words (`n` bytes). -/
+def a64EnterState (frame mask n : Nat) (s : A64St) : A64St :=
+  { s with pc := s.pc + n, sp := s.sp - BitVec.ofNat 64 frame,
+           mem := storeSeq s.mem (s.sp - BitVec.ofNat 64 frame) (a64SlotBase frame mask)
+             ((a64FrameSaves mask).map s.x) }
+
+/-- The state after the `FrameExit` words (`n` bytes). -/
+def a64ExitState (frame mask n : Nat) (s : A64St) : A64St :=
+  { s with pc := s.pc + n,
+           x := loadSeq s.x s.mem s.sp (a64SlotBase frame mask) (a64FrameSaves mask),
+           sp := s.sp + BitVec.ofNat 64 frame }
+
+/-- The `FrameEnter` words' end state is related to a `MachEv.FrameEnterPost` state. -/
+theorem a64_frameEnter_postAt {frame mask : Nat} (n : Nat) (hf : A64FrameOk frame mask)
+    (s : A64St) (m : MState) (hr : RegsRel m s) :
+    ∃ m', FrameEnterPost Arch.a64 (savedCsrs Arch.a64.csrs mask) frame m m' ∧
+      RegsRel m' (a64EnterState frame mask n s) := by
+  unfold a64EnterState
   have hn7 := selCsrs_len7 mask
   have hsp : m.regs 31 = s.sp := hr.sp.symm
   let sp' := s.sp - BitVec.ofNat 64 frame
@@ -76,7 +84,7 @@ theorem a64_frameEnter_post {code : List Std.U8} {ws : List (BitVec 32)} {frame 
   let m' : MState := { m with pc := m.pc + 1, regs := Function.update m.regs 31 sp', mem := mem', flags := none, mulOverflow := none, xflags := none }
   have hR : m'.regs = Function.update m.regs 31 sp' := rfl
   have hM : m'.mem = mem' := rfl
-  refine ⟨_, m', hrun code s hc, rfl, ?_, ?_⟩
+  refine ⟨m', ?_, ?_⟩
   · rw [a64_saved_eq]
     refine ⟨?_, ?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl⟩
     · rw [a64_sp, hR, Function.update_self, hsp]
@@ -110,16 +118,12 @@ theorem a64_frameEnter_post {code : List Std.U8} {ws : List (BitVec 32)} {frame 
     · rw [hR, Function.update_self]
     · rw [hR, Function.update_of_ne (show (17 : Nat) ≠ 31 by decide), hr.x17]
 
-/-- **`FrameExit` refines `MachEv.FrameExitPost`** (AArch64). -/
-theorem a64_frameExit_post {code : List Std.U8} {ws : List (BitVec 32)} {frame mask : Nat}
-    (hf : A64FrameOk frame mask)
-    (hrun : ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
-        { s with pc := s.pc + 4 * ws.length,
-                 x := loadSeq s.x s.mem s.sp (a64SlotBase frame mask) (a64FrameSaves mask),
-                 sp := s.sp + BitVec.ofNat 64 frame })
-    (s : A64St) (m : MState) (hc : CodeAt code s.pc ws) (hr : RegsRel m s) :
-    ∃ s' m', Star (a64LTS code) s [] s' ∧ s'.pc = s.pc + 4 * ws.length ∧
-      FrameExitPost Arch.a64 (savedCsrs Arch.a64.csrs mask) frame m m' ∧ RegsRel m' s' := by
+/-- The `FrameExit` words' end state is related to a `MachEv.FrameExitPost` state. -/
+theorem a64_frameExit_postAt {frame mask : Nat} (n : Nat) (hf : A64FrameOk frame mask)
+    (s : A64St) (m : MState) (hr : RegsRel m s) :
+    ∃ m', FrameExitPost Arch.a64 (savedCsrs Arch.a64.csrs mask) frame m m' ∧
+      RegsRel m' (a64ExitState frame mask n s) := by
+  unfold a64ExitState
   have hn7 := selCsrs_len7 mask
   have hsp : m.regs 31 = s.sp := hr.sp.symm
   have hmem : m.mem = s.mem := hr.mem.symm
@@ -127,7 +131,7 @@ theorem a64_frameExit_post {code : List Std.U8} {ws : List (BitVec 32)} {frame m
   let L := loadSeq m.regs m.mem (m.regs 31) (a64SlotBase frame mask) (a64FrameSaves mask)
   let m' : MState := { m with pc := m.pc + 1, regs := Function.update L 31 (m.regs 31 + BitVec.ofNat 64 frame), flags := none, mulOverflow := none, xflags := none }
   have hR : m'.regs = Function.update L 31 (m.regs 31 + BitVec.ofNat 64 frame) := rfl
-  refine ⟨_, m', hrun code s hc, rfl, ?_, ?_⟩
+  refine ⟨m', ?_, ?_⟩
   · rw [a64_saved_eq]
     refine ⟨?_, ?_, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
     · rw [a64_sp, hR, Function.update_self]
@@ -172,6 +176,32 @@ theorem a64_frameExit_post {code : List Std.U8} {ws : List (BitVec 32)} {frame m
       exact hagree 17 (.inr rfl)
 
 
+/-- **`FrameEnter` refines `MachEv.FrameEnterPost`** (AArch64). -/
+theorem a64_frameEnter_post {code : List Std.U8} {ws : List (BitVec 32)} {frame mask : Nat}
+    (hf : A64FrameOk frame mask)
+    (hrun : ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
+        { s with pc := s.pc + 4 * ws.length, sp := s.sp - BitVec.ofNat 64 frame,
+                 mem := storeSeq s.mem (s.sp - BitVec.ofNat 64 frame) (a64SlotBase frame mask)
+                   ((a64FrameSaves mask).map s.x) })
+    (s : A64St) (m : MState) (hc : CodeAt code s.pc ws) (hr : RegsRel m s) :
+    ∃ s' m', Star (a64LTS code) s [] s' ∧ s'.pc = s.pc + 4 * ws.length ∧
+      FrameEnterPost Arch.a64 (savedCsrs Arch.a64.csrs mask) frame m m' ∧ RegsRel m' s' := by
+  obtain ⟨m', post, rel⟩ := a64_frameEnter_postAt (4 * ws.length) hf s m hr
+  exact ⟨_, m', hrun code s hc, rfl, post, rel⟩
+
+/-- **`FrameExit` refines `MachEv.FrameExitPost`** (AArch64). -/
+theorem a64_frameExit_post {code : List Std.U8} {ws : List (BitVec 32)} {frame mask : Nat}
+    (hf : A64FrameOk frame mask)
+    (hrun : ∀ code (s : A64St), CodeAt code s.pc ws → Star (a64LTS code) s []
+        { s with pc := s.pc + 4 * ws.length,
+                 x := loadSeq s.x s.mem s.sp (a64SlotBase frame mask) (a64FrameSaves mask),
+                 sp := s.sp + BitVec.ofNat 64 frame })
+    (s : A64St) (m : MState) (hc : CodeAt code s.pc ws) (hr : RegsRel m s) :
+    ∃ s' m', Star (a64LTS code) s [] s' ∧ s'.pc = s.pc + 4 * ws.length ∧
+      FrameExitPost Arch.a64 (savedCsrs Arch.a64.csrs mask) frame m m' ∧ RegsRel m' s' := by
+  obtain ⟨m', post, rel⟩ := a64_frameExit_postAt (4 * ws.length) hf s m hr
+  exact ⟨_, m', hrun code s hc, rfl, post, rel⟩
+
 /-- The production `FrameEnter` words (`a64_emit_frameEnter`) implement the `MachEv`
 `frameEnter` edge for the function's `saved_csr_mask`. -/
 theorem a64_emit_frameEnter_machEv (e : encode.aarch64.A64Emitter) (st : encode.aarch64.OpsState)
@@ -185,7 +215,7 @@ theorem a64_emit_frameEnter_machEv (e : encode.aarch64.A64Emitter) (st : encode.
         ∃ s' m', Star (a64LTS code) s [] s' ∧ s'.pc = s.pc + 4 * ws.length ∧
           FrameEnterPost Arch.a64 (savedCsrs Arch.a64.csrs st.saved_csr_mask.val) frame.val m m' ∧
           RegsRel m' s' := by
-  obtain ⟨e', ws, he, hb, hl, hr⟩ := a64_emit_frameEnter e st ops i pb frame hop hf hbuf
+  obtain ⟨e', ws, he, hb, hl, -, hr⟩ := a64_emit_frameEnter e st ops i pb frame hop hf hbuf
   exact ⟨e', ws, he, hb, hl, fun code s m hc hrel => a64_frameEnter_post hf hr s m hc hrel⟩
 
 /-- The production `FrameExit` words (`a64_emit_frameExit`) implement the `MachEv`
@@ -201,7 +231,7 @@ theorem a64_emit_frameExit_machEv (e : encode.aarch64.A64Emitter) (st : encode.a
         ∃ s' m', Star (a64LTS code) s [] s' ∧ s'.pc = s.pc + 4 * ws.length ∧
           FrameExitPost Arch.a64 (savedCsrs Arch.a64.csrs st.saved_csr_mask.val) frame.val m m' ∧
           RegsRel m' s' := by
-  obtain ⟨e', ws, he, hb, hl, hr⟩ := a64_emit_frameExit e st ops i pb frame hop hf hbuf
+  obtain ⟨e', ws, he, hb, hl, -, hr⟩ := a64_emit_frameExit e st ops i pb frame hop hf hbuf
   exact ⟨e', ws, he, hb, hl, fun code s m hc hrel => a64_frameExit_post hf hr s m hc hrel⟩
 
 

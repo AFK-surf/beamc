@@ -72,7 +72,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
     · exact h
     · cases h
   · intro a inStack aligned
-    rcases stack a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
+    rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
     · simp [osBodyRow] at hmem
     · exact h
     · cases h
@@ -133,7 +133,7 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
       · exact absurd h h7
       · exact absurd h (notX i)
   · intro a inStack aligned
-    rcases stack a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨-, h⟩
+    rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨-, h⟩
     · simp [osBodyRow] at hmem
     · exact .inl h
     · exact .inr h
@@ -164,7 +164,7 @@ structure GrowRow (arch : Arch) (abi : Abi) (prog : Prog) (s s' : MachEv.State W
   limit : ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
     (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
       (ctxWord abi s .stackLimit).toNat ∧
-    s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s' .stackLimit).toNat
+    s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
 
 /-- The `GrowStack` row of the concrete table. -/
 theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
@@ -187,7 +187,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg, kept,
     ?_, repr.1, by rw [hw, hw₁], mail, ?_, sep, off, limit⟩, htr⟩
   · intro a inStack aligned
-    rcases stack a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
+    rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
     · simp [abiTable] at hmem
     · exact h
     · cases h
