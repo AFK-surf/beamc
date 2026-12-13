@@ -76,7 +76,7 @@ private theorem resolve_recv {table : Nat → Nat → Option RecordLayout} {x : 
 
 /-- Record resolution, canonical closure names and the tail fold leave a receive-family instruction
 unchanged. -/
-theorem image_recv {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
+theorem image_recv {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {point : Point} {first instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point first instruction)
     (family : instrFamily instruction = .receive) : first = instruction := by
@@ -91,7 +91,7 @@ theorem image_recv {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
 /-- F-A `read_prefix`'s program-level inputs at every placed dispatch (`LiftRecv.ReadInputs`, the
 subset of #1267's `DispatchReads` a receive member reads). -/
 def PlacementRecvReads : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded →
     (site : LiftMixed.FramePlacement core s t) →
@@ -104,7 +104,7 @@ def PlacementRecvReads : Prop :=
 handler and no pending exception. E1's fragment check refuses `send` with an exception edge
 fail-closed; (a′) (`erlang:send/2` reported as `evSend`, V5) closes the row. -/
 def SendUncaught : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (ins : beamc_core.beam.BeamInstr),
     Setting runtime core real lifted folded →
@@ -114,7 +114,7 @@ def SendUncaught : Prop :=
 
 /-- `G4-TRY-PLACED-UNCAUGHT` (#1267): a placed pair has no pending exception. -/
 def RecvPlacedUncaught : Prop :=
-  ∀ {World : Type} (core : BeamcCore.Opt.ssa.SsaProgram) (lifted : LiftSsaExt.Program)
+  ∀ {World : Type} (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (lifted : LiftSsaExt.Program)
     (s t : State World),
     LiftMixed.StatesAgree core lifted s t → LiftMixed.FrameSite core s.frame t.frame →
     s.frame.caught = none
@@ -123,7 +123,7 @@ def RecvPlacedUncaught : Prop :=
 slot i and Y i to `1024 + i`). Proposed to Front C as a strengthening of `LayoutBelow`
 (validated X operands < `MAX_REG`, `implicit_x` bounded by the validated arity). -/
 def XBankSmall : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded →
@@ -135,7 +135,7 @@ is not in the receive family: a handler label and the piece after it are `jump` 
 (Front C `pendingLanding_label_family`, #1267 `PendingLandingFacts`); the second piece of
 `loop_rec_end` is its `jump`, and the pieces of `bs_match` are binary (`PlacementPieces`). -/
 def PendingNotReceive : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (instruction : LiftGuard.SourceInstruction),
     Setting runtime core real lifted folded →
@@ -165,7 +165,7 @@ private theorem opcode_of {ins : beamc_core.beam.BeamInstr} {n : Nat} {k : U16} 
 /-- **A placed receive-family pair** (members whose site needs no new `LocalStepSite` constructor):
 `timeout`, `remove_message`, the first piece of `loop_rec_end`. -/
 theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : Type}
-    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
+    {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded)
     {s t s' : State World} {events : Trace} {instruction : LiftGuard.SourceInstruction}
@@ -376,7 +376,7 @@ theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : 
 /-- **`FamilySites .receive`.** A receive-family pair is a placement (every other branch of
 `StatesAgree.active` fetches a `jump`, `try` or binary instruction), and a placed pair is a site. -/
 theorem receive_sites (inputs : RecvOpen) : FamilySites .receive := by
-  intro bridge pending World runtime core real lifted folded entry linkedEntry setting _ _ s t s' events
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting _ _ s t s' events
     instruction _ _ fetched family agree moves
   rcases agree.active with placed | landing | label | pieces
   · obtain ⟨site⟩ := placed
