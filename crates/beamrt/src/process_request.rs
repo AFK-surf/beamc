@@ -245,6 +245,54 @@ fn atom(name: &str) -> Eterm {
     crate::atom::atom(name)
 }
 
+/// Words of the process's stack in use.
+fn stack_words(process: &Process) -> usize {
+    let sp = process.ctx.saved_sp();
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes = process.stack_hi().saturating_sub(if sp == 0 {
+        process.switch_sp()
+    } else {
+        sp
+    });
+    #[cfg(target_arch = "wasm32")]
+    let bytes = process.stack.as_ref().map_or(0, |stack| stack.live_bytes(sp));
+    bytes / 8
+}
+
+/// `process_info(P, garbage_collection_info)`: the collector's state, in words, with OTP
+/// 29's keys in its order (`erts_process_gc_info`, `erl_gc.c`). `mbuf_size` counts the
+/// heap fragments attached to the process: received message fragments merged into it, BIF
+/// overflow and survivors that did not fit the young block. Messages still queued in the
+/// mailbox are not counted (OTP adds those of an `on_heap` queue), as in `total_heap_size`.
+fn gc_state<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
+    let h = &process.heap;
+    let young = h.young.start() as usize;
+    let mbuf = h.frag_words
+        + h.overflow.used_words()
+        + h.survivors.iter().map(|f| f.used_words()).sum::<usize>();
+    let (bin, bin_limit, old_bin, old_bin_limit) = h.binary_heap_state();
+    let values = [
+        ("old_heap_block_size", h.old.as_ref().map_or(0, |b| b.words())),
+        ("heap_block_size", h.young.words()),
+        ("mbuf_size", mbuf),
+        ("recent_size", h.high_water.saturating_sub(young) / 8),
+        ("stack_size", stack_words(process)),
+        ("old_heap_size", h.old_used_words()),
+        ("heap_size", (process.ctx.heap_top() as usize).saturating_sub(young) / 8),
+        ("bin_vheap_size", bin),
+        ("bin_vheap_block_size", bin_limit),
+        ("bin_old_vheap_size", old_bin),
+        ("bin_old_vheap_block_size", old_bin_limit),
+    ];
+    let mut result = Eterm::NIL;
+    for (key, value) in values.into_iter().rev() {
+        let value = heap::make_uint(out, value as u64);
+        let item = heap::make_tuple(out, &[atom(key), value]);
+        result = heap::make_cons(out, item, result);
+    }
+    result
+}
+
 fn gc_info<A: heap::TermAlloc + ?Sized>(process: &mut Process, out: &mut A) -> Eterm {
     let settings = [
         (atom("max_heap_size"), process.max_heap.as_map(out)),
@@ -452,21 +500,11 @@ fn info_value<A: heap::TermAlloc + ?Sized>(
         }
         "heap_size" => heap::make_int(out, process.heap.young.words() as i64),
         "min_bin_vheap_size" => heap::make_uint(out, process.heap.min_bin_vheap_size as u64),
-        "stack_size" => {
-            let sp = process.ctx.saved_sp();
-            #[cfg(not(target_arch = "wasm32"))]
-            let bytes = process.stack_hi().saturating_sub(if sp == 0 {
-                process.switch_sp()
-            } else {
-                sp
-            });
-            #[cfg(target_arch = "wasm32")]
-            let bytes = process.stack.as_ref().map_or(0, |stack| stack.live_bytes(sp));
-            heap::make_int(out, (bytes / 8) as i64)
-        }
+        "stack_size" => heap::make_int(out, stack_words(process) as i64),
         "reductions" => heap::make_int_i128(out, i128::from(process.reductions)),
         "max_heap_size" => process.max_heap.as_map(out),
         "garbage_collection" => gc_info(process, out),
+        "garbage_collection_info" => gc_state(process, out),
         // Single-item forms of the `garbage_collection` settings (OTP accepts both).
         "min_heap_size" => heap::make_uint(out, process.heap.min_heap as u64),
         "fullsweep_after" => heap::make_uint(out, u64::from(process.heap.fullsweep_after)),
@@ -1004,5 +1042,84 @@ mod backtrace_tests {
     fn an_empty_trace_has_a_program_counter_line() {
         let text = format_backtrace(&[], |_| Vec::new());
         assert_eq!(text, "Program counter: 0x0000000000000000 (unknown function)\n\n");
+    }
+}
+
+#[cfg(test)]
+mod gc_state_tests {
+    use super::*;
+    use crate::process::{Entry, MIN_BIN_VHEAP_SIZE};
+
+    fn field(list: Eterm, key: &str) -> u64 {
+        let items: Vec<Eterm> = list.list_iter().collect();
+        let keys: Vec<_> = items.iter().map(|t| t.tuple_elems()[0]).collect();
+        assert_eq!(
+            keys,
+            [
+                "old_heap_block_size",
+                "heap_block_size",
+                "mbuf_size",
+                "recent_size",
+                "stack_size",
+                "old_heap_size",
+                "heap_size",
+                "bin_vheap_size",
+                "bin_vheap_block_size",
+                "bin_old_vheap_size",
+                "bin_old_vheap_block_size",
+            ]
+            .map(atom)
+        );
+        let item = items.iter().find(|t| t.tuple_elems()[0] == atom(key)).unwrap();
+        item.tuple_elems()[1].as_small().unwrap() as u64
+    }
+
+    /// `process_info(P, garbage_collection_info)` reports the collector's real binary
+    /// heap state: a new binary is charged to the young generation; a collection that
+    /// finds it dead clears the charge and keeps the budget at its floor.
+    #[test]
+    fn garbage_collection_info_reports_the_binary_heap() {
+        let mut p = Process::new(1, Entry::Rust(None), 256, crate::asm_ctx::alloc_stack(65536));
+        let mut out = crate::heap::HeapFrag::new();
+        let info = gc_state(&mut p, &mut out);
+        assert_eq!(field(info, "bin_vheap_size"), 0);
+        assert_eq!(field(info, "bin_vheap_block_size"), MIN_BIN_VHEAP_SIZE as u64);
+        assert_eq!(field(info, "bin_old_vheap_block_size"), MIN_BIN_VHEAP_SIZE as u64);
+        assert_eq!(field(info, "heap_block_size"), p.heap.young.words() as u64);
+        assert_eq!(field(info, "old_heap_block_size"), 0);
+
+        let _bin = heap::make_binary(&mut p, &vec![1u8; 1 << 20]);
+        let info = gc_state(&mut p, &mut out);
+        assert_eq!(field(info, "bin_vheap_size"), (1 << 20) / 8);
+        assert!(field(info, "heap_size") > 0);
+
+        // A rooted tuple survives the collection: the whole young heap is then data that
+        // survived one GC (`recent_size == heap_size`), and the dead binary's charge is gone.
+        let kept = heap::make_tuple(&mut p, &[Eterm::small(1), Eterm::small(2), Eterm::small(3)]);
+        p.set_x(0, kept);
+        p.live_x = 1;
+        crate::gc::collect(&mut p, 0, false);
+        let info = gc_state(&mut p, &mut out);
+        assert_eq!(field(info, "bin_vheap_size"), 0);
+        assert_eq!(field(info, "bin_vheap_block_size"), MIN_BIN_VHEAP_SIZE as u64);
+        assert!(field(info, "heap_size") >= 4);
+        assert_eq!(field(info, "recent_size"), field(info, "heap_size"));
+        assert_eq!(field(info, "mbuf_size"), 0);
+        assert_eq!(field(info, "old_heap_size"), 0);
+        assert_eq!(field(info, "stack_size"), stack_words(&p) as u64);
+
+        // An attached message fragment counts in `mbuf_size` with its used words.
+        let mut frag = crate::heap::HeapFrag::new();
+        let _msg = heap::make_tuple(&mut frag, &[Eterm::small(7); 9]);
+        let used = frag.used_words() as u64;
+        p.attach_frag(frag);
+        let info = gc_state(&mut p, &mut out);
+        assert_eq!(field(info, "mbuf_size"), used);
+
+        // A second minor collection with the tuple still rooted promotes it to the old block.
+        crate::gc::collect(&mut p, 0, false);
+        let info = gc_state(&mut p, &mut out);
+        assert!(field(info, "old_heap_size") >= 4);
+        assert!(field(info, "old_heap_block_size") >= field(info, "old_heap_size"));
     }
 }
