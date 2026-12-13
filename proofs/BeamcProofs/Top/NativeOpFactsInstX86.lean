@@ -11,8 +11,8 @@ the validated ones (below `2^64`: step addresses and text ends are `u32` sums), 
 landing, and its thunk table `reservedThunk` names the `@native` ids as `thunk_symbol` does.
 
 `thunk_symbol` names every id from `FIRST_FUNC_ID = 2^32 - 25` up (the grow, `CallRt` and native
-thunks), so a function id names none only below it: `nfuncs` (the selected program has at most
-`2^32 - 25` functions) is the one premise of the thunk table that is not by definition.
+thunks), so a function id names none only below it: the certified validator checks that the
+selected program has at most `2^32 - 25` functions (`func_ids_unreserved`, `verify_certified_nfuncs`).
 -/
 
 namespace BeamcProofs.Top
@@ -170,8 +170,6 @@ theorem x86OpFacts_instX86 {st : Stages} {img : Image} {out : encode.CompiledPro
     {costs : Nat → Option Nat} {mabi : Abi}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
-    -- the selected program has fewer functions than the first reserved id (thunk table)
-    (nfuncs : st.mach.functions.val.length ≤ 2 ^ 32 - 25)
     -- ENC-IN-X86's register classes and frame sizes (ENCODE-ENV-REGCLASS, ENC-IN-FRAMEFITS; L1)
     (hreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
       st.mach.functions.val[i]? = some f → f.ops.val[k]? = some op → EffectOp op → EncodedX86 op)
@@ -262,6 +260,7 @@ theorem x86OpFacts_instX86 {st : Stages} {img : Image} {out : encode.CompiledPro
     intro g _ hg
     apply thunk_symbol_none
     have : g.val < st.mach.functions.val.length := by simpa [instX86] using hg
+    have := verify_certified_nfuncs h
     omega
   case hthSome =>
     intro g kk hk
