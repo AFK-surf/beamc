@@ -776,6 +776,21 @@ def fExecExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBloc
     | some value => fExecWait runtime s value (some timedOut) resume
     | none => .stuck
   | .recvWaitForever resume => fExecWait runtime s (.atom runtime.infinityAtom) none resume
+  | .nifStart modOp funOp arityOp args writes boxed =>
+    match modOp.read s.frame.regs, funOp.read s.frame.regs, arityOp.read s.frame.regs with
+    | some modVal, some funVal, some arityVal =>
+      if nifLoadedAt runtime s.process.world modVal funVal arityVal then
+        if s.frame.handlers.isEmpty then
+          match nifTarget modVal funVal, args.mapM (Operand.read s.frame.regs) with
+          | some (modAtom, funAtom), some values =>
+            fApply runtime nifExports s (.atom modAtom) (.atom funAtom) values .tail
+          | _, _ => .stuck
+        else .stuck
+      else
+        match bindResults s.frame.regs writes (writes.map fun _ => nifFalse boxed) with
+        | some regs => .ofState [] (s.advance.withRegs regs)
+        | none => .stuck
+    | _, _, _ => .stuck
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>
@@ -808,6 +823,9 @@ theorem execExt_eq (runtime : Runtime World) (p : Program) (s : State World) (bl
   case recvPeek => rfl
   case recvWait => fsplit <;> first | rfl | exact execWait_eq _ _ _ _ _
   case recvWaitForever => exact execWait_eq _ _ _ _ _
+  case nifStart =>
+    unfold execNifStart nifCall
+    repeat' (first | rfl | exact apply_eq _ _ _ _ _ _ _ | fsplit)
   case landing =>
     fsplit
     · fsplit

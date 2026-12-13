@@ -109,6 +109,13 @@ structure Runtime (World : Type) where
   /-- The environment resolves pids, ports, registered names and remote destinations. -/
   send : World → EntityId → FullVal → FullVal → BifOutcome × World
   wait : World → EntityId → Option Nat → WaitOutcome × World
+  /-- R-RT-NIF (`TCB-ORACLE`). Whether a NIF is installed for `M:F/A` in world `w`: beamrt's
+  `nif_loaded` (`prim.rs:1607`), a lookup in the NIF table (`nif::lookup_export`) with no effect.
+  As in OTP 29.1.2 the NIF is visible to every process the moment `erlang:load_nif/2` (an
+  `invokeBif` request, the only thing that changes the table) installs it, even while `M`'s
+  `on_load` still runs. The default (no NIF anywhere) is the runtime of a program without
+  `-nifs` stubs, for which `nif_start` is inert. -/
+  nifLoaded : World → Nat → Nat → Nat → Bool := fun _ _ _ _ => false
 
 def Runtime.callBif (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :

@@ -164,6 +164,7 @@ def referenceOperands : FullBeam.Instr → List FullBeam.Src
   | .raise _ reason stacktrace => [reason, stacktrace]
   | .callFun fn args _ => fn :: args
   | .apply m f args _ => m :: f :: args
+  | .nifStart _ _ args => args
   | _ => []
 
 def sourceOperands : SourceInstruction → List FullBeam.Src
@@ -393,6 +394,24 @@ private theorem reference_step {names : ModuleNames} {runtime : Runtime World}
   | wait resume =>
     simp only [canonicalInstruction, executeSource, FullBeam.exec]
     exact wait_renamed compatible s resume (.atom runtime.infinityAtom)
+  | nifStart m f args =>
+    have reads := readArgs (src := args) site.literals
+    have loaded : nifLoadedAt runtime (stateWith (forward names) worldMap s).process.world
+        (.atom m) (.atom f) (.int args.length) =
+        nifLoadedAt runtime s.process.world (.atom m) (.atom f) (.int args.length) := by
+      simp only [stateWith, processWith, nifLoadedAt, compatible.nifLoaded_eq]
+    have handlers : (stateWith (forward names) worldMap s).frame.handlers = s.frame.handlers := by
+      simp [stateWith, frame]
+    simp only [canonicalInstruction, executeSource, FullBeam.exec, reads, loaded, handlers, nifTarget]
+    split
+    · split
+      · cases args.mapM (FullBeam.Src.read s.frame.regs) with
+        | none => rfl
+        | some actual =>
+          have := apply_renamed compatible nifExports s (.atom m) (.atom f) actual .tail
+          simpa only [nifCall, value, Option.map] using this
+      · rfl
+    · simp only [outcomeWith, state_advance, trace, List.map_nil]
   | redsCheck cost =>
     simp only [canonicalInstruction, executeSource, FullBeam.exec, state_charge, outcomeWith, state_advance]
   | ret arg =>

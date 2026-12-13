@@ -1658,7 +1658,7 @@ fn collect_inner(
     if retries == 0 && !stress_only {
         adapt_young_target(p, force_major);
     }
-    let force_major = force_major || p.heap.binary_gc_due() || retired.is_some();
+    let force_major = force_major || p.heap.old_binary_full() || retired.is_some();
     let young_start = p.heap.young.start() as usize;
     let htop = p.ctx.heap_top() as usize;
     let high_water = p.heap.high_water.clamp(young_start, htop);
@@ -1990,11 +1990,7 @@ fn collect_inner(
             young_live_binary_words.saturating_add(unsafe { heap::offheap_binary_words(obj) });
         p.heap.mso.push(obj);
     }
-    p.heap.resize_binary_heap(
-        p.heap
-            .old_bin_vheap_words
-            .saturating_add(young_live_binary_words),
-    );
+    p.heap.resize_binary_heap(young_live_binary_words, major);
 
     // ---- install new spaces ----
     let needs_old_rescan = c.old_has_young;
@@ -3068,6 +3064,40 @@ mod mailbox_collection_tests {
         assert!(p.heap.old_mso.is_empty());
         assert_eq!(p.heap.old_bin_vheap_words, 0);
         assert_eq!(p.heap.binary_words(), 0);
+    }
+
+    /// Binaries that live through two minors are promoted and then die in the old
+    /// generation, while only minors run (a process that buffers received chunks into
+    /// blocks). The old generation's binaries must still be swept once they exceed the old
+    /// budget: minors count promotions but never check them for liveness, so they must not
+    /// raise the budget the major is measured against (OTP `erl_gc.c`: `bin_old_vheap_sz`
+    /// changes only on fullsweep, and a minor runs only while `bin_old_vheap_sz >
+    /// bin_old_vheap`). Before, each minor set the budget to 1.5 × (old + young) and the
+    /// dead old binaries were never swept: 50 such blocks left 50 × 64 KiB in `old_mso`.
+    #[test]
+    fn minors_alone_never_raise_the_old_binary_budget() {
+        let mut p = test_process();
+        const BYTES: usize = 64 << 10;
+        let budget = crate::process::MIN_BIN_VHEAP_SIZE;
+        let mut max_old = 0usize;
+        for _ in 0..50 {
+            let b = heap::make_binary(&mut p, &[0x5Au8; BYTES]);
+            p.ctx.x_regs[0] = b.0;
+            p.live_x = 1;
+            // Two minors promote it; then it dies, and minors keep running.
+            collect(&mut p, 0, false);
+            collect(&mut p, 0, false);
+            p.ctx.x_regs[0] = Eterm::NIL.0;
+            p.live_x = 0;
+            collect(&mut p, 0, false);
+            max_old = max_old.max(p.heap.old_bin_vheap_words);
+        }
+        // At most the budget plus what one minor promotes is ever held by the old generation.
+        assert!(
+            max_old <= budget + BYTES / 8,
+            "old generation held {max_old} binary words over a {budget}-word budget"
+        );
+        assert!(p.heap.old_mso.len() <= budget / (BYTES / 8) + 1, "{} dead binaries kept", p.heap.old_mso.len());
     }
 
     #[test]

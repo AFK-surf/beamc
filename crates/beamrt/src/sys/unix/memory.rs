@@ -144,3 +144,76 @@ pub(crate) unsafe fn unmap_stack_slab(base: usize, len: usize) {
 pub(crate) unsafe fn release_stack_slab(base: usize, len: usize) {
     libc::madvise(base as *mut core::ffi::c_void, len, MADV_RELEASE);
 }
+
+/// The carriers' page source: anonymous private mappings, aligned by mapping `align` more and
+/// unmapping the head and tail. Not transparent huge pages (Linux), like the heap blocks above:
+/// a carrier gives back single pages. An unmap the system refuses ends the instance
+/// ([`crate::fatal::unmap_failed`]): the bytes would stay mapped for good.
+#[cfg_attr(not(test), allow(dead_code))] // The binary payload paths use it in the next change.
+pub(crate) struct MmapSource {
+    page: usize,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl MmapSource {
+    /// Mappings of the system's page size.
+    pub(crate) fn system() -> Self {
+        MmapSource {
+            page: page_size().expect("the system page size"),
+        }
+    }
+}
+
+/// Unmaps `bytes` at `ptr`, ending the instance when the system refuses.
+///
+/// SAFETY: `ptr..ptr + bytes` is mapped and not used afterwards.
+unsafe fn unmap_or_end(ptr: *mut u8, bytes: usize) {
+    if unsafe { munmap(ptr.cast(), bytes) } != 0 {
+        crate::fatal::unmap_failed(bytes);
+    }
+}
+
+impl crate::carrier::PageSource for MmapSource {
+    fn page(&self) -> usize {
+        self.page
+    }
+
+    fn map(&self, bytes: usize, align: usize) -> *mut u8 {
+        let Some(span) = bytes.checked_add(align - self.page) else {
+            return core::ptr::null_mut();
+        };
+        // SAFETY: an anonymous private mapping; the parts outside the aligned range are
+        // unmapped right away.
+        unsafe {
+            let p = mmap(
+                core::ptr::null_mut(),
+                span,
+                PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANON,
+                -1,
+                0,
+            );
+            if p == MAP_FAILED {
+                return core::ptr::null_mut();
+            }
+            let p = p.cast::<u8>();
+            let head = (p as usize).next_multiple_of(align) - p as usize;
+            if head > 0 {
+                unmap_or_end(p, head);
+            }
+            let tail = span - head - bytes;
+            if tail > 0 {
+                unmap_or_end(p.add(head + bytes), tail);
+            }
+            let p = p.add(head);
+            #[cfg(target_os = "linux")]
+            libc::madvise(p.cast(), bytes, MADV_NOHUGEPAGE);
+            p
+        }
+    }
+
+    unsafe fn unmap(&self, ptr: *mut u8, bytes: usize, _align: usize) {
+        // SAFETY: `ptr..ptr + bytes` is a mapping `map` made (caller contract).
+        unsafe { unmap_or_end(ptr, bytes) };
+    }
+}

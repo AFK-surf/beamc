@@ -262,6 +262,20 @@ pub(crate) fn min_heap_floor(words: usize) -> Option<usize> {
     Some(words)
 }
 
+/// The budget after a collection measured `live` binary words under budget `limit`: grow
+/// to 1.5 × `live` above three quarters, halve below a quarter, keep otherwise (OTP
+/// `do_next_vheap_size`, with this runtime's growth factor), never below `min`.
+fn next_vheap_limit(live: usize, limit: usize, min: usize) -> usize {
+    if live < limit / 4 {
+        (limit / 2).max(min)
+    } else if live > limit - limit / 4 {
+        // Keep headroom above the surviving binaries to amortize collections.
+        live.saturating_add(live / 2).max(min)
+    } else {
+        limit
+    }
+}
+
 /// Default `min_heap_size` (words), as in OTP.
 pub const MIN_HEAP_SIZE: usize = 233;
 pub(crate) const MIN_BIN_VHEAP_SIZE: usize = 46_422;
@@ -310,8 +324,16 @@ pub struct ProcHeap {
     /// Refc-binary / resource objects owned by the heap (young, old or attached fragments).
     pub mso: Vec<*mut u64>,
     pub(crate) min_bin_vheap_size: usize,
+    /// Binary words of the young generation: charged as binaries are created or received,
+    /// reset to what a collection found live in the young generation (OTP `bin_vheap`).
     bin_vheap_words: usize,
+    /// The young budget (OTP `bin_vheap_sz`): over it, the process collects.
     bin_vheap_limit: usize,
+    /// The old generation's budget (OTP `bin_old_vheap_sz`). Over it, the next collection is
+    /// a major. Only a major, which sweeps the old generation, resizes it, from the binaries
+    /// it found live: promotions counted by minors were never checked for liveness, so they
+    /// cannot raise a budget (`erl_gc.c`: `bin_old_vheap_sz` changes only on fullsweep).
+    old_bin_vheap_limit: usize,
     pub minor_since_major: u32,
     pub fullsweep_after: u32,
     pub min_heap: usize,
@@ -378,6 +400,7 @@ impl ProcHeap {
             min_bin_vheap_size: MIN_BIN_VHEAP_SIZE,
             bin_vheap_words: 0,
             bin_vheap_limit: MIN_BIN_VHEAP_SIZE,
+            old_bin_vheap_limit: MIN_BIN_VHEAP_SIZE,
             minor_since_major: 0,
             fullsweep_after: 65535,
             min_heap,
@@ -395,11 +418,9 @@ impl ProcHeap {
 
     pub(crate) fn set_binary_heap_floor(&mut self, min: usize) -> usize {
         let old = std::mem::replace(&mut self.min_bin_vheap_size, min);
-        self.bin_vheap_limit = if self.bin_vheap_limit == old {
-            min
-        } else {
-            self.bin_vheap_limit.max(min)
-        };
+        let floor = |limit: usize| if limit == old { min } else { limit.max(min) };
+        self.bin_vheap_limit = floor(self.bin_vheap_limit);
+        self.old_bin_vheap_limit = floor(self.old_bin_vheap_limit);
         old
     }
 
@@ -408,25 +429,35 @@ impl ProcHeap {
         self.bin_vheap_words = self.bin_vheap_words.saturating_add(words);
     }
 
+    /// Binary words of both generations.
     pub(crate) fn binary_words(&self) -> usize {
-        self.bin_vheap_words
+        self.bin_vheap_words.saturating_add(self.old_bin_vheap_words)
     }
 
+    /// A collection is due: the young binaries are over their budget, or the old ones over
+    /// theirs (OTP: either overflow forces a GC).
     pub(crate) fn binary_gc_due(&self) -> bool {
-        self.bin_vheap_words > self.bin_vheap_limit
+        self.bin_vheap_words > self.bin_vheap_limit || self.old_binary_full()
     }
 
-    pub(crate) fn resize_binary_heap(&mut self, live: usize) {
-        self.bin_vheap_words = live;
-        let limit = self.bin_vheap_limit;
-        self.bin_vheap_limit = if live < limit / 4 {
-            (limit / 2).max(self.min_bin_vheap_size)
-        } else if live > limit - limit / 4 {
-            // Keep headroom above the surviving binaries to amortize collections.
-            live.saturating_add(live / 2).max(self.min_bin_vheap_size)
-        } else {
-            limit
-        };
+    /// The old generation's binaries are over their budget: the next collection must sweep
+    /// the old generation (OTP `erl_gc.c`: a minor only while `bin_old_vheap_sz >
+    /// bin_old_vheap`).
+    pub(crate) fn old_binary_full(&self) -> bool {
+        self.old_bin_vheap_words > self.old_bin_vheap_limit
+    }
+
+    /// After a collection: `young_live` binary words were found live in the young
+    /// generation. A major (`swept_old`) also measured the old generation, so only then is
+    /// the old budget resized, from that measurement (`young_live`: a major leaves every
+    /// survivor's binary in the young set).
+    pub(crate) fn resize_binary_heap(&mut self, young_live: usize, swept_old: bool) {
+        self.bin_vheap_words = young_live;
+        self.bin_vheap_limit = next_vheap_limit(young_live, self.bin_vheap_limit, self.min_bin_vheap_size);
+        if swept_old {
+            self.old_bin_vheap_limit =
+                next_vheap_limit(young_live, self.old_bin_vheap_limit, self.min_bin_vheap_size);
+        }
     }
     /// Releases every off-heap reference (process exit). Memory blocks are freed on drop.
     pub fn release_all(&mut self) {

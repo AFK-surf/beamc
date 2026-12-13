@@ -439,6 +439,13 @@ def instrExt (ctx : ExtCtx) (f : ssa.SsaFunction) (base : Nat) (entry : List ssa
         -- Same branch as `LiftSsaExt.instr` until L1 merges the two row types.
         | .NifStart, [], none =>
           if dsts.val.isEmpty then some (.prim ⟨.discard, [.constant .nil], [], none⟩) else none
+        -- `loaded = NifStart [M, F, A]` of a `-nifs` stub (`lift.rs` `lift_nif_start`): the
+        -- loaded NIF's call on the stub's arguments (the entry parameters, which the lifter's
+        -- `x_args` reads at the stub's first instruction), or `false` into `loaded`.
+        | .NifStart, [modId, funId, arityId], none => do
+          let boxed ← boolRep f dsts.val
+          return .ext (.nifStart (operand entry modId) (operand entry funId) (operand entry arityId)
+            (entry.map (operand entry)) writes boxed)
         -- A Boolean test, in the representation of its destination.
         | .HasMapFields, _, _ | .BsMatchString _ _, _, _ | .BsEqual _ _, _, _
         | .TypeTest .Integer, _, _ | .TypeTest .Number, _, _ | .TypeTest .Pid, _, _

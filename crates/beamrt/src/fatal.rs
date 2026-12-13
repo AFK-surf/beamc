@@ -90,6 +90,25 @@ pub fn out_of_memory(bytes: usize) -> ! {
     core::arch::wasm32::unreachable()
 }
 
+/// Ends the runtime instance: the system would not unmap `bytes` the runtime mapped (Linux
+/// `ENOMEM` when the unmap splits a mapping past `vm.max_map_count`). The memory would stay
+/// mapped for good, so, like [`out_of_memory`], it is a resource the runtime could not get: the
+/// same exit, with its own line. Allocates nothing (the global allocator calls it).
+#[cfg(not(target_arch = "wasm32"))]
+#[cold]
+#[inline(never)]
+pub fn unmap_failed(bytes: usize) -> ! {
+    if enter() {
+        let mut line = Line::new();
+        line.push(b"beamrt: fatal: out of memory: cannot unmap ");
+        line.push_decimal(bytes as u64);
+        line.push(b" bytes\n");
+        report(line.as_bytes());
+    }
+    // SAFETY: `_exit` ends the process at once; nothing runs after it.
+    unsafe { libc::_exit(EXIT_OUT_OF_MEMORY) }
+}
+
 /// Ends the runtime instance: the system mapped a process stack whose first usable address,
 /// `lo`, is below `asm_ctx::MIN_STACK_LO`, where compiled code's stack check could wrap. Like
 /// [`out_of_memory`], it is a resource the runtime could not get, not a runtime bug: the same

@@ -387,6 +387,13 @@ private theorem ext_terminal (runtime : Runtime World) (p : Program) (s : State 
     · trivial
   | recvWaitForever resume =>
     exact execWait_terminal _ _ _ _ _
+  | nifStart modOp funOp arityOp args writes boxed =>
+    simp only [execExt, execNifStart]
+    repeat' split
+    all_goals first
+      | trivial
+      | rfl
+      | (rw [nifCall_eq_execTerm runtime p]; exact term_terminal _ _ _ _)
   | landing kind writes =>
     simp only [execExt]
     repeat first | rfl | trivial | split

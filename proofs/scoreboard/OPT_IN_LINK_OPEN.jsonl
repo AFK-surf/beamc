@@ -3,4 +3,4 @@
 # of the matching source-side group is in brackets (SCOPE-FRAGMENT counts the source side apart).
 #kind list keyed
 ["RecvTimeout", "RecvTimeout (lift.rs:2992) [F-A F6]"]
-["NifStart", "NifStart query [M,F,A]: needs a runtime oracle (Front C) (lift.rs:2625); the old marker [] is in programExt (#1007)"]
+["NifStart", "NifStart query [M,F,A]: programExt row ExtBlock.nifStart (oracle Runtime.nifLoaded, Front C NifStart PR); open until C3 links the row (instrExt_nifStart_query) into the lifted-program simulation (lift.rs:2622 lift_nif_start); the old marker [] is in programExt (#1007)"]
