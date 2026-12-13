@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 66 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 67 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -145,6 +145,7 @@ pub fn why_text(why: u16) -> &'static str {
         64 => "parameters",
         65 => "csr mask",
         66 => "register class",
+        67 => "entry params",
         _ => "unknown",
     }
 }
@@ -586,6 +587,20 @@ fn ty_of(f: &SsaFunction, id: ValId) -> Option<ValType> {
     } else {
         None
     }
+}
+
+/// Every parameter of the entry block is a `Term` (reason 67); `f` has a block.
+fn entry_params_term(f: &SsaFunction) -> bool {
+    let entry = &f.blocks[0].params;
+    let mut ok = true;
+    let mut j = 0;
+    while ok && j < entry.len() {
+        if !matches!(ty_of(f, entry[j]), Some(ValType::Term)) {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
 }
 
 fn contains_val(vs: &[ValId], v: u32) -> bool {
@@ -1595,6 +1610,11 @@ pub fn check_func_cert(
     // The Mach function takes the entry block's parameters, all in argument registers.
     if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
         return Err(CertReject { why: 64, row: 0 });
+    }
+    // The boot enters with tagged terms in the argument registers: every entry parameter is a
+    // `Term` (`MachBoot`'s lanes).
+    if !entry_params_term(f) {
+        return Err(CertReject { why: 67, row: 0 });
     }
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
