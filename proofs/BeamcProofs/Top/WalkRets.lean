@@ -398,4 +398,183 @@ theorem absorb_ok {c : encode.verify.WalkChunk} {cw : encode.verify.Walk}
   · have := Result.ok_injective h
     simp at this
 
+theorem finish_loop1_true (n : Std.Usize) (seen : alloc.vec.Vec Bool) :
+    ∀ m (ok1 : Bool) (fi : Std.Usize),
+      n.val - fi.val = m → encode.verify.finish_walk_sites_loop1 n seen ok1 fi = ok true →
+      ok1 = true := by
+  intro m
+  induction m with
+  | zero =>
+    intro ok1 fi hm h
+    have hge : ¬ (fi < n) := by intro hc; have : fi.val < n.val := hc; omega
+    unfold encode.verify.finish_walk_sites_loop1 at h
+    rw [loop] at h
+    obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [encode.verify.finish_walk_sites_loop1.body, hge, ite_false] at hb
+    cases Result.ok_injective hb
+    dsimp only at h
+    exact Result.ok_injective h
+  | succ m ih =>
+    intro ok1 fi hm h
+    have hlt : fi < n := by show fi.val < n.val; omega
+    unfold encode.verify.finish_walk_sites_loop1 at h
+    rw [loop] at h
+    obtain ⟨stp, hstp, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [encode.verify.finish_walk_sites_loop1.body, hlt, ite_true] at hstp
+    obtain ⟨bb, _, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    obtain ⟨fi1, hfi1, hstp⟩ := (bind_eq_ok _ _ _).mp hstp
+    cases Result.ok_injective hstp
+    dsimp only at h
+    have vfi1 := uadd_val hfi1
+    have := ih _ fi1 (by simp at vfi1; omega) (by unfold encode.verify.finish_walk_sites_loop1; exact h)
+    simp only [Bool.and_eq_true] at this
+    exact this.1
+
+/-- The chunk loop of `finish_walk_sites` over one chunk, ending with `ok`: the chunk was absorbed
+(`absorb_ok`). -/
+theorem finish_loop0_one {mout : encode.verify.WalkOut} {sbs : alloc.vec.Vec Std.Usize}
+    {sp : alloc.vec.Vec Std.U32} {seen : alloc.vec.Vec Bool} {mout1 : encode.verify.WalkOut}
+    {entries : encode.verify.Entries} {chunks : alloc.vec.Vec encode.verify.WalkChunk}
+    {c : encode.verify.WalkChunk} (hc : chunks.val = [c]) {r}
+    (h : encode.verify.finish_walk_sites_loop0 mout sbs sp seen none mout1 entries true chunks
+      0#usize = ok r)
+    (hok : r.2.2.2.2.2 = true) :
+    ∃ b hb : Std.Usize, sbs.val[c.lo.val]? = some b ∧ sbs.val[c.hi.val]? = some hb ∧
+      c.sp.val.length + b.val = hb.val ∧
+      ∀ j, j < c.sp.val.length → r.1.val[b.val + j]? = c.sp.val[j]? := by
+  have hlt : (0#usize : Std.Usize) < alloc.vec.Vec.len chunks := by
+    show (0 : Nat) < chunks.val.length; rw [hc]; simp
+  unfold encode.verify.finish_walk_sites_loop0 at h
+  rw [loop] at h
+  obtain ⟨stp, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [encode.verify.finish_walk_sites_loop0.body, hlt, ite_true, lift, bind_ok] at hb
+  obtain ⟨⟨wc, back⟩, hwc, hb⟩ := (bind_eq_ok _ _ _).mp hb
+  obtain ⟨_, hwcv, rfl⟩ := Sim.VerifyStepAddr.vidx_mut_ok hwc
+  obtain ⟨w0, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+  try dsimp only [core.mem.replace] at hb
+  obtain ⟨⟨wc1, back1⟩, hwc1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+  obtain ⟨_, hwc1e, rfl⟩ := Sim.VerifyStepAddr.vidx_mut_ok hwc1
+  try dsimp only [core.mem.replace] at hb
+  obtain ⟨wc2, hwc2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+  obtain ⟨_, hwc2e⟩ := vidx_ok _ _ _ hwc2
+  obtain ⟨⟨⟨m, o⟩, s3, s4, entries1⟩, habs, hb⟩ := (bind_eq_ok _ _ _).mp hb
+  obtain ⟨mout2, _, hb⟩ := (bind_eq_ok _ _ _).mp hb
+  obtain ⟨ci1, hci1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+  cases Result.ok_injective hb
+  dsimp only at h
+  have vci := uadd_val hci1
+  have hge : ¬ (ci1 < alloc.vec.Vec.len (alloc.vec.Vec.set (alloc.vec.Vec.set chunks 0#usize
+      { wc with w := w0 }) 0#usize { wc1 with o := mout })) := by
+    intro hcc
+    have : ci1.val < (alloc.vec.Vec.set (alloc.vec.Vec.set chunks 0#usize { wc with w := w0 })
+        0#usize { wc1 with o := mout }).val.length := hcc
+    rw [Sim.VerifyStepAddr.vset_len, Sim.VerifyStepAddr.vset_len, hc] at this
+    simp at vci this; omega
+  rw [loop] at h
+  obtain ⟨stp2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [encode.verify.finish_walk_sites_loop0.body, hge, ite_false] at hb2
+  cases Result.ok_injective hb2
+  dsimp only at h
+  cases Result.ok_injective h
+  simp only at hok
+  subst hok
+  have hwc2c : wc2.lo = c.lo ∧ wc2.hi = c.hi ∧ wc2.sp = c.sp := by
+    subst hwcv
+    simp [hwc2e, hwc1e, alloc.vec.Vec.set_val_eq, hc]
+  obtain ⟨b, hb', hlo, hhi, hlen, copy⟩ := absorb_ok habs
+  rw [hwc2c.1] at hlo; rw [hwc2c.2.1] at hhi; rw [hwc2c.2.2] at hlen copy
+  refine ⟨b, hb', by simpa [alloc.vec.Vec.deref] using hlo, by simpa [alloc.vec.Vec.deref] using hhi,
+    hlen, fun j hj => ?_⟩
+  exact copy j hj
+
+theorem spBase_le (prog : mach.PhysMachProgram) :
+    ∀ d g, g + d ≤ prog.functions.val.length → spBase prog g ≤ spBase prog (g + d) := by
+  intro d
+  induction d with
+  | zero => intro g _; simp
+  | succ d ih =>
+    intro g hg
+    have := ih g (by omega)
+    rw [show g + (d + 1) = (g + d) + 1 by omega, spBase_succ prog (by omega)]
+    omega
+
+set_option maxHeartbeats 1000000 in
+/-- **`safepoint_rets` is the walk's safepoint returns** (one chunk over every function):
+safepoint `si` of function `g` returns to `c.sp[spBase g + si]`. -/
+theorem retsRow_of_finish {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {chunks : alloc.vec.Vec encode.verify.WalkChunk}
+    {c : encode.verify.WalkChunk} {t}
+    (h : encode.verify.finish_walk_sites prog out wit chunks = ok (.Ok t))
+    (hc : chunks.val = [c]) (hlo : c.lo.val = 0) (hhi : c.hi.val = prog.functions.val.length) :
+    ∀ g (f : mach.PhysMachFunction), prog.functions.val[g]? = some f →
+      ∀ si, si < f.safepoints.val.length →
+        retOf (retsRow t.2.2.2.2 g) si = (c.sp.val[spBase prog g + si]?).map (·.val) := by
+  unfold encode.verify.finish_walk_sites at h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨lbs, sbs⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨mout, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hl0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sp1, seen1, master, mout1, entries, ok1⟩ := r0
+  try dsimp only at h
+  obtain ⟨ok2, hok2, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases master with
+  | none => verr_absurd
+  | some m =>
+  try dsimp only at h
+  split at h
+  rotate_left
+  · verr_absurd
+  rename_i hok2t
+  have hok1 : ok1 = true :=
+    finish_loop1_true _ _ _ ok1 0#usize rfl (by rw [hok2t] at hok2; exact hok2)
+  obtain ⟨b, hb, hblo, hbhi, hlen, copy⟩ := finish_loop0_one hc hl0 hok1
+  have hsbs := walk_bases_of_val hwb
+  have sbs_at : ∀ g, g ≤ prog.functions.val.length → ∀ x : Std.Usize, sbs.val[g]? = some x →
+      x.val = spBase prog g := by
+    intro g hg x hx
+    have e := congrArg (fun l => l[g]?) hsbs
+    simp only [List.getElem?_map, hx, List.getElem?_range (by omega : g < prog.functions.val.length + 1)] at e
+    simpa using e
+  have hb0 : b.val = 0 := by
+    have := sbs_at 0 (Nat.zero_le _) b (by rw [← hlo]; exact hblo)
+    simpa [spBase] using this
+  have hbn : hb.val = spBase prog prog.functions.val.length :=
+    sbs_at prog.functions.val.length (Nat.le_refl _) hb (by rw [← hhi]; exact hbhi)
+  chk u0
+  chk u1
+  chk u2
+  chk2 val m1
+  chk u4
+  chk u5
+  chk u6
+  chk val1
+  chk val2
+  obtain ⟨r9, h9, h⟩ := (bind_eq_ok _ _ _).mp h
+  rcases r9 with val3 | e9
+  rotate_left
+  · branch_err' e9
+  branch_ok val3
+  have h := Result.ok_injective h
+  simp only [core.result.Result.Ok.injEq] at h
+  subst h
+  intro g f hf si hsi
+  have hg : g < prog.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+  obtain ⟨b', hb', e⟩ := safepoint_rows_val h9 g f hf si hsi
+  have hb'v : b'.val = spBase prog g := sbs_at g (by omega) b' (by simpa [alloc.vec.Vec.deref] using hb')
+  have hfg : prog.functions.val[g] = f := by
+    rw [List.getElem?_eq_getElem hg] at hf; simpa using hf
+  have hin : spBase prog g + si < c.sp.val.length := by
+    have h1 := spBase_succ prog hg
+    have h2 := spBase_le prog (prog.functions.val.length - (g + 1)) (g + 1) (by omega)
+    rw [show g + 1 + (prog.functions.val.length - (g + 1)) = prog.functions.val.length by omega] at h2
+    rw [hfg] at h1
+    omega
+  rw [e, hb'v]
+  have := copy (spBase prog g + si) hin
+  rw [hb0, Nat.zero_add] at this
+  simpa [alloc.vec.Vec.deref] using congrArg (Option.map (·.val)) this
+
 end BeamcProofs.Top.WalkRets
