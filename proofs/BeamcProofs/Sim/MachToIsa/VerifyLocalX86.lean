@@ -140,7 +140,7 @@ theorem sbf_rows {sa : Slice (Std.U32 × Std.U32 × Std.U32)}
     {steps : Slice (alloc.vec.Vec encode.verify.Step)}
     {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)}
     (h : encode.verify.steps_by_function sa steps = ok (.Ok addrs)) :
-    ∀ i, (hi : i < steps.val.length) →
+    addrs.val.length = steps.val.length ∧ ∀ i, (hi : i < steps.val.length) →
       ∃ r : alloc.vec.Vec Std.U32, addrs.val[i]? = some r ∧
         r.val.length = (steps.val[i]).val.length := by
   unfold encode.verify.steps_by_function at h
@@ -165,11 +165,25 @@ theorem sbf_rows {sa : Slice (Std.U32 × Std.U32 × Std.U32)}
   · obtain ⟨v, hsr, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
     unfold encode.verify.split_rows at hsr
-    obtain ⟨-, hrows⟩ := sr_outer_len _ steps _ _ 0#usize 0#usize rfl
+    obtain ⟨hlen, hrows⟩ := sr_outer_len _ steps _ _ 0#usize 0#usize rfl
       (by simp [alloc.vec.Vec.with_capacity]) (by simp) hsr
-    intro i hi
-    exact hrows i (by simp) hi
+    exact ⟨hlen, fun i hi => hrows i (by simp) hi⟩
   · verr_absurd
+
+open VerifyStepAddr in
+/-- The validator's `step_addrs` has exactly one row per witness row. -/
+theorem layout_addrs_len {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets))) :
+    addrs.val.length = wit.steps.val.length := by
+  unfold encode.verify.verify_encoded_layout at h
+  obtain ⟨all, _, ⟨val, chunks, t, hwc, hch, hfin, hp⟩, _⟩ :=
+    layout_loop_ok prog out wit _ 0#usize _ rfl (by simp [alloc.vec.Vec.with_capacity]) h
+  obtain ⟨sa, -, hsbf⟩ := finish_sbf (fun _ => True) (by intros; trivial) hfin
+  have haddr : t.2.2.2.1 = addrs := by
+    simp only [Prod.mk.injEq] at hp; exact hp.2.1.symm
+  rw [haddr] at hsbf
+  simpa [alloc.vec.Vec.deref] using (sbf_rows hsbf).1
 
 open VerifyStepAddr in
 /-- The validator's `step_addrs` has one row per function, as long as its steps. -/
@@ -187,7 +201,7 @@ theorem layout_rows {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     simp only [Prod.mk.injEq] at hp; exact hp.2.1.symm
   rw [haddr] at hsbf
   intro i hi
-  obtain ⟨r, h1, h2⟩ := sbf_rows hsbf i (by simpa [alloc.vec.Vec.deref] using hi)
+  obtain ⟨r, h1, h2⟩ := (sbf_rows hsbf).2 i (by simpa [alloc.vec.Vec.deref] using hi)
   exact ⟨r, h1, by simpa [alloc.vec.Vec.deref] using h2⟩
 
 /-- **The op address function is the cursor** (x86-64, narrow build): `encAddr out addrs fi k`

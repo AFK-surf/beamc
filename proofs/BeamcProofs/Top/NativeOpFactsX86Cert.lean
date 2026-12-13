@@ -33,7 +33,7 @@ open BeamcProofs.Top (encAddr fnMask x86OpsStateMask X86SiteAt SiteOp X86EnvOk x
 /-- The symbol `thunk_symbol` names for id `g` (empty when it names none). -/
 def symOfId (g : Std.U32) : String :=
   match abi_names.native_thunk.thunk_symbol g with
-  | ok (some S) => S
+  | .ok (some S) => S
   | _ => ""
 
 /-- The reserved id of a native thunk (`NativeThunk::FIRST_FUNC_ID + index`, the `@native` group). -/
@@ -49,15 +49,15 @@ thunk's, the grow thunk's, each as `thunk_symbol` names its id. -/
 def x86CalleeSym : Callee → String
   | .rt s =>
     match abi_names.native_thunk.NativeThunk.from_rt s with
-    | ok nt =>
+    | .ok nt =>
       match abi_names.native_thunk.NativeThunk.func_id nt with
-      | ok g => symOfId g
+      | .ok g => symOfId g
       | _ => ""
     | _ => ""
   | .thunk k => symOfId (thunkIdOf k)
   | .grow =>
     match abi_names.native_thunk.NativeThunk.func_id .GrowStack with
-    | ok g => symOfId g
+    | .ok g => symOfId g
     | _ => ""
 
 theorem symOfId_eq {g : Std.U32} {S : String}
@@ -102,5 +102,58 @@ theorem funcAddr_encAddr {prog : mach.PhysMachProgram} {out : encode.CompiledPro
     VerifyLocalX86.encAddr out addrs fi.val 0
   rw [h0, hcf]
   rfl
+
+/-- `walk_chunk` checks one compiled function per function. -/
+theorem walk_chunk_funcs_len {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {pre : Slice encode.verify.PreparedFunc} {lo hi : Std.Usize}
+    {val : encode.verify.WalkChunk}
+    (h : encode.verify.walk_chunk prog out wit pre lo hi = ok (.Ok val)) :
+    out.funcs.val.length = prog.functions.val.length := by
+  unfold encode.verify.walk_chunk at h
+  obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  vsplit
+  vsplit
+  rename_i h1
+  simp at h1; exact h1
+
+/-- When `verify_encoded_layout` accepts, `out` has one compiled function per function. -/
+theorem layout_funcs_len {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets))) :
+    out.funcs.val.length = prog.functions.val.length := by
+  unfold encode.verify.verify_encoded_layout at h
+  obtain ⟨all, _, ⟨val, chunks, t, hwc, -, -, -⟩, _⟩ :=
+    VerifyStepAddr.layout_loop_ok prog out wit _ 0#usize _ rfl (by simp [alloc.vec.Vec.with_capacity]) h
+  exact walk_chunk_funcs_len hwc
+
+/-- When `verify_encoded_layout` accepts, the witness has one step row per function. -/
+theorem layout_steps_len {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets))) :
+    wit.steps.val.length = prog.functions.val.length := by
+  unfold encode.verify.verify_encoded_layout at h
+  obtain ⟨all, _, ⟨val, chunks, t, hwc, -, -, -⟩, _⟩ :=
+    VerifyStepAddr.layout_loop_ok prog out wit _ 0#usize _ rfl (by simp [alloc.vec.Vec.with_capacity]) h
+  exact VerifyLocalX86.walk_chunk_steps_len hwc
+
+/-- `x86FuncAddr g` is op 0's address for every `g` (past the functions both are `0`). -/
+theorem funcAddr_encAddr_all {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)))
+    (hw : VerifyLocalX86.NarrowWit prog w) (g : Nat) :
+    x86FuncAddr out g = encAddr out addrs g 0 := by
+  by_cases hg : g < prog.functions.val.length
+  · exact funcAddr_encAddr ht h hw g hg
+  · have hl := layout_funcs_len h
+    have hn : out.funcs.val[g]? = none := List.getElem?_eq_none (by omega)
+    show ((out.funcs.val[g]?).map (fun cf => cf.text_offset.val)).getD 0 =
+      VerifyLocalX86.encAddr out addrs g 0
+    have hal := VerifyLocalX86.layout_addrs_len h
+    have hsl := layout_steps_len h
+    have ha : (addrs.val.map (·.val))[g]? = none := by
+      rw [List.getElem?_eq_none]; simp; omega
+    unfold VerifyLocalX86.encAddr
+    simp [hn, ha]
 
 end BeamcProofs.Top.OpFactsX86Cert
