@@ -54,7 +54,7 @@ theorem emit_op_st {e e' : encode.x86_64.X86Emitter} {st st' : encode.x86_64.Ops
      simp only [Prod.mk.injEq] at hh
      exact hh.2.2.symm)
 
-set_option maxHeartbeats 3200000 in
+set_option maxHeartbeats 3000000 in
 /-- **`expect_x86` on an `OP` step over a plain op** (no stack shift): no field. -/
 theorem expect_x86_local {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction}
     {s : encode.verify.Step} {sites sites' : encode.native.cold_copies.Sites}

@@ -739,7 +739,7 @@ theorem prepare_some {prog : mach.PhysMachProgram} {prims : encode.prim_table.Pr
       obtain ⟨rfl, rfl, rfl⟩ := hh
       exact ⟨sites1, hr⟩
 
-set_option maxHeartbeats 3200000 in
+set_option maxHeartbeats 3000000 in
 /-- **`expect_x86` on a one-op non-label step**: its rule took the op, from an emitter holding only
 the phase padding (at most 255 bytes) and the function's saved-register mask; the expectation's
 bytes are what the rule appended. -/
