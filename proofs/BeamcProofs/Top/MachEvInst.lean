@@ -141,13 +141,11 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
   stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots (archOf target).csrs st.mach g k
   /-- The target's expansion constants (layout ids in `prims` / `syms` are by the encoder). -/
   consts : ∀ g, targetConsts target (i.prog.consts g)
-  /-- Layout, by property (V2): the return points (the op after a call) have distinct addresses
-  across the program (the collector looks a frame's row up by its return address in one
-  program-wide stack map; op addresses in general are not distinct, a `Label` has no bytes); no op
-  address is the boot return address or an x-entry (E3-In, lead ruling 12-12 10:50). -/
-  retAddrInj : ∀ g k g' k', IsCallAt i.prog g k → IsCallAt i.prog g' k' →
-    i.prog.retAddr g (k + 1) = i.prog.retAddr g' (k' + 1) → g = g' ∧ k = k'
-  retAddrBoot : ∀ g k, i.prog.retAddr g k ≠ i.prog.entryRet
+  /-- Layout, by property (V2): no return point (the op after a call) is an x-entry (E3-In, lead
+  ruling 12-12 10:50). Return addresses need not be distinct, nor differ from the boot return
+  address: `MachEv` returns through its `frames` (function, pc and SP of each activation) and ends
+  at `frames = []`, never by looking an address up, and the collector's row at a return point is a
+  function of the address (`ProgOfImage.stackRoots`). -/
   retAddrNotEntry : ∀ g k, IsCallAt i.prog g k → i.prog.funcAt (i.prog.retAddr g (k + 1)) = none
   /-- Layout (V2, for `machSim`'s `TailJmpInd` to `beamc_xret`): the runtime's `beamc_xret` stub
   is not an x-entry and not address 0 (F0's `xretNe`). -/
