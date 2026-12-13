@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 60 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 66 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -139,6 +139,12 @@ pub fn why_text(why: u16) -> &'static str {
         58 => "ops fit",
         59 => "module",
         60 => "rows fit",
+        61 => "frame depth",
+        62 => "pinned dst",
+        63 => "jump distance",
+        64 => "parameters",
+        65 => "csr mask",
+        66 => "register class",
         _ => "unknown",
     }
 }
@@ -1586,6 +1592,10 @@ pub fn check_func_cert(
         return Err(CertReject { why: 59, row: 0 });
     }
     let a = arch_of(target);
+    // The Mach function takes the entry block's parameters, all in argument registers.
+    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
+        return Err(CertReject { why: 64, row: 0 });
+    }
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
     let mut n = 0u32;
@@ -1647,6 +1657,12 @@ pub fn check_func_cert(
     if !frame_fits(fx.frame, fx.save) {
         return Err(CertReject { why: 57, row: 0 });
     }
+    // The saved-CSR mask names only the target's CSRs, and none without a frame.
+    if (fx.mf.saved_csr_mask as u32) >> (fx.a.csrs.len() as u32) != 0
+        || (fx.frame == 0 && fx.mf.saved_csr_mask != 0)
+    {
+        return Err(CertReject { why: 65, row: 0 });
+    }
     if !entry_cert(&fx) {
         return Err(CertReject { why: 56, row: 0 });
     }
@@ -1656,7 +1672,345 @@ pub fn check_func_cert(
         res = check_block(&fx, prog, b);
         b += 1;
     }
+    if res.is_ok() && !frame_depth_ok(&fx) {
+        return Err(CertReject { why: 61, row: 0 });
+    }
+    if res.is_ok() && !pinned_safe_ok(&fx) {
+        return Err(CertReject { why: 62, row: 0 });
+    }
+    if res.is_ok() && !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
+        return Err(CertReject { why: 63, row: 0 });
+    }
+    if res.is_ok() && !register_class_ok(&fx) {
+        return Err(CertReject { why: 66, row: 0 });
+    }
     res
+}
+
+// ---------------------------------------------------------------------------------------------
+// Register classes on x86-64 (`EncodedX86`, `Sim/MachToIsa/X86EmitOp.lean`): the per-op emitter
+// encodes a GPR operand in 4 bits and an XMM operand as `32 + n`, `n < 16`, without checking.
+// ---------------------------------------------------------------------------------------------
+
+/// An x86-64 GPR (`r < 16`).
+fn gpr16(r: u8) -> bool {
+    r < 16
+}
+
+/// An x86-64 XMM register (`X86Fpr`: `32 <= r < 48`).
+fn xmm(r: u8) -> bool {
+    r >= 32 && r < 48
+}
+
+/// `X86Tracked`: a GPR or an XMM register.
+fn tracked(r: u8) -> bool {
+    gpr16(r) || xmm(r)
+}
+
+/// `MachIntCond`: an integer condition (not a `FloatCmp` parity condition).
+fn int_cond(c: &Cond) -> bool {
+    !matches!(c, Cond::Unord | Cond::Ord)
+}
+
+/// `floatCommutes`.
+fn float_commutes(op: &crate::mach::FloatBin) -> bool {
+    matches!(op, crate::mach::FloatBin::Add | crate::mach::FloatBin::Mul)
+}
+
+/// The register classes of one op: `EncodedX86` on the data ops (`EffectOp`), and
+/// `EncodedPatchedX86`'s GPR for `LeaSym`'s and `PrimDesc`'s destinations; other ops carry no
+/// register class here.
+fn op_class_ok(op: &MachOp) -> bool {
+    match op {
+        MachOp::MovRR { dst, src } => tracked(*dst) && tracked(*src),
+        MachOp::AluRR { dst, src, .. } => gpr16(*dst) && gpr16(*src),
+        MachOp::CmpRR { a, b } => gpr16(*a) && gpr16(*b),
+        MachOp::MulOvf { dst, src } => gpr16(*dst) && gpr16(*src),
+        MachOp::MovRI { dst, .. } => gpr16(*dst),
+        MachOp::AluRI { dst, .. } => gpr16(*dst),
+        MachOp::CmpRI { a, .. } => gpr16(*a),
+        MachOp::Shift { dst, .. } => gpr16(*dst),
+        MachOp::Bswap { dst, .. } => gpr16(*dst),
+        MachOp::RorRI { dst, .. } => gpr16(*dst),
+        MachOp::Load { dst, base, .. } => tracked(*dst) && gpr16(*base),
+        MachOp::Store { src, base, .. } => tracked(*src) && gpr16(*base),
+        MachOp::Lea { dst, base, .. } => gpr16(*dst) && gpr16(*base),
+        MachOp::FloatBin { op, dst, lhs, rhs } => {
+            xmm(*dst) && xmm(*lhs) && xmm(*rhs) && (*dst == *lhs || *dst != *rhs || float_commutes(op))
+        }
+        MachOp::FloatSqrt { dst, src } => xmm(*dst) && xmm(*src),
+        MachOp::IntToFloat { dst, src } => xmm(*dst) && gpr16(*src),
+        MachOp::FloatToInt { dst, src } => gpr16(*dst) && xmm(*src),
+        MachOp::SetCC { cond, dst } => gpr16(*dst) && int_cond(cond),
+        MachOp::LoadIdx { dst, base, index, .. } => {
+            gpr16(*dst) && gpr16(*base) && gpr16(*index) && *index != 4
+        }
+        MachOp::FloatCmp { a, b } => xmm(*a) && xmm(*b),
+        MachOp::LeaSym { dst, .. } => gpr16(*dst),
+        MachOp::PrimDesc { dst, .. } => gpr16(*dst),
+        _ => true,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Register classes on AArch64 (`EncodedA64`, `Sim/MachToIsa/A64EmitOp.lean`): the instruction
+// constructors keep the low 5 bits of a register number (`encode::aarch64::r`), FP registers are
+// `32 + n`, and 16 / 17 (IP0 / IP1) are the emitter's scratch registers.
+// ---------------------------------------------------------------------------------------------
+
+/// `A64Reg`: a general register the emitter does not use as scratch (`r < 31`, not 16 or 17).
+fn a64_reg(r: u8) -> bool {
+    r < 31 && r != 16 && r != 17
+}
+
+/// `A64Base`: an `A64Reg` or SP (31).
+fn a64_base(r: u8) -> bool {
+    a64_reg(r) || r == 31
+}
+
+/// `A64Fpr`: an FP register (`32 <= r < 64`).
+fn a64_fpr(r: u8) -> bool {
+    r >= 32 && r < 64
+}
+
+/// `A64Tracked`: an `A64Reg` or an FP register.
+fn a64_tracked(r: u8) -> bool {
+    a64_reg(r) || a64_fpr(r)
+}
+
+/// The register classes of one op on AArch64: `EncodedA64` on the data ops (`EffectOp`), and
+/// `EncodedPatchedA64`'s `A64Reg` for `LeaSym`'s and `PrimDesc`'s destinations (`adrp`/`add` and
+/// `movz`/`movk` keep the low 5 bits); other ops carry no register class here.
+fn op_class_ok_a64(op: &MachOp) -> bool {
+    match op {
+        MachOp::MovRR { dst, src } => a64_tracked(*dst) && a64_tracked(*src),
+        MachOp::MovRI { dst, .. } => a64_reg(*dst),
+        MachOp::Load { dst, base, .. } => a64_tracked(*dst) && a64_base(*base),
+        MachOp::Store { src, base, .. } => a64_tracked(*src) && a64_base(*base),
+        MachOp::Lea { dst, base, .. } => a64_base(*dst) && a64_base(*base),
+        MachOp::AluRR { dst, src, .. } => a64_reg(*dst) && a64_reg(*src),
+        MachOp::MulOvf { dst, src } => a64_reg(*dst) && a64_reg(*src),
+        MachOp::AluRI { dst, .. } => a64_reg(*dst),
+        MachOp::Shift { dst, .. } => a64_reg(*dst),
+        MachOp::Bswap { dst, .. } => a64_reg(*dst),
+        MachOp::RorRI { dst, .. } => a64_reg(*dst),
+        MachOp::CmpRR { a, b } => a64_reg(*a) && a64_reg(*b),
+        MachOp::CmpRI { a, .. } => a64_reg(*a),
+        MachOp::FloatBin { dst, lhs, rhs, .. } => a64_fpr(*dst) && a64_fpr(*lhs) && a64_fpr(*rhs),
+        MachOp::FloatSqrt { dst, src } => a64_fpr(*dst) && a64_fpr(*src),
+        MachOp::IntToFloat { dst, src } => a64_fpr(*dst) && a64_reg(*src),
+        MachOp::FloatToInt { dst, src } => a64_reg(*dst) && a64_fpr(*src),
+        MachOp::SetCC { cond, dst } => a64_reg(*dst) && int_cond(cond),
+        MachOp::LoadIdx { dst, base, index, .. } => {
+            a64_reg(*dst) && a64_base(*base) && a64_reg(*index)
+        }
+        MachOp::FloatCmp { a, b } => a64_fpr(*a) && a64_fpr(*b),
+        MachOp::LeaSym { dst, .. } => a64_reg(*dst),
+        MachOp::PrimDesc { dst, .. } => a64_reg(*dst),
+        _ => true,
+    }
+}
+
+/// Every op's register classes: AArch64's when the target has a link register (`lr`), else
+/// x86-64's.
+fn register_class_ok(fx: &Fx) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let here = if fx.a.lr {
+            op_class_ok_a64(&fx.mf.ops[k])
+        } else {
+            op_class_ok(&fx.mf.ops[k])
+        };
+        if !here {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// The register a local op (`MachStep`) writes, from its operands (`NO_REG`: none). `DivRem`
+/// and `FloatNeg` also write registers of the target's configuration (`divCfg`, the `FloatNeg`
+/// scratch), not of the op: `pinned_safe_ok` refuses them.
+fn local_dst(op: &MachOp) -> u8 {
+    match op {
+        MachOp::MovRR { dst, .. }
+        | MachOp::MovRI { dst, .. }
+        | MachOp::Load { dst, .. }
+        | MachOp::Lea { dst, .. }
+        | MachOp::AluRR { dst, .. }
+        | MachOp::AluRI { dst, .. }
+        | MachOp::MulOvf { dst, .. }
+        | MachOp::Shift { dst, .. }
+        | MachOp::SetCC { dst, .. }
+        | MachOp::LeaSym { dst, .. }
+        | MachOp::PrimDesc { dst, .. }
+        | MachOp::LoadIdx { dst, .. }
+        | MachOp::Bswap { dst, .. }
+        | MachOp::RorRI { dst, .. }
+        | MachOp::FloatBin { dst, .. }
+        | MachOp::FloatSqrt { dst, .. }
+        | MachOp::IntToFloat { dst, .. }
+        | MachOp::FloatToInt { dst, .. } => *dst,
+        _ => NO_REG,
+    }
+}
+
+/// `PINNED-SAFE`: no local op writes a pinned register (SP, `ctx`, the heap top, the
+/// return-address register: `pinned`), and none writes a configuration register.
+fn pinned_safe_ok(fx: &Fx) -> bool {
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let d = local_dst(&fx.mf.ops[k]);
+        let cfg = writes_config(&fx.mf.ops[k]);
+        if cfg || (d != NO_REG && pinned(&fx.a, d)) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// `matches!(op, Label(_))`.
+fn is_label(op: &MachOp) -> bool {
+    matches!(op, MachOp::Label(_))
+}
+
+/// `DivRem` / `FloatNeg`: they write configuration registers.
+fn writes_config(op: &MachOp) -> bool {
+    matches!(op, MachOp::DivRem { .. } | MachOp::FloatNeg { .. })
+}
+
+/// The label a `Jmp` / `Jcc` jumps to (`NONE`: another op).
+fn jump_label(op: &MachOp) -> u32 {
+    match op {
+        MachOp::Jmp { label } => *label,
+        MachOp::Jcc { label, .. } => *label,
+        _ => NONE,
+    }
+}
+
+/// Every `Jmp` / `Jcc` lands at another address than its own: a backward target `Label` at `j`
+/// has a non-`Label` op between it and the jump (`Label` is the only zero-byte op), so
+/// `nl[k] > nl[j + 1]` with `nl[i]` the non-`Label` ops before `i`.
+fn jump_distance_ok(ops: &[MachOp], label_at: &[u32]) -> bool {
+    let mut nl: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+    nl.push(0);
+    let mut k = 0;
+    let mut c = 0u32;
+    while k < ops.len() {
+        if !is_label(&ops[k]) {
+            c += 1;
+        }
+        nl.push(c);
+        k += 1;
+    }
+    let mut k = 0;
+    let mut ok = true;
+    while k < ops.len() {
+        let l = jump_label(&ops[k]);
+        if l != NONE && (l as usize) < label_at.len() {
+            let j = label_at[l as usize];
+            if j != NONE && (j as usize) < k && nl[k] <= nl[j as usize + 1] {
+                ok = false;
+            }
+        }
+        k += 1;
+    }
+    ok
+}
+
+// ---------------------------------------------------------------------------------------------
+// `FRAME-DEPTH` (`Top/NativeFrameDepth.lean`): the checker computes the frame-depth table by a
+// fixed formula (`depth`) and checks the table's local conditions at every op.
+// ---------------------------------------------------------------------------------------------
+
+/// `DepthKeeping op`: the function goes on at the next op with the same frame depth.
+fn depth_keeping(op: &MachOp) -> bool {
+    !matches!(
+        op,
+        MachOp::FrameEnter { .. }
+            | MachOp::FrameExit { .. }
+            | MachOp::Ret
+            | MachOp::Trap
+            | MachOp::Jmp { .. }
+            | MachOp::TailJmpFunc { .. }
+            | MachOp::TailJmpInd { .. }
+    )
+}
+
+/// The first `FrameEnter` (`NONE`: none).
+fn first_frame_enter(ops: &[MachOp]) -> u32 {
+    let mut k = 0;
+    let mut q = NONE;
+    while k < ops.len() {
+        if q == NONE && matches!(ops[k], MachOp::FrameEnter { .. }) {
+            q = k as u32;
+        }
+        k += 1;
+    }
+    q
+}
+
+/// The stack check's `cold_grow` label (op 3 `Jcc Ult -> cold_grow`; `NONE`: none).
+fn grow_label(fx: &Fx) -> u32 {
+    match fx.op(3) {
+        Some(MachOp::Jcc { cond: Cond::Ult, label }) => fx.label_pos(label),
+        _ => NONE,
+    }
+}
+
+/// The frame depth at op `k`: up iff the frame is nonzero, `k` is past the first `FrameEnter`
+/// (`q`), outside `cold_grow` (`kc..kc+3`), and not right after a `FrameExit`.
+fn depth(fx: &Fx, q: u32, kc: u32, k: usize) -> bool {
+    let after_exit = k > 0 && matches!(fx.op(k - 1), Some(MachOp::FrameExit { .. }));
+    let in_grow = kc != NONE && k >= kc as usize && k < kc as usize + 3;
+    fx.frame != 0 && q != NONE && k > q as usize && !in_grow && !after_exit
+}
+
+/// `a == b` (a function, so the extraction types the comparison as a `Bool`).
+fn same(a: bool, b: bool) -> bool {
+    a == b
+}
+
+/// The conditions on op `op` itself (`frame` the function's frame, `d` / `d1` the depth at it
+/// and after it).
+fn depth_here(op: &MachOp, frame: u64, d: bool, d1: bool) -> bool {
+    match op {
+        MachOp::FrameEnter { frame: f } => *f as u64 == frame && !d && d1,
+        MachOp::FrameExit { frame: f } => *f as u64 == frame && d && !d1,
+        MachOp::Ret => !d,
+        MachOp::TailJmpFunc { .. } => !d,
+        MachOp::TailJmpInd { .. } => !d,
+        MachOp::CallFunc { .. } => d,
+        MachOp::CallInd { .. } => d,
+        _ => true,
+    }
+}
+
+/// The local conditions of `FrameDepth` at every op, for `depth`; every `FrameEnter` /
+/// `FrameExit` carries the function's frame (`FrameOk`).
+fn frame_depth_ok(fx: &Fx) -> bool {
+    let q = first_frame_enter(&fx.mf.ops);
+    let kc = grow_label(fx);
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        let d = depth(fx, q, kc, k);
+        let d1 = depth(fx, q, kc, k + 1);
+        let here = depth_here(&fx.mf.ops[k], fx.frame, d, d1);
+        let keep = !depth_keeping(&fx.mf.ops[k]) || same(d1, d);
+        let l = jump_label(&fx.mf.ops[k]);
+        let j = if l == NONE { NONE } else { fx.label_pos(l) };
+        let target = j == NONE || same(depth(fx, q, kc, j as usize), d);
+        if !(here && keep && target) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// The rows of block `b`, in order; the first rejected row.
