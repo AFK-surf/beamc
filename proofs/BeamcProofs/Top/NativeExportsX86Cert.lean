@@ -45,6 +45,20 @@ theorem xentries_of_certified {mp : mach.PhysMachProgram} {out : encode.Compiled
     obtain ⟨f', hf', hfe'⟩ := hx g' hg'
     exact hinj g g' f f' hf hf' (UScalar.eq_of_val_eq (by omega))
 
+/-- **Every selected function has an x-entry** (`x86XEntryOf out g ≠ 0`): the stub at it is the one
+`x86_entry` checked (its `xe != 0` branch). -/
+theorem xentry_ne_zero_of_certified {mp : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {reds addrs rets}
+    (h : encode.verify.verify_encoded_layout_certified mp out w = ok (.Ok (reds, addrs, rets))) :
+    ∀ g, g < mp.functions.val.length → x86XEntryOf out g ≠ 0 := by
+  obtain ⟨hnz, -⟩ := BeamcProofs.EncodeVerify.Certified.verify_certified_xentries mp out w _ h
+  obtain ⟨w', hl⟩ := BeamcProofs.Top.Orch.certified_layout mp out w _ h
+  have hlen := OpFactsX86Cert.layout_funcs_len hl
+  intro g hg
+  have hg' : g < out.funcs.val.length := by omega
+  have := hnz g _ (List.getElem?_eq_getElem hg')
+  simpa [x86XEntryOf, List.getElem?_eq_getElem hg'] using this
+
 /-! ## The export table -/
 
 /-- `meta::check` accepting: its `check_exports` accepted. -/
