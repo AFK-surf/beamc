@@ -255,17 +255,17 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   have vq := uadd_val hq
   cases sym with
   | Literal n =>
-    simp only [bind_ok, ↓reduceIte] at h
+    simp only [bind_ok] at h
     obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | XRet =>
-    simp only [bind_ok, ↓reduceIte] at h
+    simp only [bind_ok] at h
     obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | XEntry g =>
     simp only [bind_ok, lift] at h
     obtain ⟨⟨out1, t⟩, ht, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i1, hi1, ht⟩ := (bind_eq_ok _ _ _).mp ht
     cases Result.ok_injective ht
-    dsimp only at h
+    try dsimp only at h
     have hg : (UScalar.cast .Usize g).val = g.val := by simp
     split at hi1
     · rename_i hlt
