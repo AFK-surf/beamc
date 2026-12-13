@@ -33,7 +33,7 @@ theorem export_id_function {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLif
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
     (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id) :
     ∃ g, g ∈ core.functions.val ∧ g.id.val = id.val ∧ g.mod_atom.val = m := by
-  obtain ⟨plan, prepared, _, functionsRun, _, _, exportsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
+  obtain ⟨plan, prepared, _, functionsRun, _, _, ⟨_, exportsRun, visibleRun⟩, _⟩ := LiftProgram.lift_program_tables real.lifts
   have planEq : plan = real.plan := by
     have h := prepared
     rw [real.prepares] at h
@@ -42,7 +42,7 @@ theorem export_id_function {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLif
     exact e.symm
   subst planEq
   obtain ⟨_, key, info, mc, _, infoAt, mcAt, mcAtom, _, _⟩ :=
-    BeamcProofs.Opt.Extracted.ProgramTables.programLink_export_source exportsRun hid
+    BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programLink_export_source_visible exportsRun visibleRun hid
   obtain ⟨lenEq, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
   have idInside : id.val < core.functions.val.length := by
     rw [lenEq]

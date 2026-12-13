@@ -193,4 +193,37 @@ theorem programExt_exports_builtin_of_shadowed {p : ssa.SsaProgram}
   rw [programExt_exports_of_none built (exportId_none_of_shadowed noShadow shadowed)]
   exact Top.linkExternal_builtin (table r (shadowed r rfl rfl rfl) notApply)
 
+/-- **`ProgramTables.programLink_export_source` through `visible_exports`.** An export the linked
+resolver selects in a program whose table is the visible part of the production rows comes from a
+production input row for the requested module, function and arity. -/
+theorem programLink_export_source_visible {p : ssa.SsaProgram} {funcs : Slice ssa.program.FuncInfo}
+    {mods : Slice ssa.program.ModCtx} {input : Slice (U64 × U32)} {names : Slice String}
+    {rows : alloc.vec.Vec Row} {m n a : Nat} {id : ssa.FuncId}
+    (built : ssa.program.export_rows funcs mods input = ok rows)
+    (visible : BeamcCore.Lift.ssa.program.visible_exports names (alloc.vec.Vec.deref rows) = ok p.exports)
+    (selected : (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink p).exportId m n a = some id) :
+    ∃ (i : Nat) (key : U64) (f : ssa.program.FuncInfo) (mc : ssa.program.ModCtx),
+      input.val[i]? = some (key, id) ∧ funcs.val[id.val]? = some f ∧
+      mods.val[f.module.val]? = some mc ∧ mc.mod_atom.val = m ∧ f.fun_atom.val = n ∧
+      (UScalar.cast .U32 (key &&& 255#u64)).val = a := by
+  obtain ⟨len, ordered⟩ := BeamcProofs.Opt.Extracted.ProgramTables.export_rows_in_order built
+  rw [BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink_exportId] at selected
+  obtain ⟨⟨moduleAtom, functionAtom, arity, fid⟩, member, selectedRow⟩ :=
+    List.exists_of_findSome?_eq_some selected
+  rw [visible_exports_filter visible] at member
+  have inRows : (moduleAtom, functionAtom, arity, fid) ∈ rows.val := (List.mem_filter.mp member).1
+  change (if moduleAtom.val = m ∧ functionAtom.val = n ∧ arity.val = a
+    then some fid else none) = some id at selectedRow
+  split at selectedRow
+  · rename_i requested
+    have equal := Option.some.inj selectedRow
+    subst fid
+    obtain ⟨i, inside, atRow⟩ := List.getElem_of_mem inRows
+    have original : i < input.val.length := len ▸ inside
+    obtain ⟨key, fid, f, mc, source, fAt, mAt, row⟩ := ordered i original
+    rw [List.getElem?_eq_getElem inside, atRow] at row
+    cases Option.some.inj row
+    exact ⟨i, key, f, mc, source, fAt, mAt, requested⟩
+  · simp at selectedRow
+
 end BeamcProofs.Sim.BeamToSsa.LiftVisibleExports

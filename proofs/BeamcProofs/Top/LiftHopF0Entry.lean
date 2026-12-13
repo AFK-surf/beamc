@@ -296,7 +296,7 @@ theorem real_export_callee {core : ssa.SsaProgram} [ProgOf core]
           (BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal.moduleLayout core m) id with
       | none => rw [hf] at found; cases found
       | some base => rw [hf] at found; cases found; rfl
-    obtain ⟨plan, prepared, _, functionsRun, _, _, exportsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
+    obtain ⟨plan, prepared, _, functionsRun, _, _, ⟨_, exportsRun, visibleRun⟩, _⟩ := LiftProgram.lift_program_tables real.lifts
     have planEq : plan = real.plan := by
       have h := prepared
       rw [real.prepares] at h
@@ -305,7 +305,7 @@ theorem real_export_callee {core : ssa.SsaProgram} [ProgOf core]
       exact e.symm
     subst planEq
     obtain ⟨_, key, info, mc, _, infoAt, mcAt, mcAtom, _, _⟩ :=
-      BeamcProofs.Opt.Extracted.ProgramTables.programLink_export_source exportsRun hid
+      BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programLink_export_source_visible exportsRun visibleRun hid
     obtain ⟨lenEq, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
     have idInside : id.val < core.functions.val.length := by
       rw [lenEq]

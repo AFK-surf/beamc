@@ -155,7 +155,7 @@ set_option maxHeartbeats 3000000 in
 theorem exportEntryF0_of (atomMap : AtomMapLinkedF0) (labels : LabelsUniqueF0) : ExportEntryF0 := by
   intro core _ real m n a spc id info unique hid infoAt sourceExport
   -- the plan's tables
-  obtain ⟨plan, prepared, planProg, functionsRun, _, _, exportsRun, _⟩ := LiftProgram.lift_program_tables real.lifts
+  obtain ⟨plan, prepared, planProg, functionsRun, _, _, ⟨_, exportsRun, visibleRun⟩, _⟩ := LiftProgram.lift_program_tables real.lifts
   have planEq : plan = real.plan := by
     have h := prepared
     rw [real.prepares] at h
@@ -165,7 +165,7 @@ theorem exportEntryF0_of (atomMap : AtomMapLinkedF0) (labels : LabelsUniqueF0) :
   subst planEq
   -- the linked export's production row, from an export `e` of module `k`
   obtain ⟨r, key, f, mcA, rowAt, fAt, mcAAt, mcAtom, fAtom, keyLow⟩ :=
-    BeamcProofs.Opt.Extracted.ProgramTables.programLink_export_source exportsRun hid
+    BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programLink_export_source_visible exportsRun visibleRun hid
   simp only [BeamcProofs.Ssa.deref_val] at rowAt fAt mcAAt
   rw [infoAt] at fAt
   obtain rfl : info = f := Option.some.inj fAt
