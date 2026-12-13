@@ -4,6 +4,7 @@ import BeamcProofs.Top.NativeDepthPinnedX86
 import BeamcProofs.Top.NativeOpFactsInstX86
 import BeamcProofs.Sim.F0.CertBridgeFits
 import BeamcProofs.Top.NativeFrameJumpX86
+import BeamcProofs.Top.NativeRedsInstX86
 
 /-!
 # `Stmt.nativeMachEv`, x86-64 half, from a certified run (owner K2)
@@ -65,20 +66,12 @@ structure X86Owed (World : Type) (obj : Image)
       X86PlainZone out.text.val out.relocs.val obj.redsSites
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
-  costsRt : ∀ f k s n,
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.CallRt s n) →
-      obj.redsSites (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k) = none
-  costsThunk : ∀ f k g n kk,
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.CallFunc g n) →
-      reservedThunk g.val = some kk →
-      obj.redsSites (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k) = none
   growZone : ∀ f k fr,
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.GrowStack fr) →
       X86PlainZone out.text.val out.relocs.val obj.redsSites
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k)
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f (k + 1) - 5) ∧
       obj.redsSites (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f (k + 1) - 5) = none
-  trapNoSite : ∀ p, X86BytesAt out.text.val p [15#u8, 11#u8] → obj.redsSites p = none
   movesEnc : MovesEnc (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
   regLt : ∀ f k r,
@@ -118,7 +111,6 @@ structure X86Owed (World : Type) (obj : Image)
           (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u
-  noSite : obj.redsSites bootRet.toNat = none
   limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
       BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
         (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
@@ -172,7 +164,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     rw [hfn] at this
     exact this
   rw [certified_certifiedMode] at hfin
-  obtain ⟨out, w, sites, steps, rets, hv, -, htext, hrelocs, hfun, hsyms, -, -, -, hsmaps, hatoms, ht⟩ :=
+  obtain ⟨out, w, sites, steps, rets, hv, -, htext, hrelocs, hfun, hsyms, hreds, -, -, hsmaps, hatoms, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin
   simp only [ite_true] at hv
   have owedAt := owed final out w sites steps rets rfl hfun hv
@@ -181,17 +173,43 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   have P := pinnedSafe_of_strict_funcs hstrict
     (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
   have o := owedAt dep D
+  have etext : (Image.ofProgram final).text = out.text.val := by
+    simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
+  have erelocs : (Image.ofProgram final).relocs = out.relocs.val := by
+    simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hrelocs]
+  -- the object's reduction-check sites are the validator's (`DriverAgrees`, `finish_checked`)
+  have hsites : obj.redsSites = Sim.VerifyRedsSites.siteCost sites := by
+    have ag := agrees
+    obtain ⟨-, -, -, -, -, -, -, -, -, hrs⟩ := ag
+    rw [hrs]; funext p
+    simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hreds, Sim.VerifyRedsSites.siteCost]
+  -- no site at the boot landing: a site has bytes inside the text, the landing is past it
+  have noSite : obj.redsSites bootRet.toNat = none := by
+    rw [hsites]
+    cases hc : Sim.VerifyRedsSites.siteCost sites bootRet.toNat with
+    | none => rfl
+    | some c =>
+      exfalso
+      obtain ⟨-, bs, hat, -, -, hdec⟩ := Sim.VerifyRedsSites.site_debit ht hv hc
+      have h1 := hat.end_le
+      have h2 := PrefixX86.decode_nonempty hdec
+      have ag := agrees
+      obtain ⟨⟨pad, hpad⟩, -⟩ := ag
+      have h3 := boots.2
+      have h4 : obj.text.length = out.text.val.length + pad.length := by
+        rw [hpad, List.length_append, etext]
+      omega
   have F0 := x86OpFacts_instX86 (st := st) (img := Image.ofProgram final)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
     (costs := obj.redsSites) (mabi := Sim.F0.AbiWitness.abiReal) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict)
-    o.plain o.redsAt o.sitePlain o.costsRt o.costsThunk o.growZone o.trapNoSite o.movesEnc
+    o.plain o.redsAt o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
+    (by rw [hsites]; exact costsThunk_instX86 ht hv (Sim.F0.CertBridge.hreg_of_strict hstrict rfl)
+      (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
+      (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict))
+    o.growZone (by rw [hsites]; exact trapNoSite_certified ht hv) o.movesEnc
     (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict) o.regLt o.funcEntry o.xretStub
-  have etext : (Image.ofProgram final).text = out.text.val := by
-    simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
-  have erelocs : (Image.ofProgram final).relocs = out.relocs.val := by
-    simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hrelocs]
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
@@ -201,6 +219,6 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     rw [etext, erelocs]; exact F0
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
     hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits D P F o.leaSym
-    o.noSite paramsFit o.limit16 o.ahead
+    noSite paramsFit o.limit16 o.ahead
 
 end BeamcProofs.Top.General
