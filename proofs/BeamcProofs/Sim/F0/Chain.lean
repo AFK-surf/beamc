@@ -99,8 +99,8 @@ theorem chainHere_of_chainAt {arch : Arch} {prog : Prog} {tbl : AbiTable W}
   obtain ⟨E, frames, slot, _, linked⟩ := h
   obtain ⟨isSome, safe⟩ := collectsAt ops atFunc c call collects
   obtain ⟨l', roots⟩ := Option.isSome_iff_exists.mp isSome
-  exact gcChain_of_link agree entryNoRow frames slot (linked ops atFunc c call notGrow) safe
-    (by rw [call]; exact fun e => notCmp (Option.some.inj e)) roots
+  exact ⟨gcChain_of_link agree entryNoRow frames slot (linked ops atFunc c call notGrow) safe
+    (by rw [call]; exact fun e => notCmp (Option.some.inj e)) roots, .of_nil frames⟩
 
 /-- **K2's `ChainHere` from P1's in-flight `ChainHereF`** (`Sim/F0/Det.lean`, stated inline here):
 at a runtime call ahead other than `grow`, the frame link holds. -/
@@ -120,8 +120,8 @@ theorem chainHere_of_chainHereF {arch : Arch} {prog : Prog} {tbl : AbiTable W}
   obtain ⟨E, frames, slot, linked⟩ := hereF ops atFunc c call notGrow
   obtain ⟨isSome, safe⟩ := collectsAt ops atFunc c call collects
   obtain ⟨l', roots⟩ := Option.isSome_iff_exists.mp isSome
-  exact gcChain_of_link agree entryNoRow frames slot linked safe
-    (by rw [call]; exact fun e => notCmp (Option.some.inj e)) roots
+  exact ⟨gcChain_of_link agree entryNoRow frames slot linked safe
+    (by rw [call]; exact fun e => notCmp (Option.some.inj e)) roots, .of_nil frames⟩
 
 /-- **The boot state**: `E` is the boot SP, whose slot holds `entryRet` (`Init`). At a runtime
 call at op 0 other than `grow` the function has no frame (`CallSiteOk`: not yet entered). -/

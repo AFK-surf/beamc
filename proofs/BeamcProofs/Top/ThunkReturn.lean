@@ -93,7 +93,8 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X8
       ms1.stackLo.toNat ≤ (ms1.m.regs Arch.x86.spReg).toNat →
       (ms1.m.regs Arch.x86.spReg).toNat ≤ ms1.stackTop.toNat →
       Guard Arch.x86 mabi prog tbl ms1 → InMem prog ms1 →
-      ((tbl.row c).collects = true → GcChain Arch.x86 prog rows ms1.m.pc ms1) →
+      ((tbl.row c).collects = true →
+        GcChain Arch.x86 prog rows ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1) →
       X86RtEnter prog (scratch c) ms1 t →
       (∀ out v, X86Edge code relocs abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
         X86RtReturn mabi prog runtime tbl c ms1 out v) ∧
@@ -124,7 +125,8 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (hc : tbl.calleeAt prog ms.func ms.m.pc = some c)
     (csok : CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms)
     (guard : Guard Arch.x86 mabi prog tbl ms) (inm : InMem prog ms)
-    (chain : (tbl.row c).collects = true → GcChain Arch.x86 prog rows ms.m.pc ms)
+    (chain : (tbl.row c).collects = true →
+      GcChain Arch.x86 prog rows ms.m.pc ms ∧ RootsInStack Arch.x86 prog ms)
     (run : QuietN (x86LTSR code relocs) abi reds costs n x u)
     (hrel : RelocAtX86 relocs off (sym c)) (atThunk : u.pc = externPc off)
     (enter : X86RtEnter prog (scratch c) ms u)

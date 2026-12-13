@@ -287,7 +287,8 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
   case neg =>
     obtain ⟨c, hcc⟩ := Option.ne_none_iff_exists'.mp hc
     have csok := guard.1 c hcc
-    have chainAt : (tbl.row c).collects = true → GcChain Arch.x86 prog rows ms.m.pc ms := by
+    have chainAt : (tbl.row c).collects = true →
+        GcChain Arch.x86 prog rows ms.m.pc ms ∧ RootsInStack Arch.x86 prog ms := by
       intro hcol
       rcases calleeAt_cases hcc with ⟨s, n, hop, -⟩ | ⟨fr, hop, -⟩ | ⟨g, n, k, hop, -, -⟩ <;>
       · obtain ⟨ops, hf, hop', -⟩ := Prog.opAt_lt hop

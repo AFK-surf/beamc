@@ -53,12 +53,27 @@ def GcChain (arch : Arch) (prog : Prog) (rows : Nat → Option (Nat × List FLoc
     (∃ l', prog.stackRoots ms.func (pc + 1) = some l' ∧ l'.Perm l) ∧
     GcWalk arch prog rows ms.m.mem ((ms.m.regs arch.spReg).toNat + fs) ms.frames
 
+/-- **The callers' root slots lie in the live stack** `[SP, stackTop)` (G4-try, 12-13): the
+collector relocates them (`machRoots`' frame part), so none may alias the word the `call` pushes at
+`SP - raPush`; a slot past `stackTop` could wrap onto it and leave `Relocated` without successor. -/
+def RootsInStack (arch : Arch) (prog : Prog) (s : State W) : Prop :=
+  ∀ fr ∈ s.frames, ∀ off, FLoc.slot off ∈ (prog.stackRoots fr.func fr.retOp).getD [] →
+    (s.m.regs arch.spReg).toNat ≤ fr.sp.toNat + arch.raPush + off ∧
+      fr.sp.toNat + arch.raPush + off + 8 ≤ s.stackTop.toNat
+
+/-- No frames, no caller root slots. -/
+theorem RootsInStack.of_nil {arch : Arch} {prog : Prog} {s : State W} (h : s.frames = []) :
+    RootsInStack arch prog s := by
+  intro fr hfr; rw [h] at hfr; cases hfr
+
 /-- **At a collecting runtime call, the frames are the collector's walk**, looking past `Label`s
-(`nextNonLabel`, the first hop's block `Label* op`, as `StoreKept`). -/
+(`nextNonLabel`, the first hop's block `Label* op`, as `StoreKept`), and the callers' root slots
+lie in the live stack (`RootsInStack`). -/
 def ChainHere (arch : Arch) (prog : Prog) (tbl : AbiTable W) (rows : Nat → Option (Nat × List FLoc))
     (s : State W) : Prop :=
   ∀ ops, prog.funcs[s.func]? = some ops → ∀ c, tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c →
-    (tbl.row c).collects = true → GcChain arch prog rows (nextNonLabel ops s.m.pc) s
+    (tbl.row c).collects = true → GcChain arch prog rows (nextNonLabel ops s.m.pc) s ∧
+      RootsInStack arch prog s
 
 /-- The off-heap words and the binaries are in machine memory (`OffInMem`, `BinsInMem`): what the
 return landing reads (`ReturnLandingX86.repr` / `exitSound`). The second hop gives it on its
