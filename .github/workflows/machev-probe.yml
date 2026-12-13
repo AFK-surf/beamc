@@ -1,0 +1,44 @@
+name: MachEv row check
+
+# Report mode: the job's result is informational and does not block merges.
+on:
+  pull_request:
+    paths:
+      - 'crates/beamrt/**'
+      - 'crates/beamc-core/src/abi*'
+      - 'crates/beamc-core/src/mach*'
+      - 'crates/beamc-core/src/encode/**'
+      - 'crates/beamc-bench/src/bin/sm-dump.rs'
+      - 'tools/machev-probe/**'
+      - '.github/workflows/machev-probe.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/beamrt/**'
+      - 'crates/beamc-core/src/abi*'
+      - 'crates/beamc-core/src/mach*'
+      - 'crates/beamc-core/src/encode/**'
+      - 'crates/beamc-bench/src/bin/sm-dump.rs'
+      - 'tools/machev-probe/**'
+      - '.github/workflows/machev-probe.yml'
+  workflow_dispatch:
+
+jobs:
+  machev-probe:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - name: gdb
+        run: sudo apt-get update && sudo apt-get install -y gdb
+      - name: Probe and check
+        run: bash tools/machev-probe/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: machev-probe
+          path: target/machev-probe/check.txt

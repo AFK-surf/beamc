@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""MachEv row checker (v1): does each probed runtime-call transition satisfy the mechanically
+decidable clauses of its row's `RowSat` (proofs/BeamcProofs/Sim/MachEv.lean:697)?
+
+usage: check.py rows.json events.jsonl [--stackmap sm.json] [--code-start ADDR] [--max-print N]
+rows.json: exported from Lean (`tools/machev-probe/RowExport.lean`: `abiTable Arch.x86`, `abiReal`).
+events.jsonl: from probe.py (pre / post snapshots around each call).
+
+Clauses checked (x86-64): see README.md (C1 resume, C2 ctx register, C3 CSRs / StackMap
+PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated on immediate roots).
+Every failure names the clause and shows the pre / post words.
+"""
+import json, sys, struct, collections
+
+REGNO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi",
+         8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
+
+def words(hexs):
+    b = bytes.fromhex(hexs)
+    return [struct.unpack_from("<Q", b, i)[0] for i in range(0, len(b) - 7, 8)]
+
+def main():
+    rows = json.load(open(sys.argv[1]))
+    evs = [json.loads(l) for l in open(sys.argv[2])]
+    meta = next((e["meta"] for e in evs if "meta" in e), {})
+    evs = [e for e in evs if "meta" not in e]
+    maxp = int(sys.argv[sys.argv.index("--max-print") + 1]) if "--max-print" in sys.argv else 5
+    tnv = int(rows.get("consts", {}).get("theNonValue", "0"), 0) if rows.get("consts") else None
+    nil = int(rows.get("consts", {}).get("termNil", "0"), 0) if rows.get("consts") else None
+    arch, abi, R = rows["arch"], rows["abi"], rows["rows"]
+    off = abi["ctxOff"]
+    sp, ctxr, ret = REGNO[arch["spReg"]], REGNO[arch["ctxReg"]], REGNO[arch["retReg"]]
+    args = [REGNO[r] for r in arch["cArgs"]]
+    sm = None
+    if "--stackmap" in sys.argv:
+        smj = json.load(open(sys.argv[sys.argv.index("--stackmap") + 1]))
+        sm = {r[0]: r for r in smj["rows"]}
+        # pc offsets are relative to `beamc_code_start` (encode/mod.rs); the probe records its
+        # run-time address, older event files need --code-start.
+        code = meta.get("code_start") or int(sys.argv[sys.argv.index("--code-start") + 1], 0)
+        base = 0
+    csr_names = [REGNO[r] for r in arch["csrs"]]
+    def csr_roots(e):
+        """CSR roots at this site, two ways. `model`: machRoots (MachEv.lean) counts the PhysReg
+        roots of the call site and of every caller frame as `.reg r` (its "known gap for F1": a
+        caller's root saved by a younger frame lives in the save slot). `real`: the same, but a
+        caller's CSR only while no younger frame on the chain saved it (SavedCsrMask), as the
+        runtime has it. PhysReg index k = arch.csrs[k] (asm_ctx.rs: rbx, rbp, r12). The third
+        value says whether the frame chain was walked to its end (False: the stack snapshot ended
+        first, so caller roots may be missing)."""
+        stk = bytes.fromhex(e["pre"]["stack"]); pc = e["ra"] - base - code; sp = 8
+        model, real, saved = set(), set(), set()
+        for _ in range(64):
+            r = sm.get(pc)
+            if r is None:
+                # Out of compiled code (the boot frame): the chain ends here.
+                return model, real, True
+            for (lk, rk, slot) in r[2]:
+                if lk == 0:
+                    model.add(csr_names[slot])
+                    if slot not in saved:
+                        real.add(csr_names[slot])
+            for (lk, rk, slot) in r[2]:
+                if lk == 2:
+                    saved |= {k for k in range(len(csr_names)) if slot >> k & 1}
+            off = sp + r[1]
+            if off + 8 > len(stk):
+                return model, real, False
+            pc = struct.unpack_from("<Q", stk, off)[0] - base - code; sp = off + 8
+        return model, real, False
+    stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
+    for e in evs:
+        row = R[e["callee"]]
+        stats[(e["callee"], "events")] += 1
+        if e["post"] is None:
+            noret[e["callee"]] += 1
+            continue
+        a, b = e["pre"]["regs"], e["post"]["regs"]
+        ca, cb = words(e["pre"]["ctx"]), words(e["post"]["ctx"])
+        cw = lambda c, f: c[off[f] // 8]
+        def fail(cl, msg):
+            fails[(e["callee"], cl)].append((e["id"], e["site"], msg))
+        # C1
+        if row["resumes"] == "next":
+            if b["rip"] != e["ra"]:
+                fail("C1 resume", "post pc %#x != ra %#x" % (b["rip"], e["ra"]))
+            if b[sp] != a[sp] + arch["raPush"]:
+                fail("C1 resume", "post SP %#x != pre SP %#x + %d" % (b[sp], a[sp], arch["raPush"]))
+        # C2
+        if b[ctxr] != a[ctxr]:
+            fail("C2 ctxReg", "%#x -> %#x" % (a[ctxr], b[ctxr]))
+        # C3
+        moved = [REGNO[r] for r in arch["csrs"] if b[REGNO[r]] != a[REGNO[r]]]
+        if moved and not row["collects"]:
+            for n in moved:
+                fail("C3 csrs", "%s %#x -> %#x" % (n, a[n], b[n]))
+        elif moved and sm is None:
+            for n in moved:
+                fail("C3 csr-moved (collects; needs --stackmap)", "%s %#x -> %#x" % (n, a[n], b[n]))
+        elif moved:
+            model, real, complete = csr_roots(e)
+            for n in moved:
+                if n not in model and not complete:
+                    fail("C3 csrs (v2: frame chain incomplete in the snapshot; raise PROBE_STACK)",
+                         "%s %#x -> %#x" % (n, a[n], b[n]))
+                elif n not in model:
+                    fail("C3 csrs (collects: moved CSR not a machRoots PhysReg root)", "%s %#x -> %#x" % (n, a[n], b[n]))
+                elif n not in real:
+                    # Allowed by RowSat (machRoots' F1 gap), not by the runtime's own semantics.
+                    fail("C3 csrs-real (v2: caller root saved by a younger frame; RowSat allows it)",
+                         "%s %#x -> %#x" % (n, a[n], b[n]))
+                else:
+                    stats[(e["callee"], "csr-moved-root")] += 1
+        # C4
+        for r in row["regsKept"]:
+            n = REGNO[r]
+            if b[n] != a[n]:
+                fail("C4 regsKept", "%s %#x -> %#x" % (n, a[n], b[n]))
+        # C5
+        relocatable = {"excReason", "excTrace"} | {"x%d" % i for i in range(abi["xRegs"])}
+        for f in off:
+            if f in row["ctxWrites"]:
+                continue
+            if cw(ca, f) != cw(cb, f):
+                if row["collects"] and f in relocatable:
+                    fail("C5 ctxFrame-relocatable (collects; Relocated is v2)",
+                         "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+                else:
+                    fail("C5 ctxFrame", "%s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+        # C6
+        if row["sem"] == "raise":
+            cls, rsn = a[args[1]], a[args[2]]
+            if tnv is not None and b[ret] != tnv:
+                fail("C6 raise", "ret %#x != THE_NON_VALUE %#x" % (b[ret], tnv))
+            if cls == 0:
+                for f in ("excClass", "excReason", "excTrace"):
+                    if cw(ca, f) != cw(cb, f):
+                        fail("C6 raise", "class 0 but %s %#x -> %#x" % (f, cw(ca, f), cw(cb, f)))
+            else:
+                if cw(cb, "excClass") != cls or cw(cb, "excReason") != rsn:
+                    fail("C6 raise", "class/reason (%#x,%#x) != args (%#x,%#x)" %
+                         (cw(cb, "excClass"), cw(cb, "excReason"), cls, rsn))
+                if nil is not None and cw(cb, "excTrace") != nil:
+                    fail("C6 raise", "excTrace %#x != NIL" % cw(cb, "excTrace"))
+        # C8 Relocated, immediate roots only (an immediate represents the same value in every
+        # view, so a collecting row must leave it unchanged): machRoots' ctx part = excReason,
+        # excTrace and x0..liveX-1 (MachEv.lean:527-535). liveX: applyMfaPacked = arity of the
+        # packed MFA in argument 1 (bits 32..47, asm_ctx.rs apply_mfa_packed); other rows 0.
+        if row["collects"]:
+            # machRoots and liveX as the exported model says (RowExport.lean): `liveXAtArity3`
+            # is the row's liveX on a state whose argument 1 packs arity 3 (3: the packed arity,
+            # 0: none); `machRootsMinusWrites`: machRoots drops the ctx fields the row writes.
+            lx = 0
+            if row.get("liveXAtArity3", 0) == 3:
+                # The packed MFA's arity, bits 32..47: the layout of beamrt
+                # `bif_fast::apply_mfa_packed` (asm_ctx.rs), the same as RowExport's `sfUnpack`.
+                lx = (a[args[1]] >> 32) & 0xFFFF
+            elif row.get("liveXAtArity3", 0) != 0:
+                fail("C8 model", "liveX shape not understood: %r" % row.get("liveXAtArity3"))
+            roots = ["excReason", "excTrace"] + ["x%d" % i for i in range(min(lx, abi["xRegs"]))]
+            if rows.get("machRootsMinusWrites"):
+                roots = [f for f in roots if f not in row["ctxWrites"]]
+            for f in roots:
+                w0, w1 = cw(ca, f), cw(cb, f)
+                if (w0 & 3) == 3 and w0 != (tnv or -1) and w1 != w0:
+                    fail("C8 Relocated(immediate root)", "%s %#x -> %#x (liveX %d)" % (f, w0, w1, lx))
+        # C7
+        if row["sem"] == "grow":
+            if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
+                fail("C7 grow", "stack_limit raised %#x -> %#x" % (cw(ca, "stackLimit"), cw(cb, "stackLimit")))
+    print("# MachEv row check (v1): %d events" % len(evs))
+    for c in sorted(set(k[0] for k in stats)):
+        n = stats[(c, "events")]
+        bad = sum(len(v) for k, v in fails.items() if k[0] == c and "v2" not in k[1])
+        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")]))
+    for (c, cl), lst in sorted(fails.items()):
+        print("\n## %s / %s: %d" % (c, cl, len(lst)))
+        for eid, site, msg in lst[:maxp]:
+            print("  #%d at %s: %s" % (eid, site, msg))
+    hard = sum(len(v) for k, v in fails.items() if "v2" not in k[1])
+    # 3: some clause failed (report mode turns only this into a warning); any other non-zero
+    # exit is the checker itself failing.
+    sys.exit(3 if hard else 0)
+
+main()
