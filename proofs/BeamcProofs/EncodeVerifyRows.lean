@@ -1113,6 +1113,14 @@ theorem safepoint_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : en
   case true =>
     exfalso
     (first | (obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h) | (simp only [Bool.false_eq_true, ↓reduceIte] at h; obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h) | simp_all)
+  try simp only [Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨be, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases be
+  · exfalso
+    try simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  try simp only [↓reduceIte] at h
   have h' := Result.ok_injective h
   simp only [core.result.Result.Ok.injEq] at h'
   subst h'
@@ -1712,5 +1720,436 @@ theorem walked (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.Compil
     simp [hnt]
   obtain ⟨en, hen, -, -⟩ := hP.1 hkept
   rw [hen]; simp
+
+/-! ## Entry points are not return addresses (`retAddrNotEntry`, `xretNotEntry`, `xretNe`) -/
+
+/-- The image's `beamc_xret` (`CompiledTables.ofProgram`'s `xret`): the offset of the first
+`.text` symbol named `beamc_xret`. -/
+def xretOf (out : encode.CompiledProgram) : Option Nat :=
+  (out.symbols.val.find? fun s =>
+    s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)).map (·.offset.val)
+
+/-- The test `is_xret_sym` applies to a symbol. -/
+def XretSym (s : encode.DefinedSymbol) : Bool :=
+  s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)
+
+theorem xret_name (s : String) :
+    (beamc_core.utf8Bytes s == (beamc_core.abi.SYM_XRET).val) = (s == "beamc_xret") := by
+  have e : (beamc_core.abi.SYM_XRET).val = beamc_core.utf8Bytes "beamc_xret" := by
+    unfold beamc_core.abi.SYM_XRET
+    first | rfl | decide +kernel
+  rw [e]
+  by_cases hs : s = "beamc_xret"
+  · subst hs; simp
+  · have h1 : (beamc_core.utf8Bytes s == beamc_core.utf8Bytes "beamc_xret") = false := by
+      simp only [beq_eq_false_iff_ne, ne_eq]
+      intro h; exact hs (BeamcProofs.Lift.AtomTable.utf8Bytes_inj h)
+    have h2 : (s == "beamc_xret") = false := by simp [hs]
+    rw [h1, h2]
+
+theorem is_xret_sym_ok (out : encode.CompiledProgram) (i : Std.Usize) (b : Bool)
+    (h : encode.verify.meta.is_xret_sym out i = ok b) :
+    ∃ hi : i.val < out.symbols.val.length, b = XretSym out.symbols.val[i.val] := by
+  unfold encode.verify.meta.is_xret_sym at h
+  obtain ⟨sy, hsy, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hl, hv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hsy
+  refine ⟨hl, ?_⟩
+  rw [← hv]
+  obtain ⟨bn, hbn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hbn' : bn = (sy.name == "beamc_xret") := by
+    unfold alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq at hbn
+    rw [← xret_name]
+    exact (Result.ok_injective hbn).symm
+  unfold XretSym
+  rw [← hbn']
+  cases bn
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    rw [← Result.ok_injective h]; simp
+  · simp only [↓reduceIte] at h
+    unfold encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq at h
+    rw [← Result.ok_injective h]
+    cases sy.section <;> simp [read_discriminant, encode.SymSection.read_discriminant] <;> decide
+
+private theorem find_take_succ {α} (p : α → Bool) (l : List α) (i : Nat) (hi : i < l.length) :
+    (l.take (i + 1)).find? p = ((l.take i).find? p).or (if p l[i] then some l[i] else none) := by
+  rw [List.take_succ, List.getElem?_eq_getElem hi]
+  simp only [Option.toList_some, List.find?_append]
+  cases (l.take i).find? p <;> simp [List.find?_cons, List.find?_nil] <;> split <;> simp_all
+
+theorem xret_text_offset_ok (out : encode.CompiledProgram) (o : Option Std.U32)
+    (h : encode.verify.meta.xret_text_offset out = ok o) :
+    o.map (·.val) = xretOf out := by
+  unfold encode.verify.meta.xret_text_offset encode.verify.meta.xret_text_offset_loop at h
+  have hfin : ∀ (found : Option Std.U32), found = ((out.symbols.val.take out.symbols.val.length).find? XretSym).map (·.offset) →
+      found.map (·.val) = xretOf out := by
+    intro found hf
+    subst hf
+    unfold xretOf
+    rw [List.take_length, Option.map_map]
+    rfl
+  refine loop_ind _ (fun (z : Option Std.U32 × Std.Usize) => out.symbols.val.length + 1 - z.2.val)
+    (fun z => z.2.val ≤ out.symbols.val.length ∧
+      z.1 = ((out.symbols.val.take z.2.val).find? XretSym).map (·.offset))
+    (fun (y : Option Std.U32) => y.map (·.val) = xretOf out)
+    ?_ (none, 0#usize) o ⟨by simp, by simp⟩ h
+  rintro ⟨found, i⟩ ⟨hle, hinv⟩
+  dsimp only at hle hinv
+  simp only [encode.verify.meta.xret_text_offset_loop.body]
+  have hvl : (alloc.vec.Vec.len out.symbols).val = out.symbols.val.length := by
+    simp [alloc.vec.Vec.len]
+  by_cases hlt : i < alloc.vec.Vec.len out.symbols
+  · have hltv : i.val < out.symbols.val.length := by
+      have : i.val < (alloc.vec.Vec.len out.symbols).val := hlt; omega
+    simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · intro x' hx
+      obtain ⟨f1, hf1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi2v := add1_ok _ _ hi2
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      dsimp only
+      refine ⟨⟨by omega, ?_⟩, by omega⟩
+      rw [hi2v, find_take_succ _ _ _ hltv]
+      cases hfd : (out.symbols.val.take i.val).find? XretSym
+      · rw [hfd] at hinv
+        simp only [Option.map_none] at hinv
+        subst hinv
+        simp only [core.option.Option.is_none, ↓reduceIte] at hf1
+        obtain ⟨b1, hb1, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+        obtain ⟨_, hb1v⟩ := is_xret_sym_ok out i b1 hb1
+        cases b1
+        · simp only [Bool.false_eq_true, ↓reduceIte] at hf1
+          rw [← Result.ok_injective hf1]
+          have : XretSym out.symbols.val[i.val] = false := hb1v.symm
+          simp [this]
+        · simp only [↓reduceIte] at hf1
+          obtain ⟨ds, hds, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+          obtain ⟨_, hdsv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hds
+          rw [← Result.ok_injective hf1, hdsv]
+          have : XretSym out.symbols.val[i.val] = true := hb1v.symm
+          simp [this]
+      · rw [hfd] at hinv
+        simp only [Option.map_some] at hinv
+        subst hinv
+        simp only [core.option.Option.is_none, Bool.false_eq_true, ↓reduceIte] at hf1
+        rw [← Result.ok_injective hf1]
+        simp
+  · simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have : ¬ i.val < (alloc.vec.Vec.len out.symbols).val := hlt
+      have hi : i.val = out.symbols.val.length := by omega
+      rw [hi] at hinv
+      exact hfin _ hinv
+    · intro x' hx
+      cases Result.ok_injective hx
+
+/-- The first loop of `entry_points_ok`: every x-entry within `.text` (`≤ n`) is marked, and the
+verdict stays true only if no x-entry is `x`. -/
+theorem entry_points_loop0_ok (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize) (x : Std.U32)
+    (entry : alloc.vec.Vec Bool) (ok0 : Bool) (hl : entry.val.length = n.val + 1)
+    (entry' : alloc.vec.Vec Bool) (ok1 : Bool)
+    (h : encode.verify.meta.entry_points_ok_loop0 v n entry x ok0 0#usize = ok (entry', ok1)) :
+    entry'.val.length = n.val + 1 ∧
+    (ok1 = true → ok0 = true ∧ ∀ j (hj : j < v.val.length), v.val[j].xentry ≠ x) ∧
+    ∀ j (hj : j < v.val.length), v.val[j].xentry.val ≤ n.val → entry'.val[v.val[j].xentry.val]? = some true := by
+  unfold encode.verify.meta.entry_points_ok_loop0 at h
+  refine loop_ind _ (fun (z : alloc.vec.Vec Bool × Bool × Std.Usize) => v.val.length + 1 - z.2.2.val)
+    (fun z => z.1.val.length = n.val + 1 ∧ z.2.2.val ≤ v.val.length ∧
+      (z.2.1 = true → ok0 = true ∧ ∀ j (hj : j < v.val.length), j < z.2.2.val → v.val[j].xentry ≠ x) ∧
+      ∀ j (hj : j < v.val.length), j < z.2.2.val → v.val[j].xentry.val ≤ n.val →
+        z.1.val[v.val[j].xentry.val]? = some true)
+    (fun (y : alloc.vec.Vec Bool × Bool) => y.1.val.length = n.val + 1 ∧
+      (y.2 = true → ok0 = true ∧ ∀ j (hj : j < v.val.length), v.val[j].xentry ≠ x) ∧
+      ∀ j (hj : j < v.val.length), v.val[j].xentry.val ≤ n.val → y.1.val[v.val[j].xentry.val]? = some true)
+    ?_ (entry, ok0, 0#usize) (entry', ok1) ⟨hl, by simp, fun hc => ⟨hc, fun j _ hj => by simp at hj⟩,
+      fun j _ hj => by simp at hj⟩ h
+  rintro ⟨e, c, fi⟩ ⟨hel, hle, hok, hmark⟩
+  dsimp only at hel hle hok hmark
+  simp only [encode.verify.meta.entry_points_ok_loop0.body]
+  have hvl : (alloc.vec.Vec.len v).val = v.val.length := by simp [alloc.vec.Vec.len]
+  by_cases hlt : fi < alloc.vec.Vec.len v
+  · have hltv : fi.val < v.val.length := by
+      have : fi.val < (alloc.vec.Vec.len v).val := hlt; omega
+    simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨⟨_, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · intro x' hx
+      obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, hcfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcf
+      obtain ⟨i1, hi1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi1v : i1.val = cf.xentry.val := by
+        rw [← cast_val cf.xentry]; exact congrArg UScalar.val (Result.ok_injective hi1).symm
+      have hi2v : i2.val = cf.xentry.val := by
+        rw [← cast_val cf.xentry]; exact congrArg UScalar.val (Result.ok_injective hi2).symm
+      obtain ⟨idx, hidx, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hidxv : idx = (if i1 <= n then i2 else n) := by
+        unfold encode.verify.meta.sel_usize at hidx
+        split at hidx <;> rename_i hc <;> simp_all [Result.ok_injective hidx]
+      obtain ⟨cur, hcur, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨hcl, hcurv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcur
+      obtain ⟨i3, hi3, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi3v : i3.val = cf.xentry.val := by
+        rw [← cast_val cf.xentry]; exact congrArg UScalar.val (Result.ok_injective hi3).symm
+      obtain ⟨⟨_, back⟩, hback, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨hbk, hset⟩ := BeamcProofs.Lift.AtomTable.vec_index_mut_ok hback
+      obtain ⟨fi1, hfi1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hfi1v := add1_ok _ _ hfi1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      dsimp only
+      have hidxle : idx.val ≤ n.val := by
+        rw [hidxv]; split
+        · rename_i hc; have : i1.val ≤ n.val := hc; omega
+        · exact le_refl _
+      refine ⟨⟨by rw [hset]; simp [hel], by omega, ?_, ?_⟩, by omega⟩
+      · intro hc
+        simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hc
+        obtain ⟨hc0, hc1⟩ := hc
+        obtain ⟨hok0, hokj⟩ := hok hc0
+        refine ⟨hok0, fun j hj hjl => ?_⟩
+        rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < fi.val + 1 by omega) with h' | h'
+        · exact hokj j hj h'
+        · subst h'
+          first | exact hc1 | (rw [← hcfv]; exact hc1) | simpa [hcfv] using hc1
+      · intro j hj hjl hjn
+        rw [hset]
+        have hxe : ∀ j' (hj' : j' < v.val.length), j' = fi.val → v.val[j'].xentry = cf.xentry := by
+          intro j' hj' e; subst e; rw [hcfv]
+        by_cases hsame : v.val[j].xentry.val = idx.val
+        · rw [hsame, List.getElem?_set_self (by rw [hel]; omega)]
+          rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < fi.val + 1 by omega) with h' | h'
+          · have := hmark j hj h' hjn
+            rw [hsame, List.getElem?_eq_getElem hcl] at this
+            have hc : cur = true := by rw [hcurv]; exact Option.some.inj this
+            simp [hc]
+          · have e := hxe j hj h'
+            have hle3 : i3 <= n := by
+              show i3.val ≤ n.val; rw [hi3v, ← e]; exact hjn
+            simp [hle3]
+        · rw [List.getElem?_set_ne (fun e => hsame e.symm)]
+          rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < fi.val + 1 by omega) with h' | h'
+          · exact hmark j hj h' hjn
+          · exfalso; apply hsame
+            have e := hxe j hj h'
+            have hle1 : i1 <= n := by
+              show i1.val ≤ n.val; rw [hi1v, ← e]; exact hjn
+            rw [hidxv]; simp [hle1, hi2v, e]
+  · simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have : ¬ fi.val < (alloc.vec.Vec.len v).val := hlt
+      refine ⟨hel, fun hc => ?_, fun j hj hjn => hmark j hj (by omega) hjn⟩
+      obtain ⟨h0, hj⟩ := hok hc
+      exact ⟨h0, fun j hjl => hj j hjl (by omega)⟩
+    · intro x' hx
+      cases Result.ok_injective hx
+
+/-- The second loop of `entry_points_ok`: the verdict stays true only if every safepoint pc is
+within `.text` (`≤ n`) and unmarked. -/
+theorem entry_points_loop1_ok (sp_pcs : Slice Std.U32) (n : Std.Usize) (entry : alloc.vec.Vec Bool)
+    (hl : entry.val.length = n.val + 1) (ok0 : Bool)
+    (h : encode.verify.meta.entry_points_ok_loop1 sp_pcs n entry ok0 0#usize = ok true) :
+    ok0 = true ∧ ∀ k (hk : k < sp_pcs.val.length), sp_pcs.val[k].val ≤ n.val ∧
+      entry.val[sp_pcs.val[k].val]? = some false := by
+  unfold encode.verify.meta.entry_points_ok_loop1 at h
+  refine loop_ind _ (fun (z : Bool × Std.Usize) => sp_pcs.val.length + 1 - z.2.val)
+    (fun z => z.2.val ≤ sp_pcs.val.length ∧ (z.1 = true → ok0 = true ∧ ∀ k (hk : k < sp_pcs.val.length),
+      k < z.2.val → sp_pcs.val[k].val ≤ n.val ∧ entry.val[sp_pcs.val[k].val]? = some false))
+    (fun (y : Bool) => y = true → ok0 = true ∧ ∀ k (hk : k < sp_pcs.val.length),
+      sp_pcs.val[k].val ≤ n.val ∧ entry.val[sp_pcs.val[k].val]? = some false)
+    ?_ (ok0, 0#usize) true ⟨by simp, fun hc => ⟨hc, fun k _ hk => by simp at hk⟩⟩ h rfl
+  rintro ⟨c, k⟩ ⟨hle, hinv⟩
+  dsimp only at hle hinv
+  simp only [encode.verify.meta.entry_points_ok_loop1.body]
+  by_cases hlt : k < Slice.len sp_pcs
+  · have hltv : k.val < sp_pcs.val.length := by simpa [Slice.len] using hlt
+    simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · intro x' hx
+      obtain ⟨p1, hp1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, hp1v⟩ := BeamcProofs.Top.Orch.orch_slice_index_ok hp1
+      obtain ⟨pc, hpc, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hpcv : pc.val = p1.val := by
+        rw [← cast_val p1]; exact congrArg UScalar.val (Result.ok_injective hpc).symm
+      obtain ⟨idx, hidx, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hidxv : idx = (if pc <= n then pc else n) := by
+        unfold encode.verify.meta.sel_usize at hidx
+        split at hidx <;> rename_i hc <;> simp_all [Result.ok_injective hidx]
+      obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨hbl, hbv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hb
+      obtain ⟨k1, hk1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hk1v := add1_ok _ _ hk1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      dsimp only
+      refine ⟨⟨by omega, fun hc => ?_⟩, by omega⟩
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+      obtain ⟨hc0, hcn, hcb⟩ := hc
+      obtain ⟨h0, hk⟩ := hinv hc0
+      refine ⟨h0, fun j hj hjk => ?_⟩
+      rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < k.val + 1 by omega) with h' | h'
+      · exact hk j hj h'
+      · subst h'
+        have hpn : pc.val ≤ n.val := hcn
+        have e1 : sp_pcs.val[k.val].val = pc.val := by rw [hpcv, hp1v]
+        refine ⟨by omega, ?_⟩
+        have hidx' : idx.val = pc.val := by
+          have : pc <= n := hcn
+          rw [hidxv]; simp [this]
+        rw [e1, ← hidx', List.getElem?_eq_getElem hbl, ← hbv, Bool.eq_false_iff.mpr hcb]
+  · simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have : ¬ k.val < sp_pcs.val.length := by simpa [Slice.len] using hlt
+      intro hc
+      obtain ⟨h0, hk⟩ := hinv hc
+      exact ⟨h0, fun j hj => hk j hj (by omega)⟩
+    · intro x' hx
+      cases Result.ok_injective hx
+
+/-- `entry_points_ok` accepting: `beamc_xret` (`xretOf`) is some `x ≠ 0` that is no function's
+x-entry, and every safepoint pc is within `.text` and no function's x-entry. -/
+theorem entry_points_ok_true (out : encode.CompiledProgram) (sp_pcs : Slice Std.U32)
+    (h : encode.verify.meta.entry_points_ok out sp_pcs = ok true) :
+    (∃ x, xretOf out = some x ∧ x ≠ 0 ∧ ∀ f ∈ out.funcs.val, f.xentry.val ≠ x) ∧
+    ∀ k (hk : k < sp_pcs.val.length), sp_pcs.val[k].val ≤ out.text.val.length ∧
+      ∀ f ∈ out.funcs.val, f.xentry.val ≠ sp_pcs.val[k].val := by
+  unfold encode.verify.meta.entry_points_ok at h
+  obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hn1v := add1_ok _ _ hn1
+  obtain ⟨e0, he0, h⟩ := (bind_eq_ok _ _ _).mp h
+  have he0l : e0.val.length = (alloc.vec.Vec.len out.text).val + 1 := by
+    have sp := alloc.vec.Vec.resize_spec core.clone.CloneBool (alloc.vec.Vec.new Bool) n1 false rfl
+    rw [he0, Aeneas.Std.WP.spec_ok] at sp
+    rw [sp]; simp [alloc.vec.Vec.new, List.resize, hn1v]
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hov := xret_text_offset_ok out o ho
+  obtain ⟨⟨has, x⟩, hhx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨e1, ok1⟩, hl0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨he1l, hok1, hmark⟩ := entry_points_loop0_ok out.funcs _ x e0 _ he0l e1 ok1 hl0
+  obtain ⟨hok1t, hpcs⟩ := entry_points_loop1_ok sp_pcs _ e1 he1l ok1 h
+  obtain ⟨hhx0, hfx⟩ := hok1 hok1t
+  have htl : (alloc.vec.Vec.len out.text).val = out.text.val.length := by simp [alloc.vec.Vec.len]
+  simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hhx0
+  obtain ⟨hhas, hx0⟩ := hhx0
+  cases o with
+  | none =>
+    simp only at hhx
+    cases Result.ok_injective hhx
+    cases hhas
+  | some x1 =>
+    simp only at hhx
+    have e := Result.ok_injective hhx
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨-, hx1⟩ := e
+    rw [← hx1] at hfx hx0
+    refine ⟨⟨x1.val, by rw [← hov]; rfl, ?_, ?_⟩, ?_⟩
+    · intro h0; apply hx0; exact UScalar.eq_of_val_eq (by simpa using h0)
+    · intro f hf hfx'
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hf
+      exact hfx j hj (UScalar.eq_of_val_eq hfx')
+    · intro k hk
+      obtain ⟨hkn, hke⟩ := hpcs k hk
+      refine ⟨by rw [← htl]; exact hkn, ?_⟩
+      intro f hf hfe
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hf
+      have := hmark j hj (by rw [hfe]; exact hkn)
+      rw [hfe, hke] at this
+      cases this
+
+/-- `safepoint_rows` accepting: `entry_points_ok` accepted its safepoint pcs. -/
+theorem safepoint_rows_entry (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (sp_pcs : Slice Std.U32) (sp_bases : Slice Std.Usize)
+    (rows : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
+    (h : encode.verify.meta.safepoint_rows prog out sp_pcs sp_bases = ok (core.result.Result.Ok rows)) :
+    encode.verify.meta.entry_points_ok out sp_pcs = ok true := by
+  unfold encode.verify.meta.safepoint_rows at h
+  obtain ⟨⟨rows1, clash⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases clash
+  · try simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨be, hbe, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases be
+    · exfalso
+      try simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    · exact hbe
+  · exfalso
+    try simp only [↓reduceIte] at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+
+/-- **Entry points are never return addresses** (`retAddrNotEntry`, `xretNotEntry`, `xretNe` of
+`ProgOfImage`, on the image's `funcs` / `xret` readings: `out.funcs` x-entries, `xretOf out`): when
+`verify_encoded_layout` accepts `out` and returns the safepoint rows `rets`, `beamc_xret` is some
+`x ≠ 0` that is no function's x-entry, and every safepoint's return address (`retOf`) is within
+`.text` and no function's x-entry (a function without one has x-entry 0, so neither is 0). -/
+theorem entry_points (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (w : encode.EncodeWitness) (reds : alloc.vec.Vec (Std.U32 × Std.U32))
+    (steps : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
+    (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, steps, rets))) :
+    (∃ x, xretOf out = some x ∧ x ≠ 0 ∧ ∀ f ∈ out.funcs.val, f.xentry.val ≠ x) ∧
+    ∀ g sp pc, BeamcProofs.EncodeVerify.retOf (BeamcProofs.EncodeVerify.retsRow rets g) sp = some pc →
+      pc ≤ out.text.val.length ∧ ∀ f ∈ out.funcs.val, f.xentry.val ≠ pc := by
+  obtain ⟨a, b, e, hchk, hsr⟩ := verify_encoded_layout_rows prog out w reds steps rets h
+  obtain ⟨hx, hpcs⟩ := entry_points_ok_true out a (safepoint_rows_entry prog out a b rets hsr)
+  refine ⟨hx, fun g sp pc hpc => ?_⟩
+  obtain ⟨hlen, hrows⟩ := safepoint_rows_ok prog out a b rets hsr
+  unfold BeamcProofs.EncodeVerify.retOf BeamcProofs.EncodeVerify.retsRow at hpc
+  cases hg : rets.val[g]? with
+  | none => rw [hg] at hpc; simp at hpc
+  | some rg =>
+    rw [hg] at hpc
+    have hgl : g < rets.val.length := (List.getElem?_eq_some_iff.mp hg).1
+    have hgv : rets.val[g] = rg := (List.getElem?_eq_some_iff.mp hg).2
+    obtain ⟨any, needed, -, hrl, hrowat, -, -⟩ := hrows g (by omega) hgl
+    rw [hgv] at hrl hrowat
+    cases hsp : rg.val[sp]? with
+    | none => rw [hsp] at hpc; simp at hpc
+    | some ent =>
+      rw [hsp] at hpc
+      have hspl : sp < rg.val.length := (List.getElem?_eq_some_iff.mp hsp).1
+      obtain ⟨_, hp, _, _, he⟩ := hrowat sp (by omega)
+      rw [hsp] at he
+      have e1 := Option.some.inj he
+      simp only [Option.map_some, Option.some.injEq] at hpc
+      subst e1
+      rw [← hpc]
+      exact hpcs _ hp
 
 end BeamcProofs.EncodeVerify.Rows

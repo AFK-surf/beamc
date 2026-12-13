@@ -543,11 +543,10 @@ pub(super) fn safepoint_rows(
     }
 }
 
-fn is_text(s: &SymSection) -> bool {
-    match s {
-        SymSection::Text => true,
-        _ => false,
-    }
+/// Whether symbol `i` is `beamc_xret` in `.text`.
+fn is_xret_sym(out: &CompiledProgram, i: usize) -> bool {
+    let s = &out.symbols[i];
+    s.name == abi::SYM_XRET && s.section == SymSection::Text
 }
 
 /// The offset of the first `.text` symbol named `beamc_xret`, if any (the image's `xret`).
@@ -555,9 +554,8 @@ fn xret_text_offset(out: &CompiledProgram) -> Option<u32> {
     let mut found = None;
     let mut i = 0;
     while i < out.symbols.len() {
-        let s = &out.symbols[i];
-        if found.is_none() && s.name == abi::SYM_XRET && is_text(&s.section) {
-            found = Some(s.offset);
+        if found.is_none() && is_xret_sym(out, i) {
+            found = Some(out.symbols[i].offset);
         }
         i += 1;
     }

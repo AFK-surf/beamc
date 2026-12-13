@@ -14929,6 +14929,163 @@ def encode.verify.meta.has_row_at
     ok (sme.pc_offset = pc)
   else ok false
 
+/-- [beamc_core::encode::verify::meta::is_xret_sym]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.is_xret_sym
+  (out : encode.CompiledProgram) (i : Std.Usize) : Result Bool := do
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+      encode.DefinedSymbol) out.symbols i
+  let b ←
+    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s.name beamc_core.abi.SYM_XRET
+  if b
+  then
+    encode.SymSection.Insts.CoreCmpPartialEqSymSection.eq s.section
+      encode.SymSection.Text
+  else ok false
+
+/-- [beamc_core::encode::verify::meta::xret_text_offset]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.xret_text_offset_loop.body
+  (out : encode.CompiledProgram) (found : Option Std.U32) (i : Std.Usize) :
+  Result (ControlFlow ((Option Std.U32) × Std.Usize) (Option Std.U32))
+  := do
+  let i1 := alloc.vec.Vec.len out.symbols
+  if i < i1
+  then
+    let b := core.option.Option.is_none found
+    let found1 ←
+      if b
+      then
+        do
+        let b1 ← encode.verify.meta.is_xret_sym out i
+        if b1
+        then
+          let ds ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              encode.DefinedSymbol) out.symbols i
+          ok (some ds.offset)
+        else ok found
+      else ok found
+    let i2 ← i + 1#usize
+    ok (cont (found1, i2))
+  else ok (done found)
+
+/-- [beamc_core::encode::verify::meta::xret_text_offset]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.xret_text_offset_loop
+  (out : encode.CompiledProgram) (found : Option Std.U32) (i : Std.Usize) :
+  Result (Option Std.U32)
+  := do
+  loop
+    (fun (found1, i1) => encode.verify.meta.xret_text_offset_loop.body out
+      found1 i1)
+    (found, i)
+
+/-- [beamc_core::encode::verify::meta::xret_text_offset]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[reducible]
+def encode.verify.meta.xret_text_offset
+  (out : encode.CompiledProgram) : Result (Option Std.U32) := do
+  encode.verify.meta.xret_text_offset_loop out none 0#usize
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.entry_points_ok_loop0.body
+  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize) (x : Std.U32)
+  (entry : alloc.vec.Vec Bool) (ok1 : Bool) (fi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize)
+    ((alloc.vec.Vec Bool) × Bool))
+  := do
+  let i := alloc.vec.Vec.len v
+  if fi < i
+  then
+    let cf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.CompiledFunc) v fi
+    let i1 ← lift (UScalar.cast .Usize cf.xentry)
+    let i2 ← lift (UScalar.cast .Usize cf.xentry)
+    let idx ← encode.verify.meta.sel_usize (i1 <= n) i2 n
+    let cur ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) entry
+        idx
+    let i3 ← lift (UScalar.cast .Usize cf.xentry)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Bool)
+        entry idx
+    let fi1 ← fi + 1#usize
+    let entry1 := index_mut_back (cur || (i3 <= n))
+    ok (cont (entry1, ok1 && (cf.xentry != x), fi1))
+  else ok (done (entry, ok1))
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.entry_points_ok_loop0
+  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize)
+  (entry : alloc.vec.Vec Bool) (x : Std.U32) (ok1 : Bool) (fi : Std.Usize) :
+  Result ((alloc.vec.Vec Bool) × Bool)
+  := do
+  loop
+    (fun (entry1, ok2, fi1) => encode.verify.meta.entry_points_ok_loop0.body v
+      n x entry1 ok2 fi1)
+    (entry, ok1, fi)
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.entry_points_ok_loop1.body
+  (sp_pcs : Slice Std.U32) (n : Std.Usize) (entry : alloc.vec.Vec Bool)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len sp_pcs
+  if k < i
+  then
+    let i1 ← Slice.index_usize sp_pcs k
+    let pc ← lift (UScalar.cast .Usize i1)
+    let idx ← encode.verify.meta.sel_usize (pc <= n) pc n
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) entry
+        idx
+    let k1 ← k + 1#usize
+    ok (cont (ok1 && ((pc <= n) && (¬ b)), k1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.entry_points_ok_loop1
+  (sp_pcs : Slice Std.U32) (n : Std.Usize) (entry : alloc.vec.Vec Bool)
+  (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => encode.verify.meta.entry_points_ok_loop1.body sp_pcs n
+      entry ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::encode::verify::meta::entry_points_ok]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.entry_points_ok
+  (out : encode.CompiledProgram) (sp_pcs : Slice Std.U32) : Result Bool := do
+  let n := alloc.vec.Vec.len out.text
+  let i ← n + 1#usize
+  let entry ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i false
+  let o ← encode.verify.meta.xret_text_offset out
+  let (has, x) ←
+    match o with
+    | none => ok (false, 0#u32)
+    | some x1 => ok (true, x1)
+  let (entry1, ok1) ←
+    encode.verify.meta.entry_points_ok_loop0 out.funcs n entry x (has && (x !=
+      0#u32)) 0#usize
+  encode.verify.meta.entry_points_ok_loop1 sp_pcs n entry1 ok1 0#usize
+
 /-- [beamc_core::encode::verify::meta::safepoint_rows]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
@@ -15044,7 +15201,15 @@ def encode.verify.meta.safepoint_rows
       encode.verify.verr (toStr
         "a safepoint without a StackMap row returns where another has one, or a call needing a row names no safepoint")
     ok (core.result.Result.Err ce)
-  else ok (core.result.Result.Ok rows1)
+  else
+    let b ← encode.verify.meta.entry_points_ok out sp_pcs
+    if b
+    then ok (core.result.Result.Ok rows1)
+    else
+      let ce ←
+        encode.verify.verr (toStr
+          "a safepoint returns to an x-entry, or beamc_xret is missing, at 0 or an x-entry")
+      ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::meta::layout_ranges]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
