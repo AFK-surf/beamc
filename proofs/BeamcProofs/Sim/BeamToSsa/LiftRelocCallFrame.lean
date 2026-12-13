@@ -964,4 +964,19 @@ theorem frame_dispatch_relocated {base delta : U32} {source shifted after movedA
   obtain ⟨movedLowered, rfl⟩ := frame_dispatch_parts (sameCode ▸ found) opcode movedRun
   exact ⟨rfl, (frame_body_relocates sameContext prepared ins.args.deref kind index paired lowered movedLowered).2⟩
 
+/-- **The `test_heap` (16) dispatch**: it skips nothing and appends one `HeapCheck` row. -/
+theorem testHeap_dispatch {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+    {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 16#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ ∃ words, FnLift.emit state (.HeapCheck words) = ok after := by
+  obtain ⟨body, rfl⟩ := frame_dispatch_parts (kind := .testHeap) found (by rw [opcode]; rfl) run
+  simp only [frameBody] at body
+  obtain ⟨checked, check, body⟩ := (bind_eq_ok _ _ _).mp body
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective body)
+  unfold heapCheck at check
+  obtain ⟨_, _, check⟩ := (bind_eq_ok _ _ _).mp check
+  obtain ⟨words, _, check⟩ := (bind_eq_ok _ _ _).mp check
+  exact ⟨rfl, words, check⟩
+
 end BeamcProofs.Sim.BeamToSsa.LiftLiteral

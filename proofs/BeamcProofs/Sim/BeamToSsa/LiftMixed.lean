@@ -3326,6 +3326,13 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       program.fetch t.frame.point = some (.reference (.prim ⟨.discard, [.constant .nil], [], none⟩)) →
       FrameSite core s.advance.frame t.advance.frame →
       LocalStepSite runtime source program s t site (some 1)
+  /-- **`test_heap` (16).** The source's GC safepoint and the linked `HeapCheck` row (a
+  `gcSafepoint` primitive) each step once, with only runtime events, to the next placement. -/
+  | heapSafepoint {need words : Nat} :
+      source.fetch s.frame.point = some (.reference (.exec (.gcSafepoint need) [] [])) →
+      program.fetch t.frame.point = some (.reference (.prim ⟨.gcSafepoint words, [], [], none⟩)) →
+      FrameSite core s.advance.frame t.advance.frame →
+      LocalStepSite runtime source program s t site (some 1)
 
 /-- A primitive row (reference or extended, any failure continuation) that returns values
 writes them and advances. -/
@@ -3567,6 +3574,19 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [traceEq, stateEq]
     refine ⟨[], t.advance, ObservedSteps.pair_step beamRun ssaRun rfl, .emitted (.single ssaRun),
       ⟨.inl destination, agreement.saved, agreement.process⟩, ?_⟩
+    exact .cons ssaRun (.nil _)
+  | @heapSafepoint need words atSource atTarget destination =>
+    have beamRun : LiftGuard.sourceStep runtime source s = .next [.evGcSafepoint need] s.advance := by
+      rw [LiftGuard.source_fetch_reference runtime source s atSource]
+      simp [FullBeam.exec, Prim.eval, RegFile.writeMany, State.advance, State.withRegs, State.atPc]
+    have ssaRun : LiftSsaExt.step runtime program t = .next [.evGcSafepoint words] t.advance := by
+      rw [LiftSsaExt.step_of_fetch runtime program t atTarget]
+      simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, Prim.eval, FullSsa.bindResults,
+        State.advance, State.withRegs, State.atPc]
+    obtain ⟨traceEq, stateEq⟩ := TracedStep.next_deterministic step beamRun
+    rw [traceEq, stateEq]
+    refine ⟨[.evGcSafepoint words], t.advance, ObservedSteps.pair_step beamRun ssaRun rfl,
+      .emitted (.single ssaRun), ⟨.inl destination, agreement.saved, agreement.process⟩, ?_⟩
     exact .cons ssaRun (.nil _)
   | @movePiece src dst value ready events sourceAt sourceRead setup destination =>
     have beamRun : LiftGuard.sourceStep runtime source s =
