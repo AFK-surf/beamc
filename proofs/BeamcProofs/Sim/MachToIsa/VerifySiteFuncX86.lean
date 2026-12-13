@@ -363,7 +363,8 @@ theorem site_func {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
               some (siteFuncAddr out (funcSiteCallee op).val)) ∧
         ∃ (fi : Std.Usize) (pf : encode.verify.PreparedFunc) (ex : encode.verify.Expect), fi.val = i ∧
           encode.verify.prepare_function prog wit out.target fi = ok (.Ok pf) ∧
-          pf.x86.val[k]? = some (some ex) ∧ ex.bytes.val = e'.buf.val ∧ (∀ fl ∈ ex.fields.val, ∃ x ∈ st'.func_fixups.val, x.pos.val = (VerifyEnvField.fieldPos fl).val) := by
+          pf.x86.val[k]? = some (some ex) ∧ ex.bytes.val = e'.buf.val ∧ (∀ fl ∈ ex.fields.val, ∃ x ∈ st'.func_fixups.val, x.pos.val = (VerifyEnvField.fieldPos fl).val) ∧
+          ∃ r : Std.U32, r.val = 1 ∧ ex.fields.val = [.Func r (funcSiteCallee op)] := by
   obtain ⟨pre, Ws, Cs, H⟩ := layout_ops ht h hw
   intro i hi k op hop hp
   obtain ⟨fi, rfl⟩ := fn_usize hi
@@ -412,7 +413,8 @@ theorem site_func {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
   have hA : encAddr out addrs fi.val k = (Cs fi.val k).cur.val := henc k (by omega)
   have hqv : q.val = encAddr out addrs fi.val k + 1 := by rw [hq, hr1, hA]
   refine ⟨e', st', h1, hb, ?_, fun x hx hx1 => ?_, ?_, fun S hS => ?_, fun hN => ?_,
-    fi, pf, ex, rfl, hprep0, hej, by rw [hbs, hb], fun fl hfl => ?_⟩
+    fi, pf, ex, rfl, hprep0, hej, by rw [hbs, hb], fun fl hfl => ?_,
+    r, by first | exact hr1 | simp [hr1] | omega, hfs⟩
   · rw [hb, hA, ← hbs]; exact hle
   · rw [hb, hA, ← hbs]
     rw [hb] at hx

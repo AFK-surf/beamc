@@ -333,7 +333,8 @@ theorem kb_field_func {prog out prims w fi pc field res}
     vbk_bnd
     vbk_spl
     · vbk_efin
-    · vbk_rfin
+    · vbk_bndx y hy
+      vbk_kfin (kb_cover hy)
 
 theorem kb_field_prim {prog out prims w fi pc field res}
     (h : encode.verify.field_prim prog out prims w fi pc field = ok res) :

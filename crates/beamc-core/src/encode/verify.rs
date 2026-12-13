@@ -1193,6 +1193,8 @@ fn field_func(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
     if x86_target(&out.text, p) != Some(out.funcs[callee].text_offset) || find_reloc(out, &w.rel, p).is_some() {
         return Err(verr("x86-64: call target differs"));
     }
+    // A direct call's resolved `rel32` is never relocated: its bytes count as code.
+    cover(prog, out, prims, w, p, 4, COV_CODE);
     Ok(())
 }
 
