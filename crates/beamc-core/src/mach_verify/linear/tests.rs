@@ -1341,6 +1341,7 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
     use crate::mach_verify::cert::{arch_of, check_func_cert};
     let mut tried = 0;
     let mut frameless = 0;
+    let mut tail_jumps = 0;
     let mut x86 = 0;
     let mut a64 = 0;
     for prog in [program(), tail_program()] {
@@ -1379,12 +1380,19 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
                         MachOp::FloatBin { op: FloatBin::Sub, dst: 33, lhs: 34, rhs: 33 },
                         MachOp::FloatCmp { a: 0, b: 33 },
                         MachOp::CallInd { reg: 16, safepoint: 0 },
-                        MachOp::TailJmpInd { reg: 16 },
                     ] {
                         let mut m = mf.clone();
                         m.ops.push(op.clone());
                         m.ops.push(MachOp::Trap);
                         assert_eq!(why(&m), Err(66), "{op:?}: fn {i} on {t:?}");
+                    }
+                    // A tail jump needs an empty frame (frame depth, reason 61) before 66 sees it.
+                    if mf.frame_size == 0 {
+                        tail_jumps += 1;
+                        let mut m = mf.clone();
+                        m.ops.push(MachOp::TailJmpInd { reg: 16 });
+                        m.ops.push(MachOp::Trap);
+                        assert_eq!(why(&m), Err(66), "TailJmpInd r16: fn {i} on {t:?}");
                     }
                     let mut ok = mf.clone();
                     ok.ops.push(MachOp::FloatBin { op: FloatBin::Add, dst: 33, lhs: 34, rhs: 33 });
@@ -1421,7 +1429,10 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
             }
         }
     }
-    assert!(tried > 10 && frameless > 0 && x86 > 0 && a64 > 0, "{tried} {frameless} {x86} {a64}");
+    assert!(
+        tried > 10 && frameless > 0 && tail_jumps > 0 && x86 > 0 && a64 > 0,
+        "{tried} {frameless} {tail_jumps} {x86} {a64}"
+    );
 }
 
 /// The certificate is untrusted: a tampered one is refused.
