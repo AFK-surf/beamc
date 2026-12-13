@@ -72,7 +72,7 @@ theorem funcSite_pos {prog : mach.PhysMachProgram} {out : encode.CompiledProgram
     {i : Nat} (hi : i < prog.functions.val.length) {k : Nat} {op : mach.MachOp}
     (hop : (BeamcProofs.Sim.fnOps prog i)[k]? = some op) (hp : FuncSite op) :
     encAddr out addrs i (k + 1) = encAddr out addrs i k + 5 := by
-  obtain ⟨e', st', -, hb, -, -, hstep, -, -⟩ := site_func ht h hw htext hkind i hi k op hop hp
+  obtain ⟨e', st', -, hb, -, -, hstep, -, -, -⟩ := site_func ht h hw htext hkind i hi k op hop hp
   rw [hstep, hb, funcSiteBytes_length hp]
 
 /-- `call r64` has bytes. -/
@@ -89,7 +89,7 @@ theorem callInd_pos {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {i : Nat} (hi : i < prog.functions.val.length) {k : Nat} {r : Std.U8} {sp : Std.U32}
     (hop : (BeamcProofs.Sim.fnOps prog i)[k]? = some (.CallInd r sp)) :
     encAddr out addrs i k < encAddr out addrs i (k + 1) := by
-  obtain ⟨e', st', h1, -, hstep⟩ := site_callInd ht h hw hkind i hi k r sp hop
+  obtain ⟨e', st', h1, -, hstep, -⟩ := site_callInd ht h hw hkind i hi k r sp hop
   obtain ⟨e'', sps, h2, hb⟩ := emit_callInd_bytes ⟨alloc.vec.Vec.new _⟩
     (x86StMask (((prog.functions.val[i]?).map (·.saved_csr_mask)).getD 0#u8))
     (oneOp (.CallInd r sp)) 0#usize 0#u32 r sp (oneOp_get _) (by simp [alloc.vec.Vec.new, U32.max_eq])

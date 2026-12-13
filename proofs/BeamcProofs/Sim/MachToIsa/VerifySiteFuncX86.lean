@@ -360,7 +360,10 @@ theorem site_func {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
         (abi_names.native_thunk.thunk_symbol (funcSiteCallee op) = ok none →
           ∃ d : BitVec 32, X86BytesAt out.text.val (encAddr out addrs i k + 1) (le32 d) ∧
             x86Target (encAddr out addrs i k + 1) 4 d =
-              some (siteFuncAddr out (funcSiteCallee op).val)) := by
+              some (siteFuncAddr out (funcSiteCallee op).val)) ∧
+        ∃ (fi : Std.Usize) (pf : encode.verify.PreparedFunc) (ex : encode.verify.Expect), fi.val = i ∧
+          encode.verify.prepare_function prog wit out.target fi = ok (.Ok pf) ∧
+          pf.x86.val[k]? = some (some ex) ∧ ex.bytes.val = e'.buf.val ∧ (∀ fl ∈ ex.fields.val, ∃ x ∈ st'.func_fixups.val, x.pos.val = (VerifyEnvField.fieldPos fl).val) := by
   obtain ⟨pre, Ws, Cs, H⟩ := layout_ops ht h hw
   intro i hi k op hop hp
   obtain ⟨fi, rfl⟩ := fn_usize hi
@@ -371,6 +374,7 @@ theorem site_func {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
   have hk : k < f.ops.val.length := (List.getElem?_eq_some_iff.mp hop).1
   obtain ⟨-, henc, hops⟩ := H fi _ hf
   obtain ⟨v, st, pf, e, len, hv, hst, hfirst, hc, -, hprep, hej, hl, hcb, -⟩ := hops k _ hop
+  have hprep0 := hprep
   rw [ht] at hprep
   obtain ⟨o, s0, r0, s0', r0', ho, hstep⟩ := prep_step hf hprep hv hst
   rw [hej, Option.some.injEq] at ho
@@ -400,14 +404,15 @@ theorem site_func {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     rw [hn]; simp; scalar_tac
   obtain ⟨w2, w3, hcf⟩ := hfld (.Func r (funcSiteCallee op)) (by rw [hfs]; simp)
   obtain ⟨q, hq, hth, hnth⟩ := check_field_func hcf
-  obtain ⟨e', st', p, h1, h2, -, -, -, -, -, -⟩ := emit_funcSite ⟨alloc.vec.Vec.new _⟩
+  obtain ⟨e', st', p, h1, h2, hp1, hff, -, -, -, -⟩ := emit_funcSite ⟨alloc.vec.Vec.new _⟩
     (x86StMask (((prog.functions.val[fi.val]?).map (·.saved_csr_mask)).getD 0#u8))
     (oneOp op) 0#usize 0#u32 (oneOp_get _) hp (by simp [alloc.vec.Vec.new, U32.max_eq])
     (by simp [x86StMask, x86OpsState0, alloc.vec.Vec.new, U32.max_eq])
   have hb : e'.buf.val = funcSiteBytes op := by rw [h2]; simp [alloc.vec.Vec.new]
   have hA : encAddr out addrs fi.val k = (Cs fi.val k).cur.val := henc k (by omega)
   have hqv : q.val = encAddr out addrs fi.val k + 1 := by rw [hq, hr1, hA]
-  refine ⟨e', st', h1, hb, ?_, fun x hx hx1 => ?_, ?_, fun S hS => ?_, fun hN => ?_⟩
+  refine ⟨e', st', h1, hb, ?_, fun x hx hx1 => ?_, ?_, fun S hS => ?_, fun hN => ?_,
+    fi, pf, ex, rfl, hprep0, hej, by rw [hbs, hb], fun fl hfl => ?_⟩
   · rw [hb, hA, ← hbs]; exact hle
   · rw [hb, hA, ← hbs]
     rw [hb] at hx
@@ -438,5 +443,11 @@ theorem site_func {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
       simp only [h0, ite_true, Option.some.injEq]
       push_cast
       omega
+  · rw [hfs] at hfl
+    simp only [List.mem_singleton] at hfl
+    subst hfl
+    refine ⟨⟨p, funcSiteCallee op⟩, by rw [hff]; simp [x86StMask, x86OpsState0, alloc.vec.Vec.new], ?_⟩
+    simp only [VerifyEnvField.fieldPos]
+    rw [hr1]; simpa [alloc.vec.Vec.new] using hp1
 
 end BeamcProofs.Sim.VerifyLocalX86

@@ -286,7 +286,10 @@ theorem site_plain {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
           (oneOp op) 0#usize 0#u32 =
           ok (1#usize, e', x86StMask (((prog.functions.val[i]?).map (·.saved_csr_mask)).getD 0#u8)) ∧
         X86BytesAt out.text.val (encAddr out addrs i k) e'.buf.val ∧
-        encAddr out addrs i (k + 1) = encAddr out addrs i k + e'.buf.val.length := by
+        encAddr out addrs i (k + 1) = encAddr out addrs i k + e'.buf.val.length ∧
+        ∃ (fi : Std.Usize) (pf : encode.verify.PreparedFunc) (ex : encode.verify.Expect), fi.val = i ∧
+          encode.verify.prepare_function prog wit out.target fi = ok (.Ok pf) ∧
+          pf.x86.val[k]? = some (some ex) ∧ ex.bytes.val = e'.buf.val ∧ ex.fields.val = [] := by
   obtain ⟨pre, Ws, Cs, H⟩ := layout_ops ht h hw
   intro i hi k op hop hp
   obtain ⟨fi, rfl⟩ := fn_usize hi
@@ -303,6 +306,7 @@ theorem site_plain {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     · exact hfr _ _ k fr hf (.inr hop)
   obtain ⟨-, henc, hops⟩ := H fi _ hf
   obtain ⟨v, st, pf, e, len, hv, hst, hfirst, hc, -, hprep, hej, hl, hcb, -⟩ := hops k _ hop
+  have hprep0 := hprep
   rw [ht] at hprep
   obtain ⟨o, s0, r0, s0', r0', ho, hstep⟩ := prep_step hf hprep hv hst
   rw [hej, Option.some.injEq] at ho
@@ -330,7 +334,7 @@ theorem site_plain {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     (by simp [alloc.vec.Vec.new, U32.max_eq])
   have hb : e'.buf.val = plainSiteBytes f.saved_csr_mask.val op := by
     rw [h2]; simp [alloc.vec.Vec.new, x86StMask]
-  refine ⟨e', h1, ?_, ?_⟩
+  refine ⟨e', h1, ?_, ?_, fi, pf, ex, rfl, hprep0, hej, by rw [hbs, hb], hfl⟩
   · rw [hb, henc k (by omega), ← hbs]
     exact x86BytesAt_of_prefix hpfx (by omega)
   · rw [hb, henc (k + 1) (by omega), henc k (by omega), hl, hn, hbs]

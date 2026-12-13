@@ -102,8 +102,7 @@ theorem encodedInX86_of_certified {prog : mach.PhysMachProgram} {out : encode.Co
     (hfr : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (fr : Std.U32),
       prog.functions.val[i]? = some f →
       (f.ops.val[k]? = some (.FrameEnter fr) ∨ f.ops.val[k]? = some (.FrameExit fr)) →
-      fr.val < 2 ^ 31)
-    (hnr : SiteNoReloc prog out addrs) :
+      fr.val < 2 ^ 31) :
     ∀ i < prog.functions.val.length,
       X86LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (NotEnvAt (fnOps prog i)) ∧
       (∀ k op, (fnOps prog i)[k]? = some op → SiteOp op →
@@ -122,6 +121,6 @@ theorem encodedInX86_of_certified {prog : mach.PhysMachProgram} {out : encode.Co
       fun _ v _ st hv hst => (hcs v (List.mem_of_getElem? hv) st (List.mem_of_getElem? hst)).2.1,
       hok.1⟩
   exact encodedInX86_of_layout ht (narrowKinds_of_certified hcs) hl hw hreg hfreg hpreg hmask hfr
-    hok.2.1 hnr
+    hok.2.1
 
 end BeamcProofs.Top.EncInX86

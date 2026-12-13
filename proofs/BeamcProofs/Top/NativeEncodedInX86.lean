@@ -7,6 +7,7 @@ import BeamcProofs.Sim.MachToIsa.VerifyEnvSymX
 import BeamcProofs.Sim.MachToIsa.VerifyLocalPrimX86
 import BeamcProofs.Sim.MachToIsa.VerifySiteCallX86
 import BeamcProofs.Sim.MachToIsa.VerifySiteFuncX86
+import BeamcProofs.Sim.MachToIsa.VerifyNoRelocX86
 
 /-!
 # `ENC-IN-X86` from `verify_encoded_layout` (Front B, E3-In x86)
@@ -22,7 +23,6 @@ lands:
 - `hreg` / `hfreg` / `hpreg`: the register classes (`ENCODE-ENV-REGCLASS`);
 - `hmask` / `hfr`: the saved-CSR mask and the frame sizes (`FrameFits`, the cert check);
 - `hpk`: a `PrimDesc` sits on a `PRIM` step (V1b, the certified build);
-- `SiteNoReloc`: no relocation on a site op's bytes outside its fields (clause 5, LV);
 -/
 
 namespace BeamcProofs.Top.EncInX86
@@ -145,6 +145,66 @@ theorem op_partition (op : mach.MachOp) :
       ∃ fr, op = .GrowStack fr := by
   cases op <;> simp [EffectOp, EnvEffectOp, SiteOp]
 
+/-- **Clause 5 wired** (`ENC-IN-SITE-NORELOC`): when `verify_encoded_layout` accepts (narrow
+build), no relocation lies on a site op's bytes outside its fields. Each site lemma names the
+op's prepared expectation; LV's `layout_code_noreloc` puts no relocation window on its bytes
+outside the expectation's fields, which are the emitter's fixups. -/
+theorem siteNoReloc_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, addrs, rets)))
+    (hw : NarrowWit prog w)
+    (hkP : ∀ (i : Nat) (f : mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step)
+      (j : Nat) (st : encode.verify.Step) (op : mach.MachOp), prog.functions.val[i]? = some f →
+      w.steps.val[i]? = some v → v.val[j]? = some st → f.ops.val[st.first.val]? = some op →
+      PlainSite op → st.kind = encode.verify.STEP_OP)
+    (hkF : ∀ (i : Nat) (f : mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step)
+      (j : Nat) (st : encode.verify.Step) (op : mach.MachOp), prog.functions.val[i]? = some f →
+      w.steps.val[i]? = some v → v.val[j]? = some st → f.ops.val[st.first.val]? = some op →
+      FuncSite op → st.kind = encode.verify.STEP_OP)
+    (hkC : ∀ (i : Nat) (f : mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step)
+      (j : Nat) (st : encode.verify.Step) (r : Std.U8) (sp : Std.U32),
+      prog.functions.val[i]? = some f → w.steps.val[i]? = some v → v.val[j]? = some st →
+      f.ops.val[st.first.val]? = some (.CallInd r sp) → st.kind = encode.verify.STEP_OP)
+    (hmask : ∀ (i : Nat) (f : mach.PhysMachFunction), prog.functions.val[i]? = some f →
+      f.saved_csr_mask.val < 8)
+    (hfr : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (fr : Std.U32),
+      prog.functions.val[i]? = some f →
+      (f.ops.val[k]? = some (.FrameEnter fr) ∨ f.ops.val[k]? = some (.FrameExit fr)) →
+      fr.val < 2 ^ 31) :
+    SiteNoReloc prog out addrs := by
+  have htext := VerifyLocalX86.layout_text_len h
+  have hno := VerifyLocalX86.layout_code_noreloc ht h hw
+  -- a byte under no relocation window is no relocation's offset
+  have hoff : ∀ p, VerifyLocalX86.NoRelocAt out.relocs.val p → ∀ rr ∈ out.relocs.val, rr.offset.val ≠ p :=
+    fun p hn rr hrr he => hn rr hrr ⟨by omega, by
+      have := BeamcProofs.Sim.relocWidth_pos rr.kind
+      simp only [VerifyLocalX86.relocWidth]; omega⟩
+  intro i hi k op r hop hs hem q hq hqf rr hrr
+  rcases siteOp_cases hs with hp | hf | ⟨r0, sp, rfl⟩
+  · obtain ⟨e', hem', hb, -, fi, pf, ex, rfl, hpf, hex, hexb, hexf⟩ :=
+      VerifyLocalX86.site_plain ht h hw hkP hmask hfr i hi k op hop hp
+    have he := Result.ok_injective (hem.symm.trans hem')
+    subst he
+    have hbl : ex.bytes.val.length ≤ U32.max := by
+      rw [hexb]; have := (bytesAt_get hb).1; omega
+    exact hoff _ (hno fi pf k ex hpf hex hbl q (by rw [hexb]; exact hq) (by rw [hexf]; simp)) rr hrr
+  · obtain ⟨e', st', hem', -, hlen, -, -, -, -, fi, pf, ex, rfl, hpf, hex, hexb, hexf⟩ :=
+      VerifyLocalX86.site_func ht h hw htext hkF i hi k op hop hf
+    have he := Result.ok_injective (hem.symm.trans hem')
+    subst he
+    have hbl : ex.bytes.val.length ≤ U32.max := by rw [hexb]; omega
+    refine hoff _ (hno fi pf k ex hpf hex hbl q (by rw [hexb]; exact hq) fun fl hfl hin => ?_) rr hrr
+    obtain ⟨x, hx, hxp⟩ := hexf fl hfl
+    exact hqf ⟨x.pos.val, List.mem_append_left _ (List.mem_map.2 ⟨x, hx, rfl⟩), by omega, by omega⟩
+  · obtain ⟨e', st', hem', hb, -, fi, pf, ex, rfl, hpf, hex, hexb, hexf⟩ :=
+      VerifyLocalX86.site_callInd ht h hw hkC i hi k r0 sp hop
+    have he := Result.ok_injective (hem.symm.trans hem')
+    subst he
+    have hbl : ex.bytes.val.length ≤ U32.max := by
+      rw [hexb]; have := (bytesAt_get hb).1; omega
+    exact hoff _ (hno fi pf k ex hpf hex hbl q (by rw [hexb]; exact hq) (by rw [hexf]; simp)) rr hrr
+
 /-- **`ENC-IN-X86`, assembled.** -/
 theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets}
@@ -167,8 +227,7 @@ theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.Compi
     (hpk : ∀ (i : Nat) (f : mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step)
       (j : Nat) (st : encode.verify.Step) (d : Std.U8) (l : Std.U32),
       prog.functions.val[i]? = some f → w.steps.val[i]? = some v → v.val[j]? = some st →
-      f.ops.val[st.first.val]? = some (.PrimDesc d l) → st.kind = encode.verify.STEP_PRIM)
-    (hnr : SiteNoReloc prog out addrs) :
+      f.ops.val[st.first.val]? = some (.PrimDesc d l) → st.kind = encode.verify.STEP_PRIM) :
     ∀ i < prog.functions.val.length,
       X86LocalLayout (fnOps prog i) out.text.val (encAddr out addrs i) (NotEnvAt (fnOps prog i)) ∧
       (∀ k op, (fnOps prog i)[k]? = some op → SiteOp op →
@@ -217,6 +276,7 @@ theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.Compi
     intro i f v j st r sp hf hv hst hop
     exact hkop i f v j st _ hf hv hst hop (callInd_rule r sp).1 (callInd_rule r sp).2
   have htext := VerifyLocalX86.layout_text_len h
+  have hnr := siteNoReloc_of_layout ht h hw hkP hkF hkC hmask hfr
   have hbk := VerifyLocalX86.branchKind_of_layout ht h hw hnk'
   intro i hi
   -- every site op: its emitted bytes, their site clause and the next op's address
@@ -228,9 +288,9 @@ theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.Compi
         (fnMask prog i) := by
     intro k op hop hs
     rcases siteOp_cases hs with hp | hf | ⟨r, sp, rfl⟩
-    · obtain ⟨e', hem, hb, hnx⟩ := VerifyLocalX86.site_plain ht h hw hkP hmask hfr i hi k op hop hp
+    · obtain ⟨e', hem, hb, hnx, -⟩ := VerifyLocalX86.site_plain ht h hw hkP hmask hfr i hi k op hop hp
       exact ⟨_, hem, hnx, siteAt_plain hem hb rfl rfl (hnr i hi k op _ hop hs hem)⟩
-    · obtain ⟨e', st', hem, -, hlen, hget, hnx, hth, hdir⟩ :=
+    · obtain ⟨e', st', hem, -, hlen, hget, hnx, hth, hdir, -⟩ :=
         VerifyLocalX86.site_func ht h hw htext hkF i hi k op hop hf
       obtain ⟨e2, st2, p, hem2, -, hp1, hff, hrl, hsf, -, -⟩ := VerifyLocalX86.emit_funcSite
         ⟨alloc.vec.Vec.new _⟩
@@ -244,7 +304,7 @@ theorem encodedInX86_of_layout {prog : mach.PhysMachProgram} {out : encode.Compi
       refine ⟨_, hem, hnx, siteAt_func hem hlen hget p (funcSiteCallee op)
         (by simpa [alloc.vec.Vec.new] using hp1) (by rw [hff]; rfl) (by rw [hrl]; rfl)
         (by rw [hsf]; rfl) hth hdir (hnr i hi k op _ hop hs hem)⟩
-    · obtain ⟨e', st', hem, hb, hnx⟩ := VerifyLocalX86.site_callInd ht h hw hkC i hi k r sp hop
+    · obtain ⟨e', st', hem, hb, hnx, -⟩ := VerifyLocalX86.site_callInd ht h hw hkC i hi k r sp hop
       obtain ⟨e2, sps, hem2, -⟩ := VerifyLocalX86.emit_callInd_bytes ⟨alloc.vec.Vec.new _⟩
         (x86StMask (((prog.functions.val[i]?).map (·.saved_csr_mask)).getD 0#u8))
         (oneOp (.CallInd r sp)) 0#usize 0#u32 r sp (oneOp_get _)
