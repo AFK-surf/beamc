@@ -66,19 +66,6 @@ impl PrimTable {
         intern_rows(starts, rows, &blob)
     }
 
-    /// Global descriptor ID of function `fi`'s local descriptor `local` (the row `patch`
-    /// writes at its fixups), if the function and the local are in range.
-    pub(super) fn local_id(&self, fi: usize, local: u32) -> Option<u32> {
-        if fi + 1 >= self.starts.len() {
-            return None;
-        }
-        let k = self.starts[fi] + local as usize;
-        if k >= self.starts[fi + 1] || k >= self.ids.len() {
-            return None;
-        }
-        Some(self.ids[k])
-    }
-
     pub(super) fn needs_wide_ids(&self) -> bool {
         self.entries.len() > NARROW_COUNT
     }

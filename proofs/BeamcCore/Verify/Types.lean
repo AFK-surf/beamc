@@ -236,6 +236,7 @@ structure encode.verify.Walk where
   rel : encode.verify.RelocIndex
   cov : alloc.vec.Vec Std.U8
   pend : encode.verify.Pending
+  xentries : alloc.vec.Vec Std.U32
   xret : Std.U32
   prim_rows : Std.U32
   prim_base : Std.Usize
