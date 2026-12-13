@@ -452,25 +452,16 @@ theorem kc_field_sym {prog out prims w fi pc field res}
     (h : encode.verify.field_sym prog out prims w fi pc field = ok res) :
     CK res.2.cov w.cov := by
   unfold encode.verify.field_sym at h
-  vbk_bnd; vbk_bnd
-  vbk_bndx x hx
-  have hx1 : CK x.1.cov w.cov := by
-    clear h
-    have h := hx
-    clear hx
-    vbk_spl
-    · vbk_rfin
-    · vbk_bnd; vbk_bnd; vbk_rfin
-    · vbk_rfin
+  vbk_bnd; vbk_bnd; vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
+  · vbk_efin
   vbk_bnd; vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
+  · vbk_efin
   vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
-  · vbk_kfin hx1
+  · vbk_efin
+  · vbk_rfin
 
 theorem kc_check_field {prog out prims w fi pc field res}
     (h : encode.verify.check_field prog out prims w fi pc field = ok res) :
@@ -1360,25 +1351,16 @@ theorem kx_field_sym {prog out prims w fi pc field res}
     (h : encode.verify.field_sym prog out prims w fi pc field = ok res) :
     res.2.xret = w.xret := by
   unfold encode.verify.field_sym at h
-  vbk_bnd; vbk_bnd
-  vbk_bndx x hx
-  have hx1 : x.1.xret = w.xret := by
-    clear h
-    have h := hx
-    clear hx
-    vbk_spl
-    · vbk_rfin
-    · vbk_bnd; vbk_bnd; vbk_rfin
-    · vbk_rfin
+  vbk_bnd; vbk_bnd; vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
+  · vbk_efin
   vbk_bnd; vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
+  · vbk_efin
   vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
-  · vbk_kfin hx1
+  · vbk_efin
+  · vbk_rfin
 
 theorem kx_check_field {prog out prims w fi pc field res}
     (h : encode.verify.check_field prog out prims w fi pc field = ok res) :
