@@ -31234,12 +31234,95 @@ def ssa.program.caught_send
     else ok false
   else ok false
 
+/-- [beamc_core::ssa::program::apply_bif]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.apply_bif
+  (lifted : ssa.SsaProgram) (mod_atom : Std.U32) (fun_atom : Std.U32)
+  (arity : Std.Usize) :
+  Result Bool
+  := do
+  if arity = 2#usize
+  then
+    let i ← lift (UScalar.cast .Usize mod_atom)
+    let i1 := alloc.vec.Vec.len lifted.atom_table
+    if i < i1
+    then
+      let i2 ← lift (UScalar.cast .Usize fun_atom)
+      let i3 := alloc.vec.Vec.len lifted.atom_table
+      if i2 < i3
+      then
+        let i4 ← lift (UScalar.cast .Usize mod_atom)
+        let s ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+            lifted.atom_table i4
+        let b ←
+          alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr
+            "erlang")
+        if b
+        then
+          let i5 ← lift (UScalar.cast .Usize fun_atom)
+          let s1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+              lifted.atom_table i5
+          alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s1 (toStr
+            "apply")
+        else ok false
+      else ok false
+    else ok false
+  else
+    if arity = 3#usize
+    then
+      let i ← lift (UScalar.cast .Usize mod_atom)
+      let i1 := alloc.vec.Vec.len lifted.atom_table
+      if i < i1
+      then
+        let i2 ← lift (UScalar.cast .Usize fun_atom)
+        let i3 := alloc.vec.Vec.len lifted.atom_table
+        if i2 < i3
+        then
+          let i4 ← lift (UScalar.cast .Usize mod_atom)
+          let s ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+              lifted.atom_table i4
+          let b ←
+            alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr
+              "erlang")
+          if b
+          then
+            let i5 ← lift (UScalar.cast .Usize fun_atom)
+            let s1 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                String) lifted.atom_table i5
+            alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s1 (toStr
+              "apply")
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+
 /-- [beamc_core::ssa::program::refused_instr]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_instr
-  (lifted : ssa.SsaProgram) (ins : ssa.SsaInstr) : Result Bool := do
+  (lifted : ssa.SsaProgram) (val_types : Slice ssa.ValType)
+  (ins : ssa.SsaInstr) :
+  Result Bool
+  := do
   match ins with
-  | ssa.SsaInstr.ConstSmall _ _ => ok false
+  | ssa.SsaInstr.ConstSmall dst _ =>
+    let d ← lift (UScalar.cast .Usize dst)
+    let i := Slice.len val_types
+    if d < i
+    then
+      let vt ← Slice.index_usize val_types d
+      let b ←
+        match vt with
+        | ssa.ValType.Term => ok true
+        | ssa.ValType.I64 => ok false
+        | ssa.ValType.F64 => ok false
+        | ssa.ValType.Bool => ok false
+        | ssa.ValType.RawHeapPtr => ok false
+      ok (¬ b)
+    else ok true
   | ssa.SsaInstr.ConstAtom _ _ => ok false
   | ssa.SsaInstr.ConstNil _ => ok false
   | ssa.SsaInstr.ConstFloatBits _ _ => ok false
@@ -31278,8 +31361,8 @@ def ssa.program.refused_instr
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
 def ssa.program.refused_block_loop.body
-  (lifted : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr) (bad : Bool)
-  (k : Std.Usize) :
+  (lifted : ssa.SsaProgram) (val_types : Slice ssa.ValType)
+  (v : alloc.vec.Vec ssa.SsaInstr) (bad : Bool) (k : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   if bad
@@ -31291,7 +31374,7 @@ def ssa.program.refused_block_loop.body
       let si ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           ssa.SsaInstr) v k
-      let bad1 ← ssa.program.refused_instr lifted si
+      let bad1 ← ssa.program.refused_instr lifted val_types si
       let k1 ← k + 1#usize
       ok (cont (bad1, k1))
     else ok (done bad)
@@ -31300,18 +31383,22 @@ def ssa.program.refused_block_loop.body
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop]
 def ssa.program.refused_block_loop
-  (lifted : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr) (bad : Bool)
-  (k : Std.Usize) :
+  (lifted : ssa.SsaProgram) (val_types : Slice ssa.ValType)
+  (v : alloc.vec.Vec ssa.SsaInstr) (bad : Bool) (k : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (bad1, k1) => ssa.program.refused_block_loop.body lifted v bad1 k1)
+    (fun (bad1, k1) => ssa.program.refused_block_loop.body lifted val_types v
+      bad1 k1)
     (bad, k)
 
 /-- [beamc_core::ssa::program::refused_block]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.refused_block
-  (lifted : ssa.SsaProgram) (b : ssa.SsaBlock) : Result Bool := do
+  (lifted : ssa.SsaProgram) (val_types : Slice ssa.ValType) (b : ssa.SsaBlock)
+  :
+  Result Bool
+  := do
   let bad ←
     match b.term with
     | ssa.SsaTerm.Return _ => ok false
@@ -31323,8 +31410,10 @@ def ssa.program.refused_block
     | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
     | ssa.SsaTerm.TailCallApply _ _ _ => ok true
     | ssa.SsaTerm.TailCallFun _ _ => ok false
-    | ssa.SsaTerm.TailCallBif _ _ _ => ok false
-  ssa.program.refused_block_loop lifted b.instrs bad 0#usize
+    | ssa.SsaTerm.TailCallBif mod_atom fun_atom args =>
+      let i := alloc.vec.Vec.len args
+      ssa.program.apply_bif lifted mod_atom fun_atom i
+  ssa.program.refused_block_loop lifted val_types b.instrs bad 0#usize
 
 /-- [beamc_core::ssa::program::first_refused_function]: loop body 1:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -31334,7 +31423,7 @@ def ssa.program.first_refused_function_loop0_loop0.body
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
   (v5 : alloc.vec.Vec ssa.SsaRecordDef) (blocks : alloc.vec.Vec ssa.SsaBlock)
-  (found : Bool) (b : Std.Usize) :
+  (val_types : alloc.vec.Vec ssa.ValType) (found : Bool) (b : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
   if found
@@ -31343,6 +31432,7 @@ def ssa.program.first_refused_function_loop0_loop0.body
     let i := alloc.vec.Vec.len blocks
     if b < i
     then
+      let s := alloc.vec.Vec.deref val_types
       let sb ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           ssa.SsaBlock) blocks b
@@ -31355,7 +31445,7 @@ def ssa.program.first_refused_function_loop0_loop0.body
             literals := v3,
             on_load := v4,
             records := v5
-          } sb
+          } s sb
       let b1 ← b + 1#usize
       ok (cont (found1, b1))
     else ok (done found)
@@ -31368,12 +31458,12 @@ def ssa.program.first_refused_function_loop0_loop0
   (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
   (v3 : alloc.vec.Vec ssa.LitNode) (v4 : alloc.vec.Vec ssa.FuncId)
   (v5 : alloc.vec.Vec ssa.SsaRecordDef) (blocks : alloc.vec.Vec ssa.SsaBlock)
-  (found : Bool) (b : Std.Usize) :
+  (val_types : alloc.vec.Vec ssa.ValType) (found : Bool) (b : Std.Usize) :
   Result Bool
   := do
   loop
     (fun (found1, b1) => ssa.program.first_refused_function_loop0_loop0.body v
-      v1 v2 v3 v4 v5 blocks found1 b1)
+      v1 v2 v3 v4 v5 blocks val_types found1 b1)
     (found, b)
 
 /-- [beamc_core::ssa::program::first_refused_function]: loop body 0:
@@ -31394,7 +31484,7 @@ def ssa.program.first_refused_function_loop0.body
         ssa.SsaFunction) v1 f
     let found ←
       ssa.program.first_refused_function_loop0_loop0 v v1 v2 v3 v4 v5
-        sf.blocks false 0#usize
+        sf.blocks sf.val_types false 0#usize
     if found
     then let f1 := alloc.vec.Vec.len v1
          ok (cont (f, f1))
@@ -31425,6 +31515,261 @@ def ssa.program.first_refused_function
   ssa.program.first_refused_function_loop0 lifted.atom_table lifted.functions
     lifted.exports lifted.literals lifted.on_load lifted.records bad 0#usize
 
+/-- [beamc_core::ssa::program::range_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.range_ok_loop.body
+  (v : alloc.vec.Vec beam.BeamInstr) (start : Std.Usize) (info_idx : Std.Usize)
+  («end» : Std.Usize) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    if k < «end»
+    then
+      let bi ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamInstr) v k
+      let ok2 ←
+        if bi.opcode = beam.opcodes.OP_FUNC_INFO
+        then if k != info_idx
+             then ok false
+             else ok ok1
+        else ok ok1
+      let ok3 ←
+        if bi.opcode = beam.opcodes.OP_LABEL
+        then
+          if start < k
+          then if k <= info_idx
+               then ok false
+               else ok ok2
+          else ok ok2
+        else ok ok2
+      let k1 ← k + 1#usize
+      ok (cont (ok3, k1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::range_ok]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.range_ok_loop
+  (v : alloc.vec.Vec beam.BeamInstr) (start : Std.Usize) (info_idx : Std.Usize)
+  («end» : Std.Usize) (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => ssa.program.range_ok_loop.body v start info_idx «end»
+      ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::ssa::program::range_ok]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.range_ok
+  (m : beam.BeamModule) (start : Std.Usize) (info_idx : Std.Usize)
+  («end» : Std.Usize) :
+  Result Bool
+  := do
+  if start >= info_idx
+  then ok false
+  else
+    let i ← info_idx + 1#usize
+    if i >= «end»
+    then ok false
+    else
+      let i1 ← core.num.U32.MAX - 1#u32
+      let i2 ← lift (UScalar.cast .Usize i1)
+      if «end» >= i2
+      then ok false
+      else
+        let bi ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamInstr) m.code i
+        if bi.opcode != beam.opcodes.OP_LABEL
+        then ok false
+        else ssa.program.range_ok_loop m.code start info_idx «end» true start
+
+/-- [beamc_core::ssa::program::function_ranges_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.function_ranges_ok_loop.body
+  (fns : alloc.vec.Vec (Std.Usize × Std.Usize)) (m : beam.BeamModule)
+  (ok1 : Bool) (f : Std.Usize) :
+  Result (ControlFlow (beam.BeamModule × Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := alloc.vec.Vec.len fns
+    if f < i
+    then
+      let (start, info_idx) ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.Usize
+          × Std.Usize)) fns f
+      let i1 ← f + 1#usize
+      let i2 := alloc.vec.Vec.len fns
+      let (m1, «end») ←
+        if i1 < i2
+        then
+          do
+          let (end1, _) ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              (Std.Usize × Std.Usize)) fns i1
+          ok (m, end1)
+        else
+          do
+          let i3 := alloc.vec.Vec.len m.code
+          let end1 ← i3 - 1#usize
+          ok (m, end1)
+      let ok2 ← ssa.program.range_ok m1 start info_idx «end»
+      ok (cont (m1, ok2, i1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::function_ranges_ok]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.function_ranges_ok_loop
+  (m : beam.BeamModule) (fns : alloc.vec.Vec (Std.Usize × Std.Usize))
+  (ok1 : Bool) (f : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (m1, ok2, f1) => ssa.program.function_ranges_ok_loop.body fns m1 ok2
+      f1)
+    (m, ok1, f)
+
+/-- [beamc_core::ssa::program::function_ranges_ok]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.function_ranges_ok (m : beam.BeamModule) : Result Bool := do
+  let r ← ssa.program.scan_functions m
+  match r with
+  | core.result.Result.Ok fns =>
+    ssa.program.function_ranges_ok_loop m fns true 0#usize
+  | core.result.Result.Err _ => ok false
+
+/-- [beamc_core::ssa::program::erlang_module]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.erlang_module (m : beam.BeamModule) : Result Bool := do
+  let i := alloc.vec.Vec.len m.atoms
+  if i > 0#usize
+  then
+    let s ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+        m.atoms 0#usize
+    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq s (toStr "erlang")
+  else ok false
+
+/-- [beamc_core::ssa::program::exports_override]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.exports_override_loop.body
+  (m : beam.BeamModule) (found : Bool) (e : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if found
+  then ok (done found)
+  else
+    let i := alloc.vec.Vec.len m.exports
+    if e < i
+    then
+      let ee ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.ExportEntry) m.exports e
+      let f ← lift (UScalar.cast .Usize ee.fun_atom)
+      let i1 := alloc.vec.Vec.len m.atoms
+      let found1 ←
+        if i1 = 0#usize
+        then ok true
+        else
+          let i2 := alloc.vec.Vec.len m.atoms
+          if f >= i2
+          then ok true
+          else
+            do
+            let s ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                String) m.atoms 0#usize
+            let s1 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
+            let s2 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                String) m.atoms f
+            let s3 ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s2
+            let b ← abi_names.is_closed_world_override s1 s3 ee.arity
+            if b
+            then ok true
+            else ok found
+      let e1 ← e + 1#usize
+      ok (cont (found1, e1))
+    else ok (done found)
+
+/-- [beamc_core::ssa::program::exports_override]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.exports_override_loop
+  (m : beam.BeamModule) (found : Bool) (e : Std.Usize) : Result Bool := do
+  loop
+    (fun (found1, e1) => ssa.program.exports_override_loop.body m found1 e1)
+    (found, e)
+
+/-- [beamc_core::ssa::program::exports_override]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.exports_override (m : beam.BeamModule) : Result Bool := do
+  ssa.program.exports_override_loop m false 0#usize
+
+/-- [beamc_core::ssa::program::first_unranged_module]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.first_unranged_module_loop.body
+  (v : alloc.vec.Vec beam.BeamModule) (bad : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if bad = i1
+  then
+    let i2 := alloc.vec.Vec.len v
+    if i < i2
+    then
+      let bm ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamModule) v i
+      let b ← ssa.program.function_ranges_ok bm
+      let bad1 ←
+        if b
+        then
+          do
+          let b1 ← ssa.program.erlang_module bm
+          if b1
+          then ok i
+          else
+            let b2 ← ssa.program.exports_override bm
+            if b2
+            then ok i
+            else ok bad
+        else ok i
+      let i3 ← i + 1#usize
+      ok (cont (bad1, i3))
+    else ok (done bad)
+  else ok (done bad)
+
+/-- [beamc_core::ssa::program::first_unranged_module]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.first_unranged_module_loop
+  (v : alloc.vec.Vec beam.BeamModule) (bad : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (bad1, i1) => ssa.program.first_unranged_module_loop.body v bad1 i1)
+    (bad, i)
+
+/-- [beamc_core::ssa::program::first_unranged_module]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.first_unranged_module
+  (prog : beam.BeamProgram) : Result Std.Usize := do
+  let bad := alloc.vec.Vec.len prog.modules
+  ssa.program.first_unranged_module_loop prog.modules bad 0#usize
+
 /-- [beamc_core::ssa::program::check_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
@@ -31452,15 +31797,24 @@ def ssa.program.check_narrow
             "instruction outside the certified build\'s allowlist, or a fallthrough into a label")
         ok (core.result.Result.Err ce)
       else
-        let f ← ssa.program.first_refused_function lifted
-        let i3 := alloc.vec.Vec.len lifted.functions
-        if f < i3
+        let r ← ssa.program.first_unranged_module prog
+        let i3 := alloc.vec.Vec.len prog.modules
+        if r < i3
         then
           let ce ←
             ssa.program.lerr (toStr
-              "fallback apply or caught send in the certified build")
+              "function range, erlang module or override export outside the certified build\'s shape")
           ok (core.result.Result.Err ce)
-        else ok (core.result.Result.Ok ())
+        else
+          let f ← ssa.program.first_refused_function lifted
+          let i4 := alloc.vec.Vec.len lifted.functions
+          if f < i4
+          then
+            let ce ←
+              ssa.program.lerr (toStr
+                "fallback apply, apply builtin, caught send or non-Term constant in the certified build")
+            ok (core.result.Result.Err ce)
+          else ok (core.result.Result.Ok ())
   else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::ssa::program::append_lifted_function]:

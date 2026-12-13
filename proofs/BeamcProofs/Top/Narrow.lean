@@ -13,6 +13,7 @@ This file proves what an accepted run gives: every instruction of every compiled
 no fallback `apply` and no caught `send` (`CompileSpec.noApply`).
 -/
 import BeamcProofs.Top.Pipeline
+import BeamcProofs.Sim.BeamToSsa.LiftFuncRows
 import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 import BeamcProofs.Opt.EscapeLoop
 import BeamcProofs.Lift.AtomTable
@@ -254,6 +255,8 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
 private theorem deref_val {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
   show (Slice.from v.val v.property).val = v.val
   rw [Slice.from_val]
+
+theorem deref_val' {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := deref_val v
 
 /-- `func_info` (2), `return` (19), `call_ext_only` (78): the opcodes that close a block. -/
 def Closes (op : U16) : Prop := op = 2#u16 ∨ op = 19#u16 ∨ op = 78#u16
@@ -610,25 +613,56 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
 
 /-! ### No fallback `apply`, no caught `send` -/
 
-/-- An SSA instruction the narrow build does not refuse. -/
-def Kept (core : ssa.SsaProgram) (ins : ssa.SsaInstr) : Prop :=
-  ssa.program.refused_instr core ins = ok false
+/-- An SSA instruction the narrow build does not refuse, in a function with value types `vt`. -/
+def Kept (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (ins : ssa.SsaInstr) : Prop :=
+  ssa.program.refused_instr core vt ins = ok false
 
-theorem kept_not_apply {core : ssa.SsaProgram} {ins : ssa.SsaInstr} (h : Kept core ins) :
-    ∀ dst m f args exc, ins ≠ .CallApply dst m f args exc := by
+theorem kept_not_apply {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {ins : ssa.SsaInstr}
+    (h : Kept core vt ins) : ∀ dst m f args exc, ins ≠ .CallApply dst m f args exc := by
   intro dst m f args exc e
   subst e
   simp [Kept, ssa.program.refused_instr] at h
 
+/-- A kept `ConstSmall` writes a `Term` value. -/
+theorem kept_const_term {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : ssa.ValId} {n : Std.I64}
+    (h : Kept core vt (.ConstSmall d n)) : vt.val[d.val]? = some .Term := by
+  unfold Kept ssa.program.refused_instr at h
+  simp only [lift, bind_ok] at h
+  have cv : (UScalar.cast .Usize d).val = d.val := by
+    have := d.hBounds
+    rw [UScalar.cast_val_eq]
+    rcases System.Platform.numBits_eq with bits | bits <;>
+      simp only [UScalarTy.Usize_numBits_eq, UScalarTy.U32_numBits_eq, bits] at * <;> omega
+  split at h
+  · rename_i lt
+    have lt' : d.val < vt.val.length := by
+      have h' : (UScalar.cast .Usize d).val < (Slice.len vt).val := lt
+      rw [cv] at h'; simpa [Slice.len] using h'
+    rw [sidx_eq (by rw [cv]; exact lt'), bind_ok] at h
+    rw [show vt.val[d.val]? = vt.val[(UScalar.cast .Usize d).val]? by rw [cv]]
+    rw [List.getElem?_eq_getElem (by rw [cv]; exact lt')]
+    split at h <;> simp_all
+  · cases Result.ok_injective h
+
+/-- A block that does not end in a builtin tail call of `erlang:apply/2` or `/3`
+(`IMPORT-NO-APPLY-BIF`). -/
+def NoApplyBif (core : ssa.SsaProgram) (b : ssa.SsaBlock) : Prop :=
+  ∀ m fn args, b.term = .TailCallBif m fn args →
+    ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+       (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
+       (args.val.length = 2 ∨ args.val.length = 3))
+
 /-- A block the narrow build does not refuse: no fallback-`apply` tail call, every instruction
-kept, no direct tail call (so a tail call is a `TailCallBif`). -/
-def KeptBlock (core : ssa.SsaProgram) (b : ssa.SsaBlock) : Prop :=
-  (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ (∀ ins ∈ b.instrs.val, Kept core ins) ∧
-    ∀ c args, b.term ≠ .TailCallDirect c args
+kept, no direct tail call (so a tail call is a `TailCallBif`), no `apply` builtin tail call. -/
+def KeptBlock (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (b : ssa.SsaBlock) : Prop :=
+  (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ (∀ ins ∈ b.instrs.val, Kept core vt ins) ∧
+    (∀ c args, b.term ≠ .TailCallDirect c args) ∧ NoApplyBif core b
+
+
 
 /-- A refusal found stays a refusal. -/
-private theorem block_loop_true (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr)
-    (k : Usize) (r : Bool) (run : ssa.program.refused_block_loop core v true k = ok r) :
+private theorem block_loop_true (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (v : alloc.vec.Vec ssa.SsaInstr)
+    (k : Usize) (r : Bool) (run : ssa.program.refused_block_loop core vt v true k = ok r) :
     r = true := by
   unfold ssa.program.refused_block_loop at run
   refine loop_success _ (fun s : Bool × Usize => (fun b _ => b = true) s.1 s.2) (fun r : Bool => r = true) ?_ ?_ _ _ rfl run
@@ -647,15 +681,15 @@ private theorem block_loop_true (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.S
     simp only [↓reduceIte] at step
     exact (ControlFlow.done.inj (Result.ok_injective step)).symm
 
-private theorem block_loop (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaInstr) :
-    ∀ k r, ssa.program.refused_block_loop core v false k = ok r → r = false →
-      ∀ j (hj : j < v.val.length), k.val ≤ j → Kept core v.val[j] := by
+private theorem block_loop (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (v : alloc.vec.Vec ssa.SsaInstr) :
+    ∀ k r, ssa.program.refused_block_loop core vt v false k = ok r → r = false →
+      ∀ j (hj : j < v.val.length), k.val ≤ j → Kept core vt v.val[j] := by
   intro k r run hr
   unfold ssa.program.refused_block_loop at run
   refine (loop_success _
     (fun s : Bool × Usize => (fun b i => b = false → ∀ j (hj : j < v.val.length), k.val ≤ j → j < UScalar.val i →
-        Kept core v.val[j]) s.1 s.2)
-    (fun r : Bool => r = false → ∀ j (hj : j < v.val.length), k.val ≤ j → Kept core v.val[j])
+        Kept core vt v.val[j]) s.1 s.2)
+    (fun r : Bool => r = false → ∀ j (hj : j < v.val.length), k.val ≤ j → Kept core vt v.val[j])
     ?_ ?_ (false, k) _ (by (try dsimp only); exact fun _ j _ h1 h2 => absurd h2 (by omega)) run) hr
   · rintro ⟨b, i⟩ ⟨b', i'⟩ inv step
     try simp only at inv ⊢
@@ -707,8 +741,58 @@ private theorem block_loop (core : ssa.SsaProgram) (v : alloc.vec.Vec ssa.SsaIns
       subst e
       intro f; cases f
 
-theorem refused_block_false {core : ssa.SsaProgram} {b : ssa.SsaBlock}
-    (h : ssa.program.refused_block core b = ok false) : KeptBlock core b := by
+private theorem cast_u32_usize (x : U32) : (UScalar.cast .Usize x).val = x.val := by
+  have := x.hBounds
+  rw [UScalar.cast_val_eq]
+  rcases System.Platform.numBits_eq with bits | bits <;>
+    simp only [UScalarTy.Usize_numBits_eq, UScalarTy.U32_numBits_eq, bits] at * <;> omega
+
+private theorem str_eq_self (lit : String) (t : Str) (e : beamc_core.utf8Bytes lit = t.val) :
+    alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq lit t = ok true := by
+  unfold alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq
+  rw [e]; simp
+
+/-- `apply_bif` answers `false` only off `erlang:apply/2|3`. -/
+theorem apply_bif_false {pr : ssa.SsaProgram} {m fn : U32} {arity : Usize}
+    (h : ssa.program.apply_bif pr m fn arity = ok false) :
+    ¬ ((alloc.vec.Vec.deref pr.atom_table).val[m.val]? = some "erlang" ∧
+       (alloc.vec.Vec.deref pr.atom_table).val[fn.val]? = some "apply" ∧
+       (arity.val = 2 ∨ arity.val = 3)) := by
+  rintro ⟨hm, hf, ha⟩
+  rw [deref_val] at hm hf
+  obtain ⟨mIn, mAt⟩ := List.getElem?_eq_some_iff.mp hm
+  obtain ⟨fIn, fAt⟩ := List.getElem?_eq_some_iff.mp hf
+  have lt1 : UScalar.cast .Usize m < alloc.vec.Vec.len pr.atom_table := by
+    show (UScalar.cast .Usize m).val < (alloc.vec.Vec.len pr.atom_table).val
+    rw [cast_u32_usize, vlen]; exact mIn
+  have lt2 : UScalar.cast .Usize fn < alloc.vec.Vec.len pr.atom_table := by
+    show (UScalar.cast .Usize fn).val < (alloc.vec.Vec.len pr.atom_table).val
+    rw [cast_u32_usize, vlen]; exact fIn
+  have i1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String) pr.atom_table
+      (UScalar.cast .Usize m) = ok "erlang" := by
+    rw [vidx_eq (by rw [cast_u32_usize]; exact mIn)]
+    simp only [cast_u32_usize, mAt]
+  have i2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String) pr.atom_table
+      (UScalar.cast .Usize fn) = ok "apply" := by
+    rw [vidx_eq (by rw [cast_u32_usize]; exact fIn)]
+    simp only [cast_u32_usize, fAt]
+  have e1 := str_eq_self "erlang" (toStr "erlang") (by first | rfl | decide +kernel)
+  have e2 := str_eq_self "apply" (toStr "apply") (by first | rfl | decide +kernel)
+  unfold ssa.program.apply_bif at h
+  simp only [lift, bind_ok] at h
+  rcases ha with a2 | a3
+  · have : arity = 2#usize := UScalar.eq_of_val_eq (by rw [a2]; rfl)
+    subst this
+    simp only [↓reduceIte, lt1, lt2, i1, i2, e1, e2, bind_ok] at h
+    cases Result.ok_injective h
+  · have : arity = 3#usize := UScalar.eq_of_val_eq (by rw [a3]; rfl)
+    subst this
+    have n32 : ¬ ((3#usize : Usize) = 2#usize) := by decide
+    simp only [n32, ↓reduceIte, lt1, lt2, i1, i2, e1, e2, bind_ok] at h
+    cases Result.ok_injective h
+
+theorem refused_block_false {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {b : ssa.SsaBlock}
+    (h : ssa.program.refused_block core vt b = ok false) : KeptBlock core vt b := by
   unfold ssa.program.refused_block at h
   obtain ⟨bad, hbad, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases bad
@@ -720,26 +804,31 @@ theorem refused_block_false {core : ssa.SsaProgram} {b : ssa.SsaBlock}
       intro c args e
       rw [e] at hbad
       simp at hbad
-    refine ⟨nt, fun ins mem => ?_, nd⟩
+    have na : NoApplyBif core b := by
+      intro m fn args e
+      rw [e] at hbad
+      exact apply_bif_false hbad
+    refine ⟨nt, fun ins mem => ?_, nd, na⟩
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
-    exact block_loop core b.instrs 0#usize false h rfl j hj (by simp)
-  · cases block_loop_true core b.instrs 0#usize false h
+    exact block_loop core vt b.instrs 0#usize false h rfl j hj (by simp)
+  · cases block_loop_true core vt b.instrs 0#usize false h
 
 /-- **Every function of the lifted program is kept**: no fallback `apply` (instruction or tail
 call), no caught `send`. -/
 def KeptProgram (core : ssa.SsaProgram) : Prop :=
-  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, KeptBlock core b
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, KeptBlock core (alloc.vec.Vec.deref f.val_types) b
 
-private theorem blocks_loop (core : ssa.SsaProgram) (blocks : alloc.vec.Vec ssa.SsaBlock) :
+private theorem blocks_loop (core : ssa.SsaProgram) (blocks : alloc.vec.Vec ssa.SsaBlock)
+    (vt : alloc.vec.Vec ssa.ValType) :
     ∀ r, ssa.program.first_refused_function_loop0_loop0 core.atom_table core.functions
-        core.exports core.literals core.on_load core.records blocks false 0#usize = ok r →
-      r = false → ∀ b ∈ blocks.val, KeptBlock core b := by
+        core.exports core.literals core.on_load core.records blocks vt false 0#usize = ok r →
+      r = false → ∀ b ∈ blocks.val, KeptBlock core (alloc.vec.Vec.deref vt) b := by
   intro r run hr
   unfold ssa.program.first_refused_function_loop0_loop0 at run
   have q := loop_success _
     (fun s : Bool × Usize => (fun f i => f = false → ∀ j (hj : j < blocks.val.length), j < UScalar.val i →
-        KeptBlock core blocks.val[j]) s.1 s.2)
-    (fun r : Bool => r = false → ∀ j (hj : j < blocks.val.length), KeptBlock core blocks.val[j])
+        KeptBlock core (alloc.vec.Vec.deref vt) blocks.val[j]) s.1 s.2)
+    (fun r : Bool => r = false → ∀ j (hj : j < blocks.val.length), KeptBlock core (alloc.vec.Vec.deref vt) blocks.val[j])
     ?_ ?_ (false, 0#usize) _ (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) run hr
   · intro b mem
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
@@ -801,10 +890,12 @@ theorem first_refused_function_ok {core : ssa.SsaProgram} {r : Usize}
   have done := loop_success _
     (fun s : Usize × Usize => (fun b i => UScalar.val b ≤ core.functions.val.length ∧
       (UScalar.val b = core.functions.val.length → ∀ i' (hi : i' < core.functions.val.length),
-        i' < UScalar.val i → ∀ b ∈ core.functions.val[i'].blocks.val, KeptBlock core b)) s.1 s.2)
+        i' < UScalar.val i → ∀ b ∈ core.functions.val[i'].blocks.val,
+          KeptBlock core (alloc.vec.Vec.deref core.functions.val[i'].val_types) b)) s.1 s.2)
     (fun r : Usize => r.val ≤ core.functions.val.length ∧ (r.val = core.functions.val.length →
       ∀ i' (hi : i' < core.functions.val.length), ∀ b ∈ core.functions.val[i'].blocks.val,
-        KeptBlock core b)) ?_ ?_ (alloc.vec.Vec.len core.functions, 0#usize) _
+        KeptBlock core (alloc.vec.Vec.deref core.functions.val[i'].val_types) b)) ?_ ?_
+      (alloc.vec.Vec.len core.functions, 0#usize) _
     (by (try dsimp only); exact ⟨by rw [vlen], fun _ i' _ h2 => by simp at h2⟩) h
   · intro f mem
     obtain ⟨i', hi, rfl⟩ := List.getElem_of_mem mem
@@ -825,7 +916,7 @@ theorem first_refused_function_ok {core : ssa.SsaProgram} {r : Usize}
         simp only [Prod.mk.injEq] at e
         obtain ⟨rfl, rfl⟩ := e
         have iv := succ_val hi1
-        have kept := blocks_loop core _ false hfound rfl
+        have kept := blocks_loop core _ _ false hfound rfl
         refine ⟨hb, fun e i2 hi2 lt2 => ?_⟩
         rcases Nat.lt_or_ge i2 i.val with lt3 | ge3
         · exact inv e i2 hi2 lt3
@@ -866,7 +957,8 @@ most `u32::MAX` modules. -/
 theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
     (h : ssa.program.check_narrow prog core true = ok (.Ok ())) :
     (∀ m ∈ prog.modules.val, NarrowModule m) ∧ KeptProgram core ∧
-      prog.modules.val.length ≤ 2 ^ 32 - 1 := by
+      prog.modules.val.length ≤ 2 ^ 32 - 1 ∧
+      ∀ m ∈ prog.modules.val, BeamcProofs.Sim.BeamToSsa.LiftFuncRows.ModuleShape m := by
   unfold ssa.program.check_narrow at h
   simp only [↓reduceIte] at h
   obtain ⟨bound, hbound, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -889,6 +981,14 @@ theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
     have mge' : prog.modules.val.length ≤ m.val := by
       have : ¬ m.val < (alloc.vec.Vec.len prog.modules).val := mge
       rw [vlen] at this; omega
+    obtain ⟨r, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    rename_i rge
+    have rge' : prog.modules.val.length ≤ r.val := by
+      have : ¬ r.val < (alloc.vec.Vec.len prog.modules).val := rge
+      rw [vlen] at this; omega
     obtain ⟨f, hf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
     · obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -897,7 +997,8 @@ theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
       have fge' : core.functions.val.length ≤ f.val := by
         have : ¬ f.val < (alloc.vec.Vec.len core.functions).val := fge
         rw [vlen] at this; omega
-      exact ⟨first_wide_module_ok hm mge', first_refused_function_ok hf fge', few⟩
+      exact ⟨first_wide_module_ok hm mge', first_refused_function_ok hf fge', few,
+        BeamcProofs.Sim.BeamToSsa.LiftFuncRows.first_unranged_module_ok hr rge'⟩
 
 /-- **`F0Only` (E1)**: in the certified build every instruction of every compiled module is an
 `F0Instr` (`LiftHopGeneric.F0Only real` for a `real` with `real.beam = st.beam`). -/
@@ -947,8 +1048,8 @@ theorem CompileSpec.tailBifOnly {raw : List (Slice Std.U8)} {target : BeamcCore.
     ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val,
       (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args :=
   fun f fMem b bMem =>
-    have kb : KeptBlock st.core b := CompileSpec.noApply compiled f fMem b bMem
-    ⟨kb.2.2, kb.1⟩
+    have kb := CompileSpec.noApply compiled f fMem b bMem
+    ⟨kb.2.2.1, kb.1⟩
 
 /-- **`NO-FALLTHROUGH` (E1, C3 ruling 12-12; statement by Front C)**: in the certified build the
 instruction right before a label is `func_info`, `return` or `call_ext_only` in every module —
@@ -984,5 +1085,57 @@ theorem CompileSpec.codeFits {raw : List (Slice Std.U8)} {target : BeamcCore.Opt
   rw [certified_certifiedMode] at h
   intro m mem
   exact ((check_narrow_ok h).1 m mem).2.2.2
+
+/-- **`F0-FUNCTION` (E1, C3 12-13)**: in the certified build every function range of every
+module, cut from its scan the way `build_module` cuts it, meets `RangeOk`. -/
+theorem CompileSpec.functionRanges {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ m ∈ st.beam.modules.val, BeamcProofs.Sim.BeamToSsa.LiftFuncRows.FunctionRanges m := by
+  have h := compiled.narrow
+  rw [certified_certifiedMode] at h
+  exact fun m mem => ((check_narrow_ok h).2.2.2 m mem).1
+
+/-- **`NO-ERLANG-MODULE` (E1, C3 12-13)**: in the certified build no module's module atom
+(`atoms[0]`) is `erlang`. `NarrowFacts.noErlang_of_narrow` states it on the prepared modules. -/
+theorem CompileSpec.noErlangModule {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ m ∈ st.beam.modules.val, m.atoms.val[0]? ≠ some "erlang" := by
+  have h := compiled.narrow
+  rw [certified_certifiedMode] at h
+  exact fun m mem => ((check_narrow_ok h).2.2.2 m mem).2.1
+
+/-- In the certified build there are at most `u32::MAX` modules. -/
+theorem CompileSpec.modulesFit {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    st.beam.modules.val.length ≤ 2 ^ 32 - 1 := by
+  have h := compiled.narrow
+  rw [certified_certifiedMode] at h
+  exact (check_narrow_ok h).2.2.1
+
+/-- **`constTyped` (E1, C3 12-13)**: in the certified build every `ConstSmall` of the lifted
+program writes a `Term` value. -/
+theorem CompileSpec.constTyped {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n,
+      BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
+      f.val_types.val[d.val]? = some .Term := by
+  intro f fMem b bMem d n mem
+  have r := kept_const_term ((CompileSpec.noApply compiled f fMem b bMem).2.1 _ mem)
+  rwa [deref_val] at r
+
+/-- **`IMPORT-NO-APPLY-BIF` (E1, C3 12-13; statement agreed with G4-try)**: in the certified
+build no block of the lifted program ends in a builtin tail call of `erlang:apply/2` or `/3`. -/
+theorem CompileSpec.noApplyBif {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
+      ¬ ((alloc.vec.Vec.deref st.core.atom_table).val[m.val]? = some "erlang" ∧
+         (alloc.vec.Vec.deref st.core.atom_table).val[fn.val]? = some "apply" ∧
+         (args.val.length = 2 ∨ args.val.length = 3)) :=
+  fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).2.2.2
 
 end BeamcProofs.Top.Narrow
