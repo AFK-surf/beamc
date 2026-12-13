@@ -6,6 +6,7 @@ import BeamcProofs.Sim.F0.CertBridgeFits
 import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
+import BeamcProofs.Top.RegLtStrict
 
 /-!
 # `Stmt.nativeMachEv`, x86-64 half, from a certified run (owner K2)
@@ -76,10 +77,6 @@ structure X86Owed (World : Type) (obj : Image)
       obj.redsSites (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f (k + 1) - 5) = none
   movesEnc : MovesEnc (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-  regLt : ∀ f k r,
-      (∃ n, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.CallInd r n)) ∨
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.TailJmpInd r) →
-      r.val < 16
   funcEntry : ∀ a f, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcAt a = some f →
       XEntryStub out.text.val out.relocs.val obj.redsSites Sim.F0.AbiWitness.abiReal
         (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog a.toNat f
@@ -218,7 +215,8 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (by rw [hsites]; exact hrA) o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
     (by rw [hsites]; exact hcT)
     o.growZone (by rw [hsites]; exact trapNoSite_certified ht hv) o.movesEnc
-    (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict) o.regLt o.funcEntry o.xretStub
+    (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict)
+    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) o.funcEntry o.xretStub
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
