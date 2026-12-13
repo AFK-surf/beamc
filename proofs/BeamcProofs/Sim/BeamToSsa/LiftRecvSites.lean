@@ -28,7 +28,7 @@ open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 open private evalIndependent from BeamcProofs.Spec.FullPrim
 
 /-- An appended row that keeps the compiler state: the successor placement after it. -/
-theorem quiet_advance {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+theorem quiet_advance {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {skip stop : Usize} {after : FnLift} {instruction : ssa.SsaInstr}
     (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
@@ -63,7 +63,7 @@ theorem quiet_advance {core : ssa.SsaProgram} {s t : State World} (site : FrameP
 
 /-- **`timeout` (opcode 22) at a placed pair**: `RecvTimeout`, no operands, no results. -/
 theorem recv_timeout_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -111,7 +111,7 @@ theorem process_of_reds {p q : Process World} (h : { p with reds := 0 } = { q wi
 /-- **`remove_message` (opcode 21) at a placed pair**: `RecvRemove`, the reference `removeMessage`
 row, no operands, no results. -/
 theorem remove_message_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -229,7 +229,7 @@ in X0 on the source and in the fresh value's slot on the target; the X bank is c
 `below` / `typesFit` are F-A's `READ-*` inputs (as in #1267's `DispatchReads`); `wide` is G3b
 `LayoutWide`. -/
 theorem send_returned_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -362,7 +362,7 @@ theorem send_returned_site {runtime : Runtime World} {source : LiftGuard.SourceP
 /-- The program-level inputs of F-A's `read_prefix` at one placed dispatch (`READ-WIDTH`,
 `READ-IMM-LINK`; #1267 `DispatchReads`, restricted to what a read
 needs). `final` is the compiler state after the dispatch. -/
-structure ReadInputs {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+structure ReadInputs {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     (final : FnLift) : Prop where
   below : BeamcProofs.Top.LiftReadPrefix.RegistersBelow site.state
   linked : BeamcProofs.Top.LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted
@@ -378,7 +378,7 @@ open private alterMarker from BeamcProofs.Sim.BeamToSsa.LiftRelocMsg in
 /-- **`recv_marker_use` / `recv_marker_clear` (opcodes 176 / 174) at a placed pair**: read the
 reference operand (a silent target prefix, `read_prefix`), then the primitive with no results. -/
 theorem marker_alter_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -530,7 +530,7 @@ open private bindMarker from BeamcProofs.Sim.BeamToSsa.LiftRelocMsg in
 /-- **`recv_marker_bind` (opcode 173) at a placed pair**: read the marker and the reference (two
 silent target prefixes, `read_step`), then the primitive with no results. -/
 theorem marker_bind_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -800,7 +800,7 @@ open private writeMarker from BeamcProofs.Sim.BeamToSsa.LiftRelocMsg in
 destination register on the source and to the fresh value's slot on the target. `small` is the
 X-bank width bound of the layout (`nx ≤ 1024`, G3b). -/
 theorem marker_reserve_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -916,7 +916,7 @@ open private terminate_fields from BeamcProofs.Sim.BeamToSsa.LiftLiteral in
 /-- **The first piece of `loop_rec_end` (opcode 24) at a placed pair**: the receive step
 `recvNext` (no operands, no results), ending strictly inside the lowering (`PendingPieces.recvEnd`). -/
 theorem recv_end_piece_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
