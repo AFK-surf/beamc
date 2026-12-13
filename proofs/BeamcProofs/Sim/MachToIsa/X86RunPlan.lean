@@ -343,7 +343,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (Block := X86Block code relocs costs mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.zero _))) qp₂ step₂ (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) rfl world
-    ⟨rfl, Or.inr (Or.inl ⟨ctxWord mabi ms (.xReg 0), rfl, pending, ?_, ?_, ?_⟩)⟩
+    ⟨rfl, Or.inr (Or.inl ⟨ctxWord mabi ms (.xReg 0), rfl, pending, ?_, ?_, ?_, ?_⟩)⟩
   · show (x₂.mem.read64 (x₂.r 4)).toNat = ret
     rw [mem₂, sp₂, hsp, hb', landing]
   · show (x₂.ret.r 0) = _
@@ -351,6 +351,9 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     rw [Function.update_of_ne (by decide)]; exact rax₂
   · show x₂.ret.mem = ms.m.mem
     simp only [X86St.ret, X86St.write]; exact mem₂
+  · show x₂.ret.r 15 = ms.proc.ctxAddr
+    simp [X86St.ret, X86St.write, x₂, x₁, X86St.adv]
+    exact ctx
 
 /-- **The running blocks from the ops**: labels are merged into the next op's block; every other
 op gives its plan (`other`). -/
@@ -580,7 +583,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     (Block := X86Block code relocs costs mabi prog ret dep start)
     (.succ qp₀ step₀ (.succ qp₁ step₁ (.succ qp₂ step₂ (.zero _)))) qp₃ step₃ (k := 3) (by omega)
     (RelSeg.cons edge₁ (RelSeg.cons edge₂ (RelSeg.cons edge₃ (.nil _)))) rfl world
-    ⟨rfl, Or.inr (Or.inl ⟨m₂.regs Arch.x86.retReg, rfl, pending, ?_, ?_, ?_⟩)⟩
+    ⟨rfl, Or.inr (Or.inl ⟨m₂.regs Arch.x86.retReg, rfl, pending, ?_, ?_, ?_, ?_⟩)⟩
   · show (x₃.mem.read64 (x₃.r 4)).toNat = ret
     rw [mem₃, sp₃, hb', landing]
   · show (x₃.ret.r 0) = _
@@ -588,5 +591,9 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     rw [Function.update_of_ne (by decide), rax₂]; exact rax₃
   · show x₃.ret.mem = m₂.mem
     simp only [X86St.ret, X86St.write]; exact mem₃
+  · show x₃.ret.r 15 = ms.proc.ctxAddr
+    have r15 : x.r 15 = ms.m.regs 15 := regs.tracked 15 (Or.inl (by decide))
+    simp [X86St.ret, X86St.write, x₃, x₂, x₁, X86St.adv, X86St.alu, r15]
+    exact rel.ctx
 
 end BeamcProofs.Sim

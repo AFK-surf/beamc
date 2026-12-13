@@ -91,11 +91,13 @@ structure ReturnLandingX86 (code : List Std.U8) (abi : EventABI X86St W) (mabi :
   nonValue : ∀ (s : X86St) value, abi.returnAt s value → s.r 0 ≠ theNonValue
   /-- Used by `finished`: a value `rax` represents in a sub-view is the returned one. -/
   repr : ∀ (ms : State W) (s : X86St) value, abi.returnAt s value → GhostSubX86 prog ms s →
+    s.mem = ms.m.mem → s.r 15 = ms.proc.ctxAddr →
     ∀ value', FullRepr (heapView Arch.x86 prog ms) (s.r 0) value' → value' = value
   /-- Used by `finished`: an exit at the landing of a sub-view state that returned `rax` with no
   pending exit is `THE_NON_VALUE`'s: the recorded exception (class word not `0`) or
   `exit(normal)`. -/
   exitSound : ∀ (ms : State W) (s : X86St) e, abi.exitAt s e → GhostSubX86 prog ms s →
+    s.mem = ms.m.mem → s.r 15 = ms.proc.ctxAddr →
     ms.outcome = .returned (s.r 0) → ms.proc.pendingExit = none →
     s.r 0 = theNonValue ∧
       ((ctxWord mabi ms .excClass ≠ 0 ∧ ∀ e', ExcOf Arch.x86 mabi prog ms e' → e'.strip = e.strip) ∨
@@ -289,7 +291,7 @@ def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
       IsaMachEvRelX86 mabi prog ms t.cpu ∧ TopRet mabi dep prog ms ∧ TopFacts dep prog ms ∧
       start ms.func ms.m.pc = true ∧ t.world = ms.proc.world) ∨
    (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
-      t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
+      t.cpu.r 0 = w ∧ t.cpu.mem = ms.m.mem ∧ t.cpu.r 15 = ms.proc.ctxAddr) ∨
    (ms.outcome = .fault ∧ X86BytesAt code t.cpu.pc [15#u8, 11#u8]) ∨
    (ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ TopRet mabi dep prog ms ∧
       TopFacts dep prog ms ∧ start ms.func ms.m.pc = true ∧ t.world = ms.proc.world ∧
@@ -311,10 +313,11 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
     (noSite : costs ret = none) {t : EventState X86St W} {ms : State W} {w : BitVec 64}
     (off : OffInMemX86 prog ms) (lval : LandingValX86 mabi prog ms)
     (returned : ms.outcome = .returned w) (pending : ms.proc.pendingExit = none)
-    (atRet : t.cpu.pc = ret) (rax : t.cpu.r 0 = w) (mem : t.cpu.mem = ms.m.mem) :
+    (atRet : t.cpu.pc = ret) (rax : t.cpu.r 0 = w) (mem : t.cpu.mem = ms.m.mem)
+    (ctx : t.cpu.r 15 = ms.proc.ctxAddr) :
     X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
-  simp only at atRet rax mem
+  simp only at atRet rax mem ctx
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inr (.inl ?_))⟩
   · exfalso
     have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
@@ -328,7 +331,7 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
   · cases ended with
     | @exited e at_ =>
       obtain ⟨nv, uncaught | normal⟩ :=
-        land.exitSound ms cpu e at_ (ghostSub_of off mem) (by rw [rax]; exact returned) pending
+        land.exitSound ms cpu e at_ (ghostSub_of off mem) mem ctx (by rw [rax]; exact returned) pending
       · obtain ⟨e', exc'⟩ := (lval w returned pending).2 (by rw [← rax, nv]) uncaught.1
         have he := uncaught.2 e' exc'
         exact ⟨0, [], ms, [.evExit e], .nil ms,
@@ -342,7 +345,7 @@ theorem returned_exit (land : ReturnLandingX86 code abi mabi prog ret) (pcOf : �
     | @returned value at_ =>
       have nv : w ≠ theNonValue := by rw [← rax]; exact land.nonValue cpu value at_
       obtain ⟨v', r'⟩ := (lval w returned pending).1 nv
-      obtain rfl := land.repr ms cpu value at_ (ghostSub_of off mem) v' (by rw [rax]; exact r')
+      obtain rfl := land.repr ms cpu value at_ (ghostSub_of off mem) mem ctx v' (by rw [rax]; exact r')
       exact ⟨0, [], ms, [.evReturn v'], .nil ms, BeamcProofs.Top.EndsUpTo.exact (MachEv.Ends.returned returned pending r'), rfl⟩
   · rcases land.done cpu atRet with ⟨value, returns⟩ | ⟨e, exits⟩
     · exact ⟨_, _, EventFinal.returned (s := ⟨cpu, world⟩) returns⟩
@@ -433,7 +436,7 @@ theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     MachEvStep.retTop running hop frames hra
   refine single_exit quiet pcOf (by unfold retBytes at hb; exact hb.lt_length) noSite det step (k := 1) (by omega)
     (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inr (Or.inl ⟨ms.m.regs Arch.x86.retReg, rfl, pending,
-      ?_, ?_, ?_⟩)⟩
+      ?_, ?_, ?_, ?_⟩)⟩
   · show (x.mem.read64 (x.r 4)).toNat = ret
     rw [regs.mem, sp, ← landing]
     exact congrArg BitVec.toNat hra
@@ -441,6 +444,9 @@ theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     simp [X86St.ret, X86St.write, rax]
   · show x.ret.mem = ms.m.mem
     simp [X86St.ret, X86St.write, regs.mem]
+  · show x.ret.r 15 = ms.proc.ctxAddr
+    have r15 : x.r 15 = ms.m.regs 15 := regs.tracked 15 (Or.inl (by decide))
+    simp [X86St.ret, X86St.write, r15]; exact rel.ctx
 
 /-- **A run inside a plain zone is quiet**: either it is empty, or its states but the last are
 quiet points of `x86LTSR` (the zone has no site, extern or relocation; `CodeQuietX86` gives no
@@ -741,13 +747,13 @@ def x86Cover (inv : State W → Prop)
       (fun ms => ms.outcome = .fault) (Guard Arch.x86 mabi prog tbl) where
   Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
-    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem⟩ | ⟨faulted, ud2⟩ |
+    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem, ctx⟩ | ⟨faulted, ud2⟩ |
       ⟨outcome, pending, top, facts, starts, hw, hi, y, zone, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
       obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
-        (returned_exit land pcOf noSite (landOk guarded).1 (landOk guarded).2 returned pending atRet rax mem).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+        (returned_exit land pcOf noSite (landOk guarded).1 (landOk guarded).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite faulted ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · obtain ⟨x, world⟩ := t
       obtain ⟨n, u, lane, exit⟩ := running (t := ⟨y, world⟩) outcome pending related top facts starts
