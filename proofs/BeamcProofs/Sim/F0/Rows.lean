@@ -68,7 +68,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
     have hw : (osBodyRow false false writes liveX sem).ctxWrites f = false := by
       cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
         exact absurd rfl h4 | exact absurd rfl h5 | exact absurd rfl (notX _) |
-        simpa [osBodyRow] using notW
+        simpa [osBodyRow, osBodyWrites] using notW
     rcases ctxFrame f (ctxReal_of_notX notX) hw with h | ⟨h, -⟩
     · exact h
     · cases h
@@ -99,8 +99,10 @@ structure CollectRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxF
   stack : ∀ a, InStack arch s a → a % 8 = 0 →
     s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
     Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s (s.m.pc + 1) (liveX s.m)
-  relocated : Relocated arch abi prog (s.m.pc + 1) (liveX s.m) s s'
-  csrs : ∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) (liveX s.m) →
+      (osBodyWrites writes)
+  relocated : Relocated arch abi prog (s.m.pc + 1) (liveX s.m) s s' (osBodyWrites writes)
+  csrs : ∀ r ∈ arch.csrs,
+    Loc.reg r ∉ machRoots arch abi prog s (s.m.pc + 1) (liveX s.m) (osBodyWrites writes) →
     s'.m.regs r = s.m.regs r
   mailDrop : s'.proc.mailbox.drop s.proc.mailbox.length = []
   pending : s'.proc.pendingExit = s.proc.pendingExit
@@ -127,7 +129,7 @@ theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtim
     have hw : (osBodyRow true true writes liveX sem).ctxWrites f = false := by
       cases f <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 |
         exact absurd rfl h4 | exact absurd rfl h5 | exact absurd rfl (notX _) |
-        simpa [osBodyRow] using notW
+        simpa [osBodyRow, osBodyWrites] using notW
     rcases ctxFrame f (ctxReal_of_notX notX) hw with h | ⟨-, h⟩
     · exact h
     · rcases h with h | h | ⟨i, h⟩

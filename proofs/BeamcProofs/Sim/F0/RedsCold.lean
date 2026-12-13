@@ -78,9 +78,9 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
   {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
 
 /-- A register is a root of a top-level call exactly when its StackMap row names it. -/
-theorem reg_root_iff (top : s.frames = []) {k liveX : Nat} {rs : List FLoc}
-    (hrs : prog.stackRoots s.func k = some rs) (r : Nat) :
-    Loc.reg r ∈ machRoots arch abi prog s k liveX ↔ FLoc.reg r ∈ rs := by
+theorem reg_root_iff (top : s.frames = []) {k liveX : Nat} {written : CtxField → Bool}
+    {rs : List FLoc} (hrs : prog.stackRoots s.func k = some rs) (r : Nat) :
+    Loc.reg r ∈ machRoots arch abi prog s k liveX written ↔ FLoc.reg r ∈ rs := by
   simp only [machRoots, top, List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map,
     hrs, Option.getD_some]
   constructor
@@ -95,9 +95,10 @@ theorem reg_root_iff (top : s.frames = []) {k liveX : Nat} {rs : List FLoc}
 /-- A frame slot named by the row is a root; one not named by it is not. -/
 theorem slot_root_iff {lim : Nat} (env : MoveEnv arch abi prog s lim) (top : s.frames = [])
     (roots : RootsInFrame arch prog s.func)
-    {k liveX : Nat} {rs : List FLoc} (hrs : prog.stackRoots s.func k = some rs) {o : BitVec 64}
+    {k liveX : Nat} {written : CtxField → Bool} {rs : List FLoc}
+    (hrs : prog.stackRoots s.func k = some rs) {o : BitVec 64}
     (slot : SlotIn arch prog s.func o) :
-    Loc.slot (s.m.regs arch.spReg + o) ∈ machRoots arch abi prog s k liveX ↔
+    Loc.slot (s.m.regs arch.spReg + o) ∈ machRoots arch abi prog s k liveX written ↔
       FLoc.slot o.toNat ∈ rs := by
   have room := env.room
   have lo := env.lo
@@ -121,8 +122,8 @@ theorem slot_root_iff {lim : Nat} (env : MoveEnv arch abi prog s lim) (top : s.f
         rw [← hoff]; exact hfl
     · exfalso
       have hr : CtxReal abi f := by
-        simp only [List.mem_cons, List.mem_nil_iff, or_false] at hf
-        rcases hf with rfl | rfl <;> trivial
+        have hf' : f = .excReason ∨ f = .excTrace := by simp [List.mem_filter] at hf; tauto
+        rcases hf' with rfl | rfl <;> trivial
       obtain ⟨_, _, outside⟩ := env.ctxw f hr
       have := congrArg BitVec.toNat (Loc.slot.inj e)
       simp only [ctxA] at outside
@@ -278,7 +279,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     · rw [bv_ofNat_toNat] at h
       exfalso
       obtain ⟨-, frame, -⟩ := ua
-      refine not_root envC ok.roots top ?_ hi h
+      refine not_root envC ok.roots top ?_ hi (machRoots_sub h)
       show (m1.regs arch.spReg).toNat + _ ≤ _
       rw [pin1 _ spP]
       rcases frame with h' | h'
@@ -384,10 +385,10 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       obtain ⟨rCsr, rootT, rootN⟩ := safe
       by_cases isT : SsaSym.TyIs fc.fn id .Term
       · obtain rfl := tyFun _ _ hty isT
-        have inRoots : Loc.reg r ∈ machRoots arch abi prog sc (sc.m.pc + 1) 0 :=
+        have inRoots : Loc.reg r ∈ machRoots arch abi prog sc (sc.m.pc + 1) 0 (osBodyWrites []) :=
           (reg_root_iff (s := sc) top hrsC r).mpr (rootT isT)
         exact cr.relocated.1 _ inRoots x lane'
-      · have notRoot : Loc.reg r ∉ machRoots arch abi prog sc (sc.m.pc + 1) 0 :=
+      · have notRoot : Loc.reg r ∉ machRoots arch abi prog sc (sc.m.pc + 1) 0 (osBodyWrites []) :=
           fun h => rootN isT ((reg_root_iff (s := sc) top hrsC r).mp h)
         show LaneRepr _ ty (sy.m.regs r) x
         rw [cr.csrs r rCsr notRoot]
@@ -400,13 +401,13 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       by_cases isT : SsaSym.TyIs fc.fn id .Term
       · obtain rfl := tyFun _ _ hty isT
         have inRoots : Loc.slot (sc.m.regs arch.spReg + o) ∈
-            machRoots arch abi prog sc (sc.m.pc + 1) 0 :=
+            machRoots arch abi prog sc (sc.m.pc + 1) 0 (osBodyWrites []) :=
           (slot_root_iff (s := sc) envC top ok.roots hrsC slotIn).mpr (rootT isT)
         have := cr.relocated.1 _ inRoots x lane'
         show FullRepr _ (sy.m.mem.read64 (sy.m.regs arch.spReg + o)) x
         rw [spCY]; exact this
       · have notRoot : Loc.slot (sc.m.regs arch.spReg + o) ∉
-            machRoots arch abi prog sc (sc.m.pc + 1) 0 :=
+            machRoots arch abi prog sc (sc.m.pc + 1) 0 (osBodyWrites []) :=
           fun h => rootN isT ((slot_root_iff (s := sc) envC top ok.roots hrsC slotIn).mp h)
         have room := envC.room
         have lo := envC.lo

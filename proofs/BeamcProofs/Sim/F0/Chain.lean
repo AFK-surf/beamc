@@ -202,15 +202,16 @@ theorem not_root {abi : Abi} {prog : Prog} (roots : RootsInFrame prog) {s : Mach
         rw [Nat.mod_eq_of_lt (by omega : off < 2 ^ 64), Nat.mod_eq_of_lt (by omega),
           Nat.mod_eq_of_lt (by omega : E < 2 ^ 64)] at e
         omega
-  · simp only [List.mem_cons, List.not_mem_nil, or_false] at inFlds
-    have real : CtxReal abi fld := by rcases inFlds with rfl | rfl <;> trivial
+  · have inFlds' : fld = .excReason ∨ fld = .excTrace := by
+      simp [List.mem_filter] at inFlds; tauto
+    have real : CtxReal abi fld := by rcases inFlds' with rfl | rfl <;> trivial
     obtain ⟨-, -, outside⟩ := sep.2.2 fld real
     simp only [Loc.slot.injEq] at at_
     rw [at_, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : E < 2 ^ 64)] at outside
     omega
   · have real : CtxReal abi (.xReg i) := by
       change i < abi.xRegs
-      have := List.mem_range.mp inRange
+      have := List.mem_range.mp (List.mem_filter.mp inRange).1
       omega
     obtain ⟨-, -, outside⟩ := sep.2.2 _ real
     simp only [Loc.slot.injEq] at at_
@@ -228,7 +229,8 @@ theorem chainAt_rowNext_core {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (inStack : InStack Arch.x86 s E) (aligned : E % 8 = 0)
     (notWritten : ¬ Written row s.m E)
     (notRoot : row.collects = true →
-      Loc.slot (BitVec.ofNat 64 E) ∉ machRoots Arch.x86 abi prog s (s.m.pc + 1) (row.liveX s.m)) :
+      Loc.slot (BitVec.ofNat 64 E) ∉ machRoots Arch.x86 abi prog s (s.m.pc + 1) (row.liveX s.m)
+        row.ctxWrites) :
     s'.frames = [] ∧ s'.m.mem.read64 (BitVec.ofNat 64 E) = prog.entryRet ∧
       s'.func = s.func ∧ s'.m.regs Arch.x86.spReg = s.m.regs Arch.x86.spReg := by
   have resumed := sat.1
@@ -261,7 +263,7 @@ theorem chainAt_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
     ChainAt Arch.x86 prog tbl s' := by
   obtain ⟨framesEq, slotEq, func, sp⟩ :=
     chainAt_rowNext_core sat next frames slot ⟨by omega, top⟩ aligned
-      (not_written wf call rfl linked) (fun _ => not_root roots frames sep linked lo top)
+      (not_written wf call rfl linked) (fun _ h => not_root roots frames sep linked lo top (machRoots_sub h))
   refine ⟨E, framesEq, slotEq, .inl ?_, nextLink⟩
   rw [sp, func]
   exact linked
@@ -482,7 +484,7 @@ theorem chainF_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
   obtain ⟨⟨top8, aligned⟩⟩ := (⟨top E spAt⟩ : Nonempty _)
   obtain ⟨framesEq, slotEq, func, sp⟩ :=
     chainAt_rowNext_core sat next frames slot ⟨by omega, top8⟩ aligned
-      (not_written wf call rfl linked) (fun _ => not_root roots frames sep linked lo top8)
+      (not_written wf call rfl linked) (fun _ h => not_root roots frames sep linked lo top8 (machRoots_sub h))
   have resumed := sat.1
   rw [next] at resumed
   obtain ⟨-, -, -, enteredEq, -⟩ := resumed
