@@ -280,7 +280,7 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     (hconsts : ∀ f, X86EnvOk mp out w f (P.consts f))
     (hmaskP : ∀ f, P.savedCsrMask f = (fnMask mp f).val)
     (hland : P.entryRet.toNat = ret)
-    (hthNone : ∀ g : Std.U32, thunkOf g.val = none →
+    (hthNone : ∀ g : Std.U32, thunkOf g.val = none → g.val < P.funcs.length →
       abi_names.native_thunk.thunk_symbol g = .ok none)
     (hthSome : ∀ (g : Std.U32) kk, thunkOf g.val = some kk →
       abi_names.native_thunk.thunk_symbol g = .ok (some (x86CalleeSym (.thunk kk))))

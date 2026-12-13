@@ -73,12 +73,14 @@ structure A64OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
   /-- A call to a function: `bl` to its op 0 (direct; the veneer branch of `A64Reaches26` is not
   in the narrow build's statement yet). -/
   callAt : ∀ f k g n, prog.opAt f k = some (.CallFunc g n) → thunkOf g.val = none →
+    g.val < prog.funcs.length →
     ∃ (w : BitVec 32) (imm26 : BitVec 26), CodeAt code (opAddrOf prog f k) [w] ∧
       decodeA64 w = some (.branch true imm26) ∧
       brTarget (opAddrOf prog f k) imm26.toInt = some (opAddrOf prog g.val 0) ∧
       A64PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 4) ∧
       opAddrOf prog f (k + 1) = opAddrOf prog f k + 4
   tailAt : ∀ f k g, prog.opAt f k = some (.TailJmpFunc g) → thunkOf g.val = none →
+    g.val < prog.funcs.length →
     ∃ (w : BitVec 32) (imm26 : BitVec 26), CodeAt code (opAddrOf prog f k) [w] ∧
       decodeA64 w = some (.branch false imm26) ∧
       brTarget (opAddrOf prog f k) imm26.toInt = some (opAddrOf prog g.val 0) ∧
@@ -205,7 +207,7 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
         (D.step fn mstep) zone moves
   | rtCall _ hc' => rw [hc] at hc'; cases hc'
   | callFunc _ hop hth inb room _ =>
-    obtain ⟨w, imm26, hb, hd, tgt, zone, next⟩ := F.callAt _ _ _ _ hop hth
+    obtain ⟨w, imm26, hb, hd, tgt, zone, next⟩ := F.callAt _ _ _ _ hop hth inb
     rw [← rel.match_.1] at hb tgt zone next
     exact callFunc_planA64 quiet pcOf running pending hw rel top facts allStart (F.flagless _) hop
       hth inb (by simpa [Arch.a64] using room) (D.callFunc _ _ _ _ hop)
@@ -219,7 +221,7 @@ theorem a64Other {inv : State W → Prop} {mask : Nat → Nat}
       (by rw [D.next _ _ _ hop (by unfold DepthKeeping; simp)]; exact D.callInd _ _ _ _ hop)
       (D.entry _) hb hd zone next (F.funcEntry _ _ hfun)
   | tailFunc _ hop hth inb _ =>
-    obtain ⟨w, imm26, hb, hd, tgt, zone⟩ := F.tailAt _ _ _ hop hth
+    obtain ⟨w, imm26, hb, hd, tgt, zone⟩ := F.tailAt _ _ _ hop hth inb
     rw [← rel.match_.1] at hb tgt zone
     exact tailFunc_planA64 quiet pcOf running pending hw rel top facts allStart (F.flagless _) hop
       hth inb (D.tailFunc _ _ _ hop) (D.entry _) hb hd tgt zone

@@ -73,29 +73,35 @@ def reservedThunk (n : Nat) : Option ThunkKind :=
 def unpackMfa (w : BitVec 64) : Option (Nat × Nat × Nat) :=
   some (w.toNat % 65536, w.toNat / 65536 % 65536, w.toNat / 4294967296 % 65536)
 
-/-- A `StackMap` root's location (`GcLocKind`): a register or a frame slot; the saved-CSR mask
-is metadata, not a location. -/
-def flocOf (r : beamc_core.abi.StackMapRoot) : Option FLoc :=
-  match r.loc_kind with
-  | .StackSlot => some (.slot r.reg_or_slot.val.toNat)
-  | .PhysReg => some (.reg r.reg_or_slot.val.toNat)
-  | .SavedCsrMask => none
+/-- A `StackMap` root as the frame location the collector reads, on a target with CSRs `csrs`:
+a `PhysReg` root holds the CSR's **index** in `csrs` (`mach.rs` `csr_index`; beamrt reads
+`csr_locs[idx]`, #1366), so it stands for register `csrs[idx]`; a stack slot is its offset; a
+negative value or the saved-CSR mask is no location. The same reading as L1's
+`CertBridge.rootAbs` (#1377); once that lands this becomes it (one source). -/
+def flocOf (csrs : List Nat) (r : beamc_core.abi.StackMapRoot) : Option FLoc :=
+  if 0 ≤ r.reg_or_slot.val then
+    match r.loc_kind with
+    | .PhysReg => csrs[r.reg_or_slot.val.toNat]?.map FLoc.reg
+    | .StackSlot => some (.slot r.reg_or_slot.val.toNat)
+    | .SavedCsrMask => none
+  else none
 
 /-- The safepoint of the call returning to op `k` of `f`. -/
 def callSafepoint (f : mach.PhysMachFunction) : Nat → Option Std.U32
   | 0 => none
   | k + 1 => match f.ops.val[k]? with
     | some (.CallFunc _ sp) => some sp
+    | some (.CallInd _ sp) => some sp
     | some (.CallRt _ sp) => some sp
     | _ => none
 
 /-- The tagged-root locations of the `StackMap` row of the call returning to op `k` of function
 `g` of the selected program. -/
-def machStackRoots (mach : mach.PhysMachProgram) (g k : Nat) : Option (List FLoc) := do
+def machStackRoots (csrs : List Nat) (mach : mach.PhysMachProgram) (g k : Nat) : Option (List FLoc) := do
   let f ← mach.functions.val[g]?
   let sp ← callSafepoint f k
   let row ← f.safepoints.val[sp.val]?
-  some (row.roots.val.filterMap flocOf)
+  some (row.roots.val.filterMap (flocOf csrs))
 
 /-- The selected function an exported `m:f/a` enters: the export table of the selected program
 (the table `check_program_globals` checks Boxed and the encoder exports), resolved to the
@@ -132,7 +138,7 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
     i.prog.savedCsrMask g = ((st.mach.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0
   modAtom : ∀ g, i.prog.modAtom g = ((st.mach.functions.val[g]?).map (·.mod_atom.val)).getD 0
   atomName : ∀ n, i.prog.atomName n = st.mach.atom_table.val.getD n ""
-  stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots st.mach g k
+  stackRoots : ∀ g k, i.prog.stackRoots g k = machStackRoots (archOf target).csrs st.mach g k
   /-- The target's expansion constants (layout ids in `prims` / `syms` are by the encoder). -/
   consts : ∀ g, targetConsts target (i.prog.consts g)
   /-- Layout, by property (V2): the return points (the op after a call) have distinct addresses
@@ -142,7 +148,7 @@ structure InstanceOf (target : Target) (st : Stages) (img : Image) (i : MachEvIn
   retAddrInj : ∀ g k g' k', IsCallAt i.prog g k → IsCallAt i.prog g' k' →
     i.prog.retAddr g (k + 1) = i.prog.retAddr g' (k' + 1) → g = g' ∧ k = k'
   retAddrBoot : ∀ g k, i.prog.retAddr g k ≠ i.prog.entryRet
-  retAddrNotEntry : ∀ g k, i.prog.funcAt (i.prog.retAddr g (k + 1)) = none
+  retAddrNotEntry : ∀ g k, IsCallAt i.prog g k → i.prog.funcAt (i.prog.retAddr g (k + 1)) = none
   /-- Layout (V2, for `machSim`'s `TailJmpInd` to `beamc_xret`): the runtime's `beamc_xret` stub
   is not an x-entry and not address 0 (F0's `xretNe`). -/
   xretNotEntry : i.prog.funcAt i.prog.xret = none

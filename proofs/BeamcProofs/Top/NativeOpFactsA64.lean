@@ -165,12 +165,14 @@ theorem a64OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     (trapNoSite : ∀ p, CodeAt code p [encode.aarch64.BRK0.bv] → costs p = none)
     (landing : prog.entryRet.toNat = ret)
     (callAt : ∀ f k g n, prog.opAt f k = some (.CallFunc g n) → thunkOf g.val = none →
+    g.val < prog.funcs.length →
       ∃ (w : BitVec 32) (imm26 : BitVec 26), CodeAt code (opAddrOf prog f k) [w] ∧
         decodeA64 w = some (.branch true imm26) ∧
         brTarget (opAddrOf prog f k) imm26.toInt = some (opAddrOf prog g.val 0) ∧
         A64PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 4) ∧
         opAddrOf prog f (k + 1) = opAddrOf prog f k + 4)
     (tailAt : ∀ f k g, prog.opAt f k = some (.TailJmpFunc g) → thunkOf g.val = none →
+    g.val < prog.funcs.length →
       ∃ (w : BitVec 32) (imm26 : BitVec 26), CodeAt code (opAddrOf prog f k) [w] ∧
         decodeA64 w = some (.branch false imm26) ∧
         brTarget (opAddrOf prog f k) imm26.toInt = some (opAddrOf prog g.val 0) ∧
