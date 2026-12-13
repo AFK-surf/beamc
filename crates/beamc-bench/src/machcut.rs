@@ -1367,7 +1367,7 @@ fn rules_of_op(op: u16, fails: bool) -> Vec<u16> {
     } else if op == OP_CMP || op == OP_CMP + 1 {
         vec![W_EXACT_EQ_IMM]
     } else if (OP_TYPE_TEST..OP_TYPE_TEST + 100).contains(&op) {
-        vec![W_TAG_BITS]
+        vec![W_TAG_BITS, beamc_core::certcheck_word::W_HDR_SUBTAG]
     } else {
         Vec::new()
     }

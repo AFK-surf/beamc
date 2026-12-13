@@ -1298,7 +1298,7 @@ pub use path_check::{barrier_key, bif_first, check_mach, check_mach_listed, inst
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, wexpand, Lits, W_EXACT_EQ_IMM, W_I64_CMP, W_TAG_BITS, W_TERM_ORDER};
+    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_SUBTAG, W_I64_CMP, W_TAG_BITS, W_TERM_ORDER};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -2361,6 +2361,40 @@ mod path_check {
         }
     }
 
+    /// The header-subtag operand of literal `lit` about word `w`: `lit` is `SetCC(c, p, q)` with
+    /// `p = And(Load(w - 2, e), HDR_SUBTAG_MASK)` (the header word of `w`'s object, read in
+    /// some epoch `e`: a header never changes); `p`, or `None`.
+    fn header_subtag_of(ar: &mut Arena, lit: u32, w: u32) -> Option<u32> {
+        let p = match ar.get(lit) {
+            Node::SetCC(_, p, _) => p,
+            _ => return None,
+        };
+        // `And` operands in either order (the arena orders commutative operands).
+        let (x, m) = match ar.get(p) {
+            Node::And(a, b) => {
+                if ar.imm_of(b) == Some(crate::abi::HDR_SUBTAG_MASK) {
+                    (a, b)
+                } else {
+                    (b, a)
+                }
+            }
+            _ => return None,
+        };
+        if ar.imm_of(m) != Some(crate::abi::HDR_SUBTAG_MASK) {
+            return None;
+        }
+        match ar.get(x) {
+            Node::Load(a, _) => {
+                if base_off(ar, a) == (w, -2) {
+                    Some(p)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
     fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, work: &mut u64) -> bool {
         let (op, a, b) = match ar.get(cond) {
@@ -2407,6 +2441,35 @@ mod path_check {
             let b15 = ar.add(wb, fif, true);
             let _ = lit;
             no_ovf(ar, pre, wa, b15, is_sub)
+        } else if rule == W_HDR_SUBTAG && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
+            // `is_tuple` / `is_map` / `is_float` (one header subtag each): true iff the word is
+            // boxed (primary tag `0b10`) and its header `[w - 2]` has the subtag. True: the tag
+            // from a premise literal, the subtag from the decision's literal. False: the
+            // literal says not boxed, or (boxed by a premise) another subtag.
+            let sub = match op - OP_TYPE_TEST {
+                12 => crate::abi::HDR_TUPLE,
+                13 => crate::abi::HDR_MAP,
+                1 => crate::abi::HDR_FLOAT,
+                _ => return false,
+            };
+            let k3 = ar.imm(crate::abi::TAG_PRIMARY_MASK);
+            let tag = ar.alu(crate::mach::AluOp::And, wa, k3);
+            let boxed = ar.imm(crate::abi::TAG_PRIMARY_BOXED);
+            let subw = ar.imm(sub);
+            let hdr = header_subtag_of(ar, lit, wa);
+            let boxed_pre = says_eq(ar, pre, tag, boxed);
+            if holds {
+                match hdr {
+                    Some(p) => boxed_pre && lit_says(ar, lit, pol, cond_code(Cond::Eq), p, subw, true),
+                    None => false,
+                }
+            } else {
+                lit_says(ar, lit, pol, cond_code(Cond::Eq), tag, boxed, false)
+                    || match hdr {
+                        Some(p) => boxed_pre && lit_says(ar, lit, pol, cond_code(Cond::Eq), p, subw, false),
+                        None => false,
+                    }
+            }
         } else if rule == W_TAG_BITS && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
             // Immediate tag test: `x & mask == imm`. True when the tag matches; false only for
             // types with no boxed representation (no header subtags).
@@ -3621,6 +3684,89 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = switch_seg(&mut ar4, w5, w6);
             assert_eq!(check_mach(&mut ar4, &g, &[seg4], &switch_cert(), &one), CC_UNDEF);
+        }
+
+        /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;
+        /// L: ud2`.
+        fn boxed_test_seg(ar: &mut Arena, sub: u64) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            let k3 = ar.imm(3);
+            let t = ar.intern(Node::And(r0, k3));
+            let two = ar.imm(2);
+            let c1 = ar.intern(Node::Sub(t, two));
+            let km2 = ar.imm((-2i64) as u64);
+            let ha = ar.intern(Node::Add(r0, km2));
+            let h = ar.intern(in_mem(ha, 8));
+            let k60 = ar.imm(60);
+            let hs = ar.intern(Node::And(h, k60));
+            let sw = ar.imm(sub);
+            let c2 = ar.intern(Node::Sub(hs, sw));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            Segment {
+                steps: alloc::vec![
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
+                    st(StepKind::Branch { cond: eq, then_step: 2, else_step: 6 }, Vec::new(), NONE),
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c2 }], 3),
+                    st(StepKind::Branch { cond: eq, then_step: 4, else_step: 5 }, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![(4, SegEnd::Return { vals: alloc::vec![r0] }), (5, SegEnd::Unreachable), (6, SegEnd::Unreachable)],
+            }
+        }
+
+        fn boxed_test_cert() -> Cert {
+            use crate::certfmt::WordPremise;
+            let d = |step: u32, count: u32| Decision::FromTgtWord { step, rule: W_HDR_SUBTAG, first: 0, count };
+            let path = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let with_pre = |d: Decision| {
+                let mut p = px(alloc::vec![d]);
+                p.word_premises = alloc::vec![WordPremise::TgtLit { step: 1, polarity: true }];
+                p
+            };
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![path(alloc::vec![0, 0], 0, 1), path(alloc::vec![0, 1], 1, 2), path(alloc::vec![1], 1, 2)],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![with_pre(d(3, 1)), with_pre(d(3, 1)), px(alloc::vec![d(1, 0)])],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        #[test]
+        fn header_subtag_decides_boxed_type_tests() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
+            let mut ar = Arena::new();
+            let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &boxed_test_cert(), &one), VALID);
+            let g = atom_test_fn(crate::ssa::TypeTest::Map);
+            let mut ar2 = Arena::new();
+            let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_MAP);
+            assert_eq!(check_mach(&mut ar2, &g, &[seg2], &boxed_test_cert(), &one), VALID);
+            // The map subtag does not decide `is_tuple`.
+            let mut ar3 = Arena::new();
+            let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_MAP);
+            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &boxed_test_cert(), &one), CC_DECIDE);
+            // Without the boxed-tag premise the subtag decides nothing.
+            let mut ar4 = Arena::new();
+            let seg4 = boxed_test_seg(&mut ar4, crate::abi::HDR_TUPLE);
+            let mut c4 = boxed_test_cert();
+            c4.paths[0].word_premises = Vec::new();
+            c4.paths[0].decisions = alloc::vec![Decision::FromTgtWord { step: 3, rule: W_HDR_SUBTAG, first: 0, count: 0 }];
+            assert_eq!(check_mach(&mut ar4, &f, &[seg4], &c4, &one), CC_DECIDE);
+            // A type with several subtags (`is_binary`) is not this rule's.
+            let h = atom_test_fn(crate::ssa::TypeTest::Binary);
+            let mut ar5 = Arena::new();
+            let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
+            assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
         }
 
         #[test]

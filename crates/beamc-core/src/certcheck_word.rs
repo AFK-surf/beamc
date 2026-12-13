@@ -53,6 +53,9 @@ pub const W_BOX_SMALL: u16 = 16;
 pub const W_UNBOX: u16 = 18;
 /// Not in the prototype's table: `ADD/SUB_I64` words are the machine sum (L1 `add` rows).
 pub const W_I64_ARITH: u16 = 23;
+/// A boxed type test (`is_tuple` / `is_map` / `is_float`) is the primary tag `0b10` and the
+/// header word's subtag (`[w - 2] & HDR_SUBTAG_MASK`).
+pub const W_HDR_SUBTAG: u16 = 25;
 
 /// Bound on the nodes one expansion visits.
 const MAX_EXPAND: usize = 4096;
@@ -101,6 +104,22 @@ fn eq_lit(ar: &mut Arena, lits: &Lits, a: u32, b: u32) -> bool {
 
 /// `small x` (`W_SMALL_TAG_AND`): a constant with tag 15, or a tag test literal on `x` alone or
 /// on `x & y`.
+/// Some literal of `lits` says `p == q` holds (`SetCC(Eq, p, q)` true or `SetCC(Ne, p, q)`
+/// false, either operand order).
+pub fn says_eq(ar: &Arena, lits: &Lits, p: u32, q: u32) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < lits.v.len() && !found {
+        let (n, pol) = lits.v[i];
+        if let Node::SetCC(c, a, b) = ar.get(n) {
+            let holds_eq = (c == cond_code(Cond::Eq) && pol) || (c == cond_code(Cond::Ne) && !pol);
+            found = holds_eq && ((a == p && b == q) || (a == q && b == p));
+        }
+        i += 1;
+    }
+    found
+}
+
 pub fn is_small(ar: &mut Arena, lits: &Lits, x: u32) -> bool {
     if let Some(c) = ar.imm_of(x) {
         return c & 0xF == 0xF;
