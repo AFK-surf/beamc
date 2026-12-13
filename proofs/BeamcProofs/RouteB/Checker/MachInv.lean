@@ -64,6 +64,16 @@ def IsLeaf : WNode → Prop
   | .InReg _ | .InFlags | .InMem _ _ => True
   | _ => False
 
+/-- The word of a condition that may be undefined (a fixed `0` when it is). -/
+def optWord : Option Bool → BitVec 64
+  | some r => boolWord r
+  | none => 0
+
+/-- `some InFlags`. -/
+def isFlagsLeaf : Option WNode → Bool
+  | some .InFlags => true
+  | _ => false
+
 /-- **ρ is a coherent valuation of the arena** (no read state: read leaves are not constrained; a
 segment node's word at a step is `evalW` with that step's reads). The structural nodes compute
 their word from their children's, so equal ids (or equal shapes over equal children) mean equal
@@ -92,15 +102,10 @@ structure PathVal (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
     ρ i = shiftVal op (ρ (u a)) (k.val % 64)
   load : ∀ i a e m, ar[i]? = some (.Load a e) → E.memAt (u e) = some m →
     ρ i = m.read64 (ρ (u a))
-  setCC : ∀ i c a b cond r, ar[i]? = some (.SetCC c a b) → a ≠ b → condOfCode c.val = some cond →
+  setCC : ∀ i c a b cond r, ar[i]? = some (.SetCC c a b) → condOfCode c.val = some cond →
     cmpCond cond (ρ (u a)) (ρ (u b)) = some r → ρ i = boolWord r
   opaqueOp : ∀ i k a b w, ar[i]? = some (.Opaque k a b) →
     E.opaqueOp (u k) (ρ (u a)) (ρ (u b)) = some w → ρ i = w
-
-/-- `some InFlags`. -/
-def isFlagsLeaf : Option WNode → Bool
-  | some .InFlags => true
-  | _ => false
 
 /-- **The word of a segment node at a step** with reads `R` (the state before the step): read
 leaves read `R`, structural nodes compute from their children, every other node is ρ's. `fuel`
@@ -128,10 +133,8 @@ def evalW (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) : Nat �
     | some (.SetCC c a b) =>
       match condOfCode c.val with
       | some cond =>
-        if a = b ∧ isFlagsLeaf (ar[u a]?) = true then
-          match R.condition cond with
-          | some r => boolWord r
-          | none => ρ i
+        if isFlagsLeaf (ar[u a]?) = true ∧ isFlagsLeaf (ar[u b]?) = true then
+          optWord (R.condition cond)
         else
           match cmpCond cond (evalW ar E ρ R f (u a)) (evalW ar E ρ R f (u b)) with
           | some r => boolWord r
@@ -142,6 +145,35 @@ def evalW (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) : Nat �
       | some w => w
       | none => ρ i
     | _ => ρ i
+
+/-- The flag state a branch reads (`Reads.flags`, `Reads.xflags`). -/
+abbrev FlagState := Option (BitVec 64 × BitVec 64) × Option FlagSrc
+
+/-- The condition `c` of a flag state (`Reads.condition` off `MulOvf`, which reads
+`mulOverflow`, not the flags). -/
+def FlagState.condition (f : FlagState) (c : beamc_core.mach.Cond) : Option Bool :=
+  match f.1 with
+  | some (a, b) => cmpCond c a b
+  | none => f.2.bind (·.condition c)
+
+/-- The flag state of a machine read. -/
+def _root_.BeamcProofs.SsaSym.W.Reads.flagState (R : Reads) : FlagState := (R.flags, R.xflags)
+
+theorem _root_.BeamcProofs.SsaSym.W.Reads.condition_eq (R : Reads) (c : beamc_core.mach.Cond) (hc : c ≠ .MulOvf) :
+    R.condition c = R.flagState.condition c := by
+  cases c <;> first | exact absurd rfl hc | rfl
+
+/-- **The flags valuation** (V2 / P1 12-13 21:25, with ρ: chosen once per path, only extended):
+`φ fl` is the machine flag state while the checker's flags node is `fl`. A flags node built from a
+compare (`Sub p q`) or an addition (`Add p q`) fixes it; any other (a clobber's `Fresh`, the
+segment's `InFlags`) leaves it free. The branch condition the walk builds on non-compare flags,
+`Opaque(OPQ_FLAGS_COND, Imm c, fl)` (codes `c ≤ 11`, `Eq` … `NoOvf`), is `φ fl`'s condition `c`. -/
+structure FlagsVal (ar : WArena) (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : Prop where
+  sub : ∀ fl p q, ar[fl]? = some (.Sub p q) → (φ fl).1 = some (ρ (u p), ρ (u q))
+  add : ∀ fl p q, ar[fl]? = some (.Add p q) → φ fl = (none, some (.add (ρ (u p)) (ρ (u q))))
+  cond : ∀ i k ci fl c cond, ar[i]? = some (.Opaque k ci fl) → k.val = 61862 →
+    ar[u ci]? = some (.Imm c) → c.val ≤ 11 → condOfCode c.val = some cond →
+    ρ i = optWord ((φ (u fl)).condition cond)
 
 /-- `AddrVal` (V2's `MemReadSem`): `base_off`'s shapes, `Add` / `Sub` of an `Imm`. -/
 structure AddrVal (ar : WArena) (ρ : Nat → BitVec 64) : Prop where
@@ -166,11 +198,13 @@ def applyWrites (ρ : Nat → BitVec 64) (M : Memory) (ws : List (U32 × U8 × U
   ws.foldl (fun m w => m.write64 (ρ w.1.val) (ρ w.2.2.val)) M
 
 /-- **The walk invariant** at a path index: the target machine's registers, flags and memory are
-what ρ gives the checker's `MState` (memory: the current epoch's entry memory `E.memAt
+what ρ and φ give the checker's `MState` (memory: the current epoch's entry memory `E.memAt
 st.epoch` plus this epoch's writes). -/
-structure HoldsM (ρ : Nat → BitVec 64) (E : WEnv) (st : BeamcCore.CertCheck.certcheck_mach.MState) (R' : Reads) :
-    Prop where
+structure HoldsM (ρ : Nat → BitVec 64) (φ : Nat → FlagState) (E : WEnv)
+    (st : BeamcCore.CertCheck.certcheck_mach.MState) (R' : Reads) : Prop where
   regs : ∀ r x, RegHolds st r x → R'.reg r = ρ x
+  /-- The flags: while the checker has a flags node, the machine's flag state is `φ` of it. -/
+  flags : st.flags.val ≠ 4294967295 → R'.flagState = φ st.flags.val
   mem : ∃ M, E.memAt st.epoch.val = some M ∧ R'.mem = applyWrites ρ M st.mem.val
 
 /-- **Extension of a path valuation** (the step obligation keeps ρ and the epoch memories, and
