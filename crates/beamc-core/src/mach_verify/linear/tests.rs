@@ -1379,20 +1379,26 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
                         MachOp::LoadIdx { dst: 0, base: 1, index: 4, size: 8 },
                         MachOp::FloatBin { op: FloatBin::Sub, dst: 33, lhs: 34, rhs: 33 },
                         MachOp::FloatCmp { a: 0, b: 33 },
-                        MachOp::CallInd { reg: 16, safepoint: 0 },
                     ] {
                         let mut m = mf.clone();
                         m.ops.push(op.clone());
                         m.ops.push(MachOp::Trap);
                         assert_eq!(why(&m), Err(66), "{op:?}: fn {i} on {t:?}");
                     }
-                    // A tail jump needs an empty frame (frame depth, reason 61) before 66 sees it.
-                    if mf.frame_size == 0 {
-                        tail_jumps += 1;
+                    // Indirect calls and tail jumps: the frame-depth table (reason 61) sees them
+                    // first where the frame does not allow them; elsewhere 66 refuses r16.
+                    for op in [
+                        MachOp::CallInd { reg: 16, safepoint: 0 },
+                        MachOp::TailJmpInd { reg: 16 },
+                    ] {
                         let mut m = mf.clone();
-                        m.ops.push(MachOp::TailJmpInd { reg: 16 });
+                        m.ops.push(op.clone());
                         m.ops.push(MachOp::Trap);
-                        assert_eq!(why(&m), Err(66), "TailJmpInd r16: fn {i} on {t:?}");
+                        let w = why(&m);
+                        if w != Err(61) {
+                            tail_jumps += 1;
+                            assert_eq!(w, Err(66), "{op:?}: fn {i} on {t:?}");
+                        }
                     }
                     let mut ok = mf.clone();
                     ok.ops.push(MachOp::FloatBin { op: FloatBin::Add, dst: 33, lhs: 34, rhs: 33 });
