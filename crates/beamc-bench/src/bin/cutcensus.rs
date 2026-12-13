@@ -168,7 +168,7 @@ fn main() {
                 eprintln!("regalloc {:?}", mf.regalloc.assignments);
                 eprintln!("nfuncs {}", s.mach.functions.len());
             }
-            let unc = checker_uncovered(&s.low.functions[i].ssa);
+            let unc = checker_uncovered(&s.low.functions[i].ssa, &s.low.atom_table);
             if !unc.is_empty() {
                 format!("reject:check_mach:UNDEF:{}\t{}", unc[0], unc.join(";"))
             } else {

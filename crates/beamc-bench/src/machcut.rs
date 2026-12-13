@@ -45,7 +45,7 @@ use beamc_core::certcheck::{
     CC_UNDEF, CC_UNLISTED, CC_WORK,
 };
 use beamc_core::certcheck_mach::{
-    barrier_key, check_mach, check_mach_listed, in_flags, in_mem, in_reg, Abi, CM_ALIAS, CM_CHOICE, CM_DEPTH,
+    barrier_key, check_mach, check_mach_listed, in_flags, in_mem, in_reg, instr_sym_mach, Abi, CM_ALIAS, CM_CHOICE, CM_DEPTH,
     CM_SEGMENT,
 };
 
@@ -66,7 +66,7 @@ use beamc_core::opt_verify::VALID;
 use beamc_core::ssa::verify::{instr_defs, instr_edge, instr_uses, term_succs, term_uses};
 use beamc_core::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use beamc_core::ssa_sym::ssa::{
-    instr_sym_ext, term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64,
+    term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64,
     OP_SUB_I64, OP_SUB_TERM, OP_TYPE_TEST, OP_UNBOX_I64,
 };
 use beamc_core::ssa_sym::sym::{cond_code, Arena, Node};
@@ -459,6 +459,32 @@ impl<'a> Prod<'a> {
         ws
     }
 
+    /// `ops[pos]` (`ApplyMfaPacked`) starts a `TailMfa`: `CmpRI cret, 0; Jcc Eq; FrameExit;
+    /// TailJmpInd cret`.
+    fn tail_mfa_at(&self, pos: usize) -> bool {
+        let ops = &self.mf.ops;
+        let cret = self.ri.cret;
+        pos + 4 < ops.len()
+            && matches!(&ops[pos + 1], MachOp::CmpRI { a, imm: 0 } if *a == cret)
+            && matches!(&ops[pos + 2], MachOp::Jcc { cond: beamc_core::mach::Cond::Eq, .. })
+            && matches!(&ops[pos + 3], MachOp::FrameExit { .. })
+            && matches!(&ops[pos + 4], MachOp::TailJmpInd { reg } if *reg == cret)
+    }
+
+    /// The `Jcc` at `pos` (after its `CmpRI`) checks a BIF call made just before: the call is
+    /// `ops[pos - 2]`, `call_bif_direct`, the `ApplyMfaPacked` resolver or the `CallInd` to
+    /// what it resolved.
+    fn after_bif_call(&self, pos: usize) -> bool {
+        pos >= 2
+            && match &self.mf.ops[pos - 2] {
+                MachOp::CallFunc { func, .. } => {
+                    *func == THUNK_CALL_BIF_DIRECT || *func == THUNK_APPLY_MFA_PACKED
+                }
+                MachOp::CallInd { .. } => self.resolved.is_some(),
+                _ => false,
+            }
+    }
+
     fn xreg_words(&mut self, n: u32) -> R<Vec<u32>> {
         let mut out = Vec::new();
         for i in 0..n as usize {
@@ -817,6 +843,29 @@ impl<'a> Prod<'a> {
                         ((packed >> 16) & 0xFFFF) as u32,
                         ((packed >> 32) & 0xFFFF) as u32,
                     ));
+                    if self.tail_mfa_at(pos) {
+                        // `TailMfa`: resolve, the resolver-failure check (to the propagation
+                        // exit), `FrameExit`, `TailJmpInd` to the resolved code, which runs the
+                        // BIF and returns to the caller. One `B_CALL_BIF` barrier on the X
+                        // registers, its result in the return register, then the return.
+                        let (m, f, ar) = self.resolved.unwrap_or((0, 0, 0));
+                        let args = self.xreg_words(ar)?;
+                        let r0 = self.ri.rets[0] as u32;
+                        let ws = self.call_clobbers(&[r0]);
+                        let b = self.push(
+                            StepKind::Barrier {
+                                op: B_CALL_BIF,
+                                imm: vec![m as u64, f as u64],
+                                args,
+                            },
+                            ws,
+                        )?;
+                        let b = self.link(&mut first, prev, b);
+                        prev = b;
+                        let v = self.leaf(in_reg(r0));
+                        let e = self.end(SegEnd::Return { vals: vec![v] })?;
+                        break Ok(self.link(&mut first, prev, e));
+                    }
                     let cret = self.ri.cret;
                     let k = self.ar.imm(packed);
                     let v = self.ar.intern(Node::Opaque(0x0E00_0300, k, NONE));
@@ -969,6 +1018,13 @@ impl<'a> Prod<'a> {
                                 }
                                 _ => false,
                             };
+                        if exc && self.after_bif_call(pos) {
+                            // The exception check of a BIF call (resolver failure, or the
+                            // non-value result): the barrier's own exception, which propagates
+                            // out of the function on both sides (`exit = NONE`), not a branch.
+                            pos += 1;
+                            continue;
+                        }
                         let b = self.push(
                             StepKind::Branch {
                                 cond: c,
@@ -1178,7 +1234,11 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
         term_succs(&blk.term, &mut succ);
         let exit = matches!(
             blk.term,
-            SsaTerm::Return(_) | SsaTerm::TailCallDirect { .. } | SsaTerm::Unreachable | SsaTerm::Raise { .. }
+            SsaTerm::Return(_)
+                | SsaTerm::TailCallDirect { .. }
+                | SsaTerm::TailCallBif { .. }
+                | SsaTerm::Unreachable
+                | SsaTerm::Raise { .. }
         );
         let narms = nfail as usize + succ.len() + if exit { 1 } else { 0 };
         for arm in 0..narms {
@@ -1242,7 +1302,7 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
             let mut uses: Vec<ValId> = Vec::new();
             instr_uses(ins, &mut uses);
             let args: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
-            let s = instr_sym_ext(ar, f, ins, &args);
+            let s = instr_sym_mach(ar, f, ins, &args);
             let takes = fr != NONE && fr as usize == k;
             match s.kind {
                 Kind::Fallible => {
@@ -1278,6 +1338,10 @@ fn annotate(ar: &mut Arena, f: &SsaFunction, p: &mut SrcPath) {
         let mut uses: Vec<ValId> = Vec::new();
         term_uses(&blk.term, &mut uses);
         let ops: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
+        if matches!(blk.term, SsaTerm::TailCallBif { .. }) {
+            // A tail BIF call: the BIF barrier at the terminator's step, then the return.
+            p.barrier_rows.push(row);
+        }
         if let TermSym::Goto { cond, edges } = term_sym(&blk.term, &ops) {
             if cond != NONE && edges.len() == 2 {
                 let cv = match &blk.term {
@@ -1550,7 +1614,7 @@ fn variant(d: String) -> String {
 /// certificate (`CC_UNDEF`: `instr_sym_ext` has no rule, or the row is an effect / raising row
 /// that is not a barrier; terminators other than goto, return, direct tail call, unreachable),
 /// by variant name, in block order, deduplicated.
-pub fn checker_uncovered(f: &SsaFunction) -> Vec<String> {
+pub fn checker_uncovered(f: &SsaFunction, names: &[String]) -> Vec<String> {
     let mut ar = Arena::new();
     let mut out: Vec<String> = Vec::new();
     for blk in &f.blocks {
@@ -1558,7 +1622,7 @@ pub fn checker_uncovered(f: &SsaFunction) -> Vec<String> {
             let mut uses: Vec<ValId> = Vec::new();
             instr_uses(ins, &mut uses);
             let args: Vec<u32> = uses.iter().map(|_| ar.fresh()).collect();
-            let sy = instr_sym_ext(&mut ar, f, ins, &args);
+            let sy = instr_sym_mach(&mut ar, f, ins, &args);
             if matches!(ins, SsaInstr::ConstLiteral { .. }) {
                 let name = "ConstLiteral(LitC: no word row in v0)".to_string();
                 if !out.contains(&name) {
@@ -1570,7 +1634,8 @@ pub fn checker_uncovered(f: &SsaFunction) -> Vec<String> {
                 Kind::Unsupported => true,
                 Kind::Effect | Kind::Raising => {
                     barrier_key(ins).is_none()
-                        || (std::env::var_os("P1_RELAX").is_none() && !matches!(ins, SsaInstr::CallDirect { .. }))
+                        || (std::env::var_os("P1_RELAX").is_none()
+                            && !matches!(ins, SsaInstr::CallDirect { .. } | SsaInstr::CallBif { exc: None, .. }))
                 }
                 Kind::Pure => sy.defs.len() != 1 || sy.defs[0].1 == NONE,
                 _ => false,
@@ -1591,6 +1656,14 @@ pub fn checker_uncovered(f: &SsaFunction) -> Vec<String> {
         let ok = match term_sym(&blk.term, &ops) {
             TermSym::Goto { cond, edges } => cond == NONE || edges.len() == 2,
             TermSym::Return(_) | TermSym::TailCall(_, _) => true,
+            _ if matches!(&blk.term, SsaTerm::TailCallBif { mod_atom, fun_atom, args }
+                if (*mod_atom as usize) < names.len()
+                    && (*fun_atom as usize) < names.len()
+                    && beamc_core::ssa::bifs::resolves_to_bif(
+                        &names[*mod_atom as usize],
+                        &names[*fun_atom as usize],
+                        args.len() as u32,
+                    )) => true,
             _ => matches!(blk.term, SsaTerm::Unreachable | SsaTerm::Raise { .. }),
         };
         if !ok {
@@ -1928,7 +2001,10 @@ fn run(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)]) 
             break;
         }
     }
-    let abi = Abi { arg_locs };
+    let abi = Abi {
+        arg_locs,
+        names: low.atom_table.clone(),
+    };
     let cuts: Vec<(u32, u32)> = cut_labels.iter().map(|&l| (l, l)).collect();
     let inv: Vec<CutInv> = cuts
         .iter()
