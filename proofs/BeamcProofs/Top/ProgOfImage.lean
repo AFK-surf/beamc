@@ -17,9 +17,11 @@ relation), and the collector looks the stack map up at that address, so the root
 current call site's next op, and each frame's `retOp`), hence the guard; off them an equation would
 be false (a zero-byte `Label` after a call shares the return address).
 
-Still to add (IMAGE-DATA, V5's `Image.funcs` / `Image.xret`): `funcAt` / `nparams` / the
-function count (the restart's x-entry), `modAtom`, `xret`; and `bifOfKey = directBifKey obj`
-(INST-BIFKEY, `direct_bif::call_key`).
+`Image.funcs` / `Image.xret` default to `[]` / `none` in a hand-written `Image`: an empty `funcs`
+means no x-entry a restart could land at, and `xret = none` admits no program at all (`xret`), so
+the direction is fail-closed: THUNK-RETURN is then vacuous, never wrongly strong.
+
+Still to add: `bifOfKey = directBifKey obj` (INST-BIFKEY, `direct_bif::call_key`).
 -/
 
 namespace BeamcProofs.Top
@@ -57,5 +59,14 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   literals : prog.literals = literals
   /-- The entry activation returns to the boot landing. -/
   entryRet : prog.entryRet = bootRet
+  /-- The functions are the object's (`Image.funcs`, in `CompiledProgram.funcs` order): a restart
+  lands at one of their x-entries. `nparams` is not pinned: it only shapes the existential
+  successor of a restart (`X86RtRestartAt`), and the stub's loads are the engine's. -/
+  funcCount : prog.funcs.length = obj.funcs.length
+  funcAt : ∀ g e, (obj.funcs[g]?).map (·.1) = some e → prog.funcAt (BitVec.ofNat 64 e) = some g
+  /-- The defining module of each function (the BIF rows' caller module). -/
+  modAtom : ∀ g, prog.modAtom g = ((obj.funcs[g]?).map (·.2.1)).getD 0
+  /-- `beamc_xret`, where an `apply` the runtime ran returns to. -/
+  xret : obj.xret.map (BitVec.ofNat 64) = some prog.xret
 
 end BeamcProofs.Top
