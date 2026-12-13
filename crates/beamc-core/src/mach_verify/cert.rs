@@ -1717,8 +1717,9 @@ fn float_commutes(op: &crate::mach::FloatBin) -> bool {
     matches!(op, crate::mach::FloatBin::Add | crate::mach::FloatBin::Mul)
 }
 
-/// The register classes of one op: `EncodedX86` on the data ops (`EffectOp`), and a GPR for
-/// `PrimDesc`'s destination; other ops carry no register class here.
+/// The register classes of one op: `EncodedX86` on the data ops (`EffectOp`), and
+/// `EncodedPatchedX86`'s GPR for `LeaSym`'s and `PrimDesc`'s destinations; other ops carry no
+/// register class here.
 fn op_class_ok(op: &MachOp) -> bool {
     match op {
         MachOp::MovRR { dst, src } => tracked(*dst) && tracked(*src),
@@ -1745,6 +1746,7 @@ fn op_class_ok(op: &MachOp) -> bool {
             gpr16(*dst) && gpr16(*base) && gpr16(*index) && *index != 4
         }
         MachOp::FloatCmp { a, b } => xmm(*a) && xmm(*b),
+        MachOp::LeaSym { dst, .. } => gpr16(*dst),
         MachOp::PrimDesc { dst, .. } => gpr16(*dst),
         _ => true,
     }
@@ -1776,8 +1778,9 @@ fn a64_tracked(r: u8) -> bool {
     a64_reg(r) || a64_fpr(r)
 }
 
-/// The register classes of one op on AArch64: `EncodedA64` on the data ops (`EffectOp`); other
-/// ops carry no register class here.
+/// The register classes of one op on AArch64: `EncodedA64` on the data ops (`EffectOp`), and
+/// `EncodedPatchedA64`'s `A64Reg` for `LeaSym`'s and `PrimDesc`'s destinations (`adrp`/`add` and
+/// `movz`/`movk` keep the low 5 bits); other ops carry no register class here.
 fn op_class_ok_a64(op: &MachOp) -> bool {
     match op {
         MachOp::MovRR { dst, src } => a64_tracked(*dst) && a64_tracked(*src),
@@ -1802,6 +1805,8 @@ fn op_class_ok_a64(op: &MachOp) -> bool {
             a64_reg(*dst) && a64_base(*base) && a64_reg(*index)
         }
         MachOp::FloatCmp { a, b } => a64_fpr(*a) && a64_fpr(*b),
+        MachOp::LeaSym { dst, .. } => a64_reg(*dst),
+        MachOp::PrimDesc { dst, .. } => a64_reg(*dst),
         _ => true,
     }
 }
