@@ -1265,6 +1265,66 @@ fn parameter_count_mutants_are_rejected() {
     assert!(tried > 10, "{tried}");
 }
 
+/// The saved-CSR mask names only the target's CSRs, and none without a frame (reason 65); on
+/// x86-64 every data op's registers are in the classes `emit_op` encodes (reason 66).
+#[test]
+fn csr_mask_and_register_class_mutants_are_rejected() {
+    use crate::mach::{Cond, FloatBin, MachOp};
+    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    let mut tried = 0;
+    let mut frameless = 0;
+    let mut x86 = 0;
+    for prog in [program(), tail_program()] {
+        for t in TARGETS {
+            for i in 0..prog.functions.len() {
+                let mf = select(&prog, i, t);
+                let mut cert = None;
+                let _ = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+                let c = match cert {
+                    Some(c) => c,
+                    None => continue,
+                };
+                tried += 1;
+                let a = arch_of(t);
+                let why = |m: &crate::mach::PhysMachFunction| check_func_cert(&prog, i, t, m, &c).map_err(|e| e.why);
+                if a.csrs.len() < 8 {
+                    let mut wide = mf.clone();
+                    wide.saved_csr_mask = mf.saved_csr_mask | (1u8 << a.csrs.len());
+                    assert_eq!(why(&wide), Err(65), "mask beyond the CSRs: fn {i} on {t:?}");
+                }
+                if mf.frame_size == 0 {
+                    frameless += 1;
+                    let mut m = mf.clone();
+                    m.saved_csr_mask = 1;
+                    assert_eq!(why(&m), Err(65), "mask without a frame: fn {i} on {t:?}");
+                }
+                if !a.lr {
+                    x86 += 1;
+                    for op in [
+                        MachOp::MovRI { dst: 16, imm: 0 },
+                        MachOp::MovRR { dst: 0, src: 50 },
+                        MachOp::PrimDesc { dst: 16, local: 0 },
+                        MachOp::SetCC { cond: Cond::Unord, dst: 0 },
+                        MachOp::LoadIdx { dst: 0, base: 1, index: 4, size: 8 },
+                        MachOp::FloatBin { op: FloatBin::Sub, dst: 33, lhs: 34, rhs: 33 },
+                        MachOp::FloatCmp { a: 0, b: 33 },
+                    ] {
+                        let mut m = mf.clone();
+                        m.ops.push(op.clone());
+                        m.ops.push(MachOp::Trap);
+                        assert_eq!(why(&m), Err(66), "{op:?}: fn {i} on {t:?}");
+                    }
+                    let mut ok = mf.clone();
+                    ok.ops.push(MachOp::FloatBin { op: FloatBin::Add, dst: 33, lhs: 34, rhs: 33 });
+                    ok.ops.push(MachOp::Trap);
+                    assert_eq!(why(&ok), Ok(()), "commuting FloatBin: fn {i} on {t:?}");
+                }
+            }
+        }
+    }
+    assert!(tried > 10 && frameless > 0 && x86 > 0, "{tried} {frameless} {x86}");
+}
+
 /// The certificate is untrusted: a tampered one is refused.
 #[test]
 fn tampered_certificates_are_rejected() {
