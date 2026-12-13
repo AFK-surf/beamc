@@ -345,7 +345,7 @@ theorem sitePlain_of_certified {mp : mach.PhysMachProgram} {out : encode.Compile
     obtain ⟨-, rfl, rfl⟩ := he
     have hpos1 : ∀ fl ∈ ex.fields.val, (VerifyEnvField.fieldPos fl).val = 1 := by
       intro fl hfl
-      obtain ⟨x, hx, hxp⟩ := hfld fl hfl
+      obtain ⟨x, hx, hxp⟩ := hfld.1 fl hfl
       rw [hff3] at hx
       simp [x86StMask, x86OpsState0, alloc.vec.Vec.new] at hx
       rw [← hxp, hx]; simp at hp3 ⊢; omega

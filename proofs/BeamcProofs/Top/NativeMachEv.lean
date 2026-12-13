@@ -7,6 +7,7 @@ import BeamcProofs.Top.MarksRuntime
 import BeamcProofs.Top.Boot
 import BeamcProofs.Sim.MachToIsa.BootEntered
 import BeamcProofs.Refine.EndsUpTo
+import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 
 /-!
 # `Stmt.nativeMachEv`: native ⇒ `MachEv` for every certified run (workflow A, SHAPE-2; owner K2)
