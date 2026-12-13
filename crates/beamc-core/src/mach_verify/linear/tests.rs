@@ -1274,6 +1274,7 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
     let mut tried = 0;
     let mut frameless = 0;
     let mut x86 = 0;
+    let mut a64 = 0;
     for prog in [program(), tail_program()] {
         for t in TARGETS {
             for i in 0..prog.functions.len() {
@@ -1318,11 +1319,34 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
                     ok.ops.push(MachOp::FloatBin { op: FloatBin::Add, dst: 33, lhs: 34, rhs: 33 });
                     ok.ops.push(MachOp::Trap);
                     assert_eq!(why(&ok), Ok(()), "commuting FloatBin: fn {i} on {t:?}");
+                } else {
+                    a64 += 1;
+                    for op in [
+                        MachOp::MovRI { dst: 16, imm: 0 },
+                        MachOp::MovRI { dst: 40, imm: 0 },
+                        MachOp::MovRR { dst: 0, src: 31 },
+                        MachOp::AluRR { op: crate::mach::AluOp::Add, dst: 17, src: 0 },
+                        MachOp::Load { dst: 0, base: 16, off: 0 },
+                        MachOp::SetCC { cond: Cond::Unord, dst: 0 },
+                        MachOp::LoadIdx { dst: 0, base: 1, index: 31, size: 8 },
+                        MachOp::FloatBin { op: FloatBin::Add, dst: 32, lhs: 33, rhs: 64 },
+                        MachOp::FloatCmp { a: 0, b: 33 },
+                        MachOp::IntToFloat { dst: 32, src: 33 },
+                    ] {
+                        let mut m = mf.clone();
+                        m.ops.push(op.clone());
+                        m.ops.push(MachOp::Trap);
+                        assert_eq!(why(&m), Err(66), "{op:?}: fn {i} on {t:?}");
+                    }
+                    let mut ok = mf.clone();
+                    ok.ops.push(MachOp::Load { dst: 0, base: 31, off: 0 });
+                    ok.ops.push(MachOp::Trap);
+                    assert_eq!(why(&ok), Ok(()), "SP base: fn {i} on {t:?}");
                 }
             }
         }
     }
-    assert!(tried > 10 && frameless > 0 && x86 > 0, "{tried} {frameless} {x86}");
+    assert!(tried > 10 && frameless > 0 && x86 > 0 && a64 > 0, "{tried} {frameless} {x86} {a64}");
 }
 
 /// The certificate is untrusted: a tampered one is refused.

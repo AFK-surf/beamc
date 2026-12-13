@@ -14109,14 +14109,37 @@ def mach_verify.cert.pinned_safe_ok
   (fx : mach_verify.cert.Fx) : Result Bool := do
   mach_verify.cert.pinned_safe_ok_loop fx 0#usize true
 
-/-- [beamc_core::mach_verify::cert::float_commutes]:
+/-- [beamc_core::mach_verify::cert::a64_fpr]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
-def mach_verify.cert.float_commutes (op : beamc_core.mach.FloatBin) : Result Bool := do
-  match op with
-  | beamc_core.mach.FloatBin.Add => ok true
-  | beamc_core.mach.FloatBin.Sub => ok false
-  | beamc_core.mach.FloatBin.Mul => ok true
-  | beamc_core.mach.FloatBin.Div => ok false
+def mach_verify.cert.a64_fpr (r : Std.U8) : Result Bool := do
+  if r >= 32#u8
+  then ok (r < 64#u8)
+  else ok false
+
+/-- [beamc_core::mach_verify::cert::a64_reg]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.a64_reg (r : Std.U8) : Result Bool := do
+  if r < 31#u8
+  then if r != 16#u8
+       then ok (r != 17#u8)
+       else ok false
+  else ok false
+
+/-- [beamc_core::mach_verify::cert::a64_tracked]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.a64_tracked (r : Std.U8) : Result Bool := do
+  let b ← mach_verify.cert.a64_reg r
+  if b
+  then ok true
+  else mach_verify.cert.a64_fpr r
+
+/-- [beamc_core::mach_verify::cert::a64_base]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.a64_base (r : Std.U8) : Result Bool := do
+  let b ← mach_verify.cert.a64_reg r
+  if b
+  then ok true
+  else ok (r = 31#u8)
 
 /-- [beamc_core::mach_verify::cert::int_cond]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
@@ -14139,6 +14162,121 @@ def mach_verify.cert.int_cond (c : beamc_core.mach.Cond) : Result Bool := do
     | beamc_core.mach.Cond.Unord => ok true
     | beamc_core.mach.Cond.Ord => ok true
   ok (¬ b)
+
+/-- [beamc_core::mach_verify::cert::op_class_ok_a64]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.op_class_ok_a64 (op : beamc_core.mach.MachOp) : Result Bool := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok true
+  | beamc_core.mach.MachOp.MovRR dst src =>
+    let b ← mach_verify.cert.a64_tracked dst
+    if b
+    then mach_verify.cert.a64_tracked src
+    else ok false
+  | beamc_core.mach.MachOp.MovRI dst _ => mach_verify.cert.a64_reg dst
+  | beamc_core.mach.MachOp.Load dst base _ =>
+    let b ← mach_verify.cert.a64_tracked dst
+    if b
+    then mach_verify.cert.a64_base base
+    else ok false
+  | beamc_core.mach.MachOp.Store src base _ =>
+    let b ← mach_verify.cert.a64_tracked src
+    if b
+    then mach_verify.cert.a64_base base
+    else ok false
+  | beamc_core.mach.MachOp.Lea dst base _ =>
+    let b ← mach_verify.cert.a64_base dst
+    if b
+    then mach_verify.cert.a64_base base
+    else ok false
+  | beamc_core.mach.MachOp.AluRR _ dst src =>
+    let b ← mach_verify.cert.a64_reg dst
+    if b
+    then mach_verify.cert.a64_reg src
+    else ok false
+  | beamc_core.mach.MachOp.AluRI _ dst _ => mach_verify.cert.a64_reg dst
+  | beamc_core.mach.MachOp.MulOvf dst src =>
+    let b ← mach_verify.cert.a64_reg dst
+    if b
+    then mach_verify.cert.a64_reg src
+    else ok false
+  | beamc_core.mach.MachOp.Shift _ dst _ => mach_verify.cert.a64_reg dst
+  | beamc_core.mach.MachOp.CmpRR a b =>
+    let b1 ← mach_verify.cert.a64_reg a
+    if b1
+    then mach_verify.cert.a64_reg b
+    else ok false
+  | beamc_core.mach.MachOp.CmpRI a _ => mach_verify.cert.a64_reg a
+  | beamc_core.mach.MachOp.SetCC cond dst =>
+    let b ← mach_verify.cert.a64_reg dst
+    if b
+    then mach_verify.cert.int_cond cond
+    else ok false
+  | beamc_core.mach.MachOp.Jmp _ => ok true
+  | beamc_core.mach.MachOp.Jcc _ _ => ok true
+  | beamc_core.mach.MachOp.DivRem _ => ok true
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok true
+  | beamc_core.mach.MachOp.CallRt _ _ => ok true
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok true
+  | beamc_core.mach.MachOp.GrowStack _ => ok true
+  | beamc_core.mach.MachOp.FrameEnter _ => ok true
+  | beamc_core.mach.MachOp.FrameExit _ => ok true
+  | beamc_core.mach.MachOp.Ret => ok true
+  | beamc_core.mach.MachOp.Trap => ok true
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok true
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok true
+  | beamc_core.mach.MachOp.CallInd _ _ => ok true
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok true
+  | beamc_core.mach.MachOp.LoadIdx dst base index _ =>
+    let b ← mach_verify.cert.a64_reg dst
+    if b
+    then
+      let b1 ← mach_verify.cert.a64_base base
+      if b1
+      then mach_verify.cert.a64_reg index
+      else ok false
+    else ok false
+  | beamc_core.mach.MachOp.Bswap dst _ => mach_verify.cert.a64_reg dst
+  | beamc_core.mach.MachOp.RorRI dst _ => mach_verify.cert.a64_reg dst
+  | beamc_core.mach.MachOp.FloatBin _ dst lhs rhs =>
+    let b ← mach_verify.cert.a64_fpr dst
+    if b
+    then
+      let b1 ← mach_verify.cert.a64_fpr lhs
+      if b1
+      then mach_verify.cert.a64_fpr rhs
+      else ok false
+    else ok false
+  | beamc_core.mach.MachOp.FloatSqrt dst src =>
+    let b ← mach_verify.cert.a64_fpr dst
+    if b
+    then mach_verify.cert.a64_fpr src
+    else ok false
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok true
+  | beamc_core.mach.MachOp.IntToFloat dst src =>
+    let b ← mach_verify.cert.a64_fpr dst
+    if b
+    then mach_verify.cert.a64_reg src
+    else ok false
+  | beamc_core.mach.MachOp.FloatToInt dst src =>
+    let b ← mach_verify.cert.a64_reg dst
+    if b
+    then mach_verify.cert.a64_fpr src
+    else ok false
+  | beamc_core.mach.MachOp.FloatCmp a b =>
+    let b1 ← mach_verify.cert.a64_fpr a
+    if b1
+    then mach_verify.cert.a64_fpr b
+    else ok false
+
+/-- [beamc_core::mach_verify::cert::float_commutes]:
+    Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+def mach_verify.cert.float_commutes (op : beamc_core.mach.FloatBin) : Result Bool := do
+  match op with
+  | beamc_core.mach.FloatBin.Add => ok true
+  | beamc_core.mach.FloatBin.Sub => ok false
+  | beamc_core.mach.FloatBin.Mul => ok true
+  | beamc_core.mach.FloatBin.Div => ok false
 
 /-- [beamc_core::mach_verify::cert::xmm]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
@@ -14284,31 +14422,38 @@ def mach_verify.cert.op_class_ok (op : beamc_core.mach.MachOp) : Result Bool := 
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
 @[rust_loop]
 def mach_verify.cert.register_class_ok_loop
-  (pmf : BeamcCore.Mach.mach.PhysMachFunction) (k : Std.Usize) (ok1 : Bool) :
-  Result Bool
-  := do
-  let i := alloc.vec.Vec.len pmf.ops
+  (fx : mach_verify.cert.Fx) (k : Std.Usize) (ok1 : Bool) : Result Bool := do
+  let i := alloc.vec.Vec.len fx.mf.ops
   if k < i
   then
-    let mo ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
-        pmf.ops k
-    let b ← mach_verify.cert.op_class_ok mo
-    let ok2 ← if b
+    let here ←
+      if fx.a.lr
+      then
+        do
+        let mo ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beamc_core.mach.MachOp) fx.mf.ops k
+        mach_verify.cert.op_class_ok_a64 mo
+      else
+        do
+        let mo ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beamc_core.mach.MachOp) fx.mf.ops k
+        mach_verify.cert.op_class_ok mo
+    let ok2 ← if here
                 then ok ok1
                 else ok false
     let k1 ← k + 1#usize
-    mach_verify.cert.register_class_ok_loop pmf k1 ok2
+    mach_verify.cert.register_class_ok_loop fx k1 ok2
   else ok ok1
 partial_fixpoint
 
 /-- [beamc_core::mach_verify::cert::register_class_ok]:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs' -/
+@[reducible]
 def mach_verify.cert.register_class_ok
   (fx : mach_verify.cert.Fx) : Result Bool := do
-  if fx.a.lr
-  then ok true
-  else mach_verify.cert.register_class_ok_loop fx.mf 0#usize true
+  mach_verify.cert.register_class_ok_loop fx 0#usize true
 
 /-- [beamc_core::mach_verify::cert::check_func_cert]: loop 0:
     Source: 'crates/beamc-core/src/mach_verify/cert.rs'
