@@ -15040,10 +15040,89 @@ def encode.verify.meta.safepoint_rows
     ok (core.result.Result.Err ce)
   else ok (core.result.Result.Ok rows1)
 
-/-- [beamc_core::encode::verify::meta::funcs_disjoint]: loop body 1:
+/-- [beamc_core::encode::verify::meta::layout_ranges]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
-def encode.verify.meta.funcs_disjoint_loop0_loop0.body
+def encode.verify.meta.layout_ranges_loop0.body
+  (v : alloc.vec.Vec encode.CompiledFunc)
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (i : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if i < i1
+  then
+    let cf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.CompiledFunc) v i
+    let r1 ← alloc.vec.Vec.push r (cf.text_offset, cf.text_len)
+    let i2 ← i + 1#usize
+    ok (cont (r1, i2))
+  else ok (done r)
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.layout_ranges_loop0
+  (v : alloc.vec.Vec encode.CompiledFunc)
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (i : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (r1, i1) => encode.verify.meta.layout_ranges_loop0.body v r1 i1)
+    (r, i)
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.layout_ranges_loop1.body
+  (v : alloc.vec.Vec (Std.Usize × Std.U32 × Std.U32))
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (e : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U32 × Std.U32)) × Std.Usize)
+    (alloc.vec.Vec (Std.U32 × Std.U32)))
+  := do
+  let i := alloc.vec.Vec.len v
+  if e < i
+  then
+    let (_, i1, i2) ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.Usize ×
+        Std.U32 × Std.U32)) v e
+    let r1 ← alloc.vec.Vec.push r (i1, i2)
+    let e1 ← e + 1#usize
+    ok (cont (r1, e1))
+  else ok (done r)
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]: loop 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop]
+def encode.verify.meta.layout_ranges_loop1
+  (v : alloc.vec.Vec (Std.Usize × Std.U32 × Std.U32))
+  (r : alloc.vec.Vec (Std.U32 × Std.U32)) (e : Std.Usize) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  loop
+    (fun (r1, e1) => encode.verify.meta.layout_ranges_loop1.body v r1 e1)
+    (r, e)
+
+/-- [beamc_core::encode::verify::meta::layout_ranges]:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+def encode.verify.meta.layout_ranges
+  (out : encode.CompiledProgram) (entries : encode.verify.Entries) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  let i := alloc.vec.Vec.len out.funcs
+  let i1 := alloc.vec.Vec.len entries.xentries
+  let i2 ← i + i1
+  let i3 ← i2 + 1#usize
+  let r := alloc.vec.Vec.with_capacity (Std.U32 × Std.U32) i3
+  let r1 ← encode.verify.meta.layout_ranges_loop0 out.funcs r 0#usize
+  let r2 ← encode.verify.meta.layout_ranges_loop1 entries.xentries r1 0#usize
+  alloc.vec.Vec.push r2 entries.xret
+
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop body 1:
+    Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
+@[rust_loop_body]
+def encode.verify.meta.ranges_disjoint_loop0_loop0.body
   (start : Std.Usize) (len : Std.Usize) (used : alloc.vec.Vec Bool)
   (ok1 : Bool) (b : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize)
@@ -15065,75 +15144,73 @@ def encode.verify.meta.funcs_disjoint_loop0_loop0.body
     ok (cont (used1, ok2, b2))
   else ok (done (used, ok1))
 
-/-- [beamc_core::encode::verify::meta::funcs_disjoint]: loop 1:
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop 1:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop]
-def encode.verify.meta.funcs_disjoint_loop0_loop0
+def encode.verify.meta.ranges_disjoint_loop0_loop0
   (used : alloc.vec.Vec Bool) (ok1 : Bool) (start : Std.Usize)
   (len : Std.Usize) (b : Std.Usize) :
   Result ((alloc.vec.Vec Bool) × Bool)
   := do
   loop
-    (fun (used1, ok2, b1) => encode.verify.meta.funcs_disjoint_loop0_loop0.body
-      start len used1 ok2 b1)
+    (fun (used1, ok2, b1) =>
+      encode.verify.meta.ranges_disjoint_loop0_loop0.body start len used1 ok2
+      b1)
     (used, ok1, b)
 
-/-- [beamc_core::encode::verify::meta::funcs_disjoint]: loop body 0:
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop_body]
-def encode.verify.meta.funcs_disjoint_loop0.body
-  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize)
+def encode.verify.meta.ranges_disjoint_loop0.body
+  (n : Std.Usize) (ranges : Slice (Std.U32 × Std.U32))
   (used : alloc.vec.Vec Bool) (ok1 : Bool) (i : Std.Usize) :
   Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize) Bool)
   := do
-  let i1 := alloc.vec.Vec.len v
+  let i1 := Slice.len ranges
   if i < i1
   then
     if ok1
     then
-      let cf ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          encode.CompiledFunc) v i
-      let start ← lift (UScalar.cast .Usize cf.text_offset)
-      let len ← lift (UScalar.cast .Usize cf.text_len)
+      let (i2, i3) ← Slice.index_usize ranges i
+      let start ← lift (UScalar.cast .Usize i2)
+      let len ← lift (UScalar.cast .Usize i3)
       if start > n
-      then let i2 ← i + 1#usize
-           ok (cont (used, false, i2))
+      then let i4 ← i + 1#usize
+           ok (cont (used, false, i4))
       else
-        let i2 ← n - start
-        if len > i2
-        then let i3 ← i + 1#usize
-             ok (cont (used, false, i3))
+        let i4 ← n - start
+        if len > i4
+        then let i5 ← i + 1#usize
+             ok (cont (used, false, i5))
         else
           let (used1, ok2) ←
-            encode.verify.meta.funcs_disjoint_loop0_loop0 used ok1 start len
+            encode.verify.meta.ranges_disjoint_loop0_loop0 used ok1 start len
               start
-          let i3 ← i + 1#usize
-          ok (cont (used1, ok2, i3))
+          let i5 ← i + 1#usize
+          ok (cont (used1, ok2, i5))
     else ok (done ok1)
   else ok (done ok1)
 
-/-- [beamc_core::encode::verify::meta::funcs_disjoint]: loop 0:
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]: loop 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
 @[rust_loop]
-def encode.verify.meta.funcs_disjoint_loop0
-  (v : alloc.vec.Vec encode.CompiledFunc) (n : Std.Usize)
+def encode.verify.meta.ranges_disjoint_loop0
+  (n : Std.Usize) (ranges : Slice (Std.U32 × Std.U32))
   (used : alloc.vec.Vec Bool) (ok1 : Bool) (i : Std.Usize) :
   Result Bool
   := do
   loop
-    (fun (used1, ok2, i1) => encode.verify.meta.funcs_disjoint_loop0.body v n
-      used1 ok2 i1)
+    (fun (used1, ok2, i1) => encode.verify.meta.ranges_disjoint_loop0.body n
+      ranges used1 ok2 i1)
     (used, ok1, i)
 
-/-- [beamc_core::encode::verify::meta::funcs_disjoint]:
+/-- [beamc_core::encode::verify::meta::ranges_disjoint]:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
-def encode.verify.meta.funcs_disjoint
-  (out : encode.CompiledProgram) : Result Bool := do
-  let n := alloc.vec.Vec.len out.text
+def encode.verify.meta.ranges_disjoint
+  (n : Std.Usize) (ranges : Slice (Std.U32 × Std.U32)) : Result Bool := do
   let used ←
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false
-  encode.verify.meta.funcs_disjoint_loop0 out.funcs n used true 0#usize
+  encode.verify.meta.ranges_disjoint_loop0 n ranges used true 0#usize
 
 /-- [beamc_core::encode::verify::meta::rows_increasing]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify/meta.rs' -/
@@ -17455,35 +17532,46 @@ def encode.verify.meta.check
         let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
         match cf1 with
         | core.ops.control_flow.ControlFlow.Continue _ =>
-          let b1 ← encode.verify.meta.funcs_disjoint out
+          let i := alloc.vec.Vec.len out.text
+          let v ← encode.verify.meta.layout_ranges out entries
+          let s5 := alloc.vec.Vec.deref v
+          let b1 ← encode.verify.meta.ranges_disjoint i s5
           if b1
           then
-            let r2 ← encode.verify.meta.check_exports prog out entries
-            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
-            match cf2 with
-            | core.ops.control_flow.ControlFlow.Continue _ =>
-              let r3 ← encode.verify.meta.check_on_load prog out
-              let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
-              match cf3 with
+            let (i1, _) := entries.xret
+            if i1 = 0#u32
+            then
+              let ce ←
+                encode.verify.verr (toStr
+                  "code ranges overlap or leave the text")
+              ok (core.result.Result.Err ce)
+            else
+              let r2 ← encode.verify.meta.check_exports prog out entries
+              let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+              match cf2 with
               | core.ops.control_flow.ControlFlow.Continue _ =>
-                let r4 ← encode.verify.meta.check_atoms prog out
-                let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
-                match cf4 with
+                let r3 ← encode.verify.meta.check_on_load prog out
+                let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+                match cf3 with
                 | core.ops.control_flow.ControlFlow.Continue _ =>
-                  encode.verify.meta.check_symbols out entries
+                  let r4 ← encode.verify.meta.check_atoms prog out
+                  let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
+                  match cf4 with
+                  | core.ops.control_flow.ControlFlow.Continue _ =>
+                    encode.verify.meta.check_symbols out entries
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                     Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
               | core.ops.control_flow.ControlFlow.Break residual =>
                 core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                   Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Unit (core.convert.FromSame BeamcCore.Opt.CompileError) residual
           else
             let ce ←
               encode.verify.verr (toStr
-                "function text ranges overlap or leave the text")
+                "code ranges overlap or leave the text")
             ok (core.result.Result.Err ce)
         | core.ops.control_flow.ControlFlow.Break residual =>
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual

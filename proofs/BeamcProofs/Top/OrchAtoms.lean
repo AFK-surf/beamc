@@ -41,12 +41,15 @@ macro "qok " hr:ident v:ident : tactic => `(tactic| (
     qbr rr $v))
 
 /-- `meta::check` accepting: the expected StackMap rows `sm` it built were each found at their pc
-(`sm_rows_found`), the function ranges are disjoint (`funcs_disjoint`) and `check_atoms`
+(`sm_rows_found`), the layout's code ranges are disjoint (`ranges_disjoint` over `layout_ranges`,
+with `beamc_xret` not at 0) and `check_atoms`
 accepted. -/
 theorem meta_check_parts (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram)
     (a : Slice Std.U32) (b : Slice Std.Usize) (e : BeamcCore.Verify.encode.verify.Entries)
     (h : BeamcCore.Verify.encode.verify.meta.check prog out a b e = ok (.Ok ())) :
-    BeamcCore.Verify.encode.verify.meta.funcs_disjoint out = ok true ∧
+    (∃ v, BeamcCore.Verify.encode.verify.meta.layout_ranges out e = ok v ∧
+      BeamcCore.Verify.encode.verify.meta.ranges_disjoint (alloc.vec.Vec.len out.text)
+        (alloc.vec.Vec.deref v) = ok true ∧ e.xret.1 ≠ 0#u32) ∧
     BeamcCore.Verify.encode.verify.meta.check_atoms prog out = ok (.Ok ()) := by
   unfold BeamcCore.Verify.encode.verify.meta.check at h
   try dsimp only at h
@@ -64,12 +67,25 @@ theorem meta_check_parts (prog : mach.PhysMachProgram) (out : BeamcCore.Verify.e
       cases Result.ok_injective h
     qok h2 v2
     try dsimp only at h
+    obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨bd, hbd, h⟩ := (bind_eq_ok _ _ _).mp h
     cases bd
     · exfalso
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases Result.ok_injective h
-    refine ⟨hbd, ?_⟩
+    obtain ⟨x0, x1, hxr⟩ : ∃ x0 x1, e.xret = (x0, x1) := ⟨_, _, rfl⟩
+    simp only [hxr, ↓reduceIte] at h
+    by_cases hx0 : x0 = 0#u32
+    · exfalso
+      simp only [hx0, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    have h2 : (if x0 = 0#u32 then _ else _) = ok (core.result.Result.Ok ()) := h
+    rw [if_neg hx0] at h2
+    clear h
+    have h := h2
+    clear h2
+    refine ⟨⟨v, hv, hbd, by rw [hxr]; exact hx0⟩, ?_⟩
     qok h3 v3
     qok h4 v4
     try dsimp only at h

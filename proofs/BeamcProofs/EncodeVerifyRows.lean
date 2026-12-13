@@ -21,6 +21,10 @@ open BeamcProofs.Top.Orch (bind_eq_ok loop_ind add1_ok branch_ok branch_err resi
 def InRange (f : encode.CompiledFunc) (x : Nat) : Prop :=
   f.text_offset.val ≤ x ∧ x < f.text_offset.val + f.text_len.val
 
+/-- Byte `x` is in the code range `r = (offset, length)`. -/
+def InR (r : Std.U32 × Std.U32) (x : Nat) : Prop :=
+  r.1.val ≤ x ∧ x < r.1.val + r.2.val
+
 private theorem add_val {a b c : Std.Usize} (h : a + b = ok c) : c.val = a.val + b.val := by
   have := UScalar.add_equiv a b
   rw [h] at this; simp at this; exact this.2.1
@@ -38,11 +42,11 @@ marked before. -/
 theorem mark_range (start len : Std.Usize) (used : alloc.vec.Vec Bool) (ok1 : Bool)
     (used' : alloc.vec.Vec Bool) (ok2 : Bool)
     (hb : start.val + len.val ≤ used.val.length)
-    (h : encode.verify.meta.funcs_disjoint_loop0_loop0 used ok1 start len start = ok (used', ok2)) :
+    (h : encode.verify.meta.ranges_disjoint_loop0_loop0 used ok1 start len start = ok (used', ok2)) :
     used'.val.length = used.val.length ∧
     (∀ x, used'.val[x]? = if start.val ≤ x ∧ x < start.val + len.val then some true else used.val[x]?) ∧
     (ok2 = true → ok1 = true ∧ ∀ x, start.val ≤ x → x < start.val + len.val → used.val[x]? = some false) := by
-  unfold encode.verify.meta.funcs_disjoint_loop0_loop0 at h
+  unfold encode.verify.meta.ranges_disjoint_loop0_loop0 at h
   refine loop_ind _
     (fun (z : alloc.vec.Vec Bool × Bool × Std.Usize) => start.val + len.val - z.2.2.val)
     (fun z => start.val ≤ z.2.2.val ∧ z.2.2.val ≤ start.val + len.val ∧
@@ -55,7 +59,7 @@ theorem mark_range (start len : Std.Usize) (used : alloc.vec.Vec Bool) (ok1 : Bo
     ?_ (used, ok1, start) (used', ok2) ?_ h
   · rintro ⟨u, okc, b⟩ ⟨hsb, hbe, hlen, hu, hok⟩
     dsimp only at hsb hbe hlen hu hok
-    simp only [encode.verify.meta.funcs_disjoint_loop0_loop0.body]
+    simp only [encode.verify.meta.ranges_disjoint_loop0_loop0.body]
     constructor
     · intro y hy
       obtain ⟨e, he, hy⟩ := (bind_eq_ok _ _ _).mp hy
@@ -125,46 +129,45 @@ theorem mark_range (start len : Std.Usize) (used : alloc.vec.Vec Bool) (ok1 : Bo
 /-- What the marking has established after the first `i` functions: the map has one entry per
 byte of `.text`, a byte is marked iff some earlier function's range holds it, those ranges end
 inside `.text`, and two of them never share a byte. -/
-def Marked (fs : List encode.CompiledFunc) (n : Nat) (u : List Bool) (i : Nat) : Prop :=
+def Marked (fs : List (Std.U32 × Std.U32)) (n : Nat) (u : List Bool) (i : Nat) : Prop :=
   u.length = n ∧
-  (∀ x, x < n → (u[x]? = some true ∧ ∃ j, j < i ∧ ∃ hj : j < fs.length, InRange fs[j] x) ∨
-    (u[x]? = some false ∧ ¬ ∃ j, j < i ∧ ∃ hj : j < fs.length, InRange fs[j] x)) ∧
-  (∀ j (hj : j < fs.length), j < i → fs[j].text_offset.val + fs[j].text_len.val ≤ n) ∧
+  (∀ x, x < n → (u[x]? = some true ∧ ∃ j, j < i ∧ ∃ hj : j < fs.length, InR fs[j] x) ∨
+    (u[x]? = some false ∧ ¬ ∃ j, j < i ∧ ∃ hj : j < fs.length, InR fs[j] x)) ∧
+  (∀ j (hj : j < fs.length), j < i → fs[j].1.val + fs[j].2.val ≤ n) ∧
   (∀ j k (hj : j < fs.length) (hk : k < fs.length), j < k → k < i →
-    ∀ x, InRange fs[j] x → ¬ InRange fs[k] x)
+    ∀ x, InR fs[j] x → ¬ InR fs[k] x)
 
-/-- `funcs_disjoint` accepting: every function's range lies inside `.text`, and the ranges of two
-different functions share no byte. -/
-theorem funcs_disjoint_sound (out : encode.CompiledProgram)
-    (h : encode.verify.meta.funcs_disjoint out = ok true) :
-    (∀ j (hj : j < out.funcs.val.length),
-      out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length) ∧
-    (∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
-      ∀ x, InRange out.funcs.val[j] x → ¬ InRange out.funcs.val[k] x) := by
-  unfold encode.verify.meta.funcs_disjoint at h
+/-- `ranges_disjoint` accepting: every range lies inside the first `n` bytes, and two different
+ranges share no byte. -/
+theorem ranges_disjoint_sound (nn : Std.Usize) (ranges : Slice (Std.U32 × Std.U32))
+    (h : encode.verify.meta.ranges_disjoint nn ranges = ok true) :
+    (∀ j (hj : j < ranges.val.length), ranges.val[j].1.val + ranges.val[j].2.val ≤ nn.val) ∧
+    (∀ j k (hj : j < ranges.val.length) (hk : k < ranges.val.length), j ≠ k →
+      ∀ x, InR ranges.val[j] x → ¬ InR ranges.val[k] x) := by
+  unfold encode.verify.meta.ranges_disjoint at h
   obtain ⟨u0, hu0, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hu0v : u0.val = List.replicate (alloc.vec.Vec.len out.text).val false := by
+  have hu0v : u0.val = List.replicate nn.val false := by
     have sp := alloc.vec.Vec.resize_spec core.clone.CloneBool (alloc.vec.Vec.new Bool)
-      (alloc.vec.Vec.len out.text) false rfl
+      nn false rfl
     rw [hu0, Aeneas.Std.WP.spec_ok] at sp
     rw [sp]; simp [alloc.vec.Vec.new, List.resize]
-  have hn : (alloc.vec.Vec.len out.text).val = out.text.val.length := by simp [alloc.vec.Vec.len]
-  unfold encode.verify.meta.funcs_disjoint_loop0 at h
+  have hn : nn.val = nn.val := rfl
+  unfold encode.verify.meta.ranges_disjoint_loop0 at h
   refine loop_ind _
-    (fun (z : alloc.vec.Vec Bool × Bool × Std.Usize) => out.funcs.val.length + 1 - z.2.2.val)
-    (fun z => z.2.2.val ≤ out.funcs.val.length ∧
-      (z.2.1 = true → Marked out.funcs.val out.text.val.length z.1.val z.2.2.val))
+    (fun (z : alloc.vec.Vec Bool × Bool × Std.Usize) => ranges.val.length + 1 - z.2.2.val)
+    (fun z => z.2.2.val ≤ ranges.val.length ∧
+      (z.2.1 = true → Marked ranges.val nn.val z.1.val z.2.2.val))
     (fun r => r = true →
-      (∀ j (hj : j < out.funcs.val.length),
-        out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length) ∧
-      (∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
-        ∀ x, InRange out.funcs.val[j] x → ¬ InRange out.funcs.val[k] x))
+      (∀ j (hj : j < ranges.val.length),
+        ranges.val[j].1.val + ranges.val[j].2.val ≤ nn.val) ∧
+      (∀ j k (hj : j < ranges.val.length) (hk : k < ranges.val.length), j ≠ k →
+        ∀ x, InR ranges.val[j] x → ¬ InR ranges.val[k] x))
     ?_ (u0, true, 0#usize) true ?_ h rfl
   · rintro ⟨u, okc, i⟩ ⟨hi, hinv⟩
     dsimp only at hi hinv
-    simp only [encode.verify.meta.funcs_disjoint_loop0.body]
-    have hlenv : (alloc.vec.Vec.len out.funcs).val = out.funcs.val.length := by
-      simp [alloc.vec.Vec.len]
+    simp only [encode.verify.meta.ranges_disjoint_loop0.body]
+    have hlenv : (Slice.len ranges).val = ranges.val.length := by
+      simp [Slice.len]
     constructor
     · intro y hy
       split at hy
@@ -196,8 +199,8 @@ theorem funcs_disjoint_sound (out : encode.CompiledProgram)
         subst hy'
         intro hc
         obtain ⟨_, hmark, hends, hdisj⟩ := hinv hc
-        have hall : out.funcs.val.length ≤ i.val := by
-          have : ¬ i.val < (alloc.vec.Vec.len out.funcs).val := hge
+        have hall : ranges.val.length ≤ i.val := by
+          have : ¬ i.val < (Slice.len ranges).val := hge
           omega
         refine ⟨fun j hj => hends j hj (by omega), ?_⟩
         intro j k hj hk hne x hxj hxk
@@ -207,19 +210,19 @@ theorem funcs_disjoint_sound (out : encode.CompiledProgram)
     · intro x' hx
       split at hx
       · rename_i hlt
-        have hltv : i.val < out.funcs.val.length := by
-          have : i.val < (alloc.vec.Vec.len out.funcs).val := hlt
+        have hltv : i.val < ranges.val.length := by
+          have : i.val < (Slice.len ranges).val := hlt
           omega
         split at hx
         · rename_i hokc
-          obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
-          obtain ⟨hci, hcfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcf
+          obtain ⟨⟨c0, c1⟩, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨hci, hcfv⟩ := BeamcProofs.Top.Orch.orch_slice_index_ok hcf
           obtain ⟨start, hstart, hx⟩ := (bind_eq_ok _ _ _).mp hx
           obtain ⟨len, hlen, hx⟩ := (bind_eq_ok _ _ _).mp hx
-          have hsv : start.val = cf.text_offset.val := by
-            rw [← cast_val cf.text_offset]; exact congrArg UScalar.val (Result.ok_injective hstart).symm
-          have hlv : len.val = cf.text_len.val := by
-            rw [← cast_val cf.text_len]; exact congrArg UScalar.val (Result.ok_injective hlen).symm
+          have hsv : start.val = c0.val := by
+            rw [← cast_val c0]; exact congrArg UScalar.val (Result.ok_injective hstart).symm
+          have hlv : len.val = c1.val := by
+            rw [← cast_val c1]; exact congrArg UScalar.val (Result.ok_injective hlen).symm
           split at hx
           · obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
             have hx' := Result.ok_injective hx
@@ -245,10 +248,10 @@ theorem funcs_disjoint_sound (out : encode.CompiledProgram)
               simp only [cont.injEq] at hx'
               subst hx'
               obtain ⟨hulen, hmark, hends, hdisj⟩ := hinv hokc
-              have hsn' : start.val ≤ out.text.val.length := by
-                have : ¬ start.val > (alloc.vec.Vec.len out.text).val := hsn
+              have hsn' : start.val ≤ nn.val := by
+                have : ¬ start.val > nn.val := hsn
                 omega
-              have hld' : len.val ≤ out.text.val.length - start.val := by
+              have hld' : len.val ≤ nn.val - start.val := by
                 have : ¬ len.val > d.val := hld
                 omega
               obtain ⟨hl1, hu1, hfresh⟩ := mark_range start len u true u1 ok2 (by omega) (hokc ▸ hm)
@@ -256,8 +259,8 @@ theorem funcs_disjoint_sound (out : encode.CompiledProgram)
               dsimp only
               intro hok2
               obtain ⟨-, hfr⟩ := hfresh hok2
-              have hfi : out.funcs.val[i.val] = cf := hcfv.symm
-              have inR : ∀ x, InRange out.funcs.val[i.val] x ↔ (start.val ≤ x ∧ x < start.val + len.val) := by
+              have hfi : ranges.val[i.val] = (c0, c1) := hcfv.symm
+              have inR : ∀ x, InR ranges.val[i.val] x ↔ (start.val ≤ x ∧ x < start.val + len.val) := by
                 intro x; rw [hfi, hsv, hlv]; rfl
               refine ⟨by rw [hl1]; exact hulen, ?_, ?_, ?_⟩
               · intro x hxn
@@ -285,9 +288,9 @@ theorem funcs_disjoint_sound (out : encode.CompiledProgram)
                 · exact hdisj j k hj hk hjk hk' x hxj hxk
                 · subst hk'
                   have hxr := (inR x).1 hxk
-                  have hxn : x < out.text.val.length := by
+                  have hxn : x < nn.val := by
                     have := hends j hj hjk
-                    unfold InRange at hxj; omega
+                    unfold InR at hxj; omega
                   have hf := hfr x hxr.1 hxr.2
                   rcases hmark x hxn with ⟨ht, -⟩ | ⟨-, hno⟩
                   · rw [ht] at hf; cases hf
@@ -303,6 +306,155 @@ theorem funcs_disjoint_sound (out : encode.CompiledProgram)
     rw [hu0v, List.getElem?_replicate]
     simp [hn, hxn]
 
+/-- The first loop of `layout_ranges`: from `i`, it appends every remaining function's
+`(text_offset, text_len)`. -/
+theorem layout_ranges_loop0_ok (v : alloc.vec.Vec encode.CompiledFunc) (r : alloc.vec.Vec (Std.U32 × Std.U32))
+    (i : Std.Usize) (res : alloc.vec.Vec (Std.U32 × Std.U32)) (hi : i.val ≤ v.val.length)
+    (h : encode.verify.meta.layout_ranges_loop0 v r i = ok res) :
+    res.val = r.val ++ (v.val.drop i.val).map (fun f => (f.text_offset, f.text_len)) := by
+  unfold encode.verify.meta.layout_ranges_loop0 at h
+  refine loop_ind _ (fun (z : alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize) => v.val.length + 1 - z.2.val)
+    (fun z => z.2.val ≤ v.val.length ∧
+      z.1.val ++ (v.val.drop z.2.val).map (fun f => (f.text_offset, f.text_len)) =
+        r.val ++ (v.val.drop i.val).map (fun f => (f.text_offset, f.text_len)))
+    (fun y => y.val = r.val ++ (v.val.drop i.val).map (fun f => (f.text_offset, f.text_len)))
+    ?_ (r, i) res ⟨hi, rfl⟩ h
+  rintro ⟨r', i'⟩ ⟨hle, hinv⟩
+  dsimp only at hle hinv
+  simp only [encode.verify.meta.layout_ranges_loop0.body]
+  have hlen : (alloc.vec.Vec.len v).val = v.val.length := by simp [alloc.vec.Vec.len]
+  by_cases hlt : i' < alloc.vec.Vec.len v
+  · have hltv : i'.val < v.val.length := by have : i'.val < (alloc.vec.Vec.len v).val := hlt; omega
+    simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · intro x' hx
+      obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, hcfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcf
+      obtain ⟨r1, hr1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hr1v := BeamcProofs.Top.Orch.push_ok _ _ _ hr1
+      obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi2v := add1_ok _ _ hi2
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      dsimp only
+      refine ⟨⟨by omega, ?_⟩, by omega⟩
+      rw [hr1v, hi2v, ← hinv, List.drop_eq_getElem_cons hltv, hcfv]
+      simp only [List.map_cons, List.append_assoc, List.cons_append, List.nil_append]
+  · simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have : ¬ i'.val < v.val.length := by have : ¬ i'.val < (alloc.vec.Vec.len v).val := hlt; omega
+      rw [← hinv, List.drop_eq_nil_of_le (by omega)]
+      simp
+    · intro x' hx
+      cases Result.ok_injective hx
+
+/-- The second loop of `layout_ranges`: from `e`, it appends every remaining x-entry stub's
+`(offset, length)`. -/
+theorem layout_ranges_loop1_ok (v : alloc.vec.Vec (Std.Usize × Std.U32 × Std.U32))
+    (r : alloc.vec.Vec (Std.U32 × Std.U32))
+    (i : Std.Usize) (res : alloc.vec.Vec (Std.U32 × Std.U32)) (hi : i.val ≤ v.val.length)
+    (h : encode.verify.meta.layout_ranges_loop1 v r i = ok res) :
+    res.val = r.val ++ (v.val.drop i.val).map (fun x => (x.2.1, x.2.2)) := by
+  unfold encode.verify.meta.layout_ranges_loop1 at h
+  refine loop_ind _ (fun (z : alloc.vec.Vec (Std.U32 × Std.U32) × Std.Usize) => v.val.length + 1 - z.2.val)
+    (fun z => z.2.val ≤ v.val.length ∧
+      z.1.val ++ (v.val.drop z.2.val).map (fun x => (x.2.1, x.2.2)) =
+        r.val ++ (v.val.drop i.val).map (fun x => (x.2.1, x.2.2)))
+    (fun y => y.val = r.val ++ (v.val.drop i.val).map (fun x => (x.2.1, x.2.2)))
+    ?_ (r, i) res ⟨hi, rfl⟩ h
+  rintro ⟨r', i'⟩ ⟨hle, hinv⟩
+  dsimp only at hle hinv
+  simp only [encode.verify.meta.layout_ranges_loop1.body]
+  by_cases hlt : i' < alloc.vec.Vec.len v
+  · have hltv : i'.val < v.val.length := by have : i'.val < (alloc.vec.Vec.len v).val := hlt; simpa [alloc.vec.Vec.len] using this
+    simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      obtain ⟨⟨_, _, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · intro x' hx
+      obtain ⟨⟨x0, x1, x2⟩, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, hcfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcf
+      obtain ⟨r1, hr1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hr1v := BeamcProofs.Top.Orch.push_ok _ _ _ hr1
+      obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi2v := add1_ok _ _ hi2
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      dsimp only
+      refine ⟨⟨by omega, ?_⟩, by omega⟩
+      rw [hr1v, hi2v, ← hinv, List.drop_eq_getElem_cons hltv, ← hcfv]
+      simp
+  · simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have : ¬ i'.val < v.val.length := by
+        have : ¬ i'.val < (alloc.vec.Vec.len v).val := hlt; simpa [alloc.vec.Vec.len] using this
+      rw [← hinv, List.drop_eq_nil_of_le (by omega)]
+      simp
+    · intro x' hx
+      cases Result.ok_injective hx
+
+/-- `layout_ranges`: the functions' ranges, then the x-entry stubs', then `beamc_xret`'s. -/
+theorem layout_ranges_ok (out : encode.CompiledProgram) (e : encode.verify.Entries)
+    (v : alloc.vec.Vec (Std.U32 × Std.U32)) (h : encode.verify.meta.layout_ranges out e = ok v) :
+    v.val = out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++
+      e.xentries.val.map (fun x => (x.2.1, x.2.2)) ++ [e.xret] := by
+  unfold encode.verify.meta.layout_ranges at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e1 := layout_ranges_loop0_ok _ _ _ _ (by simp) hr1
+  have e2 := layout_ranges_loop1_ok _ _ _ _ (by simp) hr2
+  rw [BeamcProofs.Top.Orch.push_ok _ _ _ h, e2, e1]
+  simp [alloc.vec.Vec.with_capacity]
+
+/-- **The layout's code ranges** (`meta::check`'s `ranges_disjoint` over `layout_ranges`): when
+`verify_encoded_layout` accepts, there are entries `e` (the walk's x-entry stubs and `beamc_xret`)
+such that every function body, every x-entry stub and `beamc_xret` lies inside `.text`, no two of
+them share a byte, and `beamc_xret` is not at offset 0. -/
+theorem layout_ranges_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok x)) :
+    ∃ e : encode.verify.Entries,
+      let rs := out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++
+        e.xentries.val.map (fun x => (x.2.1, x.2.2)) ++ [e.xret]
+      (∀ j (hj : j < rs.length), rs[j].1.val + rs[j].2.val ≤ out.text.val.length) ∧
+      (∀ j k (hj : j < rs.length) (hk : k < rs.length), j ≠ k → ∀ x, InR rs[j] x → ¬ InR rs[k] x) ∧
+      e.xret.1 ≠ 0#u32 := by
+  obtain ⟨a, b, e, hm⟩ := BeamcProofs.Top.Orch.verify_encoded_layout_meta prog out w x h
+  obtain ⟨⟨v, hv, hd, hx0⟩, -⟩ := BeamcProofs.Top.Orch.meta_check_parts prog out a b e hm
+  obtain ⟨h1, h2⟩ := ranges_disjoint_sound _ _ hd
+  have hvv := layout_ranges_ok out e v hv
+  have hdv : (alloc.vec.Vec.deref v).val = v.val := BeamcProofs.Top.Orch.deref_val_orch v
+  have hn : (alloc.vec.Vec.len out.text).val = out.text.val.length := by simp [alloc.vec.Vec.len]
+  refine ⟨e, ?_, ?_, hx0⟩
+  · intro j hj
+    have := h1 j (by rw [hdv, hvv]; exact hj)
+    simp only [hdv, hvv, hn] at this
+    exact this
+  · intro j k hj hk hne x hxj hxk
+    have := h2 j k (by rw [hdv, hvv]; exact hj) (by rw [hdv, hvv]; exact hk) hne x
+    simp only [hdv, hvv] at this
+    exact this hxj hxk
+
 /-- **`funcs_disjoint_of_layout`**: when `verify_encoded_layout` accepts, every function's text
 range lies inside `.text` and the ranges of two different functions share no byte. -/
 theorem funcs_disjoint_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
@@ -312,8 +464,21 @@ theorem funcs_disjoint_of_layout (prog : BeamcCore.Mach.mach.PhysMachProgram)
       out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length) ∧
     (∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
       ∀ x, InRange out.funcs.val[j] x → ¬ InRange out.funcs.val[k] x) := by
-  obtain ⟨a, b, e, hm⟩ := BeamcProofs.Top.Orch.verify_encoded_layout_meta prog out w x h
-  exact funcs_disjoint_sound out (BeamcProofs.Top.Orch.meta_check_parts prog out a b e hm).1
+  obtain ⟨e, h1, h2, -⟩ := layout_ranges_of_layout prog out w x h
+  have hget : ∀ j (hj : j < out.funcs.val.length),
+      (out.funcs.val.map (fun f => (f.text_offset, f.text_len)) ++
+        e.xentries.val.map (fun x => (x.2.1, x.2.2)) ++ [e.xret])[j]'(by simp; omega) =
+        (out.funcs.val[j].text_offset, out.funcs.val[j].text_len) := by
+    intro j hj
+    rw [List.getElem_append_left (by simp; omega), List.getElem_append_left (by simp; omega)]
+    simp
+  refine ⟨fun j hj => ?_, fun j k hj hk hne x hxj hxk => ?_⟩
+  · have := h1 j (by simp; omega)
+    rw [hget j hj] at this
+    exact this
+  · have := h2 j k (by simp; omega) (by simp; omega) hne x
+    rw [hget j hj, hget k hk] at this
+    exact this hxj hxk
 
 /-! ## The StackMap rows at a pc -/
 
@@ -1043,7 +1208,8 @@ theorem finish_walk_sites_rows (prog : BeamcCore.Mach.mach.PhysMachProgram)
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨spPcs1, seen1, master, entries, ok1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨spPcs1, seen1, master, mout1, entries, ok1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨ok2, -, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
   split at h
