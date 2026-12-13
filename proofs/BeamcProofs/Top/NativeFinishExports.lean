@@ -334,7 +334,20 @@ theorem finish_checked_link {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e
             rw [bind_eq_ok] at h
             obtain ⟨b1, -, h⟩ := h
             split at h
-            · rw [bind_eq_ok] at h
+            · -- the reflection-size checks (main 946ff8e3): both fail closed
+              rw [bind_eq_ok] at h
+              obtain ⟨i1, -, h⟩ := h
+              split at h
+              · simp only [bind_eq_ok] at h
+                obtain ⟨_, -, _, -, h⟩ := h
+                simp at h
+              rw [bind_eq_ok] at h
+              obtain ⟨i4, -, h⟩ := h
+              split at h
+              · simp only [bind_eq_ok] at h
+                obtain ⟨_, -, _, -, h⟩ := h
+                simp at h
+              rw [bind_eq_ok] at h
               obtain ⟨o, ho, h⟩ := h
               cases o with
               | none =>
