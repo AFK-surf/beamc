@@ -213,7 +213,8 @@ theorem entryParamsTerm_of_strict
 function it names with that function's entry block's arity. -/
 theorem exportArity_of_strict
     (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
-    ∀ e ∈ low.exports.val, ∀ g lf b0, low.functions.val[g]? = some lf → lf.ssa.id = e.2.2.2 →
+    ∀ e ∈ low.exports.val, ∀ (g : Nat) (lf : BeamcCore.Mach.lower_rt.LowFunction) (b0 : ssa.SsaBlock),
+      low.functions.val[g]? = some lf → lf.ssa.id = e.2.2.2 →
       lf.ssa.blocks.val[0]? = some b0 → e.2.2.1.val = b0.params.val.length := by
   intro e he g lf b0 hlf hid hb0
   obtain ⟨-, hlen, -, acc⟩ := check_program_strict_ok h
