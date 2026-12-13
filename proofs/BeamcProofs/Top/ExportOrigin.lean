@@ -28,7 +28,8 @@ theorem projectSource_export_exists {link : Frontend.Linkage} {m : beamc_core.be
     (projected : LiftGuard.projectSource link m literals = some source)
     (context : Frontend.moduleContext link m literals = some ctx)
     {e : beamc_core.beam.ExportEntry} (mem : e ∈ m.exports.val) {n a : Nat}
-    (named : Frontend.atomId link m e.fun_atom.val = some n) (arity : e.arity.val = a) :
+    (named : Frontend.atomId link m e.fun_atom.val = some n) (arity : e.arity.val = a)
+    (notBuiltin : link.builtin ctx.modAtom n a = false) :
     ∃ spc, source.tables.exports ctx.modAtom n a = .function spc := by
   have ctxModule : ctx.module = m := moduleContext_module context
   have ctxLink : ctx.link = link := by
@@ -66,7 +67,8 @@ theorem projectSource_export_exists {link : Frontend.Linkage} {m : beamc_core.be
     obtain ⟨rfl, -⟩ := LiftGuard.SourceProgram.extended.inj projected
     obtain ⟨spc, hspc⟩ := found entries hentries
     refine ⟨spc, ?_⟩
-    simp only [LiftGuard.SourceProgram.tables, ite_true, List.findSome?_toArray, hspc]
+    simp only [LiftGuard.SourceProgram.tables, notBuiltin, Bool.false_eq_true, ite_false, ite_true,
+      List.findSome?_toArray, hspc]
   | reference p =>
     unfold LiftGuard.projectSource at projected
     split at projected
@@ -85,7 +87,8 @@ theorem projectSource_export_exists {link : Frontend.Linkage} {m : beamc_core.be
       subst reference
       obtain ⟨spc, hspc⟩ := found entries hentries
       refine ⟨spc, ?_⟩
-      simp only [LiftGuard.SourceProgram.tables, ite_true, List.findSome?_toArray, hspc]
+      simp only [LiftGuard.SourceProgram.tables, notBuiltin, Bool.false_eq_true, ite_false, ite_true,
+      List.findSome?_toArray, hspc]
     · unfold extendedModule at projected
       split at projected
       · cases projected
@@ -109,7 +112,8 @@ private theorem functions_fit {program : BeamcCore.Opt.ssa.SsaProgram}
 
 /-- **A core export row is exported by the source.** For a program the lifter compiles and the
 reference front end projects under a linkage whose names are the core's atom table, a row
-`(m, n, a, id)` of the core's export table names an export of the canonical source. -/
+`(m, n, a, id)` of the core's export table names an export of the canonical source, when the
+runtime registers no builtin of that name (the source checks `link.builtin` first, #1352). -/
 theorem core_export_source (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {link : Frontend.Linkage} {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
@@ -122,10 +126,12 @@ theorem core_export_source (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
     (linkNames : link.names = core.atom_table.val)
     (unique : (core.functions.val.map (·.id.val)).Nodup)
     {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId}
-    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id) :
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id)
+    (notBuiltin : link.builtin m n a = false) :
     ∃ spc, (LiftSourceNames.canonicalModules names raw).tables.exports m n a = .function spc := by
   -- the plan's tables
-  obtain ⟨plan', prepared, planProg, functionsRun, _, _, exportsRun, _⟩ := LiftProgram.lift_program_tables lifts
+  obtain ⟨plan', prepared, planProg, functionsRun, atoms, _, ⟨rows, rowsRun, visibleRun⟩, _⟩ :=
+    LiftProgram.lift_program_tables lifts
   have planEq : plan' = plan := by
     have h := prepared
     rw [prepares] at h
@@ -135,7 +141,7 @@ theorem core_export_source (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
   subst planEq
   -- the linked export's production row, from an export `e` of module `k`
   obtain ⟨r, key, f, mcA, rowAt, fAt, mcAAt, mcAtom, fAtom, keyLow⟩ :=
-    BeamcProofs.Opt.Extracted.ProgramTables.programLink_export_source exportsRun hid
+    BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programLink_export_source_visible rowsRun visibleRun hid
   simp only [BeamcProofs.Ssa.deref_val] at rowAt fAt mcAAt
   obtain ⟨shapedAll, rowsAll⟩ := PrepareExports.prepared_export_rows prepares
   obtain ⟨k, mB, mcB, mBAt, mcBAt, e, eMem, labelAt, idNe, low⟩ := rowsAll (key, id) (List.mem_of_getElem? rowAt)
@@ -230,6 +236,7 @@ theorem core_export_source (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam
       rw [ha]
       exact ⟨_, rfl, rfl⟩
     obtain ⟨spc, exported⟩ := projectSource_export_exists srcProjected ctxRun eMem named aEq.symm
+      (by rw [ctxAtom, mcAtom]; exact notBuiltin)
     refine ⟨spc, ?_⟩
     rw [LiftSourceNames.canonical_exports, ← mcAtom, rawExports, ← ctxAtom]
     exact exported
@@ -250,9 +257,6 @@ theorem exportId_of_row {core : BeamcCore.Opt.ssa.SsaProgram}
     simp only at hm hn ha none
     simp [hm, hn, ha] at none
   · exact ⟨id, h⟩
-
-/-- **Narrow BOOT-EXPORT (source side).** A process the loader boots from a certified object at an
-exported entry starts the source's exported function of that name and arity. -/
 
 end BeamcProofs.Top.BootExportNarrow
 
@@ -350,12 +354,15 @@ theorem projectSource_export_origin {link : Frontend.Linkage} {m : beamc_core.be
     · cases projected
     simp only [Option.pure_def, Option.some.injEq] at projected
     obtain ⟨rfl, -⟩ := LiftGuard.SourceProgram.extended.inj projected
-    simp only [LiftGuard.SourceProgram.tables, ite_true, List.findSome?_toArray] at exported
+    simp only [LiftGuard.SourceProgram.tables] at exported
+    split at exported
+    · cases exported
+    simp only [ite_true, List.findSome?_toArray] at exported
     split at exported
     · rename_i pc found
       obtain rfl : pc = spc := by cases exported; rfl
       exact fromEntries entries hentries found
-    · split at exported <;> cases exported
+    · first | cases exported | (split at exported <;> cases exported)
   | reference p =>
     unfold LiftGuard.projectSource at projected
     split at projected
@@ -372,12 +379,15 @@ theorem projectSource_export_origin {link : Frontend.Linkage} {m : beamc_core.be
       · cases reference
       simp only [Option.pure_def, Option.some.injEq] at reference
       subst reference
-      simp only [LiftGuard.SourceProgram.tables, ite_true, List.findSome?_toArray] at exported
+      simp only [LiftGuard.SourceProgram.tables] at exported
+      split at exported
+      · cases exported
+      simp only [ite_true, List.findSome?_toArray] at exported
       split at exported
       · rename_i pc found
         obtain rfl : pc = spc := by cases exported; rfl
         exact fromEntries entries hentries found
-      · split at exported <;> cases exported
+      · first | cases exported | (split at exported <;> cases exported)
     · unfold extendedModule at projected
       split at projected
       · cases projected
@@ -448,7 +458,8 @@ private theorem functions_fit {program : BeamcCore.Opt.ssa.SsaProgram}
 
 /-- **An export entry of a module is a core export row.** For a program the lifter compiles and the
 reference front end projects under a linkage whose names are the core's atom table, an export `e`
-of module `k` named `n` with arity `a` has a core export row `(mod_atom, n, a, _)`. -/
+of module `k` named `n` with arity `a` has a core export row `(mod_atom, n, a, _)`, unless the
+compiler resolves that name BIF first (`Shadowed`): `visible_exports` drops such rows (#1352). -/
 theorem export_core_row (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.BeamProgram}
     {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     {link : Frontend.Linkage} {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
@@ -463,11 +474,15 @@ theorem export_core_row (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.Be
     {k : Nat} {mB : beamc_core.beam.BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
     (mBAt : beam.modules.val[k]? = some mB) (mcAt : plan.ctx.mods.val[k]? = some mc)
     {e : beamc_core.beam.ExportEntry} (eMem : e ∈ mB.exports.val) {n : Nat}
-    (named : Frontend.atomId link mB e.fun_atom.val = some n) :
+    (named : Frontend.atomId link mB e.fun_atom.val = some n)
+    (notShadowed : ∀ r : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.Row, r.1.val = mc.mod_atom.val →
+      r.2.1.val = n → r.2.2.1.val = e.arity.val →
+      ¬ BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.Shadowed (alloc.vec.Vec.deref core.atom_table) r) :
     ∃ row ∈ core.exports.val, row.1.val = mc.mod_atom.val ∧ row.2.1.val = n ∧
       row.2.2.1.val = e.arity.val := by
   -- the plan's tables
-  obtain ⟨plan', prepared, planProg, functionsRun, _, _, exportsRun, _⟩ := LiftProgram.lift_program_tables lifts
+  obtain ⟨plan', prepared, planProg, functionsRun, atoms, _, ⟨rows, rowsRun, visibleRun⟩, _⟩ :=
+    LiftProgram.lift_program_tables lifts
   have planEq : plan' = plan := by
     have h := prepared
     rw [prepares] at h
@@ -479,7 +494,7 @@ theorem export_core_row (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.Be
   obtain ⟨⟨key, fid⟩, rowMem, labelAt, idNe, low⟩ :=
     prepared_export_complete prepares k mc mB mcAt mBAt e eMem
   -- its core export row
-  obtain ⟨len, ordered⟩ := BeamcProofs.Opt.Extracted.ProgramTables.export_rows_in_order exportsRun
+  obtain ⟨len, ordered⟩ := BeamcProofs.Opt.Extracted.ProgramTables.export_rows_in_order rowsRun
   obtain ⟨i, iIn, iAt⟩ := List.getElem_of_mem rowMem
   have iIn' : i < (alloc.vec.Vec.deref plan'.exports_in_order).val.length := by
     simpa only [BeamcProofs.Ssa.deref_val] using iIn
@@ -552,10 +567,16 @@ theorem export_core_row (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.Be
     rw [UScalar.cast_val_eq, low]
     exact Nat.mod_eq_of_lt e.arity.hBounds
   refine ⟨(mc.mod_atom, f.fun_atom, UScalar.cast .U32 (key &&& 255#u64), fid), ?_, rfl, funEq, arityRow⟩
-  have outIn : i < core.exports.val.length := by
+  have outIn : i < rows.val.length := by
     rw [len]; exact iIn'
-  have := (List.getElem?_eq_getElem outIn).symm.trans outAt
-  rw [← Option.some.inj this]
-  exact List.getElem_mem outIn
+  have rowAt := (List.getElem?_eq_getElem outIn).symm.trans outAt
+  have rowMem' : (mc.mod_atom, f.fun_atom, UScalar.cast .U32 (key &&& 255#u64), fid) ∈ rows.val := by
+    rw [← Option.some.inj rowAt]
+    exact List.getElem_mem outIn
+  rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.visible_exports_filter visibleRun]
+  refine List.mem_filter.mpr ⟨by simpa only [BeamcProofs.Ssa.deref_val] using rowMem', ?_⟩
+  have keep := notShadowed (mc.mod_atom, f.fun_atom, UScalar.cast .U32 (key &&& 255#u64), fid) rfl funEq arityRow
+  rw [atoms] at keep
+  simpa using keep
 
 end BeamcProofs.Top.BootEntryNarrow

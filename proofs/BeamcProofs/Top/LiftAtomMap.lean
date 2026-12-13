@@ -460,6 +460,60 @@ open Aeneas Aeneas.Std Result
 open BeamcProofs.Lift.AtomSort
 open BeamcProofs.Top.LiftAtomMap
 
+/-- **READ-IMM-LINK, from the lifter's two runs.** The atom map is the linked atom table given only the lifter's `lift_prepare` and
+`lift_program` runs and the linkage's names. -/
+theorem atomMap_linked_of {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.Opt.ssa.SsaProgram}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan} {link : Frontend.Linkage}
+    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (linkNames : link.names = core.atom_table.val)
+    {mi : Nat} {m : beamc_core.beam.BeamModule} {mc : BeamcCore.Opt.ssa.program.ModCtx}
+    (atModule : beam.modules.val[mi]? = some m)
+    (atCtx : plan.ctx.mods.val[mi]? = some mc)
+    {i : Nat} {g : U32} (mapped : mc.atom_map.val[i]? = some g) :
+    Frontend.atomId link m i = some g.val := by
+  obtain ⟨plan', prepared, _, _, atoms, _⟩ := BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables lifts
+  have samePlan : plan' = plan := by
+    rw [prepares] at prepared
+    have e := Result.ok_injective prepared
+    injection e with e
+    exact e.symm
+  subst samePlan
+  obtain ⟨col, bases, finished, small, based, maps⟩ := LiftAtomMap.prepared_atom_maps prepares
+  obtain ⟨nd, _, ids⟩ := BeamcProofs.Lift.AtomSort.finish_ids small finished
+  obtain ⟨m', b, hm', hb, len, at_⟩ := maps mi mc atCtx
+  rw [atModule] at hm'
+  obtain rfl := Option.some.inj hm'
+  have hi : i < m.atoms.val.length := by
+    rw [← len]; exact (List.getElem?_eq_some_iff.mp mapped).1
+  have hmi : mi < beam.modules.val.length := (List.getElem?_eq_some_iff.mp atModule).1
+  obtain ⟨b', hb', fits, sits⟩ := based mi hmi
+  have mEq : beam.modules.val[mi] = m := by
+    rw [List.getElem?_eq_getElem hmi] at atModule; exact Option.some.inj atModule
+  rw [mEq] at fits sits
+  rw [hb] at hb'
+  obtain rfl := Option.some.inj hb'
+  have idAt : (plan'.ctx.atoms.appearance_ids.val)[b.val + i]? = some g := by
+    rw [← at_ i hi]; exact mapped
+  obtain ⟨g', hg', named⟩ := ids (b.val + i) (by omega)
+  rw [idAt] at hg'
+  obtain rfl := Option.some.inj hg'
+  rw [sits i hi] at named
+  obtain ⟨text, atomText⟩ : ∃ text, m.atoms.val[i]? = some text :=
+    ⟨_, List.getElem?_eq_getElem hi⟩
+  rw [atomText] at named
+  have gLt : g.val < plan'.ctx.atoms.names.val.length := (List.getElem?_eq_some_iff.mp named).1
+  have gName : plan'.ctx.atoms.names.val[g.val] = text := by
+    rw [List.getElem?_eq_getElem gLt] at named; exact Option.some.inj named
+  unfold Frontend.atomId
+  rw [atomText, Option.bind_some, linkNames, atoms]
+  apply List.idxOf?_eq_some_iff.mpr
+  refine ⟨gLt, gName, fun j hj same => ?_⟩
+  have := List.pairwise_iff_getElem.mp nd j g.val (by omega) gLt hj
+  exact this (same.trans gName.symm)
+
+/-! ### The source export table of a projected module -/
+
 /-- **READ-IMM-LINK: the atom map is the linked atom table.** For a real lifter output whose
 linkage names are the program's atom table, module `mi`'s atom map sends its `i`-th atom to the
 index of that atom's text in the linked names (`Frontend.atomId`). -/
@@ -469,49 +523,7 @@ theorem RealLift.atomMap_linked {core : BeamcCore.Opt.ssa.SsaProgram} (real : Re
     (atModule : real.beam.modules.val[mi]? = some m)
     (atCtx : real.plan.ctx.mods.val[mi]? = some mc)
     {i : Nat} {g : U32} (mapped : mc.atom_map.val[i]? = some g) :
-    Frontend.atomId real.link m i = some g.val := by
-  -- the program's atom table is the prepared table's names
-  obtain ⟨plan, prepared, _, _, atoms, _⟩ :=
-    BeamcProofs.Sim.BeamToSsa.LiftProgram.lift_program_tables real.lifts
-  have samePlan : plan = real.plan := by
-    rw [real.prepares] at prepared
-    have e := Result.ok_injective prepared
-    injection e with e
-    exact e.symm
-  subst samePlan
-  obtain ⟨col, bases, finished, small, based, maps⟩ := prepared_atom_maps real.prepares
-  obtain ⟨nd, _, ids⟩ := finish_ids small finished
-  obtain ⟨m', b, hm', hb, len, at_⟩ := maps mi mc atCtx
-  rw [atModule] at hm'
-  obtain rfl := Option.some.inj hm'
-  have hi : i < m.atoms.val.length := by
-    rw [← len]; exact (List.getElem?_eq_some_iff.mp mapped).1
-  have hmi : mi < real.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atModule).1
-  obtain ⟨b', hb', fits, sits⟩ := based mi hmi
-  have mEq : real.beam.modules.val[mi] = m := by
-    rw [List.getElem?_eq_getElem hmi] at atModule; exact Option.some.inj atModule
-  rw [mEq] at fits sits
-  rw [hb] at hb'
-  obtain rfl := Option.some.inj hb'
-  -- the appearance `b + i` is the module's `i`-th atom, numbered `g`
-  have idAt : (real.plan.ctx.atoms.appearance_ids.val)[b.val + i]? = some g := by
-    rw [← at_ i hi]; exact mapped
-  obtain ⟨g', hg', named⟩ := ids (b.val + i) (by omega)
-  rw [idAt] at hg'
-  obtain rfl := Option.some.inj hg'
-  rw [sits i hi] at named
-  -- the linked names are the table's names, without duplicates
-  obtain ⟨text, atomText⟩ : ∃ text, m.atoms.val[i]? = some text :=
-    ⟨_, List.getElem?_eq_getElem hi⟩
-  rw [atomText] at named
-  have gLt : g.val < real.plan.ctx.atoms.names.val.length := (List.getElem?_eq_some_iff.mp named).1
-  have gName : real.plan.ctx.atoms.names.val[g.val] = text := by
-    rw [List.getElem?_eq_getElem gLt] at named; exact Option.some.inj named
-  unfold Frontend.atomId
-  rw [atomText, Option.bind_some, linkNames, atoms]
-  apply List.idxOf?_eq_some_iff.mpr
-  refine ⟨gLt, gName, fun j hj same => ?_⟩
-  have := List.pairwise_iff_getElem.mp nd j g.val (by omega) gLt hj
-  exact this (same.trans gName.symm)
+    Frontend.atomId real.link m i = some g.val :=
+  atomMap_linked_of real.lifts real.prepares linkNames atModule atCtx mapped
 
 end BeamcProofs.Top.LiftHopGeneric

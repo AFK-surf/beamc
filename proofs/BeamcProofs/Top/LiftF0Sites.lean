@@ -274,36 +274,24 @@ def CallArityBelow : Prop :=
     site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
     n.val ≤ site.state.lay.nx.val
 
-/-- **Named input (Front C, `IMPORT-RESOLVES-F0`):** the import a placed `call_ext_only` names
-resolves the same way in the lifter, the source exports and the target exports: a builtin or an
-undefined import (`TailCallBif` with the same atoms), a boxed function of the caller's module
-(linked as `callDirect`), or a boxed function of another module (linked as `callImport`), with
-the callee's entry placed. Stated against the export table after V2/P2's (B). -/
+/-- **Named input (`IMPORT-RESOLVES-F0`, G4-try; proved by `LiftF0Import.importResolvesF0`):** the
+import a placed `call_ext_only` names resolves to the same builtin in the lifter, the source exports
+and the target exports. In the narrow build (`F0TailBif`: `tailBifOnly`, `noApplyBif`, `OtpBifTable`)
+every `call_ext_only` resolves to `Callee::Bif` (C3's ruling 12-13: no direct or fallback-`apply`
+import), the name is not `erlang:apply/2,3`, and the runtime registers it as a builtin; both
+export tables check `link.builtin` first (#1352). -/
 def ImportResolvesF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
-    (site : FramePlacement core s t) (ins : beam.BeamInstr) (n i : U64) (m f : Nat),
-    Setting runtime core real lifted folded → F0Only real → F0NoApply real →
+    (site : FramePlacement core s t) (ins : beam.BeamInstr) (n i : U64) (m f : Nat) (stop : Usize),
+    Setting runtime core real lifted folded → F0Only real → F0TailBif real →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 78 →
     ins.args.val = [.Unsigned n, .Unsigned i] →
+    site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
     site.context.import i.val = some (m, f, n.val) →
-    (∃ ma fa : U32, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Bif ma fa) ∧
+    ∃ ma fa : U32, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Bif ma fa) ∧
       ma.val = m ∧ fa.val = f ∧
-      ((folded.tables.exports m f n.val = .builtin ∧ lifted.tables.exports m f n.val = .builtin) ∨
-       (folded.tables.exports m f n.val = .undefined ∧ lifted.tables.exports m f n.val = .undefined))) ∨
-    (∃ fid callee pc sourcePc targetPc,
-      FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Direct fid) ∧
-      (CoreToFullSsa.programLink core).callee fid = some (callee, pc) ∧
-      callee.conv = .Boxed ∧ callee.param_types.val.length = n.val ∧
-      callee.mod_atom.val = m ∧ callee.fun_atom.val = f ∧
-      folded.tables.exports m f n.val = .function sourcePc ∧
-      ((m = site.fn.mod_atom.val ∧ targetPc = pc) ∨
-        (m ≠ site.fn.mod_atom.val ∧
-          (CoreToFullSsa.programLink core).exportId m f n.val = some fid ∧
-          lifted.tables.exports m f n.val = .function targetPc)) ∧
-      ∀ values : List FullVal, values.length = n.val → ∃ width,
-        CalleeEntry core lifted ⟨⟨m, sourcePc⟩, fun k => values[k]?, [], none⟩
-          ⟨⟨m, targetPc⟩, fun k => values[k]?, [], none⟩ width)
+      folded.tables.exports m f n.val = .builtin ∧ lifted.tables.exports m f n.val = .builtin
 
 /-- **`placement_inside` on F0 (Front C, G3b).** `PlacementInsideAll` for a program whose labels
 follow a `func_info`, `return` or `call_ext_only` (`F0NoFallthrough`). -/
@@ -938,7 +926,7 @@ theorem call_ext_f0 (inputs : F0Inputs)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
-    (noApply : F0NoApply real) (noFall : F0NoFallthrough real) (site : FramePlacement core s.frame t.frame)
+    (noFall : F0NoFallthrough real) (tailBif : F0TailBif real) (site : FramePlacement core s.frame t.frame)
     {ins : beam.BeamInstr} {n i : U64} {m f : Nat}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode.val = 78)
     (operands : ins.args.val = [.Unsigned n, .Unsigned i])
@@ -971,58 +959,24 @@ theorem call_ext_f0 (inputs : F0Inputs)
   have projected := setting.links
   have unique := inputs.uniqueIds core real
   have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
-  rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f setting allowed
-      noApply found opcode operands imports with ⟨ma, fa, imported, rfl, rfl, exports⟩ |
-      ⟨fid, callee, pc, sourcePc, targetPc, imported, linked, boxed, params, calleeMod, calleeFun, sourceExport,
-        placement, entry⟩
-  · obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 operands imported
-      (fun _ _ => nofun) dispatch site.active site.prefixAt
-    obtain ⟨tail, lowered, targetAt⟩ :=
-      closed_target site projected unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
-    have shape : tail = .reference (.control
-        (.callImport ma.val fa.val (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
-      simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term] at lowered
-      exact lowered.symm
-    rw [shape] at targetAt
-    have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
-      site.registers byte arity).trans sourceRead
-    rcases exports with ⟨sourceBuiltin, targetBuiltin⟩ | ⟨sourceUndefined, _⟩
-    · rw [← width] at sourceBuiltin targetBuiltin
-      obtain ⟨value, world, invoked⟩ := tail_builtin_returned beam sourceBuiltin clear stackClear step
-      exact ⟨none, .importTailBuiltin sourceAt sourceRead targetAt targetRead sourceBuiltin targetBuiltin
-        sameModule invoked⟩
-    · rw [← width] at sourceUndefined
-      exact (undefined_exits beam sourceUndefined clear stackClear step).elim
-  · obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 operands imported
-      (fun _ _ => nofun) dispatch site.active site.prefixAt
-    obtain ⟨tail, lowered, targetAt⟩ :=
-      closed_target site projected unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
-    have idsWidth : ids.val.length = n.val := by
-      have := (LiftReachableFrames.collected_bindings (LiftReachableFrames.collected_args readArgs)).1
-      rw [this, LiftReachableFrames.arity_cast byte]
-    have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
-      site.registers byte arity).trans sourceRead
-    obtain ⟨calleeWidth, calleeEntry⟩ := entry values width
-    rw [← width] at sourceExport
-    rcases placement with ⟨own, rfl⟩ | ⟨other, exported, targetExport⟩
-    · have shape : tail = .reference (.control
-          (.callDirect targetPc (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
-        simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, linked, directCall, boxed, params,
-          idsWidth, calleeMod, own] at lowered
-        exact lowered.symm
-      rw [shape] at targetAt
-      have targetModule : t.currentModule = m := (congrArg Point.modAtom site.targetPc).trans own.symm
-      exact ⟨calleeWidth, .placed site (.call (.selfImport m f) (sourcePc := sourcePc) (targetPc := targetPc)
-        sourceAt targetAt sourceRead targetRead ⟨sourceExport, targetModule⟩ .tail calleeEntry)⟩
-    · have shape : tail = .reference (.control
-          (.callImport m f (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
-        simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, linked, directCall, boxed, params,
-          idsWidth, calleeMod, calleeFun, other, exported] at lowered
-        exact lowered.symm
-      rw [shape] at targetAt
-      rw [← width] at targetExport
-      exact ⟨calleeWidth, .placed site (.call (.resolved m f) (sourcePc := sourcePc) (targetPc := targetPc)
-        sourceAt targetAt sourceRead targetRead ⟨sourceExport, targetExport⟩ .tail calleeEntry)⟩
+  obtain ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin⟩ :=
+    inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f stop setting allowed
+      tailBif found opcode operands stopAt within imports
+  obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 operands imported
+    (fun _ _ => nofun) dispatch site.active site.prefixAt
+  obtain ⟨tail, lowered, targetAt⟩ :=
+    closed_target site projected unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
+  have shape : tail = .reference (.control
+      (.callImport ma.val fa.val (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
+    simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term] at lowered
+    exact lowered.symm
+  rw [shape] at targetAt
+  have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
+    site.registers byte arity).trans sourceRead
+  rw [← width] at sourceBuiltin targetBuiltin
+  obtain ⟨value, world, invoked⟩ := tail_builtin_returned beam sourceBuiltin clear stackClear step
+  exact ⟨none, .importTailBuiltin sourceAt sourceRead targetAt targetRead sourceBuiltin targetBuiltin
+    sameModule invoked⟩
 
 open BeamcProofs.Top.LiftHopGeneric in
 /-- The source image of an imported tail call is the call itself. -/
@@ -1049,7 +1003,7 @@ theorem image_not_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMi
 /-- **`FamilySitesF0 .call`** (C3): on an F0 program the `call` family is `return` (19) and the tail
 `call_ext_only` (78); every reachable state is handler-free (`f0Unhandled`). -/
 theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySitesF0 .call := by
-  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noFall _tailBif noHandlers
+  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noFall tailBif noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree step
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
@@ -1072,7 +1026,7 @@ theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySi
       exact absurd family (image_not_call image (.inr (.inr ⟨_, _, rfl⟩)))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_callExt image] at fetched
-      exact call_ext_f0 inputs setting allowed noApply noFall site found op args imports byte fetched clear stackClear step
+      exact call_ext_f0 inputs setting allowed noFall tailBif site found op args imports byte fetched clear stackClear step
   · have jumpFamily := pendingBlockLabel_familyF0 pending setting allowed label fetched
     rw [family] at jumpFamily
     cases jumpFamily

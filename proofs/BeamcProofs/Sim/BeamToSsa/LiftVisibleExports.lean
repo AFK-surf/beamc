@@ -211,7 +211,8 @@ theorem programLink_export_source_visible {p : ssa.SsaProgram} {funcs : Slice ss
   obtain ⟨⟨moduleAtom, functionAtom, arity, fid⟩, member, selectedRow⟩ :=
     List.exists_of_findSome?_eq_some selected
   rw [visible_exports_filter visible] at member
-  have inRows : (moduleAtom, functionAtom, arity, fid) ∈ rows.val := (List.mem_filter.mp member).1
+  have inRows : (moduleAtom, functionAtom, arity, fid) ∈ rows.val := by
+    simpa only [BeamcProofs.Ssa.deref_val] using (List.mem_filter.mp member).1
   change (if moduleAtom.val = m ∧ functionAtom.val = n ∧ arity.val = a
     then some fid else none) = some id at selectedRow
   split at selectedRow

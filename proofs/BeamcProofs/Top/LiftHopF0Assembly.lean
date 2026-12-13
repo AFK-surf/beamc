@@ -82,7 +82,7 @@ def StopsF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
-    Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0NoFallthrough real →
+    Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0NoFallthrough real → F0TailBif real →
     entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
@@ -130,7 +130,7 @@ theorem coverageF0_of (bridge : PlacementDecodesF0) (pending : PendingDecodesF0)
     (fun u v u' events reached targetReached agrees step =>
       continuing_of_familiesF0 bridge pending families setting allowed noApply noFall tailBif noHandlers uncaught empty safe agreement
         u v u' events reached targetReached agrees step)
-    (stopsF0 runtime core real lifted folded start linked setting allowed noApply noFall noHandlers uncaught empty safe agreement)
+    (stopsF0 runtime core real lifted folded start linked setting allowed noApply noFall tailBif noHandlers uncaught empty safe agreement)
   exact ⟨LiftResumable.ResumableCoverage.ofNoSuspension (coupled.behindPrefix prefixSteps quiet)
     (neverBlocks runtime core real lifted folded start setting allowed), rfl, rfl⟩
 
