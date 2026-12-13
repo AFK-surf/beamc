@@ -76,6 +76,18 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
   `scheduler.rs:3028`): simultaneously live allocations are disjoint, so no word of one overlaps
   another (`fresh` is the per-address form of the same fact, used by E4c). `offMem`,
   `literalsMem` and `offSep` give `MachEv.Init` its `OffInMem` and `OffSeparated`.
+* `binsMem`, `binsSep` (`MachEv.BinsInMem` / `MachEv.BinsSeparated` at the entry, README
+  `R-RT-SEPARATED`, MACHEV-BINS-IN-MEM): for every off-heap binary of `proc.bins` (keyed by its
+  `RcBinary` address `rc`), the `data` word at `rc + 32` (`RC_BINARY_DATA_OFFSET`) is in memory and
+  points to bytes equal to the ghost bytes up to the published length, and the first 40 bytes of the
+  64-byte `RcBinary` (through `data`) and
+  the payload lie apart from the young words, the stack and every `ctx` word and do not wrap. The
+  boot's argument terms and the process's mailbox may hold refc binaries the runtime made before
+  the entry (`copy_args` keeps an `RcBinary` shared by reference); each header is a `Box` of the
+  Rust allocator and each payload a `Vec` / `malloc` buffer or bytes of the image's `.rodata`
+  (`binary.rs:216`, `:264`, `:281`, `:293`), further live allocations, so the same disjointness
+  holds; nothing writes through `data` below a published length. They give `MachEv.Init` its
+  `BinsInMem` and `BinsSeparated` (#1405).
 * `limitHi` (`stack_limit ≤ sp`): `call_xentry` (#1215, `exports.rs:994-1015`) lowers
   `stack_limit` to `floor = (sp − XENTRY_FRAME) & !15`, below the frames `beamrt_call_xentry` pushes
   before the x-entry, or ends the process with `stack_exhausted` when `floor` is under
@@ -124,6 +136,19 @@ def bootHeap (arch : Arch) (literals : Mem) (s : State W) : HeapView where
 def xWord (abi : Abi) (s : State W) (i : Nat) : BitVec 64 :=
   if i < abi.xRegs then ctxWord abi s (.xReg i) else (s.proc.xExtra[i - abi.xRegs]?).getD 0
 
+/-- At the entry, the byte range `[a, a + len)` does not wrap and lies apart from the young words
+`[youngLo, heap_limit)`, the stack `[stackLo, stackTop)` and every `ctx` word: `MachEv.RangeApart`
+on `bootView`, unfolded. -/
+def bootRangeApart (abi : Abi) (heapV : BitVec 64) (mem : Memory) (proc : Proc W)
+    (stackLo stackTop : BitVec 64) (a len : Nat) : Prop :=
+  a + len ≤ 2 ^ 64 ∧
+  (a + len ≤ proc.youngLo.toNat ∨
+    (ctxWord abi (bootView heapV mem proc stackLo stackTop) .heapLimit).toNat ≤ a) ∧
+  (a + len ≤ stackLo.toNat ∨ stackTop.toNat ≤ a) ∧
+  ∀ f, CtxReal abi f →
+    a + len ≤ (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
+      (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+
 /-- **G1, target-independent part**, on the values of the `ctx`, heap and stack-pointer registers
 (`ctxV`, `heapV`, `spV`) and the memory `mem` at the entry. -/
 structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV spV : BitVec 64)
@@ -167,6 +192,12 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV
     ∀ f, CtxReal abi f →
       a + 8 ≤ (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat ∨
         (proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ a
+  binsMem : ∀ rc bs, proc.bins rc = some bs → ∃ d, Memory.words mem (rc + 32) = some d ∧
+    ∀ i (h : i < bs.length), mem (BitVec.ofNat 64 (d.toNat + i)) = bs[i].toBitVec
+  binsSep : ∀ rc bs, proc.bins rc = some bs →
+    bootRangeApart abi heapV mem proc stackLo stackTop rc 40 ∧
+    ∀ d, Memory.words mem (rc + 32) = some d →
+      bootRangeApart abi heapV mem proc stackLo stackTop d.toNat bs.length
 
 /-- **G1 on x86-64** (META-LOAD): the state `beamrt_call_xentry` enters the x-entry with, for
 some ghost process `proc` and stack bounds. -/
