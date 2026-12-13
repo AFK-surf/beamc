@@ -21,7 +21,8 @@ its owner (12-13 ruling table):
 * THUNK-RETURN from the statement's premise at the instance's `ProgOfImage` (`progOf`, LV);
 * `ahead`: V2 `guardAhead_of_machSim`; the landing's heap in memory is in the guard (`InMem`, second hop);
 * `limit16`: G1 (V5); the boot's bins are G1's `binsMem` / `binsSep` (`x86BootState_bins`);
-* `D` / `P` / `leaSym` / `noSite` / `exports`: the engine's
+* `exports`: Front B `exports_of_finish` with `paramsFit` (main's strict checker);
+* `D` / `P` / `leaSym` / `noSite`: the engine's
   per-program facts.
 -/
 
@@ -96,13 +97,9 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u)
     (noSite : obj.redsSites bootRet.toNat = none)
-    (exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
-      machFuncOfExport st.mach m f a = some g ∧
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcAt
-        (BitVec.ofNat 64 e) = some g ∧
-      (BitVec.ofNat 64 e).toNat = e ∧
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.nparams g = a ∧
-      a ≤ Arch.x86.cArgs.length)
+    -- the selected program's functions fit the x-entry's argument registers (main's strict
+    -- checker, `CertBridge.nparams_le_cArgs_of_strict`)
+    (paramsFit : ∀ g fn, st.mach.functions.val[g]? = some fn → fn.nparams.val ≤ Arch.x86.cArgs.length)
     (limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
       BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
         (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
@@ -122,7 +119,21 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (literals := literals) ht (certified_layout_same _ _ _ _ hv) hsmaps
     hatoms hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
     (ExportsX86Cert.xentries_of_certified hv) hP hW rfl
-  obtain ⟨⟨pad, hpad⟩, -, -, -, extra, hrel, hextra, -, -⟩ := agrees
+  obtain ⟨⟨pad, hpad⟩, -, hent, -, extra, hrel, hextra, -, -⟩ := agrees
+  have exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
+      machFuncOfExport st.mach m f a = some g ∧
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcAt
+        (BitVec.ofNat 64 e) = some g ∧
+      (BitVec.ofNat 64 e).toNat = e ∧
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.nparams g = a ∧
+      a ≤ Arch.x86.cArgs.length := by
+    intro m f a e he
+    rw [hent] at he
+    obtain ⟨g, h1, h2, h3, h4⟩ := FinishExports.exports_of_finish _ _ _ _ _ _ hfin hfun m f a e he
+    refine ⟨g, h1, h2, h3, h4, ?_⟩
+    cases hg : st.mach.functions.val[g]? with
+    | none => rw [hg] at h4; simp at h4; subst h4; decide
+    | some fn => rw [hg] at h4; simp at h4; rw [← h4]; exact paramsFit g fn hg
   have hcode : (Image.ofProgram final).text.length ≤ obj.text.length := by rw [hpad]; simp
   have hlen : ((Image.ofProgram final).text ++ pad).length ≤ 2 ^ 64 := by
     rw [← hpad]; exact Nat.le_trans boots.2 (Nat.le_of_lt bootRet.isLt)

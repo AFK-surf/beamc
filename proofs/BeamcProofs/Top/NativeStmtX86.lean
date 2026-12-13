@@ -64,13 +64,7 @@ structure X86Owed (World : Type) (obj : Image)
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u
   noSite : obj.redsSites bootRet.toNat = none
-  exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
-      machFuncOfExport st.mach m f a = some g ∧
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcAt
-        (BitVec.ofNat 64 e) = some g ∧
-      (BitVec.ofNat 64 e).toNat = e ∧
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.nparams g = a ∧
-      a ≤ Arch.x86.cArgs.length
+  paramsFit : ∀ g fn, st.mach.functions.val[g]? = some fn → fn.nparams.val ≤ Arch.x86.cArgs.length
   limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
       BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
         (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
@@ -117,6 +111,6 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   obtain ⟨dep, mask, envOk, symName, xsym, o⟩ := owed final out w sites steps rets rfl hfun hv
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
     hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits o.D o.P o.F o.leaSym
-    o.noSite o.exports o.limit16 o.ahead
+    o.noSite o.paramsFit o.limit16 o.ahead
 
 end BeamcProofs.Top.General
