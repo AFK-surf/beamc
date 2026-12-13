@@ -177,6 +177,15 @@ structure Image where
   chosen by a proof: the loader clause `model.link.names = obj.atoms` (`Top/General.lean`, `Stmt.endToEnd`) and
   `DriverAgrees` tie it to the compiler's atom table. -/
   atoms : List String
+  /-- The object's function table, one row per compiled function in `CompiledProgram.funcs` order
+  (the mach function index, `encode/mod.rs` `funcs.push`): `(xentry, mod_atom, arity)`, the
+  x-entry offset in `text`, the function's module atom and its BEAM arity. What the runtime does at
+  these x-entries (restart, apply) is `META-RT` (`THUNK-RETURN`, `ProgOfImage`); `DriverAgrees`
+  ties the table to the compiled image (`IMAGE-DATA`). -/
+  funcs : List (Nat × Nat × Nat) := []
+  /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
+  x-entry calls; `none` if the object defines no such symbol. -/
+  xret : Option Nat := none
 
 /-- The tables of a Rust `CompiledProgram` the `Image` reading uses (see the module doc). -/
 structure CompiledTables where
@@ -186,6 +195,8 @@ structure CompiledTables where
   exports : Option (List (Nat × Nat × Nat × Nat))
   atoms : Option (List String)
   relocs : List BeamcProofs.Sim.Reloc
+  funcs : List (Nat × Nat × Nat) := []
+  xret : Option Nat := none
 
 /-- A compiled program as an `Image`: the first stack-map row and reduction site at an address,
 and the x-entry of an export (`none` where it has none). -/
@@ -198,6 +209,8 @@ def Image.ofCompiled (t : CompiledTables) : Image where
       (fun e => if e.2.2.2 = 0 then none else some e.2.2.2)
   relocs := t.relocs
   atoms := t.atoms.getD []
+  funcs := t.funcs
+  xret := t.xret
 
 /-- Little-endian `u32` at byte `i` of `bs` (`none` past the end). -/
 def rdLe32 (bs : List Std.U8) (i : Nat) : Option Nat := do
@@ -238,6 +251,9 @@ noncomputable def CompiledTables.ofProgram (out : BeamcCore.Verify.encode.Compil
     else none
   atoms := some out.atom_table.val
   relocs := out.relocs.val
+  funcs := out.funcs.val.map fun f => (f.xentry.val, f.mod_atom.val, f.arity.val)
+  xret := (out.symbols.val.find? fun s =>
+    s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)).map (·.offset.val)
 
 /-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
 read as an `Image`. -/
