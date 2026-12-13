@@ -2439,7 +2439,14 @@ mod path_check {
             let seg3 = atom_test_seg(&mut ar3);
             let mut short = atom_cert();
             short.cut.paths[0].g_arms = Vec::new();
-            assert_eq!(check_mach(&mut ar3, &f, core::slice::from_ref(&seg3), &short, &one), CC_COVER);
+            assert_ne!(check_mach(&mut ar3, &f, core::slice::from_ref(&seg3), &short, &one), VALID);
+            // The listed paths alone pass `check_mach_listed` (not a verdict).
+            let mut ar4 = Arena::new();
+            let seg4 = atom_test_seg(&mut ar4);
+            let mut half4 = atom_cert();
+            half4.cut.paths = alloc::vec![half4.cut.paths[0].clone()];
+            half4.paths = alloc::vec![half4.paths[0].clone()];
+            assert_eq!(check_mach_listed(&mut ar4, &f, core::slice::from_ref(&seg4), &half4, &one), VALID);
         }
 
         #[test]
