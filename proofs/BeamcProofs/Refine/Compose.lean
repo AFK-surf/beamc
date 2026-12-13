@@ -106,8 +106,8 @@ theorem GuardAhead.step {guard : M → Prop} {m m' : M} {tr : Trace} (ahead : Gu
 every middle step, so every middle path from a related state is replayed into the source and ends
 related (`RankedSimulationRel.replay`); a related state satisfies the guard (`hopGuard`, the second
 hop's obligation). The first hop's invariant (`runningPlan_of`'s `guardNext`) reads it. -/
-theorem guardAhead_of_machSim {guard : M → Prop}
-    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low)))
+theorem guardAhead_of_machSim {guard : M → Prop} {lowEnds : S → Trace → Final → Prop}
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) lowEnds)
     (hopGuard : ∀ {m s owed}, hop.related m s owed → guard m)
     {m : M} {s : S} {owed : Trace} (related : hop.related m s owed) : GuardAhead midEdge guard m := by
   intro k trace m' path
