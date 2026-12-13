@@ -44,9 +44,18 @@ def OffByte (prog : Prog) (s : State W) (p : BitVec 64) : Prop :=
 def LimitByte (abi : Abi) (s : State W) (p : BitVec 64) : Prop :=
   ∃ i < 8, p = s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit) + BitVec.ofNat 64 i
 
-/-- Byte `p` may be written without touching `OffInMem` / `OffSeparated`. -/
+/-- Byte `p` belongs to an off-heap binary of `proc.bins`: its 40-byte `RcBinary` header or its
+payload `[data, data + len)` (`BinsInMem` / `BinsSeparated` read them). -/
+def BinsByte (s : State W) (p : BitVec 64) : Prop :=
+  ∃ rc bs, s.proc.bins rc = some bs ∧
+    ((rc ≤ p.toNat ∧ p.toNat < rc + 40) ∨
+      ∃ d, Memory.words s.m.mem (rc + 32) = some d ∧ d.toNat ≤ p.toNat ∧
+        p.toNat < d.toNat + bs.length)
+
+/-- Byte `p` may be written without touching `OffInMem` / `OffSeparated` / `BinsInMem` /
+`BinsSeparated`. -/
 def ByteKeeps (abi : Abi) (prog : Prog) (s : State W) (p : BitVec 64) : Prop :=
-  ¬ OffByte prog s p ∧ ¬ LimitByte abi s p
+  ¬ OffByte prog s p ∧ ¬ LimitByte abi s p ∧ ¬ BinsByte s p
 
 /-- The word at `a` may be written. -/
 def WordKeeps (abi : Abi) (prog : Prog) (s : State W) (a : BitVec 64) : Prop :=
@@ -119,7 +128,7 @@ theorem off_keep {abi : Abi} {prog : Prog} {s s' : State W}
   have hl : ctxWord abi s' .heapLimit = ctxWord abi s .heapLimit := by
     unfold ctxWord
     rw [proc]
-    exact read64_congr fun i hi => same _ fun hk => hk.2 ⟨i, hi, rfl⟩
+    exact read64_congr fun i hi => same _ fun hk => hk.2.1 ⟨i, hi, rfl⟩
   refine ⟨fun a x hx => ?_, ?_⟩
   · rw [proc] at hx
     have e := inMem a x hx
@@ -213,6 +222,64 @@ private theorem call_keepsOff {arch : Arch} {abi : Abi} {prog : Prog} {s : State
     simp only [hra] at hmem
     rw [hmem]; exact keepsOff_write64 keepsOff_refl (w hra)
 
+/-- **A non-runtime edge keeps the ghost state and writes only writable bytes**: every `MachEv`
+edge is a runtime call satisfying its row (`RowSat`), or keeps `proc` and the stack bounds and
+changes only bytes that may be written, when what it writes may be written (`StepWritesKeep`). -/
+theorem machEvStep_frame {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {s s' : State W} {tr : Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (w : StepWritesKeep arch abi prog s) :
+    (∃ c, RowSat arch abi prog runtime tbl.signals (tbl.row c) s tr s') ∨
+    (s'.proc = s.proc ∧ s'.stackLo = s.stackLo ∧ s'.stackTop = s.stackTop ∧
+      KeepsOff abi prog s s'.m.mem) := by
+  cases h with
+  | localOp _ hf hstep => exact .inr ⟨rfl, rfl, rfl, localOp_keepsOff hf hstep w.1⟩
+  | rtCall _ _ _ hrow => exact .inl ⟨_, hrow⟩
+  | callFunc _ hop _ _ _ hpost =>
+    exact .inr ⟨rfl, rfl, rfl, call_keepsOff hpost (w.2.1 (.inl ⟨_, _, hop⟩))⟩
+  | callInd _ hop _ _ _ hpost hx =>
+    have k := call_keepsOff hpost (w.2.1 (.inr ⟨_, _, hop⟩))
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    dsimp only
+    rw [hx.2.2.2.2.1]; exact k
+  | ret _ _ _ _ _ hpost =>
+    obtain ⟨-, -, hmem, -⟩ := hpost
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    dsimp only
+    rw [hmem]; exact keepsOff_refl
+  | retTop => exact .inr ⟨rfl, rfl, rfl, keepsOff_refl⟩
+  | tailFunc _ _ _ _ hpost =>
+    obtain ⟨-, hmem, -⟩ := hpost
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    dsimp only
+    rw [hmem]; exact keepsOff_refl
+  | tailInd _ _ _ _ hpost hx =>
+    obtain ⟨-, hmem, -⟩ := hpost
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    dsimp only
+    rw [hx.2.2.2.2.1, hmem]; exact keepsOff_refl
+  | xret _ _ _ _ _ _ hpost =>
+    obtain ⟨-, -, hmem, -⟩ := hpost
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    dsimp only
+    rw [hmem]; exact keepsOff_refl
+  | xretTop => exact .inr ⟨rfl, rfl, rfl, keepsOff_refl⟩
+  | frameNop => exact .inr ⟨rfl, rfl, rfl, keepsOff_refl⟩
+  | frameEnter _ hop _ _ hpost =>
+    unfold FrameEnterPost at hpost
+    obtain ⟨-, -, -, -, hout, -⟩ := hpost
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    intro p hp
+    by_contra hk
+    exact hp (hout p fun hin => hk (w.2.2 _ hop p hin))
+  | frameExit _ _ _ hpost =>
+    unfold FrameExitPost at hpost
+    obtain ⟨-, -, -, -, hmem, -⟩ := hpost
+    refine .inr ⟨rfl, rfl, rfl, ?_⟩
+    dsimp only
+    rw [hmem]; exact keepsOff_refl
+  | trap => exact .inr ⟨rfl, rfl, rfl, keepsOff_refl⟩
+
 /-- **Every `MachEv` edge keeps `OffInMem` and `OffSeparated`** (MACHEV-OFF-IN-MEM): the runtime
 rows by their contract (`RowSat`, R-RT-SEPARATED), every other edge when what it writes may be
 written (`StepWritesKeep`). -/
@@ -221,57 +288,11 @@ theorem machEvStep_off {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W
     (h : MachEvStep arch abi prog tbl runtime s tr s')
     (w : StepWritesKeep arch abi prog s) (inv : OffInMem prog s ∧ OffSeparated abi prog s) :
     OffInMem prog s' ∧ OffSeparated abi prog s' := by
-  cases h with
-  | localOp _ hf hstep =>
-    exact off_keep (s := s) rfl rfl rfl (localOp_keepsOff hf hstep w.1) inv
-  | rtCall _ _ _ hrow =>
-    unfold RowSat at hrow
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, -, -, -, -, hoff⟩ := hrow
+  rcases machEvStep_frame h w with ⟨_, hrow⟩ | ⟨proc, lo, top, keep⟩
+  · unfold RowSat at hrow
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, -, -, -, -, hoff, -⟩ := hrow
     exact hoff inv
-  | callFunc _ hop _ _ _ hpost =>
-    exact off_keep (s := s) rfl rfl rfl (call_keepsOff hpost (w.2.1 (.inl ⟨_, _, hop⟩))) inv
-  | callInd _ hop _ _ _ hpost hx =>
-    have k := call_keepsOff hpost (w.2.1 (.inr ⟨_, _, hop⟩))
-    refine off_keep (s := s) rfl rfl rfl ?_ inv
-    dsimp only
-    rw [hx.2.2.2.2.1]; exact k
-  | ret _ _ _ _ _ hpost =>
-    obtain ⟨-, -, hmem, -⟩ := hpost
-    refine off_keep (s := s) rfl rfl rfl ?_ inv
-    dsimp only
-    rw [hmem]; exact keepsOff_refl
-  | retTop => exact off_keep (s := s) rfl rfl rfl keepsOff_refl inv
-  | tailFunc _ _ _ _ hpost =>
-    obtain ⟨-, hmem, -⟩ := hpost
-    refine off_keep (s := s) rfl rfl rfl ?_ inv
-    dsimp only
-    rw [hmem]; exact keepsOff_refl
-  | tailInd _ _ _ _ hpost hx =>
-    obtain ⟨-, hmem, -⟩ := hpost
-    refine off_keep (s := s) rfl rfl rfl ?_ inv
-    dsimp only
-    rw [hx.2.2.2.2.1, hmem]; exact keepsOff_refl
-  | xret _ _ _ _ _ _ hpost =>
-    obtain ⟨-, -, hmem, -⟩ := hpost
-    refine off_keep (s := s) rfl rfl rfl ?_ inv
-    dsimp only
-    rw [hmem]; exact keepsOff_refl
-  | xretTop => exact off_keep (s := s) rfl rfl rfl keepsOff_refl inv
-  | frameNop => exact off_keep (s := s) rfl rfl rfl keepsOff_refl inv
-  | frameEnter _ hop _ _ hpost =>
-    unfold FrameEnterPost at hpost
-    obtain ⟨-, -, -, -, hout, -⟩ := hpost
-    refine off_keep (s := s) rfl rfl rfl ?_ inv
-    intro p hp
-    by_contra hk
-    exact hp (hout p fun hin => hk (w.2.2 _ hop p hin))
-  | frameExit _ _ _ hpost =>
-    unfold FrameExitPost at hpost
-    obtain ⟨-, -, -, -, hmem, -⟩ := hpost
-    refine off_keep (s := s) rfl rfl rfl ?_ inv
-    dsimp only
-    rw [hmem]; exact keepsOff_refl
-  | trap => exact off_keep (s := s) rfl rfl rfl keepsOff_refl inv
+  · exact off_keep proc lo top keep inv
 
 /-! ## Where compiled code stores -/
 
@@ -285,12 +306,20 @@ private theorem ofNat_add_toNat {a i : Nat} (ha : a + 8 ≤ 2 ^ 64) (hi : i < 8)
   rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := a) (by omega),
     Nat.mod_eq_of_lt (a := i) (by omega), Nat.mod_eq_of_lt (by omega)]
 
+/-- A byte outside every range `BinsSeparated` keeps apart is no binary byte. -/
+theorem not_binsByte {abi : Abi} {s : State W} {p : BitVec 64} (bsep : BinsSeparated abi s)
+    (h : ∀ a len, RangeApart abi s a len → a ≤ p.toNat → p.toNat < a + len → False) :
+    ¬ BinsByte s p := by
+  rintro ⟨rc, bs, hb, ⟨h1, h2⟩ | ⟨d, hd, h1, h2⟩⟩
+  · exact h _ _ (bsep rc bs hb).1 h1 h2
+  · exact h _ _ ((bsep rc bs hb).2 d hd) h1 h2
+
 /-- A byte of the young generation below `heap_limit` may be written. -/
 theorem byteKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p : BitVec 64}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s)
+    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.proc.youngLo.toNat ≤ p.toNat) (hi : p.toNat < (ctxWord abi s .heapLimit).toNat) :
     ByteKeeps abi prog s p := by
-  constructor
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, hy, _⟩ h1 h2 => by omega⟩
   · rintro ⟨a, ha, i, hi8, rfl⟩
     obtain ⟨nw, hy, -, -⟩ := os a ha
     rw [ofNat_add_toNat nw hi8] at lo hi
@@ -302,10 +331,10 @@ theorem byteKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p
 
 /-- A byte of the process stack may be written. -/
 theorem byteKeeps_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p : BitVec 64}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s)
+    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.stackLo.toNat ≤ p.toNat) (hi : p.toNat < s.stackTop.toNat) :
     ByteKeeps abi prog s p := by
-  constructor
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, hst, _⟩ h1 h2 => by omega⟩
   · rintro ⟨a, ha, i, hi8, rfl⟩
     obtain ⟨nw, -, hst, -⟩ := os a ha
     rw [ofNat_add_toNat nw hi8] at lo hi
@@ -317,28 +346,28 @@ theorem byteKeeps_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p
 
 /-- A word of the young generation below `heap_limit` may be written. -/
 theorem wordKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {a : BitVec 64}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s)
+    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.proc.youngLo.toNat ≤ a.toNat) (hi : a.toNat + 8 ≤ (ctxWord abi s .heapLimit).toNat) :
     WordKeeps abi prog s a := fun i hi8 => by
   have := (ctxWord abi s .heapLimit).isLt
   have e := add_toNat (b := a) (by omega) hi8
-  exact byteKeeps_young hs os (by omega) (by omega)
+  exact byteKeeps_young hs os bsep (by omega) (by omega)
 
 /-- A word of the process stack may be written. -/
 theorem wordKeeps_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {a : BitVec 64}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s)
+    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.stackLo.toNat ≤ a.toNat) (hi : a.toNat + 8 ≤ s.stackTop.toNat) :
     WordKeeps abi prog s a := fun i hi8 => by
   have := s.stackTop.isLt
   have e := add_toNat (b := a) (by omega) hi8
-  exact byteKeeps_stack hs os (by omega) (by omega)
+  exact byteKeeps_stack hs os bsep (by omega) (by omega)
 
 /-- **A frame inside the process stack may be written**: every byte `p` with
 `(p - sp').toNat < frame` when `[sp', sp' + frame)` lies in `[stackLo, stackTop)` (the
 `FrameEnter` clause of `StepWritesKeep`). -/
 theorem byteKeeps_frame {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
     {sp' p : BitVec 64} {frame : Nat}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s)
+    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.stackLo.toNat ≤ sp'.toNat) (hi : sp'.toNat + frame ≤ s.stackTop.toNat)
     (hp : (p - sp').toNat < frame) : ByteKeeps abi prog s p := by
   have := s.stackTop.isLt
@@ -346,13 +375,14 @@ theorem byteKeeps_frame {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
     have h2 : (sp' + (p - sp')).toNat = sp'.toNat + (p - sp').toNat := by
       rw [BitVec.toNat_add, Nat.mod_eq_of_lt (by omega)]
     rwa [show sp' + (p - sp') = p by abel] at h2
-  exact byteKeeps_stack hs os (by omega) (by omega)
+  exact byteKeeps_stack hs os bsep (by omega) (by omega)
 
 /-- **A real `ctx` word other than `heap_limit` may be written** (the `ctx` x registers), when it
 lies apart from the `heap_limit` word (`hapart`: distinct `ProcessCtx` fields, `offset_of!`;
 `AbiOk.apart` with no wrap of the `ctx` base). -/
 theorem wordKeeps_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {f : CtxField}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (hf : CtxReal abi f)
+    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
+    (hf : CtxReal abi f)
     (hapart : (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)).toNat ∨
       (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)).toNat + 8 ≤
@@ -362,7 +392,7 @@ theorem wordKeeps_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {f :
   obtain ⟨nwf, -, -⟩ := hs.2.2 f hf
   obtain ⟨nwl, -, -⟩ := hs.2.2 .heapLimit trivial
   have ep := add_toNat (b := s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) nwf hj
-  constructor
+  refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => ?_⟩
   · rintro ⟨a, ha, i, hi8, he⟩
     obtain ⟨nw, -, -, hc⟩ := os a ha
     have := hc f hf
@@ -372,6 +402,9 @@ theorem wordKeeps_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {f :
   · rintro ⟨i, hi8, he⟩
     have e2 := congrArg BitVec.toNat he
     rw [ep, add_toNat nwl hi8] at e2
+    omega
+  · have := hc f hf
+    rw [ep] at h1 h2
     omega
 
 end MachEv
