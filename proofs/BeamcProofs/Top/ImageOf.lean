@@ -40,24 +40,8 @@ namespace BeamcProofs.Top
 
 open Aeneas Aeneas.Std
 
-/-- The tables of a Rust `CompiledProgram` the `Image` reading uses (see the module doc). -/
-structure CompiledTables where
-  text : List Std.U8
-  stackMaps : List beamc_core.abi.StackMapEntry
-  redsSites : Option (List (Nat × Nat))
-  exports : Option (List (Nat × Nat × Nat × Nat))
-  atoms : Option (List String)
-  relocs : List BeamcProofs.Sim.Reloc
-
-/-- A compiled program as an `Image`: the first stack-map row and reduction site at an address,
-and the x-entry of an export (`none` where it has none). -/
-def Image.ofCompiled (t : CompiledTables) : Image where
-  text := t.text
-  stackMap pc := t.stackMaps.find? (fun e => e.pc_offset.val == pc)
-  redsSites pc := ((t.redsSites.getD []).find? (fun s => s.1 == pc)).map (·.2)
-  entries m f a :=
-    ((t.exports.getD []).find? (fun e => e.1 == m && e.2.1 == f && e.2.2.1 == a)).bind
-      (fun e => if e.2.2.2 = 0 then none else some e.2.2.2)
-  relocs := t.relocs
+/-! `CompiledTables`, `Image.ofCompiled` and `Image.ofProgram` (the certified run's reading of the
+validated `CompiledProgram`) are defined in `Top/Pipeline.lean`, next to `Image`, because
+`Production.compileProgram` reads its output with them. -/
 
 end BeamcProofs.Top
