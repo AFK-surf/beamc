@@ -630,6 +630,106 @@ theorem csr_mask_of {mask : U8} {n : Usize} {frame : U64} {i15 : U32}
     simp only [bne_iff_ne, ne_eq, Decidable.not_not] at this
     rw [this]; rfl
 
+/-- `ty_of` reads the value type table. -/
+theorem ty_of_some {f : ssa.SsaFunction} {v : ssa.ValId} {t : ssa.ValType}
+    (h : mach_verify.cert.ty_of f v = .ok (some t)) : f.val_types.val[v.val]? = some t := by
+  unfold mach_verify.cert.ty_of at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hiv := lift_ok hi
+  subst hiv
+  have hc : (UScalar.cast .Usize v).val = v.val := U32.cast_Usize_val_eq v
+  split at h
+  · obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi2v := lift_ok hi2
+    subst hi2v
+    obtain ⟨vt, hvt, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hlt, rfl⟩ := vidx_ok _ _ _ hvt
+    have e := Option.some.inj (Result.ok_injective h)
+    subst e
+    rw [hc] at hlt
+    rw [List.getElem?_eq_getElem hlt]
+    simp only [hc]
+  · cases Result.ok_injective h
+
+/-- `entry_params_term`'s loop accepting: every entry parameter from `j` on is a `Term`. -/
+theorem entry_params_term_loop_true {f : ssa.SsaFunction} {entry : alloc.vec.Vec ssa.ValId} :
+    ∀ n (j : Usize) (ok1 : Bool), entry.val.length - j.val = n →
+      mach_verify.cert.entry_params_term_loop f.id f.mod_atom f.fun_atom f.arity f.conv
+        f.param_types f.ret_types f.blocks f.val_types entry ok1 j = .ok true →
+      ok1 = true ∧ ∀ k (hk : k < entry.val.length), j.val ≤ k →
+        f.val_types.val[(entry.val[k]).val]? = some .Term := by
+  intro n
+  induction n with
+  | zero =>
+    intro j ok1 hn h
+    rw [mach_verify.cert.entry_params_term_loop] at h
+    split at h
+    · split at h
+      · rename_i _ hj
+        have : j.val < entry.val.length := by simpa [alloc.vec.Vec.len] using hj
+        omega
+      · rename_i hok _
+        refine ⟨hok, fun k hk hjk => absurd hk (by omega)⟩
+    · rename_i hok
+      cases Result.ok_injective h
+      simp at hok
+  | succ n ih =>
+    intro j ok1 hn h
+    rw [mach_verify.cert.entry_params_term_loop] at h
+    split at h
+    · rename_i hok
+      split at h
+      · rename_i hj
+        have hj' : j.val < entry.val.length := by simpa [alloc.vec.Vec.len] using hj
+        obtain ⟨vi, hvi, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, hvi'⟩ := vidx_ok _ _ _ hvi
+        obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨ok2, hok2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨j1, hj1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hj1v := add1_ok _ _ hj1
+        obtain ⟨hok2t, rest⟩ := ih j1 ok2 (by omega) h
+        subst hok2t
+        have hbt : b = true := by
+          cases b
+          · simp at hok2
+          · rfl
+        subst hbt
+        have hot : o = some .Term := by
+          rcases o with _ | vt
+          · cases Result.ok_injective hb
+          · cases vt <;> first | rfl | (cases Result.ok_injective hb)
+        subst hot
+        have here : f.val_types.val[vi.val]? = some .Term := ty_of_some ho
+        refine ⟨hok, fun k hk hjk => ?_⟩
+        rcases Nat.lt_or_ge k (j.val + 1) with l | g
+        · have e : k = j.val := by omega
+          subst e
+          rw [← hvi']; exact here
+        · exact rest k hk (by omega)
+      · rename_i hj
+        have : ¬ j.val < entry.val.length := by simpa [alloc.vec.Vec.len] using hj
+        omega
+    · rename_i hok
+      cases Result.ok_injective h
+      simp at hok
+
+/-- **`entry_params_term` accepting** (reason 67): every entry parameter is a `Term`. -/
+theorem entry_params_term_true {f : ssa.SsaFunction} {b0 : ssa.SsaBlock}
+    (hb0 : f.blocks.val[0]? = some b0) (h : mach_verify.cert.entry_params_term f = .ok true) :
+    ∀ v ∈ b0.params.val, f.val_types.val[v.val]? = some .Term := by
+  unfold mach_verify.cert.entry_params_term at h
+  obtain ⟨sb, hsb, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hl, hsb'⟩ := vidx_ok _ _ _ hsb
+  have e : sb = b0 := by
+    rw [List.getElem?_eq_getElem hl] at hb0
+    rw [hsb']; exact Option.some.inj hb0
+  subst e
+  obtain ⟨-, all⟩ := entry_params_term_loop_true _ 0#usize true rfl h
+  intro v hv
+  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hv
+  exact all k hk (by simp)
+
 /-- **`check_func_cert` accepting function `fi`** (the Bridge's top theorem for one function): its
 `Fx` is function `fi`'s SSA, `mf`, `cert`, the target's `Arch`, the frame and save area of `mf`,
 the ops' label table and the blocks' first rows, and the mirror's `checkFunc` holds on it.
@@ -647,7 +747,8 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       x.block_row.val.map (·.val) = (List.range lf.ssa.blocks.val.length).map (blockPc lf.ssa 0) ∧
       mf.ops.val.length + 3 ≤ NONE ∧ x.label_at.val.length = mf.num_labels.val ∧
       mf.mod_atom = lf.ssa.mod_atom ∧
-      (∃ b0, lf.ssa.blocks.val[0]? = some b0 ∧ mf.nparams.val = b0.params.val.length) ∧
+      (∃ b0, lf.ssa.blocks.val[0]? = some b0 ∧ mf.nparams.val = b0.params.val.length ∧
+        ∀ v ∈ b0.params.val, lf.ssa.val_types.val[v.val]? = some .Term) ∧
       mf.nparams.val ≤ x.a.c_args.val.length ∧
       mach_verify.cert.frame_depth_ok x = .ok true ∧ mach_verify.cert.pinned_safe_ok x = .ok true ∧
       mach_verify.cert.jump_distance_ok (alloc.vec.Vec.deref mf.ops)
@@ -711,6 +812,11 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     simpa [U32.cast_Usize_val_eq, alloc.vec.Vec.len] using this
   have hb0 : lf.ssa.blocks.val[0]? = some sb0 := by
     rw [hsb0']; exact List.getElem?_eq_getElem hsb0l
+  obtain ⟨b2, hb2, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb2t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  have hept := entry_params_term_true hb0 (hb2t ▸ hb2)
   obtain ⟨st, hst, h⟩ := bind_ok_iff.mp h
   obtain ⟨block_row, n, rows_ok⟩ := st
   rcases ite_eq_iff.mp h with ⟨hrok, h⟩ | ⟨_, h⟩
@@ -839,7 +945,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i7, label_at1, block_row, cert⟩,
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi7, hlabels, hbr, hsmall,
-      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7,
       by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr, by rw [← hb8t]; exact hb8, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
@@ -921,7 +1027,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i10, label_at1, block_row, cert⟩,
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi10, hlabels, hbr, hsmall,
-      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7,
       by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr, by rw [← hb8t]; exact hb8, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
