@@ -187,7 +187,7 @@ theorem nparams_of_strict
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, hlf, -, -, -, ar, -, -, -, -, -, -, -, ⟨b0, hb0, hn, -⟩, hle, -⟩ :=
+  obtain ⟨lf, x, hlf, -, -, -, ar, -, -, -, -, -, -, -, ⟨b0, hb0, hn, -, -⟩, hle, -⟩ :=
     check_func_cert_ok hc
   refine ⟨lf, b0, hlf, hb0, hn, ?_⟩
   have := congrArg List.length ar.cArgs
@@ -205,9 +205,30 @@ theorem entryParamsTerm_of_strict
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, hlf, -, -, -, -, -, -, -, -, -, -, -, ⟨b0, hb0, -, hterm⟩, -⟩ :=
+  obtain ⟨lf, x, hlf, -, -, -, -, -, -, -, -, -, -, -, ⟨b0, hb0, -, hterm, -⟩, -⟩ :=
     check_func_cert_ok hc
   exact ⟨lf, b0, hlf, hb0, hterm⟩
+
+/-- **Export arity** (reason 68, ENTRY-LINK): an export of an accepted program calls the
+function it names with that function's entry block's arity. -/
+theorem exportArity_of_strict
+    (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
+    ∀ e ∈ low.exports.val, ∀ g lf b0, low.functions.val[g]? = some lf → lf.ssa.id = e.2.2.2 →
+      lf.ssa.blocks.val[0]? = some b0 → e.2.2.1.val = b0.params.val.length := by
+  intro e he g lf b0 hlf hid hb0
+  obtain ⟨-, hlen, -, acc⟩ := check_program_strict_ok h
+  have hg : g < mach.functions.val.length := by
+    rw [hlen]; exact (List.getElem?_eq_some_iff.mp hlf).1
+  obtain ⟨i, hi⟩ := usize_of_lt hg
+  subst hi
+  obtain ⟨_, c, -, hc⟩ := acc i hg
+  obtain ⟨lf', x, hlf', -, -, -, -, -, -, -, -, -, -, -, ⟨b0', hb0', -, -, hexp⟩, -⟩ :=
+    check_func_cert_ok hc
+  rw [hlf] at hlf'
+  obtain rfl := Option.some.inj hlf'
+  rw [hb0] at hb0'
+  obtain rfl := Option.some.inj hb0'
+  exact hexp e he hid.symm
 
 /-- `nparams ≤ |cArgs arch|` (x86-64: 6, AArch64: 8) for every accepted Mach function. -/
 theorem nparams_le_cArgs_of_strict
