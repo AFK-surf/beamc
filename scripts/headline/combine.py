@@ -232,7 +232,7 @@ out = {
         "stages_not_measured": [s["stage"] for s in stages if not s["measured"] and s["on_certified_path"]],
     },
     "proofs": {**{k: proved[k] for k in ("table", "checked", "reason", "headline_proved")},
-               **{k: proved.get(k) for k in ("tree", "statement_sha256", "statement_pinned", "pending", "checked_by")}},
+               **{k: proved.get(k) for k in ("tree", "closure_sha256", "closure_pinned", "pending", "checked_by")}},
     "stages": stages,
     "per_module_certified": {
         "modules": truth["modules"]["compiled"],
