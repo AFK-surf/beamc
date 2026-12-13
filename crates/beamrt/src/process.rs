@@ -666,6 +666,37 @@ pub struct Trap {
     pub state: Box<dyn std::any::Any + Send>,
 }
 
+impl Process {
+    /// Saves the continuation of a BIF that traps. At most one BIF continuation is in flight
+    /// per process: a pending one here is a runtime defect and stops the instance. Neither
+    /// this nor [`Process::take_trap_state`] ever drops a continuation: only process exit and
+    /// hibernation discard one (`scheduler.rs`), so no BIF runs another BIF state's destructor.
+    pub(crate) fn put_trap(&mut self, trap: Trap) {
+        assert!(self.trap.is_none(), "a BIF continuation is already pending");
+        // The slot is empty: forgetting the `None` it held drops nothing.
+        core::mem::forget(self.trap.replace(trap));
+    }
+
+    /// The continuation of BIF `id` of type `T`, if this call resumes one. A continuation of
+    /// another BIF is left in place. A continuation of `id` with another type is a runtime
+    /// defect and stops the instance without dropping it.
+    pub(crate) fn take_trap_state<T: 'static>(&mut self, id: usize) -> Option<Box<T>> {
+        let trap = self.trap.take()?;
+        if trap.bif != id {
+            // The slot is empty after `take`: forgetting the `None` it held drops nothing.
+            core::mem::forget(self.trap.replace(trap));
+            return None;
+        }
+        if !trap.state.is::<T>() {
+            core::mem::forget(trap);
+            panic!("BIF continuation {id:#x} has another state type");
+        }
+        // SAFETY: the box holds a `T` (checked just above), as in `Box::<dyn Any>::downcast`,
+        // whose mismatch branch this avoids: it would hand the box back to be dropped.
+        Some(unsafe { Box::from_raw(Box::into_raw(trap.state).cast::<T>()) })
+    }
+}
+
 /// A pending dirty-scheduler call.
 pub struct DirtyCall {
     pub io: bool,
@@ -1572,5 +1603,47 @@ mod frag_gc_limit_tests {
             "process under max_heap_size=1024 must survive collection"
         );
         assert!(p.pending_exit.is_none());
+    }
+}
+
+#[cfg(test)]
+mod trap_tests {
+    use super::*;
+
+    fn process() -> Process {
+        Process::new(1, Entry::Compiled(0), MIN_HEAP_SIZE, crate::asm_ctx::alloc_stack(64 * 1024))
+    }
+
+    fn trap(bif: usize, state: impl std::any::Any + Send) -> Trap {
+        Trap {
+            bif,
+            state: Box::new(state),
+        }
+    }
+
+    #[test]
+    fn a_continuation_is_taken_by_its_bif_and_left_for_another() {
+        let mut p = process();
+        p.put_trap(trap(7, 41u32));
+        assert!(p.take_trap_state::<u32>(8).is_none(), "another BIF leaves it");
+        assert_eq!(p.take_trap_state::<u32>(7).map(|s| *s), Some(41));
+        assert!(p.trap.is_none());
+        assert!(p.take_trap_state::<u32>(7).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "has another state type")]
+    fn a_continuation_of_another_type_is_fail_stop() {
+        let mut p = process();
+        p.put_trap(trap(7, 41u32));
+        let _ = p.take_trap_state::<u64>(7);
+    }
+
+    #[test]
+    #[should_panic(expected = "already pending")]
+    fn a_second_pending_continuation_is_fail_stop() {
+        let mut p = process();
+        p.put_trap(trap(7, 1u32));
+        p.put_trap(trap(8, 2u32));
     }
 }

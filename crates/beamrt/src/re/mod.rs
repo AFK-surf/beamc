@@ -1192,21 +1192,14 @@ fn global_step(c: &Compiled, st: &mut GlobalState, notempty: bool) {
     }
 }
 
-const TRAP_RE_RUN: usize = 0x7e_0001;
-const TRAP_RE_SINGLE: usize = 0x7e_0004;
-const TRAP_RE_FANCY: usize = 0x7e_0005;
-const TRAP_RE_COMPILE: usize = 0x7e_0006;
-const TRAP_RE_REPLACE: usize = 0x7e_0002;
-const TRAP_RE_SPLIT: usize = 0x7e_0003;
+use crate::bif::{
+    BIF_RE_COMPILE as TRAP_RE_COMPILE, BIF_RE_FANCY as TRAP_RE_FANCY,
+    BIF_RE_REPLACE as TRAP_RE_REPLACE, BIF_RE_RUN as TRAP_RE_RUN,
+    BIF_RE_SINGLE as TRAP_RE_SINGLE, BIF_RE_SPLIT as TRAP_RE_SPLIT,
+};
 
 fn take_state(p: &mut Process, id: usize) -> Option<Box<GlobalState>> {
-    match p.trap.take() {
-        Some(t) if t.bif == id => t.state.downcast::<GlobalState>().ok(),
-        other => {
-            p.trap = other;
-            None
-        }
-    }
+    p.take_trap_state(id)
 }
 
 /// Runs a global search with traps: `Ok(None)` means "yielded, call again".
@@ -1237,7 +1230,7 @@ fn global_all(
     };
     global_step(c, &mut st, notempty);
     if !st.done {
-        p.trap = Some(Trap {
+        p.put_trap(Trap {
             bif: id,
             state: Box::new(st),
         });

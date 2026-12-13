@@ -806,6 +806,36 @@ pub(crate) const BIF_COMMON_AFFIX: usize = 31;
 /// A port BIF waiting on an op a busy reactor host port queued (`port.rs` `HostQueue`).
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
 pub(crate) const BIF_HOST_PORT_WAIT: usize = 32;
+// Continuation ids are one namespace: a continuation is taken only by the id that saved it,
+// and one id names one state type (`Process::take_trap_state`).
+pub(crate) const BIF_HASH: usize = 33;
+pub(crate) const BIF_BIGNUM_ARITHMETIC: usize = 34;
+pub(crate) const BIF_BIGNUM_TO_LIST: usize = 35;
+pub(crate) const BIF_BIGNUM_PARSE: usize = 36;
+pub(crate) const BIF_RE_RUN: usize = 37;
+pub(crate) const BIF_RE_REPLACE: usize = 38;
+pub(crate) const BIF_RE_SPLIT: usize = 39;
+pub(crate) const BIF_RE_SINGLE: usize = 40;
+pub(crate) const BIF_RE_FANCY: usize = 41;
+pub(crate) const BIF_RE_COMPILE: usize = 42;
+pub(crate) const BIF_SYSTEM_CHECK: usize = 43;
+pub(crate) const BIF_WALL_TIME: usize = 44;
+
+/// Every continuation id; `continuation_ids_are_distinct` checks that no two are equal.
+#[cfg(test)]
+const CONTINUATION_IDS: &[usize] = &[
+    BIF_LENGTH, BIF_REVERSE, BIF_MEMBER, BIF_KEYFIND, BIF_IOLIST, BIF_PROCESS_INFO,
+    BIF_GARBAGE_COLLECT, BIF_SUSPEND_PROCESS, BIF_IS_PROCESS_ALIVE, BIF_APPEND, BIF_SUBTRACT,
+    BIF_TUPLE_TO_LIST, BIF_LIST_TO_TUPLE, BIF_MAKE_TUPLE, BIF_BINARY_TO_LIST, BIF_CHECKSUM,
+    BIF_ETS_DRAIN, BIF_ETS_SCAN, BIF_MAP_LIST, BIF_MAP_BUILD, BIF_ETF_ENCODE, BIF_ETF_DECODE,
+    BIF_UNICODE, BIF_BINARY_SEARCH, BIF_CRYPTO_DIGEST, BIF_CRYPTO_MAC, BIF_CRYPTO_EQUALS,
+    27, // BIF_CRYPTO_RAND (wasm32 only)
+    BIF_BINARY_COPY, BIF_IOLIST_SIZE, BIF_BITLIST, BIF_COMMON_AFFIX,
+    32, // BIF_HOST_PORT_WAIT (bare Wasm only)
+    BIF_HASH, BIF_BIGNUM_ARITHMETIC, BIF_BIGNUM_TO_LIST, BIF_BIGNUM_PARSE, BIF_RE_RUN,
+    BIF_RE_REPLACE, BIF_RE_SPLIT, BIF_RE_SINGLE, BIF_RE_FANCY, BIF_RE_COMPILE, BIF_SYSTEM_CHECK,
+    BIF_WALL_TIME,
+];
 
 struct SuspendTrap {
     ref_id: u64,
@@ -858,17 +888,11 @@ fn b_suspend_process1(p: &mut Process, a: &[Eterm]) -> BifResult {
 }
 
 pub(crate) fn take_trap<T: 'static>(p: &mut Process, id: usize) -> Option<Box<T>> {
-    match p.trap.take() {
-        Some(t) if t.bif == id => t.state.downcast::<T>().ok(),
-        other => {
-            p.trap = other;
-            None
-        }
-    }
+    p.take_trap_state(id)
 }
 
 pub(crate) fn set_trap<T: Send + 'static>(p: &mut Process, id: usize, st: T) -> Exc {
-    p.trap = Some(Trap {
+    p.put_trap(Trap {
         bif: id,
         state: Box::new(st),
     });
@@ -4783,7 +4807,18 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
         record_call_history(p, b);
     }
     charge(p, 1);
-    (b.f)(p, args)
+    let result = (b.f)(p, args);
+    // A BIF that returns (or raises) has taken its continuation: none stays pending past a
+    // call that does not trap or wait (`Process::put_trap`).
+    debug_assert!(
+        p.trap.is_none()
+            || matches!(&result, Err(e) if e.is_trap() || e.class == EXC_WAIT || e.class == EXC_HIBERNATE),
+        "{}:{}/{} returned with a BIF continuation pending",
+        b.module,
+        b.name,
+        b.arity
+    );
+    result
 }
 
 /// Calls a BIF by name from a Rust-native process, yielding through traps.
@@ -4803,6 +4838,15 @@ pub fn call_by_name(h: &mut Proc, m: &str, f: &str, args: &[Eterm]) -> BifResult
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn continuation_ids_are_distinct() {
+        let mut ids = CONTINUATION_IDS.to_vec();
+        ids.sort_unstable();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "two continuation ids are equal");
+    }
 
     /// Every MFA is registered once: with a duplicate, the later entry silently wins.
     #[test]
