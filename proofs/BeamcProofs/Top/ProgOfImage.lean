@@ -1,0 +1,72 @@
+import BeamcProofs.Top.ThunkReturn
+import BeamcProofs.Top.MachEvInst
+
+/-!
+# The `MachEv` programs an object describes (owner K2, ruling V5 12-13 03:32)
+
+THUNK-RETURN (`ThunkReturnX86` / `ThunkReturnA64`, META-RT) reads a `MachEv` program: the GC
+row's roots (`machRoots`: `prog.stackRoots` at return points), the restart's x-entry, the BIF
+rows' atoms. The headline states it, through `LoadsImage.thunks`, for every program `obj`
+describes: `ProgOfImage obj literals bootRet prog exportOf`. Each field is an equation whose right
+side reads `obj` (or a binder the headline already has: the constant area `literals`, the boot
+landing `bootRet`), so a program the runtime would not run as `obj` is not in its range.
+
+`retAddr` is not pinned: the native stack holds `prog.retAddr g (k + 1)` (the first hop's
+relation), and the collector looks the stack map up at that address, so the roots agree at it
+(`stackRoots`). `machRoots` reads `stackRoots` only at return points (`IsCallAt`'s `k + 1`: the
+current call site's next op, and each frame's `retOp`), hence the guard; off them an equation would
+be false (a zero-byte `Label` after a call shares the return address).
+
+`Image.funcs` / `Image.xret` default to `[]` / `none` in a hand-written `Image`: an empty `funcs`
+means no x-entry a restart could land at, and `xret = none` admits no program at all (`xret`), so
+the direction is fail-closed: THUNK-RETURN is then vacuous, never wrongly strong.
+
+Still to add: `bifOfKey = directBifKey obj` (INST-BIFKEY, `direct_bif::call_key`).
+-/
+
+namespace BeamcProofs.Top
+
+open Aeneas Aeneas.Std
+open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
+
+/-- A stack-map row's root locations as `MachEv` reads them (`flocOf` over its roots). -/
+def stackMapRoots (e : beamc_core.abi.StackMapEntry) : List FLoc :=
+  e.roots.val.filterMap flocOf
+
+/-- **The programs `obj` describes** on architecture `arch`, with the runtime table `tbl`. -/
+structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (bootRet : BitVec 64)
+    (prog : Prog) (tbl : AbiTable W) : Prop where
+  /-- The runtime table: the reserved thunks, the packed-MFA decoding and the object's exports. -/
+  table : tbl = abiTable arch reservedThunk unpackMfa
+    (fun m f a => (obj.entries m f a).map (BitVec.ofNat 64))
+  /-- The roots at a return point the object has a stack-map row for are that row's, up to order
+  (`machRoots` is read only by membership: `Relocated`'s `∀ l ∈`, `RowSat`'s stack clause `∈` and
+  CSR clause `∉`; V1b's `P_B2` gives the rows up to `Perm`). -/
+  stackRoots : ∀ g k e, IsCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
+    ∃ l, prog.stackRoots g (k + 1) = some l ∧ l.Perm (stackMapRoots e)
+  /-- A return point the collector may walk has a stack-map row in the object: a function call's
+  (a frame below a collection) and a collecting runtime call's (`CallSiteOk` asks for both; the
+  runtime fail-stops at a collection without one). V1b: such safepoints are always kept
+  (`meta.rs` `op_safepoint_need`). `BifCmp` never collects (`cmp_on_os`), and `GrowStack`'s row
+  does not collect, so neither needs a row. -/
+  walked : ∀ g k, IsCallAt prog g k →
+    ((∃ f n, prog.opAt g k = some (.CallFunc f n)) ∨ (∃ r n, prog.opAt g k = some (.CallInd r n)) ∨
+      (∃ c, tbl.calleeAt prog g k = some c ∧ (tbl.row c).collects = true ∧ c ≠ .rt .BifCmp)) →
+    obj.stackMap (prog.retAddr g (k + 1)).toNat ≠ none
+  /-- The atom names are the object's atom table. -/
+  atomName : ∀ n, prog.atomName n = obj.atoms.getD n ""
+  /-- The constant area is the loaded one (INST-LITERALS). -/
+  literals : prog.literals = literals
+  /-- The entry activation returns to the boot landing. -/
+  entryRet : prog.entryRet = bootRet
+  /-- The functions are the object's (`Image.funcs`, in `CompiledProgram.funcs` order): a restart
+  lands at one of their x-entries. `nparams` is not pinned: it only shapes the existential
+  successor of a restart (`X86RtRestartAt`), and the stub's loads are the engine's. -/
+  funcCount : prog.funcs.length = obj.funcs.length
+  funcAt : ∀ g e, (obj.funcs[g]?).map (·.1) = some e → prog.funcAt (BitVec.ofNat 64 e) = some g
+  /-- The defining module of each function (the BIF rows' caller module). -/
+  modAtom : ∀ g, prog.modAtom g = ((obj.funcs[g]?).map (·.2.1)).getD 0
+  /-- `beamc_xret`, where an `apply` the runtime ran returns to. -/
+  xret : obj.xret.map (BitVec.ofNat 64) = some prog.xret
+
+end BeamcProofs.Top

@@ -147,6 +147,9 @@ structure RuntimeCompatible (rename : Rename) (runtime : Runtime World)
     let left := runtime.wait raw pid duration
     let right := runtime.wait canonical pid duration
     right.1 = waitOutcome rename left.1 ∧ WorldRelated left.2 right.2
+  /-- The NIF table (`Runtime.nifLoaded`) reads related worlds alike. -/
+  nifLoaded : ∀ raw canonical, WorldRelated raw canonical → ∀ m f a,
+    runtime.nifLoaded canonical m f a = runtime.nifLoaded raw m f a
 
 /-- An executable world encoding supplies a functional world relation for
 the deterministic source trace bridge. -/
@@ -165,6 +168,8 @@ theorem RuntimeCompatible.of_constant_waiting (rename : Rename) (runtime : Runti
   · intro raw canonical related pid duration
     simp only [wait, waitOutcome]
     exact ⟨trivial, related⟩
+  · intro raw canonical related m f a
+    rw [related]
 
 theorem EncodingCompatible.invoke_eq {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (world : World) (caller m f : Nat)
@@ -174,6 +179,11 @@ theorem EncodingCompatible.invoke_eq {rename : Rename} {runtime : Runtime World}
       (bifOutcome rename original.1, worldMap original.2) := by
   obtain ⟨value, worlds⟩ := compat.invoke world (worldMap world) rfl caller m f args
   exact Prod.ext value worlds.symm
+
+theorem EncodingCompatible.nifLoaded_eq {rename : Rename} {runtime : Runtime World}
+    (compat : EncodingCompatible rename runtime worldMap) (world : World) (m f a : Nat) :
+    runtime.nifLoaded (worldMap world) m f a = runtime.nifLoaded world m f a :=
+  compat.nifLoaded world (worldMap world) rfl m f a
 
 theorem EncodingCompatible.wait_eq {rename : Rename} {runtime : Runtime World}
     (compat : EncodingCompatible rename runtime worldMap) (world : World) (pid : EntityId) (duration : Option Nat) :

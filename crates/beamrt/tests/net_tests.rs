@@ -6,8 +6,12 @@ use std::io::Write as _;
 use std::net::TcpStream;
 use std::time::Duration;
 
-// Starting distribution changes the local node identity used by ETF.
-static NODE_IDENTITY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+// Starting distribution changes the local node identity used by ETF: a test that does
+// (`setnode`) holds this for writing, and a test that encodes a reference and has the
+// runtime decode it as local (the reference in a `prim_inet` send header) holds it for
+// reading, so the identity cannot change in between (that decodes as a remote reference:
+// `badarg` from `port_command`, the abort of CI run 49016607868).
+static NODE_IDENTITY: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 const MAGIC: i64 = 0x03f1_a300;
 
@@ -125,7 +129,7 @@ fn inet_accept_timeout_and_fd_cleanup_on_owner_exit() {
 #[test]
 fn port_monitor_reference_survives_driver_etf() {
     report_panics_to_stderr();
-    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let _node_identity = NODE_IDENTITY.read().unwrap_or_else(|e| e.into_inner());
     let result = scheduler::spawn_and_wait(
         |p| {
             let driver = p.binary(b"tcp_inet");
@@ -271,7 +275,7 @@ fn distribution_process_controller_io_and_generation() {
     use beamrt::nif::heap::{self as nh, Heap};
     use beamrt::term::eq_exact;
 
-    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let _node_identity = NODE_IDENTITY.write().unwrap_or_else(|e| e.into_inner());
     let outcome = scheduler::spawn_and_wait(
         |p| {
             let who = p.pid();
@@ -483,7 +487,7 @@ fn distribution_spawn_request_links_and_monitors_the_requester() {
     use beamrt::nif::heap::{self as nh, Heap};
     use beamrt::term::{eq_exact, ext_pid_parts};
 
-    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let _node_identity = NODE_IDENTITY.write().unwrap_or_else(|e| e.into_inner());
     let outcome = scheduler::spawn_and_wait(
         |p| {
             let who = p.pid();
@@ -797,7 +801,7 @@ fn distribution_tcp_port_uses_inet_packet_four() {
     use beamrt::nif::heap::{self as nh, Heap};
     use std::io::Read as _;
 
-    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let _node_identity = NODE_IDENTITY.write().unwrap_or_else(|e| e.into_inner());
     let (tx, rx) = std::sync::mpsc::channel();
     // The peer sends and closes once a bystander is linked to the port.
     let (go_tx, go_rx) = std::sync::mpsc::channel();
@@ -1047,7 +1051,7 @@ fn distribution_tcp_port_bad_frame_kills_the_controller() {
     use beamrt::nif::heap::{self as nh, Heap};
     use std::io::Read as _;
 
-    let _node_identity = NODE_IDENTITY.lock().unwrap_or_else(|e| e.into_inner());
+    let _node_identity = NODE_IDENTITY.write().unwrap_or_else(|e| e.into_inner());
     let (tx, rx) = std::sync::mpsc::channel::<u16>();
     let peer = std::thread::spawn(move || {
         let port = rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -1274,6 +1278,7 @@ struct PeerRead {
 /// `busy_send_timeout_close`, while it waits), ends the owner as `f.end` says, and only
 /// then lets the peer read to the end of the stream.
 fn queued_output_after_owner_end(f: Flush) -> PeerRead {
+    let _node_identity = NODE_IDENTITY.read().unwrap_or_else(|e| e.into_inner());
     let (tx, rx) = std::sync::mpsc::channel();
     let (ended_tx, ended_rx) = std::sync::mpsc::channel::<()>();
     let peer = std::thread::spawn(move || {

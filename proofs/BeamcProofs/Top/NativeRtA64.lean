@@ -100,7 +100,7 @@ theorem rtSite_planA64 {sym : Callee → String}
         obtain ⟨hpc', hfunc, hframes, hent, hsp⟩ := hres
         obtain ⟨vpc, regs'⟩ := hret
         have sp' : s'.m.regs 31 = ms.m.regs 31 := hsp
-        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨vpc, regs'⟩, ctx', ?_, ?_, hsep rel.sep⟩, ?_, ?_,
+        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨vpc, regs'⟩, ctx', ?_, ?_, hsep.1 rel.sep⟩, ?_, ?_,
           allStart _ _, hvw⟩⟩
         · show s'.stackLo.toNat ≤ (s'.m.regs 31).toNat
           rw [sp', hlo]; exact rel.stackLo
@@ -118,7 +118,7 @@ theorem rtSite_planA64 {sym : Callee → String}
           rw [hent]; exact hent0 h
       | restart =>
         rw [hR] at hret
-        exact restartBlock tr s' v rs0 hR hvw pending' (hsep rel.sep) hret
+        exact restartBlock tr s' v rs0 hR hvw pending' (hsep.1 rel.sep) hret
     exact ⟨1, tr ++ [], s', [], by omega, RelSeg.cons edge (.nil _), block, by
       simp only [List.nil_append, List.append_nil]; exact erased⟩
   · obtain ⟨last, hE, same⟩ := ends out final ended

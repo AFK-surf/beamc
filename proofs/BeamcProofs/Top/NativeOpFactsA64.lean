@@ -240,7 +240,7 @@ theorem a64OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     obtain ⟨c, e, r⟩ := z.2 _ (Nat.le_refl _) (by unfold localEnd; omega)
     exact ⟨hc, e, r, c⟩
   · intro f k h
-    exact site_trapA64 (siteAt f k _ h ⟨nonLocal_trap, (fun _ _ h => by cases h), (fun _ h => by cases h)⟩)
+    exact site_trapA64 (siteAt f k _ h trivial)
   · intro f k r n h
     have hn := nonLocal_callInd r n
     have sop : SiteOp (.CallInd r n) := trivial

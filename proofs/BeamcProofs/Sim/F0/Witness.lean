@@ -33,7 +33,7 @@ evaluation is by `decide` / `rfl` (`native_decide` is banned by `audit.sh`).
   constant and the builtin tail call each step, whatever the builtin returns.)
 
 The `Abi` (`abi0 := abiReal`, `Sim/F0/AbiWitness.lean`) is `beamc_core::abi`'s `ProcessCtx` layout (`abi.rs:95-125`, cited per field),
-`xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8`).
+`xRegs` (`CTX_X_REG_COUNT`), the class codes, and `stackGuard` (`STACK_GUARD − CTX_X_EXTRA_COUNT·8 − 16`).
 **Read from the run** (definitions over `stF0`, no transcription): `prog0.funcs`
 (`[mf0.ops]`), `frameSize` / `savedCsrMask` / `modAtom` (`mf0`'s fields), `stackRoots`
 (`rootsAt mf0`: the roots of the safepoint each `CallFunc` / `CallRt` names), `retAddr`
@@ -654,7 +654,7 @@ theorem init0 :
     List.Forall₂.nil⟩, rfl⟩
   · show mem0.read64 sp0 = 7
     exact read_ra
-  · show 0x100000000 + 18544 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
+  · show 0x100000000 + 18544 + 16 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
     rw [read_lim]; decide
   · show (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat ≤ sp0.toNat
     rw [read_lim]; decide

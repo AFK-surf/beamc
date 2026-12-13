@@ -76,7 +76,8 @@ theorem MFlight.atTail {u : MachEv.State W} (running : u.outcome = .running) {f 
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
       fun _ _ rt => let ⟨_, tp⟩ := tailPost_exists arch u.m (prog.consts f.val)
-        ⟨[], _, MachEvStep.tailFunc (runtime := rt) running hop thunk inb tp⟩⟩
+        ⟨[], _, MachEvStep.tailFunc (runtime := rt) running hop thunk inb tp⟩,
+      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_tailFunc hop e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -101,7 +102,8 @@ theorem MFlight.atEnter' {u : MachEv.State W} (running : u.outcome = .running) {
     re ?_ ⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
-      fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩⟩
+      fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩,
+      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -144,7 +146,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →
-      stop u ∨ ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
+      ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
     {u0 : MachEv.State W} {g : Nat} (init : EntryInit arch abi prog g u0) {fc : FuncCert}
     (hfc : cert.funcs u0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog u0 fc process args) (hsp : u0.m.regs arch.spReg = bootSp)
@@ -196,12 +198,12 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
       exact .inr ⟨0, MFlight.atEnter' (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop)
         (s := t) (owed := []) pre.running hop nz noExit (fun h => (h rfl).elim)
-        (hEnter u fr hf hfr) (by rw [hfr]; exact pre.fits) (a := 1) (fun m' post =>
+        (hEnter u fr hf hfr) (by rw [hfr]; have := pre.fits; omega) (a := 1) (fun m' post =>
           fromBoundary (.inr ⟨hf, rfl, fr, hfr, hfe, post⟩))⟩
   rcases entry with ⟨leaf, bok⟩ | ⟨probe, bok⟩
   · -- The stack check elided.
     have pc0 : u0.m.pc = 0 := init.2.1
-    rcases body u0 (preFrame_leaf init leaf) (by rw [pc0]; exact bok) with c | ⟨b, h⟩
+    rcases body u0 (preFrame_leaf init leaf (by have := ok.archOk.raPush_le; omega)) (by rw [pc0]; exact bok) with c | ⟨b, h⟩
     · exact .inl c
     · exact .inr ⟨0, Flight.mono h (rlt_left (by decide))⟩
   · -- The probe, and `cold_grow` for every grow post-state.

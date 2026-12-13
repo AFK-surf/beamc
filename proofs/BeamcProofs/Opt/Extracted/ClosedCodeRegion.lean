@@ -89,6 +89,7 @@ def ClosedInstruction (inside : Point → Prop) (source target : Program) (point
       inside (pointAt point resume.target)
   | .ext (.recvWaitForever resume) =>
     inside (pointAt point (point.pc + 1)) ∧ inside (pointAt point resume.target)
+  | .ext (.nifStart ..) => inside (pointAt point (point.pc + 1))
 
 theorem ClosedCallTerm.control {inside : Point → Prop} {source target : Program} {point : Point}
     {call : Term} (closed : ClosedCallTerm inside source target point call) :
@@ -454,6 +455,15 @@ private theorem ext_checked {World : Type} {runtime : Runtime World} {source tar
     refine ⟨rfl, ?_⟩
     simp only [execExt]
     exact wait_stays closed.1 (fun pc same => by cases same) closed.2 started
+  | nifStart modOp funOp arityOp args writes boxed =>
+    refine ⟨rfl, ?_⟩
+    simp only [execExt, execNifStart]
+    repeat' split
+    all_goals first
+      | trivial
+      | exact ⟨⟨closed, started.frame.handlers⟩, started.callers, started.edges⟩
+      | exact (started.apply (runtime := runtime) (source := nifExports) (target := nifExports)
+          (mode := .tail) (fun _ _ _ _ => ⟨rfl, fun _ found => by simp [nifExports] at found⟩) trivial).2
 
 private theorem exec_checked {World : Type} {runtime : Runtime World} {source target : Program}
     {inside : Point → Prop} {s : State World} {row : Block}

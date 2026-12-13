@@ -73,8 +73,10 @@ structure ReturnLandingA64 (code : List Std.U8) (abi : EventABI A64St W) (mabi :
   done : ∀ s : A64St, s.pc = ret → (∃ value, abi.returnAt s value) ∨ (∃ e, abi.exitAt s e)
   nonValue : ∀ (s : A64St) value, abi.returnAt s value → s.x 0 ≠ theNonValue
   repr : ∀ (ms : State W) (s : A64St) value, abi.returnAt s value → GhostSubA64 prog ms s →
+    s.mem = ms.m.mem → s.x 28 = ms.proc.ctxAddr → ms.outcome = .returned (s.x 0) →
     ∀ value', FullRepr (heapView Arch.a64 prog ms) (s.x 0) value' → value' = value
   exitSound : ∀ (ms : State W) (s : A64St) e, abi.exitAt s e → GhostSubA64 prog ms s →
+    s.mem = ms.m.mem → s.x 28 = ms.proc.ctxAddr →
     ms.outcome = .returned (s.x 0) → ms.proc.pendingExit = none →
     s.x 0 = theNonValue ∧
       ((ctxWord mabi ms .excClass ≠ 0 ∧ ∀ e', ExcOf Arch.a64 mabi prog ms e' → e'.strip = e.strip) ∨
@@ -233,7 +235,7 @@ def A64Block (t : EventState A64St W) (ms : State W) (owed : Trace) : Prop :=
       A64Rel mabi prog ms t.cpu ∧ TopRetA64 mabi dep prog ms ∧ TopFactsA64 dep prog ms ∧
       start ms.func ms.m.pc = true ∧ t.world = ms.proc.world) ∨
    (∃ w, ms.outcome = .returned w ∧ ms.proc.pendingExit = none ∧ t.cpu.pc = ret ∧
-      t.cpu.x 0 = w ∧ t.cpu.mem = ms.m.mem) ∨
+      t.cpu.x 0 = w ∧ t.cpu.mem = ms.m.mem ∧ t.cpu.x 28 = ms.proc.ctxAddr) ∨
    (ms.outcome = .fault ∧ CodeAt code t.cpu.pc [encode.aarch64.BRK0.bv]) ∨
    (ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ TopRetA64 mabi dep prog ms ∧
       TopFactsA64 dep prog ms ∧ start ms.func ms.m.pc = true ∧ t.world = ms.proc.world ∧
@@ -255,10 +257,11 @@ theorem returned_exitA64 (land : ReturnLandingA64 code abi mabi prog ret)
     (noSite : costs ret = none) {t : EventState A64St W} {ms : State W} {w : BitVec 64}
     (off : OffInMemA64 prog ms) (lval : LandingValA64 mabi prog ms)
     (returned : ms.outcome = .returned w) (pending : ms.proc.pendingExit = none)
-    (atRet : t.cpu.pc = ret) (rx : t.cpu.x 0 = w) (mem : t.cpu.mem = ms.m.mem) :
+    (atRet : t.cpu.pc = ret) (rx : t.cpu.x 0 = w) (mem : t.cpu.mem = ms.m.mem)
+    (ctx : t.cpu.x 28 = ms.proc.ctxAddr) :
     A64Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms t := by
   obtain ⟨cpu, world⟩ := t
-  simp only at atRet rx mem
+  simp only at atRet rx mem ctx
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl (.inr (.inl ?_))⟩
   · exfalso
     have stepped : EventEdge (a64LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
@@ -272,7 +275,7 @@ theorem returned_exitA64 (land : ReturnLandingA64 code abi mabi prog ret)
   · cases ended with
     | @exited e at_ =>
       obtain ⟨nv, uncaught | normal⟩ :=
-        land.exitSound ms cpu e at_ (ghostSubA64_of off mem) (by rw [rx]; exact returned) pending
+        land.exitSound ms cpu e at_ (ghostSubA64_of off mem) mem ctx (by rw [rx]; exact returned) pending
       · obtain ⟨e', exc'⟩ := (lval w returned pending).2 (by rw [← rx, nv]) uncaught.1
         have he := uncaught.2 e' exc'
         exact ⟨0, [], ms, [.evExit e], .nil ms,
@@ -287,7 +290,7 @@ theorem returned_exitA64 (land : ReturnLandingA64 code abi mabi prog ret)
     | @returned value at_ =>
       have nv : w ≠ theNonValue := by rw [← rx]; exact land.nonValue cpu value at_
       obtain ⟨v', r'⟩ := (lval w returned pending).1 nv
-      obtain rfl := land.repr ms cpu value at_ (ghostSubA64_of off mem) v' (by rw [rx]; exact r')
+      obtain rfl := land.repr ms cpu value at_ (ghostSubA64_of off mem) mem ctx (by rw [rx]; exact returned) v' (by rw [rx]; exact r')
       exact ⟨0, [], ms, [.evReturn v'], .nil ms,
         BeamcProofs.Top.EndsUpTo.exact (MachEv.Ends.returned returned pending r'), rfl⟩
   · rcases land.done cpu atRet with ⟨value, returns⟩ | ⟨e, exits⟩
@@ -406,14 +409,14 @@ def a64Cover (inv : State W → Prop)
       (fun ms => ms.outcome = .fault) (Guard Arch.a64 mabi prog tbl) where
   Block t ms owed := A64Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
-    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rx, mem⟩ | ⟨faulted, brk⟩ |
+    rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rx, mem, ctx⟩ | ⟨faulted, brk⟩ |
       ⟨outcome, pending, top, facts, starts, hw, hi, y, zone, run, related⟩⟩, hinv⟩ guarded
     · obtain ⟨outcome, pending, related, top, facts, starts, hw⟩ := runs
       obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
         (returned_exitA64 land pcOf noSite (landOk guarded).1 (landOk guarded).2 returned pending
-          atRet rx mem).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+          atRet rx mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t, (fault_exitA64 quiet pcOf trapNoSite faulted brk).withInv (inv := inv)
         (fun _ _ _ ha e => closed ha e) hinv⟩
     · obtain ⟨x, world⟩ := t

@@ -228,6 +228,11 @@ inductive ExtBlock where
   | recvPeek (message flag : Nat)
   | recvWait (duration : Operand) (timedOut : Nat) (resume : Edge)
   | recvWaitForever (resume : Edge)
+  /-- `Prim [loaded] NifStart [M, F, A]` of a `-nifs` stub (`lift.rs` `lift_nif_start`) with the
+  stub's arguments `args`: if a NIF is loaded for the values of `M`, `F`, `A` (`nifLoadedAt`), the
+  loaded NIF's call (`nifCall`), as the source's `nif_start`; else `false` (boxed or raw by
+  `boxed`) goes to `writes` and the row falls through into the Erlang body. -/
+  | nifStart (modOp funOp arityOp : Operand) (args : List Operand) (writes : List Nat) (boxed : Bool)
   deriving Repr
 
 /-- The program points an extended row can continue at within its function:
@@ -242,6 +247,7 @@ def ExtBlock.targets (pc : Nat) : ExtBlock → List Nat
   | .recvPeek _ _ => [pc + 1]
   | .recvWait _ timedOut resume => [pc + 1, timedOut, resume.target]
   | .recvWaitForever resume => [pc + 1, resume.target]
+  | .nifStart .. => [pc + 1]
 
 def Edge.relocate (relocate : Nat → Nat) (read : Operand → Operand) (edge : Edge) : Edge :=
   ⟨relocate edge.target, edge.arguments.map fun (slot, value) => (slot, read value)⟩
@@ -265,6 +271,8 @@ def ExtBlock.relocate (relocate : Nat → Nat) (read : Operand → Operand) (cal
   | .recvWait duration timedOut resume =>
     .recvWait (read duration) (relocate timedOut) (resume.relocate relocate read)
   | .recvWaitForever resume => .recvWaitForever (resume.relocate relocate read)
+  | .nifStart modOp funOp arityOp args writes boxed =>
+    .nifStart (read modOp) (read funOp) (read arityOp) (args.map read) writes boxed
 
 /-- A wait row resumes along an edge taken from the row after it. -/
 def ExtBlock.waits : ExtBlock → Prop
@@ -280,6 +288,7 @@ def ExtBlock.operands : ExtBlock → List Operand
     value :: (fallback :: cases.map Prod.snd).flatMap fun edge => edge.arguments.map Prod.snd
   | .recvWait duration _ resume => duration :: resume.arguments.map Prod.snd
   | .recvWaitForever resume => resume.arguments.map Prod.snd
+  | .nifStart modOp funOp arityOp args _ _ => modOp :: funOp :: arityOp :: args
 
 /-- The resume edge a wait row carries is one of its targets. -/
 theorem ExtBlock.resume_mem_targets (pc : Nat) (duration : Operand) (timedOut : Nat) (resume : Edge) :
@@ -525,6 +534,28 @@ def execWait (runtime : Runtime World) (s : State World)
     else (execEdge runtime next resume).prepend trace
   | other => other
 
+/-- The `false` a `nif_start` query writes when no NIF is loaded, in its destination's
+representation. -/
+def nifFalse (boxed : Bool) : FullVal := if boxed then .atom atomFalse else .bool false
+
+def execNifStart (runtime : Runtime World) (s : State World) (modOp funOp arityOp : Operand)
+    (args : List Operand) (writes : List Nat) (boxed : Bool) : TracedStep (State World) :=
+  match modOp.read s.frame.regs, funOp.read s.frame.regs, arityOp.read s.frame.regs with
+  | some modVal, some funVal, some arityVal =>
+    if nifLoadedAt runtime s.process.world modVal funVal arityVal then
+      -- Modeling premise (as `caughtCall`): the lifter emits the query only outside handler
+      -- regions (`lift.rs` `lift_nif_start`), so the frame has no handler; otherwise stuck.
+      if s.frame.handlers.isEmpty then
+        match nifTarget modVal funVal, args.mapM (Operand.read s.frame.regs) with
+        | some (modAtom, funAtom), some values => nifCall runtime s modAtom funAtom values
+        | _, _ => .stuck
+      else .stuck
+    else
+      match bindResults s.frame.regs writes (writes.map fun _ => nifFalse boxed) with
+      | some regs => .next [] (s.advance.withRegs regs)
+      | none => .stuck
+  | _, _, _ => .stuck
+
 def execExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBlock → TracedStep (State World)
   | .primitive op args writes failure =>
     execExtPrimitive runtime s op args writes fun next exc =>
@@ -557,6 +588,8 @@ def execExt (runtime : Runtime World) (p : Program) (s : State World) : ExtBlock
     | some value => execWait runtime s value (some timedOut) resume
     | none => .stuck
   | .recvWaitForever resume => execWait runtime s (.atom runtime.infinityAtom) none resume
+  | .nifStart modOp funOp arityOp args writes boxed =>
+    execNifStart runtime s modOp funOp arityOp args writes boxed
   | .landing kind writes =>
     match s.frame.caught with
     | some (handler, exc) =>
@@ -578,6 +611,47 @@ theorem execExt_congr (runtime : Runtime World) {p q : Program} (s : State World
     (exports : p.exports = q.exports) (funs : p.funs = q.funs) :
     execExt runtime p s block = execExt runtime q s block := by
   cases block <;> simp only [execExt, execTerm_congr runtime _ _ exports funs]
+
+/-- A loaded NIF's call is the `callApply` of `M:F` on constants in tail position, in a program
+whose export table resolves every key to a builtin: facts proved for `execTerm`'s `callApply`
+carry over to `nif_start` rows. -/
+theorem nifCall_eq_execTerm (runtime : Runtime World) (p : Program) (s : State World)
+    (modAtom funAtom : Nat) (values : List FullVal) :
+    nifCall runtime s modAtom funAtom values =
+      execTerm runtime { p with exports := nifExports } s
+        (.callApply (.constant (.atom modAtom)) (.constant (.atom funAtom))
+          (values.map .constant) .tail) := by
+  have reads : (values.map Operand.constant).mapM (Operand.read s.frame.regs) = some values := by
+    induction values with
+    | nil => rfl
+    | cons v vs ih => simp [List.mapM_cons, Operand.read, ih]
+  simp only [execTerm, Operand.read, reads, nifCall]
+
+/-- A `nif_start` row that continues: no NIF was loaded and it wrote `false` and moved to the next
+row, or the loaded NIF's call continued (`nifCall_shrinks`). -/
+theorem execNifStart_next {runtime : Runtime World} {s t : State World}
+    {modOp funOp arityOp : Operand} {args : List Operand} {writes : List Nat} {boxed : Bool}
+    {trace : Trace} (run : execNifStart runtime s modOp funOp arityOp args writes boxed = .next trace t) :
+    (trace = [] ∧ ∃ regs, bindResults s.frame.regs writes (writes.map fun _ => nifFalse boxed) =
+        some regs ∧ t = s.advance.withRegs regs) ∨
+      s.frame.handlers = [] ∧
+        ∃ modAtom funAtom values, nifCall runtime s modAtom funAtom values = .next trace t := by
+  unfold execNifStart at run
+  split at run
+  · split at run
+    · split at run
+      · rename_i empty
+        split at run
+        · exact .inr ⟨List.isEmpty_iff.mp empty, _, _, _, run⟩
+        · cases run
+      · cases run
+    · split at run
+      · rename_i regs bound
+        simp only [TracedStep.next.injEq] at run
+        obtain ⟨rfl, rfl⟩ := run
+        exact .inl ⟨rfl, regs, bound, rfl⟩
+      · cases run
+  · cases run
 
 def exec (runtime : Runtime World) (p : Program) (s : State World) :
     Block → TracedStep (State World)

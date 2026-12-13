@@ -234,9 +234,10 @@ structure Abi where
   growExit : Exception
   /-- `STACK_GUARD - CTX_X_EXTRA_COUNT * 8 - 16` (18544 bytes, `R-RT-STACK-LIMIT`: the entry and one
   runtime-call return address also sit below the limit): `stack_limit` stays at least this far
-  above `stackLo`, the lowest address frames may use, so that `stackLo + stackGuard =
-  stack_lo + STACK_GUARD ≤ stack_limit` (`exports.rs:888`); at least the leaf elision bound 512
-  plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/
+  above `stackLo`, the lowest address frames may use, so that `stackLo + stackGuard + 16 =
+  stack_lo + STACK_GUARD ≤ stack_limit` (`exports.rs:888`; the 16 bytes are the entry's and one
+  runtime call's return addresses, which a leaf frame leaves above `stackLo`); at least the leaf
+  elision bound 512 plus the stack-check slack (`exports.rs:875-882`, `:1710`; R-STACK, R-GROW). -/
   stackGuard : Nat
 
 /-- The `ctx` fields of `ProcessCtx`: every field but the x registers past `abi.xRegs`
@@ -653,7 +654,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
     ∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
       (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
         (ctxWord abi s .stackLimit).toNat ∧
-      s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s' .stackLimit).toNat
+      s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -681,7 +682,7 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
         s'.stackLo.toNat ≤ (s'.m.regs arch.spReg).toNat ∧
         (s'.m.regs arch.spReg).toNat + arch.raPush ≤ s'.stackTop.toNat ∧
         ((s'.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
-        s'.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s' .stackLimit).toNat ∧
+        s'.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat ∧
         (ctxWord abi s' .stackLimit).toNat ≤ (s'.m.regs arch.spReg).toNat) ∧
   s'.outcome = .running ∧ s'.stackTop = s.stackTop ∧ s'.stackLo = s.stackLo ∧
   s'.m.env = prog.consts s'.func ∧
@@ -734,7 +735,7 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
 definition as V5's `failStopAt`. -/
 def CallSiteOk (arch : Arch) (_abi : Abi) (prog : Prog) (row : AbiRow) (c : Callee)
     (s : State W) : Prop :=
-  s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
+  s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat ∧
   (s.m.regs arch.spReg).toNat ≤ s.stackTop.toNat ∧
   (s.m.regs arch.spReg).toNat % arch.callAlign c = 0 ∧
   s.m.regs arch.ctxReg = s.proc.ctxAddr ∧
@@ -868,7 +869,7 @@ def EntryInit (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : 
   2 ^ 31 + 64 ≤ s.stackLo.toNat ∧ s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
   (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
-  s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
+  s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
   Separated arch abi s
 
@@ -883,7 +884,7 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   2 ^ 31 + 64 ≤ s.stackLo.toNat ∧ s.stackLo.toNat ≤ (s.m.regs arch.spReg).toNat ∧
   (s.m.regs arch.spReg).toNat + arch.raPush ≤ s.stackTop.toNat ∧
   ((s.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0 ∧
-  s.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi s .stackLimit).toNat ∧
+  s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
   Separated arch abi s ∧ OffInMem prog s ∧ OffSeparated abi prog s
 
@@ -1011,6 +1012,23 @@ def CanStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : Stat
   s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = none →
     ∀ runtime : Runtime W, ∃ tr s', MachEvStep arch abi prog tbl runtime s tr s'
 
+/-- **No indirect entry** (the narrow build, lead ruling 12-12 12:00): a running state is at no
+`CallInd`, and a `TailJmpInd` holds `beamc_xret` (an F0 `tail_mfa` returns through the builtin's
+`xret`); so no `MachEv` path from a guarded state enters an x-entry (`callInd` / `tailInd`). -/
+def NoIndirect (prog : Prog) (s : State W) : Prop :=
+  s.outcome = .running → (∀ r n, prog.opAt s.func s.m.pc ≠ some (.CallInd r n)) ∧
+    ∀ r, prog.opAt s.func s.m.pc = some (.TailJmpInd r) → s.m.regs r.val = prog.xret
+
+theorem noIndirect_of_op {prog : Prog} {s : State W} {op : mach.MachOp}
+    (hop : prog.opAt s.func s.m.pc = some op) (h1 : ∀ r n, op ≠ .CallInd r n)
+    (h2 : ∀ r, op ≠ .TailJmpInd r) : NoIndirect prog s :=
+  fun _ => ⟨fun r n h => h1 r n (Option.some.inj (hop.symm.trans h)),
+    fun r h => absurd (Option.some.inj (hop.symm.trans h)) (h2 r)⟩
+
+theorem noIndirect_of_stopped {prog : Prog} {s : State W} (stopped : s.outcome ≠ .running) :
+    NoIndirect prog s :=
+  fun h => absurd h stopped
+
 /-- **The guard** shared by LV's `guard` (`RankedSimulationRel`) and V5's `failStopAt`
 (`FAILSTOP-SCOPE` (b)): at a runtime call, `CallSiteOk` holds for its row; at an op that
 writes memory, the heap-limit word is kept (`StoreKept`, lead ruling 12-12 07:31); at a top-level
@@ -1019,7 +1037,7 @@ state steps (`CanStep`, 09:29). All four are facts the source side
 (the SSA → `MachEv` hop) gives about the state's next step, which the first hop needs to build it. -/
 def Guard (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
   (∀ c, tbl.calleeAt prog s.func s.m.pc = some c → CallSiteOk arch abi prog (tbl.row c) c s) ∧
-    StoreKept abi prog s ∧ RetKept arch prog s ∧ CanStep arch abi prog tbl s
+    StoreKept abi prog s ∧ RetKept arch prog s ∧ CanStep arch abi prog tbl s ∧ NoIndirect prog s
 
 end MachEv
 
@@ -1112,7 +1130,7 @@ def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : 
   s.outcome = .running ∧ tbl.calleeAt prog s.func s.m.pc = some .grow ∧
     MachEv.CallSiteOk arch abi prog (tbl.row .grow) .grow s ∧
     (∃ frame, prog.opAt s.func s.m.pc = some (.GrowStack frame) ∧
-      (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard +
+      (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard + 16 +
         (frame.val + 15) / 16 * 16) ∧
     trace = [.evExit abi.growExit]
 

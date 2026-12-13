@@ -134,10 +134,12 @@ theorem retTop_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s 
     MachEvStep.retTop running hop frames ra
   refine ⟨0, ⟨x, world⟩, .zero _, single_exitA64 quiet pcOf hc.lt_length noSite det step
     (k := 1) (by omega) (RelSeg.cons edge (.nil _)) ⟨rfl, Or.inr (Or.inl
-      ⟨ms.m.regs Arch.a64.retReg, rfl, pending, ?_, h0, regs.mem⟩)⟩⟩
-  show (x.x 30).toNat = ret
-  rw [h30, ← landing]
-  exact congrArg BitVec.toNat ra
+      ⟨ms.m.regs Arch.a64.retReg, rfl, pending, ?_, h0, regs.mem, ?_⟩)⟩⟩
+  · show (x.x 30).toNat = ret
+    rw [h30, ← landing]
+    exact congrArg BitVec.toNat ra
+  · show x.x 28 = ms.proc.ctxAddr
+    rw [regs.tracked 28 (.inl ⟨by decide, by decide, by decide⟩)]; exact rel.ctx
 
 /-- **`Ret` under a caller** (AArch64): `ret` to `x30`, the return address the `ret` edge names,
 landing at the caller's next op with SP unchanged (the call did not push): the caller's block with

@@ -61,14 +61,15 @@ structure PreCheck (arch : Arch) (abi : Abi) (prog : Prog) (s0 u : MachEv.State 
   aligned : ((u.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0
   lo : u.stackLo.toNat ≤ (u.m.regs arch.spReg).toNat
   hi : (u.m.regs arch.spReg).toNat + arch.raPush ≤ u.stackTop.toNat
-  limitLo : u.stackLo.toNat + abi.stackGuard ≤ (ctxWord abi u .stackLimit).toNat
+  limitLo : u.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi u .stackLimit).toNat
   limitHi : (ctxWord abi u .stackLimit).toNat ≤ (u.m.regs arch.spReg).toNat
   bigLo : 2 ^ 31 + 64 ≤ u.stackLo.toNat
 
 /-- `PreCheck` and the frame fits above `stackLo`. -/
 structure PreFrame (arch : Arch) (abi : Abi) (prog : Prog) (s0 u : MachEv.State W) : Prop
     extends PreCheck arch abi prog s0 u where
-  fits : u.stackLo.toNat + prog.frameSize u.func ≤ (u.m.regs arch.spReg).toNat
+  /-- The frame and a call's return address (`raPush`, R-RT-STACK-LIMIT) fit above `stackLo`. -/
+  fits : u.stackLo.toNat + prog.frameSize u.func + arch.raPush ≤ (u.m.regs arch.spReg).toNat
 
 /-- The StackMap rows of function `g` name frame slots below the save area, or registers. -/
 def RootsInFrame (arch : Arch) (prog : Prog) (g : Nat) : Prop :=
