@@ -1748,7 +1748,24 @@ fn op_class_ok(op: &MachOp) -> bool {
         MachOp::FloatCmp { a, b } => xmm(*a) && xmm(*b),
         MachOp::LeaSym { dst, .. } => gpr16(*dst),
         MachOp::PrimDesc { dst, .. } => gpr16(*dst),
-        _ => true,
+        // No register operand checked here: control flow, calls and frame ops carry no data
+        // register (`CallInd` / `TailJmpInd`'s `reg < 16` is `regLt`, E1); `DivRem` and
+        // `FloatNeg` write configured registers and `pinned_safe_ok` refuses them.
+        MachOp::Label(_)
+        | MachOp::Jmp { .. }
+        | MachOp::Jcc { .. }
+        | MachOp::DivRem { .. }
+        | MachOp::CallFunc { .. }
+        | MachOp::CallRt { .. }
+        | MachOp::TailJmpFunc { .. }
+        | MachOp::GrowStack { .. }
+        | MachOp::FrameEnter { .. }
+        | MachOp::FrameExit { .. }
+        | MachOp::Ret
+        | MachOp::Trap
+        | MachOp::CallInd { .. }
+        | MachOp::TailJmpInd { .. }
+        | MachOp::FloatNeg { .. } => true,
     }
 }
 
@@ -1807,7 +1824,24 @@ fn op_class_ok_a64(op: &MachOp) -> bool {
         MachOp::FloatCmp { a, b } => a64_fpr(*a) && a64_fpr(*b),
         MachOp::LeaSym { dst, .. } => a64_reg(*dst),
         MachOp::PrimDesc { dst, .. } => a64_reg(*dst),
-        _ => true,
+        // No register operand checked here: control flow, calls and frame ops carry no data
+        // register (`CallInd` / `TailJmpInd`'s `reg < 16` is `regLt`, E1); `DivRem` and
+        // `FloatNeg` write configured registers and `pinned_safe_ok` refuses them.
+        MachOp::Label(_)
+        | MachOp::Jmp { .. }
+        | MachOp::Jcc { .. }
+        | MachOp::DivRem { .. }
+        | MachOp::CallFunc { .. }
+        | MachOp::CallRt { .. }
+        | MachOp::TailJmpFunc { .. }
+        | MachOp::GrowStack { .. }
+        | MachOp::FrameEnter { .. }
+        | MachOp::FrameExit { .. }
+        | MachOp::Ret
+        | MachOp::Trap
+        | MachOp::CallInd { .. }
+        | MachOp::TailJmpInd { .. }
+        | MachOp::FloatNeg { .. } => true,
     }
 }
 

@@ -86,7 +86,9 @@ def opClassB : mach.MachOp → Bool
   | .FloatCmp a b => xmmB a.val && xmmB b.val
   | .LeaSym d _ => gpr16B d.val
   | .PrimDesc d _ => gpr16B d.val
-  | _ => true
+  | .Label _ | .Jmp _ | .Jcc _ _ | .DivRem _ | .CallFunc _ _ | .CallRt _ _ | .TailJmpFunc _
+  | .GrowStack _ | .FrameEnter _ | .FrameExit _ | .Ret | .Trap | .CallInd _ _ | .TailJmpInd _
+  | .FloatNeg _ _ => true
 
 /-! ### AArch64 (`EncodedA64`) -/
 
@@ -119,7 +121,9 @@ def opClassA64B : mach.MachOp → Bool
   | .FloatCmp a b => a64FprB a.val && a64FprB b.val
   | .LeaSym d _ => a64RegB d.val
   | .PrimDesc d _ => a64RegB d.val
-  | _ => true
+  | .Label _ | .Jmp _ | .Jcc _ _ | .DivRem _ | .CallFunc _ _ | .CallRt _ _ | .TailJmpFunc _
+  | .GrowStack _ | .FrameEnter _ | .FrameExit _ | .Ret | .Trap | .CallInd _ _ | .TailJmpInd _
+  | .FloatNeg _ _ => true
 
 /-- `register_class_ok`: AArch64's classes when the target has a link register, else x86-64's. -/
 def registerClassB (fx : Fx) : Bool :=
