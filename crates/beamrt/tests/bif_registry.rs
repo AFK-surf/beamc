@@ -29,3 +29,32 @@ fn every_bif_first_name_is_registered() {
     }
     assert!(missing.is_empty(), "BIF-first names the runtime does not register: {missing:?}");
 }
+
+macro_rules! override_names {
+    ($( $m:literal : $f:literal / $a:literal => $implementation:path ),*; ) => {
+        [$( ($m, $f, $a) ),*]
+    };
+}
+
+/// The closed-world overrides are `bif_first` (`beamc_core::ssa::bifs::bif_first`) and registered:
+/// the compiler sends a call of one through the runtime resolver (`Callee::Apply`), which takes
+/// the builtin ahead of any export, as it does for a dynamic call.
+#[test]
+fn every_closed_world_override_is_registered_and_bif_first() {
+    beamrt::bif::link_all_bif_families();
+    let names: &[(&str, &str, u32)] = &beamc_core::closed_world_overrides!(override_names,);
+    let mut missing = Vec::new();
+    for &(module, function, arity) in names {
+        assert!(beamc_core::ssa::bifs::bif_first(module, function, arity), "{module}:{function}/{arity}");
+        let registered = beamrt::bif::lookup(
+            beamrt::atom::atom(module),
+            beamrt::atom::atom(function),
+            arity as usize,
+        )
+        .is_some();
+        if !registered {
+            missing.push(format!("{module}:{function}/{arity}"));
+        }
+    }
+    assert!(missing.is_empty(), "closed-world overrides the runtime does not register: {missing:?}");
+}
