@@ -721,9 +721,10 @@ theorem kc_check_bytes {prog out prims w fi pc ex res}
     (h : encode.verify.check_bytes prog out prims w fi pc ex = ok res) :
     CK res.2.cov w.cov := by
   unfold encode.verify.check_bytes at h
-  vbk_bnd; vbk_bnd; vbk_bnd; vbk_bnd
+  vbk_bnd; vbk_bnd
   vbk_spl
   · vbk_efin
+  vbk_bnd
   vbk_bnd
   vbk_spl
   · vbk_bnd
@@ -1470,9 +1471,10 @@ theorem kx_check_bytes {prog out prims w fi pc ex res}
     (h : encode.verify.check_bytes prog out prims w fi pc ex = ok res) :
     res.2.xret = w.xret := by
   unfold encode.verify.check_bytes at h
-  vbk_bnd; vbk_bnd; vbk_bnd; vbk_bnd
+  vbk_bnd; vbk_bnd
   vbk_spl
   · vbk_efin
+  vbk_bnd
   vbk_bnd
   vbk_spl
   · vbk_bnd
@@ -1884,7 +1886,8 @@ theorem check_bytes_marks {prog : mach.PhysMachProgram} {out : encode.CompiledPr
   rename_i hle
   have hle' : pc.val + ex.bytes.val.length ≤ out.text.val.length := by
     have : ¬ (alloc.vec.Vec.len out.text).val < i3.val := hle
-    rw [BeamcProofs.Ssa.cast_usize, BeamcProofs.Ssa.cast_usize, hnv] at vi3
+    rw [BeamcProofs.Ssa.cast_usize] at vi3
+    have hbl : (alloc.vec.Vec.len ex.bytes).val = ex.bytes.val.length := by simp [alloc.vec.Vec.len]
     simp at this; omega
   by_cases hfe : ex.fields.val = []
   · have hfe' : alloc.vec.Vec.is_empty ex.fields = ok true := by
