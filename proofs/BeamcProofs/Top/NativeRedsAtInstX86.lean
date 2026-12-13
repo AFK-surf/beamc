@@ -106,18 +106,18 @@ theorem redsAt_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram
   -- the step kinds `reds_at` reads (`NarrowKinds` of the certified steps)
   have hnk := EncInX86.narrowKinds_of_certified hcs
   have hnk' : ∀ (i : Nat) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
-      (st : encode.verify.Step), w.steps.val[i]? = some v → v.val[j]? = some st →
-      VerifyLocalX86.NarrowKind st := by
-    intro i v j st hv hst
-    have := hnk i j st (by simp [fnSteps, hv, hst])
+      (s : encode.verify.Step), w.steps.val[i]? = some v → v.val[j]? = some s →
+      VerifyLocalX86.NarrowKind s := by
+    intro i v j s hv hst
+    have := hnk i j s (by simp [fnSteps, hv, hst])
     simpa [VerifyLocalX86.NarrowKind] using this
   have hkop := VerifyLocalX86.layout_kind_op ht hN hw hnk'
   have hkE : ∀ (i : Nat) (f : mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step)
-      (j : Nat) (st : encode.verify.Step) (op : mach.MachOp), st.mach.functions.val[i]? = some f →
-      w.steps.val[i]? = some v → v.val[j]? = some st → f.ops.val[st.first.val]? = some op →
-      EffectOp op → st.kind = encode.verify.STEP_OP := by
-    intro i f v j st op hf hv hst hop he
-    exact hkop i f v j st op hf hv hst hop (EncInX86.effectOp_rule he).1
+      (j : Nat) (s : encode.verify.Step) (op : mach.MachOp), st.mach.functions.val[i]? = some f →
+      w.steps.val[i]? = some v → v.val[j]? = some s → f.ops.val[s.first.val]? = some op →
+      EffectOp op → s.kind = encode.verify.STEP_OP := by
+    intro i f v j s op hf hv hst hop he
+    exact hkop i f v j s op hf hv hst hop (EncInX86.effectOp_rule he).1
       (EncInX86.effectOp_rule he).2
   have hbk := VerifyLocalX86.branchKind_of_layout ht hN hw hnk'
   have himm : 0 < imm.val := by omega
