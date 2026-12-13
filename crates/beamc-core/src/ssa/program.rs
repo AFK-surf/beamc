@@ -1271,6 +1271,47 @@ fn first_unranged_module(prog: &BeamProgram) -> usize {
     bad
 }
 
+/// Is `atoms[i]` equal to an earlier entry of `atoms`?
+fn atom_repeats_before(atoms: &[String], i: usize) -> bool {
+    let mut found = false;
+    let mut j = 0;
+    while !found && j < i {
+        if atoms[j].as_str() == atoms[i].as_str() {
+            found = true;
+        }
+        j += 1;
+    }
+    found
+}
+
+/// Does module `m` name some atom twice in its atom table? The OTP 29 loader accepts it; the
+/// reference front end's fragment (`Fragment.InFragment.atomsUnique`, `U1`) does not, so the
+/// narrow build leaves such modules out (erlc never writes one).
+fn atoms_repeat(m: &BeamModule) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while !found && i < m.atoms.len() {
+        if atom_repeats_before(&m.atoms, i) {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Index of the first module whose atom table repeats a name (`len` if none).
+fn first_repeated_atoms_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while bad == prog.modules.len() && i < prog.modules.len() {
+        if atoms_repeat(&prog.modules[i]) {
+            bad = i;
+        }
+        i += 1;
+    }
+    bad
+}
+
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
 /// - every module has an empty literal table, and every instruction of it is in the narrow
@@ -1282,7 +1323,8 @@ fn first_unranged_module(prog: &BeamProgram) -> usize {
 /// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
-///   module exports a closed-world override name.
+///   module exports a closed-world override name;
+/// - no module's atom table names an atom twice (`U1`).
 pub fn check_narrow(
     prog: &BeamProgram,
     lifted: &SsaProgram,
@@ -1303,6 +1345,10 @@ pub fn check_narrow(
     let r = first_unranged_module(prog);
     if r < prog.modules.len() {
         return Err(lerr("function range, erlang module or override export outside the certified build's shape"));
+    }
+    let a = first_repeated_atoms_module(prog);
+    if a < prog.modules.len() {
+        return Err(lerr("repeated atom name in a module's atom table in the certified build"));
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {

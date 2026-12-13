@@ -524,6 +524,23 @@ mod certified_build_tests {
         assert!(refused.message.contains("erlang module"), "{refused:?}");
     }
 
+    /// The narrow certified build refuses, fail-closed, a module whose atom table names an atom
+    /// twice (`U1`).
+    #[test]
+    fn certified_build_refuses_a_repeated_atom() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        ssa::program::check_narrow(&prog, &core_ssa, true).expect("f0 is narrow");
+        let mut repeated = prog.clone();
+        let last = repeated.modules[0].atoms.last().cloned().expect("an atom");
+        repeated.modules[0].atoms.push(last);
+        let refused = ssa::program::check_narrow(&repeated, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("repeated atom"), "{refused:?}");
+    }
+
     /// The narrow certified build refuses, fail-closed, a builtin tail call of `erlang:apply/3`.
     #[test]
     fn certified_build_refuses_an_apply_builtin_tail_call() {

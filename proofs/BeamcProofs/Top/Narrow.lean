@@ -953,12 +953,13 @@ theorem first_refused_function_ok {core : ssa.SsaProgram} {r : Usize}
 /-! ### The certified run -/
 
 /-- **`check_narrow` in the certified build**: every module narrow, the lifted program kept, at
-most `u32::MAX` modules. -/
-theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
+most `u32::MAX` modules, and no module's atom table repeats a name. -/
+theorem check_narrow_all {prog : beam.BeamProgram} {core : ssa.SsaProgram}
     (h : ssa.program.check_narrow prog core true = ok (.Ok ())) :
-    (∀ m ∈ prog.modules.val, NarrowModule m) ∧ KeptProgram core ∧
+    ((∀ m ∈ prog.modules.val, NarrowModule m) ∧ KeptProgram core ∧
       prog.modules.val.length ≤ 2 ^ 32 - 1 ∧
-      ∀ m ∈ prog.modules.val, BeamcProofs.Sim.BeamToSsa.LiftFuncRows.ModuleShape m := by
+      ∀ m ∈ prog.modules.val, BeamcProofs.Sim.BeamToSsa.LiftFuncRows.ModuleShape m) ∧
+      ∀ m ∈ prog.modules.val, m.atoms.val.Nodup := by
   unfold ssa.program.check_narrow at h
   simp only [↓reduceIte] at h
   obtain ⟨bound, hbound, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -989,6 +990,14 @@ theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
     have rge' : prog.modules.val.length ≤ r.val := by
       have : ¬ r.val < (alloc.vec.Vec.len prog.modules).val := rge
       rw [vlen] at this; omega
+    obtain ⟨a, ha, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    rename_i age
+    have age' : prog.modules.val.length ≤ a.val := by
+      have : ¬ a.val < (alloc.vec.Vec.len prog.modules).val := age
+      rw [vlen] at this; omega
     obtain ⟨f, hf, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
     split at h
     · obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -997,8 +1006,28 @@ theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
       have fge' : core.functions.val.length ≤ f.val := by
         have : ¬ f.val < (alloc.vec.Vec.len core.functions).val := fge
         rw [vlen] at this; omega
-      exact ⟨first_wide_module_ok hm mge', first_refused_function_ok hf fge', few,
-        BeamcProofs.Sim.BeamToSsa.LiftFuncRows.first_unranged_module_ok hr rge'⟩
+      exact ⟨⟨first_wide_module_ok hm mge', first_refused_function_ok hf fge', few,
+        BeamcProofs.Sim.BeamToSsa.LiftFuncRows.first_unranged_module_ok hr rge'⟩,
+        BeamcProofs.Sim.BeamToSsa.LiftFuncRows.first_repeated_atoms_module_ok ha age'⟩
+
+/-- **`check_narrow` in the certified build**: every module narrow, the lifted program kept, at
+most `u32::MAX` modules. -/
+theorem check_narrow_ok {prog : beam.BeamProgram} {core : ssa.SsaProgram}
+    (h : ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    (∀ m ∈ prog.modules.val, NarrowModule m) ∧ KeptProgram core ∧
+      prog.modules.val.length ≤ 2 ^ 32 - 1 ∧
+      ∀ m ∈ prog.modules.val, BeamcProofs.Sim.BeamToSsa.LiftFuncRows.ModuleShape m :=
+  (check_narrow_all h).1
+
+/-- **`U1` in the certified build**: every compiled module's atom names are distinct
+(`check_narrow`, `first_repeated_atoms_module`). -/
+theorem CompileSpec.atomsUnique {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    ∀ m ∈ st.beam.modules.val, m.atoms.val.Nodup := by
+  have h := compiled.narrow
+  rw [certified_certifiedMode] at h
+  exact (check_narrow_all h).2
 
 /-- **`F0Only` (E1)**: in the certified build every instruction of every compiled module is an
 `F0Instr` (`LiftHopGeneric.F0Only real` for a `real` with `real.beam = st.beam`). -/
