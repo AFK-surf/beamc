@@ -27963,7 +27963,7 @@ def ssa.lift.ids_fit_u32
   if i <= max
   then
     let i1 := alloc.vec.Vec.len l.blocks
-    if i1 <= max
+    if i1 < max
     then
       if pool <= max
       then

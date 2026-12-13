@@ -762,7 +762,7 @@ pub fn lift_function(
 fn ids_fit_u32(pool: usize, l: &FnLift) -> bool {
     let max = u32::MAX as usize;
     l.val_types.len() <= max
-        && l.blocks.len() <= max
+        && l.blocks.len() < max
         && pool <= max
         && l.new_lits.len() <= max - pool
 }

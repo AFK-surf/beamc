@@ -859,12 +859,15 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift {core : ssa.SsaPr
     (installed : f ∈ core.functions.val) : Nonempty (LiftMixed.LinkedLift core f) := by
   obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, _, _, _, _, _, _, _, ready, emitted, prepared', all, compact, types, _⟩ :=
     LiftFunction.lift_function_emission run
+  obtain ⟨values, rows, literals⟩ :=
+    LiftFunction.lengths_fit_of_lift_function run infoAt moduleAt contextAt prepared' all
   obtain ⟨start, named, slots, effects, tables, schedule, numbers⟩ :=
     lift_all_start_named all (prepared_named prepared') (prepared_slots prepared') (prepared_numbers prepared')
   subst context
   exact ⟨⟨⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, lits⟩,
     ready, emitted, installed, ⟨info, prepared'⟩, all, compact, start, effects,
     alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
+    ⟨values, by omega⟩, LiftMixed.verify_none_val ▸ rows,
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
       exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩⟩⟩
@@ -892,8 +895,10 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift_entry {core : ssa
       lifted.stop = alloc.vec.Vec.len lifted.ready.bstart ∧
       ∃ info, plan.ctx.funcs.val[f.id.val]? = some info ∧ lifted.ready.fi = info ∧
         src.beam.modules.val[info.module.val]? = some lifted.input.m := by
-  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, _, _, _, _, _, _, ready, emitted, prepared', all, compact, _, _⟩ :=
+  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, _, _, _, _, _, _, ready, emitted, prepared', all, compact, types, _⟩ :=
     LiftFunction.lift_function_emission run
+  obtain ⟨values, rows, literals⟩ :=
+    LiftFunction.lengths_fit_of_lift_function run infoAt moduleAt contextAt prepared' all
   obtain ⟨_, _, _, _, _, _, _, _, _, readyFi⟩ := LiftF0Split.prepared_frame prepared'
   obtain ⟨start, named, slots, effects, tables, schedule, numbers, entry, initialized, params, args, before,
     scheduled, total, allocated, arguments, installedParams, planned, jump⟩ :=
@@ -901,7 +906,8 @@ theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftMixed.linked_lift_entry {core : ssa
   subst context
   exact ⟨⟨⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, lits⟩,
     ready, emitted, installed, ⟨info, prepared'⟩, all, compact, start, effects,
-    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers,
+    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
+    ⟨values, by omega⟩, LiftMixed.verify_none_val ▸ rows,
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
       exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩⟩,
