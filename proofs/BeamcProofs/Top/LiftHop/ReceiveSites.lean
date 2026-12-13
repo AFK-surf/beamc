@@ -142,6 +142,28 @@ def PendingNotReceive : Prop :=
     (LiftMixed.PendingLanding s.frame t.frame ∨ LiftMixed.PendingPieces core s.frame t.frame) →
     folded.fetch s.frame.point = some instruction → instrFamily instruction ≠ .receive
 
+/-- `LIFT-EDGE-PLACEMENT` (Front C, the two edges of `loop_rec`; the message branch, with
+`dst := msg`, is C2's via `ReadDone`): from a placed pair at `loop_rec fail dst`, the edge of the
+target's peek branch the mailbox selects writes its arguments and lands, through a landing prefix,
+on a placement of the source after the step (the message written to `dst`, or at `fail`). -/
+def RecvPeekLands : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
+    Setting runtime core real lifted folded → LiftMixed.FrameSite core s.frame t.frame →
+    ∀ dst fail, folded.fetch s.frame.point = some (.reference (.exec .loopRec [] [dst] (some fail))) →
+    ∀ message flag (yes no : FullSsa.Edge), lifted.fetch t.frame.point = some (.recvPeek message flag) →
+      lifted.fetch t.advance.frame.point = some (.reference (.control (.condBr (.param (flag + 1)) yes no))) →
+      ∃ (values : List (Nat × FullVal)) (landing : Frame) (count : Nat),
+        (if s.process.mailbox.peek.isSome then yes else no).arguments.mapM (fun (slot, v) =>
+          (v.read (LiftRecv.peekRegs t.frame.regs message flag s.process.mailbox.peek)).map (slot, ·)) = some values ∧
+        LiftMixed.LandingPrefixAt lifted ((t.withRegs (values.foldl (fun rs (slot, v) => rs.write slot v)
+          (LiftRecv.peekRegs t.frame.regs message flag s.process.mailbox.peek))).atPc
+          (if s.process.mailbox.peek.isSome then yes else no).target).frame landing count ∧
+        (match s.process.mailbox.peek with
+          | some msg => LiftMixed.FrameSite core (s.advance.withRegs (s.frame.regs.write dst msg.value)).frame landing
+          | none => LiftMixed.FrameSite core (s.atPc fail).frame landing ∨
+              LiftMixed.PendingBlockLabel core (s.atPc fail).frame landing)
+
 /-- `LIFT-EDGE-PLACEMENT` (Front C, single-edge form for `wait` / `wait_timeout`): after a quiet
 prefix from a placed pair at `wait resume` / `wait_timeout resume _`, the fused wait's `goto` edge
 writes its arguments and lands, through a landing prefix, on a placement (or the pending label) of
@@ -187,6 +209,7 @@ structure RecvOpen : Prop where
   pendingNot : PendingNotReceive
   resumeLands : RecvResumeLands
   expiryLands : RecvExpiryLands
+  peekLands : RecvPeekLands
 
 private theorem opcode_of {ins : beamc_core.beam.BeamInstr} {n : Nat} {k : U16} (h : ins.opcode.val = n)
     (hk : k.val = n) : ins.opcode = k :=
@@ -411,7 +434,11 @@ theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : 
         dispatch stopAt within fetched (fun edge goto =>
           inputs.resumeLands runtime core real lifted folded s t setting ⟨site⟩ resume (.inl fetched) t []
             edge (LiftBranchTrace.Prefix.refl runtime lifted t) goto))⟩
-    | _ => sorry
+    | @loopRec f d dst fail dstOf failOf =>
+      have reads := inputs.reads runtime core real lifted folded _ _ setting site dispatch
+      exact ⟨none, .placed site (LiftRecv.loop_rec_site site projected unique fits bytecode (opcode_of hop rfl)
+        dispatch stopAt within reads.valuesFit reads.types fetched
+        (inputs.peekLands runtime core real lifted folded s t setting ⟨site⟩ dst fail fetched))⟩
   | _ => simp [instrFamily] at family
 
 /-- **`FamilySites .receive`.** A receive-family pair is a placement (every other branch of
