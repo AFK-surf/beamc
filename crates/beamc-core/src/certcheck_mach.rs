@@ -185,16 +185,9 @@ pub fn base_off(ar: &Arena, addr: u32) -> (u32, i64) {
     }
 }
 
-fn is_region(ar: &Arena, b: u32) -> bool {
-    match ar.get(b) {
-        Node::SpEntry => true,
-        Node::Ctx => true,
-        _ => false,
-    }
-}
-
-/// Are `[a, a + wa)` and `[b, b + wb)` provably disjoint (same base and disjoint offsets, or
-/// two different region bases)? Addresses are words mod 2^64, so the offsets are compared mod
+/// Are `[a, a + wa)` and `[b, b + wb)` provably disjoint (same base and disjoint offsets)?
+/// Different bases are never assumed apart (no region model clause: removing the `SpEntry` /
+/// `Ctx` region branch costs 5 of 28,238 accepted OTP functions, none in the narrow build). Addresses are words mod 2^64, so the offsets are compared mod
 /// 2^64: the byte ranges `ka + [0, wa)` and `kb + [0, wb)` are disjoint iff `kb - ka` and
 /// `ka - kb` (mod 2^64) are at least `wa` and `wb`.
 pub fn disjoint(ar: &Arena, a: u32, wa: u8, b: u32, wb: u8) -> bool {
@@ -205,7 +198,7 @@ pub fn disjoint(ar: &Arena, a: u32, wa: u8, b: u32, wb: u8) -> bool {
         let d_ba = (ka as u64).wrapping_sub(kb as u64);
         d_ab >= wa as u64 && d_ba >= wb as u64
     } else {
-        is_region(ar, ba) && is_region(ar, bb)
+        false
     }
 }
 
@@ -441,6 +434,16 @@ fn write_addr(ar: &mut Arena, st: &mut MState, w: &Write) -> u32 {
     }
 }
 
+/// A memory write narrower than a word. The model's stores are 8 bytes (`MachEv` `Store`); no
+/// emitted segment writes fewer (census: 0 of 56,964 OTP `Loc::Mem` writes), so they are
+/// refused, fail closed, rather than modelled.
+fn narrow_mem(w: &Write) -> bool {
+    match w.loc {
+        Loc::Mem { width, .. } => width != 8,
+        _ => false,
+    }
+}
+
 /// Apply a step's writes: every value is resolved in the state before the step, then all are
 /// written (`NONE`: clobber to a fresh node). `false` when a value cannot be resolved.
 pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
@@ -451,7 +454,7 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
     while i < ws.len() && ok {
         let v = write_val(ar, st, &ws[i]);
         let a = write_addr(ar, st, &ws[i]);
-        if v == NONE || a == NONE {
+        if v == NONE || a == NONE || narrow_mem(&ws[i]) {
             ok = false;
         }
         vals.push(v);
@@ -890,9 +893,14 @@ mod tests {
         st.mem.push((s8, 8, x));
         st.mem.push((s16, 8, y));
         assert_eq!(mem_read(&mut ar, &st, s8, 8), x);
-        // ctx is a different region: read of entry memory.
-        let l = mem_read(&mut ar, &st, c8, 8);
-        assert_eq!(ar.get(l), Node::Load(c8, 0));
+        // ctx is a different base: no region clause, so the frame writes may alias it.
+        assert_eq!(mem_read(&mut ar, &st, c8, 8), NONE);
+        // with no write at another base, a ctx read is the entry memory's.
+        let mut st3 = MState::new();
+        st3.mem.push((c8, 8, x));
+        let c16 = ar.intern(Node::Add(ctx, k16));
+        let l = mem_read(&mut ar, &st3, c16, 8);
+        assert_eq!(ar.get(l), Node::Load(c16, 0));
         // an unknown base may alias the frame: reject.
         let h = ar.val(3);
         let h8 = ar.intern(Node::Add(h, k8));
