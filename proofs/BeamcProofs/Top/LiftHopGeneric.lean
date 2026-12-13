@@ -12,8 +12,8 @@ premise. The proof below only composes the fields with proved theorems:
 
 The hop is stated on `input = programExt core (linkExternal link)` from the entry of the call in
 `input`, not on a witness `linkedStart`, and it needs no native model: only `SourceBoot`.
-`call.entry input = some s` already makes the arguments terms (`ExportedCall.entry`), so there is
-no separate `CallRep` premise.
+`ExportedCall.entry` needs the arguments to be terms; `SourceBoot` says they are (a BEAM entry
+receives terms), so G2a's entry exists for every booted call.
 -/
 import BeamcProofs.Top.Obligations
 import BeamcProofs.Sim.BeamToSsa.LiftResumable

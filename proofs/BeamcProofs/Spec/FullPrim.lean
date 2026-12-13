@@ -31,6 +31,12 @@ def CallRep.accepts : CallRep → FullVal → Bool
   | .term, _ => true
   | _, _ => false
 
+/-- An external entry value (`ValidEntryValue`, no register or heap-handle form) is a term the
+boxed entry points accept. -/
+theorem ValidEntryValue.accepts_term {funs : FunSignatures} {v : FullVal} (valid : ValidEntryValue funs v) :
+    CallRep.accepts .term v = true := by
+  cases valid <;> rfl
+
 def CallRep.acceptsAll : List CallRep → List FullVal → Bool
   | [], [] => true
   | rep :: reps, value :: values => rep.accepts value && acceptsAll reps values

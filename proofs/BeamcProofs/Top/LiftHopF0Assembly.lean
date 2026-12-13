@@ -113,7 +113,7 @@ def NeverBlocksF0 : Prop :=
 theorem sourceBoot_clear {World : Type} {source : LiftGuard.SourceProgram} {call : ExportedCall}
     {process : Process World} {start : State World} (boot : SourceBoot source call process start) :
     start.frame.handlers = [] ∧ start.frame.caught = none ∧ start.stack = [] := by
-  obtain ⟨_, _, rfl⟩ := boot
+  obtain ⟨_, _, rfl, -⟩ := boot
   exact ⟨rfl, rfl, rfl⟩
 
 /-- **`CoverageF0` from the families and the coverage parts.** -/

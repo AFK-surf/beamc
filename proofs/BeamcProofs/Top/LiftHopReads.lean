@@ -62,7 +62,7 @@ structure PlacedReads {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
 /-- **`READ-IMM-LINK` (C3).** At every placement of a real lifter output, the function's atom and
 literal maps agree with the reference link and its pushed literal nodes sit at `lit_base + k`. -/
 def PlacementImmediates : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core)
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
     Setting runtime core real lifted folded →
     (site : LiftMixed.FramePlacement core s.frame t.frame) →

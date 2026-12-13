@@ -160,7 +160,7 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
   replace tbuiltin1 : (f0ModelOf P).exports 25 34 1 = .builtin := tbuiltin1
   replace tbuiltin2 : (f0ModelOf P).exports 25 34 2 = .builtin := tbuiltin2
   obtain ⟨modAtom, funAtom, args⟩ := call
-  obtain ⟨pc, hexp, rfl⟩ := boot
+  obtain ⟨pc, hexp, rfl, -⟩ := boot
   dsimp only at hexp terms ⊢
   obtain ⟨rfl, hcase⟩ := shape.entry _ _ _ _ hexp
   have named := exportsAgree _ _ _ hexp

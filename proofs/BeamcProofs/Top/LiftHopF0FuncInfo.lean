@@ -107,15 +107,13 @@ theorem closed_appended_target {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {
     site.original.instrs.val = site.prefixRow.instrs.val ++ [instruction] ∧
     ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core) =
         some tail ∧ program.fetch { t.point with pc := t.point.pc + 1 } = some tail := by
-  obtain ⟨next, following, suffix⟩ :=
-    site.lifted.emitsIn_terminator site.emission site.active stopAt within dispatch finished
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
     rw [BeamcProofs.Ssa.none_val] at this
     simp [U32.max, U32.rMax, U32.numBits] at this
     omega
-  have finalRow := LiftClosedRows.closed_row_final site.lifted site.emission site.active dispatch finished
-    (List.getElem?_eq_some_iff.mp closedAt).1 following suffix bounded
+  have finalRow := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch
+    (by rw [finished]; nofun) (List.getElem?_eq_some_iff.mp closedAt).1 bounded
   rw [← finalRow, site.originalAt] at closedAt
   have rawEq := Option.some.inj closedAt
   have rawBody : site.original.instrs.val = site.prefixRow.instrs.val ++ [instruction] := by
