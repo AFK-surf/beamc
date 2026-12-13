@@ -1,4 +1,5 @@
 import BeamcProofs.CertCheck.ArenaFacts
+import BeamcProofs.CertCheck.SubstMemo
 
 /-!
 # `Arena::add`, the canonical affine sum (rule 5, the largest unknown): `flatten`
@@ -14,6 +15,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok)
 open BeamcProofs.CertCheck.ArenaFacts
+open BeamcProofs.CertCheck.SubstMemo (vec_index_mut_ok)
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
@@ -139,5 +141,163 @@ theorem flatten_sound (ar : Arena) : ∀ (id : Std.U32) (sign : Bool)
       all_goals
         obtain ⟨t1, ht1, run⟩ := (bind_eq_ok _ _ _).mp run
         exact push_case run ht1 hv hout
+
+/-! ## `rebuild`: cancellation and insertion sort keep the sum -/
+
+theorem none_val : ssa_sym.sym.NONE.val = 4294967295 := by
+  simp [ssa_sym.sym.NONE, core.num.U32.MAX, U32.rMax]
+
+variable (ρ) in
+/-- A term's word; a cancelled slot (`NONE`) counts 0. -/
+def tv (p : Std.U32 × Bool) : BitVec 64 := if p.1 = ssa_sym.sym.NONE then 0 else sgn p.2 (ρ p.1.val)
+
+variable (ρ) in
+/-- The sum of the live terms. -/
+def sumL (ts : List (Std.U32 × Bool)) : BitVec 64 := (ts.map (tv ρ)).sum
+
+theorem map_set_sum {α} (f : α → BitVec 64) (l : List α) (j : Nat) (y : α) (hj : j < l.length) :
+    ((l.set j y).map f).sum = (l.map f).sum - f l[j] + f y := by
+  induction l generalizing j with
+  | nil => simp at hj
+  | cons x xs ih =>
+    cases j with
+    | zero => simp; abel
+    | succ j =>
+      simp only [List.set_cons_succ, List.map_cons, List.sum_cons, List.getElem_cons_succ]
+      rw [ih j (by simpa using hj)]
+      abel
+
+theorem sumL_set (l : List (Std.U32 × Bool)) (j : Nat) (y : Std.U32 × Bool) (hj : j < l.length) :
+    sumL ρ (l.set j y) = sumL ρ l - tv ρ l[j] + tv ρ y := map_set_sum _ _ _ _ hj
+
+theorem tv_none (b : Bool) : tv ρ (ssa_sym.sym.NONE, b) = 0 := by simp [tv]
+
+theorem tv_cancel {x y : Std.U32 × Bool} (hid : x.1 = y.1) (hs : x.2 ≠ y.2) : tv ρ x + tv ρ y = 0 := by
+  obtain ⟨a, s⟩ := x
+  obtain ⟨b, t⟩ := y
+  simp only at hid hs
+  subst hid
+  unfold tv
+  split
+  · simp
+  · cases s <;> cases t <;> simp_all [sgn]
+
+theorem sumL_append (ts us : List (Std.U32 × Bool)) : sumL ρ (ts ++ us) = sumL ρ ts + sumL ρ us := by
+  simp [sumL, List.map_append, List.sum_append]
+
+/-- The cancellation inner loop keeps the sum (`i < j`). -/
+theorem cancel_inner {i : Std.Usize} {terms : alloc.vec.Vec (Std.U32 × Bool)} {j : Std.Usize}
+    {out : alloc.vec.Vec (Std.U32 × Bool)} (hij : i.val < j.val)
+    (h : ssa_sym.sym.Arena.rebuild_loop0_loop0 terms i j false = ok out) :
+    sumL ρ out.val = sumL ρ terms.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop0_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize × Bool) =>
+      sumL ρ x.1.val = sumL ρ terms.val ∧ i.val < x.2.1.val)
+    (fun r => sumL ρ r.val = sumL ρ terms.val) ?_ ?_ _ _ ⟨rfl, hij⟩ h
+  · rintro ⟨t, jj, c⟩ x' ⟨hs, hlt⟩ step
+    simp only at hs hlt
+    unfold ssa_sym.sym.Arena.rebuild_loop0_loop0.body at step
+    try dsimp only at step
+    split at step
+    · split at step
+      · okc step
+      · obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨i3, b1⟩, h3, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨hj2, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+        obtain ⟨hi3, e3⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h3
+        obtain ⟨⟨t1, c1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨j1, hj1, step⟩ := (bind_eq_ok _ _ _).mp step
+        have hj1v := BeamcProofs.Ssa.add1_ok _ _ hj1
+        okc step
+        refine ⟨?_, by simp only; omega⟩
+        simp only
+        rw [← hs]
+        replace hbr : (if i2 = i3 then
+            (if (b != b1) = true then (do
+              let (_, index_mut_back) ← alloc.vec.Vec.index_mut
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) t jj
+              let terms2 := index_mut_back (ssa_sym.sym.NONE, false)
+              let (_, index_mut_back1) ← alloc.vec.Vec.index_mut
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) terms2 i
+              let terms3 := index_mut_back1 (ssa_sym.sym.NONE, false)
+              ok (terms3, true))
+            else ok (t, c))
+          else ok (t, c)) = ok (t1, c1) := hbr
+        split at hbr
+        · rename_i hid
+          split at hbr
+          · rename_i hb
+            obtain ⟨⟨_, bk⟩, hbk, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+            obtain ⟨⟨_, bk1⟩, hbk1, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+            have e := Result.ok_injective hbr
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl⟩ := e
+            obtain ⟨-, hset⟩ := vec_index_mut_ok hbk
+            obtain ⟨hilen, hset1⟩ := vec_index_mut_ok hbk1
+            have hilen' : i.val < t.val.length := by
+              have := hilen; rw [hset] at this; simpa using this
+            rw [hset1, hset]
+            rw [sumL_set _ _ _ (by simpa using hilen'), sumL_set _ _ _ hj2,
+              List.getElem_set_ne (by omega)]
+            simp only [tv_none]
+            have hc : tv ρ t.val[jj.val] + tv ρ t.val[i.val] = 0 := by
+              apply tv_cancel
+              · rw [← e2, ← e3]; exact hid
+              · rw [← e2, ← e3]; simpa using hb
+            rw [show sumL ρ t.val - tv ρ t.val[jj.val] + 0 - tv ρ t.val[i.val] + 0 =
+              sumL ρ t.val - (tv ρ t.val[jj.val] + tv ρ t.val[i.val]) by abel, hc]
+            abel
+          · have e := Result.ok_injective hbr
+            simp only [Prod.mk.injEq] at e
+            obtain ⟨rfl, rfl⟩ := e
+            rfl
+        · have e := Result.ok_injective hbr
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          rfl
+    · okc step
+  · rintro ⟨t, jj, c⟩ r ⟨hs, -⟩ step
+    unfold ssa_sym.sym.Arena.rebuild_loop0_loop0.body at step
+    try dsimp only at step
+    split at step
+    · split at step
+      · okc step; exact hs
+      · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+    · okc step; exact hs
+
+/-- The cancellation loop keeps the sum. -/
+theorem cancel_sound {terms out : alloc.vec.Vec (Std.U32 × Bool)} {i : Std.Usize}
+    (h : ssa_sym.sym.Arena.rebuild_loop0 terms i = ok out) : sumL ρ out.val = sumL ρ terms.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize) => sumL ρ x.1.val = sumL ρ terms.val)
+    (fun r => sumL ρ r.val = sumL ρ terms.val) ?_ ?_ _ _ rfl h
+  · rintro ⟨t, ii⟩ x' hs step
+    unfold ssa_sym.sym.Arena.rebuild_loop0.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨j, hj, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨t1, ht1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+      have hjv := BeamcProofs.Ssa.add1_ok _ _ hj
+      simp only
+      rw [cancel_inner (by omega) ht1]
+      exact hs
+    · okc step
+  · rintro ⟨t, ii⟩ r hs step
+    unfold ssa_sym.sym.Arena.rebuild_loop0.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · okc step; exact hs
 
 end BeamcProofs.CertCheck.AddSound
