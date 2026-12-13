@@ -2700,6 +2700,28 @@ theorem matched_in_block_label {runtime : Runtime World} {source : LiftGuard.Sou
     simp [FullBeam.exec, jump, State.advance]
   exact ⟨step, .ordinary (.next step (.refl _)) (.refl _) rfl, .inl active, agreement.saved, agreement.process⟩
 
+/-- A bytecode whose dispatch leaves the compiler state unchanged advances the source and the
+emission cursor, keeping the target position and bindings (`matched_in_block_label` for any inert
+dispatch). -/
+theorem matched_inert {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program} {s t : State World}
+    (agreement : StatesAgree core program s t) (site : FramePlacement core s.frame t.frame)
+    {stop : Usize}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok 0#usize, site.state))
+    (sourceAt : source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))))
+    (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    (offset : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)) :
+    LiftGuard.sourceStep runtime source s = .next [] s.advance ∧
+      ObservedSteps core runtime source program s t [] [] s.advance t ∧ StatesAgree core program s.advance t := by
+  obtain ⟨next, width, emission⟩ :=
+    site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  have advance : next.val = site.bytecode.val + 1 := by simpa using width
+  have active := site.after_register_step s.frame.regs (by rwa [advance]) emission rfl rfl site.registers
+  have step : LiftGuard.sourceStep runtime source s = .next [] s.advance := by
+    rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+    simp [FullBeam.exec, jump, State.advance]
+  exact ⟨step, .ordinary (.next step (.refl _)) (.refl _) rfl, .inl active, agreement.saved, agreement.process⟩
+
 /-- The return operand is reconstructed from the actual emission binding for
 X0. The saved-frame relation provides the resumed SSA slot and its live frame. -/
 theorem matched_return_site {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
@@ -3290,6 +3312,23 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       (FrameSite core (s.advance.withRegs (s.frame.regs.write dst value)).frame ready.frame ∨
         PendingPieces core (s.advance.withRegs (s.frame.regs.write dst value)).frame ready.frame) →
       LocalStepSite runtime source program s t site
+  /-- **An inert bytecode (`line` 153 with an invalid line index, …).** The dispatch leaves the
+  compiler state unchanged, so the target stays put while the source steps to `pc + 1`; the
+  successor bytecode is placed at the same row (as `label`). -/
+  | inert {instruction : beam.BeamInstr} {stop : Usize} :
+      site.lifted.input.m.code.val[site.bytecode.val]? = some instruction →
+      FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok 0#usize, site.state) →
+      source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
+      site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
+      site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) →
+      LocalStepSite runtime source program s t site
+  /-- **`line` (153) with a valid line index.** The lifter emits `Line`, linked as the silent
+  discard of `[]`; source and target each step once, to the next placement. -/
+  | lineDiscard :
+      source.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
+      program.fetch t.frame.point = some (.reference (.prim ⟨.discard, [.constant .nil], [], none⟩)) →
+      FrameSite core s.advance.frame t.advance.frame →
+      LocalStepSite runtime source program s t site (some 1)
 
 /-- A primitive row (reference or extended, any failure continuation) that returns values
 writes them and advances. -/
@@ -3513,6 +3552,25 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     change List.Forall₂ _ s.stack ready.stack
     rw [setup.stack]
     exact agreement.saved
+  | inert _ dispatch sourceAt stopAt within offset =>
+    obtain ⟨ran, observed, agrees⟩ := matched_inert (program := program) agreement site
+      dispatch sourceAt stopAt within offset
+    rw [ran] at step
+    cases step
+    exact ⟨[], t, observed, .erased ⟨⟨_, sourceAt⟩, rfl⟩, agrees, trivial⟩
+  | lineDiscard atSource atTarget destination =>
+    have beamRun : LiftGuard.sourceStep runtime source s = .next [] s.advance := by
+      rw [LiftGuard.source_fetch_reference runtime source s atSource]
+      simp [FullBeam.exec, FullMachine.jump, State.advance]
+    have ssaRun : LiftSsaExt.step runtime program t = .next [] t.advance := by
+      rw [LiftSsaExt.step_of_fetch runtime program t atTarget]
+      simp [LiftSsaExt.exec, FullSsa.exec, FullSsa.execPrim, FullSsa.Operand.read, Prim.eval,
+        FullSsa.bindResults, State.advance, State.withRegs, State.atPc]
+    obtain ⟨traceEq, stateEq⟩ := TracedStep.next_deterministic step beamRun
+    rw [traceEq, stateEq]
+    refine ⟨[], t.advance, ObservedSteps.pair_step beamRun ssaRun rfl, .emitted (.single ssaRun),
+      ⟨.inl destination, agreement.saved, agreement.process⟩, ?_⟩
+    exact .cons ssaRun (.nil _)
   | @movePiece src dst value ready events sourceAt sourceRead setup destination =>
     have beamRun : LiftGuard.sourceStep runtime source s =
         .next [] { s.advance.withRegs (s.frame.regs.write dst value) with process := s.process } := by
