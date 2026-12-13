@@ -15,6 +15,7 @@ import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.NarrowApply
 import BeamcProofs.Frontend.LabelsUnique
+import BeamcProofs.Sim.BeamToSsa.LiftTailHop
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
@@ -37,8 +38,6 @@ structure ClosedInputsF0 : Prop where
   projects : ProjectsAll
   /-- G2a (Front C). -/
   entries : EntryAll
-  /-- G7 closure-tail folding (Front C, #1253). -/
-  foldedHop : FoldedHopAll
   /-- G3b `PlacementInsideAll` (Front C). -/
   inside : PlacementInsideAll
   /-- G3b `InBlock` (Front C). -/
@@ -88,6 +87,11 @@ theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core
 /-- `LABELS-UNIQUE-F0` from E1's `check_labels_label_of_unique`. -/
 theorem labelsUniqueF0 : LabelsUniqueF0 :=
   fun _ _ h _ _ _ hi hj => Frontend.check_labels_label_of_unique h hi hj
+
+/-- G7 closure-tail folding from #1253's `folded_resumableHop`. -/
+theorem foldedHopAll : FoldedHopAll :=
+  fun runtime selected source start safe =>
+    LiftTailSource.folded_resumableHop runtime selected source start safe
 
 /-- `LABEL-DEFS-F0` from E1's `check_labels_defs`. -/
 theorem labelDefsF0 : LabelDefsF0 :=
@@ -153,7 +157,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) closed.uniqueIds
   have coverage := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0 inputs closed.consts f0PlacedOrLabel) neverBlocksF0
-  exact liftHop_f0 closed.links closed.representable closed.projects closed.entries closed.foldedHop
+  exact liftHop_f0 closed.links closed.representable closed.projects closed.entries foldedHopAll
     coverage runtime real allowed noApply noFall codeFits atoms
 
 end BeamcProofs.Top.LiftHopGeneric
