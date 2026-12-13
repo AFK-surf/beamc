@@ -21,7 +21,7 @@ open private evalIndependent from BeamcProofs.Spec.FullPrim
 /-- **`send` (opcode 20) with no handler, raising, at a placed pair.** The runtime send raises;
 the source and the target raise the same exception unprotected (`ContinuingSite.raising`). -/
 theorem send_raised_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)

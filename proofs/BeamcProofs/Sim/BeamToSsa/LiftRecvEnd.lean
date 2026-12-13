@@ -49,7 +49,7 @@ open private lowerReceiveJump jumpToLabel from BeamcProofs.Sim.BeamToSsa.LiftRel
 open private terminate_fields from BeamcProofs.Sim.BeamToSsa.LiftLiteral in
 /-- **The `goto` of `loop_rec_end` (24).** At a placed `loop_rec_end`, the linked program has the
 lifter's `goto` one instruction after the target position (the `recvNext` row). -/
-theorem recv_end_goto {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+theorem recv_end_goto {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -155,7 +155,7 @@ open private lowerReceiveJump jumpToLabel from BeamcProofs.Sim.BeamToSsa.LiftRel
 open private terminate_fields from BeamcProofs.Sim.BeamToSsa.LiftLiteral in
 /-- **The target of `wait` (25).** The lifter appends `RecvWait none none` (the fused
 `recvWaitForever` row) and closes the block with `Jump L`. -/
-theorem wait_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+theorem wait_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -274,7 +274,7 @@ stand one piece into a placed `loop_rec_end` (`PendingPieces.recvEnd`). The `got
 production emission (`recv_end_goto`); its landing at the label is the named edge premise
 (`landing`), the single-edge form the edge-placement lemma will discharge. -/
 theorem recv_end_jump_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} {s0 t0 : Frame} (site : FramePlacement core s0 t0)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} {s0 t0 : Frame} (site : FramePlacement core s0 t0)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -338,7 +338,7 @@ open private finish_branch_parts terminate_fields from BeamcProofs.Sim.BeamToSsa
 `recvPeek` row at the target position and the `condBr` on its flag right after it: the lifter's
 `branch_on` closes the row mid-block (`closed_row_final` with the cursor on the fresh
 continuation block). -/
-theorem loop_rec_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlacement core s t)
+theorem loop_rec_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -516,7 +516,7 @@ theorem loop_rec_target {core : ssa.SsaProgram} {s t : Frame} (site : FramePlace
 (`loop_rec_target`); the landing of the taken edge (the continuation block with `dst := msg`, or
 the fail label) is the named single-edge premise `edges`. -/
 theorem loop_rec_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -558,7 +558,7 @@ theorem loop_rec_site {runtime : Runtime World} {source : LiftGuard.SourceProgra
 production emission (`wait_target`); the resume landing at the label is the named single-edge
 premise `landing`. -/
 theorem wait_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)

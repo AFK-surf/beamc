@@ -141,7 +141,7 @@ theorem exc_edge_grows {state after : FnLift} {input : LiftInput} {index : Usize
 
 /-- An instruction with an exception edge at a placement: compaction remaps only its edge, and the
 installed row is fetched at the emission prefix plus the reduction header. -/
-theorem fetch_edge_instruction {core : ssa.SsaProgram} {s t : Frame}
+theorem fetch_edge_instruction {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
@@ -189,7 +189,7 @@ theorem fetch_edge_instruction {core : ssa.SsaProgram} {s t : Frame}
 
 /-- Any instruction at a placement (with or without an edge): compaction remaps only its edge, and the
 installed row is fetched at the emission prefix plus the reduction header. -/
-theorem fetch_placed_instruction {core : ssa.SsaProgram} {s t : Frame}
+theorem fetch_placed_instruction {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
@@ -314,7 +314,7 @@ open private new_block_row from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites in
 /-- **The target of `wait_timeout` (26).** After the operand read (a silent prefix), the linked
 program has the `CheckTimeout` row, the fused `recvWait` row on the same operand, and the `goto`;
 the row is closed mid-block (`closed_row_final`, the cursor on the timeout block). -/
-theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} {s t : State World}
+theorem wait_timeout_target {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
@@ -629,7 +629,7 @@ theorem check_step {runtime : Runtime World} {program : LiftSsaExt.Program} {r :
 `CheckTimeout` row are the silent prefix; then the fused wait (`wait_step_simulate`). The resume
 landing and the timeout block are the named single-edge premises `landing` / `expiry`. -/
 theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -688,7 +688,7 @@ theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourcePr
 prefix) and its `CheckTimeout` row raises the same exception, unprotected or along the exception
 edge to the active handler. -/
 theorem wait_timeout_invalid_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
