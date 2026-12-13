@@ -152,7 +152,7 @@ def X86Reduction32 (code : List Std.U8) (s : X86St) (c : Nat) (taken : Bool) (s'
     Prop :=
   ∃ (first second : List Std.U8) (opcode : BitVec 8) (imm : List (BitVec 8))
       (d0 d1 d2 d3 : BitVec 8),
-    c < 4096 ∧ x86Imm opcode imm = some (BitVec.ofNat 64 c) ∧
+    c < 2 ^ 31 ∧ x86Imm opcode imm = some (BitVec.ofNat 64 c) ∧
     X86BytesAt code s.pc first ∧ decodeX86 (first.map (·.bv)) =
       some ⟨0, true, [opcode], 5, some (.reg 14), imm⟩ ∧
     X86BytesAt code (s.pc + first.length) second ∧ decodeX86 (second.map (·.bv)) =
@@ -166,7 +166,7 @@ shrinks it to when the slow path is within reach (as in the certified F0 image).
 def X86Reduction8 (code : List Std.U8) (s : X86St) (c : Nat) (taken : Bool) (s' : X86St) :
     Prop :=
   ∃ (first second : List Std.U8) (opcode : BitVec 8) (imm : List (BitVec 8)) (d0 : BitVec 8),
-    c < 4096 ∧ x86Imm opcode imm = some (BitVec.ofNat 64 c) ∧
+    c < 2 ^ 31 ∧ x86Imm opcode imm = some (BitVec.ofNat 64 c) ∧
     X86BytesAt code s.pc first ∧ decodeX86 (first.map (·.bv)) =
       some ⟨0, true, [opcode], 5, some (.reg 14), imm⟩ ∧
     X86BytesAt code (s.pc + first.length) second ∧ decodeX86 (second.map (·.bv)) =
@@ -285,7 +285,7 @@ private theorem branch8_keep_reds {n s s' d0}
   | loadIdx32 | movzxIdx8 | movzxIdx16 => cases (congrArg Inst.imm hi)
   | _ => cases (congrArg Inst.w hi)
 
-private theorem debit_reds {s s' : X86St} {c n : Nat} (hsmall : c < 4096)
+private theorem debit_reds {s s' : X86St} {c n : Nat} (hsmall : c < 2 ^ 31)
     (hn : x86CondHolds (x86Debit s c n).flags 14 = some false)
     (keep : s'.r 14 = (x86Debit s c n).r 14) : redsNat (s'.r 14) + c = redsNat (s.r 14) := by
   let a := s.r 14
@@ -313,7 +313,7 @@ private theorem x86_check_debits (code : List Std.U8) (s : X86St) (c : Nat) (s' 
 whichever way the branch goes (the slow-path target in range). The form of a reduction site in the
 certified image; `Top/F0/RedsSitesWitness.lean` instantiates it on every F0 site. -/
 theorem x86Reduction8_of {code : List Std.U8} {s : X86St} {c : Nat} {first second : List Std.U8}
-    {opcode : BitVec 8} {imm : List (BitVec 8)} {d0 : BitVec 8} (hsmall : c < 4096)
+    {opcode : BitVec 8} {imm : List (BitVec 8)} {d0 : BitVec 8} (hsmall : c < 2 ^ 31)
     (hval : x86Imm opcode imm = some (BitVec.ofNat 64 c))
     (hf : X86BytesAt code s.pc first)
     (hd : decodeX86 (first.map (·.bv)) = some ⟨0, true, [opcode], 5, some (.reg 14), imm⟩)
