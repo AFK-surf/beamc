@@ -14,6 +14,9 @@
 #    --check`); `BeamcProofsExtra` globs every proof module, so all of them are built and the full
 #    audit loads them all. Static and full audits
 #    cap explicit heartbeat settings at 3,000,000 for the proof tree or selected modules.
+#    Both also run the Top obligation census (`top_obligations.py`, no build): a PR that changes
+#    `Prog`, a pinned witness file or a registered obligation fails here, in its own R12, not first
+#    at the gate.
 # 3. Post-build: declarations in the loaded project modules may only depend on `propext`, `Classical.choice`,
 #    `Quot.sound` (`Lean.collectAxioms`, the machinery behind `#print axioms`).
 #
@@ -152,6 +155,7 @@ if graph := os.environ.get('AUDIT_IMPORT_GRAPH'):
 sys.exit(1 if bad or orphans else 0)
 PY
 python3 "$HERE/scripts/split-roots.py" --check
+python3 "$HERE/scripts/top_obligations.py" "$HERE/BeamcProofs/Top/Obligations.lean" >/dev/null
 
 [ "$MODE" = static ] && exit 0
 

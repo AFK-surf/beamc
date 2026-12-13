@@ -645,12 +645,16 @@ old words are in memory and separated vacuously. -/
 theorem off0 : OffInMem prog0 s0 ∧ OffSeparated abi0 prog0 s0 :=
   ⟨fun _ _ h => by simp [s0, proc0, prog0] at h, fun _ h => by simp [s0, proc0, prog0] at h⟩
 
+/-- The boot state has no off-heap binaries, so they are in memory and separated vacuously. -/
+theorem bins0 : BinsInMem s0 ∧ BinsSeparated abi0 s0 :=
+  ⟨fun _ _ h => by simp [s0, proc0] at h, fun _ _ h => by simp [s0, proc0] at h⟩
+
 /-- **A boot state** of `module_info/0` with no arguments: `MachEv.Init` and the boot facts. -/
 theorem init0 :
     Init Arch.x86 abi0 prog0 0 s0 ∧ BootOk Arch.x86 abi0 prog0 s0 fc0 process0 [] ∧
       cert0.funcs s0.func = some fc0 := by
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, by decide, by decide, by decide, by decide,
-    ?_, ?_, sep0, off0⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
+    ?_, ?_, sep0, off0.1, off0.2, bins0.1, bins0.2⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
     List.Forall₂.nil⟩, rfl⟩
   · show mem0.read64 sp0 = 7
     exact read_ra
