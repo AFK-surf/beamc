@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.MachToIsa.X86FirstHop
 import BeamcProofs.Sim.MachToIsa.X86CallEmit
 import BeamcProofs.Sim.MachEvXEntry
+import BeamcProofs.Sim.MachEvFrameChain
 
 /-!
 # The runtime at a thunk entry (`NativeModel.ThunkReturn`, x86-64)
@@ -20,6 +21,20 @@ fail-stop scope). What the runtime does once compiled code has called into it is
   process ends (then `MachEv` ends there with the same final), or the instance fail-stops.
 
 It is a trusted model clause (`META-RT`), next to `BootsAtExports` and `InternedAtomsAgree`.
+
+**Only at states whose frames are the native stack** (`FrameChain` / `CurLink`, R10): beamrt's
+collector does not read `MachEv`'s `frames`; it walks memory (`gc.rs` `next_frame`): from the
+return address the call pushed, look up the row, skip `frame_size` and the slot, read the next
+return address, until an address without a row (`entryRet`, outside the text). For a state whose
+`frames` disagree with memory (a return address planted above the current frame), the walk visits
+a slot `machRoots` does not name and `RowSat`'s stack clause fails, so the clause would be
+unsatisfiable for every object with a collecting call (B, 12-13 09:50). With `FrameChain`, the walk
+visits exactly the frames: the first row is the call op's (`retAddr ms1.func (pc + 1)`, frame size
+`frameSize ms1.func` by `ProgOfImage.frameSize`, `CurLink` gives the next entry SP), then each
+`fr.sp` holds `retAddr fr.func fr.retOp`, whose row is `fr.func`'s, one `frameSize + 8` up, and the
+last slot holds `entryRet`, where it stops. So the roots it moves are `machRoots`' and
+beamrt meets the clause as stated. `FrameChain` holds at every runtime call a certified run
+reaches (P1, `narrow_frameChain`).
 -/
 
 namespace BeamcProofs.Top
@@ -75,7 +90,9 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X8
   ∀ (c : Callee) off, RelocAtX86 relocs off (sym c) →
     ∀ (t : X86St) (ms1 : State W), t.pc = externPc off →
       ms1.outcome = .running → tbl.calleeAt prog ms1.func ms1.m.pc = some c →
-      CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms1 → X86RtEnter prog (scratch c) ms1 t →
+      CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms1 →
+      (∃ entrySp, FrameChain Arch.x86 prog entrySp ms1 ∧ CurLink Arch.x86 prog entrySp ms1) →
+      X86RtEnter prog (scratch c) ms1 t →
       (∀ out v, X86Edge code relocs abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
         X86RtReturn mabi prog runtime tbl c ms1 out v) ∧
       (∀ value, ¬ abi.returnAt t value) ∧
@@ -103,6 +120,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hc : tbl.calleeAt prog ms.func ms.m.pc = some c)
     (csok : CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms)
+    (chain : ∃ entrySp, FrameChain Arch.x86 prog entrySp ms ∧ CurLink Arch.x86 prog entrySp ms)
     (run : QuietN (x86LTSR code relocs) abi reds costs n x u)
     (hrel : RelocAtX86 relocs off (sym c)) (atThunk : u.pc = externPc off)
     (enter : X86RtEnter prog (scratch c) ms u)
@@ -117,7 +135,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
         ⟨x, ms.proc.world⟩ u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   refine ⟨n, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
-  obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok enter
+  obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok chain enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
   · obtain ⟨tr, s', rs, erased, hvw, hret⟩ := returns out v stepped
     have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms tr s' :=
