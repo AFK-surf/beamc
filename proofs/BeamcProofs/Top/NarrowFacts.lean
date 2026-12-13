@@ -302,6 +302,17 @@ theorem noErlang_of_narrow (real : RealLift core)
   apply notErlang
   rw [atomText, same]
 
+/-- **`noOverrideExport`** from the narrow check of any program (no `RealLift` needed): no export of
+a module of `prog` is a closed-world override name. -/
+theorem noOverrideExport_of_check {prog : beam.BeamProgram}
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ m ∈ prog.modules.val, ∀ e ∈ m.exports.val, ∀ (mn fn : String) (s1 s3 : Str),
+      m.atoms.val[0]? = some mn → m.atoms.val[e.fun_atom.val]? = some fn →
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
+      alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
+      BeamcCore.Lift.abi_names.is_closed_world_override s1 s3 e.arity = ok false :=
+  fun m mem => ((check_narrow_ok narrow).2.2.2 m mem).2.2
+
 /-- **`noOverrideExport`** from the narrow check (E1, C3 12-13; shape agreed with G4-try): no export
 of a module of `real.beam` is a closed-world override name. -/
 theorem noOverrideExport_of_narrow (real : RealLift core)
@@ -311,6 +322,6 @@ theorem noOverrideExport_of_narrow (real : RealLift core)
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref mn = ok s1 →
       alloc.string.String.Insts.CoreOpsDerefDerefStr.deref fn = ok s3 →
       BeamcCore.Lift.abi_names.is_closed_world_override s1 s3 e.arity = ok false :=
-  fun m mem => ((check_narrow_ok narrow).2.2.2 m mem).2.2
+  noOverrideExport_of_check narrow
 
 end BeamcProofs.Top.NarrowFacts

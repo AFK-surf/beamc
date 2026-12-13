@@ -351,7 +351,7 @@ theorem coreIdsUnique : CoreIdsUnique := by
   obtain ⟨_, _, _, compiled, _, _⟩ := run
   exact LiftFunctionCount.lift_program_ids_nodup compiled.lifted
 
-/-- **Named hypothesis (C2, `EXPORTS-VISIBLE`; counterpart of BOOT-EXPORT's `exportsNotBuiltin`).**
+/-- **`EXPORTS-VISIBLE` (C2; proved below, `sourceExportsVisible`; counterpart of BOOT-EXPORT's `exportsNotBuiltin_narrow`).**
 A name the source program of a certified run exports as one of its functions is kept by the
 lifter's `visible_exports`: no core row with that module, function and arity is shadowed by the
 compiler's BIF-first predicate. Derivation fixed: the source tables resolve a builtin before the
@@ -369,6 +369,80 @@ def SourceExportsVisible : Prop :=
       ∀ m n a spc, source.tables.exports m n a = .function spc →
         ∀ q : LiftVisibleExports.Row, q.1.val = m → q.2.1.val = n → q.2.2.1.val = a →
           ¬ LiftVisibleExports.Shadowed (alloc.vec.Vec.deref st.core.atom_table) q
+
+/-- A source export of the projected program names an export of a prepared module whose module
+atom is the key, and the name is not a builtin of the linkage (the projection resolves builtins
+first). -/
+theorem source_export_not_builtin {link : Frontend.Linkage}
+    {plan : BeamcCore.Lift.ssa.program.LiftPlan} {literals : Nat → List (Option FullVal)}
+    {raw : LiftGuard.SourceProgram} {names : LiftSourceNames.ModuleNames}
+    (projects : LiftSourceNames.projectModules link plan literals = some (raw, names))
+    {m n a spc : Nat} (exported : raw.tables.exports m n a = .function spc) :
+    link.builtin m n a = false ∧
+    ∃ (k : Nat) (mod : beamc_core.beam.BeamModule) (mc : BeamcCore.Opt.ssa.program.ModCtx),
+      plan.prog.modules.val[k]? = some mod ∧ plan.ctx.mods.val[k]? = some mc ∧
+      mc.mod_atom.val = m ∧ Frontend.atomId link mod 0 = some m := by
+  have internal : ∃ i < plan.prog.modules.val.length, ∃ source table,
+      LiftSourceNames.preparedModule link plan literals i = some (m, source, table) := by
+    refine Classical.byContradiction fun outside => ?_
+    have external : ∀ i < plan.prog.modules.val.length, ∀ source table,
+        LiftSourceNames.preparedModule link plan literals i ≠ some (m, source, table) := by
+      intro i inside source table found
+      exact outside ⟨i, inside, source, table, found⟩
+    rw [LiftSourceNames.project_external_export projects external] at exported
+    split at exported <;> cases exported
+  obtain ⟨k, _, src, table, prep⟩ := internal
+  unfold LiftSourceNames.preparedModule at prep
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at prep
+  obtain ⟨mod, modAt, mc, mcAt, atom, named, prep⟩ := prep
+  split at prep
+  · cases prep
+  rename_i sameAtom
+  simp only [ne_eq, Decidable.not_not] at sameAtom
+  simp only [Option.bind_eq_some_iff] at prep
+  obtain ⟨src', srcProjected, prep⟩ := prep
+  split at prep
+  · rename_i nodup
+    simp only [Option.some.injEq, Prod.mk.injEq] at prep
+    obtain ⟨atomEq, rfl, -⟩ := prep
+    subst atomEq
+    rw [sameAtom] at named
+    obtain ⟨-, rawExports, -, -⟩ := LiftSourceNames.project_module_at projects modAt mcAt named
+      srcProjected nodup.1 nodup.2
+    rw [sameAtom, rawExports] at exported
+    refine ⟨?_, k, mod, mc, modAt, mcAt, sameAtom.symm, by rw [sameAtom]; exact named⟩
+    rw [sameAtom]
+    exact LiftGuard.projectSource_function_not_builtin srcProjected exported
+  · cases prep
+
+/-- **`EXPORTS-VISIBLE`** on the certified build. -/
+theorem sourceExportsVisible : SourceExportsVisible := by
+  intro prod raw target witness st img link run linkNames bifTable source sourceOf m n a spc
+    exported q hm hn ha shadowed
+  obtain ⟨eR, extra, e1, compiled, -, -⟩ := run
+  obtain ⟨plan, rawMods, names, prepares, projects, rfl⟩ := sourceOf
+  rw [LiftSourceNames.canonical_exports] at exported
+  obtain ⟨notBuiltin, k, mod, mc, modAt, -, mcAtom, named⟩ :=
+    source_export_not_builtin projects exported
+  have planProg : plan.prog = st.beam := by
+    obtain ⟨plan', prepared, planProg, _⟩ := LiftProgram.lift_program_tables compiled.lifted
+    rw [prepares] at prepared
+    have e := Result.ok_injective prepared
+    injection e with e
+    subst e
+    exact planProg
+  rw [planProg] at modAt
+  by_cases app : LiftVisibleExports.ApplyName (alloc.vec.Vec.deref st.core.atom_table) q
+  · obtain ⟨erlang, -, -⟩ := app
+    obtain ⟨text, localAtom, globalAtom⟩ := Frontend.atomId_resolves named
+    rw [linkNames, ← hm] at globalAtom
+    simp only [BeamcProofs.Ssa.deref_val] at erlang
+    rw [globalAtom, Option.some.injEq] at erlang
+    subst erlang
+    exact Narrow.CompileSpec.noErlangModule compiled mod (List.mem_of_getElem? modAt) localAtom
+  · have builtin := bifTable q shadowed app
+    rw [hm, hn, ha, notBuiltin] at builtin
+    cases builtin
 
 /-- Every export row of the selected machine program has an entry in the image's export table,
 keyed by the core atom ids the row carries (`machExportsImaged`; counterpart of BOOT-EXPORT's
@@ -390,23 +464,28 @@ theorem machExportsImaged : MachExportsImaged := by
 /-- **Narrow BOOT-ENTRY.** Every export of the source program of a certified run has an entry in
 the loaded object's export table: the `exportsEntered` field of `OpenObligations`
 (`Top/Obligations.lean`), on the certified build. -/
-theorem exportsEntered_narrow (visible : SourceExportsVisible) :
+theorem exportsEntered_narrow :
     ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
       (link : Frontend.Linkage),
       CertifiedRun prod raw target witness st img →
       DriverAgrees obj img →
       link.names = st.core.atom_table.val →
-      LiftVisibleExports.OtpBifTable link (alloc.vec.Vec.deref st.core.atom_table) →
+      -- the runtime's builtins are exactly the BIF-first table (the headline's `LoadsImage.bifTable`)
+      LiftVisibleExports.BifFirstExactN link link.names →
       ∀ source, SourceProgramOf link st.beam source →
         ∀ call (process : Process World) (start : State World), SourceBoot source call process start →
           ∃ entry, obj.entries call.modAtom call.funAtom call.args.length = some entry := by
-  intro World prod raw target witness st img obj link run agrees linkNames bifTable source sourceOf call
+  intro World prod raw target witness st img obj link run agrees linkNames exactTable source sourceOf call
     process start booted
+  have bifTable : LiftVisibleExports.OtpBifTable link (alloc.vec.Vec.deref st.core.atom_table) := by
+    apply LiftVisibleExports.otpBifTable_of_n
+    rw [BeamcProofs.Ssa.deref_val, ← linkNames]
+    exact LiftVisibleExports.otpBifTableN_of_exact exactTable
   have run' := run
   obtain ⟨eR, extra, e1, compiled, extraRun, finished⟩ := run'
   obtain ⟨spc, exported, -⟩ := booted
-  have shown := visible prod raw target witness st img link run linkNames bifTable source sourceOf _ _ _ _
+  have shown := sourceExportsVisible prod raw target witness st img link run linkNames bifTable source sourceOf _ _ _ _
     exported
   obtain ⟨plan, rawMods, names, prepares, projects, rfl⟩ := sourceOf
   rw [LiftSourceNames.canonical_exports] at exported
@@ -419,24 +498,7 @@ theorem exportsEntered_narrow (visible : SourceExportsVisible) :
     subst e
     exact planProg
   rw [planProg] at mBAt
-  have decoded : ∀ m ∈ st.beam.modules.val, ∃ bytes d,
-      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d := by
-    intro m member
-    rw [compiled.program] at member
-    have related : ∀ {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule},
-        List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
-          m = stripReflection decoded) rs ms →
-        ∀ m ∈ ms, ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d := by
-      intro rs ms h
-      induction h with
-      | nil => simp
-      | cons head _ ih =>
-        intro m inside
-        rcases List.mem_cons.mp inside with rfl | later
-        · obtain ⟨d, ok, rfl⟩ := head
-          exact ⟨_, d, ok, rfl⟩
-        · exact ih m later
-    exact related compiled.decoded m member
+  have decoded := decoded_of_compiled compiled
   obtain ⟨row, member, hm, hn, ha⟩ := export_core_row labelsUniqueF0 compiled.lifted prepares decoded projects linkNames
     (coreIdsUnique prod raw target witness st img run) mBAt mcAt eMem named
     (fun q h1 h2 h3 => shown q (h1.trans mcAtom) h2 (h3.trans arity))
