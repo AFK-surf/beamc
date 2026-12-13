@@ -81,6 +81,14 @@ theorem certified_certifiedMode : certified certifiedMode = true := by
     BeamcCore.Orch.build_mode.CERTIFIED BeamcCore.Orch.build_mode.OPT_VERIFY
   first | decide | rfl
 
+/-- The certified build mode passes `lower_rt`'s certified test (`mode & build_mode::CERTIFIED != 0`
+in `lower_program_mode`). -/
+theorem certifiedMode_lowerRt :
+    certifiedMode &&& BeamcCore.LowerRt.build_mode.CERTIFIED ≠ 0#u64 := by
+  unfold certifiedMode BeamcCore.Orch.build_mode.CERTIFIED_BUILD BeamcCore.Orch.build_mode.CERTIFIED
+    BeamcCore.Orch.build_mode.OPT_VERIFY BeamcCore.LowerRt.build_mode.CERTIFIED
+  decide
+
 /-- `compile_program_with` in build mode `mode` reached `finish` with these stages: every
 stage is the extracted function the Rust orchestration calls, applied to the previous stage's
 `Ok` result (`compile_program_with`, `crates/beamc-core/src/lib.rs`).
