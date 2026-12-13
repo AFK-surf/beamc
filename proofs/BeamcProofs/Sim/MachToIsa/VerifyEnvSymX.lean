@@ -255,10 +255,10 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   have vq := uadd_val hq
   cases sym with
   | Literal n =>
-    dsimp only at h; rw [if_pos rfl] at h
+    simp only [bind_ok, ↓reduceIte] at h
     obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | XRet =>
-    dsimp only at h; rw [if_pos rfl] at h
+    simp only [bind_ok, ↓reduceIte] at h
     obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   | XEntry g =>
     simp only [bind_ok, lift] at h
@@ -341,7 +341,8 @@ theorem verify_encoded_layout_leaX {prog : mach.PhysMachProgram} {out : encode.C
     · obtain ⟨k, rfl⟩ : ∃ k, q' = k + 3 := ⟨q' - 3, by omega⟩
       have hk4 : k < 4 := by omega
       rw [List.getElem?_drop, show pc.val + (k + 3) = q.val + k by omega,
-        show out.text.val[q.val + k]? = _ from hbytes k hk4]
+        show out.text.val[q.val + k]? = (le32 dd.bv)[k]? by
+          simpa [alloc.vec.Vec.deref] using hbytes k hk4]
       simp only [leaRipBytes]
       rw [List.getElem?_append_right (by simp)]
       simp
