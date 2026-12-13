@@ -5,8 +5,8 @@
   frame;
 * 66: on x86-64 (`lr` none) every op's registers are in the classes the per-op emitter encodes:
   `EncodedX86` (`Sim/MachToIsa/X86EmitOp.lean`) on the data ops, a GPR for `LeaSym` and
-  `PrimDesc` (`EncodedPatchedX86`); on AArch64 `EncodedA64` and `A64Reg` for `LeaSym` and
-  `PrimDesc` (`EncodedPatchedA64`).
+  `PrimDesc` (`EncodedPatchedX86`) and for `CallInd` / `TailJmpInd`'s register (`F.regLt`);
+  on AArch64 `EncodedA64` and `A64Reg` for `LeaSym` and `PrimDesc` (`EncodedPatchedA64`).
 -/
 import BeamcProofs.Sim.F0.CertLocal
 import BeamcProofs.Sim.MachToIsa.X86EmitOp
@@ -86,6 +86,8 @@ def opClassB : mach.MachOp → Bool
   | .FloatCmp a b => xmmB a.val && xmmB b.val
   | .LeaSym d _ => gpr16B d.val
   | .PrimDesc d _ => gpr16B d.val
+  | .CallInd r _ => gpr16B r.val
+  | .TailJmpInd r => gpr16B r.val
   | _ => true
 
 /-! ### AArch64 (`EncodedA64`) -/
@@ -154,6 +156,12 @@ theorem primDesc_of_opClass {d : Std.U8} {l : Std.U32} (h : opClassB (.PrimDesc 
 theorem leaSym_of_opClass {d : Std.U8} {sym : mach.SymRef} (h : opClassB (.LeaSym d sym) = true) :
     d.val < 16 := by
   simpa [opClassB, gpr16B] using h
+
+/-- `CallInd`'s and `TailJmpInd`'s register on x86-64 (`F.regLt`): a GPR the 4-bit encoding
+reaches. -/
+theorem indReg_of_opClass {op : mach.MachOp} {r : Std.U8} (h : opClassB op = true)
+    (hop : (∃ n, op = .CallInd r n) ∨ op = .TailJmpInd r) : r.val < 16 := by
+  rcases hop with ⟨n, rfl⟩ | rfl <;> simpa [opClassB, gpr16B] using h
 
 theorem registerClassB_at {fx : Fx} (h : registerClassB fx = true) (hx : fx.arch.lr = none)
     {k : Nat} {op : mach.MachOp} (hk : fx.ops[k]? = some op) : opClassB op = true := by

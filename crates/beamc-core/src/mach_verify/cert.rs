@@ -22,7 +22,7 @@ use crate::abi::{
 };
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
-use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, A64_CSR, X86_CSR};
+use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_CSR, X86_CSR};
 use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::Target;
 
@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 66 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 69 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -145,6 +145,9 @@ pub fn why_text(why: u16) -> &'static str {
         64 => "parameters",
         65 => "csr mask",
         66 => "register class",
+        67 => "entry params",
+        68 => "export arity",
+        69 => "literal address",
         _ => "unknown",
     }
 }
@@ -586,6 +589,49 @@ fn ty_of(f: &SsaFunction, id: ValId) -> Option<ValType> {
     } else {
         None
     }
+}
+
+/// Every parameter of the entry block is a `Term` (reason 67); `f` has a block.
+fn entry_params_term(f: &SsaFunction) -> bool {
+    let entry = &f.blocks[0].params;
+    let mut ok = true;
+    let mut j = 0;
+    while ok && j < entry.len() {
+        if !matches!(ty_of(f, entry[j]), Some(ValType::Term)) {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+/// Every export `(m, f, a, fid)` of `prog` with `fid` this function's id has `a` its entry block's
+/// parameter count (reason 68); `f` has a block.
+fn export_arities_ok(prog: &LowProgram, f: &SsaFunction) -> bool {
+    let n = f.blocks[0].params.len();
+    let mut ok = true;
+    let mut e = 0;
+    while ok && e < prog.exports.len() {
+        let (_, _, a, fid) = prog.exports[e];
+        if fid.0 == f.id.0 && a as usize != n {
+            ok = false;
+        }
+        e += 1;
+    }
+    ok
+}
+
+/// No op of `mf` is `LeaSym _ (Literal _)` (reason 69).
+fn no_literal_lea(mf: &PhysMachFunction) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while ok && k < mf.ops.len() {
+        if matches!(mf.ops[k], MachOp::LeaSym { sym: SymRef::Literal(_), .. }) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
 }
 
 fn contains_val(vs: &[ValId], v: u32) -> bool {
@@ -1596,6 +1642,20 @@ pub fn check_func_cert(
     if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
         return Err(CertReject { why: 64, row: 0 });
     }
+    // The boot enters with tagged terms in the argument registers: every entry parameter is a
+    // `Term` (`MachBoot`'s lanes).
+    if !entry_params_term(f) {
+        return Err(CertReject { why: 67, row: 0 });
+    }
+    // Every export naming this function calls it with its entry block's arity (ENTRY-LINK).
+    if !export_arities_ok(prog, f) {
+        return Err(CertReject { why: 68, row: 0 });
+    }
+    // The certified build takes no literal-pool address (`LeaSym _ (Literal _)`): the image's
+    // data relocations for it are not modelled yet (ISA-DATA-RELOC).
+    if !no_literal_lea(mf) {
+        return Err(CertReject { why: 69, row: 0 });
+    }
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
     let mut n = 0u32;
@@ -1748,6 +1808,8 @@ fn op_class_ok(op: &MachOp) -> bool {
         MachOp::FloatCmp { a, b } => xmm(*a) && xmm(*b),
         MachOp::LeaSym { dst, .. } => gpr16(*dst),
         MachOp::PrimDesc { dst, .. } => gpr16(*dst),
+        MachOp::CallInd { reg, .. } => gpr16(*reg),
+        MachOp::TailJmpInd { reg } => gpr16(*reg),
         _ => true,
     }
 }
