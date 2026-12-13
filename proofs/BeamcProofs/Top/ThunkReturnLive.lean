@@ -719,7 +719,7 @@ runs: the native return is a `RowSat` successor of the call under `ApplyMfaPacke
 theorem thunkReturn_live :
     General.ThunkReturnAllX86 (obj := objF0) modelLive bootRetBV noLiterals := by
   intro prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi _guard _inmem chain enter
-  exact live_thunk prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi chain enter
+  exact live_thunk prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi (fun h => ⟨(chain h).1, (chain h).2.1⟩) enter
 
 /-- The packed MFA of `erlang:get_module_info/1` (`m | f << 16 | arity << 32`, atoms 25 and 34). -/
 def gmiKey : BitVec 64 := BitVec.ofNat 64 (25 + 34 * 65536 + 4294967296)
