@@ -114,6 +114,15 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   /-- The selected program's atom table is the lifted program's, name by name (the orchestration
   checks it, fail closed, before `finish_checked`). -/
   atoms : st.mach.atom_table.val = st.core.atom_table.val
+  /-- The fragment check (`beam::check_fragment`, before lifting): in the certified build every
+  module passed `validate::check_fragment` (`Frontend.FragmentCheck`); otherwise it checks
+  nothing. -/
+  fragment : beamc_core.beam.check_fragment (alloc.vec.Vec.deref st.beam.modules) (certified mode) =
+    ok (.Ok ())
+  /-- The narrow certified build's checks (`ssa::program::check_narrow`, after lifting): in the
+  certified build every instruction is in the allowlist and the lifted program has no fallback
+  `apply` and no caught `send`; otherwise it checks nothing. -/
+  narrow : BeamcCore.Lift.ssa.program.check_narrow st.beam st.core (certified mode) = ok (.Ok ())
 
 /-- **`DECODE-LIT`**: the extracted ETF decoder accepts the `LitT` table of every module
 `compile_program` lifts, since `decode_module` validated each of them with the same decoder

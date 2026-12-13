@@ -66,8 +66,11 @@ and its atom names are unique, which neither the decoder nor OTP requires (a rep
 harmless; the reference front end is to stop requiring it) (`SCOPE-FRAGMENT`); and (4)
 `model.link` is the compiler's atom table, an explicit premise (`LinkAgrees`). Condition (3),
 and condition (1) for the opcode groups `Top/Fragment.lean`
-lists, are the explicit premise `InFragmentAll` (one field per `SCOPE-FRAGMENT` row); an opcode in
-no listed group stays under `DECODE-PROJ`.
+lists, are `Fragment.InFragment`. The certified build decides part of it itself and fails closed
+outside (`CompileSpec.inFragment_decided`, `Top/FragmentDecide.lean`: `F1`, `F2`, `F6`, `S1`,
+`U2`–`U5` and the handler heads); the rest is the explicit premise `InFragmentAll`
+(`InFragmentRest`, one field per remaining `SCOPE-FRAGMENT` row); an opcode in no listed group
+stays under `DECODE-PROJ`.
 
 * **Compiler**: the hypothesis is that the production driver turned the raw module bytes into the
   loaded image `obj` (`Production.driver … = some obj`). The driver compiles the modules in its
@@ -183,6 +186,7 @@ import BeamcProofs.Top.Boot
 import BeamcProofs.Sim.MachToIsa.BootEntered
 import BeamcProofs.Sim.MachToIsa.AbiReal
 import BeamcProofs.Top.MarksRuntime
+import BeamcProofs.Top.FragmentDecide
 
 namespace BeamcProofs.Top
 
@@ -240,9 +244,9 @@ unique. An explicit premise: outside the fragment the source program does not ex
 statement would be vacuous; `SCOPE-FRAGMENT` counts what remains to widen it to all of OTP 29. -/
 def InFragmentAll (link : Frontend.Linkage) (raw : List (Slice Std.U8)) (target : Target)
     (witness : witness.ProgramWitness) : Prop :=
-  ∀ mode extra st, CompileSpec mode raw target witness extra st → ∀ i m,
+  ∀ extra st, CompileSpec certifiedMode raw target witness extra st → ∀ i m,
     st.beam.modules.val[i]? = some m →
-    Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)
+    InFragmentRest link m (moduleLiterals link st.beam.modules.val i)
 
 /-- One compilation: the extracted stages `st`, the image `img` encoded from them and the loaded
 driver output `obj` that agrees with it. -/
@@ -292,6 +296,9 @@ theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsB
   obtain ⟨img, compiledImg, agrees⟩ := obligations.driver ran
   obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
     Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) target witness img compiledImg
+  have open_ := obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees
+  have inFragment := spec.inFragment_of_rest (linked _ _ st spec) open_.literalsTotal
+    (fragment _ st spec)
   obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
     (fragment _ _ st spec) interned (linked _ _ st spec)
     (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees (linked _ _ st spec))

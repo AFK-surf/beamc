@@ -12,7 +12,7 @@ public import BeamcCore.Attach.Funs
 
 open Aeneas Aeneas.Std Result
 
-/-! The seven stage calls of `compile_program_with`, extracted `--opaque` in the `orch` slice,
+/-! The eight stage calls of `compile_program_with`, extracted `--opaque` in the `orch` slice,
 are the stage slices' translations of the same Rust functions. Hand-written, axiom-free. -/
 
 namespace BeamcCore.Orch
@@ -26,6 +26,15 @@ def beam.decode_module (raw : Slice Std.U8) :
   | .Ok m => ok (.Ok m)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
+/-- `beam::check_fragment` (Beam slice), the certified build's fragment check; `CompileError`
+converted as for `decode_module`. -/
+def beam.check_fragment (modules : Slice beamc_core.beam.BeamModule) (certified : Bool) :
+    Result (core.result.Result Unit BeamcCore.Opt.CompileError) := do
+  let r ← beamc_core.beam.check_fragment modules certified
+  match r with
+  | .Ok u => ok (.Ok u)
+  | .Err e => ok (.Err { stage := e.stage, message := e.message })
+
 /-- `beam::take_reflection_chunks` (Reflect slice; `Top.take_reflection_chunks_strip`). -/
 def beam.take_reflection_chunks := BeamcCore.Reflect.beam.take_reflection_chunks
 
@@ -36,6 +45,16 @@ def ssa.program.lift_program (prog : BeamcCore.Lift.beam.BeamProgram) :
   let r ← BeamcCore.Lift.ssa.program.lift_program prog
   match r with
   | .Ok p => ok (.Ok p)
+  | .Err e => ok (.Err { stage := e.stage, message := e.message })
+
+/-- `ssa::program::check_narrow` (Lift slice), the narrow certified build's checks after lifting;
+`CompileError` converted as for `lift_program`. -/
+def ssa.program.check_narrow (prog : BeamcCore.Lift.beam.BeamProgram)
+    (lifted : BeamcCore.Opt.ssa.SsaProgram) (certified : Bool) :
+    Result (core.result.Result Unit BeamcCore.Opt.CompileError) := do
+  let r ← BeamcCore.Lift.ssa.program.check_narrow prog lifted certified
+  match r with
+  | .Ok u => ok (.Ok u)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
 /-- `opt::wf::check_program` (Opt stages): the read-only IR contract check, the one optimizer
