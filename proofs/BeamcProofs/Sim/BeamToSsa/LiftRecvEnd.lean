@@ -1,3 +1,4 @@
+import BeamcProofs.Sim.BeamToSsa.LiftStartParams
 import BeamcProofs.Sim.BeamToSsa.LiftRecvSites
 import BeamcProofs.Sim.BeamToSsa.LiftLinkedSites
 import BeamcProofs.Sim.BeamToSsa.LiftClosedRows
@@ -348,7 +349,7 @@ theorem loop_rec_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftM
     {skip : Usize} {after : FnLift}
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
-    (typesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
+    (valuesFit : after.val_types.val.length < 2 ^ 32)
     (types : ∀ (id : ssa.ValId) (ty : ssa.ValType), after.val_types.val[id.val]? = some ty →
       site.fn.val_types.val[id.val]? = some ty) :
     ∃ message flag yes no, program.fetch t.point = some (.recvPeek message flag) ∧
@@ -370,10 +371,8 @@ theorem loop_rec_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftM
   obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective body)
   obtain ⟨writtenBlocks, writtenCur, writtenTypes⟩ := write_keeps_rows writeRun
   -- the two fresh values and the appended peek row
-  obtain ⟨r1Shape, r1Types, msgVal⟩ := BeamcProofs.Top.LiftReadPrefix.new_val_shape a1 (by omega)
-  obtain ⟨r2Shape, r2Types, flagVal⟩ := BeamcProofs.Top.LiftReadPrefix.new_val_shape a2 (by
-    rw [r1Types, List.length_append, List.length_singleton]
-    exact typesFit)
+  obtain ⟨r1Shape, r1Size, -⟩ := LiftStartParams.new_val_shape a1
+  obtain ⟨r2Shape, r2Size, -⟩ := LiftStartParams.new_val_shape a2
   obtain ⟨emittedShape, emittedBlocks⟩ := LiftLiteral.emit_fields emitRun
   have r2Cur : r2.cur = site.state.cur := by rw [r2Shape, r1Shape]
   have r2Blocks : r2.blocks = site.state.blocks := by rw [r2Shape, r1Shape]
@@ -476,6 +475,15 @@ theorem loop_rec_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftM
     (LiftSsaExt.module_function_at_of_callee unique site.linked) fits peekAt rfl
   have closedTypes : closed.val_types = added.val_types := by rw [closedShape]
   have addedTypes : added.val_types = emitted.val_types := by rw [addedShape]
+  -- the two fresh names: the counts fit, since the final count does
+  have typesFit : site.state.val_types.val.length + 1 < 2 ^ 32 := by
+    have same : written.val_types.val.length = r2.val_types.val.length := by
+      rw [writtenTypes]
+      show closed.val_types.val.length = _
+      rw [closedTypes, addedTypes, emittedTypes]
+    omega
+  obtain ⟨-, r1Types, msgVal⟩ := BeamcProofs.Top.LiftReadPrefix.new_val_shape a1 (by omega)
+  obtain ⟨-, r2Types, flagVal⟩ := BeamcProofs.Top.LiftReadPrefix.new_val_shape a2 (by omega)
   have afterTypes : written.val_types.val = site.state.val_types.val ++ [.Term] ++ [.Bool] := by
     rw [writtenTypes]
     show closed.val_types.val = _
@@ -526,7 +534,7 @@ theorem loop_rec_site {runtime : Runtime World} {source : LiftGuard.SourceProgra
     {skip : Usize} {after : FnLift}
     (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
     {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
-    (typesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
+    (valuesFit : after.val_types.val.length < 2 ^ 32)
     (types : ∀ (id : ssa.ValId) (ty : ssa.ValType), after.val_types.val[id.val]? = some ty →
       site.fn.val_types.val[id.val]? = some ty)
     {dst fail : Nat}
@@ -545,7 +553,7 @@ theorem loop_rec_site {runtime : Runtime World} {source : LiftGuard.SourceProgra
  :
     LocalStepSite runtime source program s t site := by
   obtain ⟨message, flag, yes, no, peekAt, branchAt⟩ :=
-    loop_rec_target site projected unique fits bytecode opcode dispatch stopAt within typesFit types
+    loop_rec_target site projected unique fits bytecode opcode dispatch stopAt within valuesFit types
   have branchAt' : program.fetch t.advance.frame.point =
       some (.reference (.control (.condBr (.param (flag + 1)) yes no))) := branchAt
   obtain ⟨values, landing, count, arguments, path, destination⟩ := edges message flag yes no peekAt branchAt'
