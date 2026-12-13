@@ -6,7 +6,7 @@ import BeamcProofs.Top.NativeFrameDepth
 import BeamcProofs.Sim.MachToIsa.VerifyRedsSites
 
 /-!
-# `X86Owed.leaSym` at `instX86` (B3, for K2)
+# `nativeMachEv_x86`'s `leaSym` input at `instX86` (B3, for K2)
 
 At a certified x86-64 run, with the reduction-site table `siteCost reds` as the costs, a
 `LeaSym d x` op at the running state runs as one lane to its step's exit (Front B's
@@ -29,7 +29,7 @@ open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcCore.Mach BeamcCore.Verify Beam
 open BeamcProofs.Sim.VerifyRedsSites (siteCost)
 open BeamcProofs.Top.OpFactsX86Cert (opAt_mach)
 
-/-- **`X86Owed.leaSym` at `instX86`** (x86-64, certified build). The strict-check facts (`hreg` ..
+/-- **`nativeMachEv_x86`'s `leaSym` input at `instX86`** (x86-64, certified build). The strict-check facts (`hreg` ..
 `hfr`, `hlea`, `hnolit`), the code's quietness, the reds backend's `pc`, `PINNED-SAFE` and
 `FRAME-DEPTH` are the statement's own; `zone` is LV's `leaSymXZone`. -/
 theorem leaSym_instX86 {World : Type} {st : Stages} {img : Image} {out : encode.CompiledProgram}

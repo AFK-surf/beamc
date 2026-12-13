@@ -438,7 +438,7 @@ theorem sitePlain_of_certified {mp : mach.PhysMachProgram} {out : encode.Compile
       · have := hmono _ _ hf' 0 j' (by omega) (by omega); omega
       · have := hmono _ _ hf' (j' + 1) _ (by omega) (le_refl _); omega
 
-/-- **`sitePlain` at `instX86`**: K2's `X86Owed.sitePlain` shape. -/
+/-- **`sitePlain` at `instX86`**: K2's `nativeMachEv_x86`'s `sitePlain` input shape. -/
 theorem sitePlain_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)}

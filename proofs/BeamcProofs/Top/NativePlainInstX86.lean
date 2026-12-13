@@ -2,7 +2,7 @@ import BeamcProofs.Top.NativePlainX86
 import BeamcProofs.Top.NativeLeaSymXZoneX86
 
 /-!
-# `X86Owed.plain` at the certified run (LV)
+# `nativeMachEv_x86`'s `plain` input at the certified run (LV)
 
 `plain_of_layout` (`Top/NativePlainX86.lean`) with its two named inputs discharged:
 
@@ -15,7 +15,7 @@ import BeamcProofs.Top.NativeLeaSymXZoneX86
   #1438's `funcs_disjoint_of_layout`), as in B3's `leaSymXZone_of_certified`.
 
 A `MachStep`'s op is a `PlainOp`, a `PrimDesc`, a `Jmp`, a `Jcc`, a `Label` or a `LeaSym`
-(`MachStep`'s constructors); `X86Owed.plain` excludes the last two.
+(`MachStep`'s constructors); `nativeMachEv_x86`'s `plain` input excludes the last two.
 -/
 
 namespace BeamcProofs.Top.PlainX86
@@ -50,7 +50,7 @@ theorem machStep_cls {ops : List mach.MachOp} {m m' : MState} (h : MachStep ops 
   · exact absurd hop (hns d s)
 
 set_option maxHeartbeats 1600000 in
-/-- **`X86Owed.plain`** (x86-64, certified build), at a program whose ops are `mp`'s and whose op
+/-- **`nativeMachEv_x86`'s `plain` input** (x86-64, certified build), at a program whose ops are `mp`'s and whose op
 addresses are ENC-IN's. -/
 theorem plain_of_certified {mp : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {P : Prog}
@@ -208,7 +208,7 @@ theorem plain_of_certified {mp : mach.PhysMachProgram} {out : encode.CompiledPro
     rw [hfun] at hc0 ⊢
     exact Pl g fn m.pc op hg hop hcls hc0
 
-/-- **`X86Owed.plain` at `instX86`**: the shape K2's statement reads. -/
+/-- **`nativeMachEv_x86`'s `plain` input at `instX86`**: the shape K2's statement reads. -/
 theorem plain_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
     {bifOfKey : Nat → Option (Nat × Nat × Nat)}

@@ -1,5 +1,5 @@
 /-
-# The guard ahead of a narrow boot state (`X86Owed.ahead`)
+# The guard ahead of a narrow boot state (`nativeMachEv_x86`'s `ahead` input)
 
 From a boot state of a program the certified run checked (`ProgChecked`), whose source never gets
 stuck from the initial state of the call (`SafeFrom`), every `MachEv` path ends at a guarded state:
@@ -78,7 +78,7 @@ theorem regsTyped_of_entryParamsTerm {fc : FuncCert} {args : List FullVal}
     have acc := List.all_eq_true.mp accepted x hx
     cases x <;> simp_all [SsaSym.ReprOf, CallRep.accepts]
 
-/-- **`BootOk` from a `Term` boot** (B1 of `X86Owed.ahead`): the boot state's argument registers
+/-- **`BootOk` from a `Term` boot** (B1 of `nativeMachEv_x86`'s `ahead` input): the boot state's argument registers
 hold the call's arguments as `Term` lanes, the entry parameters are all `Term`
 (`EntryParamsTerm`), as many arguments as parameters, each accepted by a boxed entry, and the
 process's world and mailbox. -/
@@ -108,7 +108,7 @@ theorem accepted_of_entry {call : BeamcProofs.Opt.FullPassSound.ExportedCall}
   · assumption
   · cases entered
 
-/-- **`X86Owed.ahead`, from an exported call** (A + B1): the boot state of a call whose lowered
+/-- **`nativeMachEv_x86`'s `ahead` input, from an exported call** (A + B1): the boot state of a call whose lowered
 entry is `point`, from which the source is safe, with the call's arguments as `Term` lanes in the
 argument registers and the process's world and mailbox, has every `MachEv` path ending guarded,
 for a program the certified run checked whose certified functions' entry parameters are `Term`.

@@ -2,7 +2,7 @@ import BeamcProofs.Top.NativeOpFactsX86Cert
 import BeamcProofs.Sim.MachToIsa.VerifyGrowZoneX86
 
 /-!
-`X86Owed.F`'s `growZone` (x86-64, certified build): a `GrowStack fr` op's bytes before its
+`nativeMachEv_x86`'s `F` input's `growZone` (x86-64, certified build): a `GrowStack fr` op's bytes before its
 thunk call, `[A, A + 6)` with `A = opAddrOf f k`, are a plain zone, and the call at `A + 6` is no
 reduction site.
 

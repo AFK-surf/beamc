@@ -3,9 +3,9 @@ import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Sim.MachToIsa.VerifyRedsStep
 
 /-!
-# `X86Owed.growZone` at `instX86` (owner L1)
+# `nativeMachEv_x86`'s `growZone` input at `instX86` (owner L1)
 
-`growZone_instX86`: `X86Owed`'s `growZone` (`Top/NativeStmtX86.lean`) at the certified run's
+`growZone_instX86`: `nativeMachEv_x86`'s `growZone` (`Top/NativeStmtX86.lean`) at the certified run's
 `instX86`, with `costs := siteCost reds` (`reds` the validator's `reds_sites`). It is B3's
 `growZone_of_certified` with its inputs from the instance and the validator: the functions are
 `instX86`'s by definition, its op addresses are `encAddr` (`instX86_opAddr_enc`), every site is a

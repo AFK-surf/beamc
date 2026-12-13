@@ -19,7 +19,7 @@ is plain:
 * **no reduction site**: at `A` by hypothesis (`nosite`, the shape B fixed for `leaSymXZone`);
   inside, a site is the address of some op `j` with bytes (L1's `site_step`): in `f`, `j ≤ k` ends
   by `A` and `j > k` starts at `A + 7` or later; in another function the text ranges are disjoint
-  (`hdisj`, `X86Owed.funcsDisj` / #1438's `funcs_disjoint_of_layout`).
+  (`hdisj`, `nativeMachEv_x86`'s `funcsDisj` input / #1438's `funcs_disjoint_of_layout`).
 -/
 
 namespace BeamcProofs.Top.LeaSymXZoneX86

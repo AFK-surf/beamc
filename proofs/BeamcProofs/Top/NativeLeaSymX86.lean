@@ -4,7 +4,7 @@ import BeamcProofs.Sim.MachToIsa.X86BlockIn
 import BeamcProofs.Sim.MachToIsa.X86RunWithin
 
 /-!
-# `LeaSym` of an x-entry on x86-64 (Front B, K2's `X86Owed.leaSym`)
+# `LeaSym` of an x-entry on x86-64 (Front B, K2's `nativeMachEv_x86`'s `leaSym` input)
 
 ENC-IN's env layout (`X86EnvLayout.leaSymX`, from `local_env_leaX`) puts `lea dst, [rip + disp]`
 at the op's address with `disp` reaching the symbol's address (`xsym x`), and the next op seven

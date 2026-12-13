@@ -535,7 +535,7 @@ theorem exportsAtEntries_of_certified {mp : mach.PhysMachProgram} {out : encode.
     rw [hxe]
     simp [x86XEntryOf, hg]
 
-/-! ## `X86Owed.exports` -/
+/-! ## `nativeMachEv_x86`'s `exports` input -/
 
 theorem findIdx_id {l : List mach.PhysMachFunction}
     (hid : ∀ (j : Nat) (fn : mach.PhysMachFunction), l[j]? = some fn → fn.id.val = j)
@@ -546,7 +546,7 @@ theorem findIdx_id {l : List mach.PhysMachFunction}
   simp [hid j _ (List.getElem?_eq_getElem hjl)]
   omega
 
-/-- **`X86Owed.exports` from the certified validator**, for the image read from the validated
+/-- **`nativeMachEv_x86`'s `exports` input from the certified validator**, for the image read from the validated
 output: an export's entry `e` is the x-entry of the selected function `g` the export names
 (`machFuncOfExport`), `x86FuncAt` finds `g` there, `e` fits 64 bits, and `g` takes the export's
 arity in parameters. -/

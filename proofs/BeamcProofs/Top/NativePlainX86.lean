@@ -3,7 +3,7 @@ import BeamcProofs.Sim.MachToIsa.VerifyNoRelocX86
 import BeamcProofs.Sim.MachToIsa.X86FirstHop
 
 /-!
-# The plain body of a local op on x86-64 (LV, for K2's `X86Owed.plain`)
+# The plain body of a local op on x86-64 (LV, for K2's `nativeMachEv_x86`'s `plain` input)
 
 A local op (one with a `MachStep`) other than a `Label` or `LeaSym` occupies `[encAddr k,
 encAddr (k + 1))` (`MOVES-ENC`: a nonempty range, so `localEnd = encAddr (k + 1)`). The plain body
@@ -15,7 +15,7 @@ reloc-side facts follow from one byte fact, **no relocation window holds a byte 
   (`expect_x86_local`: its `OP` rule is `emit_op`, which records no fixup for it), so clause 5
   (`layout_code_noreloc`) covers every byte;
 * `PrimDesc`'s immediate and a branch's displacement are fields: the named premise `fieldNoReloc`
-  (LV, discharged at the X86Owed assembly from Front B's #1454, which covers these fields as code).
+  (LV, discharged at the nativeMachEv_x86 assembly from Front B's #1454, which covers these fields as code).
 
 The reduction-site part (`costs`) is the named premise `costsIn` (L1's E7 site rows with V1b's
 disjoint function ranges).
@@ -200,7 +200,7 @@ theorem plain_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledProg
       prog.functions.val[i]? = some f →
       (f.ops.val[k]? = some (.FrameEnter fr) ∨ f.ops.val[k]? = some (.FrameExit fr)) →
       fr.val < 2 ^ 31)
-    -- LV at the X86Owed assembly (Front B #1454): no relocation on `PrimDesc`'s immediate or a local branch's displacement
+    -- LV at the nativeMachEv_x86 assembly (Front B #1454): no relocation on `PrimDesc`'s immediate or a local branch's displacement
     (fieldNoReloc : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
       prog.functions.val[i]? = some f → f.ops.val[k]? = some op →
       ((∃ d l, op = .PrimDesc d l) ∨ (∃ l, op = .Jmp l) ∨ (∃ c l, op = .Jcc c l)) →

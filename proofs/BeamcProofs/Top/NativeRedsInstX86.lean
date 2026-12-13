@@ -4,7 +4,7 @@ import BeamcProofs.Sim.MachToIsa.VerifyRedsSites
 /-!
 # The reduction-check costs at `instX86` (E7, owner L1)
 
-Three premises of `x86OpFacts_instX86` (K2's `X86Owed.F`) from the certified validator, with
+Three premises of `x86OpFacts_instX86` (K2's `nativeMachEv_x86`'s `F` input) from the certified validator, with
 `costs := siteCost reds` (`reds` the validator's `reds_sites`): there is no reduction-check site
 at a `CallRt` op (`costsRt`), at a `CallFunc` to a native thunk (`costsThunk`) or at a `ud2`
 (`trapNoSite`). Each address starts with a byte that is not a `REX.W` prefix (`E8`, `E8`, `0F`),

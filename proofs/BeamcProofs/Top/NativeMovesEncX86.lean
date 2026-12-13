@@ -6,7 +6,7 @@ import BeamcProofs.Opt.EscapeLoop
 import BeamcProofs.Sim.MachToIsa.IsaMachEvRel
 
 /-!
-# `MOVES-ENC` on x86-64 from the certified validator (LV, for K2's `X86Owed`)
+# `MOVES-ENC` on x86-64 from the certified validator (LV, for K2's `nativeMachEv_x86`)
 
 `MovesEnc addr prog` (`Top/NativeFrameDepth.lean`): every op but a `Label` and a zero `FrameEnter` /
 `FrameExit` has bytes, so the next op's address is not its own. On x86-64 the op address is ENC-IN's
@@ -981,7 +981,7 @@ theorem movesEnc_of_layout {prog : mach.PhysMachProgram} {out : encode.CompiledP
       (fun fr he => hgr _ f v k st fr hf hv hst (he ▸ hop')) hrule
     omega
 
-/-- **`MOVES-ENC` at a certified instance** (K2's `X86Owed.movesEnc` premise of
+/-- **`MOVES-ENC` at a certified instance** (K2's `nativeMachEv_x86`'s `movesEnc` input premise of
 `x86OpFacts_of_certified`): `P`'s ops are `mp`'s and its op addresses ENC-IN's. -/
 theorem movesEnc_of_certified {mp : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {P : MachEv.Prog}

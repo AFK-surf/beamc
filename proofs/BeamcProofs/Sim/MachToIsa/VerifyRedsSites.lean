@@ -1,5 +1,5 @@
 /-
-E7 `⇒` on x86-64 (V1b's `EncodedFacts` E7 conjunct, the direction `X86Owed.F` reads): every
+E7 `⇒` on x86-64 (V1b's `EncodedFacts` E7 conjunct, the direction `nativeMachEv_x86`'s `F` input reads): every
 reduction-check site the validator returns (`reds_sites`) is a debit `sub r14, imm` at its address.
 
 The chain:

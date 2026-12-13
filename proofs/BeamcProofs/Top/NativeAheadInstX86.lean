@@ -12,7 +12,7 @@ import BeamcProofs.Top.ProgOfImage
 import BeamcProofs.Sim.F0.Moves
 
 /-!
-# `X86Owed.ahead` at `instX86` (P1, chain A)
+# `nativeMachEv_x86`'s `ahead` input at `instX86` (P1, chain A)
 
 `ahead_instX86`: from a boot state of an exported call (`MachBoot`) whose source is safe from the
 call's initial state, every `MachEv` path of `instX86` ends guarded (`X86Ahead`), for every
@@ -77,10 +77,10 @@ theorem atomsOf_layout {obj : Image} {names : List String} {mach : mach.PhysMach
   rw [loads, hobj, ← hout, ← hatoms]
   simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram]
 
-/-- **`X86Owed.ahead` at `instX86`** for a certified x86-64 run (`cs`) whose encoding `out` / `w`
+/-- **`nativeMachEv_x86`'s `ahead` input at `instX86`** for a certified x86-64 run (`cs`) whose encoding `out` / `w`
 the certified validator accepted (`hv`) and whose image `final` the object agrees with, loaded
 by a runtime whose BIF table is `R-RT-BIFTABLE` over its own names: exactly the `ahead` field of
-`X86Owed`. -/
+`nativeMachEv_x86`. -/
 theorem ahead_instX86 {World : Type} {obj : Image}
     {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}

@@ -5,7 +5,7 @@ import BeamcProofs.Sim.MachToIsa.VerifyRedsAtX86
 import BeamcProofs.Sim.MachToIsa.VerifyRedsStep
 
 /-!
-`redsAt` at `instX86` (x86-64, certified build), K2's `X86Owed.F` sub-premise, with
+`redsAt` at `instX86` (x86-64, certified build), K2's `nativeMachEv_x86`'s `F` input sub-premise, with
 `costs := siteCost reds`.
 
 A reduction site at op `k`'s address, when op `k` has bytes, is op `k` itself: `sub r14, imm;

@@ -233,7 +233,7 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
     · rw [certOf_none mirror _ hg] at hfc
       cases hfc
 
-/-- **`ProgChecked` from the certified build's strict check** (E of `X86Owed.ahead`): the strict
+/-- **`ProgChecked` from the certified build's strict check** (E of `nativeMachEv_x86`'s `ahead` input): the strict
 check accepting the run's Mach program gives the shape facts (`sameLen`, `fnsSmall`,
 `check_program_strict_ok`); `rechecked` gives the lowered program's ids and tail targets. The
 per-function mirror verdicts (`StrictMirror`), the module headers (`selHeader`) and the builtins'

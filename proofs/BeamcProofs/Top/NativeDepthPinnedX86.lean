@@ -2,7 +2,7 @@ import BeamcProofs.Top.NativeFrameDepth
 import BeamcProofs.Sim.F0.CertBridgeAssemble
 
 /-!
-# `FRAME-DEPTH` and `PINNED-SAFE` from the certified build's strict check (LV, for K2's `X86Owed`)
+# `FRAME-DEPTH` and `PINNED-SAFE` from the certified build's strict check (LV, for K2's `nativeMachEv_x86`)
 
 The certified build accepts a selected program only if `mach_verify::linear::check_program_strict`
 does, which runs `cert::check_func_cert` on every function; that checker computes the frame-depth

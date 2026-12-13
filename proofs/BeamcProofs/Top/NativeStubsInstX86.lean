@@ -5,7 +5,7 @@ import BeamcProofs.Top.NativeRedsOpsX86
 import BeamcProofs.Sim.MachToIsa.VerifyRedsStep
 
 /-!
-# The x-entry and `beamc_xret` stubs at `instX86` (B3, for K2's `X86Owed.funcEntry` / `xretStub`)
+# The x-entry and `beamc_xret` stubs at `instX86` (B3, for K2's `nativeMachEv_x86`'s `funcEntry` input / `xretStub`)
 
 At a certified x86-64 run, with the reduction-site table `siteCost reds` as the costs:
 
@@ -78,7 +78,7 @@ theorem site_in_func {mp : mach.PhysMachProgram} {out : encode.CompiledProgram}
   · have := hmono _ _ hf' 0 j' (by omega) (by omega); omega
   · have := hmono _ _ hf' (j' + 1) _ (by omega) (le_refl _); omega
 
-/-- **`X86Owed.funcEntry` at `instX86`** (x86-64, certified build): the function `funcAt a` names has
+/-- **`nativeMachEv_x86`'s `funcEntry` input at `instX86`** (x86-64, certified build): the function `funcAt a` names has
 its x-entry stub at `a`, with no reduction site on its bytes. `hparams` is the strict check's
 parameter bound (`CertBridge.nparams_le_cArgs_of_strict`). -/
 theorem funcEntry_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
@@ -141,7 +141,7 @@ theorem not_rexw_of_range (b : Std.U8) (h : ¬ (0x48 ≤ b.val ∧ b.val ≤ 0x4
   obtain ⟨h1, h2⟩ := key _ b.bv.isLt (by simpa using he')
   exact h ⟨by omega, by omega⟩
 
-/-- **`X86Owed.xretStub` at `instX86`** (x86-64, certified build): `beamc_xret`'s load and `ret` at
+/-- **`nativeMachEv_x86`'s `xretStub` input at `instX86`** (x86-64, certified build): `beamc_xret`'s load and `ret` at
 `prog.xret`, a plain zone over its five bytes, and `xReg 0` at `ctx + 104`. -/
 theorem xretStub_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Mem}

@@ -440,7 +440,7 @@ theorem x86FuncAt_funcs {o o' : encode.CompiledProgram} (h : o.funcs = o'.funcs)
   unfold x86FuncAt
   rw [hx]
 
-/-- **`X86Owed.exports` at the certified build's finished image**: for any encoding `out` with the
+/-- **`nativeMachEv_x86`'s `exports` input at the certified build's finished image**: for any encoding `out` with the
 finished program's functions (`final.funcs = out.funcs`, as `finish_checked_ok` gives), an export's
 entry `e` is where `x86FuncAt out` finds the function the export names, `e` fits 64 bits, and that
 function takes the export's arity in parameters. -/
