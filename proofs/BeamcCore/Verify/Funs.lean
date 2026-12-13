@@ -29731,21 +29731,32 @@ def encode.verify.walk_bases
       let ds ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           encode.DefinedSymbol) out.symbols i2
-      let o1 ← encode.verify.find_symbol out beamc_core.abi.SYM_PRIM_TABLE
-      match o1 with
-      | none => ok (core.result.Result.Ok (ds.offset, 0#usize, 0#u32))
-      | some i3 =>
-        let ds1 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            encode.DefinedSymbol) out.symbols i3
-        let b ← lift (UScalar.cast .Usize ds1.offset)
-        let s := alloc.vec.Vec.deref out.rodata
-        let o2 ← encode.verify.rd32 s b
-        match o2 with
-        | none =>
-          let ce ← encode.verify.verr (toStr "primitive table truncated")
-          ok (core.result.Result.Err ce)
-        | some c => ok (core.result.Result.Ok (ds.offset, b, c))
+      match ds.section with
+      | encode.SymSection.Text =>
+        let o1 ← encode.verify.find_symbol out beamc_core.abi.SYM_PRIM_TABLE
+        match o1 with
+        | none => ok (core.result.Result.Ok (ds.offset, 0#usize, 0#u32))
+        | some i3 =>
+          let ds1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              encode.DefinedSymbol) out.symbols i3
+          let b ← lift (UScalar.cast .Usize ds1.offset)
+          let s := alloc.vec.Vec.deref out.rodata
+          let o2 ← encode.verify.rd32 s b
+          match o2 with
+          | none =>
+            let ce ← encode.verify.verr (toStr "primitive table truncated")
+            ok (core.result.Result.Err ce)
+          | some c => ok (core.result.Result.Ok (ds.offset, b, c))
+      | encode.SymSection.Rodata =>
+        let ce ← encode.verify.verr (toStr "beamc_xret is not in .text")
+        ok (core.result.Result.Err ce)
+      | encode.SymSection.Relro =>
+        let ce ← encode.verify.verr (toStr "beamc_xret is not in .text")
+        ok (core.result.Result.Err ce)
+      | encode.SymSection.Bss =>
+        let ce ← encode.verify.verr (toStr "beamc_xret is not in .text")
+        ok (core.result.Result.Err ce)
 
 /-- [beamc_core::encode::verify::walk_chunk]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs'
