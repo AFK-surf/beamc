@@ -4,6 +4,7 @@ import BeamcProofs.Sim.MachToIsa.StepEncodedOp
 import BeamcProofs.Sim.MachToIsa.ExternReloc
 import BeamcProofs.Sim.MachToIsa.X86BlockSym
 import BeamcProofs.Top.Obligations
+import BeamcProofs.Top.EnvBlock
 
 /-!
 # The strengthened encoding facts `nativeMachEv` reads (narrow scope: `NarrowKinds`)
