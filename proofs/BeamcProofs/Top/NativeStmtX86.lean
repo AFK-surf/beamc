@@ -59,8 +59,6 @@ structure X86Owed (World : Type) (obj : Image)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
   movesEnc : MovesEnc (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-  -- named: no x-entry stub byte lies in a function's text range (V1b, `xentryOutsideFuncs_of_layout`)
-  xentryOutside : StubsInstX86.XEntryOutsideFuncs st.mach out
   leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world →
       IsaMachEvRelX86 Sim.F0.AbiWitness.abiReal
@@ -173,6 +171,14 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   have hl := certified_layout_same _ _ _ _ hv
   have hdj := EncodeVerify.Rows.funcs_disjoint_of_layout _ _ _ _ hl
   have hxr := XRetFactsX86.xret_facts hl st.mach.functions.val.length
+  -- no x-entry stub byte in a function's range (V1b's `xentryOutsideFuncs_of_layout`)
+  have hXO : StubsInstX86.XEntryOutsideFuncs st.mach out := by
+    intro fi f cf b fx hf hcf hx hb x h1 h2 j hj
+    have hfi : fi.val < out.funcs.val.length := (List.getElem?_eq_some_iff.mp hcf).1
+    have hcfv : out.funcs.val[fi.val] = cf := (List.getElem?_eq_some_iff.mp hcf).2
+    have hO := EncodeVerify.Rows.xentryOutsideFuncs_of_layout st.mach out w _ ht hl
+    subst hcfv
+    exact (hO fi hfi f b fx hx hf hb).2 x h1 h2 j hj
   have hcT := costsThunk_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
     (literals := literals) (bifOfKey := directBifKey obj) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
@@ -191,7 +197,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (by rw [hsites]; exact hcT)
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) o.movesEnc
     (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict)
-    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit o.xentryOutside)
+    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit hXO)
     (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv)
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
