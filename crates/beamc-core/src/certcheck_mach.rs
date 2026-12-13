@@ -971,15 +971,21 @@ mod path_check {
     use crate::ssa_sym::ssa::{instr_sym_ext, term_sym, InstrSym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TYPE_TEST, OP_UNBOX_I64};
     use crate::ssa_sym::sym::cond_code;
 
-    /// `instr_sym_ext` for this checker, plus `CallBif` with no exception edge: an effect with
-    /// one result, like `CallDirect` (paired with the target's `B_CALL_BIF` barrier by
-    /// `barrier_key`, its result the barrier's). Kept here, not in the shared `instr_sym_ext`,
-    /// so that the SSA validators (`certcheck`, `opt_verify`) keep their own `CallBif` handling.
-    /// With an exception edge it stays `Unsupported`: exception edges are not related yet.
+    /// `instr_sym_ext` for this checker, plus two effects with one result, like `CallDirect`:
+    /// `CallBif` with no exception edge (paired with the target's `B_CALL_BIF` barrier by
+    /// `barrier_key`, its result the barrier's) and `Send` (the `B_SEND` barrier; its result,
+    /// the message, the barrier's). Kept here, not in the shared `instr_sym_ext`, so that the
+    /// SSA validators (`certcheck`, `opt_verify`) keep their own handling of both. `CallBif`
+    /// with an exception edge stays `Unsupported`: exception edges are not related yet.
     pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) -> InstrSym {
-        if let SsaInstr::CallBif { dst, exc: None, .. } = ins {
+        let dst = match ins {
+            SsaInstr::CallBif { dst, exc: None, .. } => Some(*dst),
+            SsaInstr::Send { dst, .. } => Some(*dst),
+            _ => None,
+        };
+        if let Some(d) = dst {
             let mut defs = Vec::new();
-            defs.push((*dst, NONE));
+            defs.push((d, NONE));
             return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
         }
         instr_sym_ext(ar, f, ins, args)
@@ -2757,6 +2763,46 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 0, 1, 0);
             assert_eq!(check_mach(&mut ar4, &g, &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
+        }
+
+        /// `f(p, m) -> p ! m` (`Send`, its result the message) against one `B_SEND` barrier on
+        /// `(pid_reg, msg_reg)`, its result in r0, then `ret r0`.
+        #[test]
+        fn send_pairs_with_its_barrier() {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0), ValId(1)],
+                instrs: alloc::vec![SsaInstr::Send { dst: ValId(2), pid: ValId(0), msg: ValId(1), move_unique: false }],
+                term: SsaTerm::Return(alloc::vec![ValId(2)]),
+            };
+            let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new() };
+            let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
+            let seg = |ar: &mut Arena, op: u32, a: u32, b: u32| {
+                let pa = ar.intern(in_reg(a));
+                let pb = ar.intern(in_reg(b));
+                let r0 = ar.intern(in_reg(0));
+                let placeholder = ar.imm(0);
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Barrier { op, imm: Vec::new(), args: alloc::vec![pa, pb] }, alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }], 1),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let mut cert = bif_cert();
+            cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
+            let mut ar = Arena::new();
+            let ok = seg(&mut ar, B_SEND, 0, 1);
+            assert_eq!(check_mach(&mut ar, &f, &[ok], &cert, &two), VALID);
+            // Pid and message swapped, or another barrier op: no pair.
+            let mut ar2 = Arena::new();
+            let swapped = seg(&mut ar2, B_SEND, 1, 0);
+            assert_eq!(check_mach(&mut ar2, &f, &[swapped], &cert, &two), CC_SYNC);
+            let mut ar3 = Arena::new();
+            let other = seg(&mut ar3, B_CALL_BIF, 0, 1);
+            assert_eq!(check_mach(&mut ar3, &f, &[other], &cert, &two), CC_SYNC);
         }
 
         #[test]
