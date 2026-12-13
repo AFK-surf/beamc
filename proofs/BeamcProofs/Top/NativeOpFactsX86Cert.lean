@@ -183,6 +183,17 @@ theorem funcs_mach {P : Prog} {mp : mach.PhysMachProgram}
   refine ⟨hl, ?_⟩
   simp only [BeamcProofs.Sim.fnOps, h, Option.getD_some]
 
+/-- Four in-range bytes are some `le32 d`. -/
+theorem bytesAt_le32 {code : List Std.U8} {p : Nat} (h : p + 4 ≤ code.length) :
+    ∃ d : BitVec 32, X86BytesAt code p (le32 d) := by
+  have hb : ∀ k < 4, p + k < code.length := fun k hk => by omega
+  refine ⟨BeamcProofs.X86.le32val (code[p]'(hb 0 (by decide))).bv (code[p + 1]'(hb 1 (by decide))).bv
+    (code[p + 2]'(hb 2 (by decide))).bv (code[p + 3]'(hb 3 (by decide))).bv, ?_⟩
+  rw [VerifyEnvSym.le32_le32val]
+  refine bytesAt_of_get (by simp; omega) fun k hk => ?_
+  simp only [List.length_cons, List.length_nil] at hk
+  interval_cases k <;> simp [List.getElem?_eq_getElem (hb _ (by decide))]
+
 /-! ## Block 1 -/
 
 /-- **`X86OpFacts` from the certified validator** (K2's block 1). `P` is any `MachEv.Prog` whose
@@ -295,7 +306,33 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     exact ⟨hb, hrel, by rw [← haddr]; exact costsRt f k s n hop, hnx⟩
   case thunkCallAt =>
     intro f k g n kk hop hth
-    sorry
+    obtain ⟨hlt, hop'⟩ := opAt_mach hfuncs hop
+    have hS := hthSome g kk hth
+    obtain ⟨r, hr', hlen, hb, hfix, -, -⟩ := (E f hlt).2.1 k (.CallFunc g n) hop' trivial
+    have hnx := (E f hlt).2.2.1 k (.CallFunc g n) r hop' trivial hr'
+    obtain ⟨e', pos, -, ff, sps, emit, buf, hpos, hff, -, -⟩ := x86_emit_callFunc
+      ⟨alloc.vec.Vec.new _⟩ (x86OpsStateMask (fnMask mp f)) (oneOp (.CallFunc g n)) 0#usize 0#u32
+      g n (oneOp_get _) (by show 0 + 5 ≤ U32.max; scalar_tac) (by show 0 + 1 ≤ U32.max; scalar_tac)
+    rw [emit] at hr'
+    cases Result.ok_injective hr'
+    have hff' : (x86OpsStateMask (fnMask mp f)).func_fixups.val ++ [⟨pos, g⟩] = [⟨pos, g⟩] := by
+      simp [x86OpsStateMask, x86OpsState0]
+    simp only [hff, hff', List.mem_singleton, forall_eq] at hfix
+    have hrel := hfix.1 _ hS
+    have hp1 : pos.val = 1 := by simpa using hpos
+    simp only [buf] at hlen hb hnx
+    have hl5 : ([232#u8] ++ le32 (0 : BitVec 32)).length = 5 := by simp [le32]
+    rw [hl5] at hnx
+    obtain ⟨d, hd⟩ := bytesAt_le32 (code := out.text.val) (p := encAddr out addrs f k + 1)
+      (by rw [hl5] at hlen; omega)
+    refine ⟨d, ?_, ?_, ?_, ?_⟩
+    · rw [haddr]
+      refine bytesAt_cons_field ?_ hd
+      have := hb 0 (by simp [le32]) (by simp [X86InField, hff, hff', hp1])
+      simpa using this
+    · rw [haddr, ← hp1]; exact hrel
+    · rw [← haddr] at *; exact costsThunk f k g n kk hop hth
+    · rw [haddr, haddr]; exact hnx
   case growAt =>
     intro f k fr hop
     obtain ⟨hlt, hop'⟩ := opAt_mach hfuncs hop
