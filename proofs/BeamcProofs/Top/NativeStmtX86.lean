@@ -200,4 +200,7 @@ theorem stmt_nativeMachEv_x86 :
     loads bifTable thunks
   exact nativeMachEv_x86 run agrees boots marks loads bifTable thunks
 
+/-- **`Stmt.nativeMachEv`** (x86-64). -/
+theorem nativeMachEv_all : Stmt.nativeMachEv := stmt_nativeMachEv_x86
+
 end BeamcProofs.Top.General

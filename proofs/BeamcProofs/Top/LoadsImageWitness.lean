@@ -564,20 +564,24 @@ theorem marks_f0 :
       objF0.text.length bootRetBV.toNat :=
   ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0⟩
 
-/-- **D4: `LoadsImage` holds on the real F0 object (x86-64).** -/
-theorem loadsImage_f0_x86 :
+/-- **D4: `LoadsImage` holds on the real F0 object (x86-64)**, given `THUNK-RETURN` on it (the R10
+witness, G4-try, removes that premise). -/
+theorem loadsImage_f0_x86
+    (thunks : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRetBV noLiterals) :
     ∃ (World : Type) (model : NativeModel (x86LTSR objF0.text objF0.relocs).St World)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
       model.LoadsImage objF0 (x86RedsBackend objF0.text).pc x86BootRet funs bootRet
         (fun _ args process s => BootEnteredX86 abiReal literals args process s)
-        x86View (RelocAtX86 objF0.relocs) .x86 literals :=
+        x86View (RelocAtX86 objF0.relocs) .x86 literals
+        (General.ThunkReturnAllX86 model bootRet literals) :=
   ⟨Unit, modelF0, noFuns, bootRetBV, noLiterals,
     { coherent := coherent_f0 _
       interned := runtimeF0_agrees
       booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landing⟩
       marks := marks_f0
       loads := rfl
-      bifTable := linkF0_bifTable }⟩
+      bifTable := linkF0_bifTable
+      thunkReturn := thunks }⟩
 
 /-! ## Non-vacuity (R10) -/
 

@@ -102,9 +102,10 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
       (∃ events t', NativeEdge isa reds model obj t events t') ∨
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu)
 
-/-- **`Stmt.nativeMachEv`.** x86-64 and AArch64; premises program-independent only. -/
+/-- **`Stmt.nativeMachEv`.** x86-64 (the AArch64 half of the headline is `certifiedX86Only_all`'s);
+premises program-independent only. -/
 def Stmt.nativeMachEv : Prop :=
-  (∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+  ∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
       (prod : Production) (raw : List (Slice Std.U8))
       (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
@@ -124,20 +125,6 @@ def Stmt.nativeMachEv : Prop :=
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
-      st img obj bootRet literals) ∧
-  (∀ (World : Type) (obj : Image) (model : NativeModel (a64LTSR obj.text obj.relocs).St World)
-      (prod : Production) (raw : List (Slice Std.U8))
-      (target : {t : BeamcCore.Opt.Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64})
-      (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img : Image)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
-    CertifiedRun prod raw target.1 witness st img → DriverAgrees obj img → model.Coherent →
-    model.BootsAtExports (a64RedsBackend obj.text).pc a64BootRet funs bootRet
-      (fun _ args process s =>
-        BootEntered.BootEnteredA64 Sim.F0.AbiWitness.abiReal literals args process s)
-      obj.text.length →
-    model.MarksRuntime a64View (RelocAtA64 obj.relocs) Arch.a64 Sim.F0.AbiWitness.abiReal
-      literals obj.text.length bootRet.toNat →
-    NativeMachEvConcl (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model target.1
-      st img obj bootRet literals)
+      st img obj bootRet literals
 
 end BeamcProofs.Top.General

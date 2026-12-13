@@ -28,6 +28,8 @@ import BeamcProofs.Top.LowHop
 import BeamcProofs.Top
 import BeamcProofs.Top.OrchAtoms
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
+import BeamcProofs.Top.ProgOfImage
+import BeamcProofs.Top.NativeOpFactsX86Cert
 
 namespace BeamcProofs.Top.General
 
@@ -74,7 +76,8 @@ theorems' binders is `scoreboard/THEOREM_BINDERS.jsonl`). -/
 structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model : NativeModel St World)
     (obj : Image) (pc : St → Nat) (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
     (entered : Nat → List FullVal → Process World → St → Prop) (V : IsaView St)
-    (reloc : Nat → String → Prop) (arch : BeamcProofs.Sim.MachEv.Arch) (literals : Mem) : Prop where
+    (reloc : Nat → String → Prop) (arch : BeamcProofs.Sim.MachEv.Arch) (literals : Mem)
+    (thunkRet : Prop) : Prop where
   /-- The model's message / call events agree with the runtime oracle (`TCB-ORACLE`). -/
   coherent : model.Coherent
   /-- beamrt interns `erlang` / `load_nif` after the loader's table (`META-RT`). -/
@@ -91,6 +94,10 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   and not `erlang:apply/2,3` (`R-RT-BIFTABLE`, beamrt's `bif_first` resolver). It reads only the
   linkage: the same for every program. -/
   bifTable : Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN model.link model.link.names
+  /-- beamrt's runtime returns past every call into it as the image's stack maps say
+  (`THUNK-RETURN`, `META-RT`, TCB row 11): on x86-64 `ThunkReturnAllX86`, for every program the
+  object describes. -/
+  thunkReturn : thunkRet
 
 /-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
 take (`env.otpBifTableN`). -/
@@ -99,16 +106,27 @@ theorem _root_.BeamcProofs.Top.NativeModel.LoadsImage.otpBifTableN {St World : T
     {funs : FunSignatures} {bootRet : BitVec 64}
     {entered : Nat → List FullVal → Process World → St → Prop} {V : IsaView St}
     {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : Mem}
-    (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals) :
+    {thunkRet : Prop}
+    (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals thunkRet) :
     Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names :=
   Sim.BeamToSsa.LiftVisibleExports.otpBifTableN_of_exact env.bifTable
+
+/-- `THUNK-RETURN` on linux-x86_64 for every program the object describes (`ProgOfImage`). -/
+def ThunkReturnAllX86 {World : Type} {obj : Image}
+    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) (bootRet : BitVec 64)
+    (literals : Mem) : Prop :=
+  ∀ (prog : Sim.MachEv.Prog) (tbl : Sim.MachEv.AbiTable World),
+    ProgOfImage Sim.MachEv.Arch.x86 obj literals bootRet prog tbl →
+    ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      obj.redsSites F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
+      (objRows Sim.MachEv.Arch.x86 obj)
 
 /-- `LoadsImage` on linux-x86_64, as the headline's x86-64 half states it. -/
 abbrev LoadsImageX86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
     (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem) : Prop :=
   model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
     (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
-    x86View (RelocAtX86 obj.relocs) .x86 literals
+    x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals)
 
 /-- The certified build's run below the driver: the extracted stages' `Ok`s (`CompileSpec`) and
 the extracted `finish_checked`'s `Ok` (`Production.Finished`), as `EndToEndObligations.compilation`
@@ -681,7 +699,8 @@ theorem bifTable_of_loads {St World : Type} {model : NativeModel St World} {obj 
     {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
     {entered : Nat → List FullVal → Process World → St → Prop} {V : IsaView St}
     {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : Mem}
-    (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals)
+    {thunkRet : Prop}
+    (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals thunkRet)
     {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img) :
@@ -824,7 +843,7 @@ def Stmt.endToEnd : Prop :=
     FixedModel prod .LinuxX86_64 →
     model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
-      x86View (RelocAtX86 obj.relocs) .x86 literals →
+      x86View (RelocAtX86 obj.relocs) .x86 literals (ThunkReturnAllX86 model bootRet literals) →
     prod.driver raw .LinuxX86_64 witness = some obj →
     (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
@@ -839,7 +858,7 @@ def Stmt.endToEnd : Prop :=
     FixedModel prod target.1 →
     model.LoadsImage obj (a64RedsBackend obj.text).pc a64BootRet funs bootRet
       (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s)
-      a64View (RelocAtA64 obj.relocs) .a64 literals →
+      a64View (RelocAtA64 obj.relocs) .a64 literals True →
     prod.driver raw target.1 witness = some obj →
     (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
