@@ -30967,11 +30967,12 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
 /-- [beamc_core::ssa::program::closes_block]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.closes_block (op : Std.U16) : Result Bool := do
-  if op = 2#u16
+  if op = beam.opcodes.OP_FUNC_INFO
   then ok true
-  else if op = 19#u16
-       then ok true
-       else ok (op = 78#u16)
+  else
+    if op = beam.opcodes.OP_RETURN
+    then ok true
+    else ok (op = beam.opcodes.OP_CALL_EXT_ONLY)
 
 /-- [beamc_core::ssa::program::falls_through]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/

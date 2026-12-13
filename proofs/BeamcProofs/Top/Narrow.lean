@@ -260,6 +260,7 @@ def Closes (op : U16) : Prop := op = 2#u16 ∨ op = 19#u16 ∨ op = 78#u16
 
 theorem closes_block_true {op : U16} (h : ssa.program.closes_block op = ok true) : Closes op := by
   unfold ssa.program.closes_block at h
+  simp only [beam.opcodes.OP_FUNC_INFO, beam.opcodes.OP_RETURN, beam.opcodes.OP_CALL_EXT_ONLY] at h
   unfold Closes
   by_cases a : op = 2#u16
   · exact Or.inl a

@@ -24,6 +24,8 @@ open private primitiveBlock block moduleCode extendedProgram from BeamcProofs.Si
 
 /-! ### Instructions and terminators -/
 
+-- Case analysis over every `SsaInstr` constructor; times out at the default 200000
+-- heartbeats (measured on g4dev, NarrowApply.lean:48), so the bound stays.
 set_option maxHeartbeats 3000000 in
 /-- A `callApply` control row translates a `CallApply` instruction. -/
 theorem instr_callApply {f : BeamcCore.Opt.ssa.SsaFunction} {base : Nat}
@@ -223,6 +225,8 @@ private theorem primitiveBlock_not_caught {f : BeamcCore.Opt.ssa.SsaFunction} {b
   unfold primitiveBlock
   split <;> (try split) <;> simp
 
+-- Case analysis over every `SsaInstr` constructor; times out at the default 200000
+-- heartbeats (measured on g4dev, NarrowApply.lean:48), so the bound stays.
 set_option maxHeartbeats 3000000 in
 /-- A `callApply` row of the extended translation of an instruction translates a `CallApply`. -/
 theorem ext_instr_apply {names : CoreToFullSsa.ExtCtx} {f : BeamcCore.Opt.ssa.SsaFunction}

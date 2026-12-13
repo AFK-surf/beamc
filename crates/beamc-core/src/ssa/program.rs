@@ -9,7 +9,8 @@ use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
-    OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
+    OP_CALL_EXT_ONLY, OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL,
+    OP_LINE, OP_RETURN,
 };
 use crate::beam::{BeamArg, BeamModule, BeamProgram, NativeRecordDef};
 use crate::CompileError;
@@ -1008,7 +1009,7 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 /// An opcode that ends a block without falling through: `func_info` (2), `return` (19) or
 /// `call_ext_only` (78).
 fn closes_block(op: u16) -> bool {
-    op == 2 || op == 19 || op == 78
+    op == OP_FUNC_INFO || op == OP_RETURN || op == OP_CALL_EXT_ONLY
 }
 
 /// `NO-FALLTHROUGH`: the instruction before every label and before `int_code_end` closes its

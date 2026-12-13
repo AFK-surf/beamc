@@ -301,7 +301,7 @@ mod certified_build_tests {
         let mut wide = prog.clone();
         let code = &mut wide.modules[0].code;
         let k = (1..code.len())
-            .find(|&k| code[k].opcode == beam::opcodes::OP_LABEL && code[k - 1].opcode == 19)
+            .find(|&k| code[k].opcode == beam::opcodes::OP_LABEL && code[k - 1].opcode == beam::opcodes::OP_RETURN)
             .expect("a label after a return");
         code[k - 1] = beam::BeamInstr { opcode: beam::opcodes::OP_LINE, args: alloc::vec![beam::BeamArg::Unsigned(0)] };
         let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
