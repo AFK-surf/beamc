@@ -1327,10 +1327,32 @@ mod path_check {
     /// arm sequences that each drive the segment to an end, no two the same, and at every choice
     /// a path makes (a `Branch` or a fallible `Float`), the other arm is the prefix of some
     /// listed path of the same segment. So the listed paths are exactly the segment's arm tree:
-    /// every target path is checked (an infeasible one too, refuted by its own decisions).
+    /// every target path is checked (an infeasible one too, refuted by its own decisions). A call
+    /// step with an exception handler (`Barrier` whose `exit` is set) is refused: its handler
+    /// edge is no arm the walk follows.
     fn tgt_cover(segs: &[Segment], cert: &Cert) -> u8 {
         let c = &cert.cut;
         let mut code = VALID;
+        // A call with an exception handler (`Barrier` with `exit`): the walk does not follow the
+        // handler edge, so that target path would be unchecked. Refused until exception
+        // propagation is related (fail-closed).
+        let mut si = 0;
+        while si < segs.len() && code == VALID {
+            let mut k = 0;
+            while k < segs[si].steps.len() && code == VALID {
+                let stp = &segs[si].steps[k];
+                match &stp.kind {
+                    StepKind::Barrier { .. } => {
+                        if stp.exit != NONE {
+                            code = CC_COVER;
+                        }
+                    }
+                    _ => {}
+                }
+                k += 1;
+            }
+            si += 1;
+        }
         let mut ci = 0;
         while ci < segs.len() && code == VALID {
             // The paths of cut `ci`.
@@ -2440,6 +2462,13 @@ mod path_check {
             let mut short = atom_cert();
             short.cut.paths[0].g_arms = Vec::new();
             assert_ne!(check_mach(&mut ar3, &f, core::slice::from_ref(&seg3), &short, &one), VALID);
+            // A call with an exception handler: refused (the handler edge is not walked).
+            let mut ar5 = Arena::new();
+            let mut seg5 = atom_test_seg(&mut ar5);
+            seg5.steps[0].kind = StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new() };
+            seg5.steps[0].writes = Vec::new();
+            seg5.steps[0].exit = 7;
+            assert_eq!(check_mach(&mut ar5, &f, core::slice::from_ref(&seg5), &atom_cert(), &one), CC_COVER);
             // The listed paths alone pass `check_mach_listed` (not a verdict).
             let mut ar4 = Arena::new();
             let seg4 = atom_test_seg(&mut ar4);
