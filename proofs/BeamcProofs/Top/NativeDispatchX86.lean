@@ -279,7 +279,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (pending : ms.proc.pendingExit = none) (hw : t.world = ms.proc.world)
     (rel : IsaMachEvRelX86 mabi prog ms t.cpu) (top : TopRet mabi dep prog ms)
     (facts : TopFacts dep prog ms) (hinv : inv ms) (guard : Guard Arch.x86 mabi prog tbl ms)
-    (ch : ChainHere Arch.x86 prog tbl rows ms)
+    (ch : ChainHere Arch.x86 prog tbl rows ms) (inm : InMem prog ms)
     (nl : ∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
@@ -302,7 +302,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       rw [← rel.match_.1] at hb hr noSite next
       obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
-      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok guard inm
         chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
@@ -310,7 +310,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       rw [← rel.match_.1] at hb zone hr0 noSite next
       obtain ⟨n, u, off, run, hr, upc, enter⟩ := growLane_x86 (reds := reds) (abi := abi) quiet pcOf
         hop rel hb hne hmov hv zone hr0 noSite next
-      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok guard inm
         chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)
@@ -318,7 +318,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       rw [← rel.match_.1] at hb hr noSite next
       obtain ⟨u, run, upc, enter⟩ := directCall_lane quiet pcOf rel hb hr noSite next
         (fun fr h => by rw [hop] at h; cases h)
-      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok
+      exact rtSite_plan hthunk running pending rel top facts allStart hcc csok guard inm
         chainAt run hr upc enter noExit
         (D.next _ _ _ hop (by unfold DepthKeeping; simp)) D.entry
         (restartBlockX86 F restart D.entry allStart ms _)

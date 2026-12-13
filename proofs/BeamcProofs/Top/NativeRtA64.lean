@@ -78,7 +78,7 @@ theorem rtSite_planA64 {sym : Callee → String}
   obtain ⟨u, run, upc, enter⟩ := a64_rtCall_enter (reds := reds) (abi := abi) quiet pcOf
     rel.match_.2 hw ext bl31 noSite
   refine ⟨1, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
-  obtain ⟨returns, noReturn, ends, live⟩ := hthunk c x.pc hrel u ms upc running hc csok enter
+  obtain ⟨returns, noReturn, ends, live⟩ := hthunk c x.pc hrel u ms upc running hc csok rel.sep enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
   · obtain ⟨tr, s', rs, erased, hvw, hret⟩ := returns out v stepped
     have edge : MachEvStep Arch.a64 mabi prog tbl runtime ms tr s' :=

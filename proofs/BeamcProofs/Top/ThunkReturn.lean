@@ -87,6 +87,12 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X8
     ∀ (t : X86St) (ms1 : State W), t.pc = externPc off →
       ms1.outcome = .running → tbl.calleeAt prog ms1.func ms1.m.pc = some c →
       CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms1 →
+      -- the state invariants every call site holds (`IsaMachEvRelX86`'s `MachEv` part, the guard,
+      -- the heap the runtime reads in memory): the runtime is trusted only in such states
+      Separated Arch.x86 mabi ms1 → ms1.m.regs Arch.x86.ctxReg = ms1.proc.ctxAddr →
+      ms1.stackLo.toNat ≤ (ms1.m.regs Arch.x86.spReg).toNat →
+      (ms1.m.regs Arch.x86.spReg).toNat ≤ ms1.stackTop.toNat →
+      Guard Arch.x86 mabi prog tbl ms1 → InMem prog ms1 →
       ((tbl.row c).collects = true → GcChain Arch.x86 prog rows ms1.m.pc ms1) →
       X86RtEnter prog (scratch c) ms1 t →
       (∀ out v, X86Edge code relocs abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
@@ -117,6 +123,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (facts : TopFacts dep prog ms) (allStart : ∀ f k, start f k = true)
     (hc : tbl.calleeAt prog ms.func ms.m.pc = some c)
     (csok : CallSiteOk Arch.x86 mabi prog (tbl.row c) c ms)
+    (guard : Guard Arch.x86 mabi prog tbl ms) (inm : InMem prog ms)
     (chain : (tbl.row c).collects = true → GcChain Arch.x86 prog rows ms.m.pc ms)
     (run : QuietN (x86LTSR code relocs) abi reds costs n x u)
     (hrel : RelocAtX86 relocs off (sym c)) (atThunk : u.pc = externPc off)
@@ -132,7 +139,8 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
         ⟨x, ms.proc.world⟩ u ∧
       X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
   refine ⟨n, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
-  obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok chain enter
+  obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok rel.sep rel.ctx rel.stackLo rel.stackTop guard inm
+    chain enter
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inl live⟩
   · obtain ⟨tr, s', rs, erased, hvw, hret⟩ := returns out v stepped
     have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms tr s' :=

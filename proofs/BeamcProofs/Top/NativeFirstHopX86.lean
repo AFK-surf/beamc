@@ -65,7 +65,7 @@ theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
     (fun running pending rel top facts _ hw hinv guard ch nl =>
       x86Other quiet pcOf hreds D P (fun _ _ => rfl) F hthunk noExit
         restart leaSym running
-        pending hw rel top facts hinv guard ch.1 nl)
+        pending hw rel top facts hinv guard ch.1 ch.2 nl)
 
 /-- **The block start after a restart** (`RowSat`'s restart branch, `R-RT-RESTART-SP`): op 0, no
 frames, frame down, SP with `Init`'s stack inequalities. -/

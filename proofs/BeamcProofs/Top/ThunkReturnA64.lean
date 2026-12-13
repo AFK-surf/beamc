@@ -63,7 +63,8 @@ def ThunkReturnA64 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A6
   ∀ (c : Callee) off, RelocAtA64 relocs off (sym c) →
     ∀ (t : A64St) (ms1 : State W), t.pc = externPc off →
       ms1.outcome = .running → tbl.calleeAt prog ms1.func ms1.m.pc = some c →
-      CallSiteOk Arch.a64 mabi prog (tbl.row c) c ms1 → A64RtEnter ms1 (off + 4) t →
+      CallSiteOk Arch.a64 mabi prog (tbl.row c) c ms1 → Separated Arch.a64 mabi ms1 →
+      A64RtEnter ms1 (off + 4) t →
       (∀ out v, EventEdge (a64LTSR code relocs) abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
         A64RtReturn mabi prog runtime tbl c ms1 out v) ∧
       (∀ value, ¬ abi.returnAt t value) ∧

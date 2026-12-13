@@ -581,7 +581,7 @@ that resumes. At a thunk entry (`externPc off`):
 So the edge and end clauses hold vacuously and liveness by fail-stop; `CallSiteOk`, `GcChain` and
 `X86RtEnter` are not used. -/
 theorem thunkReturn_f0 : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRetBV noLiterals := by
-  intro prog tbl _ c off hrel t ms1 hpc _ _ _ _ _
+  intro prog tbl _ c off hrel t ms1 hpc _ _ _ _ _ _ _ _ _ _ _
   have notLanding : t.pc ≠ bootRetNat := by
     rw [hpc]; unfold externPc bootRetNat; omega
   refine ⟨fun out v edge => ?_, fun _ h => notLanding h.1, fun out final ended => ?_,
