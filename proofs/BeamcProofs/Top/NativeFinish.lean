@@ -16,6 +16,18 @@ open Aeneas Aeneas.Std Result
 open beamc_core BeamcCore.Opt BeamcCore.Mach BeamcCore.Verify
 open BeamcProofs.Top.Orch
 
+/-- The extracted `Target` `!=` answering `false` means the targets are equal. -/
+theorem target_eq_of_ne_false {a b : Target} {r : Bool}
+    (h : core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget a b = ok r)
+    (hr : ¬ r = true) : a = b := by
+  cases a <;> cases b <;> first
+    | rfl
+    | (exfalso
+       simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+         Target.Insts.CoreCmpPartialEqTarget.eq, read_discriminant,
+         BeamcCore.Opt.Target.read_discriminant] at h
+       simp_all)
+
 theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR : E)
     (mach : mach.PhysMachProgram) (target : Target) (c : Bool) (final : encode.CompiledProgram)
     (e1 : E) (h : BeamcCore.Orch.finish_checked ends eR mach target c = ok (.Ok final, e1)) :
@@ -27,7 +39,8 @@ theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR 
       final.target = out.target ∧ final.text = out.text ∧
       final.relocs = out.relocs ∧ final.funcs = out.funcs ∧ final.symbols = out.symbols ∧
       final.reds_sites = sites ∧ final.step_addrs = steps ∧ final.safepoint_rets = rets ∧
-      final.stack_maps = out.stack_maps ∧ final.atom_table = out.atom_table := by
+      final.stack_maps = out.stack_maps ∧ final.atom_table = out.atom_table ∧
+      out.target = target := by
   unfold BeamcCore.Orch.finish_checked at h
   rw [bind_eq_ok] at h
   obtain ⟨⟨r, ends1⟩, -, h⟩ := h
@@ -45,6 +58,7 @@ theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR 
       obtain ⟨_, -, _, -, h⟩ := h
       simp at h
     · rename_i hne
+      have htgt := target_eq_of_ne_false hb hne
       cases c <;> simp only [Bool.false_eq_true, ite_true, ite_false, if_true, if_false] at h ⊢
       all_goals
         rw [bind_eq_ok] at h
@@ -88,7 +102,7 @@ theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR 
                   have := Result.ok_injective h
                   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at this
                   obtain ⟨rfl, -⟩ := this
-                  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+                  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, htgt⟩
                 | Err _ =>
                   simp [bind_eq_ok] at h
             · simp only [bind_eq_ok] at h

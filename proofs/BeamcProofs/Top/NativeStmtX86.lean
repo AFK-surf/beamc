@@ -29,7 +29,6 @@ structure X86Owed (World : Type) (obj : Image)
     (bootRet : BitVec 64)
     (literals : Mem) (dep : Nat → Nat → Bool) (mask : Nat → Nat) (envOk : Nat → MachConsts → Prop)
     (symName : mach.SymRef → String) (xsym : mach.SymRef → Nat) : Prop where
-  ht : out.target = .LinuxX86_64
   hP : EncodeVerify.EncodedRowsSound
   hW : ProgOfImageX86.WalkedRows st.mach out rets
   -- named: the layout (V1b, Front B)
@@ -120,11 +119,11 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
       st img obj bootRet literals := by
   obtain ⟨eR, -, e1, -, -, final, hfin, rfl⟩ := run
   rw [certified_certifiedMode] at hfin
-  obtain ⟨out, w, sites, steps, rets, hv, -, -, -, hfun, hsyms, -, -, -, hsmaps, hatoms⟩ :=
+  obtain ⟨out, w, sites, steps, rets, hv, -, -, -, hfun, hsyms, -, -, -, hsmaps, hatoms, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin
   simp only [ite_true] at hv
   obtain ⟨dep, mask, envOk, symName, xsym, o⟩ := owed final out w sites steps rets rfl hfun hv
-  exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks o.ht hsmaps
+  exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
     hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits o.D o.P o.F o.noExit o.leaSym
     o.landOk o.noSite o.exports o.limit16 o.ahead
 
