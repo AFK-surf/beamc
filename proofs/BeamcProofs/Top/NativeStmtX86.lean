@@ -192,7 +192,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     | none => rfl
     | some c =>
       exfalso
-      obtain ⟨-, bs, hat, -, -, hdec⟩ := Sim.VerifyRedsSites.site_debit ht hv hc
+      obtain ⟨_imm, bs, hat, _hpos, _hcimm, hdec⟩ := Sim.VerifyRedsSites.site_debit ht hv hc
       have h1 := hat.end_le
       have h2 := PrefixX86.decode_nonempty hdec
       have ag := agrees
@@ -201,17 +201,22 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
       have h4 : obj.text.length = out.text.val.length + pad.length := by
         rw [hpad, List.length_append, etext]
       omega
+  have hcT := costsThunk_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
+    (literals := literals) (bifOfKey := directBifKey obj) ht hv
+    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
+    (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
+    (Sim.F0.CertBridge.hfr_of_strict hstrict)
+  have hrA := RedsAtInstX86.redsAt_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
+    (literals := literals) (bifOfKey := directBifKey obj) ht hv
+    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) o.funcsIn o.funcsDisj
   have F0 := x86OpFacts_instX86 (st := st) (img := Image.ofProgram final)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
     (costs := obj.redsSites) (mabi := Sim.F0.AbiWitness.abiReal) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict)
     o.plain
-    (by rw [hsites]; exact RedsAtInstX86.redsAt_instX86 ht hv (Sim.F0.CertBridge.hreg_of_strict hstrict rfl)
-      o.funcsIn o.funcsDisj) o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
-    (by rw [hsites]; exact costsThunk_instX86 ht hv (Sim.F0.CertBridge.hreg_of_strict hstrict rfl)
-      (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
-      (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict))
+    (by rw [hsites]; exact hrA) o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
+    (by rw [hsites]; exact hcT)
     o.growZone (by rw [hsites]; exact trapNoSite_certified ht hv) o.movesEnc
     (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict) o.regLt o.funcEntry o.xretStub
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
