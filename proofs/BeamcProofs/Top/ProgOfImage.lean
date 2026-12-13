@@ -1,5 +1,6 @@
 import BeamcProofs.Top.ThunkReturn
 import BeamcProofs.Top.MachEvInst
+import BeamcProofs.Top.DirectBif
 
 /-!
 # The `MachEv` programs an object describes (owner K2, ruling V5 12-13 03:32)
@@ -22,7 +23,6 @@ be false (a zero-byte `Label` after a call shares the return address).
 means no x-entry a restart could land at, and `xret = none` admits no program at all (`xret`), so
 the direction is fail-closed: THUNK-RETURN is then vacuous, never wrongly strong.
 
-Still to add: `bifOfKey = directBifKey obj` (INST-BIFKEY, `direct_bif::call_key`).
 -/
 
 namespace BeamcProofs.Top
@@ -33,6 +33,15 @@ open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 /-- A stack-map row's root locations as `MachEv` reads them (`flocOf` over its roots). -/
 def stackMapRoots (arch : Arch) (e : beamc_core.abi.StackMapEntry) : List FLoc :=
   e.roots.val.filterMap (flocOf arch.csrs)
+
+/-- The direct-BIF key table as beamrt reads a key (`bif_fast::call_direct`): `split_key` gives the
+module atom (the low `MODULE_BITS`) and the registry id; the registry names the function, whose
+atom in the object's table is the first with that name (the compiler interned it when it emitted
+the call). -/
+def directBifKey (obj : Image) (key : Nat) : Option (Nat × Nat × Nat) :=
+  match directBifMfas[key / 2 ^ directBifModuleBits]? with
+  | some (_, f, a) => (obj.atoms.idxOf? f).map fun fa => (key % 2 ^ directBifModuleBits, fa, a)
+  | none => none
 
 /-- Op `k` of `g` is a call with a safepoint (`CallFunc` / `CallInd` / `CallRt`): its return point
 is where `machRoots` reads roots (the collecting call's `pc + 1`, a frame's `retOp`); `GrowStack`
@@ -74,6 +83,8 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   funcAt : ∀ g e, (obj.funcs[g]?).map (·.1) = some e → prog.funcAt (BitVec.ofNat 64 e) = some g
   /-- The defining module of each function (the BIF rows' caller module). -/
   modAtom : ∀ g, prog.modAtom g = ((obj.funcs[g]?).map (·.2.1)).getD 0
+  /-- The direct-BIF keys as beamrt reads them (INST-BIFKEY). -/
+  bifOfKey : prog.bifOfKey = directBifKey obj
   /-- `beamc_xret`, where an `apply` the runtime ran returns to. -/
   xret : obj.xret.map (BitVec.ofNat 64) = some prog.xret
 
