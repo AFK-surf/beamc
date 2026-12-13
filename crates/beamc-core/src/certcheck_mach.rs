@@ -375,8 +375,8 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
                 ar.intern(Node::SetCC(c, m(memo, a), m(memo, b)))
             }
         }
-        Node::Op(o, a, b) => ar.intern(Node::Op(o, m(memo, a), m(memo, b))),
-        Node::Fails(o, a, b) => ar.intern(Node::Fails(o, m(memo, a), m(memo, b))),
+        // Value-side operations are not machine nodes (`MachTree`): never rebuilt.
+        Node::Op(..) | Node::Fails(..) => NONE,
         // Word arithmetic is rebuilt through the arena's canonical constructors (affine sums,
         // ordered commutative operands, constant folding), the same normal form the value side's
         // `wexpand` builds in; flags nodes are the exception (`subst_flags`).
@@ -943,6 +943,52 @@ mod tests {
         let k12 = ar.imm(12);
         let s12 = ar.intern(Node::Add(sp, k12));
         assert_eq!(mem_read(&mut ar, &st2, s12, 8), NONE);
+    }
+
+    #[test]
+    fn segments_carry_machine_trees_only() {
+        use crate::opt_verify::seg::{check_segment, SymStep, Write};
+        let seg = |val: u32| Segment {
+            steps: alloc::vec![
+                SymStep { kind: StepKind::Float, writes: alloc::vec![Write { loc: Loc::Reg(0), val }], fails: NONE, exit: NONE, next: 1 },
+                SymStep { kind: StepKind::End, writes: Vec::new(), fails: NONE, exit: NONE, next: NONE },
+            ],
+            ends: alloc::vec![(1, SegEnd::Unreachable)],
+        };
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let k = ar.imm(8);
+        let a = ar.intern(Node::Add(sp, k));
+        let rd = ar.intern(in_mem(a, 8));
+        let r1 = ar.intern(in_reg(1));
+        let sum = ar.intern(Node::Add(rd, r1));
+        assert!(check_segment(&ar, &seg(sum)));
+        // A src value constant is not a machine word.
+        let atom = ar.intern(Node::AtomC(3));
+        assert!(!check_segment(&ar, &seg(atom)));
+        let v = ar.val(0);
+        assert!(!check_segment(&ar, &seg(v)));
+        // A value-side operation, a raw `Load`, a checker-only `Opaque`, a bad shift code.
+        let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, r1, r1));
+        assert!(!check_segment(&ar, &seg(op)));
+        let ld = ar.intern(Node::Load(a, 0));
+        assert!(!check_segment(&ar, &seg(ld)));
+        let fc = ar.intern(Node::Opaque(OPQ_FLAGS_COND, r1, r1));
+        assert!(!check_segment(&ar, &seg(fc)));
+        let sh = ar.intern(Node::Shift(7, r1, 3));
+        assert!(!check_segment(&ar, &seg(sh)));
+        // The flags leaf: as both operands of a `SetCC` only.
+        let fl = ar.intern(in_flags());
+        let br = ar.intern(Node::SetCC(0, fl, fl));
+        assert!(check_segment(&ar, &seg(br)));
+        let half = ar.intern(Node::SetCC(0, fl, r1));
+        assert!(!check_segment(&ar, &seg(half)));
+        let addf = ar.intern(Node::Add(fl, r1));
+        assert!(!check_segment(&ar, &seg(addf)));
+        // Nested under an end too.
+        let mut s2 = seg(sum);
+        s2.ends = alloc::vec![(1, SegEnd::Return { vals: alloc::vec![op] })];
+        assert!(!check_segment(&ar, &s2));
     }
 
     #[test]
