@@ -104,7 +104,12 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
         (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
       BinsInMem (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top) ∧
         BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal i.prog g x proc lo top))
-    (ahead : ∀ call process s0, MachBoot i st call process s0 →
+    (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+        (linkExternal model.link) = some lowered →
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      MachBoot i st call process s0 →
       X86Ahead i.abi i.prog (i.tbl World) model.runtime s0) :
     PrefixX86.NativeMachEvConclX86In code relocs qtext.length model .LinuxX86_64
       st img obj bootRet literals := by
@@ -119,7 +124,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     (ret := bootRet.toNat) quiet (fun _ => rfl) D P F hthunk noExit leaSym land noSite
   refine ⟨_, inst, landingRet, lits, outer, ?_, ?_, ?_⟩
   · -- boot
-    intro call process native booted
+    intro call process native booted lowered point hlow hentry hsafe
     obtain ⟨entry, found, g1⟩ := boots.boot_isa booted
     have hret := boots.boot_ret booted
     obtain ⟨⟨b, beq⟩, _⟩ := boots
@@ -134,7 +139,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
     · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) D P F hthunk noExit leaSym land
         noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
-      exact ahead call process _ (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
+      exact ahead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
     · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
   · -- local progress
     intro t m owed rel guarded noFault _

@@ -199,6 +199,11 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
     i.prog.literals = literals ∧
   ∃ outer : NativeHop (x86LTSR code relocs) (x86RedsBackend code) model obj i,
     (∀ call process native, model.boot obj call process native →
+      ∀ (lowered : FullSsa.Program) point,
+        Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+          (linkExternal model.link) = some lowered →
+        call.entry lowered = some point →
+        SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
     (∀ {t m owed}, outer.related t m owed →
       GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →

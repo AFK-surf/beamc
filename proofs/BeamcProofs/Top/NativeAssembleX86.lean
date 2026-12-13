@@ -106,7 +106,11 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       lo.toNat + Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
         (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
           lo top) .stackLimit).toNat)
-    (ahead : ∀ call process s0,
+    (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
+      Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+        (linkExternal model.link) = some lowered →
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
         process s0 →
       X86Ahead Sim.F0.AbiWitness.abiReal
