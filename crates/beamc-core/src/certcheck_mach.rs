@@ -1306,7 +1306,7 @@ pub use path_check::{barrier_key, bif_first, check_mach, check_mach_listed, inst
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_SUBTAG, W_I64_CMP, W_TAG_BITS, W_TERM_ORDER};
+    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_HDR_SUBTAG, W_I64_CMP, W_TAG_BITS, W_TERM_ORDER};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -1315,8 +1315,8 @@ mod path_check {
     use crate::opt_verify::{REJECT_SIZE, VALID};
     use crate::ssa::verify::{instr_edge, instr_uses, term_uses};
     use crate::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId};
-    use crate::ssa_sym::ssa::{instr_sym_ext, term_sym, InstrSym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TYPE_TEST, OP_UNBOX_I64};
-    use crate::ssa_sym::sym::cond_code;
+    use crate::ssa_sym::ssa::{instr_sym_ext, term_sym, InstrSym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_IS_TAGGED_TUPLE, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64};
+    use crate::ssa_sym::sym::{cond_code, shift_code};
 
     /// `instr_sym_ext` for this checker, plus two effects with one result, like `CallDirect`:
     /// `CallBif` with no exception edge (paired with the target's `B_CALL_BIF` barrier by
@@ -2413,6 +2413,106 @@ mod path_check {
         }
     }
 
+    /// Is `x` the word `[w + off]` read in some epoch (`Load(w + off, e)`)? Headers and tuple
+    /// fields never change, and a pointer word that survives an epoch boundary still points at
+    /// the same object (see `header_subtag_of`).
+    fn word_at(ar: &Arena, x: u32, w: u32, off: i64) -> bool {
+        match ar.get(x) {
+            Node::Load(a, _) => base_off(ar, a) == (w, off),
+            _ => false,
+        }
+    }
+
+    /// The operands `(x, k)` of literal `lit` (`SetCC(c, x, k)`) when `k` is an immediate.
+    fn lit_vs_imm(ar: &Arena, lit: u32) -> Option<(u32, u64)> {
+        match ar.get(lit) {
+            Node::SetCC(_, x, k) => ar.imm_of(k).map(|c| (x, c)),
+            _ => None,
+        }
+    }
+
+    /// Some literal of `pre` says the header word of `w` (read in any epoch) equals `hdr`.
+    fn pre_header_is(ar: &mut Arena, pre: &Lits, w: u32, hdr: u64) -> bool {
+        let k = ar.imm(hdr);
+        let mut found = false;
+        let mut i = 0;
+        while i < pre.v.len() && !found {
+            if let Node::SetCC(_, x, q) = ar.get(pre.v[i].0) {
+                found = q == k && word_at(ar, x, w, -2) && says_eq(ar, pre, x, k);
+            }
+            i += 1;
+        }
+        found
+    }
+
+    /// `W_HDR_ARITY`: tuple arity tests from the exact header word (`make_header(HDR_TUPLE, n)`
+    /// is the header of exactly the tuples of arity `n`).
+    /// - `TestArity(w, n)`: the literal compares the header with `make_header(HDR_TUPLE, n)`
+    ///   (or the header `>> 6` with `n`). No tag premise: on a non-tuple `TestArity` is
+    ///   malformed in the src semantics (`FullSsaSpec` `.tupleArity`, `beam_validator`), so
+    ///   only tuples reach it, whose header is `n << 6` exactly. This relies on the src being
+    ///   safe on the path (`CheckMachSound` is used under `SafeFrom`): a path where `w` is not a
+    ///   tuple (and the target reads an arbitrary `[w - 2]`) is one where the src already went
+    ///   wrong.
+    /// - `is_tuple(w)` true: a premise says boxed, the literal says the header is some
+    ///   `make_header(HDR_TUPLE, m)`.
+    /// - `IsTaggedTuple(w, arity, tag)` (`arity >= 1`): true when premises say boxed and the
+    ///   header is `make_header(HDR_TUPLE, arity)` and the literal says field 0 (`[w + 6]`)
+    ///   is `encode_atom(tag)`; false when the literal says not boxed, or (boxed) the header
+    ///   differs, or (boxed, that header) field 0 differs. Non-tuples are `false` in the src.
+    #[allow(clippy::too_many_arguments)]
+    fn hdr_arity_rule(ar: &mut Arena, pre: &Lits, op: u16, w: u32, b: u32, holds: bool, lit: u32, pol: bool) -> bool {
+        use crate::abi::{encode_atom, make_header, HDR_TUPLE, TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        let (x, k) = match lit_vs_imm(ar, lit) {
+            Some(p) => p,
+            None => return false,
+        };
+        let kn = ar.imm(k);
+        let eq = cond_code(Cond::Eq);
+        let k3 = ar.imm(TAG_PRIMARY_MASK);
+        let tag = ar.alu(crate::mach::AluOp::And, w, k3);
+        let boxed = ar.imm(TAG_PRIMARY_BOXED);
+        let boxed_pre = says_eq(ar, pre, tag, boxed);
+        if op == OP_TEST_ARITY {
+            let n = match ar.get(b) {
+                Node::Int(n) => n,
+                _ => return false,
+            };
+            if !(0..(1i64 << 30)).contains(&n) {
+                return false;
+            }
+            let whole = word_at(ar, x, w, -2) && k == make_header(HDR_TUPLE, n as u64);
+            let shifted = match ar.get(x) {
+                Node::Shift(c, h, 6) => c == shift_code(crate::mach::ShiftOp::Shr) && word_at(ar, h, w, -2) && k == n as u64,
+                _ => false,
+            };
+            (whole || shifted) && lit_says(ar, lit, pol, eq, x, kn, holds)
+        } else if op == OP_TYPE_TEST + 12 {
+            holds && boxed_pre && word_at(ar, x, w, -2) && k & 0x3F == 0 && lit_says(ar, lit, pol, eq, x, kn, true)
+        } else if op == OP_IS_TAGGED_TUPLE {
+            let p = match ar.get(b) {
+                Node::Int(p) => p as u64,
+                _ => return false,
+            };
+            let (arity, atom) = (p >> 32, p & 0xFFFF_FFFF);
+            if arity == 0 || arity >= (1 << 24) || atom >= (1 << 24) {
+                return false;
+            }
+            let hdr = make_header(HDR_TUPLE, arity);
+            let field = word_at(ar, x, w, 6) && k == encode_atom(atom as u32);
+            let header = word_at(ar, x, w, -2) && k == hdr;
+            if holds {
+                boxed_pre && pre_header_is(ar, pre, w, hdr) && field && lit_says(ar, lit, pol, eq, x, kn, true)
+            } else {
+                lit_says(ar, lit, pol, eq, tag, boxed, false)
+                    || (boxed_pre && header && lit_says(ar, lit, pol, eq, x, kn, false))
+                    || (boxed_pre && pre_header_is(ar, pre, w, hdr) && field && lit_says(ar, lit, pol, eq, x, kn, false))
+            }
+        } else {
+            false
+        }
+    }
+
     /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
     fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, work: &mut u64) -> bool {
         let (op, a, b) = match ar.get(cond) {
@@ -2459,6 +2559,8 @@ mod path_check {
             let b15 = ar.add(wb, fif, true);
             let _ = lit;
             no_ovf(ar, pre, wa, b15, is_sub)
+        } else if rule == W_HDR_ARITY {
+            hdr_arity_rule(ar, pre, op, wa, b, holds, lit, pol)
         } else if rule == W_HDR_SUBTAG && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
             // `is_tuple` / `is_map` / `is_float` (one header subtag each): true iff the word is
             // boxed (primary tag `0b10`) and its header `[w - 2]` has the subtag. True: the tag
@@ -3794,6 +3896,165 @@ mod path_check {
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
             assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
+        }
+
+        fn tuple_test_fn(op: crate::ssa::PrimOp) -> SsaFunction {
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![SsaInstr::Prim { dsts: alloc::vec![ValId(1)], op, args: alloc::vec![ValId(0)], fail: None }],
+                term: SsaTerm::Branch { cond: ValId(1), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Unreachable };
+            func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Bool])
+        }
+
+        /// `cmp [r0 - 2], k` (`shr` by 6 first when `shifted`); `je ret; ud2`.
+        fn arity_seg(ar: &mut Arena, k: u64, shifted: bool) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            let km2 = ar.imm((-2i64) as u64);
+            let ha = ar.intern(Node::Add(r0, km2));
+            let h0 = ar.intern(in_mem(ha, 8));
+            let h = if shifted { ar.intern(Node::Shift(shift_code(crate::mach::ShiftOp::Shr), h0, 6)) } else { h0 };
+            let kk = ar.imm(k);
+            let c = ar.intern(Node::Sub(h, kk));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            Segment {
+                steps: alloc::vec![
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c }], 1),
+                    st(StepKind::Branch { cond: eq, then_step: 2, else_step: 3 }, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] }), (3, SegEnd::Unreachable)],
+            }
+        }
+
+        fn arity_cert() -> Cert {
+            let d = Decision::FromTgtWord { step: 1, rule: W_HDR_ARITY, first: 0, count: 0 };
+            let path = |arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![path(0, 1), path(1, 2)],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        #[test]
+        fn header_word_decides_test_arity() {
+            use crate::abi::{make_header, HDR_MAP, HDR_TUPLE};
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = tuple_test_fn(crate::ssa::PrimOp::TestArity(2));
+            let check = |k: u64, shifted: bool| {
+                let mut ar = Arena::new();
+                let seg = arity_seg(&mut ar, k, shifted);
+                check_mach(&mut ar, &f, &[seg], &arity_cert(), &one)
+            };
+            assert_eq!(check(make_header(HDR_TUPLE, 2), false), VALID);
+            assert_eq!(check(2, true), VALID);
+            // Another arity, another subtag, or the unshifted header against the bare arity.
+            assert_eq!(check(make_header(HDR_TUPLE, 3), false), CC_DECIDE);
+            assert_eq!(check(make_header(HDR_MAP, 2), false), CC_DECIDE);
+            assert_eq!(check(2, false), CC_DECIDE);
+            assert_eq!(check(make_header(HDR_TUPLE, 2), true), CC_DECIDE);
+        }
+
+        /// `IsTaggedTuple`: `r0 & 3 == 2`, `[r0 - 2] == hdr`, `[r0 + 6] == atom`, each `jne ud2`.
+        fn tagged_seg(ar: &mut Arena, hdr: u64, atom: u64) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            let k3 = ar.imm(3);
+            let t = ar.intern(Node::And(r0, k3));
+            let two = ar.imm(2);
+            let c1 = ar.intern(Node::Sub(t, two));
+            let km2 = ar.imm((-2i64) as u64);
+            let ha = ar.intern(Node::Add(r0, km2));
+            let h = ar.intern(in_mem(ha, 8));
+            let kh = ar.imm(hdr);
+            let c2 = ar.intern(Node::Sub(h, kh));
+            let k6 = ar.imm(6);
+            let fa = ar.intern(Node::Add(r0, k6));
+            let fw = ar.intern(in_mem(fa, 8));
+            let ka = ar.imm(atom);
+            let c3 = ar.intern(Node::Sub(fw, ka));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            Segment {
+                steps: alloc::vec![
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
+                    st(StepKind::Branch { cond: eq, then_step: 2, else_step: 9 }, Vec::new(), NONE),
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c2 }], 3),
+                    st(StepKind::Branch { cond: eq, then_step: 4, else_step: 8 }, Vec::new(), NONE),
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c3 }], 5),
+                    st(StepKind::Branch { cond: eq, then_step: 6, else_step: 7 }, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![
+                    (6, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (7, SegEnd::Unreachable),
+                    (8, SegEnd::Unreachable),
+                    (9, SegEnd::Unreachable),
+                ],
+            }
+        }
+
+        fn tagged_cert(premises: u32) -> Cert {
+            use crate::certfmt::WordPremise;
+            let d = |step: u32, count: u32| Decision::FromTgtWord { step, rule: W_HDR_ARITY, first: 0, count };
+            let path = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let pre = |d: Decision, n: u32| {
+                let mut p = px(alloc::vec![d]);
+                let all = [WordPremise::TgtLit { step: 1, polarity: true }, WordPremise::TgtLit { step: 3, polarity: true }];
+                p.word_premises = all[..n as usize].to_vec();
+                p
+            };
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![
+                        path(alloc::vec![0, 0, 0], 0, 1),
+                        path(alloc::vec![0, 0, 1], 1, 2),
+                        path(alloc::vec![0, 1], 1, 2),
+                        path(alloc::vec![1], 1, 2),
+                    ],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![pre(d(5, premises), premises), pre(d(5, 2), 2), pre(d(3, 1), 1), px(alloc::vec![d(1, 0)])],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        #[test]
+        fn header_and_field_decide_tagged_tuples() {
+            use crate::abi::{encode_atom, make_header, HDR_TUPLE};
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = tuple_test_fn(crate::ssa::PrimOp::IsTaggedTuple { arity: 3, tag_atom: 7 });
+            let check = |hdr: u64, atom: u64, premises: u32| {
+                let mut ar = Arena::new();
+                let seg = tagged_seg(&mut ar, hdr, atom);
+                check_mach(&mut ar, &f, &[seg], &tagged_cert(premises), &one)
+            };
+            let (h3, a7) = (make_header(HDR_TUPLE, 3), encode_atom(7));
+            assert_eq!(check(h3, a7, 2), VALID);
+            // True needs both premises: boxed and the header.
+            assert_eq!(check(h3, a7, 1), CC_DECIDE);
+            // Another arity or another tag atom decides nothing.
+            assert_eq!(check(make_header(HDR_TUPLE, 2), a7, 2), CC_DECIDE);
+            assert_eq!(check(h3, encode_atom(8), 2), CC_DECIDE);
         }
 
         #[test]

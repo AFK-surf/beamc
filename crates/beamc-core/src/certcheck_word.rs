@@ -57,6 +57,9 @@ pub const W_I64_ARITH: u16 = 23;
 /// A boxed type test (`is_tuple` / `is_map` / `is_float`) is the primary tag `0b10` and the
 /// header word's subtag (`[w - 2] & HDR_SUBTAG_MASK`).
 pub const W_HDR_SUBTAG: u16 = 25;
+/// Tuple arity tests (`TestArity`, `IsTaggedTuple`, and `is_tuple` decided by an exact
+/// header): the header word `[w - 2]` equals `make_header(HDR_TUPLE, n)`.
+pub const W_HDR_ARITY: u16 = 26;
 
 /// Bound on the nodes one expansion visits.
 const MAX_EXPAND: usize = 4096;
