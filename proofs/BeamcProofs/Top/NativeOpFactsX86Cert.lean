@@ -156,4 +156,163 @@ theorem funcAddr_encAddr_all {prog : mach.PhysMachProgram} {out : encode.Compile
     unfold VerifyLocalX86.encAddr
     simp [hn, ha]
 
+/-! ## The ops of a `MachEv.Prog` that is the selected program -/
+
+theorem opAt_mach {P : Prog} {mp : mach.PhysMachProgram}
+    (hfuncs : P.funcs = mp.functions.val.map (·.ops.val)) {f k : Nat} {op : mach.MachOp}
+    (h : P.opAt f k = some op) :
+    f < mp.functions.val.length ∧ (BeamcProofs.Sim.fnOps mp f)[k]? = some op := by
+  simp only [Prog.opAt, hfuncs] at h
+  cases hf : (mp.functions.val.map (·.ops.val))[f]? with
+  | none => rw [hf] at h; cases h
+  | some ops =>
+    rw [hf] at h
+    have hl : f < mp.functions.val.length := by
+      have := (List.getElem?_eq_some_iff.mp hf).1; simpa using this
+    refine ⟨hl, ?_⟩
+    simp only [BeamcProofs.Sim.fnOps, hf, Option.getD_some]
+    exact h
+
+theorem funcs_mach {P : Prog} {mp : mach.PhysMachProgram}
+    (hfuncs : P.funcs = mp.functions.val.map (·.ops.val)) {f : Nat} {ops : List mach.MachOp}
+    (h : P.funcs[f]? = some ops) :
+    f < mp.functions.val.length ∧ ops = BeamcProofs.Sim.fnOps mp f := by
+  rw [hfuncs] at h
+  have hl : f < mp.functions.val.length := by
+    have := (List.getElem?_eq_some_iff.mp h).1; simpa using this
+  refine ⟨hl, ?_⟩
+  simp only [BeamcProofs.Sim.fnOps, h, Option.getD_some]
+
+/-! ## Block 1 -/
+
+/-- **`X86OpFacts` from the certified validator** (K2's block 1). `P` is any `MachEv.Prog` whose
+ops are `mp`'s and whose op addresses are ENC-IN's; the instance's definitional facts (`hconsts`,
+`hmaskP`, `hland`, the thunk table) and the rows owned elsewhere (named below) are premises. -/
+theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {reds addrs rets} {P : Prog} {costs : Nat → Option Nat}
+    {mabi : Abi} {ret : Nat} {thunkOf : Nat → Option ThunkKind}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout_certified mp out w = ok (.Ok (reds, addrs, rets)))
+    -- the instance (K2, by definition at `instX86`)
+    (hfuncs : P.funcs = mp.functions.val.map (·.ops.val))
+    (haddr : ∀ g k, opAddrOf P g k = encAddr out addrs g k)
+    (hconsts : ∀ f, X86EnvOk mp out w f (P.consts f))
+    (hmaskP : ∀ f, P.savedCsrMask f = (fnMask mp f).val)
+    (hland : P.entryRet.toNat = ret)
+    (hthNone : ∀ g : Std.U32, thunkOf g.val = none →
+      abi_names.native_thunk.thunk_symbol g = .ok none)
+    (hthSome : ∀ (g : Std.U32) kk, thunkOf g.val = some kk →
+      abi_names.native_thunk.thunk_symbol g = .ok (some (x86CalleeSym (.thunk kk))))
+    -- ENC-IN-X86's register classes and frame sizes (ENCODE-ENV-REGCLASS, ENC-IN-FRAMEFITS; L1)
+    (hreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
+      mp.functions.val[i]? = some f → f.ops.val[k]? = some op → EffectOp op → EncodedX86 op)
+    (hfreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (d s : Std.U8),
+      mp.functions.val[i]? = some f → f.ops.val[k]? = some (.FloatNeg d s) →
+      X86Fpr d.val ∧ X86Fpr s.val)
+    (hpreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (d : Std.U8) (l : Std.U32),
+      mp.functions.val[i]? = some f → f.ops.val[k]? = some (.PrimDesc d l) → d.val < 16)
+    (hmask : ∀ (i : Nat) (f : mach.PhysMachFunction), mp.functions.val[i]? = some f →
+      f.saved_csr_mask.val < 8)
+    (hfr : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (fr : Std.U32),
+      mp.functions.val[i]? = some f →
+      (f.ops.val[k]? = some (.FrameEnter fr) ∨ f.ops.val[k]? = some (.FrameExit fr)) →
+      fr.val < 2 ^ 31)
+    -- the reduction-check costs and plain zones (V1b E7 costs; LV clause 5 relocations)
+    (plain : ∀ f ops (m m' : MState), P.funcs[f]? = some ops → MachStep ops m m' →
+      (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
+      X86PlainZone out.text.val out.relocs.val costs (opAddrOf P f m.pc)
+        (localEnd (opAddrOf P f) m.pc))
+    (sitePlain : ∀ f k op, P.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
+      (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
+      X86PlainZone out.text.val out.relocs.val costs (opAddrOf P f k) (localEnd (opAddrOf P f) k))
+    (costsRt : ∀ f k s n, P.opAt f k = some (.CallRt s n) → costs (opAddrOf P f k) = none)
+    (costsThunk : ∀ f k g n kk, P.opAt f k = some (.CallFunc g n) → thunkOf g.val = some kk →
+      costs (opAddrOf P f k) = none)
+    (growZone : ∀ f k fr, P.opAt f k = some (.GrowStack fr) →
+      X86PlainZone out.text.val out.relocs.val costs (opAddrOf P f k) (opAddrOf P f (k + 1) - 5) ∧
+      costs (opAddrOf P f (k + 1) - 5) = none)
+    (trapNoSite : ∀ p, X86BytesAt out.text.val p [15#u8, 11#u8] → costs p = none)
+    -- moves (MOVES-ENC, V1b; MOVES-JUMP, V2), frames (FrameFits, L1), indirect registers (REGCLASS)
+    (movesEnc : MovesEnc (opAddrOf P) P) (movesJump : MovesJump (opAddrOf P) P)
+    (frame : ∀ f k fr, (P.opAt f k = some (.FrameEnter fr) ∨ P.opAt f k = some (.FrameExit fr)) →
+      FrameOk P (fun f => (fnMask mp f).val) f fr)
+    (regLt : ∀ f k r, (∃ n, P.opAt f k = some (.CallInd r n)) ∨
+      P.opAt f k = some (.TailJmpInd r) → r.val < 16)
+    -- the stubs at the instance's `funcAt` / `xret` (K2 with V5's `Image.funcs` / `Image.xret`)
+    (funcEntry : ∀ a f, P.funcAt a = some f →
+      XEntryStub out.text.val out.relocs.val costs mabi P a.toNat f)
+    (xretStub : X86BytesAt out.text.val P.xret.toNat xretLoadBytes ∧
+      X86BytesAt out.text.val (P.xret.toNat + 4) retBytes ∧
+      X86PlainZone out.text.val out.relocs.val costs P.xret.toNat (P.xret.toNat + 5) ∧
+      mabi.ctxOff (.xReg 0) = 104) :
+    X86OpFacts out.text.val out.relocs.val costs mabi P ret (fun f => (fnMask mp f).val) thunkOf
+      x86CalleeSym (X86EnvOk mp out w) (x86SymLitName mp) (x86XSymAddr out) := by
+  have E := EncInX86.encodedInX86_of_certified ht h hreg hfreg hpreg hmask hfr
+  obtain ⟨hcs, hl⟩ := EncodeVerify.Certified.verify_certified_narrowKinds mp out w _ h
+  have hw := EncInX86.narrowWit_of_certified h
+  have haddrF : ∀ g, opAddrOf P g = encAddr out addrs g := fun g => funext (haddr g)
+  have hmaskLt : ∀ f, (fnMask mp f).val < 8 := by
+    intro f
+    unfold fnMask
+    cases hf : mp.functions.val[f]? with
+    | none => simp
+    | some fn => simpa using hmask f fn hf
+  refine x86OpFacts_of_encIn mp (x86FuncAddr out) (fnMask mp) ?lay ?site ?next ?envL hconsts
+    (fun _ => rfl) hmaskLt ?funcAddr hthNone plain sitePlain movesEnc movesJump ?saved frame
+    trapNoSite hland funcEntry regLt ?rtCallAt ?thunkCallAt ?growAt xretStub
+  case lay =>
+    intro f ops hf
+    obtain ⟨hlt, rfl⟩ := funcs_mach hfuncs hf
+    rw [haddrF]
+    exact (E f hlt).1
+  case site =>
+    intro f ops k op hf hop hs
+    obtain ⟨hlt, rfl⟩ := funcs_mach hfuncs hf
+    rw [haddr]
+    exact (E f hlt).2.1 k op hop hs
+  case next =>
+    intro f ops k op hf hop hs r hr
+    obtain ⟨hlt, rfl⟩ := funcs_mach hfuncs hf
+    rw [haddr, haddr]
+    exact (E f hlt).2.2.1 k op r hop hs hr
+  case envL =>
+    intro f ops hf
+    obtain ⟨hlt, rfl⟩ := funcs_mach hfuncs hf
+    rw [haddrF]
+    exact (E f hlt).2.2.2
+  case funcAddr =>
+    intro g
+    rw [haddr]
+    exact funcAddr_encAddr_all ht hl hw g
+  case saved =>
+    intro f
+    simp only [Prog.saved, hmaskP]
+  case rtCallAt =>
+    intro f k s n hop
+    obtain ⟨hlt, hop'⟩ := opAt_mach hfuncs hop
+    obtain ⟨g, S, hr, hS, hb, hrel, hnx⟩ := EncInX86.layout_rtCall_certified ht h f hlt k s n hop'
+    rw [haddr, haddr, x86CalleeSym_rt hr hS]
+    exact ⟨hb, hrel, by rw [← haddr]; exact costsRt f k s n hop, hnx⟩
+  case thunkCallAt =>
+    intro f k g n kk hop hth
+    sorry
+  case growAt =>
+    intro f k fr hop
+    obtain ⟨hlt, hop'⟩ := opAt_mach hfuncs hop
+    obtain ⟨g, S, mv, v, hg, hS, hmv0, hmvl, hv, hblk, hb, hrel, hnx⟩ :=
+      EncInX86.layout_growCall_certified ht h f hlt k fr hop'
+    obtain ⟨hz, hc⟩ := growZone f k fr hop
+    rw [haddr, haddr] at hz hc
+    rw [hnx, show encAddr out addrs f k + mv.length + 5 - 5 = encAddr out addrs f k + mv.length
+      by omega] at hz hc
+    refine ⟨mv, 0, v, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [haddr]; exact hb
+    · exact hmv0
+    · exact fun code s m hb' hr hen => hblk code s m hb' hr trivial
+    · apply BitVec.eq_of_toNat_eq; simp [hv]
+    · rw [haddr]; exact hz
+    · rw [haddr, x86CalleeSym_grow hg hS]; exact hrel
+    · rw [haddr]; exact hc
+    · rw [haddr, haddr]; exact hnx
+
 end BeamcProofs.Top.OpFactsX86Cert

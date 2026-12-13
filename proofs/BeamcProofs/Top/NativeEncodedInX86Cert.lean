@@ -75,7 +75,7 @@ theorem layout_growCall_certified {prog : mach.PhysMachProgram} {out : encode.Co
       ∃ (g : Std.U32) (S : String) (mv : List Std.U8) (v : Std.U64),
         abi_names.native_thunk.NativeThunk.func_id .GrowStack = ok g ∧
         abi_names.native_thunk.thunk_symbol g = ok (some S) ∧
-        mv.length ≤ 10 ∧ v.val = fr.val ∧
+        0 < mv.length ∧ mv.length ≤ 10 ∧ v.val = fr.val ∧
         BlockInX86 mv (effOp (.MovRI 10#u8 v)) (EffPre (.MovRI 10#u8 v)) ∧
         X86BytesAt out.text.val (encAddr out addrs i k) (mv ++ call32Bytes 0) ∧
         RelocAtX86 out.relocs.val (encAddr out addrs i k + mv.length + 1) S ∧

@@ -20,7 +20,7 @@ open BeamcProofs.Sim.VerifyEnvField (fieldPos check_bytes_fields)
 field `o` bytes in. -/
 def GrowBytes (fr : Std.U32) (bs : List Std.U8) (o : Nat) : Prop :=
   ∃ (mv : List Std.U8) (v : Std.U64), bs = mv ++ call32Bytes 0 ∧ o = mv.length + 1 ∧
-    mv.length ≤ 10 ∧ v.val = fr.val ∧
+    0 < mv.length ∧ mv.length ≤ 10 ∧ v.val = fr.val ∧
     BlockInX86 mv (effOp (.MovRI 10#u8 v)) (EffPre (.MovRI 10#u8 v))
 
 /-- `x86_rule` on a `GROW_CALL` step over `GrowStack fr`: `mov r10, fr` then the grow thunk's
@@ -68,6 +68,24 @@ theorem x86_rule_grow_func {f : mach.PhysMachFunction} {s : encode.verify.Step}
   obtain ⟨e1, mv, run1, buf1, len1, blk⟩ := x86_emit_op_straightIn em.e em.st sl 0#usize 0#u32
     (.MovRI 10#u8 v) (by simp [hsl, h10, Array.to_slice, Array.make]) trivial
     (by show (10#u8 : Std.U8).val < 16; decide) (by omega)
+  -- `mov r10, v` writes at least one byte
+  have hmv0 : 0 < mv.length := by
+    obtain ⟨bs', ix, ⟨e', he', hb'⟩, -, hd', -, -⟩ := mov_ri_spec em.e 10#u8 v (by omega)
+    have hrun' : encode.x86_64.emit_op em.e em.st sl 0#usize 0#u32 = ok (1#usize, e', em.st) := by
+      unfold encode.x86_64.emit_op
+      rw [slice_index_ok' sl 0#usize _ (by simp [hsl, h10, Array.to_slice, Array.make])]
+      simp only [bind_ok, he']
+    rw [run1] at hrun'
+    have e1e := Result.ok_injective hrun'
+    simp only [Prod.mk.injEq] at e1e
+    obtain ⟨-, rfl, -⟩ := e1e
+    have hmb : mv = bs' := by
+      have := buf1.symm.trans hb'
+      exact List.append_cancel_left this
+    subst hmb
+    rcases mv with _ | ⟨b0, rest⟩
+    · simp [decodeX86] at hd'
+    · simp
   obtain ⟨⟨a1, xe1, os1⟩, ha1, hg⟩ := (bind_eq_ok _ _ _).mp hg
   rw [run1] at ha1
   have ha1' := Result.ok_injective ha1
@@ -85,7 +103,7 @@ theorem x86_rule_grow_func {f : mach.PhysMachFunction} {s : encode.verify.Step}
   obtain ⟨rfl, rfl⟩ := hg
   refine ⟨g, hgid, rfl, rfl, rfl, rfl, pos, mv.length + 1, by omega,
     by rw [hpos, buf1, List.length_append]; omega, hffv, rfl, rfl, rfl, rfl, mv ++ call32Bytes 0,
-    by show e2.buf.val = _; rw [buf2, buf1]; simp, mv, v, rfl, rfl, len1,
+    by show e2.buf.val = _; rw [buf2, buf1]; simp, mv, v, rfl, rfl, hmv0, len1,
     by rw [hv]; exact core.convert.num.FromU64U32.from_val_eq fr, blk⟩
 
 set_option maxRecDepth 20000 in
@@ -124,7 +142,7 @@ theorem layout_growCall {prog : mach.PhysMachProgram} {out : encode.CompiledProg
       ∃ (g : Std.U32) (S : String) (mv : List Std.U8) (v : Std.U64),
         abi_names.native_thunk.NativeThunk.func_id .GrowStack = ok g ∧
         abi_names.native_thunk.thunk_symbol g = ok (some S) ∧
-        mv.length ≤ 10 ∧ v.val = fr.val ∧
+        0 < mv.length ∧ mv.length ≤ 10 ∧ v.val = fr.val ∧
         BlockInX86 mv (effOp (.MovRI 10#u8 v)) (EffPre (.MovRI 10#u8 v)) ∧
         X86BytesAt out.text.val (encAddr out addrs i k) (mv ++ call32Bytes 0) ∧
         RelocAtX86 out.relocs.val (encAddr out addrs i k + mv.length + 1) S ∧
@@ -151,7 +169,7 @@ theorem layout_growCall {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   obtain ⟨ex, sites1, rfl, hex⟩ := prepare_step_gen hop' hnb
     (by rw [hout]; simp [encode.verify.OUT_NONE, encode.verify.OUT_CALL_FIRST])
     (by rw [hout]; simp [encode.verify.OUT_NONE, encode.verify.OUT_CALL_NEXT]) hstep
-  obtain ⟨g, bs, r, hgid, hbs, hfs, mv, vv, hbsv, hro, hmvl, hvv, hblk⟩ := expect_x86_ruleAt
+  obtain ⟨g, bs, r, hgid, hbs, hfs, mv, vv, hbsv, hro, hmv0, hmvl, hvv, hblk⟩ := expect_x86_ruleAt
     (P := fun g => abi_names.native_thunk.NativeThunk.func_id .GrowStack = ok g)
     (Q := GrowBytes fr) hc hop' (by intro l he; cases he) (fun _ hff0 hl0 hr =>
       x86_rule_grow_func hkd hop' hl0 (by rw [hff0]; simp [U32.max_eq]) hr) hex
@@ -170,7 +188,7 @@ theorem layout_growCall {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   have hqv : q.val = encAddr out addrs fi.val k + mv.length + 1 := by rw [hq, hro, hA]; omega
   obtain ⟨rl, hrm, hoff, hsym, hkk, ha⟩ := hth S hS
   have hz := check_field_func_zero hcf hS
-  refine ⟨g, S, mv, vv, hgid, hS, hmvl, hvv, hblk, ?_,
+  refine ⟨g, S, mv, vv, hgid, hS, hmv0, hmvl, hvv, hblk, ?_,
     ⟨rl, hrm, by rw [hoff, hqv], hsym, hkk, by rw [ha]; rfl⟩, ?_⟩
   · refine x86BytesAt_of_prefix (VerifyEnvPrim.prefix_of_getElem? ?_ fun x hx => ?_) (by omega)
     · rw [List.length_drop, ← hbsv, hbl']; rw [hbs, hbl'] at hle; have := hA; omega
