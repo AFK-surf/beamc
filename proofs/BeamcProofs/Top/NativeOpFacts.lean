@@ -227,9 +227,12 @@ theorem site_callInd_next {prog : mach.PhysMachProgram} {code : List Std.U8} {re
 /-! ## `X86OpFacts` from ENC-IN -/
 
 theorem X86PlainZone.mono {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
-    {lo hi lo' hi' : Nat} (h : X86PlainZone code relocs costs lo hi) (hl : lo ≤ lo') (hh : hi' ≤ hi) :
-    X86PlainZone code relocs costs lo' hi' :=
-  ⟨by have := h.1; omega, fun p h1 h2 => h.2 p (by omega) (by omega)⟩
+    {lo hi lo' hi' : Nat} (h : X86PlainZone code relocs costs lo hi) (hl : lo = lo') (hh : hi' ≤ hi) :
+    X86PlainZone code relocs costs lo' hi' := by
+  subst hl
+  refine ⟨by have := h.1; omega, h.2.1, fun p h1 h2 => ?_⟩
+  obtain ⟨c, e, r⟩ := h.2.2 p h1 (by omega)
+  exact ⟨c, fun h5 => e (by omega), fun bs i hb hd hend => r bs i hb hd (by omega)⟩
 
 /-- An op no local step runs (and no label or branch) is not local. -/
 theorem nonLocalOp_of {op : mach.MachOp}
@@ -324,7 +327,7 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
   have zone1 : ∀ f k op, prog.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
       (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
       X86PlainZone code relocs costs (opAddrOf prog f k) (opAddrOf prog f k + 1) :=
-    fun f k op h hn h1 h2 h3 => X86PlainZone.mono (sitePlain f k op h hn h1 h2 h3) (Nat.le_refl _)
+    fun f k op h hn h1 h2 h3 => X86PlainZone.mono (sitePlain f k op h hn h1 h2 h3) rfl
       (by unfold localEnd; omega)
   refine
     { layout := lay, envLayout := envL, envConsts := envConsts, plain := plain,
@@ -342,7 +345,7 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ _ h => by cases h)
     rw [maskEq]
-    refine ⟨hb, X86PlainZone.mono z (Nat.le_refl _) (by unfold localEnd; omega), hnx⟩
+    refine ⟨hb, X86PlainZone.mono z rfl (by unfold localEnd; omega), hnx⟩
   · intro f k fr h
     have hn := nonLocal_frameExit fr
     have fok := frame f k fr (.inr h)
@@ -352,12 +355,13 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     have z := sitePlain f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ _ h => by cases h)
     rw [maskEq]
-    refine ⟨hb, X86PlainZone.mono z (Nat.le_refl _) (by unfold localEnd; omega), hnx⟩
+    refine ⟨hb, X86PlainZone.mono z rfl (by unfold localEnd; omega), hnx⟩
   · intro f k h
     have hn := nonLocal_ret
     have z := zone1 f k _ h hn (fun _ _ h => by cases h) (fun _ h => by cases h)
       (fun _ _ h => by cases h)
-    obtain ⟨c, e, r⟩ := z.2 _ (Nat.le_refl _) (by omega)
+    obtain ⟨e, r⟩ := z.2.1
+    obtain ⟨c, -, -⟩ := z.2.2 _ (Nat.le_refl _) (by omega)
     exact ⟨site_ret (siteAt f k _ h trivial), e, r, c⟩
   · intro f k h
     have hn := nonLocal_trap

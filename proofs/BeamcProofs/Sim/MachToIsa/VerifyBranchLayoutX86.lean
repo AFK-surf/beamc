@@ -1066,6 +1066,7 @@ theorem local_jmp {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     ∀ i, i < prog.functions.val.length → ∀ k l, (fnOps prog i)[k]? = some (.Jmp l) →
       ∃ bs disp, X86BytesAt out.text.val (encAddr out addrs i k) bs ∧
         X86BranchDecode none (bs.map (·.bv)) disp ∧
+        encAddr out addrs i (k + 1) = encAddr out addrs i k + bs.length ∧
         ∀ k', LabelAt (fnOps prog i) l k' →
           x86Target (encAddr out addrs i k) bs.length disp = some (encAddr out addrs i k') := by
   intro i hi k l hop
@@ -1073,8 +1074,8 @@ theorem local_jmp {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
   have hf : prog.functions.val[fi.val]? = some prog.functions.val[fi.val] :=
     List.getElem?_eq_getElem hi
   rw [fnOps_of hf] at hop ⊢
-  obtain ⟨bs, disp, hb, hd, -, -, ht'⟩ := branch_at ht h hw hbk hf hop rfl
-  exact ⟨bs, disp, hb, hd, ht'⟩
+  obtain ⟨bs, disp, hb, hd, -, h1, ht'⟩ := branch_at ht h hw hbk hf hop rfl
+  exact ⟨bs, disp, hb, hd, h1, ht'⟩
 
 /-- **`X86LocalLayout.jcc`**: a `Jcc cc l` op decodes at its encoded address, the next op is right
 after its bytes, and it reaches the address of the `Label l` op. -/

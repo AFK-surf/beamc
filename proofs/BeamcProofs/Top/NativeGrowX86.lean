@@ -45,7 +45,8 @@ theorem growLane_x86 (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     ∃ n u off, QuietN (x86LTSR code relocs) abi reds costs n x u ∧ RelocAtX86 relocs off S ∧
       u.pc = externPc off ∧ X86RtEnter prog [10] ms u := by
   have regs := rel.match_.2
-  obtain ⟨y, run, ypc, yrel⟩ := hmov code x ms.m (X86BytesAt.left hb) regs trivial
+  obtain ⟨y, run, ypc, yrel⟩ := hmov (code.take (x.pc + bs.length)) x ms.m
+    (X86BytesAt.take (X86BytesAt.left hb) (Nat.le_refl _)) regs trivial
   have hc : X86BytesAt code y.pc (call32Bytes d) := by rw [ypc]; exact X86BytesAt.right hb
   have hr' : RelocAtX86 relocs (y.pc + 1) S := by rw [ypc]; exact hr
   have qp := quietPoint_pfx0 (relocs := relocs) (reds := reds) quiet pcOf

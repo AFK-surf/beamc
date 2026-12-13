@@ -49,7 +49,7 @@ theorem x86_local_machEv {code : List Std.U8} {addr : Nat → Nat} {own : Nat �
     {m' : MState} (running : s.outcome = .running) (fn : prog.funcs[s.func]? = some ops)
     (layout : X86LocalLayout ops code addr own) (owned : own s.m.pc)
     (matched : X86Match addr s.m x) (step : MachStep ops s.m m') (kept : HeapLimitKept abi s m') :
-    ∃ x', RunWithin (x86LTS code) X86St.pc (addr s.m.pc) (localEnd addr s.m.pc) x x' ∧
+    ∃ x', RunWithin (x86LTS (code.take (localEnd addr s.m.pc))) X86St.pc (addr s.m.pc) (localEnd addr s.m.pc) x x' ∧
       X86Match addr m' x' ∧ MachEvStep arch abi prog tbl runtime s [] { s with m := m' } :=
   isa_local_machEv running fn (fun _ st => x86_local_step_of_localLayout layout owned matched st)
     step kept

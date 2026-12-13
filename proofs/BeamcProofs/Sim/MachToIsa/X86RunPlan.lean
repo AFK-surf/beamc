@@ -247,7 +247,7 @@ theorem quietPoint_of (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     {i : Inst} (hlo : lo ≤ s.pc) (hhi : s.pc < hi) (hb : X86BytesAt code s.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some i) (notNan : ¬ X86NanSelf s i) :
     QuietPoint (x86LTSR code relocs) abi reds costs s := by
-  obtain ⟨noSite, -, -⟩ := zone.2 _ hlo hhi
+  obtain ⟨noSite, -, -⟩ := zone.2.2 _ hlo hhi
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s (Nat.lt_of_lt_of_le hhi zone.1)
   exact ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
     x86LTSR_det_at hb hd notNan⟩
@@ -290,7 +290,7 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   have sp : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
   have ctx : x.r 15 = ms.proc.ctxAddr := by
     rw [regs.tracked 15 (Or.inl (by decide))]; exact rel.ctx
-  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  obtain ⟨notExtern, noReloc⟩ := zone.2.1
   -- the jump
   let x₁ : X86St := { x with pc := (x.r (r.bv.setWidth 4).toNat).toNat }
   have pc₁ : x₁.pc = prog.xret.toNat := by show (x.r _).toNat = _; rw [hv, hx]
@@ -306,7 +306,8 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
       some ⟨0, true, [0x8B], 0, some (.mem 15 104#32), []⟩ := by decide
   let x₂ : X86St := (x₁.write 0 (x₁.mem.read64 (x₁.addr 15 104#32))).adv xretLoadBytes.length
   have xload₁ : X86BytesAt code x₁.pc xretLoadBytes := by rw [pc₁]; exact xload
-  obtain ⟨-, notExtern₁, noReloc₁⟩ := xzone.2 x₁.pc (by omega) (by omega)
+  obtain ⟨-, notExtern₁, noReloc₁⟩ := xzone.at (by omega) (by omega) xload₁ dload
+    (by rw [pc₁]; simp only [xretLoadBytes, List.length_cons, List.length_nil]; omega)
   have step₁ : (x86LTSR code relocs).step x₁ none x₂ :=
     x86LTSR_step_of notExtern₁ noReloc₁ (x86_step xload₁ dload ExecX86.load64)
   have qp₁ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
@@ -319,7 +320,8 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     show x₁.pc + 4 = _; rw [pc₁]
   have dret : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by decide
   have xret₂ : X86BytesAt code x₂.pc retBytes := by rw [pc₂]; exact xret
-  obtain ⟨-, notExtern₂, noReloc₂⟩ := xzone.2 x₂.pc (by omega) (by omega)
+  obtain ⟨-, notExtern₂, noReloc₂⟩ := xzone.at (by omega) (by omega) xret₂ dret
+    (by rw [pc₂]; simp only [retBytes, List.length_cons, List.length_nil]; omega)
   have step₂ : (x86LTSR code relocs).step x₂ none x₂.ret :=
     x86LTSR_step_of notExtern₂ noReloc₂ (x86_step xret₂ dret ExecX86.ret)
   have qp₂ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
@@ -503,7 +505,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     rintro s i hp ⟨d', r', heq, -⟩
     rw [heq] at hp; simp at hp
   -- the jump to the stub
-  obtain ⟨-, notExtern₀, noReloc₀⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  obtain ⟨notExtern₀, noReloc₀⟩ := zone.2.1
   let x₁ : X86St := { x with pc := stub }
   have step₀ : (x86LTSR code relocs).step x none x₁ := by
     refine x86LTSR_step_of notExtern₀ noReloc₀ (x86_step hs (decode_jmp32 d) ?_)
@@ -518,7 +520,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
   have hb₁ : X86BytesAt code x₁.pc F0SiteWitness.movEax19Bytes :=
     bytesAt_left (bytesAt_left hstub)
   let x₂ : X86St := (x₁.write 0 19).adv 5
-  obtain ⟨-, notExtern₁, noReloc₁⟩ := szone.2 stub (Nat.le_refl _) (by omega)
+  obtain ⟨notExtern₁, noReloc₁⟩ := szone.2.1
   have step₁ : (x86LTSR code relocs).step x₁ none x₂ :=
     x86LTSR_step_of notExtern₁ noReloc₁
       (x86_step hb₁ F0SiteWitness.decode_movEax19 (ExecX86.movRI (n := 5) (d := 0) (v := 19) rfl rfl))
@@ -532,7 +534,7 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
   have hf31 : frame.val < 2 ^ 31 := by omega
   obtain ⟨i₂, hd₂, hx₂, hp₂⟩ := rspImm_exec .Add 196#u8 (.inr ⟨rfl, rfl⟩) frame.val hf31 x₂
   let x₃ : X86St := (x₂.alu .Add 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 196#u8 frame.val).length
-  obtain ⟨-, notExtern₂, noReloc₂⟩ := szone.2 x₂.pc (by omega) (by omega)
+  obtain ⟨-, notExtern₂, noReloc₂⟩ := szone.at (by omega) (by omega) hb₂ hd₂ (by rw [hlen, pc₂]; omega)
   have step₂ : (x86LTSR code relocs).step x₂ none x₃ :=
     x86LTSR_step_of notExtern₂ noReloc₂ (x86_step hb₂ hd₂ hx₂)
   have qp₂ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf szone (by omega)
@@ -544,7 +546,8 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     have := bytesAt_right hstub
     rw [pc₃]; simpa [F0SiteWitness.movEax19Bytes, hlen] using this
   have dret : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by decide
-  obtain ⟨-, notExtern₃, noReloc₃⟩ := szone.2 x₃.pc (by omega) (by omega)
+  obtain ⟨-, notExtern₃, noReloc₃⟩ := szone.at (by omega) (by omega) hb₃ dret
+    (by rw [pc₃]; simp only [retBytes, List.length_cons, List.length_nil]; omega)
   have step₃ : (x86LTSR code relocs).step x₃ none x₃.ret :=
     x86LTSR_step_of notExtern₃ noReloc₃ (x86_step hb₃ dret ExecX86.ret)
   have qp₃ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf szone (by omega)

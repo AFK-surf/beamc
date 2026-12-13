@@ -19,6 +19,7 @@ import BeamcProofs.Sim.MachToIsa.F0EdgesX86
 import BeamcProofs.Sim.MachToIsa.X86Reds
 import BeamcProofs.Sim.MachToIsa.MachEvLocal
 import BeamcProofs.Refine.EndsUpTo
+import BeamcProofs.Sim.MachToIsa.ExternRelocPrefix
 
 open Aeneas Aeneas.Std
 
@@ -263,12 +264,23 @@ theorem TopFacts.keep {dep : Nat → Nat → Bool} {prog : Prog} {ms : State W} 
   · show m'.env = _; rw [env]; exact henv
   · show (m'.regs 4).toNat % 8 = 0; rw [sp]; exact hal
 
+/-- No relocation covers an instruction decoded at `p` that ends by `hi`. An instruction decoded
+from a byte inside an op may run past the op into the next op's relocated field (a mid-op byte
+`E8` reads five bytes); the first hop never executes such an instruction, since its runs execute
+the op's own instructions (`code.take hi`), so the zone only speaks of decodes that end by `hi`. -/
+def X86NoRelocBelow (code : List Std.U8) (relocs : List Reloc) (p hi : Nat) : Prop :=
+  ∀ bs i, X86BytesAt code p bs → decodeX86 (bs.map (·.bv)) = some i → p + bs.length ≤ hi →
+    NoRelocIn relocs p bs.length
+
 /-- The pcs `[lo, hi)` of the text where the instruction edge is the only native edge: no
-reduction site, no external branch, no relocated instruction. -/
+reduction site, no external branch that ends by `hi`, no relocated instruction that ends by `hi`
+(`X86NoRelocBelow`); at `lo`, the op's first instruction, no external branch and no relocated
+instruction at all (a one-point zone `[a, a + 1)` speaks of the instruction at `a`). -/
 def X86PlainZone (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
     (lo hi : Nat) : Prop :=
-  hi ≤ code.length ∧ ∀ p, lo ≤ p → p < hi →
-    costs p = none ∧ ¬ X86ExternAt code relocs p ∧ X86NoRelocAt code relocs p
+  hi ≤ code.length ∧ (¬ X86ExternAt code relocs lo ∧ X86NoRelocAt code relocs lo) ∧
+    ∀ p, lo ≤ p → p < hi →
+      costs p = none ∧ (p + 5 ≤ hi → ¬ X86ExternAt code relocs p) ∧ X86NoRelocBelow code relocs p hi
 
 section Blocks
 
@@ -295,7 +307,7 @@ def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
    (ms.outcome = .running ∧ ms.proc.pendingExit = none ∧ TopRet mabi dep prog ms ∧
       TopFacts dep prog ms ∧ start ms.func ms.m.pc = true ∧ t.world = ms.proc.world ∧
       ∃ hi y, X86PlainZone code relocs costs t.cpu.pc hi ∧
-        RunWithin (x86LTS code) X86St.pc t.cpu.pc hi t.cpu y ∧ IsaMachEvRelX86 mabi prog ms y))
+        RunWithin (x86LTS (code.take hi)) X86St.pc t.cpu.pc hi t.cpu y ∧ IsaMachEvRelX86 mabi prog ms y))
 
 /-- The exits where the middle state silently reaches a `fault`: the middle state is a `fault`
 and the native state, not a reduction site, stands at an instruction decoded wholly inside `code` (the `ud2` after a
@@ -455,25 +467,83 @@ theorem retTop_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     have r15 : x.r 15 = ms.m.regs 15 := regs.tracked 15 (Or.inl (by decide))
     simp [X86St.ret, X86St.write, r15]; exact rel.ctx
 
+/-- A run of the prefix `code.take n` is a run of `code`. -/
+theorem RunWithin.of_take {code : List Std.U8} {n lo hi : Nat} {x y : (x86LTS (code.take n)).St}
+    (run : RunWithin (x86LTS (code.take n)) X86St.pc lo hi x y) :
+    RunWithin (x86LTS code) X86St.pc lo hi x y := by
+  induction run with
+  | refl s => exact RunWithin.refl (L := x86LTS code) s
+  | @step s s1 s' hlo hhi hstep hdet _ ih =>
+    obtain ⟨-, bs, i, hbT, hd, hx⟩ := hstep
+    have hb := hbT.of_take
+    refine .step hlo hhi ⟨rfl, bs, i, hb, hd, hx⟩ (fun e u h => ?_) ih
+    obtain ⟨rfl, bs', i', hb', hd', hx'⟩ := h
+    obtain ⟨rfl, rfl⟩ := x86_decode_boundary hb hd hb' hd'
+    exact hdet none u ⟨rfl, bs, i, hbT, hd, hx'⟩
+
+/-- An external branch at `p` decodes only as its five bytes. -/
+theorem extern_decode_length {code : List Std.U8} {relocs : List Reloc} {p : Nat}
+    {bs : List Std.U8} {i : Inst} (ext : X86ExternAt code relocs p) (hb : X86BytesAt code p bs)
+    (hd : decodeX86 (bs.map (·.bv)) = some i) : bs.length = 5 := by
+  obtain ⟨-, -, hc⟩ := ext
+  cases bs with
+  | nil => simp [decodeX86] at hd
+  | cons b rest =>
+    have hh := hb.head
+    have hb' : b.bv = 0xE8#8 ∨ b.bv = 0xE9#8 := by
+      rcases hc with hc | hc <;> rw [hh] at hc <;> cases hc
+      · exact Or.inl rfl
+      · exact Or.inr rfl
+    have := decode_e8e9_length (rest := rest.map (·.bv)) hb' (by simpa using hd)
+    simp at this; simp [this]
+
+/-- **A decoded instruction inside a plain zone that ends by `hi`** has no site, no external
+branch and no relocation (`x86LTSR` runs it as `x86LTS` does). -/
+theorem X86PlainZone.at {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
+    {lo hi p : Nat} (zone : X86PlainZone code relocs costs lo hi) (hlo : lo ≤ p) (hhi : p < hi)
+    {bs : List Std.U8} {i : Inst} (hb : X86BytesAt code p bs) (hd : decodeX86 (bs.map (·.bv)) = some i)
+    (hend : p + bs.length ≤ hi) :
+    costs p = none ∧ ¬ X86ExternAt code relocs p ∧ X86NoRelocAt code relocs p := by
+  obtain ⟨noSite, notExtern, noReloc⟩ := zone.2.2 p hlo hhi
+  refine ⟨noSite, fun ext => ?_, fun bs' i' hb' hd' => ?_⟩
+  · have h5 := extern_decode_length ext hb hd
+    exact notExtern (by omega) ext
+  · obtain ⟨rfl, rfl⟩ := x86_decode_boundary hb hd hb' hd'
+    exact noReloc bs i hb hd hend
+
 /-- **A run inside a plain zone is quiet**: either it is empty, or its states but the last are
-quiet points of `x86LTSR` (the zone has no site, extern or relocation; `CodeQuietX86` gives no
-event; `RunWithin` gives each step as the only `x86LTS` step) and its last step is one of them. -/
+quiet points of `x86LTSR` and its last step is one of them. The run executes the zone's own
+instructions (`x86LTS (code.take hi)`: each ends by `hi`), so the zone's site, extern and
+relocation facts (`X86PlainZone`, about decodes that end by `hi`) apply to each; `CodeQuietX86`
+gives no event; prefix-free decoding makes each step the only `x86LTSR` step. -/
 theorem quiet_of_runWithin (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
-    {lo hi : Nat} (zone : X86PlainZone code relocs costs lo hi) {x y : (x86LTS code).St}
-    (run : RunWithin (x86LTS code) X86St.pc lo hi x y) :
+    {lo hi : Nat} (zone : X86PlainZone code relocs costs lo hi) {x y : (x86LTS (code.take hi)).St}
+    (run : RunWithin (x86LTS (code.take hi)) X86St.pc lo hi x y) :
     x = y ∨ ∃ n u, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
       QuietPoint (x86LTSR code relocs) abi reds costs u ∧ (x86LTSR code relocs).step u none y := by
   induction run with
   | refl s => exact Or.inl rfl
   | @step s s1 s' hlo hhi hstep hdet _ ih =>
-    obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 _ hlo hhi
+    obtain ⟨noSite, notExtern, noReloc⟩ := zone.2.2 _ hlo hhi
     obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s (by
       have := zone.1; exact Nat.lt_of_lt_of_le hhi this)
-    have stepR : (x86LTSR code relocs).step s none s1 := x86LTSR_step_of notExtern noReloc hstep
+    obtain ⟨-, bs, i, hbT, hd, hx⟩ := hstep
+    have hb : X86BytesAt code s.pc bs := hbT.of_take
+    have hend : s.pc + bs.length ≤ hi := by
+      have := hbT.end_le; simp only [List.length_take] at this; omega
+    have notExt : ¬ X86ExternAt code relocs s.pc := fun ext => by
+      have h5 := extern_decode_length ext hb hd
+      exact notExtern (by omega) ext
+    have noRelocAt : X86NoRelocAt code relocs s.pc := fun bs' i' hb' hd' => by
+      obtain ⟨rfl, rfl⟩ := x86_decode_boundary hb hd hb' hd'
+      exact noReloc bs i hb hd hend
+    have stepR : (x86LTSR code relocs).step s none s1 :=
+      x86LTSR_step_of notExt noRelocAt ⟨rfl, bs, i, hb, hd, hx⟩
     have back : ∀ e u, (x86LTSR code relocs).step s e u → u = s1 := by
-      rintro e u ⟨rfl, ⟨ext, -⟩ | ⟨-, bs, i, hb, hd, -, hx⟩⟩
-      · exact absurd ext notExtern
-      · exact hdet none u ⟨rfl, bs, i, hb, hd, hx⟩
+      rintro e u ⟨rfl, ⟨ext, -⟩ | ⟨-, bs', i', hb', hd', -, hx'⟩⟩
+      · exact absurd ext notExt
+      · obtain ⟨rfl, rfl⟩ := x86_decode_boundary hb hd hb' hd'
+        exact hdet none u ⟨rfl, bs, i, hbT, hd, hx'⟩
     have here : QuietPoint (x86LTSR code relocs) abi reds costs s :=
       ⟨by rw [pcOf s]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
         fun _ _ _ _ h₁ h₂ => by rw [back _ _ h₁, back _ _ h₂]⟩
@@ -632,7 +702,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
     rw [match₁.1]; simp [MState.adv]
   have endEq : localEnd (opAddrOf prog ms.func) ms.m.pc = opAddrOf prog ms.func (ms.m.pc + 1) := by
     unfold localEnd; omega
-  obtain ⟨e₁, det₀⟩ := RunWithin.first run₁ (by intro h; rw [h] at y₁pc; omega) st₁
+  obtain ⟨e₁, det₀⟩ := RunWithin.first (RunWithin.of_take run₁) (by intro h; rw [h] at y₁pc; omega) st₁
     (by rw [endEq]; show ¬ (_ ≤ mid.pc ∧ mid.pc < _); omega)
   rw [e₁] at match₁ y₁pc
   -- the branch
@@ -703,7 +773,7 @@ theorem reds_plan (quiet : CodeQuietX86 code abi)
     · rw [h'] at e
       exact away k hk ⟨by omega, by rw [e]; omega⟩
     · rw [h'] at e; omega
-  obtain ⟨e₃, det₁⟩ := RunWithin.first run₂ y₂ne st₂ tOut
+  obtain ⟨e₃, det₁⟩ := RunWithin.first (RunWithin.of_take run₂) y₂ne st₂ tOut
   rw [e₃] at match₂
   have rel₂ : IsaMachEvRelX86 mabi prog { ms₁ with m := m₂ } t :=
     rel₁.keep match₂ (fun _ _ => by rcases m₂eq with rfl | rfl <;> rfl)

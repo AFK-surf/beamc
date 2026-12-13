@@ -137,6 +137,7 @@ structure X86LocalLayout (ops : List mach.MachOp) (code : List Std.U8) (addr : N
       BlockInX86 bs (effOp op) (EffPre op) ∧ X86DebitEncoding op bs
   jmp : ∀ i l, own i → ops[i]? = some (.Jmp l) → ∃ bs disp,
     X86BytesAt code (addr i) bs ∧ X86BranchDecode none (bs.map (·.bv)) disp ∧
+    addr (i + 1) = addr i + bs.length ∧
     ∀ k, LabelAt ops l k → x86Target (addr i) bs.length disp = some (addr k)
   jcc : ∀ i cc l, own i → ops[i]? = some (.Jcc cc l) → ∃ bs disp,
     X86BytesAt code (addr i) bs ∧ X86BranchDecode (some cc) (bs.map (·.bv)) disp ∧

@@ -27,16 +27,17 @@ theorem x86_env_step {ops : List mach.MachOp} {code : List Std.U8} {relocs : Lis
     {s : X86St} (hop : ops[m.pc]? = some op) (env : EnvEffectOp op)
     (notLea : ∀ d sym, op ≠ .LeaSym d sym) (ok : envOk m.env) (hs : X86Match addr m s)
     (step : MachStep ops m m') :
-    ∃ s', RunWithin (x86LTS code) X86St.pc (addr m.pc) (localEnd addr m.pc) s s' ∧
-      X86Match addr m' s' := by
+    ∃ s', RunWithin (x86LTS (code.take (localEnd addr m.pc))) X86St.pc (addr m.pc)
+      (localEnd addr m.pc) s s' ∧ X86Match addr m' s' := by
   have hpc : s.pc = addr m.pc := hs.1
   have run : ∀ op', ops[m.pc]? = some op' → EffPre op' m → m' = (effOp op' m).adv →
-      ∃ s', RunWithin (x86LTS code) X86St.pc (addr m.pc) (localEnd addr m.pc) s s' ∧
-        X86Match addr m' s' := by
+      ∃ s', RunWithin (x86LTS (code.take (localEnd addr m.pc))) X86St.pc (addr m.pc)
+        (localEnd addr m.pc) s s' ∧ X86Match addr m' s' := by
     intro op' hop' hen hm
     obtain rfl : op' = op := Option.some.inj (hop'.symm.trans hop)
     obtain ⟨bs, hcode, hlen, hblock⟩ := h.block _ _ hop env notLea
-    obtain ⟨s', hrun, hpc', hr⟩ := hblock code s m (hpc.symm ▸ hcode) hs.2 ⟨hen, ok⟩
+    obtain ⟨s', hrun, hpc', hr⟩ := hblock _ s m
+      (X86BytesAt.take (n := localEnd addr m.pc) (hpc.symm ▸ hcode) (by unfold localEnd; omega)) hs.2 ⟨hen, ok⟩
     refine ⟨s', ?_, ?_, ?_⟩
     · rw [← hpc]; exact hrun.mono (Nat.le_refl _) (by unfold localEnd; omega)
     · have hp : ((effOp op' m).adv).pc = m.pc + 1 := by simp [MState.adv]
@@ -63,8 +64,9 @@ theorem local_plan_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     {world : W} (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (hw : world = ms.proc.world) (rel : IsaMachEvRelX86 mabi prog ms x)
     (fn : prog.funcs[ms.func]? = some ops)
-    (sim : ∃ y, RunWithin (x86LTS code) X86St.pc (opAddrOf prog ms.func ms.m.pc)
-      (localEnd (opAddrOf prog ms.func) ms.m.pc) x y ∧ X86Match (opAddrOf prog ms.func) m' y)
+    (sim : ∃ y, RunWithin (x86LTS (code.take (localEnd (opAddrOf prog ms.func) ms.m.pc))) X86St.pc
+      (opAddrOf prog ms.func ms.m.pc) (localEnd (opAddrOf prog ms.func) ms.m.pc) x y ∧
+      X86Match (opAddrOf prog ms.func) m' y)
     (mstep : MachStep ops ms.m m') (top' : TopRet mabi dep prog { ms with m := m' })
     (facts' : TopFacts dep prog { ms with m := m' }) (start' : start ms.func m'.pc = true)
     (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)

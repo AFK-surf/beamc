@@ -100,7 +100,7 @@ theorem xentry_within {x₁ : X86St} {m₁ : MState} {f : Nat} {ctx : BitVec 64}
       xWords i) :
     ∃ y hi, y.pc = opAddrOf prog f 0 ∧
       RegsRelX86 (xentryState Arch.x86 xWords (prog.nparams f) m₁) y ∧
-      X86PlainZone code relocs costs x₁.pc hi ∧ RunWithin (x86LTS code) X86St.pc x₁.pc hi x₁ y := by
+      X86PlainZone code relocs costs x₁.pc hi ∧ RunWithin (x86LTS (code.take hi)) X86St.pc x₁.pc hi x₁ y := by
   obtain ⟨hn6, -, regOf, off, bss, de, hst, bytes, tgt, zone⟩ := stub
   let stubL := (List.range (prog.nparams f)).map (fun i => (bss i, regOf i, off i))
   have hfm : stubL.flatMap (·.1) = (List.range (prog.nparams f)).flatMap bss := by
@@ -112,8 +112,10 @@ theorem xentry_within {x₁ : X86St} {m₁ : MState} {f : Nat} {ctx : BitVec 64}
     have hi' := List.mem_range.mp hi
     obtain ⟨hr, -, hl, hd⟩ := hst i hi'
     exact ⟨by rw [hr]; exact x86_cArgs_lt16 i, hl, hd⟩
-  obtain ⟨y, run, hpc, hrel⟩ := xentry_run stubL de (opAddrOf prog f 0) x₁ m₁ hs
-    (by rw [hfm]; exact bytes) (by rw [hfm]; exact tgt) regs
+  obtain ⟨y, run, hpc, hrel⟩ := xentry_run
+    (code := code.take (x₁.pc + (stubL.flatMap (·.1)).length + 5)) stubL de (opAddrOf prog f 0) x₁ m₁ hs
+    (X86BytesAt.take (by rw [hfm]; exact bytes) (by simp [jmp32Bytes_length]; omega))
+    (by rw [hfm]; exact tgt) regs
   have hfold : stubL.foldl (fun m e => effOp (.Load e.2.1 15#u8 e.2.2) m) m₁ =
       xentryState Arch.x86 xWords (prog.nparams f) m₁ := by
     simp only [stubL, List.foldl_map]
@@ -230,7 +232,8 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
   have hbT := actSp_le hi ms.frames ch
   generalize he : actSp b0 ms.frames = b at hsp hbT
   obtain ⟨y, m', run, pcy, post, regsRel⟩ :=
-    x86_frameEnter_machEvIn code x ms.m frame.val mask hf0 hf hN hb rel.match_.2
+    x86_frameEnter_machEvIn (code.take (x.pc + (frameEnterBytes frame.val mask).length)) x ms.m
+      frame.val mask hf0 hf hN (X86BytesAt.take hb (Nat.le_refl _)) rel.match_.2
   have post' : FrameEnterPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' := by
     rw [hsaved]; exact post
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m', entered := true } :=
@@ -321,7 +324,8 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
   have hbT := actSp_le hi ms.frames ch
   generalize he : actSp b0 ms.frames = b at hsp hbT roomE
   obtain ⟨y, m', run, pcy, post, regsRel⟩ :=
-    x86_frameExit_machEvIn code x ms.m frame.val mask hf0 hf hN hb rel.match_.2
+    x86_frameExit_machEvIn (code.take (x.pc + (frameExitBytes frame.val mask).length)) x ms.m
+      frame.val mask hf0 hf hN (X86BytesAt.take hb (Nat.le_refl _)) rel.match_.2
   have post' : FrameExitPost Arch.x86 (prog.saved Arch.x86 ms.func) frame.val ms.m m' := by
     rw [hsaved]; exact post
   have edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] { ms with m := m' } :=
@@ -502,7 +506,7 @@ theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have x4 : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
   have ctx : x.r 15 = ms.proc.ctxAddr := by
     rw [regs.tracked 15 (Or.inl (by decide))]; exact rel.ctx
-  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  obtain ⟨notExtern, noReloc⟩ := zone.2.1
   let x₁ : X86St := { x with pc := (x.r (r.bv.setWidth 4).toNat).toNat }
   have pc₁ : x₁.pc = prog.xret.toNat := by show (x.r _).toNat = _; rw [hv, hx]
   have step₀ : (x86LTSR code relocs).step x none x₁ :=
@@ -514,7 +518,8 @@ theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
       some ⟨0, true, [0x8B], 0, some (.mem 15 104#32), []⟩ := by decide
   let x₂ : X86St := (x₁.write 0 (x₁.mem.read64 (x₁.addr 15 104#32))).adv xretLoadBytes.length
   have xload₁ : X86BytesAt code x₁.pc xretLoadBytes := by rw [pc₁]; exact xload
-  obtain ⟨-, notExtern₁, noReloc₁⟩ := xzone.2 x₁.pc (by omega) (by omega)
+  obtain ⟨-, notExtern₁, noReloc₁⟩ := xzone.at (by omega) (by omega) xload₁ dload
+    (by rw [pc₁]; simp only [xretLoadBytes, List.length_cons, List.length_nil]; omega)
   have step₁ : (x86LTSR code relocs).step x₁ none x₂ :=
     x86LTSR_step_of notExtern₁ noReloc₁ (x86_step xload₁ dload ExecX86.load64)
   have qp₁ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
@@ -523,7 +528,8 @@ theorem xretNested_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   have pc₂ : x₂.pc = prog.xret.toNat + 4 := by show x₁.pc + 4 = _; rw [pc₁]
   have dret : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by decide
   have xret₂ : X86BytesAt code x₂.pc retBytes := by rw [pc₂]; exact xret
-  obtain ⟨-, notExtern₂, noReloc₂⟩ := xzone.2 x₂.pc (by omega) (by omega)
+  obtain ⟨-, notExtern₂, noReloc₂⟩ := xzone.at (by omega) (by omega) xret₂ dret
+    (by rw [pc₂]; simp only [retBytes, List.length_cons, List.length_nil]; omega)
   have step₂ : (x86LTSR code relocs).step x₂ none x₂.ret :=
     x86LTSR_step_of notExtern₂ noReloc₂ (x86_step xret₂ dret ExecX86.ret)
   have qp₂ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
@@ -637,7 +643,7 @@ theorem tailFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
   obtain ⟨x, world⟩ := t
   simp only at rel hs target zone
   have regs := rel.match_.2
-  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  obtain ⟨notExtern, noReloc⟩ := zone.2.1
   let x₂ : X86St := { x with pc := opAddrOf prog g.val 0 }
   have step₀ : (x86LTSR code relocs).step x none x₂ := by
     refine x86LTSR_step_of notExtern noReloc (x86_step hs (decode_jmp32 de) ?_)
@@ -707,7 +713,7 @@ theorem callFuncGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc 
   simp only at rel hs target zone next
   have regs := rel.match_.2
   have x4 : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
-  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  obtain ⟨notExtern, noReloc⟩ := zone.2.1
   let x' : X86St := x.call 5 (opAddrOf prog g.val 0)
   have step₀ : (x86LTSR code relocs).step x none x' := by
     refine x86LTSR_step_of notExtern noReloc (x86_step hs (decode_call32 d) ?_)
@@ -821,7 +827,7 @@ theorem callIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
   simp only at rel hs zone next
   have regs := rel.match_.2
   have x4 : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
-  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  obtain ⟨notExtern, noReloc⟩ := zone.2.1
   have hv : x.r (r.bv.setWidth 4).toNat = ms.m.regs r.val := by
     rw [x86_reg4 r hr16]; exact regs.regs r.val hr16
   let x₁ : X86St := x.call bs.length (x.r (r.bv.setWidth 4).toNat).toNat
@@ -961,7 +967,7 @@ theorem tailIndGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     rintro s i hp ⟨d', r', heq, -⟩
     rw [heq] at hp; simp at hp
   -- `jmp r64` to the x-entry
-  obtain ⟨-, notExtern, noReloc⟩ := zone.2 x.pc (Nat.le_refl _) (Nat.lt_succ_self _)
+  obtain ⟨notExtern, noReloc⟩ := zone.2.1
   let x₁ : X86St := { x with pc := (x.r (r.bv.setWidth 4).toNat).toNat }
   have pc₁ : x₁.pc = (ms.m.regs r.val).toNat := by show (x.r _).toNat = _; rw [hv]
   have step₀ : (x86LTSR code relocs).step x none x₁ :=
