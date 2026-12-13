@@ -29,6 +29,7 @@ import BeamcProofs.Top.Narrow
 import BeamcProofs.Top
 import BeamcProofs.Top.OrchAtoms
 import BeamcProofs.Top.ImageFuns
+import BeamcProofs.Top.EntriesRun
 
 namespace BeamcProofs.Top.General
 
@@ -278,6 +279,19 @@ def Stmt.entries : Prop :=
         ∃ s, call.entry input = some s ∧
           linkedStart call process = State.initial s process call.args
 
+/-- **`OPT-ENTRY`** (`Stmt.entries`, proved): a booted call has an entry in the lifter output
+(`EntriesRun.entry_of_run`: `finish_checked_exports` → `CompileSpec.exports` → the lifter's export
+rows and function table → `programExt`), linked at its initial state. -/
+theorem entries_all : Stmt.entries := by
+  intro World isa model prod raw target witness st img obj pc run agrees booting input full
+  refine ⟨fun call process =>
+    State.initial ((call.entry input).getD ⟨call.modAtom, 0⟩) process call.args, ?_⟩
+  intro call process native booted
+  obtain ⟨eR, extra, e1, compiled, _, finished⟩ := run
+  obtain ⟨_, _, _, _, _, boots⟩ := booting
+  obtain ⟨s, hs⟩ := EntriesRun.entry_of_run compiled finished agrees boots full booted
+  exact ⟨s, hs, by simp only [hs, Option.getD_some]⟩
+
 /-- Closed statement of `optimizer_general`. -/
 def Stmt.optimizer : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
@@ -400,9 +414,6 @@ structure GeneralObligations : Prop where
   inputLinks : Stmt.inputLinks
   /-- `LIFT-PROJECT` (D, Front C, L1). -/
   liftProject : Stmt.liftProject
-  /-- `OPT-ENTRY` (D lifter entries; exports chain): a booted call has an entry in the lifter output.
-  The argument validity (`IMAGE-DATA`) is proved (`CertifiedRun.funs_empty`, `entries_general`). -/
-  entries : Stmt.entries
   /-- `LIFT-HOP` (D, Front C, G0 `liftHop_of_all`). -/
   liftHop : Stmt.liftHop
   /-- The `[G]` group of `BackendParts` (B: `selectionRoots`, `frameReturns`; E: `encodedRows`,
@@ -492,7 +503,7 @@ theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod ra
 /-- `OPT-ENTRY` (A loader model + D lifter entries), with the linked entry state of each booted
 call ([W] `linkedStart`): a booted call is a valid exported call of the lifter output, linked at its
 initial state. -/
-theorem entries_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
+theorem entries_general (run : CertifiedRun prod raw target witness st img)
     (agrees : DriverAgrees obj img) {pc : isa.St → Nat}
     (booting : ∃ (ret : isa.St → BitVec 64) (bootRet : BitVec 64)
       (entered : Nat → List FullVal → Process World → isa.St → Prop) (textLength : Nat),
@@ -505,7 +516,7 @@ theorem entries_general (G : GeneralObligations) (run : CertifiedRun prod raw ta
           linkedStart call process = State.initial s process call.args := by
   obtain ⟨ret, bootRet, entered, textLength, hb⟩ := booting
   obtain ⟨linkedStart, h⟩ :=
-    G.entries World isa model prod raw target witness st img obj pc run agrees
+    entries_all World isa model prod raw target witness st img obj pc run agrees
       ⟨ret, obj.funs, bootRet, entered, textLength, hb⟩ full
   refine ⟨linkedStart, fun call process native booted => ?_⟩
   obtain ⟨s, hs, hstart⟩ := h call process native booted
@@ -738,7 +749,7 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
   obtain ⟨lifted, liftLinks⟩ := liftLinks_general (model := model) G run
   obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) G run
   obtain ⟨lowered, lowLinks⟩ := lowLinks_general (model := model) G run inputLinks
-  obtain ⟨linkedStart, entries⟩ := entries_general G run agrees ⟨_, _, _, _, env.booting⟩ inputLinks
+  obtain ⟨linkedStart, entries⟩ := entries_general run agrees ⟨_, _, _, _, env.booting⟩ inputLinks
   obtain ⟨parts, rfl⟩ := backendParts_general G run agrees lowLinks
   exact ⟨{
     literalsTotal := literalsTotal_general G run names
