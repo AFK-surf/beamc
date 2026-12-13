@@ -92,10 +92,10 @@ theorem finish_walk_sites_meta (prog : mach.PhysMachProgram)
   · split at h
     · qok h1 v1
       qok h2 v2
-      qok h3 v3
       try dsimp only at h
       obtain ⟨⟨rr, m1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       qbr rr val
+      qok h3 v3
       qok h4 v4
       try dsimp only at h
       obtain ⟨rr5, hr5, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -227,7 +227,22 @@ theorem certified_layout (m : mach.PhysMachProgram) (out : BeamcCore.Verify.enco
   · exfalso
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
-  · exact ⟨_, h⟩
+  · obtain ⟨xb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases xb
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    obtain ⟨ib, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases ib
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    obtain ⟨eb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases eb
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    exact ⟨_, h⟩
 
 /-- `finish_checked` accepting (either build mode): it returns the ends' encoding `out`, which
 `verify_encoded_layout` accepted for `mach`, with only its reflection, rodata and walk fields
