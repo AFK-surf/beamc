@@ -25,6 +25,8 @@ changed first (marked **SHAPE**): `encodedOps` (per op, the encoder emits fused 
 composes; it is false or unprovable as stated until the definition changes.
 -/
 import BeamcProofs.Top
+import BeamcProofs.Top.ProgOfImage
+import BeamcProofs.Top.NativeOpFactsX86Cert
 
 namespace BeamcProofs.Top.General
 
@@ -691,7 +693,8 @@ theorems' binders is `scoreboard/THEOREM_BINDERS.jsonl`). -/
 structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model : NativeModel St World)
     (obj : Image) (pc : St → Nat) (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
     (entered : Nat → List FullVal → Process World → St → Prop) (V : IsaView St)
-    (reloc : Nat → String → Prop) (arch : BeamcProofs.Sim.MachEv.Arch) (literals : Mem) : Prop where
+    (reloc : Nat → String → Prop) (arch : BeamcProofs.Sim.MachEv.Arch) (literals : Mem)
+    (thunkReturn : Prop) : Prop where
   /-- The model's message / call events agree with the runtime oracle (`TCB-ORACLE`). -/
   coherent : model.Coherent
   /-- beamrt interns `erlang` / `load_nif` after the loader's table (`META-RT`). -/
@@ -703,6 +706,26 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   marks : model.MarksRuntime V reloc arch F0.AbiWitness.abiReal literals obj.text.length bootRet.toNat
   /-- beamrt registers the object's own `beamc_atom_table` first, in table order (`META-LOAD`). -/
   loads : model.link.names = obj.atoms
+  /-- `THUNK-RETURN` (`META-RT`): what beamrt does once compiled code has called into one of its
+  thunks, for every `MachEv` program the object describes (`ProgOfImage`). The headline
+  instantiates `thunkReturn` per architecture (`thunkReturnX86`; AArch64 `True` while the certified
+  build refuses it, CERT-X86-ONLY). A runtime fact about beamrt, the same for every program: its
+  only program-dependent inputs are read off `obj` by `ProgOfImage`'s equations. TCB row
+  `THUNK-RETURN`. Satisfiable by beamrt: at a collecting row it asks only where the frames are the
+  collector's walk (`GcChain`, `gc.rs` `next_frame`; argument in `Top/ThunkReturn.lean`'s module doc);
+  that a certified run's collecting calls meet `GcChain` is the stages row `chainHere` (G4-try / K2).
+  Lifting CERT-X86-ONLY must replace the AArch64 `True` with `ThunkReturnA64`. -/
+  thunks : thunkReturn
+
+/-- **`THUNK-RETURN` on x86-64** for the object `obj` under `model`: `ThunkReturnX86` for every
+program `ProgOfImage` reads off `obj` (the premise `Stmt.nativeMachEv` takes, verbatim). -/
+def thunkReturnX86 {World : Type} (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (bootRet : BitVec 64) (literals : Mem) : Prop :=
+  ∀ (prog : BeamcProofs.Sim.MachEv.Prog) (tbl : BeamcProofs.Sim.MachEv.AbiTable World),
+    ProgOfImage BeamcProofs.Sim.MachEv.Arch.x86 obj literals bootRet prog tbl →
+    ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+      obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
+      (objRows BeamcProofs.Sim.MachEv.Arch.x86 obj)
 
 /-- **The headline statement.** x86-64 and AArch64, premises program-independent only. -/
 def Stmt.endToEnd : Prop :=
@@ -712,7 +735,7 @@ def Stmt.endToEnd : Prop :=
     FixedModel prod .LinuxX86_64 →
     model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
-      x86View (RelocAtX86 obj.relocs) .x86 literals →
+      x86View (RelocAtX86 obj.relocs) .x86 literals (thunkReturnX86 obj model bootRet literals) →
     prod.driver raw .LinuxX86_64 witness = some obj →
     (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
@@ -727,7 +750,7 @@ def Stmt.endToEnd : Prop :=
     FixedModel prod target.1 →
     model.LoadsImage obj (a64RedsBackend obj.text).pc a64BootRet funs bootRet
       (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s)
-      a64View (RelocAtA64 obj.relocs) .a64 literals →
+      a64View (RelocAtA64 obj.relocs) .a64 literals True →
     prod.driver raw target.1 witness = some obj →
     (∀ call process entry, BootArgs funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
