@@ -190,7 +190,7 @@ theorem safepoint_rows_val {prog : mach.PhysMachProgram} {out : encode.CompiledP
   have hgr : g < rows.val.length := by omega
   obtain ⟨any, needed, -, -, hrowat, -, -⟩ := hrows g hg hgr
   rw [hgv] at hrowat
-  obtain ⟨hb, hp, -, -, hrow⟩ := hrowat si hsi
+  obtain ⟨hb, hp, ha, hn, hrow⟩ := hrowat si hsi
   refine ⟨sbs.val[g], List.getElem?_eq_getElem hb, ?_⟩
   unfold retOf retsRow
   rw [List.getElem?_eq_getElem hgr]

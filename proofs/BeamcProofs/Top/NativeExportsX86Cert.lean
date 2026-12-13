@@ -112,15 +112,18 @@ theorem meta_check_exports (prog : mach.PhysMachProgram) (out : encode.CompiledP
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases Result.ok_injective h
     try simp only [↓reduceIte] at h
-    rcases hx : e.xret with ⟨i1, x2⟩
-    simp only [hx] at h
-    dsimp only at h
+    obtain ⟨i1, x2, hx⟩ : ∃ x0 x1, e.xret = (x0, x1) := ⟨_, _, rfl⟩
+    simp only [hx, ↓reduceIte] at h
     by_cases hi : i1 = 0#u32
     · exfalso
       simp only [hi, ↓reduceIte] at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases Result.ok_injective h
-    simp only [hi, ↓reduceIte] at h
+    have h2 : (if i1 = 0#u32 then _ else _) = ok (core.result.Result.Ok ()) := h
+    rw [if_neg hi] at h2
+    clear h
+    have h := h2
+    clear h2
     try dsimp only at h
     obtain ⟨r3, hr3, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨cf3, hcf3, h⟩ := (bind_eq_ok _ _ _).mp h
