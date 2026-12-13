@@ -1237,8 +1237,22 @@ fn alias_diag(ar: &mut Arena, seg: &Segment, arms: &[u32]) -> Option<(String, St
                                 } else {
                                     "mem:two-nonregion-bases"
                                 };
+                                let kindof = |x: u32| -> String {
+                                    match ar.get(x) {
+                                        Node::SpEntry => "sp".into(),
+                                        Node::Ctx => "ctx".into(),
+                                        Node::Fresh(_) => "fresh".into(),
+                                        Node::Val(_) => "val".into(),
+                                        n => {
+                                            let s = format!("{n:?}");
+                                            s.split('(').next().unwrap_or("?").to_string()
+                                        }
+                                    }
+                                };
+                                let (_, ko) = base_off(ar, addr);
+                                let (_, kw) = base_off(ar, wa);
                                 return Some((
-                                    format!("{kind}/{shape}"),
+                                    format!("{kind}/{shape}/read:{}{:+}/write:{}{:+}", kindof(br), ko, kindof(bw), kw),
                                     format!("read {:?}/{w} after write {:?}/{ww}", ar.get(addr), ar.get(wa)),
                                 ));
                             }
