@@ -272,9 +272,9 @@ def invokeExport (runtime : Runtime World) (exports : Exports) (s : State World)
   match exports modAtom funAtom args.length with
   | .function pc => enterCall s ⟨modAtom, pc⟩ args mode
   | .builtin =>
-    let (outcome, process, ev) := runtime.callBif s.process s.currentModule modAtom funAtom args
+    let (outcome, process, trace) := runtime.callBif s.process s.currentModule modAtom funAtom args
     let next := { s with process }
-    TracedStep.prepend [ev] <| match outcome with
+    TracedStep.prepend trace <| match outcome with
     | .returned val => returnCall next mode val
     | .raised exc => next.raise exc
   | .undefined => s.raise ⟨.error, .atom atomUndef, .nil⟩

@@ -13,7 +13,7 @@
 | 5 | BOOT-EXPORT / BOOT-ENTRY | no | no | yes | the program's export table against `Image.entries` of its image; needs the encoder's export table (IMAGE-DATA) | E1 (fields); encoder export table B2, ahead of its cost table | 17, 19 |
 | 6 | EXT-OUTSIDE | yes (#1085) | n/a | n/a | — | P1 | — |
 | 7 | LIFT-LINK `liftLinks` | no | no | yes | `LiftSsaExt.program = some` on the program's lift | Front C, 12-11 08:00 | G0 |
-| 8 | LIFT-HOP `liftHop` (spine) | partly (`LiftF0Rows`, lifter side) | no (`F0Function` not instantiated) | yes | `F0Function` on the program's functions (K2 promised), then the F0 lift hop | Front C 08:00; K2 (witness) | 21b |
+| 8 | LIFT-HOP `liftHop` (spine) | partly (`LiftF0Rows`, lifter side) | `F0Function` instantiated from the narrow check (`NarrowFacts.f0Functions_of_narrow`, E1) | yes | `F0Function` on the program's functions (K2 promised), then the F0 lift hop | Front C 08:00; K2 (witness) | 21b |
 | 8' | LIFT-PROJECT | no | no | yes | follows from 7 on the fragment | Front C | 7 |
 | 9 | OPT-IN-LINK `inputLinks` | lifter side yes | no | yes | with #1099 the optimizer does not run, so this is `programExt (lift) = some` on the program (C3 promised `programExt … isSome`) | C3 | P0, 7 |
 | 10 | OPT-RTLINK | yes (#1086, pending) | yes (`echo_agrees`) | n/a | — | P1 | — |

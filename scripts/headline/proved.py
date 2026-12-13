@@ -4,6 +4,13 @@
 usage: proved.py <repo> <out.json>
 env:   HEADLINE_PROOFS=1  build the proofs here and check them (needs `lake` and the proofs
                           build); otherwise nothing is checked and every row is unproved.
+       HEADLINE_PROVED_JSON=<file>  take the rows from a proved.json this script wrote with
+                          HEADLINE_PROOFS=1 on another machine (the Lean gate's runner, on the tree
+                          it built). Used only when its `tree` is this checkout's tree and its
+                          `closure_sha256` is the pinned one; anything else counts as unproved
+                          and `pending`. HEADLINE_PROVED_JSON=pending: the runner has none yet.
+       BEAMC_TREE=<tree sha>  this checkout's tree when it is not a git work tree (in a git work
+                          tree git's answer is used; a different BEAMC_TREE makes it pending).
 
 The rows come from `proofs/BeamcProofs/Top/General.stages.tsv`, maintained with the statements
 (columns: stage, lemma, statement, rust, obligation). A row is proved only when, at this commit,
@@ -17,8 +24,25 @@ missing (the table, a constant, the build) counts as unproved: fail closed.
 The table's text is never trusted as Lean: both columns must be qualified names, the statement a
 `Stmt.*` definition of `General.lean`, and the headline row is fixed here
 (`endToEnd_all : Stmt.endToEnd`). A row that breaks this is unproved.
+
+What the headline statement means is pinned: `CLOSURE_SHA256` is the sha256 of the constant
+closure of `Stmt.endToEnd`, read in Lean (the same `lean` run as the rows, `CLOSURE_LEAN`): from
+`Stmt.endToEnd`, every constant its type or value names, transitively, through everything under
+`BeamcProofs` and `BeamcCore` (the walk stops at Lean / Mathlib / Aeneas). Every constant reached
+is printed except those of the modules Aeneas wrote (`extracted_modules`: the code extracted from
+Rust, which is what is verified and moves with the Rust): the hand-written specification
+(`BeamcProofs`) and the hand-written trusted models under `BeamcCore` (`*External`, the
+orchestration glue, the Rust std models), including those reached only through extracted code.
+Each constant gives one line: its name, kind (inductives with their parameters, indices and constructors), type and, for a definition, its
+value (theorems, opaques and axioms by type only), as Lean prints the terms. The lines are
+sorted and hashed. Any change in that closure (the statement's text, `LoadsImage`, a field of a
+structure it names, an ISA semantics definition it reaches) makes the headline row unproved
+until the pin is changed here in a reviewed commit, like a change of the statement. The closure's
+constants and their own hashes are in proved.json (`closure`), so a re-pin can be reviewed by
+name. Terms are printed raw (`Expr.dbgToString`, no delaborator or pp options): a new Lean
+toolchain changes every line, and the pin then fails loudly until re-pinned.
 """
-import json, os, re, subprocess, sys, tempfile
+import hashlib, json, os, re, subprocess, sys, tempfile
 
 repo, out_path = sys.argv[1:3]
 TABLE = "proofs/BeamcProofs/Top/General.stages.tsv"
@@ -28,6 +52,79 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.']*")
 STMT = MODULE + ".Stmt."
 HEADLINE = (MODULE + ".endToEnd_all", STMT + "endToEnd")
 CLEAN = {"propext", "Classical.choice", "Quot.sound"}
+CLOSURE_SHA256 = "de9c3ebe1f877b2f1f72bc1128ac3ad4e9d4c5274327ee1396843fc09e669f76"  # 2150 constants, main 8069d5fc
+CLOSURE_LEAN = r"""open Lean in
+#eval show CoreM Unit from do
+  let env ← getEnv
+  let extracted : NameSet := #[EXTRACTED].foldl (·.insert ·) {}
+  -- walked: BeamcProofs and BeamcCore; printed: all of them but Aeneas's output
+  let modOf (n : Name) : CoreM (Option Name) := findModuleOf? n
+  let inScope (n : Name) : CoreM Bool := do
+    match ← modOf n with
+    | none => pure true
+    | some m => pure (m.getRoot == `BeamcProofs || m.getRoot == `BeamcCore)
+  let mut seen : NameSet := {}
+  let mut todo : Array Name := #[`ROOT]
+  let mut out : Array String := #[]
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    match env.find? n with
+    | none => out := out.push s!"CLOSURE {n.toString.quote} \"missing\""
+    | some ci =>
+      let (kind, val?, more) : String × Option Expr × Array Name := match ci with
+        | .defnInfo d => ("def", some d.value, #[])
+        | .inductInfo i => (s!"inductive {i.numParams} {i.numIndices} {i.ctors}", none, i.ctors.toArray)
+        | .ctorInfo c => (s!"ctor {c.induct} {c.cidx} {c.numParams} {c.numFields}", none, #[])
+        | .thmInfo _ => ("theorem", none, #[])
+        | .opaqueInfo _ => ("opaque", none, #[])
+        | .axiomInfo _ => ("axiom", none, #[])
+        | .quotInfo _ => ("quot", none, #[])
+        | .recInfo _ => ("rec", none, #[])
+      let deps := ci.type.getUsedConstants ++ (match val? with | some v => v.getUsedConstants | none => #[]) ++ more
+      for d in deps do
+        if !seen.contains d && (← inScope d) then todo := todo.push d
+      let printed ← match ← modOf n with
+        | some m => pure !(extracted.contains m)
+        | none => pure true
+      if printed then
+        let v := match val? with | some e => toString e | none => ""
+        out := out.push s!"CLOSURE {n.toString.quote} {kind.quote} {(toString ci.type).quote} {v.quote}"
+  for l in out.qsort (· < ·) do IO.println l
+"""
+
+
+def extracted_modules(repo):
+    """The modules under proofs/BeamcCore that Aeneas wrote (first line: its banner), where the
+    closure walk stops. Every other BeamcCore module (FunsExternal, TypesExternal, the orchestration
+    glue, the Rust std models) is hand-written trusted model and is walked."""
+    root = os.path.join(repo, "proofs")
+    out = []
+    for d, _, fs in os.walk(os.path.join(root, "BeamcCore")):
+        for f in fs:
+            if f.endswith(".lean"):
+                path = os.path.join(d, f)
+                with open(path, errors="replace") as h:
+                    if h.readline().startswith("-- THIS FILE WAS AUTOMATICALLY GENERATED BY AENEAS"):
+                        out.append(os.path.relpath(path, root)[:-len(".lean")].replace(os.sep, "."))
+    return sorted(out)
+
+
+def tree_of(repo):
+    """The checkout's tree from git; BEAMC_TREE only when git has none (a synced copy).
+    Both present and different: None, so nothing is matched against it."""
+    p = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True)
+    git = p.stdout.strip() if p.returncode == 0 else None
+    env = os.environ.get("BEAMC_TREE") or None
+    if git and env and git != env:
+        EXTRA["tree_conflict"] = f"BEAMC_TREE {env} differs from the checkout's tree {git}"
+        return None
+    return git or env
+
+
+EXTRA = {}
 
 
 def done(rows, reason):
@@ -43,6 +140,7 @@ def done(rows, reason):
         "headline_proved": bool(stages.get("headline")) and all(r["proved"] for r in stages["headline"]),
         "stages": {s: all(r["proved"] for r in rs) for s, rs in stages.items()},
         "rows": rows,
+        **EXTRA,
     }, open(out_path, "w"), indent=1)
     sys.exit(0)
 
@@ -62,6 +160,7 @@ for line in open(path):
 if not any(r["stage"] == "headline" for r in rows):
     done(rows, f"{TABLE} has no headline row")
 src = open(os.path.join(repo, SOURCE)).read() if os.path.exists(os.path.join(repo, SOURCE)) else ""
+EXTRA["tree"] = tree_of(repo)
 for r in rows:
     lemma, stmt = r["lemma"], r["statement"]
     if not (NAME.fullmatch(lemma) and NAME.fullmatch(stmt)):
@@ -73,6 +172,31 @@ for r in rows:
         r["why"] = "malformed row: the headline row must be {} : {}".format(*HEADLINE)
     else:
         r["ok"] = True
+given = os.environ.get("HEADLINE_PROVED_JSON")
+if given:
+    EXTRA["pending"] = True
+    if given == "pending":
+        done(rows, "pending: the Lean gate has not checked the proofs of this tree yet")
+    try:
+        g = json.load(open(given))
+    except Exception as e:
+        done(rows, f"pending: HEADLINE_PROVED_JSON unreadable ({type(e).__name__})")
+    if EXTRA.get("tree_conflict"):
+        done(rows, "pending: " + EXTRA["tree_conflict"])
+    if not g.get("checked") or g.get("tree") != EXTRA["tree"] or not EXTRA["tree"]:
+        done(rows, f"pending: HEADLINE_PROVED_JSON is for tree {g.get('tree')}, not {EXTRA['tree']}, or unchecked")
+    if g.get("closure_sha256") != CLOSURE_SHA256:
+        done(rows, f"pending: HEADLINE_PROVED_JSON has closure {g.get('closure_sha256')}, not the pinned {CLOSURE_SHA256}")
+    EXTRA["pending"] = False
+    EXTRA["checked_by"] = "HEADLINE_PROVED_JSON"
+    theirs = {(x["stage"], x["lemma"], x["statement"]): x for x in g.get("rows", [])}
+    for r in rows:
+        x = theirs.get((r["stage"], r["lemma"], r["statement"]))
+        if r.pop("ok", False) and x is not None:
+            r["proved"], r["why"] = x.get("proved") is True, str(x.get("why", ""))[:300]
+        elif x is None and r["why"] == "not checked":
+            r["why"] = "not in HEADLINE_PROVED_JSON"
+    done(rows, None)
 if os.environ.get("HEADLINE_PROOFS") != "1":
     done(rows, "proofs not checked here (HEADLINE_PROOFS=1 builds and checks them)")
 
@@ -91,6 +215,9 @@ for i, r in enumerate(rows):
     lines.append(f"example : {r['statement']} := @{r['lemma']}")
     where[len(lines)] = i
     lines.append(f"#print axioms {r['lemma']}")
+closure_from = len(lines) + 1
+lines += (CLOSURE_LEAN.replace("`ROOT", "`" + HEADLINE[1])
+          .replace("#[EXTRACTED]", "#[" + ", ".join("`" + m for m in extracted_modules(repo)) + "]")).splitlines()
 with tempfile.NamedTemporaryFile("w", suffix=".lean", dir=proofs, delete=False) as f:
     f.write("\n".join(lines) + "\n")
     check = f.name
@@ -100,19 +227,30 @@ finally:
     os.unlink(check)
 out = p.stdout + p.stderr
 bad = set()
-for m in re.finditer(r":(\d+):\d+: error", out):
+for m in re.finditer(r":(\d+):\d+: error(?:: )?(.*)", out):
     ln = int(m.group(1))
     if ln in where:
         bad.add(where[ln])
     elif ln - 1 in where:  # the `#print axioms` line after it
         bad.add(where[ln - 1])
-    else:
-        done(rows, f"unexpected error at line {ln} of the check file")
+    else:  # the closure program, or anything else: nothing is proved
+        for r in rows:
+            r.pop("ok", None)
+        done(rows, f"unexpected error at line {ln} of the check file" + (" (closure)" if ln >= closure_from else "")
+             + ": " + m.group(2)[:300])
+closure = sorted(l for l in out.splitlines() if l.startswith("CLOSURE "))
+EXTRA["closure_sha256"] = hashlib.sha256("\n".join(closure).encode()).hexdigest() if closure else None
+EXTRA["closure_pinned"] = EXTRA["closure_sha256"] == CLOSURE_SHA256
+EXTRA["closure"] = [[l.split(" ", 2)[1].strip('"'), hashlib.sha256(l.encode()).hexdigest()] for l in closure]
 for i, r in enumerate(rows):
     if not r.pop("ok", False):
         continue
     if i in bad:
         r["why"] = "does not type-check against its statement (or the constant is missing)"
+        continue
+    if r["stage"] == "headline" and not EXTRA["closure_pinned"]:
+        r["why"] = (f"the closure of Stmt.endToEnd (sha256 {EXTRA['closure_sha256']}, {len(closure)} constants) "
+                    f"is not the pinned one ({CLOSURE_SHA256}): change CLOSURE_SHA256 in a reviewed commit")
         continue
     name = re.escape(r["lemma"])
     m = re.search(rf"'{name}' depends on axioms: \[([^\]]*)\]", out)

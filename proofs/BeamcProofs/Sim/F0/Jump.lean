@@ -163,7 +163,7 @@ theorem edge_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachO
   · exact ⟨m, by simpa using Run.refl _, rfl, rfl, rfl, rfl⟩
   · have e : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.adv } :=
       .localOp running hops (.label hl) (.of_mem rfl)
-    exact ⟨m.adv, by simpa using Run.single e (step_local' (s := { s with m := m }) pok running hops (.label hl)), rfl, rfl,
+    exact ⟨m.adv, by simpa using Run.single e (step_local' (s := { s with m := m }) pok running hops (.label hl) (wkAt_ops (s := { s with m := m }) hops hl (by simp [Quiet]))), rfl, rfl,
       rfl, rfl⟩
   · have e1 : MachEvStep arch abi prog tbl runtime { s with m := m } [] { s with m := m.goto q } :=
       .localOp running hops (.jmp hj hq) (.of_mem rfl)
@@ -172,8 +172,8 @@ theorem edge_run {tbl : AbiTable W} {runtime : Runtime W} {ops : List mach.MachO
       .localOp running hops (.label hl') (.of_mem rfl)
     have de2 : Det arch abi prog tbl runtime { s with m := m.goto q } []
         { s with m := (m.goto q).adv } :=
-      step_local' (s := { s with m := m.goto q }) pok running hops (.label hl')
-    exact ⟨(m.goto q).adv, by simpa using (Run.single e1 (step_local' (s := { s with m := m }) pok running hops (.jmp hj hq))).trans (Run.single e2 de2), rfl, rfl, rfl, rfl⟩
+      step_local' (s := { s with m := m.goto q }) pok running hops (.label hl') (wkAt_ops (s := { s with m := m.goto q }) hops hl' (by simp [Quiet]))
+    exact ⟨(m.goto q).adv, by simpa using (Run.single e1 (step_local' (s := { s with m := m }) pok running hops (.jmp hj hq) (wkAt_ops (s := { s with m := m }) hops hj (by simp [Quiet])))).trans (Run.single e2 de2), rfl, rfl, rfl, rfl⟩
 
 /-- A run between two different states starts with a step. -/
 theorem Run.first_step {tbl : AbiTable W} {runtime : Runtime W} {s s' : MachEv.State W}
@@ -281,12 +281,12 @@ theorem jump_mach {tbl : AbiTable W} {runtime : Runtime W}
         have e1 : MachEvStep arch abi prog tbl runtime s [] { s with m := s.m.goto q } :=
           .localOp rel.running hops (.jmp hj hq) (.of_mem rfl)
         have d1 : Det arch abi prog tbl runtime s [] { s with m := s.m.goto q } :=
-          step_local' (s := s) pok rel.running hops (.jmp hj hq)
+          step_local' (s := s) pok rel.running hops (.jmp hj hq) (wkAt_ops (s := s) hops hj (by simp [Quiet]))
         have e2 : MachEvStep arch abi prog tbl runtime { s with m := s.m.goto q } []
             { s with m := m2 } :=
           .localOp rel.running hops (.label hl') (.of_mem rfl)
         have d2 : Det arch abi prog tbl runtime { s with m := s.m.goto q } [] { s with m := m2 } :=
-          step_local' (s := { s with m := s.m.goto q }) pok rel.running hops (.label hl')
+          step_local' (s := { s with m := s.m.goto q }) pok rel.running hops (.label hl') (wkAt_ops (s := { s with m := s.m.goto q }) hops hl' (by simp [Quiet]))
         refine ⟨m2, (fun h => nomatch h), fun _ => ⟨_, e1, d1, Run.single e2 d2⟩, rfl,
           fun _ _ => rfl, heapView_eq rfl rfl rfl, fun _ _ => rfl, rfl, fun l _ _ => ?_⟩
         cases l <;> rfl

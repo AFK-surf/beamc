@@ -215,9 +215,9 @@ def fInvokeExport (runtime : Runtime World) (exports : Exports) (s : State World
   match exports modAtom funAtom args.length with
   | .function pc => fEnterCall s ⟨modAtom, pc⟩ args mode
   | .builtin =>
-    let (outcome, process, ev) := runtime.callBif s.process s.currentModule modAtom funAtom args
+    let (outcome, process, trace) := runtime.callBif s.process s.currentModule modAtom funAtom args
     let next := { s with process }
-    FrameOut.prepend [ev] <| match outcome with
+    FrameOut.prepend trace <| match outcome with
     | .returned val => fReturnCall next mode val
     | .raised exc => unwindFrame next.process exc next.frame
   | .undefined => unwindFrame s.process ⟨.error, .atom atomUndef, .nil⟩ s.frame
@@ -231,7 +231,7 @@ theorem invokeExport_eq (runtime : Runtime World) (exports : Exports) (s : State
   | function pc => exact enterCall_eq _ _ _ _
   | builtin =>
     rcases runtime.callBif s.process s.currentModule modAtom funAtom args with
-      ⟨outcome, process, ev⟩
+      ⟨outcome, process, trace⟩
     dsimp only
     rw [FrameOut.resume_prepend]
     congr 1

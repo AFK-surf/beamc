@@ -208,7 +208,7 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
   have eSub : MachEvStep arch abi prog tbl runtime { s with m := m1 } [] { s with m := m2 } :=
     .localOp rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds) (.of_mem rfl)
   have deSub : Det arch abi prog tbl runtime { s with m := m1 } [] { s with m := m2 } :=
-    step_local' (s := { s with m := m1 }) pok rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds)
+    step_local' (s := { s with m := m1 }) pok rel.running ok.funcs (.aluRI (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) hreds) (wkAt_ops (s := { s with m := m1 }) ok.funcs (by show ops[m1.pc]? = _; rw [pc1]; exact hsub) (by simp [Quiet]))
   have regs2 : ∀ r, r ≠ reds.val → m2.regs r = m1.regs r := by
     intro r hr
     show (m1.alu .Sub reds.val (m1.regs reds.val) (imm.bv.signExtend 64)).regs r = _
@@ -236,13 +236,13 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
         (.jccNot (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond) (.of_mem rfl)
     have deJcc : Det arch abi prog tbl runtime { s with m := m2 } [] { s with m := m3 } :=
       step_local' (s := { s with m := m2 }) pok rel.running ok.funcs
-        (.jccNot (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond)
+        (.jccNot (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond) (wkAt_ops (s := { s with m := m2 }) ok.funcs (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) (by simp [Quiet]))
     have eLabel : MachEvStep arch abi prog tbl runtime { s with m := m3 } [] { s with m := m4 } :=
       .localOp rel.running ok.funcs
         (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback)) (.of_mem rfl)
     have deLabel : Det arch abi prog tbl runtime { s with m := m3 } [] { s with m := m4 } :=
       step_local' (s := { s with m := m3 }) pok rel.running ok.funcs
-        (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback))
+        (.label (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback)) (wkAt_ops (s := { s with m := m3 }) ok.funcs (by show ops[m2.pc + 1]? = _; rw [pc2, pc1]; exact hback) (by simp [Quiet]))
     obtain ⟨tr', t'', step', htr', hpoint', hrel⟩ :=
       reds_next (runtime := runtime) code archOk abiOk fits rel hfc top row locs
         keep1 view1 untouched1 env1 words1 (m' := m4) (fun r hr => regs2 r hr)
@@ -256,7 +256,7 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     have eJcc : MachEvStep arch abi prog tbl runtime { s with m := m2 } [] { s with m := m2.goto kc } :=
       .localOp rel.running ok.funcs (.jccTaken (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond hcold) (.of_mem rfl)
     have deJcc : Det arch abi prog tbl runtime { s with m := m2 } [] { s with m := m2.goto kc } :=
-      step_local' (s := { s with m := m2 }) pok rel.running ok.funcs (.jccTaken (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond hcold)
+      step_local' (s := { s with m := m2 }) pok rel.running ok.funcs (.jccTaken (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) hcond hcold) (wkAt_ops (s := { s with m := m2 }) ok.funcs (by show ops[m2.pc]? = _; rw [pc2, pc1]; exact hjcc) (by simp [Quiet]))
     refine ⟨tr, t', step, htr, hpoint, .inr ⟨m2.goto kc, ?_, rfl, ?_⟩⟩
     · have := run1.trans ((Run.single eSub deSub).trans (Run.single eJcc deJcc))
       simpa only [List.nil_append] using this

@@ -293,10 +293,9 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
     have hsp : ({ s.process with reds := 0 } : Process World) = { t.process with reds := 0 } := hproc
     have hworlds : s.process.world = t.process.world := by simpa using congrArg Process.world hsp
     have hmodEq : s.frame.point.modAtom = t.frame.point.modAtom := hmeta.1
-    let req := BifRequest.at runtime.atoms t.frame.point.modAtom m n args
-    let res := runtime.invokeBif t.process.world req
-    let procS' : Process World := { (s.charge runtime 1).2.process with world := res.2 }
-    let procT' : Process World := { (t.charge runtime 1).2.process with world := res.2 }
+    let res := runtime.bifStep t.process.world t.frame.point.modAtom m n args
+    let procS' : Process World := { (s.charge runtime 1).2.process with world := res.2.1 }
+    let procT' : Process World := { (t.charge runtime 1).2.process with world := res.2.1 }
     have hprocOut : SameProcess procS' procT' := by
       have hhe : s.process.heap = t.process.heap := by simpa using congrArg Process.heap hsp
       have hpid : s.process.pid = t.process.pid := by simpa using congrArg Process.pid hsp
@@ -319,14 +318,14 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
             | .keep sd => .next [] (({ s with process := procS' }).advance.withRegs (s.frame.regs.write sd val))
             | .keepMany [sd] => .next [] (({ s with process := procS' }).advance.withRegs (s.frame.regs.write sd val))
             | .keepMany _ => .stuck
-          | .raised exc => { s with process := procS' }.raise exc).prepend (events ++ [req.event res.1]))).prepend
+          | .raised exc => { s with process := procS' }.raise exc).prepend (events ++ res.2.2))).prepend
           (s.charge runtime 1).1 := by
       rw [hleft]
-      dsimp only [res, req, procS']
-      simp only [invokeExport, hsrcExp, Runtime.callBif, State.charge, State.currentModule,
+      dsimp only [res, procS']
+      simp only [invokeExport, hsrcExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
         hworlds, hmodEq, hprependAssoc]
-      cases (runtime.invokeBif t.process.world
-          (BifRequest.at runtime.atoms t.frame.point.modAtom m n args)).1 with
+      rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
+      cases o with
       | returned val =>
         cases sm with
         | tail => rfl
@@ -346,13 +345,13 @@ theorem hoistInFunc_invokeExport_match (runtime : Runtime World)
             | .keep td => .next [] (({ t with process := procT' }).advance.withRegs (t.frame.regs.write td val))
             | .keepMany [td] => .next [] (({ t with process := procT' }).advance.withRegs (t.frame.regs.write td val))
             | .keepMany _ => .stuck
-          | .raised exc => { t with process := procT' }.raise exc).prepend (events ++ [req.event res.1]))).prepend
+          | .raised exc => { t with process := procT' }.raise exc).prepend (events ++ res.2.2))).prepend
           (t.charge runtime 1).1 := by
-      dsimp only [res, req, procT']
-      simp only [invokeExport, htgtExp, Runtime.callBif, State.charge, State.currentModule,
+      dsimp only [res, procT']
+      simp only [invokeExport, htgtExp, Runtime.callBif_bifStep, State.charge, State.currentModule,
         hprependAssoc]
-      cases (runtime.invokeBif t.process.world
-          (BifRequest.at runtime.atoms t.frame.point.modAtom m n args)).1 with
+      rcases runtime.bifStep t.process.world t.frame.point.modAtom m n args with ⟨o, w, e⟩
+      cases o with
       | returned val =>
         cases tm with
         | tail => rfl

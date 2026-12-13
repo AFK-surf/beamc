@@ -48,7 +48,7 @@ theorem copied_bif_execution {atoms : Slice String} {site : CallSite}
     (resolved : ResolvesBif atoms site ⟨m, f, args.length⟩) :
     runtime.callBif process current.mod_atom.val m f args =
       runtime.callBif process source.mod_atom.val m f args := by
-  simp only [Runtime.callBif, copied_bif_request names bounded copied resolved]
+  simp only [Runtime.callBif, Runtime.bifStep, copied_bif_request names bounded copied resolved]
 
 /-- Static BIFs in FullSsa.execPrim use this primitive evaluation. Dynamic
 calls use the same runtime interface after resolving an exported BIF. -/

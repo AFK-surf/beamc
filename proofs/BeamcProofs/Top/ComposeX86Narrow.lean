@@ -1,0 +1,218 @@
+import BeamcProofs.Top.General
+import BeamcProofs.Top.MachEvInst
+import BeamcProofs.Sim.F0.Hop
+import BeamcProofs.Refine.EndsUpTo
+import BeamcProofs.Refine.Compose
+
+/-!
+# `BACKEND-COMPOSE` on linux-x86_64, narrow (LV, for V5's top assembly)
+
+`Stmt.compose`'s conclusion `BackendSim` from the two hops through `MachEv`, for one run:
+
+* the **first hop** (K2, `Stmt.nativeMachEv`, `NativeMachEvConcl` on `feat/k2-statement`): an
+  instance `i` of the run (`InstanceOf .LinuxX86_64 st img i`), a ranked simulation `outer` of the
+  native edges into `MachEvStep` in `i`, with ends up to exit stack traces (`EndsUpTo`) and the
+  guard `guardOf i` (K2's `GuardLC`: `GuardL`, the collector's walk `ChainHere` over the object's
+  rows, `InMem`; a parameter here, the composition reads nothing of it), related at every boot to a `MachBoot` state (`boot`), with its
+  local progress (`FirstLocal`);
+* the **second hop** (V2's narrow `machSim`, `Sim/F0/Narrow.lean` `machSim_narrow_live`, #1360),
+  read at the boot split point (`MachSimAtBoot`): from a `MachBoot` state and the lowered entry
+  the lowered program is safe from, a ranked simulation of `MachEv` into the resumed lowered
+  program, related there with nothing owed, whose related states satisfy the same guard (G4-try / P1: `LandingVal`, `ChainHere`, `InMem`), and whose
+  dead ends are matched by stuck lowered runs. From `machSim_narrow_live` it takes the boot bridge:
+  `MachBoot` to `Init` / `BootOk` / the entry point `⟨fc.modAtom, fc.base⟩` (`OffInMem` /
+  `OffSeparated` from G1, `BinsInMem` / `BinsSeparated` from G1's `binsMem` / `binsSep`, V5 on #1405)
+  and `Checked` from the certified run (P2, P1, V2).
+
+The composition (`backendSim_of_hops`) strips exit stack traces on all three levels (`Refine/Strip`,
+`SCOPE-STACKTRACE`): the stripped first hop's ends up to stack traces are stripped ends
+(`stripEnds_endsUpTo`), so it composes with the stripped second hop (`composeAt`); progress goes
+through `progress_of_hops_avoid` with `fault` as the dead middle state (`fault_dead`), the second
+hop supplying `NoFaultAhead`.
+
+Named premises of `compose_x86_narrow`, each a stage still on its way:
+* `native` (K2, `Stmt.nativeMachEv` at x86-64 for this run; its `BootsAtExports` and
+  `MarksRuntime` are `env`'s fields);
+* `mach` (V2 `machSim_narrow_live` + the boot bridge above).
+-/
+
+namespace BeamcProofs.Top.ComposeX86
+
+open Aeneas Aeneas.Std
+open BeamcProofs.Spec FullMachine
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv
+open BeamcProofs.Top BeamcProofs.Top.General
+open BeamcProofs.Sim.F0 (MidStop fault_dead)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment)
+
+variable {World : Type} {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
+  {model : NativeModel isa.St World} {obj : Image} {st : Stages} {lowered : FullSsa.Program}
+
+/-- K2's first hop in instance `i` (`NativeHop`). -/
+abbrev FirstHopI (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
+    (model : NativeModel isa.St World) (obj : Image) (i : MachEvInst)
+    (guard : MachEv.State World → Prop) :=
+  RankedSimulationRel (NativeEdge isa reds model obj) (EventFinal model.abi)
+    (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime)
+    (EndsUpTo (Ends i.arch i.abi i.prog (i.tbl World)))
+    guard
+
+/-- K2's local progress (`NativeMachEvConcl`'s second clause). -/
+def FirstLocal {i : MachEvInst} {guard : MachEv.State World → Prop}
+    (outer : FirstHopI isa reds model obj i guard) : Prop :=
+  ∀ {t m owed}, outer.related t m owed →
+    guard m →
+    (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
+      m'.outcome ≠ .fault) →
+    ((∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime m trace m') ∨
+      (∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) ∨
+      Halts i.arch i.abi i.prog (i.tbl World) m ∨
+      (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
+    (∃ events t', NativeEdge isa reds model obj t events t') ∨
+      (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu
+
+/-- V2's narrow `machSim` read at the boot split point (`machSim_narrow_live`'s conclusion). -/
+def MachSimAtBoot (i : MachEvInst) (guard : MachEv.State World → Prop) (st : Stages)
+    (runtime : Runtime World) (lowered : FullSsa.Program) : Prop :=
+  ∀ call (process : Process World) s0, MachBoot i st call process s0 → ∀ point,
+    call.entry lowered = some point →
+    SafeFrom (FullSsa.step runtime lowered) (State.initial point process call.args) →
+    ∃ hop : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl World) runtime)
+        (Ends i.arch i.abi i.prog (i.tbl World))
+        (stepEdge (resumeStep (FullSsa.step runtime lowered)))
+        (stepEnds (resumeStep (FullSsa.step runtime lowered))),
+      hop.related s0 (State.initial point process call.args) [] ∧
+      (∀ {m s owed}, hop.related m s owed → guard m) ∧
+      ∀ {m s owed}, hop.related m s owed →
+        (¬ ∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) runtime m trace m') →
+        (¬ ∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) →
+        ¬ MidStop i.arch i.abi i.prog (i.tbl World) m →
+        ∃ n trace s', Segment (resumeStep (FullSsa.step runtime lowered)) s n trace s' ∧
+          FullSsa.step runtime lowered s' = .stuck
+
+theorem eventPath_strip {S : Type} {edge : S → Trace → S → Prop} {a b : S} {trace : Trace}
+    (path : EventPath edge a trace b) : EventPath (stripEdge edge) a (trace.map Event.strip) b := by
+  induction path with
+  | refl => exact .refl _
+  | step first _ ih =>
+    rw [List.map_append]
+    exact .step ⟨_, first, rfl⟩ ih
+
+/-- The second hop, stripped, into the stripped resumed lowered program. -/
+noncomputable def stripHop {M S : Type} {midEdge : M → Trace → M → Prop}
+    {midEnds : M → Trace → Final → Prop} {low : StepFn S}
+    (hop : RankedSimulationRel midEdge midEnds (stepEdge (resumeStep low)) (stepEnds (resumeStep low))) :
+    RankedSimulationRel (stripEdge midEdge) (stripEnds midEnds)
+      (stepEdge (resumeStep (stripStep low))) (stepEnds (resumeStep (stripStep low))) :=
+  (RankedSimulationRel.strip hop).mono (fun h => h) (fun h => h)
+    (fun h => by rw [resumeStep_stripStep, stepEdge_stripStep]; exact h)
+    (fun h => by rw [resumeStep_stripStep, stepEnds_stripStep]; exact h)
+
+/-- **`BackendSim` from the two hops** (any ISA). -/
+theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop}
+    (outer : FirstHopI isa reds model obj i guard)
+    (boot : ∀ call process native, model.boot obj call process native →
+      ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0)
+    (local_ : FirstLocal outer) (mach : MachSimAtBoot i guard st model.runtime lowered) :
+    BackendSim isa reds model obj lowered := by
+  let outerS : RankedSimulationRel (stripEdge (NativeEdge isa reds model obj))
+      (stripEnds (EventFinal model.abi))
+      (stripEdge (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime))
+      (stripEnds (Ends i.arch i.abi i.prog (i.tbl World)))
+      guard :=
+    (RankedSimulationRel.strip outer).mono (fun h => h) (fun h => h) (fun h => h)
+      (fun h => stripEnds_endsUpTo h)
+  refine ⟨?_, ?_⟩
+  · intro call process native booted point entry safe
+    obtain ⟨s0, rel0, mb⟩ := boot call process native booted
+    obtain ⟨hop, relH, hg, -⟩ := mach call process s0 mb point entry safe
+    obtain ⟨sim, related⟩ := composeAt outerS (stripHop hop)
+      (fun {m s owed} related => by obtain ⟨raw, r, -⟩ := related; exact hg r)
+      (show outerS.related native s0 [] from ⟨[], rel0, rfl⟩)
+      (show (stripHop hop).related s0 (State.initial point process call.args) [] from ⟨[], relH, rfl⟩)
+    rw [eventFinal_strip]
+    exact ⟨sim, related⟩
+  · intro call process native booted point entry safe trace reached path
+    obtain ⟨s0, rel0, mb⟩ := boot call process native booted
+    obtain ⟨hop, relH, hg, dead⟩ := mach call process s0 mb point entry safe
+    have prog := progress_of_hops_avoid (low := stripStep (FullSsa.step model.runtime lowered))
+      (fun t => model.abi.failStopAt t.cpu) (MidStop i.arch i.abi i.prog (i.tbl World))
+      (fun m => m.outcome = .fault)
+      (fun {m} bad => by
+        obtain ⟨noStep, noEnd, noMid⟩ :=
+          fault_dead (arch := i.arch) (abi := i.abi) (prog := i.prog) (runtime := model.runtime)
+            (tbl := i.tbl World) bad
+        refine ⟨fun ⟨tr, m', raw, step, _⟩ => noStep ⟨raw, m', step⟩,
+          fun ⟨l, f, raw, f', e, _, _⟩ => noEnd ⟨raw, f', e⟩, noMid⟩)
+      outerS (stripHop hop)
+      (fun {m s owed} related => by obtain ⟨raw, r, -⟩ := related; exact hg r)
+      (fun {t m owed} related guard noBad live => by
+        obtain ⟨raw, rel, -⟩ := related
+        have live' : (∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime
+              m trace m') ∨
+            (∃ last final, Ends i.arch i.abi i.prog (i.tbl World) m last final) ∨
+            Halts i.arch i.abi i.prog (i.tbl World) m ∨
+            (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace) := by
+          rcases live with ⟨tr, m', raw', step, _⟩ | ⟨l, f, raw', f', e, _, _⟩ | (halts | exit)
+          · exact .inl ⟨raw', m', step⟩
+          · exact .inr (.inl ⟨raw', f', e⟩)
+          · exact .inr (.inr (.inl halts))
+          · exact .inr (.inr (.inr exit))
+        rcases local_ rel guard (fun k tr m' path => noBad k _ m' path.strip) live' with
+          ⟨e, t', step⟩ | ⟨l, f, ended⟩ | stop
+        · exact .inl ⟨_, t', e, step, rfl⟩
+        · exact .inr (.inl ⟨_, _, l, f, ended, rfl, rfl⟩)
+        · exact .inr (.inr stop))
+      (fun {m s owed} related noStep noEnd noMid => by
+        obtain ⟨raw, rel, -⟩ := related
+        obtain ⟨n, tr, s', seg, stuck⟩ := dead rel
+          (fun ⟨tr, m', step⟩ => noStep ⟨_, m', tr, step, rfl⟩)
+          (fun ⟨l, f, e⟩ => noEnd ⟨_, _, l, f, e, rfl, rfl⟩) noMid
+        refine ⟨n, tr.map Event.strip, s', ?_, stripStep_stuck.mpr stuck⟩
+        rw [resumeStep_stripStep]
+        exact seg.strip)
+      (show outerS.related native s0 [] from ⟨[], rel0, rfl⟩)
+      (show (stripHop hop).related s0 (State.initial point process call.args) [] from
+        ⟨[], relH, rfl⟩)
+      (SafeFrom.stripStep safe)
+    rcases prog _ _ (eventPath_strip path) with ⟨e, t', raw, step, -⟩ | ⟨l, f, raw, f', ended, -, -⟩ | stop
+    · exact .inl ⟨raw, t', step⟩
+    · exact .inr (.inl ⟨raw, f', ended⟩)
+    · exact .inr (.inr stop)
+
+/-- **`BACKEND-COMPOSE` on linux-x86_64, narrow**: `Stmt.composeAt .LinuxX86_64`'s conclusion
+for one run, from K2's first hop (`native`) and V2's narrow `machSim` at the boot split point
+(`mach`). `run`, `parts`, `env`, `GcCovered`, `DriverAgrees` and `Coherent` are `Stmt.compose`'s
+antecedents; K2's `Stmt.nativeMachEv` at x86-64, applied to `run`, `DriverAgrees` and `Coherent`,
+is `native`, whose `BootsAtExports` / `MarksRuntime` come from `env`. `guardOf i` is the guard the
+first hop asks and the second hop gives, K2's `GuardLC i.arch i.abi i.prog (i.tbl W) (objRows
+i.arch obj)` (`GuardL ∧ ChainHere ∧ InMem`, `Sim/MachEvFrameChain.lean`, not on this base). -/
+theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {img : Image}
+    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    (_run : CertifiedRun prod raw .LinuxX86_64 witness st img)
+    (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+      st img obj (linkExternal model.link))
+    {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
+    (guardOf : MachEvInst → MachEv.State World → Prop)
+    (env : LoadsImageX86 model funs bootRet literals)
+    (_gc : parts.GcCovered) (_agrees : DriverAgrees obj img) (_coherent : model.Coherent)
+    (native : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+        (fun _ args process s =>
+          BootEntered.BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
+        obj.text.length →
+      model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
+        literals obj.text.length bootRet.toNat →
+      ∃ i : MachEvInst, InstanceOf .LinuxX86_64 st img i ∧
+      ∃ outer : FirstHopI (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj i
+        (guardOf i),
+        (∀ call process native, model.boot obj call process native →
+          ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
+        FirstLocal outer)
+    (mach : ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i →
+      MachSimAtBoot i (guardOf i) st model.runtime parts.lowered) :
+    BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered := by
+  obtain ⟨i, inst, outer, boot, local_⟩ := native env.booting env.marks
+  exact backendSim_of_hops i outer boot local_ (mach i inst)
+
+end BeamcProofs.Top.ComposeX86

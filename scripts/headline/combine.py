@@ -6,10 +6,12 @@ usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provena
   writes headline.json on stdout and the one-line summary (<= 140 characters) to <summary.txt>.
 
 Two numbers, named for what they are:
-- headline: functions (module_info/0,1 excluded) of OTP that the certified build really compiles
-  (`truth.py`: the driver's `beamc --certified`, i.e. core `compile_program_certified`, on all of
-  OTP as one program), counted only when the top theorem `endToEnd_all` is proved at
-  this commit (`proved.py`). Otherwise 0, with the reasons.
+- headline: modules of OTP the certified build really compiles, each alone as one program, and
+  their functions (module_info/0,1 excluded): `per_module_certified` below (`truth.py` units
+  `mod:<m>`, the driver's `beamc --certified`, i.e. core `compile_program_certified`), counted
+  only when the top theorem `endToEnd_all` is proved at this commit (`proved.py`). Otherwise 0,
+  with the reason. All of OTP as one program is a column beside it (`otp_whole`, summary
+  `otp whole ok/k fn` or `otp whole rejected`), not the headline.
 - upper_bound_counterfactual: functions every stage checker the census measures accepts, one
   function at a time (`beamc_bench::headline`). The certified build is all or nothing, so this is
   NOT what it compiles: it is how far the stage checkers would let it get.
@@ -190,24 +192,35 @@ build_side = sorted(u["unit"][len("mod:"):] for u in truth["modules"]["units"]
                     if u["compiled_without_selection_check"] and sel_ok[u["unit"][len("mod:"):]])
 
 whole = truth["otp"]
+pm = truth["modules"]
 reasons = []
-if not whole["compiled"]:
-    reasons.append(f"the certified build does not compile OTP as one program: {whole['message']}")
 if not proved["headline_proved"]:
     why = proved["reason"] or next((x["why"] for x in proved["rows"] if x["stage"] == "headline"), "unproved")
     reasons.append(f"endToEnd_all is not proved at this commit: {why}")
 counted = not reasons
 headline = {
-    "functions": whole["functions"] if counted else 0,
-    "modules": whole["modules"] if counted else 0,
-    "definition": "functions of OTP (module_info/0,1 excluded) the certified build (beamc --certified, "
-                  "core compile_program_certified) compiles with OTP as one program, counted only when "
+    "functions": pm["functions_compiled"] if counted else 0,
+    "modules": pm["compiled"] if counted else 0,
+    "of": pm["total"],
+    "definition": "modules of OTP the certified build (beamc --certified, core "
+                  "compile_program_certified) compiles each alone as one program, and their functions "
+                  "(module_info/0,1 excluded): per_module_certified, not its build side. Counted only when "
                   "endToEnd_all is proved at this commit (axioms only propext, Classical.choice, "
                   "Quot.sound)",
     "why_zero": reasons,
 }
+otp_whole = {
+    "compiled": whole["compiled"],
+    "functions": whole["functions"] if whole["compiled"] else 0,
+    "modules": whole["modules"] if whole["compiled"] else 0,
+    "message": whole["message"],
+    "definition": "all of OTP as one program through the certified build (beamc --certified): "
+                  "compiled or rejected, and the functions (module_info/0,1 excluded) it compiles. "
+                  "A column beside the headline, never counted in it",
+}
 out = {
     "headline": headline,
+    "otp_whole": otp_whole,
     "truth": truth,
     "upper_bound_counterfactual": {
         "functions": upper_fn,
@@ -218,7 +231,8 @@ out = {
                       "certified build is all or nothing for the whole program",
         "stages_not_measured": [s["stage"] for s in stages if not s["measured"] and s["on_certified_path"]],
     },
-    "proofs": {k: proved[k] for k in ("table", "checked", "reason", "headline_proved")},
+    "proofs": {**{k: proved[k] for k in ("table", "checked", "reason", "headline_proved")},
+               **{k: proved.get(k) for k in ("tree", "closure_sha256", "closure_pinned", "pending", "checked_by")}},
     "stages": stages,
     "per_module_certified": {
         "modules": truth["modules"]["compiled"],
@@ -237,8 +251,9 @@ out = {
             "build_side_equals_driver": build_side == sorted(
                 u["unit"][len("mod:"):] for u in truth["modules"]["units"] if u["compiled"]),
         },
-        "definition": truth["modules"]["definition"] + "; functions exclude module_info/0,1. The build "
-                      "side's result only: not counted in the headline until the theorem is closed",
+        "definition": truth["modules"]["definition"] + "; functions exclude module_info/0,1. The "
+                      "headline once endToEnd_all is proved; build_side is an upper bound beside it, "
+                      "never counted",
         "modules_compiled": sorted(u["unit"][len("mod:"):] for u in truth["modules"]["units"] if u["compiled"]),
     },
     "unlock": {
@@ -274,12 +289,15 @@ def si(n):
 
 
 t = truth["apps"]
-pm = truth["modules"]
-summary = "headline {} · thm {} · per-module {}/{} ({} fn, no lift) · apps {}/{} · OTP {} · prog {}/{} · mut esc {}/{}, {}/{}".format(
-    headline["functions"], "proved" if proved["headline_proved"] else "unproved" if proved["checked"] else "unchecked",
-    pm["compiled"], pm["total"], pm["functions_compiled"],
-    t["compiled"], t["total"],
-    "ok" if whole["compiled"] else "rejected",
+# Proved: the headline is the per-module count, said once. Unproved: headline 0 and the
+# per-module column (no lift: the census does not check the lift fragment).
+lead = ("headline {}/{} ({} fn) · thm proved".format(headline["modules"], headline["of"], headline["functions"])
+        if counted else "headline 0 · thm {} · per-module {}/{} ({} fn, no lift)".format(
+            "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked", pm["compiled"], pm["total"], pm["functions_compiled"]))
+# The whole-OTP build is all or nothing: rejected compiles 0 functions, so only ok carries a count.
+summary = "{} · apps {}/{} · otp whole {} · prog {}/{} · mut esc {}/{}, {}/{}".format(
+    lead, t["compiled"], t["total"],
+    "ok/{} fn".format(otp_whole["functions"]) if whole["compiled"] else "rejected",
     programs["passed"], programs["total"],
     mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
     mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))

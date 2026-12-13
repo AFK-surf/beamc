@@ -70,10 +70,10 @@ theorem instr_callBif_failure {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunctio
 outcome of `Runtime.callBif`: write the value and fall through, or jump to `fail` raising
 nothing. -/
 def bifFailureStep (runtime : Runtime World) (s : State World) (dst fail : Nat) :
-    BifOutcome × Process World × Event → TracedStep (State World)
-  | (.returned value, process, ev) =>
-    .next [ev] { s.advance.withRegs (s.frame.regs.write dst value) with process }
-  | (.raised _, process, ev) => (jump runtime { s with process } fail).prepend [ev]
+    BifOutcome × Process World × Trace → TracedStep (State World)
+  | (.returned value, process, trace) =>
+    .next trace { s.advance.withRegs (s.frame.regs.write dst value) with process }
+  | (.raised _, process, trace) => (jump runtime { s with process } fail).prepend trace
 
 /-- The source instruction `.exec (.callBif m f) srcs [dst] (some L)`. -/
 theorem source_bif_failure (runtime : Runtime World) (p : FullBeam.Program) (s : State World)

@@ -98,9 +98,11 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
         modules.push(module);
         i += 1;
     }
+    beam::check_fragment(&modules, mode & build_mode::CERTIFIED != 0)?;
     let beam_prog = beam::BeamProgram { modules };
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
     let core_atoms = core_ssa.atom_table.clone();
+    ssa::program::check_narrow(&beam_prog, &core_ssa, mode & build_mode::CERTIFIED != 0)?;
     // Certified build v0: the optimizer does not run (no pass hands over a hop yet). The
     // read-only IR contract check the optimizer starts with still runs, so the certified build
     // accepts no program the default build rejects there.
@@ -386,6 +388,7 @@ mod certified_build_tests {
     /// selection itself.
     #[test]
     fn certified_build_skips_the_optimizer() {
+        // The narrow certified build accepts only the F0 fragment (`ssa::program::check_narrow`).
         let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
         let w = witness::ProgramWitness::default();
         for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
@@ -414,27 +417,151 @@ mod certified_build_tests {
         }
     }
 
-    /// The certified build rejects a program with a function outside the linear checker's
-    /// fragment (strict mode), where the default build compiles it.
+    /// The narrow certified build refuses, fail-closed, a label reached by falling through
+    /// (`NO-FALLTHROUGH`): f0 with the `return` before a label replaced by an allowlisted `line`.
     #[test]
-    fn certified_build_rejects_what_the_linear_check_does_not_accept() {
+    fn certified_build_refuses_a_fallthrough_into_a_label() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        ssa::program::check_narrow(&prog, &core_ssa, true).expect("f0 is narrow");
+        let mut wide = prog.clone();
+        let code = &mut wide.modules[0].code;
+        let k = (1..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_LABEL && code[k - 1].opcode == 19)
+            .expect("a label after a return");
+        code[k - 1] = beam::BeamInstr { opcode: beam::opcodes::OP_LINE, args: alloc::vec![beam::BeamArg::Unsigned(0)] };
+        let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("fallthrough"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module whose `func_info` is not
+    /// followed by its entry label (`F0-FUNCTION`).
+    #[test]
+    fn certified_build_refuses_a_function_without_an_entry_label() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let mut wide = prog.clone();
+        let code = &mut wide.modules[0].code;
+        let k = (0..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_FUNC_INFO)
+            .expect("a func_info");
+        code.insert(k + 1, beam::BeamInstr { opcode: 19, args: alloc::vec![] });
+        let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("function range"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module exporting a closed-world
+    /// override name.
+    #[test]
+    fn certified_build_refuses_an_override_export() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let mut renamed = prog.clone();
+        let module = &mut renamed.modules[0];
+        let (mname, fname, arity) = ("code", "is_loaded", 1);
+        assert!(abi_names::is_closed_world_override(mname, fname, arity));
+        module.atoms[0] = alloc::string::String::from(mname);
+        let f = module.exports[0].fun_atom as usize;
+        module.atoms[f] = alloc::string::String::from(fname);
+        module.exports[0].arity = arity;
+        let refused = ssa::program::check_narrow(&renamed, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("override export"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module named `erlang`.
+    #[test]
+    fn certified_build_refuses_an_erlang_module() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let mut renamed = prog.clone();
+        renamed.modules[0].atoms[0] = alloc::string::String::from("erlang");
+        let refused = ssa::program::check_narrow(&renamed, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("erlang module"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a builtin tail call of `erlang:apply/3`.
+    #[test]
+    fn certified_build_refuses_an_apply_builtin_tail_call() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let mut core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let erlang = core_ssa
+            .atom_table
+            .iter()
+            .position(|a| a == "erlang")
+            .expect("erlang atom") as u32;
+        core_ssa.atom_table.push(alloc::string::String::from("apply"));
+        let apply = (core_ssa.atom_table.len() - 1) as u32;
+        let term = core_ssa
+            .functions
+            .iter_mut()
+            .flat_map(|f| f.blocks.iter_mut())
+            .map(|b| &mut b.term)
+            .find(|t| matches!(t, ssa::SsaTerm::TailCallBif { .. }))
+            .expect("a builtin tail call");
+        *term = ssa::SsaTerm::TailCallBif {
+            mod_atom: erlang,
+            fun_atom: apply,
+            args: alloc::vec![ssa::ValId(0), ssa::ValId(0), ssa::ValId(0)],
+        };
+        let refused = ssa::program::check_narrow(&prog, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("apply builtin"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a `ConstSmall` whose value is not a `Term`.
+    #[test]
+    fn certified_build_refuses_a_non_term_constant() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let mut core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let (f, d) = core_ssa
+            .functions
+            .iter()
+            .enumerate()
+            .find_map(|(f, func)| {
+                func.blocks.iter().flat_map(|b| b.instrs.iter()).find_map(|i| match i {
+                    ssa::SsaInstr::ConstSmall { dst, .. } => Some((f, dst.0 as usize)),
+                    _ => None,
+                })
+            })
+            .expect("a ConstSmall");
+        core_ssa.functions[f].val_types[d] = ssa::ValType::I64;
+        let refused = ssa::program::check_narrow(&prog, &core_ssa, true).expect_err("refused");
+        assert!(refused.message.contains("non-Term constant"), "{refused:?}");
+    }
+
+    /// The narrow certified build refuses, fail-closed, a module with an instruction outside its
+    /// allowlist.
+    #[test]
+    fn certified_build_refuses_outside_the_allowlist() {
         let raws: [&[u8]; 1] = [include_bytes!("../tests/fixtures/features.beam")];
         let w = witness::ProgramWitness::default();
-        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
-            let default = compile_program_with(&SliceModules(&raws), target, &w, 0, &mut MachEnds(None));
-            assert!(
-                default.is_err_and(|e| e.message == "stop after selection"),
-                "default build selects features.beam"
-            );
-            let certified = compile_program_with(
-                &SliceModules(&raws),
-                target,
-                &w,
-                build_mode::CERTIFIED_BUILD,
-                &mut MachEnds(None),
-            );
-            let e = certified.expect_err("certified build rejects features.beam");
-            assert_eq!(e.stage, "linear_check");
+        let refused = compile_program_with(
+            &SliceModules(&raws),
+            Target::LinuxX86_64,
+            &w,
+            build_mode::CERTIFIED_BUILD,
+            &mut MachEnds(None),
+        );
+        match refused {
+            Err(e) => assert!(e.message.contains("allowlist"), "{e:?}"),
+            Ok(_) => panic!("the certified build must refuse features.beam"),
         }
     }
 }

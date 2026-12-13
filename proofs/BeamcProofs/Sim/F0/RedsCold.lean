@@ -160,6 +160,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       ∃ sc, Run arch abi prog tbl runtime { s with m := mc } [] sc ∧
         tbl.calleeAt prog sc.func sc.m.pc = some (.rt .Yield) ∧
         CallSiteOk arch abi prog (tbl.row (.rt .Yield)) (.rt .Yield) sc ∧
+        ChainHereF arch prog tbl sc ∧
         ∀ trY sy, RowSat arch abi prog runtime tbl.signals (tbl.row (.rt .Yield)) sc trY sy →
           trY = [.evYield] ∧ ∃ sf, Run arch abi prog tbl runtime sy [] sf ∧
             MachRel arch abi prog cert bootSp sf t' := by
@@ -180,7 +181,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have eLab : MachEvStep arch abi prog tbl runtime { s with m := mc } [] { s with m := mc.adv } :=
     .localOp rel.running hops (.label (by rw [hkc]; exact hlc)) (.of_mem rfl)
   have deLab : Det arch abi prog tbl runtime { s with m := mc } [] { s with m := mc.adv } :=
-    step_local' (s := { s with m := mc }) pok rel.running hops (.label (by rw [hkc]; exact hlc))
+    step_local' (s := { s with m := mc }) pok rel.running hops (.label (by rw [hkc]; exact hlc)) (wkAt_ops (s := { s with m := mc }) hops (by rw [hkc]; exact hlc) (by simp [Quiet]))
   have envL : MoveEnv arch abi prog ({ s with m := mc.adv } : MachEv.State W)
       (ctxWord abi s .heapLimit).toNat :=
     envS.with (cold.pinned _ spP) (cold.pinned _ ctxP) (cold.pinned _ heapP)
@@ -209,7 +210,8 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have siteOk : CallSiteOk arch abi prog (tbl.row (.rt .Yield)) (.rt .Yield) sc :=
     machRel_callSiteOk rel parity (pin1 _ spP) (pin1 _ ctxP) (by rw [pcC]; exact hcc)
       (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
-  refine ⟨sc, by simpa only [List.nil_append] using (Run.single eLab deLab).trans run1, callee, siteOk, ?_⟩
+  refine ⟨sc, by simpa only [List.nil_append] using (Run.single eLab deLab).trans run1, callee, siteOk,
+    chainHereF_of_rel rel top pin1 unt1, ?_⟩
   intro trY sy sat
   obtain ⟨cr, w₁, holds, hw⟩ :=
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
@@ -235,7 +237,8 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
       room := by rw [spY, cr.stackTop, funcY]; exact envS.room
       heap := sepY.1
       stackYoung := sepY.2.1
-      ctxw := sepY.2.2 }
+      ctxw := sepY.2.2
+      ent := by rw [cr.entered, funcY]; exact rel.entered }
   obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm2 sy cr.running
       (by rw [funcY]; exact hops)
@@ -250,11 +253,11 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
   have deJ : Det arch abi prog tbl runtime { sy with m := m2 } [] { sy with m := m2.goto p } :=
     step_local' (s := { sy with m := m2 }) pok cr.running (by rw [funcY]; exact hops)
       (.jmp (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp)
-        hgl)
+        hgl) (wkAt_ops (s := { sy with m := m2 }) (by rw [funcY]; exact hops) (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp) (by simp [Quiet]))
   have eB : MachEvStep arch abi prog tbl runtime { sy with m := m2.goto p } [] { sy with m := m3 } :=
     .localOp cr.running (by rw [funcY]; exact hops) (.label hback) (.of_mem rfl)
   have deB : Det arch abi prog tbl runtime { sy with m := m2.goto p } [] { sy with m := m3 } :=
-    step_local' (s := { sy with m := m2.goto p }) pok cr.running (by rw [funcY]; exact hops) (.label hback)
+    step_local' (s := { sy with m := m2.goto p }) pok cr.running (by rw [funcY]; exact hops) (.label hback) (wkAt_ops (s := { sy with m := m2.goto p }) (by rw [funcY]; exact hops) hback (by simp [Quiet]))
   have eta : ({ sy with m := m3 } : MachEv.State W) = { s with m := m3, proc := sy.proc } :=
     state_eta funcY (by rw [cr.frames]) (by rw [cr.running]; exact rel.running.symm) cr.stackTop
       cr.stackLo cr.entered
