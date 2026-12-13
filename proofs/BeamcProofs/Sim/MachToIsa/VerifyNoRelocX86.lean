@@ -11,6 +11,7 @@ only when no relocation's window holds a code byte (`reloc_cover_spec`).
 import BeamcProofs.Sim.MachToIsa.VerifyCodeKeep
 import BeamcProofs.Sim.MachToIsa.VerifyEntryX86
 import BeamcProofs.Sim.MachToIsa.VerifyBranchLayoutX86
+import BeamcProofs.Sim.MachToIsa.VerifyCodeFieldsX86
 
 open Aeneas Aeneas.Std Result ControlFlow
 
@@ -352,6 +353,84 @@ theorem layout_code_noreloc {prog : mach.PhysMachProgram} {out : encode.Compiled
   have hk1 := (hck fi.val (k + 1) hfl (by rw [hsl']; omega)).1
   rw [encAddr_cursor h hsa hr hv' hk.le]
   exact hno _ (hk1.2 _ hmark)
+
+
+set_option maxHeartbeats 800000 in
+/-- **Clause 5, op steps, resolved fields included** (x86-64, narrow build): when
+`verify_encoded_layout` accepts, the bytes of op `k`'s prepared expectation `e` outside the windows
+of its relocated, call, stub and table fields, at `encAddr k + q`, are under no relocation: a
+resolved `rip` displacement and a primitive ID count as code (`codeFieldPos`). -/
+theorem layout_code_noreloc_fields {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
+    (hw : NarrowWit prog wit) :
+    ∀ (fi : Std.Usize) (pf : encode.verify.PreparedFunc) (k : Nat) (e : encode.verify.Expect),
+      encode.verify.prepare_function prog wit out.target fi = ok (.Ok pf) →
+      pf.x86.val[k]? = some (some e) → e.bytes.val.length ≤ U32.max →
+      ∀ q, q < e.bytes.val.length →
+        (∀ fl ∈ e.fields.val, (VerifyEnvField.fieldPos fl).val ≤ q →
+          q < (VerifyEnvField.fieldPos fl).val + 4 → (VerifyCodeKeep.codeFieldPos fl).isSome) →
+        NoRelocAt out.relocs.val (encAddr out addrs fi.val k + q) := by
+  intro fi pf k e hpf hek hbl q hq hqf
+  obtain ⟨all, Ws, Cs, wEnd, w1, wv, mx, r, xr, hprep, hruns, hsa, -, -, -, -, -, -, -, hno, hck⟩ :=
+    layout_code_ctx ht h hw
+  have hpf' := hpf
+  rw [ht] at hpf'
+  obtain ⟨v, hv', -⟩ := VerifyX86.prepare_function_x86 hpf'
+  have hfl : fi.val < prog.functions.val.length := by
+    have := (List.getElem?_eq_some_iff.mp hv').1
+    have h0 := h
+    unfold encode.verify.verify_encoded_layout at h0
+    obtain ⟨_, _, ⟨_, _, _, hwc, -, -, -⟩, -⟩ :=
+      VerifyStepAddr.layout_loop_ok prog out wit _ 0#usize _ rfl
+        (by simp [alloc.vec.Vec.with_capacity]) h0
+    rw [walk_chunk_steps_len hwc] at this
+    exact this
+  have hf : prog.functions.val[fi.val]? = some prog.functions.val[fi.val] :=
+    List.getElem?_eq_getElem hfl
+  have hr := hruns fi hfl
+  obtain ⟨f', v2, pf2, cf, O, lbase, hf', hv2, hpf2, -, hs, hC0, -, -⟩ := hruns fi hfl
+  rw [hf, Option.some.injEq] at hf'
+  subst hf'
+  have hv2' : wit.steps.val[fi.val]? = some v2 := by simpa [alloc.vec.Vec.deref] using hv2
+  rw [hv', Option.some.injEq] at hv2'
+  subst hv2'
+  have hpfe : pf2 = pf := by
+    obtain ⟨pf3, hpf3, hp3⟩ := hprep fi hfl
+    rw [hpf] at hp3
+    have e3 : pf = pf3 := by
+      have := Result.ok_injective hp3
+      simpa using this
+    have e2 : (alloc.vec.Vec.deref all).val[fi.val]? = some pf3 := by
+      simpa [alloc.vec.Vec.deref] using hpf3
+    rw [e2, Option.some.injEq] at hpf2
+    rw [← hpf2, e3]
+  subst hpfe
+  have hpfv : pf2.x86.val.length = v.val.length := by
+    have := hs.hpre; simpa [alloc.vec.Vec.deref] using this
+  have hk : k < v.val.length := by
+    rw [← hpfv]; exact (List.getElem?_eq_some_iff.mp hek).1
+  have hst0 : v.val[k]? = some v.val[k] := List.getElem?_eq_getElem hk
+  have hsk : (alloc.vec.Vec.deref v).val[k]? = some v.val[k] := by
+    simpa [alloc.vec.Vec.deref] using hst0
+  have hek' : (alloc.vec.Vec.deref pf2.x86).val[k]? = some (some e) := by
+    simpa [alloc.vec.Vec.deref] using hek
+  have hstep := hs.hseq k _ _ (Nat.zero_le _) hsk hek'
+  have hstub : (Cs fi.val k).in_call_stub = false := by
+    have hst0' : (Cs fi.val 0).in_call_stub = false := by rw [hC0]
+    exact (hs.stub_at hst0' (Nat.zero_le _) (by simp [alloc.vec.Vec.deref]; omega)).1
+  obtain ⟨len, w2, hsl, hw', -⟩ :=
+    x86_step_straight_walk hf (hw.out_none _ _ _ _ hv' hst0) hstub hstep
+  obtain ⟨w0, hw0, hcb⟩ := straight_len_bytes hsl
+  have hsl' : stepsLen wit.steps.val fi.val = v.val.length := by simp [stepsLen, hv']
+  have hl0 := (hck fi.val k hfl (by rw [hsl']; omega)).2
+  have hmark := VerifyCodeKeep.check_bytes_marks_code (by rw [hw0]; exact hl0) hbl hcb q hq hqf
+  rw [← hw'] at hmark
+  have hk1 := (hck fi.val (k + 1) hfl (by rw [hsl']; omega)).1
+  rw [encAddr_cursor h hsa hr hv' hk.le]
+  exact hno _ (hk1.2 _ hmark)
+
 
 
 /-! ## (3) The x-entry stubs -/
