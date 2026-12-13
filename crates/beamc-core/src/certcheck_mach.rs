@@ -1312,6 +1312,13 @@ mod path_check {
         ok && k == arms.len()
     }
 
+    fn is_barrier(k: &StepKind) -> bool {
+        match k {
+            StepKind::Barrier { .. } => true,
+            _ => false,
+        }
+    }
+
     /// Whether `pre` is a prefix of `xs`.
     fn is_prefix(pre: &[u32], xs: &[u32]) -> bool {
         let mut ok = pre.len() <= xs.len();
@@ -1341,13 +1348,8 @@ mod path_check {
             let mut k = 0;
             while k < segs[si].steps.len() && code == VALID {
                 let stp = &segs[si].steps[k];
-                match &stp.kind {
-                    StepKind::Barrier { .. } => {
-                        if stp.exit != NONE {
-                            code = CC_COVER;
-                        }
-                    }
-                    _ => {}
+                if is_barrier(&stp.kind) && stp.exit != NONE {
+                    code = CC_COVER;
                 }
                 k += 1;
             }
