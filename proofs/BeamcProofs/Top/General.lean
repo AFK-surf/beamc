@@ -235,7 +235,8 @@ def Stmt.entries : Prop :=
 /-- Closed statement of `optimizer_general`. -/
 def Stmt.optimizer : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image),
     certified certifiedMode = false →
@@ -244,7 +245,8 @@ def Stmt.optimizer : Prop :=
 /-- Closed statement of `certOpt_general`. -/
 def Stmt.certOpt : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image),
     ∀ {runtime : Runtime World} {external : Exports} {plan : BeamcCore.Opt.witness.ProgramWitness}
@@ -275,24 +277,26 @@ def Stmt.lowHop : Prop :=
 /-- Closed statement of `backendParts_general`. -/
 def Stmt.backendParts : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image),
     ∀ (run : CertifiedRun prod raw target witness st img)
     (agrees : DriverAgrees obj img) {lowered : FullSsa.Program}
     (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
       (linkExternal model.link) = some lowered),
-    ∃ parts : BackendParts isa reds model block st img obj (linkExternal model.link),
+    ∃ parts : BackendParts isa reds model block envBlock st img obj (linkExternal model.link),
       parts.lowered = lowered
 
 /-- Closed statement of `compose_general`. -/
 def Stmt.compose : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (st : Stages) (img obj : Image),
     ∀ (run : CertifiedRun prod raw target witness st img)
-    (parts : BackendParts isa reds model block st img obj (linkExternal model.link)),
+    (parts : BackendParts isa reds model block envBlock st img obj (linkExternal model.link)),
     parts.GcCovered → DriverAgrees obj img → model.Coherent →
       BackendSim isa reds model obj parts.lowered
 
@@ -356,7 +360,8 @@ structure GeneralObligations : Prop where
 section Fields
 
 variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel isa.St World}
-  {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {prod : Production}
+  {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop}
+  {envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop} {prod : Production}
   {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
   {st : Stages} {img obj : Image}
 
@@ -526,16 +531,16 @@ theorem backendParts_general (G : GeneralObligations) (run : CertifiedRun prod r
     (agrees : DriverAgrees obj img) {lowered : FullSsa.Program}
     (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
       (linkExternal model.link) = some lowered) :
-    ∃ parts : BackendParts isa reds model block st img obj (linkExternal model.link),
+    ∃ parts : BackendParts isa reds model block envBlock st img obj (linkExternal model.link),
       parts.lowered = lowered :=
-  G.backendParts World isa reds model block prod raw target witness st img obj run agrees lowLinks
+  G.backendParts World isa reds model block envBlock prod raw target witness st img obj run agrees lowLinks
 
 /-- `BACKEND-COMPOSE` (B, V2 with P1, B3, P2, RC): the backend composes into a native simulation. -/
 theorem compose_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    (parts : BackendParts isa reds model block st img obj (linkExternal model.link)) :
+    (parts : BackendParts isa reds model block envBlock st img obj (linkExternal model.link)) :
     parts.GcCovered → DriverAgrees obj img → model.Coherent →
       BackendSim isa reds model obj parts.lowered :=
-  G.compose World isa reds model block prod raw target witness st img obj run parts
+  G.compose World isa reds model block envBlock prod raw target witness st img obj run parts
 
 end Fields
 
@@ -547,12 +552,12 @@ and their `_all` names are reserved for the owners. -/
 section
 set_option linter.unusedVariables false
 theorem optimizer_all : Stmt.optimizer := by
-  intro World isa reds model block prod raw target witness st img obj
+  intro World isa reds model block envBlock prod raw target witness st img obj
   intros
   apply optimizer_general <;> assumption
 
 theorem certOpt_all : Stmt.certOpt := by
-  intro World isa reds model block prod raw target witness st img obj
+  intro World isa reds model block envBlock prod raw target witness st img obj
   intros
   apply certOpt_general <;> assumption
 end
@@ -562,7 +567,8 @@ end
 section Master
 
 variable {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St} {model : NativeModel isa.St World}
-  {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {prod : Production}
+  {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop}
+  {envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop} {prod : Production}
   {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
 
 /-- **The open obligations of any certified compilation**, from the stage interfaces. -/
@@ -570,12 +576,12 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
     (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
     (names : model.link.names = st.core.atom_table.val) (interned : model.InternedAtomsAgree)
     (booting : model.Boots reds.pc) :
-    Nonempty (OpenObligations isa reds model block certifiedMode st witness img obj) := by
+    Nonempty (OpenObligations isa reds model block envBlock certifiedMode st witness img obj) := by
   obtain ⟨lifted, liftLinks⟩ := liftLinks_general (model := model) G run
   obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) G run
   obtain ⟨lowered, lowLinks⟩ := lowLinks_general (model := model) G run inputLinks
   obtain ⟨linkedStart, entries⟩ := entries_general G run agrees booting inputLinks
-  obtain ⟨parts, rfl⟩ := backendParts_general (isa := isa) (reds := reds) (block := block) G run
+  obtain ⟨parts, rfl⟩ := backendParts_general (isa := isa) (reds := reds) (block := block) (envBlock := envBlock) G run
     agrees lowLinks
   exact ⟨{
     literalsTotal := literalsTotal_general G run names
@@ -600,7 +606,7 @@ obligations, under the fixed premises and the stage interfaces only. -/
 theorem certified_obligations (G : GeneralObligations) {obj : Image} (fixed : FixedModel prod target)
     (interned : model.InternedAtomsAgree) (booting : model.Boots reds.pc)
     (ran : prod.driver raw target witness = some obj) :
-    Nonempty (EndToEndObligations isa reds model block prod raw target witness obj) :=
+    Nonempty (EndToEndObligations isa reds model block envBlock prod raw target witness obj) :=
   ⟨{ driver := fixed.driverChecked raw witness obj
      compilation := fun st img run agrees names =>
        Classical.choice (openObligations_general G run agrees names interned booting) }⟩
@@ -612,11 +618,12 @@ driver run meets the end-to-end obligations under the fixed premises only. Its r
 `certifiedObligations_all` is reserved: `certifiedObligations_of_obligations generalObligations`. -/
 def Stmt.certifiedObligations : Prop :=
   ∀ (World : Type) (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St) (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     (raw : List (Slice Std.U8)) (target : Target) (witness : BeamcCore.Opt.witness.ProgramWitness)
     (obj : Image), FixedModel prod target → model.InternedAtomsAgree → model.Boots reds.pc →
     prod.driver raw target witness = some obj →
-    Nonempty (EndToEndObligations isa reds model block prod raw target witness obj)
+    Nonempty (EndToEndObligations isa reds model block envBlock prod raw target witness obj)
 
 theorem certifiedObligations_of_obligations (G : GeneralObligations) : Stmt.certifiedObligations :=
   fun _ _ _ _ _ _ _ _ _ _ fixed interned booting ran => certified_obligations G fixed interned booting ran
@@ -655,7 +662,8 @@ open BeamcProofs.Sim.EndToEnd
 /-- Any architecture: a driver run under the fixed premises refines the source. -/
 theorem endToEnd_generic {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     {raw : List (Slice Std.U8)} {target : Target} {witness : BeamcCore.Opt.witness.ProgramWitness} {obj : Image}
     (G : GeneralObligations) (fixed : FixedModel prod target) (coherent : model.Coherent)
     (interned : model.InternedAtomsAgree) (booting : model.Boots reds.pc)
@@ -669,9 +677,9 @@ theorem endToEnd_generic {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacken
   have names : model.link.names = st.core.atom_table.val :=
     loads.trans (agrees.2.2.2.1.trans (imageAtoms_general G run))
   obtain ⟨obligations⟩ :=
-    openObligations_general (isa := isa) (reds := reds) (model := model) (block := block) G run agrees
+    openObligations_general (isa := isa) (reds := reds) (model := model) (block := block) (envBlock := envBlock) G run agrees
       names interned booting
-  obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
+  obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block envBlock spec agrees coherent
     (inFragment_general (model := model) G run names)
     interned names obligations
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩

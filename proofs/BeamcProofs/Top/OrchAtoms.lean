@@ -227,7 +227,17 @@ theorem certified_layout (m : mach.PhysMachProgram) (out : BeamcCore.Verify.enco
   · exfalso
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
-  · exact ⟨_, h⟩
+  · obtain ⟨xb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases xb
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    obtain ⟨ib, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases ib
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    exact ⟨_, h⟩
 
 /-- `finish_checked` accepting (either build mode): it returns the ends' encoding `out`, which
 `verify_encoded_layout` accepted for `mach`, with only its reflection, rodata and walk fields

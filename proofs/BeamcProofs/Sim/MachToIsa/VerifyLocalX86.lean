@@ -372,7 +372,7 @@ theorem check_bytes_len_le_text {prog : mach.PhysMachProgram} {out : encode.Comp
   have hle' : i2.val ≤ out.text.val.length := by
     by_contra hc
     exact hle (by show (alloc.vec.Vec.len out.text).val < i2.val; simp; omega)
-  simp only [alloc.vec.Vec.len] at vi2
+  have hbl : (alloc.vec.Vec.len ex.bytes).val = ex.bytes.val.length := by simp [alloc.vec.Vec.len]
   omega
 
 /-! ## The prepared expectation of each step -/
