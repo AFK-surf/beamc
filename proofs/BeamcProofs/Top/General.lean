@@ -96,7 +96,8 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   bifTable : Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN model.link model.link.names
   /-- beamrt's runtime returns past every call into it as the image's stack maps say
   (`THUNK-RETURN`, `META-RT`, TCB row 11): on x86-64 `ThunkReturnAllX86`, for every program the
-  object describes. -/
+  object describes. On x86-64 `thunkRet` must be `ThunkReturnAllX86`; the AArch64 half's `True`
+  holds only under TARGET-X86-ONLY and must be replaced when that refusal is lifted. -/
   thunkReturn : thunkRet
 
 /-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
