@@ -140,7 +140,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     | some fn => rw [hg] at h4; simp at h4; rw [← h4]; exact paramsFit g fn hg
   have hcode : (Image.ofProgram final).text.length ≤ obj.text.length := by rw [hpad]; simp
   have hlen : ((Image.ofProgram final).text ++ pad).length ≤ 2 ^ 64 := by
-    rw [← hpad]; exact Nat.le_trans boots.2 (Nat.le_of_lt bootRet.isLt)
+    rw [← hpad]; exact Nat.le_trans (Nat.le_of_lt boots.2) (Nat.le_of_lt bootRet.isLt)
   have th := thunks _ _ progOf
   rw [hpad, hrel] at th
   have inner := nativeMachEvConcl_x86_of (funs := funs) (code := (Image.ofProgram final).text)

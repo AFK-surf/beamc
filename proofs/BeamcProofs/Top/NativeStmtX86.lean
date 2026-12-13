@@ -68,12 +68,6 @@ structure X86Owed (World : Type) (obj : Image)
       X86PlainZone out.text.val out.relocs.val obj.redsSites
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
-  limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
-      BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
-        (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
-      lo.toNat + Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
-        (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
-          lo top) .stackLimit).toNat
   ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) = some lowered →
@@ -215,6 +209,6 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
-    noSite paramsFit o.limit16 o.ahead
+    noSite paramsFit (fun e => e.limitLo) o.ahead
 
 end BeamcProofs.Top.General
