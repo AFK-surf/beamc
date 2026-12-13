@@ -1038,6 +1038,9 @@ struct ProgramState<'a> {
     indexes: BTreeMap<u32, usize>,
     leaves: BTreeMap<u32, Func>,
     forwarders: BTreeMap<u32, direct::Forwarder>,
+    /// For each function with a base clause, the most locals one call site's evaluation of
+    /// it adds to the caller (`base::clause_locals`).
+    clause_locals: BTreeMap<u32, usize>,
     nothrow: Vec<bool>,
     stress_gc: bool,
     tier: Tier,
@@ -1162,6 +1165,18 @@ pub(super) fn compile(
             leaves.insert(f.id.0, func);
         }
     }
+    // Only a function that is not a leaf gets a base clause (`PlannedFunction::new`), and the
+    // `MinBudget` tier never evaluates one at a call site (`base_guard`).
+    let clause_locals = low
+        .functions
+        .iter()
+        .filter(|_| !matches!(options.tier, Tier::MinBudget))
+        .filter(|low| !leaves.contains_key(&low.ssa.id.0))
+        .filter_map(|low| {
+            let f = &low.ssa;
+            Some((f.id.0, base::clause_locals(f, &remat_table(f))?))
+        })
+        .collect();
     let pending_xentry = object.private_i32_global("beamw_pending_xentry");
     let boundary = direct::StateBoundary::new(&mut object);
     let mut global = ProgramState {
@@ -1177,6 +1192,7 @@ pub(super) fn compile(
             .iter()
             .filter_map(|low| Some((low.ssa.id.0, direct::forwarder(&low.ssa)?)))
             .collect(),
+        clause_locals,
         links: Vec::new(),
         prims: Prims::default(),
         roots: Vec::new(),

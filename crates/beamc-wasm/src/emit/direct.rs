@@ -139,6 +139,7 @@ pub(super) fn frame_weight(
     let mut uses = Vec::new();
     let mut values = Vec::new();
     let mut operands = f.ret_types.len() + 1;
+    let mut clause_locals = 0;
     for bb in &f.blocks {
         values.extend_from_slice(&bb.params);
         for instr in &bb.instrs {
@@ -147,9 +148,19 @@ pub(super) fn frame_weight(
             values.extend_from_slice(&uses);
             lower_rt::instr_defs(instr, &mut values);
             let returns = if let SsaInstr::CallDirect { callee, .. } = instr {
-                if let Some(forwarder) = global.forwarders.get(&callee.0) {
+                let forwarder = global.forwarders.get(&callee.0);
+                if let Some(forwarder) = forwarder {
                     operands = operands.max(forwarder.args.len() + ARGS as usize);
                 }
+                // A call site may evaluate the callee's base clause in this body, in locals
+                // of its own (`base_guard`): directly, or the worker's through a forwarder.
+                clause_locals += [Some(callee.0), forwarder.map(|w| w.target.0)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| global.clause_locals.get(&id))
+                    .max()
+                    .copied()
+                    .unwrap_or(0);
                 global.function(*callee).ret_types.len() + 1
             } else {
                 0
@@ -164,8 +175,9 @@ pub(super) fn frame_weight(
     values.sort_unstable();
     values.dedup();
     // Include scratch locals, common intermediate operands, and frame
-    // bookkeeping. Only values present in the function can get Wasm locals.
-    let weight = 32 + ARGS as usize + f.param_types.len() + values.len() + operands;
+    // bookkeeping. Only values present in the function, and those of the base
+    // clauses its call sites evaluate, can get Wasm locals.
+    let weight = 32 + ARGS as usize + f.param_types.len() + values.len() + clause_locals + operands;
     (weight <= W_CAP as usize).then_some(weight as u32)
 }
 
