@@ -63,13 +63,6 @@ structure X86Owed (World : Type) (obj : Image)
           (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u
-  landOk : ∀ {ms : MachEv.State World},
-      ReachX86 Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
-        model.runtime ms →
-      OffInMemX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms ∧
-        MachEv.BinsInMem ms
   noSite : obj.redsSites bootRet.toNat = none
   exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
       machFuncOfExport st.mach m f a = some g ∧
@@ -124,6 +117,6 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   obtain ⟨dep, mask, envOk, symName, xsym, o⟩ := owed final out w sites steps rets rfl hfun hv
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
     hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits o.D o.P o.F o.leaSym
-    o.landOk o.noSite o.exports o.limit16 o.ahead
+    o.noSite o.exports o.limit16 o.ahead
 
 end BeamcProofs.Top.General

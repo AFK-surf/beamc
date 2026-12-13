@@ -60,11 +60,16 @@ def ChainHere (arch : Arch) (prog : Prog) (tbl : AbiTable W) (rows : Nat → Opt
   ∀ ops, prog.funcs[s.func]? = some ops → ∀ c, tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c →
     (tbl.row c).collects = true → GcChain arch prog rows (nextNonLabel ops s.m.pc) s
 
-/-- **The first hop's guard**: the second hop's `GuardL` and the collector's walk at collecting
-runtime calls. -/
+/-- The off-heap words and the binaries are in machine memory (`OffInMem`, `BinsInMem`): what the
+return landing reads (`ReturnLandingX86.repr` / `exitSound`). The second hop gives it on its
+related states (P1 `w` with V2 `reach_mem`), like `LandingVal`. -/
+def InMem (prog : Prog) (s : State W) : Prop := OffInMem prog s ∧ BinsInMem s
+
+/-- **The first hop's guard**: the second hop's `GuardL`, the collector's walk at collecting
+runtime calls, and the heap the landing reads in memory. -/
 def GuardLC (arch : Arch) (mabi : Abi) (prog : Prog) (tbl : AbiTable W)
     (rows : Nat → Option (Nat × List FLoc)) (s : State W) : Prop :=
-  GuardL arch mabi prog tbl s ∧ ChainHere arch prog tbl rows s
+  GuardL arch mabi prog tbl s ∧ (ChainHere arch prog tbl rows s ∧ InMem prog s)
 
 /-- A `Label` step keeps `ChainHere` (only the pc moves). -/
 theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}

@@ -752,7 +752,7 @@ def x86Cover (inv : State W → Prop)
     {C : State W → Prop}
     (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
-    (landOk : ∀ {ms : State W}, inv ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
+    (landOk : ∀ {ms : State W}, C ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
@@ -766,7 +766,7 @@ def x86Cover (inv : State W → Prop)
       obtain ⟨n, u, lane, exit⟩ := running outcome pending related top facts starts hw hinv guarded.1.1 guarded.2
       exact ⟨n, u, lane, exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t,
-        (returned_exit land pcOf noSite (landOk hinv).1 guarded.1.2 (landOk hinv).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
+        (returned_exit land pcOf noSite (landOk guarded.2).1 guarded.1.2 (landOk guarded.2).2 returned pending atRet rax mem ctx).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · exact ⟨0, t, .zero t, (fault_exit quiet pcOf trapNoSite faulted ud2).withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv⟩
     · obtain ⟨x, world⟩ := t
       obtain ⟨n, u, lane, exit⟩ := running (t := ⟨y, world⟩) outcome pending related top facts starts
@@ -786,7 +786,7 @@ noncomputable def x86FirstHop (inv : State W → Prop)
     {C : State W → Prop}
     (running : RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C)
     (quiet : CodeQuietX86 code abi) (land : ReturnLandingX86 code abi mabi prog ret)
-    (landOk : ∀ {ms : State W}, inv ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
+    (landOk : ∀ {ms : State W}, C ms → OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (pcOf : ∀ s, reds.pc s = s.pc) (noSite : costs ret = none)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)

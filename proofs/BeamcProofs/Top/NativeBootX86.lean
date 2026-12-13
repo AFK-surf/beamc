@@ -193,8 +193,6 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
-    (landOk : ∀ {ms : State W}, ReachX86 mabi prog tbl runtime ms →
-      OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (noSite : costs ret = none)
     {native : EventState X86St W} {g : Nat} {a : BitVec 64} {literals : Mem}
     {args : List FullVal} {process : Process W} {proc : Proc W} {lo top : BitVec 64}
@@ -211,16 +209,15 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (bins : BinsInMem (x86BootState mabi prog g native.cpu proc lo top) ∧
       BinsSeparated mabi (x86BootState mabi prog g native.cpu proc lo top))
     (ahead : X86Ahead mabi prog tbl runtime (x86BootState mabi prog g native.cpu proc lo top)) :
-    (x86FirstHopNative quiet pcOf D P F hthunk noExit leaSym land landOk
+    (x86FirstHopNative quiet pcOf D P F hthunk noExit leaSym land
       noSite).related native (x86BootState mabi prog g native.cpu proc lo top) [] := by
   have init := x86BootState_init (prog := prog) (g := g) core limit16 landing lits bins
   obtain ⟨top0, facts⟩ := x86Init_top init D
   have sep := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  refine x86FirstHopNative_boot quiet pcOf D P F hthunk noExit leaSym land landOk noSite
+  refine x86FirstHopNative_boot quiet pcOf D P F hthunk noExit leaSym land noSite
     (s0 := x86BootState mabi prog g native.cpu proc lo top) (m0 := x86PreMState native.cpu (prog.consts g))
     (xW := x86BootXW mabi native.cpu) entry atEntry (x86PreMState_rel _ _) core.ctx
     (fun i _ => by simp only [x86PreMState, x86BootXW, x86BootState]; rw [core.ctx]) ?_ ahead
-    (ReachX86.init init)
   intro y ypc yrel
   refine ⟨rfl, Or.inl ⟨rfl, core.noExit, ⟨⟨ypc, yrel⟩, init.2.2.2.2.2.2.2.1, ?_, ?_, sep⟩, top0,
     facts, rfl, ?_⟩⟩

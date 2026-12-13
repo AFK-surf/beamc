@@ -25,32 +25,14 @@ variable {W : Type} {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X
 abbrev X86Ahead (mabi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W) : State W → Prop :=
   GuardAhead (MachEvStep Arch.x86 mabi prog tbl runtime) (Guard Arch.x86 mabi prog tbl)
 
-/-- **Reachable from a boot state** of `prog`: some `Init` state reaches it by `MachEvStep`. The
-landing reads its facts off this (`landOk`: the off-heap words and binaries in memory, V2's
-`reach_mem`; the returned value representable, G4-try), not off `Guard`. -/
-def ReachX86 (mabi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W) (ms : State W) :
-    Prop :=
-  ∃ f s0 n tr, Init Arch.x86 mabi prog f s0 ∧
-    RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) s0 n tr ms
-
-theorem ReachX86.step {ms ms' : State W} {tr : Trace} (h : ReachX86 mabi prog tbl runtime ms)
-    (e : MachEvStep Arch.x86 mabi prog tbl runtime ms tr ms') : ReachX86 mabi prog tbl runtime ms' := by
-  obtain ⟨f, s0, n, tr0, init, seg⟩ := h
-  exact ⟨f, s0, _, _, init, seg.append (.cons e (.nil _))⟩
-
-theorem ReachX86.init {f : Nat} {s0 : State W} (init : Init Arch.x86 mabi prog f s0) :
-    ReachX86 mabi prog tbl runtime s0 :=
-  ⟨f, s0, 0, [], init, .nil _⟩
-
-/-- The first hop's block invariant: every path ends guarded (`X86Ahead`) and the state is
-reachable from a boot state (`ReachX86`). -/
+/-- The first hop's block invariant: every path ends guarded (`X86Ahead`). -/
 abbrev X86Inv (mabi : Abi) (prog : Prog) (tbl : AbiTable W) (runtime : Runtime W) (ms : State W) :
     Prop :=
-  X86Ahead mabi prog tbl runtime ms ∧ ReachX86 mabi prog tbl runtime ms
+  X86Ahead mabi prog tbl runtime ms
 
 theorem X86Inv.step {ms ms' : State W} {tr : Trace} (h : X86Inv mabi prog tbl runtime ms)
     (e : MachEvStep Arch.x86 mabi prog tbl runtime ms tr ms') : X86Inv mabi prog tbl runtime ms' :=
-  ⟨GuardAhead.step h.1 e, h.2.step e⟩
+  GuardAhead.step h e
 
 /-- **The running plans of any program** (`runningPlan_of` with the dispatch). -/
 theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
@@ -70,19 +52,19 @@ theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u) :
     RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true)
-      (X86Inv mabi prog tbl runtime) (ChainHere Arch.x86 prog tbl rows) :=
+      (X86Inv mabi prog tbl runtime) (fun s => ChainHere Arch.x86 prog tbl rows s ∧ InMem prog s) :=
   runningPlan_of (fun ha e => X86Inv.step ha e)
-    (fun ha e => ha.1 _ _ _ (RelSeg.cons e (.nil _)))
+    (fun ha e => ha _ _ _ (RelSeg.cons e (.nil _)))
     (fun f pc l h => by
       obtain ⟨ops, fn, hop⟩ := opAt_split h
       exact (F.layout f ops fn).label pc l hop)
     (fun f pc l h => D.next f pc _ h (by unfold DepthKeeping; simp))
     (fun _ _ _ _ _ => rfl)
-    (fun hf hop ch => ch.label hf hop)
+    (fun hf hop ch => ⟨ch.1.label hf hop, ch.2⟩)
     (fun running pending rel top facts _ hw hinv guard ch nl =>
       x86Other quiet pcOf D P (fun _ _ => rfl) F hthunk noExit
         restart leaSym running
-        pending hw rel top facts hinv guard ch nl)
+        pending hw rel top facts hinv guard ch.1 nl)
 
 /-- **The block start after a restart** (`RowSat`'s restart branch, `R-RT-RESTART-SP`): op 0, no
 frames, frame down, SP with `Init`'s stack inequalities. -/
@@ -120,8 +102,6 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
-    (landOk : ∀ {ms : State W}, ReachX86 mabi prog tbl runtime ms →
-      OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (noSite : costs ret = none) :
     RankedSimulationRel (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (MachEvStep Arch.x86 mabi prog tbl runtime) (EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
@@ -129,7 +109,7 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
   x86FirstHop (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf D P F hthunk noExit (x86Restart D) leaSym)
-    quiet land (fun hi => landOk hi.2) pcOf noSite F.trapNoSite
+    quiet land (fun c => c.2) pcOf noSite F.trapNoSite
 
 /-- A quiet run, then one more quiet step, in front of a lane. -/
 theorem lane_append_quiet {n : Nat} {u y : X86St} {v : EventState X86St W} {w : W}
@@ -164,8 +144,6 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
-    (landOk : ∀ {ms : State W}, ReachX86 mabi prog tbl runtime ms →
-      OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (noSite : costs ret = none)
     {native : EventState X86St W} {s0 : State W} {a : BitVec 64} {m0 : MState}
     {xW : Nat → BitVec 64}
@@ -176,8 +154,8 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     (block : ∀ y : X86St, y.pc = opAddrOf prog s0.func 0 →
       RegsRelX86 (MachEv.xentryState Arch.x86 xW (prog.nparams s0.func) m0) y →
       X86Block code relocs costs mabi prog ret dep (fun _ _ => true) ⟨y, native.world⟩ s0 [])
-    (ahead : X86Ahead mabi prog tbl runtime s0) (reach : ReachX86 mabi prog tbl runtime s0) :
-    (x86FirstHopNative quiet pcOf D P F hthunk noExit leaSym land landOk
+    (ahead : X86Ahead mabi prog tbl runtime s0) :
+    (x86FirstHopNative quiet pcOf D P F hthunk noExit leaSym land
       noSite).related native s0 [] := by
   obtain ⟨cpu, world⟩ := native
   simp only at atEntry pre block
@@ -187,11 +165,11 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
   let cov := x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
     (fun ha e => X86Inv.step ha e)
     (x86RunningPlan quiet pcOf D P F hthunk noExit (x86Restart D) leaSym)
-    quiet land (fun hi => landOk hi.2) pcOf noSite F.trapNoSite
+    quiet land (fun c => c.2) pcOf noSite F.trapNoSite
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
-  · exact ⟨⟨cpu, world⟩, ⟨blk, ahead, reach⟩, fun g => cov.plan ⟨blk, ahead, reach⟩ g⟩
-  · refine ⟨⟨y, world⟩, ⟨blk, ahead, reach⟩, fun g => ?_⟩
-    obtain ⟨n, v, lane, exit⟩ := cov.plan ⟨blk, ahead, reach⟩ g
+  · exact ⟨⟨cpu, world⟩, ⟨blk, ahead⟩, fun g => cov.plan ⟨blk, ahead⟩ g⟩
+  · refine ⟨⟨y, world⟩, ⟨blk, ahead⟩, fun g => ?_⟩
+    obtain ⟨n, v, lane, exit⟩ := cov.plan ⟨blk, ahead⟩ g
     exact ⟨k + 1 + n, v, lane_append_quiet qu last lane qrun, exit⟩
 
 /-- **The boot state's block facts** (`MachEv.Init` at op 0, frame down): the boot SP is SP
@@ -228,11 +206,9 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
       ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
         X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep (fun _ _ => true) ms u)
     (land : ReturnLandingX86 code abi mabi prog ret)
-    (landOk : ∀ {ms : State W}, ReachX86 mabi prog tbl runtime ms →
-      OffInMemX86 prog ms ∧ MachEv.BinsInMem ms)
     (noSite : costs ret = none)
     {t : EventState X86St W} {m : State W} {owed : Trace}
-    (related : (x86FirstHopNative quiet pcOf D P F hthunk noExit leaSym land landOk
+    (related : (x86FirstHopNative quiet pcOf D P F hthunk noExit leaSym land
       noSite).related t m owed)
     (guarded : GuardLC Arch.x86 mabi prog tbl rows m)
     (noFault : ∀ k tr m', RelSeg (MachEvStep Arch.x86 mabi prog tbl runtime) m k tr m' →
@@ -242,7 +218,7 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
   rcases (x86Cover (start := fun _ _ => true) (X86Inv mabi prog tbl runtime)
       (fun ha e => X86Inv.step ha e)
       (x86RunningPlan quiet pcOf D P F hthunk noExit (x86Restart D) leaSym)
-      quiet land (fun hi => landOk hi.2) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
+      quiet land (fun c => c.2) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
   · exact h
   · exact absurd stuck.1 (noFault k pre m' path)
 

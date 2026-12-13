@@ -19,7 +19,7 @@ its owner (12-13 ruling table):
 * `F`: `x86OpFacts_instX86` (K2) on the image's text; the engine runs there and Front B's
   `PrefixX86.nativeMachEvConcl_prefix` moves the conclusion to the object's text `code ++ pad`;
 * THUNK-RETURN from the statement's premise at the instance's `ProgOfImage` (`progOf`, LV);
-* `landOk`: V2 `reach_mem` with P1's `w`; `ahead`: V2 `guardAhead_of_machSim`;
+* `ahead`: V2 `guardAhead_of_machSim`; the landing's heap in memory is in the guard (`InMem`, second hop);
 * `limit16`: G1 (V5); the boot's bins are G1's `binsMem` / `binsSep` (`x86BootState_bins`);
 * `D` / `P` / `leaSym` / `noSite` / `exports`: the engine's
   per-program facts.
@@ -95,13 +95,6 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
           (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u)
-    (landOk : ∀ {ms : MachEv.State World},
-      ReachX86 Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
-        model.runtime ms →
-      OffInMemX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms ∧
-        MachEv.BinsInMem ms)
     (noSite : obj.redsSites bootRet.toNat = none)
     (exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
       machFuncOfExport st.mach m f a = some g ∧
@@ -139,7 +132,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (relocs := (Image.ofProgram final).relocs) (qtext := obj.text)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
     rfl rfl boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
-    (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode) landOk
+    (fun _ _ _ _ h => h.2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
     noSite exports limit16 (fun _ core => x86BootState_bins core) ahead
   rw [hpad] at inner
   have outer := PrefixX86.nativeMachEvConcl_prefix (relocs := (Image.ofProgram final).relocs)
