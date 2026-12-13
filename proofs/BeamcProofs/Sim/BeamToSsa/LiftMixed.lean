@@ -3345,14 +3345,13 @@ theorem wait_pair {runtime : Runtime World} {program : LiftSsaExt.Program}
               rw [heq]
         next heq => simp at source
 
-open private steps_of_segment from BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 /-- **The `simulate` arm of `waitStep`** (`wait` 25 / `wait_timeout` 26), stated on its own until
 `LiftMixed` unfreezes. The source runs `waitTimeout`; the target runs a silent prefix (the
 `CheckTimeout` row of `wait_timeout`), then the fused wait row. On a message the target follows the
 linked `goto` and a landing path to the resume label; on expiry it is at the timeout block. -/
 theorem wait_step_simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
     {resume : Nat} {value : FullVal} {timedOut : Option Nat} {ready : State World} {events : Trace}
     {waitRow : LiftSsaExt.Block} {resumeEdge : FullSsa.Edge} {writes : List (Nat × FullVal)}
     {landing : Frame} {count : Nat}
@@ -3435,7 +3434,7 @@ unfreezes. The source runs `loopRec`: with a message it writes `dst` and advance
 mailbox it jumps to `fail`. The target runs a silent prefix, the `recvPeek` row, then the `condBr`
 on the flag; the taken edge follows a landing path. Both sides record the same peek. -/
 theorem peek_step_simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
     {dst fail : Nat} {ready : State World} {events : Trace} {message flag : Nat}
     {yes no : FullSsa.Edge} {values : List (Nat × FullVal)} {landing : Frame} {count : Nat}
     (atSource : source.fetch s.frame.point = some (.reference (.exec .loopRec [] [dst] (some fail))))
