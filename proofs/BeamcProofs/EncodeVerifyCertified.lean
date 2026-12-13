@@ -391,7 +391,17 @@ theorem verify_certified_narrowKinds (prog : BeamcCore.Mach.mach.PhysMachProgram
   · exfalso
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
-  · refine ⟨fun row hrow s hs => ?_, h⟩
+  · obtain ⟨xb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases xb
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    obtain ⟨ib, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases ib
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    refine ⟨fun row hrow s hs => ?_, h⟩
     obtain ⟨g, hg, rfl⟩ := List.getElem_of_mem hrow
     exact (hb rfl g _ (List.getElem?_eq_getElem hg) s hs).1
 
@@ -443,5 +453,199 @@ theorem verify_certified_opKinds (prog : BeamcCore.Mach.mach.PhysMachProgram)
     fun i f v j st l hf hv hs hop => (hst i v j st hv hs f hf).2.2.2.1 l hop,
     fun i f v j st c l hf hv hs hop => (hst i v j st hv hs f hf).2.2.2.2.1 c l hop,
     fun i f v j st fr hf hv hs hop => (hst i v j st hv hs f hf).2.2.2.2.2 fr hop⟩
+
+/-! ## Every function has an x-entry, at distinct offsets -/
+
+private theorem vidx_mut {α} {v : alloc.vec.Vec α} {i : Std.Usize} {x : α}
+    {back : α → alloc.vec.Vec α}
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = ok (x, back)) :
+    i.val < v.val.length ∧ back = alloc.vec.Vec.set v i := by
+  rw [alloc.vec.Vec.index_mut_slice_index] at h
+  unfold alloc.vec.Vec.index_mut_usize at h
+  obtain ⟨y, hy, h⟩ := (bind_eq_ok _ _ _).mp h
+  have h := Result.ok_injective h
+  simp only [Prod.mk.injEq] at h
+  obtain ⟨rfl, rfl⟩ := h
+  obtain ⟨hi, -⟩ := vidx (by rw [alloc.vec.Vec.index_slice_index]; exact hy)
+  exact ⟨hi, rfl⟩
+
+/-- The x-entry offset of function `j` of `v`. -/
+private def xeOf (v : alloc.vec.Vec encode.CompiledFunc) (j : Nat) : Nat :=
+  ((v.val[j]?).map (·.xentry.val)).getD 0
+
+private theorem xentries_loop (v : alloc.vec.Vec encode.CompiledFunc) :
+    ∀ x y, (fun (z : alloc.vec.Vec Bool × Bool × Std.Usize) => z.2.1 = true →
+        (∀ j, j < z.2.2.val → j < v.val.length → xeOf v j ≠ 0 ∧ z.1.val[xeOf v j]? = some true) ∧
+        ∀ j1 j2, j1 < z.2.2.val → j2 < z.2.2.val → j1 < v.val.length → j2 < v.val.length →
+          xeOf v j1 = xeOf v j2 → j1 = j2) x →
+      loop (fun (z : alloc.vec.Vec Bool × Bool × Std.Usize) =>
+        encode.verify.xentries_certified_loop.body v z.1 z.2.1 z.2.2) x = ok y →
+      y = true → (∀ j, j < v.val.length → xeOf v j ≠ 0) ∧
+        ∀ j1 j2, j1 < v.val.length → j2 < v.val.length → xeOf v j1 = xeOf v j2 → j1 = j2 := by
+  refine loop_ind _ (fun z => v.val.length - z.2.2.val) _ _ ?_
+  rintro ⟨seen, ok1, g⟩ hinv
+  dsimp only at hinv
+  simp only [encode.verify.xentries_certified_loop.body]
+  have hlen : (alloc.vec.Vec.len v).val = v.val.length := by simp [alloc.vec.Vec.len]
+  constructor
+  · intro y hy hyt
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · rename_i hge
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have hg : v.val.length ≤ g.val := by
+        have : ¬ g.val < (alloc.vec.Vec.len v).val := hge
+        omega
+      obtain ⟨h1, h2⟩ := hinv hyt
+      exact ⟨fun j hj => (h1 j (by omega) hj).1,
+        fun j1 j2 hj1 hj2 => h2 j1 j2 (by omega) (by omega) hj1 hj2⟩
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      have hgl : g.val < v.val.length := by rw [← hlen]; exact hlt
+      obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, hcfv⟩ := vidx hcf
+      obtain ⟨o, ho, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hov : o.val = xeOf v g.val := by
+        simp only [lift, ok.injEq] at ho
+        rw [← ho, hcfv]; simp [xeOf, List.getElem?_eq_getElem hgl]
+      obtain ⟨⟨seen1, ok2⟩, hso, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨g1, hg1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hg1v := add1_ok _ _ hg1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      refine ⟨?_, by simp only; omega⟩
+      simp only
+      intro hok2
+      split at hso
+      · rename_i hne
+        have hne' : o.val ≠ 0 := by
+          intro h0
+          have ho0 : o = 0#usize := UScalar.eq_of_val_eq (by simpa using h0)
+          rw [ho0] at hne
+          simp at hne
+        split at hso
+        · rename_i hol
+          have hol' : o.val < seen.val.length := by simpa [alloc.vec.Vec.len] using hol
+          obtain ⟨b, hb, hso⟩ := (bind_eq_ok _ _ _).mp hso
+          obtain ⟨_, hbv⟩ := vidx hb
+          obtain ⟨ok3, hok3, hso⟩ := (bind_eq_ok _ _ _).mp hso
+          obtain ⟨⟨old, back⟩, hbk, hso⟩ := (bind_eq_ok _ _ _).mp hso
+          obtain ⟨-, rfl⟩ := vidx_mut hbk
+          have hso' := Result.ok_injective hso
+          simp only [Prod.mk.injEq] at hso'
+          obtain ⟨rfl, rfl⟩ := hso'
+          have hb0 : b = false ∧ ok1 = true := by
+            cases b
+            · simp only [Bool.false_eq_true, ite_false, ok.injEq, if_false] at hok3
+              exact ⟨rfl, hok3.trans hok2⟩
+            · simp only [ite_true, ok.injEq, if_true] at hok3
+              subst hok3; cases hok2
+          obtain ⟨rfl, hok1⟩ := hb0
+          obtain ⟨h1, h2⟩ := hinv hok1
+          have hseen_o : seen.val[o.val]? = some false := by
+            rw [List.getElem?_eq_getElem hol', hbv]
+          have hset : ∀ k, (alloc.vec.Vec.set seen o true).val[k]? =
+              if k = o.val then some true else seen.val[k]? := by
+            intro k
+            rw [alloc.vec.Vec.set_val_eq, List.getElem?_set]
+            by_cases hk : o.val = k
+            · subst hk; simp [hol']
+            · simp [hk, Ne.symm hk]
+          have hold : ∀ j, j < g.val → j < v.val.length → xeOf v j ≠ o.val := by
+            intro j hj hjl he
+            have := (h1 j hj hjl).2
+            rw [he, hseen_o] at this
+            cases this
+          refine ⟨fun j hj hjl => ?_, fun j1 j2 hj1 hj2 hj1l hj2l he => ?_⟩
+          · rw [hg1v] at hj
+            rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hj | rfl
+            · refine ⟨(h1 j hj hjl).1, ?_⟩
+              rw [hset]
+              split
+              · rfl
+              · exact (h1 j hj hjl).2
+            · rw [← hov]
+              exact ⟨hne', by rw [hset]; simp⟩
+          · rw [hg1v] at hj1 hj2
+            rcases Nat.lt_succ_iff_lt_or_eq.mp hj1 with hj1 | rfl <;>
+              rcases Nat.lt_succ_iff_lt_or_eq.mp hj2 with hj2 | rfl
+            · exact h2 j1 j2 hj1 hj2 hj1l hj2l he
+            · exact absurd (he.trans hov.symm) (hold j1 hj1 hj1l)
+            · exact absurd (he.symm.trans hov.symm) (hold j2 hj2 hj2l)
+            · rfl
+        · have := Result.ok_injective hso
+          simp only [Prod.mk.injEq] at this
+          obtain ⟨rfl, rfl⟩ := this
+          cases hok2
+      · have := Result.ok_injective hso
+        simp only [Prod.mk.injEq] at this
+        obtain ⟨rfl, rfl⟩ := this
+        cases hok2
+    · cases Result.ok_injective hx
+
+/-- **`verify_certified_xentries`** (Front B's `InstX86Layout.xentries`, lead ruling 12-13 (B)): when
+the certified build's validator accepts, every function of `out` has an x-entry (`xentry ≠ 0`) and
+no two functions' x-entries are at the same offset. -/
+theorem verify_certified_xentries (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
+    (∀ (j : Nat) (f : encode.CompiledFunc), out.funcs.val[j]? = some f → f.xentry.val ≠ 0) ∧
+    ∀ (j1 j2 : Nat) (f1 f2 : encode.CompiledFunc), out.funcs.val[j1]? = some f1 →
+      out.funcs.val[j2]? = some f2 → f1.xentry = f2.xentry → j1 = j2 := by
+  unfold encode.verify.verify_encoded_layout_certified at h
+  obtain ⟨⟨v0, pt, b⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  obtain ⟨xb, hxb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases xb
+  · exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  unfold encode.verify.xentries_certified at hxb
+  obtain ⟨seen, -, hxb⟩ := (bind_eq_ok _ _ _).mp hxb
+  unfold encode.verify.xentries_certified_loop at hxb
+  obtain ⟨h1, h2⟩ := xentries_loop out.funcs (seen, true, 0#usize) true
+    (fun _ => ⟨fun j hj => by simp at hj, fun j1 j2 hj => by simp at hj⟩) hxb rfl
+  refine ⟨fun j f hf => ?_, fun j1 j2 f1 f2 hf1 hf2 he => ?_⟩
+  · have hl := (List.getElem?_eq_some_iff.mp hf).1
+    have := h1 j hl
+    simpa [xeOf, hf] using this
+  · have hl1 := (List.getElem?_eq_some_iff.mp hf1).1
+    have hl2 := (List.getElem?_eq_some_iff.mp hf2).1
+    exact h2 j1 j2 hl1 hl2 (by simp [xeOf, hf1, hf2, he])
+
+/-- **`verify_certified_funcIds`**: when the certified build's validator accepts, its function-id
+check (`func_ids_unreserved`, K2's `nfuncs`) accepted the function count. -/
+theorem verify_certified_funcIds (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
+    encode.verify.func_ids_unreserved (alloc.vec.Vec.len prog.functions) = ok true := by
+  unfold encode.verify.verify_encoded_layout_certified at h
+  obtain ⟨⟨v0, pt, b⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  obtain ⟨xb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases xb
+  · exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  obtain ⟨ib, hib, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ib
+  · exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  exact hib
 
 end BeamcProofs.EncodeVerify.Certified

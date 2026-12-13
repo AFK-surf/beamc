@@ -1048,10 +1048,11 @@ fn field_at(fields: &[Field], p: u32) -> u32 {
 /// Compare the expected bytes of a straight (non-branch) step at `at`; record fields.
 fn check_bytes(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, fi: usize, at: u32, ex: &Expect) -> Result<u32, CompileError> {
     let text = &out.text;
-    let n = ex.bytes.len() as u32;
-    if at as usize + n as usize > text.len() {
+    if at as usize + ex.bytes.len() > text.len() {
         return Err(verr("x86-64: step runs past .text"));
     }
+    // `.text` is at most `u32::MAX` bytes (`walk_bases`): the length fits.
+    let n = ex.bytes.len() as u32;
     if ex.fields.is_empty() && ex.sps.is_empty() {
         if text[at as usize..(at + n) as usize] != ex.bytes[..] {
             return Err(verr("x86-64: code bytes differ from the emitter"));
@@ -1769,7 +1770,50 @@ pub fn verify_encoded_layout_certified(
     if !ok {
         return Err(verr("certified build: a step outside the certified rules"));
     }
+    if !xentries_certified(out) {
+        return Err(verr("certified build: a function without an x-entry, or two at one offset"));
+    }
+    if !func_ids_unreserved(prog.functions.len()) {
+        return Err(verr("certified build: a function id in the reserved native-thunk range"));
+    }
     verify_encoded_layout(prog, out, w)
+}
+
+/// The `n` function ids `0..n` all lie below the reserved native-thunk ids.
+fn func_ids_unreserved(n: usize) -> bool {
+    if n == 0 {
+        return true;
+    }
+    if n > u32::MAX as usize {
+        return false;
+    }
+    if crate::abi_names::native_thunk::NativeThunk::is_reserved((n - 1) as u32) {
+        false
+    } else {
+        true
+    }
+}
+
+/// Every function has an x-entry (the certified encoder gives each one, `needed_xentries =
+/// None`), inside `.text`, and no two functions' x-entries start at the same offset.
+fn xentries_certified(out: &CompiledProgram) -> bool {
+    let mut seen = Vec::new();
+    seen.resize(out.text.len(), false);
+    let mut ok = true;
+    let mut g = 0;
+    while g < out.funcs.len() {
+        let o = out.funcs[g].xentry as usize;
+        if o != 0 && o < seen.len() {
+            if seen[o] {
+                ok = false;
+            }
+            seen[o] = true;
+        } else {
+            ok = false;
+        }
+        g += 1;
+    }
+    ok
 }
 
 /// A certified step's kind matches its first op: a `Label`, `Jmp` or `Jcc` is a `STEP_OP` step, a
@@ -2662,4 +2706,42 @@ fn x86_entry(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
         en.xentries.push((fi, xe, bytes.len() as u32));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod xentry_tests {
+    use super::{func_ids_unreserved, xentries_certified};
+    use crate::{compile_program_certified, witness::ProgramWitness, Target};
+
+    /// The certified F0 image passes; a function without an x-entry, or two functions' x-entries
+    /// at one offset, are rejected.
+    fn check(target: Target) {
+        let raw: &[u8] = include_bytes!("../../../../tests/fixtures/f0/f0.beam");
+        let out = compile_program_certified(&[raw], target, &ProgramWitness::default()).expect("certified build");
+        assert!(out.funcs.len() >= 2 && xentries_certified(&out));
+        let mut none = out.clone();
+        none.funcs[1].xentry = 0;
+        assert!(!xentries_certified(&none));
+        let mut dup = out.clone();
+        dup.funcs[1].xentry = out.funcs[0].xentry;
+        assert!(!xentries_certified(&dup));
+    }
+
+    /// Function ids reach up to just below the reserved native-thunk ids, no further.
+    #[test]
+    fn certified_func_ids_below_reserved() {
+        let first = crate::abi_names::native_thunk::NativeThunk::GrowStack.func_id() as usize;
+        assert!(func_ids_unreserved(0) && func_ids_unreserved(3) && func_ids_unreserved(first));
+        assert!(!func_ids_unreserved(first + 1));
+    }
+
+    #[test]
+    fn certified_xentries_fail_closed_x86() {
+        check(Target::LinuxX86_64);
+    }
+
+    #[test]
+    fn certified_xentries_fail_closed_a64() {
+        check(Target::LinuxAArch64);
+    }
 }

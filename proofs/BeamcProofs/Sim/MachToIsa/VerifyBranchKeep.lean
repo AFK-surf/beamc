@@ -511,9 +511,10 @@ theorem kb_check_bytes {prog out prims w fi pc ex res}
     (h : encode.verify.check_bytes prog out prims w fi pc ex = ok res) :
     res.2.pend.branches = w.pend.branches := by
   unfold encode.verify.check_bytes at h
-  vbk_bnd; vbk_bnd; vbk_bnd; vbk_bnd
+  vbk_bnd; vbk_bnd
   vbk_spl
   · vbk_efin
+  vbk_bnd
   vbk_bnd
   vbk_spl
   · vbk_bnd
