@@ -3,8 +3,8 @@ import BeamcProofs.RouteB.Checker.MachInv
 /-!
 # Machine trees and the stability of `evalW` (rule 5)
 
-`MachTree ar x` (P1 12-13 21:21, V2 21:23): the subtree of segment node `x` holds only nodes whose
-word `rebuild` can reproduce: constants, environment leaves, value-constant leaves, the word
+`MachTree ar x` (P1 12-13 21:21, V2 21:23; aligned with #1490 `b0031f88`): the subtree of segment
+node `x` holds only nodes whose word `rebuild` can reproduce: `Imm`, environment leaves, the word
 arithmetic, `Shift` with a shift code, `SetCC` with a compare code `≤ 11`, and the three read
 leaves; children come before their parent. `check_segment` enforces it (fail-closed, V1b).
 
@@ -32,6 +32,8 @@ def kidsW : WNode → List U32
 /-- The nodes a machine tree may hold. -/
 def allowedW : WNode → Bool
   | .Op .. | .Fails .. | .Load .. | .Opaque .. => false
+  -- #1490 `b0031f88` (B): no value-side leaf in a target tree
+  | .Val _ | .Int _ | .AtomC _ | .NilC | .FloatC _ | .LitC _ | .I64C _ | .BoolC _ | .F64C _ => false
   | .Shift s _ _ => (shiftOfCode s.val).isSome
   | .SetCC c _ _ => decide (c.val ≤ 11)
   | _ => true
