@@ -123,4 +123,44 @@ theorem encodedInX86_of_certified {prog : mach.PhysMachProgram} {out : encode.Co
   exact encodedInX86_of_layout ht (narrowKinds_of_certified hcs) hl hw hreg hfreg hpreg hmask hfr
     hok.2.1
 
+/-- **`ENCODE` on x86-64 from the certified validator** (`BackendParts.encodedOps` at
+`block := x86Block`, `opAddr := encAddr out addrs`): every effect op `k` of function `i` is, at
+its validated address, a block of `effOp op` under `EffPre op` (the body of `Top.x86Block`).
+The register classes are `hreg` (the certified build's check 66: `CertBridge.hreg_of_strict`). -/
+theorem encodedOps_x86_of_certified {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok (reds, addrs, rets)))
+    (hreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
+      prog.functions.val[i]? = some f → f.ops.val[k]? = some op → EffectOp op → EncodedX86 op) :
+    ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
+      prog.functions.val[i]? = some f → f.ops.val[k]? = some op → EffectOp op →
+      ∃ bs, X86BytesAt out.text.val (encAddr out addrs i k) bs ∧
+        BlockX86 bs (effOp op) (EffPre op) := by
+  obtain ⟨hcs, hl⟩ := verify_certified_narrowKinds prog out w _ h
+  have hok := verify_certified_opKinds prog out w _ h
+  have hw : NarrowWit prog w :=
+    ⟨fun _ v _ st hv hst => (hcs v (List.mem_of_getElem? hv) st (List.mem_of_getElem? hst)).2.2.1,
+      fun _ v _ st hv hst => (hcs v (List.mem_of_getElem? hv) st (List.mem_of_getElem? hst)).2.1,
+      hok.1⟩
+  have hnk := narrowKinds_of_certified hcs
+  have hnk' : ∀ (i : Nat) (v : alloc.vec.Vec encode.verify.Step) (j : Nat)
+      (st : encode.verify.Step), w.steps.val[i]? = some v → v.val[j]? = some st →
+      VerifyLocalX86.NarrowKind st := by
+    intro i v j st hv hst
+    have := hnk i j st (by simp [fnSteps, hv, hst])
+    simpa [VerifyLocalX86.NarrowKind] using this
+  have hkop := VerifyLocalX86.layout_kind_op ht hl hw hnk'
+  have hkE : ∀ (i : Nat) (f : mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step)
+      (j : Nat) (st : encode.verify.Step) (op : mach.MachOp), prog.functions.val[i]? = some f →
+      w.steps.val[i]? = some v → v.val[j]? = some st → f.ops.val[st.first.val]? = some op →
+      EffectOp op → st.kind = encode.verify.STEP_OP := by
+    intro i f v j st op hf hv hst hop he
+    exact hkop i f v j st op hf hv hst hop (effectOp_rule he).1 (effectOp_rule he).2
+  intro i f k op hf hop hE
+  have hi : i < prog.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+  have hop' : (fnOps prog i)[k]? = some op := by rw [VerifyLocalX86.fnOps_of hf]; exact hop
+  obtain ⟨bs, hb, -, hblk, -⟩ := VerifyLocalX86.local_effect ht hl hw hkE hreg i hi k op hop' hE
+  exact ⟨bs, hb, hblk.block⟩
+
 end BeamcProofs.Top.EncInX86
