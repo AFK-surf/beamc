@@ -127,8 +127,14 @@ pub struct MState {
     /// stack_hi == 0`: no stack region.
     pub stack_lo: i64,
     pub stack_hi: i64,
-    /// Barrier results (`finish_barrier`): term words the callee returned (`region_of`).
+    /// Term words (`region_of`): the function's `Term`-lane src values (`Val`) and barrier
+    /// results (`finish_barrier`).
     pub terms: Vec<u32>,
+    /// `(word, primary tag)`: this path's branches showed `word & 3 == tag` (`branch_facts`).
+    pub tags: Vec<(u32, u64)>,
+    /// `(word, words)`: this path's branches showed the header at `word - 2` is exactly a
+    /// header of arity `words - 1` (`branch_facts`).
+    pub sizes: Vec<(u32, i64)>,
 }
 
 impl MState {
@@ -142,6 +148,8 @@ impl MState {
             stack_lo: 0,
             stack_hi: 0,
             terms: Vec::new(),
+            tags: Vec::new(),
+            sizes: Vec::new(),
         }
     }
 }
@@ -228,40 +236,69 @@ pub const RG_STACK: u8 = 1;
 pub const RG_CTX: u8 = 2;
 pub const RG_HEAP: u8 = 3;
 
-/// Bound on a boxed object's field offsets in `region_of` (words).
-const MAX_OBJ_WORDS: i64 = 1 << 20;
+/// The process-context words `MachEv.Separated` keeps apart from the other regions (`CtxReal`:
+/// every named field and the in-ctx x registers `0..CTX_X_REG_COUNT`), by offset.
+fn ctx_real_offset(k: i64) -> bool {
+    use crate::abi::*;
+    let named = [
+        CTX_OFF_SAVED_PC,
+        CTX_OFF_SAVED_SP,
+        CTX_OFF_HEAP_TOP,
+        CTX_OFF_HEAP_LIMIT,
+        CTX_OFF_STACK_LIMIT,
+        CTX_OFF_REDS_LEFT,
+        CTX_OFF_EXC_CLASS,
+        CTX_OFF_EXC_REASON,
+        CTX_OFF_EXC_TRACE,
+    ];
+    let mut found = false;
+    let mut i = 0;
+    while i < named.len() && !found {
+        found = named[i] as i64 == k;
+        i += 1;
+    }
+    let x0 = CTX_OFF_X_REGS as i64;
+    found || (k >= x0 && (k - x0) % 8 == 0 && (k - x0) / 8 < CTX_X_REG_COUNT as i64)
+}
 
 /// **Region of `[addr, addr + width)`** (class 8, region separation): `RG_STACK` when the base is
-/// `SpEntry` and the bytes lie in `[-stack_lo, stack_hi)`; `RG_CTX` when the base is `Ctx` and
-/// they lie in `[0, CTX_SIZE_BYTES)`; `RG_HEAP` when the base is a term (a src value leaf
-/// `Val`, or a barrier result in `st.terms`) and the address is inside the object that term
-/// points at: a boxed object's word `term - 2 + 8k` (`0 <= k < MAX_OBJ_WORDS`) or a cons cell's
-/// `term - 1` / `term + 7`, 8 bytes wide. A boxed object or cons cell lies in the heap, the old
-/// generation or the literal area, none of which meets the stack or the process context.
-/// `RG_NONE` otherwise.
+/// `SpEntry` and the bytes lie in `[-lo, stack_hi)`, `lo = min(stack_lo, STACK_GUARD + 16)`
+/// (`MachEv.Init`: the guard and two words below the entry stack pointer are in the stack
+/// reservation); `RG_CTX` when the base is `Ctx` and the bytes are one aligned 8-byte
+/// `CtxReal` word (`ctx_real_offset`); `RG_HEAP` when the base is a term (`st.terms`: a
+/// `Term`-lane src value or a barrier result) whose primary tag this path's branches
+/// established (`branch_facts`), and the 8-byte word is inside the object it points at: a
+/// boxed object's header `term - 2`, or its word `term - 2 + 8k` for `k` below the size a
+/// header compare established; a cons cell's `term - 1` / `term + 7`. Such an object lies in
+/// the young heap, the off-heap area or the literal area (`FullRepr`), none of which meets the
+/// stack or the process context (`MachEv.Separated` / `OffSeparated`). `RG_NONE` otherwise.
 pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
     let (b, k) = base_off(ar, addr);
     let end = k.saturating_add(width as i64);
     match ar.get(b) {
         Node::SpEntry => {
-            if (st.stack_lo > 0 || st.stack_hi > 0) && k >= -st.stack_lo && end <= st.stack_hi {
+            let guard = crate::mach_verify::cert::STACK_GUARD as i64 + 16;
+            let lo = if st.stack_lo < guard { st.stack_lo } else { guard };
+            if (st.stack_lo > 0 || st.stack_hi > 0) && k >= -lo && end <= st.stack_hi {
                 RG_STACK
             } else {
                 RG_NONE
             }
         }
         Node::Ctx => {
-            if k >= 0 && end <= crate::abi::CTX_SIZE_BYTES as i64 {
+            if width == 8 && ctx_real_offset(k) {
                 RG_CTX
             } else {
                 RG_NONE
             }
         }
-        n => {
-            let term = matches!(n, Node::Val(_)) || contains(&st.terms, b);
-            let boxed = k >= -2 && (k + 2) % 8 == 0 && (k + 2) / 8 < MAX_OBJ_WORDS;
-            let cons = k == -1 || k == 7;
-            if term && width == 8 && (boxed || cons) {
+        _ => {
+            // A term whose primary tag this path established: a boxed object's words up to
+            // its established size (the header alone without one), or a cons cell's two.
+            let tag = fact_of(&st.tags, b);
+            let boxed = tag == crate::abi::TAG_PRIMARY_BOXED && k >= -2 && (k + 2) % 8 == 0 && (k + 2) / 8 < size_of_obj(&st.sizes, b);
+            let cons = tag == crate::abi::TAG_PRIMARY_LIST && (k == -1 || k == 7);
+            if contains(&st.terms, b) && width == 8 && (boxed || cons) {
                 RG_HEAP
             } else {
                 RG_NONE
@@ -278,6 +315,65 @@ fn contains(xs: &[u32], x: u32) -> bool {
         i += 1;
     }
     found
+}
+
+/// Facts a taken / not-taken branch establishes on this path for `region_of`: `c` is
+/// `SetCC(cc, p, q)` (`p == q` holds iff `cc == Eq` taken or `cc == Ne` not taken), with
+/// `p = And(w, Imm(3))`, `q = Imm(tag)`: `w`'s primary tag (`tags`); or `p = Load(w - 2)` (the
+/// header word) and `q = Imm(h)` a header (`h & 3 == 0`): the object at `w` has `1 + arity(h)`
+/// words (`sizes`).
+fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
+    let (cc, p, q) = match ar.get(c) {
+        Node::SetCC(cc, p, q) => (cc, p, q),
+        _ => return,
+    };
+    use crate::ssa_sym::sym::cond_code;
+    let eq = (cc == cond_code(crate::mach::Cond::Eq) && taken) || (cc == cond_code(crate::mach::Cond::Ne) && !taken);
+    if !eq {
+        return;
+    }
+    let k = match ar.get(q) {
+        Node::Imm(k) => k,
+        _ => return,
+    };
+    match ar.get(p) {
+        Node::And(w, m) => {
+            if ar.imm_of(m) == Some(crate::abi::TAG_PRIMARY_MASK) && (k == crate::abi::TAG_PRIMARY_BOXED || k == crate::abi::TAG_PRIMARY_LIST) {
+                st.tags.push((w, k));
+            }
+        }
+        Node::Load(a, _) => {
+            let (w, off) = base_off(ar, a);
+            if off == -2 && k & crate::abi::TAG_PRIMARY_MASK == 0 {
+                st.sizes.push((w, 1 + (k >> crate::abi::HDR_ARITY_SHIFT) as i64));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn fact_of(xs: &[(u32, u64)], x: u32) -> u64 {
+    let mut i = 0;
+    let mut out = u64::MAX;
+    while i < xs.len() && out == u64::MAX {
+        if xs[i].0 == x {
+            out = xs[i].1;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn size_of_obj(xs: &[(u32, i64)], x: u32) -> i64 {
+    let mut i = 0;
+    let mut out = 1;
+    while i < xs.len() {
+        if xs[i].0 == x && xs[i].1 > out {
+            out = xs[i].1;
+        }
+        i += 1;
+    }
+    out
 }
 
 /// `disjoint`, or the two ranges lie in two different regions (`region_of`).
@@ -829,6 +925,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                             ev = Ev::Bad(CM_ALIAS);
                         } else {
                             ev = Ev::Branch { step: i, cond: c, taken };
+                            branch_facts(ar, st, c, taken);
                             cur.step = if taken { *then_step } else { *else_step };
                         }
                     }
@@ -1034,6 +1131,10 @@ mod tests {
         let mut st = MState::new();
         st.stack_lo = 64;
         st.stack_hi = 16;
+        // `t` is a term this path showed boxed, with a 2-word object.
+        st.terms.push(t);
+        st.tags.push((t, crate::abi::TAG_PRIMARY_BOXED));
+        st.sizes.push((t, 2));
         // A stack write does not alias a field of a term's object (`t - 2 + 8`): entry memory.
         st.mem.push((s_16, 8, x));
         let l = mem_read(&mut ar, &st, field0, 8);
@@ -1047,19 +1148,56 @@ mod tests {
         // Outside the declared stack bounds: may alias.
         let km128 = ar.imm((-128i64) as u64);
         let s_128 = ar.intern(Node::Add(sp, km128));
-        let mut st2 = MState::new();
-        st2.stack_lo = 64;
-        st2.stack_hi = 16;
+        let mut st2 = st.clone();
+        st2.mem = Vec::new();
         st2.mem.push((s_128, 8, x));
         assert_eq!(mem_read(&mut ar, &st2, field0, 8), NONE);
-        // A fresh node is a term only as a barrier result.
+        // A process-context word: a `CtxReal` field is apart from a term's object; `pid` is not
+        // one of them.
+        let ctx = ar.intern(Node::Ctx);
+        let kx = ar.imm(crate::abi::CTX_OFF_X_REGS as u64);
+        let x0 = ar.intern(Node::Add(ctx, kx));
+        let kp = ar.imm(crate::abi::CTX_OFF_PID as u64);
+        let pid = ar.intern(Node::Add(ctx, kp));
+        let mut st3 = st.clone();
+        st3.mem = alloc::vec![(x0, 8, x)];
+        let l3 = mem_read(&mut ar, &st3, field0, 8);
+        assert_eq!(ar.get(l3), Node::Load(field0, 0));
+        let mut st4 = st.clone();
+        st4.mem = alloc::vec![(pid, 8, x)];
+        assert_eq!(mem_read(&mut ar, &st4, field0, 8), NONE);
+        // Past the established object size, or a term whose tag the path did not show: may
+        // alias.
+        let k14 = ar.imm(14);
+        let field1 = ar.intern(Node::Add(t, k14));
+        assert_eq!(mem_read(&mut ar, &st, field1, 8), NONE);
+        let mut st5 = st.clone();
+        st5.tags = Vec::new();
+        assert_eq!(mem_read(&mut ar, &st5, field0, 8), NONE);
+        // A fresh node: a term only as a barrier result, a cons cell only with its list tag.
         let r = ar.fresh();
         let km1 = ar.imm(u64::MAX);
         let head = ar.intern(Node::Add(r, km1));
+        st.tags.push((r, crate::abi::TAG_PRIMARY_LIST));
         assert_eq!(mem_read(&mut ar, &st, head, 8), NONE);
         st.terms.push(r);
         let l2 = mem_read(&mut ar, &st, head, 8);
         assert_eq!(ar.get(l2), Node::Load(head, 0));
+        // Branch facts: `t & 3 == 2` from a not-taken `jne`, a 3-word header from a taken `je`.
+        let mut st6 = MState::new();
+        let k3 = ar.imm(3);
+        let tg = ar.alu(crate::mach::AluOp::And, t, k3);
+        let two = ar.imm(2);
+        let ne = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Ne), tg, two));
+        branch_facts(&mut ar, &mut st6, ne, false);
+        assert_eq!(st6.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
+        let km2 = ar.imm((-2i64) as u64);
+        let ha = ar.intern(Node::Add(t, km2));
+        let hl = ar.intern(Node::Load(ha, 0));
+        let hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_TUPLE, 2));
+        let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
+        branch_facts(&mut ar, &mut st6, eq, true);
+        assert_eq!(st6.sizes, alloc::vec![(t, 3)]);
     }
 
     #[test]
@@ -1713,6 +1851,13 @@ mod path_check {
         let mut st = MState::new();
         st.stack_lo = abi.stack_lo;
         st.stack_hi = abi.stack_hi;
+        let mut u = 0;
+        while u < f.val_types.len() {
+            if f.val_types[u] == crate::ssa::ValType::Term {
+                st.terms.push(ar.val(u as u32));
+            }
+            u += 1;
+        }
         let mut code = VALID;
         let mut i = 0;
         while i < k.mach_locs.len() && code == VALID {
