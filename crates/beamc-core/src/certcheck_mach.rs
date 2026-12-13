@@ -123,6 +123,18 @@ pub struct MState {
     pub epoch: u32,
     /// The registers when the current epoch began (`new_epoch`, or the path's start state).
     pub epoch_regs: Vec<(u32, u32)>,
+    /// The stack region `[SpEntry - stack_lo, SpEntry + stack_hi)` (`region_of`); `stack_lo ==
+    /// stack_hi == 0`: no stack region.
+    pub stack_lo: i64,
+    pub stack_hi: i64,
+    /// Term words (`region_of`): the function's `Term`-lane src values (`Val`) and barrier
+    /// results (`finish_barrier`).
+    pub terms: Vec<u32>,
+    /// `(word, primary tag)`: this path's branches showed `word & 3 == tag` (`branch_facts`).
+    pub tags: Vec<(u32, u64)>,
+    /// `(word, words)`: this path's branches showed the header at `word - 2` is exactly a
+    /// header of arity `words - 1` (`branch_facts`).
+    pub sizes: Vec<(u32, i64)>,
 }
 
 impl MState {
@@ -133,6 +145,11 @@ impl MState {
             mem: Vec::new(),
             epoch: 0,
             epoch_regs: Vec::new(),
+            stack_lo: 0,
+            stack_hi: 0,
+            terms: Vec::new(),
+            tags: Vec::new(),
+            sizes: Vec::new(),
         }
     }
 }
@@ -206,6 +223,162 @@ pub fn disjoint(ar: &Arena, a: u32, wa: u8, b: u32, wb: u8) -> bool {
     }
 }
 
+/// Memory regions of `region_of`.
+pub const RG_NONE: u8 = 0;
+pub const RG_STACK: u8 = 1;
+pub const RG_CTX: u8 = 2;
+pub const RG_HEAP: u8 = 3;
+
+/// The process-context words `MachEv.Separated` keeps apart from the other regions (`CtxReal`:
+/// every named field and the in-ctx x registers `0..CTX_X_REG_COUNT`), by offset.
+fn ctx_real_offset(k: i64) -> bool {
+    use crate::abi::*;
+    let named = [
+        CTX_OFF_SAVED_PC,
+        CTX_OFF_SAVED_SP,
+        CTX_OFF_HEAP_TOP,
+        CTX_OFF_HEAP_LIMIT,
+        CTX_OFF_STACK_LIMIT,
+        CTX_OFF_REDS_LEFT,
+        CTX_OFF_EXC_CLASS,
+        CTX_OFF_EXC_REASON,
+        CTX_OFF_EXC_TRACE,
+    ];
+    let mut found = false;
+    let mut i = 0;
+    while i < named.len() && !found {
+        found = named[i] as i64 == k;
+        i += 1;
+    }
+    let x0 = CTX_OFF_X_REGS as i64;
+    found || (k >= x0 && (k - x0) % 8 == 0 && (k - x0) / 8 < CTX_X_REG_COUNT as i64)
+}
+
+/// **Region of `[addr, addr + width)`** (class 8, region separation): `RG_STACK` when the base is
+/// `SpEntry` and the bytes lie in `[-lo, stack_hi)`, `lo = min(stack_lo, STACK_GUARD + 16)`
+/// (`MachEv.Init`: the guard and two words below the entry stack pointer are in the stack
+/// reservation); `RG_CTX` when the base is `Ctx` and the bytes are one aligned 8-byte
+/// `CtxReal` word (`ctx_real_offset`); `RG_HEAP` when the base is a term (`st.terms`: a
+/// `Term`-lane src value or a barrier result) whose primary tag this path's branches
+/// established (`branch_facts`), and the 8-byte word is inside the object it points at: a
+/// boxed object's header `term - 2`, or its word `term - 2 + 8k` for `k` below the size a
+/// header compare established; a cons cell's `term - 1` / `term + 7`. Such an object lies in
+/// the young heap, the off-heap area or the literal area (`FullRepr`), none of which meets the
+/// stack or the process context (`MachEv.Separated` / `OffSeparated`). `RG_NONE` otherwise.
+pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
+    let (b, k) = base_off(ar, addr);
+    let end = k.saturating_add(width as i64);
+    match ar.get(b) {
+        Node::SpEntry => {
+            let guard = crate::mach_verify::cert::STACK_GUARD as i64 + 16;
+            let lo = if st.stack_lo < guard { st.stack_lo } else { guard };
+            if (st.stack_lo > 0 || st.stack_hi > 0) && k >= -lo && end <= st.stack_hi {
+                RG_STACK
+            } else {
+                RG_NONE
+            }
+        }
+        Node::Ctx => {
+            if width == 8 && ctx_real_offset(k) {
+                RG_CTX
+            } else {
+                RG_NONE
+            }
+        }
+        _ => {
+            // A term whose primary tag this path established: a boxed object's words up to
+            // its established size (the header alone without one), or a cons cell's two.
+            let tag = fact_of(&st.tags, b);
+            let boxed = tag == crate::abi::TAG_PRIMARY_BOXED && k >= -2 && (k + 2) % 8 == 0 && (k + 2) / 8 < size_of_obj(&st.sizes, b);
+            let cons = tag == crate::abi::TAG_PRIMARY_LIST && (k == -1 || k == 7);
+            if contains(&st.terms, b) && width == 8 && (boxed || cons) {
+                RG_HEAP
+            } else {
+                RG_NONE
+            }
+        }
+    }
+}
+
+fn contains(xs: &[u32], x: u32) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < xs.len() && !found {
+        found = xs[i] == x;
+        i += 1;
+    }
+    found
+}
+
+/// Facts a taken / not-taken branch establishes on this path for `region_of`: `c` is
+/// `SetCC(cc, p, q)` (`p == q` holds iff `cc == Eq` taken or `cc == Ne` not taken), with
+/// `p = And(w, Imm(3))`, `q = Imm(tag)`: `w`'s primary tag (`tags`); or `p = Load(w - 2)` (the
+/// header word) and `q = Imm(h)` a header (`h & 3 == 0`): the object at `w` has `1 + arity(h)`
+/// words (`sizes`).
+fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
+    let (cc, p, q) = match ar.get(c) {
+        Node::SetCC(cc, p, q) => (cc, p, q),
+        _ => return,
+    };
+    use crate::ssa_sym::sym::cond_code;
+    let eq = (cc == cond_code(crate::mach::Cond::Eq) && taken) || (cc == cond_code(crate::mach::Cond::Ne) && !taken);
+    if !eq {
+        return;
+    }
+    let k = match ar.get(q) {
+        Node::Imm(k) => k,
+        _ => return,
+    };
+    match ar.get(p) {
+        Node::And(w, m) => {
+            if ar.imm_of(m) == Some(crate::abi::TAG_PRIMARY_MASK) && (k == crate::abi::TAG_PRIMARY_BOXED || k == crate::abi::TAG_PRIMARY_LIST) {
+                st.tags.push((w, k));
+            }
+        }
+        Node::Load(a, _) => {
+            let (w, off) = base_off(ar, a);
+            if off == -2 && k & crate::abi::TAG_PRIMARY_MASK == 0 {
+                st.sizes.push((w, 1 + (k >> crate::abi::HDR_ARITY_SHIFT) as i64));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn fact_of(xs: &[(u32, u64)], x: u32) -> u64 {
+    let mut i = 0;
+    let mut out = u64::MAX;
+    while i < xs.len() && out == u64::MAX {
+        if xs[i].0 == x {
+            out = xs[i].1;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn size_of_obj(xs: &[(u32, i64)], x: u32) -> i64 {
+    let mut i = 0;
+    let mut out = 1;
+    while i < xs.len() {
+        if xs[i].0 == x && xs[i].1 > out {
+            out = xs[i].1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `disjoint`, or the two ranges lie in two different regions (`region_of`).
+pub fn disjoint_in(ar: &Arena, st: &MState, a: u32, wa: u8, b: u32, wb: u8) -> bool {
+    if disjoint(ar, a, wa, b, wb) {
+        return true;
+    }
+    let ra = region_of(ar, st, a, wa);
+    let rb = region_of(ar, st, b, wb);
+    ra != RG_NONE && rb != RG_NONE && ra != rb
+}
+
 /// The value of `width` bytes at `addr` (both already resolved) in `st`: the latest equal write,
 /// else the epoch's entry memory; `NONE` when a write in between may alias it.
 pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
@@ -218,7 +391,7 @@ pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
         if (a == addr || base_off(ar, a) == base_off(ar, addr)) && w == width {
             out = v;
             done = true;
-        } else if !disjoint(ar, a, w, addr, width) {
+        } else if !disjoint_in(ar, st, a, w, addr, width) {
             done = true;
         }
     }
@@ -755,6 +928,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                             ev = Ev::Bad(CM_ALIAS);
                         } else {
                             ev = Ev::Branch { step: i, cond: c, taken };
+                            branch_facts(ar, st, c, taken);
                             cur.step = if taken { *then_step } else { *else_step };
                         }
                     }
@@ -801,6 +975,11 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         // Barrier writes go to registers / flags (results are fresh shared nodes, no leaves);
         // memory written by the callee is covered by the new epoch.
         new_epoch(st);
+        let mut t = 0;
+        while t < results.len() {
+            st.terms.push(results[t]);
+            t += 1;
+        }
         let mut j = 0;
         while j < ws.len() && ok {
             let v = if ws[j].val == NONE { ar.fresh() } else { ws[j].val };
@@ -992,6 +1171,90 @@ mod tests {
     }
 
     #[test]
+    fn regions_separate_stack_ctx_and_term_objects() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let km16 = ar.imm((-16i64) as u64);
+        let s_16 = ar.intern(Node::Add(sp, km16));
+        let x = ar.val(1);
+        let t = ar.val(2);
+        let k6 = ar.imm(6);
+        let field0 = ar.intern(Node::Add(t, k6));
+        let k8 = ar.imm(8);
+        let off8 = ar.intern(Node::Add(t, k8));
+        let mut st = MState::new();
+        st.stack_lo = 64;
+        st.stack_hi = 16;
+        // `t` is a term this path showed boxed, with a 2-word object.
+        st.terms.push(t);
+        st.tags.push((t, crate::abi::TAG_PRIMARY_BOXED));
+        st.sizes.push((t, 2));
+        // A stack write does not alias a field of a term's object (`t - 2 + 8`): entry memory.
+        st.mem.push((s_16, 8, x));
+        let l = mem_read(&mut ar, &st, field0, 8);
+        assert_eq!(ar.get(l), Node::Load(field0, 0));
+        // Not an object word (`t + 8`), or no stack region declared: may alias.
+        assert_eq!(mem_read(&mut ar, &st, off8, 8), NONE);
+        let mut st0 = st.clone();
+        st0.stack_lo = 0;
+        st0.stack_hi = 0;
+        assert_eq!(mem_read(&mut ar, &st0, field0, 8), NONE);
+        // Outside the declared stack bounds: may alias.
+        let km128 = ar.imm((-128i64) as u64);
+        let s_128 = ar.intern(Node::Add(sp, km128));
+        let mut st2 = st.clone();
+        st2.mem = Vec::new();
+        st2.mem.push((s_128, 8, x));
+        assert_eq!(mem_read(&mut ar, &st2, field0, 8), NONE);
+        // A process-context word: a `CtxReal` field is apart from a term's object; `pid` is not
+        // one of them.
+        let ctx = ar.intern(Node::Ctx);
+        let kx = ar.imm(crate::abi::CTX_OFF_X_REGS as u64);
+        let x0 = ar.intern(Node::Add(ctx, kx));
+        let kp = ar.imm(crate::abi::CTX_OFF_PID as u64);
+        let pid = ar.intern(Node::Add(ctx, kp));
+        let mut st3 = st.clone();
+        st3.mem = alloc::vec![(x0, 8, x)];
+        let l3 = mem_read(&mut ar, &st3, field0, 8);
+        assert_eq!(ar.get(l3), Node::Load(field0, 0));
+        let mut st4 = st.clone();
+        st4.mem = alloc::vec![(pid, 8, x)];
+        assert_eq!(mem_read(&mut ar, &st4, field0, 8), NONE);
+        // Past the established object size, or a term whose tag the path did not show: may
+        // alias.
+        let k14 = ar.imm(14);
+        let field1 = ar.intern(Node::Add(t, k14));
+        assert_eq!(mem_read(&mut ar, &st, field1, 8), NONE);
+        let mut st5 = st.clone();
+        st5.tags = Vec::new();
+        assert_eq!(mem_read(&mut ar, &st5, field0, 8), NONE);
+        // A fresh node: a term only as a barrier result, a cons cell only with its list tag.
+        let r = ar.fresh();
+        let km1 = ar.imm(u64::MAX);
+        let head = ar.intern(Node::Add(r, km1));
+        st.tags.push((r, crate::abi::TAG_PRIMARY_LIST));
+        assert_eq!(mem_read(&mut ar, &st, head, 8), NONE);
+        st.terms.push(r);
+        let l2 = mem_read(&mut ar, &st, head, 8);
+        assert_eq!(ar.get(l2), Node::Load(head, 0));
+        // Branch facts: `t & 3 == 2` from a not-taken `jne`, a 3-word header from a taken `je`.
+        let mut st6 = MState::new();
+        let k3 = ar.imm(3);
+        let tg = ar.alu(crate::mach::AluOp::And, t, k3);
+        let two = ar.imm(2);
+        let ne = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Ne), tg, two));
+        branch_facts(&mut ar, &mut st6, ne, false);
+        assert_eq!(st6.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
+        let km2 = ar.imm((-2i64) as u64);
+        let ha = ar.intern(Node::Add(t, km2));
+        let hl = ar.intern(Node::Load(ha, 0));
+        let hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_TUPLE, 2));
+        let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
+        branch_facts(&mut ar, &mut st6, eq, true);
+        assert_eq!(st6.sizes, alloc::vec![(t, 3)]);
+    }
+
+    #[test]
     fn gc_keeps_value_roots_only() {
         let mut ar = Arena::new();
         let v = ar.val(5);
@@ -1093,6 +1356,11 @@ mod path_check {
         /// The heap-top register (trusted ABI data, `mach::reg_info`), for `W_ALLOC`
         /// (`alloc_word`); `NONE`: no allocation is related.
         pub heap_reg: u32,
+        /// The function's stack region `[SpEntry - stack_lo, SpEntry + stack_hi)` (its frame
+        /// and save area below the entry stack pointer, its return address and stack arguments
+        /// above; trusted frame data), for `region_of`; both `0`: no stack region.
+        pub stack_lo: i64,
+        pub stack_hi: i64,
     }
 
     /// `m:f/a` is a BIF-first name of the atom table `names` that this checker relates as a BIF
@@ -1431,7 +1699,7 @@ mod path_check {
         let mut work: u64 = 0;
         let mut p = 0;
         while p < c.paths.len() && code == VALID {
-            code = path_code(ar, f, segs, cert, p, budget, &bifs, abi.heap_reg, &mut work);
+            code = path_code(ar, f, segs, cert, p, budget, &bifs, abi, &mut work);
             p += 1;
         }
         // An overflowed arena interns every new node as node 0, so node equality (and every
@@ -1610,7 +1878,7 @@ mod path_check {
     }
 
     /// Path `p`: its start cut, its work charged before the walk, then the walk.
-    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], heap_reg: u32, work: &mut u64) -> u8 {
+    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
         let pc = &cert.cut.paths[p];
         if pc.g_blocks.len() != 1 {
             return CC_FORMAT;
@@ -1623,7 +1891,7 @@ mod path_check {
         if *work > budget {
             return CC_WORK;
         }
-        let code = path(ar, f, segs, cert, p, ci as usize, bifs, heap_reg, work);
+        let code = path(ar, f, segs, cert, p, ci as usize, bifs, abi, work);
         if code == VALID && *work > budget {
             CC_WORK
         } else {
@@ -1631,7 +1899,8 @@ mod path_check {
         }
     }
 
-    fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], heap_reg: u32, work: &mut u64) -> u8 {
+    fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
+        let heap_reg = abi.heap_reg;
         let c = &cert.cut;
         let pc = &c.paths[pi];
         let px = &cert.paths[pi];
@@ -1639,6 +1908,15 @@ mod path_check {
         let seg = &segs[ci];
         // Target start state from the contract.
         let mut st = MState::new();
+        st.stack_lo = abi.stack_lo;
+        st.stack_hi = abi.stack_hi;
+        let mut u = 0;
+        while u < f.val_types.len() {
+            if f.val_types[u] == crate::ssa::ValType::Term {
+                st.terms.push(ar.val(u as u32));
+            }
+            u += 1;
+        }
         let mut code = VALID;
         let mut i = 0;
         while i < k.mach_locs.len() && code == VALID {
@@ -2852,7 +3130,7 @@ mod path_check {
         }
 
         fn abi() -> Abi {
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 }
         }
 
         #[test]
@@ -2881,7 +3159,7 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
-            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
+            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
 
@@ -2930,7 +3208,7 @@ mod path_check {
 
         #[test]
         fn target_paths_must_cover_every_arm() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
             // Only the `then` arm of the target branch listed: the `else` arm is unchecked.
             let mut ar = Arena::new();
@@ -2970,7 +3248,7 @@ mod path_check {
 
         #[test]
         fn raise_matches_class_and_reason() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let f = raise_fn();
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
@@ -3102,7 +3380,7 @@ mod path_check {
         #[test]
         fn exact_switch_is_a_compare_chain() {
             use crate::abi::TAG_ATOM;
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let (w5, w6, w7) = ((5u64 << 6) | TAG_ATOM, (6u64 << 6) | TAG_ATOM, (7u64 << 6) | TAG_ATOM);
             let f = switch_fn(crate::ssa::SwitchKind::Exact);
             let mut ar = Arena::new();
@@ -3130,7 +3408,7 @@ mod path_check {
             for n in ["erlang", "abs", "lists", "reverse", "apply"] {
                 names.push(String::from(n));
             }
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names, heap_reg: NONE, stack_lo: 0, stack_hi: 0 }
         }
 
         /// `f(x) -> m:n(x)` as a `TailCallBif` (`tail`) or as `y = CallBif m:n(x); return y`.
@@ -3201,7 +3479,7 @@ mod path_check {
             let mut ar4 = Arena::new();
             let seg4 = bif_seg(&mut ar4, 2, 3, 0);
             assert_eq!(check_mach(&mut ar4, &g, &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
-            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
+            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let mut ar5 = Arena::new();
             let seg5 = bif_seg(&mut ar5, 0, 1, 0);
             assert_eq!(check_mach(&mut ar5, &f, &[seg5], &bif_cert(), &no_names), CC_UNDEF);
@@ -3259,7 +3537,7 @@ mod path_check {
                 term: SsaTerm::Return(alloc::vec![ValId(2)]),
             };
             let f = func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term, ValType::Term]);
-            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE };
+            let two = Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             // The target returns the message register (`ret_reg`), not the runtime's result.
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
@@ -3342,7 +3620,7 @@ mod path_check {
             let mut cert = bif_cert();
             cert.contracts = alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term(0)), (MachLoc::Reg(1), term(1))])];
             cert.paths = alloc::vec![px(Vec::new())];
-            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg };
+            let abi = |heap_reg| Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new(), heap_reg, stack_lo: 0, stack_hi: 0 };
             let hdr = crate::abi::make_header(crate::abi::HDR_TUPLE, 2);
             let check = |fields: &[(u64, u32)], header: u64, bump: u64, heap_reg: u32| {
                 let mut ar = Arena::new();
@@ -3369,7 +3647,7 @@ mod path_check {
 
         #[test]
         fn tag_bits_decide_immediate_type_tests_only() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
