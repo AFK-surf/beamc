@@ -70,7 +70,7 @@ theorem growLane_x86 (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
       simp [X86St.call, X86St.write, Function.update_of_ne h4, yr r h16 h10']
     · rw [hop] at h; cases h
       simp [X86St.call, X86St.write, Function.update_of_ne (show (10 : Nat) ≠ 4 by decide), y10]
-  rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨k, u, qrun, qu, last⟩
+  rcases quiet_of_runWithin quiet pcOf zone.body run with h | ⟨k, u, qrun, qu, last⟩
   · subst h; omega
   · exact ⟨k + 1 + 1, _, y.pc + 1, quietN_snoc (quietN_snoc qrun qu last) qp st, hr', rfl, enter⟩
 

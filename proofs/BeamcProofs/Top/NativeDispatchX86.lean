@@ -93,12 +93,13 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
   plain : ∀ f ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
     (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
     costs (opAddrOf prog f m.pc) = none →
-    X86PlainZone code relocs costs (opAddrOf prog f m.pc) (localEnd (opAddrOf prog f) m.pc)
+    X86PlainBody code relocs costs (opAddrOf prog f m.pc) (localEnd (opAddrOf prog f) m.pc)
   /-- A reduction site (`costs` at an op's address, REDS-SITE `reds_site_cost`) is the check
   `AluRI Sub reds, c; Jcc Le l` (E7, L1 `site_debit`): its two instructions are the native
   reduction check from every state at the address, the branch target is a label off the `jle`'s
-  bytes. -/
-  redsAt : ∀ f ops k c, prog.funcs[f]? = some ops → costs (opAddrOf prog f k) = some c →
+  bytes. Only an op with bytes: a zero-byte op (a `Label`) shares the next op's address. -/
+  redsAt : ∀ f ops k c, prog.funcs[f]? = some ops → opAddrOf prog f (k + 1) ≠ opAddrOf prog f k →
+    costs (opAddrOf prog f k) = some c →
     ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
       (∃ j, LabelAt ops l j) ∧
       (∀ j, LabelAt ops l j → ¬ (opAddrOf prog f (k + 1) ≤ opAddrOf prog f j ∧
@@ -250,6 +251,11 @@ theorem restartBlockX86 {mask : Nat → Nat} {thunkOf : Nat → Option ThunkKind
   · show (s'.m.regs 4).toNat ≤ s'.stackTop.toNat
     rw [hsp0]; omega
 
+/-- A local step is not at a frame op. -/
+theorem machStep_not_frame {ops : List mach.MachOp} {m m' : MState} (st : MachStep ops m m')
+    (fr : Std.U32) : ops[m.pc]? ≠ some (.FrameEnter fr) ∧ ops[m.pc]? ≠ some (.FrameExit fr) := by
+  constructor <;> intro h <;> cases st <;> simp_all
+
 /-- **The dispatch** (`other` of `runningPlan_of`). -/
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
@@ -331,7 +337,12 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     by_cases site : ∃ c, costs (opAddrOf prog ms.func ms.m.pc) = some c
     · -- a reduction site: the check `sub r14, c; jle` is one group (`reds_plan`)
       obtain ⟨c, hc⟩ := site
-      obtain ⟨imm, l, hop₁, hop₂, label, away, inText, check⟩ := F.redsAt _ _ _ _ fn hc
+      have hnf : ∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0 := by
+        rintro fr (rfl | rfl)
+        · exact absurd hop (machStep_not_frame mstep fr).1
+        · exact absurd hop (machStep_not_frame mstep fr).2
+      have bytes := F.movesEnc _ _ _ _ fn hop nl' hnf
+      obtain ⟨imm, l, hop₁, hop₂, label, away, inText, check⟩ := F.redsAt _ _ _ _ fn bytes hc
       obtain ⟨x, world⟩ := t
       simp only at hw rel
       obtain ⟨taken, t', hchk⟩ := check x rel.match_.1

@@ -140,7 +140,7 @@ theorem xentry_lane (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
       (x₁ = y ∨ ∃ k u, QuietN (x86LTSR code relocs) abi reds costs k x₁ u ∧
         QuietPoint (x86LTSR code relocs) abi reds costs u ∧ (x86LTSR code relocs).step u none y) := by
   obtain ⟨y, hi, hpc, hrel, zone, run⟩ := xentry_within stub regs r15 xw
-  exact ⟨y, hpc, hrel, quiet_of_runWithin quiet pcOf zone run⟩
+  exact ⟨y, hpc, hrel, quiet_of_runWithin quiet pcOf zone.body run⟩
 
 /-- **A local op starts a block whose exit is its successor's block** (any `MachStep`: straight
 ops, `Jmp`, `Jcc`), given the successor's depth and that its address moves. -/
@@ -157,7 +157,7 @@ theorem localOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some op) (nl : ∀ l, op ≠ .Label l)
     (mstep : MachStep ops ms.m m') (depth : dep ms.func m'.pc = dep ms.func ms.m.pc)
-    (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)
+    (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (moves : opAddrOf prog ms.func m'.pc ≠ opAddrOf prog ms.func ms.m.pc) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
@@ -188,7 +188,7 @@ theorem localStraight_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     (allStart : ∀ f k, start f k = true)
     (hop : ops[ms.m.pc]? = some op) (keeping : DepthKeeping op) (nl : ∀ l, op ≠ .Label l)
     (mstep : MachStep ops ms.m m') (next : m'.pc = ms.m.pc + 1)
-    (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)
+    (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (moves : opAddrOf prog ms.func (ms.m.pc + 1) ≠ opAddrOf prog ms.func ms.m.pc) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
@@ -273,7 +273,7 @@ theorem frameEnterGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.p
     omega
   have block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m', entered := true } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext, hw⟩⟩
-  rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
+  rcases quiet_of_runWithin quiet pcOf zone.body run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
   · refine ⟨n, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
@@ -366,7 +366,7 @@ theorem frameExitGen_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc
       omega
   have block : X86Block code relocs costs mabi prog ret dep start ⟨y, world⟩ { ms with m := m' } [] :=
     ⟨rfl, Or.inl ⟨running, pending, rel', top', facts', by rw [hpc']; exact startNext, hw⟩⟩
-  rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨n, u, qrun, here, last⟩
+  rcases quiet_of_runWithin quiet pcOf zone.body run with h | ⟨n, u, qrun, here, last⟩
   · subst h; omega
   · refine ⟨n, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)

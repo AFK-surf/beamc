@@ -272,6 +272,13 @@ def X86NoRelocBelow (code : List Std.U8) (relocs : List Reloc) (p hi : Nat) : Pr
   ∀ bs i, X86BytesAt code p bs → decodeX86 (bs.map (·.bv)) = some i → p + bs.length ≤ hi →
     NoRelocIn relocs p bs.length
 
+/-- **The zone facts a run uses**: no site, no external branch that ends by `hi`, no relocated
+instruction that ends by `hi` (a local op's own run, `quiet_of_runWithin`). -/
+def X86PlainBody (code : List Std.U8) (relocs : List Reloc) (costs : Nat → Option Nat)
+    (lo hi : Nat) : Prop :=
+  hi ≤ code.length ∧ ∀ p, lo ≤ p → p < hi →
+    costs p = none ∧ (p + 5 ≤ hi → ¬ X86ExternAt code relocs p) ∧ X86NoRelocBelow code relocs p hi
+
 /-- The pcs `[lo, hi)` of the text where the instruction edge is the only native edge: no
 reduction site, no external branch that ends by `hi`, no relocated instruction that ends by `hi`
 (`X86NoRelocBelow`); at `lo`, the op's first instruction, no external branch and no relocated
@@ -497,19 +504,30 @@ theorem extern_decode_length {code : List Std.U8} {relocs : List Reloc} {p : Nat
     have := decode_e8e9_length (rest := rest.map (·.bv)) hb' (by simpa using hd)
     simp at this; simp [this]
 
+theorem X86PlainZone.body {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
+    {lo hi : Nat} (zone : X86PlainZone code relocs costs lo hi) : X86PlainBody code relocs costs lo hi :=
+  ⟨zone.1, zone.2.2⟩
+
 /-- **A decoded instruction inside a plain zone that ends by `hi`** has no site, no external
 branch and no relocation (`x86LTSR` runs it as `x86LTS` does). -/
-theorem X86PlainZone.at {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
-    {lo hi p : Nat} (zone : X86PlainZone code relocs costs lo hi) (hlo : lo ≤ p) (hhi : p < hi)
+theorem X86PlainBody.at {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
+    {lo hi p : Nat} (zone : X86PlainBody code relocs costs lo hi) (hlo : lo ≤ p) (hhi : p < hi)
     {bs : List Std.U8} {i : Inst} (hb : X86BytesAt code p bs) (hd : decodeX86 (bs.map (·.bv)) = some i)
     (hend : p + bs.length ≤ hi) :
     costs p = none ∧ ¬ X86ExternAt code relocs p ∧ X86NoRelocAt code relocs p := by
-  obtain ⟨noSite, notExtern, noReloc⟩ := zone.2.2 p hlo hhi
+  obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 p hlo hhi
   refine ⟨noSite, fun ext => ?_, fun bs' i' hb' hd' => ?_⟩
   · have h5 := extern_decode_length ext hb hd
     exact notExtern (by omega) ext
   · obtain ⟨rfl, rfl⟩ := x86_decode_boundary hb hd hb' hd'
     exact noReloc bs i hb hd hend
+
+theorem X86PlainZone.at {code : List Std.U8} {relocs : List Reloc} {costs : Nat → Option Nat}
+    {lo hi p : Nat} (zone : X86PlainZone code relocs costs lo hi) (hlo : lo ≤ p) (hhi : p < hi)
+    {bs : List Std.U8} {i : Inst} (hb : X86BytesAt code p bs) (hd : decodeX86 (bs.map (·.bv)) = some i)
+    (hend : p + bs.length ≤ hi) :
+    costs p = none ∧ ¬ X86ExternAt code relocs p ∧ X86NoRelocAt code relocs p :=
+  zone.body.at hlo hhi hb hd hend
 
 /-- **A run inside a plain zone is quiet**: either it is empty, or its states but the last are
 quiet points of `x86LTSR` and its last step is one of them. The run executes the zone's own
@@ -517,14 +535,14 @@ instructions (`x86LTS (code.take hi)`: each ends by `hi`), so the zone's site, e
 relocation facts (`X86PlainZone`, about decodes that end by `hi`) apply to each; `CodeQuietX86`
 gives no event; prefix-free decoding makes each step the only `x86LTSR` step. -/
 theorem quiet_of_runWithin (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
-    {lo hi : Nat} (zone : X86PlainZone code relocs costs lo hi) {x y : (x86LTS (code.take hi)).St}
+    {lo hi : Nat} (zone : X86PlainBody code relocs costs lo hi) {x y : (x86LTS (code.take hi)).St}
     (run : RunWithin (x86LTS (code.take hi)) X86St.pc lo hi x y) :
     x = y ∨ ∃ n u, QuietN (x86LTSR code relocs) abi reds costs n x u ∧
       QuietPoint (x86LTSR code relocs) abi reds costs u ∧ (x86LTSR code relocs).step u none y := by
   induction run with
   | refl s => exact Or.inl rfl
   | @step s s1 s' hlo hhi hstep hdet _ ih =>
-    obtain ⟨noSite, notExtern, noReloc⟩ := zone.2.2 _ hlo hhi
+    obtain ⟨noSite, notExtern, noReloc⟩ := zone.2 _ hlo hhi
     obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s (by
       have := zone.1; exact Nat.lt_of_lt_of_le hhi this)
     obtain ⟨-, bs, i, hbT, hd, hx⟩ := hstep
@@ -564,7 +582,7 @@ theorem local_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (layout : X86LocalLayout ops code (opAddrOf prog ms.func) own) (owned : own ms.m.pc)
     (mstep : MachStep ops ms.m m') (top' : TopRet mabi dep prog { ms with m := m' })
     (facts' : TopFacts dep prog { ms with m := m' }) (start' : start ms.func m'.pc = true)
-    (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)
+    (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
     (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
@@ -842,7 +860,7 @@ def x86Cover (inv : State W → Prop)
       obtain ⟨n, u, lane, exit⟩ := running (t := ⟨y, world⟩) outcome pending related top facts starts
         hw hinv guarded.1.1 guarded.2
       have exit' := exit.withInv (inv := inv) (fun _ _ _ ha e => closed ha e) hinv
-      rcases quiet_of_runWithin quiet pcOf zone run with h | ⟨k, u', qrun, qu, last⟩
+      rcases quiet_of_runWithin quiet pcOf zone.body run with h | ⟨k, u', qrun, qu, last⟩
       · simp only at h; subst h
         exact ⟨n, u, lane, exit'⟩
       · exact ⟨k + 1 + n, u, lane_append_quiet_gen qu last lane qrun, exit'⟩

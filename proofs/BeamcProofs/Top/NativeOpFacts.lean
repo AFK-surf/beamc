@@ -286,8 +286,9 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     (plain : ∀ f ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
       (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
       costs (opAddrOf prog f m.pc) = none →
-      X86PlainZone code relocs costs (opAddrOf prog f m.pc) (localEnd (opAddrOf prog f) m.pc))
-    (redsAt : ∀ f ops k c, prog.funcs[f]? = some ops → costs (opAddrOf prog f k) = some c →
+      X86PlainBody code relocs costs (opAddrOf prog f m.pc) (localEnd (opAddrOf prog f) m.pc))
+    (redsAt : ∀ f ops k c, prog.funcs[f]? = some ops → opAddrOf prog f (k + 1) ≠ opAddrOf prog f k →
+      costs (opAddrOf prog f k) = some c →
       ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
         (∃ j, LabelAt ops l j) ∧
         (∀ j, LabelAt ops l j → ¬ (opAddrOf prog f (k + 1) ≤ opAddrOf prog f j ∧

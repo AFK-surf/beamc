@@ -69,7 +69,7 @@ theorem local_plan_run (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
       X86Match (opAddrOf prog ms.func) m' y)
     (mstep : MachStep ops ms.m m') (top' : TopRet mabi dep prog { ms with m := m' })
     (facts' : TopFacts dep prog { ms with m := m' }) (start' : start ms.func m'.pc = true)
-    (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)
+    (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (keep : ∀ r, r = 4 ∨ r = 13 ∨ r = 15 → m'.regs r = ms.m.regs r)
     (heapLimit : HeapLimitKept mabi ms m')
@@ -106,7 +106,7 @@ theorem envOp_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (hop : ops[ms.m.pc]? = some op) (env : EnvEffectOp op) (notLea : ∀ d sym, op ≠ .LeaSym d sym)
     (nl : ∀ l, op ≠ .Label l)
     (mstep : MachStep ops ms.m m') (depth : dep ms.func m'.pc = dep ms.func ms.m.pc)
-    (zone : X86PlainZone code relocs costs (opAddrOf prog ms.func ms.m.pc)
+    (zone : X86PlainBody code relocs costs (opAddrOf prog ms.func ms.m.pc)
       (localEnd (opAddrOf prog ms.func) ms.m.pc))
     (moves : opAddrOf prog ms.func m'.pc ≠ opAddrOf prog ms.func ms.m.pc) :
     ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
