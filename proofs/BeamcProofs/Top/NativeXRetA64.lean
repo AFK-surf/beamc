@@ -128,7 +128,10 @@ theorem xretTop_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s
       ⟨{ x with pc := (ms.m.regs 30).toNat, x := Function.update x.x 0 (ctxWord mabi ms (.xReg 0)) }, world⟩
       { ms with outcome := .returned (ctxWord mabi ms (.xReg 0)) } [] :=
     ⟨rfl, Or.inr (Or.inl ⟨ctxWord mabi ms (.xReg 0), rfl, pending, hpc,
-      Function.update_self 0 (ctxWord mabi ms (.xReg 0)) x.x, regs.mem⟩)⟩
+      Function.update_self 0 (ctxWord mabi ms (.xReg 0)) x.x, regs.mem, by
+        have h28 : x.x 28 = ms.proc.ctxAddr :=
+          (regs.tracked 28 (.inl ⟨by decide, by decide, by decide⟩)).trans rel.ctx
+        simpa [Function.update] using h28⟩)⟩
   have hvx : ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff (.xReg 0))) =
       ctxWord mabi ms (.xReg 0) := rfl
   rw [hvx] at last
