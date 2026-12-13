@@ -345,7 +345,21 @@ theorem finish_checked_layout {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
             obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
             try dsimp only at h
             split at h
-            · obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            · obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              try dsimp only at h
+              split at h
+              · exfalso
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                simp at h
+              obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              try dsimp only at h
+              split at h
+              · exfalso
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                simp at h
+              obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
               try dsimp only at h
               split at h
               · exfalso
@@ -398,7 +412,21 @@ theorem finish_checked_layout {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) 
             obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
             try dsimp only at h
             split at h
-            · obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+            · obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              try dsimp only at h
+              split at h
+              · exfalso
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                simp at h
+              obtain ⟨i4, -, h⟩ := (bind_eq_ok _ _ _).mp h
+              try dsimp only at h
+              split at h
+              · exfalso
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+                simp at h
+              obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
               try dsimp only at h
               split at h
               · exfalso

@@ -103,6 +103,7 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
     let core_atoms = core_ssa.atom_table.clone();
     ssa::program::check_narrow(&beam_prog, &core_ssa, mode & build_mode::CERTIFIED != 0)?;
+    let core_exports = core_ssa.exports.clone();
     // Certified build v0: the optimizer does not run (no pass hands over a hop yet). The
     // read-only IR contract check the optimizer starts with still runs, so the certified build
     // accepts no program the default build rejects there.
@@ -140,7 +141,31 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
             String::from("atom table differs from the lifted program's"),
         ));
     }
+    // The selected program's export rows are the lifted program's, row by row (fail closed):
+    // the validator checks the encoding's export table against `mach_prog`'s, this ties those
+    // to the program's own (IMAGE-EXPORTS-AGREE).
+    if !same_exports(&mach_prog.exports, &core_exports) {
+        return Err(CompileError::new(
+            "select",
+            String::from("export rows differ from the lifted program's"),
+        ));
+    }
     finish_checked(ends, &mach_prog, target, mode & build_mode::CERTIFIED != 0)
+}
+
+/// Whether `a` and `b` are the same export rows `(module atom, function atom, arity, function)`
+/// in the same order.
+fn same_exports(a: &[(u32, u32, u32, ssa::FuncId)], b: &[(u32, u32, u32, ssa::FuncId)]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut same = true;
+    let mut i = 0;
+    while i < a.len() {
+        same &= (a[i].0 == b[i].0) & (a[i].1 == b[i].1) & (a[i].2 == b[i].2) & (a[i].3 .0 == b[i].3 .0);
+        i += 1;
+    }
+    same
 }
 
 /// The end of `compile_program_with`: the ends' encoding of `mach`, validated against it
@@ -177,6 +202,14 @@ fn finish_checked<E: PipelineEnds>(
         return Err(CompileError::new(
             "module reflection",
             String::from("reflection atoms do not extend the program's"),
+        ));
+    }
+    // `.rodata` with the export header's room and the tail must stay addressable (fail closed;
+    // `link_reflection` grows it by at most 8 bytes of padding plus the tail).
+    if out.rodata.len() > usize::MAX - 8 || tail.len() > usize::MAX - 8 - out.rodata.len() {
+        return Err(CompileError::new(
+            "module reflection",
+            String::from("reflection table too large"),
         ));
     }
     match encode::verify::export_table_offset(&out) {

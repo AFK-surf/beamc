@@ -276,6 +276,89 @@ theorem same_strings_true (a b : Slice String)
   · exact agree k hk
   · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
 
+/-- The orchestration's `core_exports` (`core_ssa.exports.clone()`) is the lifted export rows. -/
+theorem clone_exports (v c : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+    (h : alloc.vec.CloneVec.clone (BuiltinClone (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+      v = ok c) : c.val = v.val := by
+  have spec := List.clone_spec (l := v.slice.val)
+    (clone := (BuiltinClone (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId)).clone)
+    (fun x _ => rfl)
+  obtain ⟨l', hl', hp⟩ : ∃ l', List.clone (BuiltinClone (Std.U32 × Std.U32 × Std.U32 ×
+      BeamcCore.Opt.ssa.FuncId)).clone v.slice.val = ok l' ∧ l'.val = v.slice.val := by
+    cases hc : List.clone (BuiltinClone (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId)).clone
+        v.slice.val <;> rw [hc] at spec <;> simp_all [Aeneas.Std.WP.spec_ok]
+  simp [alloc.vec.CloneVec.clone, Slice.clone, hl'] at h
+  subst h
+  simp [alloc.vec.Vec.val, hp]
+
+/-- `same_exports` returning `true`: the two export tables are the same list. -/
+theorem same_exports_true (a b : Slice (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
+    (h : BeamcCore.Orch.same_exports a b = ok true) : a.val = b.val := by
+  unfold BeamcCore.Orch.same_exports at h
+  have hlen : a.val.length = b.val.length := by
+    by_contra hne
+    have : (Slice.len a != Slice.len b) = true := by
+      simp only [bne_iff_ne, ne_eq]
+      intro e; apply hne; have := congrArg UScalar.val e; simpa [Slice.len] using this
+    simp [this] at h
+  have hne : ¬ (Slice.len a != Slice.len b) = true := by
+    simp only [bne_iff_ne, ne_eq, not_not]
+    apply UScalar.eq_of_val_eq; simpa [Slice.len] using hlen
+  simp only [hne, ↓reduceIte] at h
+  unfold BeamcCore.Orch.same_exports_loop at h
+  have key := loop_ind _ (fun (z : Bool × Std.Usize) => a.val.length + 1 - z.2.val)
+    (fun z => z.2.val ≤ a.val.length ∧ (z.1 = true → ∀ k < z.2.val, a.val[k]? = b.val[k]?))
+    (fun r => r = true → ∀ k < a.val.length, a.val[k]? = b.val[k]?)
+    (by
+      rintro ⟨same, i⟩ ⟨hle, hinv⟩
+      dsimp only at hle hinv
+      simp only [BeamcCore.Orch.same_exports_loop.body]
+      by_cases hlt : i < Slice.len a
+      · have hltv : i.val < a.val.length := by simpa [Slice.len] using hlt
+        simp only [hlt, ↓reduceIte]
+        constructor
+        · intro y hy
+          obtain ⟨⟨_, _, _, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨⟨_, _, _, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+          cases Result.ok_injective hy
+        · intro x' hx
+          obtain ⟨⟨i2, i3, i4, fi⟩, hxa, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨⟨i5, i6, i7, fi1⟩, hxb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          obtain ⟨i8, hi8, hx⟩ := (bind_eq_ok _ _ _).mp hx
+          have hi8v := add1_ok _ _ hi8
+          have hx' := Result.ok_injective hx
+          simp only [cont.injEq] at hx'
+          subst hx'
+          obtain ⟨_, ea⟩ := orch_slice_index_ok hxa
+          obtain ⟨hib, eb⟩ := orch_slice_index_ok hxb
+          dsimp only
+          refine ⟨⟨by omega, fun hs k hk => ?_⟩, by omega⟩
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at hs
+          obtain ⟨hs0, ⟨⟨e2, e3⟩, e4⟩, e5⟩ := hs
+          rcases Nat.lt_succ_iff_lt_or_eq.mp (show k < i.val + 1 by omega) with hk' | hk'
+          · exact hinv hs0 k hk'
+          · subst hk'
+            rw [List.getElem?_eq_getElem hltv, List.getElem?_eq_getElem hib, ← ea, ← eb, e2, e3, e4, e5]
+      · simp only [hlt, ↓reduceIte]
+        constructor
+        · intro y hy hyt
+          have hy' := Result.ok_injective hy
+          simp only [done.injEq] at hy'
+          subst hy'
+          have : ¬ i.val < a.val.length := by simpa [Slice.len] using hlt
+          intro k hk
+          exact hinv hyt k (by omega)
+        · intro x' hx
+          cases Result.ok_injective hx)
+    (true, 0#usize) true ⟨by simp, fun _ k hk => by simp at hk⟩ h
+  have hall := key rfl
+  apply List.ext_getElem? 
+  intro k
+  by_cases hk : k < a.val.length
+  · exact hall k hk
+  · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
+
 /-! ## The orchestration -/
 
 /-- What the decode loop has done after `i` modules: read `raw` (the first `i` raw modules),
@@ -410,6 +493,9 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       simp only [branch_ok, bind_ok] at hy
       have hnarrow := narrow_ok _ _ _ un hrn
       try simp only [lift, bind_ok] at hy
+      rw [bind_eq_ok] at hy
+      obtain ⟨cx, hcx, hy⟩ := hy
+      try simp only [lift, bind_ok] at hy
       obtain ⟨hlen, hraw, hforall⟩ := hdec
       have hin : i.val = n.val := by omega
       split at hy
@@ -479,6 +565,16 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              simp only [↓reduceIte] at hy
              try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
+             obtain ⟨bx, hsx, hy⟩ := hy
+             cases bx
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
+             try simp only [lift, bind_ok] at hy
+             rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
@@ -487,10 +583,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                rw [deref_val_orch, deref_val_orch] at h1
                rw [h1]
                exact clone_atoms _ _ hca
+             have hexports : mach.exports.val = core.exports.val := by
+               have h1 := same_exports_true _ _ hsx
+               rw [deref_val_orch, deref_val_orch] at h1
+               rw [h1]
+               exact clone_exports _ _ hcx
              have hopt : OptimizeStep mode w core core := by
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow⟩,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin)⟩)
         · first
           | exact absurd hc hc3
@@ -515,6 +616,16 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              simp only [↓reduceIte] at hy
              try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
+             obtain ⟨bx, hsx, hy⟩ := hy
+             cases bx
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
+             try simp only [lift, bind_ok] at hy
+             rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
@@ -523,10 +634,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                rw [deref_val_orch, deref_val_orch] at h1
                rw [h1]
                exact clone_atoms _ _ hca
+             have hexports : mach.exports.val = core.exports.val := by
+               have h1 := same_exports_true _ _ hsx
+               rw [deref_val_orch, deref_val_orch] at h1
+               rw [h1]
+               exact clone_exports _ _ hcx
              have hopt : OptimizeStep mode w core core := by
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow⟩,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, hfin⟩)
       · rename_i hc
         rw [bind_eq_ok] at hy
@@ -586,6 +702,16 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              simp only [↓reduceIte] at hy
              try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
+             obtain ⟨bx, hsx, hy⟩ := hy
+             cases bx
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
+             try simp only [lift, bind_ok] at hy
+             rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
@@ -594,10 +720,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                rw [deref_val_orch, deref_val_orch] at h1
                rw [h1]
                exact clone_atoms _ _ hca
+             have hexports : mach.exports.val = core.exports.val := by
+               have h1 := same_exports_true _ _ hsx
+               rw [deref_val_orch, deref_val_orch] at h1
+               rw [h1]
+               exact clone_exports _ _ hcx
              have hopt : OptimizeStep mode w core optd := by
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow⟩,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, hfin⟩)
         · first
           | exact absurd hc hc3
@@ -622,6 +753,16 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
              simp only [↓reduceIte] at hy
              try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
+             obtain ⟨bx, hsx, hy⟩ := hy
+             cases bx
+             case false =>
+               simp only [Bool.false_eq_true, ↓reduceIte] at hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
+               simp at hy
+             simp only [↓reduceIte] at hy
+             try simp only [lift, bind_ok] at hy
+             rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
              simp at hy
              obtain ⟨rfl, rfl⟩ := hy
@@ -630,10 +771,15 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                rw [deref_val_orch, deref_val_orch] at h1
                rw [h1]
                exact clone_atoms _ _ hca
+             have hexports : mach.exports.val = core.exports.val := by
+               have h1 := same_exports_true _ _ hsx
+               rw [deref_val_orch, deref_val_orch] at h1
+               rw [h1]
+               exact clone_exports _ _ hcx
              have hopt : OptimizeStep mode w core optd := by
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
-               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow⟩,
+               ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms, hfrag, hnarrow, hexports⟩,
                hextra, (by cases e : certified mode with
                  | true => (unfold certified at e; exact absurd e (by simpa using hc))
                  | false => exact hfin)⟩)
@@ -657,6 +803,9 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       cases rn
       case Err e => simp [branch_err, bind_ok, residual_err] at hx
       simp only [branch_ok, bind_ok] at hx
+      try simp only [lift, bind_ok] at hx
+      rw [bind_eq_ok] at hx
+      obtain ⟨cx, -, hx⟩ := hx
       try simp only [lift, bind_ok] at hx
       split at hx
       · rw [bind_eq_ok] at hx
@@ -705,6 +854,16 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           simp only [↓reduceIte] at hx
           try simp only [lift, bind_ok] at hx
           rw [bind_eq_ok] at hx
+          obtain ⟨bx, -, hx⟩ := hx
+          cases bx
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            simp at hx
+          simp only [↓reduceIte] at hx
+          try simp only [lift, bind_ok] at hx
+          rw [bind_eq_ok] at hx
           obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
           simp at hx
       · rw [bind_eq_ok] at hx
@@ -740,6 +899,16 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           rw [bind_eq_ok] at hx
           obtain ⟨bsame, -, hx⟩ := hx
           cases bsame
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
+            simp at hx
+          simp only [↓reduceIte] at hx
+          try simp only [lift, bind_ok] at hx
+          rw [bind_eq_ok] at hx
+          obtain ⟨bx, -, hx⟩ := hx
+          cases bx
           case false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at hx
             rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx

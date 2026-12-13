@@ -1120,10 +1120,9 @@ fn cabi_offsets(nf: usize, entries: &Entries) -> Vec<u32> {
 
 fn export_rows(prog: &PhysMachProgram, out: &CompiledProgram, t: &[u8], cabi: &[u32]) -> Result<(), CompileError> {
     let n = prog.exports.len();
-    if t.len() != 8 + 24 * n || rd32(t, 0) != Some(n as u32) || rd32(t, 4) != Some(crate::abi_names::tables::CODE_OFFSET_TABLE) {
+    if n > u32::MAX as usize || t.len() != 8 + 24 * n || rd32(t, 0) != Some(n as u32) || rd32(t, 4) != Some(crate::abi_names::tables::CODE_OFFSET_TABLE) {
         return Err(verr("export table size differs"));
     }
-    let nf = prog.functions.len();
     // Sort by (module, function) then arity: a stable sort by arity, then by (module, function).
     let mut k1 = Vec::with_capacity(n);
     let mut e = 0;
@@ -1142,36 +1141,52 @@ fn export_rows(prog: &PhysMachProgram, out: &CompiledProgram, t: &[u8], cabi: &[
     }
     let by_mf = sort_idx(&k2);
     let mut ok = true;
+    let mut seen: Vec<bool> = Vec::new();
+    seen.resize(n, false);
     let mut k = 0;
     while k < n {
         let idx = by_arity[by_mf[k] as usize] as usize;
-        let (m, f, ar, fid) = prog.exports[idx];
+        let (m, f, ar, _) = prog.exports[idx];
         if k > 0 {
             let (pm, pf, par, _) = prog.exports[by_arity[by_mf[k - 1] as usize] as usize];
             if pm == m && pf == f && par == ar {
                 ok = false;
             }
         }
-        let g = fid.0 as usize;
-        let row = 8 + 24 * k;
-        if g >= nf
-            || rd32(t, row) != Some(m)
-            || rd32(t, row + 4) != Some(f)
-            || rd32(t, row + 8) != Some(ar)
-            || rd32(t, row + 12) != Some(out.funcs[g].text_offset)
-            || rd32(t, row + 16) != Some(cabi[g])
-            || rd32(t, row + 20) != Some(out.funcs[g].xentry)
-            || ((prog.functions[g].nparams as usize) < crate::abi::CTX_X_MAX_ARGS && out.funcs[g].xentry == 0)
-        {
-            ok = false;
-        }
+        seen[idx] = true;
+        ok &= export_row_ok(prog, out, t, cabi, k, idx);
         k += 1;
+    }
+    // Every export has a row (fail closed): the image's entries cover `prog.exports`.
+    let mut e = 0;
+    while e < n {
+        ok &= seen[e];
+        e += 1;
     }
     if ok {
         Ok(())
     } else {
         Err(verr("export entry differs"))
     }
+}
+
+/// Row `k` of the export table `t` is export `idx` of `prog`: its module, function and arity, the
+/// function's code offset, C-ABI wrapper and x-entry, and the x-entry is not `0` (the runtime can
+/// start a process there).
+fn export_row_ok(prog: &PhysMachProgram, out: &CompiledProgram, t: &[u8], cabi: &[u32], k: usize, idx: usize) -> bool {
+    let (m, f, ar, fid) = prog.exports[idx];
+    let g = fid.0 as usize;
+    let row = 8 + 24 * k;
+    g < prog.functions.len()
+        && g < out.funcs.len()
+        && g < cabi.len()
+        && rd32(t, row) == Some(m)
+        && rd32(t, row + 4) == Some(f)
+        && rd32(t, row + 8) == Some(ar)
+        && rd32(t, row + 12) == Some(out.funcs[g].text_offset)
+        && rd32(t, row + 16) == Some(cabi[g])
+        && rd32(t, row + 20) == Some(out.funcs[g].xentry)
+        && out.funcs[g].xentry != 0
 }
 
 /// `beamc_on_load_table`: the `on_load` functions in order, with their x-entries.
