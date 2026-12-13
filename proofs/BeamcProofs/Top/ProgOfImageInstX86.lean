@@ -669,7 +669,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       simp [h1, h2]
   · show obj.xret.map (BitVec.ofNat 64) = some (BitVec.ofNat 64 (x86XRetAddr out))
     have hx : obj.xret = (CompiledTables.ofProgram out).xret := by
-      rw [hxr]; simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hsyms]
+      rw [hxr.1]; simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hsyms]
     rw [hx, layout_xret h]; rfl
 
 end BeamcProofs.Top.ProgOfImageX86
