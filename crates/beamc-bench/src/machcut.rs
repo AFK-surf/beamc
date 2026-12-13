@@ -1174,7 +1174,7 @@ fn src_paths(ar: &mut Arena, cx: &SrcCtx, s: u32, want: Option<u32>) -> Vec<SrcP
         term_succs(&blk.term, &mut succ);
         let exit = matches!(
             blk.term,
-            SsaTerm::Return(_) | SsaTerm::TailCallDirect { .. } | SsaTerm::Unreachable
+            SsaTerm::Return(_) | SsaTerm::TailCallDirect { .. } | SsaTerm::Unreachable | SsaTerm::Raise { .. }
         );
         let narms = nfail as usize + succ.len() + if exit { 1 } else { 0 };
         for arm in 0..narms {
