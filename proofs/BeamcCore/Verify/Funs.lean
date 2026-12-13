@@ -25728,17 +25728,17 @@ def encode.verify.check_bytes
   (fi : Std.Usize) («at» : Std.U32) (ex : encode.verify.Expect) :
   Result ((core.result.Result Std.U32 BeamcCore.Opt.CompileError) × encode.verify.Walk)
   := do
-  let i := alloc.vec.Vec.len ex.bytes
-  let n ← lift (UScalar.cast .U32 i)
-  let i1 ← lift (UScalar.cast .Usize «at»)
-  let i2 ← lift (UScalar.cast .Usize n)
-  let i3 ← i1 + i2
-  let i4 := alloc.vec.Vec.len out.text
-  if i3 > i4
+  let i ← lift (UScalar.cast .Usize «at»)
+  let i1 := alloc.vec.Vec.len ex.bytes
+  let i2 ← i + i1
+  let i3 := alloc.vec.Vec.len out.text
+  if i2 > i3
   then
     let ce ← encode.verify.verr (toStr "x86-64: step runs past .text")
     ok (core.result.Result.Err ce, w)
   else
+    let i4 := alloc.vec.Vec.len ex.bytes
+    let n ← lift (UScalar.cast .U32 i4)
     let b ← alloc.vec.Vec.is_empty ex.fields
     if b
     then
@@ -30494,6 +30494,67 @@ def encode.verify.op_kind_ok
     else ok true
   else ok true
 
+/-- [beamc_core::encode::verify::xentries_certified]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.xentries_certified_loop.body
+  (v : alloc.vec.Vec encode.CompiledFunc) (seen : alloc.vec.Vec Bool)
+  (ok1 : Bool) (g : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Bool) × Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len v
+  if g < i
+  then
+    let cf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.CompiledFunc) v g
+    let o ← lift (UScalar.cast .Usize cf.xentry)
+    let (seen1, ok2) ←
+      if o != 0#usize
+      then
+        let i1 := alloc.vec.Vec.len seen
+        if o < i1
+        then
+          do
+          let b ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool)
+              seen o
+          let ok3 ← if b
+                      then ok false
+                      else ok ok1
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Bool) seen o
+          let seen2 := index_mut_back true
+          ok (seen2, ok3)
+        else ok (seen, false)
+      else ok (seen, false)
+    let g1 ← g + 1#usize
+    ok (cont (seen1, ok2, g1))
+  else ok (done ok1)
+
+/-- [beamc_core::encode::verify::xentries_certified]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.xentries_certified_loop
+  (v : alloc.vec.Vec encode.CompiledFunc) (seen : alloc.vec.Vec Bool)
+  (ok1 : Bool) (g : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (seen1, ok2, g1) => encode.verify.xentries_certified_loop.body v seen1
+      ok2 g1)
+    (seen, ok1, g)
+
+/-- [beamc_core::encode::verify::xentries_certified]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.xentries_certified
+  (out : encode.CompiledProgram) : Result Bool := do
+  let i := alloc.vec.Vec.len out.text
+  let seen ←
+    alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i false
+  encode.verify.xentries_certified_loop out.funcs seen true 0#usize
+
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
@@ -30585,7 +30646,16 @@ def encode.verify.verify_encoded_layout_certified
   let (v, pt, ok1) ←
     encode.verify.verify_encoded_layout_certified_loop0 prog w true 0#usize
   if ok1
-  then encode.verify.verify_encoded_layout prog out { steps := v, prims := pt }
+  then
+    let b ← encode.verify.xentries_certified out
+    if b
+    then
+      encode.verify.verify_encoded_layout prog out { steps := v, prims := pt }
+    else
+      let ce ←
+        encode.verify.verr (toStr
+          "certified build: a function without an x-entry, or two at one offset")
+      ok (core.result.Result.Err ce)
   else
     let ce ←
       encode.verify.verr (toStr
