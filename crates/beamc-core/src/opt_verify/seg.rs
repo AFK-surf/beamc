@@ -234,13 +234,15 @@ pub fn check_segment(ar: &Arena, s: &Segment) -> bool {
 
 /// **`MachTree`** (the input shape `subst_sound` relates): every node a segment step or end
 /// carries is built only from `Imm`, environment leaves (`Fresh`, `SpEntry`, `Ctx`, `Csr`,
-/// `CallRet`, `CallExc`, `Literal`, `XEntry`, `XRet`, `PrimDesc`), value-side constant leaves
-/// (`Val`, `Int`, `AtomC`, `NilC`, `FloatC`, `LitC`, `I64C`, `BoolC`, `F64C`), the word ops
+/// `CallRet`, `CallExc`, `Literal`, `XEntry`, `XRet`, `PrimDesc`), the word ops
 /// `Add` / `Sub` / `And` / `Or` / `Xor` / `Mul`, a `Shift` with a shift code `ssa_sym::sym`
 /// defines, a `SetCC` on the ordinary flags (`Eq` .. `NoOvf`, codes 0..=11; not `MulOvf` /
 /// `Unord` / `Ord`), and the three read leaves (`in_reg`, `in_flags`,
-/// `in_mem`). `Op`, `Fails`, `Load` and every other `Opaque` (the checker's own
-/// `OPQ_FLAGS_COND`, `OPQ_LOAD_NARROW`, ...) are refused. Iterative over the DAG.
+/// `in_mem`; `in_flags` only as both operands of a `SetCC`). Value-side nodes (`Val`, `Int`,
+/// `AtomC`, ... , `Op`, `Fails`: a target step never computes a src value; src values meet
+/// target words only through the entry contract and barrier results), `Load` and every other
+/// `Opaque` (the checker's own `OPQ_FLAGS_COND`, `OPQ_LOAD_NARROW`, ...) are refused.
+/// Iterative over the DAG.
 pub fn mach_tree_ok(ar: &Arena, n: u32) -> bool {
     if n == NONE {
         return true;
@@ -273,16 +275,7 @@ pub fn mach_tree_ok(ar: &Arena, n: u32) -> bool {
             | Node::Literal(_)
             | Node::XEntry(_)
             | Node::XRet
-            | Node::PrimDesc(_)
-            | Node::Val(_)
-            | Node::Int(_)
-            | Node::AtomC(_)
-            | Node::NilC
-            | Node::FloatC(_)
-            | Node::LitC(_)
-            | Node::I64C(_)
-            | Node::BoolC(_)
-            | Node::F64C(_) => (NONE, NONE),
+            | Node::PrimDesc(_) => (NONE, NONE),
             Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => (a, b),
             Node::Shift(s, a, _) => {
                 ok = s <= 2;
@@ -290,11 +283,25 @@ pub fn mach_tree_ok(ar: &Arena, n: u32) -> bool {
             }
             Node::SetCC(c, a, b) => {
                 ok = c <= 11;
-                (a, b)
+                // The flags read leaf only as both operands of a `SetCC` (a branch on the
+                // flags before the step); never one-sided.
+                let fa = is_in_flags(ar, a);
+                let fb = is_in_flags(ar, b);
+                if fa || fb {
+                    ok = ok && fa && fb;
+                    (NONE, NONE)
+                } else {
+                    (a, b)
+                }
             }
             Node::Opaque(_, a, _) => match crate::certcheck_mach::leaf(node) {
-                // A read leaf; `in_mem`'s address is checked as a tree too.
+                // A read leaf; `in_mem`'s address is checked as a tree too. The flags leaf
+                // anywhere but as a `SetCC`'s two operands is refused.
                 Some(crate::certcheck_mach::Leaf::Mem(..)) => (a, NONE),
+                Some(crate::certcheck_mach::Leaf::Flags) => {
+                    ok = false;
+                    (NONE, NONE)
+                }
                 Some(_) => (NONE, NONE),
                 None => {
                     ok = false;
@@ -314,6 +321,10 @@ pub fn mach_tree_ok(ar: &Arena, n: u32) -> bool {
         }
     }
     ok
+}
+
+fn is_in_flags(ar: &Arena, x: u32) -> bool {
+    x != NONE && ar.has(x) && matches!(crate::certcheck_mach::leaf(ar.get(x)), Some(crate::certcheck_mach::Leaf::Flags))
 }
 
 fn contains(xs: &[u32], x: u32) -> bool {
@@ -342,7 +353,10 @@ fn step_tree_ok(ar: &Arena, st: &SymStep) -> bool {
     let mut ok = mach_tree_ok(ar, st.fails);
     let mut w = 0;
     while w < st.writes.len() && ok {
-        ok = mach_tree_ok(ar, st.writes[w].val) && loc_tree_ok(ar, &st.writes[w].loc);
+        // A flags write may keep the flags (`InFlags`, `subst_flags`); its other shapes are
+        // `flags_shape_ok`'s.
+        let keep = st.writes[w].loc == Loc::Flags && is_in_flags(ar, st.writes[w].val);
+        ok = (keep || mach_tree_ok(ar, st.writes[w].val)) && loc_tree_ok(ar, &st.writes[w].loc);
         w += 1;
     }
     if ok {

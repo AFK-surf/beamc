@@ -201,7 +201,8 @@ fn segment_steps_must_move_forward() {
     use beamc_core::ssa_sym::sym::{Arena, Node};
     let mut ar = Arena::new();
     // A branch condition the arena holds (`check_segment` checks its tree, `MachTree`).
-    let cond = ar.intern(in_flags());
+    let fl = ar.intern(in_flags());
+    let cond = ar.intern(Node::SetCC(0, fl, fl));
     let step = |kind: StepKind, next: u32| SymStep { kind, writes: Vec::new(), fails: NONE, exit: NONE, next };
     let ok = Segment {
         steps: vec![

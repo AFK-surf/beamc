@@ -1218,8 +1218,11 @@ mod tests {
         let r1 = ar.intern(in_reg(1));
         let sum = ar.intern(Node::Add(rd, r1));
         assert!(check_segment(&ar, &seg(sum)));
+        // A src value constant is not a machine word.
         let atom = ar.intern(Node::AtomC(3));
-        assert!(check_segment(&ar, &seg(atom)));
+        assert!(!check_segment(&ar, &seg(atom)));
+        let v = ar.val(0);
+        assert!(!check_segment(&ar, &seg(v)));
         // A value-side operation, a raw `Load`, a checker-only `Opaque`, a bad shift code.
         let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, r1, r1));
         assert!(!check_segment(&ar, &seg(op)));
@@ -1229,6 +1232,14 @@ mod tests {
         assert!(!check_segment(&ar, &seg(fc)));
         let sh = ar.intern(Node::Shift(7, r1, 3));
         assert!(!check_segment(&ar, &seg(sh)));
+        // The flags leaf: as both operands of a `SetCC` only.
+        let fl = ar.intern(in_flags());
+        let br = ar.intern(Node::SetCC(0, fl, fl));
+        assert!(check_segment(&ar, &seg(br)));
+        let half = ar.intern(Node::SetCC(0, fl, r1));
+        assert!(!check_segment(&ar, &seg(half)));
+        let addf = ar.intern(Node::Add(fl, r1));
+        assert!(!check_segment(&ar, &seg(addf)));
         // Nested under an end too.
         let mut s2 = seg(sum);
         s2.ends = alloc::vec![(1, SegEnd::Return { vals: alloc::vec![op] })];
