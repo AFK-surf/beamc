@@ -766,7 +766,7 @@ theorem check_x86_branch_marks {prog : mach.PhysMachProgram} {out : encode.Compi
   exact k3.2 _ ((kc_cover hc2).2 _ hm)
 
 
-set_option maxHeartbeats 1600000 in
+set_option maxHeartbeats 6400000 in
 /-- **An accepted `x86_branch_len`** (on a `.text`-long walk) marks code the branch's bytes
 before the displacement field it appends. -/
 theorem x86_branch_len_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
