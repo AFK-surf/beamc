@@ -2465,10 +2465,11 @@ mod path_check {
             // A call with an exception handler: refused (the handler edge is not walked).
             let mut ar5 = Arena::new();
             let mut seg5 = atom_test_seg(&mut ar5);
+            assert_eq!(tgt_cover(core::slice::from_ref(&seg5), &atom_cert()), VALID);
             seg5.steps[0].kind = StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new() };
             seg5.steps[0].writes = Vec::new();
             seg5.steps[0].exit = 7;
-            assert_eq!(check_mach(&mut ar5, &f, core::slice::from_ref(&seg5), &atom_cert(), &one), CC_COVER);
+            assert_eq!(tgt_cover(core::slice::from_ref(&seg5), &atom_cert()), CC_COVER);
             // The listed paths alone pass `check_mach_listed` (not a verdict).
             let mut ar4 = Arena::new();
             let seg4 = atom_test_seg(&mut ar4);
