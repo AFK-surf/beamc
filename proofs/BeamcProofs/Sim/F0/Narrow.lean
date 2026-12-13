@@ -158,4 +158,42 @@ theorem machSim_narrow_live {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert
   f0_hop_liveT (hopOkT_of_checked archOk abiOk xretNotEntry chk bifOnly xretNe linked) erased
     traces (frameEnterTotal_of real chk.fits) init hfc boot safe
 
+
+/-- **`machSim`, narrow, with liveness and the landing value** (`f0_hop_live_landingT`): the hop
+of `machSim_narrow_live`, whose related states satisfy `GuardL` (the call-site guard and
+`LandingVal`, the native engine's guard). -/
+theorem machSim_narrow_landing {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+    {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
+    (xretNotEntry : prog.funcAt prog.xret = none)
+    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (bifOnly : F0ApplyBifOnly prog exportOf) (xretNe : prog.xret ≠ 0)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
+    {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
+    (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
+    (boot : BootOk arch abi prog s0 fc process args)
+    (safe : SafeFrom (FullSsa.step runtime code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
+    ∃ hop : RankedSimulationRel
+        (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
+        (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
+        (stepEdge (resumeStep (FullSsa.step runtime code)))
+        (stepEnds (resumeStep (FullSsa.step runtime code))),
+      hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
+      (∀ {m s owed}, hop.related m s owed →
+        GuardL arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m) ∧
+      ∀ {m s owed}, hop.related m s owed →
+        (¬ ∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
+          runtime m trace m') →
+        (¬ ∃ last final, MachEv.Ends arch abi prog
+          (abiTable (W := W) arch thunkOf unpack exportOf) m last final) →
+        ¬ MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
+        ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
+          s n trace s' ∧ FullSsa.step runtime code s' = .stuck :=
+  f0_hop_live_landingT (hopOkT_of_checked archOk abiOk xretNotEntry chk bifOnly xretNe linked) erased
+    traces (frameEnterTotal_of real chk.fits) init hfc boot safe
+
 end BeamcProofs.Sim.F0.Narrow
