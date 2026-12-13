@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativeStubsInstX86
 import BeamcProofs.Top.NativeXRetFactsX86
 import BeamcProofs.Top.NativeFrameFits
 import BeamcProofs.Top.NativeGrowZoneInstX86
@@ -58,18 +59,8 @@ structure X86Owed (World : Type) (obj : Image)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
   movesEnc : MovesEnc (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-  funcEntry : ∀ a f, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcAt a = some f →
-      XEntryStub out.text.val out.relocs.val obj.redsSites Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog a.toNat f
-  xretStub :
-      X86BytesAt out.text.val (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.xret.toNat
-        xretLoadBytes ∧
-      X86BytesAt out.text.val
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.xret.toNat + 4) retBytes ∧
-      X86PlainZone out.text.val out.relocs.val obj.redsSites
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.xret.toNat
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.xret.toNat + 5) ∧
-      Sim.F0.AbiWitness.abiReal.ctxOff (.xReg 0) = 104
+  -- named: no x-entry stub byte lies in a function's text range (V1b, `xentryOutsideFuncs_of_layout`)
+  xentryOutside : StubsInstX86.XEntryOutsideFuncs st.mach out
   leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world →
       IsaMachEvRelX86 Sim.F0.AbiWitness.abiReal
@@ -200,7 +191,8 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (by rw [hsites]; exact hcT)
     (by rw [hsites]; exact growZone_instX86 ht hv hdj.2) (by rw [hsites]; exact trapNoSite_certified ht hv) o.movesEnc
     (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict)
-    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) o.funcEntry o.xretStub
+    (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit o.xentryOutside)
+    (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv)
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
