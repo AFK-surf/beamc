@@ -105,7 +105,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl⟩ := run
   obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
-  have paramsFit : ∀ g (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
+  have paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
       fn.nparams.val ≤ Arch.x86.cArgs.length := by
     intro g fn hg
     obtain ⟨hlt, hfn⟩ := List.getElem?_eq_some_iff.mp hg

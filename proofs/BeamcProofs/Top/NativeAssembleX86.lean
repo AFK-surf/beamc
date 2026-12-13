@@ -99,7 +99,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (noSite : obj.redsSites bootRet.toNat = none)
     -- the selected program's functions fit the x-entry's argument registers (main's strict
     -- checker, `CertBridge.nparams_le_cArgs_of_strict`)
-    (paramsFit : ∀ g (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn → fn.nparams.val ≤ Arch.x86.cArgs.length)
+    (paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn → fn.nparams.val ≤ Arch.x86.cArgs.length)
     (limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
       BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
         (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
