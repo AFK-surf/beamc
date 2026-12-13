@@ -315,8 +315,11 @@ fn x86_target(text: &[u8], pos: u32) -> Option<u32> {
     }
 }
 
-const COV_CODE: u8 = 1;
-const COV_FIELD: u8 = 2;
+// Coverage kinds, ordered: a byte's kind only ever grows (`cover`, `merge_walk`), so a byte
+// some step checked as an opcode byte stays `COV_CODE` even when a field or stub overlaps it,
+// and `check_reloc_cover` then refuses any relocation over it.
+const COV_FIELD: u8 = 1;
+const COV_CODE: u8 = 2;
 
 /// Pending checks that need the whole program walked first.
 struct Pending {
@@ -346,7 +349,6 @@ struct Walk {
     rel: RelocIndex,
     cov: Vec<u8>,
     pend: Pending,
-    xentries: Vec<u32>,
     xret: u32,
     prim_rows: u32,
     prim_base: usize,
@@ -411,12 +413,23 @@ fn cover(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::P
         return false;
     }
     while i < end {
-        if v == COV_FIELD || w.cov[i] != COV_FIELD {
+        if w.cov[i] < v {
             w.cov[i] = v;
         }
         i += 1;
     }
     true
+}
+
+/// Cover the `n` bytes of a shared stub at `t` as code, except the 4-byte fields of `relocs`.
+fn cover_stub_code(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, t: u32, n: u32, relocs: &[super::Relocation]) {
+    let mut k = 0;
+    while k < n {
+        if !in_reloc_field(relocs, k as usize) {
+            cover(prog, out, prims, w, t + k, 1, COV_CODE);
+        }
+        k += 1;
+    }
 }
 
 /// A step consisting of one `Label` op.
@@ -1035,10 +1048,11 @@ fn field_at(fields: &[Field], p: u32) -> u32 {
 /// Compare the expected bytes of a straight (non-branch) step at `at`; record fields.
 fn check_bytes(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, fi: usize, at: u32, ex: &Expect) -> Result<u32, CompileError> {
     let text = &out.text;
-    let n = ex.bytes.len() as u32;
-    if at as usize + n as usize > text.len() {
+    if at as usize + ex.bytes.len() > text.len() {
         return Err(verr("x86-64: step runs past .text"));
     }
+    // `.text` is at most `u32::MAX` bytes (`walk_bases`): the length fits.
+    let n = ex.bytes.len() as u32;
     if ex.fields.is_empty() && ex.sps.is_empty() {
         if text[at as usize..(at + n) as usize] != ex.bytes[..] {
             return Err(verr("x86-64: code bytes differ from the emitter"));
@@ -1059,7 +1073,7 @@ fn check_bytes(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enc
             if out.text[(at + p) as usize] != ex.bytes[p as usize] {
                 ok = false;
             }
-            w.cov[(at + p) as usize] = if w.cov[(at + p) as usize] == COV_FIELD { COV_FIELD } else { COV_CODE };
+            w.cov[(at + p) as usize] = COV_CODE;
             p += 1;
         }
     }
@@ -1197,12 +1211,14 @@ fn field_sym(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
         _ => (0, SymRef::XRet),
     };
     let p = at + pos;
+    // Only an x-entry is referenced this way (`MakeFun`); lowering never materializes
+    // `beamc_xret`, and a literal is a relocation field.
     let t = match sym {
         SymRef::XEntry(g) => {
             let g = g as usize;
-            if g < w.xentries.len() && w.xentries[g] != 0 { w.xentries[g] } else { u32::MAX }
+            if g < out.funcs.len() && out.funcs[g].xentry != 0 { out.funcs[g].xentry } else { u32::MAX }
         }
-        SymRef::XRet => w.xret,
+        SymRef::XRet => u32::MAX,
         SymRef::Literal(_) => u32::MAX,
     };
     if t == u32::MAX || x86_target(&out.text, p) != Some(t) || find_reloc(out, &w.rel, p).is_some() {
@@ -1275,7 +1291,7 @@ fn check_x86_stub(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::
     if !same_masked(text, t as usize, want, relocs) {
         return Err(verr("x86-64: stub bytes differ"));
     }
-    cover(prog, out, prims, w, t, n as u32, COV_CODE);
+    cover_stub_code(prog, out, prims, w, t, n as u32, relocs);
     claim_stub_relocs(prog, out, prims, w, t, relocs, true)?;
     w.stats[2] += 1;
     Ok(())
@@ -1347,6 +1363,15 @@ fn check_prim(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
     let f = &prog.functions[fi];
     if local as usize >= f.prims.len() {
         return Err(verr("primitive descriptor out of range"));
+    }
+    // The site's id must be the one `PrimTable::patch` writes for this local descriptor.
+    match prims.local_id(fi, local) {
+        Some(want) => {
+            if id != want {
+                return Err(verr("primitive ID differs from the table"));
+            }
+        }
+        None => return Err(verr("primitive descriptor out of range")),
     }
     // The emitted table row `id` must serialize the same descriptor.
     let rodata = &out.rodata;
@@ -1745,7 +1770,91 @@ pub fn verify_encoded_layout_certified(
     if !ok {
         return Err(verr("certified build: a step outside the certified rules"));
     }
+    if !xentries_certified(out) {
+        return Err(verr("certified build: a function without an x-entry, or two at one offset"));
+    }
+    if !func_ids_unreserved(prog.functions.len()) {
+        return Err(verr("certified build: a function id in the reserved native-thunk range"));
+    }
+    if !exports_certified(prog) {
+        return Err(verr("certified build: an export key twice, or an export of another arity or function"));
+    }
     verify_encoded_layout(prog, out, w)
+}
+
+/// The export table and the functions agree: every function's id is its index, every export
+/// names an existing function whose parameter count is the export's arity, and no
+/// `(module, function, arity)` is exported twice.
+fn exports_certified(prog: &PhysMachProgram) -> bool {
+    let nf = prog.functions.len();
+    let mut ok = true;
+    let mut g = 0;
+    while g < nf {
+        if prog.functions[g].id.0 as usize != g {
+            ok = false;
+        }
+        g += 1;
+    }
+    let n = prog.exports.len();
+    let mut i = 0;
+    while i < n {
+        let (m, f, ar, fid) = prog.exports[i];
+        let k = fid.0 as usize;
+        if k < nf {
+            if prog.functions[k].nparams != ar {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        let mut j = i + 1;
+        while j < n {
+            let (m2, f2, a2, _) = prog.exports[j];
+            if m2 == m && f2 == f && a2 == ar {
+                ok = false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// The `n` function ids `0..n` all lie below the reserved native-thunk ids.
+fn func_ids_unreserved(n: usize) -> bool {
+    if n == 0 {
+        return true;
+    }
+    if n > u32::MAX as usize {
+        return false;
+    }
+    if crate::abi_names::native_thunk::NativeThunk::is_reserved((n - 1) as u32) {
+        false
+    } else {
+        true
+    }
+}
+
+/// Every function has an x-entry (the certified encoder gives each one, `needed_xentries =
+/// None`), inside `.text`, and no two functions' x-entries start at the same offset.
+fn xentries_certified(out: &CompiledProgram) -> bool {
+    let mut seen = Vec::new();
+    seen.resize(out.text.len(), false);
+    let mut ok = true;
+    let mut g = 0;
+    while g < out.funcs.len() {
+        let o = out.funcs[g].xentry as usize;
+        if o != 0 && o < seen.len() {
+            if seen[o] {
+                ok = false;
+            }
+            seen[o] = true;
+        } else {
+            ok = false;
+        }
+        g += 1;
+    }
+    ok
 }
 
 /// A certified step's kind matches its first op: a `Label`, `Jmp` or `Jcc` is a `STEP_OP` step, a
@@ -1972,13 +2081,7 @@ pub fn walk_chunk(
         return Err(verr("one witness per function expected"));
     }
     let (label_bases, sp_bases) = walk_bases_of(prog);
-    let mut xentries = Vec::new();
-    xentries.resize(n, 0u32);
-    let mut fi = 0;
-    while fi < n {
-        xentries[fi] = out.funcs[fi].xentry;
-        fi += 1;
-    }
+    let mut fi = lo;
     let (xret, prim_base, prim_rows) = walk_bases(out)?;
     let mut cov = Vec::new();
     cov.resize(out.text.len(), 0u8);
@@ -1991,7 +2094,6 @@ pub fn walk_chunk(
         rel: sort_relocs(out),
         cov,
         pend: Pending { branches: Vec::new(), tables: Vec::new() },
-        xentries,
         xret,
         prim_rows,
         prim_base,
@@ -2003,7 +2105,6 @@ pub fn walk_chunk(
     w.stub_at.resize(64, (0, 0));
     let mut run_ok = true;
     let mut run_err = verr("");
-    fi = lo;
     while fi < hi && run_ok {
         match walk_one(prog, out, prims, &mut w, &mut o, fi, steps, label_bases[fi], sp_bases[fi], &mut sp_pcs, is_a64, &pre[fi]) {
             Ok(_) => {}
@@ -2098,8 +2199,9 @@ pub fn finish_walk_sites(
     }
     check_branches(prog, out, prims, &w, &mout.labels, &label_bases)?;
     check_tables(prog, out, prims, &w, &mout.labels, &label_bases)?;
-    check_reloc_cover(prog, out, prims, &w)?;
+    // `beamc_xret` is covered before the relocation check, so no relocation patches its bytes.
     entries.xret = check_xret(prog, out, prims, &mut w, is_a64)?;
+    check_reloc_cover(prog, out, prims, &w)?;
     check_tails(prog, out, prims, &w)?;
     meta::check(prog, out, &sp_pcs, &sp_bases, &entries)?;
     lits::check(prog, out)?;
@@ -2240,7 +2342,6 @@ fn empty_walk() -> Walk {
         rel: RelocIndex { order: Vec::new(), claimed: Vec::new(), starts: Vec::new() },
         cov: Vec::new(),
         pend: Pending { branches: Vec::new(), tables: Vec::new() },
-        xentries: Vec::new(),
         xret: 0,
         prim_rows: 0,
         prim_base: 0,
@@ -2277,7 +2378,7 @@ fn merge_out(mut a: WalkOut, b: WalkOut) -> WalkOut {
 }
 
 /// `a` with the coverage, relocation claims, pending checks, tails and statistics of `b` added
-/// (a field mark wins over a code mark).
+/// (a code mark wins over a field mark).
 fn merge_walk(mut a: Walk, b: Walk) -> Walk {
     let mut i = 0;
     while i < a.cov.len() && i < b.cov.len() {
@@ -2304,8 +2405,17 @@ fn merge_walk(mut a: Walk, b: Walk) -> Walk {
 
 /// `beamc_xret` and the primitive table's offset and row count.
 fn walk_bases(out: &CompiledProgram) -> Result<(u32, usize, u32), CompileError> {
+    // Every code address the walk handles (cursors, labels, branch targets) is a `u32`.
+    if out.text.len() > u32::MAX as usize {
+        return Err(verr(".text larger than 4 GiB"));
+    }
+    // The first `beamc_xret` symbol must be the `.text` one: the loaded image reads
+    // `beamc_xret` as the first `.text` symbol of that name (`Image.xret`).
     let xret = match find_symbol(out, crate::mach::SYM_XRET) {
-        Some(i) => out.symbols[i].offset,
+        Some(i) => match out.symbols[i].section {
+            super::SymSection::Text => out.symbols[i].offset,
+            _ => return Err(verr("beamc_xret is not in .text")),
+        },
         None => return Err(verr("missing beamc_xret")),
     };
     let (prim_base, prim_rows) = match find_symbol(out, crate::abi::SYM_PRIM_TABLE) {
@@ -2412,7 +2522,8 @@ fn check_reloc_cover(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crat
     let mut ok = true;
     let mut k = 0;
     while k < out.relocs.len() {
-        if !w.rel.claimed[k] && covered_any(&w.cov, out.relocs[k].offset as usize, reloc_width(out, k)) {
+        let (at, width) = (out.relocs[k].offset as usize, reloc_width(out, k));
+        if code_any(&w.cov, at, width) || (!w.rel.claimed[k] && covered_any(&w.cov, at, width)) {
             ok = false;
         }
         k += 1;
@@ -2429,6 +2540,20 @@ fn reloc_width(out: &CompiledProgram, k: usize) -> usize {
         RelocKind::Abs64 => 8,
         _ => 4,
     }
+}
+
+/// Some byte of `cov[start..start + width]` was checked as code.
+fn code_any(cov: &[u8], start: usize, width: usize) -> bool {
+    let mut any = false;
+    let mut b = 0;
+    while b < width {
+        let p = start + b;
+        if p < cov.len() && cov[p] >= COV_CODE {
+            any = true;
+        }
+        b += 1;
+    }
+    any
 }
 
 fn covered_any(cov: &[u8], start: usize, width: usize) -> bool {
@@ -2622,4 +2747,74 @@ fn x86_entry(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
         en.xentries.push((fi, xe, bytes.len() as u32));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod xentry_tests {
+    use super::{exports_certified, func_ids_unreserved, xentries_certified};
+    use crate::{compile_program_certified, witness::ProgramWitness, Target};
+
+    /// The certified F0 image passes; a function without an x-entry, or two functions' x-entries
+    /// at one offset, are rejected.
+    fn check(target: Target) {
+        let raw: &[u8] = include_bytes!("../../../../tests/fixtures/f0/f0.beam");
+        let out = compile_program_certified(&[raw], target, &ProgramWitness::default()).expect("certified build");
+        assert!(out.funcs.len() >= 2 && xentries_certified(&out));
+        let mut none = out.clone();
+        none.funcs[1].xentry = 0;
+        assert!(!xentries_certified(&none));
+        let mut dup = out.clone();
+        dup.funcs[1].xentry = out.funcs[0].xentry;
+        assert!(!xentries_certified(&dup));
+    }
+
+    /// The certified F0 image's exports pass; a duplicate key, a wrong arity or a function id
+    /// that is not its index is rejected.
+    #[test]
+    fn certified_exports_fail_closed() {
+        use crate::mach::PhysMachProgram;
+        let raw: &[u8] = include_bytes!("../../../../tests/fixtures/f0/f0.beam");
+        let w = ProgramWitness::default();
+        let mut module = crate::beam::decode_module(raw).expect("decode");
+        let (attributes, compile) = crate::beam::take_reflection_chunks(&mut module);
+        let reflection = alloc::vec![crate::module_reflection::ModuleReflection::from_parts(
+            &module, attributes, compile, raw
+        )];
+        let program = crate::beam::BeamProgram { modules: alloc::vec![module] };
+        let core = crate::ssa::lift_program(&program).expect("lift");
+        let low = crate::lower_rt::lower_program(&core, Target::LinuxX86_64).expect("lower");
+        let extra = crate::module_reflection::reflected_fun_ids_for_low(&low, &reflection);
+        let prog: PhysMachProgram =
+            crate::mach::select_and_validate_mode(&low, Target::LinuxX86_64, &w.regalloc, &extra, true)
+                .expect("select");
+        assert!(!prog.exports.is_empty() && exports_certified(&prog));
+        let mut dup = prog.clone();
+        let e = dup.exports[0];
+        dup.exports.push(e);
+        assert!(!exports_certified(&dup));
+        let mut arity = prog.clone();
+        arity.exports[0].2 += 1;
+        assert!(!exports_certified(&arity));
+        let mut ids = prog.clone();
+        ids.functions[0].id = crate::ssa::FuncId(7);
+        assert!(!exports_certified(&ids));
+    }
+
+    /// Function ids reach up to just below the reserved native-thunk ids, no further.
+    #[test]
+    fn certified_func_ids_below_reserved() {
+        let first = crate::abi_names::native_thunk::NativeThunk::GrowStack.func_id() as usize;
+        assert!(func_ids_unreserved(0) && func_ids_unreserved(3) && func_ids_unreserved(first));
+        assert!(!func_ids_unreserved(first + 1));
+    }
+
+    #[test]
+    fn certified_xentries_fail_closed_x86() {
+        check(Target::LinuxX86_64);
+    }
+
+    #[test]
+    fn certified_xentries_fail_closed_a64() {
+        check(Target::LinuxAArch64);
+    }
 }
