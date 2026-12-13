@@ -9,6 +9,7 @@ none of those instructions lowers to closes vacuously. `continuing_of_familiesF0
 -/
 import BeamcProofs.Top.LiftHopShared
 import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
+import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 
 namespace BeamcProofs.Top
 
@@ -40,6 +41,19 @@ def F0NoFallthrough {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
   ∀ m ∈ real.beam.modules.val, ∀ k : Nat,
     LiftF0Split.opAt m.code (k + 1) = some beamc_core.beam.opcodes.OP_LABEL →
     ∃ ins, m.code.val[k]? = some ins ∧ (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16)
+
+/-- **Tail calls go to BIFs (E1 #1368 `CompileSpec.tailBifOnly` / `CompileSpec.noApplyBif`, with
+the runtime's BIF table `R-RT-BIFTABLE`).** No block ends in a direct or a fallback-`apply` tail
+call, no BIF tail call names `erlang:apply/2,3`, and the runtime registers every name the
+compiler resolves BIF first. -/
+structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop where
+  table : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table)
+  tailBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val,
+    (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args
+  noApplyBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
+    ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+       (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
+       (args.val.length = 2 ∨ args.val.length = 3))
 
 /-- **Code fits `u32` (E1 #1368, fail-closed).** Every module of the real program has at most
 `u32::MAX` instructions, so the lifter's `u32` block and label numbers do not wrap. -/
@@ -110,6 +124,7 @@ def FamilySitesF0 (fam : Family) : Prop :=
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
     Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0NoFallthrough real →
+    F0TailBif real →
     entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
@@ -142,7 +157,7 @@ def F0PlacedOrLabel : Prop :=
 /-- A family proved for every program is proved for F0 programs. -/
 theorem FamilySites.f0 {fam : Family} (bridge : PlacementDecodes) (pending : PendingDecodes)
     (sites : FamilySites fam) : FamilySitesF0 fam := by
-  intro _ _ World runtime core _ real lifted folded entry linkedEntry setting _ _ _ _ _ _
+  intro _ _ World runtime core _ real lifted folded entry linkedEntry setting _ _ _ _ _ _ _
   exact sites bridge pending runtime core real lifted folded entry linkedEntry setting
 
 /-- **The narrow `continuing_of_families`.** -/
@@ -153,7 +168,7 @@ theorem continuing_of_familiesF0 (bridge : PlacementDecodesF0) (pending : Pendin
     {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (noApply : F0NoApply real)
-    (noFall : F0NoFallthrough real) (noHandlers : entry.frame.handlers = []) (uncaught : entry.frame.caught = none)
+    (noFall : F0NoFallthrough real) (tailBif : F0TailBif real) (noHandlers : entry.frame.handlers = []) (uncaught : entry.frame.caught = none)
     (empty : entry.stack = [])
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (entryAgree : LiftMixed.StatesAgree core lifted entry linkedEntry) :
@@ -166,7 +181,7 @@ theorem continuing_of_familiesF0 (bridge : PlacementDecodesF0) (pending : Pendin
   intro s t s' events reached targetReached agree moves
   obtain ⟨instruction, fetched⟩ := fetch_of_next moves
   exact families (instrFamily instruction) bridge pending runtime core real lifted folded entry
-    linkedEntry setting allowed noApply noFall noHandlers uncaught empty safe entryAgree s t s' events instruction reached targetReached fetched rfl agree
+    linkedEntry setting allowed noApply noFall tailBif noHandlers uncaught empty safe entryAgree s t s' events instruction reached targetReached fetched rfl agree
     moves
 
 end LiftHopGeneric

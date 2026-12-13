@@ -735,13 +735,15 @@ private def extendedModule (link : Frontend.Linkage) (module : beam.BeamModule)
         code := fun _ => #[]
         atomTable := link.names
         funs := fun m i => if m = ctx.modAtom then funs.lookup i else none
+        -- A builtin before the module's own export of the name, as in `projectModule` (#1352).
         exports := fun m n a =>
-          if m = ctx.modAtom then
+          if link.builtin m n a then .builtin
+          else if m = ctx.modAtom then
             match exports.toArray.findSome? (fun (key, pc) =>
               if key = (n, a) then some pc else none) with
             | some pc => .function pc
-            | none => if link.builtin m n a then .builtin else .undefined
-          else if link.builtin m n a then .builtin else .undefined
+            | none => .undefined
+          else .undefined
       }
       return .extended tables (fun m => if m = ctx.modAtom then code else #[])
 
@@ -864,6 +866,48 @@ theorem source_fetch_trim (runtime : Runtime World) (p : SourceProgram) (s : Sta
 
 def SourceProgram.tables : SourceProgram → FullBeam.Program
   | .reference code | .extended code _ => code
+
+/-- A projected module's export table names a registered builtin `.builtin` (#1352). -/
+theorem projectSource_exports_builtin {link : Frontend.Linkage} {mod : beam.BeamModule}
+    {literals : List (Option FullVal)} {p : LiftGuard.SourceProgram}
+    (projected : projectSource link mod literals = some p) {m n a : Nat}
+    (builtin : link.builtin m n a = true) : p.tables.exports m n a = .builtin := by
+  unfold projectSource at projected
+  split at projected
+  · rename_i original reference
+    cases projected
+    unfold Frontend.projectModule at reference
+    split at reference
+    · cases reference
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at reference
+    obtain ⟨_, _, _, _, _, _, _, _, reference⟩ := reference
+    split at reference
+    · cases reference
+    simp only [Option.pure_def, Option.some.injEq] at reference
+    subst reference
+    simp [SourceProgram.tables, builtin]
+  · unfold extendedModule at projected
+    split at projected
+    · cases projected
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at projected
+    obtain ⟨_, _, _, _, _, _, _, _, projected⟩ := projected
+    split at projected
+    · cases projected
+    simp only [Option.pure_def, Option.some.injEq] at projected
+    subst projected
+    simp [SourceProgram.tables, builtin]
+
+/-- A projected module's export table names a function only for a name the runtime registers no
+builtin of (both projections check `link.builtin` first, #1352). -/
+theorem projectSource_function_not_builtin {link : Frontend.Linkage} {mod : beam.BeamModule}
+    {literals : List (Option FullVal)} {p : SourceProgram}
+    (projected : projectSource link mod literals = some p) {m n a pc : Nat}
+    (exported : p.tables.exports m n a = .function pc) : link.builtin m n a = false := by
+  cases h : link.builtin m n a
+  · rfl
+  · rw [projectSource_exports_builtin projected h] at exported
+    cases exported
+
 
 theorem source_fetch_tail_closure (runtime : Runtime World) (p : SourceProgram) (s : State World)
     {fn : FullBeam.Src} {args : List FullBeam.Src}
