@@ -136,7 +136,7 @@ theorem export_rows_ok {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
     ∃ N, rdLe32 t.val 0 = some N ∧ ∀ k, k < N → RowOk prog.exports out t k := by
   obtain ⟨hN, hrows, -⟩ := BeamcProofs.EncodeVerify.Exports.export_rows_ok_xentry (h := h)
   refine ⟨_, hN, fun k hk => ?_⟩
-  obtain ⟨-, ⟨m, f, ar, fid⟩, hx, ⟨hm, hf, ha, -⟩, hg, hxe⟩ := hrows k hk
+  obtain ⟨x, ⟨m, f, ar, fid⟩, hx, ⟨hm, hf, ha, -⟩, hg, hxe⟩ := hrows k hk
   exact ⟨_, m, f, ar, fid, _, hx, List.getElem?_eq_getElem hg, hm, hf, ha, hxe⟩
 
 /-- `check_exports` accepting: the export table symbol's range `[a, b)` of `.rodata`, read as

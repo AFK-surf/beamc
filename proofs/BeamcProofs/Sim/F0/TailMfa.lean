@@ -279,7 +279,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     · rw [bv_ofNat_toNat] at h
       exfalso
       obtain ⟨-, frame, -⟩ := ua
-      refine not_root envC ok.roots top ?_ hi h
+      refine not_root envC ok.roots top ?_ hi (machRoots_sub h)
       show (m1.regs arch.spReg).toNat + _ ≤ _
       rw [keep1 _ spP]
       rcases frame with h' | h'
