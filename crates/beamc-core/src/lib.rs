@@ -208,11 +208,12 @@ fn finish_checked<E: PipelineEnds>(
     out.step_addrs = steps;
     out.safepoint_rets = rets;
     let (atoms, tail, local_funs) = ends.reflection(&out)?;
-    // The ends may only add reflection atoms: the validated program's own stay first.
-    if !extends_strings(&atoms, &out.reflection_atoms) {
+    // The ends may only add reflection atoms (the validated program's own stay first), and the
+    // tail's local fun rows are the selected program's closures (`reflection_agrees`).
+    if !reflection_agrees(mach_prog, &out, &atoms, &tail, local_funs, certified) {
         return Err(CompileError::new(
             "module reflection",
-            String::from("reflection atoms do not extend the program's"),
+            String::from("reflection atoms or local fun table differ from the program's"),
         ));
     }
     // `.rodata` with the export header's room and the tail must stay addressable (fail closed;
@@ -238,6 +239,21 @@ fn finish_checked<E: PipelineEnds>(
         }
         None => Err(CompileError::new("module reflection", String::from("missing export table"))),
     }
+}
+
+/// The ends' reflection output agrees with the validated `out` of `mach_prog`: its atoms extend
+/// `out`'s reflection atoms (`extends_strings`), and the local fun rows of its tail are
+/// `mach_prog`'s closures (`closure_rows::check_local_funs`, fail closed).
+fn reflection_agrees(
+    mach_prog: &mach::PhysMachProgram,
+    out: &encode::CompiledProgram,
+    atoms: &[String],
+    tail: &[u8],
+    local_funs: bool,
+    certified: bool,
+) -> bool {
+    extends_strings(atoms, &out.reflection_atoms)
+        & closure_rows::check_local_funs(mach_prog, out, tail, local_funs, certified)
 }
 
 /// Whether `a` and `b` are the same strings in the same order.
@@ -394,6 +410,7 @@ pub mod abi_names;
 // The SSA->SSA certificate format and checker. Declared after every extracted item so that
 // the extracted call graph and its line-numbered comments stay as they are.
 pub mod certcheck;
+pub(crate) mod closure_rows;
 pub mod certcheck_mach;
 pub mod certcheck_word;
 pub mod certfmt;
@@ -640,5 +657,116 @@ mod certified_build_tests {
             Err(e) => assert!(e.message.contains("allowlist"), "{e:?}"),
             Ok(_) => panic!("the certified build must refuse features.beam"),
         }
+    }
+}
+
+#[cfg(test)]
+mod local_funs_tests {
+    use super::*;
+
+    /// The production ends, with the reflection tail's local fun table changed by `tamper`.
+    struct TamperEnds {
+        inner: ProductionEnds,
+        tamper: fn(&mut Vec<u8>, usize),
+    }
+
+    impl PipelineEnds for TamperEnds {
+        fn record(&mut self, module: &beam::BeamModule, attributes: Vec<u8>, compile: Vec<u8>, raw: &[u8]) {
+            self.inner.record(module, attributes, compile, raw)
+        }
+        fn extra_external(&self, low: &lower_rt::LowProgram) -> Vec<ssa::FuncId> {
+            self.inner.extra_external(low)
+        }
+        fn encode(
+            &mut self,
+            mach: &mach::PhysMachProgram,
+            target: Target,
+        ) -> Result<(encode::CompiledProgram, encode::EncodeWitness), CompileError> {
+            self.inner.encode(mach, target)
+        }
+        fn reflection(
+            &mut self,
+            out: &encode::CompiledProgram,
+        ) -> Result<(Vec<String>, Vec<u8>, bool), CompileError> {
+            let (atoms, mut tail, local_funs) = self.inner.reflection(out)?;
+            assert!(local_funs, "the fixture has closures");
+            let start = closure_rows::table_start(&tail).expect("tail header");
+            let table = start + (8 - start % 8) % 8;
+            (self.tamper)(&mut tail, table);
+            Ok((atoms, tail, local_funs))
+        }
+    }
+
+    const RING: &[u8] = include_bytes!("../../../tests/fixtures/proc_ring.beam");
+
+    fn build(tamper: fn(&mut Vec<u8>, usize)) -> Result<encode::CompiledProgram, CompileError> {
+        let raws: [&[u8]; 1] = [RING];
+        let mut ends = TamperEnds { inner: ProductionEnds { reflection: Vec::new(), plain: false }, tamper };
+        compile_program_with(&SliceModules(&raws), Target::LinuxX86_64, &witness::ProgramWitness::default(), 0, &mut ends)
+    }
+
+    fn refused(r: Result<encode::CompiledProgram, CompileError>) {
+        match r {
+            Err(e) => assert_eq!(e.message, "reflection atoms or local fun table differ from the program's", "{e:?}"),
+            Ok(_) => panic!("a tampered local fun table must be refused"),
+        }
+    }
+
+    #[test]
+    fn untampered_local_funs_pass() {
+        let out = build(|_, _| {}).expect("proc_ring compiles");
+        assert!(!out.rodata.is_empty());
+        for target in [Target::LinuxX86_64, Target::LinuxAArch64, Target::MacOSAArch64] {
+            compile_program(&[RING], target, &witness::ProgramWitness::default()).expect("compiles");
+        }
+    }
+
+    #[test]
+    fn tampered_free_count_is_refused() {
+        refused(build(|tail, table| tail[table + 8 + 4] ^= 1));
+    }
+
+    #[test]
+    fn tampered_module_or_name_is_refused() {
+        refused(build(|tail, table| tail[table + 8 + 8] ^= 1));
+        refused(build(|tail, table| tail[table + 8 + 12] ^= 1));
+    }
+
+    #[test]
+    fn dropped_row_is_refused() {
+        refused(build(|tail, table| {
+            let rows = u32::from_le_bytes(tail[table..table + 4].try_into().unwrap());
+            tail[table..table + 4].copy_from_slice(&(rows - 1).to_le_bytes());
+            let len = tail.len() - 28;
+            tail.resize(len, 0);
+        }));
+    }
+
+    #[test]
+    fn duplicated_row_is_refused() {
+        refused(build(|tail, table| {
+            let rows = u32::from_le_bytes(tail[table..table + 4].try_into().unwrap());
+            tail[table..table + 4].copy_from_slice(&(rows + 1).to_le_bytes());
+            let row = tail[table + 8..table + 36].to_vec();
+            tail.extend_from_slice(&row);
+        }));
+    }
+
+    #[test]
+    fn unsorted_rows_are_refused() {
+        refused(build(|tail, table| {
+            let rows = u32::from_le_bytes(tail[table..table + 4].try_into().unwrap()) as usize;
+            assert!(rows >= 2, "the fixture has two closures");
+            let a = table + 8;
+            let first = tail[a..a + 28].to_vec();
+            let second = tail[a + 28..a + 56].to_vec();
+            tail[a..a + 28].copy_from_slice(&second);
+            tail[a + 28..a + 56].copy_from_slice(&first);
+        }));
+    }
+
+    #[test]
+    fn trailing_bytes_are_refused() {
+        refused(build(|tail, _| tail.push(0)));
     }
 }

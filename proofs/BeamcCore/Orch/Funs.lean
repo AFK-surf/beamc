@@ -51,6 +51,734 @@ def alloc.string.String.Insts.CoreCloneClone : core.clone.Clone String := {
 def build_mode.CERTIFIED_BUILD : Std.U64 :=
   build_mode.CERTIFIED ||| build_mode.OPT_VERIFY
 
+/-- [beamc_core::closure_rows::NO_COUNT]
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[global_simps, irreducible]
+def closure_rows.NO_COUNT : Std.U32 := core.num.U32.MAX
+
+/-- [beamc_core::closure_rows::ROW]
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[global_simps, irreducible] def closure_rows.ROW : Std.Usize := 28#usize
+
+/-- [beamc_core::closure_rows::MODULE_ROW]
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[global_simps, irreducible]
+def closure_rows.MODULE_ROW : Std.Usize := 32#usize
+
+/-- [beamc_core::closure_rows::rd32]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.rd32
+  (b : Slice Std.U8) («at» : Std.Usize) : Result Std.U32 := do
+  let i := Slice.len b
+  if «at» < i
+  then
+    let i1 := Slice.len b
+    let i2 ← i1 - «at»
+    if i2 >= 4#usize
+    then
+      let i3 ← Slice.index_usize b «at»
+      let i4 ← «at» + 1#usize
+      let i5 ← Slice.index_usize b i4
+      let i6 ← «at» + 2#usize
+      let i7 ← Slice.index_usize b i6
+      let i8 ← «at» + 3#usize
+      let i9 ← Slice.index_usize b i8
+      ok (core.num.U32.from_le_bytes (Array.make 4#usize [ i3, i5, i7, i9 ]))
+    else ok 0#u32
+  else ok 0#u32
+
+/-- [beamc_core::mach::A64_ARGS]
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach.A64_ARGS : Array Std.U8 8#usize :=
+  Array.make 8#usize [ 0#u8, 1#u8, 2#u8, 3#u8, 4#u8, 5#u8, 6#u8, 7#u8 ]
+
+/-- [beamc_core::mach::X86_ARGS]
+    Source: 'crates/beamc-core/src/mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach.X86_ARGS : Array Std.U8 6#usize :=
+  Array.make 6#usize [ 7#u8, 6#u8, 2#u8, 1#u8, 8#u8, 9#u8 ]
+
+/-- [beamc_core::closure_rows::make_fun_args]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.make_fun_args
+  (target : BeamcCore.Opt.Target) : Result (Std.U8 × Std.U8 × Std.U8) := do
+  match target with
+  | BeamcCore.Opt.Target.LinuxX86_64 =>
+    let i ← Array.index_usize mach.X86_ARGS 1#usize
+    let i1 ← Array.index_usize mach.X86_ARGS 2#usize
+    let i2 ← Array.index_usize mach.X86_ARGS 3#usize
+    ok (i, i1, i2)
+  | BeamcCore.Opt.Target.LinuxAArch64 =>
+    let i ← Array.index_usize mach.A64_ARGS 1#usize
+    let i1 ← Array.index_usize mach.A64_ARGS 2#usize
+    let i2 ← Array.index_usize mach.A64_ARGS 3#usize
+    ok (i, i1, i2)
+  | BeamcCore.Opt.Target.MacOSAArch64 =>
+    let i ← Array.index_usize mach.A64_ARGS 1#usize
+    let i1 ← Array.index_usize mach.A64_ARGS 2#usize
+    let i2 ← Array.index_usize mach.A64_ARGS 3#usize
+    ok (i, i1, i2)
+
+/-- [beamc_core::closure_rows::is_make_fun]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.is_make_fun (op : beamc_core.mach.MachOp) : Result Bool := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok false
+  | beamc_core.mach.MachOp.MovRR _ _ => ok false
+  | beamc_core.mach.MachOp.MovRI _ _ => ok false
+  | beamc_core.mach.MachOp.Load _ _ _ => ok false
+  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+  | beamc_core.mach.MachOp.SetCC _ _ => ok false
+  | beamc_core.mach.MachOp.Jmp _ => ok false
+  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+  | beamc_core.mach.MachOp.DivRem _ => ok false
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+  | beamc_core.mach.MachOp.CallRt rs _ =>
+    match rs with
+    | beamc_core.mach.RtSym.Yield => ok false
+    | beamc_core.mach.RtSym.GcAlloc => ok false
+    | beamc_core.mach.RtSym.GrowStack => ok false
+    | beamc_core.mach.RtSym.Raise => ok false
+    | beamc_core.mach.RtSym.ApplyMfa => ok false
+    | beamc_core.mach.RtSym.Send => ok false
+    | beamc_core.mach.RtSym.RecvPeek => ok false
+    | beamc_core.mach.RtSym.RecvWait => ok false
+    | beamc_core.mach.RtSym.RecvRemove => ok false
+    | beamc_core.mach.RtSym.BifAdd => ok false
+    | beamc_core.mach.RtSym.BifSub => ok false
+    | beamc_core.mach.RtSym.BifMul => ok false
+    | beamc_core.mach.RtSym.BifDiv => ok false
+    | beamc_core.mach.RtSym.BifRem => ok false
+    | beamc_core.mach.RtSym.BifCmp => ok false
+    | beamc_core.mach.RtSym.ApplyFun => ok false
+    | beamc_core.mach.RtSym.MakeFun => ok true
+    | beamc_core.mach.RtSym.Prim => ok false
+    | beamc_core.mach.RtSym.BsStartMatch => ok false
+    | beamc_core.mach.RtSym.BsMatch => ok false
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+  | beamc_core.mach.MachOp.GrowStack _ => ok false
+  | beamc_core.mach.MachOp.FrameEnter _ => ok false
+  | beamc_core.mach.MachOp.FrameExit _ => ok false
+  | beamc_core.mach.MachOp.Ret => ok false
+  | beamc_core.mach.MachOp.Trap => ok false
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+  | beamc_core.mach.MachOp.CallInd _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.Bswap _ _ => ok false
+  | beamc_core.mach.MachOp.RorRI _ _ => ok false
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::closure_rows::xentry_load]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.xentry_load
+  (op : beamc_core.mach.MachOp) (reg : Std.U8) : Result Std.U32 := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.MovRR _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.MovRI _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Load _ _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Store _ _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.SetCC _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Jmp _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Jcc _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.DivRem _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.CallRt _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.GrowStack _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.FrameEnter _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.FrameExit _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Ret => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Trap => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.LeaSym dst sr =>
+    match sr with
+    | beamc_core.mach.SymRef.Literal _ => ok closure_rows.NO_COUNT
+    | beamc_core.mach.SymRef.XEntry g =>
+      if dst = reg
+      then ok g
+      else ok closure_rows.NO_COUNT
+    | beamc_core.mach.SymRef.XRet => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.CallInd _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.Bswap _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.RorRI _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok closure_rows.NO_COUNT
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok closure_rows.NO_COUNT
+
+/-- [beamc_core::closure_rows::imm_load]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.imm_load
+  (op : beamc_core.mach.MachOp) (reg : Std.U8) : Result (Option Std.U32) := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok none
+  | beamc_core.mach.MachOp.MovRR _ _ => ok none
+  | beamc_core.mach.MachOp.MovRI dst imm =>
+    if (dst = reg) && (imm < 4294967296#u64)
+    then let i ← lift (UScalar.cast .U32 imm)
+         ok (some i)
+    else ok none
+  | beamc_core.mach.MachOp.Load _ _ _ => ok none
+  | beamc_core.mach.MachOp.Store _ _ _ => ok none
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok none
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok none
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok none
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok none
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok none
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok none
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok none
+  | beamc_core.mach.MachOp.SetCC _ _ => ok none
+  | beamc_core.mach.MachOp.Jmp _ => ok none
+  | beamc_core.mach.MachOp.Jcc _ _ => ok none
+  | beamc_core.mach.MachOp.DivRem _ => ok none
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok none
+  | beamc_core.mach.MachOp.CallRt _ _ => ok none
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok none
+  | beamc_core.mach.MachOp.GrowStack _ => ok none
+  | beamc_core.mach.MachOp.FrameEnter _ => ok none
+  | beamc_core.mach.MachOp.FrameExit _ => ok none
+  | beamc_core.mach.MachOp.Ret => ok none
+  | beamc_core.mach.MachOp.Trap => ok none
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok none
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok none
+  | beamc_core.mach.MachOp.CallInd _ _ => ok none
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok none
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok none
+  | beamc_core.mach.MachOp.Bswap _ _ => ok none
+  | beamc_core.mach.MachOp.RorRI _ _ => ok none
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok none
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok none
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok none
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok none
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok none
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok none
+
+/-- [beamc_core::closure_rows::reg_copy]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.reg_copy
+  (op : beamc_core.mach.MachOp) (dst : Std.U8) (src : Std.U8) : Result Bool := do
+  match op with
+  | beamc_core.mach.MachOp.Label _ => ok false
+  | beamc_core.mach.MachOp.MovRR d s => ok ((d = dst) && (s = src))
+  | beamc_core.mach.MachOp.MovRI _ _ => ok false
+  | beamc_core.mach.MachOp.Load _ _ _ => ok false
+  | beamc_core.mach.MachOp.Store _ _ _ => ok false
+  | beamc_core.mach.MachOp.Lea _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRR _ _ _ => ok false
+  | beamc_core.mach.MachOp.AluRI _ _ _ => ok false
+  | beamc_core.mach.MachOp.MulOvf _ _ => ok false
+  | beamc_core.mach.MachOp.Shift _ _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRR _ _ => ok false
+  | beamc_core.mach.MachOp.CmpRI _ _ => ok false
+  | beamc_core.mach.MachOp.SetCC _ _ => ok false
+  | beamc_core.mach.MachOp.Jmp _ => ok false
+  | beamc_core.mach.MachOp.Jcc _ _ => ok false
+  | beamc_core.mach.MachOp.DivRem _ => ok false
+  | beamc_core.mach.MachOp.CallFunc _ _ => ok false
+  | beamc_core.mach.MachOp.CallRt _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpFunc _ => ok false
+  | beamc_core.mach.MachOp.GrowStack _ => ok false
+  | beamc_core.mach.MachOp.FrameEnter _ => ok false
+  | beamc_core.mach.MachOp.FrameExit _ => ok false
+  | beamc_core.mach.MachOp.Ret => ok false
+  | beamc_core.mach.MachOp.Trap => ok false
+  | beamc_core.mach.MachOp.LeaSym _ _ => ok false
+  | beamc_core.mach.MachOp.PrimDesc _ _ => ok false
+  | beamc_core.mach.MachOp.CallInd _ _ => ok false
+  | beamc_core.mach.MachOp.TailJmpInd _ => ok false
+  | beamc_core.mach.MachOp.LoadIdx _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.Bswap _ _ => ok false
+  | beamc_core.mach.MachOp.RorRI _ _ => ok false
+  | beamc_core.mach.MachOp.FloatBin _ _ _ _ => ok false
+  | beamc_core.mach.MachOp.FloatSqrt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatNeg _ _ => ok false
+  | beamc_core.mach.MachOp.IntToFloat _ _ => ok false
+  | beamc_core.mach.MachOp.FloatToInt _ _ => ok false
+  | beamc_core.mach.MachOp.FloatCmp _ _ => ok false
+
+/-- [beamc_core::closure_rows::make_fun_site]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.make_fun_site
+  (ops : Slice beamc_core.mach.MachOp) (k : Std.Usize)
+  (args : (Std.U8 × Std.U8 × Std.U8)) :
+  Result (Option (Std.U32 × Std.U32 × Std.U32))
+  := do
+  if k < 3#usize
+  then ok none
+  else
+    let (code, arity, free) := args
+    let i ← k - 3#usize
+    let mo ← Slice.index_usize ops i
+    let callee ← closure_rows.xentry_load mo code
+    let i1 ← k - 2#usize
+    let mo1 ← Slice.index_usize ops i1
+    let user ← closure_rows.imm_load mo1 arity
+    match user with
+    | none => ok none
+    | some user1 =>
+      let i2 ← k - 1#usize
+      let mo2 ← Slice.index_usize ops i2
+      let o ← closure_rows.imm_load mo2 free
+      let count ←
+        match o with
+        | none =>
+          do
+          let mo3 ← Slice.index_usize ops i2
+          let b ← closure_rows.reg_copy mo3 free arity
+          if b
+          then ok user
+          else ok none
+        | some _ => ok o
+      match count with
+      | none => ok none
+      | some n =>
+        if callee = closure_rows.NO_COUNT
+        then ok none
+        else ok (some (callee, user1, n))
+
+/-- [beamc_core::closure_rows::make_fun_counts]: loop body 1:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.make_fun_counts_loop0_loop0.body
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (args : (Std.U8 × Std.U8 × Std.U8)) (ops : alloc.vec.Vec beamc_core.mach.MachOp)
+  (counts : alloc.vec.Vec Std.U32) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Bool))
+  := do
+  let i := alloc.vec.Vec.len ops
+  if k < i
+  then
+    let mo ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beamc_core.mach.MachOp)
+        ops k
+    let b ← closure_rows.is_make_fun mo
+    let (counts1, ok2) ←
+      if b
+      then
+        do
+        let s := alloc.vec.Vec.deref ops
+        let o ← closure_rows.make_fun_site s k args
+        match o with
+        | none => ok (counts, false)
+        | some t =>
+          let (callee, user, free) := t
+          let g ← lift (UScalar.cast .Usize callee)
+          if (g < n) && (free != closure_rows.NO_COUNT)
+          then
+            let i1 ← lift (core.convert.num.FromU64U32.from user)
+            let i2 ← lift (core.convert.num.FromU64U32.from free)
+            let i3 ← i1 + i2
+            let pmf ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                BeamcCore.Mach.mach.PhysMachFunction) v g
+            let i4 ← lift (core.convert.num.FromU64U32.from pmf.nparams)
+            if i3 = i4
+            then
+              let i5 ←
+                alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                  Std.U32) counts g
+              if i5 = closure_rows.NO_COUNT
+              then
+                let (_, index_mut_back) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice Std.U32) counts g
+                let counts2 := index_mut_back free
+                ok (counts2, ok1)
+              else ok (counts, ok1 && (i5 = free))
+            else ok (counts, false)
+          else ok (counts, false)
+      else ok (counts, ok1)
+    let k1 ← k + 1#usize
+    ok (cont (counts1, ok2, k1))
+  else ok (done (counts, ok1))
+
+/-- [beamc_core::closure_rows::make_fun_counts]: loop 1:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.make_fun_counts_loop0_loop0
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (args : (Std.U8 × Std.U8 × Std.U8)) (counts : alloc.vec.Vec Std.U32)
+  (ok1 : Bool) (ops : alloc.vec.Vec beamc_core.mach.MachOp) (k : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Bool)
+  := do
+  loop
+    (fun (counts1, ok2, k1) => closure_rows.make_fun_counts_loop0_loop0.body v
+      n args ops counts1 ok2 k1)
+    (counts, ok1, k)
+
+/-- [beamc_core::closure_rows::make_fun_counts]: loop body 0:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.make_fun_counts_loop0.body
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (args : (Std.U8 × Std.U8 × Std.U8)) (counts : alloc.vec.Vec Std.U32)
+  (ok1 : Bool) (fi : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec Std.U32) × Bool × Std.Usize)
+    ((alloc.vec.Vec Std.U32) × Bool))
+  := do
+  if fi < n
+  then
+    let pmf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Mach.mach.PhysMachFunction) v fi
+    let (counts1, ok2) ←
+      closure_rows.make_fun_counts_loop0_loop0 v n args counts ok1 pmf.ops
+        0#usize
+    let fi1 ← fi + 1#usize
+    ok (cont (counts1, ok2, fi1))
+  else ok (done (counts, ok1))
+
+/-- [beamc_core::closure_rows::make_fun_counts]: loop 0:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.make_fun_counts_loop0
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction) (n : Std.Usize)
+  (args : (Std.U8 × Std.U8 × Std.U8)) (counts : alloc.vec.Vec Std.U32)
+  (ok1 : Bool) (fi : Std.Usize) :
+  Result ((alloc.vec.Vec Std.U32) × Bool)
+  := do
+  loop
+    (fun (counts1, ok2, fi1) => closure_rows.make_fun_counts_loop0.body v n
+      args counts1 ok2 fi1)
+    (counts, ok1, fi)
+
+/-- [beamc_core::closure_rows::make_fun_counts]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.make_fun_counts
+  (prog : BeamcCore.Mach.mach.PhysMachProgram) (target : BeamcCore.Opt.Target) :
+  Result (Option (alloc.vec.Vec Std.U32))
+  := do
+  let n := alloc.vec.Vec.len prog.functions
+  let args ← closure_rows.make_fun_args target
+  let counts ←
+    alloc.vec.from_elem_global core.clone.CloneU32 closure_rows.NO_COUNT n
+  let (counts1, ok1) ←
+    closure_rows.make_fun_counts_loop0 prog.functions n args counts true
+      0#usize
+  if ok1
+  then ok (some counts1)
+  else ok none
+
+/-- [beamc_core::closure_rows::table_start]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.table_start
+  (tail : Slice Std.U8) : Result (Option Std.Usize) := do
+  let i := Slice.len tail
+  if i < 8#usize
+  then ok none
+  else
+    let i1 ← closure_rows.rd32 tail 0#usize
+    let modules ← lift (UScalar.cast .Usize i1)
+    let i2 ← closure_rows.rd32 tail 4#usize
+    let blobs ← lift (UScalar.cast .Usize i2)
+    let i3 := Slice.len tail
+    let i4 ← i3 - 8#usize
+    let i5 ← i4 / closure_rows.MODULE_ROW
+    if modules > i5
+    then ok none
+    else
+      let i6 ← closure_rows.MODULE_ROW * modules
+      let rows_end ← 8#usize + i6
+      let i7 := Slice.len tail
+      let i8 ← i7 - rows_end
+      if blobs > i8
+      then ok none
+      else let i9 ← rows_end + blobs
+           ok (some i9)
+
+/-- [beamc_core::closure_rows::table_rows]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.table_rows
+  (tail : Slice Std.U8) (local_funs : Bool) :
+  Result (Option (Std.Usize × Std.Usize))
+  := do
+  let o ← closure_rows.table_start tail
+  match o with
+  | none => ok none
+  | some start =>
+    if local_funs
+    then
+      let i ← start % 8#usize
+      let i1 ← 8#usize - i
+      let i2 ← i1 % 8#usize
+      let first ← start + i2
+      let i3 := Slice.len tail
+      if first > i3
+      then ok none
+      else
+        let i4 := Slice.len tail
+        let i5 ← i4 - first
+        if i5 < 8#usize
+        then ok none
+        else
+          let i6 ← first + 4#usize
+          let i7 ← closure_rows.rd32 tail i6
+          if i7 != 0#u32
+          then ok none
+          else
+            let i8 ← closure_rows.rd32 tail first
+            let rows ← lift (UScalar.cast .Usize i8)
+            if rows = 0#usize
+            then ok none
+            else
+              let i9 := Slice.len tail
+              let i10 ← i9 - first
+              let i11 ← i10 - 8#usize
+              let i12 ← i11 / closure_rows.ROW
+              if rows > i12
+              then ok none
+              else
+                let i13 := Slice.len tail
+                let i14 ← i13 - first
+                let i15 ← i14 - 8#usize
+                let i16 ← closure_rows.ROW * rows
+                if i15 != i16
+                then ok none
+                else let i17 ← first + 8#usize
+                     ok (some (i17, rows))
+    else
+      let i := Slice.len tail
+      if i != start
+      then ok none
+      else ok (some (start, 0#usize))
+
+/-- [beamc_core::closure_rows::check_local_funs]: loop body 0:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_local_funs_loop0.body
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize) (ok1 : Bool)
+  (prev : Std.U32) (g : Std.Usize) :
+  Result (ControlFlow (Bool × Std.U32 × Std.Usize) Bool)
+  := do
+  if g < n
+  then
+    let cf ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        BeamcCore.Verify.encode.CompiledFunc) v g
+    let (ok2, prev1) ←
+      if cf.xentry != 0#u32
+      then ok (ok1 && (prev < cf.xentry), cf.xentry)
+      else ok (ok1, prev)
+    let g1 ← g + 1#usize
+    ok (cont (ok2, prev1, g1))
+  else ok (done ok1)
+
+/-- [beamc_core::closure_rows::check_local_funs]: loop 0:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_local_funs_loop0
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize) (ok1 : Bool)
+  (prev : Std.U32) (g : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, prev1, g1) => closure_rows.check_local_funs_loop0.body v n ok2
+      prev1 g1)
+    (ok1, prev, g)
+
+/-- [beamc_core::closure_rows::check_local_funs]: loop body 2:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_local_funs_loop1_loop0.body
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize) (x : Std.U32)
+  (g : Std.Usize) (seek : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Std.Usize)
+  := do
+  if seek
+  then
+    if g < n
+    then
+      let cf ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          BeamcCore.Verify.encode.CompiledFunc) v g
+      if cf.xentry < x
+      then let g1 ← g + 1#usize
+           ok (cont (g1, seek))
+      else ok (cont (g, false))
+    else ok (cont (g, false))
+  else ok (done g)
+
+/-- [beamc_core::closure_rows::check_local_funs]: loop 2:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_local_funs_loop1_loop0
+  (v : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (n : Std.Usize) (g : Std.Usize)
+  (x : Std.U32) (seek : Bool) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (g1, seek1) => closure_rows.check_local_funs_loop1_loop0.body v n x g1
+      seek1)
+    (g, seek)
+
+/-- [beamc_core::closure_rows::check_local_funs]: loop body 1:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_local_funs_loop1.body
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (tail : Slice Std.U8)
+  (certified : Bool) (n : Std.Usize) (counts : alloc.vec.Vec Std.U32)
+  (first : Std.Usize) (rows : Std.Usize) (ok1 : Bool)
+  (row_free : alloc.vec.Vec Std.U32) (last : Std.U32) (g : Std.Usize)
+  (r : Std.Usize) :
+  Result (ControlFlow (Bool × (alloc.vec.Vec Std.U32) × Std.U32 × Std.Usize
+    × Std.Usize) (Bool × (alloc.vec.Vec Std.U32)))
+  := do
+  if r < rows
+  then
+    let i ← closure_rows.ROW * r
+    let «at» ← first + i
+    let x ← closure_rows.rd32 tail «at»
+    let i1 ← «at» + 4#usize
+    let free ← closure_rows.rd32 tail i1
+    let g1 ← closure_rows.check_local_funs_loop1_loop0 v1 n g x true
+    let (ok2, row_free1) ←
+      if g1 < n
+      then
+        do
+        let cf ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            BeamcCore.Verify.encode.CompiledFunc) v1 g1
+        if (cf.xentry = x) && (free != closure_rows.NO_COUNT)
+        then
+          let f ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              BeamcCore.Mach.mach.PhysMachFunction) v g1
+          let i2 ← «at» + 8#usize
+          let i3 ← closure_rows.rd32 tail i2
+          let i4 ← «at» + 12#usize
+          let i5 ← closure_rows.rd32 tail i4
+          let i6 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+              counts g1
+          let (_, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              Std.U32) row_free g1
+          let row_free2 := index_mut_back free
+          ok ((ok1 && (last < x)) && (((((i3 = f.mod_atom) && (i5 =
+            f.fun_atom)) && (free <= f.nparams)) && ((i6 =
+            closure_rows.NO_COUNT) || (i6 = free))) && ((¬ certified) || (i6
+            != closure_rows.NO_COUNT))), row_free2)
+        else ok (false, row_free)
+      else ok (false, row_free)
+    let r1 ← r + 1#usize
+    ok (cont (ok2, row_free1, x, g1, r1))
+  else ok (done (ok1, row_free))
+
+/-- [beamc_core::closure_rows::check_local_funs]: loop 1:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_local_funs_loop1
+  (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction)
+  (v1 : alloc.vec.Vec BeamcCore.Verify.encode.CompiledFunc) (tail : Slice Std.U8)
+  (certified : Bool) (n : Std.Usize) (counts : alloc.vec.Vec Std.U32)
+  (first : Std.Usize) (rows : Std.Usize) (ok1 : Bool)
+  (row_free : alloc.vec.Vec Std.U32) (last : Std.U32) (g : Std.Usize)
+  (r : Std.Usize) :
+  Result (Bool × (alloc.vec.Vec Std.U32))
+  := do
+  loop
+    (fun (ok2, row_free1, last1, g1, r1) =>
+      closure_rows.check_local_funs_loop1.body v v1 tail certified n counts
+      first rows ok2 row_free1 last1 g1 r1)
+    (ok1, row_free, last, g, r)
+
+/-- [beamc_core::closure_rows::check_local_funs]: loop body 3:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop_body]
+def closure_rows.check_local_funs_loop2.body
+  (certified : Bool) (n : Std.Usize) (counts : alloc.vec.Vec Std.U32)
+  (row_free : alloc.vec.Vec Std.U32) (ok1 : Bool) (g : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if g < n
+  then
+    let i ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        counts g
+    let i1 ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        row_free g
+    let g1 ← g + 1#usize
+    ok (cont (ok1 && (((i = closure_rows.NO_COUNT) || (i1 = i)) && ((¬
+      certified) || (i = closure_rows.NO_COUNT))), g1))
+  else ok (done ok1)
+
+/-- [beamc_core::closure_rows::check_local_funs]: loop 3:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+@[rust_loop]
+def closure_rows.check_local_funs_loop2
+  (certified : Bool) (n : Std.Usize) (counts : alloc.vec.Vec Std.U32)
+  (ok1 : Bool) (row_free : alloc.vec.Vec Std.U32) (g : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, g1) => closure_rows.check_local_funs_loop2.body certified n
+      counts row_free ok2 g1)
+    (ok1, g)
+
+/-- [beamc_core::closure_rows::check_local_funs]:
+    Source: 'crates/beamc-core/src/closure_rows.rs' -/
+def closure_rows.check_local_funs
+  (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram)
+  (tail : Slice Std.U8) (local_funs : Bool) (certified : Bool) :
+  Result Bool
+  := do
+  let n := alloc.vec.Vec.len prog.functions
+  let i := alloc.vec.Vec.len out.funcs
+  if i != n
+  then ok false
+  else
+    let o ← closure_rows.make_fun_counts prog out.target
+    match o with
+    | none => ok false
+    | some counts =>
+      let o1 ← closure_rows.table_rows tail local_funs
+      match o1 with
+      | none => ok false
+      | some p =>
+        let (first, rows) := p
+        let ok1 ←
+          closure_rows.check_local_funs_loop0 out.funcs n true 0#u32 0#usize
+        let row_free ←
+          alloc.vec.from_elem_global core.clone.CloneU32 closure_rows.NO_COUNT
+            n
+        let (ok2, row_free1) ←
+          closure_rows.check_local_funs_loop1 prog.functions out.funcs tail
+            certified n counts first rows ok1 row_free 0#u32 0#usize 0#usize
+        closure_rows.check_local_funs_loop2 certified n counts ok2 row_free1
+          0#usize
+
 /-- [beamc_core::{impl core::cmp::PartialEq<beamc_core::BeamcCore.Opt.Target> for beamc_core::BeamcCore.Opt.Target}::eq]:
     Source: 'crates/beamc-core/src/lib.rs'
     Visibility: public -/
@@ -285,6 +1013,20 @@ def same_strings (a : Slice String) (b : Slice String) : Result Bool := do
   let b1 ← extends_strings a b
   ok ((i = i1) && b1)
 
+/-- [beamc_core::reflection_agrees]:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+def reflection_agrees
+  (mach_prog : BeamcCore.Mach.mach.PhysMachProgram) (out : BeamcCore.Verify.encode.CompiledProgram)
+  (atoms : Slice String) (tail : Slice Std.U8) (local_funs : Bool)
+  (certified : Bool) :
+  Result Bool
+  := do
+  let s := alloc.vec.Vec.deref out.reflection_atoms
+  let b ← extends_strings atoms s
+  let b1 ←
+    closure_rows.check_local_funs mach_prog out tail local_funs certified
+  ok (b && b1)
+
 /-- [beamc_core::finish_checked]:
     Source: 'crates/beamc-core/src/lib.rs' -/
 def finish_checked
@@ -330,8 +1072,16 @@ def finish_checked
           | core.ops.control_flow.ControlFlow.Continue val2 =>
             let (atoms, tail, local_funs) := val2
             let s := alloc.vec.Vec.deref atoms
-            let s1 := alloc.vec.Vec.deref out.reflection_atoms
-            let b1 ← extends_strings s s1
+            let s1 := alloc.vec.Vec.deref tail
+            let b1 ←
+              reflection_agrees mach_prog
+                {
+                  out
+                    with
+                    reds_sites := sites,
+                    step_addrs := steps,
+                    safepoint_rets := rets
+                } s s1 local_funs certified
             if b1
             then
               let i := alloc.vec.Vec.len out.rodata
@@ -399,7 +1149,7 @@ def finish_checked
             else
               let s2 ←
                 alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
-                  "reflection atoms do not extend the program\'s")
+                  "reflection atoms or local fun table differ from the program\'s")
               let ce ← CompileError.new (toStr "module reflection") s2
               ok (core.result.Result.Err ce, ends2)
           | core.ops.control_flow.ControlFlow.Break residual =>
@@ -434,8 +1184,16 @@ def finish_checked
           | core.ops.control_flow.ControlFlow.Continue val2 =>
             let (atoms, tail, local_funs) := val2
             let s := alloc.vec.Vec.deref atoms
-            let s1 := alloc.vec.Vec.deref out.reflection_atoms
-            let b1 ← extends_strings s s1
+            let s1 := alloc.vec.Vec.deref tail
+            let b1 ←
+              reflection_agrees mach_prog
+                {
+                  out
+                    with
+                    reds_sites := sites,
+                    step_addrs := steps,
+                    safepoint_rets := rets
+                } s s1 local_funs certified
             if b1
             then
               let i := alloc.vec.Vec.len out.rodata
@@ -503,7 +1261,7 @@ def finish_checked
             else
               let s2 ←
                 alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
-                  "reflection atoms do not extend the program\'s")
+                  "reflection atoms or local fun table differ from the program\'s")
               let ce ← CompileError.new (toStr "module reflection") s2
               ok (core.result.Result.Err ce, ends2)
           | core.ops.control_flow.ControlFlow.Break residual =>
