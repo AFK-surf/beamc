@@ -134,9 +134,15 @@ theorem straight_len_bytes {prog out prims w fi s pc e len w2}
       encode.verify.check_bytes prog out prims w0 fi pc e = ok (.Ok len, w2) := by
   unfold encode.verify.x86_straight_len at h
   simp only [Bool.false_eq_true, ↓reduceIte] at h
-  repeat (first
-    | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
-    | (refine ⟨_, ?_, h⟩; rfl))
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨_, imb⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
+  first
+    | exact ⟨_, rfl, h⟩
+    | (obtain ⟨a, _, h⟩ := (bind_eq_ok _ _ _).mp h
+       exact ⟨_, rfl, h⟩)
 
 /-! ## `beamc_xret` along the walk -/
 
@@ -416,7 +422,6 @@ theorem x86_entry_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     · obtain ⟨_, _, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
       have := Result.ok_injective hf1; simp only [Prod.mk.injEq] at this; exact this.1.symm
     · have := Result.ok_injective hf1; simp only [Prod.mk.injEq] at this; exact this.1.symm
-  subst hf1'
   by_cases hcn : cf.cabi_symbol = none
   · simp only [hcn] at h
     change (if (cf.xentry != 0#u32) = true then _ else _) = _ at h
@@ -435,7 +440,7 @@ theorem x86_entry_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     simp only [Prod.mk.injEq] at hfin
     obtain ⟨-, rfl, -⟩ := hfin
     cases u
-    exact ⟨_, _, hex, fun q hq => check_entry_bytes_marks hl htext hceb q
+    exact ⟨_, _, (by rw [← hf1']; exact hex), fun q hq => check_entry_bytes_marks hl htext hceb q
       (by simpa [alloc.vec.Vec.deref] using hq)⟩
   · obtain ⟨nm, hnm⟩ := Option.ne_none_iff_exists'.mp hcn
     simp only [hnm] at h
@@ -474,7 +479,7 @@ theorem x86_entry_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     obtain ⟨-, rfl, -⟩ := hfin
     have hl1 : w1.cov.val.length = out.text.val.length := by
       rw [(kc_check_entry_bytes hc0).1]; exact hl
-    exact ⟨_, _, hex, fun q hq => check_entry_bytes_marks hl1 htext hceb q
+    exact ⟨_, _, (by rw [← hf1']; exact hex), fun q hq => check_entry_bytes_marks hl1 htext hceb q
       (by simpa [alloc.vec.Vec.deref] using hq)⟩
 
 /-- **`check_x86_entries`' loop, with its walks**: accepting, function `j`'s `x86_entry` ran on a
@@ -523,20 +528,18 @@ theorem cxe_loop_ck (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
       simp only [Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, rfl⟩ := e
       have hk1 := kc_x86_entry hr
+      have hloop : encode.verify.check_x86_entries_loop prog.atom_table prog.functions
+          prog.exports prog.literals prog.on_load prog.records out prims w1 hi exp en1 si1 true
+          s s1 fi1 = ok (w', en', true, s', s1') := by
+        unfold encode.verify.check_x86_entries_loop; exact h
       rcases Nat.lt_or_ge fi.val j.val with hj | hj
       · obtain ⟨w0, en0, si0, w2, si2, en2, hx, hk0, hk2⟩ := ih w1 en1 si1 s s1 fi1
-          (by simp at vfi1; omega) (by unfold encode.verify.check_x86_entries_loop; exact h) j
-          (by simp at vfi1; omega) h2
+          (by simp at vfi1; omega) hloop j (by simp at vfi1; omega) h2
         exact ⟨w0, en0, si0, w2, si2, en2, hx, hk0.trans hk1, hk2⟩
-      · have : j = fi := UScalar.eq_of_val_eq (by omega)
-        subst this
+      · have hjf : j = fi := UScalar.eq_of_val_eq (by omega)
+        rw [hjf]
         cases u
-        refine ⟨_, _, _, _, _, _, hr, CK.refl _, ?_⟩
-        have hloop : encode.verify.check_x86_entries_loop prog.atom_table prog.functions
-            prog.exports prog.literals prog.on_load prog.records out prims w1 hi exp en1 si1 true
-            s s1 fi1 = ok (w', en', true, s', s1') := by
-          unfold encode.verify.check_x86_entries_loop; exact h
-        exact kc_check_x86_entries_loop hloop
+        exact ⟨_, _, _, _, _, _, hr, CK.refl _, kc_check_x86_entries_loop hloop⟩
 
 /-- **`check_x86_entries`, with its walks**. -/
 theorem check_x86_entries_ck {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
