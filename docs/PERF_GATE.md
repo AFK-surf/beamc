@@ -7,7 +7,9 @@ changed by a gate run). Tools: `tools/perf-gate/`.
 - `bench-run-locked.sh`: exclusive lock + quiet-CPU wait, pins the command to 8 physical cores
   (`PIN_CPUS=auto:8`).
 - `netbench-stage2-drive.py`: runs one cell's A (base) / B (change) / Go rows in ABBA blocks and
-  writes the judge's `status.json` (v2.2 sampling).
+  writes the judge's `status.json` (v2.2 calibrated sampling, superseded for sub-second cells below).
+- `netbench-paired-drive.py` / `netbench-paired-judge.py`: the v2.2 paired design for cells whose
+  single run is shorter than 1 s.
 
 ## v2.1 (2026-12-09)
 
@@ -24,29 +26,65 @@ changed by a gate run). Tools: `tools/perf-gate/`.
   (`B_p99 <= 0.5 x Go_p99` -> `<= +5%` and `<= +1.0 ms`, else `<= +3%`); guardrail cells
   `B >= 1.00 x Go` and `B >= 0.98 x A`.
 
-## v2.2 (2026-12-13): sampling for sub-second cells
+## v2.2 (2026-12-13): cells whose single run is shorter than 1 s
 
-Thresholds unchanged; the fixture unchanged. What changes is how a judged row is sampled:
+Only these cells change; every other cell is judged as in v2.1. The fixture is unchanged. **The P99
+rule is tightened**: v2.1 judged the point estimate against the line; v2.2 requires the upper bound
+of a two-sided 95% percentile bootstrap interval to be within it (non-inferiority: the change has to
+show it is not slower).
 
-1. For a cell whose single run is shorter than 1 s, a row is the **mean of K consecutive runs** of
-   one binary (rate and every P99 averaged, as v2.1's judge averages runs; RSS and outside-core CPU
-   peak as maxima). The individual runs are kept in the status files (`rows[].runs`).
-2. **K is calibrated on A against A alone first**, in the same session: blocks of A rows only, for
-   K = 8, 16, 32, 64, 128 in turn; the first K for which the A-A throughput jitter **and** the A-A
-   fast-P99 jitter are both within the current cap (6% in the `normal` regime) with at least 2 clean
-   blocks is fixed. A K that fails is not run again; the next K is tried. If 128 fails, the driver
-   stops without running B: the cell cannot be judged on that host, and the lead decides.
-3. Each block starts with **one uncounted warm-up run of every binary it uses** (A, B, Go,
-   symmetric), then rows in ABBA order (A B G B A / B A G A B, alternating by kept blocks).
-4. A block counts only if the hygiene limits hold for every run in it; discarded blocks are kept in
-   the status files, not counted.
-5. **Calibration and judging run back to back in one locked session on one core set**: the cores
-   are chosen once when the session starts and recorded in every status file.
-6. Every run's SUT sha256 must be the binary its row stands for, A and B must differ, the harness
-   must not change within the session, and any run with errors ends the session.
-7. **The first complete session after the method is final (the head the reviewer approved) is the
-   result.** A threshold missed is a fail: no rerun, no choosing among sessions. A session may be
-   rerun only if it ends with fewer than 2 clean blocks.
+1. **Design**, one locked session on one core set (`bench-run-locked.sh PIN_CPUS=auto:8`):
+   **N = 1,000 A/B pairs = 500 quads fixed in advance**, quads alternating A B B A / B A A B (a pair
+   is the adjacent A and B), one Go run after every 5th quad (odd, so the run after a Go alternates
+   between A and B), the SUT copied before every beamc run, one uncounted warm-up run each of A, B
+   and Go first. No early stop, no extra runs.
+2. **Statistic**: B/A − 1 = mean of all B runs / mean of all A runs − 1, for fast P99 and rate (the
+   v2.1 quantities). Intervals: **two-sided 95% percentile bootstrap resampling whole quads** (A and B
+   together), 10,000 resamples, seed fixed in `netbench-paired-judge.py` (bit-for-bit reproducible).
+3. **A/A reference, judged first**: the first A of each quad against the second A, same statistic
+   and resampling; if its 95% interval excludes 0 the measurement is invalid: no verdict, to the lead.
+   The judge computes and prints it before anything about B.
+4. **Fast P99 (non-inferiority)**: the tier is chosen on point estimates as in v2.1 (far tier when
+   B's mean P99 ≤ 0.5 × Go's); far tier: upper bound of B/A − 1 ≤ +5% and of B − A ≤ +1.0 ms; near
+   tier: upper bound ≤ +3%. An interval crossing the line is a FAIL, not "cannot judge".
+5. **Throughput guardrail and RSS on point estimates**, as v2.1: B/A ≥ 0.98, B/Go ≥ 1.00, B's peak
+   RSS < 100.0 decimal MB.
+6. **Hygiene**: 8 distinct physical cores; every run's SUT sha256 is the binary it stands for, A ≠ B,
+   the harness does not change, errors are 0. A quad (with its Go run) with any run over 20%
+   outside-core CPU is discarded whole and run again, at most 50 per session (more: no verdict); no
+   outlier trimming. A run with no result or errors keeps its stdout / stderr and is retried in place
+   once; failures are counted per binary, rescued ones included, and listed in the result; a second
+   failure of one run, or more than 5 failures of any binary, ends the session with no verdict; B
+   failing 3 or more times more often than A gives no verdict (a retried run replaces the failed
+   one in the mean), to the lead. The judge holds the design constants and refuses a status file
+   whose design differs.
+7. Every run is appended to `runs.jsonl` as it ends. **A session that does not finish has no
+   verdict**; its logs go to the lead, who decides whether it is run again.
+8. **The first complete session after the method is final (the head the reviewer approved) is the
+   result**; a missed line is a fail.
+
+### Superseded: calibrated K-run rows (head 14fc0d80)
+
+The first v2.2 method (`netbench-stage2-drive.py` as of 14fc0d80: a row = mean of K runs, K
+calibrated on A alone until A-A throughput and fast-P99 jitter were both ≤ 6%) was approved and run
+once as the formal session for #1399. Its content, by sha256:
+
+| file at 14fc0d80 | sha256 |
+|---|---|
+| `tools/perf-gate/netbench-stage2-drive.py` | `1a5f3276630ba0d0d3738cf5d9be9fc4c3e95770d9532994b627e5f0816dc656` |
+| `tools/perf-gate/netbench-ab-judge.py` | `d44cbea98572f308da76fcce95f27dc374c24fdf0aec52ff034de1d50367dd50` |
+| `tools/perf-gate/bench-run-locked.sh` | `f40c124c1a361dc96fba93e076cdb2f3c553d547324522da108b2f5862dad92a` |
+
+That session (exclusive Colab G4, cores 0–7) **failed calibration and ran no B**: A-A throughput /
+fast-P99 jitter K = 8: 3.82% / 22.66%, K = 16: 2.02% / 12.97%, K = 32: 1.01% / 17.49%; during K = 64
+one fixture run returned no result and the driver stopped (exit 1). Throughput converged with K,
+fast P99 did not: the K = 32 row means range 4,653–5,467 µs with no single run dominating (row
+standard deviation ≈ 3.8% against ≈ 2.5% expected from sampling alone), i.e. slow drift between
+rows, and a 15-row range under 6% asks for a row standard deviation ≤ 1.7%, stricter than the
+judged quantity needs. The lead ruled the range of A rows a wrong proxy for these cells and replaced
+it with the paired design above, which bounds the decision quantity itself.
+
+### Earlier results kept
 
 ### Why
 

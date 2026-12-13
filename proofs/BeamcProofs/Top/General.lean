@@ -25,6 +25,7 @@ changed first (marked **SHAPE**): `encodedOps` (per op, the encoder emits fused 
 composes; it is false or unprovable as stated until the definition changes.
 -/
 import BeamcProofs.Top
+import BeamcProofs.Top.OrchAtoms
 
 namespace BeamcProofs.Top.General
 
@@ -610,6 +611,15 @@ theorem certOpt_all : Stmt.certOpt := by
   intros
   apply certOpt_general <;> assumption
 end
+
+/-- **`IMAGE-ATOMS`** for every certified run: `finish_checked` returned `out` (`Finished`), whose
+atom table is the lifted program's (`Orch.compiled_atoms`: `check_atoms_sound` through
+`verify_encoded_layout`, then `CompileSpec.atoms`), and the image reads it unchanged
+(`Image.ofProgram`). -/
+theorem imageAtoms_all : Stmt.imageAtoms := by
+  intro prod raw target witness st img run
+  obtain ⟨eR, extra, e1, hs, -, out, hfin, rfl⟩ := run
+  exact Orch.compiled_atoms prod.ends eR e1 hs out hfin
 
 /-! ## The master theorems, from `GeneralObligations` -/
 
