@@ -120,7 +120,7 @@ for kind, v in rows:
             st, ev = 'none', f'only {partial[v]}: {base}; general hop machSim_run (feat/p1-machsim-narrow) modulo named premises'
         else:
             st = 'proved' if machsim == 'proved' else 'premise'
-            ev = f'{base}; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp, F0-STACKTRACE; stage row machSim_all {machsim}'
+            ev = f'{base}; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all {machsim}'
     else:
         st, ev = 'none', 'no F0 row (RowCert / TailRowCert)'
     out.append(f'{name}\tselection\t{st}\t{ev}')

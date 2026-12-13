@@ -18,8 +18,10 @@
 
 Premises: `HopOk` (`Sim/F0/HopRows.lean`), the boot facts of `entry_body` (the arguments in the
 argument registers, an empty mailbox, equal worlds: the top theorem's premises, `MachRel`'s
-header), the source's safety from its entry (`SafeFrom`, a premise of `BackendSim.simulates`),
-and, temporarily, `ExitStacktraceErased`. Row 22 also needs a trace for `raise`
+header), the source's safety from its entry (`SafeFrom`, a premise of `BackendSim.simulates`).
+Exits are matched up to their stack traces (`EndsUpTo`, `TemplateSim.ends`, `SCOPE-STACKTRACE`): the hop's source ends are `EndsUpTo`
+of the resumed lowered program's, so `f0_simulates` gives a simulation whose ends are up to stack
+traces, stripped at the top (`NativeSimulation.stripUpTo`). Row 22 also needs a trace for `raise`
 (`TraceReprTotal`, `R-RT-Raise`) and `FrameEnter` post-states to exist (`FrameEnterTotal`, proved
 for both targets: `frameEnterTotal_x86`, `frameEnterTotal_a64`).
 -/
@@ -46,7 +48,6 @@ variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootS
 /-- **Every boundary finishes.** -/
 theorem boundary_flight {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
       (ctxWord abi se .excTrace) se.proc.excTrace st)
@@ -102,17 +103,16 @@ theorem boundary_flight {tails : Prop}
     · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
       obtain ⟨cls, hc, rfl⟩ := lowered_raise lowered
       obtain rfl : cls0 = cls := Option.some.inj (hc0.symm.trans hc)
-      exact flight_raise ok.toHopCore erased hHalt hTrace at_ row rok
+      exact flight_raise ok.toHopCore hHalt hTrace at_ row rok
     · obtain ⟨blk, row, lowered⟩ := wf.term_row tat
       rw [lowered_tail lowered] at row
-      exact flight_tail ok.toHopCore erased hHalt at_ row rok f0 builtin
+      exact flight_tail ok.toHopCore hHalt at_ row rok f0 builtin
     · exact flight_tailDirect ok.toHopCore hHalt hEnter at_ hfc'
         (tailSrc_of wf (ok.certWf callee fc' hfc').2 (ok.linked htails) tat hl boxed) rok
 
 /-- **The entry template finishes**, from the boot state to the first row's boundary. -/
 theorem init_flight {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
       (ctxWord abi se .excTrace) se.proc.excTrace st)
@@ -146,7 +146,7 @@ theorem init_flight {tails : Prop}
       obtain ⟨sb, run, rel⟩ := entry_body (tbl := tbl) (runtime := runtime) ok.archOk ok.abiOk ok.hv
         ok.pok ok.fits pre hfcU bokU process args boot.count boot.argsRepr boot.typed boot.world
         boot.mailbox enter
-      obtain ⟨b, h⟩ := boundary_flight ok erased hHalt hTrace hEnter (s := sb) (t := t0)
+      obtain ⟨b, h⟩ := boundary_flight ok hHalt hTrace hEnter (s := sb) (t := t0)
         (bootSp := s0.m.regs arch.spReg) ⟨rel, rfl, safe⟩
       exact MFlight.ofRun (fun h => (h rfl).elim) run rfl h
     rcases bokU.frame with ⟨h0, -, -⟩ | ⟨hf, ⟨fr, hfr, hfe⟩, -, -⟩
@@ -190,7 +190,7 @@ theorem init_flight {tails : Prop}
 /-- **The hop's template simulation**, for any choice of permitted stops. -/
 theorem f0Template {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi) (bootSp : BitVec 64) (runtime : Runtime W)
+    (bootSp : BitVec 64) (runtime : Runtime W)
     (stop : MachEv.State W → Prop)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
@@ -212,13 +212,13 @@ theorem f0Template {tails : Prop}
         (stop := stop) (inv := fun u => MachEv.Guard arch abi prog
           (abiTable (W := W) arch thunkOf unpack exportOf) u ∧ WKAt arch abi prog u ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) u)) :=
-  templateSim_of_flight (fun hr => let ⟨b, h⟩ := boundary_flight ok erased hHalt hTrace hEnter hr;
+  templateSim_of_flight (fun hr => let ⟨b, h⟩ := boundary_flight ok hHalt hTrace hEnter hr;
     ⟨(4, b), h⟩)
 
 /-- The hop, for any choice of permitted stops. -/
 noncomputable def f0Sim {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi) (bootSp : BitVec 64) (runtime : Runtime W)
+    (bootSp : BitVec 64) (runtime : Runtime W)
     (stop : MachEv.State W → Prop)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hTrace : ∀ se : MachEv.State W, stop se ∨ ∃ st, abi.traceRepr (heapView arch prog se)
@@ -231,8 +231,8 @@ noncomputable def f0Sim {tails : Prop}
       (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
       (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
       (stepEdge (resumeStep (FullSsa.step runtime code)))
-      (stepEnds (resumeStep (FullSsa.step runtime code))) :=
-  (f0Template ok erased bootSp runtime stop hHalt hTrace hEnter).sim
+      (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))) :=
+  (f0Template ok bootSp runtime stop hHalt hTrace hEnter).sim
 
 /-- A nonzero `FrameEnter` of a function's own frame has a post-state (the save slots are
 distinct words of the frame). Proved for `Arch.x86` and `Arch.a64` under `Prog.FrameFits`
@@ -258,7 +258,6 @@ simulation of `MachEv` into the resumed lowered program, related at the boot sta
 initial source state with nothing owed, whose related states satisfy the call-site guard. -/
 theorem f0_hopT {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -269,21 +268,20 @@ theorem f0_hopT {tails : Prop}
         (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
         (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
         (stepEdge (resumeStep (FullSsa.step runtime code)))
-        (stepEnds (resumeStep (FullSsa.step runtime code))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m := by
-  refine ⟨f0Sim ok erased (s0.m.regs arch.spReg) runtime (fun _ => True) (fun _ _ => trivial)
+  refine ⟨f0Sim ok (s0.m.regs arch.spReg) runtime (fun _ => True) (fun _ _ => trivial)
     (fun _ => .inl trivial) (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf), ?_,
     fun related => (flight_inv related).1⟩
-  exact init_flight ok erased (fun _ _ => trivial) (fun _ => .inl trivial)
+  exact init_flight ok (fun _ _ => trivial) (fun _ => .inl trivial)
     (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf) init hfc boot safe
 
 /-- **`f0_hopT` with `WKAt`**: the same hop, whose related states also satisfy `WKAt` (what the next
 edge writes may be written when the state is separated; `w` of `MachEv.reach_mem`). -/
 theorem f0_hopT_wk {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -294,21 +292,20 @@ theorem f0_hopT_wk {tails : Prop}
         (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
         (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
         (stepEdge (resumeStep (FullSsa.step runtime code)))
-        (stepEnds (resumeStep (FullSsa.step runtime code))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m := by
-  refine ⟨f0Sim ok erased (s0.m.regs arch.spReg) runtime (fun _ => True) (fun _ _ => trivial)
+  refine ⟨f0Sim ok (s0.m.regs arch.spReg) runtime (fun _ => True) (fun _ _ => trivial)
     (fun _ => .inl trivial) (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf), ?_,
     fun related => ⟨(flight_inv related).1, (flight_inv related).2.1, (flight_inv related).2.2⟩⟩
-  exact init_flight ok erased (fun _ _ => trivial) (fun _ => .inl trivial)
+  exact init_flight ok (fun _ _ => trivial) (fun _ => .inl trivial)
     (fun _ fr hf hfr => by rw [hfr]; exact enters _ _ hf) init hfc boot safe
 
 /-- `f0_hopT` for `HopOk` (no tail rows). -/
 theorem f0_hop (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -319,18 +316,17 @@ theorem f0_hop (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
         (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
         (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
         (stepEdge (resumeStep (FullSsa.step runtime code)))
-        (stepEnds (resumeStep (FullSsa.step runtime code))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
-  f0_hopT ok.toT erased enters init hfc boot safe
+  f0_hopT ok.toT enters init hfc boot safe
 
 /-- **F0 row 21, composed** (`BackendSim.simulates`' shape): with any first hop into `MachEv`
 whose guard is the call-site guard, related at the native boot state and `s0`, a ranked
 simulation of the native edges into the resumed lowered program related at the entries. -/
 theorem f0_simulates {T : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
     (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi)
     (enters : FrameEnterTotal arch prog)
     (outer : RankedSimulationRel edge ends
       (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
@@ -343,9 +339,9 @@ theorem f0_simulates {T : Type} {edge : T → Trace → T → Prop} {ends : T �
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ sim : RankedSimulationRel edge ends (stepEdge (resumeStep (FullSsa.step runtime code)))
-        (stepEnds (resumeStep (FullSsa.step runtime code))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
       sim.related t₀ (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] := by
-  obtain ⟨hop, start, guard⟩ := f0_hop ok erased enters init hfc boot safe
+  obtain ⟨hop, start, guard⟩ := f0_hop ok enters init hfc boot safe
   exact composeAt outer hop guard startOuter start
 
 /-! ## Row 22: progress -/
@@ -366,7 +362,7 @@ step, end, or are at a permitted middle terminal: a dead end (`progress_of_hops`
 does not occur. -/
 theorem f0_hop_liveT {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
+    (traces : TraceReprTotal abi)
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -377,7 +373,7 @@ theorem f0_hop_liveT {tails : Prop}
         (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
         (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
         (stepEdge (resumeStep (FullSsa.step runtime code)))
-        (stepEnds (resumeStep (FullSsa.step runtime code))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       (∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m) ∧
@@ -398,17 +394,17 @@ theorem f0_hop_liveT {tails : Prop}
       fr.val = prog.frameSize u.func →
       ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m' :=
     fun u fr hf hfr => by rw [hfr]; exact enters _ _ hf
-  refine ⟨f0Sim ok erased (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter, ?_,
+  refine ⟨f0Sim ok (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter, ?_,
     fun related => (flight_inv related).1, fun related noStep noEnd noStop =>
       TemplateSim.deadEnd
-        (f0Template ok erased (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter)
+        (f0Template ok (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter)
         stop (fun r nS nE nP => flight_stuckLocal r nS nE nP) related noStep noEnd noStop⟩
-  exact init_flight ok erased hHalt hTrace hEnter init hfc boot safe
+  exact init_flight ok hHalt hTrace hEnter init hfc boot safe
 
 /-- **`f0_hop_liveT` with `WKAt` and `ChainHereF`** on the related states. -/
 theorem f0_hop_live_wkT {tails : Prop}
     (ok : HopOkT tails W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
+    (traces : TraceReprTotal abi)
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -419,7 +415,7 @@ theorem f0_hop_live_wkT {tails : Prop}
         (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
         (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
         (stepEdge (resumeStep (FullSsa.step runtime code)))
-        (stepEnds (resumeStep (FullSsa.step runtime code))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       (∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
@@ -445,19 +441,19 @@ theorem f0_hop_live_wkT {tails : Prop}
       fr.val = prog.frameSize u.func →
       ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m' :=
     fun u fr hf hfr => by rw [hfr]; exact enters _ _ hf
-  refine ⟨f0Sim ok erased (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter, ?_,
+  refine ⟨f0Sim ok (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter, ?_,
     fun related => ⟨(flight_inv related).1, (flight_inv related).2.1, (flight_inv related).2.2⟩,
     fun related => related,
     fun related noStep noEnd noStop =>
       TemplateSim.deadEnd
-        (f0Template ok erased (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter)
+        (f0Template ok (s0.m.regs arch.spReg) runtime stop hHalt hTrace hEnter)
         stop (fun r nS nE nP => flight_stuckLocal r nS nE nP) related noStep noEnd noStop⟩
-  exact init_flight ok erased hHalt hTrace hEnter init hfc boot safe
+  exact init_flight ok hHalt hTrace hEnter init hfc boot safe
 
 
 /-- `f0_hop_liveT` for `HopOk` (no tail rows). -/
 theorem f0_hop_live (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
+    (traces : TraceReprTotal abi)
     (enters : FrameEnterTotal arch prog)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
@@ -468,7 +464,7 @@ theorem f0_hop_live (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
         (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
         (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
         (stepEdge (resumeStep (FullSsa.step runtime code)))
-        (stepEnds (resumeStep (FullSsa.step runtime code))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       (∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m) ∧
@@ -480,7 +476,7 @@ theorem f0_hop_live (ok : HopOk W arch abi prog cert p code thunkOf unpack expor
         ¬ MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
         ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code)) s n trace s' ∧
           FullSsa.step runtime code s' = .stuck :=
-  f0_hop_liveT ok.toT erased traces enters init hfc boot safe
+  f0_hop_liveT ok.toT traces enters init hfc boot safe
 
 /-- A `fault` state (after a `Trap`: `ud2` / `brk #0`) is dead: every `MachEvStep` and every
 `Ends` constructor needs `outcome = .running` or `.returned`, and so do `Halts` and `StackExit`
@@ -513,7 +509,7 @@ The first hop's local progress is asked only of middle states with no `fault` ah
 theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
     (failStop : T → Prop)
     (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)
-    (erased : ExitStacktraceErased abi) (traces : TraceReprTotal abi)
+    (traces : TraceReprTotal abi)
     (enters : FrameEnterTotal arch prog)
     (outer : RankedSimulationRel edge ends
       (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
@@ -536,7 +532,7 @@ theorem f0_progress {T : Type} {edge : T → Trace → T → Prop} {ends : T →
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∀ trace t, EventPath edge t₀ trace t →
       (∃ events t', edge t events t') ∨ (∃ last final, ends t last final) ∨ failStop t := by
-  obtain ⟨hop, start, guard, deadEnd⟩ := f0_hop_live ok erased traces enters init hfc boot safe
+  obtain ⟨hop, start, guard, deadEnd⟩ := f0_hop_live ok traces enters init hfc boot safe
   exact progress_of_hops_avoid failStop
     (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
     (fun m => m.outcome = .fault) fault_dead outer hop guard local_ deadEnd startOuter start safe

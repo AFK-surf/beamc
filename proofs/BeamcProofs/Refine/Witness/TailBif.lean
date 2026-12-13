@@ -56,7 +56,7 @@ theorem tailBif :
   ends := by
     rintro m s owed (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) output final ⟨stop, rfl, rfl⟩
     · exact absurd stop (by decide)
-    · exact ⟨0, [], [bifEv, retEv], s, .nil s, rfl, rfl⟩
+    · exact ⟨0, [], [bifEv, retEv], s, .nil s, EndsUpTo.exact (ends := stepEnds (resumeStep low)) rfl, rfl⟩
   realize := by
     rintro m s owed (⟨rfl, rfl⟩ | ⟨rfl, rfl⟩) owes
     · exact absurd rfl owes

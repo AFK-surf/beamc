@@ -166,7 +166,6 @@ theorem machSim_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p : ss
     (built : programExt p e = some code)
     (chk : ProgChecked arch prog cert p code atoms fns thunkOf unpack)
     (xretNe : prog.xret ≠ 0)
-    (erased : ExitStacktraceErased AbiWitness.abiReal)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch AbiWitness.abiReal prog s0 fc process args)
@@ -176,11 +175,11 @@ theorem machSim_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p : ss
         (MachEvStep arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
         (MachEv.Ends arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf))
         (stepEdge (resumeStep (FullSsa.step runtime code)))
-        (stepEnds (resumeStep (FullSsa.step runtime code))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       ∀ {m s owed}, hop.related m s owed →
         MachEv.Guard arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
   machSim_narrow archOk AbiWitness.abiOk_real real xretNotEntry (checked_of_prog built chk) xretNe
-    ⟨e, built⟩ erased init hfc boot safe
+    ⟨e, built⟩ init hfc boot safe
 
 end BeamcProofs.Sim.F0.Narrow

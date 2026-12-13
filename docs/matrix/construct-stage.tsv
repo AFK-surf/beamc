@@ -4,19 +4,19 @@ SsaInstr::ConstSmall	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_i
 SsaInstr::ConstSmall	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm ConstSmall (when const_word(f, ins) is Some)
 SsaInstr::ConstSmall	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
 SsaInstr::ConstSmall	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
-SsaInstr::ConstSmall	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp, F0-STACKTRACE; stage row machSim_all missing
+SsaInstr::ConstSmall	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
 SsaInstr::ConstAtom	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 SsaInstr::ConstAtom	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
 SsaInstr::ConstAtom	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm ConstAtom (when const_word(f, ins) is Some)
 SsaInstr::ConstAtom	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
 SsaInstr::ConstAtom	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
-SsaInstr::ConstAtom	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp, F0-STACKTRACE; stage row machSim_all missing
+SsaInstr::ConstAtom	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
 SsaInstr::ConstNil	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 SsaInstr::ConstNil	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
 SsaInstr::ConstNil	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm ConstNil (when const_word(f, ins) is Some)
 SsaInstr::ConstNil	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
 SsaInstr::ConstNil	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
-SsaInstr::ConstNil	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp, F0-STACKTRACE; stage row machSim_all missing
+SsaInstr::ConstNil	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
 SsaInstr::ConstFloatBits	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 SsaInstr::ConstFloatBits	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
 SsaInstr::ConstFloatBits	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
@@ -154,7 +154,7 @@ SsaInstr::RedsCheck	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is
 SsaInstr::RedsCheck	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm RedsCheck (conditions in the arm: *cost <= 4095)
 SsaInstr::RedsCheck	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
 SsaInstr::RedsCheck	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
-SsaInstr::RedsCheck	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp, F0-STACKTRACE; stage row machSim_all missing
+SsaInstr::RedsCheck	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
 SsaInstr::HeapCheck	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 SsaInstr::HeapCheck	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
 SsaInstr::HeapCheck	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
@@ -166,7 +166,7 @@ SsaInstr::Line	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide
 SsaInstr::Line	rust	selection	yes	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr arm Line
 SsaInstr::Line	lean	ssasym	premise	SsaSym/Instr.lean:instrSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
 SsaInstr::Line	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
-SsaInstr::Line	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp, F0-STACKTRACE; stage row machSim_all missing
+SsaInstr::Line	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
 SsaInstr::ConstLiteral	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 SsaInstr::ConstLiteral	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs:instr_is_wide does not name it
 SsaInstr::ConstLiteral	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_instr default arm
@@ -202,7 +202,7 @@ SsaTerm::Jump	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators a
 SsaTerm::Jump	rust	selection	yes	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm Jump
 SsaTerm::Jump	lean	ssasym	premise	SsaSym/Term.lean:termSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
 SsaTerm::Jump	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
-SsaTerm::Jump	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp, F0-STACKTRACE; stage row machSim_all missing
+SsaTerm::Jump	lean	selection	premise	Sim/F0/HopRows.lean:RowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
 SsaTerm::Branch	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 SsaTerm::Branch	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
 SsaTerm::Branch	rust	selection	no	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term default arm
@@ -214,7 +214,7 @@ SsaTerm::TailCallDirect	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: ter
 SsaTerm::TailCallDirect	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm TailCallDirect (when classify_tail_direct returns Some (its conditions))
 SsaTerm::TailCallDirect	lean	ssasym	premise	SsaSym/Term.lean:termSym_sound; about the Lean mirror (SsaSym/Mirror.lean), bridge to extracted ssa_sym owed
 SsaTerm::TailCallDirect	lean	lower	open	CoreToFullSsa lowers it; lowHop_all missing (P-LOWSEM, one whole-program statement, no per-construct lemma)
-SsaTerm::TailCallDirect	lean	selection	premise	Sim/F0/TailDirectRow.lean:TailRowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp, F0-STACKTRACE; stage row machSim_all missing
+SsaTerm::TailCallDirect	lean	selection	premise	Sim/F0/TailDirectRow.lean:TailRowCert; machSim_run (feat/p1-machsim-narrow) modulo StrictMirror, selHeader/fnsSmall, hexp; stage row machSim_all missing
 SsaTerm::Raise	rust	lift	unchecked	no lift fragment check in the certified build or the census (headline.rs program("lift", Accept))
 SsaTerm::Raise	rust	lower_rt	yes	crates/beamc-core/src/lower_rt.rs: terminators are never wide
 SsaTerm::Raise	rust	selection	partial	crates/beamc-core/src/mach_verify/linear/matcher.rs:classify_term arm Raise (conditions in the arm: f.val_types[reason.0 as usize] == ValType::Term)

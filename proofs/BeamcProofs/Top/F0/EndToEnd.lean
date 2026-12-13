@@ -163,7 +163,6 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- CLOSED: compose.hv Sim.F0.f0_hv
     -- CLOSED: compose.functional Sim.F0.f0_functional
     -- CLOSED: compose.notNonValue Sim.F0.f0_notNonValue
-    (erased : Sim.F0.ExitStacktraceErased Sim.F0.WitnessStF0.abiS)
     (traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS)
     (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj
       Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS
@@ -214,11 +213,11 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
         { simulates := fun call process native boot point entry safe => by
             obtain ⟨sim, related⟩ := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
               (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)
-              erased firstHop (BootEntry.bootStart_of_native_at model.link bootNative) call process native boot
+              firstHop (BootEntry.bootStart_of_native_at model.link bootNative) call process native boot
               point entry safe
-            exact ⟨sim.strip, NativeSimulation.strip_related sim related⟩
+            exact ⟨NativeSimulation.stripUpTo sim, NativeSimulation.stripUpTo_related sim related⟩
           progress := f0_backend_progress (cert := Sim.F0.WitnessStF0.certS)
-            (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) erased traces rfl firstHop
+            (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue) traces rfl firstHop
             (BootEntry.bootStart_of_native_at model.link bootNative) firstLocal } })
 
 /-- The run's link registers the two builtins F0 calls (R10 witness of `linkBuiltins`). -/
