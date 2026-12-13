@@ -261,7 +261,7 @@ theorem verify_certified_nfuncs {prog : mach.PhysMachProgram} {out : encode.Comp
     apply hres
     simp only [decide_eq_true_eq, ge_iff_le]
     show (4294967271#u32).val ≤ (UScalar.cast .U32 i1).val
-    simp only [U32.ofNat_val_eq]; omega
+    first | omega | (simp; omega) | scalar_tac
   omega
 
 /-! ## Block 1 -/
