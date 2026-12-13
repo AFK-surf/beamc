@@ -90,8 +90,8 @@ def stackBase : Nat := 0x100000000
 def stackEnd : Nat := 0x100100000
 /-- `rsp` at the x-entry: the boot frame's return word is there (`call rsi`). -/
 def spAt : Nat := stackEnd - 24
-/-- `ctx.stack_limit`: `stack_lo + STACK_GUARD`, the lowest `call_xentry` allows. -/
-def limitAt : Nat := stackBase + 18544
+/-- `ctx.stack_limit`: `stack_lo + STACK_GUARD + 16` (`BootEnteredCore.limitLo`, R-RT-STACK-LIMIT). -/
+def limitAt : Nat := stackBase + 18560
 /-- The return landing in beamrt's boot trampoline, past the text. -/
 def bootRetNat : Nat := 2 ^ 40
 
@@ -213,9 +213,9 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
   have heapLimit := hl .heapLimit trivial
   rw [bootWords_stackLimit] at limit
   rw [bootWords_heapLimit] at heapLimit
-  have limitLo' : (BitVec.ofNat 64 stackBase).toNat + abiReal.stackGuard ≤
+  have limitLo' : (BitVec.ofNat 64 stackBase).toNat + abiReal.stackGuard + 16 ≤
       (BitVec.ofNat 64 limitAt).toNat := by
-    show (BitVec.ofNat 64 stackBase).toNat + 18544 ≤ (BitVec.ofNat 64 limitAt).toNat
+    show (BitVec.ofNat 64 stackBase).toNat + 18544 + 16 ≤ (BitVec.ofNat 64 limitAt).toNat
     rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat]
     unfold limitAt stackBase
     norm_num
@@ -561,7 +561,7 @@ theorem loadsImage_f0_x86 :
   ⟨Unit, modelF0, noFuns, bootRetBV, noLiterals,
     { coherent := coherent_f0 _
       interned := runtimeF0_agrees
-      booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact Nat.le_of_lt text_below_landing⟩
+      booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landing⟩
       marks := marks_f0
       loads := rfl }⟩
 

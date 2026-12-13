@@ -12,9 +12,11 @@ parameter fixed per target, the ISA's pc, not a field the model chooses):
   (`entered`), and the world is the process's;
 * the boot frame's return word (`ret`, the target's reading of it: x86-64 the word at `rsp`, AArch64
   `x30`) is one fixed address `bootRet` in beamrt's boot trampoline (`R-RT-BOOT-RET`), and that
-  address lies outside the object's text (`BootsAtExports`: `text.length ≤ bootRet`). Addresses
+  address lies past the object's text (`BootsAtExports`: `text.length < bootRet`, strict: a return
+  address equal to `text.length` would be the address right after the last instruction, which a
+  stack map key may name, `STACKMAP-KEYS-IN-TEXT`). Addresses
   here, as the ISA's `pc`, are offsets from the start of the text, read modulo 2^64 (`BitVec 64`):
-  an address of beamrt before the text is a large offset, so `text.length ≤ bootRet` needs no
+  an address of beamrt before the text is a large offset, so `text.length < bootRet` needs no
   lower bound;
 * every argument is a value of the program (`ValidEntryValue funs`, `funs` the signature table of
   the program, tied to the compiler's by the premise `FunsAgree`): `copy_args` copies terms, and in
@@ -138,7 +140,7 @@ complete is `BOOT-ENTRY`, and what remains trusted is `ExportBoot.entered` (`MET
 def NativeModel.BootsAtExports {St World : Type} (model : NativeModel St World) (pc : St → Nat)
     (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
     (isa : Nat → List FullVal → Process World → St → Prop) (textLength : Nat) : Prop :=
-  (∃ b : ExportBoot St World pc ret funs bootRet isa, model.boot = b.boot) ∧ textLength ≤ bootRet.toNat
+  (∃ b : ExportBoot St World pc ret funs bootRet isa, model.boot = b.boot) ∧ textLength < bootRet.toNat
 
 /-- A booted process starts with the boot frame returning to `bootRet`. -/
 theorem NativeModel.BootsAtExports.boot_ret {St World : Type} {model : NativeModel St World}

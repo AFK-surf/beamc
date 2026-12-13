@@ -86,7 +86,7 @@ noncomputable def realLiftOfEmpty {plan : LiftPlan} {p : BeamcCore.Opt.ssa.SsaPr
   have noFunctions : p.functions.val = [] := by
     have := (LiftProgram.lift_finish_tables fin).2.1
     exact List.eq_nil_of_length_eq_zero (this.trans rfl)
-  let link : BeamcProofs.Frontend.Linkage := ⟨[], fun _ _ _ => false⟩
+  let link : BeamcProofs.Frontend.Linkage := ⟨p.atom_table.val, fun _ _ _ => false⟩
   have projected : ∃ raw names, LiftSourceNames.projectModules link plan
       (BeamcProofs.Top.moduleLiterals link emptyProgram.modules.val) = some (raw, names) := by
     simp only [LiftSourceNames.projectModules, planProg]
@@ -105,6 +105,7 @@ noncomputable def realLiftOfEmpty {plan : LiftPlan} {p : BeamcCore.Opt.ssa.SsaPr
     prepares := prep
     inFragment := by intro i m row; change ([] : List _)[i]? = some m at row; simp at row
     projects := projected.choose_spec.choose_spec
+    linkNames := rfl
     tailSites := fun _ => false
     tailExact := by
       intro _ f lifted

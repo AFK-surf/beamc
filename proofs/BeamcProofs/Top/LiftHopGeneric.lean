@@ -266,6 +266,10 @@ structure RealLift (core : BeamcCore.Opt.ssa.SsaProgram) where
     Fragment.InFragment link m (moduleLiterals link beam.modules.val i)
   projects : LiftSourceNames.projectModules link plan (moduleLiterals link beam.modules.val) =
     some (raw, names)
+  /-- `LINK-NAMES`: the linkage's names are the lifter's atom table. A real output is one the
+  certified run links under the compiler's atom table (`Stmt.realLift`'s premise
+  `link.names = st.core.atom_table.val`, from the headline's loader clause and `imageAtoms`). -/
+  linkNames : link.names = core.atom_table.val
   /-- The source points where the lifter emits a closure tail call. -/
   tailSites : Point → Bool
   /-- Exact for every linked lift of `core`, whatever program it is attributed to. -/
