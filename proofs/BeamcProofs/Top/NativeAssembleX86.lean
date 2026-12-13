@@ -1,6 +1,7 @@
 import BeamcProofs.Top.NativeMachEvX86
 import BeamcProofs.Top.NativeLayoutX86
 import BeamcProofs.Top.ProgOfImage
+import BeamcProofs.Top.NativeMarksX86
 
 /-!
 # The x86-64 conclusion of a certified run at `instX86` (owner K2)
@@ -14,7 +15,7 @@ its owner (12-13 ruling table):
 * `xretNotEntry` / `xretNe`: V1b `entry_points`;
 * `frameFits`: Front B `frameFits_of_compileSpec` (over #1363);
 * `F`: `x86OpFacts_instX86` (K2) moved onto `obj` by `X86OpFacts.prefix` (Front B);
-* `hthunk`: META-RT THUNK-RETURN at the instance (`ProgOfImage`, LV);
+* THUNK-RETURN from the statement's premise at the instance's `ProgOfImage` (`progOf`, LV);
 * `landOk`: V2 `reach_mem` with P1's `w`; `ahead`: V2 `guardAhead_of_machSim`;
 * `bootBins` / `limit16`: G1 (V5); `D` / `P` / `leaSym` / `noExit` / `noSite` / `exports`: the engine's
   per-program facts.
@@ -35,7 +36,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {eR e1 : E}
     {final out : encode.CompiledProgram} {w : encode.EncodeWitness} {sites steps rets}
-    {dep : Nat → Nat → Bool} {mask : Nat → Nat} {sym : Callee → String}
+    {dep : Nat → Nat → Bool} {mask : Nat → Nat}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
     -- the run (`CertifiedRun`'s `Finished` at the certified mode, read by `finish_checked_ok`)
     (hfin : BeamcCore.Orch.finish_checked ends eR st.mach .LinuxX86_64 true = ok (.Ok final, e1))
@@ -45,10 +46,15 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       (fun _ args process s =>
         BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
       obj.text.length)
-    (quiet : CodeQuietX86 obj.text model.abi)
-    (land : ReturnLandingX86 obj.text model.abi Sim.F0.AbiWitness.abiReal
+    (marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
+      literals obj.text.length bootRet.toNat)
+    (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
+      ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
+        obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch)
+    -- named: `ProgOfImage` at the instance (LV, `instX86_progOfImage`)
+    (progOf : ProgOfImage Arch.x86 obj literals bootRet
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-      bootRet.toNat)
+      ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World))
     -- named: the layout (V1b, Front B)
     (xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none)
     (xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0)
@@ -59,11 +65,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (P : PinnedSafe pinnedX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
     (F : X86OpFacts obj.text obj.relocs obj.redsSites Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
-      reservedThunk sym envOk symName xsym)
-    (hthunk : ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
-      obj.redsSites Sim.F0.AbiWitness.abiReal
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-      ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World) sym x86Scratch)
+      reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym)
     (noExit : ∀ wd msgs e wd',
       ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World).signals
         wd msgs e wd' → e = none)
@@ -126,6 +128,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       st (Image.ofProgram final) obj bootRet literals :=
   nativeMachEvConcl_x86_of (funs := funs)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
-    rfl rfl boots quiet D P F hthunk noExit leaSym land landOk noSite exports limit16 bootBins ahead
+    rfl rfl boots (codeQuietX86_of marks.quiet) D P F (thunks _ _ progOf) noExit leaSym
+    (returnLandingX86_of marks.landing rfl) landOk noSite exports limit16 bootBins ahead
 
 end BeamcProofs.Top.General
