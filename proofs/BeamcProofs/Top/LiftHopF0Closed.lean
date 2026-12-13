@@ -18,6 +18,7 @@ import BeamcProofs.Frontend.LabelsUnique
 import BeamcProofs.Top.LiftHopF0EntryExists
 import BeamcProofs.Top.LiftHopF0Inside
 import BeamcProofs.Top.LiftHopF0Try
+import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
