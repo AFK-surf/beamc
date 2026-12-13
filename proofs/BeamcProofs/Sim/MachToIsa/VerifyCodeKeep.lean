@@ -2116,7 +2116,7 @@ theorem reloc_cover_spec {prog : mach.PhysMachProgram} {out : encode.CompiledPro
         (by rw [hoff]; simpa [alloc.vec.Vec.deref, hx] using code_lt hc)
       rw [hoff] at hca
       unfold Code at hc
-      simp only [alloc.vec.Vec.deref, hx] at hca
+      simp only [alloc.vec.Vec.deref, hx, Slice.from_val] at hca
       omega
   · rintro ⟨x, a, k⟩ y ⟨hx, hI⟩ hb
     try dsimp only at *
