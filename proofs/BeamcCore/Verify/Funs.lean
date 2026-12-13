@@ -13406,12 +13406,13 @@ def encode.verify.meta.op_safepoint_need
   | mach.MachOp.Jmp _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.Jcc _ _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.DivRem _ => ok (core.num.U32.MAX, false)
-  | mach.MachOp.CallFunc _ safepoint => ok (safepoint, true)
+  | mach.MachOp.CallFunc _ safepoint =>
+    ok (safepoint, safepoint != core.num.U32.MAX)
   | mach.MachOp.CallRt sym safepoint =>
     let b ←
       core.cmp.PartialEq.ne.trait_default
         mach.RtSym.Insts.CoreCmpPartialEqRtSym sym mach.RtSym.BifCmp
-    ok (safepoint, b)
+    ok (safepoint, b && (safepoint != core.num.U32.MAX))
   | mach.MachOp.TailJmpFunc _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.GrowStack _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.FrameEnter _ => ok (core.num.U32.MAX, false)
@@ -13420,7 +13421,8 @@ def encode.verify.meta.op_safepoint_need
   | mach.MachOp.Trap => ok (core.num.U32.MAX, false)
   | mach.MachOp.LeaSym _ _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.PrimDesc _ _ => ok (core.num.U32.MAX, false)
-  | mach.MachOp.CallInd _ safepoint => ok (safepoint, true)
+  | mach.MachOp.CallInd _ safepoint =>
+    ok (safepoint, safepoint != core.num.U32.MAX)
   | mach.MachOp.TailJmpInd _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.LoadIdx _ _ _ _ => ok (core.num.U32.MAX, false)
   | mach.MachOp.Bswap _ _ => ok (core.num.U32.MAX, false)
@@ -14995,10 +14997,14 @@ def encode.verify.meta.safepoint_rows_loop0.body
     let i1 := alloc.vec.Vec.len f.safepoints
     let (any, needed) ← encode.verify.meta.safepoint_refs s i1
     let i2 := alloc.vec.Vec.len f.safepoints
-    let row := alloc.vec.Vec.with_capacity (Std.U32 × Bool) i2
+    let b ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) needed
+        i2
+    let i3 := alloc.vec.Vec.len f.safepoints
+    let row := alloc.vec.Vec.with_capacity (Std.U32 × Bool) i3
     let (clash1, row1) ←
-      encode.verify.meta.safepoint_rows_loop0_loop0 out sp_pcs sp_bases clash
-        fi f.safepoints any needed row 0#usize
+      encode.verify.meta.safepoint_rows_loop0_loop0 out sp_pcs sp_bases (clash
+        || b) fi f.safepoints any needed row 0#usize
     let rows1 ← alloc.vec.Vec.push rows row1
     let fi1 ← fi + 1#usize
     ok (cont (rows1, clash1, fi1))
@@ -15036,7 +15042,7 @@ def encode.verify.meta.safepoint_rows
   then
     let ce ←
       encode.verify.verr (toStr
-        "a safepoint without a StackMap row returns where another has one")
+        "a safepoint without a StackMap row returns where another has one, or a call needing a row names no safepoint")
     ok (core.result.Result.Err ce)
   else ok (core.result.Result.Ok rows1)
 
