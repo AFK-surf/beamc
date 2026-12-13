@@ -466,4 +466,180 @@ theorem read_map_keys_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [
     simp only [List.length_nil]
     rw [width]; omega
 
+/-! ### The destination writes -/
+
+open BeamcProofs.Sim.BeamToSsa.LiftFrame (RegistersAgree RegistersSized Register)
+
+private theorem slots_distinct' {state : FnLift} {a b : Register}
+    (aRange : a.inRange state) (bRange : b.inRange state) (safe : b.unaliased state) (different : a ≠ b) :
+    a.liftSlot state ≠ b.liftSlot state ∧ a.beamSlot ≠ b.beamSlot := by
+  constructor <;> intro equal <;> apply different <;>
+    cases a <;> cases b <;> simp only [Register.liftSlot, Register.beamSlot, Register.inRange, Register.unaliased] at * <;>
+    first
+      | (congr; exact UScalar.eq_of_val_eq (by omega))
+      | omega
+
+/-- **One destination write against an id newer than every live binding** (`registers_write_fresh`
+with the freshness bound stated on the bindings): the source writes `dst`'s slot, the target the
+id's slot, with the same value. -/
+theorem registers_write_older {state after : FnLift} {entry : List ssa.ValId}
+    {source target : RegFile} {dst : Register} {id : ssa.ValId} {value : FullVal}
+    (dstRange : dst.inRange state) (aliasFree : dst.unaliased state)
+    (layout : after.lay = state.lay)
+    (written : after.regs.val = state.regs.val.set (dst.liftSlot state) (some id))
+    (sized : RegistersSized state)
+    (older : ∀ (i : Nat) (b : ssa.ValId), state.regs.val[i]? = some (some b) → b.val < id.val)
+    (agree : RegistersAgree state entry source target) :
+    RegistersAgree after entry (source.write dst.beamSlot value)
+      (target.write (CoreToFullSsa.slot entry id) value) := by
+  have inside : dst.liftSlot state < state.regs.val.length := sized.slot_inside dstRange
+  obtain ⟨xs, ys⟩ := agree
+  have related : ∀ r : Register, r.inRange state → ∀ bound,
+      state.regs.val[r.liftSlot state]? = some (some bound) →
+      source r.beamSlot = target (CoreToFullSsa.slot entry bound) := by
+    intro r range bound binding
+    cases r with
+    | x index => exact xs index.val range bound binding
+    | y index => exact ys index.val range bound binding
+  have goal : ∀ r : Register, r.inRange state → ∀ bound,
+      after.regs.val[r.liftSlot state]? = some (some bound) →
+      source.write dst.beamSlot value r.beamSlot =
+        target.write (CoreToFullSsa.slot entry id) value (CoreToFullSsa.slot entry bound) := by
+    intro r range bound binding
+    rw [written] at binding
+    by_cases same : r = dst
+    · subst r
+      rw [List.getElem?_set_self inside] at binding
+      obtain rfl := Option.some.inj (Option.some.inj binding)
+      simp [RegFile.write]
+    · obtain ⟨liftNe, beamNe⟩ := slots_distinct' range dstRange aliasFree same
+      rw [List.getElem?_set_ne (Ne.symm liftNe)] at binding
+      have lt : bound.val < id.val := older _ bound binding
+      have slotNe : CoreToFullSsa.slot entry id ≠ CoreToFullSsa.slot entry bound := fun equal =>
+        Nat.ne_of_gt lt (congrArg (·.val) (CoreToFullSsa.slot_injective entry equal))
+      simp only [RegFile.write, if_neg (Ne.symm beamNe), if_neg slotNe]
+      exact related r range bound binding
+  constructor
+  · intro i range bound binding
+    let index := UScalar.ofNatCore (ty := .U32) i (by
+      have bound := state.lay.nx.bv.isLt
+      rw [layout] at range
+      exact Nat.lt_trans range bound)
+    rw [layout] at range
+    exact goal (.x index) range bound binding
+  · intro i range bound binding
+    let index := UScalar.ofNatCore (ty := .U32) i (by
+      have bound := state.lay.ny.bv.isLt
+      rw [layout] at range
+      exact Nat.lt_trans range bound)
+    rw [layout] at range binding
+    exact goal (.y index) range bound binding
+
+/-- The register slots after binding each `(register, id)` pair in order. -/
+def bindSlots (regs : List (Option ssa.ValId)) (pairs : List (U32 × ssa.ValId)) : List (Option ssa.ValId) :=
+  pairs.foldl (fun acc p => acc.set p.1.val (some p.2)) regs
+
+theorem bindSlots_length (regs : List (Option ssa.ValId)) (pairs : List (U32 × ssa.ValId)) :
+    (bindSlots regs pairs).length = regs.length := by
+  induction pairs generalizing regs with
+  | nil => rfl
+  | cons p rest ih => simp only [bindSlots, List.foldl_cons] at ih ⊢; rw [ih]; simp
+
+/-- **`write_element_dsts` on X destinations.** Each destination `entries[2k+1]` is the X register
+of the `k`-th pair, bound in order to the `k`-th id; nothing but the register map changes. -/
+theorem write_dsts_x {emitted after : FnLift} {input : LiftInput} {entries : Slice beam.BeamArg}
+    {dsts : Slice ssa.ValId} {index : Usize} (pairs : List (U32 × ssa.ValId))
+    (ids : pairs.map Prod.snd = dsts.val)
+    (regsAt : ∀ k (r : U32) (v : ssa.ValId), pairs[k]? = some (r, v) → entries.val[2 * k + 1]? = some (.XReg r))
+    (inside : ∀ p ∈ pairs, p.1.val < emitted.regs.val.length)
+    (run : FnLift.write_element_dsts emitted input entries dsts index = ok (.Ok (), after)) :
+    after = { emitted with regs := after.regs } ∧ after.regs.val = bindSlots emitted.regs.val pairs := by
+  have width : pairs.length = dsts.val.length := by rw [← ids, List.length_map]
+  simp only [FnLift.write_element_dsts, FnLift.write_element_dsts_loop] at run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x => x.1 = { emitted with regs := x.1.regs } ∧
+      x.1.regs.val = bindSlots emitted.regs.val (pairs.take x.2.val) ∧ x.2.val ≤ pairs.length)
+    (fun y => y.1 = .Ok () → y.2 = { emitted with regs := y.2.regs } ∧
+      y.2.regs.val = bindSlots emitted.regs.val pairs)
+    ?_ ?_ _ _ ⟨rfl, by simp [bindSlots], by simp⟩ run rfl
+  · rintro ⟨self, k⟩ ⟨self', k'⟩ ⟨selfEq, selfRegs, kLe⟩ step
+    simp only [FnLift.write_element_dsts_loop.body] at step
+    split at step
+    · rename_i lt
+      have lt' : k.val < pairs.length := by rw [width]; simpa using lt
+      obtain ⟨i1, i1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, i2Run, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨dest, destAt, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨value, valueAt, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, self1⟩, written, step⟩ := (bind_eq_ok _ _ _).mp step
+      have i2Val : i2.val = 2 * k.val + 1 := by
+        have m := UScalar.mul_equiv 2#usize k; rw [i1Run] at m
+        have a := UScalar.add_equiv i1 1#usize; rw [i2Run] at a
+        simp at m a; omega
+      obtain ⟨pr, pv⟩ : ∃ pr pv, pairs[k.val]? = some (pr, pv) := by
+        refine ⟨(pairs[k.val]).1, (pairs[k.val]).2, ?_⟩
+        simp [List.getElem?_eq_getElem lt']
+      have destEq : dest = .XReg pr := by
+        obtain ⟨bound, equal⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ destAt
+        have := regsAt k.val pr pv (by assumption)
+        rw [i2Val] at bound equal
+        rw [List.getElem?_eq_getElem bound] at this
+        rw [equal]; exact (Option.some.inj this)
+      have valueEq : value = pv := by
+        obtain ⟨bound, equal⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ valueAt
+        have h : dsts.val[k.val]? = some pv := by
+          rw [← ids, List.getElem?_map]; simp [*]
+        rw [List.getElem?_eq_getElem bound] at h
+        rw [equal]; exact Option.some.inj h
+      subst destEq valueEq
+      have prInside : pr.val < self.regs.val.length := by
+        rw [selfRegs, bindSlots_length]
+        exact inside (pr, value) (List.mem_of_getElem? (by assumption))
+      obtain ⟨regs', wrote, regsShape⟩ := LiftRegisters.write_x_register self input index pr value prInside
+      have pairAt : pairs[k.val]? = some (pr, value) := by assumption
+      change FnLift.write self input (.XReg pr) value index = ok (r, self1) at written
+      rw [wrote] at written
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective written).symm
+      simp only [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+      obtain ⟨k1, bumped, step⟩ := (bind_eq_ok _ _ _).mp step
+      have same := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at same
+      obtain ⟨rfl, rfl⟩ := same
+      have k1Val : k1.val = k.val + 1 := by
+        have a := UScalar.add_equiv k 1#usize; rw [bumped] at a; simpa using a.2.1
+      refine ⟨by rw [selfEq], ?_, by omega⟩
+      rw [regsShape, selfRegs, k1Val, List.take_add_one, List.getElem?_eq_getElem lt'] at *
+      simp only [bindSlots, Option.toList_some, List.foldl_append, List.foldl_cons, List.foldl_nil]
+      simp only [List.getElem?_eq_getElem lt', Option.some.injEq] at pairAt
+      rw [pairAt]
+    · cases Result.ok_injective step
+  · rintro ⟨self, k⟩ ⟨r, final⟩ ⟨selfEq, selfRegs, kLe⟩ step okay
+    simp only [FnLift.write_element_dsts_loop.body] at step
+    split at step
+    · rename_i lt
+      have lt' : k.val < pairs.length := by rw [width]; simpa using lt
+      obtain ⟨i1, i1Run, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, i2Run, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨dest, destAt, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨value, valueAt, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r', self1⟩, written, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r' with
+      | Ok u =>
+        simp only [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      | Err e =>
+        simp only [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
+          Aeneas.Std.core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at step
+        have same := Result.ok_injective step
+        simp only [ControlFlow.done.injEq, Prod.mk.injEq] at same
+        obtain ⟨rfl, rfl⟩ := same
+        cases okay
+    · have over : pairs.length ≤ k.val := by rw [width]; simpa using ‹¬ _›
+      have same := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at same
+      obtain ⟨rfl, rfl⟩ := same
+      refine ⟨selfEq, ?_⟩
+      rw [selfRegs, List.take_of_length_le over]
+
 end BeamcProofs.Top.LiftB0Map
