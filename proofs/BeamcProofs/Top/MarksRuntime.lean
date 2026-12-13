@@ -76,16 +76,21 @@ theorem heapView_eq_landingView {World : Type} (arch : Arch) (prog : MachEv.Prog
 
 /-- **The ghost heap is in the native memory** (`q2-shape` r3): `ms`'s memory is the native
 state's, its `ctx` is at the native `ctx` register, and every word of its heap view (young
-generation, `off`, constant area) is the native word at that address. Off-heap binary payloads are
-not required here: `landingView` reads them from `ms`'s ghost `bins` (`FullRepr.binary` /
-`subBinary`). The runtime keeps the old generation, the heap fragments and the binaries in the
-process's memory; `MachEv` holds them as ghost state. -/
+generation, `off`, constant area) is the native word at that address, and every off-heap binary
+payload `ms` holds (`bins rc`, which `FullRepr.binary` / `subBinary` read for a refc binary) is
+the bytes in native memory at that `RcBinary`'s data pointer (`RcBinary.data`, byte offset
+`RC_BINARY_DATA_OFFSET` = 32, `crates/beamrt/src/binary.rs:216-237`). Without `bins` two ghost
+states that differ only in a payload would both qualify and represent different values, so
+`ReturnLanding.repr` could not hold (G4-try, D4). -/
 structure GhostSub {St World : Type} (V : IsaView St) (arch : Arch) (mabi : Abi) (literals : Mem)
     (ms : MachEv.State World) (s : St) : Prop where
   mem : V.mem s = ms.m.mem
   ctx : ms.proc.ctxAddr = V.reg s arch.ctxReg
   stable : ∀ a x, (landingView arch literals ms).stable a = some x →
     Memory.words (V.mem s) a = some x
+  bins : ∀ rc bs, ms.proc.bins rc = some bs → ∃ d : UInt64,
+    Memory.words (V.mem s) (rc + 32) = some d ∧
+    ∀ i (hi : i < bs.length), V.mem s (BitVec.ofNat 64 (d.toNat + i)) = (bs[i]'hi).toBitVec
 
 /-- The class and reason of the exception recorded in `ms`'s `ctx` (`MachEv.ExcOf` without the
 trace, which the conclusion does not compare since #1199). -/

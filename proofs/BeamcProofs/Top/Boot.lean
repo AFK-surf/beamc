@@ -21,8 +21,12 @@ parameter fixed per target, the ISA's pc, not a field the model chooses):
   a closed world a fun a process holds names a function of this program;
 * the rest of the entry state is G1 for the target (`isa`, `entered_isa`: `BootEnteredX86` /
   `BootEnteredA64`, `Sim/MachToIsa/BootEntered.lean`, each clause tied to beamrt's entry code);
-* such a state exists for every entry, every process and every argument list of such values the
-  runtime accepts (at most `maxEntryArgs` = 255 arguments, `nonempty`).
+* such a state exists for every entry and every call the boot promise covers (`nonempty`,
+  `BootArgs`): at most `maxEntryArgs` = 255 arguments, each an *immediate* value (one machine word
+  represents it whatever the heap holds: small integers, atoms, `[]`, local pids), and a process
+  whose mailbox is empty. A promise for every value is false on a finite machine (a value larger
+  than memory, or a map / fun / record / port / ref, which `FullRepr` does not represent yet), so
+  calls with heap arguments or queued messages are outside it: `SCOPE` row `BOOT-ARGS`.
 
 This does not make the conclusion non-vacuous by itself: an image whose export table is empty
 boots nothing. That every export of the source program has an entry in the table is the open
@@ -35,6 +39,7 @@ while copying the arguments leaves a pending exit and the process never reaches 
 target supplies its `ExportBoot` (V2 with the register representation `FullRepr`).
 -/
 import BeamcProofs.Top.Pipeline
+import BeamcProofs.Sim.FullRepr
 
 namespace BeamcProofs.Top
 
@@ -46,6 +51,18 @@ open BeamcProofs.Opt.FullPassSound (ExportedCall)
 (`beamc_core::abi`), to which `prepare_apply_entry` truncates the argument list
 (`crates/beamrt/src/exports.rs:2015`), and OTP's `MAX_ARG`, the largest arity of a BEAM function. -/
 def maxEntryArgs : Nat := 255
+
+/-- A value one machine word represents whatever the heap holds (small integers, atoms below
+`2^32`, `[]`, local pids): it needs no heap encoder and no memory. -/
+def ImmediateValue (v : FullVal) : Prop := ∃ w : BitVec 64, ∀ h : HeapView, FullRepr h w v
+
+/-- The calls the boot promise covers (`ExportBoot.nonempty`, the first conjunct of the headline):
+at most `maxEntryArgs` arguments, each a value of the program and immediate, and a process with an
+empty mailbox. Wider argument lists are `SCOPE` `BOOT-ARGS`. -/
+def BootArgs {World : Type} (funs : FunSignatures) (args : List FullVal) (process : Process World) :
+    Prop :=
+  args.length ≤ maxEntryArgs ∧ (∀ value ∈ args, ValidEntryValue funs value ∧ ImmediateValue value) ∧
+    process.mailbox.messages = []
 
 /-- The return word of the boot frame on x86-64: the call into the entry pushed it at `rsp`
 (`MachEv.raOf` with `raReg = none`). -/
@@ -76,9 +93,9 @@ structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64
   alignment, `stack_limit`, separation, the arguments in `ctx.x_regs`, the world and the mailbox
   (`BootEntered.lean`, each clause tied to `beamrt_call_xentry`). Trusted: `META-LOAD`. -/
   entered_isa : ∀ {entry args process s}, entered entry args process s → isa entry args process s
-  /-- The runtime can start a process at an entry with any argument list of values it accepts. -/
-  nonempty : ∀ entry args process, args.length ≤ maxEntryArgs →
-    (∀ value ∈ args, ValidEntryValue funs value) → ∃ s, entered entry args process s
+  /-- The runtime can start a process at an entry for every call the boot promise covers
+  (`BootArgs`: immediate arguments, empty mailbox). -/
+  nonempty : ∀ entry args process, BootArgs funs args process → ∃ s, entered entry args process s
 
 /-- The boot relation of an `ExportBoot`: start at the image's entry for the called function. -/
 def ExportBoot.boot {St World : Type} {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures}
@@ -100,15 +117,15 @@ theorem ExportBoot.boot_entry {St World : Type} {pc : St → Nat} {ret : St → 
   obtain ⟨entry, found, entered, _⟩ := booted
   exact ⟨entry, found, b.entered_pc entered⟩
 
-/-- Every exported entry of the image can be started with an argument list the runtime accepts. -/
+/-- Every exported entry of the image can be started for every call the boot promise covers. -/
 theorem ExportBoot.boot_nonempty {St World : Type} {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures}
     {bootRet : BitVec 64} {isa : Nat → List FullVal → Process World → St → Prop}
     (b : ExportBoot St World pc ret funs bootRet isa)
-    {img : Image} {call : ExportedCall} {entry : Nat} (process : Process World)
-    (accepted : call.args.length ≤ maxEntryArgs) (valid : ∀ value ∈ call.args, ValidEntryValue funs value)
+    {img : Image} {call : ExportedCall} {entry : Nat} {process : Process World}
+    (covered : BootArgs funs call.args process)
     (found : img.entries call.modAtom call.funAtom call.args.length = some entry) :
     ∃ native, b.boot img call process native := by
-  obtain ⟨s, entered⟩ := b.nonempty entry call.args process accepted valid
+  obtain ⟨s, entered⟩ := b.nonempty entry call.args process covered
   exact ⟨⟨s, process.world⟩, entry, found, entered, rfl⟩
 
 /-- **The model starts processes as the runtime does** (explicit premise of the top theorems):
