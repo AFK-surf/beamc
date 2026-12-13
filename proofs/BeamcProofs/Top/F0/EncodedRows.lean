@@ -166,9 +166,10 @@ compiler's image (`tablesF0`) in every field: its text is the image's followed b
 padding, its stack-map rows and export entries are the image's, and its relocations are the
 image's with no extra row. -/
 theorem f0_obj_driverAgrees :
-    DriverAgrees (Image.ofCompiled tablesObjF0) (Image.ofCompiled tablesF0) := by
+    DriverAgrees { Image.ofCompiled tablesObjF0 with redsSites := (Image.ofCompiled tablesF0).redsSites }
+      (Image.ofCompiled tablesF0) := by
   refine ⟨⟨tablesObjF0.text.drop tablesF0.text.length, ?_⟩, f0_obj_agrees_upto_padding.2.2.2.2,
-    f0_obj_entries, by simp only [Image.ofCompiled, f0_obj_atoms], ⟨[], ?_, by simp, rfl, rfl⟩⟩
+    f0_obj_entries, by simp only [Image.ofCompiled, f0_obj_atoms], ⟨[], ?_, by simp, rfl, rfl, rfl⟩⟩
   · show tablesObjF0.text = tablesF0.text ++ tablesObjF0.text.drop tablesF0.text.length
     conv_lhs => rw [← List.take_append_drop tablesF0.text.length tablesObjF0.text]
     rw [f0_obj_agrees_upto_padding.1]
@@ -178,9 +179,10 @@ theorem f0_obj_driverAgrees :
 
 /-- The same on AArch64. -/
 theorem f0_obj_driverAgrees_a64 :
-    DriverAgrees (Image.ofCompiled tablesObjF0A64) (Image.ofCompiled tablesF0A64) := by
+    DriverAgrees { Image.ofCompiled tablesObjF0A64 with redsSites := (Image.ofCompiled tablesF0A64).redsSites }
+      (Image.ofCompiled tablesF0A64) := by
   refine ⟨⟨tablesObjF0A64.text.drop tablesF0A64.text.length, ?_⟩, f0_obj_agrees_upto_padding_a64.2.2.2,
-    f0_obj_entries_a64, by simp only [Image.ofCompiled, f0_obj_atoms_a64], ⟨[], ?_, by simp, rfl, rfl⟩⟩
+    f0_obj_entries_a64, by simp only [Image.ofCompiled, f0_obj_atoms_a64], ⟨[], ?_, by simp, rfl, rfl, rfl⟩⟩
   · show tablesObjF0A64.text = tablesF0A64.text ++ tablesObjF0A64.text.drop tablesF0A64.text.length
     conv_lhs => rw [← List.take_append_drop tablesF0A64.text.length tablesObjF0A64.text]
     rw [f0_obj_agrees_upto_padding_a64.1]

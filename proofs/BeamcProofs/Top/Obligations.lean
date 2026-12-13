@@ -194,10 +194,12 @@ core image (`DRIVER-ENTRY-GLUE`). The padding is left arbitrary: the ISA semanti
 `X86BytesAt` / `fetch32`, which are stable under appending bytes (an instruction of `img.text`
 decodes the same in `img.text ++ pad`; only a fetch that overlapped the end of `img.text`, which
 found no instruction there, can find one in `img.text ++ pad`); a native run that reaches the padding is a run the
-backend obligations must exclude or simulate either way. `redsSites` is not compared: it is the
-model's annotation of where the event semantics sees a reduction check, not a section the loader
-reads (the object stores no such table), so an equation with the image's sites would hold by
-construction and check nothing. It is chosen with the proof, and `[G] redsSites` makes every
+backend obligations must exclude or simulate either way. `redsSites`: the object stores no such
+table, so the loaded object's reduction-check sites are not a section the loader reads but the
+native semantics' annotation of the loaded text; the driver model fixes it to the compiler's
+validated annotation (`obj.redsSites = img.redsSites`, `img.redsSites` the `reds_sites` table
+`Image.ofProgram` reads; META-DRIVER, a ghost field, no runtime trust; REDS-SITES-SOURCE (b)), the
+same for every program. Before, it was chosen with the proof, and `[G] redsSites` makes every
 annotated site of `obj` a real check sequence on the loaded text. `entries` (and the atom table)
 are compared, and an `obj` must take them from the written object, not copy the image's.
 `relocs`: the image's relocations are the object's, in order, followed by relocations `extra`
@@ -209,7 +211,7 @@ def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
     obj.atoms = img.atoms ∧
     ∃ extra, obj.relocs = img.relocs ++ extra ∧ (∀ r ∈ extra, img.text.length ≤ r.offset.val) ∧
-      obj.funcs = img.funcs ∧ obj.xret = img.xret
+      obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a

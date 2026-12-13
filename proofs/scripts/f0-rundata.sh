@@ -87,9 +87,11 @@ def imgF0 : Image := Image.ofCompiled CompiledData.tablesF0
 /-- The object the driver writes on x86-64, read back from its bytes (`CompiledData.tablesObjF0`):
 the `.text` section, the stack-map rows, the export rows (decoded from the packed export table)
 and the atoms (as the runtime reads them), with its `.rela.text`. The reduction sites are not object
-data (`none`: the validated layout's, a model annotation). `F0.EncodedRows.f0_obj_driverAgrees`:
-`DriverAgrees objF0 imgF0`. -/
-def objF0 : Image := Image.ofCompiled CompiledData.tablesObjF0
+data: the driver model's annotation is the compiler's (`imgF0.redsSites`, `DriverAgrees`).
+`F0.EncodedRows.f0_obj_driverAgrees`: `DriverAgrees objF0 imgF0`. -/
+def objF0 : Image :=
+  { Image.ofCompiled CompiledData.tablesObjF0 with
+    redsSites := (Image.ofCompiled CompiledData.tablesF0).redsSites }
 
 /-- `CompileSpec.program`. -/
 theorem stF0_program : stF0.beam.modules.val = stF0.modules := rfl
@@ -126,8 +128,11 @@ Rust trace by `--check` (the trace has no AArch64 build tables); only B2's Rust 
 def imgF0A64 : Image := Image.ofCompiled CompiledData.tablesF0A64
 
 /-- The object on AArch64, read back from its bytes (`CompiledData.tablesObjF0A64`; as on x86-64,
-everything but the reduction sites read back; `F0.EncodedRows.f0_obj_driverAgrees_a64`). -/
-def objF0A64 : Image := Image.ofCompiled CompiledData.tablesObjF0A64
+everything but the reduction sites read back, which are the compiler's;
+`F0.EncodedRows.f0_obj_driverAgrees_a64`). -/
+def objF0A64 : Image :=
+  { Image.ofCompiled CompiledData.tablesObjF0A64 with
+    redsSites := (Image.ofCompiled CompiledData.tablesF0A64).redsSites }
 
 /-- The AArch64 run shares every stage before selection with the x86-64 one. -/
 theorem stF0A64_low : stF0A64.low = stF0.low := rfl

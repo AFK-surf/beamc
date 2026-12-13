@@ -439,9 +439,11 @@ def imgF0 : Image := Image.ofCompiled CompiledData.tablesF0
 /-- The object the driver writes on x86-64, read back from its bytes (`CompiledData.tablesObjF0`):
 the `.text` section, the stack-map rows, the export rows (decoded from the packed export table)
 and the atoms (as the runtime reads them), with its `.rela.text`. The reduction sites are not object
-data (`none`: the validated layout's, a model annotation). `F0.EncodedRows.f0_obj_driverAgrees`:
-`DriverAgrees objF0 imgF0`. -/
-def objF0 : Image := Image.ofCompiled CompiledData.tablesObjF0
+data: the driver model's annotation is the compiler's (`imgF0.redsSites`, `DriverAgrees`).
+`F0.EncodedRows.f0_obj_driverAgrees`: `DriverAgrees objF0 imgF0`. -/
+def objF0 : Image :=
+  { Image.ofCompiled CompiledData.tablesObjF0 with
+    redsSites := (Image.ofCompiled CompiledData.tablesF0).redsSites }
 
 /-- `CompileSpec.program`. -/
 theorem stF0_program : stF0.beam.modules.val = stF0.modules := rfl
