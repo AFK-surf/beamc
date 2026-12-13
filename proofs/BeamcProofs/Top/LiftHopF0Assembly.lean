@@ -109,7 +109,7 @@ theorem sourceBoot_clear {World : Type} {source : LiftGuard.SourceProgram} {call
   exact ⟨rfl, rfl, rfl⟩
 
 /-- **`CoverageF0` from the families and the coverage parts.** -/
-theorem coverageF0_of (bridge : PlacementDecodes) (pending : PendingDecodes)
+theorem coverageF0_of (bridge : PlacementDecodesF0) (pending : PendingDecodesF0)
     (families : ∀ fam, FamilySitesF0 fam) (entries : EntryAgreeF0) (stopsF0 : StopsF0)
     (neverBlocks : NeverBlocksF0) : CoverageF0 := by
   intro World runtime core _ real lifted folded setting allowed noApply input projected call process start s boot

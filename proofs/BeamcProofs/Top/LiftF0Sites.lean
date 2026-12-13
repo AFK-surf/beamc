@@ -321,7 +321,7 @@ structure F0Inputs : Prop where
 
 /-- **The narrow `move` site from an X register.** At a placement whose source instruction is an
 `arith`-family instruction of an F0 program, when the `move` reads an X register. -/
-theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodes)
+theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
     {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
     {events : Trace} {instruction : LiftGuard.SourceInstruction}
@@ -562,7 +562,7 @@ theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0P
     empty entryAgree s t reached agree with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
-      bridge runtime core real lifted folded s t instruction setting site fetched
+      bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ |
         ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ | ⟨_, n, i, m, f, _, _, _, shape⟩
@@ -584,7 +584,7 @@ theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0P
           (fun r same => register ⟨r, same⟩) srcOk dstOk lowered isMove
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_family image (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
-  · have jumpFamily := pendingBlockLabel_family pending setting label fetched
+  · have jumpFamily := pendingBlockLabel_familyF0 pending setting allowed label fetched
     rw [family] at jumpFamily
     cases jumpFamily
 
@@ -1027,7 +1027,7 @@ theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySi
     empty entryAgree s t reached agree with placed | label
   · obtain ⟨site⟩ := placed
     obtain ⟨ins, first, rest, found, lowered, image⟩ :=
-      bridge runtime core real lifted folded s t instruction setting site fetched
+      bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨op, _, shape⟩ |
         ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩
@@ -1043,7 +1043,7 @@ theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySi
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_callExt image] at fetched
       exact call_ext_f0 inputs setting allowed noApply site found op args imports byte fetched clear stackClear step
-  · have jumpFamily := pendingBlockLabel_family pending setting label fetched
+  · have jumpFamily := pendingBlockLabel_familyF0 pending setting allowed label fetched
     rw [family] at jumpFamily
     cases jumpFamily
 
