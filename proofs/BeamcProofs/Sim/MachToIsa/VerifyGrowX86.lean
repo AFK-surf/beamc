@@ -73,7 +73,7 @@ theorem x86_rule_grow_func {f : mach.PhysMachFunction} {s : encode.verify.Step}
     obtain ⟨bs', ix, ⟨e', he', hb'⟩, -, hd', -, -⟩ := mov_ri_spec em.e 10#u8 v (by omega)
     have hrun' : encode.x86_64.emit_op em.e em.st sl 0#usize 0#u32 = ok (1#usize, e', em.st) := by
       unfold encode.x86_64.emit_op
-      rw [slice_index_ok' sl 0#usize _ (by simp [hsl, h10, Array.to_slice, Array.make])]
+      rw [slice_index_ok' sl 0#usize (.MovRI 10#u8 v) (by simp [hsl, h10, Array.to_slice, Array.make])]
       simp only [bind_ok, he']
     rw [run1] at hrun'
     have e1e := Result.ok_injective hrun'
