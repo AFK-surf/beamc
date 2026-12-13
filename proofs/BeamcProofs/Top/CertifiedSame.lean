@@ -81,6 +81,13 @@ theorem certified_layout_same (prog : mach.PhysMachProgram) (out : encode.Compil
         try simp only [Bool.false_eq_true, ite_false] at h
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         cases Result.ok_injective h
-      · simpa using h
+      · simp only [ite_true] at h
+        obtain ⟨b2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases b2
+        · exfalso
+          try simp only [Bool.false_eq_true, ite_false] at h
+          obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+          cases Result.ok_injective h
+        · simpa using h
 
 end BeamcProofs.Top

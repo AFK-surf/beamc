@@ -1776,7 +1776,48 @@ pub fn verify_encoded_layout_certified(
     if !func_ids_unreserved(prog.functions.len()) {
         return Err(verr("certified build: a function id in the reserved native-thunk range"));
     }
+    if !exports_certified(prog) {
+        return Err(verr("certified build: an export key twice, or an export of another arity or function"));
+    }
     verify_encoded_layout(prog, out, w)
+}
+
+/// The export table and the functions agree: every function's id is its index, every export
+/// names an existing function whose parameter count is the export's arity, and no
+/// `(module, function, arity)` is exported twice.
+fn exports_certified(prog: &PhysMachProgram) -> bool {
+    let nf = prog.functions.len();
+    let mut ok = true;
+    let mut g = 0;
+    while g < nf {
+        if prog.functions[g].id.0 as usize != g {
+            ok = false;
+        }
+        g += 1;
+    }
+    let n = prog.exports.len();
+    let mut i = 0;
+    while i < n {
+        let (m, f, ar, fid) = prog.exports[i];
+        let k = fid.0 as usize;
+        if k < nf {
+            if prog.functions[k].nparams != ar {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        let mut j = i + 1;
+        while j < n {
+            let (m2, f2, a2, _) = prog.exports[j];
+            if m2 == m && f2 == f && a2 == ar {
+                ok = false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    ok
 }
 
 /// The `n` function ids `0..n` all lie below the reserved native-thunk ids.
@@ -2710,7 +2751,7 @@ fn x86_entry(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
 
 #[cfg(test)]
 mod xentry_tests {
-    use super::{func_ids_unreserved, xentries_certified};
+    use super::{exports_certified, func_ids_unreserved, xentries_certified};
     use crate::{compile_program_certified, witness::ProgramWitness, Target};
 
     /// The certified F0 image passes; a function without an x-entry, or two functions' x-entries
@@ -2728,6 +2769,38 @@ mod xentry_tests {
     }
 
     /// Function ids reach up to just below the reserved native-thunk ids, no further.
+    /// The certified F0 image's exports pass; a duplicate key, a wrong arity or a function id
+    /// that is not its index is rejected.
+    #[test]
+    fn certified_exports_fail_closed() {
+        use crate::mach::PhysMachProgram;
+        let raw: &[u8] = include_bytes!("../../../../tests/fixtures/f0/f0.beam");
+        let w = ProgramWitness::default();
+        let mut module = crate::beam::decode_module(raw).expect("decode");
+        let (attributes, compile) = crate::beam::take_reflection_chunks(&mut module);
+        let reflection = alloc::vec![crate::module_reflection::ModuleReflection::from_parts(
+            &module, attributes, compile, raw
+        )];
+        let program = crate::beam::BeamProgram { modules: alloc::vec![module] };
+        let core = crate::ssa::lift_program(&program).expect("lift");
+        let low = crate::lower_rt::lower_program(&core, Target::LinuxX86_64).expect("lower");
+        let extra = crate::module_reflection::reflected_fun_ids_for_low(&low, &reflection);
+        let prog: PhysMachProgram =
+            crate::mach::select_and_validate_mode(&low, Target::LinuxX86_64, &w.regalloc, &extra, true)
+                .expect("select");
+        assert!(!prog.exports.is_empty() && exports_certified(&prog));
+        let mut dup = prog.clone();
+        let e = dup.exports[0];
+        dup.exports.push(e);
+        assert!(!exports_certified(&dup));
+        let mut arity = prog.clone();
+        arity.exports[0].2 += 1;
+        assert!(!exports_certified(&arity));
+        let mut ids = prog.clone();
+        ids.functions[0].id = crate::ssa::FuncId(7);
+        assert!(!exports_certified(&ids));
+    }
+
     #[test]
     fn certified_func_ids_below_reserved() {
         let first = crate::abi_names::native_thunk::NativeThunk::GrowStack.func_id() as usize;
