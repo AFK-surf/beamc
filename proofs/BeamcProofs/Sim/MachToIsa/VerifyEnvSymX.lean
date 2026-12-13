@@ -168,7 +168,7 @@ theorem expect_x86_leaX {prog : mach.PhysMachProgram} {f : mach.PhysMachFunction
   cases Result.ok_injective (hscr1 : ok (alloc.vec.Vec.new encode.Relocation) = ok scr1)
   -- the rule is `emit_op`
   obtain ⟨⟨r, em, sites1, scr2⟩, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨hr1, hbuf, q, hq, hrel, hff, hsf, hfp, hbad, hpf, htf, hrel'⟩ := x86_rule_leaX hx hk hop
+  obtain ⟨hr1, hbuf, q, hq, hsf, hff, hrel, hfp, hbad, hpf, htf, hrel'⟩ := x86_rule_leaX hx hk hop
     (show e1.buf.val.length + 7 ≤ U32.max by clear h hr; simp only [U32.max_eq]; omega)
     (by simp [alloc.vec.Vec.new, U32.max_eq]) hr
   subst hr1 hrel'
@@ -248,8 +248,9 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
     (h : encode.verify.check_field prog out prims w fi pc (.Sym p sym) = ok (.Ok (), w')) :
     ∃ (g : Std.U32) (cf : encode.CompiledFunc) (q : Std.U32), sym = .XEntry g ∧
       out.funcs.val[g.val]? = some cf ∧ cf.xentry.val ≠ 0 ∧ q.val = pc.val + p.val ∧
-      encode.verify.x86_target out.text q = ok (some cf.xentry) := by
+      encode.verify.x86_target (alloc.vec.Vec.deref out.text) q = ok (some cf.xentry) := by
   unfold encode.verify.check_field encode.verify.field_sym at h
+  simp only [bind_ok] at h
   obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
   have vq := uadd_val hq
   cases sym with
@@ -338,13 +339,14 @@ theorem verify_encoded_layout_leaX {prog : mach.PhysMachProgram} {out : encode.C
       rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_left (by simp; omega)]
     · obtain ⟨k, rfl⟩ : ∃ k, q' = k + 3 := ⟨q' - 3, by omega⟩
       have hk4 : k < 4 := by omega
-      rw [List.getElem?_drop, show pc.val + (k + 3) = q.val + k by omega, hbytes k hk4]
+      rw [List.getElem?_drop, show pc.val + (k + 3) = q.val + k by omega,
+        show out.text.val[q.val + k]? = _ from hbytes k hk4]
       simp only [leaRipBytes]
       rw [List.getElem?_append_right (by simp)]
       simp
   · unfold x86Target
     have e : ((pc.val : Nat) : Int) + ((7 : Nat) : Int) + dd.bv.toInt = (cf.xentry.val : Int) := by
-      rw [htv, hq, hr3]; push_cast; omega
+      have := htv; push_cast at this ⊢; omega
     rw [e]
     simp
 
