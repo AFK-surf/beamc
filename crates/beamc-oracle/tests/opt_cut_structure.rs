@@ -200,10 +200,12 @@ fn segment_steps_must_move_forward() {
     use beamc_core::opt_verify::seg::{check_segment, Loc, SegEnd, Segment, StepKind, SymStep, Write, NONE};
     use beamc_core::ssa_sym::sym::{Arena, Node};
     let mut ar = Arena::new();
+    // A branch condition the arena holds (`check_segment` checks its tree, `MachTree`).
+    let cond = ar.intern(in_flags());
     let step = |kind: StepKind, next: u32| SymStep { kind, writes: Vec::new(), fails: NONE, exit: NONE, next };
     let ok = Segment {
         steps: vec![
-            step(StepKind::Branch { cond: 0, then_step: 1, else_step: 2 }, NONE),
+            step(StepKind::Branch { cond, then_step: 1, else_step: 2 }, NONE),
             step(StepKind::Float, 2),
             step(StepKind::Join, 3),
             step(StepKind::End, NONE),
@@ -215,7 +217,7 @@ fn segment_steps_must_move_forward() {
     back.steps[2].next = 1;
     assert!(!check_segment(&ar, &back));
     let mut self_branch = ok.clone();
-    self_branch.steps[0].kind = StepKind::Branch { cond: 0, then_step: 0, else_step: 2 };
+    self_branch.steps[0].kind = StepKind::Branch { cond, then_step: 0, else_step: 2 };
     assert!(!check_segment(&ar, &self_branch));
     let mut unlisted = ok.clone();
     unlisted.ends = Vec::new();

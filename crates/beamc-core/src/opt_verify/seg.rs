@@ -219,9 +219,168 @@ pub fn check_segment(ar: &Arena, s: &Segment) -> bool {
         if ok {
             ok = flags_shape_ok(ar, &s.steps[i].writes);
         }
+        if ok {
+            ok = step_tree_ok(ar, &s.steps[i]);
+        }
+        i += 1;
+    }
+    let mut e = 0;
+    while e < s.ends.len() && ok {
+        ok = end_tree_ok(ar, &s.ends[e].1);
+        e += 1;
+    }
+    ok
+}
+
+/// **`MachTree`** (the input shape `subst_sound` relates): every node a segment step or end
+/// carries is built only from `Imm`, environment leaves (`Fresh`, `SpEntry`, `Ctx`, `Csr`,
+/// `CallRet`, `CallExc`, `Literal`, `XEntry`, `XRet`, `PrimDesc`), value-side constant leaves
+/// (`Val`, `Int`, `AtomC`, `NilC`, `FloatC`, `LitC`, `I64C`, `BoolC`, `F64C`), the word ops
+/// `Add` / `Sub` / `And` / `Or` / `Xor` / `Mul`, a `Shift` with a shift code `ssa_sym::sym`
+/// defines, a `SetCC` on the ordinary flags (`Eq` .. `NoOvf`, codes 0..=11; not `MulOvf` /
+/// `Unord` / `Ord`), and the three read leaves (`in_reg`, `in_flags`,
+/// `in_mem`). `Op`, `Fails`, `Load` and every other `Opaque` (the checker's own
+/// `OPQ_FLAGS_COND`, `OPQ_LOAD_NARROW`, ...) are refused. Iterative over the DAG.
+pub fn mach_tree_ok(ar: &Arena, n: u32) -> bool {
+    if n == NONE {
+        return true;
+    }
+    let mut stack: Vec<u32> = Vec::new();
+    let mut seen: Vec<u32> = Vec::new();
+    stack.push(n);
+    let mut ok = true;
+    while ok && !stack.is_empty() {
+        let len = stack.len();
+        let x = stack[len - 1];
+        stack.resize(len - 1, 0);
+        if x == NONE || contains(&seen, x) {
+            continue;
+        }
+        seen.push(x);
+        if !ar.has(x) {
+            ok = false;
+            continue;
+        }
+        let node = ar.get(x);
+        let (a, b) = match node {
+            Node::Imm(_)
+            | Node::Fresh(_)
+            | Node::SpEntry
+            | Node::Ctx
+            | Node::Csr(_)
+            | Node::CallRet(_, _)
+            | Node::CallExc(_)
+            | Node::Literal(_)
+            | Node::XEntry(_)
+            | Node::XRet
+            | Node::PrimDesc(_)
+            | Node::Val(_)
+            | Node::Int(_)
+            | Node::AtomC(_)
+            | Node::NilC
+            | Node::FloatC(_)
+            | Node::LitC(_)
+            | Node::I64C(_)
+            | Node::BoolC(_)
+            | Node::F64C(_) => (NONE, NONE),
+            Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => (a, b),
+            Node::Shift(s, a, _) => {
+                ok = s <= 2;
+                (a, NONE)
+            }
+            Node::SetCC(c, a, b) => {
+                ok = c <= 11;
+                (a, b)
+            }
+            Node::Opaque(_, a, _) => match crate::certcheck_mach::leaf(node) {
+                // A read leaf; `in_mem`'s address is checked as a tree too.
+                Some(crate::certcheck_mach::Leaf::Mem(..)) => (a, NONE),
+                Some(_) => (NONE, NONE),
+                None => {
+                    ok = false;
+                    (NONE, NONE)
+                }
+            },
+            _ => {
+                ok = false;
+                (NONE, NONE)
+            }
+        };
+        if a != NONE {
+            stack.push(a);
+        }
+        if b != NONE {
+            stack.push(b);
+        }
+    }
+    ok
+}
+
+fn contains(xs: &[u32], x: u32) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < xs.len() && !found {
+        found = xs[i] == x;
+        i += 1;
+    }
+    found
+}
+
+fn all_trees(ar: &Arena, ns: &[u32]) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < ns.len() && ok {
+        ok = mach_tree_ok(ar, ns[i]);
         i += 1;
     }
     ok
+}
+
+/// `mach_tree_ok` for a step's write values and addresses, failure predicate, branch
+/// condition, barrier arguments and GC root addresses.
+fn step_tree_ok(ar: &Arena, st: &SymStep) -> bool {
+    let mut ok = mach_tree_ok(ar, st.fails);
+    let mut w = 0;
+    while w < st.writes.len() && ok {
+        ok = mach_tree_ok(ar, st.writes[w].val) && loc_tree_ok(ar, &st.writes[w].loc);
+        w += 1;
+    }
+    if ok {
+        ok = match &st.kind {
+            StepKind::Branch { cond, .. } => mach_tree_ok(ar, *cond),
+            StepKind::Barrier { args, .. } => all_trees(ar, args),
+            StepKind::Gc { roots, kept, .. } => {
+                let mut g = true;
+                let mut i = 0;
+                while i < roots.len() + kept.len() && g {
+                    let l = if i < roots.len() { &roots[i] } else { &kept[i - roots.len()] };
+                    g = loc_tree_ok(ar, l);
+                    i += 1;
+                }
+                g
+            }
+            _ => true,
+        };
+    }
+    ok
+}
+
+fn loc_tree_ok(ar: &Arena, l: &Loc) -> bool {
+    match l {
+        Loc::Mem { addr, .. } => mach_tree_ok(ar, *addr),
+        _ => true,
+    }
+}
+
+/// `mach_tree_ok` for every node of a segment end.
+fn end_tree_ok(ar: &Arena, e: &SegEnd) -> bool {
+    match e {
+        SegEnd::Edge { args, .. } => all_trees(ar, args),
+        SegEnd::Return { vals } => all_trees(ar, vals),
+        SegEnd::TailCall { args, .. } => all_trees(ar, args),
+        SegEnd::Raise { class, reason } => mach_tree_ok(ar, *class) && mach_tree_ok(ar, *reason),
+        SegEnd::Unreachable => true,
+    }
 }
 
 /// A step's kind as (0 `End` / 1 `Branch` / 2 other, then step, else step).

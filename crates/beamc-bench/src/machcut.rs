@@ -872,8 +872,10 @@ impl<'a> Prod<'a> {
                         break Ok(self.link(&mut first, prev, e));
                     }
                     let cret = self.ri.cret;
-                    let k = self.ar.imm(packed);
-                    let v = self.ar.intern(Node::Opaque(0x0E00_0300, k, NONE));
+                    // The resolved code address: no machine tree describes it (`MachTree`), so a
+                    // clobber (fresh word); only the `CallInd` barrier that follows uses it.
+                    let _ = packed;
+                    let v = NONE;
                     let mut ws = self.call_clobbers(&[]);
                     ws.insert(
                         0,

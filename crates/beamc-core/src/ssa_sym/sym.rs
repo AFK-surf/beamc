@@ -265,6 +265,11 @@ impl Arena {
         self.nodes[id as usize]
     }
 
+    /// Whether `id` names a node of this arena.
+    pub fn has(&self, id: u32) -> bool {
+        (id as usize) < self.nodes.len()
+    }
+
     pub fn imm(&mut self, c: u64) -> u32 {
         self.intern(Node::Imm(c))
     }
