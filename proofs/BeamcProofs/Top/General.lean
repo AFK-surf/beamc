@@ -310,7 +310,11 @@ only, not progress on the headline:
   closed on a missing atom, a native record with flags > 1 and a map with unequal key / value counts;
 * `backendParts`: its `encodedOps` (`ENCODE-FUSED-SHAPE`, V1b, restated per `StepEncoded`, #1242)
   and `redsSites` (`REDS-SITES-SOURCE`, A shape / E landing: `obj.redsSites` is not compared with
-  `img` by `DriverAgrees`) are false or unprovable as stated.
+  `img` by `DriverAgrees`) are false or unprovable as stated;
+* `entries` (`IMAGE-DATA`, V5, 12-14 12:00 UTC): `model.Boots pc` admits a model that boots with
+  any signature table `funs`, so it may start a call that is not `ValidFor input` (`ValidEntryValue
+  (funSignatures input.funs)`); provable once `Image.funs` is read from the `CompiledProgram`,
+  compared by `finish_checked`, and `Boots` / `Stmt.entries` take `funs = obj.funs`.
 Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
 structure GeneralObligations : Prop where
   /-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
@@ -625,12 +629,18 @@ modules into `obj`, the loaded object refines the BEAM program the modules denot
 AArch64. Its premises are program-independent only:
 
 * `FixedModel prod target` (the driver is the certified orchestration, `META-DRIVER`);
-* the runtime model's fixed clauses, as `compile_program_sound_x86_64` / `_aarch64` state them:
-  `model.Coherent`, `model.InternedAtomsAgree`, `model.BootsAtExports` (with G1 at the boot,
-  `BootEnteredX86` / `BootEnteredA64`), `model.MarksRuntime`, and the loader clauses
+* `model.LoadsImage obj …`, the runtime / loader conventions in one named clause, each field with
+  its TCB row: `model.Coherent`, `model.InternedAtomsAgree`, `model.BootsAtExports` (with G1 at the
+  boot, `BootEnteredX86` / `BootEnteredA64`), `model.MarksRuntime`, and the loader clause
   `model.link.names = obj.atoms` (the runtime registers the object's own atom table,
-  `beamc_atom_table`) and `FunsAgree` (the signature table booting checks arguments against is the
-  program's own, as the top theorems take it).
+  `beamc_atom_table`; a runtime-loader convention for every program alike, trusted in `META-LOAD`).
+
+`funs`, the signature table `BootsAtExports` checks a booted process's arguments against, is any
+table here: the top theorems pin it to the program's own with `FunsAgree`, a fact about the
+compiler's output that the runtime cannot see in `obj` (`Image` has no signature table), so it is
+not a premise of the headline. The refinement conjunct does not depend on `funs`; the boot conjunct
+holds for whatever table the model boots with. Reading it from the image is the open row
+`IMAGE-DATA`.
 
 The per-program premises of `compile_program_sound_x86_64` / `_aarch64` are derived, not assumed:
 `LinkAgrees` (on the certified run) from the loader clause, `DriverAgrees` and
@@ -666,19 +676,35 @@ theorem endToEnd_generic {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacken
     interned names obligations
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
 
+/-- **The runtime / loader conventions of the headline**, one named clause: what the native model of
+beamrt loading `obj` is assumed to satisfy, the same for every program. Nothing here is about the
+compiler; each field is trusted in the TCB row named on it (the classification of the top
+theorems' binders is `scoreboard/THEOREM_BINDERS.jsonl`). -/
+structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model : NativeModel St World)
+    (obj : Image) (pc : St → Nat) (ret : St → BitVec 64) (funs : FunSignatures) (bootRet : BitVec 64)
+    (entered : Nat → List FullVal → Process World → St → Prop) (V : IsaView St)
+    (reloc : Nat → String → Prop) (arch : BeamcProofs.Sim.MachEv.Arch) (literals : Mem) : Prop where
+  /-- The model's message / call events agree with the runtime oracle (`TCB-ORACLE`). -/
+  coherent : model.Coherent
+  /-- beamrt interns `erlang` / `load_nif` after the loader's table (`META-RT`). -/
+  interned : model.InternedAtomsAgree
+  /-- Processes start only at the image's export entries, in the G1 entry state, with the boot
+  frame returning past the text (`META-LOAD`). -/
+  booting : model.BootsAtExports pc ret funs bootRet entered obj.text.length
+  /-- The model's ABI marks the runtime as beamrt does (`META-RT`). -/
+  marks : model.MarksRuntime V reloc arch F0.AbiWitness.abiReal literals obj.text.length bootRet.toNat
+  /-- beamrt registers the object's own `beamc_atom_table` first, in table order (`META-LOAD`). -/
+  loads : model.link.names = obj.atoms
+
 /-- **The headline statement.** x86-64 and AArch64, premises program-independent only. -/
 def Stmt.endToEnd : Prop :=
   (∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
       (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
-    FixedModel prod .LinuxX86_64 → model.Coherent → model.InternedAtomsAgree →
-    FunsAgree model.link funs (prod.canonicalOrder raw) .LinuxX86_64 witness →
-    model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+    FixedModel prod .LinuxX86_64 →
+    model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
-      obj.text.length →
-    model.MarksRuntime x86View (RelocAtX86 obj.relocs) .x86 F0.AbiWitness.abiReal literals
-      obj.text.length bootRet.toNat →
-    model.link.names = obj.atoms →
+      x86View (RelocAtX86 obj.relocs) .x86 literals →
     prod.driver raw .LinuxX86_64 witness = some obj →
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
       (∀ value ∈ call.args, ValidEntryValue funs value) →
@@ -691,14 +717,10 @@ def Stmt.endToEnd : Prop :=
       (target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64})
       (witness : BeamcCore.Opt.witness.ProgramWitness)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
-    FixedModel prod target.1 → model.Coherent → model.InternedAtomsAgree →
-    FunsAgree model.link funs (prod.canonicalOrder raw) target.1 witness →
-    model.BootsAtExports (a64RedsBackend obj.text).pc a64BootRet funs bootRet
+    FixedModel prod target.1 →
+    model.LoadsImage obj (a64RedsBackend obj.text).pc a64BootRet funs bootRet
       (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s)
-      obj.text.length →
-    model.MarksRuntime a64View (RelocAtA64 obj.relocs) .a64 F0.AbiWitness.abiReal literals
-      obj.text.length bootRet.toNat →
-    model.link.names = obj.atoms →
+      a64View (RelocAtA64 obj.relocs) .a64 literals →
     prod.driver raw target.1 witness = some obj →
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
       (∀ value ∈ call.args, ValidEntryValue funs value) →
@@ -710,20 +732,20 @@ def Stmt.endToEnd : Prop :=
 /-- The headline from the stage interfaces. Its row `endToEnd_all : Stmt.endToEnd` is reserved:
 `endToEnd_of_obligations generalObligations`, once every field of `GeneralObligations` is proved. -/
 theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
-  ⟨fun _ obj model prod _ _ _ _ _ fixed coherent interned _ booting _ loads ran =>
+  ⟨fun _ obj model prod _ _ _ _ _ fixed env ran =>
     ⟨fun _ process _ accepted valid found => by
-        obtain ⟨⟨b, booted⟩, _⟩ := booting
+        obtain ⟨⟨b, booted⟩, _⟩ := env.booting
         rw [booted]
         exact b.boot_nonempty process accepted valid found,
       endToEnd_generic (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod
-        G fixed coherent interned ⟨_, _, _, _, _, booting⟩ loads ran⟩,
-   fun _ obj model prod _ _ _ _ _ _ fixed coherent interned _ booting _ loads ran =>
+        G fixed env.coherent env.interned ⟨_, _, _, _, _, env.booting⟩ env.loads ran⟩,
+   fun _ obj model prod _ _ _ _ _ _ fixed env ran =>
     ⟨fun _ process _ accepted valid found => by
-        obtain ⟨⟨b, booted⟩, _⟩ := booting
+        obtain ⟨⟨b, booted⟩, _⟩ := env.booting
         rw [booted]
         exact b.boot_nonempty process accepted valid found,
       endToEnd_generic (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block prod
-        G fixed coherent interned ⟨_, _, _, _, _, booting⟩ loads ran⟩⟩
+        G fixed env.coherent env.interned ⟨_, _, _, _, _, env.booting⟩ env.loads ran⟩⟩
 
 end Headline
 
