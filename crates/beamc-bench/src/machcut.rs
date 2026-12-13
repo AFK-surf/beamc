@@ -45,12 +45,14 @@ use beamc_core::certcheck::{
     CC_UNDEF, CC_UNLISTED, CC_WORK,
 };
 use beamc_core::certcheck_mach::{
-    barrier_key, check_mach, check_mach_listed, in_flags, in_mem, in_reg, instr_sym_mach, Abi, CM_ALIAS, CM_CHOICE, CM_DEPTH,
+    barrier_key, bif_first, check_mach, check_mach_listed, in_flags, in_mem, in_reg, instr_sym_mach, Abi, CM_ALIAS, CM_CHOICE, CM_DEPTH,
     CM_SEGMENT,
 };
 
 /// `certcheck_mach`'s barrier op of a direct call (`path_check::B_CALL_DIRECT`).
 const B_CALL_DIRECT: u32 = 1;
+/// `certcheck_mach`'s barrier op of a send (`path_check::B_SEND`).
+const B_SEND: u32 = 4;
 use beamc_core::certcheck_word::{
     W_EXACT_EQ_IMM, W_I64_ARITH, W_I64_CMP, W_TAG_BITS, W_TERM_ADD, W_TERM_ORDER, W_UNBOX,
 };
@@ -481,6 +483,9 @@ impl<'a> Prod<'a> {
                     *func == THUNK_CALL_BIF_DIRECT || *func == THUNK_APPLY_MFA_PACKED
                 }
                 MachOp::CallInd { .. } => self.resolved.is_some(),
+                MachOp::CallRt {
+                    sym: RtSym::Send, ..
+                } => true,
                 _ => false,
             }
     }
@@ -1098,6 +1103,23 @@ impl<'a> Prod<'a> {
                     let e = self.end(SegEnd::Raise { class, reason })?;
                     break Ok(self.link(&mut first, prev, e));
                 }
+                MachOp::CallRt {
+                    sym: RtSym::Send, ..
+                } => {
+                    // `beamrt_send(ctx, pid, msg, move_unique)`: the result (the message) in `cret`.
+                    let p = self.reg(self.ri.args[1], sp);
+                    let m = self.reg(self.ri.args[2], sp);
+                    let cret = self.ri.cret as u32;
+                    let ws = self.call_clobbers(&[cret]);
+                    straight = Some((
+                        StepKind::Barrier {
+                            op: B_SEND,
+                            imm: Vec::new(),
+                            args: vec![p, m],
+                        },
+                        ws,
+                    ));
+                }
                 MachOp::CallRt { sym, .. } => break Err(format!("op:CallRt:{sym:?}")),
                 other => break Err(format!("op:{}", op_name(other))),
             }
@@ -1132,6 +1154,135 @@ struct TgtPath {
     arms: Vec<u32>,
     end: u32,
     lits: Vec<(u32, bool)>,
+}
+
+/// Census diagnostic (`CUT_ALIASDIAG`): walk target path `arms` of `seg` from the read leaves (no
+/// contract) and, at the first `CM_ALIAS`, say which step kind failed; for a memory read that a
+/// write of the same epoch may alias, the shape of that write against the read: the same base
+/// with overlapping offsets, a region base (sp / ctx) against a non-region one, or two non-region
+/// bases. An example address pair is printed.
+fn alias_diag(ar: &mut Arena, seg: &Segment, arms: &[u32]) -> Option<(String, String)> {
+    use beamc_core::certcheck_mach::{
+        base_off, disjoint, leaf, next_event, subst, Cursor, Ev, Leaf, MState,
+    };
+    let mut st = MState::new();
+    let mut cur = Cursor { step: 0, choice: 0 };
+    loop {
+        let before = st.clone();
+        let step = cur.step;
+        let ev = next_event(ar, seg, &mut st, arms, &mut cur);
+        match ev {
+            Ev::Bad(c) if c == CM_ALIAS => {
+                let stp = seg.steps.get(step as usize)?;
+                let kind = match &stp.kind {
+                    StepKind::Barrier { .. } => "barrier-arg",
+                    StepKind::Float => "float-write",
+                    StepKind::Gc { .. } => "gc-roots",
+                    StepKind::Branch { .. } => "branch-cond",
+                    StepKind::End => "end",
+                    _ => "other",
+                };
+                // The memory leaves the failing step reads, and the write that blocks each.
+                let mut roots: Vec<u32> = match &stp.kind {
+                    StepKind::Barrier { args, .. } => args.clone(),
+                    StepKind::Branch { cond, .. } => vec![*cond],
+                    _ => {
+                        let mut r: Vec<u32> = stp.writes.iter().map(|w| w.val).filter(|v| *v != NONE).collect();
+                        for w in &stp.writes {
+                            if let Loc::Mem { addr, .. } = &w.loc {
+                                r.push(*addr);
+                            }
+                        }
+                        r
+                    }
+                };
+                if let StepKind::End = stp.kind {
+                    if let Some((_, e)) = seg.ends.iter().find(|e| e.0 == step) {
+                        roots = match e {
+                            SegEnd::Edge { args, .. } => args.clone(),
+                            SegEnd::Return { vals } => vals.clone(),
+                            SegEnd::TailCall { args, .. } => args.clone(),
+                            SegEnd::Raise { class, reason } => vec![*class, *reason],
+                            SegEnd::Unreachable => Vec::new(),
+                        };
+                    }
+                }
+                let mut stack = roots;
+                let mut seen = Vec::new();
+                while let Some(n) = stack.pop() {
+                    if n == NONE || seen.contains(&n) {
+                        continue;
+                    }
+                    seen.push(n);
+                    let node = ar.get(n);
+                    if let Some(Leaf::Mem(a, w)) = leaf(node) {
+                        let mut st2 = before.clone();
+                        let addr = subst(ar, &mut st2, a);
+                        if addr == NONE {
+                            stack.push(a);
+                            continue;
+                        }
+                        for &(wa, ww, _) in before.mem.iter().rev() {
+                            if (wa == addr || base_off(ar, wa) == base_off(ar, addr)) && ww == w {
+                                break;
+                            }
+                            if !disjoint(ar, wa, ww, addr, w) {
+                                let (bw, _) = base_off(ar, wa);
+                                let (br, _) = base_off(ar, addr);
+                                let reg = |x: u32| matches!(ar.get(x), Node::SpEntry | Node::Ctx);
+                                let shape = if bw == br {
+                                    "mem:same-base-overlap"
+                                } else if reg(bw) || reg(br) {
+                                    "mem:region-vs-nonregion"
+                                } else {
+                                    "mem:two-nonregion-bases"
+                                };
+                                return Some((
+                                    format!("{kind}/{shape}"),
+                                    format!("read {:?}/{w} after write {:?}/{ww}", ar.get(addr), ar.get(wa)),
+                                ));
+                            }
+                        }
+                    } else {
+                        let k: [u32; 3] = match node {
+                            Node::Op(_, a, b)
+                            | Node::Fails(_, a, b)
+                            | Node::Add(a, b)
+                            | Node::Sub(a, b)
+                            | Node::And(a, b)
+                            | Node::Or(a, b)
+                            | Node::Xor(a, b)
+                            | Node::Mul(a, b)
+                            | Node::SetCC(_, a, b)
+                            | Node::Opaque(_, a, b) => [a, b, NONE],
+                            Node::Shift(_, a, _) | Node::Load(a, _) => [a, NONE, NONE],
+                            _ => [NONE, NONE, NONE],
+                        };
+                        for c in k {
+                            if c != NONE {
+                                stack.push(c);
+                            }
+                        }
+                    }
+                }
+                // No blocking write found for any memory leaf: the substitution itself gave up
+                // (`MAX_SUBST`), or a non-memory leaf failed.
+                let total = seen.len();
+                return Some((format!("{kind}/no-blocking-write"), format!("{total} nodes under the step")));
+            }
+            Ev::Bad(_) => return None,
+            Ev::End { .. } => return None,
+            Ev::Barrier { step, ref args, .. } => {
+                let nres = seg.steps[step as usize].writes.iter().filter(|w| w.val != NONE).count();
+                let res: Vec<u32> = (0..nres).map(|_| ar.fresh()).collect();
+                let _ = args;
+                if !beamc_core::certcheck_mach::finish_barrier(ar, seg, &mut st, step, &res, &mut cur) {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn tgt_paths(seg: &Segment) -> R<Vec<TgtPath>> {
@@ -1630,12 +1781,17 @@ pub fn checker_uncovered(f: &SsaFunction, names: &[String]) -> Vec<String> {
                 }
                 continue;
             }
-            let bad = match sy.kind {
+            let non_bif = matches!(ins, SsaInstr::CallBif { mod_atom, fun_atom, args, .. }
+                if !bif_first(names, *mod_atom, *fun_atom, args.len()));
+            let bad = non_bif || match sy.kind {
                 Kind::Unsupported => true,
                 Kind::Effect | Kind::Raising => {
                     barrier_key(ins).is_none()
                         || (std::env::var_os("P1_RELAX").is_none()
-                            && !matches!(ins, SsaInstr::CallDirect { .. } | SsaInstr::CallBif { exc: None, .. }))
+                            && !matches!(
+                                ins,
+                                SsaInstr::CallDirect { .. } | SsaInstr::CallBif { exc: None, .. } | SsaInstr::Send { .. }
+                            ))
                 }
                 Kind::Pure => sy.defs.len() != 1 || sy.defs[0].1 == NONE,
                 _ => false,
@@ -1657,13 +1813,7 @@ pub fn checker_uncovered(f: &SsaFunction, names: &[String]) -> Vec<String> {
             TermSym::Goto { cond, edges } => cond == NONE || edges.len() == 2,
             TermSym::Return(_) | TermSym::TailCall(_, _) => true,
             _ if matches!(&blk.term, SsaTerm::TailCallBif { mod_atom, fun_atom, args }
-                if (*mod_atom as usize) < names.len()
-                    && (*fun_atom as usize) < names.len()
-                    && beamc_core::ssa::bifs::resolves_to_bif(
-                        &names[*mod_atom as usize],
-                        &names[*fun_atom as usize],
-                        args.len() as u32,
-                    )) => true,
+                if bif_first(names, *mod_atom, *fun_atom, args.len())) => true,
             _ => matches!(blk.term, SsaTerm::Unreachable | SsaTerm::Raise { .. }),
         };
         if !ok {
@@ -1893,6 +2043,22 @@ fn run(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)]) 
         MEM_WRITES.store(mem, std::sync::atomic::Ordering::Relaxed);
     }
     let tps_all: Vec<Vec<TgtPath>> = segs.iter().map(tgt_paths).collect::<R<Vec<_>>>()?;
+    if std::env::var_os("CUT_ALIASDIAG").is_some() {
+        let name = format!(
+            "{}:{}/{}",
+            low.atom_table.get(f.mod_atom as usize).map(|s| s.as_str()).unwrap_or("?"),
+            low.atom_table.get(f.fun_atom as usize).map(|s| s.as_str()).unwrap_or("?"),
+            f.arity
+        );
+        'diag: for (ci, tps) in tps_all.iter().enumerate() {
+            for tp in tps {
+                if let Some((kind, ex)) = alias_diag(&mut ar, &segs[ci], &tp.arms) {
+                    eprintln!("ALIASDIAG\t{name}\t{kind}\t{ex}");
+                    break 'diag;
+                }
+            }
+        }
+    }
     let root = same_value_roots(f, &cx_cut_blocks(f, &cut_labels));
     let base: Vec<Vec<(MachLoc, LocMeaning)>> =
         contracts.iter().map(|c| c.mach_locs.clone()).collect();
