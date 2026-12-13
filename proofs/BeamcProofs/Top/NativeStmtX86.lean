@@ -1,5 +1,6 @@
 import BeamcProofs.Top.NativeAssembleX86
 import BeamcProofs.Sim.F0.CertBridgeAssemble
+import BeamcProofs.Top.NativeDepthPinnedX86
 
 /-!
 # `Stmt.nativeMachEv`, x86-64 half, from a certified run (owner K2)
@@ -38,8 +39,6 @@ structure X86Owed (World : Type) (obj : Image)
   frameFits : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.FrameFits
       Arch.x86
   -- named: the engine's inputs at the instance
-  D : FrameDepth (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog dep
-  P : PinnedSafe pinnedX86 (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
   F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
       reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym
@@ -103,7 +102,8 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (owed : ∀ (final out : encode.CompiledProgram) (w : encode.EncodeWitness) sites steps rets,
       img = Image.ofProgram final → final.funcs = out.funcs →
       encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)) →
-      ∃ dep mask envOk symName xsym,
+      ∃ mask envOk symName xsym, ∀ dep,
+        FrameDepth (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog dep →
         X86Owed World obj model st final out w steps rets bootRet literals dep mask envOk symName xsym) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
@@ -120,9 +120,14 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   obtain ⟨out, w, sites, steps, rets, hv, -, -, -, hfun, hsyms, -, -, -, hsmaps, hatoms, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin
   simp only [ite_true] at hv
-  obtain ⟨dep, mask, envOk, symName, xsym, o⟩ := owed final out w sites steps rets rfl hfun hv
+  obtain ⟨mask, envOk, symName, xsym, owedAt⟩ := owed final out w sites steps rets rfl hfun hv
+  obtain ⟨dep, D⟩ := frameDepth_of_strict_funcs hstrict
+    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
+  have P := pinnedSafe_of_strict_funcs hstrict
+    (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog) rfl
+  have o := owedAt dep D
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
-    hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits o.D o.P o.F o.leaSym
+    hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits D P o.F o.leaSym
     o.noSite paramsFit o.limit16 o.ahead
 
 end BeamcProofs.Top.General
