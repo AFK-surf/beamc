@@ -206,12 +206,13 @@ are compared, and an `obj` must take them from the written object, not copy the 
 that lie wholly in the padding (`img.text.length ≤ offset`): the driver's entry glue
 (`DRIVER-ENTRY-GLUE`) calls the runtime through relocations of its own, so equality would be false
 on every executable. The function table and `beamc_xret` (`funcs`, `xret`) are compared like the
-entries. -/
+entries, and so is the local fun signature table (`funs`, `IMAGE-DATA`: the rows the loader reads, which
+`Image.ofProgram` reads as `programFuns`). -/
 def DriverAgrees (obj img : Image) : Prop :=
   (∃ pad, obj.text = img.text ++ pad) ∧ obj.stackMap = img.stackMap ∧ obj.entries = img.entries ∧
     obj.atoms = img.atoms ∧
     ∃ extra, obj.relocs = img.relocs ++ extra ∧ (∀ r ∈ extra, img.text.length ≤ r.offset.val) ∧
-      obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites
+      obj.funcs = img.funcs ∧ obj.xret = img.xret ∧ obj.redsSites = img.redsSites ∧ obj.funs = img.funs
 
 /-- What the backend composition has to deliver (fields tagged `[D]`, counted by
 `top-obligations.sh` as deliverables of `BACKEND-COMPOSE`): from every booted native state, a

@@ -28,6 +28,7 @@ import BeamcProofs.Top.LowHop
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top
 import BeamcProofs.Top.OrchAtoms
+import BeamcProofs.Top.ImageFuns
 
 namespace BeamcProofs.Top.General
 
@@ -61,7 +62,7 @@ noncomputable def checkedDriver (prod : Production) : Production :=
       prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness }
 
 theorem DriverAgrees.refl (img : Image) : DriverAgrees img img :=
-  ⟨⟨[], by simp⟩, rfl, rfl, rfl, [], by simp, by simp, rfl, rfl, rfl⟩
+  ⟨⟨[], by simp⟩, rfl, rfl, rfl, [], by simp, by simp, rfl, rfl, rfl, rfl⟩
 
 theorem fixedModel_checkedDriver (prod : Production) (target : Target) :
     FixedModel (checkedDriver prod) target :=
@@ -106,6 +107,19 @@ def CertifiedRun (prod : Production) (raw : List (Slice Std.U8)) (target : Targe
       (alloc.vec.Vec.deref extra) st ∧
     prod.ends.extra_external eR st.low = ok extra ∧
     prod.Finished certifiedMode eR st.mach target img e1
+
+/-- **`IMAGE-DATA` (`Image.funs`) for every certified run**: the loaded object's local fun signature
+table is the compiled image's (`DriverAgrees`), which `finish_checked` leaves empty in the certified
+build (`ImageFuns.programFuns_certified`). -/
+theorem CertifiedRun.funs_empty {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
+    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img) :
+    obj.funs = fun _ _ => none := by
+  obtain ⟨_, _, _, _, _, out, hfin, rfl⟩ := run
+  rw [certified_certifiedMode] at hfin
+  obtain ⟨-, -, -, -, _, -, -, -, -, -, hfuns⟩ := agrees
+  rw [hfuns]
+  exact ImageFuns.programFuns_certified hfin
 
 /-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
 
@@ -261,7 +275,7 @@ def Stmt.entries : Prop :=
     (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input),
     ∃ linkedStart : ExportedCall → Process World → State World,
       ∀ call process native, model.boot obj call process native →
-        ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
+        ∃ s, call.entry input = some s ∧
           linkedStart call process = State.initial s process call.args
 
 /-- Closed statement of `optimizer_general`. -/
@@ -364,10 +378,6 @@ only, not progress on the headline:
 * `backendParts`: its `encodedOps` (`ENCODE-FUSED-SHAPE`, V1b, restated per `StepEncoded`, #1242)
   and `redsSites` (`REDS-SITES-SOURCE`, A shape / E landing: `obj.redsSites` is not compared with
   `img` by `DriverAgrees`) are false or unprovable as stated;
-* `entries` (`IMAGE-DATA`, V5, 12-14 12:00 UTC): `model.Boots pc` admits a model that boots with
-  any signature table `funs`, so it may start a call that is not `ValidFor input` (`ValidEntryValue
-  (funSignatures input.funs)`); provable once `Image.funs` is read from the `CompiledProgram`,
-  compared by `finish_checked`, and `Boots` / `Stmt.entries` take `funs = obj.funs`.
 Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
 structure GeneralObligations : Prop where
   /-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
@@ -390,7 +400,8 @@ structure GeneralObligations : Prop where
   inputLinks : Stmt.inputLinks
   /-- `LIFT-PROJECT` (D, Front C, L1). -/
   liftProject : Stmt.liftProject
-  /-- `OPT-ENTRY` (A loader model + D lifter entries). -/
+  /-- `OPT-ENTRY` (D lifter entries; exports chain): a booted call has an entry in the lifter output.
+  The argument validity (`IMAGE-DATA`) is proved (`CertifiedRun.funs_empty`, `entries_general`). -/
   entries : Stmt.entries
   /-- `LIFT-HOP` (D, Front C, G0 `liftHop_of_all`). -/
   liftHop : Stmt.liftHop
@@ -482,14 +493,23 @@ theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod ra
 call ([W] `linkedStart`): a booted call is a valid exported call of the lifter output, linked at its
 initial state. -/
 theorem entries_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) {pc : isa.St → Nat} (booting : model.Boots pc)
+    (agrees : DriverAgrees obj img) {pc : isa.St → Nat}
+    (booting : ∃ (ret : isa.St → BitVec 64) (bootRet : BitVec 64)
+      (entered : Nat → List FullVal → Process World → isa.St → Prop) (textLength : Nat),
+      model.BootsAtExports pc ret obj.funs bootRet entered textLength)
     {input : FullSsa.Program}
     (full : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input) :
     ∃ linkedStart : ExportedCall → Process World → State World,
       ∀ call process native, model.boot obj call process native →
         ∃ s, call.ValidFor input ∧ call.entry input = some s ∧
-          linkedStart call process = State.initial s process call.args :=
-  G.entries World isa model prod raw target witness st img obj pc run agrees booting full
+          linkedStart call process = State.initial s process call.args := by
+  obtain ⟨ret, bootRet, entered, textLength, hb⟩ := booting
+  obtain ⟨linkedStart, h⟩ :=
+    G.entries World isa model prod raw target witness st img obj pc run agrees
+      ⟨ret, obj.funs, bootRet, entered, textLength, hb⟩ full
+  refine ⟨linkedStart, fun call process native booted => ?_⟩
+  obtain ⟨s, hs, hstart⟩ := h call process native booted
+  exact ⟨s, ImageFuns.boot_valid (run.funs_empty agrees) hb booted _, hs, hstart⟩
 
 private theorem decoded_member {rs : List (Slice Std.U8)} {ms : List beamc_core.beam.BeamModule}
     (h : List.Forall₂ (fun r m => ∃ decoded, beamc_core.beam.decode_module r = ok (.Ok decoded) ∧
@@ -709,8 +729,8 @@ interfaces (the only target the certified build accepts, `Stmt.certifiedX86Only`
 theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj : Image}
     {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img) (agrees : DriverAgrees obj img)
-    (names : model.link.names = st.core.atom_table.val) {funs : FunSignatures} {bootRet : BitVec 64}
-    {literals : Mem} (env : LoadsImageX86 model funs bootRet literals) :
+    (names : model.link.names = st.core.atom_table.val) {bootRet : BitVec 64}
+    {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals) :
     Nonempty (OpenObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
       certifiedMode st witness img obj) := by
   have interned := env.interned
@@ -718,7 +738,7 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
   obtain ⟨lifted, liftLinks⟩ := liftLinks_general (model := model) G run
   obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) G run
   obtain ⟨lowered, lowLinks⟩ := lowLinks_general (model := model) G run inputLinks
-  obtain ⟨linkedStart, entries⟩ := entries_general G run agrees booting inputLinks
+  obtain ⟨linkedStart, entries⟩ := entries_general G run agrees ⟨_, _, _, _, env.booting⟩ inputLinks
   obtain ⟨parts, rfl⟩ := backendParts_general G run agrees lowLinks
   exact ⟨{
     literalsTotal := literalsTotal_general G run names
@@ -742,8 +762,8 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
 end-to-end obligations, under the fixed premises and the stage interfaces only. -/
 theorem certified_obligations (G : GeneralObligations) {obj : Image}
     {model : NativeModel (x86LTSR obj.text obj.relocs).St World} (fixed : FixedModel prod .LinuxX86_64)
-    {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
-    (env : LoadsImageX86 model funs bootRet literals)
+    {bootRet : BitVec 64} {literals : Mem}
+    (env : LoadsImageX86 model obj.funs bootRet literals)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj) :=
@@ -760,14 +780,14 @@ def Stmt.certifiedObligations : Prop :=
   ∀ (World : Type) (prod : Production) (raw : List (Slice Std.U8))
     (witness : BeamcCore.Opt.witness.ProgramWitness) (obj : Image)
     (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
-    (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
-    FixedModel prod .LinuxX86_64 → LoadsImageX86 model funs bootRet literals →
+    (bootRet : BitVec 64) (literals : Mem),
+    FixedModel prod .LinuxX86_64 → LoadsImageX86 model obj.funs bootRet literals →
     prod.driver raw .LinuxX86_64 witness = some obj →
     Nonempty (EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
       prod raw .LinuxX86_64 witness obj)
 
 theorem certifiedObligations_of_obligations (G : GeneralObligations) : Stmt.certifiedObligations :=
-  fun _ _ _ _ _ _ _ _ _ fixed env ran => certified_obligations G fixed env ran
+  fun _ _ _ _ _ _ _ _ fixed env ran => certified_obligations G fixed env ran
 
 /-! ## The headline statement
 
@@ -783,12 +803,9 @@ AArch64. Its premises are program-independent only:
   `model.link.names = obj.atoms` (the runtime registers the object's own atom table,
   `beamc_atom_table`; a runtime-loader convention for every program alike, trusted in `META-LOAD`).
 
-`funs`, the signature table `BootsAtExports` checks a booted process's arguments against, is any
-table here: the top theorems pin it to the program's own with `FunsAgree`, a fact about the
-compiler's output that the runtime cannot see in `obj` (`Image` has no signature table), so it is
-not a premise of the headline. The refinement conjunct does not depend on `funs`; the boot conjunct
-holds for whatever table the model boots with. Reading it from the image is the open row
-`IMAGE-DATA`.
+`funs`, the signature table `BootsAtExports` checks a booted process's arguments against, is the
+object's own (`obj.funs`, the local fun rows the loader reads, `IMAGE-DATA`): `DriverAgrees` ties it
+to the compiled image's, which `finish_checked` checked (`CertifiedRun.funs_empty`).
 
 The per-program premises of `compile_program_sound_x86_64` / `_aarch64` are derived, not assumed:
 `LinkAgrees` (on the certified run) from the loader clause, `DriverAgrees` and
@@ -803,8 +820,8 @@ open BeamcProofs.Sim.EndToEnd
 /-- linux-x86_64: a driver run under the fixed premises refines the source. -/
 theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
     (prod : Production) {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
-    (G : GeneralObligations) (fixed : FixedModel prod .LinuxX86_64) {funs : FunSignatures}
-    {bootRet : BitVec 64} {literals : Mem} (env : LoadsImageX86 model funs bootRet literals)
+    (G : GeneralObligations) (fixed : FixedModel prod .LinuxX86_64)
+    {bootRet : BitVec 64} {literals : Mem} (env : LoadsImageX86 model obj.funs bootRet literals)
     (ran : prod.driver raw .LinuxX86_64 witness = some obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source := by
@@ -825,13 +842,13 @@ theorem endToEnd_x86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR 
 def Stmt.endToEnd : Prop :=
   (∀ (World : Type) (obj : Image) (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
       (prod : Production) (raw : List (Slice Std.U8)) (witness : BeamcCore.Opt.witness.ProgramWitness)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (bootRet : BitVec 64) (literals : Mem),
     FixedModel prod .LinuxX86_64 →
-    model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet funs bootRet
+    model.LoadsImage obj (x86RedsBackend obj.text).pc x86BootRet obj.funs bootRet
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s)
       x86View (RelocAtX86 obj.relocs) .x86 literals →
     prod.driver raw .LinuxX86_64 witness = some obj →
-    (∀ call process entry, BootArgs funs call.args process →
+    (∀ call process entry, BootArgs obj.funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -840,13 +857,13 @@ def Stmt.endToEnd : Prop :=
       (prod : Production) (raw : List (Slice Std.U8))
       (target : {t : Target // t = .LinuxAArch64 ∨ t = .MacOSAArch64})
       (witness : BeamcCore.Opt.witness.ProgramWitness)
-      (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
+      (bootRet : BitVec 64) (literals : Mem),
     FixedModel prod target.1 →
-    model.LoadsImage obj (a64RedsBackend obj.text).pc a64BootRet funs bootRet
+    model.LoadsImage obj (a64RedsBackend obj.text).pc a64BootRet obj.funs bootRet
       (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s)
       a64View (RelocAtA64 obj.relocs) .a64 literals →
     prod.driver raw target.1 witness = some obj →
-    (∀ call process entry, BootArgs funs call.args process →
+    (∀ call process entry, BootArgs obj.funs call.args process →
       obj.entries call.modAtom call.funAtom call.args.length = some entry →
       ∃ native, model.boot obj call process native) ∧
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
@@ -855,13 +872,13 @@ def Stmt.endToEnd : Prop :=
 /-- The headline from the stage interfaces. Its row `endToEnd_all : Stmt.endToEnd` is reserved:
 `endToEnd_of_obligations generalObligations`, once every field of `GeneralObligations` is proved. -/
 theorem endToEnd_of_obligations (G : GeneralObligations) : Stmt.endToEnd :=
-  ⟨fun _ obj model prod _ _ _ _ _ fixed env ran =>
+  ⟨fun _ obj model prod _ _ _ _ fixed env ran =>
     ⟨fun _ process _ covered found => by
         obtain ⟨⟨b, booted⟩, _⟩ := env.booting
         rw [booted]
         exact b.boot_nonempty covered found,
       endToEnd_x86 model prod G fixed env ran⟩,
-   fun _ obj _ prod raw target witness _ _ _ fixed _ ran => by
+   fun _ obj _ prod raw target witness _ _ fixed _ ran => by
     -- AArch64: the certified build refuses the target (`CERT-X86-ONLY`), so no driver run exists.
     exfalso
     obtain ⟨img, compiled, -⟩ := fixed.driverChecked raw witness obj ran
