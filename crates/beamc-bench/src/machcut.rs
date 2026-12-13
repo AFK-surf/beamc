@@ -2196,6 +2196,10 @@ fn run(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)]) 
         arg_locs,
         names: low.atom_table.clone(),
         heap_reg: ri.heap as u32,
+        // The frame (and the encoder's slack below it) under the entry stack pointer; the
+        // return address above it.
+        stack_lo: mf.frame_size as i64 + ri.stack_slack as i64,
+        stack_hi: 8,
     };
     let cuts: Vec<(u32, u32)> = cut_labels.iter().map(|&l| (l, l)).collect();
     let inv: Vec<CutInv> = cuts
