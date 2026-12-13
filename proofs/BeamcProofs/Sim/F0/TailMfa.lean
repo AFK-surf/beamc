@@ -194,7 +194,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   obtain ⟨cr, w₁, holds, hworld⟩ :=
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
-        (fun mm => ((unpack (arch.arg mm 1)).map (fun t => t.2.2)).getD 0)
+        (fun _ => 0)
         (.applyMfa unpack exportOf)) sc tr sr from sat)
   -- The request the resolver runs.
   have arg1 : arch.arg sc.m 1 = packed := by
