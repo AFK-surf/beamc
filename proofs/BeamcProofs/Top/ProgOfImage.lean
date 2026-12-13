@@ -31,14 +31,26 @@ open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
 def stackMapRoots (e : beamc_core.abi.StackMapEntry) : List FLoc :=
   e.roots.val.filterMap flocOf
 
-/-- **The programs `obj` describes.** -/
-structure ProgOfImage (obj : Image) (literals : Mem) (bootRet : BitVec 64) (prog : Prog)
-    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : Prop where
-  /-- The roots at a return point are the object's stack-map row at its address. -/
-  stackRoots : ∀ g k, IsCallAt prog g k →
-    prog.stackRoots g (k + 1) = (obj.stackMap (prog.retAddr g (k + 1)).toNat).map stackMapRoots
-  /-- The export table is the object's. -/
-  exportOf : ∀ m f a, exportOf m f a = (obj.entries m f a).map (BitVec.ofNat 64)
+/-- **The programs `obj` describes** on architecture `arch`, with the runtime table `tbl`. -/
+structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (bootRet : BitVec 64)
+    (prog : Prog) (tbl : AbiTable W) : Prop where
+  /-- The runtime table: the reserved thunks, the packed-MFA decoding and the object's exports. -/
+  table : tbl = abiTable arch reservedThunk unpackMfa
+    (fun m f a => (obj.entries m f a).map (BitVec.ofNat 64))
+  /-- The roots at a return point the object has a stack-map row for are that row's, up to order
+  (`machRoots` is read only by membership: `Relocated`'s `∀ l ∈`, `RowSat`'s stack clause `∈` and
+  CSR clause `∉`; V1b's `P_B2` gives the rows up to `Perm`). -/
+  stackRoots : ∀ g k e, IsCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
+    ∃ l, prog.stackRoots g (k + 1) = some l ∧ l.Perm (stackMapRoots e)
+  /-- A return point the collector may walk has a stack-map row in the object: a function call's
+  (a frame below a collection) and a collecting runtime call's (`CallSiteOk` asks for both; the
+  runtime fail-stops at a collection without one). V1b: such safepoints are always kept
+  (`meta.rs` `op_safepoint_need`). `BifCmp` never collects (`cmp_on_os`), and `GrowStack`'s row
+  does not collect, so neither needs a row. -/
+  walked : ∀ g k, IsCallAt prog g k →
+    ((∃ f n, prog.opAt g k = some (.CallFunc f n)) ∨ (∃ r n, prog.opAt g k = some (.CallInd r n)) ∨
+      (∃ c, tbl.calleeAt prog g k = some c ∧ (tbl.row c).collects = true ∧ c ≠ .rt .BifCmp)) →
+    obj.stackMap (prog.retAddr g (k + 1)).toNat ≠ none
   /-- The atom names are the object's atom table. -/
   atomName : ∀ n, prog.atomName n = obj.atoms.getD n ""
   /-- The constant area is the loaded one (INST-LITERALS). -/
