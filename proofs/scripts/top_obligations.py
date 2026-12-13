@@ -1041,7 +1041,6 @@ def main(obligations_file):
         (LIFT_BRIDGE.split(":")[0] + ": caughtCall encoding bridge (next to liftHop)", 1, "non-mechanical"),
         (LIFT_COVER_NEW.split(":")[0] + ": lift sites for newly modelled source instructions (next to liftHop)", 1, "non-mechanical"),
         (LIFT_L4B.split(" (")[0] + ": lift refines the landed F groups (split from liftHop L4)", 1, "non-mechanical"),
-        (LIFT_REAL_NONEMPTY.split(":")[0] + ": a real lifter output inhabits the generic liftHop's antecedent (gates every *All row)", 1, "non-mechanical"),
         ("DRIVER", len(DRIVER_ITEMS), "non-mechanical"),
         ("SCOPE-VERIFY: validators the conclusion relies on that are off by default", len(SCOPE_VERIFY), "non-mechanical"),
         ("SCOPE-FRAGMENT: InFragment fields the certified build does not decide (reference semantics fragment)", len(fragment), "mechanical (fields of InFragmentRest, Top/FragmentDecide.lean)"),
@@ -1099,6 +1098,9 @@ def main(obligations_file):
     print("RUNTRACE FIELDS (fields of the F0-RUN-TRACE premise by the status of their --check line): %d   (%s)"
           % (len(rt_fields), ", ".join("%s %d" % (k, sum(RUNTRACE_FIELDS[n][0] == k for n in rt_fields))
                                        for k in ("landed", "partial", "not landed"))))
+    if any(RUNTRACE_FIELDS.get(n, ["not landed"])[0] != "landed" for n in ("ran", "compiled", "agrees")):
+        print("  *All GATE (from LIFT-REAL-NONEMPTY, its real-object half): no *All row counts as closed"
+              " until ran / compiled / agrees are landed (a CertifiedRun on a real object)")
     print("PREMISES (explicit premises of the top theorems, guaranteed outside the proof): %d"
           % (len(premises_list) + len(CONCLUSION_PREMISES)))
     evidence_check(root)
@@ -1192,7 +1194,6 @@ def main(obligations_file):
     print("  " + LIFT_BRIDGE)
     print("  " + LIFT_COVER_NEW)
     print("  " + LIFT_L4B)
-    print("  " + LIFT_REAL_NONEMPTY)
     print("  DRIVER items:")
     for p in DRIVER_ITEMS:
         print("    " + p)

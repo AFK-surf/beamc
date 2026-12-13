@@ -228,7 +228,9 @@ def instrFamily : LiftGuard.SourceInstruction → Family
 
 /-- **The lifter's closure tail-call decision.** `selected` marks exactly the source points where
 the lifter emits a closure tail call: at every source point lowered from bytecode index `index`
-of a linked function (`offsets[index] ≤ pc < offsets[index + 1]`), `selected` holds iff
+of a linked function (`offsets[index] ≤ pc < offsets[index + 1]`) whose instruction is a
+`call_fun` / `call_fun2` (opcodes 75 / 178, the only instructions whose lowering reads it; C3
+ruling 12-13), `selected` holds iff
 `FnLift.tail_after` (`ssa/lift.rs`, `call_fun`/`call_fun2`: the next instructions are
 `[deallocate N] return` in the same block and the handler stack is empty) is positive at the
 emission state of `index`. Only `callFun _ _ (.keep 0)` reads it (`LiftIndirect.foldInstruction`). -/
@@ -238,6 +240,8 @@ def TailSitesExact (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (n : Usize) (lo hi pc : Nat),
     context.module = lifted.input.m →
     context.modAtom = f.mod_atom.val →
+    (∃ ins, lifted.input.m.code.val[index.val]? = some ins ∧
+      (ins.opcode = 75#u16 ∨ ins.opcode = 178#u16)) →
     lifted.emitsIn block index state →
     BeamcCore.Lift.ssa.lift.FnLift.tail_after state lifted.input index block = ok n →
     context.offsets[index.val]? = some lo →
@@ -272,8 +276,11 @@ structure RealLift (core : BeamcCore.Opt.ssa.SsaProgram) where
   linkNames : link.names = core.atom_table.val
   /-- The source points where the lifter emits a closure tail call. -/
   tailSites : Point → Bool
-  /-- Exact for every linked lift of `core`, whatever program it is attributed to. -/
-  tailExact : ∀ inst : LiftMixed.ProgOf core, @TailSitesExact core inst tailSites
+  /-- Exact for every linked lift of `core` attributed to this source (`ProgOf.prog core` names
+  `⟨beam, link, moduleLiterals link beam.modules.val⟩`, the instance `Setting.prog` uses). -/
+  tailExact : ∀ inst : LiftMixed.ProgOf core,
+    inst.prog = some ⟨beam, link, moduleLiterals link beam.modules.val⟩ →
+    @TailSitesExact core inst tailSites
 
 namespace RealLift
 
