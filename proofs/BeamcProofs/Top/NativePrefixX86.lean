@@ -201,7 +201,7 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
     (∀ call process native, model.boot obj call process native →
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
     (∀ {t m owed}, outer.related t m owed →
-      GuardL i.arch i.abi i.prog (i.tbl World) m →
+      GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →
       (∀ k tr m', RelSeg (MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime) m k tr m' →
         m'.outcome ≠ .fault) →
       ((∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl World) model.runtime m trace m') ∨
@@ -210,7 +210,7 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
         (∃ trace, StackExit i.arch i.abi i.prog (i.tbl World) m trace)) →
       (∃ events t', NativeEdge (x86LTSR code relocs) (x86RedsBackend code) model obj t events t') ∨
         (∃ last final, EventFinal model.abi t last final) ∨ model.abi.failStopAt t.cpu) ∧
-    (∀ {t m owed}, outer.related t m owed → GuardL i.arch i.abi i.prog (i.tbl World) m →
+    (∀ {t m owed}, outer.related t m owed → GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj) m →
       Good code lim obj.redsSites t)
 
 /-- **`nativeMachEvConcl_prefix`**: the engine's conclusion on the image's text and relocations,
