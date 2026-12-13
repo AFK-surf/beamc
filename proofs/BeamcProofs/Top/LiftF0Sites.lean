@@ -431,6 +431,7 @@ structure ConstInputs : Prop where
   kept : ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame),
     Setting runtime core real lifted folded → (site : FramePlacement core s t) →
+    ∀ stop, site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
     ∀ skip after, FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after) →
     ∀ (id : ssa.ValId) ty, after.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty
   /-- E1 `lengths_fit_of_lift_function` + `typesKept` (READ-WIDTH). -/
@@ -536,7 +537,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
     simp only [ssa.lift.constant_instr] at built
     obtain rfl := (Result.ok_injective built).symm
     have typed : site.fn.val_types.val[id.val]? = some .Term := by
-      apply consts.kept runtime core real lifted folded s.frame t.frame setting site skip after dispatch
+      apply consts.kept runtime core real lifted folded s.frame t.frame setting site stop stopAt within skip after dispatch
       rw [afterShape, types, idEq]
       simp
     exact constant_move_step site projected unique fitsRows stopAt within dispatch width afterCur nextAt appended

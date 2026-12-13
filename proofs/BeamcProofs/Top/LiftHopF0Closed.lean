@@ -20,6 +20,7 @@ import BeamcProofs.Top.LiftHopF0Inside
 import BeamcProofs.Top.LiftHopF0Try
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 import BeamcProofs.Top.LiftHopF0Reference
+import BeamcProofs.Top.LiftHopReads
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
@@ -42,8 +43,12 @@ structure ClosedInputsF0 : Prop where
   wide : LayoutWide
   /-- `IMPORT-RESOLVES-F0` (Front C; narrow: the builtin / undefined branch). -/
   importResolves : LiftF0Sites.ImportResolvesF0
-  /-- Constant moves (F-A READ-KEPT / READ-WIDTH / READ-BIND-ALLOC, C2 `ConstInputs.atoms`). -/
-  consts : LiftF0Sites.ConstInputs
+  /-- DECODE-LIT atoms at a placement (C2 `LiftAtomSite.constAtoms`, Ready 10:00). -/
+  atoms : ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+      [LiftMixed.ProgOf core] (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+      (s t : FullMachine.Frame), Setting runtime core real lifted folded → (site : LiftMixed.FramePlacement core s t) →
+      ∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
+        Frontend.atomId site.context.link site.context.module i = some g.val
 
 /-- E1's operand conjunct: an F0 operand is a `SimpleArg`. -/
 theorem f0_plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a := by
@@ -105,6 +110,23 @@ theorem entryTypesF0 : EntryTypesF0 := by
   have m : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
   omega
 
+/-- The constant-move inputs (F-A READ-KEPT / READ-WIDTH / READ-BIND-ALLOC) from the linked lift, given
+DECODE-LIT's atom field (C2 `constAtoms`). -/
+theorem constInputs_of (atoms : ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram)
+      [LiftMixed.ProgOf core] (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+      (s t : FullMachine.Frame), Setting runtime core real lifted folded → (site : LiftMixed.FramePlacement core s t) →
+      ∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
+        Frontend.atomId site.context.link site.context.module i = some g.val) :
+    LiftF0Sites.ConstInputs where
+  kept := fun _ _ _ _ _ _ _ _ _ site _ stopAt within _ _ dispatch =>
+    LiftMixed.types_kept_of_prefix (dispatch_kept site.lifted site.emission site.active stopAt within dispatch).1
+  valuesFit := fun _ _ _ _ _ _ _ _ _ site => by
+    have kept := (site.lifted.emitsIn_kept site.emission).1
+    rw [← site.lifted.types] at kept
+    exact site.lifted.values_fit kept
+  bound := fun _ _ _ _ _ _ _ _ _ site => site.lifted.emitsIn_bindings site.emission
+  atoms := atoms
+
 /-- **The narrow lift hop, closed.** Every real lifter output the narrow certified build accepts
 refines its canonical source from every booted export, given `ClosedInputsF0`. -/
 theorem liftHop_f0_closed (closed : ClosedInputsF0)
@@ -146,14 +168,14 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
     intro fam
     cases fam
     case jump => exact jump_f0 f0PlacedOrLabel f0Placed jumpSites
-    case arith => exact LiftF0Sites.arith_f0 inputs closed.consts f0PlacedOrLabel
+    case arith => exact LiftF0Sites.arith_f0 inputs (constInputs_of closed.atoms) f0PlacedOrLabel
     case call => exact LiftF0Sites.call_f0 inputs f0PlacedOrLabel
     case try => exact try_f0 f0PlacedOrLabel f0Placed
     all_goals exact vacuous_f0 f0PlacedOrLabel f0Placed (by decide) (by decide) (by decide) (by decide)
   have entries := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 labelsUniqueF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) closed.uniqueIds
   have coverage := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
-    (LiftF0Sites.stopsF0 inputs closed.consts f0PlacedOrLabel) neverBlocksF0
+    (LiftF0Sites.stopsF0 inputs (constInputs_of closed.atoms) f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions (fun f fMem b bMem => (tailBif f fMem b bMem).1) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
