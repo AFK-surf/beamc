@@ -140,9 +140,9 @@ theorem straight_len_bytes {prog out prims w fi s pc e len w2}
   obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨_, imb⟩, _, h⟩ := (bind_eq_ok _ _ _).mp h
   first
-    | exact ⟨_, rfl, h⟩
+    | (refine ⟨_, ?_, h⟩; rfl)
     | (obtain ⟨a, _, h⟩ := (bind_eq_ok _ _ _).mp h
-       exact ⟨_, rfl, h⟩)
+       refine ⟨_, ?_, h⟩; rfl)
 
 /-! ## `beamc_xret` along the walk -/
 
