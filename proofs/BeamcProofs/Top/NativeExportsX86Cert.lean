@@ -1,6 +1,7 @@
 import BeamcProofs.Top.NativeOpFactsX86Cert
 import BeamcProofs.Top.NativeInstX86Of
 import BeamcProofs.Top.OrchAtoms
+import BeamcProofs.Top.OrchExports
 
 /-!
 # K2's block 2 from the certified validator (owner Front B)
@@ -61,109 +62,12 @@ theorem xentry_ne_zero_of_certified {mp : mach.PhysMachProgram} {out : encode.Co
 
 /-! ## The export table -/
 
-/-- `meta::check` accepting: its `check_exports` accepted. -/
+/-- `meta::check` accepting: its `check_exports` accepted (main's `Orch.Exports.meta_check_exports`). -/
 theorem meta_check_exports (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
     (a : Slice Std.U32) (b : Slice Std.Usize) (e : encode.verify.Entries)
     (h : encode.verify.meta.check prog out a b e = ok (.Ok ())) :
-    encode.verify.meta.check_exports prog out e = ok (.Ok ()) := by
-  unfold encode.verify.meta.check at h
-  try dsimp only at h
-  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨⟨sm, ln, runOk, s, s1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  cases runOk
-  · exfalso
-    cases Result.ok_injective h
-  · try dsimp only at h
-    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨cf1, hcf1, h⟩ := (bind_eq_ok _ _ _).mp h
-    rcases r1 with v1 | e1
-    rotate_left
-    · exfalso
-      have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_err e1).symm.trans hcf1)
-      subst this
-      simp [bind_ok, BeamcProofs.Top.Orch.residual_err] at h
-    have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_ok v1).symm.trans hcf1)
-    subst this
-    try dsimp only at h
-    obtain ⟨bs, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases bs
-    · exfalso
-      try simp only [Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases Result.ok_injective h
-    try simp only [↓reduceIte] at h
-    try dsimp only at h
-    obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
-    rcases r2 with v2 | e2
-    rotate_left
-    · exfalso
-      have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_err e2).symm.trans hcf2)
-      subst this
-      simp [bind_ok, BeamcProofs.Top.Orch.residual_err] at h
-    have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_ok v2).symm.trans hcf2)
-    subst this
-    try dsimp only at h
-    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    cases b1
-    · exfalso
-      try simp only [Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases Result.ok_injective h
-    try simp only [↓reduceIte] at h
-    obtain ⟨i1, x2, hx⟩ : ∃ x0 x1, e.xret = (x0, x1) := ⟨_, _, rfl⟩
-    simp only [hx, ↓reduceIte] at h
-    by_cases hi : i1 = 0#u32
-    · exfalso
-      simp only [hi, ↓reduceIte] at h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases Result.ok_injective h
-    have h2 : (if i1 = 0#u32 then _ else _) = ok (core.result.Result.Ok ()) := h
-    rw [if_neg hi] at h2
-    clear h
-    have h := h2
-    clear h2
-    try dsimp only at h
-    obtain ⟨r3, hr3, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨cf3, hcf3, h⟩ := (bind_eq_ok _ _ _).mp h
-    rcases r3 with v3 | e3
-    rotate_left
-    · exfalso
-      have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_err e3).symm.trans hcf3)
-      subst this
-      simp [bind_ok, BeamcProofs.Top.Orch.residual_err] at h
-    cases v3
-    exact hr3
-
-theorem nat_le32 (n : Nat) (h : n < 2 ^ 32) :
-    n % 256 + 256 * (n / 256 % 256) + 65536 * (n / 65536 % 256) + 16777216 * (n / 16777216 % 256) = n := by
-  omega
-
-theorem byte0 {w} (x : BitVec w) : (x.setWidth 8).toNat = x.toNat % 256 := by
-  simp [BitVec.toNat_setWidth]
-
-theorem byteK {w} (x : BitVec w) (k : Nat) :
-    ((x >>> k).setWidth 8).toNat = x.toNat / 2 ^ k % 256 := by
-  simp [BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
-
-/-- Little-endian bytes of `v` read back as a number. -/
-theorem rdLe32_of_rd32 {s : Slice Std.U8} {p : Std.Usize} {v : Std.U32}
-    (h : encode.verify.rd32 s p = ok (some v)) : rdLe32 s.val p.val = some v.val := by
-  obtain ⟨-, hb⟩ := BeamcProofs.Sim.VerifyEnvPrim.rd32_spec h
-  have h0 := hb 0 (by decide); have h1 := hb 1 (by decide)
-  have h2 := hb 2 (by decide); have h3 := hb 3 (by decide)
-  simp only [Nat.add_zero] at h0
-  unfold rdLe32
-  rw [h0, h1, h2, h3]
-  simp only [Option.bind_eq_bind, le32, List.getElem?_cons_zero, List.getElem?_cons_succ,
-    Option.bind_some, Option.pure_def, Option.some.injEq]
-  have hv : v.bv.toNat < 2 ^ 32 := by
-    have := v.bv.isLt; simpa [UScalarTy.numBits] using this
-  simp only [UScalar.val]
-  rw [byte0, byteK, byteK, byteK]
-  simp only [Nat.reducePow]
-  exact nat_le32 _ hv
+    encode.verify.meta.check_exports prog out e = ok (.Ok ()) :=
+  BeamcProofs.Top.Orch.Exports.meta_check_exports prog out a b e h
 
 theorem mem_of_mapM_some {α β} {f : α → Option β} :
     ∀ {l : List α} {r : List β}, l.mapM f = some r → ∀ y ∈ r, ∃ x ∈ l, f x = some y
@@ -213,23 +117,6 @@ theorem exportRows_mem {t : List Std.U8} {rows : List (Nat × Nat × Nat × Nat)
   subst hrk
   refine ⟨?_, ?_, ?_, ?_⟩ <;> first | rfl | assumption
 
-theorem ite_bool_ok {α} {b : Bool} {x y : Result α} {z : α}
-    (h : (if b = true then x else y) = ok z) : (b = true ∧ x = ok z) ∨ (b = false ∧ y = ok z) := by
-  cases b
-  · exact Or.inr ⟨rfl, h⟩
-  · exact Or.inl ⟨rfl, h⟩
-
-theorem tail_ok2 {α} {x : Result α} {c : α → Prop} [DecidablePred c] {d : Prop} [Decidable d]
-    {ok2 : Bool}
-    (h : (do let p ← x; if c p then (if d then ok false else ok ok2) else ok ok2) = ok true) :
-    ok2 = true := by
-  obtain ⟨p, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  by_cases hc : c p <;> by_cases hd : d <;> simp only [hc, hd, if_true, if_false] at h <;>
-    first | (cases Result.ok_injective h; rfl) | exact (Result.ok_injective h) | cases Result.ok_injective h
-
-theorem cast_u32_val (x : Std.U32) : (UScalar.cast .Usize x).val = x.val := by
-  scalar_tac
-
 /-- What `export_rows` checks of row `k` of the table `t`: its key words are those of an export
 `(m, f, ar, fid)` of `exps` (the selected program's exports), and its x-entry word is the x-entry of
 function `fid` of `out`. -/
@@ -241,225 +128,19 @@ def RowOk (exps : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.
     rdLe32 t.val (8 + 24 * k + 8) = some ar.val ∧
     rdLe32 t.val (8 + 24 * k + 20) = some cf.xentry.val
 
-set_option hygiene false in
-/-- In `hdo`, a branch that yields `(out, false)`. -/
-macro "rowfalse" : tactic => `(tactic| (
-    have hq := Result.ok_injective hdo
-    simp only [Prod.mk.injEq] at hq
-    obtain ⟨rfl, rfl⟩ := hq
-    exact ⟨rfl, fun hh => by cases hh⟩))
-
-theorem export_rows_loop2_ok (v : alloc.vec.Vec mach.PhysMachFunction)
-    (v1 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId))
-    (t : Slice Std.U8) (cabi : Slice Std.U32) (n nf : Std.Usize)
-    (by_arity by_mf : alloc.vec.Vec Std.U32) (out0 : encode.CompiledProgram) :
-    ∀ x y, (fun (z : encode.CompiledProgram × Bool × Std.Usize) => z.1 = out0 ∧
-        (z.2.1 = true → ∀ k, k < z.2.2.val → RowOk v1 out0 t k)) x →
-      loop (fun (z : encode.CompiledProgram × Bool × Std.Usize) =>
-        encode.verify.meta.export_rows_loop2.body v v1 t cabi n nf by_arity by_mf z.1 z.2.1 z.2.2) x
-        = ok y →
-      y = true → ∀ k, k < n.val → RowOk v1 out0 t k := by
-  refine BeamcProofs.Ssa.loop_ind _ (fun z => n.val - z.2.2.val) _ _ ?_
-  rintro ⟨out1, ok1, k⟩ ⟨hout, hinv⟩
-  try dsimp only at hout hinv
-  subst hout
-  simp only [encode.verify.meta.export_rows_loop2.body]
-  constructor
-  · intro y hy hyt
-    split at hy
-    · simp only [lift, bind_ok] at hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨⟨_, _, _, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨⟨_, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
-      cases Result.ok_injective hy
-    · rename_i hge
-      have hy' := Result.ok_injective hy
-      simp only [done.injEq] at hy'
-      subst hy'
-      intro j hj
-      exact hinv hyt j (by have : ¬ k.val < n.val := hge; omega)
-  · intro x' hx
-    split at hx
-    · rename_i hlt
-      simp only [lift, bind_ok] at hx
-      obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨i2x, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨⟨m, f, ar, fid⟩, hidx, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨hidxl, hidxv⟩ := vidx_ok _ _ _ hidx
-      obtain ⟨ok2, hok2, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      have hok21 : ok2 = true → ok1 = true := by
-        intro ht
-        split at hok2
-        · obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-          obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-          obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-          obtain ⟨tup, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
-          obtain ⟨pm, pf, par, q⟩ := tup
-          change (if pm = m then if pf = f then if par = ar then ok false else ok ok1 else ok ok1
-            else ok ok1) = ok ok2 at hok2
-          split at hok2
-          · split at hok2
-            · split at hok2
-              · have := Result.ok_injective hok2; subst this; cases ht
-              · have := Result.ok_injective hok2; subst this; exact ht
-            · have := Result.ok_injective hok2; subst this; exact ht
-          · have := Result.ok_injective hok2; subst this; exact ht
-        · have := Result.ok_injective hok2; subst this; exact ht
-      obtain ⟨i3, hi3, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨row, hrow, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨⟨out2, ok3⟩, hdo, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨k1, hk1, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      have hk1v := BeamcProofs.Ssa.add1_ok _ _ hk1
-      have hx' := Result.ok_injective hx
-      simp only [cont.injEq] at hx'
-      subst hx'
-      have hi3v : i3.val = 24 * k.val := by
-        have a := UScalar.mul_equiv 24#usize k
-        first
-          | (rw [hi3] at a; simpa using a.2.1)
-          | (change UScalar.mul 24#usize k = ok i3 at hi3; rw [hi3] at a; simpa using a.2.1)
-      have hrowv := uadd_val hrow
-      -- the row check
-      have hrowok : out2 = out1 ∧ (ok3 = true → ok2 = true ∧ RowOk v1 out1 t k.val) := by
-        split at hdo
-        · rowfalse
-        obtain ⟨o, ho, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨b, hb, hdb⟩ := (bind_eq_ok _ _ _).mp hdo
-        clear hdo
-        cases b
-        rotate_left
-        · simp only [eq_self_iff_true, ite_true, if_true] at hdb
-          have hdo := hdb
-          rowfalse
-        simp only [Bool.false_eq_true, ite_false, if_false] at hdb
-        have hdo := hdb
-        clear hdb
-        have hov := BeamcProofs.Sim.VerifyLocalX86.opt_u32_ne_false hb
-        subst hov
-        obtain ⟨i4, hi4, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨o1, ho1, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨b1, hb1, hdb⟩ := (bind_eq_ok _ _ _).mp hdo
-        clear hdo
-        cases b1
-        rotate_left
-        · simp only [eq_self_iff_true, ite_true, if_true] at hdb
-          have hdo := hdb
-          rowfalse
-        simp only [Bool.false_eq_true, ite_false, if_false] at hdb
-        have hdo := hdb
-        clear hdb
-        have ho1v := BeamcProofs.Sim.VerifyLocalX86.opt_u32_ne_false hb1
-        subst ho1v
-        obtain ⟨i5, hi5, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨o2, ho2, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨b2, hb2, hdb⟩ := (bind_eq_ok _ _ _).mp hdo
-        clear hdo
-        cases b2
-        rotate_left
-        · simp only [eq_self_iff_true, ite_true, if_true] at hdb
-          have hdo := hdb
-          rowfalse
-        simp only [Bool.false_eq_true, ite_false, if_false] at hdb
-        have hdo := hdb
-        clear hdb
-        have ho2v := BeamcProofs.Sim.VerifyLocalX86.opt_u32_ne_false hb2
-        subst ho2v
-        obtain ⟨_, -, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨_, -, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨cf, hcf, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨_, -, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        obtain ⟨b4, hb4, hdo⟩ := (bind_eq_ok _ _ _).mp hdo
-        have hq := Result.ok_injective hdo
-        simp only [Prod.mk.injEq] at hq
-        obtain ⟨rfl, rfl⟩ := hq
-        refine ⟨rfl, fun hb4t => ?_⟩
-        obtain ⟨hgl, hcfv⟩ := vidx_ok _ _ _ hcf
-        split at hb4
-        · cases Result.ok_injective hb4; cases hb4t
-        obtain ⟨_, -, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
-        obtain ⟨_, -, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
-        obtain ⟨_, -, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
-        obtain ⟨_, -, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
-        split at hb4
-        · cases Result.ok_injective hb4; cases hb4t
-        obtain ⟨i9, hi9, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
-        obtain ⟨o5, ho5, hb4⟩ := (bind_eq_ok _ _ _).mp hb4
-        obtain ⟨b6, hb6, hb4a⟩ := (bind_eq_ok _ _ _).mp hb4
-        rcases ite_bool_ok hb4a with ⟨-, hb4b⟩ | ⟨hb6f, hb4b⟩
-        · cases Result.ok_injective hb4b; cases hb4t
-        subst hb6f
-        have ho5v := BeamcProofs.Sim.VerifyLocalX86.opt_u32_ne_false hb6
-        subst ho5v
-        have hi9v := uadd_val hi9
-        have hrd := rdLe32_of_rd32 ho5
-        have hok2t : ok2 = true := tail_ok2 (hb4t ▸ hb4b)
-        have hi4v := uadd_val hi4
-        have hi5v := uadd_val hi5
-        have hcast := cast_u32_val fid
-        refine ⟨hok2t, (UScalar.cast .Usize i2x).val, m, f, ar, fid, cf, ?_, ?_, ?_, ?_, ?_, ?_⟩
-        · rw [hidxv]; exact List.getElem?_eq_getElem hidxl
-        · rw [hcfv, ← hcast]; exact List.getElem?_eq_getElem hgl
-        · rw [← rdLe32_of_rd32 ho, hrowv, hi3v]; simp
-        · rw [← rdLe32_of_rd32 ho1, hi4v, hrowv, hi3v]; simp
-        · rw [← rdLe32_of_rd32 ho2, hi5v, hrowv, hi3v]; simp
-        · rw [← hrd, hi9v, hrowv, hi3v]; simp
-      obtain ⟨rfl, hrow3⟩ := hrowok
-      have hkn : k.val < n.val := hlt
-      refine ⟨⟨rfl, fun hok3 j hj => ?_⟩, by simp only; omega⟩
-      obtain ⟨hok2t, hrk⟩ := hrow3 hok3
-      rw [hk1v] at hj
-      rcases Nat.lt_succ_iff_lt_or_eq.mp hj with hj | rfl
-      · exact hinv (hok21 hok2t) j hj
-      · exact hrk
-    · cases Result.ok_injective hx
-
-/-- `export_rows` accepting: the table's count word `N` (at most the export count) and every row
-`k < N` is `RowOk`. -/
+/-- `export_rows` accepting: the table's count word `N` and every row `k < N` is `RowOk` (V1b's
+`export_rows_ok_xentry`, which keeps the x-entry column's link to `out.funcs`). -/
 theorem export_rows_ok {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {t : Slice Std.U8} {cabi : Slice Std.U32}
     (h : encode.verify.meta.export_rows prog out t cabi = ok (.Ok ())) :
     ∃ N, rdLe32 t.val 0 = some N ∧ ∀ k, k < N → RowOk prog.exports out t k := by
-  unfold encode.verify.meta.export_rows at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  split at h
-  · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h; cases Result.ok_injective h
-  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨b, hb, h3⟩ := (bind_eq_ok _ _ _).mp h
-  rcases ite_bool_ok h3 with ⟨-, h4⟩ | ⟨hbf, h4⟩
-  · obtain ⟨_, -, h5⟩ := (bind_eq_ok _ _ _).mp h4; cases Result.ok_injective h5
-  subst hbf
-  have hov := BeamcProofs.Sim.VerifyLocalX86.opt_u32_ne_false hb
-  subst hov
-  obtain ⟨_, -, h6⟩ := (bind_eq_ok _ _ _).mp h4
-  obtain ⟨b1, -, h7⟩ := (bind_eq_ok _ _ _).mp h6
-  rcases ite_bool_ok h7 with ⟨-, h8⟩ | ⟨-, h8⟩
-  · obtain ⟨_, -, h9⟩ := (bind_eq_ok _ _ _).mp h8; cases Result.ok_injective h9
-  obtain ⟨_, -, h10⟩ := (bind_eq_ok _ _ _).mp h8
-  obtain ⟨_, -, h11⟩ := (bind_eq_ok _ _ _).mp h10
-  obtain ⟨_, -, h12⟩ := (bind_eq_ok _ _ _).mp h11
-  obtain ⟨_, -, h13⟩ := (bind_eq_ok _ _ _).mp h12
-  obtain ⟨ok1, hok1, h14⟩ := (bind_eq_ok _ _ _).mp h13
-  rcases ite_bool_ok h14 with ⟨hok1t, -⟩ | ⟨-, h15⟩
-  swap
-  · obtain ⟨_, -, h16⟩ := (bind_eq_ok _ _ _).mp h15; cases Result.ok_injective h16
-  subst hok1t
-  have hrows := export_rows_loop2_ok _ _ t cabi _ _ _ _ out (out, true, 0#usize) true
-    ⟨rfl, fun _ k hk => by simp at hk⟩ hok1 rfl
-  refine ⟨_, rdLe32_of_rd32 ho, fun k hk => hrows k ?_⟩
-  have : (UScalar.cast .U32 (alloc.vec.Vec.len prog.exports)).val ≤
-      (alloc.vec.Vec.len prog.exports).val := by
-    rw [UScalar.cast_val_eq]; exact Nat.mod_le _ _
-  omega
+  obtain ⟨hN, hrows, -⟩ := BeamcProofs.EncodeVerify.Exports.export_rows_ok_xentry (h := h)
+  refine ⟨_, hN, fun k hk => ?_⟩
+  obtain ⟨-, ⟨m, f, ar, fid⟩, hx, ⟨hm, hf, ha, -⟩, hg, hxe⟩ := hrows k hk
+  exact ⟨_, m, f, ar, fid, _, hx, List.getElem?_eq_getElem hg, hm, hf, ha, hxe⟩
 
 /-- `check_exports` accepting: the export table symbol's range `[a, b)` of `.rodata`, read as
-`t`, passed `export_rows`. -/
+`t`, passed `export_rows` (main's `Orch.Exports.check_exports_ok`). -/
 theorem check_exports_ok {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {e : encode.verify.Entries}
     (h : encode.verify.meta.check_exports prog out e = ok (.Ok ())) :
@@ -467,28 +148,9 @@ theorem check_exports_ok {prog : mach.PhysMachProgram} {out : encode.CompiledPro
       encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok (a, b)) ∧
       t.val = (out.rodata.val.drop a.val).take (b.val - a.val) ∧
       encode.verify.meta.export_rows prog out t cabi = ok (.Ok ()) := by
-  unfold encode.verify.meta.check_exports at h
-  obtain ⟨r, hr, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
-  rcases r with ab | e1
-  rotate_left
-  · exfalso
-    have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_err e1).symm.trans hcf)
-    subst this
-    simp [bind_ok, BeamcProofs.Top.Orch.residual_err] at h
-  have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_ok ab).symm.trans hcf)
-  subst this
-  obtain ⟨a, b⟩ := ab
-  dsimp only at h
-  obtain ⟨cabi, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨t, ht, h⟩ := (bind_eq_ok _ _ _).mp h
-  refine ⟨a, b, t, _, hr, ?_, h⟩
-  simp only [alloc.vec.Vec.index, core.slice.index.SliceIndexRangeUsizeSlice.index] at ht
-  split at ht
-  · have ht' := Result.ok_injective ht
-    rw [← ht', Slice.from_val]
-    rfl
-  · simp at ht
+  obtain ⟨⟨a, b⟩, htab, -, -, cabi, t, htv, hrows⟩ :=
+    BeamcProofs.Top.Orch.Exports.check_exports_ok prog out e h
+  exact ⟨a, b, t, cabi, htab, htv, hrows⟩
 
 /-- **`InstX86Layout.exportsAtEntries` from the certified validator**, for the image read from the
 validated output (`Image.ofProgram out`): every export's entry is some function's x-entry. -/
