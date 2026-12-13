@@ -2740,6 +2740,16 @@ pub(crate) fn scheduler_id(p: &Process) -> usize {
     current_scheduler(p).id + 1
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+/// The 0-based index of the normal scheduler running on this thread; `None` on any other
+/// thread (and while the thread-local is being torn down).
+pub(crate) fn current_scheduler_index() -> Option<usize> {
+    SCHED_ID
+        .try_with(|id| id.get())
+        .ok()
+        .filter(|&id| id != usize::MAX)
+}
+
 pub(crate) fn on_normal_scheduler() -> bool {
     SCHED_ID
         .try_with(|id| id.get() != usize::MAX)

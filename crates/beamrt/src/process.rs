@@ -429,6 +429,13 @@ impl ProcHeap {
         self.bin_vheap_words = self.bin_vheap_words.saturating_add(words);
     }
 
+    /// `(young binary words, young budget, old binary words, old budget)`: OTP's
+    /// `bin_vheap_size`, `bin_vheap_block_size`, `bin_old_vheap_size` and
+    /// `bin_old_vheap_block_size` (`process_info(P, garbage_collection_info)`).
+    pub(crate) fn binary_heap_state(&self) -> (usize, usize, usize, usize) {
+        (self.bin_vheap_words, self.bin_vheap_limit, self.old_bin_vheap_words, self.old_bin_vheap_limit)
+    }
+
     /// Binary words of both generations.
     pub(crate) fn binary_words(&self) -> usize {
         self.bin_vheap_words.saturating_add(self.old_bin_vheap_words)

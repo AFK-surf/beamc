@@ -1,0 +1,137 @@
+import BeamcProofs.Top.NativeInstX86
+import BeamcProofs.Top.NativeFirstHopX86
+import BeamcProofs.Top.NativeXRetFactsX86
+import BeamcProofs.Top.CertifiedSame
+import BeamcProofs.Top.OrchAtoms
+import BeamcProofs.Top.ProgCheckedRun
+import BeamcProofs.Top.EntryLink
+import BeamcProofs.Top.FunctionIds
+import BeamcProofs.Sim.F0.NarrowAhead
+import BeamcProofs.Sim.F0.CertBridgeAssemble
+import BeamcProofs.Top.ProgOfImage
+import BeamcProofs.Sim.F0.Moves
+
+/-!
+# `X86Owed.ahead` at `instX86` (P1, chain A)
+
+`ahead_instX86`: from a boot state of an exported call (`MachBoot`) whose source is safe from the
+call's initial state, every `MachEv` path of `instX86` ends guarded (`X86Ahead`), for every
+certified x86-64 run whose encoding the certified validator accepted. It is V2's
+`guardAhead_of_call` (`Sim/F0/NarrowAhead.lean`) at the instance, with:
+
+* `archOk` / `real`: `archOk_x86`, x86-64;
+* `xretNotEntry` / `xretNe`: the validator (`XRetFactsX86.xret_facts`, V1b `entry_points`);
+* `chk`: P1's `progChecked_of_compileSpec` (#1404) at `certOf`, `instX86` having the run's value
+  fields by definition (`instX86_vals`);
+* `terms`: E1's `entryParamsTerm_of_strict` (code 67, #1449) through `entryTerm_of_compileSpec` /
+  `certOf_entryParamsTerm`;
+* `entryLink`: G4-try's `entryLink_of_compileSpec` (#1445), its `ids` E1's
+  `CompileSpec.functionIds` (#1453), `selId` P2's `selId_of_compileSpec`, `exportArity` E1's
+  `exportArity_of_strict` (code 68, #1449); a function an export resolves to is selected
+  (`machFuncOfExport_lt`), so it has a certificate (`certOf_at`);
+* `table` (`progChecked_of_compileSpec`'s BIF-table input): the loader's `R-RT-BIFTABLE` clause over
+  the runtime's own names (`bifTable`, L1's `LoadsImage.bifTable`), moved to the program's atom
+  table by `loads` (`LoadsImage.loads`), `DriverAgrees` and `IMAGE-ATOMS` (`atomsOf_layout`);
+* `init` / `argsRepr` / `world` / `mailbox`: the boot (`MachBoot`).
+
+Named: only `erased : ExitStacktraceErased abiReal`, V5's temporary premise (`HopRows.lean`, false
+of the real runtime), removed (not discharged) when `stripFinal` lands.
+-/
+
+namespace BeamcProofs.Top.General
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.Opt BeamcCore.Mach BeamcCore.Verify
+open beamc_core BeamcProofs BeamcProofs.Spec FullMachine FullSsa
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.CertCheck
+open BeamcProofs.Top
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt)
+open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
+
+/-- `instX86` has the value fields of a run's instance, by definition. -/
+theorem instX86_vals {st : Stages} {img out w addrs bootRet literals bifOfKey} :
+    InstVals .LinuxX86_64 st (instX86 st img out w addrs bootRet literals bifOfKey) :=
+  ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
+
+/-- A function an export resolves to is a selected function. -/
+theorem machFuncOfExport_lt {mach : mach.PhysMachProgram} {m f a g : Nat}
+    (h : machFuncOfExport mach m f a = some g) : g < mach.functions.val.length := by
+  unfold machFuncOfExport at h
+  cases hf : mach.exports.val.find? (fun e => e.1.val == m && e.2.1.val == f && e.2.2.1.val == a) with
+  | none => rw [hf] at h; cases h
+  | some e =>
+    rw [hf] at h
+    exact (List.findIdx?_eq_some_iff_getElem.mp h).1
+
+/-- **The runtime's names are the Mach program's atom table** at a certified encoding the object
+agrees with: the loader registers the object's table (`loads`), the object's is the image's
+(`DriverAgrees`), the image's is the validated program's (`hatoms`), which the validator checked
+against the Mach program's (`IMAGE-ATOMS`, `check_atoms_sound`). -/
+theorem atomsOf_layout {obj : Image} {names : List String} {mach : mach.PhysMachProgram}
+    {final out : encode.CompiledProgram} {w : encode.EncodeWitness} {x}
+    (hv : encode.verify.verify_encoded_layout_certified mach out w = ok (.Ok x))
+    (agrees : DriverAgrees obj (Image.ofProgram final)) (hatoms : final.atom_table = out.atom_table)
+    (loads : names = obj.atoms) : names = mach.atom_table.val := by
+  obtain ⟨a, b, e, hm⟩ := Orch.verify_encoded_layout_meta mach out w x (certified_layout_same _ _ _ _ hv)
+  have hout := EncodeVerify.Atoms.check_atoms_sound mach out (Orch.meta_check_atoms mach out a b e hm)
+  obtain ⟨-, -, -, hobj, -⟩ := agrees
+  rw [loads, hobj, ← hout, ← hatoms]
+  simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram]
+
+/-- **`X86Owed.ahead` at `instX86`** for a certified x86-64 run (`cs`) whose encoding `out` / `w`
+the certified validator accepted (`hv`) and whose image `final` the object agrees with, loaded
+by a runtime whose BIF table is `R-RT-BIFTABLE` over its own names: exactly the `ahead` field of
+`X86Owed`. -/
+theorem ahead_instX86 {World : Type} {obj : Image}
+    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
+    {extra : Slice ssa.FuncId} {st : Stages} {final out : encode.CompiledProgram}
+    {w : encode.EncodeWitness} {sites steps rets} {bootRet : BitVec 64} {literals : Mem}
+    (cs : CompileSpec certifiedMode raw .LinuxX86_64 witness extra st)
+    (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, steps, rets)))
+    (agrees : DriverAgrees obj (Image.ofProgram final)) (hatoms : final.atom_table = out.atom_table)
+    (loads : model.link.names = obj.atoms)
+    (bifTable : OtpBifTableN model.link model.link.names)
+    (erased : ExitStacktraceErased Sim.F0.AbiWitness.abiReal) :
+    ∀ call process s0 (lowered : FullSsa.Program) point,
+      Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+        (linkExternal model.link) = some lowered →
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
+      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
+        process s0 →
+      X86Ahead Sim.F0.AbiWitness.abiReal
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
+        model.runtime s0 := by
+  intro call process s0 lowered point built entered safe boot
+  have cert := certified_certifiedMode
+  have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w)
+    (addrs := steps) (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
+  have mirror := strictMirror_of_compileSpec cs cert inst
+  obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert
+  -- the BIF table over the lowered program's atoms
+  have names := atomsOf_layout hv agrees hatoms loads
+  have atoms := atomsEq_of_compileSpec cs cert
+  have table : OtpBifTableN model.link (alloc.vec.Vec.deref (lowOf st).atom_table).val := by
+    have e : (alloc.vec.Vec.deref (lowOf st).atom_table).val = model.link.names := by
+      have e0 : (alloc.vec.Vec.deref (lowOf st).atom_table).val = st.optimized.atom_table.val := by
+        simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
+      rw [e0, names]; exact (atoms.1.trans atoms.2.1).symm
+    rw [e]; exact bifTable
+  have chk := progChecked_of_compileSpec cs cert inst built table
+  have terms := certOf_entryParamsTerm mirror (lowOf st)
+    (entryTerm_of_compileSpec cs cert (fun h _ hg => CertBridge.entryParamsTerm_of_strict h hg))
+  obtain ⟨g, hg, init⟩ := boot.init
+  have hlt := machFuncOfExport_lt hg
+  have entryLink : ∃ fc, (certOf mirror (lowOf st)).funcs s0.func = some fc ∧
+      point = ⟨fc.modAtom, fc.base⟩ ∧ call.args.length = fc.entry.length := by
+    rw [init.1]
+    exact ⟨_, certOf_at mirror (lowOf st) hlt,
+      entryLink_of_compileSpec cs mirror cs.functionIds (selId_of_compileSpec cs cert)
+        (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg (certOf_at mirror (lowOf st) hlt)⟩
+  have hxr := XRetFactsX86.xret_facts (certified_layout_same _ _ _ _ hv) st.mach.functions.val.length
+  exact Narrow.guardAhead_of_call archOk_x86 (Or.inl rfl) hxr.1 built chk terms hxr.2 erased entered
+    safe init entryLink boot.argsRepr boot.world boot.mailbox
+
+end BeamcProofs.Top.General
