@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativeLeaSymXZoneX86
 import BeamcProofs.Top.NativeMovesEncX86
 import BeamcProofs.Top.NativeLeaSymInstX86
 import BeamcProofs.Top.NativeStubsInstX86
@@ -57,14 +58,6 @@ structure X86Owed (World : Type) (obj : Image)
       SiteOp op → (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) →
       (∀ g n, op = .CallFunc g n → reservedThunk g.val = none ∧ g.val < (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs.length) →
       (∀ g, op = .TailJmpFunc g → reservedThunk g.val = none ∧ g.val < (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs.length) →
-      X86PlainZone out.text.val out.relocs.val obj.redsSites
-        (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k)
-        (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
-  -- named: the plain zone at a non-literal `LeaSym` (LV's `leaSymXZone`, read by B3's `leaSym_instX86`)
-  leaZone : ∀ f k d x,
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.LeaSym d x) →
-      (∀ n, x ≠ .Literal n) →
-      obj.redsSites (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k) = none →
       X86PlainZone out.text.val out.relocs.val obj.redsSites
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
@@ -199,7 +192,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hfr_of_strict hstrict) (Sim.F0.CertBridge.hleaSym_of_strict hstrict rfl)
     (Sim.F0.CertBridge.noLiteralLea_of_strict hstrict) quietI (fun _ => rfl) P D
-    (by rw [← hsites]; exact o.leaZone)
+    (LeaSymXZoneX86.leaSymXZone_instX86 ht hv hdj.2)
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
