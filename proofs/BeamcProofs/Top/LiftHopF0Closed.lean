@@ -122,6 +122,10 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
     (tailBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val,
       (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args)
     (_bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table))
+    (_noApplyBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
+      ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+         (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
+         (args.val.length = 2 ∨ args.val.length = 3)))
     (atoms : RuntimeAtomsAgree real.link.names runtime) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
