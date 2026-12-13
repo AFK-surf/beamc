@@ -766,6 +766,7 @@ theorem check_x86_branch_marks {prog : mach.PhysMachProgram} {out : encode.Compi
   exact k3.2 _ ((kc_cover hc2).2 _ hm)
 
 
+set_option maxHeartbeats 1600000 in
 /-- **An accepted `x86_branch_len`** (on a `.text`-long walk) marks code the branch's bytes
 before the displacement field it appends. -/
 theorem x86_branch_len_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
@@ -982,7 +983,7 @@ theorem branch_at {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     intro q hq
     have hqo : q < opc.length := by
       unfold VerifyLocalX86.x86BranchOpcLen at hq
-      rcases hbd with ⟨a, rfl, -⟩ | ⟨a, b', c', d', rfl, -⟩ <;> simp at hq <;> split at hq <;> omega
+      rcases hbd with ⟨a, rfl, -⟩ | ⟨a, b', c', d', rfl, -⟩ <;> simp at hq <;> (try split at hq) <;> omega
     have hn0 : 0 < prog.functions.val.length := by omega
     have hsl : stepsLen wit.steps.val fi.val = v.val.length := by simp [stepsLen, hv']
     have hcA := chain_ck hruns hchain (prog.functions.val.length - 1 - fi.val) fi.val (by omega) k
