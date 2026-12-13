@@ -15,7 +15,7 @@ open Aeneas Aeneas.Std Result ControlFlow
 open BeamcCore.CertCheck
 open BeamcProofs.Ssa (bind_eq_ok vidx_ok push_ok)
 open BeamcProofs.CertCheck.ArenaFacts
-open BeamcProofs.CertCheck.SubstMemo (vec_index_mut_ok)
+open BeamcProofs.CertCheck.SubstMemo (vec_index_mut_ok mem_set_or)
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
@@ -299,5 +299,210 @@ theorem cancel_sound {terms out : alloc.vec.Vec (Std.U32 × Bool)} {i : Std.Usiz
       obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
       okc step
     · okc step; exact hs
+
+/-! ## `rebuild`: the insertion sort keeps the live sum -/
+
+/-- What the sort keeps: the live sum, and no cancelled slot in `live`. -/
+def SortInv (S : BitVec 64) (v : List (Std.U32 × Bool)) : Prop :=
+  sumL ρ v = S ∧ ∀ x ∈ v, x.1 ≠ ssa_sym.sym.NONE
+
+/-- Swapping two slots keeps `SortInv`. -/
+theorem sortInv_swap {S : BitVec 64} {v : List (Std.U32 × Bool)} {i a : Nat} (hi : i < v.length)
+    (ha : a < v.length) (hne : i ≠ a) (inv : SortInv (ρ := ρ) S v) :
+    SortInv (ρ := ρ) S ((v.set i v[a]).set a v[i]) := by
+  obtain ⟨hs, hm⟩ := inv
+  refine ⟨?_, fun x hx => ?_⟩
+  · rw [sumL_set _ _ _ (by simpa using ha), sumL_set _ _ _ hi, List.getElem_set_ne (by omega)]
+    rw [← hs]; abel
+  · rcases mem_set_or hx with h1 | h1
+    · rcases mem_set_or h1 with h2 | h2
+      · exact hm x h2
+      · subst h2; exact hm _ (List.getElem_mem ha)
+    · subst h1; exact hm _ (List.getElem_mem hi)
+
+/-- One swap as the extracted body writes it: `t := v[i]`, store `v[a0]` at `i`, then `t` at `a0`. -/
+theorem swap_ok {S : BitVec 64} {v : alloc.vec.Vec (Std.U32 × Bool)} {i a0 : Std.Usize}
+    {t p x1 x2 : Std.U32 × Bool} {bk bk1 : (Std.U32 × Bool) → alloc.vec.Vec (Std.U32 × Bool)}
+    (hia : i.val + 1 = a0.val) (hal : a0.val < v.val.length)
+    (ht : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i = ok t)
+    (hp : p = v.val[a0.val])
+    (hb : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i =
+      ok (x1, bk))
+    (hb1 : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk p) a0 =
+      ok (x2, bk1))
+    (iv : SortInv (ρ := ρ) S v.val) :
+    SortInv (ρ := ρ) S (bk1 t).val ∧ (bk1 t).val.length = v.val.length := by
+  obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ht
+  obtain ⟨-, hs⟩ := vec_index_mut_ok hb
+  obtain ⟨-, hs1⟩ := vec_index_mut_ok hb1
+  rw [hs1, hs, hp]
+  exact ⟨sortInv_swap hil hal (by omega) iv, by simp⟩
+
+/-- The insertion inner loop keeps `SortInv`. -/
+theorem sort_inner {S : BitVec 64} {live out : alloc.vec.Vec (Std.U32 × Bool)} {a : Std.Usize}
+    (inv : SortInv (ρ := ρ) S live.val) (hal : a.val < live.val.length)
+    (h : ssa_sym.sym.Arena.rebuild_loop1_loop0 live a = ok out) : SortInv (ρ := ρ) S out.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop1_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize) =>
+      SortInv (ρ := ρ) S x.1.val ∧ x.2.val < x.1.val.length)
+    (fun r => SortInv (ρ := ρ) S r.val) ?_ ?_ _ _ ⟨inv, hal⟩ h
+  · rintro ⟨v, a0⟩ x' ⟨iv, hl⟩ step
+    simp only at iv hl
+    unfold ssa_sym.sym.Arena.rebuild_loop1_loop0.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨i, hi, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hia : i.val + 1 = a0.val := by
+        have := UScalar.sub_equiv a0 1#usize
+        rw [hi] at this; simp at this; omega
+      obtain ⟨⟨i1, u⟩, h1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨hal2, hp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+      replace step : (if i1 > i2 then (do
+            let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            let (_, bk) ← alloc.vec.Vec.index_mut
+              (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            let (_, bk1) ← alloc.vec.Vec.index_mut
+              (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+            ok (cont (bk1 t, i)))
+          else (do
+            let (i3, _) ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            if i3 = i2 then (do
+              let (_, b1) ← alloc.vec.Vec.index
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+              if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v))
+            else ok (done v))) = ok (cont x') := step
+      have finish : ∀ (t x1 x2 : Std.U32 × Bool) (bk bk1 : (Std.U32 × Bool) → alloc.vec.Vec (Std.U32 × Bool)),
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i = ok t →
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i =
+            ok (x1, bk) →
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0 =
+            ok (x2, bk1) →
+          SortInv (ρ := ρ) S (bk1 t).val ∧ i.val < (bk1 t).val.length := by
+        intro t x1 x2 bk bk1 ht hb hb1
+        obtain ⟨r1, r2⟩ := swap_ok hia hl ht hp hb hb1 iv
+        exact ⟨r1, by rw [r2]; omega⟩
+      split at step
+      · obtain ⟨t, ht, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨x1, bk⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨x2, bk1⟩, hb1, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+        exact finish _ _ _ _ _ ht hb hb1
+      · obtain ⟨⟨i3, u3⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        replace step : (if i3 = i2 then (do
+              let (_, b1) ← alloc.vec.Vec.index
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+              if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v))
+            else ok (done v)) = ok (cont x') := step
+        split at step
+        · obtain ⟨⟨u4, b1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          replace step : (if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v)) = ok (cont x') := step
+          split at step
+          · okc step
+          · split at step
+            · obtain ⟨t, ht, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨⟨x1, bk⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨⟨x2, bk1⟩, hb1, step⟩ := (bind_eq_ok _ _ _).mp step
+              okc step
+              exact finish _ _ _ _ _ ht hb hb1
+            · okc step
+        · okc step
+    · okc step
+  · -- every `done` returns the current vector
+    rintro ⟨v, a0⟩ r ⟨iv, -⟩ step
+    simp only at iv
+    unfold ssa_sym.sym.Arena.rebuild_loop1_loop0.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨i, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨i1, u⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨i2, b⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      replace step : (if i1 > i2 then (do
+            let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            let (_, bk) ← alloc.vec.Vec.index_mut
+              (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            let (_, bk1) ← alloc.vec.Vec.index_mut
+              (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+            ok (cont (bk1 t, i)))
+          else (do
+            let (i3, _) ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            if i3 = i2 then (do
+              let (_, b1) ← alloc.vec.Vec.index
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+              if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v))
+            else ok (done v))) = ok (done r) := step
+      split at step
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+      · obtain ⟨⟨i3, u3⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        replace step : (if i3 = i2 then (do
+              let (_, b1) ← alloc.vec.Vec.index
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+              if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v))
+            else ok (done v)) = ok (done r) := step
+        split at step
+        · obtain ⟨⟨u4, b1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          replace step : (if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v)) = ok (done r) := step
+          split at step
+          · okc step; exact iv
+          · split at step
+            · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              okc step
+            · okc step; exact iv
+        · okc step; exact iv
+    · okc step; exact iv
 
 end BeamcProofs.CertCheck.AddSound
