@@ -73,9 +73,10 @@ open LiftLiteral (ParamsBelow)
 
 variable {World : Type}
 
-/-- What one successful production CALL dispatch selected: the linked
-function, the SSA argument names, the exception edge, and the result name. -/
-structure LocalCallRun (state after : FnLift) (input : LiftInput) (arity : U64) (label : U32) where
+/-- What one successful production non-tail call to a direct callee (a local CALL, or a CALL_EXT
+whose import the lifter links to a function) emitted: the SSA argument names, the exception edge,
+the result name, and the call row. -/
+structure CallEmission (state after : FnLift) (input : LiftInput) (arity : U64) where
   callee : ssa.FuncId
   args : alloc.vec.Vec ssa.ValId
   dsts : alloc.vec.Vec ssa.ValId
@@ -85,8 +86,6 @@ structure LocalCallRun (state after : FnLift) (input : LiftInput) (arity : U64) 
   allocated : FnLift
   emitted : FnLift
   clobbered : FnLift
-  labelAt : input.mc.label_func.val[label.val]? = some callee
-  named : callee ≠ BeamcCore.Lift.ssa.program.NONE
   collected : ssa.lift.collect_call_args (alloc.vec.Vec.deref state.regs) (UScalar.cast .U32 arity) = ok (.Ok args)
   edge : ∃ index, FnLift.exc_edge state input index = ok (.Ok handler, exceptional)
   fresh : FnLift.new_val exceptional .Term = ok (dst, allocated)
@@ -95,6 +94,13 @@ structure LocalCallRun (state after : FnLift) (input : LiftInput) (arity : U64) 
   clobber : FnLift.clobber_x emitted = ok clobbered
   width : 0 < clobbered.regs.val.length
   finish : after = { clobbered with regs := clobbered.regs.set 0#usize (some dst) }
+
+/-- What one successful production CALL dispatch selected: the call emission and the linked
+function of its label. -/
+structure LocalCallRun (state after : FnLift) (input : LiftInput) (arity : U64) (label : U32)
+    extends CallEmission state after input arity where
+  labelAt : input.mc.label_func.val[label.val]? = some callee
+  named : callee ≠ BeamcCore.Lift.ssa.program.NONE
 
 private theorem local_callee_row {state : FnLift} {input : LiftInput} {label : U32} {index : Usize}
     {callee : ssa.FuncId} (run : FnLift.local_callee state input label index = ok (.Ok callee)) :
@@ -190,9 +196,12 @@ theorem local_call_run {state after : FnLift} {input : LiftInput} {index block s
           obtain ⟨⟨_, put⟩, stored, call⟩ := (bind_eq_ok _ _ _).mp call
           obtain ⟨dsts, rfl, result⟩ := LiftCalls.direct_call_emission built
           obtain ⟨width, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ stored
-          exact ⟨⟨callee, args, dsts, handler, dst, exceptional, allocated, emitted, clobbered,
-            (local_callee_row resolved).1, (local_callee_row resolved).2, collected_args arguments, ⟨index, edge⟩, fresh, result, emit, clobber, width,
-            ((Prod.mk.inj (Result.ok_injective call)).2).symm⟩⟩
+          exact ⟨{ callee := callee, args := args, dsts := dsts, handler := handler, dst := dst,
+                   exceptional := exceptional, allocated := allocated, emitted := emitted, clobbered := clobbered,
+                   labelAt := (local_callee_row resolved).1, named := (local_callee_row resolved).2,
+                   collected := collected_args arguments, edge := ⟨index, edge⟩, fresh := fresh,
+                   result := result, emit := emit, clobber := clobber, width := width,
+                   finish := ((Prod.mk.inj (Result.ok_injective call)).2).symm }⟩
 
 private theorem read_register_binding {regs : Slice (Option ssa.ValId)} {reg : U32} {value : ssa.ValId}
     (run : ssa.lift.read_register regs reg = ok (.Ok value)) : regs.val[reg.val]? = some (some value) := by
@@ -420,7 +429,7 @@ private theorem exception_edge_fields {index : Usize} {handler : Option ssa.Bloc
 
 /-- A direct call appends exactly its own instruction to the current row. It
 keeps the Y bindings, clears the X bank, and names X0 with the fresh result. -/
-theorem LocalCallRun.effects (run : LocalCallRun state after input arity label)
+theorem CallEmission.effects (run : CallEmission state after input arity)
     (fits : state.blocks.val.length < 2 ^ 32) (valuesFit : state.val_types.val.length + 1 < 2 ^ 32)
     {current : U32} {row : ssa.SsaBlock} (active : state.cur = some current)
     (atRow : state.blocks.val[current.val]? = some row) :
@@ -702,6 +711,84 @@ private theorem installed_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSs
   obtain ⟨body, translated, fetched⟩ := bodyAt _ _ kept
   exact ⟨installed, body, protection, kept, translated, by rw [site.targetPc]; exact fetched⟩
 
+/-- **The frames resumed after a non-tail call** (a local CALL, a CALL_EXT linked to a function, or
+one through `apply`). The dispatch appended `pre` (silent rows run before the call, such as the
+callee atoms of an `apply`) and the call row to the placement's row prefix; X is cleared but for X0
+bound to the fresh `result`, and the Y bindings, handler stack and layout are kept. `regs` is the
+target register file at the call, equal to the placement's on every slot of an earlier value. For
+every returned value, x0 := value on the source and `result`'s slot := value on the target, one row
+past the call, are a `FrameSite` at the next row position. -/
+theorem call_resume {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {after : FnLift} {next : Usize} {nextRow : ssa.SsaBlock} {pre : List ssa.SsaInstr} {call : ssa.SsaInstr}
+    {result : ssa.ValId} {regs : RegFile}
+    (step : next.val = site.bytecode.val + 1)
+    (emission : site.lifted.emitsIn site.block next after)
+    (active : after.cur = some site.current)
+    (hstack : after.hstack = site.state.hstack) (layout : after.lay = site.state.lay)
+    (width : after.regs.val.length = site.state.regs.val.length)
+    (nextAt : after.blocks.val[site.current.val]? = some nextRow)
+    (nextBody : nextRow.instrs.val = site.prefixRow.instrs.val ++ pre ++ [call])
+    (kept : nextRow.instrs.val <+: site.original.instrs.val)
+    (xRegs : ∀ i < site.state.lay.nx.val, ∀ id, after.regs.val[i]? = some (some id) → i = 0 ∧ id = result)
+    (yRegs : ∀ i, 0 < i → site.state.lay.nx.val ≤ i → after.regs.val[i]? = site.state.regs.val[i]?)
+    (newer : site.state.val_types.val.length ≤ result.val)
+    (resumePc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (xBank : 0 < site.state.lay.nx.val)
+    (regsKept : ∀ id : ssa.ValId, id.val < site.state.val_types.val.length →
+      regs (CoreToFullSsa.slot site.entry.params.val id) = t.frame.regs (CoreToFullSsa.slot site.entry.params.val id))
+    (value : FullVal) :
+    FrameSite core
+      { s.advance.frame with regs := s.advance.frame.regs.write 0 value }
+      { t.advance.frame with
+          point := { t.frame.point with pc := t.frame.point.pc + pre.length + 1 }
+          regs := regs.write (CoreToFullSsa.slot site.entry.params.val result) value } := by
+  have fresh : ∀ (i : Nat) id, site.state.regs.val[i]? = some (some id) →
+      CoreToFullSsa.slot site.entry.params.val id ≠ CoreToFullSsa.slot site.entry.params.val result := by
+    intro i id bound same
+    have equal := CoreToFullSsa.slot_injective _ same
+    have below := site.lifted.emitsIn_names site.emission i id bound
+    rw [equal] at below
+    exact Nat.lt_irrefl _ (below.trans_le newer)
+  refine ⟨{ site with
+    bytecode := next
+    state := after
+    offset := site.offset + pre.length + 1
+    prefixRow := nextRow
+    sourcePc := ?_
+    sourceMod := site.sourceMod
+    emission := emission
+    active := active
+    prefixAt := nextAt
+    instructionPrefix := kept
+    offsetEq := ?_
+    targetPc := ?_
+    registers := ⟨?_, ?_⟩
+    registerWidth := ?_
+    handlers := ?_ }⟩
+  · rw [step]
+    exact resumePc
+  · rw [site.offsetEq, nextBody]
+    simp only [List.length_append, List.length_singleton]
+    omega
+  · simp [State.advance, site.targetPc, Nat.add_assoc]
+  · intro i inside id bound
+    rw [layout] at inside
+    obtain ⟨rfl, rfl⟩ := xRegs i inside id bound
+    simp [RegFile.write]
+  · intro i inside id bound
+    rw [layout] at inside bound
+    rw [yRegs _ (by have := xBank; omega) (by omega)] at bound
+    simp only [RegFile.write, ite_eq_right (show 0 ≠ 1024 + i by omega), ite_eq_right (Ne.symm (fresh _ id bound))]
+    rw [regsKept id (site.lifted.emitsIn_names site.emission _ id bound)]
+    exact site.registers.2 i inside id bound
+  · unfold LiftFrame.RegistersSized
+    rw [layout, width]
+    exact site.registerWidth
+  · unfold FrameHandlersAgree
+    rw [hstack]
+    exact site.handlers
+
 /-- A live paired frame at a local CALL of a lifted program, with or without an
 active handler. The caller checks the installed program and this bytecode. No
 fetched target row, operand, saved frame, or later emission is supplied. -/
@@ -802,53 +889,9 @@ theorem DirectCallCursor.placed {runtime : Runtime World}
     | some values => exact ⟨values, rfl⟩
     | none => simp only [FullBeam.exec, read] at ran; cases ran
   let dst := CoreToFullSsa.slot site.entry.params.val run.dst
-  have fresh : ∀ (i : Nat) id, site.state.regs.val[i]? = some (some id) →
-      CoreToFullSsa.slot site.entry.params.val id ≠ dst := by
-    intro i id bound same
-    have equal := CoreToFullSsa.slot_injective _ same
-    have below := site.lifted.emitsIn_names site.emission i id bound
-    rw [equal] at below
-    exact Nat.lt_irrefl _ (below.trans_le newer)
-  have resume (value : FullVal) : FrameSite core
-      { s.advance.frame with regs := s.advance.frame.regs.write 0 value }
-      { t.advance.frame with regs := t.advance.frame.regs.write dst value } := by
-    refine ⟨{ site with
-      bytecode := next
-      state := after
-      offset := site.offset + 1
-      prefixRow := nextRow
-      sourcePc := ?_
-      sourceMod := site.sourceMod
-      emission := emission
-      active := active
-      prefixAt := nextAt
-      instructionPrefix := kept
-      offsetEq := ?_
-      targetPc := ?_
-      registers := ⟨?_, ?_⟩
-      registerWidth := ?_
-      handlers := ?_ }⟩
-    · rw [step]
-      exact cursor.resumePc
-    · rw [site.offsetEq, nextBody]
-      simp only [List.length_append, List.length_singleton]
-      omega
-    · simp [State.advance, State.atPc, site.targetPc, Nat.add_assoc]
-    · intro i inside id bound
-      rw [layout] at inside
-      obtain ⟨rfl, rfl⟩ := xRegs i inside id bound
-      simp [RegFile.write, dst]
-    · intro i inside id bound
-      rw [layout] at inside bound
-      rw [yRegs _ (by have := cursor.xBank.1; omega) (by omega)] at bound
-      simp only [RegFile.write, ite_eq_right (show 0 ≠ 1024 + i by omega), ite_eq_right (Ne.symm (fresh _ id bound))]
-      exact site.registers.2 i inside id bound
-    · unfold LiftFrame.RegistersSized
-      rw [layout, width]
-      exact site.registerWidth
-    · unfold FrameHandlersAgree
-      rw [hstack]
-      exact site.handlers
+  have resume (value : FullVal) :=
+    call_resume site (pre := []) (regs := t.frame.regs) (by simpa using step) emission active hstack layout width
+      nextAt (by simpa using nextBody) kept xRegs yRegs newer cursor.resumePc cursor.xBank.1 (fun _ _ => rfl) value
   have clear := site.handlers.2.1
   have active := site.handlers.1
   rw [cursor.uncaught] at active
