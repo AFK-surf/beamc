@@ -108,7 +108,7 @@ theorem eventEdge_prefix_iff {World : Type} {code pad : List Std.U8} {relocs ext
       rcases inv with hd | past
       · exact (reduction_prefix_iff (pad := pad) sites hc hd).mp hr
       · exact absurd hr (reduction_no_past past)
-    | .bif h1 h2 h3 h4 => intro _ _; exact .bif h1 h2 h3 h4
+    | .bif h1 h2 h3 => intro _ _; exact .bif h1 h2 h3
     | .gc h1 => intro _ _; exact .gc h1
     | .observable h1 h2 => intro _ _; exact .observable h1 h2
   · intro h
@@ -126,7 +126,7 @@ theorem eventEdge_prefix_iff {World : Type} {code pad : List Std.U8} {relocs ext
       rcases inv with hd | past
       · exact (reduction_prefix_iff (pad := pad) sites hc hd).mpr hr
       · exact absurd hr (reduction_no_past (le_trans hlen past))
-    | .bif h1 h2 h3 h4 => intro _ _; exact .bif h1 h2 h3 h4
+    | .bif h1 h2 h3 => intro _ _; exact .bif h1 h2 h3
     | .gc h1 => intro _ _; exact .gc h1
     | .observable h1 h2 => intro _ _; exact .observable h1 h2
 
