@@ -47,8 +47,6 @@ structure ClosedInputsF0 : Prop where
   below : RegistersBelow
   /-- G3b `UniqueIds` (Front C). -/
   uniqueIds : UniqueIds
-  /-- G3b `PlacementFits` (Front C). -/
-  fits : PlacementFits
   /-- G3b `LayoutWide` (Front C). -/
   wide : LayoutWide
   /-- `MOVE-DST-PLAIN` (E1; on F0 it follows from `F0Instr`'s move conjunct once the statement
@@ -103,6 +101,10 @@ theorem atomMapLinkedF0 : AtomMapLinkedF0 :=
 theorem entryFitsF0 : EntryFitsF0 :=
   fun _ _ _ _ _ _ _ _ _ linked => linked.rows
 
+/-- G3b `PlacementFits` from F-A's `LinkedLift.rows`. -/
+theorem placementFits : PlacementFits :=
+  fun _ _ _ _ _ _ _ _ site => site.lifted.rows
+
 /-- `EntryTypesF0` from F-A's `LinkedLift.fits`. -/
 theorem entryTypesF0 : EntryTypesF0 := by
   intro core _ f linked
@@ -134,11 +136,11 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
       noY := f0NoY_of f0_plain
       dstPlain := closed.dstPlain
       uniqueIds := closed.uniqueIds
-      fits := closed.fits
+      fits := placementFits
       wide := closed.wide
       arity := callArityBelow_of f0_plain
       importResolves := closed.importResolves }
-  have jumpSites := jumpPlacedF0_of (LiftLineSite.linePlacedF0 closed.uniqueIds closed.fits)
+  have jumpSites := jumpPlacedF0_of (LiftLineSite.linePlacedF0 closed.uniqueIds placementFits)
   have families : ∀ fam, FamilySitesF0 fam := by
     intro fam
     cases fam

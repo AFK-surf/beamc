@@ -40,7 +40,7 @@ theorem LinkedLift.kept_of_grows {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamTo
   exact grown.types.trans types
 
 /-- A value-type list that is a prefix of the installed function's fits `u32` (`LinkedLift.fits`). -/
-theorem LinkedLift.values_fit {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LinkedLift core f)
+theorem LinkedLift.values_fit {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
     {types : List ssa.ValType} (kept : types <+: f.val_types.val) : types.length < 2 ^ 32 := by
   have le := kept.length_le
   rw [lifted.types] at le

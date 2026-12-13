@@ -203,7 +203,7 @@ theorem compute_layout_simple {self : FnLift} {input : LiftInput} {out : FnLift}
   · exact ⟨nyZero, rfl, fun j ins ix lj hj atJ ixRun small => nxBound _ (implicit j ins ix lj hj atJ ixRun) small⟩
 
 private theorem keeps_self (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
-  refine ⟨rfl, le_refl _, .refl _, ⟨fun _ id _ => ?_, rfl⟩, rfl, rfl, LiftEmissionGrowth.frozen_refl state⟩
+  refine ⟨rfl, le_refl _, .refl _, ⟨fun _ id _ => ?_, rfl⟩, rfl, rfl, LiftEmissionGrowth.frozen_refl state, .refl _, .refl _⟩
   have : id.val < 2 ^ 32 := by scalar_tac
   exact lt_max_of_lt_left this
 
