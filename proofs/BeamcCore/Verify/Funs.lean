@@ -368,7 +368,7 @@ def abi_names.desc_mode.pcln_form
             else ok (some abi_names.desc_mode.PclnForm.Flat)
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.from_rt
   (sym : mach.RtSym) : Result abi_names.native_thunk.NativeThunk := do
   match sym with
@@ -395,7 +395,7 @@ def abi_names.native_thunk.NativeThunk.from_rt
   | mach.RtSym.BsMatch => ok abi_names.native_thunk.NativeThunk.BsMatch
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_symbol]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 101:0-101:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
 def abi_names.native_thunk.NativeThunk.func_symbol
   (func : Std.U32) : Result (Option Str) := do
   let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
