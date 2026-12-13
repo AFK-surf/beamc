@@ -26,7 +26,8 @@ theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR 
         else encode.verify.verify_encoded_layout mach out w) = ok (.Ok (sites, steps, rets)) ∧
       final.target = out.target ∧ final.text = out.text ∧
       final.relocs = out.relocs ∧ final.funcs = out.funcs ∧ final.symbols = out.symbols ∧
-      final.reds_sites = sites ∧ final.step_addrs = steps ∧ final.safepoint_rets = rets := by
+      final.reds_sites = sites ∧ final.step_addrs = steps ∧ final.safepoint_rets = rets ∧
+      final.stack_maps = out.stack_maps ∧ final.atom_table = out.atom_table := by
   unfold BeamcCore.Orch.finish_checked at h
   rw [bind_eq_ok] at h
   obtain ⟨⟨r, ends1⟩, -, h⟩ := h
@@ -87,7 +88,7 @@ theorem finish_checked_ok {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (eR 
                   have := Result.ok_injective h
                   simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at this
                   obtain ⟨rfl, -⟩ := this
-                  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+                  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
                 | Err _ =>
                   simp [bind_eq_ok] at h
             · simp only [bind_eq_ok] at h

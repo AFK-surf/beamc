@@ -1,6 +1,7 @@
 import BeamcProofs.Top.NativeMachEvX86
 import BeamcProofs.Top.NativeLayoutX86
-import BeamcProofs.Top.ProgOfImage
+import BeamcProofs.Top.ProgOfImageInstX86
+import BeamcProofs.Top.CertifiedSame
 import BeamcProofs.Top.NativeMarksX86
 
 /-!
@@ -51,10 +52,14 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch)
-    -- named: `ProgOfImage` at the instance (LV, `instX86_progOfImage`)
-    (progOf : ProgOfImage Arch.x86 obj literals bootRet
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-      ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World))
+    -- `ProgOfImage` at the instance (LV `instX86_progOfImage`): the finished image's fields,
+    -- the object, and V1b's rows (P-B2, `walked`)
+    (ht : out.target = .LinuxX86_64)
+    (hsmaps : final.stack_maps = out.stack_maps) (hatoms : final.atom_table = out.atom_table)
+    (hsyms : final.symbols = out.symbols)
+    (agrees : DriverAgrees obj (Image.ofProgram final))
+    (hP : EncodeVerify.EncodedRowsSound)
+    (hW : ProgOfImageX86.WalkedRows st.mach out rets)
     -- named: the layout (V1b, Front B)
     (xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none)
     (xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0)
@@ -128,7 +133,10 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       st (Image.ofProgram final) obj bootRet literals :=
   nativeMachEvConcl_x86_of (funs := funs)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
-    rfl rfl boots (codeQuietX86_of marks.quiet) D P F (thunks _ _ progOf) noExit leaSym
+    rfl rfl boots (codeQuietX86_of marks.quiet) D P F
+    (thunks _ _ (ProgOfImageX86.instX86_progOfImage ht (certified_layout_same _ _ _ _ hv) hsmaps hatoms
+      hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
+      (ExportsX86Cert.xentries_of_certified hv) hP hW rfl)) noExit leaSym
     (returnLandingX86_of marks.landing rfl) landOk noSite exports limit16 bootBins ahead
 
 end BeamcProofs.Top.General
