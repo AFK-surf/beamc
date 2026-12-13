@@ -281,7 +281,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           Decoded inp inputs n.val raw st.modules ∧
           CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
           ends.extra_external eR st.low = ok extra ∧
-          BeamcCore.Orch.finish_checked ends eR st.mach target = ok (.Ok img, e1)) ∧
+          BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1)) ∧
       (∀ x', BeamcCore.Orch.compile_program_with_loop.body inp ends inputs target w mode n x.1 x.2.1
           x.2.2
           = ok (cont x') →
@@ -403,6 +403,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           fun _ => hr5
         rw [bind_eq_ok] at hy
         obtain ⟨extra, hextra, hy⟩ := hy
+        try simp only [lift, bind_ok] at hy
         rw [bind_eq_ok] at hy
         obtain ⟨r3, hr3, hy⟩ := hy
         cases r3
@@ -440,6 +441,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
                simp at hy
              simp only [↓reduceIte] at hy
+             try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
              simp at hy
@@ -453,7 +455,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                unfold OptimizeStep certified; rw [if_pos hc]; exact ⟨hwf, rfl⟩
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, core, low, mach⟩, ends0, extra,
                ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms⟩,
-               hextra, hfin⟩)
+               hextra, (by have e : certified mode = true := (by first | exact hc | (unfold certified; simpa using hc) | simpa [certified] using hc); rw [e]; exact hfin)⟩)
         · first
           | exact absurd hc hc3
           | exact absurd (by simpa [certified] using hc) hc3
@@ -475,6 +477,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
                simp at hy
              simp only [↓reduceIte] at hy
+             try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
              simp at hy
@@ -507,6 +510,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
           intro c; unfold certified at c; exact absurd c (by simpa using hc)
         rw [bind_eq_ok] at hy
         obtain ⟨extra, hextra, hy⟩ := hy
+        try simp only [lift, bind_ok] at hy
         rw [bind_eq_ok] at hy
         obtain ⟨r3, hr3, hy⟩ := hy
         cases r3
@@ -544,6 +548,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
                simp at hy
              simp only [↓reduceIte] at hy
+             try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
              simp at hy
@@ -579,6 +584,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                rw [bind_eq_ok] at hy; obtain ⟨_, -, hy⟩ := hy
                simp at hy
              simp only [↓reduceIte] at hy
+             try simp only [lift, bind_ok] at hy
              rw [bind_eq_ok] at hy
              obtain ⟨⟨r4, ends1⟩, hfin, hy⟩ := hy
              simp at hy
@@ -592,7 +598,9 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
                unfold OptimizeStep certified; rw [if_neg hc]; exact hr1
              exact ⟨raw, ⟨modules.val, ⟨modules⟩, core, optd, low, mach⟩, ends0, extra,
                ⟨by rw [hlen, hin], hraw, hforall⟩, ⟨hforall, rfl, lift_ok _ _ hr, hopt, hr2, rechecked, hr3, strict, hatoms⟩,
-               hextra, hfin⟩)
+               hextra, (by cases e : certified mode with
+                 | true => (unfold certified at e; exact absurd e (by simpa using hc))
+                 | false => exact hfin)⟩)
     · intro x' hx
       rw [bind_eq_ok] at hx
       obtain ⟨r, -, hx⟩ := hx
@@ -621,6 +629,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
         simp only [branch_ok, bind_ok] at hx
         rw [bind_eq_ok] at hx
         obtain ⟨extra, -, hx⟩ := hx
+        try simp only [lift, bind_ok] at hx
         rw [bind_eq_ok] at hx
         obtain ⟨r3, -, hx⟩ := hx
         cases r3
@@ -646,6 +655,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
             rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
             simp at hx
           simp only [↓reduceIte] at hx
+          try simp only [lift, bind_ok] at hx
           rw [bind_eq_ok] at hx
           obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
           simp at hx
@@ -662,6 +672,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
         try simp only [lift, bind_ok] at hx
         rw [bind_eq_ok] at hx
         obtain ⟨extra, -, hx⟩ := hx
+        try simp only [lift, bind_ok] at hx
         rw [bind_eq_ok] at hx
         obtain ⟨r3, -, hx⟩ := hx
         cases r3
@@ -687,6 +698,7 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
             rw [bind_eq_ok] at hx; obtain ⟨_, -, hx⟩ := hx
             simp at hx
           simp only [↓reduceIte] at hx
+          try simp only [lift, bind_ok] at hx
           rw [bind_eq_ok] at hx
           obtain ⟨⟨r4, ends1⟩, -, hx⟩ := hx
           simp at hx
@@ -703,7 +715,7 @@ theorem compile_program_with_spec {I E : Type} (inp : BeamcCore.Orch.RawModules 
       inp.count inputs = ok n ∧ Decoded inp inputs n.val raw st.modules ∧
       CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
-      BeamcCore.Orch.finish_checked ends eR st.mach target = ok (.Ok img, e1) := by
+      BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) := by
   unfold BeamcCore.Orch.compile_program_with at h
   rw [bind_eq_ok] at h
   obtain ⟨n, hn, h⟩ := h
@@ -715,7 +727,7 @@ theorem compile_program_with_spec {I E : Type} (inp : BeamcCore.Orch.RawModules 
       Decoded inp inputs n.val raw st.modules ∧
       CompileSpec mode raw target w (alloc.vec.Vec.deref extra) st ∧
       ends.extra_external eR st.low = ok extra ∧
-      BeamcCore.Orch.finish_checked ends eR st.mach target = ok (.Ok img, e1))
+      BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1))
     (step inp ends inputs target w mode n e1 img) (e0, alloc.vec.Vec.with_capacity _ n, 0#usize) _
     ⟨by simp, [], by simp [Decoded, alloc.vec.Vec.with_capacity]⟩ h rfl
   obtain ⟨raw, st, eR, extra, hd, hs, hx, hf⟩ := key
@@ -764,7 +776,7 @@ theorem compileProgram_spec (prod : Production) (mode : Std.U64) (raw : List (Sl
     ∃ (st : Stages) (eR : prod.Ends) (extra : alloc.vec.Vec ssa.FuncId) (e1 : prod.Ends),
       CompileSpec mode raw target witness (alloc.vec.Vec.deref extra) st ∧
       prod.ends.extra_external eR st.low = ok extra ∧
-      prod.Finished eR st.mach target img e1 := by
+      prod.Finished mode eR st.mach target img e1 := by
   unfold Production.compileProgram at h
   split at h
   · rename_i hex

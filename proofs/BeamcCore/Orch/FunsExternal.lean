@@ -71,9 +71,9 @@ def alloc.string.String.Insts.CoreConvertFromShared0Str.from :=
 /-- `ssa::verify::verify_code` (Opt slice). -/
 def ssa.verify.verify_code := BeamcCore.Opt.ssa.verify.verify_code
 
-/-- `mach::select_and_validate_with_external` (Mach slice). -/
-def mach.select_and_validate_with_external :=
-  BeamcCore.Mach.mach.select_and_validate_with_external
+/-- `mach::select_and_validate_mode` (Mach slice). -/
+def mach.select_and_validate_mode :=
+  BeamcCore.Mach.mach.select_and_validate_mode
 
 /-- `mach::match_read::facts::compute_match_ctx_params_with_external` (Mach slice). -/
 def mach.match_read.facts.compute_match_ctx_params_with_external :=
@@ -90,6 +90,11 @@ opaque mach_verify.linear.check_program_strict :
 
 /-- `encode::verify::verify_encoded_layout`, the encoding validator (Verify slice). -/
 def encode.verify.verify_encoded_layout := BeamcCore.Verify.encode.verify.verify_encoded_layout
+
+/-- `encode::verify::verify_encoded_layout_certified`, the certified build's validator (Verify
+slice). -/
+def encode.verify.verify_encoded_layout_certified :=
+  BeamcCore.Verify.encode.verify.verify_encoded_layout_certified
 
 /-- `encode::verify::export_table_offset` (Verify slice). -/
 def encode.verify.export_table_offset := BeamcCore.Verify.encode.verify.export_table_offset

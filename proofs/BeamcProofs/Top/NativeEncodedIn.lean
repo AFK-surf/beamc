@@ -60,9 +60,8 @@ def x86OpsStateMask (mask : Std.U8) : encode.x86_64.OpsState :=
 /-- Byte `k` of the emitted buffer lies in a 4-byte field the image fills in later. -/
 def X86InField (fields : List Nat) (k : Nat) : Prop := ∃ p ∈ fields, p ≤ k ∧ k < p + 4
 
-/-- The linker symbol of a `SymLit` reference (Front B, E5b: `sym_ref_name prog sym`); this
-signature is the interface until that definition lands. -/
-opaque x86SymLitName : mach.PhysMachProgram → mach.SymRef → String
+/-- The linker symbol of a `SymLit` reference (Front B, E5b: `sym_ref_name prog sym`). -/
+noncomputable abbrev x86SymLitName : mach.PhysMachProgram → mach.SymRef → String := symRefName
 
 /-- An x86-64 data relocation (`X86Pc32`, addend −4) to `S` at field `off`, as `claim_reloc`
 checks for a `SymLit`. -/
@@ -164,11 +163,14 @@ def A64SiteAt (prog : mach.PhysMachProgram) (code : List Std.U8) (relocs : List 
 def NonLocalOp (op : mach.MachOp) : Prop :=
   ¬ LocalStraight op ∧ (∀ l, op ≠ .Label l) ∧ (∀ l, op ≠ .Jmp l) ∧ (∀ c l, op ≠ .Jcc c l)
 
-/-- The ops ENC-IN's site clause covers, by constructor: calls, tail jumps, the frame ops, `Ret`,
-`Trap` (not the runtime-call sites `CallRt` / `GrowStack`: E4's `X86RtCallAt` / `X86GrowCallAt`;
-not the local or env ops, whose emitter state is more than the mask). -/
+/-- The ops ENC-IN's site clause covers, by constructor: the calls and tail jumps through a
+function fixup or a register, the frame ops, `Ret` and `Trap`. Each is a `NonLocalOp`
+(`nonLocal_*`); the runtime-call sites (`CallRt`, `GrowStack`: E4's `X86RtCallAt` /
+`X86GrowCallAt`, the RT / GROW_CALL steps) are not. Stated by constructor, not as
+`NonLocalOp ∧ …`: `NonLocalOp` holds of a straight op with no `MachStep` (an ill-classed
+register), whose emitter state is not the mask-only one `X86SiteAt` replays. -/
 def SiteOp : mach.MachOp → Prop
-  | .CallFunc _ _ | .TailJmpFunc _ | .CallInd _ _ | .TailJmpInd _ | .FrameEnter _ | .FrameExit _
+  | .CallFunc .. | .TailJmpFunc _ | .CallInd .. | .TailJmpInd _ | .FrameEnter _ | .FrameExit _
   | .Ret | .Trap => True
   | _ => False
 
@@ -203,13 +205,13 @@ structure X86EnvLayout (ops : List mach.MachOp) (code : List Std.U8) (relocs : L
     X86BytesAt code (addr k) (BeamcProofs.X86.leaRipBytes d disp) ∧
       RelocAtX86Pc32 relocs (addr k + 3) (symName (.Literal n)) ∧ addr (k + 1) = addr k + 7
   /-- An x-entry's or `beamc_xret`'s address: a resolved `rip` displacement, no relocation
-  (`ENCODE-ENV-XSYM`). -/
+  (`local_env_leaX`; the validator accepts only x-entries here). -/
   leaSymX : ∀ k d x, ops[k]? = some (.LeaSym d x) → (∀ n, x ≠ .Literal n) → ∃ disp,
     X86BytesAt code (addr k) (BeamcProofs.X86.leaRipBytes d disp) ∧
       x86Target (addr k) 7 disp = some (xsym x) ∧ addr (k + 1) = addr k + 7
 
-/-- `beamc_xret`'s text offset (the verifier's walk, `check_xret`); Front B pins it with
-`ENCODE-ENV-XSYM`. -/
+/-- `beamc_xret`'s text offset (the verifier's walk, `check_xret`). No validated `LeaSym` names
+it (`field_sym` rejects `XRet`), so `leaSymX` never reads it. -/
 opaque x86XRetAddr : encode.CompiledProgram → Nat
 
 /-- The address an x-entry / `beamc_xret` reference resolves to. -/

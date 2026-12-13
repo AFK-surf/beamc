@@ -7,10 +7,10 @@ use super::super::aarch64::{self as a64, A64Emitter};
 use super::super::native::flow::{self, Flow};
 use super::super::{CompiledProgram, RelocKind, Relocation};
 use super::{
-    bind_label, claim_reloc, op_label, claim_stub_relocs, cover, find_reloc, label_inside,
+    bind_label, claim_reloc, op_label, claim_stub_relocs, cover, cover_stub_code, find_reloc, label_inside,
     next_symbol, rd32, record_sps, same_masked, verr, Cursor, Entries, Step, Walk, WalkOut, COV_CODE, COV_FIELD,
     OUT_CALL_FIRST, OUT_CALL_NEXT, OUT_NONE, OUT_TAIL_FIRST, OUT_TAIL_NEXT, STEP_A64_PAIR,
-    STEP_A64_PRIM_SITE, STEP_A64_SETUP, STEP_GROW, STEP_OP, STEP_PRIM, STEP_RT, STEP_SITES,
+    STEP_A64_PRIM_SITE, STEP_A64_SETUP, STEP_GROW, STEP_GROW_CALL, STEP_OP, STEP_PRIM, STEP_RT, STEP_SITES,
     STEP_TABLE,
 };
 use crate::mach::{MachOp, PhysMachFunction, PhysMachProgram};
@@ -221,6 +221,9 @@ fn expect_step(
                 kind: RelocKind::AArch64AddLo12,
                 addend: 0,
             }),
+            // A plain stack growth's call (`STEP_GROW_CALL`): the only runtime relocation a
+            // per-op step may claim.
+            a64::RelocReq::GrowStack { pos } => ok &= grow_call_reloc(&mut fields, *pos, step.kind),
             _ => ok = false,
         }
         k += 1;
@@ -265,6 +268,9 @@ fn a64_rule(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut State
     if k == STEP_GROW {
         return rule_grow(f, step, em, state, wide);
     }
+    if k == STEP_GROW_CALL {
+        return rule_grow_call(f, step, em);
+    }
     if k == STEP_A64_PRIM_SITE {
         return rule_prim_site(f, step, em, state, wide);
     }
@@ -299,6 +305,29 @@ fn rule_grow(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut Stat
             Ok(1)
         }
         _ => Ok(0),
+    }
+}
+
+fn rule_grow_call(f: &PhysMachFunction, step: &Step, em: &mut A64Em) -> Result<usize, CompileError> {
+    match &f.ops[step.first as usize] {
+        MachOp::GrowStack { .. } => Ok(a64::emit_op(&mut em.e, &mut em.st, &f.ops, step.first as usize, 0)),
+        _ => Ok(0),
+    }
+}
+
+/// The `bl beamrt_grow_stack` of a `STEP_GROW_CALL` step as a claimed field; `false` (fail
+/// closed) in any other step.
+fn grow_call_reloc(fields: &mut Vec<Field>, pos: u32, kind: u8) -> bool {
+    if kind == STEP_GROW_CALL {
+        fields.push(Field::Reloc {
+            pos,
+            symbol: String::from(crate::abi::SYM_GROW_STACK),
+            kind: RelocKind::AArch64Call26,
+            addend: 0,
+        });
+        true
+    } else {
+        false
     }
 }
 
@@ -412,8 +441,13 @@ fn rule_table(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut Sta
     expect_table(f, step, &mut em.e, &mut em.st, &mut em.relocs, &mut em.fields)
 }
 
+/// A per-op step: `emit_op` over the step's own ops only (`ops[first..first + count]`), so the
+/// bytes depend on nothing past the step (`emit_op` fuses a `MovRR` into the next op only when
+/// that op is in the step).
 fn rule_op(f: &PhysMachFunction, step: &Step, em: &mut A64Em, state: &mut State, wide: bool) -> Result<usize, CompileError> {
-    Ok(a64::emit_op(&mut em.e, &mut em.st, &f.ops, step.first as usize, 0))
+    let first = step.first as usize;
+    let end = first + step.count as usize;
+    Ok(a64::emit_op(&mut em.e, &mut em.st, &f.ops[first..end], 0, 0))
 }
 
 /// Statistics only: the rule (`RULE_NAMES`) a checked AArch64 step used.
@@ -805,7 +839,7 @@ fn check_stub(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
     if !same_masked(&out.text, t as usize, want, &none) {
         return Err(verr("aarch64: stub bytes differ"));
     }
-    cover(prog, out, prims, w, t, n as u32, COV_CODE);
+    cover_stub_code(prog, out, prims, w, t, n as u32, relocs);
     claim_stub_relocs(prog, out, prims, w, t, relocs, false)?;
     w.stats[2] += 1;
     Ok(())

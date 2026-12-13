@@ -98,7 +98,9 @@ structure CompileSpec (mode : Std.U64) (raw : List (Slice Std.U8)) (target : Tar
   /-- A certified build checked the lowered program again (`recheck_lowered`: `wf::check_function`
   and `verify_code` on every lowered function). -/
   rechecked : certified mode = true → BeamcCore.Orch.recheck_lowered st.low = ok (.Ok ())
-  selected : mach.select_and_validate_with_external st.low target witness.regalloc.deref extra =
+  /-- Selection in the build mode: the certified build selects no jump tables
+  (`select_and_validate_mode`). -/
+  selected : mach.select_and_validate_mode st.low target witness.regalloc.deref extra (certified mode) =
     ok (.Ok st.mach)
   /-- A certified build accepted the selected program with the strict linear checker
   (`mach_verify::linear::check_program_strict` over the final Mach, with the match contexts the
@@ -309,14 +311,14 @@ noncomputable def Production.compileProgram (prod : Production) (mode : Std.U64)
   if h : ∃ out e, BeamcCore.Orch.compile_program_with listModules prod.ends raw target witness
       mode prod.ends0 = ok (.Ok out, e) then some (Image.ofProgram h.choose) else none
 
-/-- The end of a `compile_program_with` run at the production ends, from the ends' state `eR`
+/-- The end of a `compile_program_with` run in build mode `mode` at the production ends, from the ends' state `eR`
 after every module: `finish_checked` (the ends' encoding of `mach`, validated by the extracted
 `verify_encoded_layout`, and the reflection table linked by the extracted `link_reflection`)
 returned `out`, and `img` is `out` read as an `Image` (`Image.ofProgram`, fixed). -/
-def Production.Finished (prod : Production) (eR : prod.Ends)
+def Production.Finished (prod : Production) (mode : Std.U64) (eR : prod.Ends)
     (mach : BeamcCore.Mach.mach.PhysMachProgram) (target : Target) (img : Image) (e1 : prod.Ends) :
     Prop :=
-  ∃ out, BeamcCore.Orch.finish_checked prod.ends eR mach target = ok (.Ok out, e1) ∧
+  ∃ out, BeamcCore.Orch.finish_checked prod.ends eR mach target (certified mode) = ok (.Ok out, e1) ∧
     img = Image.ofProgram out
 
 /-- A contiguous byte sequence at an address (`X86BytesAt` for any architecture). -/

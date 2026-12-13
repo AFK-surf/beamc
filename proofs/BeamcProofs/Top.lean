@@ -76,7 +76,7 @@ no listed group stays under `DECODE-PROJ`.
   are explicit parameters (`Production`); obligations `ORCH` and `DRIVER` say how they decompose:
   the driver's sections agree with `compile_program`'s image (`DriverAgrees`), and
   `compile_program` is `CompileSpec` — the extracted `decode_module`, `lift_program`,
-  `optimize_program`, `lower_program` and `select_and_validate_with_external`, chained exactly
+  `optimize_program`, `lower_program` and `select_and_validate_mode` (no jump tables in the certified build), chained exactly
   as `crates/beamc-core/src/lib.rs:41` does — followed by `encode_program` / `attach`.
 * **Source**: `SourceOfModules raw`, the decoded modules under the reference `FullBeam` semantics
   (`LiftGuard.sourceStep`), started at the exported function the native process was started at.
@@ -163,6 +163,7 @@ requires `abi` to mark exactly the runtime's exits, returns and runtime-call sit
 else.
 -/
 import BeamcProofs.Top.Obligations
+import BeamcProofs.Top.EnvBlock
 import BeamcProofs.Top.LiftHopGeneric
 import BeamcProofs.Top.LiftHopShared
 import BeamcProofs.Top.LiftHopF0
@@ -241,6 +242,7 @@ driver output `obj` that agrees with it. -/
 theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
     (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop)
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness}
     {extra : Slice ssa.FuncId} {st : Stages} {img obj : Image}
     (compiled : CompileSpec certifiedMode raw target witness extra st) (agrees : DriverAgrees obj img)
@@ -249,7 +251,7 @@ theorem compilation_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBacke
       Fragment.InFragment model.link m (moduleLiterals model.link st.beam.modules.val i))
     (interned : model.InternedAtomsAgree)
     (linkTable : model.link.names = st.core.atom_table.val)
-    (obligations : OpenObligations isa reds model block certifiedMode st witness img obj) :
+    (obligations : OpenObligations isa reds model block envBlock certifiedMode st witness img obj) :
     ∃ source, SourceProgramOf model.link st.beam source ∧ EndToEndRefines isa reds model obj source := by
   obtain ⟨plan, prepared, _, _⟩ := LiftProgram.lift_program_tables compiled.lifted
   obtain ⟨rawSource, names, projected⟩ := obligations.sourceProjects plan prepared inFragment
@@ -272,19 +274,20 @@ and `reds` are the ISA semantics and the reduction-counter view of the final byt
 on that ISA. -/
 theorem compile_program_sound {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World)
-    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
+    (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
+    (envBlock : BeamcCore.Mach.mach.PhysMachProgram → List Std.U8 → List BeamcProofs.Sim.Reloc → Nat → beamc_core.mach.MachOp → Prop) (prod : Production)
     {raw : List (Slice Std.U8)} {target : Target} {witness : witness.ProgramWitness} {obj : Image}
     (ran : prod.driver raw target witness = some obj) (coherent : model.Coherent)
     (linked : LinkAgrees model.link (prod.canonicalOrder raw) target witness)
     (fragment : InFragmentAll model.link (prod.canonicalOrder raw) target witness)
     (interned : model.InternedAtomsAgree)
-    (obligations : EndToEndObligations isa reds model block prod raw target witness obj) :
+    (obligations : EndToEndObligations isa reds model block envBlock prod raw target witness obj) :
     ∃ source, SourceOfModules model.link (prod.canonicalOrder raw) source ∧
       EndToEndRefines isa reds model obj source := by
   obtain ⟨img, compiledImg, agrees⟩ := obligations.driver ran
   obtain ⟨st, eR, extra, e1, spec, hextra, hfinish⟩ :=
     Orch.compileProgram_spec prod certifiedMode (prod.canonicalOrder raw) target witness img compiledImg
-  obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block spec agrees coherent
+  obtain ⟨source, sourceOf, refines⟩ := compilation_sound isa reds model block envBlock spec agrees coherent
     (fragment _ _ st spec) interned (linked _ _ st spec)
     (obligations.compilation st img ⟨eR, extra, e1, spec, hextra, hfinish⟩ agrees (linked _ _ st spec))
   exact ⟨source, ⟨st.beam, spec.program ▸ spec.decoded, sourceOf⟩, refines⟩
@@ -317,7 +320,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
       (fun _ args process s => BootEntered.BootEnteredX86 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     (_marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) .x86 F0.AbiWitness.abiReal literals
       obj.text.length bootRet.toNat)
-    (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block
+    (obligations : EndToEndObligations (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock
       prod raw .LinuxX86_64 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
       (∀ value ∈ call.args, ValidEntryValue funs value) →
@@ -334,7 +337,7 @@ theorem compile_program_sound_x86_64 {World : Type} {obj : Image} {funs : FunSig
       obtain ⟨⟨b, booted⟩, _⟩ := booting
       rw [booted]
       exact b.boot_nonempty process accepted valid found,
-    compile_program_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block prod ran
+    compile_program_sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block x86EnvBlock prod ran
       coherent linked fragment interned obligations⟩
 
 /-- **End-to-end correctness for AArch64** (Linux and macOS): the same statement on the AArch64
@@ -353,7 +356,7 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSi
       (fun _ args process s => BootEntered.BootEnteredA64 F0.AbiWitness.abiReal literals args process s) obj.text.length)
     (_marks : model.MarksRuntime a64View (RelocAtA64 obj.relocs) .a64 F0.AbiWitness.abiReal literals
       obj.text.length bootRet.toNat)
-    (obligations : EndToEndObligations (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block
+    (obligations : EndToEndObligations (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block a64EnvBlock
       prod raw target.1 witness obj) :
     (∀ call process entry, call.args.length ≤ maxEntryArgs →
       (∀ value ∈ call.args, ValidEntryValue funs value) →
@@ -370,7 +373,7 @@ theorem compile_program_sound_aarch64 {World : Type} {obj : Image} {funs : FunSi
       obtain ⟨⟨b, booted⟩, _⟩ := booting
       rw [booted]
       exact b.boot_nonempty process accepted valid found,
-    compile_program_sound (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block prod ran
+    compile_program_sound (a64LTSR obj.text obj.relocs) (a64RedsBackend obj.text) model a64Block a64EnvBlock prod ran
       coherent linked fragment interned obligations⟩
 
 end BeamcProofs.Top

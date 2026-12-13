@@ -95,6 +95,10 @@ pub const STEP_A64_PRIM_SITE: u8 = 6;
 pub const STEP_A64_SETUP: u8 = 7;
 /// AArch64 fused pair (`a64_pairs::emit_pair`).
 pub const STEP_A64_PAIR: u8 = 8;
+/// `GrowStack` as the per-op emission of its lowering (the plain encoding of the certified
+/// build): x86-64 `thunk_calls::x86_grow_stack` (`MovRI` + the growth thunk's call), AArch64
+/// `emit_op` of the op itself (its `bl beamrt_grow_stack` a claimed relocation).
+pub const STEP_GROW_CALL: u8 = 9;
 
 pub const OUT_NONE: u8 = 0;
 pub const OUT_CALL_FIRST: u8 = 1;
@@ -311,8 +315,11 @@ fn x86_target(text: &[u8], pos: u32) -> Option<u32> {
     }
 }
 
-const COV_CODE: u8 = 1;
-const COV_FIELD: u8 = 2;
+// Coverage kinds, ordered: a byte's kind only ever grows (`cover`, `merge_walk`), so a byte
+// some step checked as an opcode byte stays `COV_CODE` even when a field or stub overlaps it,
+// and `check_reloc_cover` then refuses any relocation over it.
+const COV_FIELD: u8 = 1;
+const COV_CODE: u8 = 2;
 
 /// Pending checks that need the whole program walked first.
 struct Pending {
@@ -342,7 +349,6 @@ struct Walk {
     rel: RelocIndex,
     cov: Vec<u8>,
     pend: Pending,
-    xentries: Vec<u32>,
     xret: u32,
     prim_rows: u32,
     prim_base: usize,
@@ -407,12 +413,23 @@ fn cover(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::P
         return false;
     }
     while i < end {
-        if v == COV_FIELD || w.cov[i] != COV_FIELD {
+        if w.cov[i] < v {
             w.cov[i] = v;
         }
         i += 1;
     }
     true
+}
+
+/// Cover the `n` bytes of a shared stub at `t` as code, except the 4-byte fields of `relocs`.
+fn cover_stub_code(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encode::PrimTable, w: &mut Walk, t: u32, n: u32, relocs: &[super::Relocation]) {
+    let mut k = 0;
+    while k < n {
+        if !in_reloc_field(relocs, k as usize) {
+            cover(prog, out, prims, w, t + k, 1, COV_CODE);
+        }
+        k += 1;
+    }
 }
 
 /// A step consisting of one `Label` op.
@@ -662,6 +679,9 @@ fn x86_rule(
     if step.kind == STEP_OP {
         return x86_rule_op(f, step, em, sites, relocs, rsp_shift);
     }
+    if step.kind == STEP_GROW_CALL {
+        return x86_rule_grow_call(f, step, em);
+    }
     if step.kind == STEP_SITES {
         return x86_rule_sites(f, step, em, sites, relocs, rsp_shift);
     }
@@ -743,6 +763,27 @@ fn x86_rule_rt(
             Ok(x86::emit_op(&mut em.e, &mut em.st, &lowered, 0, 0))
         }
         _ => Ok(0),
+    }
+}
+
+fn x86_rule_grow_call(f: &PhysMachFunction, step: &Step, em: &mut X86Em) -> Result<usize, CompileError> {
+    match &f.ops[step.first as usize] {
+        MachOp::GrowStack { frame } => {
+            let expanded = super::thunk_calls::x86_grow_stack(*frame);
+            let a = x86::emit_op(&mut em.e, &mut em.st, &expanded, 0, 0);
+            let b = x86::emit_op(&mut em.e, &mut em.st, &expanded, 1, 0);
+            Ok(sel_usize1((a == 1) & (b == 1)))
+        }
+        _ => Ok(0),
+    }
+}
+
+/// `1` when `ok`, else `0` (no rule).
+fn sel_usize1(ok: bool) -> usize {
+    if ok {
+        1
+    } else {
+        0
     }
 }
 
@@ -1031,7 +1072,7 @@ fn check_bytes(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enc
             if out.text[(at + p) as usize] != ex.bytes[p as usize] {
                 ok = false;
             }
-            w.cov[(at + p) as usize] = if w.cov[(at + p) as usize] == COV_FIELD { COV_FIELD } else { COV_CODE };
+            w.cov[(at + p) as usize] = COV_CODE;
             p += 1;
         }
     }
@@ -1169,12 +1210,14 @@ fn field_sym(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
         _ => (0, SymRef::XRet),
     };
     let p = at + pos;
+    // Only an x-entry is referenced this way (`MakeFun`); lowering never materializes
+    // `beamc_xret`, and a literal is a relocation field.
     let t = match sym {
         SymRef::XEntry(g) => {
             let g = g as usize;
-            if g < w.xentries.len() && w.xentries[g] != 0 { w.xentries[g] } else { u32::MAX }
+            if g < out.funcs.len() && out.funcs[g].xentry != 0 { out.funcs[g].xentry } else { u32::MAX }
         }
-        SymRef::XRet => w.xret,
+        SymRef::XRet => u32::MAX,
         SymRef::Literal(_) => u32::MAX,
     };
     if t == u32::MAX || x86_target(&out.text, p) != Some(t) || find_reloc(out, &w.rel, p).is_some() {
@@ -1247,7 +1290,7 @@ fn check_x86_stub(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::
     if !same_masked(text, t as usize, want, relocs) {
         return Err(verr("x86-64: stub bytes differ"));
     }
-    cover(prog, out, prims, w, t, n as u32, COV_CODE);
+    cover_stub_code(prog, out, prims, w, t, n as u32, relocs);
     claim_stub_relocs(prog, out, prims, w, t, relocs, true)?;
     w.stats[2] += 1;
     Ok(())
@@ -1319,6 +1362,15 @@ fn check_prim(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
     let f = &prog.functions[fi];
     if local as usize >= f.prims.len() {
         return Err(verr("primitive descriptor out of range"));
+    }
+    // The site's id must be the one `PrimTable::patch` writes for this local descriptor.
+    match prims.local_id(fi, local) {
+        Some(want) => {
+            if id != want {
+                return Err(verr("primitive ID differs from the table"));
+            }
+        }
+        None => return Err(verr("primitive descriptor out of range")),
     }
     // The emitted table row `id` must serialize the same descriptor.
     let rodata = &out.rodata;
@@ -1686,6 +1738,64 @@ pub fn verify_encoded_layout(
     }
 }
 
+/// `verify_encoded_layout` for the certified build (`compile_program_with` in
+/// `build_mode::CERTIFIED_BUILD`, whose encoder is `encode_program_witness_plain`): fails closed
+/// unless every step of the witness is one of the certified rules (per-op `STEP_OP`, `STEP_PRIM`,
+/// `STEP_RT`, `STEP_GROW_CALL`; no jump table, `select_and_validate_mode` emits none) over
+/// exactly one Mach op, none is outlined, none has AArch64 frame-move outlining on, a `Label`'s, `Jmp`'s or
+/// `Jcc`'s step is a `STEP_OP`, a `PrimDesc`'s a `STEP_PRIM`, a `CallRt`'s a `STEP_RT` and a `GrowStack`'s a `STEP_GROW_CALL` (`op_kind_ok`). The theorems about the certified build need
+/// only those rules.
+#[allow(clippy::type_complexity)]
+pub fn verify_encoded_layout_certified(
+    prog: &PhysMachProgram,
+    out: &CompiledProgram,
+    w: &super::EncodeWitness,
+) -> Result<(Vec<(u32, u32)>, Vec<Vec<u32>>, Vec<Vec<(u32, bool)>>), CompileError> {
+    let mut ok = true;
+    let mut fi = 0;
+    while fi < w.steps.len() {
+        let mut k = 0;
+        while k < w.steps[fi].len() {
+            let s = &w.steps[fi][k];
+            ok &= certified_kind(s.kind)
+                & (s.count == 1)
+                & (s.out == OUT_NONE)
+                & ((s.aux & 1) == 0)
+                & op_kind_ok(prog, fi, s);
+            k += 1;
+        }
+        fi += 1;
+    }
+    if !ok {
+        return Err(verr("certified build: a step outside the certified rules"));
+    }
+    verify_encoded_layout(prog, out, w)
+}
+
+/// A certified step's kind matches its first op: a `Label`, `Jmp` or `Jcc` is a `STEP_OP` step, a
+/// `PrimDesc` a `STEP_PRIM` step, a `CallRt` a `STEP_RT` step and a `GrowStack` a `STEP_GROW_CALL`
+/// step (no other op has a fixed kind here). A step whose function or op is out of
+/// range is left to `verify_encoded_layout`, which rejects it.
+fn op_kind_ok(prog: &PhysMachProgram, fi: usize, s: &Step) -> bool {
+    if fi < prog.functions.len() && (s.first as usize) < prog.functions[fi].ops.len() {
+        match &prog.functions[fi].ops[s.first as usize] {
+            MachOp::Label(_) => s.kind == STEP_OP,
+            MachOp::PrimDesc { .. } => s.kind == STEP_PRIM,
+            MachOp::CallRt { .. } => s.kind == STEP_RT,
+            MachOp::Jmp { .. } | MachOp::Jcc { .. } => s.kind == STEP_OP,
+            MachOp::GrowStack { .. } => s.kind == STEP_GROW_CALL,
+            _ => true,
+        }
+    } else {
+        true
+    }
+}
+
+/// The step kinds the certified build's encoding uses.
+fn certified_kind(k: u8) -> bool {
+    (k == STEP_OP) | (k == STEP_PRIM) | (k == STEP_RT) | (k == STEP_GROW_CALL)
+}
+
 /// `verify_encoded`, returning only each function's safepoint return addresses (the addresses
 /// of `safepoint_rets`). Not on the compile path; for proofs about one compiled program
 /// (`proofs/BeamcProofs/F0`).
@@ -1886,13 +1996,7 @@ pub fn walk_chunk(
         return Err(verr("one witness per function expected"));
     }
     let (label_bases, sp_bases) = walk_bases_of(prog);
-    let mut xentries = Vec::new();
-    xentries.resize(n, 0u32);
-    let mut fi = 0;
-    while fi < n {
-        xentries[fi] = out.funcs[fi].xentry;
-        fi += 1;
-    }
+    let mut fi = lo;
     let (xret, prim_base, prim_rows) = walk_bases(out)?;
     let mut cov = Vec::new();
     cov.resize(out.text.len(), 0u8);
@@ -1905,7 +2009,6 @@ pub fn walk_chunk(
         rel: sort_relocs(out),
         cov,
         pend: Pending { branches: Vec::new(), tables: Vec::new() },
-        xentries,
         xret,
         prim_rows,
         prim_base,
@@ -1917,7 +2020,6 @@ pub fn walk_chunk(
     w.stub_at.resize(64, (0, 0));
     let mut run_ok = true;
     let mut run_err = verr("");
-    fi = lo;
     while fi < hi && run_ok {
         match walk_one(prog, out, prims, &mut w, &mut o, fi, steps, label_bases[fi], sp_bases[fi], &mut sp_pcs, is_a64, &pre[fi]) {
             Ok(_) => {}
@@ -2012,8 +2114,9 @@ pub fn finish_walk_sites(
     }
     check_branches(prog, out, prims, &w, &mout.labels, &label_bases)?;
     check_tables(prog, out, prims, &w, &mout.labels, &label_bases)?;
-    check_reloc_cover(prog, out, prims, &w)?;
+    // `beamc_xret` is covered before the relocation check, so no relocation patches its bytes.
     entries.xret = check_xret(prog, out, prims, &mut w, is_a64)?;
+    check_reloc_cover(prog, out, prims, &w)?;
     check_tails(prog, out, prims, &w)?;
     meta::check(prog, out, &sp_pcs, &sp_bases, &entries)?;
     lits::check(prog, out)?;
@@ -2154,7 +2257,6 @@ fn empty_walk() -> Walk {
         rel: RelocIndex { order: Vec::new(), claimed: Vec::new(), starts: Vec::new() },
         cov: Vec::new(),
         pend: Pending { branches: Vec::new(), tables: Vec::new() },
-        xentries: Vec::new(),
         xret: 0,
         prim_rows: 0,
         prim_base: 0,
@@ -2191,7 +2293,7 @@ fn merge_out(mut a: WalkOut, b: WalkOut) -> WalkOut {
 }
 
 /// `a` with the coverage, relocation claims, pending checks, tails and statistics of `b` added
-/// (a field mark wins over a code mark).
+/// (a code mark wins over a field mark).
 fn merge_walk(mut a: Walk, b: Walk) -> Walk {
     let mut i = 0;
     while i < a.cov.len() && i < b.cov.len() {
@@ -2218,8 +2320,17 @@ fn merge_walk(mut a: Walk, b: Walk) -> Walk {
 
 /// `beamc_xret` and the primitive table's offset and row count.
 fn walk_bases(out: &CompiledProgram) -> Result<(u32, usize, u32), CompileError> {
+    // Every code address the walk handles (cursors, labels, branch targets) is a `u32`.
+    if out.text.len() > u32::MAX as usize {
+        return Err(verr(".text larger than 4 GiB"));
+    }
+    // The first `beamc_xret` symbol must be the `.text` one: the loaded image reads
+    // `beamc_xret` as the first `.text` symbol of that name (`Image.xret`).
     let xret = match find_symbol(out, crate::mach::SYM_XRET) {
-        Some(i) => out.symbols[i].offset,
+        Some(i) => match out.symbols[i].section {
+            super::SymSection::Text => out.symbols[i].offset,
+            _ => return Err(verr("beamc_xret is not in .text")),
+        },
         None => return Err(verr("missing beamc_xret")),
     };
     let (prim_base, prim_rows) = match find_symbol(out, crate::abi::SYM_PRIM_TABLE) {
@@ -2326,7 +2437,8 @@ fn check_reloc_cover(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crat
     let mut ok = true;
     let mut k = 0;
     while k < out.relocs.len() {
-        if !w.rel.claimed[k] && covered_any(&w.cov, out.relocs[k].offset as usize, reloc_width(out, k)) {
+        let (at, width) = (out.relocs[k].offset as usize, reloc_width(out, k));
+        if code_any(&w.cov, at, width) || (!w.rel.claimed[k] && covered_any(&w.cov, at, width)) {
             ok = false;
         }
         k += 1;
@@ -2343,6 +2455,20 @@ fn reloc_width(out: &CompiledProgram, k: usize) -> usize {
         RelocKind::Abs64 => 8,
         _ => 4,
     }
+}
+
+/// Some byte of `cov[start..start + width]` was checked as code.
+fn code_any(cov: &[u8], start: usize, width: usize) -> bool {
+    let mut any = false;
+    let mut b = 0;
+    while b < width {
+        let p = start + b;
+        if p < cov.len() && cov[p] >= COV_CODE {
+            any = true;
+        }
+        b += 1;
+    }
+    any
 }
 
 fn covered_any(cov: &[u8], start: usize, width: usize) -> bool {
