@@ -64,6 +64,16 @@ theorem x86BootState_ctxWord (abi : Abi) (prog : Prog) (g : Nat) (x : X86St) (pr
     ctxWord abi (x86BootState abi prog g x proc lo top) f =
       ctxWord abi (bootView (x.r Arch.x86.heapReg) x.mem proc lo top) f := rfl
 
+/-- **The boot state's off-heap binaries** are G1's (`binsMem` / `binsSep`): the boot state keeps
+G1's memory, `proc` and stack bounds, and reads the `ctx` words of its view. -/
+theorem x86BootState_bins {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem} {x : X86St}
+    {args : List FullVal} {process : Process W} {proc : Proc W} {lo top : BitVec 64}
+    (core : BootEnteredCore Arch.x86 abi literals (x.r Arch.x86.ctxReg) (x.r Arch.x86.heapReg)
+      (x.r Arch.x86.spReg) x.mem args process proc lo top) :
+    BinsInMem (x86BootState abi prog g x proc lo top) ∧
+      BinsSeparated abi (x86BootState abi prog g x proc lo top) :=
+  ⟨core.binsMem, core.binsSep⟩
+
 /-- **The boot state is `Init`.** -/
 theorem x86BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     {args : List FullVal} {process : Process W} {x : X86St} {proc : Proc W} {lo top : BitVec 64}

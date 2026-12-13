@@ -18,7 +18,8 @@ its owner (12-13 ruling table):
 * `F`: `x86OpFacts_instX86` (K2) moved onto `obj` by `X86OpFacts.prefix` (Front B);
 * THUNK-RETURN from the statement's premise at the instance's `ProgOfImage` (`progOf`, LV);
 * `landOk`: V2 `reach_mem` with P1's `w`; `ahead`: V2 `guardAhead_of_machSim`;
-* `bootBins` / `limit16`: G1 (V5); `D` / `P` / `leaSym` / `noExit` / `noSite` / `exports`: the engine's
+* `limit16`: G1 (V5); the boot's bins are G1's `binsMem` / `binsSep` (`x86BootState_bins`);
+* `D` / `P` / `leaSym` / `noExit` / `noSite` / `exports`: the engine's
   per-program facts.
 -/
 
@@ -114,14 +115,6 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
       lo.toNat + Sim.F0.AbiWitness.abiReal.stackGuard + 16 ≤
         (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
           lo top) .stackLimit).toNat)
-    (bootBins : ∀ {x : X86St} {args : List FullVal} {process : Process World} {proc : Proc World}
-      {lo top : BitVec 64} (g : Nat),
-      BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
-        (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
-      BinsInMem (x86BootState Sim.F0.AbiWitness.abiReal
-          (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog g x proc lo top) ∧
-        BinsSeparated Sim.F0.AbiWitness.abiReal (x86BootState Sim.F0.AbiWitness.abiReal
-          (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog g x proc lo top))
     (ahead : ∀ call process s0,
       MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
         process s0 →
@@ -137,6 +130,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (thunks _ _ (ProgOfImageX86.instX86_progOfImage ht (certified_layout_same _ _ _ _ hv) hsmaps hatoms
       hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
       (ExportsX86Cert.xentries_of_certified hv) hP hW rfl)) noExit leaSym
-    (returnLandingX86_of marks.landing rfl) landOk noSite exports limit16 bootBins ahead
+    (returnLandingX86_of marks.landing rfl) landOk noSite exports limit16
+    (fun _ core => x86BootState_bins core) ahead
 
 end BeamcProofs.Top.General
