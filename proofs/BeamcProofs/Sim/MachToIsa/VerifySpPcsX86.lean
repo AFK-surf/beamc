@@ -1209,12 +1209,6 @@ theorem call_sp_of_walk {prog : mach.PhysMachProgram} {out : encode.CompiledProg
       ∀ g (f : mach.PhysMachFunction), prog.functions.val[g]? = some f →
         ∃ b b' : Std.Usize, sbs.val[g]? = some b ∧ sbs.val[g + 1]? = some b' ∧
           b.val + f.safepoints.val.length = b'.val)
-    (hbl : ∀ (fi : Std.Usize) (f : mach.PhysMachFunction) (pf : encode.verify.PreparedFunc) (k : Nat)
-      (op : mach.MachOp) (sp0 : Std.U32) (ex : encode.verify.Expect),
-      prog.functions.val[fi.val]? = some f → f.ops.val[k]? = some op →
-      encode.verify.op_safepoint op = ok sp0 → sp0 ≠ core.num.U32.MAX →
-      encode.verify.prepare_function prog wit out.target fi = ok (.Ok pf) →
-      pf.x86.val[k]? = some (some ex) → ex.bytes.val.length ≤ U32.max)
     {all : alloc.vec.Vec encode.verify.PreparedFunc} {val : encode.verify.WalkChunk}
     {chunks : alloc.vec.Vec encode.verify.WalkChunk} {t : _}
     (hall : ∀ (j : Std.Usize), j.val < prog.functions.val.length → ∃ pf,
@@ -1295,13 +1289,16 @@ theorem call_sp_of_walk {prog : mach.PhysMachProgram} {out : encode.CompiledProg
   obtain ⟨ex, sites1, rfl, hexp⟩ := VerifyLocalX86.prepare_step_gen
     (by rw [hstk]; exact hop) hbr (by rw [hout]; simp [encode.verify.OUT_NONE, encode.verify.OUT_CALL_FIRST])
     (by rw [hout]; simp [encode.verify.OUT_NONE, encode.verify.OUT_CALL_NEXT]) hps
-  have hbl' : ex.bytes.val.length ≤ U32.max := hbl fi f pf k op sp0 ex hf hop hsp hne hprep hej
+  obtain ⟨w0, w1, hcb'⟩ := hcb ex rfl
+  have hbl' : ex.bytes.val.length ≤ U32.max := by
+    have := VerifyLocalX86.check_bytes_len_le_text hcb'
+    have := VerifyLocalX86.layout_text_len h
+    omega
   have hc1 := hw.count_one _ v k st hv hst
   obtain ⟨len', b2, hlen', hss⟩ := expect_x86_sps hc1 (by rw [hstk]; exact hop) hnl hbl' hexp
   have hsps : ex.sps.val = [(sp0, len')] := by
     refine step_sps_sp (op := op) (by simp) ?_ hsp hne hss
     simpa [alloc.vec.Vec.deref, VerifyStepAddr.cast_usize_u32, hstk] using hop
-  obtain ⟨w0, w1, hcb'⟩ := hcb ex rfl
   have hn := check_bytes_len (by rw [hsps]; simp) hbl' hcb'
   have hoff : (Cs fi.val (k + 1)).cur.val = (Cs fi.val k).cur.val + len'.val := by
     rw [hl, hn, hlen']

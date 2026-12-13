@@ -264,16 +264,6 @@ theorem sbs_bases {prog : mach.PhysMachProgram} {lbs sbs : alloc.vec.Vec Std.Usi
 
 /-! ## Every call's safepoint return is the address after it -/
 
-/-- An accepted call step's expected bytes fit in 32 bits (`check_bytes`' count). -/
-def CallBytesFit (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
-    (wit : encode.EncodeWitness) : Prop :=
-  ∀ (fi : Std.Usize) (f : mach.PhysMachFunction) (pf : encode.verify.PreparedFunc) (k : Nat)
-    (op : mach.MachOp) (sp0 : Std.U32) (ex : encode.verify.Expect),
-    prog.functions.val[fi.val]? = some f → f.ops.val[k]? = some op →
-    encode.verify.op_safepoint op = ok sp0 → sp0 ≠ core.num.U32.MAX →
-    encode.verify.prepare_function prog wit out.target fi = ok (.Ok pf) →
-    pf.x86.val[k]? = some (some ex) → ex.bytes.val.length ≤ U32.max
-
 /-- **`rets_at_call`** (x86-64, narrow build): when `verify_encoded_layout` accepts, every call
 op `k` of function `g` with a safepoint `sp` (not `NO_SAFEPOINT`) has `sp` among `g`'s safepoints,
 and `safepoint_rets` gives it the return address `encAddr g (k + 1)`. -/
@@ -281,7 +271,7 @@ theorem rets_at_call {prog : mach.PhysMachProgram} {out : encode.CompiledProgram
     {wit : encode.EncodeWitness} {reds addrs rets}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
-    (hw : VerifyLocalX86.NarrowWit prog wit) (hbl : CallBytesFit prog out wit) :
+    (hw : VerifyLocalX86.NarrowWit prog wit) :
     ∀ g (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp) (sp0 : Std.U32),
       prog.functions.val[g]? = some f → f.ops.val[k]? = some op →
       encode.verify.op_safepoint op = ok sp0 → sp0 ≠ core.num.U32.MAX →
@@ -295,7 +285,7 @@ theorem rets_at_call {prog : mach.PhysMachProgram} {out : encode.CompiledProgram
   simp only [Prod.mk.injEq] at hp
   obtain ⟨-, haddr, hrets⟩ := hp
   obtain ⟨hlo, hhi, lbs, sbs, hwb, hcall⟩ := VerifySpPcsX86.call_sp_of_walk ht h hw
-    (fun _ _ hwb => sbs_bases hwb) hbl
+    (fun _ _ hwb => sbs_bases hwb)
     (fun j hj => hall j (Nat.zero_le _) hj) hwc hch hfin haddr.symm
   intro g f k op sp0 hf hop hsp hne
   obtain ⟨hlt, b, x, hb, hx, hxv⟩ := hcall g f k op sp0 hf hop hsp hne
@@ -568,7 +558,7 @@ def WalkedRows (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
 /-- **`ProgOfImage` at `instX86`** (x86-64, narrow build): when `verify_encoded_layout` accepts
 `out` for the selected program and the written object agrees with the finished program
 (`DriverAgrees`), the program of the x86-64 instance is one the object describes. Named
-premises: `CallBytesFit` (Front B's site lemmas), `XEntriesDistinct` (Front B, `InstX86Layout`),
+premises: `XEntriesDistinct` (Front B, `InstX86Layout`),
 `EncodedRowsSound` (V1b, P-B2), `WalkedRows` (V1b, `walked`); `bifOfKey` is `INST-BIFKEY`. -/
 theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {obj : Image} {bootRet : BitVec 64}
@@ -577,7 +567,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     (h : encode.verify.verify_encoded_layout st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hfinal : final = { out with reds_sites := reds, step_addrs := addrs, safepoint_rets := rets })
     (hdrv : DriverAgrees obj (Image.ofProgram final))
-    (hw : VerifyLocalX86.NarrowWit st.mach w) (hbl : CallBytesFit st.mach out w)
+    (hw : VerifyLocalX86.NarrowWit st.mach w)
     (hxd : XEntriesDistinct out st.mach.functions.val.length)
     (hP : EncodedRowsSound) (hW : WalkedRows st.mach out rets)
     (hbif : bifOfKey = directBifKey obj) :
@@ -586,7 +576,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       ((instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).tbl W) := by
   obtain ⟨-, hsm, hent, hat, -, -, -, hfu, hxr⟩ := hdrv
   obtain ⟨hflen, hatab, hmod⟩ := layout_tables h
-  have hrets := rets_at_call ht h hw hbl
+  have hrets := rets_at_call ht h hw
   have hsm' : ∀ pc, obj.stackMap pc = stackMapOf out pc := by
     intro pc; rw [hsm, hfinal]; rfl
   have hfu' : obj.funcs = out.funcs.val.map fun f => (f.xentry.val, f.mod_atom.val, f.arity.val) := by
