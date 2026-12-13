@@ -44,7 +44,7 @@ def JumpPlacedF0 : Prop :=
 /-- **`FamilySitesF0 .jump`.** -/
 theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : JumpPlacedF0) :
     FamilySitesF0 .jump := by
-  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ noFall
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ noFall _tailBif
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
       empty entryAgree s t reached agree with placedSite | label
