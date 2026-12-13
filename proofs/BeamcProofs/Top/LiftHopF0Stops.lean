@@ -83,7 +83,7 @@ theorem image_self {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealL
 /-- **`STOPS-F0`**, over `F0Inputs`, `F0PlacedOrLabel` and the `func_info` stop. -/
 theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcInfo : FuncInfoStopF0) :
     StopsF0 := by
-  intro World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noHandlers uncaught
+  intro World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply tailBif noHandlers uncaught
     empty safe entryAgree s t reached _targetReached agree noNext
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
@@ -204,83 +204,73 @@ theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcIn
       have unique := inputs.uniqueIds core real
       have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
       have targetClear : t.frame.handlers = [] := site.handlers.2.1
-      rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f setting allowed
-          noApply found op args imports with ⟨ma, fa, imported, rfl, rfl, exports⟩ |
-          ⟨fid, callee, pc, sourcePc, targetPc, imported, linked, boxed, params, calleeMod, calleeFun, sourceExport,
-            placement, entry⟩
-      · obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 args imported
-          (fun _ _ => nofun) dispatch site.active site.prefixAt
-        obtain ⟨tail, lowered, targetAt⟩ :=
-          closed_target site setting.links unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
-        have tailShape : tail = .reference (.control
-            (.callImport ma.val fa.val (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
-          simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term] at lowered
-          exact lowered.symm
-        rw [tailShape] at targetAt
-        have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
-          site.registers byte arity).trans sourceRead
-        rcases exports with ⟨sourceBuiltin, targetBuiltin⟩ | ⟨sourceUndefined, targetUndefined⟩
-        · rw [← width] at sourceBuiltin targetBuiltin
-          cases invoked : runtime.bifStep s.process.world s.currentModule ma.val fa.val values with
-          | mk outcome rest =>
-            obtain ⟨world, bifTrace⟩ := rest
-            cases outcome with
-            | returned value =>
-              cases stack : s.stack with
-              | nil =>
-                exact LiftReverse.StopSite.import_tail_return fetchedAt sourceRead targetAt targetRead
-                  sourceBuiltin targetBuiltin invoked agree sameModule stack
-              | cons caller callers =>
-                exfalso
-                have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule
-                    ma.val fa.val values =
-                    (.returned value, { (s.charge runtime 1).2.process with world }, bifTrace) := by
-                  have w : (s.charge runtime 1).2.process.world = s.process.world := by
-                    simp only [State.charge]
-                  have cm : (s.charge runtime 1).2.currentModule = s.currentModule := by
-                    simp only [State.charge, State.currentModule]
-                  apply Runtime.callBif_of_bifStep
-                  rw [w, cm]
-                  exact invoked
-                have chargedStack : (s.charge runtime 1).2.stack = s.stack := by
+      obtain ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin⟩ :=
+        inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f stop setting allowed
+          tailBif found op args stopAt within imports byte
+      have exports : (folded.tables.exports ma.val fa.val n.val = .builtin ∧
+          lifted.tables.exports ma.val fa.val n.val = .builtin) ∨
+          (folded.tables.exports ma.val fa.val n.val = .undefined ∧
+            lifted.tables.exports ma.val fa.val n.val = .undefined) := .inl ⟨sourceBuiltin, targetBuiltin⟩
+      obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode16 args imported
+        (fun _ _ => nofun) dispatch site.active site.prefixAt
+      obtain ⟨tail, lowered, targetAt⟩ :=
+        closed_target site setting.links unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
+      have tailShape : tail = .reference (.control
+          (.callImport ma.val fa.val (ids.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)) := by
+        simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term] at lowered
+        exact lowered.symm
+      rw [tailShape] at targetAt
+      have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args readArgs)
+        site.registers byte arity).trans sourceRead
+      rcases exports with ⟨sourceBuiltin, targetBuiltin⟩ | ⟨sourceUndefined, targetUndefined⟩
+      · rw [← width] at sourceBuiltin targetBuiltin
+        cases invoked : runtime.bifStep s.process.world s.currentModule ma.val fa.val values with
+        | mk outcome rest =>
+          obtain ⟨world, trace⟩ := rest
+          cases outcome with
+          | returned value =>
+            cases stack : s.stack with
+            | nil =>
+              exact LiftReverse.StopSite.import_tail_return fetchedAt sourceRead targetAt targetRead
+                sourceBuiltin targetBuiltin invoked agree sameModule stack
+            | cons caller callers =>
+              exfalso
+              have callResult : runtime.callBif (s.charge runtime 1).2.process (s.charge runtime 1).2.currentModule
+                  ma.val fa.val values =
+                  (.returned value, { (s.charge runtime 1).2.process with world }, trace) := by
+                have w : (s.charge runtime 1).2.process.world = s.process.world := by
                   simp only [State.charge]
-                exfalso
-                cases hstep : LiftGuard.sourceStep runtime folded s with
-                | next e s' => exact noNext e s' hstep
-                | stuck => exact notStuck hstep
-                | done e fin =>
-                  rw [beam] at hstep
-                  cases writes : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] <;>
-                    simp [invokeExport, sourceBuiltin, callResult, returnCall, returnValue, returnValues, chargedStack,
-                      stack, writes, TracedStep.prepend] at hstep
-                | blocked e s' =>
-                  rw [beam] at hstep
-                  cases writes : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] <;>
-                    simp [invokeExport, sourceBuiltin, callResult, returnCall, returnValue, returnValues, chargedStack,
-                      stack, writes, TracedStep.prepend] at hstep
-            | raised exc =>
-              obtain ⟨events, final, exits⟩ :=
-                unwind_done { (s.charge runtime 1).2.process with world } exc s.stack s.frame clear stackClear
-              exact LiftReverse.StopSite.import_tail_raise fetchedAt sourceRead targetAt targetRead
-                sourceBuiltin targetBuiltin invoked agree sameModule clear targetClear exits
-        · rw [← width] at sourceUndefined targetUndefined
-          obtain ⟨events, final, exits⟩ :=
-            unwind_done (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.stack s.frame clear
-              stackClear
-          exact LiftReverse.StopSite.import_tail_undefined fetchedAt sourceRead targetAt targetRead
-            sourceUndefined targetUndefined agree clear targetClear exits
-      · -- a function of the program: the tail call enters it
-        rw [← width] at sourceExport
-        exfalso
-        cases hstep : LiftGuard.sourceStep runtime folded s with
-        | next e s' => exact noNext e s' hstep
-        | stuck => exact notStuck hstep
-        | done e fin =>
-          rw [beam] at hstep
-          simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep <;> (try split at hstep) <;> simp_all
-        | blocked e s' =>
-          rw [beam] at hstep
-          simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep <;> (try split at hstep) <;> simp_all
+                have cm : (s.charge runtime 1).2.currentModule = s.currentModule := by
+                  simp only [State.charge, State.currentModule]
+                apply Runtime.callBif_of_bifStep
+                rw [w, cm]; exact invoked
+              have chargedStack : (s.charge runtime 1).2.stack = s.stack := by
+                simp only [State.charge]
+              exfalso
+              cases hstep : LiftGuard.sourceStep runtime folded s with
+              | next e s' => exact noNext e s' hstep
+              | stuck => exact notStuck hstep
+              | done e fin =>
+                rw [beam] at hstep
+                cases writes : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] <;>
+                  simp [invokeExport, sourceBuiltin, callResult, returnCall, returnValue, returnValues, chargedStack,
+                    stack, writes, TracedStep.prepend] at hstep
+              | blocked e s' =>
+                rw [beam] at hstep
+                cases writes : caller.frame.regs.writeMany (caller.workerDsts.getD [caller.dst]) [value] <;>
+                  simp [invokeExport, sourceBuiltin, callResult, returnCall, returnValue, returnValues, chargedStack,
+                    stack, writes, TracedStep.prepend] at hstep
+          | raised exc =>
+            obtain ⟨events, final, exits⟩ :=
+              unwind_done { (s.charge runtime 1).2.process with world } exc s.stack s.frame clear stackClear
+            exact LiftReverse.StopSite.import_tail_raise fetchedAt sourceRead targetAt targetRead
+              sourceBuiltin targetBuiltin invoked agree sameModule clear targetClear exits
+      · rw [← width] at sourceUndefined targetUndefined
+        obtain ⟨events, final, exits⟩ :=
+          unwind_done (s.charge runtime 1).2.process ⟨.error, .atom atomUndef, .nil⟩ s.stack s.frame clear
+            stackClear
+        exact LiftReverse.StopSite.import_tail_undefined fetchedAt sourceRead targetAt targetRead
+          sourceUndefined targetUndefined agree clear targetClear exits
   · -- a pending block label fetches a jump, which continues
     have fetched := pendingDecodesF0 runtime core real lifted folded s t setting allowed label
     exfalso
