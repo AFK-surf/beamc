@@ -1523,4 +1523,166 @@ theorem encodedRowsSound : BeamcProofs.EncodeVerify.EncodedRowsSound := by
     exact has_row_at_false out _ hinc this
 
 
+/-! ## Calls whose safepoints keep a row (`walked`) -/
+
+/-- `safepoint_refs`: every op whose safepoint needs a StackMap row (`op_safepoint_need` gives
+`(sp, true)`: a `CallFunc`, a `CallInd`, a `CallRt` other than `BifCmp`) marks its safepoint
+`needed`. -/
+theorem safepoint_refs_needed (ops : Slice beamc_core.mach.MachOp) (n : Std.Usize)
+    (any needed : alloc.vec.Vec Bool)
+    (h : encode.verify.meta.safepoint_refs ops n = ok (any, needed)) :
+    ∀ k (hk : k < ops.val.length) (sp : Std.U32),
+      encode.verify.meta.op_safepoint_need ops.val[k] = ok (sp, true) → sp.val < n.val →
+      needed.val[sp.val]? = some true := by
+  unfold encode.verify.meta.safepoint_refs at h
+  obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hn1v := add1_ok _ _ hn1
+  obtain ⟨a0, ha0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨d0, hd0, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hlen0 : ∀ (v : alloc.vec.Vec Bool),
+      alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n1 false = ok v →
+      v.val.length = n.val + 1 := by
+    intro v hv
+    have sp := alloc.vec.Vec.resize_spec core.clone.CloneBool (alloc.vec.Vec.new Bool) n1 false rfl
+    rw [hv, Aeneas.Std.WP.spec_ok] at sp
+    rw [sp]; simp [alloc.vec.Vec.new, List.resize, hn1v]
+  unfold encode.verify.meta.safepoint_refs_loop at h
+  refine loop_ind _ (fun (z : alloc.vec.Vec Bool × alloc.vec.Vec Bool × Std.Usize) => ops.val.length + 1 - z.2.2.val)
+    (fun z => z.1.val.length = n.val + 1 ∧ z.2.1.val.length = n.val + 1 ∧ z.2.2.val ≤ ops.val.length ∧
+      ∀ k (hk : k < ops.val.length) (sp : Std.U32), k < z.2.2.val →
+        encode.verify.meta.op_safepoint_need ops.val[k] = ok (sp, true) → sp.val < n.val →
+        z.2.1.val[sp.val]? = some true)
+    (fun (y : alloc.vec.Vec Bool × alloc.vec.Vec Bool) => ∀ k (hk : k < ops.val.length) (sp : Std.U32),
+      encode.verify.meta.op_safepoint_need ops.val[k] = ok (sp, true) → sp.val < n.val →
+      y.2.val[sp.val]? = some true)
+    ?_ (a0, d0, 0#usize) (any, needed) ⟨hlen0 _ ha0, hlen0 _ hd0, by simp, fun k _ _ hk => by simp at hk⟩ h
+  rintro ⟨a, d, i⟩ ⟨hal, hdl, hle, hinv⟩
+  dsimp only at hal hdl hle hinv
+  simp only [encode.verify.meta.safepoint_refs_loop.body]
+  by_cases hlt : i < Slice.len ops
+  · have hltv : i.val < ops.val.length := by simpa [Slice.len] using hlt
+    simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨⟨_, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨⟨_, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨⟨_, _⟩, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · intro x' hx
+      obtain ⟨mo, hmo, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, hmov⟩ := BeamcProofs.Top.Orch.orch_slice_index_ok hmo
+      obtain ⟨⟨spi, need⟩, hneed, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i3, hi3, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi2v : i2.val = spi.val := by
+        rw [← cast_val spi]; exact congrArg UScalar.val (Result.ok_injective hi2).symm
+      have hi3v : i3.val = spi.val := by
+        rw [← cast_val spi]; exact congrArg UScalar.val (Result.ok_injective hi3).symm
+      obtain ⟨idx, hidx, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hidxv : idx = (if i2 < n then i3 else n) := by
+        unfold encode.verify.meta.sel_usize at hidx
+        split at hidx <;> rename_i hc <;> simp_all [Result.ok_injective hidx]
+      obtain ⟨⟨_, back⟩, hback, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨hbk, hset⟩ := BeamcProofs.Lift.AtomTable.vec_index_mut_ok hback
+      obtain ⟨cur, hcur, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨hcl, hcurv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcur
+      obtain ⟨⟨_, back1⟩, hback1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨hbk1, hset1⟩ := BeamcProofs.Lift.AtomTable.vec_index_mut_ok hback1
+      obtain ⟨i4, hi4, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi4v := add1_ok _ _ hi4
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      dsimp only
+      refine ⟨⟨by rw [hset]; simp [hal], by rw [hset1]; simp [hdl], by omega, ?_⟩, by omega⟩
+      intro k hk sp hki hneedk hspn
+      rw [hset1]
+      by_cases hspi : sp.val = idx.val
+      · rw [← hspi, List.getElem?_set_self (by rw [← hspi] at hbk1; exact hbk1)]
+        rcases Nat.lt_succ_iff_lt_or_eq.mp (show k < i.val + 1 by omega) with hk' | hk'
+        · have := hinv k hk sp hk' hneedk hspn
+          rw [hspi, List.getElem?_eq_getElem hcl] at this
+          have hc : cur = true := by rw [hcurv]; exact Option.some.inj this
+          simp [hc]
+        · subst hk'
+          rw [← hmov] at hneedk
+          rw [hneed] at hneedk
+          have e := Result.ok_injective hneedk
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨_, rfl⟩ := e
+          simp
+      · rw [List.getElem?_set_ne (fun e => hspi e.symm)]
+        rcases Nat.lt_succ_iff_lt_or_eq.mp (show k < i.val + 1 by omega) with hk' | hk'
+        · exact hinv k hk sp hk' hneedk hspn
+        · exfalso
+          subst hk'
+          rw [← hmov, hneed] at hneedk
+          have e := Result.ok_injective hneedk
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, _⟩ := e
+          apply hspi
+          rw [hidxv]
+          have : i2 < n := by
+            show i2.val < n.val
+            omega
+          simp [this, hi3v]
+  · simp only [hlt, ↓reduceIte]
+    constructor
+    · intro y hy
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have : ¬ i.val < ops.val.length := by simpa [Slice.len] using hlt
+      intro k hk sp hneedk hspn
+      exact hinv k hk sp (by omega) hneedk hspn
+    · intro x' hx
+      cases Result.ok_injective hx
+
+/-- **`walked`** (V3b's `ProgOfImage`, with LV's `rets_at_call` for the address): when
+`verify_encoded_layout` accepts and returns the safepoint rows `rets`, every call whose safepoint
+needs a row (`op_safepoint_need` gives `(sp, true)`: `CallFunc`, `CallInd`, `CallRt` other than
+`BifCmp`) has, at its safepoint's return address, the StackMap row the runtime's lookup finds. -/
+theorem walked (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (w : encode.EncodeWitness) (reds : alloc.vec.Vec (Std.U32 × Std.U32))
+    (steps : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (rets : alloc.vec.Vec (alloc.vec.Vec (Std.U32 × Bool)))
+    (h : encode.verify.verify_encoded_layout prog out w = ok (.Ok (reds, steps, rets)))
+    (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction) (hf : prog.functions.val[g]? = some f)
+    (k : Nat) (hk : k < f.ops.val.length) (sp : Std.U32)
+    (hop : encode.verify.meta.op_safepoint_need f.ops.val[k] = ok (sp, true))
+    (hsp : sp.val < f.safepoints.val.length) (pc : Nat)
+    (hpc : BeamcProofs.EncodeVerify.retOf (BeamcProofs.EncodeVerify.retsRow rets g) sp.val = some pc) :
+    BeamcProofs.EncodeVerify.stackMapOf out pc ≠ none := by
+  obtain ⟨a, b, e, hchk, hsr⟩ := verify_encoded_layout_rows prog out w reds steps rets h
+  obtain ⟨hinc, -⟩ := meta_check_rows prog out a b e hchk
+  obtain ⟨hlen, hrows⟩ := safepoint_rows_ok prog out a b rets hsr
+  have hi : g < prog.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+  have hgv : prog.functions.val[g] = f := (List.getElem?_eq_some_iff.mp hf).2
+  obtain ⟨any, needed, hsr1, hrl, hrowat, -⟩ := hrows g hi (by omega)
+  rw [hgv] at hsr1 hrowat
+  have hdo : (alloc.vec.Vec.deref f.ops).val = f.ops.val := BeamcProofs.Top.Orch.deref_val_orch _
+  have hneed := safepoint_refs_needed (alloc.vec.Vec.deref f.ops) (alloc.vec.Vec.len f.safepoints) any needed hsr1 k (by rw [hdo]; exact hk) sp (by
+    have : (alloc.vec.Vec.deref f.ops).val[k]'(by rw [hdo]; exact hk) = f.ops.val[k] := by
+      simp [hdo]
+    rw [this]; exact hop) (by simpa [alloc.vec.Vec.len] using hsp)
+  have hP := encodedRowsSound prog out w reds steps rets h g f hf sp.val pc hsp hpc
+  have hrow : BeamcProofs.EncodeVerify.retsRow rets g = rets.val[g].val := by
+    unfold BeamcProofs.EncodeVerify.retsRow
+    rw [List.getElem?_eq_getElem (by omega)]
+  obtain ⟨_, _, _, hn, he⟩ := hrowat sp.val hsp
+  have hkept : BeamcProofs.EncodeVerify.keptOf (BeamcProofs.EncodeVerify.retsRow rets g) sp.val = true := by
+    rw [hrow]
+    unfold BeamcProofs.EncodeVerify.keptOf
+    rw [he]
+    have hnt : needed.val[sp.val] = true := by
+      rw [List.getElem?_eq_getElem hn] at hneed; exact Option.some.inj hneed
+    simp [hnt]
+  obtain ⟨en, hen, -, -⟩ := hP.1 hkept
+  rw [hen]; simp
+
 end BeamcProofs.EncodeVerify.Rows
