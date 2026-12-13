@@ -287,8 +287,8 @@ theorem check_field_sym {prog : mach.PhysMachProgram} {out : encode.CompiledProg
             subst ho'
             refine ⟨g, out.funcs.val[g.val], q, rfl, hcf, ?_, vq, ho⟩
             intro h0
-            apply hne
-            exact UScalar.eq_of_val_eq (by simpa using h0)
+            have h00 : out.funcs.val[g.val].xentry = 0#u32 := UScalar.eq_of_val_eq (by simpa using h0)
+            simp [h00] at hne
           · simp only [↓reduceIte] at h
             obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
       · cases Result.ok_injective hi1
