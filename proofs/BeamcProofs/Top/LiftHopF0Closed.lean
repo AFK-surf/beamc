@@ -41,8 +41,6 @@ def ReferenceF0 : Prop :=
 structure ClosedInputsF0 : Prop where
   /-- `REFERENCE-F0` (C3): G8a / G1 / G8b on F0, through the reference translation. -/
   reference : ReferenceF0
-  /-- G3b `InBlock` (Front C). -/
-  inBlock : InBlock
   /-- G3b `RegistersBelow` (C2). -/
   below : RegistersBelow
   /-- G3b `UniqueIds` (C2). -/
@@ -134,7 +132,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
   have inputs : LiftF0Sites.F0Inputs :=
     { placed := f0Placed
       inside := placementInsideF0
-      inBlock := closed.inBlock
+      inBlock := inBlockF0
       below := closed.below
       noY := f0NoY_of f0_plain
       dstPlain := moveDstPlain_of_placed f0Placed

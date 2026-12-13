@@ -317,11 +317,24 @@ def PlacementInsideF0 : Prop :=
     folded.fetch s.frame.point = some instruction →
     PlacementInside instruction site
 
+/-- **`FramePlacement.inBlock` on F0 (Front C, G3b).** `InBlock` for an F0 program: an
+instruction that lowers to one piece advances the source PC by one. -/
+def InBlockF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (real : RealLift core)
+    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
+    (ins : beam.BeamInstr) (first : LiftGuard.SourceInstruction),
+    Setting runtime core real lifted folded → F0Only real →
+    (site : FramePlacement core s.frame t.frame) →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
+    LiftGuard.lowerSource site.context s.frame.point.pc ins = some [first] →
+    site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1)
+
 /-- The named inputs of the narrow `arith` / `call` sites. -/
 structure F0Inputs : Prop where
   placed : F0Placed
   inside : PlacementInsideF0
-  inBlock : InBlock
+  inBlock : InBlockF0
   below : RegistersBelow
   noY : F0NoY
   dstPlain : MoveDstPlain
@@ -360,7 +373,7 @@ theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
   have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
   obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting noFall site
     fetched (by rw [family]; decide)
-  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site found lowered
+  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   rw [isMove] at fetched
   obtain ⟨value, sourceRead⟩ := move_read fetched moves
@@ -459,7 +472,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
   have opcode16 : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
   obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting noFall site
     fetched (by rw [family]; decide)
-  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site found lowered
+  have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting allowed site found lowered
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   obtain ⟨skipZero, a', b', id, readState, aAt, bAt, read, write⟩ := move_parts found opcode16 dispatch
   have aEq : a' = a := Result.ok_injective
