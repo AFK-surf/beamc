@@ -350,7 +350,7 @@ theorem compute_layout_spec (self : FnLift) (input : LiftInput) (after : FnLift)
 /-- The register names of any state are 32-bit, so every state keeps its own growth relation with
 the widest floor. -/
 private theorem keeps_refl (state : FnLift) : LiftEmissionGrowth.Keeps (2 ^ 32) state state := by
-  refine ⟨rfl, le_refl _, .refl _, fun _ id _ => ?_, rfl, rfl, LiftEmissionGrowth.frozen_refl state,
+  refine ⟨rfl, le_refl _, .refl _, ⟨fun _ id _ => ?_, rfl⟩, rfl, rfl, LiftEmissionGrowth.frozen_refl state,
     List.prefix_rfl, List.prefix_rfl⟩
   have : id.val < 2 ^ 32 := by scalar_tac
   exact lt_max_of_lt_left this

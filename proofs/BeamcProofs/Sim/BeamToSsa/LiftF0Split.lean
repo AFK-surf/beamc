@@ -94,7 +94,8 @@ theorem prepared_frame {input : LiftInput} {info : ssa.program.FuncInfo} {ready 
         (UScalar.cast .Usize input.m.label_count) BeamcCore.Lift.ssa.program.NONE = ok labels ∧
       FnLift.split_blocks (LiftFunction.initialState input info labels) input = ok (.Ok (), split) ∧
       ready.blocks.val = [] ∧ ready.ssa_of.val = [] ∧ ready.bstart = split.bstart ∧
-      ready.bend = split.bend ∧ ready.label_block = split.label_block ∧ ready.fi = info := by
+      ready.bend = split.bend ∧ ready.label_block = split.label_block ∧ ready.fi = info ∧
+      ready.regs.val = [] := by
   obtain ⟨labels, split, layout, effects, pruned, handled, labelRun, splitRun, layoutRun, effectRun,
     pruneRun, handlerRun, liveRun⟩ := prepared
   have splitShape : split = { LiftFunction.initialState input info labels with
@@ -124,11 +125,12 @@ theorem prepared_frame {input : LiftInput} {info : ssa.program.FuncInfo} {ready 
     obtain ⟨_, _, liveRun⟩ := (bind_eq_ok _ _ _).mp liveRun
     obtain rfl := Result.ok_injective liveRun
     exact handlerSame
-  obtain ⟨blocks, numbers, starts, ends, marks, fi⟩ := liveSame
-  refine ⟨labels, split, labelRun, splitRun, ?_, ?_, starts, ends, marks, ?_⟩
+  obtain ⟨blocks, numbers, starts, ends, marks, fi, regs⟩ := liveSame
+  refine ⟨labels, split, labelRun, splitRun, ?_, ?_, starts, ends, marks, ?_, ?_⟩
   · rw [blocks, splitShape]; rfl
   · rw [numbers, splitShape]; rfl
   · rw [fi, splitShape]; rfl
+  · rw [regs, splitShape]; rfl
 
 /-! ## Block boundaries of an F0-shaped function -/
 
