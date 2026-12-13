@@ -166,15 +166,15 @@ theorem entry_probe (runtime : Runtime W)
   have e1 : MachEvStep arch abi prog tbl runtime s0 [] { s0 with m := m1 } :=
     .localOp pre0.running hops (.lea (by rw [pc0]; exact h0) g0 gspR) (.of_mem rfl)
   have de1 : Det arch abi prog tbl runtime s0 [] { s0 with m := m1 } :=
-    step_local' (s := s0) pok pre0.running hops (.lea (by rw [pc0]; exact h0) g0 gspR)
+    step_local' (s := s0) pok pre0.running hops (.lea (by rw [pc0]; exact h0) g0 gspR) (wkAt_ops (s := s0) hops (by rw [pc0]; exact h0) (by simp [Quiet]))
   have e2 : MachEvStep arch abi prog tbl runtime { s0 with m := m1 } [] { s0 with m := m2 } :=
     .localOp pre0.running hops (.load (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) g1 gctxR) (.of_mem rfl)
   have de2 : Det arch abi prog tbl runtime { s0 with m := m1 } [] { s0 with m := m2 } :=
-    step_local' (s := { s0 with m := m1 }) pok pre0.running hops (.load (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) g1 gctxR)
+    step_local' (s := { s0 with m := m1 }) pok pre0.running hops (.load (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) g1 gctxR) (wkAt_ops (s := { s0 with m := m1 }) hops (by show ops[s0.m.pc + 1]? = _; rw [pc0]; exact h1) (by simp [Quiet]))
   have e3 : MachEvStep arch abi prog tbl runtime { s0 with m := m2 } [] { s0 with m := m3 } :=
     .localOp pre0.running hops (.cmpRR (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) g0 g1) (.of_mem rfl)
   have de3 : Det arch abi prog tbl runtime { s0 with m := m2 } [] { s0 with m := m3 } :=
-    step_local' (s := { s0 with m := m2 }) pok pre0.running hops (.cmpRR (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) g0 g1)
+    step_local' (s := { s0 with m := m2 }) pok pre0.running hops (.cmpRR (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) g0 g1) (wkAt_ops (s := { s0 with m := m2 }) hops (by show ops[s0.m.pc + 1 + 1]? = _; rw [pc0]; exact h2) (by simp [Quiet]))
   have regs3 : ∀ r, r ≠ s0r.val → r ≠ s1r.val → m3.regs r = s0.m.regs r := by
     intro r hr0 hr1
     simp [m3, m2, m1, MState.setFlags, MState.adv, MState.load64, MState.set,
@@ -211,11 +211,11 @@ theorem entry_probe (runtime : Runtime W)
     have e4 : MachEvStep arch abi prog tbl runtime { s0 with m := m3 } [] { s0 with m := m3.adv } :=
       .localOp pre0.running hops (.jccNot (by rw [pc3]; exact h3) cond3) (.of_mem rfl)
     have de4 : Det arch abi prog tbl runtime { s0 with m := m3 } [] { s0 with m := m3.adv } :=
-      step_local' (s := { s0 with m := m3 }) pok pre0.running hops (.jccNot (by rw [pc3]; exact h3) cond3)
+      step_local' (s := { s0 with m := m3 }) pok pre0.running hops (.jccNot (by rw [pc3]; exact h3) cond3) (wkAt_ops (s := { s0 with m := m3 }) hops (by rw [pc3]; exact h3) (by simp [Quiet]))
     have e5 : MachEvStep arch abi prog tbl runtime { s0 with m := m3.adv } [] { s0 with m := m5 } :=
       .localOp pre0.running hops (.label (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4)) (.of_mem rfl)
     have de5 : Det arch abi prog tbl runtime { s0 with m := m3.adv } [] { s0 with m := m5 } :=
-      step_local' (s := { s0 with m := m3.adv }) pok pre0.running hops (.label (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4))
+      step_local' (s := { s0 with m := m3.adv }) pok pre0.running hops (.label (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4)) (wkAt_ops (s := { s0 with m := m3.adv }) hops (by show ops[m3.pc + 1]? = _; rw [pc3]; exact h4) (by simp [Quiet]))
     have check := preCheck_scratch pre0 (m' := m5) s0r.val s1r.val p0 p1 a0 a1
       (fun r hr0 hr1 => regs3 r hr0 hr1) mem3 env3
     have le : (ctxWord abi s0 .stackLimit).toNat ≤ (s0.m.regs arch.spReg).toNat - nn := by
@@ -237,11 +237,11 @@ theorem entry_probe (runtime : Runtime W)
     have e4 : MachEvStep arch abi prog tbl runtime { s0 with m := m3 } [] { s0 with m := m3.goto kc } :=
       .localOp pre0.running hops (.jccTaken (by rw [pc3]; exact h3) cond3 hcold) (.of_mem rfl)
     have de4 : Det arch abi prog tbl runtime { s0 with m := m3 } [] { s0 with m := m3.goto kc } :=
-      step_local' (s := { s0 with m := m3 }) pok pre0.running hops (.jccTaken (by rw [pc3]; exact h3) cond3 hcold)
+      step_local' (s := { s0 with m := m3 }) pok pre0.running hops (.jccTaken (by rw [pc3]; exact h3) cond3 hcold) (wkAt_ops (s := { s0 with m := m3 }) hops (by rw [pc3]; exact h3) (by simp [Quiet]))
     have e5 : MachEvStep arch abi prog tbl runtime { s0 with m := m3.goto kc } [] { s0 with m := mg } :=
       .localOp pre0.running hops (.label hcold) (.of_mem rfl)
     have de5 : Det arch abi prog tbl runtime { s0 with m := m3.goto kc } [] { s0 with m := mg } :=
-      step_local' (s := { s0 with m := m3.goto kc }) pok pre0.running hops (.label hcold)
+      step_local' (s := { s0 with m := m3.goto kc }) pok pre0.running hops (.label hcold) (wkAt_ops (s := { s0 with m := m3.goto kc }) hops hcold (by simp [Quiet]))
     have pcg : mg.pc = kc + 1 := rfl
     have growAt : prog.opAt s0.func mg.pc = some (.GrowStack gs) := opAt_of hops (by rw [pcg]; exact hg)
     have checkG := preCheck_scratch pre0 (m' := mg) s0r.val s1r.val p0 p1 a0 a1
@@ -283,13 +283,13 @@ theorem entry_probe (runtime : Runtime W)
           (.jmp (by rw [gr.pc]; exact hjmp) hback) (.of_mem rfl)
       have deJ : Det arch abi prog tbl runtime sr [] { sr with m := sr.m.goto 4 } :=
         step_local' (s := sr) pok gr.running (by rw [funcR]; exact hops)
-          (.jmp (by rw [gr.pc]; exact hjmp) hback)
+          (.jmp (by rw [gr.pc]; exact hjmp) hback) (wkAt_ops (s := sr) (by rw [funcR]; exact hops) (by rw [gr.pc]; exact hjmp) (by simp [Quiet]))
       have eL : MachEvStep arch abi prog tbl runtime { sr with m := sr.m.goto 4 } []
           { sr with m := mu } :=
         .localOp gr.running (by rw [funcR]; exact hops) (.label h4) (.of_mem rfl)
       have deL : Det arch abi prog tbl runtime { sr with m := sr.m.goto 4 } []
           { sr with m := mu } :=
-        step_local' (s := { sr with m := sr.m.goto 4 }) pok gr.running (by rw [funcR]; exact hops) (.label h4)
+        step_local' (s := { sr with m := sr.m.goto 4 }) pok gr.running (by rw [funcR]; exact hops) (.label h4) (wkAt_ops (s := { sr with m := sr.m.goto 4 }) (by rw [funcR]; exact hops) h4 (by simp [Quiet]))
       have runU : Run arch abi prog tbl runtime sr [] { sr with m := mu } := by
         simpa only [List.nil_append] using (Run.single eJ deJ).trans (Run.single eL deL)
       refine ⟨{ sr with m := mu }, runU, rfl, ?_⟩

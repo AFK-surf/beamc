@@ -191,7 +191,8 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
     room := by show (m'.regs arch.spReg).toNat + prog.frameSize u.func ≤ u.stackTop.toNat; omega,
     heap := by show (m'.regs arch.heapReg).toNat ≤ _; rw [regs' _ archOk.heap_sp]; exact sep1,
     stackYoung := sep2,
-    ctxw := sep3 }
+    ctxw := sep3,
+    ent := ent' }
   obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves
       ({ u with m := m', entered := ent } : MachEv.State W) pre.running hops laid movesOk env1
@@ -332,7 +333,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
         (ctxWord abi u .heapLimit).toNat :=
       { ctx := pre.ctx, lo := pre.lo,
         room := by show (u.m.regs arch.spReg).toNat + prog.frameSize u.func ≤ u.stackTop.toNat; omega,
-        heap := pre.sep.1, stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2 }
+        heap := pre.sep.1, stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2, ent := .inr hf }
     have eB : entrySpAt ({ u with m := m2, entered := u.entered } : MachEv.State W)
         (s0.m.regs arch.spReg) 0 = u.m.regs arch.spReg := by
       simp only [entrySpAt, pre.frames, List.getElem?_nil, Option.map_none, Option.getD_none, spS0]
@@ -398,7 +399,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
           show (m'.regs arch.spReg).toNat + prog.frameSize u.func ≤ u.stackTop.toNat
           rw [spNat]; omega,
         heap := by show (m'.regs _).toNat ≤ _; rw [pregs _ archOk.heap_sp]; exact pre.sep.1,
-        stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2 }
+        stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2, ent := .inl rfl }
     have eB : entrySpAt ({ u with m := m2, entered := true } : MachEv.State W)
         (s0.m.regs arch.spReg) 0 = u.m.regs arch.spReg := by
       simp only [entrySpAt, pre.frames, List.getElem?_nil, Option.map_none, Option.getD_none, spS0]

@@ -72,12 +72,13 @@ theorem MFlight.atTail {u : MachEv.State W} (running : u.outcome = .running) {f 
           { u with m := m', func := f.val, entered := false } s owed) :
     MFlight arch abi prog tbl runtime low R stop (a + 1, 0) u s owed := by
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
-    re ?_ ⟨fun c hc => (by
+    re ?_ ⟨⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
       fun _ _ rt => let ⟨_, tp⟩ := tailPost_exists arch u.m (prog.consts f.val)
         ⟨[], _, MachEvStep.tailFunc (runtime := rt) running hop thunk inb tp⟩,
-      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
+      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩, wkAt_of_op hop (by simp [Quiet]),
+      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_tailFunc hop e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -92,18 +93,20 @@ theorem MFlight.atEnter' {u : MachEv.State W} (running : u.outcome = .running) {
     (noExit : u.proc.pendingExit = none)
     (re : owed ≠ [] → Realized (stepEdge (resumeStep low)) (stepEnds (resumeStep low)) s owed)
     (live : ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
-    (room : u.stackLo.toNat + fr.val ≤ (u.m.regs arch.spReg).toNat) {a : Nat}
+    (room : u.stackLo.toNat + fr.val ≤ (u.m.regs arch.spReg).toNat)
+    (top : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat) {a : Nat}
     (post : ∀ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m' →
       Completes low R s owed { u with m := m', entered := true } ∨
         ∃ b, MFlight arch abi prog tbl runtime low R stop (a, b) { u with m := m', entered := true }
           s owed) :
     MFlight arch abi prog tbl runtime low R stop (a + 1, 0) u s owed := by
   refine Flight.mk' (fun tr u' e => ?_) (fun out fin e => (noEnd_running running noExit e).elim)
-    re ?_ ⟨fun c hc => (by
+    re ?_ ⟨⟨fun c hc => (by
       rw [calleeAt_of_op hop (by simp) (by simp) (by simp)] at hc; cases hc),
       storeKept_of_op hop (by simp) (by simp) (by simp), retKept_of_op hop (by simp) (by simp) (by simp),
       fun _ _ rt => let ⟨m', hpost⟩ := live; ⟨[], _, .frameEnter (runtime := rt) running hop nz room hpost⟩,
-      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩
+      MachEv.noIndirect_of_op hop (by simp) (by simp)⟩, wkAt_enter hop room top,
+      chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
   · obtain ⟨rfl, m', hpost, rfl⟩ := step_enter hop nz e
     rcases post m' hpost with done | ⟨b, h⟩
     · exact .inl (by rw [List.append_nil]; exact done)
@@ -142,7 +145,8 @@ is empty, `u0` itself is that boundary. -/
 theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
     (rKept : ∀ {m : MachEv.State W} {t' : FullMachine.State W},
       HopR arch abi prog cert bootSp runtime code m t' →
-        MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m)
+        MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
+          ∀ tbl' : AbiTable W, ChainHereF arch prog tbl' m)
     (hHalt : ∀ m, Halts arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m → stop m)
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →
@@ -198,7 +202,8 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
       exact .inr ⟨0, MFlight.atEnter' (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop)
         (s := t) (owed := []) pre.running hop nz noExit (fun h => (h rfl).elim)
-        (hEnter u fr hf hfr) (by rw [hfr]; have := pre.fits; omega) (a := 1) (fun m' post =>
+        (hEnter u fr hf hfr) (by rw [hfr]; have := pre.fits; omega) (by have := pre.hi; omega)
+        (a := 1) (fun m' post =>
           fromBoundary (.inr ⟨hf, rfl, fr, hfr, hfe, post⟩))⟩
   rcases entry with ⟨leaf, bok⟩ | ⟨probe, bok⟩
   · -- The stack check elided.
@@ -220,9 +225,9 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
     · have running : ({ u0 with m := mg } : MachEv.State W).outcome = .running := init.2.2.2.1
       have noExit : ({ u0 with m := mg } : MachEv.State W).proc.pendingExit = none :=
         init.2.2.2.2.2.2.2.2.1
-      have callAt := MFlight.atCall (low := FullSsa.step runtime code)
+      have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop)
-        (s := t) (owed := []) running callee site noExit (fun h => (h rfl).elim)
+        (s := t) (owed := []) running callee site (chainHereF_grow callee) noExit (fun h => (h rfl).elim)
         (.inr (hHalt _ ⟨running, _, callee, site, rfl⟩)) (a := 2) (fun tr sr sat => by
           obtain ⟨rfl, u, run2, pcU, pre⟩ := post tr sr sat
           rcases body u pre (by rw [pcU]; exact bok) with c | ⟨b, h⟩

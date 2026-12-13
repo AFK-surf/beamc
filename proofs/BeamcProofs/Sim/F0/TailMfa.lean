@@ -146,6 +146,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     ∃ sc, Run arch abi prog tbl runtime s [] sc ∧
       tbl.calleeAt prog sc.func sc.m.pc = some (.thunk .applyMfaPacked) ∧
       CallSiteOk arch abi prog (tbl.row (.thunk .applyMfaPacked)) (.thunk .applyMfaPacked) sc ∧
+      ChainHereF arch prog tbl sc ∧
       ∀ tr sr, RowSat arch abi prog runtime tbl.signals (tbl.row (.thunk .applyMfaPacked)) sc tr
           sr →
         tr = [req.event outcome] ∧ ∃ se, Run arch abi prog tbl runtime sr [] se ∧
@@ -185,7 +186,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
       sc :=
     machRel_callSiteOk rel parity (keep1 _ spP) (keep1 _ ctxP) (by rw [pc1]; exact hcc)
       (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
-  refine ⟨sc, run1, callee, siteOk, ?_⟩
+  refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
@@ -303,7 +304,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   have deCmp : Det arch abi prog tbl runtime sr [] { sr with m := m4 } := by
     have := step_local' pok (arch := arch) (abi := abi) (tbl := tbl) (runtime := runtime)
       (s := sr) cr.running (by rw [funcR]; exact hops)
-      (MachStep.cmpRI (by rw [pcR]; exact hcmp) hcretGpr)
+      (MachStep.cmpRI (by rw [pcR]; exact hcmp) hcretGpr) (wkAt_ops (s := sr) (by rw [funcR]; exact hops) (by rw [pcR]; exact hcmp) (by simp [Quiet]))
     exact this
   have cond4 : m4.condition .Eq = some (decide (sr.m.regs arch.retReg = 0)) := by
     simp [m4, MState.condition, MState.setFlags, MState.adv, cmpCond, hcmp0, hcret]
@@ -319,7 +320,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond) (.of_mem rfl)
     have deJcc : Det arch abi prog tbl runtime { sr with m := m4 } [] { sr with m := m5 } :=
       step_local' (s := { sr with m := m4 }) pok cr.running (by rw [funcR]; exact hops)
-        (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond)
+        (.jccNot (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond) (wkAt_ops (s := { sr with m := m4 }) (by rw [funcR]; exact hops) (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) (by simp [Quiet]))
     have pc5 : m5.pc = s.m.pc + moves.length + 3 := by
       show sr.m.pc + 1 + 1 = _; rw [pcR]
     rw [← pc5] at exitOps
@@ -362,13 +363,13 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     have deJcc : Det arch abi prog tbl runtime { sr with m := m4 } []
         { sr with m := m4.goto kCold } :=
       step_local' (s := { sr with m := m4 }) pok cr.running (by rw [funcR]; exact hops)
-        (.jccTaken (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond hcold)
+        (.jccTaken (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) cond hcold) (wkAt_ops (s := { sr with m := m4 }) (by rw [funcR]; exact hops) (by show ops[sr.m.pc + 1]? = _; rw [pcR]; exact hjcc) (by simp [Quiet]))
     have eLab : MachEvStep arch abi prog tbl runtime { sr with m := m4.goto kCold } []
         { sr with m := m5 } :=
       .localOp cr.running (by rw [funcR]; exact hops) (.label hcold) (.of_mem rfl)
     have deLab : Det arch abi prog tbl runtime { sr with m := m4.goto kCold } []
         { sr with m := m5 } :=
-      step_local' (s := { sr with m := m4.goto kCold }) pok cr.running (by rw [funcR]; exact hops) (.label hcold)
+      step_local' (s := { sr with m := m4.goto kCold }) pok cr.running (by rw [funcR]; exact hops) (.label hcold) (wkAt_ops (s := { sr with m := m4.goto kCold }) (by rw [funcR]; exact hops) hcold (by simp [Quiet]))
     -- The moves of `cold_propagate`.
     have sepR : Separated arch abi sr := cr.sep (sep_after abiOk rel keep1 untouched1)
     have regs5 : m5.regs = sr.m.regs := rfl
@@ -381,7 +382,10 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         rw [regs5, spR, cr.stackTop, funcR]; exact envS.room,
       heap := by show (m5.regs _).toNat ≤ _; rw [regs5]; exact sepR.1,
       stackYoung := sepR.2.1,
-      ctxw := sepR.2.2 }
+      ctxw := sepR.2.2,
+      ent := by
+        show sr.entered = true ∨ prog.frameSize sr.func = 0
+        rw [cr.entered, funcR]; exact rel.entered }
     have laidCm : ∀ i (h : i < cm.length), ops[m5.pc + i]? = some cm[i] := by
       intro i h; show ops[kCold + 1 + i]? = _; exact laidCold i h
     have hopsR : prog.funcs[sr.func]? = some ops := by rw [funcR]; exact hops

@@ -329,9 +329,20 @@ theorem byteKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p
     rw [add_toNat nw hi8] at lo hi
     omega
 
+/-- **The `ctx` words lie outside the process stack and do not wrap** (the address part of
+`Separated`, kept by every `MachEv` edge: none moves `ctx` or the stack bounds). -/
+def CtxApart (abi : Abi) (s : State W) : Prop :=
+  ∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ 2 ^ 64 ∧
+    ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
+      s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+
+theorem Separated.ctxApart {arch : Arch} {abi : Abi} {s : State W} (hs : Separated arch abi s) :
+    CtxApart abi s :=
+  fun f hf => ⟨(hs.2.2 f hf).1, (hs.2.2 f hf).2.2⟩
+
 /-- A byte of the process stack may be written. -/
-theorem byteKeeps_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p : BitVec 64}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
+theorem byteKeeps_stack {abi : Abi} {prog : Prog} {s : State W} {p : BitVec 64}
+    (hs : CtxApart abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.stackLo.toNat ≤ p.toNat) (hi : p.toNat < s.stackTop.toNat) :
     ByteKeeps abi prog s p := by
   refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, hst, _⟩ h1 h2 => by omega⟩
@@ -340,7 +351,7 @@ theorem byteKeeps_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {p
     rw [ofNat_add_toNat nw hi8] at lo hi
     omega
   · rintro ⟨i, hi8, rfl⟩
-    obtain ⟨nw, -, hst⟩ := hs.2.2 .heapLimit trivial
+    obtain ⟨nw, hst⟩ := hs .heapLimit trivial
     rw [add_toNat nw hi8] at lo hi
     omega
 
@@ -354,8 +365,8 @@ theorem wordKeeps_young {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {a
   exact byteKeeps_young hs os bsep (by omega) (by omega)
 
 /-- A word of the process stack may be written. -/
-theorem wordKeeps_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {a : BitVec 64}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
+theorem wordKeeps_stack {abi : Abi} {prog : Prog} {s : State W} {a : BitVec 64}
+    (hs : CtxApart abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.stackLo.toNat ≤ a.toNat) (hi : a.toNat + 8 ≤ s.stackTop.toNat) :
     WordKeeps abi prog s a := fun i hi8 => by
   have := s.stackTop.isLt
@@ -365,9 +376,9 @@ theorem wordKeeps_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {a
 /-- **A frame inside the process stack may be written**: every byte `p` with
 `(p - sp').toNat < frame` when `[sp', sp' + frame)` lies in `[stackLo, stackTop)` (the
 `FrameEnter` clause of `StepWritesKeep`). -/
-theorem byteKeeps_frame {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
+theorem byteKeeps_frame {abi : Abi} {prog : Prog} {s : State W}
     {sp' p : BitVec 64} {frame : Nat}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
+    (hs : CtxApart abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (lo : s.stackLo.toNat ≤ sp'.toNat) (hi : sp'.toNat + frame ≤ s.stackTop.toNat)
     (hp : (p - sp').toNat < frame) : ByteKeeps abi prog s p := by
   have := s.stackTop.isLt
@@ -380,8 +391,8 @@ theorem byteKeeps_frame {arch : Arch} {abi : Abi} {prog : Prog} {s : State W}
 /-- **A real `ctx` word other than `heap_limit` may be written** (the `ctx` x registers), when it
 lies apart from the `heap_limit` word (`hapart`: distinct `ProcessCtx` fields, `offset_of!`;
 `AbiOk.apart` with no wrap of the `ctx` base). -/
-theorem wordKeeps_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {f : CtxField}
-    (hs : Separated arch abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
+theorem wordKeeps_ctx {abi : Abi} {prog : Prog} {s : State W} {f : CtxField}
+    (hs : CtxApart abi s) (os : OffSeparated abi prog s) (bsep : BinsSeparated abi s)
     (hf : CtxReal abi f)
     (hapart : (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff .heapLimit)).toNat ∨
@@ -389,8 +400,8 @@ theorem wordKeeps_ctx {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {f :
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) :
     WordKeeps abi prog s (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) := by
   intro j hj
-  obtain ⟨nwf, -, -⟩ := hs.2.2 f hf
-  obtain ⟨nwl, -, -⟩ := hs.2.2 .heapLimit trivial
+  obtain ⟨nwf, -⟩ := hs f hf
+  obtain ⟨nwl, -⟩ := hs .heapLimit trivial
   have ep := add_toNat (b := s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)) nwf hj
   refine ⟨?_, ?_, not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => ?_⟩
   · rintro ⟨a, ha, i, hi8, he⟩
