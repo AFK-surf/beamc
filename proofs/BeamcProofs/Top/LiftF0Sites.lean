@@ -249,13 +249,14 @@ def F0NoY : Prop :=
     Setting runtime core real lifted folded → F0Only real →
     (site : FramePlacement core s t) → site.state.lay.ny.val = 0
 
-/-- **Named input (E1, validator):** a `move` destination is a plain X or Y register, never a
-typed register. -/
+/-- **Named input (E1, narrow switch):** on an F0 program a `move` destination is a plain X or Y
+register, never a typed register (the `F0Instr` move clause, `LiftF0Rows.F0Instr.moveDst`, with
+`F0Placed`). -/
 def MoveDstPlain : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
     (ins : beam.BeamInstr) (a b : beam.BeamArg),
-    Setting runtime core real lifted folded →
+    Setting runtime core real lifted folded → F0Only real →
     (site : FramePlacement core s t) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 64 →
     ins.args.val = [a, b] → ∀ r isY ty, b ≠ .TypedReg r isY ty
@@ -359,7 +360,7 @@ theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
   · exfalso
     simp only [RegisterBelow, noY] at dstBelow
     omega
-  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting site
+  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed site
       found opcode args d isY ty)
 
 /-- Reading an F0 immediate (`[]`, a small integer, an atom) emits one constant row. -/
@@ -468,7 +469,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
   · exfalso
     simp only [RegisterBelow, noY] at dstBelow
     omega
-  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting site
+  · exact absurd rfl (inputs.dstPlain runtime core real lifted folded s.frame t.frame ins _ _ setting allowed site
       found opcode args d isY ty)
   have dstRange : (Register.x d).inRange site.state := dstBelow
   have dstRangeRead : (Register.x d).inRange readState := by
@@ -627,15 +628,13 @@ theorem closed_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
     (fixed : ∀ map : Slice U32, ssa.verify.remap_term term map = ok term) :
     ∃ tail, LiftSsaExt.termBlock site.fn site.base site.entry.params.val term (CoreToFullSsa.programLink core) =
         some tail ∧ program.fetch t.point = some tail := by
-  obtain ⟨next, following, suffix⟩ :=
-    site.lifted.emitsIn_terminator site.emission site.active stopAt within dispatch finished
   have bounded : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
     have := fits
     rw [BeamcProofs.Ssa.none_val] at this
     simp [U32.max, U32.rMax, U32.numBits] at this
     omega
-  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active dispatch finished
-    (List.getElem?_eq_some_iff.mp closedAt).1 following suffix bounded
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch
+    (by rw [finished]; nofun) (List.getElem?_eq_some_iff.mp closedAt).1 bounded
   rw [← final, site.originalAt] at closedAt
   have rawEq := Option.some.inj closedAt
   have rawBody : site.original.instrs = site.prefixRow.instrs := by rw [rawEq]
