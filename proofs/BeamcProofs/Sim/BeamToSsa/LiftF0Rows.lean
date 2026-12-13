@@ -379,7 +379,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
     compacted, _, _⟩ := LiftFunction.lift_function_emission lifted
   have f0 := shape info m atInfo atModule
   obtain ⟨labels, split, labelRun, splitRun, blocksEmpty, numbersEmpty, sameStarts, sameEnds, sameLabels,
-    sameFi⟩ := LiftF0Split.prepared_frame prepared
+    sameFi, _⟩ := LiftF0Split.prepared_frame prepared
   obtain ⟨_, labelsWidth, bounds⟩ := LiftF0Split.split_boundaries
     (self := LiftFunction.initialState ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩ info labels)
     (input := ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩)

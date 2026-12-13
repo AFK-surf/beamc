@@ -270,6 +270,10 @@ structure RealLift (core : BeamcCore.Opt.ssa.SsaProgram) where
   tailSites : Point → Bool
   /-- Exact for every linked lift of `core`, whatever program it is attributed to. -/
   tailExact : ∀ inst : LiftMixed.ProgOf core, @TailSitesExact core inst tailSites
+  /-- The source linkage names atoms by the program's atom table (`EXPORT-ENTRY-F0`,
+  `READ-IMM-LINK`): a module-local atom resolves through `link.names` to the id the lifter gives
+  it. Fixed at the top level (V5), as F0's `linkTable`. -/
+  linkNames : link.names = core.atom_table.val
 
 namespace RealLift
 

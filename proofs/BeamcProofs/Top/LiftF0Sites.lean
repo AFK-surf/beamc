@@ -556,7 +556,7 @@ private theorem image_family {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.
 its sites are the register move (`move_register_f0`) and the constant move (`move_literal_f0`). -/
 theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0PlacedOrLabel) :
     FamilySitesF0 .arith := by
-  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noHandlers
+  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply _noFall noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree moves
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
     empty entryAgree s t reached agree with placed | label
@@ -1019,7 +1019,7 @@ theorem image_not_call {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMi
 /-- **`FamilySitesF0 .call`** (C3): on an F0 program the `call` family is `return` (19) and the tail
 `call_ext_only` (78); every reachable state is handler-free (`f0Unhandled`). -/
 theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySitesF0 .call := by
-  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noHandlers
+  intro bridge pending World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply _noFall noHandlers
     uncaught empty _safe entryAgree s t s' events instruction reached _targetReached fetched family agree step
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
