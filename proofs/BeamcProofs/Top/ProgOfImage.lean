@@ -68,6 +68,10 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   CSR clause `∉`; V1b's `P_B2` gives the rows up to `Perm`). -/
   stackRoots : ∀ g k e, SafepointCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
     ∃ l, prog.stackRoots g (k + 1) = some l ∧ l.Perm (stackMapRoots arch e)
+  /-- The frame size of the stack-map row at a return point is the function's (`frame_size`, what
+  the collector steps over to reach the caller's frame, `R-GC-1`; P-B2's frame conjunct). -/
+  frameSize : ∀ g k e, SafepointCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
+    e.frame_size.val = prog.frameSize g
   /-- A return point the collector may walk has a stack-map row in the object: every call with a
   safepoint but `BifCmp` (a frame below a collection, a collecting runtime call: `CallSiteOk`
   asks for both; the runtime fail-stops at a collection without one). V1b: such safepoints are

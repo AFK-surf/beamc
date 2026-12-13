@@ -21,6 +21,7 @@ the finished program (`DriverAgrees obj (Image.ofProgram final)`):
   (`InstX86Layout.xentries`);
 * `stackRoots`: `rets_at_call` puts each call's safepoint return at `encAddr g (k + 1)`, and
   P-B2 (`EncodedRowsSound`, V1b) gives the row there the safepoint's roots, up to order;
+* `frameSize`: P-B2's frame conjunct at the same row;
 * `walked`: V1b's `walked` (`WalkedRows`) at the same address;
 * `xret`: `x86XRetAddr` is the object's `beamc_xret`, which `walk_bases` requires (`layout_xret`);
 * `bifOfKey`: the parameter, `directBifKey obj` (INST-BIFKEY);
@@ -592,7 +593,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       VerifyLocalX86.encAddr out addrs g k := fun g k => by
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
   refine
-    { table := ?_, stackRoots := ?_, walked := ?_, atomName := ?_, literals := rfl,
+    { table := ?_, stackRoots := ?_, frameSize := ?_, walked := ?_, atomName := ?_, literals := rfl,
       entryRet := rfl, funcCount := ?_, funcAt := ?_, modAtom := ?_, bifOfKey := hbif,
       xret := ?_ }
   · rw [hent]; rfl
@@ -613,6 +614,20 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       refine ⟨_, ?_, (hperm.filterMap (flocOf Arch.x86.csrs)).symm⟩
       show machStackRoots Arch.x86.csrs st.mach g (k + 1) = _
       simp [machStackRoots, hf, hcs, hrow]
+  · intro g k e hsc he
+    obtain ⟨f, op, sp, hf, hop, hsp, hne, -, -⟩ := safepointCall_op (W := W) hsc
+    obtain ⟨hlt, hret⟩ := hrets g f k op sp hf hop hsp hne
+    have he' : stackMapOf out (VerifyLocalX86.encAddr out addrs g (k + 1)) = some e := by
+      rw [← hsm', ← hto]; exact he
+    have hB := hP st.mach out w reds addrs rets h g f hf sp.val _ hlt hret
+    cases hk : keptOf (retsRow rets g) sp.val with
+    | false => rw [hB.2 hk] at he'; cases he'
+    | true =>
+      obtain ⟨e', he'', hfr, -⟩ := hB.1 hk
+      rw [he'] at he''
+      cases he''
+      show e.frame_size.val = ((st.mach.functions.val[g]?).map (·.frame_size.val)).getD 0
+      simp [hf, hfr]
   · intro g k hsc hnb
     obtain ⟨f, op, sp, hf, hop, hsp, hne, -, hneed⟩ := safepointCall_op (W := W) hsc
     obtain ⟨hlt, hret⟩ := hrets g f k op sp hf hop hsp hne
