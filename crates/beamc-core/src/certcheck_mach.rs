@@ -964,7 +964,7 @@ mod path_check {
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
     use crate::opt_verify::seg::SymStep;
     use crate::opt_verify::seg::{check_segment, Callee};
-    use crate::opt_verify::VALID;
+    use crate::opt_verify::{REJECT_SIZE, VALID};
     use crate::ssa::verify::{instr_edge, instr_uses, term_uses};
     use crate::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId};
     use crate::ssa_sym::ssa::{instr_sym_ext as instr_sym, term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TYPE_TEST, OP_UNBOX_I64};
@@ -1258,6 +1258,11 @@ mod path_check {
         while p < c.paths.len() && code == VALID {
             code = path_code(ar, f, segs, cert, p, budget, &mut work);
             p += 1;
+        }
+        // An overflowed arena interns every new node as node 0, so node equality (and every
+        // walk above, accept or reject) means nothing: fail closed, as `certcheck::check` does.
+        if ar.overflow {
+            code = REJECT_SIZE;
         }
         code
     }
@@ -2403,6 +2408,15 @@ mod path_check {
             let mut ar2 = Arena::new();
             let bad = max_seg(&mut ar2, true);
             assert_eq!(check_mach(&mut ar2, &f, &[bad], &max_cert(W_I64_CMP), &abi()), CC_END);
+        }
+
+        #[test]
+        fn rejects_overflowed_arena() {
+            let f = max_fn();
+            let mut ar = Arena::new();
+            let seg = max_seg(&mut ar, false);
+            ar.overflow = true;
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &abi()), REJECT_SIZE);
         }
 
         #[test]
