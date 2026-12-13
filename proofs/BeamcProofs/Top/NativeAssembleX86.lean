@@ -19,7 +19,7 @@ its owner (12-13 ruling table):
 * THUNK-RETURN from the statement's premise at the instance's `ProgOfImage` (`progOf`, LV);
 * `landOk`: V2 `reach_mem` with P1's `w`; `ahead`: V2 `guardAhead_of_machSim`;
 * `limit16`: G1 (V5); the boot's bins are G1's `binsMem` / `binsSep` (`x86BootState_bins`);
-* `D` / `P` / `leaSym` / `noExit` / `noSite` / `exports`: the engine's
+* `D` / `P` / `leaSym` / `noSite` / `exports`: the engine's
   per-program facts.
 -/
 
@@ -72,9 +72,6 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (F : X86OpFacts obj.text obj.relocs obj.redsSites Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
       reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym)
-    (noExit : ∀ wd msgs e wd',
-      ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World).signals
-        wd msgs e wd' → e = none)
     (leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world →
       IsaMachEvRelX86 Sim.F0.AbiWitness.abiReal
@@ -129,7 +126,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     rfl rfl boots (codeQuietX86_of marks.quiet) D P F
     (thunks _ _ (ProgOfImageX86.instX86_progOfImage ht (certified_layout_same _ _ _ _ hv) hsmaps hatoms
       hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
-      (ExportsX86Cert.xentries_of_certified hv) hP hW rfl)) noExit leaSym
+      (ExportsX86Cert.xentries_of_certified hv) hP hW rfl)) (fun _ _ _ _ h => h.2.1) leaSym
     (returnLandingX86_of marks.landing rfl) landOk noSite exports limit16
     (fun _ core => x86BootState_bins core) ahead
 

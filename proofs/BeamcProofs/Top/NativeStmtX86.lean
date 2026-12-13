@@ -42,9 +42,6 @@ structure X86Owed (World : Type) (obj : Image)
   F : X86OpFacts obj.text obj.relocs obj.redsSites Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog bootRet.toNat mask
       reservedThunk OpFactsX86Cert.x86CalleeSym envOk symName xsym
-  noExit : ∀ wd msgs e wd',
-      ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World).signals
-        wd msgs e wd' → e = none
   leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world →
       IsaMachEvRelX86 Sim.F0.AbiWitness.abiReal
@@ -124,7 +121,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   simp only [ite_true] at hv
   obtain ⟨dep, mask, envOk, symName, xsym, o⟩ := owed final out w sites steps rets rfl hfun hv
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
-    hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits o.D o.P o.F o.noExit o.leaSym
+    hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits o.D o.P o.F o.leaSym
     o.landOk o.noSite o.exports o.limit16 o.ahead
 
 end BeamcProofs.Top.General
