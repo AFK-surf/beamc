@@ -11,16 +11,20 @@ cut checker, though, decides by node identity (`mem_read` / `disjoint` / `subst`
 So the walk invariant fixes **one word per node** for the whole path, `ρ`, coherent with the
 arena's structure (`PathVal`):
 
-* every node denotes its word (`denote`), and the structural nodes compute theirs from their
-  children's (`add` … `inMem`; `band` / `bor` / `bxor` for the bitwise ones), so two nodes with the same shape and children have the same word;
+* the structural nodes compute their word from their children's (`add` … `opaqueOp`; `band` /
+  `bor` / `bxor` for the bitwise ones), so two nodes with the same shape and children have the same
+  word; constants, environment words and value nodes take what `E` says (`value` … `primDesc`);
+* read leaves (`Opaque` with the reserved codes, decoded by `wArena` as `InReg` / `InFlags` /
+  `InMem`, `decodeLeaf`) are not constrained by ρ: the word of a segment node at a step is
+  `evalW … R x` with that step's reads `R` (V2 / P1 12-13 21:04: one ρ per path, reads per step);
 * `Load a e` reads the memory at epoch `e`'s entry, `E.memAt e` (V5: per-epoch memories, since a
   barrier changes memory arbitrarily; `memAt` is chosen once per path and only extended at a new
   epoch, see `PathVal.extend`'s premises);
 * `RegionApart` (V2's `MemReadSem`) is gone with #1481's `disjoint` (no region branch).
 
-**Old and new.** The new statement implies the old one: `PathVal ar E R ρ` gives
-`DenoteW ar E R i (ρ i)` for every node (`denote`), so every relational holds `∃ w, DenoteW i w ∧
-loc = w` follows with `w := ρ i`. The converse fails: relational holds per location do not give one
+**Old and new.** On read-leaf-free nodes the new statement implies the old relational one (each
+equation is a `DenoteW` case), so every relational holds `∃ w, DenoteW i w ∧ loc = w` follows with
+`w := ρ i`. The converse fails: relational holds per location do not give one
 coherent ρ across locations, which is what the id comparisons need. `CheckMachSound`'s signature
 is unchanged (`Checked` / `Obligations` are abstract over `Inv`); what this file fixes is how
 `Inv` is instantiated and what the rule lemmas are stated over.
@@ -36,14 +40,48 @@ open BeamcCore.Opt
 open BeamcProofs.Sim BeamcProofs.Spec
 open BeamcProofs.SsaSym.W
 
-/-- The word arena of an extracted arena (constructor for constructor). -/
-def wArena (ar : ssa_sym.sym.Arena) : WArena := ar.nodes.val.map ofExtracted
+/-- The read leaves of a segment as the extracted checker decodes them (`certcheck_mach::leaf`):
+`Opaque(OPQ_IN_REG + r, NONE, NONE)` (`r < IN_REG_LIMIT`), `Opaque(OPQ_IN_FLAGS, NONE, NONE)`,
+`Opaque(OPQ_IN_MEM + w, addr, NONE)` (`w < 256`). -/
+def decodeLeaf : ssa_sym.sym.Node → Option WNode
+  | .Opaque k a b =>
+    if k.val = 61863 ∧ a.val = 4294967295 ∧ b.val = 4294967295 then some .InFlags
+    else if 509607936 ≤ k.val ∧ k.val - 509607936 < 65536 ∧ a.val = 4294967295 ∧ b.val = 4294967295 then
+      some (.InReg ⟨BitVec.ofNat 32 (k.val - 509607936)⟩)
+    else if 506462208 ≤ k.val ∧ k.val - 506462208 < 256 ∧ b.val = 4294967295 then
+      some (.InMem a ⟨BitVec.ofNat 8 (k.val - 506462208)⟩)
+    else none
+  | _ => none
 
-/-- **ρ is a coherent valuation of the arena**: each node denotes its word, and the structural
-nodes compute theirs from their children's words (the functional core of `DenoteW`). -/
-structure PathVal (ar : WArena) (E : WEnv) (R : Reads) (ρ : Nat → BitVec 64) : Prop where
-  denote : ∀ i, i < ar.length → DenoteW ar E R i (ρ i)
+/-- The extracted node as a `WNode`, read leaves decoded (`InReg` / `InFlags` / `InMem`). -/
+def ofExtractedLeaf (n : ssa_sym.sym.Node) : WNode := (decodeLeaf n).getD (ofExtracted n)
+
+/-- The word arena of an extracted arena (read leaves decoded). -/
+def wArena (ar : ssa_sym.sym.Arena) : WArena := ar.nodes.val.map ofExtractedLeaf
+
+/-- A read leaf (its word is the current step's state, not ρ). -/
+def IsLeaf : WNode → Prop
+  | .InReg _ | .InFlags | .InMem _ _ => True
+  | _ => False
+
+/-- **ρ is a coherent valuation of the arena** (no read state: read leaves are not constrained; a
+segment node's word at a step is `evalW` with that step's reads). The structural nodes compute
+their word from their children's, so equal ids (or equal shapes over equal children) mean equal
+words; constants and environment words are what `E` says, value nodes a representation of their
+value in the current view. -/
+structure PathVal (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
+  value : ∀ i, (ar[i]?.any isValueNode) = true → ∃ t v, E.valNode i = some (t, v) ∧ LaneRepr E.view t (ρ i) v
   imm : ∀ i c, ar[i]? = some (.Imm c) → ρ i = BitVec.ofNat 64 c.val
+  fresh : ∀ i k, ar[i]? = some (.Fresh k) → E.fresh (u k) = some (ρ i)
+  spEntry : ∀ i, ar[i]? = some .SpEntry → ρ i = E.spEntry
+  ctx : ∀ i, ar[i]? = some .Ctx → ρ i = E.ctx
+  csr : ∀ i k, ar[i]? = some (.Csr k) → E.csr k.val = some (ρ i)
+  callRet : ∀ i c k, ar[i]? = some (.CallRet c k) → E.callRet (u c) k.val = some (ρ i)
+  callExc : ∀ i c, ar[i]? = some (.CallExc c) → E.callExc (u c) = some (ρ i)
+  literal : ∀ i n, ar[i]? = some (.Literal n) → E.literal (u n) = some (ρ i)
+  xentry : ∀ i n, ar[i]? = some (.XEntry n) → E.xentry (u n) = some (ρ i)
+  xret : ∀ i, ar[i]? = some .XRet → ρ i = E.xret
+  primDesc : ∀ i n, ar[i]? = some (.PrimDesc n) → E.primDesc (u n) = some (ρ i)
   add : ∀ i a b, ar[i]? = some (.Add a b) → ρ i = ρ (u a) + ρ (u b)
   sub : ∀ i a b, ar[i]? = some (.Sub a b) → ρ i = ρ (u a) - ρ (u b)
   band : ∀ i a b, ar[i]? = some (.And a b) → ρ i = ρ (u a) &&& ρ (u b)
@@ -58,7 +96,52 @@ structure PathVal (ar : WArena) (E : WEnv) (R : Reads) (ρ : Nat → BitVec 64) 
     cmpCond cond (ρ (u a)) (ρ (u b)) = some r → ρ i = boolWord r
   opaqueOp : ∀ i k a b w, ar[i]? = some (.Opaque k a b) →
     E.opaqueOp (u k) (ρ (u a)) (ρ (u b)) = some w → ρ i = w
-  inMem : ∀ i a width, ar[i]? = some (.InMem a width) → ρ i = R.mem.readSized (ρ (u a)) width.val
+
+/-- `some InFlags`. -/
+def isFlagsLeaf : Option WNode → Bool
+  | some .InFlags => true
+  | _ => false
+
+/-- **The word of a segment node at a step** with reads `R` (the state before the step): read
+leaves read `R`, structural nodes compute from their children, every other node is ρ's. `fuel`
+bounds the depth (children are earlier nodes, so `ar.length` suffices). -/
+def evalW (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) : Nat → Nat → BitVec 64
+  | 0, i => ρ i
+  | f + 1, i =>
+    match ar[i]? with
+    | some (.InReg r) => R.reg (u r)
+    | some (.InMem a w) => R.mem.readSized (evalW ar E ρ R f (u a)) w.val
+    | some (.Add a b) => evalW ar E ρ R f (u a) + evalW ar E ρ R f (u b)
+    | some (.Sub a b) => evalW ar E ρ R f (u a) - evalW ar E ρ R f (u b)
+    | some (.And a b) => evalW ar E ρ R f (u a) &&& evalW ar E ρ R f (u b)
+    | some (.Or a b) => evalW ar E ρ R f (u a) ||| evalW ar E ρ R f (u b)
+    | some (.Xor a b) => evalW ar E ρ R f (u a) ^^^ evalW ar E ρ R f (u b)
+    | some (.Mul a b) => evalW ar E ρ R f (u a) * evalW ar E ρ R f (u b)
+    | some (.Shift s a k) =>
+      match shiftOfCode s.val with
+      | some op => shiftVal op (evalW ar E ρ R f (u a)) (k.val % 64)
+      | none => ρ i
+    | some (.Load a e) =>
+      match E.memAt (u e) with
+      | some m => m.read64 (evalW ar E ρ R f (u a))
+      | none => ρ i
+    | some (.SetCC c a b) =>
+      match condOfCode c.val with
+      | some cond =>
+        if a = b ∧ isFlagsLeaf (ar[u a]?) = true then
+          match R.condition cond with
+          | some r => boolWord r
+          | none => ρ i
+        else
+          match cmpCond cond (evalW ar E ρ R f (u a)) (evalW ar E ρ R f (u b)) with
+          | some r => boolWord r
+          | none => ρ i
+      | none => ρ i
+    | some (.Opaque k a b) =>
+      match E.opaqueOp (u k) (evalW ar E ρ R f (u a)) (evalW ar E ρ R f (u b)) with
+      | some w => w
+      | none => ρ i
+    | _ => ρ i
 
 /-- `AddrVal` (V2's `MemReadSem`): `base_off`'s shapes, `Add` / `Sub` of an `Imm`. -/
 structure AddrVal (ar : WArena) (ρ : Nat → BitVec 64) : Prop where
@@ -68,15 +151,10 @@ structure AddrVal (ar : WArena) (ρ : Nat → BitVec 64) : Prop where
     ρ i = ρ (u b) - BitVec.ofNat 64 c.val
 
 /-- **`AddrVal` from `PathVal`.** -/
-theorem PathVal.addrVal {ar : WArena} {E : WEnv} {R : Reads} {ρ : Nat → BitVec 64}
-    (h : PathVal ar E R ρ) : AddrVal ar ρ where
+theorem PathVal.addrVal {ar : WArena} {E : WEnv} {ρ : Nat → BitVec 64}
+    (h : PathVal ar E ρ) : AddrVal ar ρ where
   add i b k c hn hk := by rw [h.add i b k hn, h.imm _ c hk]
   sub i b k c hn hk := by rw [h.sub i b k hn, h.imm _ c hk]
-
-/-- Every node of a coherent valuation denotes its word: the old, relational form. -/
-theorem PathVal.denoteW {ar : WArena} {E : WEnv} {R : Reads} {ρ : Nat → BitVec 64}
-    (h : PathVal ar E R ρ) {i : Nat} (hi : i < ar.length) : DenoteW ar E R i (ρ i) :=
-  h.denote i hi
 
 /-- The registers of the checker's state: `reg_get`'s table, register `r` holds node `x`. -/
 def RegHolds (st : BeamcCore.CertCheck.certcheck_mach.MState) (r x : Nat) : Prop :=
