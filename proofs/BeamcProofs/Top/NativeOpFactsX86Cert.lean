@@ -233,12 +233,13 @@ theorem verify_certified_nfuncs {prog : mach.PhysMachProgram} {out : encode.Comp
   have h0' : (alloc.vec.Vec.len prog.functions).val ≠ 0 := fun e => h0 (UScalar.eq_of_val_eq (by simpa using e))
   simp only [lift, bind_ok] at hf
   split at hf
-  · cases hf
+  · exact absurd (Result.ok_injective hf) Bool.false_ne_true
   rename_i hmax
-  have hmax' : (alloc.vec.Vec.len prog.functions).val ≤ U32.max := by
+  have hm : core.num.U32.MAX.val = 2 ^ 32 - 1 := by
+    (simp [core.num.U32.MAX]) <;> first | rfl | decide | simp [U32.rMax, U32.numBits]
+  have hmax' : (alloc.vec.Vec.len prog.functions).val ≤ 2 ^ 32 - 1 := by
     have : ¬ (UScalar.cast .Usize core.num.U32.MAX).val < (alloc.vec.Vec.len prog.functions).val := hmax
-    have hc : (UScalar.cast .Usize core.num.U32.MAX).val = U32.max := by
-      rw [VerifyStepAddr.cast_usize_u32]; scalar_tac
+    rw [VerifyStepAddr.cast_usize_u32, hm] at this
     omega
   obtain ⟨i1, hi1, hf⟩ := (bind_eq_ok _ _ _).mp hf
   have vi1 : i1.val = (alloc.vec.Vec.len prog.functions).val - 1 := by
@@ -247,17 +248,20 @@ theorem verify_certified_nfuncs {prog : mach.PhysMachProgram} {out : encode.Comp
   obtain ⟨b, hb, hf⟩ := (bind_eq_ok _ _ _).mp hf
   unfold abi_names.native_thunk.NativeThunk.is_reserved at hb
   rw [BeamcProofs.Sim.VerifyLocalX86.thunk_first_func_id] at hb
-  simp only [bind_ok, ok.injEq] at hb
-  subst hb
+  simp only [bind_ok] at hb
+  have hb' := Result.ok_injective hb
   split at hf
-  · cases hf
+  · exact absurd (Result.ok_injective hf) Bool.false_ne_true
   rename_i hres
+  rw [← hb'] at hres
   have hc : (UScalar.cast .U32 i1).val = i1.val := by
-    rw [UScalar.cast_val_eq]; apply Nat.mod_eq_of_lt; simp [U32.max] at hmax'; scalar_tac
-  have : (UScalar.cast .U32 i1).val < 4294967271 := by
-    by_contra hc'; apply hres; simp only [decide_eq_true_eq, ge_iff_le]
+    rw [UScalar.cast_val_eq]; apply Nat.mod_eq_of_lt; simp only [UScalarTy.numBits]; omega
+  have hlt : (UScalar.cast .U32 i1).val < 4294967271 := by
+    by_contra hc'
+    apply hres
+    simp only [decide_eq_true_eq, ge_iff_le]
     show (4294967271#u32).val ≤ (UScalar.cast .U32 i1).val
-    simp; omega
+    simp only [U32.ofNat_val_eq]; omega
   omega
 
 /-! ## Block 1 -/
