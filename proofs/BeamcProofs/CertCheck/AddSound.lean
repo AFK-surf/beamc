@@ -864,4 +864,116 @@ theorem fold3_sound {ar0 out : Arena} {live : alloc.vec.Vec (Std.U32 × Bool)} {
       refine ⟨hp0, hs0, fun T hv hT ho => ?_⟩
       rw [hacc T hv hT ho, List.take_of_length_le this]
 
+/-- **`rebuild` is sound**: its node is the live sum plus the constant, in any later arena without
+overflow; the arena only grows. -/
+theorem rebuild_sound {ar ar' : Arena} {terms terms1 : alloc.vec.Vec (Std.U32 × Bool)} {k : Std.U64}
+    {r : Std.U32} (h : ssa_sym.sym.Arena.rebuild ar terms k = ok (r, ar', terms1)) :
+    ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true) ∧
+      ∀ T, SumVal ρ T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+        ρ r.val = sumL ρ terms.val + k.bv := by
+  unfold ssa_sym.sym.Arena.rebuild at h
+  obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨live, hlive, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨self1, acc⟩, hf2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨self2, acc1⟩, hf3, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hc := cancel_sound (ρ := ρ) ht1
+  obtain ⟨hsum, hm⟩ := sort_sound (ρ := ρ) (live := live) hlive
+  obtain ⟨p2, s2, a2⟩ := fold2_sound (ρ := ρ) hm hf2
+  obtain ⟨p3, s3, a3⟩ := fold3_sound (ρ := ρ) hm a2 hf3
+  have total : ∀ T, SumVal ρ T → self2.nodes.val <+: T.nodes.val → self2.overflow = false →
+      accVal ρ acc1 = sumL ρ terms.val := by
+    intro T hv hT ho
+    rw [a3 T hv hT ho, ← sumL_pos_neg _ hm, hsum, hc]
+  replace h : (if acc1 = ssa_sym.sym.NONE then (do
+        let (acc2, self3) ← ssa_sym.sym.Arena.imm self2 k
+        ok (acc2, self3, t1))
+      else if k = 0#u64 then ok (acc1, self2, t1)
+      else (do
+        let (c, self3) ← ssa_sym.sym.Arena.imm self2 k
+        let (acc2, self4) ← ssa_sym.sym.Arena.intern self3 (BeamcCore.Opt.ssa_sym.sym.Node.Add acc1 c)
+        ok (acc2, self4, t1))) = ok (r, ar', terms1) := h
+  split at h
+  · rename_i hn
+    obtain ⟨⟨acc2, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+    okc h
+    obtain ⟨pi, si⟩ := imm_grow himm
+    refine ⟨(p2.trans p3).trans pi, fun e => si (s3 (s2 e)), fun T hv hT ho => ?_⟩
+    obtain ⟨hk, hpT, ho0, -⟩ := imm_node himm hT ho hv
+    have tt := total T hv hpT ho0
+    simp only [accVal, hn, if_true] at tt
+    rw [hk, ← tt]
+    simp
+  · rename_i hn
+    split at h
+    · rename_i hk0
+      okc h
+      refine ⟨p2.trans p3, fun e => s3 (s2 e), fun T hv hT ho => ?_⟩
+      have tt := total T hv hT ho
+      simp only [accVal, hn, if_false] at tt
+      rw [tt, hk0]
+      simp
+    · obtain ⟨⟨c, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨acc2, self4⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+      okc h
+      obtain ⟨pi, si⟩ := imm_grow himm
+      obtain ⟨p4, s4, -⟩ := intern_ok hint
+      refine ⟨((p2.trans p3).trans pi).trans p4, fun e => s4 (si (s3 (s2 e))), fun T hv hT ho => ?_⟩
+      obtain ⟨hnode, hpT, ho3⟩ := intern_node hint hT ho
+      obtain ⟨hk, hpT2, ho2, -⟩ := imm_node himm hpT ho3 hv
+      have tt := total T hv hpT2 ho2
+      simp only [accVal, hn, if_false] at tt
+      rw [hv.add _ _ _ hnode, tt, hk]
+
+/-- **`Arena::add` is sound**: its node is `a ± b` in any later arena without overflow. -/
+theorem add_sound {ar ar' : Arena} {a b r : Std.U32} {neg : Bool}
+    (h : ssa_sym.sym.Arena.add ar a b neg = ok (r, ar')) :
+    ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true) ∧
+      ∀ T, SumVal ρ T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+        ρ r.val = ρ a.val + sgn neg (ρ b.val) := by
+  unfold ssa_sym.sym.Arena.add at h
+  obtain ⟨⟨b1, terms, k⟩, hfa, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨terms1, k1, ok1⟩, hfb, h⟩ := (bind_eq_ok _ _ _).mp h
+  have fa := flatten_sound (ρ := ρ) ar a false _ _ _ hfa
+  replace h : (if ok1 then (do
+        let (i, self1, _) ← ssa_sym.sym.Arena.rebuild ar terms1 k1
+        ok (i, self1))
+      else (do
+        let n ← if neg then ok (BeamcCore.Opt.ssa_sym.sym.Node.Sub a b)
+          else ok (BeamcCore.Opt.ssa_sym.sym.Node.Add a b)
+        ssa_sym.sym.Arena.intern ar n)) = ok (r, ar') := h
+  split at h
+  · rename_i hok
+    obtain ⟨⟨i, self1, t'⟩, hreb, h⟩ := (bind_eq_ok _ _ _).mp h
+    okc h
+    obtain ⟨pr, sr, vr⟩ := rebuild_sound (ρ := ρ) hreb
+    refine ⟨pr, sr, fun T hv hT ho => ?_⟩
+    have hva := SumVal.of_prefix hv (pr.trans hT)
+    rw [vr T hv hT ho]
+    -- the two flattens
+    split at hfb
+    · rename_i hb1
+      obtain ⟨⟨ok2, terms2, k2⟩, hf2, hfb⟩ := (bind_eq_ok _ _ _).mp hfb
+      okc hfb
+      have f1 := fa hva hb1
+      have f2 := flatten_sound (ρ := ρ) ar b neg _ _ _ hf2 hva hok
+      simp only at f1 f2
+      rw [f2, f1]
+      simp [sumL, sgn]
+    · okc hfb
+      simp at hok
+  · rename_i hok
+    obtain ⟨n, hn', h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hp, hs, hn⟩ := intern_ok h
+    refine ⟨hp, hs, fun T hv hT ho => ?_⟩
+    have hnode := prefix_getElem? hT (hn ho)
+    split at hn'
+    · rename_i hneg
+      okc hn'
+      rw [hv.sub _ _ _ hnode, hneg]
+      simp [sgn, BitVec.sub_eq_add_neg]
+    · rename_i hneg
+      okc hn'
+      rw [hv.add _ _ _ hnode]
+      simp [sgn, hneg]
+
 end BeamcProofs.CertCheck.AddSound
