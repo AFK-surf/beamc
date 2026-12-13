@@ -45,6 +45,7 @@ use crate::mach::AluOp;
 use crate::opt_verify::seg::{Loc, SegEnd, Segment, StepKind, Write};
 use crate::ssa_sym::sym::{Arena, Node, NONE};
 use alloc::vec::Vec;
+use alloc::string::String;
 
 /// `Opaque` code of a branch condition on flags that are not a compare (`Add` flags, clobbered
 /// flags): `Opaque(OPQ_FLAGS_COND, Imm(c), flags)`.
@@ -953,7 +954,7 @@ mod tests {
 // The path checker (SSA → Mach).
 // =============================================================================================
 
-pub use path_check::{barrier_key, check_mach, check_mach_listed, Abi};
+pub use path_check::{barrier_key, check_mach, check_mach_listed, instr_sym as instr_sym_mach, Abi};
 
 mod path_check {
     use super::*;
@@ -967,8 +968,22 @@ mod path_check {
     use crate::opt_verify::VALID;
     use crate::ssa::verify::{instr_edge, instr_uses, term_uses};
     use crate::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId};
-    use crate::ssa_sym::ssa::{instr_sym_ext as instr_sym, term_sym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TYPE_TEST, OP_UNBOX_I64};
+    use crate::ssa_sym::ssa::{instr_sym_ext, term_sym, InstrSym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TYPE_TEST, OP_UNBOX_I64};
     use crate::ssa_sym::sym::cond_code;
+
+    /// `instr_sym_ext` for this checker, plus `CallBif` with no exception edge: an effect with
+    /// one result, like `CallDirect` (paired with the target's `B_CALL_BIF` barrier by
+    /// `barrier_key`, its result the barrier's). Kept here, not in the shared `instr_sym_ext`,
+    /// so that the SSA validators (`certcheck`, `opt_verify`) keep their own `CallBif` handling.
+    /// With an exception edge it stays `Unsupported`: exception edges are not related yet.
+    pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) -> InstrSym {
+        if let SsaInstr::CallBif { dst, exc: None, .. } = ins {
+            let mut defs = Vec::new();
+            defs.push((*dst, NONE));
+            return InstrSym { kind: Kind::Effect, defs, fails: NONE, exit: None };
+        }
+        instr_sym_ext(ar, f, ins, args)
+    }
 
     /// Barrier op codes of `barrier_key` (the E2 producer must emit exactly these).
     pub const B_CALL_DIRECT: u32 = 1;
@@ -982,6 +997,32 @@ mod path_check {
     /// `arg_locs[i]`.
     pub struct Abi {
         pub arg_locs: Vec<MachLoc>,
+        /// The program's atom table (trusted, the image's): a `TailCallBif` is related only when
+        /// its name resolves BIF first (`ssa::bifs::resolves_to_bif`, the lift's own test).
+        pub names: Vec<String>,
+    }
+
+    /// Per block of `f`: its terminator is a `TailCallBif` to a BIF-first name (`resolves_to_bif`
+    /// on `abi.names`); any other `TailCallBif` stays unrelated (fail-closed).
+    fn tail_bif_blocks(f: &SsaFunction, abi: &Abi) -> Vec<bool> {
+        let mut out = Vec::new();
+        let mut b = 0;
+        while b < f.blocks.len() {
+            let ok = match &f.blocks[b].term {
+                SsaTerm::TailCallBif { mod_atom, fun_atom, args } => {
+                    let m = *mod_atom as usize;
+                    let n = *fun_atom as usize;
+                    m < abi.names.len()
+                        && n < abi.names.len()
+                        && args.len() <= u32::MAX as usize
+                        && crate::ssa::bifs::resolves_to_bif(&abi.names[m], &abi.names[n], args.len() as u32)
+                }
+                _ => false,
+            };
+            out.push(ok);
+            b += 1;
+        }
+        out
     }
 
     /// The pairing key of an SSA effect row: `(op, imm, operands)`; `None` for rows that are not
@@ -1056,6 +1097,8 @@ mod path_check {
         next_dec: usize,
         step: u32,
         epoch: u32,
+        /// `tail_bif_blocks`.
+        tbif: Vec<bool>,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -1253,10 +1296,11 @@ mod path_check {
             b += 1;
         }
         let budget = MAX_WORK_FACTOR.saturating_mul(size);
+        let tbif = tail_bif_blocks(f, abi);
         let mut work: u64 = 0;
         let mut p = 0;
         while p < c.paths.len() && code == VALID {
-            code = path_code(ar, f, segs, cert, p, budget, &mut work);
+            code = path_code(ar, f, segs, cert, p, budget, &tbif, &mut work);
             p += 1;
         }
         code
@@ -1430,7 +1474,7 @@ mod path_check {
     }
 
     /// Path `p`: its start cut, its work charged before the walk, then the walk.
-    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, work: &mut u64) -> u8 {
+    fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, tbif: &[bool], work: &mut u64) -> u8 {
         let pc = &cert.cut.paths[p];
         if pc.g_blocks.len() != 1 {
             return CC_FORMAT;
@@ -1443,7 +1487,7 @@ mod path_check {
         if *work > budget {
             return CC_WORK;
         }
-        let code = path(ar, f, segs, cert, p, ci as usize, work);
+        let code = path(ar, f, segs, cert, p, ci as usize, tbif, work);
         if code == VALID && *work > budget {
             CC_WORK
         } else {
@@ -1451,7 +1495,7 @@ mod path_check {
         }
     }
 
-    fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, work: &mut u64) -> u8 {
+    fn path(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, pi: usize, ci: usize, tbif: &[bool], work: &mut u64) -> u8 {
         let c = &cert.cut;
         let pc = &c.paths[pi];
         let px = &cert.paths[pi];
@@ -1479,6 +1523,7 @@ mod path_check {
             next_dec: 0,
             step: 0,
             epoch: 0,
+            tbif: tbif.to_vec(),
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
@@ -2149,32 +2194,44 @@ mod path_check {
                     Some(x) => x,
                     None => return RowOut::Bad(CC_UNDEF),
                 };
-                if ps.next_pair >= px.pairs.len() || ps.next_bar >= ps.bars.len() {
-                    return RowOut::Bad(CC_SYNC);
-                }
-                let (ts, ss) = px.pairs[ps.next_pair];
-                let bar = &ps.bars[ps.next_bar];
-                if ts != bar.step || ss != ps.step || bar.op != key.0 || bar.imm != key.1 || bar.args.len() != key.2.len() {
-                    return RowOut::Bad(CC_SYNC);
-                }
-                if !bar_args_ok(ar, f, ps, &key.2, work) {
-                    return RowOut::Bad(CC_SYNC);
-                }
+                let res = match pair_barrier(ar, f, px, ps, &key, work) {
+                    Some(r) => r,
+                    None => return RowOut::Bad(CC_SYNC),
+                };
                 // Results: the src row's defs take the barrier's shared result nodes.
-                if s.defs.len() != ps.bars[ps.next_bar].results.len() {
+                if s.defs.len() != res.len() {
                     return RowOut::Bad(CC_SYNC);
                 }
                 let mut d = 0;
                 while d < s.defs.len() {
-                    let r = ps.bars[ps.next_bar].results[d];
-                    ps.env[s.defs[d].0 .0 as usize] = r;
+                    ps.env[s.defs[d].0 .0 as usize] = res[d];
                     d += 1;
                 }
-                ps.next_bar += 1;
-                ps.next_pair += 1;
                 RowOut::Next
             }
         }
+    }
+
+    /// The src barrier `key` at the current src step is the next tgt barrier, by the
+    /// certificate's next pair: same step pair, op, `imm`, arity, and each operand expands to the
+    /// barrier's argument word (`bar_args_ok`). On a match the pair is consumed and the barrier's
+    /// shared result nodes are returned; `None` otherwise.
+    fn pair_barrier(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, key: &(u32, Vec<u64>, Vec<ValId>), work: &mut u64) -> Option<Vec<u32>> {
+        if ps.next_pair >= px.pairs.len() || ps.next_bar >= ps.bars.len() {
+            return None;
+        }
+        let (ts, ss) = px.pairs[ps.next_pair];
+        let bar = &ps.bars[ps.next_bar];
+        if ts != bar.step || ss != ps.step || bar.op != key.0 || bar.imm != key.1 || bar.args.len() != key.2.len() {
+            return None;
+        }
+        if !bar_args_ok(ar, f, ps, &key.2, work) {
+            return None;
+        }
+        let res = ps.bars[ps.next_bar].results.clone();
+        ps.next_bar += 1;
+        ps.next_pair += 1;
+        Some(res)
     }
 
     /// Each operand of the src barrier row expands to the paired tgt barrier's argument word.
@@ -2205,6 +2262,33 @@ mod path_check {
         let ops = syms(ar, f, ps, &uses);
         if has_none(&ops) {
             return SrcOut::Bad(CC_UNLISTED);
+        }
+        if let SsaTerm::TailCallBif { mod_atom, fun_atom, args } = t {
+            // A tail call to a BIF-first name: one BIF barrier `(B_CALL_BIF, [m, f], args)`,
+            // paired like a `CallBif` row, then a return of its result. Any other name is a call
+            // into another module, not related here (fail-closed).
+            if arm != 0 {
+                return SrcOut::Bad(CC_FORMAT);
+            }
+            if b >= ps.tbif.len() || !ps.tbif[b] {
+                return SrcOut::Bad(CC_UNDEF);
+            }
+            let mut imm = Vec::new();
+            imm.push(*mod_atom as u64);
+            imm.push(*fun_atom as u64);
+            let key = (B_CALL_BIF, imm, args.clone());
+            return match pair_barrier(ar, f, px, ps, &key, work) {
+                Some(res) => {
+                    if res.len() == 1 {
+                        let mut vs = Vec::new();
+                        vs.push(res[0]);
+                        SrcOut::Exit(TermSym::Return(vs))
+                    } else {
+                        SrcOut::Bad(CC_SYNC)
+                    }
+                }
+                None => SrcOut::Bad(CC_SYNC),
+            };
         }
         let ts = term_sym(t, &ops);
         match &ts {
@@ -2391,7 +2475,7 @@ mod path_check {
         }
 
         fn abi() -> Abi {
-            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)] }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0), MachLoc::Reg(1)], names: Vec::new() }
         }
 
         #[test]
@@ -2411,7 +2495,7 @@ mod path_check {
             let mut ar = Arena::new();
             let seg = max_seg(&mut ar, false);
             assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &max_cert(W_TERM_ORDER), &abi()), CC_DECIDE);
-            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)] };
+            let swapped = Abi { arg_locs: alloc::vec![MachLoc::Reg(1), MachLoc::Reg(0)], names: Vec::new() };
             assert_eq!(check_mach(&mut ar, &f, &[seg], &max_cert(W_I64_CMP), &swapped), CC_ENTRY);
         }
 
@@ -2460,7 +2544,7 @@ mod path_check {
 
         #[test]
         fn target_paths_must_cover_every_arm() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)] };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
             // Only the `then` arm of the target branch listed: the `else` arm is unchecked.
             let mut ar = Arena::new();
@@ -2500,7 +2584,7 @@ mod path_check {
 
         #[test]
         fn raise_matches_class_and_reason() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)] };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
             let f = raise_fn();
             let mut ar = Arena::new();
             let seg = raise_seg(&mut ar, 1, 0);
@@ -2563,9 +2647,121 @@ mod path_check {
             }
         }
 
+        /// The atom table of the BIF tests: `erlang:abs/1` resolves BIF first, `lists:reverse/1`
+        /// does not (a call into another module).
+        fn bif_abi() -> Abi {
+            let mut names = Vec::new();
+            for n in ["erlang", "abs", "lists", "reverse"] {
+                names.push(String::from(n));
+            }
+            Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names }
+        }
+
+        /// `f(x) -> m:n(x)` as a `TailCallBif` (`tail`) or as `y = CallBif m:n(x); return y`.
+        fn bif_fn(m: u32, n: u32, tail: bool) -> SsaFunction {
+            let (instrs, term) = if tail {
+                (Vec::new(), SsaTerm::TailCallBif { mod_atom: m, fun_atom: n, args: alloc::vec![ValId(0)] })
+            } else {
+                (
+                    alloc::vec![SsaInstr::CallBif { dst: ValId(1), mod_atom: m, fun_atom: n, args: alloc::vec![ValId(0)], exc: None }],
+                    SsaTerm::Return(alloc::vec![ValId(1)]),
+                )
+            };
+            let b0 = SsaBlock { id: BlockId(0), params: alloc::vec![ValId(0)], instrs, term };
+            func(alloc::vec![b0], alloc::vec![ValType::Term, ValType::Term])
+        }
+
+        /// The target: one `B_CALL_BIF (m, n)` barrier on `arg_reg`, its result in r0, then `ret r0`.
+        fn bif_seg(ar: &mut Arena, m: u64, n: u64, arg_reg: u32) -> Segment {
+            let a = ar.intern(in_reg(arg_reg));
+            let r0 = ar.intern(in_reg(0));
+            let placeholder = ar.imm(0);
+            let mut bar = st(
+                StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![m, n], args: alloc::vec![a] },
+                alloc::vec![Write { loc: Loc::Reg(0), val: placeholder }, Write { loc: Loc::Flags, val: NONE }],
+                1,
+            );
+            bar.exit = NONE;
+            Segment {
+                steps: alloc::vec![bar, st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+            }
+        }
+
+        fn bif_cert() -> Cert {
+            let path = PathCert { g_blocks: alloc::vec![0], g_arms: Vec::new(), f_blocks: alloc::vec![0], f_arms: alloc::vec![0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let mut p = px(Vec::new());
+            p.pairs = alloc::vec![(0, 0)];
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![path],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![p],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
+        #[test]
+        fn tail_bif_is_a_barrier_then_its_return() {
+            let f = bif_fn(0, 1, true);
+            let mut ar = Arena::new();
+            let seg = bif_seg(&mut ar, 0, 1, 0);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &bif_cert(), &bif_abi()), VALID);
+            // Another BIF name on the target, or another argument word: no pair.
+            let mut ar2 = Arena::new();
+            let other = bif_seg(&mut ar2, 0, 3, 0);
+            assert_eq!(check_mach(&mut ar2, &f, &[other], &bif_cert(), &bif_abi()), CC_SYNC);
+            let mut ar3 = Arena::new();
+            let wrong_arg = bif_seg(&mut ar3, 0, 1, 1);
+            assert_eq!(check_mach(&mut ar3, &f, &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
+            // A tail call to a name that does not resolve BIF first (`lists:reverse/1`), or one the
+            // atom table does not name: unrelated, even against a matching barrier.
+            let g = bif_fn(2, 3, true);
+            let mut ar4 = Arena::new();
+            let seg4 = bif_seg(&mut ar4, 2, 3, 0);
+            assert_eq!(check_mach(&mut ar4, &g, &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
+            let no_names = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
+            let mut ar5 = Arena::new();
+            let seg5 = bif_seg(&mut ar5, 0, 1, 0);
+            assert_eq!(check_mach(&mut ar5, &f, &[seg5], &bif_cert(), &no_names), CC_UNDEF);
+            // The target returns something other than the barrier's result.
+            let mut ar6 = Arena::new();
+            let mut seg6 = bif_seg(&mut ar6, 0, 1, 0);
+            let r1 = ar6.intern(in_reg(1));
+            seg6.ends = alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r1] })];
+            assert_eq!(check_mach(&mut ar6, &f, &[seg6], &bif_cert(), &bif_abi()), CC_END);
+        }
+
+        #[test]
+        fn call_bif_without_handler_pairs_with_its_barrier() {
+            let f = bif_fn(0, 1, false);
+            let mut ar = Arena::new();
+            let seg = bif_seg(&mut ar, 0, 1, 0);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &bif_cert(), &bif_abi()), VALID);
+            let mut ar2 = Arena::new();
+            let other = bif_seg(&mut ar2, 0, 3, 0);
+            assert_eq!(check_mach(&mut ar2, &f, &[other], &bif_cert(), &bif_abi()), CC_SYNC);
+            let mut ar3 = Arena::new();
+            let wrong_arg = bif_seg(&mut ar3, 0, 1, 1);
+            assert_eq!(check_mach(&mut ar3, &f, &[wrong_arg], &bif_cert(), &bif_abi()), CC_SYNC);
+            // With an exception edge it is not related yet.
+            let mut g = bif_fn(0, 1, false);
+            if let SsaInstr::CallBif { exc, .. } = &mut g.blocks[0].instrs[0] {
+                *exc = Some(BlockId(0));
+            }
+            let mut ar4 = Arena::new();
+            let seg4 = bif_seg(&mut ar4, 0, 1, 0);
+            assert_eq!(check_mach(&mut ar4, &g, &[seg4], &bif_cert(), &bif_abi()), CC_UNDEF);
+        }
+
         #[test]
         fn tag_bits_decide_immediate_type_tests_only() {
-            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)] };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new() };
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
             let f = atom_test_fn(crate::ssa::TypeTest::Atom);
