@@ -2,14 +2,15 @@
 # The F0 builtins resolve to the runtime's builtin in a certified run (`hexp`; owner P1)
 
 `ProgChecked.hexp` (the `tail_mfa` rows' builtins): every F0 builtin `m:f/n`
-(`erlang:get_module_info/1,2`) is `.builtin` in the full-form translation of the lowered program
+(`erlang:get_module_info/1,2`, `erlang:display/1`) is `.builtin` in the full-form translation of the lowered program
 linked against the runtime's builtins (`linkExternal`). From the certified run:
 
 * `noShadow_of_compileSpec`: the lowered program exports no shadowed row. The lifter installs
   `visible_exports` (`lift_program_tables`, `visible_exports_filter`); a certified build does not
   optimize (`OptimizeStep`: the optimized program is the lifted one) and `lower_rt` keeps the
   program's tables (`loweredProgram` replaces the functions only).
-* `shadowed_getModuleInfo`: `erlang:get_module_info/1,2` resolve BIF first.
+* `shadowed_getModuleInfo` / `LiftDisplayBif.display1_resolves`: `erlang:get_module_info/1,2` and
+  `erlang:display/1` resolve BIF first.
 * `hexp_of_compileSpec`: with the atom tables aligned (P2's `atomsEq_of_compileSpec`, the
   orchestration's fail-closed `CompileSpec.atoms` and `lower_rt` keeping the table) and the
   runtime's BIF table (`OtpBifTable`, TCB row `R-RT-BIFTABLE`), `programExt_exports_builtin_of_shadowed`.
@@ -18,6 +19,7 @@ import BeamcProofs.Top.MachSimNarrow
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif
+import BeamcProofs.Sim.BeamToSsa.LiftDisplayBif
 
 open Aeneas Aeneas.Std
 
@@ -82,6 +84,17 @@ private theorem deref_gmi :
   rw [Slice.from_val]
   exact l1.symm
 
+private theorem deref_display :
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "display" = .ok (toStr "display") := by
+  have l1 : (toStr "display").val = beamc_core.utf8Bytes "display" := by
+    first | rfl | decide +kernel
+  unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
+  rw [dif_pos (by rw [← l1]; exact (toStr "display").property)]
+  congr 1
+  apply Slice.ext
+  rw [Slice.from_val]
+  exact l1.symm
+
 /-- **`erlang:get_module_info/1,2` are shadowed**: they resolve BIF first. -/
 theorem shadowed_getModuleInfo {names : Slice String} {r : Row}
     (hm : names.val[r.1.val]? = some "erlang") (hf : names.val[r.2.1.val]? = some "get_module_info")
@@ -102,6 +115,37 @@ private theorem getElem?_of_getD {xs : List String} {n : Nat} {s : String}
   cases e : xs[n]? with
   | none => rw [e] at h; exact absurd h.symm ne
   | some t => rw [e] at h; rw [← h]; rfl
+
+/-- One F0 builtin `erlang:s/n` (`s` not `apply`, resolving BIF first as `ua`) is `.builtin` in
+the lowered program's full-form translation: the program does not export it (`noShadow`) and the
+runtime's BIF table registers it (`table`). -/
+private theorem builtin_of_resolves {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
+    (compiled : CompileSpec mode raw target witness extra st) (cert : certified mode = true)
+    {link : Frontend.Linkage} {code : FullSsa.Program}
+    (built : BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) =
+      some code)
+    (table : OtpBifTableN link (alloc.vec.Vec.deref (lowOf st).atom_table).val)
+    {m f n : Nat} {s : String} {ds : Str} {ua : U32}
+    (nm : (alloc.vec.Vec.deref (lowOf st).atom_table).val[m]? = some "erlang")
+    (nf : (alloc.vec.Vec.deref (lowOf st).atom_table).val[f]? = some s)
+    (hs : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s = .ok ds) (hua : ua.val = n)
+    (hres : BeamcCore.Lift.ssa.bifs.resolves_to_bif (toStr "erlang") ds ua = .ok true)
+    (notApply : s ≠ "apply") :
+    code.exports m f n = .builtin := by
+  have hnone := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.exportId_none_of_shadowed (m := m)
+    (n := f) (a := n) (noShadow_of_compileSpec compiled cert) (fun q h1 h2 h3 => by
+      have e : q.2.2.1 = ua := UScalar.eq_of_val_eq (by rw [h3, hua])
+      refine ⟨_, _, _, _, ?_, ?_, deref_erlang, hs, ?_⟩
+      · rw [h1]; exact nm
+      · rw [h2]; exact nf
+      · rw [e]; exact hres)
+  rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone]
+  apply linkExternal_builtin
+  refine table m f n ⟨_, _, ua, ⟨_, _, hua, nm, nf, deref_erlang, hs⟩, hres⟩ ?_
+  rintro ⟨-, ha, -⟩
+  rw [nf] at ha
+  exact notApply (Option.some.inj ha)
 
 /-- **`hexp` for a certified run**: the F0 builtins are `.builtin` in the lowered program's
 full-form translation linked against the runtime (`linkExternal`). `atomsEq` is P2's
@@ -126,31 +170,21 @@ theorem hexp_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target
   unfold F0Builtin at hb'
   rw [inst.atomName, inst.atomName] at hb'
   simp only [f0Builtins, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hb'
-  have parts : st.mach.atom_table.val.getD m "" = "erlang" ∧
-      st.mach.atom_table.val.getD f "" = "get_module_info" ∧ (n = 1 ∨ n = 2) := by
-    rcases hb' with ⟨a, b, c⟩ | ⟨a, b, c⟩
-    · exact ⟨a, b, .inl c⟩
-    · exact ⟨a, b, .inr c⟩
-  obtain ⟨hm, hf, hn⟩ := parts
-  have hm' := getElem?_of_getD hm (by decide)
-  have hf' := getElem?_of_getD hf (by decide)
-  have nm : (alloc.vec.Vec.deref (lowOf st).atom_table).val[m]? = some "erlang" := by
-    rw [names]; exact hm'
-  have nf : (alloc.vec.Vec.deref (lowOf st).atom_table).val[f]? = some "get_module_info" := by
-    rw [names]; exact hf'
-  have hnone := BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.exportId_none_of_shadowed (m := m)
-    (n := f) (a := n) (noShadow_of_compileSpec compiled cert) (fun q h1 h2 h3 =>
-      shadowed_getModuleInfo (by rw [h1]; exact nm) (by rw [h2]; exact nf) (by rw [h3]; exact hn))
-  rw [BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programExt_exports_of_none built hnone]
-  apply linkExternal_builtin
-  refine table m f n ?_ ?_
-  · rcases hn with rfl | rfl
-    · exact ⟨_, _, 1#u32, ⟨_, _, rfl, nm, nf, deref_erlang, deref_gmi⟩,
-        BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif.get_module_info1_resolves⟩
-    · exact ⟨_, _, 2#u32, ⟨_, _, rfl, nm, nf, deref_erlang, deref_gmi⟩,
-        BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif.get_module_info2_resolves⟩
-  · rintro ⟨-, ha, -⟩
-    rw [nf] at ha
-    exact absurd (Option.some.inj ha) (by decide)
+  have at_ : ∀ {s : String}, st.mach.atom_table.val.getD m "" = "erlang" →
+      st.mach.atom_table.val.getD f "" = s → s ≠ "" →
+      (alloc.vec.Vec.deref (lowOf st).atom_table).val[m]? = some "erlang" ∧
+        (alloc.vec.Vec.deref (lowOf st).atom_table).val[f]? = some s := by
+    intro s hm hf ne
+    rw [names]; exact ⟨getElem?_of_getD hm (by decide), getElem?_of_getD hf ne⟩
+  rcases hb' with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩
+  · obtain ⟨nm, nf⟩ := at_ hm hf (by decide)
+    exact builtin_of_resolves compiled cert built table nm nf deref_gmi (ua := 1#u32) rfl
+      BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif.get_module_info1_resolves (by decide)
+  · obtain ⟨nm, nf⟩ := at_ hm hf (by decide)
+    exact builtin_of_resolves compiled cert built table nm nf deref_gmi (ua := 2#u32) rfl
+      BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif.get_module_info2_resolves (by decide)
+  · obtain ⟨nm, nf⟩ := at_ hm hf (by decide)
+    exact builtin_of_resolves compiled cert built table nm nf deref_display (ua := 1#u32) rfl
+      BeamcProofs.Sim.BeamToSsa.LiftDisplayBif.display1_resolves (by decide)
 
 end BeamcProofs.Top.General
