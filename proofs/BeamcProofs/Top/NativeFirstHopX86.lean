@@ -244,6 +244,6 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
       (x86RunningPlan quiet pcOf D P F hthunk noExit (x86Restart D) leaSym)
       quiet land (fun hi => landOk hi.2) pcOf noSite F.trapNoSite).live related guarded with h | ⟨k, pre, m', path, stuck⟩
   · exact h
-  · exact absurd stuck (noFault k pre m' path)
+  · exact absurd stuck.1 (noFault k pre m' path)
 
 end BeamcProofs.Top

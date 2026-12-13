@@ -297,12 +297,19 @@ def X86Block (t : EventState X86St W) (ms : State W) (owed : Trace) : Prop :=
       ∃ hi y, X86PlainZone code relocs costs t.cpu.pc hi ∧
         RunWithin (x86LTS code) X86St.pc t.cpu.pc hi t.cpu y ∧ IsaMachEvRelX86 mabi prog ms y))
 
+/-- The exits where the middle state silently reaches a `fault`: the middle state is a `fault`
+and the native state, not a reduction site, stands at an instruction decoded wholly inside `code` (the `ud2` after a
+`Trap`), so a longer buffer `code ++ pad` runs the same there (Front B's pad transfer). -/
+def X86Stuck (u : EventState X86St W) (ms : State W) : Prop :=
+  ms.outcome = .fault ∧ costs u.cpu.pc = none ∧
+    ∃ bs i, X86BytesAt code u.cpu.pc bs ∧ decodeX86 (bs.map (·.bv)) = some i
+
 /-- The exit of a block of the first hop; its fail-stops are the model's (`failStopAt`). -/
 abbrev X86Exit (ms : State W) (u : EventState X86St W) : Prop :=
   BlockExit (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
     (fun u => abi.failStopAt u.cpu)
     (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-    (fun ms => ms.outcome = .fault) (X86Block code relocs costs mabi prog ret dep start) ms [] u
+    (X86Stuck code costs) (X86Block code relocs costs mabi prog ret dep start) ms [] u
 
 variable {code relocs abi runtime reds costs mabi prog tbl ret dep start}
 
@@ -360,7 +367,8 @@ theorem fault_exit (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
   obtain ⟨cpu, world⟩ := t
   simp only at ud2
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet cpu ud2.lt_length
-  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, .inr ⟨0, [], ms, .nil ms, faulted⟩⟩
+  refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_,
+    .inr ⟨0, [], ms, .nil ms, faulted, trapNoSite _ ud2, [15#u8, 11#u8], ud2Inst, ud2, ud2_decode⟩⟩
   · exfalso
     have stepped : EventEdge (x86LTSR code relocs) abi runtime reds costs ⟨cpu, world⟩ out v :=
       stepped
@@ -749,7 +757,7 @@ def x86Cover (inv : State W → Prop)
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none) :
     BlockCover (X86Edge code relocs abi runtime reds costs) (EventFinal abi)
       (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.x86 mabi prog tbl runtime) (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.x86 mabi prog tbl))
-      (fun ms => ms.outcome = .fault) (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) where
+      (X86Stuck code costs) (fun ms => GuardL Arch.x86 mabi prog tbl ms ∧ C ms) where
   Block t ms owed := X86Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
     rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rax, mem, ctx⟩ | ⟨faulted, ud2⟩ |

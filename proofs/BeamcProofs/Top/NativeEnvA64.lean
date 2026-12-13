@@ -90,7 +90,7 @@ theorem envOp_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s =
   rcases quiet_of_runWithinA64 quiet pcOf zone run with rfl | ⟨n, u, qrun, here, last⟩
   · exact absurd (matched.1.symm.trans rel.match_.1) moves
   · have ex := exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
+      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block

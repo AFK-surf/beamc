@@ -210,13 +210,13 @@ theorem xentry_exitA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc s 
   rcases hlane with rfl | ⟨k, u, qrun, qu, last⟩
   · refine ⟨0, ⟨x, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
+      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       (.zero _) qp₀ step₀ (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
   · refine ⟨k + 1, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
+      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       (.succ qp₀ step₀ qrun) qu last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block

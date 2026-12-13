@@ -104,7 +104,7 @@ theorem frameEnterGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, red
   · subst h; omega
   · refine ⟨n, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
+      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block
@@ -189,7 +189,7 @@ theorem frameExitGen_planA64 (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds
   · subst h; omega
   · refine ⟨n, ⟨u, world⟩, ?_⟩
     exact exit_of_quiet (runtime := runtime)
-      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun ms => ms.outcome = .fault)
+      (halt := fun u => abi.failStopAt u.cpu) (stuck := fun _ ms => ms.outcome = .fault)
       (midEnds := BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
       (Block := A64Block code relocs costs mabi prog ret dep start)
       qrun here last (k := 1) (by omega) (RelSeg.cons edge (.nil _)) rfl world block

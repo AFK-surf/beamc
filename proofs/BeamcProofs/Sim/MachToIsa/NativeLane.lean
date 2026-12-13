@@ -77,7 +77,7 @@ open BeamcProofs.Top (BlockExit RelSeg) in
 quiet point `u` to `x'`, matched by `k ≥ 1` middle steps from `m` to `m'` with nothing owed, and
 `x'` a block start of `m'`: the run is the lane, `u` the exit. -/
 theorem exit_of_quiet {M : Type} {midEdge : M → Trace → M → Prop}
-    {midEnds : M → Trace → Final → Prop} {halt : EventState I.St World → Prop} {stuck : M → Prop}
+    {midEnds : M → Trace → Final → Prop} {halt : EventState I.St World → Prop} {stuck : EventState I.St World → M → Prop}
     {Block : EventState I.St World → M → Trace → Prop}
     {n k : Nat} {x u x' : I.St} {m m' : M} {trace : Trace} (run : QuietN I abi reds costs n x u)
     (here : QuietPoint I abi reds costs u) (last : I.step u none x')

@@ -247,7 +247,7 @@ abbrev A64Exit (ms : State W) (u : EventState A64St W) : Prop :=
     (fun u => abi.failStopAt u.cpu)
     (MachEvStep Arch.a64 mabi prog tbl runtime)
     (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-    (fun ms => ms.outcome = .fault) (A64Block code relocs costs mabi prog ret dep start) ms [] u
+    (fun _ ms => ms.outcome = .fault) (A64Block code relocs costs mabi prog ret dep start) ms [] u
 
 variable {code relocs abi runtime reds costs mabi prog tbl ret dep start}
 
@@ -406,7 +406,7 @@ def a64Cover (inv : State W → Prop)
     BlockCover (A64Edge code relocs abi runtime reds costs) (EventFinal abi)
       (fun u => abi.failStopAt u.cpu) (MachEvStep Arch.a64 mabi prog tbl runtime)
       (BeamcProofs.Top.EndsUpTo (MachEv.Ends Arch.a64 mabi prog tbl))
-      (fun ms => ms.outcome = .fault) (Guard Arch.a64 mabi prog tbl) where
+      (fun _ ms => ms.outcome = .fault) (Guard Arch.a64 mabi prog tbl) where
   Block t ms owed := A64Block code relocs costs mabi prog ret dep start t ms owed ∧ inv ms
   plan := by
     rintro t ms owed ⟨⟨rfl, runs | ⟨w, returned, pending, atRet, rx, mem, ctx⟩ | ⟨faulted, brk⟩ |

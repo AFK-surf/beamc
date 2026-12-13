@@ -17,7 +17,7 @@ open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 
 variable {T M : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
   {halt : T → Prop}
-  {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop} {stuck : M → Prop}
+  {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop} {stuck : T → M → Prop}
 
 /-- `n` forced quiet steps from `s` to `t`: no lane state but the last ends, every edge leaving
 it is quiet and keeps to the lane, and some edge does leave it (the lane makes progress). -/
@@ -35,18 +35,18 @@ silently reaches a `stuck` one (for `MachEv`: a `fault`, after `Trap`), which th
 excludes by the antecedent of the first hop's local progress, not by the native side. -/
 structure BlockExit (edge : T → Trace → T → Prop) (ends : T → Trace → Final → Prop)
     (halt : T → Prop) (midEdge : M → Trace → M → Prop) (midEnds : M → Trace → Final → Prop)
-    (stuck : M → Prop) (Block : T → M → Trace → Prop) (m : M) (owed : Trace) (u : T) : Prop where
+    (stuck : T → M → Prop) (Block : T → M → Trace → Prop) (m : M) (owed : Trace) (u : T) : Prop where
   step : ∀ {out v}, edge u out v → ∃ k trace m' owed', 0 < k ∧ RelSeg midEdge m k trace m' ∧
     Block v m' owed' ∧ eraseRuntimeEvents (owed ++ out) = eraseRuntimeEvents (trace ++ owed')
   finish : ∀ {out final}, ends u out final → ∃ k before m' last, RelSeg midEdge m k before m' ∧
     midEnds m' last final ∧ eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ out)
   live : ((∃ out v, edge u out v) ∨ (∃ out final, ends u out final) ∨ halt u) ∨
-    ∃ k pre m', RelSeg midEdge m k pre m' ∧ stuck m'
+    ∃ k pre m', RelSeg midEdge m k pre m' ∧ stuck u m'
 
 /-- The blocks cover the native code of the guarded middle states. -/
 structure BlockCover (edge : T → Trace → T → Prop) (ends : T → Trace → Final → Prop)
     (halt : T → Prop) (midEdge : M → Trace → M → Prop) (midEnds : M → Trace → Final → Prop)
-    (stuck : M → Prop) (guard : M → Prop) where
+    (stuck : T → M → Prop) (guard : M → Prop) where
   Block : T → M → Trace → Prop
   plan : ∀ {t m owed}, Block t m owed → guard m →
     ∃ n u, Lane edge ends n t u ∧ BlockExit edge ends halt midEdge midEnds stuck Block m owed u
@@ -185,7 +185,7 @@ steps (the lane's progress); at the exit, the exit is live. -/
 theorem live {t : T} {m : M} {owed : Trace} (related : cover.sim.related t m owed)
     (guarded : guard m) :
     ((∃ out v, edge t out v) ∨ (∃ out final, ends t out final) ∨ halt t) ∨
-      ∃ k pre m', RelSeg midEdge m k pre m' ∧ stuck m' := by
+      ∃ k pre m', RelSeg midEdge m k pre m' ∧ stuck t m' := by
   obtain ⟨t0, _, onLane⟩ : cover.Related t m owed := related
   obtain ⟨n, u, lane, exit⟩ := onLane guarded
   cases lane with
