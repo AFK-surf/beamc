@@ -1305,6 +1305,7 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
                         MachOp::MovRI { dst: 16, imm: 0 },
                         MachOp::MovRR { dst: 0, src: 50 },
                         MachOp::PrimDesc { dst: 16, local: 0 },
+                        MachOp::LeaSym { dst: 16, sym: crate::mach::SymRef::XRet },
                         MachOp::SetCC { cond: Cond::Unord, dst: 0 },
                         MachOp::LoadIdx { dst: 0, base: 1, index: 4, size: 8 },
                         MachOp::FloatBin { op: FloatBin::Sub, dst: 33, lhs: 34, rhs: 33 },
@@ -1332,6 +1333,10 @@ fn csr_mask_and_register_class_mutants_are_rejected() {
                         MachOp::FloatBin { op: FloatBin::Add, dst: 32, lhs: 33, rhs: 64 },
                         MachOp::FloatCmp { a: 0, b: 33 },
                         MachOp::IntToFloat { dst: 32, src: 33 },
+                        MachOp::PrimDesc { dst: 40, local: 0 },
+                        MachOp::PrimDesc { dst: 16, local: 0 },
+                        MachOp::LeaSym { dst: 40, sym: crate::mach::SymRef::XRet },
+                        MachOp::LeaSym { dst: 17, sym: crate::mach::SymRef::XRet },
                     ] {
                         let mut m = mf.clone();
                         m.ops.push(op.clone());
