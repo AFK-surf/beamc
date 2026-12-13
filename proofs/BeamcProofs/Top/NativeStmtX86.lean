@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativeAheadInstX86
 import BeamcProofs.Top.NativeSitePlainX86
 import BeamcProofs.Top.NativePlainInstX86
 import BeamcProofs.Top.NativeLeaSymXZoneX86
@@ -54,17 +55,12 @@ structure X86Owed (World : Type) (obj : Image)
       (Sim.VerifyLocalX86.funcSiteCallee op).val < (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs.length →
       ∀ q < 4, Sim.VerifyLocalX86.NoRelocAt out.relocs.val
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k + 1 + q)
-  ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
-      Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
-        (linkExternal model.link) = some lowered →
-      call.entry lowered = some point →
-      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
-        process s0 →
-      X86Ahead Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
-        model.runtime s0
+  -- named, program-independent: the runtime's BIF table and atom names (L1's `LoadsImage.bifTable`,
+  -- `LoadsImage.loads`, #1464) and ERASED-STRIP (P2); `ahead` is P1's `ahead_instX86` (#1404 / #1445 /
+  -- #1449 / #1453)
+  loads : model.link.names = obj.atoms
+  bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names
+  erased : Sim.F0.ExitStacktraceErased Sim.F0.AbiWitness.abiReal
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv` from a certified run**, given `X86Owed` at the
 encoding its `finish_checked` validated. -/
@@ -206,6 +202,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
-    noSite paramsFit (fun e => e.limitLo) o.ahead
+    noSite paramsFit (fun e => e.limitLo)
+    (ahead_instX86 cs hv agrees hatoms o.loads o.bifTable o.erased)
 
 end BeamcProofs.Top.General
