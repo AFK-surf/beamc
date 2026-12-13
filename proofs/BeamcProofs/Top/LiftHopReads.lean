@@ -32,7 +32,7 @@ namespace LiftHopGeneric
 
 /-- The final state of an in-block dispatch keeps prefixes of the installed function's value types
 and of the emitted literal nodes: its successor cursor is live (`emitsIn_successor`). -/
-theorem dispatch_kept {core : ssa.SsaProgram} {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+theorem dispatch_kept {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     {block index skip : Usize} {state after : FnLift} {current : U32} {stop : Usize}
     (emission : lifted.emitsIn block index state) (active : state.cur = some current)
     (stopAt : state.bend.val[block.val]? = some stop) (within : index < stop)
@@ -48,7 +48,7 @@ theorem argInRange_of_registerBelow {state : FnLift} {arg : beam.BeamArg}
   cases arg <;> first | exact below | trivial
 
 /-- `read_prefix`'s program-level inputs at one placed dispatch (`after` its final state). -/
-structure PlacedReads {core : ssa.SsaProgram} {s t : Frame} (site : LiftMixed.FramePlacement core s t)
+structure PlacedReads {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : LiftMixed.FramePlacement core s t)
     (after : FnLift) : Prop where
   linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted
   litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32
@@ -71,7 +71,7 @@ def PlacementImmediates : Prop :=
 /-- **`placement_reads`.** At a placed in-block dispatch, `read_prefix`'s program-level inputs hold,
 given `READ-IMM-LINK` (`PlacementImmediates`) and `READ-REG-RANGE` (G3b `RegistersBelow`). -/
 theorem placement_reads (immediates : PlacementImmediates) (registers : RegistersBelow)
-    {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} {real : RealLift core}
+    {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) {s t : State World}
     (site : LiftMixed.FramePlacement core s.frame t.frame)

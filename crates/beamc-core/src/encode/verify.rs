@@ -2493,17 +2493,6 @@ fn check_xret(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::enco
 }
 
 /// Index of the next symbol named `name` at or after `from` (`symbols.len()` if none).
-/// The offset of the export table (the first `beamc_export_table` symbol), `None` without one:
-/// where `compile_program_with` links the reflection table (`link_reflection`).
-pub fn export_table_offset(out: &CompiledProgram) -> Option<usize> {
-    let i = next_symbol(out, 0, crate::abi::SYM_EXPORT_TABLE);
-    if i < out.symbols.len() {
-        Some(out.symbols[i].offset as usize)
-    } else {
-        None
-    }
-}
-
 fn next_symbol(out: &CompiledProgram, from: usize, name: &str) -> usize {
     let mut si = from;
     while si < out.symbols.len() && out.symbols[si].name != name {

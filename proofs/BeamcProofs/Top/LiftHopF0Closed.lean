@@ -48,9 +48,6 @@ structure ClosedInputsF0 : Prop where
   uniqueIds : UniqueIds
   /-- G3b `LayoutWide` (Front C). -/
   wide : LayoutWide
-  /-- `MOVE-DST-PLAIN` (E1; on F0 it follows from `F0Instr`'s move conjunct once the statement
-  takes `F0Only real`). -/
-  dstPlain : LiftF0Sites.MoveDstPlain
   /-- `IMPORT-RESOLVES-F0` (Front C; narrow: the builtin / undefined branch). -/
   importResolves : LiftF0Sites.ImportResolvesF0
   /-- Constant moves (F-A READ-KEPT / READ-WIDTH / READ-BIND-ALLOC, C2 `ConstInputs.atoms`). -/
@@ -87,6 +84,13 @@ theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core
 /-- `LABELS-UNIQUE-F0` from E1's `check_labels_label_of_unique`. -/
 theorem labelsUniqueF0 : LabelsUniqueF0 :=
   fun _ _ h _ _ _ hi hj => Frontend.check_labels_label_of_unique h hi hj
+
+/-- `MOVE-DST-PLAIN` on F0 from E1's `F0Instr` move clause (`F0Instr.moveDst`) and `F0Placed`. -/
+theorem moveDstPlain_of_placed (placed : F0Placed) : LiftF0Sites.MoveDstPlain := by
+  intro World runtime core _ real lifted folded s t ins a b setting allowed site found opcode args r isY ty eq
+  obtain ⟨x, hx⟩ := (placed runtime core real lifted folded s t ins setting allowed site found).moveDst
+    (UScalar.eq_of_val_eq (by simpa using opcode)) a b args
+  rw [hx] at eq; cases eq
 
 /-- G7 closure-tail folding from #1253's `folded_resumableHop`. -/
 theorem foldedHopAll : FoldedHopAll :=
@@ -138,7 +142,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
       inBlock := closed.inBlock
       below := closed.below
       noY := f0NoY_of f0_plain
-      dstPlain := closed.dstPlain
+      dstPlain := moveDstPlain_of_placed f0Placed
       uniqueIds := closed.uniqueIds
       fits := placementFits
       wide := closed.wide

@@ -4,7 +4,6 @@ module
 public import BeamcCore.Beam.Funs
 public import BeamcCore.Mach.Funs
 public import BeamcCore.Opt.Stages
-public import BeamcCore.Verify.Funs
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false
@@ -31,16 +30,12 @@ structure RawModules (Self : Type _) where
 
 /-- Trait declaration: [beamc_core::PipelineEnds]
     Source: 'crates/beamc-core/src/lib.rs' -/
-structure PipelineEnds (Self : Type _) where
+structure PipelineEnds (Self : Type _) (O : Type _) where
   record : Self → beamc_core.beam.BeamModule → alloc.vec.Vec Std.U8 → alloc.vec.Vec
     Std.U8 → Slice Std.U8 → Result Self
   extra_external : Self → BeamcCore.Mach.lower_rt.LowProgram → Result (alloc.vec.Vec
     BeamcCore.Opt.ssa.FuncId)
-  encode : Self → BeamcCore.Mach.mach.PhysMachProgram → BeamcCore.Opt.Target → Result
-    ((core.result.Result (BeamcCore.Verify.encode.CompiledProgram × BeamcCore.Verify.encode.EncodeWitness)
-    BeamcCore.Opt.CompileError) × Self)
-  reflection : Self → BeamcCore.Verify.encode.CompiledProgram → Result ((core.result.Result
-    ((alloc.vec.Vec String) × (alloc.vec.Vec Std.U8) × Bool) BeamcCore.Opt.CompileError) ×
-    Self)
+  finish : Self → BeamcCore.Mach.mach.PhysMachProgram → BeamcCore.Opt.Target → Result
+    ((core.result.Result O BeamcCore.Opt.CompileError) × Self)
 
 end BeamcCore.Orch
