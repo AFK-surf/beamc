@@ -29173,6 +29173,22 @@ def ssa.program.module_exports
   ssa.program.module_exports_loop m mod_atom atom_map label_func exports
     0#usize
 
+/-- [beamc_core::ssa::program::check_function_count]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.check_function_count
+  (m : beam.BeamModule) (count : Std.Usize) :
+  Result (core.result.Result Unit CompileError)
+  := do
+  let i ← lift (UScalar.cast .Usize ssa.program.NONE)
+  if count >= i
+  then
+    let s ← alloc.string.String.Insts.CoreOpsDerefDerefStr.deref m.name
+    let i1 ← lift (UScalar.cast .U64 count)
+    let ce ←
+      ssa.program.lerr_at (toStr "too many functions for u32 ids") s i1
+    ok (core.result.Result.Err ce)
+  else ok (core.result.Result.Ok ())
+
 /-- [beamc_core::ssa::program::check_function_end]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.check_function_end
@@ -29214,38 +29230,48 @@ def ssa.program.register_function
     match cf1 with
     | core.ops.control_flow.ControlFlow.Continue _ =>
       let i := alloc.vec.Vec.len tab.funcs
-      let fid ← lift (UScalar.cast .U32 i)
-      let i1 ← info_idx + 1#usize
-      let bi ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          beam.BeamInstr) m.code i1
-      let ba ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          beam.BeamArg) bi.args 0#usize
-      let entry_label ← ssa.program.label_num ba
-      let i2 ← lift (UScalar.cast .Usize entry_label)
-      let (_, index_mut_back) ← Slice.index_mut_usize label_func i2
-      let i3 ← lift (UScalar.cast .Usize fun_local)
-      let fun_atom ← Slice.index_usize atom_map i3
-      let i4 ← lift (UScalar.cast .U32 mi)
-      let v ←
-        alloc.vec.Vec.push tab.funcs
-          ({ module := i4, start, info_idx, «end», fun_atom, arity } :
-          ssa.program.FuncInfo)
-      let r2 ← ssa.program.pack_mfa mod_atom fun_atom arity
+      let r2 ← ssa.program.check_function_count m i
       let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
       match cf2 with
-      | core.ops.control_flow.ControlFlow.Continue val1 =>
-        let v1 ← alloc.vec.Vec.push tab.fun_keys (val1, fid)
-        let label_func1 := index_mut_back fid
-        ok (core.result.Result.Ok (), label_func1,
-          { tab with funcs := v, fun_keys := v1 })
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let i1 := alloc.vec.Vec.len tab.funcs
+        let fid ← lift (UScalar.cast .U32 i1)
+        let i2 ← info_idx + 1#usize
+        let bi ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamInstr) m.code i2
+        let ba ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.BeamArg) bi.args 0#usize
+        let entry_label ← ssa.program.label_num ba
+        let i3 ← lift (UScalar.cast .Usize entry_label)
+        let (_, index_mut_back) ← Slice.index_mut_usize label_func i3
+        let i4 ← lift (UScalar.cast .Usize fun_local)
+        let fun_atom ← Slice.index_usize atom_map i4
+        let i5 ← lift (UScalar.cast .U32 mi)
+        let v ←
+          alloc.vec.Vec.push tab.funcs
+            ({ module := i5, start, info_idx, «end», fun_atom, arity } :
+            ssa.program.FuncInfo)
+        let r3 ← ssa.program.pack_mfa mod_atom fun_atom arity
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let v1 ← alloc.vec.Vec.push tab.fun_keys (val1, fid)
+          let label_func1 := index_mut_back fid
+          ok (core.result.Result.Ok (), label_func1,
+            { tab with funcs := v, fun_keys := v1 })
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r4 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+          let label_func1 := index_mut_back fid
+          ok (r4, label_func1, { tab with funcs := v })
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r3 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
             Unit (core.convert.FromSame CompileError) residual
-        let label_func1 := index_mut_back fid
-        ok (r3, label_func1, { tab with funcs := v })
+        ok (r3, label_func, tab)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r2 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual

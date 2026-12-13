@@ -84,7 +84,7 @@ theorem placement_reads (immediates : PlacementImmediates) (registers : Register
     linked := immediates runtime core real lifted folded s t setting site
     litsFit := site.lifted.fits.2
     inRange := fun ins arg at_ member =>
-      argInRange_of_registerBelow (registers runtime core real lifted folded s t ins setting site at_ arg member)
+      argInRange_of_registerBelow (registers runtime core real lifted folded s t ins setting site stop stopAt within at_ arg member)
     lits
     types := LiftMixed.types_kept_of_prefix types
     valuesFit := site.lifted.values_fit types }

@@ -101,8 +101,10 @@ def RegisterBelow (lay : BeamcCore.Lift.ssa.lift.Layout) : beamc_core.beam.BeamA
   | .TypedReg r isY _ => if isY then r.val < lay.ny.val else r.val < lay.nx.val
   | _ => True
 
-/-- **`FramePlacement.registersBelow` (F-A `read_prefix`).** Every top-level register operand of the
-placement's instruction is inside the layout, so `rid` of an X operand never reaches the Y area. -/
+/-- **`FramePlacement.registersBelow` (F-A `read_prefix`).** Every top-level register operand of an
+instruction strictly inside the placement's block (the cursor before the block's end, as in
+`PlacementInside`) is inside the layout, so `rid` of an X operand never reaches the Y area. At the
+block's end the cursor can be `fi.end`, past the range `compute_layout` scans. -/
 def RegistersBelow : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core)
@@ -110,6 +112,7 @@ def RegistersBelow : Prop :=
     (ins : beamc_core.beam.BeamInstr),
     Setting runtime core real lifted folded →
     (site : LiftMixed.FramePlacement core s.frame t.frame) →
+    ∀ stop, site.state.bend.val[site.block.val]? = some stop → site.bytecode < stop →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
     ∀ arg ∈ ins.args.val, RegisterBelow site.state.lay arg
 

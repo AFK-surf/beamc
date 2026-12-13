@@ -218,8 +218,31 @@ theorem lift_finish_tables {plan : Plan} {functions : Functions} {locals : alloc
     rw [funcs]
     exact (LiftAssembly.stitch_lifted_functions_spec stitched).1
 
+/-- `check_function_count` accepts only counts below the `NONE` sentinel, so the new
+function's id `count as u32` neither wraps nor reads as "no function". -/
+theorem check_function_count_ok {m : beam.BeamModule} {count : Usize}
+    (run : BeamcCore.Lift.ssa.program.check_function_count m count = ok (.Ok ())) :
+    count.val < 2 ^ 32 - 1 := by
+  have noneVal : (UScalar.cast .Usize BeamcCore.Lift.ssa.program.NONE).val = 2 ^ 32 - 1 := by
+    rw [UScalar.cast_val_eq]
+    have m : BeamcCore.Lift.ssa.program.NONE.val = 2 ^ 32 - 1 := by
+      (simp [BeamcCore.Lift.ssa.program.NONE, core.num.U32.MAX]) <;>
+        first | rfl | decide | simp [U32.rMax, U32.numBits]
+    rw [m]
+    cases System.Platform.numBits_eq <;> simp [UScalarTy.numBits, *]
+  unfold BeamcCore.Lift.ssa.program.check_function_count at run
+  simp only [lift, bind_ok] at run
+  split at run
+  · obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases Result.ok_injective run
+  · rename_i below
+    have : ¬ count.val ≥ (UScalar.cast .Usize BeamcCore.Lift.ssa.program.NONE).val := by scalar_tac
+    omega
+
 /-- When the real module builder registers a function, it appends exactly
-the scanned range and the name and arity read from its function header. -/
+the scanned range and the name and arity read from its function header, to a table of fewer than
+`2^32 - 1` rows. -/
 theorem registered_function_row {m : beam.BeamModule} {moduleIndex start header stop : Usize}
     {modAtom : U32} {atoms labels updatedLabels : Slice U32}
     {tables updated : BeamcCore.Lift.ssa.program.Tables}
@@ -230,7 +253,7 @@ theorem registered_function_row {m : beam.BeamModule} {moduleIndex start header 
       info.module = UScalar.cast .U32 moduleIndex ∧
       info.start = start ∧ info.info_idx = header ∧ info.«end» = stop ∧
       BeamcCore.Lift.ssa.program.func_info_operands m header = ok (.Ok (localName, info.arity)) ∧
-      atoms.val[localName.val]? = some info.fun_atom := by
+      atoms.val[localName.val]? = some info.fun_atom ∧ tables.funcs.val.length < 2 ^ 32 - 1 := by
   unfold BeamcCore.Lift.ssa.program.register_function at run
   simp only [lift, bind_ok] at run
   obtain ⟨operands, readOperands, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -246,6 +269,11 @@ theorem registered_function_row {m : beam.BeamModule} {moduleIndex start header 
     | Err _ =>
       simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
     | Ok _ =>
+      simp only [bind_ok] at run
+      obtain ⟨counted, countRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases counted
+      case Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
       simp only [bind_ok] at run
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -265,8 +293,9 @@ theorem registered_function_row {m : beam.BeamModule} {moduleIndex start header 
         obtain ⟨_, rfl⟩ := run
         obtain ⟨inside, atName⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ readAtom
         refine ⟨⟨UScalar.cast .U32 moduleIndex, start, header, stop, funAtom, arity⟩,
-          headerName, push_ok _ _ _ pushed, rfl, rfl, rfl, rfl, readOperands, ?_⟩
-        rw [← BeamcProofs.Ssa.cast_usize headerName, List.getElem?_eq_getElem inside, atName]
+          headerName, push_ok _ _ _ pushed, rfl, rfl, rfl, rfl, readOperands, ?_, ?_⟩
+        · rw [← BeamcProofs.Ssa.cast_usize headerName, List.getElem?_eq_getElem inside, atName]
+        · simpa using check_function_count_ok countRun
 
 /-- A direct import can only come from the prepared export lookup, after
 the BIF-first (`resolves_to_bif`), closed-world override, and deferred on-load tests. -/
@@ -673,6 +702,25 @@ theorem sequential_parallel_of_literal_relocation
   cases seq
   cases parallel
   simp_all
+
+/-- Row `i` of a successful function loop is lifted as `FuncId(i as u32)`, so below `2^32` its
+id is its index. -/
+theorem lift_program_function_ids {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {literals pool : Literals} {functions : Functions}
+    (run : lift_program_functions prog ctx literals = ok (.Ok functions, pool)) :
+    ∀ (i : Nat) (f : ssa.SsaFunction), functions.val[i]? = some f → i < 2 ^ 32 → f.id.val = i := by
+  intro i f row small
+  let index : Usize := ⟨BitVec.ofNat _ i⟩
+  have indexVal : index.val = i := by
+    show (BitVec.ofNat _ i).toNat = i
+    rw [BitVec.toNat_ofNat]
+    apply Nat.mod_eq_of_lt
+    cases System.Platform.numBits_eq <;> simp [UScalarTy.numBits, *] <;> omega
+  obtain ⟨_, _, lifted, _⟩ := (lift_program_functions_rows run).2 index f (by rwa [indexVal])
+  obtain ⟨_, _, _, _, _, _, sameId, _⟩ := LiftFunction.lift_function_metadata lifted
+  rw [sameId, UScalar.cast_val_eq, indexVal]
+  simp [UScalarTy.numBits]
+  omega
 
 /-- A selected FullSSA callee comes from a verified execution of the
 production lifter. Its function row is installed by the sequential entry

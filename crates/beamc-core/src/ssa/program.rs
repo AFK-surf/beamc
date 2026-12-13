@@ -750,6 +750,7 @@ fn register_function(
 ) -> Result<(), CompileError> {
     let (fun_local, arity) = func_info_operands(m, info_idx)?;
     check_function_end(m, end)?;
+    check_function_count(m, tab.funcs.len())?;
     let fid = tab.funcs.len() as u32;
     let entry_label = label_num(&m.code[info_idx + 1].args[0]);
     label_func[entry_label as usize] = fid;
@@ -1507,6 +1508,15 @@ fn check_function_end(m: &BeamModule, end: usize) -> Result<(), CompileError> {
             &m.name,
             end as u64,
         ));
+    }
+    Ok(())
+}
+
+/// The new function's id `count as u32` must not wrap and must differ from the `NONE`
+/// sentinel `label_func` uses for "no function": at most `u32::MAX` functions, ids below `NONE`.
+fn check_function_count(m: &BeamModule, count: usize) -> Result<(), CompileError> {
+    if count >= NONE as usize {
+        return Err(lerr_at("too many functions for u32 ids", &m.name, count as u64));
     }
     Ok(())
 }

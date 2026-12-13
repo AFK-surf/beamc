@@ -52,6 +52,11 @@ private theorem register_labels {m : beam.BeamModule} {mi start header stop : Us
       simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
     | Ok _ =>
       simp only [bind_ok] at run
+      obtain ⟨counted, countRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases counted
+      case Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      simp only [bind_ok] at run
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run

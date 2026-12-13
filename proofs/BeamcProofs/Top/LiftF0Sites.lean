@@ -343,11 +343,11 @@ theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodes)
     simp only [Frontend.Context.src, Frontend.source, Frontend.register] at srcOk
     split at srcOk <;> simp_all [Frontend.immediate]
   subst srcEq
-  have regs := inputs.below runtime core real lifted folded s t ins setting site found
-  have srcRange : r.val < site.state.lay.nx.val := regs (.XReg r) (by simp [args])
-  have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
   obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t instruction setting site
     fetched (by rw [family]; decide)
+  have regs := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
+  have srcRange : r.val < site.state.lay.nx.val := regs (.XReg r) (by simp [args])
+  have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
   have offset := inputs.inBlock runtime core real lifted folded s t ins _ setting site found lowered
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   rw [isMove] at fetched
@@ -461,7 +461,7 @@ theorem move_literal_f0 (inputs : F0Inputs) (consts : ConstInputs)
     LiftReadPrefix.emit_constant_shape emitRun fits site.active site.prefixAt
   have sameRegs : readState.regs = site.state.regs := by rw [shape]
   have sameLay : readState.lay = site.state.lay := by rw [shape]
-  have regs := inputs.below runtime core real lifted folded s t ins setting site found
+  have regs := inputs.below runtime core real lifted folded s t ins setting site stop stopAt within found
   have dstBelow : RegisterBelow site.state.lay b := regs b (by simp [args])
   have noY := inputs.noY runtime core real lifted folded s.frame t.frame setting allowed site
   rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
