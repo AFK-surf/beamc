@@ -55,11 +55,6 @@ structure X86Owed (World : Type) (obj : Image)
       (Sim.VerifyLocalX86.funcSiteCallee op).val < (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs.length →
       ∀ q < 4, Sim.VerifyLocalX86.NoRelocAt out.relocs.val
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k + 1 + q)
-  -- named, program-independent: the runtime's BIF table and atom names (L1's `LoadsImage.bifTable`,
-  -- `LoadsImage.loads`, #1464); `ahead` is P1's `ahead_instX86` (#1404 / #1445 /
-  -- #1449 / #1453)
-  loads : model.link.names = obj.atoms
-  bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv` from a certified run**, given `X86Owed` at the
 encoding its `finish_checked` validated. -/
@@ -74,6 +69,8 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
       obj.text.length)
     (marks : model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
       literals obj.text.length bootRet.toNat)
+    (loads : model.link.names = obj.atoms)
+    (bifTable : Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names)
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
@@ -202,6 +199,6 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit (fun e => e.limitLo)
-    (ahead_instX86 cs hv agrees hatoms o.loads o.bifTable)
+    (ahead_instX86 cs hv agrees hatoms loads bifTable)
 
 end BeamcProofs.Top.General

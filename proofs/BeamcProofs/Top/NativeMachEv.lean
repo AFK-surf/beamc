@@ -114,6 +114,10 @@ def Stmt.nativeMachEv : Prop :=
       obj.text.length →
     model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
       literals obj.text.length bootRet.toNat →
+    -- the runtime's atoms are the object's (`LoadsImage.loads`, META-LOAD) and its BIF table agrees
+    -- with the compiler's BIF-first reading on them (`R-RT-BIFTABLE`, `LoadsImage.bifTable`)
+    model.link.names = obj.atoms →
+    Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names →
     -- THUNK-RETURN (META-RT): for every program the object describes (`ProgOfImage`)
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
