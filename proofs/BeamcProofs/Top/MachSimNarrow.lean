@@ -317,7 +317,7 @@ theorem machSim_run {W : Type} {target : Target} {st : Stages} {img : Image} {i 
         (MachEvStep i.arch i.abi i.prog (i.tbl W) runtime)
         (MachEv.Ends i.arch i.abi i.prog (i.tbl W))
         (stepEdge (resumeStep (FullSsa.step runtime lowered)))
-        (stepEnds (resumeStep (FullSsa.step runtime lowered))),
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime lowered)))),
       hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
       (∀ {m s owed}, hop.related m s owed → MachEv.Guard i.arch i.abi i.prog (i.tbl W) m) ∧
       ∀ {m s owed}, hop.related m s owed →
