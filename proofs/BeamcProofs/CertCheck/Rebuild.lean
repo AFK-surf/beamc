@@ -778,4 +778,14 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
       okc h
       exact ⟨step_refl _, fun _ _ _ => same_good hlt hw rfl (fun _ _ _ _ => rfl)⟩
 
+/-- **`subst` is sound** (rule 5): an accepted substitution moves along `Step` and its result is
+`Good` for the segment node: on a machine tree, for every coherent valuation of the final state,
+the result's word is the node's word at this step (the flags node's φ is the machine's flag state
+for the flags leaf). -/
+theorem subst_good (R : Reads) (memOK : MemLeafOK R) {ar : Arena} {st : MState} {n r : U32}
+    {ar' : Arena} {st' : MState} (h : certcheck_mach.subst ar st n = ok (r, ar', st')) :
+    Step (ar, st) (ar', st') ∧ (r ≠ ssa_sym.sym.NONE → Good R ar' st' n r) :=
+  BeamcProofs.CertCheck.SubstMemo.subst_sound step_refl step_trans (good_mono R)
+    (rebuild_sound R memOK) h
+
 end BeamcProofs.CertCheck.Rebuild
