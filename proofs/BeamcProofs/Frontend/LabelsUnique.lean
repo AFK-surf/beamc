@@ -244,4 +244,76 @@ theorem check_labels_label_of_unique {m : BeamModule} {dv : alloc.vec.Vec Bool}
   rw [← ww] at lj
   exact UScalar.eq_of_val_eq (check_labels_unique h _ _ _ li lj)
 
+/-- The loop of `define_labels`, finishing without an error: from position `i` on, every `label`
+instruction has an `Unsigned` first operand (`label_def` accepted it). -/
+theorem define_labels_loop_unsigned {m : BeamModule} :
+    ∀ (n : Nat) (d : Slice Bool) (err : Option CompileError) (i : Usize) (d' : Slice Bool),
+      m.code.val.length - i.val = n →
+      beam.validate.define_labels_loop m d err i = ok (d', none) →
+      ∀ k ins, i.val ≤ k → m.code.val[k]? = some ins → ins.opcode = beam.opcodes.OP_LABEL →
+        ∃ w : U64, ins.args.val[0]? = some (.Unsigned w) := by
+  intro n
+  induction n with
+  | zero =>
+    intro d err i d' hn h k ins hk hins _
+    have : k < m.code.val.length := (List.getElem?_eq_some_iff.mp hins).1
+    omega
+  | succ n ih =>
+    intro d err i d' hn h k ins hk hins op
+    have hlt : i < alloc.vec.Vec.len m.code := by
+      show i.val < (alloc.vec.Vec.len m.code).val
+      rw [alloc.vec.Vec.len_val]; simp only [alloc.vec.Vec.length]; omega
+    unfold beam.validate.define_labels_loop at h
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨bi, hbi, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+    have atI : m.code.val[i.val]? = some bi := vec_index_some hbi
+    split at h
+    · obtain ⟨r, hr, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      cases r with
+      | Err ce =>
+        try simp only at h
+        unfold beam.validate.define_labels_loop at h
+        simp at h
+      | Ok w =>
+        try simp only at h
+        obtain ⟨i2, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+        obtain ⟨s, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+        obtain ⟨i3, hi3, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+        have next := add_one_val hi3
+        rcases Nat.lt_or_ge i.val k with gt | le
+        · exact ih s err i3 d' (by omega) h k ins (by omega) hins op
+        · have ki : k = i.val := by omega
+          subst ki
+          rw [atI] at hins
+          cases Option.some.inj hins
+          exact ⟨w, (label_def_ok hr).1⟩
+    · rename_i notLabel
+      obtain ⟨i2, hi2, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+      have next := add_one_val hi2
+      rcases Nat.lt_or_ge i.val k with gt | le
+      · exact ih d err i2 d' (by omega) h k ins (by omega) hins op
+      · have ki : k = i.val := by omega
+        subst ki
+        rw [atI] at hins
+        cases Option.some.inj hins
+        exact absurd op notLabel
+
+/-- **Label definitions (E1, for `ENTRY-LIFT-F0`; the body of Front C's `LabelDefsF0`)**: after
+`check_labels` passes, every `label` instruction defines an `Unsigned` label below the label
+count, and two `label` instructions defining the same label are at the same position. -/
+theorem check_labels_defs {m : BeamModule} {dv : alloc.vec.Vec Bool}
+    (h : beam.validate.check_labels m = ok (.Ok dv)) :
+    (∀ (k : Nat) (ins : BeamInstr), m.code.val[k]? = some ins → ins.opcode = beam.opcodes.OP_LABEL →
+      ∃ w : U64, ins.args.val[0]? = some (.Unsigned w) ∧ w.val < m.label_count.val) ∧
+    ∀ (i j : Nat) (ins ins' : BeamInstr) (w : U64),
+      m.code.val[i]? = some ins → ins.opcode = beam.opcodes.OP_LABEL →
+        ins.args.val[0]? = some (.Unsigned w) →
+      m.code.val[j]? = some ins' → ins'.opcode = beam.opcodes.OP_LABEL →
+        ins'.args.val[0]? = some (.Unsigned w) → i = j := by
+  obtain ⟨s, d1, hl⟩ := check_labels_loop h
+  refine ⟨fun k ins hins op => ?_, fun i j ins ins' w hi oi ai hj oj aj => ?_⟩
+  · obtain ⟨w, hw⟩ := define_labels_loop_unsigned _ s none 0#usize d1 rfl hl k ins (by simp) hins op
+    exact ⟨w, hw, check_labels_bound h k w.val ⟨ins, hins, op, w, hw, rfl⟩⟩
+  · exact check_labels_unique h i j w.val ⟨ins, hi, oi, w, ai, rfl⟩ ⟨ins', hj, oj, w, aj, rfl⟩
+
 end BeamcProofs.Frontend
