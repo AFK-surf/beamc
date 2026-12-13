@@ -810,8 +810,9 @@ theorem branch_at {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
       (∀ q, q < VerifyLocalX86.x86BranchOpcLen bs.length →
         VerifyLocalX86.NoRelocAt out.relocs.val (encAddr out addrs fi.val k + q)) ∧
       encAddr out addrs fi.val (k + 1) = encAddr out addrs fi.val k + bs.length ∧
-      ∀ k', LabelAt f.ops.val l k' →
-        x86Target (encAddr out addrs fi.val k) bs.length disp = some (encAddr out addrs fi.val k') := by
+      (∀ k', LabelAt f.ops.val l k' →
+        x86Target (encAddr out addrs fi.val k) bs.length disp = some (encAddr out addrs fi.val k')) ∧
+      ∃ k', LabelAt f.ops.val l k' := by
   have hfl : fi.val < prog.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
   have hnfn := layout_fn_count h
   -- the layout's one chunk, its runs and its `check_branches`
@@ -1009,7 +1010,8 @@ theorem branch_at {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     rw [← hEnd hn0] at hcB
     rw [hak]
     exact noReloc_of_code hrc (hxk.2 _ (by rw [hcov.1]; exact hkE.2 _ (hcB.2 _ hc)))
-  refine ⟨opc ++ dbs, disp, hak ▸ hbytes, hdec, hnr, by rw [hak1, hak, hcur, hlenv], ?_⟩
+  refine ⟨opc ++ dbs, disp, hak ▸ hbytes, hdec, hnr, by rw [hak1, hak, hcur, hlenv], ?_,
+    ⟨j, by unfold LabelAt; rw [← hfj]; exact hlab⟩⟩
   intro k' hk'
   rw [huniq k' hk', ← htj', hak]
   -- the displacement reaches `t`
@@ -1074,7 +1076,7 @@ theorem local_jmp {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
   have hf : prog.functions.val[fi.val]? = some prog.functions.val[fi.val] :=
     List.getElem?_eq_getElem hi
   rw [fnOps_of hf] at hop ⊢
-  obtain ⟨bs, disp, hb, hd, -, h1, ht'⟩ := branch_at ht h hw hbk hf hop rfl
+  obtain ⟨bs, disp, hb, hd, -, h1, ht', -⟩ := branch_at ht h hw hbk hf hop rfl
   exact ⟨bs, disp, hb, hd, h1, ht'⟩
 
 /-- **`X86LocalLayout.jcc`**: a `Jcc cc l` op decodes at its encoded address, the next op is right
@@ -1095,7 +1097,24 @@ theorem local_jcc {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
   have hf : prog.functions.val[fi.val]? = some prog.functions.val[fi.val] :=
     List.getElem?_eq_getElem hi
   rw [fnOps_of hf] at hop ⊢
-  obtain ⟨bs, disp, hb, hd, -, h1, h2⟩ := branch_at ht h hw hbk hf hop rfl
+  obtain ⟨bs, disp, hb, hd, -, h1, h2, -⟩ := branch_at ht h hw hbk hf hop rfl
   exact ⟨bs, disp, hb, hd, h1, h2⟩
+
+/-- A `Jcc cc l` op's label exists: `check_branches` refuses an unbound target
+(`verify_encoded_layout_labels`). -/
+theorem local_jcc_label {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
+    (hw : NarrowWit prog wit) (hbk : BranchKind prog wit) :
+    ∀ i, i < prog.functions.val.length → ∀ (k : Nat) (cc : mach.Cond) (l : Std.U32),
+      (fnOps prog i)[k]? = some (mach.MachOp.Jcc cc l) → ∃ k', LabelAt (fnOps prog i) l k' := by
+  intro i hi k cc l hop
+  obtain ⟨fi, rfl⟩ := fn_usize hi
+  have hf : prog.functions.val[fi.val]? = some prog.functions.val[fi.val] :=
+    List.getElem?_eq_getElem hi
+  rw [fnOps_of hf] at hop ⊢
+  obtain ⟨-, -, -, -, -, -, -, h3⟩ := branch_at ht h hw hbk hf hop rfl
+  exact h3
 
 end BeamcProofs.Sim.VerifyBranchLayoutX86
