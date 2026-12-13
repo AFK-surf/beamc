@@ -29,6 +29,7 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftMixed
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
+open BeamcProofs.Sim.BeamToSsa.LiftBranchTrace (Prefix)
 
 variable {World : Type}
 
@@ -162,5 +163,307 @@ theorem get_map_stages {state after : FnLift} {input : LiftInput} {args : Slice 
         exact ⟨fieldsArg, mapArg, failArg, fields, mapId, mapState, keysState, trampState, emitted,
           operands, cloned, label, failBlock, fieldsAt, listed, mapAt, mapRead, keysRun, failAt,
           labelled, tramp, emitRun, run⟩
+
+/-! ### The key reads (`read_map_keys`) -/
+
+open BeamcProofs.Top.LiftReadPrefix in
+/-- `new_val` only appends a type. -/
+theorem new_val_mono {state after : FnLift} {ty : ssa.ValType} {id : ssa.ValId} {current : U32}
+    (run : FnLift.new_val state ty = ok (id, after)) :
+    Mono current state after ∧ after.val_types.val = state.val_types.val ++ [ty] := by
+  have allocatedEq := LiftRegisters.value_allocation_shape run
+  have types : after.val_types.val = state.val_types.val ++ [ty] := by
+    unfold FnLift.new_val at run
+    obtain ⟨types, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [lift, bind_ok] at run
+    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    exact BeamcProofs.Ssa.push_ok _ _ _ pushed
+  refine ⟨⟨⟨[ty], types.symm⟩, by rw [allocatedEq], by rw [allocatedEq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩,
+    fun r found => ⟨r, by rw [allocatedEq]; exact found, List.prefix_refl _⟩⟩, types⟩
+
+open BeamcProofs.Top.LiftReadPrefix in
+/-- The key loop is monotone in every outcome. -/
+theorem read_map_keys_loop_mono {current : U32} (st : FnLift) (s : Slice String) (a : Array U32 7#usize)
+    (bm : beam.BeamModule) (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (l : Slice beam.BeamArg)
+    (keys dsts : alloc.vec.Vec ssa.ValId) (index k : Usize)
+    {result : core.result.Result Unit beamc_core.CompileError} {final : FnLift}
+    {keysF dstsF : alloc.vec.Vec ssa.ValId}
+    (active : st.cur = some current)
+    (run : FnLift.read_map_keys_loop st s a bm mc s1 l keys dsts index k = ok (result, final, keysF, dstsF)) :
+    Mono current st final := by
+  unfold FnLift.read_map_keys_loop at run
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => Mono current st x.1) (fun y => Mono current st y.2.1)
+    ?_ ?_ _ _ (Mono.refl _ _) run
+  · rintro ⟨self, ks, ds, i⟩ ⟨self', ks', ds', i'⟩ held step
+    simp only [FnLift.read_map_keys_loop.body] at step
+    obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+    split at step
+    · obtain ⟨arg, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, after⟩, read, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨cf, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      have readMono := read_mono read (held.fields.2.2.1.trans active)
+      cases cf with
+      | Continue val =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨vi, after2⟩, fresh, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        have same := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at same
+        obtain ⟨rfl, _, _, _⟩ := same
+        exact (held.trans readMono).trans (new_val_mono (current := current) fresh).1
+      | Break residual =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · cases Result.ok_injective step
+  · rintro ⟨self, ks, ds, i⟩ ⟨r, final', ks', ds'⟩ held step
+    simp only [FnLift.read_map_keys_loop.body] at step
+    obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+    split at step
+    · obtain ⟨arg, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r', after⟩, read, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨cf, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      have readMono := read_mono read (held.fields.2.2.1.trans active)
+      cases cf with
+      | Continue val =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+      | Break residual =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        have same := Result.ok_injective step
+        simp only [ControlFlow.done.injEq, Prod.mk.injEq] at same
+        obtain ⟨_, rfl, _, _⟩ := same
+        exact held.trans readMono
+    · have same := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at same
+      obtain ⟨_, rfl, _, _⟩ := same
+      exact held
+
+/-- Fresh destination ids: increasing, each at least `bound`. -/
+def FreshIds (bound : Nat) (ids : List ssa.ValId) : Prop :=
+  (ids.map (·.val)).Pairwise (· < ·) ∧ ∀ id ∈ ids, bound ≤ id.val
+
+open BeamcProofs.Top.LiftReadPrefix in
+/-- `new_val` keeps a read point: it only appends a type. -/
+theorem ReadDone.new_val {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    {site : FramePlacement core s.frame t.frame} {st after : FnLift} {row : ssa.SsaBlock}
+    {u : State World} {ty : ssa.ValType} {id : ssa.ValId}
+    (done : ReadDone site st row u) (run : FnLift.new_val st ty = ok (id, after)) :
+    ReadDone site after row u := by
+  have allocatedEq := LiftRegisters.value_allocation_shape run
+  have types := (new_val_mono (current := site.current) run).2
+  refine ⟨by rw [allocatedEq]; exact done.rowAt, done.grows, done.point, ?_, ?_, ?_, done.handlersTarget⟩
+  · rw [allocatedEq]; exact done.registers
+  · intro i v found
+    rw [allocatedEq] at found
+    have := done.below i v found
+    rw [types, List.length_append]
+    omega
+  · rw [allocatedEq]; exact done.frame
+
+private theorem operands_kept' {entry : List ssa.ValId} {ids : List ssa.ValId} {bound : Nat}
+    {before after : RegFile}
+    (small : ∀ id ∈ ids, id.val < bound)
+    (kept : ∀ id : ssa.ValId, id.val < bound →
+      after (CoreToFullSsa.slot entry id) = before (CoreToFullSsa.slot entry id)) :
+    (ids.map (CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read after) =
+      (ids.map (CoreToFullSsa.operand entry)).mapM (FullSsa.Operand.read before) := by
+  induction ids with
+  | nil => rfl
+  | cons id rest ih =>
+    have here : (CoreToFullSsa.operand entry id).read after = (CoreToFullSsa.operand entry id).read before := by
+      simp only [CoreToFullSsa.operand, FullSsa.Operand.read]
+      exact kept id (small id (List.mem_cons_self ..))
+    simp only [List.map_cons, List.mapM_cons, here,
+      ih (fun id member => small id (List.mem_cons_of_mem _ member))]
+
+open BeamcProofs.Top.LiftReadPrefix in
+/-- **The key reads.** From position `k = 2 j`, the loop reads the remaining keys (a silent prefix
+that ends in a read point) and allocates one fresh, increasing destination id per key. -/
+theorem read_map_keys_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [ProgOf core]
+    {s t : State World} (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    (entries : Slice beam.BeamArg) {keyXs : List FullVal}
+    (sources : ∀ (j : Nat) (arg : beam.BeamArg), entries.val[2 * j]? = some arg → 2 * j + 1 < entries.val.length →
+      ∃ src x, site.context.src arg = some src ∧ src.read s.frame.regs = some x ∧ keyXs[j]? = some x)
+    (width : keyXs.length = entries.val.length / 2)
+    (inRange : ∀ a ∈ entries.val, ArgInRange site.state a)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    {final : FnLift} {keysF dstsF : alloc.vec.Vec ssa.ValId} {rowF : ssa.SsaBlock}
+    (rowAtF : final.blocks.val[site.current.val]? = some rowF)
+    (laterF : rowF.instrs.val <+: site.original.instrs.val)
+    (typesPrefixF : final.val_types.val <+: site.fn.val_types.val)
+    (litsKeptF : final.new_lits.val <+: site.lifted.emitted.new_lits.val) :
+    ∀ (m : Nat) (st : FnLift) (row : ssa.SsaBlock) (u : State World) (pre : List FullVal)
+      (keys dsts : alloc.vec.Vec ssa.ValId) (k : Usize) (j : Nat),
+      entries.val.length - k.val = m → k.val = 2 * j → k.val ≤ entries.val.length →
+      ReadDone site st row u →
+      (keys.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read u.frame.regs) =
+        some (pre ++ keyXs.take j) →
+      (∀ id ∈ keys.val, id.val < st.val_types.val.length) →
+      FnLift.read_map_keys_loop st site.lifted.input.atoms site.lifted.input.extra site.lifted.input.m
+        site.lifted.input.mc site.lifted.input.lits entries keys dsts site.bytecode k =
+          ok (.Ok (), final, keysF, dstsF) →
+      ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site final rowF ready ∧
+        (keysF.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM
+          (FullSsa.Operand.read ready.frame.regs) = some (pre ++ keyXs) ∧
+        ∃ fresh, dstsF.val = dsts.val ++ fresh ∧ FreshIds st.val_types.val.length fresh ∧
+          fresh.length = keyXs.length - j := by
+  have litsFit := site.lifted.fits.2
+  have typesKeptF := types_kept_of_prefix typesPrefixF
+  have valuesFitF := site.lifted.values_fit typesPrefixF
+  intro m
+  induction m using Nat.strong_induction_on with
+  | _ m ih =>
+  intro st row u pre keys dsts k j remaining kj within done keysRead keysNamed run
+  have active : st.cur = some site.current := done.frame.1.trans site.active
+  have toFinal := read_map_keys_loop_mono st _ _ _ _ _ entries keys dsts site.bytecode k active run
+  unfold FnLift.read_map_keys_loop at run
+  rw [loop] at run
+  obtain ⟨step, bodyRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [FnLift.read_map_keys_loop.body] at bodyRun
+  obtain ⟨i, iRun, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+  have iVal : i.val = k.val + 1 := by
+    have := UScalar.add_equiv k 1#usize
+    rw [iRun] at this
+    simpa using this.2.1
+  split at bodyRun
+  · rename_i inside
+    have inside' : k.val + 1 < entries.val.length := by
+      have : i.val < (Slice.len entries).val := inside
+      simpa [iVal] using this
+    obtain ⟨arg, argAt, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    obtain ⟨⟨r, st1⟩, read, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    obtain ⟨cf, branched, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+    have argAt' : entries.val[k.val]? = some arg := by
+      obtain ⟨bound, equal⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ argAt
+      rw [List.getElem?_eq_getElem bound, ← equal]
+    cases cf with
+    | Break residual =>
+      obtain ⟨r1, r1Run, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+      rw [← Result.ok_injective bodyRun] at run
+      simp only at run
+      obtain ⟨failed, _⟩ := Prod.mk.inj (Result.ok_injective run)
+      subst failed
+      cases residual with
+      | Ok never => cases never
+      | Err e =>
+        simp only [Aeneas.Std.core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at r1Run
+        obtain ⟨_, _, r1Run⟩ := (bind_eq_ok _ _ _).mp r1Run
+        cases Result.ok_injective r1Run
+    | Continue val =>
+      obtain ⟨keys1, pushedKeys, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+      obtain ⟨⟨vi, st2⟩, fresh, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+      obtain ⟨dsts1, pushedDsts, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+      obtain ⟨k1, bumped, bodyRun⟩ := (bind_eq_ok _ _ _).mp bodyRun
+      rw [← Result.ok_injective bodyRun] at run
+      have rest : FnLift.read_map_keys_loop st2 site.lifted.input.atoms site.lifted.input.extra site.lifted.input.m
+          site.lifted.input.mc site.lifted.input.lits entries keys1 dsts1 site.bytecode k1 =
+            ok (.Ok (), final, keysF, dstsF) := by
+        unfold FnLift.read_map_keys_loop
+        exact run
+      have readOk : r = .Ok val := by
+        cases r with
+        | Ok w =>
+          simp [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch] at branched
+          rw [branched]
+        | Err e =>
+          simp [Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch] at branched
+      subst readOk
+      have readFull : FnLift.read st site.lifted.input arg site.bytecode = ok (.Ok val, st1) := read
+      have first := read_mono readFull active
+      have allocated := new_val_mono (current := site.current) fresh
+      have second := first.trans allocated.1
+      have rest' := read_map_keys_loop_mono st2 _ _ _ _ _ entries keys1 dsts1 site.bytecode k1
+        (second.fields.2.2.1.trans active) rest
+      obtain ⟨row1, row1At, _⟩ := first.row row done.rowAt
+      have row1At2 : st2.blocks.val[site.current.val]? = some row1 := by
+        rw [LiftRegisters.value_allocation_shape fresh]; exact row1At
+      obtain ⟨rowF', rowFAt, row1Grows⟩ := rest'.row row1 row1At2
+      obtain rfl := Option.some.inj (rowFAt.symm.trans rowAtF)
+      obtain ⟨src, x, decoded, value, xAt⟩ := sources j arg (by rw [← kj]; exact argAt') (by omega)
+      have argRange : ArgInRange st arg := by
+        have base := inRange arg (List.mem_of_getElem? argAt')
+        have lay : st.lay = site.state.lay := done.frame.2.2.1
+        cases arg <;> simp only [ArgInRange, lay] at base ⊢ <;> exact base
+      have typesKept1 : ∀ (id : ssa.ValId) (ty : ssa.ValType), st1.val_types.val[id.val]? = some ty →
+          site.fn.val_types.val[id.val]? = some ty := by
+        intro id ty found
+        obtain ⟨more, whole⟩ := allocated.1.types.trans rest'.types
+        exact typesKeptF id ty (by rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
+      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
+        decoded value argRange linked ((allocated.1.lits.trans rest'.lits).trans litsKeptF) row1At
+        (row1Grows.trans laterF) typesKept1 litsFit
+        (by have := (second.types.trans rest'.types).length_le; omega)
+      have done2 : ReadDone site st2 row1 u1 := ReadDone.new_val done1 fresh
+      have k1Val : k1.val = k.val + 2 := by
+        have := UScalar.add_equiv k 2#usize
+        rw [bumped] at this
+        simpa using this.2.1
+      have keys1Val : keys1.val = keys.val ++ [val] := BeamcProofs.Ssa.push_ok _ _ _ pushedKeys
+      have dsts1Val : dsts1.val = dsts.val ++ [vi] := BeamcProofs.Ssa.push_ok _ _ _ pushedDsts
+      have viVal : vi.val = st1.val_types.val.length := by
+        have := (LiftReadPrefix.new_val_shape fresh (by
+          have := (allocated.1.types.trans rest'.types).length_le; omega)).2.2
+        exact this
+      have st2Len : st2.val_types.val.length = st1.val_types.val.length + 1 := by
+        rw [allocated.2, List.length_append, List.length_singleton]
+      obtain ⟨ready, events, runRest, doneF, readF, freshRest, dstsF', freshIds, freshLen⟩ :=
+        ih (m - 2) (by omega) st2 row1 u1 pre keys1 dsts1 k1 (j + 1)
+          (by omega) (by omega) (by omega) done2
+          (by
+            rw [keys1Val, List.map_append, List.mapM_append,
+              operands_kept' keysNamed grows1.kept, keysRead]
+            simp only [List.map_cons, List.map_nil, List.mapM_cons, List.mapM_nil, read1]
+            rw [List.take_add_one, xAt]
+            simp)
+          (by
+            intro id member
+            rw [keys1Val] at member
+            rcases List.mem_append.mp member with old | new
+            · have := grows1.types.length_le; have := keysNamed id old; omega
+            · simp only [List.mem_singleton] at new
+              subst new
+              have := grows1.named; omega)
+          rest
+      refine ⟨ready, events1 ++ events, run1.append runRest, doneF, readF, vi :: freshRest, ?_, ?_, ?_⟩
+      · rw [dstsF', dsts1Val]; simp
+      · refine ⟨?_, ?_⟩
+        · simp only [List.map_cons, List.pairwise_cons]
+          refine ⟨fun b member => ?_, freshIds.1⟩
+          obtain ⟨id, idIn, rfl⟩ := List.mem_map.mp member
+          have := freshIds.2 id idIn
+          omega
+        · intro id member
+          rcases List.mem_cons.mp member with rfl | later
+          · have := first.types.length_le; omega
+          · have := freshIds.2 id later; have := first.types.length_le; omega
+      · simp only [List.length_cons, freshLen]
+        have : j < keyXs.length := by
+          rw [width]; omega
+        omega
+  · rename_i over
+    have over' : entries.val.length ≤ k.val + 1 := by
+      have : ¬ i.val < (Slice.len entries).val := over
+      simp [iVal] at this
+      omega
+    have same := Result.ok_injective bodyRun
+    rw [← same] at run
+    simp only at run
+    have done' := Result.ok_injective run
+    simp only [Prod.mk.injEq] at done'
+    obtain ⟨_, rfl, rfl, rfl⟩ := done'
+    obtain rfl := Option.some.inj (done.rowAt.symm.trans rowAtF)
+    have takeAll : keyXs.take j = keyXs := List.take_of_length_le (by rw [width]; omega)
+    refine ⟨u, [], Prefix.refl runtime program u, done, by rw [keysRead, takeAll], [], by simp,
+      ⟨List.Pairwise.nil, fun _ h => by simp at h⟩, ?_⟩
+    simp only [List.length_nil]
+    rw [width]; omega
 
 end BeamcProofs.Top.LiftB0Map
