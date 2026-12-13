@@ -85,6 +85,14 @@ theorem meta_check_exports (prog : mach.PhysMachProgram) (out : encode.CompiledP
     have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_ok v1).symm.trans hcf1)
     subst this
     try dsimp only at h
+    obtain ⟨bs, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases bs
+    · exfalso
+      try simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    try simp only [↓reduceIte] at h
+    try dsimp only at h
     obtain ⟨r2, hr2, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨cf2, hcf2, h⟩ := (bind_eq_ok _ _ _).mp h
     rcases r2 with v2 | e2
@@ -95,6 +103,24 @@ theorem meta_check_exports (prog : mach.PhysMachProgram) (out : encode.CompiledP
       simp [bind_ok, BeamcProofs.Top.Orch.residual_err] at h
     have := Result.ok_injective ((BeamcProofs.Top.Orch.branch_ok v2).symm.trans hcf2)
     subst this
+    try dsimp only at h
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases b1
+    · exfalso
+      try simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    try simp only [↓reduceIte] at h
+    rcases hx : e.xret with ⟨i1, x2⟩
+    simp only [hx] at h
+    dsimp only at h
+    by_cases hi : i1 = 0#u32
+    · exfalso
+      simp only [hi, ↓reduceIte] at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
+    simp only [hi, ↓reduceIte] at h
     try dsimp only at h
     obtain ⟨r3, hr3, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨cf3, hcf3, h⟩ := (bind_eq_ok _ _ _).mp h

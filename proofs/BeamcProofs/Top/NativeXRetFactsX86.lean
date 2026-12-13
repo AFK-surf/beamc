@@ -21,9 +21,8 @@ theorem xret_facts {prog : BeamcCore.Mach.mach.PhysMachProgram} {out : encode.Co
   obtain ⟨⟨x, hx, hx0, hne⟩, -⟩ :=
     BeamcProofs.EncodeVerify.Rows.entry_points prog out w reds steps rets h
   have hxr : x86XRetAddr out = x := by
-    unfold BeamcProofs.EncodeVerify.Rows.xretOf at hx
-    unfold x86XRetAddr
-    rw [hx]; rfl
+    have e : x86XRetAddr out = (BeamcProofs.EncodeVerify.Rows.xretOf out).getD 0 := rfl
+    rw [e, hx]; rfl
   have hlt : x < 2 ^ 64 := by
     unfold BeamcProofs.EncodeVerify.Rows.xretOf at hx
     obtain ⟨s, -, rfl⟩ := Option.map_eq_some_iff.mp hx
