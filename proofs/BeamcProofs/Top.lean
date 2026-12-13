@@ -182,6 +182,7 @@ import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftHopF0Entry
 import BeamcProofs.Top.LiftHopF0EntryRow
+import BeamcProofs.Top.LiftHopF0Closed
 import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
 import BeamcProofs.Sim.MachToIsa.BootEntered
