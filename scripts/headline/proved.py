@@ -42,7 +42,7 @@ constants and their own hashes are in proved.json (`closure`), so a re-pin can b
 name. Terms are printed raw (`Expr.dbgToString`, no delaborator or pp options): a new Lean
 toolchain changes every line, and the pin then fails loudly until re-pinned.
 """
-import hashlib, json, os, re, subprocess, sys, tempfile
+import hashlib, json, os, re, subprocess, sys, tempfile, time
 
 repo, out_path = sys.argv[1:3]
 TABLE = "proofs/BeamcProofs/Top/General.stages.tsv"
@@ -94,6 +94,30 @@ CLOSURE_LEAN = r"""open Lean in
         out := out.push s!"CLOSURE {n.toString.quote} {kind.quote} {(toString ci.type).quote} {v.quote}"
   for l in out.qsort (· < ·) do IO.println l
 """
+
+
+def defining_modules(repo, lemmas):
+    """The modules under proofs/BeamcProofs that declare the last component of each lemma. A row's
+    lemma may live outside the import closure of `MODULE` (a file that imports `Top.General` to
+    prove a field of `GeneralObligations` cannot be imported back by it); the check imports these
+    modules too, so such a lemma is found instead of reading as missing."""
+    want = {l.rsplit(".", 1)[-1] for l in lemmas}
+    decl = re.compile(r"^\s*(?:@\[[^\]]*\]\s*)?(?:private\s+|protected\s+|noncomputable\s+)*"
+                      r"(?:theorem|lemma|def|abbrev)\s+([A-Za-z_][A-Za-z0-9_.']*)", re.M)
+    base = os.path.join(repo, "proofs")
+    mods = {}
+    for dirpath, _, files in os.walk(os.path.join(base, "BeamcProofs")):
+        for fn in files:
+            if not fn.endswith(".lean"):
+                continue
+            path = os.path.join(dirpath, fn)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            names = {m.group(1).rsplit(".", 1)[-1] for m in decl.finditer(text)} & want
+            if names:
+                mods[os.path.relpath(path, base)[:-len(".lean")].replace(os.sep, ".")] = names
+    mods.pop(MODULE, None)
+    return mods
 
 
 def extracted_modules(repo):
@@ -207,7 +231,21 @@ if b.returncode != 0:
         if r.get("ok"):
             r["why"] = f"lake build {MODULE} failed"
     done(rows, f"lake build {MODULE} failed: {(b.stderr or b.stdout).strip().splitlines()[-1:]}")
-lines = [f"import {MODULE}"]
+# Lemmas declared outside MODULE's import closure: build each defining module on its own (one
+# that does not build leaves its rows missing, fail closed) and import those that built.
+extra_mods, import_failures, failed_names = [], {}, set()
+started = time.monotonic()
+for mod, names in sorted(defining_modules(repo, [r["lemma"] for r in rows if r.get("ok")]).items()):
+    eb = subprocess.run(["lake", "build", mod], cwd=proofs, capture_output=True, text=True)
+    if eb.returncode == 0:
+        extra_mods.append(mod)
+    else:
+        import_failures[mod] = ((eb.stderr or eb.stdout).strip().splitlines() or [""])[-1][:300]
+        failed_names |= {(n, mod) for n in names}
+EXTRA["imports"] = [MODULE] + extra_mods
+EXTRA["import_failures"] = import_failures
+EXTRA["imports_build_seconds"] = round(time.monotonic() - started, 1)
+lines = [f"import {m}" for m in [MODULE] + extra_mods]
 where = {}
 for i, r in enumerate(rows):
     if not r.get("ok"):
@@ -246,7 +284,10 @@ for i, r in enumerate(rows):
     if not r.pop("ok", False):
         continue
     if i in bad:
-        r["why"] = "does not type-check against its statement (or the constant is missing)"
+        short = r["lemma"].rsplit(".", 1)[-1]
+        failed = sorted(m for n, m in failed_names if n == short)
+        r["why"] = (f"defining module {', '.join(failed)} failed to build" if failed else
+                    "does not type-check against its statement (or the constant is missing)")
         continue
     if r["stage"] == "headline" and not EXTRA["closure_pinned"]:
         r["why"] = (f"the closure of Stmt.endToEnd (sha256 {EXTRA['closure_sha256']}, {len(closure)} constants) "
