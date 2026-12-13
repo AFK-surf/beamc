@@ -16,6 +16,8 @@ import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.NarrowApply
 import BeamcProofs.Frontend.LabelsUnique
 import BeamcProofs.Top.LiftHopF0EntryExists
+import BeamcProofs.Top.LiftHopF0Inside
+import BeamcProofs.Top.LiftHopF0Try
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
@@ -39,22 +41,18 @@ def ReferenceF0 : Prop :=
 structure ClosedInputsF0 : Prop where
   /-- `REFERENCE-F0` (C3): G8a / G1 / G8b on F0, through the reference translation. -/
   reference : ReferenceF0
-  /-- G3b `PlacementInsideAll` (Front C). -/
-  inside : PlacementInsideAll
   /-- G3b `InBlock` (Front C). -/
   inBlock : InBlock
-  /-- G3b `RegistersBelow` (Front C). -/
+  /-- G3b `RegistersBelow` (C2). -/
   below : RegistersBelow
-  /-- G3b `UniqueIds` (Front C). -/
+  /-- G3b `UniqueIds` (C2). -/
   uniqueIds : UniqueIds
-  /-- G3b `LayoutWide` (Front C). -/
+  /-- G3b `LayoutWide` (C2). -/
   wide : LayoutWide
   /-- `IMPORT-RESOLVES-F0` (Front C; narrow: the builtin / undefined branch). -/
   importResolves : LiftF0Sites.ImportResolvesF0
   /-- Constant moves (F-A READ-KEPT / READ-WIDTH / READ-BIND-ALLOC, C2 `ConstInputs.atoms`). -/
   consts : LiftF0Sites.ConstInputs
-  /-- `FamilySitesF0 .try` (G4-try). -/
-  try_ : FamilySitesF0 .try
 
 /-- E1's operand conjunct: an F0 operand is a `SimpleArg`. -/
 theorem f0_plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a := by
@@ -135,7 +133,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
   obtain ⟨allowed, noApply, noFall, codeFits⟩ := narrow_facts real narrow
   have inputs : LiftF0Sites.F0Inputs :=
     { placed := f0Placed
-      inside := closed.inside
+      inside := placementInsideF0
       inBlock := closed.inBlock
       below := closed.below
       noY := f0NoY_of f0_plain
@@ -152,7 +150,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
     case jump => exact jump_f0 f0PlacedOrLabel f0Placed jumpSites
     case arith => exact LiftF0Sites.arith_f0 inputs closed.consts f0PlacedOrLabel
     case call => exact LiftF0Sites.call_f0 inputs f0PlacedOrLabel
-    case try => exact closed.try_
+    case try => exact try_f0 f0PlacedOrLabel f0Placed
     all_goals exact vacuous_f0 f0PlacedOrLabel f0Placed (by decide) (by decide) (by decide) (by decide)
   have entries := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 labelsUniqueF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) closed.uniqueIds
