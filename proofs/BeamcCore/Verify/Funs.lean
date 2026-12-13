@@ -26304,7 +26304,10 @@ def encode.verify.field_func
         then
           let ce ← encode.verify.verr (toStr "x86-64: call target differs")
           ok (core.result.Result.Err ce, w)
-        else ok (core.result.Result.Ok (), w)
+        else
+          let (_, w1) ←
+            encode.verify.cover prog out prims w p 4#u32 encode.verify.COV_CODE
+          ok (core.result.Result.Ok (), w1)
 
 /-- [beamc_core::encode::verify::check_field]:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/

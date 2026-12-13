@@ -189,7 +189,7 @@ theorem siteNoReloc_of_layout {prog : mach.PhysMachProgram} {out : encode.Compil
     have hbl : ex.bytes.val.length ≤ U32.max := by
       rw [hexb]; have := (bytesAt_get hb).1; omega
     exact hoff _ (hno fi pf k ex hpf hex hbl q (by rw [hexb]; exact hq) (by rw [hexf]; simp)) rr hrr
-  · obtain ⟨e', st', hem', -, hlen, -, -, -, -, fi, pf, ex, rfl, hpf, hex, hexb, hexf⟩ :=
+  · obtain ⟨e', st', hem', -, hlen, -, -, -, -, fi, pf, ex, rfl, hpf, hex, hexb, hexf, -⟩ :=
       VerifyLocalX86.site_func ht h hw htext hkF i hi k op hop hf
     have he := Result.ok_injective (hem.symm.trans hem')
     subst he

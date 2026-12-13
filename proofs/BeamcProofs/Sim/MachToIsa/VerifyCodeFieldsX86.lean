@@ -17,16 +17,27 @@ open BeamcProofs.Ssa (bind_eq_ok sidx_ok vidx_ok)
 open BeamcCore.Mach BeamcCore.Verify
 open BeamcProofs.Sim.VerifyBranchKeep
 
+open Classical in
 /-- The fields whose four bytes the validator resolves itself and marks code: a `rip`
-displacement (`Sym`) and a primitive ID (`Prim`). -/
-def codeFieldPos : encode.verify.Field → Option Std.U32
+displacement (`Sym`), a primitive ID (`Prim`) and a direct call's `rel32` to a function, not to a
+native thunk (`Func`). -/
+noncomputable def codeFieldPos : encode.verify.Field → Option Std.U32
   | .Sym p _ => some p
   | .Prim p _ => some p
+  | .Func p g => if abi_names.native_thunk.thunk_symbol g = ok none then some p else none
   | _ => none
 
 theorem codeFieldPos_pos {f : encode.verify.Field} {p : Std.U32} (h : codeFieldPos f = some p) :
     VerifyEnvField.fieldPos f = p := by
-  cases f <;> simp [codeFieldPos, VerifyEnvField.fieldPos] at h ⊢ <;> exact h
+  cases f with
+  | Sym p0 s => simp [codeFieldPos] at h; simp [VerifyEnvField.fieldPos, h]
+  | Prim p0 l => simp [codeFieldPos] at h; simp [VerifyEnvField.fieldPos, h]
+  | Func p0 g =>
+    by_cases hth : abi_names.native_thunk.thunk_symbol g = ok none
+    · simp [codeFieldPos, hth] at h
+      subst h; rfl
+    · simp [codeFieldPos, hth] at h
+  | _ => simp [codeFieldPos] at h
 
 /-- An accepted `x86_target` read four bytes at `pos`. -/
 theorem x86_target_bound {text : Slice Std.U8} {pos t : Std.U32}
@@ -140,7 +151,61 @@ theorem check_field_sym_marks {prog : mach.PhysMachProgram} {out : encode.Compil
     · simp only [↓reduceIte] at h
       obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
 
-/-- **An accepted field the validator resolves** (`Sym`, `Prim`) marks its four bytes code. -/
+set_option maxHeartbeats 800000 in
+/-- **An accepted `Func` field to a function** (not a native thunk) marks its `rel32` code. -/
+theorem check_field_func_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {fi : Std.Usize}
+    {pc p g : Std.U32} (hl : w.cov.val.length = out.text.val.length)
+    (hN : abi_names.native_thunk.thunk_symbol g = ok none)
+    (h : encode.verify.check_field prog out prims w fi pc (.Func p g) = ok (.Ok (), w')) :
+    ∀ k < 4, Code w'.cov (pc.val + p.val + k) := by
+  unfold encode.verify.check_field encode.verify.field_func at h
+  simp only [bind_ok] at h
+  obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
+  have vq := BeamcProofs.Sim.VerifyX86.uadd_val hq
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  rw [hN] at ho
+  cases Result.ok_injective ho
+  obtain ⟨⟨th, nm⟩, hth, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨s0, -, hth⟩ := (bind_eq_ok _ _ _).mp hth
+  have e := Result.ok_injective hth
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl⟩ := e
+  simp only [lift, bind_ok] at h
+  split at h
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+  obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b with
+  | true => simp only [ite_true] at h; obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+  | false =>
+    have ho1' := VerifyLocalX86.opt_u32_ne_false hb
+    subst ho1'
+    have hle := x86_target_bound ho1
+    first
+      | rw [if_neg (by simp)] at h
+      | (rw [hb, bind_ok, if_neg (by simp)] at h)
+      | (obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+         cases b2
+         · rw [if_neg (by simp)] at h
+         · rw [if_pos rfl] at h; obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h)
+    obtain ⟨o2, ho2, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hs : core.option.Option.is_some o2 = true
+    · rw [if_pos hs] at h; obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+    rw [if_neg hs] at h
+    obtain ⟨⟨u2, w2⟩, hcv, h⟩ := (bind_eq_ok _ _ _).mp h
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h
+    have hfin := Result.ok_injective h
+    simp only [Prod.mk.injEq] at hfin
+    obtain ⟨-, rfl⟩ := hfin
+    intro k hk
+    exact cover_marks (by rw [cov_two]) (by
+        rw [hl]; first | omega | (simp [alloc.vec.Vec.deref] at hle ⊢ <;> omega)) hcv
+        (pc.val + p.val + k) (by rw [vq]; omega) (by rw [vq]; first | omega | (simp <;> omega))
+
+/-- **An accepted field the validator resolves** (`Sym`, `Prim`, `Func` to a function) marks its
+four bytes code. -/
 theorem check_field_code_marks {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {fi : Std.Usize}
     {pc p : Std.U32} {f : encode.verify.Field} (hl : w.cov.val.length = out.text.val.length)
@@ -150,6 +215,11 @@ theorem check_field_code_marks {prog : mach.PhysMachProgram} {out : encode.Compi
   cases f with
   | Sym p0 s => cases hp; exact check_field_sym_marks hl h
   | Prim p0 l => cases hp; exact check_field_prim_marks hl h
+  | Func p0 g =>
+    by_cases hth : abi_names.native_thunk.thunk_symbol g = ok none
+    · simp [codeFieldPos, hth] at hp
+      subst hp; exact check_field_func_marks hl hth h
+    · simp [codeFieldPos, hth] at hp
   | _ => simp [codeFieldPos] at hp
 
 set_option maxHeartbeats 800000 in
