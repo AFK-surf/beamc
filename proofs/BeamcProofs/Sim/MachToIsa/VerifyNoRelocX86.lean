@@ -10,6 +10,7 @@ only when no relocation's window holds a code byte (`reloc_cover_spec`).
 -/
 import BeamcProofs.Sim.MachToIsa.VerifyCodeKeep
 import BeamcProofs.Sim.MachToIsa.VerifyEntryX86
+import BeamcProofs.Sim.MachToIsa.VerifyBranchLayoutX86
 
 open Aeneas Aeneas.Std Result ControlFlow
 
@@ -22,6 +23,7 @@ open BeamcProofs.Sim.VerifyX86 (uadd_val from_residual_err)
 open BeamcProofs.Sim.VerifyBranchKeep
 open BeamcProofs.Sim.VerifyCodeKeep
 open BeamcProofs.Sim.VerifyCursorX86
+open BeamcProofs.Sim.VerifyBranchLayoutX86 (chain_ck finish_reloc)
 
 /-! ## A straight step of the narrow walk -/
 
@@ -134,7 +136,7 @@ theorem straight_len_bytes {prog out prims w fi s pc e len w2}
   simp only [Bool.false_eq_true, ↓reduceIte] at h
   repeat (first
     | (obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h)
-    | (exact ⟨_, rfl, h⟩))
+    | (refine ⟨_, ?_, h⟩; rfl))
 
 /-! ## `beamc_xret` along the walk -/
 
@@ -376,6 +378,8 @@ theorem check_entry_bytes_marks {prog : mach.PhysMachProgram} {out : encode.Comp
   · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
   obtain ⟨⟨u, w1⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨w2, ok1⟩, hl2, h⟩ := (bind_eq_ok _ _ _).mp h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h
+  try dsimp only at h
   split at h
   swap
   · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
@@ -528,7 +532,11 @@ theorem cxe_loop_ck (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
         subst this
         cases u
         refine ⟨_, _, _, _, _, _, hr, CK.refl _, ?_⟩
-        exact kc_check_x86_entries_loop (by unfold encode.verify.check_x86_entries_loop; exact h)
+        have hloop : encode.verify.check_x86_entries_loop prog.atom_table prog.functions
+            prog.exports prog.literals prog.on_load prog.records out prims w1 hi exp en1 si1 true
+            s s1 fi1 = ok (w', en', true, s', s1') := by
+          unfold encode.verify.check_x86_entries_loop; exact h
+        exact kc_check_x86_entries_loop hloop
 
 /-- **`check_x86_entries`, with its walks**. -/
 theorem check_x86_entries_ck {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
@@ -565,7 +573,7 @@ theorem layout_xentry_noreloc {prog : mach.PhysMachProgram} {out : encode.Compil
       cf.xentry ≠ 0#u32 → encode.x86_64.expected_entry fi f 1#u8 = ok (b, fx) →
       ∀ q, q < b.val.length → ¬ InFixup fx.val q →
         NoRelocAt out.relocs.val (cf.xentry.val + q) := by
-  intro fi f cf b fx hf hcf hxe hexp q hq -
+  intro fi f cf b fx hf hcf hxe hexp q hq _
   obtain ⟨all, Ws, Cs, wEnd, w1, wv, mx, r, xr, -, hruns, -, hn0, hEnd, hent, -, -, -, -, hno, hck⟩ :=
     layout_code_ctx ht h hw
   have htext := layout_text_len h
@@ -624,7 +632,7 @@ theorem layout_xret_noreloc {prog : mach.PhysMachProgram} {out : encode.Compiled
   obtain ⟨all, Ws, Cs, wEnd, w1, wv, mx, r, xr, -, -, -, hn0, hEnd, -, hcov, hxr, hxw, hnm, -, hck⟩ :=
     layout_code_ctx ht h hw
   have hl : wv.cov.val.length = out.text.val.length := by
-    rw [hcov, (hck _ _ (by omega : prog.functions.val.length - 1 < _) le_rfl).1]
+    rw [hcov, (hck _ _ (by omega : prog.functions.val.length - 1 < _) le_rfl).1.1]
     exact (hck _ _ (by omega : prog.functions.val.length - 1 < _) le_rfl).2
   have hm := check_xret_marks hl (layout_text_len h) hxr q hq
   rw [hxw v hv] at hm
