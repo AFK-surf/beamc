@@ -699,14 +699,39 @@ fn lookup_target_miss<const WITH_BIFS: bool>(
     key: ExportKey,
     generation: u64,
 ) -> (u64, CallResolution) {
-    if WITH_BIFS {
-        // OTP modules such as lists export stubs for their BIFs.
-        if let Some(idx) = bif::lookup_atoms(key.0, key.1, key.2 as usize) {
-            return (generation, CallResolution::Bif(idx));
-        }
+    // The compiler resolves a call BIF first exactly for `bif_first` names (OTP modules such as
+    // lists export stubs for their BIFs). Any other registered builtin implements a function OTP
+    // defines in Erlang: the program's export goes first, as a static call does, and the builtin
+    // stands in only when the program has no such export.
+    let bif = if WITH_BIFS {
+        bif::lookup_atoms(key.0, key.1, key.2 as usize)
+    } else {
+        None
+    };
+    if bif.is_some() && bif_first_key(key) {
+        return (generation, choose_target(bif, true, None));
     }
     let (generation, code) = snapshot_export(key, generation);
-    (generation, code.map_or(CallResolution::Missing, CallResolution::Export))
+    (generation, choose_target(bif, false, code))
+}
+
+/// The resolver's choice for a name with registered builtin `bif` and program export `export`:
+/// the builtin when the name is `bif_first`, else the export, else the builtin as a fallback.
+fn choose_target(bif: Option<usize>, bif_first: bool, export: Option<usize>) -> CallResolution {
+    match (bif, export) {
+        (Some(idx), _) if bif_first => CallResolution::Bif(idx),
+        (_, Some(code)) => CallResolution::Export(code),
+        (Some(idx), None) => CallResolution::Bif(idx),
+        (None, None) => CallResolution::Missing,
+    }
+}
+
+/// `beamc_core::ssa::bifs::bif_first` on the names of an export key (the resolver's miss path).
+fn bif_first_key(key: ExportKey) -> bool {
+    match (atom::name(key.0), atom::name(key.1)) {
+        (Some(m), Some(f)) => beamc_core::ssa::bifs::bif_first(m, f, key.2),
+        _ => false,
+    }
 }
 
 #[no_mangle]
@@ -2865,6 +2890,73 @@ mod resolve_call_tests {
             crate::process::MIN_HEAP_SIZE,
             crate::asm_ctx::alloc_stack(64 * 1024),
         )
+    }
+
+    /// `R-RT-BIFTABLE` both ways: the resolver takes a registered builtin ahead of the program's
+    /// export exactly for the `bif_first` names, so a dynamic call (`apply`, `spawn`,
+    /// `fun M:F/A`) reaches what a static call of the same MFA reaches: the builtin for a
+    /// `bif_first` name (the compiler's `Callee::Bif` / `Callee::Apply`), the export otherwise
+    /// (`Callee::Direct`). With no export, every registered builtin is still reachable.
+    #[test]
+    fn registered_builtins_go_first_exactly_when_bif_first() {
+        bif::link_all_bif_families();
+        let export = 0x1000;
+        let (mut first, mut fallback) = (0, 0);
+        for entry in bif::registered() {
+            let key = (
+                atom::atom(entry.module).atom_id(),
+                atom::atom(entry.name).atom_id(),
+                u32::from(entry.arity),
+            );
+            let idx = bif::lookup_atoms(key.0, key.1, key.2 as usize).unwrap();
+            let predicate = beamc_core::ssa::bifs::bif_first(entry.module, entry.name, key.2);
+            assert_eq!(bif_first_key(key), predicate);
+            let name = format!("{}:{}/{}", entry.module, entry.name, entry.arity);
+            match choose_target(Some(idx), bif_first_key(key), Some(export)) {
+                CallResolution::Bif(i) => {
+                    assert!(predicate && i == idx, "{name} goes to the builtin ahead of the export");
+                    first += 1;
+                }
+                CallResolution::Export(code) => {
+                    assert!(!predicate && code == export, "{name} skips its builtin");
+                    fallback += 1;
+                }
+                CallResolution::Missing => panic!("{name} is missing"),
+            }
+            assert!(
+                matches!(choose_target(Some(idx), bif_first_key(key), None), CallResolution::Bif(i) if i == idx),
+                "{name} without an export"
+            );
+        }
+        assert!(first > 0 && fallback > 0);
+    }
+
+    /// The resolver's miss path with the program's export registered: a builtin that is not
+    /// `bif_first` (`erts_debug:alloc_blocks_size/1`, defined in Erlang by OTP) yields to the
+    /// export, a `bif_first` one (`prim_tty:isatty/1`, a closed-world override) does not. No test
+    /// calls either name through the resolver, so the dummy exports are never entered.
+    #[test]
+    fn resolver_miss_path_orders_builtin_and_export_by_bif_first() {
+        bif::link_all_bif_families();
+        for (module, name, arity, first) in [
+            ("erts_debug", "alloc_blocks_size", 1, false),
+            ("prim_tty", "isatty", 1, true),
+        ] {
+            assert_eq!(beamc_core::ssa::bifs::bif_first(module, name, arity), first);
+            let (m, f) = (atom::atom(module), atom::atom(name));
+            let key = (m.atom_id(), f.atom_id(), arity);
+            let idx = bif::lookup_atoms(key.0, key.1, arity as usize).expect("registered");
+            let export = 0x2000 + arity as usize;
+            register_export(m, f, arity, export);
+            let generation = EXPORT_GENERATION.load(Ordering::Acquire);
+            match lookup_target_miss::<true>(key, generation).1 {
+                CallResolution::Bif(i) => assert!(first && i == idx, "{module}:{name}/{arity}"),
+                CallResolution::Export(code) => {
+                    assert!(!first && code == export, "{module}:{name}/{arity}")
+                }
+                CallResolution::Missing => panic!("{module}:{name}/{arity} missing"),
+            }
+        }
     }
 
     #[test]

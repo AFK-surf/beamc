@@ -695,6 +695,18 @@ fn compare_direct_fast_bif(index: usize, module: &str, function: &str, arity: u3
     compare_bif_row(DIRECT_FAST_BIFS[index], module, function, arity)
 }
 
+/// Whether a call to `m:f/a` goes to the runtime's builtin before any export, on both sides: the
+/// BIF-first names (`resolves_to_bif`) and the closed-world overrides
+/// (`abi_names::is_closed_world_override`, which `program::resolve_import` sends through the
+/// runtime resolver). beamrt's resolver looks up the BIF table first exactly for these names
+/// (`exports.rs` `lookup_target_miss`); any other registered builtin is reached only when the
+/// program has no export of that name (`exports.rs`
+/// `registered_builtins_go_first_exactly_when_bif_first`). Placed after every extracted item of
+/// this file so the extracted models' source lines do not move.
+pub fn bif_first(m: &str, f: &str, a: u32) -> bool {
+    resolves_to_bif(m, f, a) || crate::abi_names::is_closed_world_override(m, f, a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
