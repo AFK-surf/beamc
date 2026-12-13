@@ -51,7 +51,7 @@ def CoverageF0 : Prop :=
     (real : RealLift core) (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram),
     Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0NoFallthrough real →
-    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
+    F0CodeFits real → ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
     ∀ call (process : Process World) start s,
       SourceBoot real.canonical call process start →
       call.entry input = some s →
@@ -67,7 +67,7 @@ through the state the target lands in. The entry placement it builds must supply
 def EntryAgreeF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
-    Setting runtime core real lifted folded → F0Only real →
+    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
     ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
     ∀ call (process : Process World) start s,
       SourceBoot real.canonical call process start → call.entry input = some s →
@@ -119,10 +119,10 @@ theorem sourceBoot_clear {World : Type} {source : LiftGuard.SourceProgram} {call
 theorem coverageF0_of (bridge : PlacementDecodesF0) (pending : PendingDecodesF0)
     (families : ∀ fam, FamilySitesF0 fam) (entries : EntryAgreeF0) (stopsF0 : StopsF0)
     (neverBlocks : NeverBlocksF0) : CoverageF0 := by
-  intro World runtime core _ real lifted folded setting allowed noApply noFall input projected call process start s boot
+  intro World runtime core _ real lifted folded setting allowed noApply noFall codeFits input projected call process start s boot
     entry safe
   obtain ⟨prefixEvents, linked, prefixSteps, quiet, agreement⟩ :=
-    entries runtime core real lifted folded setting allowed input projected call process start s boot entry
+    entries runtime core real lifted folded setting allowed codeFits input projected call process start s boot entry
   obtain ⟨noHandlers, uncaught, empty⟩ := sourceBoot_clear boot
   have coupled := coupledOfSites (target := lifted) (runtime := runtime) (source := folded)
     agreement (fallbackFreeF0 setting noApply start)
@@ -139,6 +139,7 @@ theorem liftHop_f0 (links : LinksAll) (representable : RepresentableAll)
     (projects : ProjectsAll) (entries : EntryAll) (foldedHop : FoldedHopAll) (coverage : CoverageF0)
     {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
     (real : RealLift core) (allowed : F0Only real) (noApply : F0NoApply real) (noFall : F0NoFallthrough real)
+    (codeFits : F0CodeFits real)
     (atoms : RuntimeAtomsAgree real.link.names runtime) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
@@ -163,7 +164,7 @@ theorem liftHop_f0 (links : LinksAll) (representable : RepresentableAll)
     folded := real.folded
     foldedHop := fun start safe => foldedHop runtime real.tailSites real.canonical start safe
     coverage := fun call process start s boot entry safe =>
-      coverage runtime core real lifted real.folded setting allowed noApply noFall _ projected call process
+      coverage runtime core real lifted real.folded setting allowed noApply noFall codeFits _ projected call process
         start s boot entry safe }
   exact ⟨LiftVertical.project lifted, projected, liftHop_generic parts⟩
 

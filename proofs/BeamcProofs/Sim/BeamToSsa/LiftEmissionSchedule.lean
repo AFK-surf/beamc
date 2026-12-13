@@ -22,6 +22,8 @@ structure Grows (before after : FnLift) : Prop where
   /-- Value types and literal nodes only grow at their ends. -/
   types : before.val_types.val <+: after.val_types.val
   lits : before.new_lits.val <+: after.new_lits.val
+  /-- The number of BEAM register slots is fixed. -/
+  width : after.regs.val.length = before.regs.val.length
 
 theorem frozen_refl (state : FnLift) : Frozen state state.blocks.val state.cur :=
   .inr fun _ _ away => ⟨away, rfl⟩
@@ -42,26 +44,27 @@ theorem Frozen.trans {first second : FnLift} {blocks : List ssa.SsaBlock} {cur :
   exact ⟨moved', same'.trans same⟩
 
 theorem Grows.refl (state : FnLift) : Grows state state :=
-  ⟨rfl, le_refl _, .refl _, fun _ held => held, rfl, rfl, frozen_refl state, List.prefix_rfl, List.prefix_rfl⟩
+  ⟨rfl, le_refl _, .refl _, fun _ held => held, rfl, rfl, frozen_refl state, List.prefix_rfl, List.prefix_rfl, rfl⟩
 
 theorem Grows.trans {first second third : FnLift} (left : Grows first second) (right : Grows second third) :
     Grows first third :=
   ⟨right.lay.trans left.lay, left.values.trans right.values, left.rows.trans right.rows,
     fun floor held => right.names floor (left.names floor held), right.params.trans left.params,
     right.numbers.trans left.numbers, Frozen.trans left.rows right.rows left.frozen right.frozen,
-    left.types.trans right.types, left.lits.trans right.lits⟩
+    left.types.trans right.types, left.lits.trans right.lits,
+    right.width.trans left.width⟩
 
 private theorem grows_of_keeps {before after : FnLift}
     (kept : ∀ floor, Keeps floor before before → Keeps floor before after) : Grows before after := by
   have start (floor : Nat) (names : Names floor (count before) before.regs.val) : Keeps floor before before :=
-    ⟨rfl, le_refl _, .refl _, names, rfl, rfl, frozen_refl before, List.prefix_rfl, List.prefix_rfl⟩
+    ⟨rfl, le_refl _, .refl _, ⟨names, rfl⟩, rfl, rfl, frozen_refl before, List.prefix_rfl, List.prefix_rfl⟩
   have wide : Names (2 ^ 32) (count before) before.regs.val := by
     intro _ id _
     have : id.val < 2 ^ 32 := by scalar_tac
     omega
-  obtain ⟨lay, values, rows, _, params, numbers, frozen, types, lits⟩ := kept _ (start _ wide)
+  obtain ⟨lay, values, rows, ⟨_, width⟩, params, numbers, frozen, types, lits⟩ := kept _ (start _ wide)
   exact ⟨lay, values, rows, fun floor names => (kept floor (start floor names)).names, params, numbers, frozen,
-    types, lits⟩
+    types, lits, width⟩
 
 /-- The complete production dispatcher only extends the emitter state. This
 covers all opcodes, including their error results. -/
@@ -169,6 +172,65 @@ theorem block_start_fields {state : FnLift} {block : Usize} {start : FnLift × U
     exact List.getElem_mem member
   · exact named i other old
 
+private theorem cleared_width (state : FnLift) :
+    Post (FnLift.lift_block_loop0 state 0#usize) (fun out =>
+      out.2.2.2.2.2.2.2.2.2.2.2.2.2.2.val.length = state.regs.val.length) := by
+  unfold FnLift.lift_block_loop0
+  refine post_loop (invariant := fun cursor => cursor.1.regs.val.length = state.regs.val.length) rfl ?_
+  rintro ⟨current, r⟩ width
+  change current.regs.val.length = state.regs.val.length at width
+  change Post (FnLift.lift_block_loop0.body current r) _
+  unfold FnLift.lift_block_loop0.body
+  refine post_ite (fun _ => ?_) (fun _ => post_ok width)
+  refine post_bind (index_mut_post _ _) ?_
+  rintro ⟨_, put⟩ ⟨_, rfl⟩
+  intro out run
+  obtain ⟨next, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := Result.ok_injective run
+  change (current.regs.set r none).val.length = _
+  rw [alloc.vec.Vec.set_val_eq, List.length_set]
+  exact width
+
+/-- Block setup keeps the number of BEAM register slots. -/
+theorem block_start_width {state : FnLift} {block : Usize} {start : FnLift × Usize}
+    (started : LiftLiteral.BlockStarts state block start) :
+    start.1.regs.val.length = state.regs.val.length := by
+  obtain ⟨cleared, reset, setup⟩ := started
+  have clearedWidth := cleared_width state _ reset
+  change cleared.val.length = state.regs.val.length at clearedWidth
+  change Std.bind (alloc.vec.Vec.index _ state.ssa_of block) _ = _ at setup
+  obtain ⟨number, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  simp only [lift, bind_ok] at setup
+  obtain ⟨row, atRow, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  rw [clone_names, bind_ok] at setup
+  obtain ⟨regs, bound, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain ⟨_, _, setup⟩ := (bind_eq_ok _ _ _).mp setup
+  obtain rfl := Result.ok_injective setup
+  change regs.val.length = _
+  refine (post_loop (invariant := fun cursor => cursor.1.val.length = cleared.val.length)
+    (property := fun out => out.val.length = cleared.val.length) rfl ?_ _ bound).trans clearedWidth
+  rintro ⟨current, k⟩ width
+  change current.val.length = cleared.val.length at width
+  change Post (FnLift.lift_block_loop1.body _ _ _ current k) _
+  unfold FnLift.lift_block_loop1.body
+  refine post_ite (fun _ => ?_) (fun _ => post_ok width)
+  intro out run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [lift, bind_ok] at run
+  obtain ⟨⟨_, put⟩, update, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := Result.ok_injective run
+  obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ update
+  change (current.set _ _).val.length = _
+  rw [alloc.vec.Vec.set_val_eq, List.length_set]
+  exact width
+
 /-- Block setup keeps the block parameter registers and block numbers. -/
 theorem block_start_frame {state : FnLift} {block : Usize} {start : FnLift × Usize}
     (started : LiftLiteral.BlockStarts state block start) :
@@ -235,5 +297,18 @@ theorem function_steps_kept {input : LiftInput} {start finish : FnLift × Usize}
     refine ⟨priorTypes.trans ?_, priorLits.trans ?_⟩
     · simpa only [values] using grown.types
     · simpa only [lits] using grown.lits
+
+
+/-- The whole schedule keeps the number of BEAM register slots. -/
+theorem function_steps_width {input : LiftInput} {start finish : FnLift × Usize}
+    (steps : LiftCfgSim.FunctionEmissionSteps input start finish) :
+    finish.1.regs.val.length = start.1.regs.val.length := by
+  induction steps with
+  | refl => rfl
+  | skip _ _ _ ih => exact ih
+  | emit _ _ run _ ih =>
+    obtain ⟨first, last, setup, walked, stop⟩ := LiftLiteral.block_start_emission run
+    have grown := (emission_steps_grow walked).trans (block_finish_grows stop)
+    exact grown.width.trans ((block_start_width setup).trans ih)
 
 end BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth

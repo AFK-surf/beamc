@@ -41,6 +41,11 @@ def F0NoFallthrough {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
     LiftF0Split.opAt m.code (k + 1) = some beamc_core.beam.opcodes.OP_LABEL →
     ∃ ins, m.code.val[k]? = some ins ∧ (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16)
 
+/-- **Code fits `u32` (E1 #1368, fail-closed).** Every module of the real program has at most
+`u32::MAX` instructions, so the lifter's `u32` block and label numbers do not wrap. -/
+def F0CodeFits {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
+  ∀ m ∈ real.beam.modules.val, m.code.val.length ≤ U32.max
+
 /-- **`F0Only` at a placement (G3b, Front C).** Under the allowlist, the bytecode instruction at
 any frame placement of the real program is in the F0 fragment (the placement's module is one of
 `real.beam`'s). -/

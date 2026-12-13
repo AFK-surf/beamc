@@ -202,7 +202,7 @@ theorem exportEntryF0_of (atomMap : AtomMapLinkedF0) (labels : LabelsUniqueF0) :
   have nextAt' : d.code.val[info.info_idx.val + 1]? = some ins1 := nextAt
   -- the label after the `func_info`
   obtain ⟨i1, l1, i1v, lab1⟩ := Frontend.validated_func_info_label valid insAt' op
-  obtain ⟨insL, u1, atL, _, argL, l1Eq⟩ := label_of_some lab1
+  obtain ⟨insL, u1, atL, opL, argL, l1Eq⟩ := label_of_some lab1
   rw [i1v, nextAt'] at atL
   obtain rfl : ins1 = insL := Option.some.inj atL
   rw [arg0] at argL
@@ -280,7 +280,7 @@ theorem exportEntryF0_of (atomMap : AtomMapLinkedF0) (labels : LabelsUniqueF0) :
     have indexEq : index = info.info_idx.val + 1 := by omega
     subst indexEq
     have bound := Frontend.label_of_none_past lab1
-    refine ⟨arity, stripReflection d, ctx, by rw [kv]; exact mBAt, by rw [kv]; exact ctxRun, ctxAtom.trans mcAtom, offT, ?_⟩
+    refine ⟨arity, stripReflection d, ctx, by rw [kv]; exact mBAt, by rw [kv]; exact ctxRun, ctxAtom.trans mcAtom, offT, ?_, _, nextAt', opL⟩
     change info.info_idx.val + 1 < d.code.val.length
     omega
   · cases prep

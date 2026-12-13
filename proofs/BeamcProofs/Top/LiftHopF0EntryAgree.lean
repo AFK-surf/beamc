@@ -34,18 +34,30 @@ def ExportEntryF0 : Prop :=
       Frontend.moduleContext real.link mod (moduleLiterals real.link real.beam.modules.val info.module.val) =
         some ctx ∧
       ctx.modAtom = m ∧ ctx.offsets[info.info_idx.val + 1]? = some spc ∧
-      info.info_idx.val + 1 < mod.code.val.length
+      info.info_idx.val + 1 < mod.code.val.length ∧
+      ∃ ins : beamc_core.beam.BeamInstr, mod.code.val[info.info_idx.val + 1]? = some ins ∧
+        ins.opcode = beamc_core.beam.opcodes.OP_LABEL
 
 /-- The shape of a linked lift the boot placement reads. -/
 structure EntryLiftFacts {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {f : BeamcCore.Opt.ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f) : Prop where
   fits : lifted.emitted.blocks.val.length < BeamcCore.Opt.ssa.verify.NONE.val
   width : lifted.start.bstart.val.length ≤ U32.max
-  sized : ∀ blockIn b start,
-    LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, b) →
-    LiftLiteral.BlockStarts blockIn b start → LiftFrame.RegistersSized start.1
+  sized : ∀ (entry : U32) (initialized params : FnLift) (args : alloc.vec.Vec BeamcCore.Opt.ssa.ValId)
+      (before scheduled : FnLift) (total : U32),
+    LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) →
+    FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity BeamcCore.Opt.ssa.ValId
+      (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args) →
+    LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before →
+    LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
+      ok (LiftLiteral.entryScheduleFields scheduled) →
+    LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start →
+    ∀ blockIn b start, LiftCfgSim.FunctionEmissionSteps lifted.input (lifted.start, 0#usize) (blockIn, b) →
+      LiftLiteral.BlockStarts blockIn b start → LiftFrame.RegistersSized start.1
   paramsDistinct : ∀ (r : Nat) row, lifted.emitted.blocks.val[r]? = some row → row.params.val.Nodup
-  entryBlock : ∀ label b, LiftLiteral.readEntryLabel lifted.input lifted.ready.fi.info_idx = ok label →
+  entryBlock : (∃ ins : beamc_core.beam.BeamInstr, lifted.input.m.code.val[lifted.ready.fi.info_idx.val + 1]? =
+      some ins ∧ ins.opcode = beamc_core.beam.opcodes.OP_LABEL) →
+    ∀ label b, LiftLiteral.readEntryLabel lifted.input lifted.ready.fi.info_idx = ok label →
     LiftHandlerAnalysis.LabelBlock lifted.ready label b →
     ∃ index : Usize, lifted.ready.bstart.val[b.val]? = some index ∧
       index.val = lifted.ready.fi.info_idx.val + 1
@@ -57,6 +69,7 @@ structure EntryLiftFacts {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf
     LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before →
     LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
       ok (LiftLiteral.entryScheduleFields scheduled) →
+    LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start →
     args.val.length = lifted.ready.fi.arity.val ∧ args.val.length ≤ scheduled.lay.nx.val ∧
       ∀ (i : Nat) (id : BeamcCore.Opt.ssa.ValId), scheduled.regs.val[i]? ≠ some (some id)
 
@@ -64,7 +77,7 @@ structure EntryLiftFacts {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf
 def EntryLiftF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram),
-    Setting runtime core real lifted folded → F0Only real →
+    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
     ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (linked : LiftMixed.LinkedLift core f), EntryLiftFacts linked
 
 /-- Offsets of an F0 module: every instruction is one PC wide. -/
@@ -75,7 +88,7 @@ theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.v
 
 /-- **`ENTRY-AGREE-F0`.** -/
 theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique : UniqueIds) : EntryAgreeF0 := by
-  intro World runtime core _ real lifted folded setting allowed input built call process start s boot entryAt
+  intro World runtime core _ real lifted folded setting allowed codeFits input built call process start s boot entryAt
   obtain ⟨spc, sourceExport, rfl⟩ := boot
   obtain ⟨tpc, targetExport, rfl⟩ : ∃ tpc, input.exports call.modAtom call.funAtom call.args.length =
       .function tpc ∧ s = ⟨call.modAtom, tpc⟩ := by
@@ -91,16 +104,16 @@ theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique 
   -- the linked export names a lifted function at its base
   obtain ⟨id, g, info, gAt, gid, hid, calleeAt, gMod, infoAt⟩ :=
     LiftMixed.real_export_callee built targetExport
-  obtain ⟨arity, mod, ctx, modAt, ctxRun, ctxAtom, labelPc, infoInside⟩ :=
+  obtain ⟨arity, mod, ctx, modAt, ctxRun, ctxAtom, labelPc, infoInside, entryLabelOp⟩ :=
     exports core real _ _ _ spc id info (unique core real) hid infoAt sourceExport
   obtain ⟨linked, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, stopEq, info', infoAt', readyFi, moduleAt'⟩ := LiftMixed.real_linked_lift setting gAt
   rw [gid] at infoAt'
   obtain rfl : info = info' := Option.some.inj (infoAt.symm.trans infoAt')
   obtain rfl : linked.input.m = mod := Option.some.inj (moduleAt'.symm.trans modAt)
-  have shape := facts runtime core real lifted folded setting allowed g linked
+  have shape := facts runtime core real lifted folded setting allowed codeFits g linked
   obtain ⟨argsLen, argsWidth, regsEmpty⟩ := shape.setup entry initialized params args before scheduled total
-    allocated arguments installed planned
+    allocated arguments installed planned jump
   have linkedAt : (Opt.Extracted.CoreToFullSsa.programLink core).callee g.id = some (g, tpc) := by
     rw [gid]; exact calleeAt
   have placed := LiftSsaExt.module_function_at_of_callee (unique core real) linkedAt
@@ -118,7 +131,8 @@ theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique 
       rw [setting.prog] at named
       obtain rfl := Option.some.inj named
       exact ⟨info.module.val, modAt, ctxRun⟩)
-    (by rw [readyFi]; exact labelPc) nextPc shape.entryBlock shape.width shape.sized shape.paramsDistinct
+    (by rw [readyFi]; exact labelPc) nextPc (shape.entryBlock (by rw [readyFi]; exact entryLabelOp)) shape.width
+    (shape.sized _ _ _ _ _ _ _ allocated arguments installed planned jump) shape.paramsDistinct
     argsWidth regsEmpty call.args (by rw [argsLen, readyFi, arity])
   obtain ⟨events, landed, steps, quiet, frameEq, stackEq, processEq⟩ :=
     landing.run runtime (State.initial ⟨call.modAtom, tpc⟩ process call.args) (by
