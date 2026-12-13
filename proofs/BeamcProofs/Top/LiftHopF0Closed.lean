@@ -15,7 +15,6 @@ import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.Narrow
 import BeamcProofs.Top.NarrowApply
 import BeamcProofs.Frontend.LabelsUnique
-import BeamcProofs.Sim.BeamToSsa.LiftTailHop
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
@@ -28,16 +27,27 @@ open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
+/-- **`REFERENCE-F0` (C3).** An F0 real lifter output without direct tail calls is in the domain of
+the reference translation (C3 moves it to `Top/LiftHopF0Reference.lean`). -/
+def ReferenceF0 : Prop :=
+  ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Only real →
+    (∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args) →
+    ∃ std, Opt.Extracted.CoreToFullSsa.program core (linkExternal real.link) = some std
+
+/-- **`ENTRY-F0` (Front C, G2a on F0).** A booted export of the canonical source of an F0 real
+lifter output has an entry in the full-form translation. -/
+def EntryF0 : Prop :=
+  ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Only real →
+    ∀ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input →
+    ∀ {World : Type} call (process : Process World) start,
+      SourceBoot real.canonical call process start → ∃ s, call.entry input = some s
+
 /-- **The lift-hop inputs the narrow closure still takes** (one row each in `LIFTHOP_OPEN`). -/
 structure ClosedInputsF0 : Prop where
-  /-- G8a `LIFT-LINK` (Front C). -/
-  links : LinksAll
-  /-- G1 (Front C). -/
-  representable : RepresentableAll
-  /-- G8b / L1 `LIFT-PROJECT` (C3). -/
-  projects : ProjectsAll
-  /-- G2a (Front C). -/
-  entries : EntryAll
+  /-- `REFERENCE-F0` (C3): G8a / G1 / G8b on F0, through the reference translation. -/
+  reference : ReferenceF0
+  /-- G2a on F0 (Front C). -/
+  entries : EntryF0
   /-- G3b `PlacementInsideAll` (Front C). -/
   inside : PlacementInsideAll
   /-- G3b `InBlock` (Front C). -/
@@ -92,11 +102,6 @@ theorem moveDstPlain_of_placed (placed : F0Placed) : LiftF0Sites.MoveDstPlain :=
     (UScalar.eq_of_val_eq (by simpa using opcode)) a b args
   rw [hx] at eq; cases eq
 
-/-- G7 closure-tail folding from #1253's `folded_resumableHop`. -/
-theorem foldedHopAll : FoldedHopAll :=
-  fun runtime selected source start safe =>
-    LiftTailSource.folded_resumableHop runtime selected source start safe
-
 /-- `LABEL-DEFS-F0` from E1's `check_labels_defs`. -/
 theorem labelDefsF0 : LabelDefsF0 :=
   fun _ _ h => Frontend.check_labels_defs h
@@ -126,6 +131,7 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
     {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
     (real : RealLift core)
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
+    (tailBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args)
     (atoms : RuntimeAtomsAgree real.link.names runtime) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
@@ -161,7 +167,11 @@ theorem liftHop_f0_closed (closed : ClosedInputsF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) closed.uniqueIds
   have coverage := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0 inputs closed.consts f0PlacedOrLabel) neverBlocksF0
-  exact liftHop_f0 closed.links closed.representable closed.projects closed.entries foldedHopAll
-    coverage runtime real allowed noApply noFall codeFits atoms
+  obtain ⟨std, accepted⟩ := closed.reference core real allowed tailBif
+  have linked := LiftSsaExt.program_reference accepted
+  have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
+  exact liftHop_f0 coverage runtime real allowed noApply noFall codeFits atoms linked
+    (LiftVertical.reference_representable std) full
+    (fun call process start boot => closed.entries core real allowed std full call process start boot)
 
 end BeamcProofs.Top.LiftHopGeneric
