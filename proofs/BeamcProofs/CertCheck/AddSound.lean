@@ -31,6 +31,10 @@ structure SumVal (ar : Arena) : Prop where
   sub : ∀ (i : Nat) (a b : Std.U32), ar.nodes.val[i]? = some (.Sub a b) → ρ i = ρ a.val - ρ b.val
   /-- No node id reaches `NONE` (`MAX_NODES` keeps the arena far below). -/
   small : ar.nodes.val.length ≤ 4294967295
+  band : ∀ (i : Nat) (a b : Std.U32), ar.nodes.val[i]? = some (.And a b) → ρ i = ρ a.val &&& ρ b.val
+  bor : ∀ (i : Nat) (a b : Std.U32), ar.nodes.val[i]? = some (.Or a b) → ρ i = ρ a.val ||| ρ b.val
+  bxor : ∀ (i : Nat) (a b : Std.U32), ar.nodes.val[i]? = some (.Xor a b) → ρ i = ρ a.val ^^^ ρ b.val
+  mul : ∀ (i : Nat) (a b : Std.U32), ar.nodes.val[i]? = some (.Mul a b) → ρ i = ρ a.val * ρ b.val
 
 /-- A signed word. -/
 def sgn (s : Bool) (w : BitVec 64) : BitVec 64 := if s then -w else w
@@ -621,7 +625,9 @@ theorem prefix_getElem? {α} {l1 l2 : List α} (h : l1 <+: l2) {i : Nat} {x : α
 theorem SumVal.of_prefix {ar T : Arena} (hv : SumVal ρ T) (h : ar.nodes.val <+: T.nodes.val) :
     SumVal ρ ar :=
   ⟨fun i c hi => hv.imm i c (prefix_getElem? h hi), fun i a b hi => hv.add i a b (prefix_getElem? h hi),
-    fun i a b hi => hv.sub i a b (prefix_getElem? h hi), le_trans h.length_le hv.small⟩
+    fun i a b hi => hv.sub i a b (prefix_getElem? h hi), le_trans h.length_le hv.small,
+    fun i a b hi => hv.band i a b (prefix_getElem? h hi), fun i a b hi => hv.bor i a b (prefix_getElem? h hi),
+    fun i a b hi => hv.bxor i a b (prefix_getElem? h hi), fun i a b hi => hv.mul i a b (prefix_getElem? h hi)⟩
 
 /-- A node `intern` returns, read in any later arena without overflow. -/
 theorem intern_node {ar ar' T : Arena} {n : Node} {id : Std.U32}
@@ -975,5 +981,194 @@ theorem add_sound {ar ar' : Arena} {a b r : Std.U32} {neg : Bool}
       okc hn'
       rw [hv.add _ _ _ hnode]
       simp [sgn, hneg]
+
+/-! ## `Arena::alu` -/
+
+/-- The word operation an `AluOp` stands for. -/
+def aluW : beamc_core.mach.AluOp → BitVec 64 → BitVec 64 → BitVec 64
+  | .Add, x, y => x + y
+  | .Sub, x, y => x - y
+  | .And, x, y => x &&& y
+  | .Or, x, y => x ||| y
+  | .Xor, x, y => x ^^^ y
+  | .Mul, x, y => x * y
+
+theorem imm_of_some {ar : Arena} {a : Std.U32} {c : Std.U64}
+    (h : ssa_sym.sym.Arena.imm_of ar a = ok (some c)) : ar.nodes.val[a.val]? = some (.Imm c) := by
+  unfold ssa_sym.sym.Arena.imm_of at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hn' := get_ok hn
+  cases n <;> okc h
+  exact hn'
+
+theorem order_pair {a b x y : Std.U32}
+    (h : (if a <= b then ok (a, b) else ok (b, a) : Result (Std.U32 × Std.U32)) = ok (x, y)) :
+    (x = a ∧ y = b) ∨ (x = b ∧ y = a) := by
+  split at h
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact Or.inl ⟨e.1.symm, e.2.symm⟩
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; exact Or.inr ⟨e.1.symm, e.2.symm⟩
+
+/-- Facts every `alu` result needs: the arena grows, `overflow` stays. -/
+def Grows (ar ar' : Arena) : Prop := ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true)
+
+theorem grows_refl (ar : Arena) : Grows ar ar := ⟨List.prefix_refl _, id⟩
+
+theorem intern_grows {ar ar' : Arena} {n : Node} {id : Std.U32}
+    (h : ssa_sym.sym.Arena.intern ar n = ok (id, ar')) : Grows ar ar' := by
+  obtain ⟨hp, hs, -⟩ := intern_ok h; exact ⟨hp, hs⟩
+
+theorem imm_grows {ar ar' : Arena} {c : Std.U64} {id : Std.U32}
+    (h : ssa_sym.sym.Arena.imm ar c = ok (id, ar')) : Grows ar ar' := imm_grow h
+
+/-- A commutative, idempotent-on-equal node build (`and` / `or`): `x = y` returns `x`, otherwise
+interns the ordered node. -/
+theorem comm_idem {ar ar' T : Arena} {a b x y r : Std.U32} {f : BitVec 64 → BitVec 64 → BitVec 64}
+    {mk : Std.U32 → Std.U32 → Node}
+    (fcomm : ∀ u v, f u v = f v u) (fidem : ∀ u, f u u = u)
+    (fnode : ∀ i x y, T.nodes.val[i]? = some (mk x y) → ρ i = f (ρ x.val) (ρ y.val))
+    (hxy : (x = a ∧ y = b) ∨ (x = b ∧ y = a))
+    (h : (if x = y then ok (x, ar) else ssa_sym.sym.Arena.intern ar (mk x y)) = ok (r, ar'))
+    (hT : ar'.nodes.val <+: T.nodes.val) (ho : ar'.overflow = false) :
+    ρ r.val = f (ρ a.val) (ρ b.val) := by
+  split at h
+  · rename_i he
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e
+    rcases hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rw [he, fidem]
+  · obtain ⟨hn, -, -⟩ := intern_node h hT ho
+    rw [fnode _ _ _ hn]
+    rcases hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · rfl
+    · exact fcomm _ _
+
+theorem comm_idem_grows {ar ar' : Arena} {x y r : Std.U32} {mk : Std.U32 → Std.U32 → Node}
+    (h : (if x = y then ok (x, ar) else ssa_sym.sym.Arena.intern ar (mk x y)) = ok (r, ar')) :
+    Grows ar ar' := by
+  split at h
+  · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e
+    exact grows_refl _
+  · exact intern_grows h
+
+/-- A constant fold: `imm (f x y)` for the constants of `a` and `b`. -/
+theorem const_fold {ar ar' T : Arena} {a b r : Std.U32} {x y c : Std.U64}
+    (hca : ssa_sym.sym.Arena.imm_of ar a = ok (some x)) (hcb : ssa_sym.sym.Arena.imm_of ar b = ok (some y))
+    (h : ssa_sym.sym.Arena.imm ar c = ok (r, ar')) (hv : SumVal ρ T)
+    (hT : ar'.nodes.val <+: T.nodes.val) (ho : ar'.overflow = false) :
+    ρ r.val = c.bv ∧ ρ a.val = x.bv ∧ ρ b.val = y.bv := by
+  obtain ⟨hc, hpT, -, -⟩ := imm_node h hT ho hv
+  exact ⟨hc, hv.imm _ _ (prefix_getElem? hpT (imm_of_some hca)),
+    hv.imm _ _ (prefix_getElem? hpT (imm_of_some hcb))⟩
+
+/-- **`Arena::alu` is sound**: its node is `op a b` in any later arena without overflow. -/
+theorem alu_sound {ar ar' : Arena} {op : beamc_core.mach.AluOp} {a b r : Std.U32}
+    (h : ssa_sym.sym.Arena.alu ar op a b = ok (r, ar')) :
+    Grows ar ar' ∧ ∀ T, SumVal ρ T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+      ρ r.val = aluW op (ρ a.val) (ρ b.val) := by
+  unfold ssa_sym.sym.Arena.alu at h
+  obtain ⟨ca, hca, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cb, hcb, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases op
+  case Add =>
+    obtain ⟨hp, hs, hv⟩ := add_sound (ρ := ρ) h
+    exact ⟨⟨hp, hs⟩, fun T v hT ho => by rw [hv T v hT ho]; simp [aluW, sgn]⟩
+  case Sub =>
+    obtain ⟨hp, hs, hv⟩ := add_sound (ρ := ρ) h
+    exact ⟨⟨hp, hs⟩, fun T v hT ho => by rw [hv T v hT ho]; simp [aluW, sgn, BitVec.sub_eq_add_neg]⟩
+  -- the ordered, commutative builds
+  case And =>
+    have build : ∀ (x y : Std.U32), (if a <= b then ok (a, b) else ok (b, a) : Result _) = ok (x, y) →
+        (if x = y then ok (x, ar) else ssa_sym.sym.Arena.intern ar (.And x y)) = ok (r, ar') →
+        Grows ar ar' ∧ ∀ T, SumVal ρ T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+          ρ r.val = aluW .And (ρ a.val) (ρ b.val) := fun x y hxy hb =>
+      ⟨comm_idem_grows hb, fun T hv hT ho =>
+        comm_idem (fun u v => BitVec.and_comm u v) (fun u => BitVec.and_self (x := u))
+          (fun i x y hi => hv.band i x y hi) (order_pair hxy) hb hT ho⟩
+    cases ca
+    · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact build x y hxy h
+    · rename_i cx
+      cases cb
+      · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact build x y hxy h
+      · rename_i cy
+        obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective hi; subst e
+        refine ⟨imm_grows h, fun T hv hT ho => ?_⟩
+        obtain ⟨h1, h2, h3⟩ := const_fold hca hcb h hv hT ho
+        rw [h1, h2, h3]; simp [aluW]
+  case Or =>
+    have build : ∀ (x y : Std.U32), (if a <= b then ok (a, b) else ok (b, a) : Result _) = ok (x, y) →
+        (if x = y then ok (x, ar) else ssa_sym.sym.Arena.intern ar (.Or x y)) = ok (r, ar') →
+        Grows ar ar' ∧ ∀ T, SumVal ρ T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+          ρ r.val = aluW .Or (ρ a.val) (ρ b.val) := fun x y hxy hb =>
+      ⟨comm_idem_grows hb, fun T hv hT ho =>
+        comm_idem (fun u v => BitVec.or_comm u v) (fun u => BitVec.or_self (x := u))
+          (fun i x y hi => hv.bor i x y hi) (order_pair hxy) hb hT ho⟩
+    cases ca
+    · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact build x y hxy h
+    · rename_i cx
+      cases cb
+      · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact build x y hxy h
+      · rename_i cy
+        obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective hi; subst e
+        refine ⟨imm_grows h, fun T hv hT ho => ?_⟩
+        obtain ⟨h1, h2, h3⟩ := const_fold hca hcb h hv hT ho
+        rw [h1, h2, h3]; simp [aluW]
+  case Xor =>
+    have build : (if a = b then ssa_sym.sym.Arena.imm ar 0#u64 else (do
+          let (x, y) ← (if a <= b then ok (a, b) else ok (b, a) : Result _)
+          ssa_sym.sym.Arena.intern ar (.Xor x y))) = ok (r, ar') →
+        Grows ar ar' ∧ ∀ T, SumVal ρ T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+          ρ r.val = aluW .Xor (ρ a.val) (ρ b.val) := by
+      intro hb
+      split at hb
+      · rename_i he
+        refine ⟨imm_grows hb, fun T hv hT ho => ?_⟩
+        obtain ⟨hc, -, -, -⟩ := imm_node hb hT ho hv
+        rw [hc, he]; simp [aluW]
+      · obtain ⟨⟨x, y⟩, hxy, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        refine ⟨intern_grows hb, fun T hv hT ho => ?_⟩
+        obtain ⟨hn, -, -⟩ := intern_node hb hT ho
+        rw [hv.bxor _ _ _ hn]
+        rcases order_pair hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · rfl
+        · exact BitVec.xor_comm _ _
+    cases ca
+    · exact build h
+    · rename_i cx
+      cases cb
+      · exact build h
+      · rename_i cy
+        obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective hi; subst e
+        refine ⟨imm_grows h, fun T hv hT ho => ?_⟩
+        obtain ⟨h1, h2, h3⟩ := const_fold hca hcb h hv hT ho
+        rw [h1, h2, h3]; simp [aluW]
+  case Mul =>
+    have build : ∀ (x y : Std.U32), (if a <= b then ok (a, b) else ok (b, a) : Result _) = ok (x, y) →
+        ssa_sym.sym.Arena.intern ar (.Mul x y) = ok (r, ar') →
+        Grows ar ar' ∧ ∀ T, SumVal ρ T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+          ρ r.val = aluW .Mul (ρ a.val) (ρ b.val) := fun x y hxy hb => by
+      refine ⟨intern_grows hb, fun T hv hT ho => ?_⟩
+      obtain ⟨hn, -, -⟩ := intern_node hb hT ho
+      rw [hv.mul _ _ _ hn]
+      rcases order_pair hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · rfl
+      · exact BitVec.mul_comm _ _
+    cases ca
+    · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact build x y hxy h
+    · rename_i cx
+      cases cb
+      · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact build x y hxy h
+      · rename_i cy
+        obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective hi; subst e
+        refine ⟨imm_grows h, fun T hv hT ho => ?_⟩
+        obtain ⟨h1, h2, h3⟩ := const_fold hca hcb h hv hT ho
+        rw [h1, h2, h3]; simp [aluW]
 
 end BeamcProofs.CertCheck.AddSound
