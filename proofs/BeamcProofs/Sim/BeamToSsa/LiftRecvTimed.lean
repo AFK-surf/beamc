@@ -629,7 +629,7 @@ theorem check_step {runtime : Runtime World} {program : LiftSsaExt.Program} {r :
 `CheckTimeout` row are the silent prefix; then the fused wait (`wait_step_simulate`). The resume
 landing and the timeout block are the named single-edge premises `landing` / `expiry`. -/
 theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -661,10 +661,8 @@ theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourcePr
     (expiry : ∀ (r : State World) (ev : Trace) (op : FullSsa.Operand) (target : Nat),
       LiftBranchTrace.Prefix runtime program t r ev → program.fetch r.frame.point = some (.recvWait op target) →
       FrameSite core s.advance.frame (r.advance.atPc target).frame)
-    (agreement : StatesAgree core program s t)
-    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
-    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
-      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' := by
+ :
+    LocalStepSite runtime source program s t site := by
   obtain ⟨ready, events, op, check, timedOut, edge, prefixRun, read, checkAt, shape, waitAt, gotoAt, -, -⟩ :=
     wait_timeout_target (runtime := runtime) site projected unique fits bytecode opcode dispatch stopAt within reads
       argAt decoded value caughtKind
@@ -677,11 +675,11 @@ theorem wait_timeout_site {runtime : Runtime World} {source : LiftGuard.SourcePr
   have gotoAt' : program.fetch waiting.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := gotoAt
   obtain ⟨writes, finish, count, arguments, path, destination⟩ := landing waiting _ edge setup gotoAt'
-  exact wait_step_simulate (timedOut := some timedOut) (.inr ⟨src, sourceAt, value⟩) valid setup waitAt'
+  exact .waitStep (timedOut := some timedOut) (.inr ⟨src, sourceAt, value⟩) valid setup waitAt'
     (.inl ⟨op, timedOut, rfl, read, rfl⟩) gotoAt' arguments path destination
     (fun target linked => by
       cases linked
-      exact expiry waiting _ op timedOut setup waitAt') agreement step
+      exact expiry waiting _ op timedOut setup waitAt')
 
 /-- **`wait_timeout` (26) with an invalid timeout at a placed pair.** The source raises
 `{timeout_value, Value}` (`RaiseSource.waitTimeout`); the target reads the operand (a silent

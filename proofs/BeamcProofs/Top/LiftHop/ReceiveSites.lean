@@ -142,6 +142,36 @@ def PendingNotReceive : Prop :=
     (LiftMixed.PendingLanding s.frame t.frame ∨ LiftMixed.PendingPieces core s.frame t.frame) →
     folded.fetch s.frame.point = some instruction → instrFamily instruction ≠ .receive
 
+/-- `LIFT-EDGE-PLACEMENT` (Front C, single-edge form for `wait` / `wait_timeout`): after a quiet
+prefix from a placed pair at `wait resume` / `wait_timeout resume _`, the fused wait's `goto` edge
+writes its arguments and lands, through a landing prefix, on a placement (or the pending label) of
+the source at `resume`. -/
+def RecvResumeLands : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
+    Setting runtime core real lifted folded → LiftMixed.FrameSite core s.frame t.frame →
+    ∀ resume, (folded.fetch s.frame.point = some (.reference (.wait resume)) ∨
+      ∃ src, folded.fetch s.frame.point = some (.reference (.waitTimeout resume src))) →
+    ∀ (r : State World) (ev : Trace) (edge : FullSsa.Edge), LiftBranchTrace.Prefix runtime lifted t r ev →
+      lifted.fetch r.advance.frame.point = some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) →
+      ∃ writes landing count,
+        edge.arguments.mapM (fun (slot, v) => (v.read r.frame.regs).map (slot, ·)) = some writes ∧
+        LiftMixed.LandingPrefixAt lifted ((r.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v)
+          r.frame.regs)).atPc edge.target).frame landing count ∧
+        (LiftMixed.FrameSite core (s.atPc resume).frame landing ∨
+          LiftMixed.PendingBlockLabel core (s.atPc resume).frame landing)
+
+/-- `LIFT-EDGE-PLACEMENT` (Front C, the timeout block of `wait_timeout`): the fused wait's timeout
+target is a placement of the source after `wait_timeout`. -/
+def RecvExpiryLands : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
+    Setting runtime core real lifted folded → LiftMixed.FrameSite core s.frame t.frame →
+    ∀ resume src, folded.fetch s.frame.point = some (.reference (.waitTimeout resume src)) →
+    ∀ (r : State World) (ev : Trace) (op : FullSsa.Operand) (target : Nat),
+      LiftBranchTrace.Prefix runtime lifted t r ev → lifted.fetch r.frame.point = some (.recvWait op target) →
+      LiftMixed.FrameSite core s.advance.frame (r.advance.atPc target).frame
+
 /-- The named inputs of the receive family (G3b / F-A / E1 statements; `Top/LiftHopShared.lean`). -/
 structure RecvOpen : Prop where
   inside : PlacementInsideAll
@@ -155,6 +185,8 @@ structure RecvOpen : Prop where
   sendUncaught : SendUncaught
   xBankSmall : XBankSmall
   pendingNot : PendingNotReceive
+  resumeLands : RecvResumeLands
+  expiryLands : RecvExpiryLands
 
 private theorem opcode_of {ins : beamc_core.beam.BeamInstr} {n : Nat} {k : U16} (h : ins.opcode.val = n)
     (hk : k.val = n) : ins.opcode = k :=
@@ -342,7 +374,11 @@ theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : 
       | none =>
         exact ⟨none, LiftRecv.wait_timeout_invalid_site site projected unique fits bytecode (opcode_of hop rfl)
           dispatch stopAt within reads (by simp [hargs]) srcOf value valid uncaught caughtKind fetched⟩
-      | some duration => sorry
+      | some duration =>
+        exact ⟨none, .placed site (LiftRecv.wait_timeout_site site projected unique fits bytecode (opcode_of hop rfl)
+          dispatch stopAt within reads (by simp [hargs]) srcOf value (by simp [valid]) caughtKind fetched
+          (inputs.resumeLands runtime core real lifted folded s t setting ⟨site⟩ resume (.inr ⟨src, fetched⟩))
+          (inputs.expiryLands runtime core real lifted folded s t setting ⟨site⟩ resume src fetched))⟩
     | @markerReserve d dst dstOf =>
       have single : rest = [] := shape.resolve_right (by omega)
       subst single
@@ -370,6 +406,11 @@ theorem placed_receive (bridge : PlacementDecodes) (inputs : RecvOpen) {World : 
         exfalso
         simp only [Prim.eval, evalIndependent] at evaluated
         cases evaluated
+    | @wait r resume resumeOf =>
+      exact ⟨none, .placed site (LiftRecv.wait_site site projected unique fits bytecode (opcode_of hop rfl)
+        dispatch stopAt within fetched (fun edge goto =>
+          inputs.resumeLands runtime core real lifted folded s t setting ⟨site⟩ resume (.inl fetched) t []
+            edge (LiftBranchTrace.Prefix.refl runtime lifted t) goto))⟩
     | _ => sorry
   | _ => simp [instrFamily] at family
 

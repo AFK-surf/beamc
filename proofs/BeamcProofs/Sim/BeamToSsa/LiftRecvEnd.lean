@@ -516,7 +516,7 @@ theorem loop_rec_target {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftM
 (`loop_rec_target`); the landing of the taken edge (the continuation block with `dst := msg`, or
 the fail label) is the named single-edge premise `edges`. -/
 theorem loop_rec_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -542,23 +542,21 @@ theorem loop_rec_site {runtime : Runtime World} {source : LiftGuard.SourceProgra
         (match s.process.mailbox.peek with
           | some msg => FrameSite core (s.advance.withRegs (s.frame.regs.write dst msg.value)).frame landing
           | none => FrameSite core (s.atPc fail).frame landing ∨ PendingBlockLabel core (s.atPc fail).frame landing))
-    (agreement : StatesAgree core program s t)
-    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
-    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
-      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' := by
+ :
+    LocalStepSite runtime source program s t site := by
   obtain ⟨message, flag, yes, no, peekAt, branchAt⟩ :=
     loop_rec_target site projected unique fits bytecode opcode dispatch stopAt within typesFit types
   have branchAt' : program.fetch t.advance.frame.point =
       some (.reference (.control (.condBr (.param (flag + 1)) yes no))) := branchAt
   obtain ⟨values, landing, count, arguments, path, destination⟩ := edges message flag yes no peekAt branchAt'
-  exact peek_step_simulate sourceAt (LiftBranchTrace.Prefix.refl runtime program t) peekAt branchAt'
-    arguments path destination agreement step
+  exact .peekBranch sourceAt (LiftBranchTrace.Prefix.refl runtime program t) peekAt branchAt'
+    arguments path destination
 
 /-- **`wait` (25) at a placed pair.** The fused `recvWaitForever` row and its `goto` come from the
 production emission (`wait_target`); the resume landing at the label is the named single-edge
 premise `landing`. -/
 theorem wait_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t s' : State World} {tr : Trace} (site : FramePlacement core s.frame t.frame)
+    {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World} (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
@@ -576,16 +574,14 @@ theorem wait_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
         LandingPrefixAt program ((t.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v)
           t.frame.regs)).atPc edge.target).frame landing count ∧
         (FrameSite core (s.atPc resume).frame landing ∨ PendingBlockLabel core (s.atPc resume).frame landing))
-    (agreement : StatesAgree core program s t)
-    (step : LiftGuard.sourceStep runtime source s = .next tr s') :
-    ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
-      LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' := by
+ :
+    LocalStepSite runtime source program s t site := by
   obtain ⟨edge, waitAt, gotoAt⟩ := wait_target site projected unique fits bytecode opcode dispatch stopAt within
   have goto : program.fetch t.advance.frame.point =
       some (.reference (.control (.condBr (.constant (.bool true)) edge edge))) := gotoAt
   obtain ⟨writes, finish, count, arguments, path, destination⟩ := landing edge goto
-  exact wait_step_simulate (timedOut := none) (.inl ⟨sourceAt, rfl⟩) (by simp [timeoutValue])
+  exact .waitStep (timedOut := none) (.inl ⟨sourceAt, rfl⟩) (by simp [timeoutValue])
     (LiftBranchTrace.Prefix.refl runtime program t) waitAt (.inr ⟨rfl, rfl, rfl⟩) goto arguments path
-    destination (fun _ none => by cases none) agreement step
+    destination (fun _ none => by cases none)
 
 end BeamcProofs.Sim.BeamToSsa.LiftRecv
