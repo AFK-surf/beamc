@@ -187,7 +187,7 @@ theorem nparams_of_strict
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, hlf, -, -, -, ar, -, -, -, -, -, -, -, ⟨b0, hb0, hn, -, -⟩, hle, -⟩ :=
+  obtain ⟨lf, x, hlf, -, -, -, ar, -, -, -, -, -, -, -, ⟨b0, hb0, hn, -, -, -⟩, hle, -⟩ :=
     check_func_cert_ok hc
   refine ⟨lf, b0, hlf, hb0, hn, ?_⟩
   have := congrArg List.length ar.cArgs
@@ -205,7 +205,7 @@ theorem entryParamsTerm_of_strict
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, hlf, -, -, -, -, -, -, -, -, -, -, -, ⟨b0, hb0, -, hterm, -⟩, -⟩ :=
+  obtain ⟨lf, x, hlf, -, -, -, -, -, -, -, -, -, -, -, ⟨b0, hb0, -, hterm, -, -⟩, -⟩ :=
     check_func_cert_ok hc
   exact ⟨lf, b0, hlf, hb0, hterm⟩
 
@@ -223,13 +223,32 @@ theorem exportArity_of_strict
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf', x, hlf', -, -, -, -, -, -, -, -, -, -, -, ⟨b0', hb0', -, -, hexp⟩, -⟩ :=
+  obtain ⟨lf', x, hlf', -, -, -, -, -, -, -, -, -, -, -, ⟨b0', hb0', -, -, hexp, -⟩, -⟩ :=
     check_func_cert_ok hc
   rw [hlf] at hlf'
   obtain rfl := Option.some.inj hlf'
   rw [hb0] at hb0'
   obtain rfl := Option.some.inj hb0'
   exact hexp e he hid.symm
+
+/-- **No literal address** (reason 69): no op of an accepted program takes a literal-pool
+address (`LeaSym _ (Literal _)`; SCOPE until ISA-DATA-RELOC). -/
+theorem noLiteralLea_of_strict
+    (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
+    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction), mach.functions.val[g]? = some f →
+      ∀ (k : Nat) d l, f.ops.val[k]? ≠ some (.LeaSym d (.Literal l)) := by
+  intro g f hf
+  obtain ⟨-, -, -, acc⟩ := check_program_strict_ok h
+  have hg : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+  obtain ⟨i, hi⟩ := usize_of_lt hg
+  subst hi
+  obtain ⟨_, c, -, hc⟩ := acc i hg
+  obtain ⟨lf, x, -, -, hmf, -, -, -, -, -, -, -, -, -, ⟨b0, -, -, -, -, hnolit⟩, -⟩ :=
+    check_func_cert_ok hc
+  have e : mach.functions.val[i.val] = f := by
+    rw [List.getElem?_eq_getElem hg] at hf; exact Option.some.inj hf
+  rw [← e]
+  exact hnolit
 
 /-- `nparams ≤ |cArgs arch|` (x86-64: 6, AArch64: 8) for every accepted Mach function. -/
 theorem nparams_le_cArgs_of_strict

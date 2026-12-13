@@ -824,6 +824,75 @@ theorem export_arities_ok_true {prog : BeamcCore.Mach.lower_rt.LowProgram} {f : 
   have := all k hk (by simp) hf
   rw [this]; simp [alloc.vec.Vec.len]
 
+/-- `no_literal_lea`'s loop accepting: no op from `k` on takes a literal's address. -/
+theorem no_literal_lea_loop_true {mf : BeamcCore.Mach.mach.PhysMachFunction} :
+    ∀ m (k : Usize) (ok1 : Bool), mf.ops.val.length - k.val = m →
+      mach_verify.cert.no_literal_lea_loop mf ok1 k = .ok true →
+      ok1 = true ∧ ∀ j (hj : j < mf.ops.val.length), k.val ≤ j →
+        ∀ d l, mf.ops.val[j] ≠ .LeaSym d (.Literal l) := by
+  intro m
+  induction m with
+  | zero =>
+    intro k ok1 hm h
+    rw [mach_verify.cert.no_literal_lea_loop] at h
+    dsimp only at h
+    split at h
+    · split at h
+      · rename_i _ hk
+        have : k.val < mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hk
+        omega
+      · rename_i hok _
+        exact ⟨hok, fun j hj hkj => absurd hj (by omega)⟩
+    · rename_i hok
+      cases Result.ok_injective h
+      simp at hok
+  | succ m ih =>
+    intro k ok1 hm h
+    rw [mach_verify.cert.no_literal_lea_loop] at h
+    dsimp only at h
+    split at h
+    · rename_i hok
+      split at h
+      · rename_i hk
+        have hk' : k.val < mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hk
+        obtain ⟨mo, hmo, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, hmo'⟩ := vidx_ok _ _ _ hmo
+        obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨ok2, hok2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨k1, hk1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hk1v := add1_ok _ _ hk1
+        obtain ⟨hok2t, rest⟩ := ih k1 ok2 (by omega) h
+        subst hok2t
+        have hbf : b = false := by
+          cases b
+          · rfl
+          · simp at hok2
+        subst hbf
+        refine ⟨hok, fun j hj hkj d l => ?_⟩
+        rcases Nat.lt_or_ge j (k.val + 1) with lt | ge
+        · have e : j = k.val := by omega
+          subst e
+          intro hlit
+          rw [← hmo', hlit] at hb
+          cases Result.ok_injective hb
+        · exact rest j hj (by omega) d l
+      · rename_i hk
+        have : ¬ k.val < mf.ops.val.length := by simpa [alloc.vec.Vec.len] using hk
+        omega
+    · rename_i hok
+      cases Result.ok_injective h
+      simp at hok
+
+/-- **`no_literal_lea` accepting** (reason 69): no op takes a literal-pool address. -/
+theorem no_literal_lea_true {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (h : mach_verify.cert.no_literal_lea mf = .ok true) :
+    ∀ (k : Nat) d l, mf.ops.val[k]? ≠ some (.LeaSym d (.Literal l)) := by
+  unfold mach_verify.cert.no_literal_lea at h
+  obtain ⟨-, all⟩ := no_literal_lea_loop_true _ 0#usize true rfl h
+  intro k d l hk
+  obtain ⟨hkl, e⟩ := List.getElem?_eq_some_iff.mp hk
+  exact all k hkl (by simp) d l e
+
 /-- **`check_func_cert` accepting function `fi`** (the Bridge's top theorem for one function): its
 `Fx` is function `fi`'s SSA, `mf`, `cert`, the target's `Arch`, the frame and save area of `mf`,
 the ops' label table and the blocks' first rows, and the mirror's `checkFunc` holds on it.
@@ -843,7 +912,8 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       mf.mod_atom = lf.ssa.mod_atom ∧
       (∃ b0, lf.ssa.blocks.val[0]? = some b0 ∧ mf.nparams.val = b0.params.val.length ∧
         (∀ v ∈ b0.params.val, lf.ssa.val_types.val[v.val]? = some .Term) ∧
-        ∀ x ∈ prog.exports.val, x.2.2.2 = lf.ssa.id → x.2.2.1.val = b0.params.val.length) ∧
+        (∀ x ∈ prog.exports.val, x.2.2.2 = lf.ssa.id → x.2.2.1.val = b0.params.val.length) ∧
+        ∀ (k : Nat) d l, mf.ops.val[k]? ≠ some (.LeaSym d (.Literal l))) ∧
       mf.nparams.val ≤ x.a.c_args.val.length ∧
       mach_verify.cert.frame_depth_ok x = .ok true ∧ mach_verify.cert.pinned_safe_ok x = .ok true ∧
       mach_verify.cert.jump_distance_ok (alloc.vec.Vec.deref mf.ops)
@@ -917,6 +987,11 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
   swap
   · simp at h
   have hexp := export_arities_ok_true hb0 (hb3t ▸ hb3)
+  obtain ⟨b4, hb4, h⟩ := bind_ok_iff.mp h
+  rcases ite_eq_iff.mp h with ⟨hb4t, h⟩ | ⟨_, h⟩
+  swap
+  · simp at h
+  have hnolit := no_literal_lea_true (hb4t ▸ hb4)
   obtain ⟨st, hst, h⟩ := bind_ok_iff.mp h
   obtain ⟨block_row, n, rows_ok⟩ := st
   rcases ite_eq_iff.mp h with ⟨hrok, h⟩ | ⟨_, h⟩
@@ -1045,7 +1120,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i7, label_at1, block_row, cert⟩,
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi7, hlabels, hbr, hsmall,
-      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept, hexp⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept, hexp, hnolit⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7,
       by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr, by rw [← hb8t]; exact hb8, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
@@ -1127,7 +1202,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i10, label_at1, block_row, cert⟩,
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi10, hlabels, hbr, hsmall,
-      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept, hexp⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept, hexp, hnolit⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7,
       by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr, by rw [← hb8t]; exact hb8, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
