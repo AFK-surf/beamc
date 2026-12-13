@@ -22,11 +22,11 @@ theorem effectOp_of_localStraight {op : mach.MachOp} (hl : LocalStraight op)
     | exact (hn trivial).elim
     | exact (by simpa [Straight] using hl.1)
 
-/-- **`X86LocalLayout.straight`** (x86-64, narrow build): an owned (not env-reading) local
-straight op `k` of function `i` is the block `bs` at `encAddr k`, run inside its bytes, with
+/-- **An effect op at its validated address** (x86-64, narrow build): an `EffectOp` `k` of
+function `i` is the block `bs` at `encAddr k`, run inside its bytes, with
 `encAddr (k + 1) = encAddr k + |bs|` and the debit's exact encoding. The register classes of
 the encoded ops (`EncodedX86`) are the premise `hreg` (row `ENCODE-ENV-REGCLASS`). -/
-theorem local_straight {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+theorem local_effect {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
     {wit : encode.EncodeWitness} {reds addrs rets}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
@@ -38,17 +38,16 @@ theorem local_straight {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
     (hreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
       prog.functions.val[i]? = some f → f.ops.val[k]? = some op → EffectOp op → EncodedX86 op) :
     ∀ i, i < prog.functions.val.length → ∀ k op,
-      ¬ EnvEffectOp op → (BeamcProofs.Sim.fnOps prog i)[k]? = some op → LocalStraight op →
+      (BeamcProofs.Sim.fnOps prog i)[k]? = some op → EffectOp op →
       ∃ bs, X86BytesAt out.text.val (encAddr out addrs i k) bs ∧
         encAddr out addrs i (k + 1) = encAddr out addrs i k + bs.length ∧
         BlockInX86 bs (effOp op) (EffPre op) ∧ X86DebitEncoding op bs := by
   obtain ⟨pre, Ws, Cs, H⟩ := layout_ops ht h hw
-  intro i hi k op hne hop hls
+  intro i hi k op hop hE
   obtain ⟨fi, rfl⟩ := fn_usize hi
   have hf : prog.functions.val[fi.val]? = some prog.functions.val[fi.val] :=
     List.getElem?_eq_getElem hi
   rw [fnOps_of hf] at hop
-  have hE := effectOp_of_localStraight hls hne
   have hk : k < (prog.functions.val[fi.val]).ops.val.length := (List.getElem?_eq_some_iff.mp hop).1
   obtain ⟨-, henc, hops⟩ := H fi _ hf
   obtain ⟨v, st, pf, e, len, hv, hst, hfirst, hc, -, hprep, hej, hl, hcb, -⟩ := hops k _ hop
@@ -71,5 +70,28 @@ theorem local_straight {prog : mach.PhysMachProgram} {out : encode.CompiledProgr
   · rw [henc k (by omega), ← hbs]
     exact x86BytesAt_of_prefix hpfx (by omega)
   · rw [henc (k + 1) (by omega), henc k (by omega), hl, hn, hbs]
+
+/-- **`X86LocalLayout.straight`** (x86-64, narrow build): an owned (not env-reading) local
+straight op `k` of function `i` is the block `bs` at `encAddr k`, run inside its bytes, with
+`encAddr (k + 1) = encAddr k + |bs|` and the debit's exact encoding. The register classes of
+the encoded ops (`EncodedX86`) are the premise `hreg` (row `ENCODE-ENV-REGCLASS`). -/
+theorem local_straight {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {wit : encode.EncodeWitness} {reds addrs rets}
+    (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
+    (h : encode.verify.verify_encoded_layout prog out wit = ok (.Ok (reds, addrs, rets)))
+    (hw : NarrowWit prog wit)
+    (hkind : ∀ (i : Nat) (f : mach.PhysMachFunction) (v : alloc.vec.Vec encode.verify.Step)
+      (j : Nat) (st : encode.verify.Step) (op : mach.MachOp), prog.functions.val[i]? = some f →
+      wit.steps.val[i]? = some v → v.val[j]? = some st → f.ops.val[st.first.val]? = some op →
+      EffectOp op → st.kind = encode.verify.STEP_OP)
+    (hreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
+      prog.functions.val[i]? = some f → f.ops.val[k]? = some op → EffectOp op → EncodedX86 op) :
+    ∀ i, i < prog.functions.val.length → ∀ k op,
+      ¬ EnvEffectOp op → (BeamcProofs.Sim.fnOps prog i)[k]? = some op → LocalStraight op →
+      ∃ bs, X86BytesAt out.text.val (encAddr out addrs i k) bs ∧
+        encAddr out addrs i (k + 1) = encAddr out addrs i k + bs.length ∧
+        BlockInX86 bs (effOp op) (EffPre op) ∧ X86DebitEncoding op bs := by
+  intro i hi k op hne hop hls
+  exact local_effect ht h hw hkind hreg i hi k op hop (effectOp_of_localStraight hls hne)
 
 end BeamcProofs.Sim.VerifyLocalX86
