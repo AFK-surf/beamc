@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 67 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 68 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -146,6 +146,7 @@ pub fn why_text(why: u16) -> &'static str {
         65 => "csr mask",
         66 => "register class",
         67 => "entry params",
+        68 => "export arity",
         _ => "unknown",
     }
 }
@@ -599,6 +600,22 @@ fn entry_params_term(f: &SsaFunction) -> bool {
             ok = false;
         }
         j += 1;
+    }
+    ok
+}
+
+/// Every export `(m, f, a, fid)` of `prog` with `fid` this function's id has `a` its entry block's
+/// parameter count (reason 68); `f` has a block.
+fn export_arities_ok(prog: &LowProgram, f: &SsaFunction) -> bool {
+    let n = f.blocks[0].params.len();
+    let mut ok = true;
+    let mut e = 0;
+    while ok && e < prog.exports.len() {
+        let (_, _, a, fid) = prog.exports[e];
+        if fid.0 == f.id.0 && a as usize != n {
+            ok = false;
+        }
+        e += 1;
     }
     ok
 }
@@ -1615,6 +1632,10 @@ pub fn check_func_cert(
     // `Term` (`MachBoot`'s lanes).
     if !entry_params_term(f) {
         return Err(CertReject { why: 67, row: 0 });
+    }
+    // Every export naming this function calls it with its entry block's arity (ENTRY-LINK).
+    if !export_arities_ok(prog, f) {
+        return Err(CertReject { why: 68, row: 0 });
     }
     // Rows: one per instruction and one per terminator, block by block (`blockPc`).
     let mut block_row = alloc::vec::Vec::new();
