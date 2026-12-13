@@ -285,7 +285,15 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
       abi_names.native_thunk.thunk_symbol g = .ok none)
     (plain : ∀ f ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
       (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
+      costs (opAddrOf prog f m.pc) = none →
       X86PlainZone code relocs costs (opAddrOf prog f m.pc) (localEnd (opAddrOf prog f) m.pc))
+    (redsAt : ∀ f ops k c, prog.funcs[f]? = some ops → costs (opAddrOf prog f k) = some c →
+      ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
+        (∃ j, LabelAt ops l j) ∧
+        (∀ j, LabelAt ops l j → ¬ (opAddrOf prog f (k + 1) ≤ opAddrOf prog f j ∧
+          opAddrOf prog f j < opAddrOf prog f (k + 1 + 1))) ∧
+        opAddrOf prog f k < code.length ∧
+        ∀ x : X86St, x.pc = opAddrOf prog f k → ∃ taken t, X86Reduction code x c taken t)
     (sitePlain : ∀ f k op, prog.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
       (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
       X86PlainZone code relocs costs (opAddrOf prog f k) (localEnd (opAddrOf prog f) k))
@@ -330,7 +338,7 @@ theorem x86OpFacts_of_encIn {code : List Std.U8} {relocs : List Reloc} {costs : 
     fun f k op h hn h1 h2 h3 => X86PlainZone.mono (sitePlain f k op h hn h1 h2 h3) rfl
       (by unfold localEnd; omega)
   refine
-    { layout := lay, envLayout := envL, envConsts := envConsts, plain := plain,
+    { layout := lay, envLayout := envL, envConsts := envConsts, plain := plain, redsAt := redsAt,
       movesEnc := movesEnc, movesJump := movesJump, saved := saved, frame := frame,
       enter := ?_, exit := ?_, retAt := ?_, trapAt := ?_, trapNoSite := trapNoSite,
       landing := landing, callAt := ?_, tailAt := ?_, funcEntry := funcEntry, callIndAt := ?_,

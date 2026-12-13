@@ -189,9 +189,17 @@ theorem x86OpFacts_instX86 {st : Stages} {img : Image} {out : encode.CompiledPro
       (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs[f]? = some ops →
       MachStep ops m m' →
       (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
+      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f m.pc) = none →
       X86PlainZone out.text.val out.relocs.val costs
         (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f m.pc)
         (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f) m.pc))
+    (redsAt : ∀ f ops k c, (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs[f]? = some ops → costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k) = some c →
+      ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
+        (∃ j, LabelAt ops l j) ∧
+        (∀ j, LabelAt ops l j → ¬ (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) ≤ opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f j ∧
+          opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f j < opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1 + 1))) ∧
+        opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k < out.text.val.length ∧
+        ∀ x : X86St, x.pc = opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k → ∃ taken t, X86Reduction out.text.val x c taken t)
     (sitePlain : ∀ f k op, (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some op →
       NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
       (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → reservedThunk g.val = none) →
@@ -244,7 +252,7 @@ theorem x86OpFacts_instX86 {st : Stages} {img : Image} {out : encode.CompiledPro
       (fun f => (fnMask st.mach f).val) reservedThunk
       x86CalleeSym (X86EnvOk st.mach out w) (x86SymLitName st.mach) (x86XSymAddr out) := by
   refine x86OpFacts_of_certified ht h rfl ?haddr ?hconsts ?hmaskP rfl ?hthNone ?hthSome
-    hreg hfreg hpreg hmask hfr plain sitePlain costsRt costsThunk growZone trapNoSite
+    hreg hfreg hpreg hmask hfr plain redsAt sitePlain costsRt costsThunk growZone trapNoSite
     movesEnc movesJump frame regLt funcEntry xretStub
   case haddr =>
     intro g k

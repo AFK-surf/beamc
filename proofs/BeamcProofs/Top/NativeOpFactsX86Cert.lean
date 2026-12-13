@@ -301,8 +301,16 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     -- the reduction-check costs and plain zones (V1b E7 costs; LV clause 5 relocations)
     (plain : ∀ f ops (m m' : MState), P.funcs[f]? = some ops → MachStep ops m m' →
       (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
+      costs (opAddrOf P f m.pc) = none →
       X86PlainZone out.text.val out.relocs.val costs (opAddrOf P f m.pc)
         (localEnd (opAddrOf P f) m.pc))
+    (redsAt : ∀ f ops k c, P.funcs[f]? = some ops → costs (opAddrOf P f k) = some c →
+      ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
+        (∃ j, LabelAt ops l j) ∧
+        (∀ j, LabelAt ops l j → ¬ (opAddrOf P f (k + 1) ≤ opAddrOf P f j ∧
+          opAddrOf P f j < opAddrOf P f (k + 1 + 1))) ∧
+        opAddrOf P f k < out.text.val.length ∧
+        ∀ x : X86St, x.pc = opAddrOf P f k → ∃ taken t, X86Reduction out.text.val x c taken t)
     (sitePlain : ∀ f k op, P.opAt f k = some op → NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
       (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → thunkOf g.val = none) →
       X86PlainZone out.text.val out.relocs.val costs (opAddrOf P f k) (localEnd (opAddrOf P f) k))
@@ -339,7 +347,7 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     | none => simp
     | some fn => simpa using hmask f fn hf
   refine x86OpFacts_of_encIn mp (x86FuncAddr out) (fnMask mp) ?lay ?site ?next ?envL hconsts
-    (fun _ => rfl) hmaskLt ?funcAddr hthNone plain sitePlain movesEnc movesJump ?saved frame
+    (fun _ => rfl) hmaskLt ?funcAddr hthNone plain redsAt sitePlain movesEnc movesJump ?saved frame
     trapNoSite hland funcEntry regLt ?rtCallAt ?thunkCallAt ?growAt xretStub
   case lay =>
     intro f ops hf

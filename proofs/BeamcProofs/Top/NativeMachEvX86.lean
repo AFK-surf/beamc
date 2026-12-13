@@ -121,7 +121,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
   subst harch habi
   let outer := x86FirstHopNative (code := code) (relocs := relocs) (abi := model.abi)
     (runtime := model.runtime) (reds := x86RedsBackend code) (costs := obj.redsSites)
-    (ret := bootRet.toNat) quiet (fun _ => rfl) D P F hthunk noExit leaSym land noSite
+    (ret := bootRet.toNat) quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land noSite
   refine ⟨_, inst, landingRet, lits, outer, ?_, ?_, ?_⟩
   · -- boot
     intro call process native booted lowered point hlow hentry hsafe
@@ -137,13 +137,13 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     have hland : iprog.entryRet = native.cpu.mem.read64 (native.cpu.r Arch.x86.spReg) := by
       rw [landingRet, ← hret]; rfl
     refine ⟨x86BootState Sim.F0.AbiWitness.abiReal iprog g native.cpu proc lo top, ?_, ?_⟩
-    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) D P F hthunk noExit leaSym land
+    · refine x86FirstHopNative_bootEntered quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land
         noSite core (limit16 core) hland lits hfa (by rw [hpc, hnat]) world (bootBins g core) ?_
       exact ahead call process _ lowered point hlow hentry hsafe (x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core))
     · exact x86BootState_machBoot core (limit16 core) hland lits hmf hpar hfit (bootBins g core)
   · -- local progress
     intro t m owed rel guarded noFault _
-    rcases x86FirstHopNative_live quiet (fun _ => rfl) D P F hthunk noExit leaSym land noSite
+    rcases x86FirstHopNative_live quiet (fun _ => rfl) rfl D P F hthunk noExit leaSym land noSite
       rel guarded noFault with ⟨out, v, e⟩ | h | h
     · exact Or.inl ⟨out, v, e⟩
     · exact Or.inr (Or.inl h)
@@ -153,7 +153,7 @@ theorem nativeMachEvConcl_x86_of {World : Type} {obj : Image} {code : List Std.U
     exact PrefixX86.good_of_related_starts hcode
       (x86_related_starts (x86Cover (start := fun _ _ => true) (X86Inv _ iprog _ model.runtime)
         (fun ha e => X86Inv.step ha e)
-        (x86RunningPlan quiet (fun _ => rfl) D P F hthunk noExit (x86Restart D) leaSym)
+        (x86RunningPlan quiet (fun _ => rfl) rfl D P F hthunk noExit (x86Restart D) leaSym)
         quiet land (fun c => c.2) (fun _ => rfl) noSite F.trapNoSite) (fun _ => rfl) hq
         rel guarded)
 end BeamcProofs.Top.General

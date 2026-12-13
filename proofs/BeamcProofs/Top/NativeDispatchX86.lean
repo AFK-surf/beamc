@@ -92,7 +92,19 @@ structure X86OpFacts (code : List Std.U8) (relocs : List Reloc) (costs : Nat →
   relocation). -/
   plain : ∀ f ops (m m' : MState), prog.funcs[f]? = some ops → MachStep ops m m' →
     (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
+    costs (opAddrOf prog f m.pc) = none →
     X86PlainZone code relocs costs (opAddrOf prog f m.pc) (localEnd (opAddrOf prog f) m.pc)
+  /-- A reduction site (`costs` at an op's address, REDS-SITE `reds_site_cost`) is the check
+  `AluRI Sub reds, c; Jcc Le l` (E7, L1 `site_debit`): its two instructions are the native
+  reduction check from every state at the address, the branch target is a label off the `jle`'s
+  bytes. -/
+  redsAt : ∀ f ops k c, prog.funcs[f]? = some ops → costs (opAddrOf prog f k) = some c →
+    ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
+      (∃ j, LabelAt ops l j) ∧
+      (∀ j, LabelAt ops l j → ¬ (opAddrOf prog f (k + 1) ≤ opAddrOf prog f j ∧
+        opAddrOf prog f j < opAddrOf prog f (k + 1 + 1))) ∧
+      opAddrOf prog f k < code.length ∧
+      ∀ x : X86St, x.pc = opAddrOf prog f k → ∃ taken t, X86Reduction code x c taken t
   /-- Every op but a label moves the address (V1b), no jump targets its own address (V2). -/
   movesEnc : MovesEnc (opAddrOf prog) prog
   movesJump : MovesJump (opAddrOf prog) prog
@@ -241,6 +253,7 @@ theorem restartBlockX86 {mask : Nat → Nat} {thunkOf : Nat → Option ThunkKind
 /-- **The dispatch** (`other` of `runningPlan_of`). -/
 theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.pc)
+    (hreds : reds = x86RedsBackend code)
     (D : FrameDepth prog dep) (P : PinnedSafe pinnedX86 prog) (allStart : ∀ f k, start f k = true)
     {sym : Callee → String}
     {envOk : Nat → MachConsts → Prop} {symName : mach.SymRef → String} {xsym : mach.SymRef → Nat}
@@ -315,8 +328,34 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
     · obtain ⟨d, sym, rfl⟩ := lea
       exact leaSym t ms d sym running pending hw rel top facts guard (opAt fn hop)
     have notLea : ∀ d sym, op ≠ .LeaSym d sym := fun d sym h => lea ⟨d, sym, h⟩
+    by_cases site : ∃ c, costs (opAddrOf prog ms.func ms.m.pc) = some c
+    · -- a reduction site: the check `sub r14, c; jle` is one group (`reds_plan`)
+      obtain ⟨c, hc⟩ := site
+      obtain ⟨imm, l, hop₁, hop₂, label, away, inText, check⟩ := F.redsAt _ _ _ _ fn hc
+      obtain ⟨x, world⟩ := t
+      simp only at hw rel
+      obtain ⟨taken, t', hchk⟩ := check x rel.match_.1
+      subst hreds
+      have hpc := rel.match_.1
+      exact reds_plan (start := start) quiet running pending hw rel fn (F.layout _ _ fn)
+        (by unfold NotEnvAt; rw [hop₁]; simp [EnvEffectOp])
+        (by unfold NotEnvAt; rw [hop₂]; simp [EnvEffectOp])
+        hop₁ hop₂ label away (by rw [hpc]; exact inText) (by rw [hpc]; exact hc) hchk top
+        (fun p hp => by
+          have e₁ := D.next _ _ _ (opAt fn hop₁) (by unfold DepthKeeping; simp)
+          rcases hp with rfl | ⟨j, hj, rfl⟩
+          · have o₂ : prog.opAt ms.func (ms.m.pc + 1) = some (.Jcc .Le l) := by
+              simp only [Prog.opAt, fn, Option.bind_eq_bind, Option.bind_some]; exact hop₂
+            have e₂ := D.next _ _ _ o₂ (by unfold DepthKeeping; simp)
+            rw [e₂, e₁]
+          · rw [D.jcc _ _ _ _ _ _ fn hop₂ hj, e₁])
+        (fun p _ => allStart _ _) facts
+    have nosite : costs (opAddrOf prog ms.func ms.m.pc) = none := by
+      cases h : costs (opAddrOf prog ms.func ms.m.pc) with
+      | none => rfl
+      | some c => exact absurd ⟨c, h⟩ site
     have zone := F.plain _ _ _ _ fn mstep (fun l h => nl l (opAt fn h))
-      (fun d sym h => notLea d sym (Option.some.inj (hop.symm.trans h)))
+      (fun d sym h => notLea d sym (Option.some.inj (hop.symm.trans h))) nosite
     have moves := moves_of F.movesEnc F.movesJump fn mstep (fun l h => nl l (opAt fn h))
     by_cases env : EnvEffectOp op
     · exact envOp_plan quiet pcOf running pending hw rel top facts guard fn (F.envLayout _ _ fn)
