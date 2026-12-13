@@ -3,6 +3,7 @@ import BeamcProofs.Top.LiftHopF0EntryAgree
 import BeamcProofs.Top.LiftHopF0EntryLift
 import BeamcProofs.Top.LiftHopF0ExportEntry
 import BeamcProofs.Top.LiftHopF0JumpPlaced
+import BeamcProofs.Top.LiftHopF0AtStop
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftHopF0Decodes
 import BeamcProofs.Top.LiftHopF0Fetch
@@ -29,7 +30,7 @@ import BeamcProofs.Top.ExportOrigin
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
-`F0NoFallthrough`, `F0CodeFits`) read off the narrow certified build's `check_narrow` (E1).
+`F0CodeFits`) read off the narrow certified build's `check_narrow` (E1).
 It takes only the narrow build's success (`narrow`), the runtime's OTP BIF table (`bifTable`) and
 the runtime's atom agreement (`atoms`). -/
 
@@ -48,20 +49,11 @@ theorem f0_plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, S
 /-- The allowlist facts of a real lifter output the narrow certified build accepted. -/
 theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
-    F0Only real ∧ F0NoApply real ∧ F0NoFallthrough real ∧ F0CodeFits real := by
+    F0Only real ∧ F0NoApply real ∧ F0CodeFits real := by
   obtain ⟨modules, kept, _⟩ := Narrow.check_narrow_ok narrow
-  refine ⟨?_, fun _ built => Narrow.no_applyFetch kept built, ?_, ?_⟩
+  refine ⟨?_, fun _ built => Narrow.no_applyFetch kept built, ?_⟩
   · intro m mem ins insMem
     exact Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem)
-  · intro m mem k labelled
-    have closed := (modules m mem).2.2.1
-    unfold LiftF0Split.opAt at labelled
-    rcases e : m.code.val[k + 1]? with _ | next
-    · rw [e] at labelled; cases labelled
-    · rw [e] at labelled
-      have lab : next.opcode = beamc_core.beam.opcodes.OP_LABEL := Option.some.inj labelled
-      obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.mp e
-      exact ⟨_, List.getElem?_eq_getElem (by omega), closed k hk (Or.inl lab)⟩
   · intro m mem
     exact (modules m mem).2.2.2
 
@@ -106,7 +98,7 @@ theorem constInputs :
     rw [← site.lifted.types] at kept
     exact site.lifted.values_fit kept
   bound := fun _ _ _ _ _ _ _ _ _ site => site.lifted.emitsIn_bindings site.emission
-  atoms := LiftAtomSite.constAtoms (fun _ real => real.linkNames)
+  atoms := LiftAtomSite.constAtoms
 
 /-- **The narrow lift hop, closed.** Every real lifter output the narrow certified build accepts
 refines its canonical source from every booted export. -/
@@ -115,7 +107,8 @@ theorem liftHop_f0_closed
     (real : RealLift core)
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
     (bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table))
-    (atoms : RuntimeAtomsAgree real.link.names runtime) :
+    (atoms : RuntimeAtomsAgree real.link.names runtime)
+    (fall : FallthroughSiteF0) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
         LiftVertical.project lifted = input ∧
@@ -124,7 +117,7 @@ theorem liftHop_f0_closed
           ∃ s, call.entry input = some s ∧
             SafeHop (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
               (State.initial s process call.args) start := by
-  obtain ⟨allowed, noApply, noFall, codeFits⟩ := narrow_facts real narrow
+  obtain ⟨allowed, noApply, codeFits⟩ := narrow_facts real narrow
   have tailBif := NarrowFacts.tailBif_of_narrow narrow
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
@@ -142,7 +135,7 @@ theorem liftHop_f0_closed
       wide := layoutWide
       arity := callArityBelow_of f0_plain
       importResolves := LiftF0Import.importResolvesF0 }
-  have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
+  have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits) fall
   have families : ∀ fam, FamilySitesF0 fam := by
     intro fam
     cases fam
@@ -158,7 +151,7 @@ theorem liftHop_f0_closed
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions (fun f fMem b bMem => (tailBif f fMem b bMem).1) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
-  exact liftHop_f0 coverage runtime real allowed noApply noFall ⟨bifTable, tailBif, noApplyBif⟩ codeFits atoms linked
+  exact liftHop_f0 coverage runtime real allowed noApply ⟨bifTable, tailBif, noApplyBif⟩ codeFits atoms linked
     (LiftVertical.reference_representable std) full
     (fun call process start boot => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
       ⟨bifTable, tailBif, noApplyBif⟩ noErlang std full call process start boot)

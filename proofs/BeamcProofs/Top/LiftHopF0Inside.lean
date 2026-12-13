@@ -1,9 +1,9 @@
-import BeamcProofs.Top.LiftHopF0JumpPlaced
+import BeamcProofs.Top.LiftHopF0AtStop
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftHopF0Layout
 
-/-! **G3b on F0 (Front C).** `PLACEMENT-INSIDE-F0`: under `F0NoFallthrough` every placement stands
-strictly inside its block (`FramePlacement.before_stop`), whatever instruction it fetches.
+/-! **G3b on F0 (Front C).** `PLACEMENT-INSIDE-F0`: a placement on an instruction other than `label` stands
+strictly inside its block (`FramePlacement.before_stop_of_not_label`, no `F0NoFallthrough`).
 `IN-BLOCK-F0`: every F0 instruction is one source step wide. -/
 
 namespace BeamcProofs.Top.LiftHopGeneric
@@ -14,9 +14,9 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
 /-- **`PLACEMENT-INSIDE-F0`.** -/
 theorem placementInsideF0 : LiftF0Sites.PlacementInsideF0 := by
-  intro World runtime core _ real lifted folded s t instruction setting noFall site _ _
+  intro World runtime core _ real lifted folded s t setting site ins code notLabel
   obtain ⟨stop, stopAt⟩ := site.stop_exists
-  exact ⟨stop, stopAt, site.before_stop stopAt (noFall _ (placement_module_mem setting site))⟩
+  exact ⟨stop, stopAt, site.before_stop_of_not_label stopAt code notLabel⟩
 
 /-- **`IN-BLOCK-F0`.** Every F0 instruction is one source step wide (`f0_offsets`), so the next
 bytecode index is one source PC on. -/

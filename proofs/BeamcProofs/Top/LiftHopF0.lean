@@ -33,15 +33,6 @@ def F0NoApply {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Pro
   ∀ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted →
     ∀ point modOp funOp operands mode, ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode
 
-/-- **No fallthrough into a label (`NO-FALLTHROUGH`, E1 #1368; C3 ruling 12-12).** In every module of
-the real program, the instruction right before a label is `func_info` (2), `return` (19) or
-`call_ext_only` (78): no F0 block runs into the next label. The narrow certified build refuses,
-fail-closed, a module with any other instruction there. -/
-def F0NoFallthrough {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
-  ∀ m ∈ real.beam.modules.val, ∀ k : Nat,
-    LiftF0Split.opAt m.code (k + 1) = some beamc_core.beam.opcodes.OP_LABEL →
-    ∃ ins, m.code.val[k]? = some ins ∧ (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16)
-
 /-- **Tail calls go to BIFs (E1 #1368 `CompileSpec.tailBifOnly` / `CompileSpec.noApplyBif`, with
 the runtime's BIF table `R-RT-BIFTABLE`).** No block ends in a direct or a fallback-`apply` tail
 call, no BIF tail call names `erlang:apply/2,3`, and the runtime registers every name the
@@ -123,8 +114,8 @@ def FamilySitesF0 (fam : Family) : Prop :=
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (entry linkedEntry : State World),
-    Setting runtime core real lifted folded → F0Only real → F0NoApply real → F0NoFallthrough real →
-    F0TailBif real →
+    Setting runtime core real lifted folded → F0Only real → F0NoApply real →
+    F0TailBif real → F0CodeFits real →
     entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
     SafeFrom (LiftGuard.sourceStep runtime folded) entry →
     LiftMixed.StatesAgree core lifted entry linkedEntry →
@@ -168,7 +159,7 @@ theorem continuing_of_familiesF0 (bridge : PlacementDecodesF0) (pending : Pendin
     {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {entry linkedEntry : State World}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) (noApply : F0NoApply real)
-    (noFall : F0NoFallthrough real) (tailBif : F0TailBif real) (noHandlers : entry.frame.handlers = []) (uncaught : entry.frame.caught = none)
+    (tailBif : F0TailBif real) (codeFits : F0CodeFits real) (noHandlers : entry.frame.handlers = []) (uncaught : entry.frame.caught = none)
     (empty : entry.stack = [])
     (safe : SafeFrom (LiftGuard.sourceStep runtime folded) entry)
     (entryAgree : LiftMixed.StatesAgree core lifted entry linkedEntry) :
@@ -181,7 +172,7 @@ theorem continuing_of_familiesF0 (bridge : PlacementDecodesF0) (pending : Pendin
   intro s t s' events reached targetReached agree moves
   obtain ⟨instruction, fetched⟩ := fetch_of_next moves
   exact families (instrFamily instruction) bridge pending runtime core real lifted folded entry
-    linkedEntry setting allowed noApply noFall tailBif noHandlers uncaught empty safe entryAgree s t s' events instruction reached targetReached fetched rfl agree
+    linkedEntry setting allowed noApply tailBif codeFits noHandlers uncaught empty safe entryAgree s t s' events instruction reached targetReached fetched rfl agree
     moves
 
 end LiftHopGeneric

@@ -1082,7 +1082,7 @@ theorem CompileSpec.tailBifOnly {raw : List (Slice Std.U8)} {target : BeamcCore.
 
 /-- **`NO-FALLTHROUGH` (E1, C3 ruling 12-12; statement by Front C)**: in the certified build the
 instruction right before a label is `func_info`, `return` or `call_ext_only` in every module —
-the body of `LiftHopF0.F0NoFallthrough real` for a `real` with `real.beam = st.beam`.
+(the lift hop no longer needs it: `FramePlacement.before_stop_of_not_label`, `FALLTHROUGH-SITE-F0`).
 `falls_through` also checks the instruction before `int_code_end`; that half is not needed here. -/
 theorem CompileSpec.noFallthrough {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
