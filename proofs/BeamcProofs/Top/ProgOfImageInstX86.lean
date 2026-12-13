@@ -10,7 +10,7 @@ import BeamcProofs.Lift.AtomCollect
 /-!
 # `ProgOfImage` at `instX86` (owner LV, for K2's x86 assembly)
 
-When `finish_checked` accepts, the `MachEv` program of the x86-64 instance (`instX86`) is one of
+When `verify_encoded_layout` accepts, the `MachEv` program of the x86-64 instance (`instX86`) is one of
 the programs the written object describes (`ProgOfImage`), for every object the driver wrote for
 the finished program (`DriverAgrees obj (Image.ofProgram final)`):
 
@@ -19,6 +19,11 @@ the finished program (`DriverAgrees obj (Image.ofProgram final)`):
   `meta::expect_rows` makes each row's module atom the function's;
 * `funcAt`: an object function's x-entry is `x86XEntryOf out g`, and the x-entries are distinct
   (`InstX86Layout.xentries`);
+* `stackRoots`: `rets_at_call` puts each call's safepoint return at `encAddr g (k + 1)`, and
+  P-B2 (`EncodedRowsSound`, V1b) gives the row there the safepoint's roots, up to order;
+* `walked`: V1b's `walked` (`WalkedRows`) at the same address;
+* `xret`: `x86XRetAddr` is the object's `beamc_xret`, which `walk_bases` requires (`layout_xret`);
+* `bifOfKey`: the parameter, `directBifKey obj` (INST-BIFKEY);
 * `table`, `literals`, `entryRet`: by definition.
 -/
 
