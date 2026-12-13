@@ -123,4 +123,54 @@ theorem intern_ok {ar ar' : Arena} {n : Node} {id : Std.U32}
       · show v.val[id'.val]? = some n
         rw [hv', hidv]
         simp
+
+/-- **What `intern` changes in the node list**: nothing, or `n` pushed; the fresh counter is kept. -/
+theorem intern_nodes {ar ar' : Arena} {n : Node} {id : Std.U32}
+    (h : ssa_sym.sym.Arena.intern ar n = ok (id, ar')) :
+    (ar'.nodes.val = ar.nodes.val ∨ ar'.nodes.val = ar.nodes.val ++ [n]) ∧ ar'.fresh = ar.fresh := by
+  unfold ssa_sym.sym.Arena.intern at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ar1, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+  have h1 : ar1.nodes = ar.nodes ∧ ar1.fresh = ar.fresh := by
+    split at hg
+    · obtain ⟨e1, e2, -⟩ := grow_eq hg; exact ⟨e1, e2⟩
+    · have e := Result.ok_injective hg; subst e; exact ⟨rfl, rfl⟩
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨slot1, found⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  replace h : (if found != ssa_sym.sym.NONE then ok (found, ar1) else do
+      let i7 := alloc.vec.Vec.len ar1.nodes
+      let i8 ← ssa_sym.sym.MAX_NODES
+      if i7 >= i8 then ok (0#u32, { ar1 with overflow := true })
+      else do
+        let i9 := alloc.vec.Vec.len ar1.nodes
+        let id ← lift (UScalar.cast .U32 i9)
+        let v ← alloc.vec.Vec.push ar1.nodes n
+        let (_, index_mut_back) ←
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32) ar1.table slot1
+        let v1 := index_mut_back id
+        ok (id, { ar1 with nodes := v, table := v1 })) = ok (id, ar') := h
+  split at h
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    exact ⟨Or.inl (by rw [h1.1]), h1.2⟩
+  · obtain ⟨i8, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      exact ⟨Or.inl (by rw [h1.1]), h1.2⟩
+    · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, _⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      refine ⟨Or.inr ?_, h1.2⟩
+      show v.val = _
+      rw [push_ok _ _ _ hv, h1.1]
 end BeamcProofs.CertCheck.ArenaFacts
