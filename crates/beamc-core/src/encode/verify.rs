@@ -2324,8 +2324,13 @@ fn walk_bases(out: &CompiledProgram) -> Result<(u32, usize, u32), CompileError> 
     if out.text.len() > u32::MAX as usize {
         return Err(verr(".text larger than 4 GiB"));
     }
+    // The first `beamc_xret` symbol must be the `.text` one: the loaded image reads
+    // `beamc_xret` as the first `.text` symbol of that name (`Image.xret`).
     let xret = match find_symbol(out, crate::mach::SYM_XRET) {
-        Some(i) => out.symbols[i].offset,
+        Some(i) => match out.symbols[i].section {
+            super::SymSection::Text => out.symbols[i].offset,
+            _ => return Err(verr("beamc_xret is not in .text")),
+        },
         None => return Err(verr("missing beamc_xret")),
     };
     let (prim_base, prim_rows) = match find_symbol(out, crate::abi::SYM_PRIM_TABLE) {
