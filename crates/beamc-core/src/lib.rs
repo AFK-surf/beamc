@@ -70,6 +70,16 @@ pub(crate) trait PipelineEnds {
         -> Result<(Vec<String>, Vec<u8>, bool), CompileError>;
 }
 
+/// The certified build accepts only linux-x86_64 (fail-stop): its AArch64 proofs are not in
+/// place yet, and the AArch64 half of the headline is vacuous by this refusal.
+fn certified_target(mode: u64, target: Target) -> Result<(), CompileError> {
+    if (mode & build_mode::CERTIFIED != 0) & (target != Target::LinuxX86_64) {
+        Err(CompileError::new("certified", String::from("the certified build accepts only linux-x86_64")))
+    } else {
+        Ok(())
+    }
+}
+
 /// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
 /// select and validate, then the ends' `encode`, validated here (`verify_encoded_layout`, fail
@@ -87,6 +97,7 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
     mode: u64,
     ends: &mut E,
 ) -> Result<encode::CompiledProgram, CompileError> {
+    certified_target(mode, target)?;
     let n = inputs.count();
     let mut modules = Vec::with_capacity(n);
     let mut i = 0;
@@ -424,7 +435,8 @@ mod certified_build_tests {
         // The narrow certified build accepts only the F0 fragment (`ssa::program::check_narrow`).
         let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
         let w = witness::ProgramWitness::default();
-        for target in [Target::LinuxX86_64, Target::LinuxAArch64] {
+        {
+            let target = Target::LinuxX86_64;
             let mut modules = Vec::new();
             for raw in raws {
                 let mut m = beam::decode_module(raw).expect("decodes");
@@ -447,6 +459,21 @@ mod certified_build_tests {
             );
             assert!(stopped.is_err_and(|e| e.message == "stop after selection"));
             assert_eq!(ends.0.expect("certified build selects"), expected);
+        }
+    }
+
+    /// The certified build refuses every target but linux-x86_64 before any work.
+    #[test]
+    fn certified_build_refuses_aarch64() {
+        let raws: [&[u8]; 1] = [include_bytes!("../../../tests/fixtures/f0/f0.beam")];
+        let w = witness::ProgramWitness::default();
+        for target in [Target::LinuxAArch64, Target::MacOSAArch64] {
+            let mut ends = MachEnds(None);
+            let r = compile_program_with(&SliceModules(&raws), target, &w, build_mode::CERTIFIED_BUILD, &mut ends);
+            let e = r.expect_err("certified build refuses AArch64");
+            assert_eq!(e.stage, "certified");
+            assert_eq!(e.message, "the certified build accepts only linux-x86_64");
+            assert!(ends.0.is_none(), "refused before selection");
         }
     }
 

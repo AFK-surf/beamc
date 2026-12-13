@@ -76,6 +76,25 @@ def CompileError.new
   (stage : Str) (message : String) : Result BeamcCore.Opt.CompileError := do
   ok { stage, message }
 
+/-- [beamc_core::certified_target]:
+    Source: 'crates/beamc-core/src/lib.rs' -/
+def certified_target
+  (mode : Std.U64) (target : BeamcCore.Opt.Target) :
+  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+  := do
+  let i ← lift (mode &&& build_mode.CERTIFIED)
+  let b ←
+    core.cmp.PartialEq.ne.trait_default Target.Insts.CoreCmpPartialEqTarget
+      target BeamcCore.Opt.Target.LinuxX86_64
+  if (i != 0#u64) && b
+  then
+    let s ←
+      alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr
+        "the certified build accepts only linux-x86_64")
+    let ce ← CompileError.new (toStr "certified") s
+    ok (core.result.Result.Err ce)
+  else ok (core.result.Result.Ok ())
+
 /-- Trait implementation: [beamc_core::ssa::{impl core::clone::Clone for beamc_core::ssa::LitNode}]
     Source: 'crates/beamc-core/src/ssa/mod.rs' -/
 @[reducible]
@@ -1099,9 +1118,18 @@ def compile_program_with
   (program_witness : BeamcCore.Opt.witness.ProgramWitness) (mode : Std.U64) (ends : E) :
   Result ((core.result.Result BeamcCore.Verify.encode.CompiledProgram BeamcCore.Opt.CompileError) × E)
   := do
-  let n ← RawModulesInst.count inputs
-  let modules := alloc.vec.Vec.with_capacity beamc_core.beam.BeamModule n
-  compile_program_with_loop RawModulesInst PipelineEndsInst inputs target
-    program_witness mode ends n modules 0#usize
+  let r ← certified_target mode target
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let n ← RawModulesInst.count inputs
+    let modules := alloc.vec.Vec.with_capacity beamc_core.beam.BeamModule n
+    compile_program_with_loop RawModulesInst PipelineEndsInst inputs target
+      program_witness mode ends n modules 0#usize
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        BeamcCore.Verify.encode.CompiledProgram (core.convert.FromSame BeamcCore.Opt.CompileError) residual
+    ok (r1, ends)
 
 end BeamcCore.Orch

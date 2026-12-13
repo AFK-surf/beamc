@@ -935,6 +935,20 @@ theorem compile_program_with_spec {I E : Type} (inp : BeamcCore.Orch.RawModules 
       BeamcCore.Orch.finish_checked ends eR st.mach target (certified mode) = ok (.Ok img, e1) := by
   unfold BeamcCore.Orch.compile_program_with at h
   rw [bind_eq_ok] at h
+  obtain ⟨rc, -, h⟩ := h
+  rw [bind_eq_ok] at h
+  obtain ⟨cfc, hcfc, h⟩ := h
+  cases rc
+  case Err e =>
+    exfalso
+    have hcf' := Result.ok_injective ((branch_err e).symm.trans hcfc)
+    subst hcf'
+    simp [residual_err, bind_ok] at h
+  rename_i u
+  have hcf' := Result.ok_injective ((branch_ok u).symm.trans hcfc)
+  subst hcf'
+  try dsimp only at h
+  rw [bind_eq_ok] at h
   obtain ⟨n, hn, h⟩ := h
   unfold BeamcCore.Orch.compile_program_with_loop at h
   have key := loop_ind _ (fun (z : E × alloc.vec.Vec beamc_core.beam.BeamModule × Std.Usize) => n.val - z.2.2.val)
