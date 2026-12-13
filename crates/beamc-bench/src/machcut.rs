@@ -45,7 +45,7 @@ use beamc_core::certcheck::{
     CC_UNDEF, CC_UNLISTED, CC_WORK,
 };
 use beamc_core::certcheck_mach::{
-    barrier_key, check_mach, in_flags, in_mem, in_reg, Abi, CM_ALIAS, CM_CHOICE, CM_DEPTH,
+    barrier_key, check_mach, check_mach_listed, in_flags, in_mem, in_reg, Abi, CM_ALIAS, CM_CHOICE, CM_DEPTH,
     CM_SEGMENT,
 };
 
@@ -2043,7 +2043,7 @@ fn run(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32, u32)]) 
                         paths: vec![px.clone()],
                         cut_rank: cut_rank.clone(),
                     };
-                    let code = check_mach(&mut ar, f, &segs, &cert, &abi);
+                    let code = check_mach_listed(&mut ar, f, &segs, &cert, &abi);
                     if code == VALID {
                         found = Some((pc.clone(), px));
                         break 'cand;

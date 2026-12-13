@@ -953,7 +953,7 @@ mod tests {
 // The path checker (SSA → Mach).
 // =============================================================================================
 
-pub use path_check::{barrier_key, check_mach, Abi};
+pub use path_check::{barrier_key, check_mach, check_mach_listed, Abi};
 
 mod path_check {
     use super::*;
