@@ -351,7 +351,7 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     · rw [haddr]
       show X86BytesAt _ _ ([232#u8] ++ le32 d)
       refine bytesAt_cons_field ?_ hd
-      have := hb 0 (by rw [hl5]; omega) (by simp [X86InField, hff, hff', hp1, x86OpsStateMask, x86OpsState0])
+      have := hb 0 (by rw [hl5]; omega) (by simp [X86InField, hff, hp1, x86OpsStateMask, x86OpsState0])
       simpa [alloc.vec.Vec.new, call32Bytes] using this
     · rw [haddr, ← hp1]; exact hrel
     · rw [← haddr] at *; exact costsThunk f k g n kk hop hth
@@ -369,5 +369,6 @@ theorem x86OpFacts_of_certified {mp : mach.PhysMachProgram} {out : encode.Compil
     refine ⟨mv, 0, v, hb, hmv0, fun code s m hb' hr _ => hblk code s m hb' hr trivial, ?_, hz,
       by rw [x86CalleeSym_grow hg hS]; exact hrel, hc, hnx⟩
     apply BitVec.eq_of_toNat_eq; simp [hv]
+    first | scalar_tac | (have := fr.hBounds; omega) | (have := fr.hBounds; simp_all; omega)
 
 end BeamcProofs.Top.OpFactsX86Cert
