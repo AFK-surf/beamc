@@ -570,7 +570,8 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout st.mach out w = ok (.Ok (reds, addrs, rets)))
-    (hfinal : final = { out with reds_sites := reds, step_addrs := addrs, safepoint_rets := rets })
+    (hsmaps : final.stack_maps = out.stack_maps) (hatoms : final.atom_table = out.atom_table)
+    (hfuncs : final.funcs = out.funcs) (hsyms : final.symbols = out.symbols)
     (hdrv : DriverAgrees obj (Image.ofProgram final))
     (hw : VerifyLocalX86.NarrowWit st.mach w)
     (hxd : XEntriesDistinct out st.mach.functions.val.length)
@@ -583,9 +584,10 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
   obtain ⟨hflen, hatab, hmod⟩ := layout_tables h
   have hrets := rets_at_call ht h hw
   have hsm' : ∀ pc, obj.stackMap pc = stackMapOf out pc := by
-    intro pc; rw [hsm, hfinal]; rfl
+    intro pc; rw [hsm]
+    simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hsmaps]; rfl
   have hfu' : obj.funcs = out.funcs.val.map fun f => (f.xentry.val, f.mod_atom.val, f.arity.val) := by
-    rw [hfu, hfinal]; rfl
+    rw [hfu]; simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hfuncs]
   have hto : ∀ g k, (BitVec.ofNat 64 (VerifyLocalX86.encAddr out addrs g k)).toNat =
       VerifyLocalX86.encAddr out addrs g k := fun g k => by
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
@@ -623,8 +625,8 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     rw [hsm', hto]; exact this
   · intro n
     show st.mach.atom_table.val.getD n "" = obj.atoms.getD n ""
-    rw [hat, hfinal]
-    simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hatab]
+    rw [hat]
+    simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hatoms, hatab]
   · show (st.mach.functions.val.map (·.ops.val)).length = obj.funcs.length
     rw [hfu']; simp [hflen]
   · intro g e he
@@ -651,7 +653,8 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       have h2 : out.funcs.val[g]? = none := List.getElem?_eq_none (by omega)
       simp [h1, h2]
   · show obj.xret.map (BitVec.ofNat 64) = some (BitVec.ofNat 64 (x86XRetAddr out))
-    have hx : obj.xret = (CompiledTables.ofProgram out).xret := by rw [hxr, hfinal]; rfl
+    have hx : obj.xret = (CompiledTables.ofProgram out).xret := by
+      rw [hxr]; simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hsyms]
     rw [hx, layout_xret h]; rfl
 
 end BeamcProofs.Top.ProgOfImageX86
