@@ -8,10 +8,18 @@ use super::heap::{self, BinBlob, Term, View, NIL};
 use core::ffi::{c_char, c_int, c_void};
 use std::collections::VecDeque;
 
+/// Bytes `off..off + len` of `blob` (named by offset: the address comes from the blob).
 struct Chunk {
     blob: *mut BinBlob,
-    data: *const u8,
+    off: usize,
     len: usize,
+}
+
+impl Chunk {
+    fn data(&self) -> *const u8 {
+        // SAFETY: the chunk owns a reference to `blob` and `off + len` lies inside it (`push`).
+        unsafe { (*self.blob).data().add(self.off) }
+    }
 }
 
 impl Drop for Chunk {
@@ -41,7 +49,7 @@ impl ErlNifIOQueue {
     pub(crate) fn chunks(&self) -> impl Iterator<Item = &[u8]> {
         self.chunks.iter().map(|chunk| {
             // The queue owns the underlying binary for this borrow.
-            unsafe { core::slice::from_raw_parts(chunk.data, chunk.len) }
+            unsafe { core::slice::from_raw_parts(chunk.data(), chunk.len) }
         })
     }
 
@@ -56,7 +64,7 @@ impl ErlNifIOQueue {
                 left -= front.len;
                 self.chunks.pop_front();
             } else {
-                front.data = front.data.wrapping_add(left);
+                front.off += left;
                 front.len -= left;
                 left = 0;
             }
@@ -102,13 +110,17 @@ pub unsafe extern "C" fn enif_ioq_destroy(q: *mut ErlNifIOQueue) {
     }
 }
 
-unsafe fn push(q: &mut ErlNifIOQueue, blob: *mut BinBlob, data: *const u8, len: usize) {
+unsafe fn push(q: &mut ErlNifIOQueue, blob: *mut BinBlob, off: usize, len: usize) {
     if len == 0 {
         BinBlob::dec(blob);
         return;
     }
+    assert!(
+        off.checked_add(len).is_some_and(|end| end <= (*blob).published()),
+        "queued range outside its blob"
+    );
     q.size += len;
-    q.chunks.push_back(Chunk { blob, data, len });
+    q.chunks.push_back(Chunk { blob, off, len });
 }
 
 #[no_mangle]
@@ -132,7 +144,7 @@ pub unsafe extern "C" fn enif_ioq_enq_binary(
         b.ref_bin = core::ptr::null_mut();
         blob
     };
-    push(q, blob, (*blob).data().add(skip), b.size - skip);
+    push(q, blob, skip, b.size - skip);
     1
 }
 
@@ -148,7 +160,7 @@ pub unsafe extern "C" fn enif_ioq_enqv(
         return 0;
     }
     // Take every reference first so an allocation failure leaves the queue untouched.
-    let mut staged: Vec<(*mut BinBlob, *const u8, usize)> =
+    let mut staged: Vec<(*mut BinBlob, usize, usize)> =
         Vec::with_capacity(v.iovcnt.max(0) as usize);
     for i in 0..v.iovcnt.max(0) as usize {
         let e = *v.iov.add(i);
@@ -160,7 +172,7 @@ pub unsafe extern "C" fn enif_ioq_enqv(
         if rb.is_null() {
             let src = core::slice::from_raw_parts(e.iov_base as *const u8, e.iov_len);
             match BinBlob::try_from_slice(src) {
-                Some(nb) => staged.push((nb, (*nb).data() as *const u8, e.iov_len)),
+                Some(nb) => staged.push((nb, 0, e.iov_len)),
                 None => {
                     for (b, _, _) in staged {
                         BinBlob::dec(b);
@@ -169,15 +181,16 @@ pub unsafe extern "C" fn enif_ioq_enqv(
                 }
             }
         } else {
+            let off = (*rb).offset_of(e.iov_base as *const u8, e.iov_len);
             BinBlob::inc(rb);
-            staged.push((rb, e.iov_base as *const u8, e.iov_len));
+            staged.push((rb, off, e.iov_len));
         }
     }
     let mut skip = skip;
-    for (blob, base, len) in staged {
+    for (blob, off, len) in staged {
         let s = skip.min(len);
         skip -= s;
-        push(q, blob, base.add(s), len - s);
+        push(q, blob, off + s, len - s);
     }
     1
 }
@@ -210,7 +223,7 @@ pub unsafe extern "C" fn enif_ioq_peek(q: *mut ErlNifIOQueue, iovlen: *mut c_int
         .chunks
         .iter()
         .map(|c| SysIOVec {
-            iov_base: c.data as *mut c_char,
+            iov_base: c.data() as *mut c_char,
             iov_len: c.len,
         })
         .collect();
@@ -229,7 +242,7 @@ pub unsafe extern "C" fn enif_ioq_peek_head(
 ) -> c_int {
     let q = &mut *q;
     let Some(c) = q.chunks.front() else { return 0 };
-    let term = (*env).heap.refc_binary_shared(c.blob, c.data, c.len);
+    let term = (*env).heap.refc_binary_shared(c.blob, c.off, c.len);
     if !size.is_null() {
         *size = c.len;
     }

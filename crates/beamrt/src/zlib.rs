@@ -576,9 +576,9 @@ fn chunk_output(
             // leave the scratch slot empty for the next chunk.
             let buffer = out.take().expect("chunk output is allocated");
             let bytes = unsafe { buffer.assume_init() }.into_vec();
-            let data = bytes.as_ptr();
-            let blob = BinBlob::from_vec(bytes);
-            env.heap.refc_binary_owned(blob, data, emitted)
+            // `from_vec` may copy the bytes elsewhere and free the vector: the binary names
+            // them by offset in the blob, not by the vector's address.
+            env.heap.refc_binary_owned(BinBlob::from_vec(bytes), 0, emitted)
         } else {
             // The codec initializes the prefix it reports as emitted.
             let bytes = unsafe { initialized_prefix(buffer, emitted) };
@@ -679,6 +679,104 @@ fn clear_stash(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A chunk whose output fills `MAX_CHUNK_OUTPUT` hands its buffer to the binary
+    /// (`BinBlob::from_vec`, which copies a buffer of a page or more into a carrier and frees
+    /// it). The binary must hold exactly the codec's bytes, as one refc binary over its blob:
+    /// not a sub-binary at an address kept from the freed buffer.
+    #[test]
+    fn a_full_output_chunk_is_the_codecs_bytes() {
+        use crate::nif::env::{EnvKind, ErlNifEnv};
+
+        // 64 KiB that deflate cannot shrink: both directions produce more than one chunk.
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let payload: Vec<u8> = (0..64 * 1024)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 24) as u8
+            })
+            .collect();
+
+        fn whole(codec: &mut Codec, input: &[u8]) -> Vec<u8> {
+            let mut out = vec![MaybeUninit::uninit(); 256 * 1024];
+            let (code, used, made) = codec
+                .step(input, &mut out, DeflateFlush::Finish as i32)
+                .expect("deflate");
+            assert_eq!((code, used), (ReturnCode::StreamEnd, input.len()));
+            unsafe { initialized_prefix(&out, made) }.to_vec()
+        }
+
+        // The first chunk of output, all of `input` within the call's input budget.
+        fn first_chunk(
+            env: &mut ErlNifEnv,
+            codec: &mut Codec,
+            input: &[u8],
+            flush: i32,
+        ) -> Vec<u8> {
+            let mut queue = ErlNifIOQueue::default();
+            let bin = env.heap.binary(input);
+            let bin = env.heap.list(&[bin]);
+            assert!(queue.enqueue_iovec(bin, usize::MAX).is_some());
+            let mut out: ChunkOutput = None;
+            let result = chunk_output(
+                env,
+                codec,
+                &mut queue,
+                input.len(),
+                &mut out,
+                MAX_CHUNK_OUTPUT,
+                flush,
+            )
+            .expect("chunk");
+            let elems = heap::tuple_elems(result).expect("tuple");
+            let (chunk, rest) = heap::cons_parts(elems[1]);
+            assert_eq!(rest, NIL);
+            let (root, off) = crate::binary::unwrap_root(crate::term::Eterm(chunk));
+            assert_eq!(
+                (root.0, off),
+                (chunk, 0),
+                "the chunk is one refc binary, not a sub-binary"
+            );
+            heap::binary_bytes(chunk).expect("binary").to_vec()
+        }
+
+        let mut env = ErlNifEnv::new(EnvKind::Independent);
+        // zlib, gzip and raw streams.
+        for window_bits in [15, 31, -15] {
+            let config = DeflateConfig {
+                window_bits,
+                ..DeflateConfig::default()
+            };
+            let compressed = whole(&mut Codec::new_deflater(config).expect("deflate"), &payload);
+
+            let mut inflater = Codec::new_inflater(InflateConfig { window_bits }, EndBehavior::Cut)
+                .expect("inflate");
+            let got = first_chunk(
+                &mut env,
+                &mut inflater,
+                &compressed,
+                InflateFlush::NoFlush as i32,
+            );
+            assert!(
+                got == payload[..MAX_CHUNK_OUTPUT],
+                "inflate, window bits {window_bits}"
+            );
+
+            let mut deflater = Codec::new_deflater(config).expect("deflate");
+            let got = first_chunk(
+                &mut env,
+                &mut deflater,
+                &payload,
+                DeflateFlush::Finish as i32,
+            );
+            assert!(
+                got == compressed[..MAX_CHUNK_OUTPUT],
+                "deflate, window bits {window_bits}"
+            );
+        }
+    }
 
     #[test]
     fn chunk_output_reuses_storage_and_allows_nested_calls() {
