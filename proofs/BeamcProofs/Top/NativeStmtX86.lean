@@ -7,6 +7,7 @@ import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
 import BeamcProofs.Top.NativeRedsAtInstX86
 import BeamcProofs.Top.RegLtStrict
+import BeamcProofs.Top.NativeLeaSymInstX86
 import BeamcProofs.Top.NativeStubsInstX86
 import BeamcProofs.Top.NativeXRetFactsX86
 import BeamcProofs.Top.NativeFrameFits
@@ -59,27 +60,14 @@ structure X86Owed (World : Type) (obj : Image)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
   movesEnc : MovesEnc (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-  leaSym : ∀ (t : EventState X86St World) (ms : MachEv.State World) d sym, ms.outcome = .running →
-      ms.proc.pendingExit = none → t.world = ms.proc.world →
-      IsaMachEvRelX86 Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms t.cpu →
-      TopRet Sim.F0.AbiWitness.abiReal dep
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms →
-      TopFacts dep (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog ms →
-      Guard Arch.x86 Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World) ms →
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt
-        ms.func ms.m.pc = some (.LeaSym d sym) →
-      ∃ n u, Lane (X86Edge (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi
-          model.runtime (x86RedsBackend (Image.ofProgram final).text) obj.redsSites)
-          (EventFinal model.abi) n t u ∧
-        X86Exit (Image.ofProgram final).text (Image.ofProgram final).relocs model.abi model.runtime
-          (x86RedsBackend (Image.ofProgram final).text) obj.redsSites
-          Sim.F0.AbiWitness.abiReal
-          (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-          ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
-          bootRet.toNat dep (fun _ _ => true) ms u
+  -- named: the plain zone at a non-literal `LeaSym` (LV's `leaSymXZone`, read by B3's `leaSym_instX86`)
+  leaZone : ∀ f k d x,
+      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.LeaSym d x) →
+      (∀ n, x ≠ .Literal n) →
+      obj.redsSites (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k) = none →
+      X86PlainZone out.text.val out.relocs.val obj.redsSites
+        (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k)
+        (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) k)
   limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
       BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
         (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
@@ -199,6 +187,21 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict)
     (regLt_of_compileSpec cs certified_certifiedMode rfl rfl) (by rw [hsites]; exact StubsInstX86.funcEntry_instX86 ht hv paramsFit hXO)
     (by rw [hsites]; exact StubsInstX86.xretStub_instX86 ht hv)
+  -- the image text is a prefix of the object's: quiet there too
+  have quietI : CodeQuietX86 out.text.val model.abi := by
+    have ag := agrees
+    obtain ⟨⟨pad, hpad⟩, -⟩ := ag
+    intro s hs
+    refine (codeQuietX86_of marks.quiet) s ?_
+    rw [hpad, List.length_append, etext]; omega
+  have hLea := LeaSymInstX86.leaSym_instX86 (img := Image.ofProgram final) (bootRet := bootRet)
+    (literals := literals) (bifOfKey := directBifKey obj) (abi := model.abi) (runtime := model.runtime)
+    (redsB := x86RedsBackend out.text.val) ht hv
+    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict)
+    (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hmask_of_strict hstrict rfl)
+    (Sim.F0.CertBridge.hfr_of_strict hstrict) (Sim.F0.CertBridge.hleaSym_of_strict hstrict rfl)
+    (Sim.F0.CertBridge.noLiteralLea_of_strict hstrict) quietI (fun _ => rfl) P D
+    (by rw [← hsites]; exact o.leaZone)
   have F : X86OpFacts (Image.ofProgram final).text (Image.ofProgram final).relocs obj.redsSites
       Sim.F0.AbiWitness.abiReal
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
@@ -211,7 +214,7 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (fun g f hf k hk sp hop => EncodeVerify.Rows.walked st.mach out w sites steps rets hl g f hf k hk sp hop)
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
-      cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F o.leaSym
+      cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
     noSite paramsFit o.limit16 o.ahead
 
 end BeamcProofs.Top.General
