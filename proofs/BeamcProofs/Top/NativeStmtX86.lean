@@ -5,6 +5,7 @@ import BeamcProofs.Top.NativeOpFactsInstX86
 import BeamcProofs.Sim.F0.CertBridgeFits
 import BeamcProofs.Top.NativeFrameJumpX86
 import BeamcProofs.Top.NativeRedsInstX86
+import BeamcProofs.Top.NativeRedsAtInstX86
 
 /-!
 # `Stmt.nativeMachEv`, x86-64 half, from a certified run (owner K2)
@@ -52,14 +53,15 @@ structure X86Owed (World : Type) (obj : Image)
       X86PlainBody out.text.val out.relocs.val obj.redsSites
         (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f m.pc)
         (localEnd (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f) m.pc)
-  redsAt : ∀ f ops k c, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs[f]? = some ops → opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f (k + 1) ≠ opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k →
-      obj.redsSites (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k) = some c →
-      ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
-        (∃ j, LabelAt ops l j) ∧
-        (∀ j, LabelAt ops l j → ¬ (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f (k + 1) ≤ opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f j ∧
-          opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f j < opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f (k + 1 + 1))) ∧
-        opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k < out.text.val.length ∧
-        ∀ x : X86St, x.pc = opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog f k → ∃ taken t, X86Reduction out.text.val x c taken t
+  -- named: the functions' text ranges lie in `.text` and are pairwise disjoint (V1b #1438's
+  -- `funcs_disjoint_of_layout`, read by `redsAt_instX86`)
+  funcsIn : ∀ j (hj : j < out.funcs.val.length),
+      out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val ≤ out.text.val.length
+  funcsDisj : ∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
+      ∀ x, (out.funcs.val[j].text_offset.val ≤ x ∧
+          x < out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val) →
+        ¬ (out.funcs.val[k].text_offset.val ≤ x ∧
+          x < out.funcs.val[k].text_offset.val + out.funcs.val[k].text_len.val)
   sitePlain : ∀ f k op, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some op →
       NonLocalOp op → (∀ s n, op ≠ .CallRt s n) →
       (∀ fr, op ≠ .GrowStack fr) → (∀ g n, op = .CallFunc g n → reservedThunk g.val = none) →
@@ -204,7 +206,9 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
     (costs := obj.redsSites) (mabi := Sim.F0.AbiWitness.abiReal) ht hv
     (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict)
-    o.plain o.redsAt o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
+    o.plain
+    (by rw [hsites]; exact RedsAtInstX86.redsAt_instX86 ht hv (Sim.F0.CertBridge.hreg_of_strict hstrict rfl)
+      o.funcsIn o.funcsDisj) o.sitePlain (by rw [hsites]; exact costsRt_instX86 ht hv)
     (by rw [hsites]; exact costsThunk_instX86 ht hv (Sim.F0.CertBridge.hreg_of_strict hstrict rfl)
       (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
       (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict))
