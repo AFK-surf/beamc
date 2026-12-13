@@ -170,6 +170,14 @@ import BeamcProofs.Top.LiftHopF0Lowered
 import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftHopF0Assembly
 import BeamcProofs.Top.LiftHopF0Fetch
+import BeamcProofs.Top.LiftF0Sites
+import BeamcProofs.Top.LiftHopF0Layout
+import BeamcProofs.Top.LiftHopF0Decodes
+import BeamcProofs.Top.LiftHopF0Stops
+import BeamcProofs.Top.LiftHopF0FuncInfo
+import BeamcProofs.Top.LiftHopF0PlacedOrLabel
+import BeamcProofs.Top.LiftHopF0Entry
+import BeamcProofs.Top.LiftHopF0EntryRow
 import BeamcProofs.Top.Orch
 import BeamcProofs.Top.Boot
 import BeamcProofs.Sim.MachToIsa.BootEntered
