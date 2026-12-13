@@ -354,25 +354,16 @@ theorem kb_field_sym {prog out prims w fi pc field res}
     (h : encode.verify.field_sym prog out prims w fi pc field = ok res) :
     res.2.pend.branches = w.pend.branches := by
   unfold encode.verify.field_sym at h
-  vbk_bnd; vbk_bnd
-  vbk_bndx x hx
-  have hx1 : x.1.pend.branches = w.pend.branches := by
-    clear h
-    have h := hx
-    clear hx
-    vbk_spl
-    · vbk_rfin
-    · vbk_bnd; vbk_bnd; vbk_rfin
-    · vbk_rfin
+  vbk_bnd; vbk_bnd; vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
+  · vbk_efin
   vbk_bnd; vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
+  · vbk_efin
   vbk_bnd
   vbk_spl
-  · vbk_bnd; vbk_kfin hx1
-  · vbk_kfin hx1
+  · vbk_efin
+  · vbk_rfin
 
 theorem kb_check_field {prog out prims w fi pc field res}
     (h : encode.verify.check_field prog out prims w fi pc field = ok res) :
