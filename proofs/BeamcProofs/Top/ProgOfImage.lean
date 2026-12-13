@@ -43,12 +43,19 @@ def directBifKey (obj : Image) (key : Nat) : Option (Nat × Nat × Nat) :=
   | some (_, f, a) => (obj.atoms.idxOf? f).map fun fa => (key % 2 ^ directBifModuleBits, fa, a)
   | none => none
 
-/-- Op `k` of `g` is a call with a safepoint (`CallFunc` / `CallInd` / `CallRt`): its return point
-is where `machRoots` reads roots (the collecting call's `pc + 1`, a frame's `retOp`); `GrowStack`
-has no safepoint and its row does not collect, so its return point is never read. -/
+/-- `mach::NO_SAFEPOINT` (`u32::MAX`): a call that records no safepoint (the inline-BIF thunk
+calls, `mach/inline_bif.rs`), which `meta::op_safepoint` skips. -/
+def noSafepoint : Nat := 2 ^ 32 - 1
+
+/-- Op `k` of `g` is a call (`CallFunc` / `CallInd` / `CallRt`) with a safepoint: its return
+point is where `machRoots` reads roots (the collecting call's `pc + 1`, a frame's `retOp`).
+`GrowStack` has no safepoint and its row does not collect; a `NO_SAFEPOINT` call is a runtime
+thunk call that pushes no frame, and `CallSiteOk` refuses to collect at it
+(`machStackRoots` is `none` there). -/
 def SafepointCallAt (prog : Prog) (g k : Nat) : Prop :=
-  (∃ f n, prog.opAt g k = some (.CallFunc f n)) ∨ (∃ r n, prog.opAt g k = some (.CallInd r n)) ∨
-    (∃ s n, prog.opAt g k = some (.CallRt s n))
+  ((∃ f n, prog.opAt g k = some (.CallFunc f n) ∧ n.val ≠ noSafepoint) ∨
+    (∃ r n, prog.opAt g k = some (.CallInd r n) ∧ n.val ≠ noSafepoint) ∨
+    (∃ s n, prog.opAt g k = some (.CallRt s n) ∧ n.val ≠ noSafepoint))
 
 /-- **The programs `obj` describes** on architecture `arch`, with the runtime table `tbl`. -/
 structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (bootRet : BitVec 64)
@@ -61,14 +68,13 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   CSR clause `∉`; V1b's `P_B2` gives the rows up to `Perm`). -/
   stackRoots : ∀ g k e, SafepointCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
     ∃ l, prog.stackRoots g (k + 1) = some l ∧ l.Perm (stackMapRoots arch e)
-  /-- A return point the collector may walk has a stack-map row in the object: a function call's
-  (a frame below a collection) and a collecting runtime call's (`CallSiteOk` asks for both; the
-  runtime fail-stops at a collection without one). V1b: such safepoints are always kept
+  /-- A return point the collector may walk has a stack-map row in the object: every call with a
+  safepoint but `BifCmp` (a frame below a collection, a collecting runtime call: `CallSiteOk`
+  asks for both; the runtime fail-stops at a collection without one). V1b: such safepoints are
+  always kept
   (`meta.rs` `op_safepoint_need`). `BifCmp` never collects (`cmp_on_os`), and `GrowStack`'s row
   does not collect, so neither needs a row. -/
-  walked : ∀ g k, IsCallAt prog g k →
-    ((∃ f n, prog.opAt g k = some (.CallFunc f n)) ∨ (∃ r n, prog.opAt g k = some (.CallInd r n)) ∨
-      (∃ c, tbl.calleeAt prog g k = some c ∧ (tbl.row c).collects = true ∧ c ≠ .rt .BifCmp)) →
+  walked : ∀ g k, SafepointCallAt prog g k → tbl.calleeAt prog g k ≠ some (.rt .BifCmp) →
     obj.stackMap (prog.retAddr g (k + 1)).toNat ≠ none
   /-- The atom names are the object's atom table. -/
   atomName : ∀ n, prog.atomName n = obj.atoms.getD n ""
