@@ -105,6 +105,14 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 `a64_emit_op_block`. The legacy modules stay for differential fuzzing; do not extend them.
 `FragX86` / `FragA64` are frozen with them; new ops go into `EncodedX86` / `EncodedA64`.
 
+## Certified build constraints
+
+- **Every function has an x-entry** in a certified image: `verify_encoded_layout_certified` rejects
+  any function with `xentry = 0`, and any two functions whose x-entries share an offset
+  (`xentries_certified`). The certified encoder passes `needed_xentries = None`, so this rejects no
+  image it produces; the certified build therefore cannot prune unused x-entries (lead ruling
+  12-13, `InstanceOf.entryAddr` over every selected function).
+
 ## Rules
 
 No `sorry`, `admit`, `native_decide`, `bv_decide`, custom `axiom`, `implemented_by`, `#eval`
