@@ -3,6 +3,7 @@ import BeamcProofs.Sim.F0.CertBridgeAssemble
 import BeamcProofs.Top.NativeDepthPinnedX86
 import BeamcProofs.Top.NativeOpFactsInstX86
 import BeamcProofs.Sim.F0.CertBridgeFits
+import BeamcProofs.Top.NativeFrameJumpX86
 
 /-!
 # `Stmt.nativeMachEv`, x86-64 half, from a certified run (owner K2)
@@ -40,11 +41,8 @@ structure X86Owed (World : Type) (obj : Image)
   frameFits : (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.FrameFits
       Arch.x86
   -- named: the engine's inputs at the instance
-  -- `x86OpFacts_instX86`'s inputs not given by the strict check (`hreg` / `hpreg` / `hmask` / `hfr`
+  -- `x86OpFacts_instX86`'s inputs not given by the strict check (`hreg` / `hfreg` / `hpreg` / `hmask` / `hfr`
   -- are, `CertBridgeFits`)
-  hfreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (d s : Std.U8),
-      st.mach.functions.val[i]? = some f → f.ops.val[k]? = some (.FloatNeg d s) →
-      X86Fpr d.val ∧ X86Fpr s.val
   plain : ∀ f ops (m m' : MState),
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.funcs[f]? = some ops →
       MachStep ops m m' →
@@ -83,13 +81,6 @@ structure X86Owed (World : Type) (obj : Image)
   trapNoSite : ∀ p, X86BytesAt out.text.val p [15#u8, 11#u8] → obj.redsSites p = none
   movesEnc : MovesEnc (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-  movesJump : MovesJump (opAddrOf (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
-      (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-  frame : ∀ f k fr,
-      ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.FrameEnter fr) ∨
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.FrameExit fr)) →
-      FrameOk (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        (fun f => (fnMask st.mach f).val) f fr
   regLt : ∀ f k r,
       (∃ n, (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.CallInd r n)) ∨
       (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog.opAt f k = some (.TailJmpInd r) →
@@ -193,10 +184,10 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   have F0 := x86OpFacts_instX86 (st := st) (img := Image.ofProgram final)
     (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
     (costs := obj.redsSites) (mabi := Sim.F0.AbiWitness.abiReal) ht hv
-    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) o.hfreg (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
+    (Sim.F0.CertBridge.hreg_of_strict hstrict rfl) (Sim.F0.CertBridge.hfreg_of_strict hstrict) (Sim.F0.CertBridge.hpreg_of_strict hstrict rfl)
     (Sim.F0.CertBridge.hmask_of_strict hstrict rfl) (Sim.F0.CertBridge.hfr_of_strict hstrict)
     o.plain o.redsAt o.sitePlain o.costsRt o.costsThunk o.growZone o.trapNoSite o.movesEnc
-    o.movesJump o.frame o.regLt o.funcEntry o.xretStub
+    (movesJump_instX86 hstrict ht hv o.movesEnc) (frame_instX86 hstrict) o.regLt o.funcEntry o.xretStub
   have etext : (Image.ofProgram final).text = out.text.val := by
     simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
   have erelocs : (Image.ofProgram final).relocs = out.relocs.val := by
