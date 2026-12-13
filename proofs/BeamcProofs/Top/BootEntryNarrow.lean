@@ -116,12 +116,15 @@ theorem projectSource_export_origin {link : Frontend.Linkage} {m : beamc_core.be
     · cases projected
     simp only [Option.pure_def, Option.some.injEq] at projected
     obtain ⟨rfl, -⟩ := LiftGuard.SourceProgram.extended.inj projected
-    simp only [LiftGuard.SourceProgram.tables, ite_true, List.findSome?_toArray] at exported
+    simp only [LiftGuard.SourceProgram.tables] at exported
+    split at exported
+    · cases exported
+    simp only [ite_true, List.findSome?_toArray] at exported
     split at exported
     · rename_i pc found
       obtain rfl : pc = spc := by cases exported; rfl
       exact fromEntries entries hentries found
-    · split at exported <;> cases exported
+    · first | cases exported | (split at exported <;> cases exported)
   | reference p =>
     unfold LiftGuard.projectSource at projected
     split at projected

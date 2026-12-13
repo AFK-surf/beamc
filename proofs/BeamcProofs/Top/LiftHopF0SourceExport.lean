@@ -107,12 +107,15 @@ theorem projectSource_export {link : Frontend.Linkage} {m : beamc_core.beam.Beam
     rename_i nodup
     simp only [Option.pure_def, Option.some.injEq] at projected
     obtain ⟨rfl, -⟩ := LiftGuard.SourceProgram.extended.inj projected
-    simp only [LiftGuard.SourceProgram.tables, ite_true, List.findSome?_toArray] at exported
+    simp only [LiftGuard.SourceProgram.tables] at exported
+    split at exported
+    · cases exported
+    simp only [ite_true, List.findSome?_toArray] at exported
     split at exported
     · rename_i pc found
       cases exported
       exact core entries hentries (by simpa using nodup) found
-    · split at exported <;> cases exported
+    · first | cases exported | (split at exported <;> cases exported)
   | reference p =>
     unfold LiftGuard.projectSource at projected
     split at projected
