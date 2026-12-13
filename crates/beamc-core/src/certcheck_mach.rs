@@ -1195,7 +1195,21 @@ mod path_check {
     /// Check the SSA → Mach certificate `cert` for src `f` and tgt segments `segs` (parallel to
     /// `cert.cut.cuts`, whose first component is the segment's tgt label). `VALID` or a reject
     /// code; every reject is fail-closed (the function is not validated).
+    /// **The verdict**: the certificate's format and entry, every target path of every segment
+    /// listed (fail-closed coverage, `tgt_cover`: the path walks check only listed paths), and
+    /// every listed path checked.
     pub fn check_mach(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
+        let code = check_mach_listed(ar, f, segs, cert, abi);
+        if code != VALID {
+            code
+        } else {
+            tgt_cover(segs, cert)
+        }
+    }
+
+    /// The listed paths only (format, entry and each listed path's walk), **not a verdict**: a
+    /// producer probing one candidate path at a time uses it; acceptance is `check_mach`.
+    pub fn check_mach_listed(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
         let c = &cert.cut;
         let n = c.cuts.len();
         if segs.len() != n
@@ -1225,12 +1239,7 @@ mod path_check {
         if entry == NONE || c.cuts[entry as usize].1 != 0 || !entry_ok(f, &cert.contracts[entry as usize], abi) {
             return CC_ENTRY;
         }
-        // Every target path of every segment is listed (fail-closed): the walks below check only
-        // the listed ones.
-        let cov = tgt_cover(segs, cert);
-        if cov != VALID {
-            return cov;
-        }
+
         let mut size: u64 = 0;
         let mut s = 0;
         while s < n {
