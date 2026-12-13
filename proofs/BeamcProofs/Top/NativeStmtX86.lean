@@ -1,4 +1,5 @@
 import BeamcProofs.Top.NativeAssembleX86
+import BeamcProofs.Sim.F0.CertBridgeAssemble
 
 /-!
 # `Stmt.nativeMachEv`, x86-64 half, from a certified run (owner K2)
@@ -64,7 +65,6 @@ structure X86Owed (World : Type) (obj : Image)
           ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
           bootRet.toNat dep (fun _ _ => true) ms u
   noSite : obj.redsSites bootRet.toNat = none
-  paramsFit : ∀ g fn, st.mach.functions.val[g]? = some fn → fn.nparams.val ≤ Arch.x86.cArgs.length
   limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
       BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
         (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
@@ -103,7 +103,15 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
         X86Owed World obj model st final out w steps rets bootRet literals dep mask envOk symName xsym) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
-  obtain ⟨eR, -, e1, -, -, final, hfin, rfl⟩ := run
+  obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl⟩ := run
+  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
+  have paramsFit : ∀ g (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
+      fn.nparams.val ≤ Arch.x86.cArgs.length := by
+    intro g fn hg
+    obtain ⟨hlt, hfn⟩ := List.getElem?_eq_some_iff.mp hg
+    have := Sim.F0.CertBridge.nparams_le_cArgs_of_strict (target := .LinuxX86_64) hstrict hlt
+    rw [hfn] at this
+    exact this
   rw [certified_certifiedMode] at hfin
   obtain ⟨out, w, sites, steps, rets, hv, -, -, -, hfun, hsyms, -, -, -, hsmaps, hatoms, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin
@@ -111,6 +119,6 @@ theorem nativeMachEv_x86_of_owed {World : Type} {obj : Image}
   obtain ⟨dep, mask, envOk, symName, xsym, o⟩ := owed final out w sites steps rets rfl hfun hv
   exact nativeMachEvConcl_x86_certified (funs := funs) hfin hv hfun boots marks thunks ht hsmaps
     hatoms hsyms agrees o.hP o.hW o.xretNotEntry o.xretNe o.frameFits o.D o.P o.F o.leaSym
-    o.noSite o.paramsFit o.limit16 o.ahead
+    o.noSite paramsFit o.limit16 o.ahead
 
 end BeamcProofs.Top.General
