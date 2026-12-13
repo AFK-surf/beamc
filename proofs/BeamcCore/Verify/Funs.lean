@@ -30555,6 +30555,23 @@ def encode.verify.xentries_certified
     alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) i false
   encode.verify.xentries_certified_loop out.funcs seen true 0#usize
 
+/-- [beamc_core::encode::verify::func_ids_unreserved]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.func_ids_unreserved (n : Std.Usize) : Result Bool := do
+  if n = 0#usize
+  then ok true
+  else
+    let i ← lift (UScalar.cast .Usize core.num.U32.MAX)
+    if n > i
+    then ok false
+    else
+      let i1 ← n - 1#usize
+      let i2 ← lift (UScalar.cast .U32 i1)
+      let b ← abi_names.native_thunk.NativeThunk.is_reserved i2
+      if b
+      then ok false
+      else ok true
+
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'
     Visibility: public -/
@@ -30650,7 +30667,17 @@ def encode.verify.verify_encoded_layout_certified
     let b ← encode.verify.xentries_certified out
     if b
     then
-      encode.verify.verify_encoded_layout prog out { steps := v, prims := pt }
+      let i := alloc.vec.Vec.len prog.functions
+      let b1 ← encode.verify.func_ids_unreserved i
+      if b1
+      then
+        encode.verify.verify_encoded_layout prog out
+          { steps := v, prims := pt }
+      else
+        let ce ←
+          encode.verify.verr (toStr
+            "certified build: a function id in the reserved native-thunk range")
+        ok (core.result.Result.Err ce)
     else
       let ce ←
         encode.verify.verr (toStr

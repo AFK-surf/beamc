@@ -1773,7 +1773,25 @@ pub fn verify_encoded_layout_certified(
     if !xentries_certified(out) {
         return Err(verr("certified build: a function without an x-entry, or two at one offset"));
     }
+    if !func_ids_unreserved(prog.functions.len()) {
+        return Err(verr("certified build: a function id in the reserved native-thunk range"));
+    }
     verify_encoded_layout(prog, out, w)
+}
+
+/// The `n` function ids `0..n` all lie below the reserved native-thunk ids.
+fn func_ids_unreserved(n: usize) -> bool {
+    if n == 0 {
+        return true;
+    }
+    if n > u32::MAX as usize {
+        return false;
+    }
+    if crate::abi_names::native_thunk::NativeThunk::is_reserved((n - 1) as u32) {
+        false
+    } else {
+        true
+    }
 }
 
 /// Every function has an x-entry (the certified encoder gives each one, `needed_xentries =
@@ -2692,7 +2710,7 @@ fn x86_entry(prog: &PhysMachProgram, out: &CompiledProgram, prims: &crate::encod
 
 #[cfg(test)]
 mod xentry_tests {
-    use super::xentries_certified;
+    use super::{func_ids_unreserved, xentries_certified};
     use crate::{compile_program_certified, witness::ProgramWitness, Target};
 
     /// The certified F0 image passes; a function without an x-entry, or two functions' x-entries
@@ -2707,6 +2725,14 @@ mod xentry_tests {
         let mut dup = out.clone();
         dup.funcs[1].xentry = out.funcs[0].xentry;
         assert!(!xentries_certified(&dup));
+    }
+
+    /// Function ids reach up to just below the reserved native-thunk ids, no further.
+    #[test]
+    fn certified_func_ids_below_reserved() {
+        let first = crate::abi_names::native_thunk::NativeThunk::GrowStack.func_id() as usize;
+        assert!(func_ids_unreserved(0) && func_ids_unreserved(3) && func_ids_unreserved(first));
+        assert!(!func_ids_unreserved(first + 1));
     }
 
     #[test]

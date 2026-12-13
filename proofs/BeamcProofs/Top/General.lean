@@ -75,7 +75,7 @@ def CertifiedRun (prod : Production) (raw : List (Slice Std.U8)) (target : Targe
     CompileSpec certifiedMode (prod.canonicalOrder raw) target witness
       (alloc.vec.Vec.deref extra) st ∧
     prod.ends.extra_external eR st.low = ok extra ∧
-    prod.Finished eR st.mach target img e1
+    prod.Finished certifiedMode eR st.mach target img e1
 
 /-! ## Closed statements (`Stmt.*`), what `General.stages.tsv` checks the lemmas against -/
 

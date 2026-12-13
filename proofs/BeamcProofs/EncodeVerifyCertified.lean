@@ -396,6 +396,11 @@ theorem verify_certified_narrowKinds (prog : BeamcCore.Mach.mach.PhysMachProgram
     · exfalso
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       cases Result.ok_injective h
+    obtain ⟨ib, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases ib
+    · exfalso
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      cases Result.ok_injective h
     refine ⟨fun row hrow s hs => ?_, h⟩
     obtain ⟨g, hg, rfl⟩ := List.getElem_of_mem hrow
     exact (hb rfl g _ (List.getElem?_eq_getElem hg) s hs).1
@@ -505,7 +510,7 @@ private theorem xentries_loop (v : alloc.vec.Vec encode.CompiledFunc) :
     · rename_i hlt
       have hgl : g.val < v.val.length := by rw [← hlen]; exact hlt
       obtain ⟨cf, hcf, hx⟩ := (bind_eq_ok _ _ _).mp hx
-      obtain ⟨-, hcfv⟩ := vidx hcf
+      obtain ⟨_, hcfv⟩ := vidx hcf
       obtain ⟨o, ho, hx⟩ := (bind_eq_ok _ _ _).mp hx
       have hov : o.val = xeOf v g.val := by
         simp only [lift, ok.injEq] at ho
@@ -522,13 +527,15 @@ private theorem xentries_loop (v : alloc.vec.Vec encode.CompiledFunc) :
       split at hso
       · rename_i hne
         have hne' : o.val ≠ 0 := by
-          intro h0; apply hne; simp only [bne_iff_ne, ne_eq, not_not]
-          exact UScalar.eq_of_val_eq (by simpa using h0)
+          intro h0
+          have ho0 : o = 0#usize := UScalar.eq_of_val_eq (by simpa using h0)
+          rw [ho0] at hne
+          simp at hne
         split at hso
         · rename_i hol
           have hol' : o.val < seen.val.length := by simpa [alloc.vec.Vec.len] using hol
           obtain ⟨b, hb, hso⟩ := (bind_eq_ok _ _ _).mp hso
-          obtain ⟨-, hbv⟩ := vidx hb
+          obtain ⟨_, hbv⟩ := vidx hb
           obtain ⟨ok3, hok3, hso⟩ := (bind_eq_ok _ _ _).mp hso
           obtain ⟨⟨old, back⟩, hbk, hso⟩ := (bind_eq_ok _ _ _).mp hso
           obtain ⟨-, rfl⟩ := vidx_mut hbk
@@ -536,7 +543,11 @@ private theorem xentries_loop (v : alloc.vec.Vec encode.CompiledFunc) :
           simp only [Prod.mk.injEq] at hso'
           obtain ⟨rfl, rfl⟩ := hso'
           have hb0 : b = false ∧ ok1 = true := by
-            cases b <;> simp at hok3 <;> subst hok3 <;> simp_all
+            cases b
+            · simp only [Bool.false_eq_true, ite_false, ok.injEq, if_false] at hok3
+              exact ⟨rfl, hok3.trans hok2⟩
+            · simp only [ite_true, ok.injEq, if_true] at hok3
+              subst hok3; cases hok2
           obtain ⟨rfl, hok1⟩ := hb0
           obtain ⟨h1, h2⟩ := hinv hok1
           have hseen_o : seen.val[o.val]? = some false := by
@@ -586,8 +597,8 @@ no two functions' x-entries are at the same offset. -/
 theorem verify_certified_xentries (prog : BeamcCore.Mach.mach.PhysMachProgram)
     (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
     (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
-    (∀ j (f : encode.CompiledFunc), out.funcs.val[j]? = some f → f.xentry.val ≠ 0) ∧
-    ∀ j1 j2 (f1 f2 : encode.CompiledFunc), out.funcs.val[j1]? = some f1 →
+    (∀ (j : Nat) (f : encode.CompiledFunc), out.funcs.val[j]? = some f → f.xentry.val ≠ 0) ∧
+    ∀ (j1 j2 : Nat) (f1 f2 : encode.CompiledFunc), out.funcs.val[j1]? = some f1 →
       out.funcs.val[j2]? = some f2 → f1.xentry = f2.xentry → j1 = j2 := by
   unfold encode.verify.verify_encoded_layout_certified at h
   obtain ⟨⟨v0, pt, b⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -612,5 +623,29 @@ theorem verify_certified_xentries (prog : BeamcCore.Mach.mach.PhysMachProgram)
   · have hl1 := (List.getElem?_eq_some_iff.mp hf1).1
     have hl2 := (List.getElem?_eq_some_iff.mp hf2).1
     exact h2 j1 j2 hl1 hl2 (by simp [xeOf, hf1, hf2, he])
+
+/-- **`verify_certified_funcIds`**: when the certified build's validator accepts, its function-id
+check (`func_ids_unreserved`, K2's `nfuncs`) accepted the function count. -/
+theorem verify_certified_funcIds (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
+    encode.verify.func_ids_unreserved (alloc.vec.Vec.len prog.functions) = ok true := by
+  unfold encode.verify.verify_encoded_layout_certified at h
+  obtain ⟨⟨v0, pt, b⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b
+  · exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  obtain ⟨xb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases xb
+  · exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  obtain ⟨ib, hib, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases ib
+  · exfalso
+    obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases Result.ok_injective h
+  exact hib
 
 end BeamcProofs.EncodeVerify.Certified

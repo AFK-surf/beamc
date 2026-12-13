@@ -347,9 +347,33 @@ theorem check_bytes_plain_len {prog : mach.PhysMachProgram} {out : encode.Compil
     have hi6c := VerifyStepAddr.cast_usize_u32 i6
     have hac := VerifyStepAddr.cast_usize_u32 (UScalar.cast .U32 (alloc.vec.Vec.len ex.bytes))
     have hpc' := VerifyStepAddr.cast_usize_u32 pc
-    simp only [alloc.vec.Vec.len] at hac vi3 vi6 ⊢
+    have htr : (UScalar.cast .U32 (alloc.vec.Vec.len ex.bytes)).val ≤ (alloc.vec.Vec.len ex.bytes).val := by
+      rw [UScalar.cast_val_eq]; exact Nat.mod_le _ _
+    simp only [alloc.vec.Vec.len] at hac vi3 vi6 htr ⊢
     omega
   · simp at hsl
+
+/-- **An accepted `check_bytes` step lies inside `.text`**: `pc + |ex.bytes| ≤ |.text|` (the bound
+is checked on the `usize` length, before its `u32` cast), with no premise on the length. With
+`walk_chunk_text_len` it bounds `|ex.bytes|` by `u32::MAX`. -/
+theorem check_bytes_len_le_text {prog : mach.PhysMachProgram} {out : encode.CompiledProgram}
+    {prims : encode.prim_table.PrimTable} {w w' : encode.verify.Walk} {fi : Std.Usize}
+    {pc : Std.U32} {ex : encode.verify.Expect} {n : Std.U32}
+    (h : encode.verify.check_bytes prog out prims w fi pc ex = ok (.Ok n, w')) :
+    pc.val + ex.bytes.val.length ≤ out.text.val.length := by
+  unfold encode.verify.check_bytes at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+  have vi2 := uadd_val hi2
+  split at h
+  · obtain ⟨_, _, h⟩ := (bind_eq_ok _ _ _).mp h; simp at h
+  rename_i hle
+  have hpc := VerifyStepAddr.cast_usize_u32 pc
+  have hle' : i2.val ≤ out.text.val.length := by
+    by_contra hc
+    exact hle (by show (alloc.vec.Vec.len out.text).val < i2.val; simp; omega)
+  simp only [alloc.vec.Vec.len] at vi2
+  omega
 
 /-! ## The prepared expectation of each step -/
 
