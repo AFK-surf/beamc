@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 64 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 66 codes). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -143,6 +143,8 @@ pub fn why_text(why: u16) -> &'static str {
         62 => "pinned dst",
         63 => "jump distance",
         64 => "parameters",
+        65 => "csr mask",
+        66 => "register class",
         _ => "unknown",
     }
 }
@@ -1655,6 +1657,12 @@ pub fn check_func_cert(
     if !frame_fits(fx.frame, fx.save) {
         return Err(CertReject { why: 57, row: 0 });
     }
+    // The saved-CSR mask names only the target's CSRs, and none without a frame.
+    if (fx.mf.saved_csr_mask as u32) >> (fx.a.csrs.len() as u32) != 0
+        || (fx.frame == 0 && fx.mf.saved_csr_mask != 0)
+    {
+        return Err(CertReject { why: 65, row: 0 });
+    }
     if !entry_cert(&fx) {
         return Err(CertReject { why: 56, row: 0 });
     }
@@ -1673,7 +1681,89 @@ pub fn check_func_cert(
     if res.is_ok() && !jump_distance_ok(&fx.mf.ops, &fx.label_at) {
         return Err(CertReject { why: 63, row: 0 });
     }
+    if res.is_ok() && !register_class_ok(&fx) {
+        return Err(CertReject { why: 66, row: 0 });
+    }
     res
+}
+
+// ---------------------------------------------------------------------------------------------
+// Register classes on x86-64 (`EncodedX86`, `Sim/MachToIsa/X86EmitOp.lean`): the per-op emitter
+// encodes a GPR operand in 4 bits and an XMM operand as `32 + n`, `n < 16`, without checking.
+// ---------------------------------------------------------------------------------------------
+
+/// An x86-64 GPR (`r < 16`).
+fn gpr16(r: u8) -> bool {
+    r < 16
+}
+
+/// An x86-64 XMM register (`X86Fpr`: `32 <= r < 48`).
+fn xmm(r: u8) -> bool {
+    r >= 32 && r < 48
+}
+
+/// `X86Tracked`: a GPR or an XMM register.
+fn tracked(r: u8) -> bool {
+    gpr16(r) || xmm(r)
+}
+
+/// `MachIntCond`: an integer condition (not a `FloatCmp` parity condition).
+fn int_cond(c: &Cond) -> bool {
+    !matches!(c, Cond::Unord | Cond::Ord)
+}
+
+/// `floatCommutes`.
+fn float_commutes(op: &crate::mach::FloatBin) -> bool {
+    matches!(op, crate::mach::FloatBin::Add | crate::mach::FloatBin::Mul)
+}
+
+/// The register classes of one op: `EncodedX86` on the data ops (`EffectOp`), and a GPR for
+/// `PrimDesc`'s destination; other ops carry no register class here.
+fn op_class_ok(op: &MachOp) -> bool {
+    match op {
+        MachOp::MovRR { dst, src } => tracked(*dst) && tracked(*src),
+        MachOp::AluRR { dst, src, .. } => gpr16(*dst) && gpr16(*src),
+        MachOp::CmpRR { a, b } => gpr16(*a) && gpr16(*b),
+        MachOp::MulOvf { dst, src } => gpr16(*dst) && gpr16(*src),
+        MachOp::MovRI { dst, .. } => gpr16(*dst),
+        MachOp::AluRI { dst, .. } => gpr16(*dst),
+        MachOp::CmpRI { a, .. } => gpr16(*a),
+        MachOp::Shift { dst, .. } => gpr16(*dst),
+        MachOp::Bswap { dst, .. } => gpr16(*dst),
+        MachOp::RorRI { dst, .. } => gpr16(*dst),
+        MachOp::Load { dst, base, .. } => tracked(*dst) && gpr16(*base),
+        MachOp::Store { src, base, .. } => tracked(*src) && gpr16(*base),
+        MachOp::Lea { dst, base, .. } => gpr16(*dst) && gpr16(*base),
+        MachOp::FloatBin { op, dst, lhs, rhs } => {
+            xmm(*dst) && xmm(*lhs) && xmm(*rhs) && (*dst == *lhs || *dst != *rhs || float_commutes(op))
+        }
+        MachOp::FloatSqrt { dst, src } => xmm(*dst) && xmm(*src),
+        MachOp::IntToFloat { dst, src } => xmm(*dst) && gpr16(*src),
+        MachOp::FloatToInt { dst, src } => gpr16(*dst) && xmm(*src),
+        MachOp::SetCC { cond, dst } => gpr16(*dst) && int_cond(cond),
+        MachOp::LoadIdx { dst, base, index, .. } => {
+            gpr16(*dst) && gpr16(*base) && gpr16(*index) && *index != 4
+        }
+        MachOp::FloatCmp { a, b } => xmm(*a) && xmm(*b),
+        MachOp::PrimDesc { dst, .. } => gpr16(*dst),
+        _ => true,
+    }
+}
+
+/// Every op's register classes, on x86-64 (`lr` is the AArch64 link register: none on x86-64).
+fn register_class_ok(fx: &Fx) -> bool {
+    if fx.a.lr {
+        return true;
+    }
+    let mut k = 0;
+    let mut ok = true;
+    while k < fx.mf.ops.len() {
+        if !op_class_ok(&fx.mf.ops[k]) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
 }
 
 /// The register a local op (`MachStep`) writes, from its operands (`NO_REG`: none). `DivRem`
