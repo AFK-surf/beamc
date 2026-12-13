@@ -65,6 +65,15 @@ theorem spCall_lt {prog : Prog} {g k : Nat} (h : spCall prog g k = true) :
 theorem calleeAt_tblF0 (W : Type) (prog : Prog) (g k : Nat) :
     (tblF0 W).calleeAt prog g k = (tblF0 Unit).calleeAt prog g k := rfl
 
+/-- The callee is `BifCmp`, as a `Bool`. -/
+def isBifCmp : Option Callee → Bool
+  | some (.rt .BifCmp) => true
+  | _ => false
+
+theorem isBifCmp_eq {c : Option Callee} (h : isBifCmp c = true) : c = some (.rt .BifCmp) := by
+  match c, h with
+  | some (.rt .BifCmp), _ => rfl
+
 /-- What `ProgOfImage` asks at the return point of op `k` of `g`, as a `Bool`. -/
 def rowOk (g k : Nat) : Bool :=
   match objF0.stackMap (progF0.retAddr g (k + 1)).toNat with
@@ -72,7 +81,7 @@ def rowOk (g k : Nat) : Bool :=
     (match progF0.stackRoots g (k + 1) with
       | some l => decide (l.Perm (stackMapRoots Arch.x86 e))
       | none => false) && (e.frame_size.val == progF0.frameSize g)
-  | none => decide ((tblF0 Unit).calleeAt progF0 g k = some (.rt .BifCmp))
+  | none => isBifCmp ((tblF0 Unit).calleeAt progF0 g k)
 
 set_option maxHeartbeats 3000000 in
 /-- Every call with a safepoint of F0 passes `rowOk`. -/
@@ -121,8 +130,7 @@ theorem progOfImage_f0 (W : Type) :
     have h := rowOk_of hsp
     unfold rowOk at h
     rw [hnone] at h
-    simp only [decide_eq_true_eq] at h
-    exact hne (by rw [calleeAt_tblF0]; exact h)
+    exact hne (by rw [calleeAt_tblF0]; exact isBifCmp_eq h)
   atomName _ := rfl
   literals := rfl
   entryRet := rfl
