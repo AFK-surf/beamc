@@ -1,6 +1,9 @@
 import BeamcProofs.Sim.F0.NarrowGLC
 import BeamcProofs.Top.MachSimNarrow
 import BeamcProofs.Top.MachSimBoot
+import BeamcProofs.Top.NativeFinish
+import BeamcProofs.Top.CertifiedSame
+import BeamcProofs.EncodeVerifyRows
 
 /-!
 # The second hop's guard in K2's instance: `GuardLC` over the object's rows (G4-try)
@@ -42,6 +45,40 @@ theorem rowsAgree_of_progOfImage {W : Type} {arch : Arch} {obj : Image} {literal
   show (obj.stackMap (prog.retAddr g (k + 1)).toNat).map _ = _
   rw [he, ← h.frameSize g k e safe he]
   rfl
+
+/-- **The boot landing has no stack-map row** (K2's `entryNoRow`): the object's rows are the
+certified encoding's, whose return points lie at or below the text's end (V5's
+`stackMapOf_in_text`), and the landing lies past the object's text (`BootsAtExports`' strict
+`text.length < bootRet`). -/
+theorem entryNoRow_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
+    {arch : Arch} {bootRet : BitVec 64}
+    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img)
+    (lt : obj.text.length < bootRet.toNat) : objRows arch obj bootRet.toNat = none := by
+  obtain ⟨eR, -, e1, -, -, final, hfin, rfl⟩ := run
+  rw [certified_certifiedMode] at hfin
+  obtain ⟨out, w, sites, steps, rets, hv, -, htext, -, -, -, -, -, -, hsm, -, -⟩ :=
+    finish_checked_ok prod.ends eR st.mach target true final e1 hfin
+  simp only [ite_true] at hv
+  have hv' := certified_layout_same _ _ _ _ hv
+  obtain ⟨⟨pad, hpad⟩, hsmap, -⟩ := agrees
+  unfold objRows
+  rw [hsmap]
+  cases h : (Image.ofProgram final).stackMap bootRet.toNat with
+  | none => rfl
+  | some e =>
+    exfalso
+    have hs : BeamcProofs.EncodeVerify.stackMapOf out bootRet.toNat ≠ none := by
+      change final.stack_maps.val.find? (fun e => e.pc_offset.val == bootRet.toNat) = some e at h
+      unfold BeamcProofs.EncodeVerify.stackMapOf
+      rw [← hsm, h]
+      simp
+    have inText := BeamcProofs.EncodeVerify.Rows.stackMapOf_in_text st.mach out w sites steps rets
+      hv' _ hs
+    have tl : (Image.ofProgram final).text.length = out.text.val.length := by
+      simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
+    rw [hpad, List.length_append] at lt
+    omega
 
 /-- **The second hop with K2's first-hop guard** (x86-64), in LV's `live` shape: for every
 certificate the narrow check accepts and every boot state of a certified function, the live hop
