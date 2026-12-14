@@ -60,7 +60,7 @@ def FuncInfoStopF0 : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (s t : State World) (ins : beam.BeamInstr),
-    Setting runtime core real lifted folded → F0Only real →
+    Setting runtime core real lifted folded → F0Only real → F0NoFallthrough real →
     (site : FramePlacement core s.frame t.frame) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 2 →
     folded.fetch s.frame.point =
@@ -83,7 +83,7 @@ theorem image_self {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealL
 /-- **`STOPS-F0`**, over `F0Inputs`, `F0PlacedOrLabel` and the `func_info` stop. -/
 theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcInfo : FuncInfoStopF0) :
     StopsF0 := by
-  intro World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply tailBif noHandlers uncaught
+  intro World runtime core _inst real lifted folded entry linkedEntry setting allowed noApply noFall tailBif noHandlers uncaught
     empty safe entryAgree s t reached _targetReached agree noNext
   obtain ⟨clear, stackClear⟩ :=
     f0Unhandled runtime core real lifted folded entry setting allowed noHandlers empty s reached
@@ -115,13 +115,13 @@ theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcIn
     · -- func_info
       obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_self (.inr (.inl ⟨_, _, _, rfl⟩)) image] at fetchedAt
-      exact funcInfo runtime core real lifted folded s t ins setting allowed site found op fetchedAt clear
+      exact funcInfo runtime core real lifted folded s t ins setting allowed noFall site found op fetchedAt clear
         stackClear agree
     · -- return
       obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_ret image] at fetchedAt
       have opcode16 : ins.opcode = 19#u16 := UScalar.eq_of_val_eq (by simpa using op)
-      obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting site
+      obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting noFall site
         fetchedAt (by decide)
       obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
       obtain ⟨id, binding, targetAt⟩ := return_target site setting.links (inputs.uniqueIds core real)
@@ -184,7 +184,7 @@ theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcIn
       obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_callExt image] at fetchedAt
       have opcode16 : ins.opcode = 78#u16 := UScalar.eq_of_val_eq (by simpa using op)
-      obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting site
+      obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting noFall site
         fetchedAt (by simp [instrFamily])
       obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
       cases sourceRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) with

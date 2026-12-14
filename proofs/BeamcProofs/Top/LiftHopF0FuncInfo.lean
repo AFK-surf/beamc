@@ -155,10 +155,10 @@ theorem closed_appended_target {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {
 
 /-- **`FuncInfoStopF0`.** -/
 theorem funcInfoStopF0 (inputs : F0Inputs) (consts : ConstInputs) : FuncInfoStopF0 := by
-  intro World runtime core _inst real lifted folded s t ins setting allowed site found op fetchedAt clear
+  intro World runtime core _inst real lifted folded s t ins setting allowed noFall site found op fetchedAt clear
     stackClear agree
   have opcode16 : ins.opcode = 2#u16 := UScalar.eq_of_val_eq (by simpa using op)
-  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting site
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting noFall site
     fetchedAt (by simp [instrFamily])
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
   have valuesFit := consts.valuesFit runtime core real lifted folded s.frame t.frame setting site

@@ -614,7 +614,7 @@ fn legacy_bytes(hash: Word, bytes: &[u8], prime: usize) -> Word {
         .fold(hash, |h, &byte| h * word(PRIMES[prime - 1]) + word(byte))
 }
 
-const HASH_TRAP: usize = 6;
+use crate::bif::BIF_HASH as HASH_TRAP;
 
 fn hash(p: &mut Process, args: &[Eterm], legacy: bool) -> BifResult {
     let range = if let Some(term) = args.get(1) {

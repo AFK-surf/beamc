@@ -109,8 +109,7 @@ fn barrier(complete: Completion, result: Eterm, wall_time: Option<bool>) {
     }
 }
 
-const CHECK_REQUEST: usize = 7;
-const WALL_TIME_REQUEST: usize = 8;
+use crate::bif::{BIF_SYSTEM_CHECK as CHECK_REQUEST, BIF_WALL_TIME as WALL_TIME_REQUEST};
 
 pub(crate) fn system_check(process: &mut Process, args: &[Eterm]) -> BifResult {
     if args[0] != crate::atom!("schedulers") {

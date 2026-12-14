@@ -1176,10 +1176,15 @@ mod host_queue {
         })
     }
 
-    /// `port_close/1` and `port_connect/2` run after the caller's own queued ops: `Some` trap
-    /// to wait for the last of them, retried when it is done.
-    pub(in super) fn wait_own_ops(p: &mut Process, pt: &Port) -> Option<Exc> {
+    /// Takes the wait a retried `port_close/1` / `port_connect/2` left: the first thing they
+    /// do, before any check that can return, so no return leaves it pending.
+    pub(in super) fn take_own_wait(p: &mut Process) {
         let _ = crate::bif::take_trap::<HostWait>(p, crate::bif::BIF_HOST_PORT_WAIT);
+    }
+
+    /// `port_close/1` and `port_connect/2` run after the caller's own queued ops: `Some` trap
+    /// to wait for the last of them, retried when it is done (`take_own_wait` first).
+    pub(in super) fn wait_own_ops(p: &mut Process, pt: &Port) -> Option<Exc> {
         let pid = p.pid();
         let slot = {
             let st = pt.st.lock().unwrap_or_else(|e| e.into_inner());
@@ -1919,6 +1924,8 @@ pub(crate) fn port_command_opts(
 
 /// `port_close(Port)`.
 pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    host_queue::take_own_wait(p);
     let port = port_id(port);
     let pt = get(port).ok_or_else(Exc::badarg)?;
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
@@ -1937,6 +1944,8 @@ pub fn port_close(p: &mut Process, port: Eterm) -> Result<(), Exc> {
 
 /// `port_connect(Port, Pid)`.
 pub fn port_connect(p: &mut Process, port: Eterm, pid: Eterm) -> Result<(), Exc> {
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    host_queue::take_own_wait(p);
     let port = port_id(port);
     let pt = get(port).ok_or_else(Exc::badarg)?;
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
