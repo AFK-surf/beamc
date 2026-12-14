@@ -2,6 +2,7 @@
 """Which stages are proved, decided mechanically from the proofs at this commit.
 
 usage: proved.py <repo> <out.json>
+       proved.py --targets <repo>   (the modules the check imports, one per line; no build)
 env:   HEADLINE_PROOFS=1  build the proofs here and check them (needs `lake` and the proofs
                           build); otherwise nothing is checked and every row is unproved.
        HEADLINE_PROVED_JSON=<file>  take the rows from a proved.json this script wrote with
@@ -44,7 +45,11 @@ toolchain changes every line, and the pin then fails loudly until re-pinned.
 """
 import hashlib, json, os, re, subprocess, sys, tempfile, time
 
-repo, out_path = sys.argv[1:3]
+# `--targets <repo>`: print the modules the check imports (MODULE and the modules declaring the
+# rows' lemmas), one per line on stdout, and nothing else; no build. The Lean gate's runner adds them
+# to its own build so they are compiled in that one parallel build, not here one at a time.
+TARGETS = sys.argv[1:2] == ["--targets"]
+repo, out_path = (sys.argv[2], None) if TARGETS else tuple(sys.argv[1:3])
 TABLE = "proofs/BeamcProofs/Top/General.stages.tsv"
 MODULE = "BeamcProofs.Top.General"
 SOURCE = "proofs/BeamcProofs/Top/General.lean"
@@ -160,6 +165,10 @@ G_FIELDS = ("literalsTotal_all", "inFragment_all", "imageAtoms_all", "bootExport
 
 
 def done(rows, reason):
+    if TARGETS:
+        # a tree whose table is missing or malformed: only MODULE (the check reports why)
+        print(MODULE)
+        sys.exit(0)
     for r in rows:
         r.pop("ok", None)
     stages = {}
@@ -216,6 +225,10 @@ for r in rows:
         r["why"] = "malformed row: the headline row must be {} : {}".format(*HEADLINE)
     else:
         r["ok"] = True
+if TARGETS:
+    mods = [MODULE] + sorted(defining_modules(repo, [r["lemma"] for r in rows if r.get("ok")]))
+    print("\n".join(mods))
+    sys.exit(0)
 given = os.environ.get("HEADLINE_PROVED_JSON")
 if given:
     EXTRA["pending"] = True
@@ -247,23 +260,29 @@ if os.environ.get("HEADLINE_PROOFS") != "1":
     done(rows, "proofs not checked here (HEADLINE_PROOFS=1 builds and checks them)")
 
 proofs = os.path.join(repo, "proofs")
-b = subprocess.run(["lake", "build", MODULE], cwd=proofs, capture_output=True, text=True)
-if b.returncode != 0:
-    for r in rows:
-        if r.get("ok"):
-            r["why"] = f"lake build {MODULE} failed"
-    done(rows, f"lake build {MODULE} failed: {(b.stderr or b.stdout).strip().splitlines()[-1:]}")
-# Lemmas declared outside MODULE's import closure: build each defining module on its own (one
-# that does not build leaves its rows missing, fail closed) and import those that built.
-extra_mods, import_failures, failed_names = [], {}, set()
+# One `lake build` for MODULE and every module declaring a row's lemma outside its import closure
+# (one trace walk, one parallel build; on a tree the gate's runner built with `--targets` it builds
+# nothing). Only when it fails are the modules built one at a time, to find which (a defining module
+# that does not build leaves its rows missing, fail closed).
 started = time.monotonic()
-for mod, names in sorted(defining_modules(repo, [r["lemma"] for r in rows if r.get("ok")]).items()):
-    eb = subprocess.run(["lake", "build", mod], cwd=proofs, capture_output=True, text=True)
-    if eb.returncode == 0:
-        extra_mods.append(mod)
-    else:
-        import_failures[mod] = ((eb.stderr or eb.stdout).strip().splitlines() or [""])[-1][:300]
-        failed_names |= {(n, mod) for n in names}
+defining = defining_modules(repo, [r["lemma"] for r in rows if r.get("ok")])
+extra_mods, import_failures, failed_names = sorted(defining), {}, set()
+b = subprocess.run(["lake", "build", MODULE] + extra_mods, cwd=proofs, capture_output=True, text=True)
+if b.returncode != 0:
+    b = subprocess.run(["lake", "build", MODULE], cwd=proofs, capture_output=True, text=True)
+    if b.returncode != 0:
+        for r in rows:
+            if r.get("ok"):
+                r["why"] = f"lake build {MODULE} failed"
+        done(rows, f"lake build {MODULE} failed: {(b.stderr or b.stdout).strip().splitlines()[-1:]}")
+    extra_mods = []
+    for mod, names in sorted(defining.items()):
+        eb = subprocess.run(["lake", "build", mod], cwd=proofs, capture_output=True, text=True)
+        if eb.returncode == 0:
+            extra_mods.append(mod)
+        else:
+            import_failures[mod] = ((eb.stderr or eb.stdout).strip().splitlines() or [""])[-1][:300]
+            failed_names |= {(n, mod) for n in names}
 EXTRA["imports"] = [MODULE] + extra_mods
 EXTRA["import_failures"] = import_failures
 EXTRA["imports_build_seconds"] = round(time.monotonic() - started, 1)
@@ -281,10 +300,12 @@ lines += (CLOSURE_LEAN.replace("`ROOT", "`" + HEADLINE[1])
 with tempfile.NamedTemporaryFile("w", suffix=".lean", dir=proofs, delete=False) as f:
     f.write("\n".join(lines) + "\n")
     check = f.name
+started = time.monotonic()
 try:
     p = subprocess.run(["lake", "env", "lean", check], cwd=proofs, capture_output=True, text=True)
 finally:
     os.unlink(check)
+EXTRA["check_seconds"] = round(time.monotonic() - started, 1)
 out = p.stdout + p.stderr
 bad = set()
 for m in re.finditer(r":(\d+):\d+: error(?:: )?(.*)", out):
