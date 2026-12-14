@@ -502,6 +502,129 @@ theorem syms_loop_sound {f : ssa.SsaFunction} {ps : BeamcCore.CertCheck.certchec
       have : vs.val.length ≤ i1.val := by simpa using hge
       omega
 
+/-! ## Defining a value: `EnvDenote` one row on -/
+
+open BeamcProofs.Opt.Extracted.Sroa in
+/-- A dominator of `(b, k+1)` other than itself dominates `(b, k)`, its only predecessor. -/
+theorem pdom_back {f : ssa.SsaFunction} {a : Nat × Nat} {b k : Nat} {blk : ssa.SsaBlock}
+    (hb : f.blocks.val[b]? = some blk) (hk : k < blk.instrs.val.length)
+    (dom : PDom f a (b, k + 1)) (ne : a ≠ (b, k + 1)) : PDom f a (b, k) := by
+  rcases dom with root | blocked
+  · exact .inl root
+  · refine .inr fun avoids => blocked (avoids.tail ⟨⟨blk, hb, Or.inl ⟨hk, rfl⟩⟩, fun e => ne e.symm⟩)
+
+open BeamcProofs.Opt.Extracted.Sroa in
+/-- One row on: a value defined before `(b, k+1)` is defined by row `k`, or before `(b, k)`. -/
+theorem defDominates_back {f : ssa.SsaFunction} {v : ssa.ValId} {b k : Nat} {blk : ssa.SsaBlock}
+    {ins : ssa.SsaInstr} (hb : f.blocks.val[b]? = some blk) (hk : blk.instrs.val[k]? = some ins)
+    (dom : DefDominates f v (b, k + 1)) :
+    v ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins ∨ DefDominates f v (b, k) := by
+  obtain ⟨b', p, defs, pd⟩ := dom
+  have klt : k < blk.instrs.val.length := (List.getElem?_eq_some_iff.mp hk).1
+  by_cases same : (b', site p) = (b, k + 1)
+  · simp only [Prod.mk.injEq] at same
+    obtain ⟨rfl, hs⟩ := same
+    cases p with
+    | none => simp [site] at hs
+    | some k' =>
+      simp only [site, Nat.add_right_cancel_iff] at hs
+      subst hs
+      obtain ⟨blk', x, hb', hx, mem⟩ := defs
+      rw [hb] at hb'; cases hb'
+      rw [hk] at hx; cases hx
+      exact .inl mem
+  · exact .inr ⟨b', p, defs, pdom_back hb klt pd same⟩
+
+theorem recipe_dst_mem {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} {d : ssa.ValId}
+    {t : STree} (h : baseRecipe f ins args = .pure d t) :
+    d ∈ BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins := by
+  cases ins <;> simp only [baseRecipe] at h <;> (repeat' split at h) <;>
+    simp_all [BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations]
+
+open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs Defines) in
+/-- **Defining one value** (a pure / not-taken fallible row `k` of block `b` writing `dst`): the
+walk binds `dst` to symbol `i`, the register file gets `dst`'s value, and `EnvDenote` moves from
+`(b, k)` to `(b, k+1)`. -/
+theorem envDenote_define {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {b k : Nat}
+    {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} {dst : ssa.ValId} {i : Nat} {v : FullVal}
+    (env : EnvDenote ar E f entry ps regs (b, k)) (pre : ar <+: ar')
+    (hb : f.blocks.val[b]? = some blk) (hk : blk.instrs.val[k]? = some ins)
+    (dests : BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [dst])
+    (uniq : UniqueDefs f)
+    (hi : i < ar'.length) (hd : denote ar' E i = some v) (ne : i ≠ NONE)
+    (envUpd : envOf ps' = (envOf ps).set dst.val i) (read : ps'.readable = ps.readable)
+    (constOk : ∀ n, baseRecipe f ins [] = .pure dst (.leaf n) → denote [n] E 0 = some v) :
+    EnvDenote ar' E f entry ps' (regs.write (slot entry dst) v) (b, k + 1) := by
+  obtain ⟨e1, e2, e3⟩ := env
+  have wr : ∀ (w : ssa.ValId), w ≠ dst → (regs.write (slot entry dst) v) (slot entry w) = regs (slot entry w) := by
+    intro w hw
+    simp only [RegFile.write]
+    rw [if_neg (fun e => hw (slot_injective entry e).symm)]
+  have wd : (regs.write (slot entry dst) v) (slot entry dst) = some v := by simp [RegFile.write]
+  have get : ∀ (w : ssa.ValId), w ≠ dst → (envOf ps')[w.val]? = (envOf ps)[w.val]? := by
+    intro w hw
+    rw [envUpd, List.getElem?_set_ne]
+    intro e; exact hw (UScalar.eq_of_val_eq e).symm
+  refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_⟩
+  · by_cases hwd : w = dst
+    · subst hwd
+      rw [envUpd] at hw
+      by_cases hl : w.val < (envOf ps).length
+      · simp [List.getElem?_set, hl] at hw
+        subst hw; exact ⟨hi, by rw [hd, wd]⟩
+      · simp [List.getElem?_set, hl] at hw
+    · rw [get w hwd] at hw
+      obtain ⟨lt, d⟩ := e1 w j hw nj
+      exact ⟨Nat.lt_of_lt_of_le lt pre.length_le, by rw [denote_prefix E pre j lt, d, wr w hwd]⟩
+  · have hwd : w ≠ dst := by
+      rintro rfl
+      rw [envUpd] at hw
+      by_cases hl : w.val < (envOf ps).length
+      · simp [List.getElem?_set, hl] at hw
+        exact ne hw
+      · simp [List.getElem?_set, hl] at hw
+    rw [get w hwd] at hw
+    rw [wr w hwd]
+    exact e2 w hw (by rw [read] at r; exact r)
+  · intro blk' ins' w n mb mi hr dom
+    by_cases hwd : w = dst
+    · subst hwd
+      obtain ⟨bi, hbi, ebi⟩ := List.getElem_of_mem mb
+      obtain ⟨ki, hki, eki⟩ := List.getElem_of_mem mi
+      have d1 : Defines f w b (some k) := ⟨blk, ins, hb, hk, by rw [dests]; simp⟩
+      have d2 : Defines f w bi (some ki) :=
+        ⟨blk', ins', by rw [List.getElem?_eq_getElem hbi, ebi], by rw [List.getElem?_eq_getElem hki, eki],
+          recipe_dst_mem hr⟩
+      obtain ⟨rfl, hkk⟩ := BeamcProofs.Opt.Extracted.SinkLayout.Defines.unique uniq d1 d2
+      cases hkk
+      have e1' : blk' = blk := by
+        rw [← ebi]; rw [List.getElem?_eq_getElem hbi] at hb; exact Option.some.inj hb
+      subst e1'
+      have e2' : ins' = ins := by
+        rw [← eki]; rw [List.getElem?_eq_getElem hki] at hk; exact Option.some.inj hk
+      subst e2'
+      rw [wd, constOk n hr]
+    · rcases defDominates_back hb hk dom with mem | back
+      · rw [dests] at mem; simp at mem; exact absurd mem hwd
+      · rw [wr w hwd]; exact e3 blk' ins' w n mb mi hr back
+
+/-- **A row defining nothing** (a marker): `EnvDenote` moves from `(b, k)` to `(b, k+1)`. -/
+theorem envDenote_skip {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {b k : Nat}
+    {blk : ssa.SsaBlock} {ins : ssa.SsaInstr}
+    (env : EnvDenote ar E f entry ps regs (b, k)) (pre : ar <+: ar')
+    (hb : f.blocks.val[b]? = some blk) (hk : blk.instrs.val[k]? = some ins)
+    (dests : BeamcProofs.Opt.FullPassSound.Gvn.verifierDestinations ins = [])
+    (keep : envOf ps' = envOf ps) (read : ps'.readable = ps.readable) :
+    EnvDenote ar' E f entry ps' regs (b, k + 1) := by
+  obtain ⟨e1, e2, e3⟩ := envDenote_prefix env pre
+  refine ⟨fun w j hw nj => e1 w j (keep ▸ hw) nj, fun w hw r => e2 w (keep ▸ hw) (read ▸ r), ?_⟩
+  intro blk' ins' w n mb mi hr dom
+  rcases defDominates_back hb hk dom with mem | back
+  · rw [dests] at mem; simp at mem
+  · exact e3 blk' ins' w n mb mi hr back
+
 /-- **Rule 8, pure segments.** -/
 theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
