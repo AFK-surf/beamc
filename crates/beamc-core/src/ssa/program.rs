@@ -1581,6 +1581,141 @@ pub fn check_narrow(
 }
 
 
+/// `check_narrow`'s checks attributed to the module and the function they fail in: a
+/// measurement (`beamc-bench`'s `b2-census`, reading (b2)), not a gate and not trusted: no build
+/// calls it (the certified build calls `check_narrow`), and it is outside every extraction slice.
+/// The report is all clear exactly when `check_narrow` accepts (`b2-census` and the test
+/// `narrow_report_attributes_check_narrow` check it), so a check added there and not here fails. Every check is one of `check_narrow`'s predicates, cut by function
+/// range (`scan_functions`; a range ends at the next range's start, or at `code.len() - 1`).
+pub struct NarrowReport {
+    /// Per module, `NARROW_MOD_*` bits.
+    pub module: Vec<u8>,
+    /// Per module, per function range in code order: `(func_info index, NARROW_FN_* bits)`.
+    pub functions: Vec<Vec<(usize, u8)>>,
+    /// Per lifted function: a refused call or constant (`refused_block`).
+    pub lifted: Vec<bool>,
+}
+
+/// A literal table, or more than `u32::MAX` instructions.
+pub const NARROW_MOD_LITERALS: u8 = 1;
+/// An instruction outside every function range outside the narrow fragment, or falling
+/// through into a label there.
+pub const NARROW_MOD_CODE: u8 = 2;
+/// Named `erlang`, or exporting a closed-world override name (`first_unranged_module`).
+pub const NARROW_MOD_NAME: u8 = 4;
+/// An atom named twice in the atom table.
+pub const NARROW_MOD_ATOMS: u8 = 8;
+/// Tables outside `tables_narrow` (lambdas, native records, ...), or a later module of the same
+/// name.
+pub const NARROW_MOD_TABLES: u8 = 16;
+/// The function ranges cannot be cut (`scan_functions` fails).
+pub const NARROW_MOD_SCAN: u8 = 32;
+/// An instruction of the function outside the narrow fragment (`narrow_instr`).
+pub const NARROW_FN_INSTR: u8 = 1;
+/// An instruction of the function falls through into a label or `int_code_end`.
+pub const NARROW_FN_FALLTHROUGH: u8 = 2;
+/// The range is outside `range_ok`.
+pub const NARROW_FN_RANGE: u8 = 4;
+/// An instruction of the function outside `registers_narrow` (`first_wide_register_module`).
+pub const NARROW_FN_REGS: u8 = 8;
+
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
+fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
+    let m = &prog.modules[i];
+    let mut bits: u8 = 0;
+    if m.literals.len() != 0 || m.code.len() > u32::MAX as usize {
+        bits |= NARROW_MOD_LITERALS;
+    }
+    if erlang_module(m) || exports_override(m) {
+        bits |= NARROW_MOD_NAME;
+    }
+    if atoms_repeat(m) {
+        bits |= NARROW_MOD_ATOMS;
+    }
+    if !tables_narrow(m) || module_from(&prog.modules, i + 1, i) {
+        bits |= NARROW_MOD_TABLES;
+    }
+    let mut out: Vec<(usize, u8)> = Vec::new();
+    match scan_functions(m) {
+        Err(_) => {
+            bits |= NARROW_MOD_SCAN;
+        }
+        Ok(fns) => {
+            let mut f = 0;
+            while f < fns.len() {
+                let (start, info_idx) = fns[f];
+                let end = if f + 1 < fns.len() { fns[f + 1].0 } else { m.code.len() - 1 };
+                let mut fb: u8 = 0;
+                if !range_ok(m, start, info_idx, end) {
+                    fb |= NARROW_FN_RANGE;
+                }
+                out.push((info_idx, fb));
+                f += 1;
+            }
+            let code = &m.code;
+            // `r`: the range holding instruction `k` (`fns.len()` before the first one).
+            let mut r = fns.len();
+            let mut k = 0;
+            while k < code.len() {
+                let nxt = if r < fns.len() { r + 1 } else { 0 };
+                if nxt < fns.len() && fns[nxt].0 <= k {
+                    r = nxt;
+                }
+                let mut kb: u8 = 0;
+                if !narrow_instr(&code[k]) {
+                    kb |= NARROW_FN_INSTR;
+                }
+                if !registers_narrow(&code[k]) {
+                    kb |= NARROW_FN_REGS;
+                }
+                if k + 1 < code.len() {
+                    let next = code[k + 1].opcode;
+                    if (next == OP_LABEL || next == OP_INT_CODE_END) && !closes_block(code[k].opcode) {
+                        kb |= NARROW_FN_FALLTHROUGH;
+                    }
+                }
+                if kb != 0 {
+                    if r < out.len() {
+                        out[r].1 |= kb;
+                    } else {
+                        bits |= NARROW_MOD_CODE;
+                    }
+                }
+                k += 1;
+            }
+        }
+    }
+    (bits, out)
+}
+
+/// `check_narrow`'s checks per module and per function (`NarrowReport`).
+pub fn narrow_report(prog: &BeamProgram, lifted: &SsaProgram) -> NarrowReport {
+    let mut module: Vec<u8> = Vec::new();
+    let mut functions: Vec<Vec<(usize, u8)>> = Vec::new();
+    let mut i = 0;
+    while i < prog.modules.len() {
+        let (b, f) = narrow_module(prog, i);
+        module.push(b);
+        functions.push(f);
+        i += 1;
+    }
+    let mut refused: Vec<bool> = Vec::new();
+    let mut f = 0;
+    while f < lifted.functions.len() {
+        let blocks = &lifted.functions[f].blocks;
+        let val_types = &lifted.functions[f].val_types;
+        let mut found = false;
+        let mut b = 0;
+        while !found && b < blocks.len() {
+            found = refused_block(lifted, val_types, &blocks[b]);
+            b += 1;
+        }
+        refused.push(found);
+        f += 1;
+    }
+    NarrowReport { module, functions, lifted: refused }
+}
+
 /// The sequential reference lifter: every function lifted in order against the pool grown
 /// by the functions before it.
 pub fn lift_program(prog: &BeamProgram) -> Result<SsaProgram, CompileError> {

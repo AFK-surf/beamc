@@ -576,6 +576,47 @@ mod certified_build_tests {
         assert!(refused.message.contains("fallthrough"), "{refused:?}");
     }
 
+    /// `narrow_report` (reading (b2)'s attribution of `check_narrow`) is clear on f0, which
+    /// `check_narrow` accepts, and puts the fallthrough of the test above on the function it is in
+    /// (the one whose range holds the `line` before the label), not on the module.
+    #[test]
+    fn narrow_report_attributes_check_narrow() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let r = ssa::narrow_report(&prog, &core_ssa);
+        assert_eq!(r.module, alloc::vec![0u8]);
+        assert!(r.functions[0].len() > 1 && r.functions[0].iter().all(|f| f.1 == 0), "{:?}", r.functions);
+        assert!(r.lifted.iter().all(|b| !*b));
+        let mut wide = prog.clone();
+        let code = &mut wide.modules[0].code;
+        let k = (1..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_LABEL && code[k - 1].opcode == 19)
+            .expect("a label after a return");
+        code[k - 1] = beam::BeamInstr { opcode: beam::opcodes::OP_LINE, args: alloc::vec![beam::BeamArg::Unsigned(0)] };
+        let r = ssa::narrow_report(&wide, &core_ssa);
+        assert_eq!(r.module, alloc::vec![0u8]);
+        let hit: alloc::vec::Vec<usize> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.0).collect();
+        assert_eq!(hit.len(), 1, "{:?}", r.functions);
+        assert!(hit[0] < k - 1, "the function holding instruction {} has its func_info before it", k - 1);
+        assert_eq!(r.functions[0].iter().find(|f| f.1 != 0).map(|f| f.1), Some(ssa::NARROW_FN_FALLTHROUGH));
+        assert!(ssa::program::check_narrow(&wide, &core_ssa, true).is_err());
+        // An x register at `MAX_REG` in a `move`: `registers_narrow`, on the function holding it.
+        let mut regs = prog.clone();
+        let code = &mut regs.modules[0].code;
+        let k = (0..code.len()).find(|&k| code[k].opcode == beam::opcodes::OP_MOVE).expect("a move");
+        let n = code[k].args.len();
+        code[k].args[n - 1] = beam::BeamArg::XReg(beam::MAX_REG);
+        assert!(ssa::program::check_narrow(&regs, &core_ssa, true).is_err());
+        let r = ssa::narrow_report(&regs, &core_ssa);
+        assert_eq!(r.module, alloc::vec![0u8]);
+        let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
+        assert_eq!(hit.len(), 1, "{:?}", r.functions);
+        assert!(hit[0] & ssa::NARROW_FN_REGS != 0, "{:?}", r.functions);
+    }
+
     /// The F0 sample, decoded and stripped as `compile_program_with` sees it.
     fn f0_module() -> beam::BeamModule {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");

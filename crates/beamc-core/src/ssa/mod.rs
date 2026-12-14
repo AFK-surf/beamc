@@ -35,6 +35,10 @@ pub mod bifs;
 mod lift;
 pub(crate) mod program;
 pub use program::{check_narrow, lift_finish, lift_planned, lift_prepare, rebase_literals, LiftPlan};
+pub use program::{
+    narrow_report, NarrowReport, NARROW_FN_FALLTHROUGH, NARROW_FN_INSTR, NARROW_FN_RANGE, NARROW_FN_REGS, NARROW_MOD_ATOMS,
+    NARROW_MOD_CODE, NARROW_MOD_LITERALS, NARROW_MOD_NAME, NARROW_MOD_SCAN, NARROW_MOD_TABLES,
+};
 pub mod verify;
 
 use crate::beam::BeamProgram;
