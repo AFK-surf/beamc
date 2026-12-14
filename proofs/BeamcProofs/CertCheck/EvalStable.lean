@@ -36,6 +36,8 @@ def allowedW : WNode → Bool
   | .Val _ | .Int _ | .AtomC _ | .NilC | .FloatC _ | .LitC _ | .I64C _ | .BoolC _ | .F64C _ => false
   | .Shift s _ _ => (shiftOfCode s.val).isSome
   | .SetCC c _ _ => decide (c.val ≤ 11)
+  -- `readSized` reads 8 bytes for any other width, while `disjoint` compares the declared width
+  | .InMem _ w => decide (w.val = 1 ∨ w.val = 2 ∨ w.val = 4 ∨ w.val = 8)
   | _ => true
 
 /-- Where the flags read leaf may stand: as both operands of a `SetCC` (a branch on the flags) or

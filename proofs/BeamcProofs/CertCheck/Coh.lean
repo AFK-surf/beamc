@@ -34,6 +34,8 @@ structure Coh (R : Reads) (ar : Arena) (st : MState) (E : WEnv) (ρ : Nat → Bi
   hm : HoldsM ρ φ E st R
   noOvf : ar.overflow = false
   small : ar.nodes.val.length ≤ 4294967295
+  /-- Every write of the epoch is 8 bytes wide (#1481 rejects narrower ones). -/
+  mem8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8
 
 /-- How `rebuild` moves the state: the arena grows, registers are only added, a flags node once
 set stays, memory and epoch unchanged. -/
@@ -70,7 +72,8 @@ theorem PathVal.of_prefix {ar ar' : WArena} (pre : ar <+: ar') {E : WEnv} {ρ : 
     fun i a b hi => h.bxor i a b (g hi), fun i a b hi => h.mul i a b (g hi),
     fun i s a k op hi => h.shift i s a k op (g hi), fun i a e m hi => h.load i a e m (g hi),
     fun i c a b cond r hi => h.setCC i c a b cond r (g hi),
-    fun i k a b w hi => h.opaqueOp i k a b w (g hi)⟩
+    fun i k a b w hi => h.opaqueOp i k a b w (g hi),
+    fun i k a ei c m hi hk1 hk2 hc => h.loadNarrow i k a ei c m (g hi) hk1 hk2 (g hc)⟩
   cases hw : ar[i]? with
   | none => rw [hw] at hv; simp at hv
   | some w => rw [hw] at hv; exact h.value i (by rw [g hw]; exact hv)
@@ -101,6 +104,7 @@ theorem Coh.back {R : Reads} {a b : Arena × MState} (hs : Step a b) {E : WEnv}
     · rfl
     · have := hs.1.2 ho; rw [h.noOvf] at this; cases this
   small := le_trans (hs.1.1.length_le) h.small
+  mem8 := by rw [← hs.2.2.2.1]; exact h.mem8
 
 /-- What a result means for a segment node: the flags leaf resolves to the flags node whose `φ`
 is the machine's flag state; any other node to a node whose word is the segment node's word at
