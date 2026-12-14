@@ -701,6 +701,70 @@ theorem advance_withRegs_pc (s : State World) (regs : RegFile) :
       (s.advance.withRegs regs).currentModule = s.currentModule ∧
       (s.advance.withRegs regs).frame.regs = regs := ⟨rfl, rfl, rfl⟩
 
+/-! ## Along an edge: `EnvDenote` from a terminator to the target's row 0 -/
+
+open BeamcProofs.Opt.Extracted.Sroa in
+/-- A dominator of a block entry other than itself dominates each predecessor terminator. -/
+theorem pdom_edge {f : ssa.SsaFunction} {a u : Nat × Nat} {t : Nat}
+    (edge : PosEdge f u (t, 0)) (dom : PDom f a (t, 0)) (ne : a ≠ (t, 0)) : PDom f a u := by
+  rcases dom with root | blocked
+  · exact .inl root
+  · exact .inr fun avoids => blocked (avoids.tail ⟨edge, fun e => ne e.symm⟩)
+
+open BeamcProofs.Opt.Extracted.SinkLayout (UniqueDefs Defines) in
+open BeamcProofs.Opt.Extracted.Sroa in
+/-- **Binding the target's parameters**: `EnvDenote` at the terminator `(b, len)` gives it at
+`(t, 0)` once each parameter of `t` is bound to a symbol denoting its new register, and nothing
+else changes. -/
+theorem envDenote_edge {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs regs' : RegFile}
+    {u : Nat × Nat} {t : Nat} {tblk : ssa.SsaBlock}
+    (env : EnvDenote ar E f entry ps regs u) (pre : ar <+: ar')
+    (edge : PosEdge f u (t, 0)) (ht : f.blocks.val[t]? = some tblk) (uniq : UniqueDefs f)
+    (params : ∀ w ∈ tblk.params.val, ∃ i, (envOf ps')[w.val]? = some i ∧ i ≠ NONE ∧
+      i < ar'.length ∧ denote ar' E i = regs' (slot entry w))
+    (others : ∀ w, w ∉ tblk.params.val →
+      (envOf ps')[w.val]? = (envOf ps)[w.val]? ∧ regs' (slot entry w) = regs (slot entry w))
+    (read : ps'.readable = ps.readable) :
+    EnvDenote ar' E f entry ps' regs' (t, 0) := by
+  obtain ⟨e1, e2, e3⟩ := envDenote_prefix env pre
+  refine ⟨fun w j hw nj => ?_, fun w hw r => ?_, ?_⟩
+  · by_cases hp : w ∈ tblk.params.val
+    · obtain ⟨i, hi, -, lt, d⟩ := params w hp
+      rw [hi] at hw; cases hw; exact ⟨lt, d⟩
+    · obtain ⟨g, rg⟩ := others w hp
+      rw [g] at hw; rw [rg]; exact e1 w j hw nj
+  · by_cases hp : w ∈ tblk.params.val
+    · obtain ⟨i, hi, ne, -, -⟩ := params w hp
+      rw [hi] at hw; cases hw; exact absurd rfl ne
+    · obtain ⟨g, rg⟩ := others w hp
+      rw [g] at hw; rw [rg]; exact e2 w hw (read ▸ r)
+  · intro blk' ins' w n mb mi hr dom
+    obtain ⟨bi, hbi, ebi⟩ := List.getElem_of_mem mb
+    obtain ⟨ki, hki, eki⟩ := List.getElem_of_mem mi
+    have dc : Defines f w bi (some ki) :=
+      ⟨blk', ins', by rw [List.getElem?_eq_getElem hbi, ebi], by rw [List.getElem?_eq_getElem hki, eki],
+        recipe_dst_mem hr⟩
+    have notParam : w ∉ tblk.params.val := by
+      intro hp
+      have dp : Defines f w t none := ⟨tblk, ht, hp⟩
+      have := (BeamcProofs.Opt.Extracted.SinkLayout.Defines.unique uniq dp dc).2
+      cases this
+    obtain ⟨b', p, defs, pd⟩ := dom
+    have back : DefDominates f w u := by
+      by_cases same : (b', site p) = (t, 0)
+      · simp only [Prod.mk.injEq] at same
+        obtain ⟨rfl, hs⟩ := same
+        cases p with
+        | none =>
+            exfalso
+            obtain ⟨tb, htb, hp⟩ := defs
+            rw [ht] at htb; cases htb; exact notParam hp
+        | some k' => simp [site] at hs
+      · exact ⟨b', p, defs, pdom_edge edge pd same⟩
+    rw [(others w notParam).2]
+    exact e3 blk' ins' w n mb mi hr back
+
 /-- **Rule 8, pure segments.** -/
 theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
