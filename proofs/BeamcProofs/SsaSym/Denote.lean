@@ -276,6 +276,64 @@ theorem failsOpX_of_opRow {names : List String} {o : Nat} {a : FullVal} {b : Opt
     {r : Prim × List FullVal} (h : opRow o a b = some r) : failsOpX names o a b = failsOp o a b := by
   simp [failsOpX, h]
 
+
+/-! ### Lanes (P1, 12-14: `TypedOps`)
+
+The lane of a node is the SSA value type of what it denotes (`valNode`'s first component in
+V2's word rule takes `laneOf`). `opSig o` lists the operand lanes of `Op o` / `Fails o` and the
+result lane; `none` in an operand position accepts any lane (`MakeCons` and the `OP_LIST`
+elements are not type-checked by `instr_sym`). -/
+
+/-- Operand lanes and result lane of an operation code. -/
+def opSig (o : Nat) : Option (List (Option BeamcCore.Opt.ssa.ValType) × BeamcCore.Opt.ssa.ValType) :=
+  let T := some BeamcCore.Opt.ssa.ValType.Term
+  let I := some BeamcCore.Opt.ssa.ValType.I64
+  if 100 ≤ o ∧ o < 200 then some ([T], .Bool)
+  else if 200 ≤ o ∧ o < 300 then some ([T, T], .Bool)
+  else match o with
+  | 1 | 2 | 13 => some ([T, T], .Term)
+  | 3 | 4 | 12 | 19 | 20 | 21 => some ([I, I], .I64)
+  | 5 | 6 => some ([I, I], .Bool)
+  | 7 => some ([T, T], .Term)
+  | 8 | 9 => some ([T], .Term)
+  | 10 | 11 => some ([T, T], .Bool)
+  | 14 => some ([T, T], .Term)
+  | 15 => some ([none, none], .Term)
+  | 16 => some ([none, T], .Term)
+  | 17 => some ([I], .Term)
+  | 18 => some ([T], .I64)
+  | 22 => some ([some .F64], .Term)
+  | 23 => some ([T], .F64)
+  | 30 => some ([some .Bool], .Term)
+  | _ => none
+
+/-- The lane of arena node `i` (`none`: a node without a value lane). -/
+def laneOf (f : BeamcCore.Opt.ssa.SsaFunction) (ar : Arena) (i : Nat) : Option BeamcCore.Opt.ssa.ValType :=
+  match ar[i]? with
+  | some (.val v) => f.val_types.val[v]?
+  | some (.int _) | some (.atomC _) | some .nilC | some (.floatC _) | some (.litC _) => some .Term
+  | some (.i64C _) => some .I64
+  | some (.boolC _) => some .Bool
+  | some (.f64C _) => some .F64
+  | some (.op o _ _) => (opSig o).map (·.2)
+  | _ => none
+
+/-- An operand of lane `actual` fits the expected lane (`none`: any). -/
+def LaneFits (expected actual : Option BeamcCore.Opt.ssa.ValType) : Prop :=
+  match expected with
+  | none => True
+  | some t => actual.map valTypeCode = some (valTypeCode t)
+
+/-- **`TypedOps`**: every `Op` / `Fails` node's operands have the lanes of its code. A unary
+code has `NONE` as its second operand. -/
+def TypedOps (f : BeamcCore.Opt.ssa.SsaFunction) (ar : Arena) : Prop :=
+  ∀ (j o a b : Nat), (ar[j]? = some (Node.op o a b) ∨ ar[j]? = some (Node.fails o a b)) →
+    ∃ ins out, opSig o = some (ins, out) ∧
+      match ins with
+      | [x] => LaneFits x (laneOf f ar a) ∧ b = NONE
+      | [x, y] => LaneFits x (laneOf f ar a) ∧ (b = NONE ∨ LaneFits y (laneOf f ar b))
+      | _ => False
+
 /-- `⟦i⟧`: the value arena node `i` denotes. -/
 def denote (ar : Arena) (E : Env) (i : Nat) : Option FullVal :=
   match ar[i]? with
