@@ -1175,6 +1175,12 @@ theorem FramePlacement.after_handler_end {core : ssa.SsaProgram} [BeamcProofs.Si
     · intro i inY id bound
       rw [sameLayout] at inY bound
       exact site.registers.2 i inY id (sizedAndSurviving.2 _ _ bound)
+    · intro i inX id bound
+      rw [sameLayout] at inX
+      exact site.registers.x_defined i inX id (sizedAndSurviving.2 _ _ bound)
+    · intro i inY id bound
+      rw [sameLayout] at inY bound
+      exact site.registers.y_defined i inY id (sizedAndSurviving.2 _ _ bound)
   · exact handlers effect (effectSame ▸ analyzed) (stackSame ▸ stack)
 
 /-- A normal `catch_end` or `try_end` changes only the source point and

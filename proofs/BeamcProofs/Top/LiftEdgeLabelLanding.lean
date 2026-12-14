@@ -341,8 +341,7 @@ def FramePlacement.withRegs {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     registers := by
       have bound := site.lifted.emitsIn_bindings site.emission
       have agree := site.registers
-      unfold LiftFrame.RegistersAgree at agree ⊢
-      refine ⟨fun i lt id found => ?_, fun i lt id found => ?_⟩
+      refine ⟨fun i lt id found => ?_, fun i lt id found => ?_, agree.x_defined, agree.y_defined⟩
       · rw [agree.1 i lt id found]; exact (kept id (bound _ id found)).symm
       · rw [agree.2 i lt id found]; exact (kept id (bound _ id found)).symm
     handlers := site.handlers }

@@ -258,7 +258,7 @@ theorem ReadDone.new_val {core : ssa.SsaProgram} [ProgOf core] {s t : State Worl
   have allocatedEq := LiftRegisters.value_allocation_shape run
   have types := (new_val_mono (current := site.current) run).2
   refine ⟨by rw [allocatedEq]; exact done.rowAt, done.grows, done.point, ?_, ?_, ?_, done.handlersTarget⟩
-  · rw [allocatedEq]; exact done.registers
+  · exact done.registers.transport (by rw [allocatedEq]) (by rw [allocatedEq])
   · intro i v found
     rw [allocatedEq] at found
     have := done.below i v found
@@ -500,7 +500,7 @@ theorem registers_write_older {state after : FnLift} {entry : List ssa.ValId}
     RegistersAgree after entry (source.write dst.beamSlot value)
       (target.write (CoreToFullSsa.slot entry id) value) := by
   have inside : dst.liftSlot state < state.regs.val.length := sized.slot_inside dstRange
-  obtain ⟨xs, ys⟩ := agree
+  obtain ⟨xs, ys, dxs, dys⟩ := agree
   have related : ∀ r : Register, r.inRange state → ∀ bound,
       state.regs.val[r.liftSlot state]? = some (some bound) →
       source r.beamSlot = target (CoreToFullSsa.slot entry bound) := by
@@ -526,7 +526,25 @@ theorem registers_write_older {state after : FnLift} {entry : List ssa.ValId}
         Nat.ne_of_gt lt (congrArg (·.val) (CoreToFullSsa.slot_injective entry equal))
       simp only [RegFile.write, if_neg (Ne.symm beamNe), if_neg slotNe]
       exact related r range bound binding
-  constructor
+  have definedBefore : ∀ r : Register, r.inRange state → ∀ bound,
+      state.regs.val[r.liftSlot state]? = some (some bound) → (source r.beamSlot).isSome := by
+    intro r range bound binding
+    cases r with
+    | x index => exact dxs index.val range bound binding
+    | y index => exact dys index.val range bound binding
+  have defined : ∀ r : Register, r.inRange state → ∀ bound,
+      after.regs.val[r.liftSlot state]? = some (some bound) →
+      (source.write dst.beamSlot value r.beamSlot).isSome := by
+    intro r range bound binding
+    rw [written] at binding
+    by_cases same : r = dst
+    · subst r
+      simp [RegFile.write]
+    · obtain ⟨liftNe, beamNe⟩ := slots_distinct' range dstRange aliasFree same
+      rw [List.getElem?_set_ne (Ne.symm liftNe)] at binding
+      simp only [RegFile.write, if_neg (Ne.symm beamNe)]
+      exact definedBefore r range bound binding
+  refine ⟨?_, ?_, ?_, ?_⟩
   · intro i range bound binding
     let index := UScalar.ofNatCore (ty := .U32) i (by
       have bound := state.lay.nx.bv.isLt
@@ -541,6 +559,20 @@ theorem registers_write_older {state after : FnLift} {entry : List ssa.ValId}
       exact Nat.lt_trans range bound)
     rw [layout] at range binding
     exact goal (.y index) range bound binding
+  · intro i range bound binding
+    let index := UScalar.ofNatCore (ty := .U32) i (by
+      have bound := state.lay.nx.bv.isLt
+      rw [layout] at range
+      exact Nat.lt_trans range bound)
+    rw [layout] at range
+    exact defined (.x index) range bound binding
+  · intro i range bound binding
+    let index := UScalar.ofNatCore (ty := .U32) i (by
+      have bound := state.lay.ny.bv.isLt
+      rw [layout] at range
+      exact Nat.lt_trans range bound)
+    rw [layout] at range binding
+    exact defined (.y index) range bound binding
 
 /-- The register slots after binding each `(register, id)` pair in order (later pairs overwrite
 earlier ones: the last write wins). -/
@@ -722,9 +754,7 @@ theorem registers_bind_many {entry : List ssa.ValId} :
     | nil =>
       refine ⟨source, rfl, ?_⟩
       simp only [bindSlots, List.foldl_nil] at regs
-      unfold RegistersAgree at agree ⊢
-      rw [lay, regs]
-      exact agree
+      exact agree.transport regs lay
   | cons p rest ih =>
     intro values st after source target bound len ranges sized older fresh agree lay regs
     obtain ⟨r, id⟩ := p

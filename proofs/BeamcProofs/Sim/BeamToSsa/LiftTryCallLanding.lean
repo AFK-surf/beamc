@@ -136,6 +136,20 @@ def casePlacement (value : FullVal) (extra : Nat) :
         with_unfolding_all rfl
       · cases bound
       · omega
+    · intro i within id bound
+      change i < 3 at within
+      rcases i with _ | _ | _ | i
+      · cases bound
+      · cases bound
+      · cases bound
+      · omega
+    · intro i within id bound
+      change i < 2 at within
+      rcases i with _ | _ | i
+      · cases bound
+        with_unfolding_all rfl
+      · cases bound
+      · omega
   registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
   contextOrigin := fun _ h => nomatch h
@@ -167,6 +181,19 @@ theorem handler_case (value : FullVal) (extra : Nat) :
     obtain rfl := Option.some.inj atRow.symm
     exact List.prefix_rfl
   · constructor
+    · intro i within id bound
+      change i < 3 at within
+      rcases i with _ | _ | _ | i
+      all_goals first
+        | omega
+        | (cases bound; with_unfolding_all rfl)
+    · intro i within id bound
+      change i < 2 at within
+      rcases i with _ | _ | i
+      · cases bound
+        with_unfolding_all rfl
+      · cases bound
+      · omega
     · intro i within id bound
       change i < 3 at within
       rcases i with _ | _ | _ | i

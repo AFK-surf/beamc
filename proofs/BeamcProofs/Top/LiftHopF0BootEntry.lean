@@ -298,7 +298,7 @@ theorem boot_pending {core : ssa.SsaProgram} [ProgOf core] {f : ssa.SsaFunction}
     rw [rowParams startSmall] at this
     exact this
   have current := call_entry_register_agreement started (by simpa using argsWidth)
-    (by simpa using argsDistinct) regsEmpty passed
+    (by simpa using argsDistinct) regsEmpty passed (by simpa using enough)
   have rel := List.mapM_eq_some_iff_forall₂.mp readValues
   have registers := lifted.entry_registers (state := LiftLiteral.entryWithRegisters scheduled blocks' regs' cur')
     (entry := args.val) (source := fun i => passed[i]?) (target := fun i => passed[i]?) (written := reached.regs)

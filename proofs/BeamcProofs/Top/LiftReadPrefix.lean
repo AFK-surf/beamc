@@ -619,7 +619,7 @@ theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
   have bound : ∀ (i : Nat) (id : ssa.ValId), st'.regs.val[i]? = some (some id) → id.val < st.val_types.val.length :=
     fun i id found => done.below i id (kept.1 ▸ found)
   have growsLen := done.grows.length_le
-  refine ⟨_, [], run, ⟨atRow, ?_, ?_, ⟨?_, ?_⟩, ?_, ?_, run.handlers.trans done.handlersTarget.1,
+  refine ⟨_, [], run, ⟨atRow, ?_, ?_, ⟨?_, ?_, ?_, ?_⟩, ?_, ?_, run.handlers.trans done.handlersTarget.1,
     run.caught.trans done.handlersTarget.2⟩, ?_, ⟨?_, ?_, ?_, ?_⟩⟩
   · obtain ⟨rest, whole⟩ := done.grows
     exact ⟨rest ++ [instruction], by rw [appended, ← whole, List.append_assoc]⟩
@@ -638,6 +638,12 @@ theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
     simp only [State.advance, State.atPc, State.withRegs, RegFile.write]
     rw [if_neg (fresh _ (bound _ _ found))]
     exact agree
+  · intro i inside id found
+    have defined := done.registers.3 i (kept.2.1 ▸ inside) id (kept.1 ▸ found)
+    simpa only [State.advance, State.atPc, State.withRegs] using defined
+  · intro i inside id found
+    have defined := done.registers.4 i (kept.2.1 ▸ inside) id (by rw [← kept.2.1, ← kept.1]; exact found)
+    simpa only [State.advance, State.atPc, State.withRegs] using defined
   · intro i id found
     have small := bound i id found
     rw [types, preTypes, List.length_append]
