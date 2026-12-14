@@ -2529,6 +2529,39 @@ mod mailbox_collection_tests {
         assert!(t.is_nil());
     }
 
+    /// `youngLo <= heap register` (`MachEv.Separated`, RT-YOUNG-BELOW-TOP): the young block
+    /// starts at or below the heap top at process creation, after allocation, and after every
+    /// minor and major collection (with garbage, survivors, promotion and growth).
+    #[test]
+    fn the_young_block_starts_at_or_below_the_heap_top() {
+        let below = |p: &Process| p.heap.young.start() as usize <= p.ctx.heap_top() as usize;
+        let mut p = test_process();
+        assert!(below(&p), "at process creation");
+        let mut kept = Eterm::NIL;
+        for round in 0..8 {
+            let mut garbage = Eterm::NIL;
+            for i in 0..20_000 {
+                garbage = heap::make_list_with_tail(&mut p, &[Eterm::small(i)], garbage);
+                if i % 4 == 0 {
+                    kept = heap::make_list_with_tail(&mut p, &[Eterm::small(i)], kept);
+                }
+            }
+            let _ = garbage;
+            assert!(below(&p), "after allocation, round {round}");
+            p.roots.push(kept);
+            let major = round % 3 == 2;
+            collect(&mut p, 0, major);
+            assert!(below(&p), "after a collection (major: {major}), round {round}");
+            kept = p.roots.pop().unwrap();
+        }
+        // a collection that must grow the heap
+        p.roots.push(kept);
+        let words = p.heap.young.words();
+        collect(&mut p, 1 << 20, false);
+        assert!(p.heap.young.words() > words, "the collection grew the young block");
+        assert!(below(&p), "after a growing collection");
+    }
+
     #[test]
     fn fullsweep_after_promotion_fits_old_data_in_one_pass() {
         // A long-lived list promoted to the old generation, then a fullsweep: its to-space
