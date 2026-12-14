@@ -2,8 +2,8 @@
 **CERT-RT-RELOCS** (E1, a general invariant of the certified build): when the certified build's
 validator (`encode::verify::verify_encoded_layout_certified`) accepts `out`, every relocation of
 `out` (`.text` and `.data.rel.ro`) names a symbol `out` defines or the symbol of one of the
-certified runtime callees `CERTIFIED_RT_THUNKS` (`rt Yield`, `rt Raise`, `grow`,
-`thunk applyMfaPacked`: the rows of `MachEv.abiTable` the certified row templates call). The
+certified runtime callees `CERTIFIED_RT_THUNKS` (`rt Yield`, `rt Raise`, `thunk applyMfaPacked`:
+rows of `MachEv.abiTable` the certified row templates call; `grow` is out until `STACK-EXIT`). The
 symbol of a callee is the encoder's own (`NativeThunk::func_symbol`, the one source of the names).
 -/
 import BeamcProofs.EncodeVerifyCertified
@@ -127,7 +127,7 @@ theorem defined_symbol_true (out : encode.CompiledProgram) (nm : Str)
 theorem certified_rt_symbol_true (nm : Str)
     (h : encode.verify.certified_rt_symbol nm = ok true) : CertifiedRtName nm := by
   unfold encode.verify.certified_rt_symbol encode.verify.certified_rt_symbol_loop at h
-  refine loop_ind _ (fun (z : Bool × Std.Usize) => 4 - z.2.val)
+  refine loop_ind _ (fun (z : Bool × Std.Usize) => 3 - z.2.val)
     (fun z => z.1 = true → CertifiedRtName nm) (fun y => y = true → CertifiedRtName nm) ?_
     (false, 0#usize) true (fun hf => by cases hf) h rfl
   rintro ⟨found, i⟩ hinv
@@ -135,7 +135,7 @@ theorem certified_rt_symbol_true (nm : Str)
   dsimp only
   simp only [encode.verify.certified_rt_symbol_loop.body]
   try dsimp only
-  have hlen : (Slice.len (Array.to_slice encode.verify.CERTIFIED_RT_THUNKS)).val = 4 := by
+  have hlen : (Slice.len (Array.to_slice encode.verify.CERTIFIED_RT_THUNKS)).val = 3 := by
     simp [Slice.len, Array.to_slice]
   constructor
   · intro y hy hyt
@@ -155,7 +155,7 @@ theorem certified_rt_symbol_true (nm : Str)
     simp only [lift, bind_ok] at hx
     split at hx
     · rename_i hlt
-      have hil : i.val < 4 := by rw [← hlen]; exact hlt
+      have hil : i.val < 3 := by rw [← hlen]; exact hlt
       obtain ⟨nt, hnt, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨id, hid, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨o, ho, hx⟩ := (bind_eq_ok _ _ _).mp hx

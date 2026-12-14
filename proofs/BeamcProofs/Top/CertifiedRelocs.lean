@@ -7,8 +7,8 @@ import BeamcProofs.EncodeVerifyRelocs
 A general invariant of the certified build, for every certified run (not only F0): every `.text`
 and `.data.rel.ro` relocation of the image's object names a symbol the object defines or the
 symbol of a certified runtime callee (`EncodeVerify.Relocs.CertifiedRtName`: `rt Yield`,
-`rt Raise`, `grow`, `thunk applyMfaPacked`, the rows of `MachEv.abiTable` the certified row
-templates call, named by the encoder's `NativeThunk::func_symbol`). This is the quantifier domain of
+`rt Raise`, `thunk applyMfaPacked`, rows of `MachEv.abiTable` the certified row templates call,
+named by the encoder's `NativeThunk::func_symbol`; `grow` is out until `STACK-EXIT` closes). This is the quantifier domain of
 the trusted thunk-return clause (`THUNK-RETURN`): no relocated runtime callee is `unmodeledRow`.
 
 Why: the certified validator `verify_encoded_layout_certified` refuses, fail closed, any other
