@@ -561,6 +561,18 @@ def machRoots (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (k liveX : N
   ((List.range (min liveX abi.xRegs)).filter (fun i => !written (.xReg i))).map
     (fun i => Loc.slot (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg i))))
 
+/-- With no caller frames (the narrow build, F0), the roots are the current row's, the root `ctx`
+fields and the live x registers: `frameLoc` plays no part. -/
+theorem machRoots_frames_nil {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {k liveX : Nat}
+    {written : CtxField → Bool} (h : s.frames = []) :
+    machRoots arch abi prog s k liveX written =
+      ((prog.stackRoots s.func k).getD []).map (FLoc.at (s.m.regs arch.spReg)) ++
+      ([CtxField.excReason, CtxField.excTrace].filter (fun f => !written f)).map
+        (fun f => Loc.slot (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))) ++
+      ((List.range (min liveX abi.xRegs)).filter (fun i => !written (.xReg i))).map
+        (fun i => Loc.slot (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg i)))) := by
+  simp [machRoots, h]
+
 /-- The roots of a row that writes some `ctx` fields are among the roots of one that writes none. -/
 theorem machRoots_sub {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {k liveX : Nat}
     {written : CtxField → Bool} {l : Loc} (h : l ∈ machRoots arch abi prog s k liveX written) :
