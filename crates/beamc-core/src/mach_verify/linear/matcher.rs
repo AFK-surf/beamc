@@ -507,12 +507,12 @@ impl Mx {
             let mut p = pc;
             let mut going = true;
             while going && p < w.pc && !self.all_located(&st, &live) {
-                if self.try_move(&mut st, &mf.ops[p]) == Ok(true) {
-                    p += 1;
-                } else {
+                let op = mf.ops[p].clone();
+                match self.try_move(&mut st, &op) {
+                    Ok(true) => p += 1,
                     // Not a move (cannot happen: the walk consumed these as moves): stop here,
                     // `pc` staying the state's; the flow check then refuses the row.
-                    going = false;
+                    _ => going = false,
                 }
             }
             pc = p;
