@@ -111,6 +111,22 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 driver in `--certified` mode returns an object, every run of that object on x86-64 (under the
 runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces.
 
+**Headline reading (a)**, the form every report of the theorem uses (`scripts/headline/proved.py`,
+`reading_a` in proved.json, one line in `reading_a.text`, e.g.
+`endToEnd_all proved; axioms Classical.choice, Quot.sound, propext; G 6/6`): whether
+`endToEnd_all` is proved (it type-checks against `Stmt.endToEnd`, `#print axioms` lists only
+`propext`, `Classical.choice`, `Quot.sound`, and the closure of `Stmt.endToEnd` is the pinned
+`CLOSURE_SHA256`), the axioms it depends on, and `G k/6`: how many of the six fields of
+`GeneralObligations` it is assembled from have their `_all` row proved (`literalsTotal_all`,
+`inFragment_all`, `imageAtoms_all`, `bootExported_all`, `exportsEntered_all`, `compose_all`; a
+row missing from `General.stages.tsv` counts as not proved).
+
+**Headline reading (b)**, measured and never part of the theorem (item 12): of hello's boot
+closure (82 modules / 8,004 functions), how many functions the whole-program certified build
+accepts (`N/8,004`), and whether the certified binary runs to completion with stdout byte-equal
+to `erl`'s (`yes` / `no` / `not built`). The per-module count (N/1,321) is a single-module-world
+number, kept in item 12 as an appendix only.
+
 **Premises that stay in the statement** (proved means: under exactly these, for every input):
 - `FixedModel prod .LinuxX86_64`: the driver is the certified orchestration (`--certified`), as loaded (META-DRIVER).
 - `prod.driver raw target witness = some obj`: the statement speaks only of inputs the driver accepts.

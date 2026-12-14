@@ -151,14 +151,34 @@ def tree_of(repo):
 EXTRA = {}
 
 
+# Headline reading (a) (proofs/README.md, "The headline and its reservations"): the headline row,
+# its axioms, and how many of the six fields of `GeneralObligations` (the statements
+# `endToEnd_all` is assembled from, `Top/Closure.lean`) are proved, by their `_all` rows. A field
+# whose row is not in the table counts as not proved.
+G_FIELDS = ("literalsTotal_all", "inFragment_all", "imageAtoms_all", "bootExported_all",
+            "exportsEntered_all", "compose_all")
+
+
 def done(rows, reason):
     for r in rows:
         r.pop("ok", None)
     stages = {}
     for r in rows:
         stages.setdefault(r["stage"], []).append(r)
+    by_name = {r["lemma"]: r for r in rows}
+    head = by_name.get(HEADLINE[0])
+    g = {n: bool(by_name.get(f"{MODULE}.{n}") and by_name[f"{MODULE}.{n}"]["proved"]) for n in G_FIELDS}
+    reading = {
+        "headline": "proved" if head and head["proved"] else (head["why"] if head else "missing from the table"),
+        "axioms": head.get("axioms") if head else None,
+        "g_fields": {"proved": sum(g.values()), "of": len(G_FIELDS), "rows": g},
+    }
+    ax = "not read" if reading["axioms"] is None else (", ".join(reading["axioms"]) or "none")
+    reading["text"] = (f"endToEnd_all {'proved' if head and head['proved'] else 'not proved'}; "
+                       f"axioms {ax}; G {reading['g_fields']['proved']}/{reading['g_fields']['of']}")
     json.dump({
         "table": TABLE,
+        "reading_a": reading,
         "checked": reason is None,
         "reason": reason,
         "headline_proved": bool(stages.get("headline")) and all(r["proved"] for r in stages["headline"]),
@@ -218,6 +238,8 @@ if given:
         x = theirs.get((r["stage"], r["lemma"], r["statement"]))
         if r.pop("ok", False) and x is not None:
             r["proved"], r["why"] = x.get("proved") is True, str(x.get("why", ""))[:300]
+            if isinstance(x.get("axioms"), list):
+                r["axioms"] = [str(a) for a in x["axioms"]]
         elif x is None and r["why"] == "not checked":
             r["why"] = "not in HEADLINE_PROVED_JSON"
     done(rows, None)
@@ -289,19 +311,20 @@ for i, r in enumerate(rows):
         r["why"] = (f"defining module {', '.join(failed)} failed to build" if failed else
                     "does not type-check against its statement (or the constant is missing)")
         continue
+    name = re.escape(r["lemma"])
+    m = re.search(rf"'{name}' depends on axioms: \[([^\]]*)\]", out)
+    if m:
+        r["axioms"] = sorted(a.strip() for a in m.group(1).split(",") if a.strip())
+    elif re.search(rf"'{name}' does not depend on any axioms", out):
+        r["axioms"] = []
     if r["stage"] == "headline" and not EXTRA["closure_pinned"]:
         r["why"] = (f"the closure of Stmt.endToEnd (sha256 {EXTRA['closure_sha256']}, {len(closure)} constants) "
                     f"is not the pinned one ({CLOSURE_SHA256}): change CLOSURE_SHA256 in a reviewed commit")
         continue
-    name = re.escape(r["lemma"])
-    m = re.search(rf"'{name}' depends on axioms: \[([^\]]*)\]", out)
-    if m:
-        axioms = {a.strip() for a in m.group(1).split(",") if a.strip()}
-        extra = sorted(axioms - CLEAN)
+    if "axioms" in r:
+        extra = sorted(set(r["axioms"]) - CLEAN)
         r["proved"] = not extra
         r["why"] = "proved" if not extra else "depends on " + ", ".join(extra)
-    elif re.search(rf"'{name}' does not depend on any axioms", out):
-        r["proved"], r["why"] = True, "proved"
     else:
         r["why"] = "no #print axioms output"
 done(rows, None)
