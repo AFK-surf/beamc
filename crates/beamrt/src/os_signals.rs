@@ -235,6 +235,14 @@ pub fn set_signal(_: &mut Process, args: &[Eterm]) -> BifResult {
 mod tests {
     use super::*;
 
+    /// The Wasm targets accept the same names (`os_signal_names`).
+    #[test]
+    fn the_signal_names_are_the_shared_ones() {
+        let names: Vec<&str> =
+            SIGNALS.iter().map(|(name, _)| *name).filter(|name| *name != "siginfo").collect();
+        assert_eq!(names, crate::os_signal_names::OTP_SIGNALS);
+    }
+
     fn stack_thread_mask_is_safe() -> bool {
         let mut mask = core::mem::MaybeUninit::uninit();
         unsafe {

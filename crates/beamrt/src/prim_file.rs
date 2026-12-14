@@ -5,9 +5,15 @@
 //! tree when it has one (`code_reg::embedded_path`): they are answered from `.rodata`
 //! without touching the host's file system, reads share the bytes instead of copying
 //! them, and every change is refused with `erofs`.
+//!
+//! The Wasm reactor has no host file system: its file system is that tree alone. Its
+//! current directory is the bundle root, a relative path is under it, and any other path
+//! does not exist (`enoent`), as in OTP on a file system that holds only the tree.
 
 use crate::bif::{BifResult, Exc};
 use crate::code_reg::{self, Embedded};
+#[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+use beamc_core::abi_names::tables::BUNDLE_ROOT;
 use crate::nif::builtin::{self, integer, ok};
 use crate::nif::env::ErlNifEnv;
 use crate::nif::ffi::{ErlNifEntry, ERL_NIF_DIRTY_JOB_IO_BOUND as IO};
@@ -135,9 +141,10 @@ fn os_path(path: &CStr) -> io::Result<&Path> {
     Ok(Path::new(OsStr::from_bytes(path.to_bytes())))
 }
 
+/// The reactor's file system is the executable's tree: a path outside it names nothing.
 #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
 fn os_path(_: &CStr) -> io::Result<&Path> {
-    Err(raw_error(errno::ENOTSUP))
+    Err(raw_error(errno::ENOENT))
 }
 
 fn reply<T>(
@@ -166,6 +173,14 @@ fn binary_reply(env: &mut ErlNifEnv, bytes: &[u8]) -> Term {
 /// through the root's name (`/x/../__beamrt__/b`) is the tree's too, whatever `/x` is,
 /// and one that leaves the root is handed to the host as written.
 fn embedded(path: &CStr) -> Option<String> {
+    #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
+    if !path.to_bytes().starts_with(b"/") {
+        // The reactor's current directory is the bundle root (`get_cwd`).
+        let mut absolute = BUNDLE_ROOT.as_bytes().to_vec();
+        absolute.push(b'/');
+        absolute.extend_from_slice(path.to_bytes());
+        return code_reg::embedded_path(&absolute);
+    }
     code_reg::embedded_path(path.to_bytes())
 }
 
@@ -1187,7 +1202,7 @@ fn set_cwd(env: &mut ErlNifEnv, args: &[Term]) -> Result {
 
 fn get_cwd(env: &mut ErlNifEnv, _: &[Term]) -> Result {
     #[cfg(all(target_arch = "wasm32", not(target_os = "wasi")))]
-    let cwd: io::Result<std::path::PathBuf> = Err(raw_error(errno::ENOTSUP));
+    let cwd: io::Result<std::path::PathBuf> = Ok(std::path::PathBuf::from(BUNDLE_ROOT));
     #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
     let cwd = std::env::current_dir();
     reply(env, cwd, |env, cwd| {

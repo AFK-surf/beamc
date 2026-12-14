@@ -710,8 +710,13 @@ fn open_port_checked(p: &mut Process, name: Eterm, opts: Eterm) -> Result<Eterm,
             }
             return open_host(p, o, target);
         }
-        if spawn_driver || kind == a("spawn") || kind == a("spawn_executable") || kind == a("host")
-        {
+        // No driver is linked in here (ram_file is answered above), and OTP raises
+        // `badarg` for a driver it does not have (`erts_open_driver`, `erts/emulator/beam/io.c`):
+        // `prim_inet:open/6` turns that into `{error, eprotonosupport}`.
+        if spawn_driver {
+            return Err(Exc::badarg());
+        }
+        if kind == a("spawn") || kind == a("spawn_executable") || kind == a("host") {
             return Err(unsupported());
         }
         Err(Exc::badarg())

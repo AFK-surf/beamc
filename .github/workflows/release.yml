@@ -415,9 +415,45 @@ jobs:
           path: dist/runtimes/${{ matrix.target }}/libbeamrt.a
           if-no-files-found: error
 
+  otp-boot-smoke:
+    name: OTP standard boot on the host, WASI and the reactor (linux-x86_64 package)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: '29.1.2'
+          version-type: strict
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # The packaged beamc links WASI programs with this target's crt1 and libc.
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+      - name: Download the linux-x86_64 package
+        uses: actions/download-artifact@v4
+        with:
+          name: package-linux-x86_64
+          path: package
+      - name: Boot a program with OTP's standard boot from the packaged compiler and runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/pkg"
+          tar -xzf package/*.tar.gz -C "${RUNNER_TEMP}/pkg"
+          BEAMC=$(echo "${RUNNER_TEMP}"/pkg/*/bin/beamc)
+          # The Wasm host's ABI header only.
+          cargo build --locked --release -p beamc-core -p beamc-wasm-abi
+          RUST_HOST=$(rustc -vV | awk '/^host:/ { print $2 }')
+          export WASM_LD="$(rustc --print sysroot)/lib/rustlib/${RUST_HOST}/bin/gcc-ld/wasm-ld"
+          python3 scripts/test-beamc-otp-boot.py --packaged "${BEAMC}"
+
   release:
     name: Publish GitHub Release
-    needs: [build, wasm-js]
+    needs: [build, wasm-js, otp-boot-smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

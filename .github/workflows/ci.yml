@@ -396,7 +396,7 @@ jobs:
       - name: A killed distribution connection ends cleanly under the runtime archive
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-dist-kill.py --no-build
-      - name: OTP's standard boot runs from an OTP install and from modules with no .app file
+      - name: OTP's standard boot on the host, the reactor and WASI, from an OTP install and from modules with no .app file
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-otp-boot.py --no-build
       - name: Calls into a module while its on-load function loads its NIF, under the runtime archive

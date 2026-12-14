@@ -4845,7 +4845,6 @@ impl ExitState {
 fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
     let rt = runtime();
     let p = unsafe { pr.proc_mut() };
-    #[cfg(not(target_arch = "wasm32"))]
     let (me, r) = (p.pid(), reason.term);
     rt.shard(p.id)
         .write()
@@ -4856,7 +4855,6 @@ fn finish_exit(pr: ProcRef, reason: OwnedTerm) {
     }
     #[cfg(not(target_arch = "wasm32"))]
     crate::net::prim_socket::owner_exited(me);
-    #[cfg(not(target_arch = "wasm32"))]
     crate::dist::control::owner_exited(me, r);
     // Memory: heap blocks, fragments, MSO references, queued messages, stack.
     p.dict.clear();

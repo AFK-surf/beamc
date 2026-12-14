@@ -67,6 +67,8 @@ pub mod nif;
 pub mod nif_bridge;
 mod on_load;
 mod os_error;
+#[cfg(any(target_arch = "wasm32", test))]
+mod os_signal_names;
 #[cfg(not(target_arch = "wasm32"))]
 mod os_signals;
 #[cfg(target_arch = "wasm32")]

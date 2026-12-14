@@ -15,6 +15,7 @@
 //! * [`PgScope`] — `pg` scope peer speaking OTP 29's `data_publisher` protocol.
 
 pub(crate) mod control;
+pub(crate) mod node_monitor;
 pub mod etf;
 pub mod md5;
 pub mod zlib;

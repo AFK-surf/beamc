@@ -7,7 +7,12 @@ on-load function needs its NIF library). Its modules come in two layouts: as OTP
 them (`lib/<app>-<vsn>/ebin`, with each `.app` file) and copied into one directory with no
 `.app` file, where the executable's release tree comes from the boot script alone. On
 every target and in both layouts the program prints the same lines, exits 0 and writes
-nothing to stderr. Requires OTP 29 (`erl`, `erlc`; `BEAMC_OTP29` names its root).
+nothing to stderr. The Wasm targets run under Node (`scripts/run-wasm-corpus.mjs`).
+Requires OTP 29 (`erl`, `erlc`; `BEAMC_OTP29` names its root) and Node 22 or later.
+
+With `--packaged BEAMC`, the compiler of a release package is checked with the runtimes
+it carries (`../lib/beamc/<target>`); the Wasm host's ABI header is still built from this
+checkout (`cargo build --release -p beamc-core -p beamc-wasm-abi`).
 """
 
 import argparse
@@ -21,7 +26,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "crates/beamrt/tests/wasm/otp_boot/otp_boot_hello.erl"
 EXPECTED = "hello\nhandlers [erl_signal_handler,prim_tty_sighandler]\nuser_drv true\n"
-TARGETS = ("host",)
+TARGETS = ("host", "wasm32-wasip1", "wasm32-unknown-unknown")
 
 
 def main():
@@ -29,14 +34,17 @@ def main():
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--target", action="append", choices=TARGETS,
                         help="a target to check (default: all)")
+    parser.add_argument("--packaged", type=Path, metavar="BEAMC",
+                        help="the beamc of a release package, with its own runtimes")
     args = parser.parse_args()
     spec = importlib.util.spec_from_file_location("wasm_corpus", ROOT / "scripts/test-beamc-wasm.py")
     corpus = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(corpus)
     target_dir = (ROOT / os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
     host = target_dir / "release"
-    if not args.no_build:
+    if not args.no_build and not args.packaged:
         corpus.build("release")
+    beamc = args.packaged.resolve() if args.packaged else host / "beamc"
     otp = os.environ.get("BEAMC_OTP29")
     erlc = str(Path(otp) / "bin/erlc") if otp else "erlc"
     erl = str(Path(otp) / "bin/erl") if otp else "erl"
@@ -59,12 +67,13 @@ def main():
                 name = f"{target}-{layout}"
                 out = scratch / (name if target == "host" else f"{name}.wasm")
                 flags = [] if target == "host" else ["--target", target]
-                runtime = corpus.runtime_archive(target_dir, target, "release")
+                if not args.packaged:
+                    flags += ["--runtime", corpus.runtime_archive(target_dir, target, "release")]
                 subprocess.run(
-                    [host / "beamc", *flags, "--emit", "exe", "--entry", "init:boot/1",
+                    [beamc, *flags, "--emit", "exe", "--entry", "init:boot/1",
                      "--keep-boot", boot, "--keep-module", "otp_boot_hello",
                      "--boot-arg", "-noshell", "--boot-arg", "-run", "--boot-arg", "otp_boot_hello",
-                     "--boot-arg", "main", "--runtime", runtime, "--cache-dir", scratch / "cas",
+                     "--boot-arg", "main", "--cache-dir", scratch / "cas",
                      "-o", out, scratch / "otp_boot_hello.beam", *beams],
                     cwd=ROOT, check=True, timeout=900, stdout=subprocess.DEVNULL,
                 )

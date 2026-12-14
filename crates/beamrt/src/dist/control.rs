@@ -1,5 +1,6 @@
 //! Distribution entries managed by an Erlang transport process.
 
+use super::node_monitor::{NodeMonitor, NodeType, Subscriptions};
 use super::{
     decode_payload, encode_payload, local_node_identity, set_local_node, Control, BEAMRT_DFLAGS,
     DFLAGS_MANDATORY, DFLAG_ALIAS, DFLAG_PUBLISHED, DFLAG_SEND_SENDER, DFLAG_SPAWN,
@@ -20,7 +21,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 struct Table {
     kernel: Option<Eterm>,
     peers: HashMap<Eterm, Entry>,
-    node_monitors: HashMap<Eterm, HashMap<NodeMonitor, u64>>,
+    node_monitors: Subscriptions,
 }
 
 #[derive(Default)]
@@ -157,21 +158,6 @@ fn table() -> MutexGuard<'static, Table> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
-struct NodeMonitor {
-    map: bool,
-    node_type: Option<NodeType>,
-    reason: bool,
-    connection_id: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum NodeType {
-    Visible,
-    Hidden,
-    All,
-}
-
 impl NodeType {
     fn of(flags: u64) -> Self {
         if flags & DFLAG_PUBLISHED != 0 {
@@ -191,40 +177,6 @@ impl NodeType {
 }
 
 impl NodeMonitor {
-    fn parse(options: Eterm) -> Result<Self, Exc> {
-        let mut monitor = Self::default();
-        if options.is_nil() {
-            return Ok(monitor);
-        }
-        if !options.is_map() {
-            return Err(Exc::badarg());
-        }
-        monitor.map = true;
-        for (key, value) in crate::map::sorted_entries(options) {
-            match crate::atom::name(key.atom_id()).filter(|_| key.is_atom()) {
-                Some("list") if value == Eterm::TRUE => monitor.map = false,
-                Some("connection_id") if value.is_boolean() => {
-                    monitor.connection_id = value == Eterm::TRUE;
-                }
-                Some("nodedown_reason") if value.is_boolean() => {
-                    monitor.reason = value == Eterm::TRUE;
-                }
-                Some("node_type") => {
-                    monitor.node_type = Some(
-                        match crate::atom::name(value.atom_id()).filter(|_| value.is_atom()) {
-                            Some("visible") => NodeType::Visible,
-                            Some("hidden") => NodeType::Hidden,
-                            Some("all") => NodeType::All,
-                            _ => return Err(Exc::badarg()),
-                        },
-                    );
-                }
-                _ => return Err(Exc::badarg()),
-            }
-        }
-        Ok(monitor)
-    }
-
     fn matches(self, node_type: NodeType) -> bool {
         let wanted = self.node_type.unwrap_or(NodeType::Visible);
         wanted == NodeType::All || wanted == node_type
@@ -271,31 +223,7 @@ impl NodeMonitor {
 }
 
 pub(crate) fn monitor_nodes(p: &mut Process, flag: Eterm, options: Eterm) -> BifResult {
-    if !flag.is_boolean() {
-        return Err(Exc::badarg());
-    }
-    let options = NodeMonitor::parse(options)?;
-    let mut table = table();
-    let pid = p.pid();
-    let previous = if flag == Eterm::TRUE {
-        let count = table
-            .node_monitors
-            .entry(pid)
-            .or_default()
-            .entry(options)
-            .or_default();
-        let previous = *count;
-        *count = count.saturating_add(1);
-        previous
-    } else if let Some(monitors) = table.node_monitors.get_mut(&pid) {
-        let previous = monitors.remove(&options).unwrap_or(0);
-        if monitors.is_empty() {
-            table.node_monitors.remove(&pid);
-        }
-        previous
-    } else {
-        0
-    };
+    let previous = super::node_monitor::subscribe(&mut table().node_monitors, p.pid(), flag, options)?;
     Ok(heap::make_int_i128(p, i128::from(previous)))
 }
 

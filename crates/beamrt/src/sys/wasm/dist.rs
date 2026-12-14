@@ -4,6 +4,8 @@
 pub mod etf;
 #[path = "../../dist/md5.rs"]
 pub mod md5;
+#[path = "../../dist/node_monitor.rs"]
+pub(crate) mod node_monitor;
 #[path = "../../dist/zlib.rs"]
 pub mod zlib;
 
@@ -12,9 +14,11 @@ pub fn local_node_identity() -> (u64, u32) {
 }
 
 pub(crate) mod control {
+    use super::node_monitor::Subscriptions;
     use crate::bif::{BifResult, Exc};
     use crate::process::Process;
     use crate::term::Eterm;
+    use std::sync::Mutex;
 
     pub(crate) fn unsupported(p: &mut Process, _: &[Eterm]) -> BifResult {
         Ok(crate::heap::make_tuple(
@@ -106,8 +110,25 @@ pub(crate) mod control {
         }
     }
 
-    pub(crate) fn monitor_nodes(p: &mut Process, _: Eterm, _: Eterm) -> BifResult {
-        unsupported(p, &[])
+    /// The subscriptions of this node, which never connects: OTP 29 keeps and counts them
+    /// on a node that is not distributed too, and none ever receives an event.
+    static SUBSCRIPTIONS: Mutex<Option<Subscriptions>> = Mutex::new(None);
+
+    fn subscriptions() -> std::sync::MutexGuard<'static, Option<Subscriptions>> {
+        SUBSCRIPTIONS.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn monitor_nodes(p: &mut Process, flag: Eterm, options: Eterm) -> BifResult {
+        let previous =
+            super::node_monitor::subscribe(subscriptions().get_or_insert_default(), p.pid(), flag, options)?;
+        Ok(crate::heap::make_int_i128(p, i128::from(previous)))
+    }
+
+    /// A process's subscriptions end with it.
+    pub(crate) fn owner_exited(who: Eterm, _: Eterm) {
+        if let Some(subscriptions) = subscriptions().as_mut() {
+            subscriptions.remove(&who);
+        }
     }
 
     /// `erlang:system_info(dist_ctrl)`: no node is ever connected here.
