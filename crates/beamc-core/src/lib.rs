@@ -405,13 +405,17 @@ pub fn compile_program_certified(
     program_witness: &witness::ProgramWitness,
 ) -> Result<encode::CompiledProgram, CompileError> {
     let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
-    compile_program_with(
+    match compile_program_with(
         &SliceModules(raw_modules),
         target,
         program_witness,
         build_mode::CERTIFIED_BUILD,
         &mut ends,
-    )
+    ) {
+        Ok(program) => Ok(program),
+        // The refusals of `CERTIFIED-NO-ON-LOAD` and of the instruction allowlist name their site.
+        Err(error) => Err(certified_site::locate(raw_modules, error)),
+    }
 }
 
 /// The certified build after selection, for tools that run the earlier stages themselves (the
@@ -437,6 +441,9 @@ pub(crate) mod closure_rows;
 pub mod certcheck_mach;
 pub mod certcheck_word;
 pub mod certfmt;
+
+/// Where the certified build refused (`compile_program_certified`'s error messages).
+mod certified_site;
 
 #[cfg(test)]
 mod certified_build_tests {
