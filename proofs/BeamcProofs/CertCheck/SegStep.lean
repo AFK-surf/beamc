@@ -118,6 +118,7 @@ set_option maxHeartbeats 8000000 in
 theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st'))
     (eff : StepEffect (wArena ar) E R R' ws.val)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
@@ -176,10 +177,14 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
   have memOld : ∀ M, applyWrites ρ' M st.mem.val = applyWrites ρ M st.mem.val :=
     fun M => applyWrites_congr _ M (fun e he => ⟨ρold _ (bm e he).1, ρold _ (bm e he).2⟩)
   have stmem : st1.mem = st.mem := s01.1.2.2.2.1
-  have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2
+  have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2.1
+  have rs1 : BeamcProofs.CertCheck.Region.RegionSame st st1 := s01.1.2.2.2.2.2
+  have rs2 : BeamcProofs.CertCheck.Region.RegionSame st st' := rs1.trans hep.2
+  have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs1
+  have reg2 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold rs2
   -- coherence after loop 0, for the reads before the step
   have coh1 : Coh R ar' st1 E' ρ' φ' := by
-    refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_⟩
+    refine ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_, reg1⟩
     · rcases af.1 r x hx with h0 | nf
       · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
       · obtain ⟨hx0, k, hk⟩ := nf
@@ -222,7 +227,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem⟩, noOvf, small, ?mem8⟩, ?opq, rfl, ρold⟩
+  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, ρold⟩
   case opq =>
     intro k a b hk
     exact opq k a b hk
@@ -389,7 +394,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
       exact coh1.hm.flags hne
   case mem =>
     obtain ⟨M, hM, hmem⟩ := hc.hm.mem
-    refine ⟨M, by rw [hep, step_]; exact hM, ?_⟩
+    refine ⟨M, by rw [hep.1, step_]; exact hM, ?_⟩
     rw [hmem2, List.take_of_length_le (by omega), List.take_of_length_le (by omega),
       List.take_of_length_le (by omega), stmem, hRmem, hmem, ← memOld]
     unfold applyWrites

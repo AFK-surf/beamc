@@ -128,7 +128,7 @@ theorem wOk_mono {R : Reads} {a0 c c' : Arena × MState} {w : SegWrite} {v addr 
 theorem sstep_fresh {ar ar' : Arena} {st : MState} {id : U32}
     (h : ssa_sym.sym.Arena.impl.fresh ar = ok (id, ar')) : SStep (ar, st) (ar', st) := by
   obtain ⟨pre, ovf, -⟩ := fresh_grow h
-  exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl⟩ rfl
+  exact sstep_same ⟨⟨pre, ovf⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩ rfl
 
 /-- **`write_val`**: a clobber is a new `Fresh` node (state unchanged); otherwise `subst_flags`
 for a flags write, `subst` for the others. -/
@@ -429,7 +429,8 @@ def LastFlags (ws : List SegWrite) (i : Nat) (k : Nat) : Prop :=
 
 /-- Loop 1 after `i` writes. -/
 def Inv1 (st1 : MState) (ws : List SegWrite) (vs ads : List U32) (st : MState) (i : Nat) : Prop :=
-  i ≤ ws.length ∧ st.epoch = st1.epoch ∧ Sorted st.regs.val ∧
+  i ≤ ws.length ∧ (st.epoch = st1.epoch ∧ BeamcProofs.CertCheck.Region.RegionSame st1 st) ∧
+    Sorted st.regs.val ∧
   st.mem.val = st1.mem.val ++ memList (ws.take i) (vs.take i) (ads.take i) ∧
   (∀ r x, RegHolds st r x → (∃ k, ∃ hv : k < vs.length, LastReg ws i r k ∧ x = vs[k].val) ∨
     (NoReg ws i r ∧ RegHolds st1 r x)) ∧
@@ -448,7 +449,7 @@ theorem loop1_spec {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.
     (fun x : MState × Usize => Inv1 st1 ws.val vals.val addrs.val x.1 x.2.val)
     (fun st => Inv1 st1 ws.val vals.val addrs.val st ws.val.length) ?cont ?done _ _ ?init h
   case init =>
-    refine ⟨Nat.zero_le _, rfl, hs, by simp [memList], fun r x hx => .inr ⟨fun _ _ hk => absurd hk (by simp), hx⟩,
+    refine ⟨Nat.zero_le _, ⟨rfl, BeamcProofs.CertCheck.Region.RegionSame.refl _⟩, hs, by simp [memList], fun r x hx => .inr ⟨fun _ _ hk => absurd hk (by simp), hx⟩,
       .inr ⟨fun _ _ hk => absurd hk (by simp), rfl⟩⟩
   case done =>
     rintro ⟨st, i⟩ y hinv hb

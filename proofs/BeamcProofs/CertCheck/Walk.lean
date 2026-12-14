@@ -41,6 +41,7 @@ set_option maxHeartbeats 4000000 in
 theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (s01 : SStep (ar, st) (ar', st1))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
@@ -74,8 +75,9 @@ theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
   have memOld : ∀ M, applyWrites ρ' M st.mem.val = applyWrites ρ M st.mem.val :=
     fun M => applyWrites_congr _ M (fun e he => ⟨ρold _ (bm e he).1, ρold _ (bm e he).2⟩)
   have stmem : st1.mem = st.mem := s01.1.2.2.2.1
-  have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_⟩,
+  have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2.1
+  have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold s01.1.2.2.2.2.2
+  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_, reg1⟩,
     fun k a b hk => opq k a b hk, rfl, ρold⟩
   · rcases af.1 r x hx with h0 | nf
     · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
@@ -110,6 +112,7 @@ theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
 theorem cohSubst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (h : certcheck_mach.subst ar st n = ok (r, ar', st'))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
@@ -117,6 +120,6 @@ theorem cohSubst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
     ∃ E' ρ' φ', Coh R ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) := by
   obtain ⟨hs, hg⟩ := substS R h
-  exact ⟨hg, cohMove R hc ba bm hs wf fu opq noOvf small⟩
+  exact ⟨hg, cohMove R hc ba bm rb hs wf fu opq noOvf small⟩
 
 end BeamcProofs.CertCheck.Walk

@@ -1,7 +1,7 @@
 import BeamcProofs.CertCheck.EvalStable
 import BeamcProofs.CertCheck.RegFile
 import BeamcProofs.CertCheck.PathValBridge
-import BeamcProofs.CertCheck.MemReadSem
+import BeamcProofs.CertCheck.Region
 
 /-!
 # The walk's coherence and the per-entry invariant of `subst` (rule 5)
@@ -37,10 +37,9 @@ structure Coh (R : Reads) (ar : Arena) (st : MState) (E : WEnv) (ρ : Nat → Bi
   small : ar.nodes.val.length ≤ 4294967295
   /-- Every write of the epoch is 8 bytes wide (#1481 rejects narrower ones). -/
   mem8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8
-  /-- **`REGION-APART`** (from `MachEv.Separated` / `OffSeparated` through `MachRel`): ranges that
-  `region_of` places in different known regions are apart, read on any prefix of the arena. -/
-  region : ∀ ar0 : Arena, ar0.nodes.val <+: ar.nodes.val →
-    BeamcProofs.CertCheck.MemReadSem.RegionApart (fun x => ρ x.val) ar0 st
+  /-- **`REGION-APART`** (arena-free, `Region.RegionApartE`; from `MachEv.Separated` /
+  `OffSeparated` through `MachRel` at the path's start). -/
+  region : BeamcProofs.CertCheck.Region.RegionApartE E ρ st
 
 /-- How `rebuild` moves the state: the arena grows, registers are only added, a flags node once
 set stays, memory and epoch unchanged. -/
@@ -48,15 +47,16 @@ def Step (a b : Arena × MState) : Prop :=
   (a.1.nodes.val <+: b.1.nodes.val ∧ (a.1.overflow = true → b.1.overflow = true)) ∧
   (∀ r x, RegHolds a.2 r x → RegHolds b.2 r x) ∧
   (a.2.flags ≠ ssa_sym.sym.NONE → b.2.flags = a.2.flags) ∧
-  b.2.mem = a.2.mem ∧ b.2.epoch = a.2.epoch
+  b.2.mem = a.2.mem ∧ (b.2.epoch = a.2.epoch ∧ BeamcProofs.CertCheck.Region.RegionSame a.2 b.2)
 
 theorem step_refl (a : Arena × MState) : Step a a :=
-  ⟨⟨List.prefix_refl _, id⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl⟩
+  ⟨⟨List.prefix_refl _, id⟩, fun _ _ h => h, fun _ => rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
 
 theorem step_trans (a b c : Arena × MState) (h1 : Step a b) (h2 : Step b c) : Step a c :=
   ⟨⟨h1.1.1.trans h2.1.1, fun h => h2.1.2 (h1.1.2 h)⟩, fun r x h => h2.2.1 r x (h1.2.1 r x h),
     fun h => by rw [h2.2.2.1 (by rw [h1.2.2.1 h]; exact h), h1.2.2.1 h],
-    by rw [h2.2.2.2.1, h1.2.2.2.1], by rw [h2.2.2.2.2, h1.2.2.2.2]⟩
+    by rw [h2.2.2.2.1, h1.2.2.2.1], by rw [h2.2.2.2.2.1, h1.2.2.2.2.1],
+    h1.2.2.2.2.2.trans h2.2.2.2.2.2⟩
 
 theorem wArena_prefix {ar ar' : Arena} (h : ar.nodes.val <+: ar'.nodes.val) :
     wArena ar <+: wArena ar' := by
@@ -103,7 +103,7 @@ theorem Coh.back {R : Reads} {a b : Arena × MState} (hs : Step a b) {E : WEnv}
     fun hf => by
       have e := hs.2.2.1 (fun e => hf (by rw [e]; exact none_val))
       rw [← e]; exact h.hm.flags (by rw [e]; exact hf),
-    by rw [← hs.2.2.2.2, ← hs.2.2.2.1]; exact h.hm.mem⟩
+    by rw [← hs.2.2.2.2.1, ← hs.2.2.2.1]; exact h.hm.mem⟩
   noOvf := by
     cases ho : a.1.overflow
     · rfl

@@ -220,7 +220,7 @@ theorem pair_eq_true {p q : Std.U32 × Std.I64}
 /-- **The region premise** (`REGION-APART`, from `MachEv.Separated` / `OffSeparated` through
 `MachRel`, not a walk premise): two byte ranges that `region_of` places in different known regions
 (the bounded stack, the process context, a term object or the fresh young heap) are apart. -/
-def RegionApart (ar : Arena) (st : certcheck_mach.MState) : Prop :=
+def RegionApart (ρ : Std.U32 → BitVec 64) (ar : Arena) (st : certcheck_mach.MState) : Prop :=
   ∀ (a b : Std.U32) (wa wb : Std.U8) (ra rb : Std.U8),
     certcheck_mach.region_of ar st a wa = ok ra → certcheck_mach.region_of ar st b wb = ok rb →
     ra ≠ certcheck_mach.RG_NONE → rb ≠ certcheck_mach.RG_NONE → ra ≠ rb →
