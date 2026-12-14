@@ -1378,7 +1378,7 @@ fn export_arity_mutants_are_rejected() {
 /// more parameters than those hold.
 #[test]
 fn parameter_count_mutants_are_rejected() {
-    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    use crate::mach_verify::cert::check_func_cert;
     let mut tried = 0;
     for prog in [program(), tail_program()] {
         for t in TARGETS {
@@ -1396,7 +1396,7 @@ fn parameter_count_mutants_are_rejected() {
                 assert_eq!(check_func_cert(&prog, i, t, &more, &c).map_err(|e| e.why), Err(64), "fn {i} on {t:?}");
                 // A program whose function has more entry parameters than the argument registers
                 // and the `ctx` x registers hold.
-                let n = arch_of(t).c_args.len() + crate::abi::CTX_X_REG_COUNT + 1;
+                let n = crate::mach_verify::cert::MAX_ENTRY_ARGS + 1;
                 let mut wide = prog.clone();
                 let entry = &mut wide.functions[i].ssa.blocks[0].params;
                 while entry.len() < n {

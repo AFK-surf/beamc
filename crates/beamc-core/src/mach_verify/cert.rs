@@ -222,22 +222,28 @@ const _: () = assert!(
         && A64_CARGS[7] == A64_ARGS[7]
 );
 
+/// The most parameters an entry or a direct tail call passes (phase 1, C3 12-14): the x-entry stub
+/// reads the caller's `x_regs[i]` for argument `i`, and from `i = CTX_X_REG_COUNT` on it would read
+/// `ctx.x_extra`, which `MachEv` models only as ghost state (`Proc.xExtra`). Arguments `17..`
+/// (phase 2) are refused.
+pub(crate) const MAX_ENTRY_ARGS: usize = CTX_X_REG_COUNT;
+
 /// `ArgAt`: where argument `j` of a call or an entry is passed (`mach::arg_loc`): the `j`-th C
-/// argument register, then the `ctx` x registers (`x_extra` is not admitted).
+/// argument register, then the `ctx` x registers; none from `MAX_ENTRY_ARGS` on.
 fn arg_src(a: &ArchC, j: usize) -> Option<Src> {
     let n = a.c_args.len();
-    if j < n {
-        Some(Src::Reg(a.c_args[j]))
-    } else if j - n < CTX_X_REG_COUNT {
-        Some(Src::Ctxw((CTX_OFF_X_REGS as u64) + 8 * ((j - n) as u64)))
-    } else {
+    if j >= MAX_ENTRY_ARGS {
         None
+    } else if j < n {
+        Some(Src::Reg(a.c_args[j]))
+    } else {
+        Some(Src::Ctxw((CTX_OFF_X_REGS as u64) + 8 * ((j - n) as u64)))
     }
 }
 
 /// The most arguments `arg_src` places.
-fn max_args(a: &ArchC) -> usize {
-    a.c_args.len() + CTX_X_REG_COUNT
+fn max_args(_a: &ArchC) -> usize {
+    MAX_ENTRY_ARGS
 }
 
 pub fn arch_of(t: Target) -> ArchC {

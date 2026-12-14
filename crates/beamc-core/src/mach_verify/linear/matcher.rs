@@ -40,6 +40,7 @@ use crate::mach::{
 use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::witness::PhysLoc;
 use crate::Target;
+use crate::mach_verify::cert::MAX_ENTRY_ARGS;
 use alloc::vec::Vec;
 
 pub const NONE: u32 = u32::MAX;
@@ -635,7 +636,7 @@ impl Mx {
         let ps = &f.blocks[0].params;
         let n = self.ri.args.len();
         let mut i = 0;
-        while i < ps.len() && i < n + CTX_X_REG_COUNT {
+        while i < ps.len() && i < MAX_ENTRY_ARGS {
             // `mach::arg_loc`: the argument registers, then the `ctx` x registers.
             if i < n {
                 st.regs[self.ri.args[i] as usize & 63] = Av::Val(ps[i].0);
@@ -1955,7 +1956,7 @@ impl Mx {
     /// x register `i - nargs`, for every `i`.
     fn args_in_place(&self, st: &AState, args: &[ValId]) -> bool {
         let n = self.ri.args.len();
-        let mut ok = args.len() <= n + CTX_X_REG_COUNT;
+        let mut ok = args.len() <= MAX_ENTRY_ARGS;
         let mut i = 0;
         while ok && i < args.len() {
             let a = if i < n { st.regs[self.ri.args[i] as usize & 63] } else { st.xregs[i - n] };
@@ -2365,14 +2366,14 @@ pub fn entry_charged(f: &SsaFunction) -> bool {
 /// The form of `TailCallDirect { callee, args }` in `f` (`None`: outside the table). The
 /// selector's preconditions (`mach.rs`, `SsaTerm::TailCallDirect`) are checked here, so the
 /// template sees only calls it compiled: arguments of the callee's parameter types (Term / I64
-/// only), the same return types, no match-context parameter, at most as many arguments as the
-/// argument registers (`nargs`) and the `ctx` x registers hold (`mach::arg_loc`); and the callee
-/// is a boxed function.
+/// only), the same return types, no match-context parameter, at most `MAX_ENTRY_ARGS` arguments
+/// (in the argument registers, then the `ctx` x registers, `mach::arg_loc`); and the callee is a
+/// boxed function.
 pub fn classify_tail_direct(
     f: &SsaFunction,
     funcs: &[LowFunction],
     mctx: &[u64],
-    nargs: usize,
+    _nargs: usize,
     callee: u32,
     args: &[ValId],
 ) -> Option<Form> {
@@ -2389,7 +2390,7 @@ pub fn classify_tail_direct(
         // The selector compiles this self call as a loop back to block 0 (`Jmp 0`): no
         // template (no Lean row), so the function is uncovered.
         None
-    } else if args.len() > nargs + CTX_X_REG_COUNT {
+    } else if args.len() > MAX_ENTRY_ARGS {
         None
     } else {
         Some(Form::TailDirect)
@@ -2519,8 +2520,8 @@ pub fn uncovered_reason(
     if f.ret_types.len() != 1 || f.ret_types[0] != ValType::Term {
         return Some("non-Term or multi-value return type");
     }
-    if f.blocks[0].params.len() > nargs + CTX_X_REG_COUNT {
-        return Some("parameters beyond the argument and ctx x registers");
+    if f.blocks[0].params.len() > MAX_ENTRY_ARGS {
+        return Some("parameters beyond MAX_ENTRY_ARGS");
     }
     let mut b = 0;
     let mut bad = f.blocks.len();
