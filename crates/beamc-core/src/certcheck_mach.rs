@@ -135,6 +135,12 @@ pub struct MState {
     /// `(word, words)`: this path's branches showed the header at `word - 2` is exactly a
     /// header of arity `words - 1` (`branch_facts`).
     pub sizes: Vec<(u32, i64)>,
+    /// The heap-top register (`Abi.heap_reg`; `NONE`: none) and the fresh young-heap region of
+    /// the current epoch, `[heap0, heap0 + room)` with `heap0` the register's node when the
+    /// epoch began (a `Gc` step's `room`; `room == 0`: none known).
+    pub heap_reg: u32,
+    pub heap0: u32,
+    pub room: i64,
 }
 
 impl MState {
@@ -150,6 +156,9 @@ impl MState {
             terms: Vec::new(),
             tags: Vec::new(),
             sizes: Vec::new(),
+            heap_reg: NONE,
+            heap0: NONE,
+            room: 0,
         }
     }
 }
@@ -285,6 +294,17 @@ pub fn region_of(ar: &Arena, st: &MState, addr: u32, width: u8) -> u8 {
                 RG_NONE
             }
         }
+        _ if b == st.heap0 && st.room > 0 => {
+            // The fresh young-heap region of this epoch (`[heap0, heap0 + room)`): above the
+            // heap top when the epoch began and below the heap limit, inside the young
+            // generation, which never meets the stack or the process context
+            // (`MachEv.Separated`).
+            if k >= 0 && end <= st.room {
+                RG_HEAP
+            } else {
+                RG_NONE
+            }
+        }
         _ => {
             // A term whose primary tag this path established: a boxed object's words up to
             // its established size (the header alone without one), or a cons cell's two.
@@ -330,7 +350,9 @@ fn branch_facts(ar: &mut Arena, st: &mut MState, c: u32, taken: bool) {
         _ => return,
     };
     match ar.get(p) {
-        Node::And(w, m) => {
+        Node::And(x, y) => {
+            // Operands in either order (the arena orders commutative operands by id).
+            let (w, m) = if ar.imm_of(y).is_some() { (x, y) } else { (y, x) };
             if ar.imm_of(m) == Some(crate::abi::TAG_PRIMARY_MASK) && (k == crate::abi::TAG_PRIMARY_BOXED || k == crate::abi::TAG_PRIMARY_LIST) {
                 st.tags.push((w, k));
             }
@@ -653,6 +675,8 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
 /// Start a new epoch: drop the write list.
 pub fn new_epoch(st: &mut MState) {
     st.mem = Vec::new();
+    st.room = 0;
+    st.heap0 = NONE;
     st.epoch += 1;
     st.epoch_regs = st.regs.clone();
 }
@@ -689,7 +713,7 @@ fn loc_in(ls: &[Loc], l: &Loc) -> bool {
 /// A one-sided GC step: roots and `kept` locations keep value-layer nodes, every other
 /// register and the flags become fresh; frame slots among roots / `kept` carry over into the new
 /// epoch, every other write is dropped. `false` when a root's address cannot be resolved.
-pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc]) -> bool {
+pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], room: u32) -> bool {
     let mut ok = true;
     // Memory roots, resolved before the epoch changes.
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
@@ -724,6 +748,10 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc]) ->
     st.flags = NONE;
     new_epoch(st);
     st.mem = carry;
+    if st.heap_reg != NONE && room > 0 {
+        st.heap0 = reg_get(ar, st, st.heap_reg);
+        st.room = room as i64;
+    }
     ok
 }
 
@@ -908,8 +936,8 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                     }
                     running = false;
                 }
-                StepKind::Gc { roots, kept, .. } => {
-                    if !apply_gc(ar, st, roots, kept) {
+                StepKind::Gc { roots, kept, room, .. } => {
+                    if !apply_gc(ar, st, roots, kept, *room) {
                         ev = Ev::Bad(CM_ALIAS);
                     } else {
                         ev = Ev::Gc { step: i };
@@ -1080,7 +1108,7 @@ mod tests {
         reg_set(&mut st, 1, atom);
         reg_set(&mut st, 2, boxed);
         reg_set(&mut st, 3, atom);
-        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(1), Loc::Reg(2)], &[]));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(1), Loc::Reg(2)], &[], 0));
         // An immediate root keeps its word; a boxed-looking constant root and a non-root do not.
         assert_eq!(reg_get(&mut ar, &mut st, 1), atom);
         assert_ne!(reg_get(&mut ar, &mut st, 2), boxed);
@@ -1176,6 +1204,56 @@ mod tests {
     }
 
     #[test]
+    fn fresh_heap_room_is_apart_from_the_stack() {
+        // After a `Gc` step with room 16: `[heap0, heap0 + 16)` is fresh young heap, apart from
+        // the stack; one byte past it is not known to be.
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        st.stack_lo = 32;
+        st.heap_reg = 13;
+        assert!(apply_gc(&mut ar, &mut st, &[], &[], 16));
+        let h = reg_get(&mut ar, &mut st, 13);
+        assert_eq!(st.heap0, h);
+        let sp = ar.intern(Node::SpEntry);
+        let km8 = ar.imm((-8i64) as u64);
+        let slot = ar.intern(Node::Add(sp, km8));
+        let k8 = ar.imm(8);
+        let inside = ar.intern(Node::Add(h, k8));
+        let k16 = ar.imm(16);
+        let past = ar.intern(Node::Add(h, k16));
+        assert_eq!(region_of(&ar, &st, inside, 8), RG_HEAP);
+        assert!(disjoint_in(&ar, &st, inside, 8, slot, 8));
+        // Base `heap0` but `k + width > room`: not in the region, the read is an alias.
+        assert_eq!(region_of(&ar, &st, past, 8), RG_NONE);
+        assert!(!disjoint_in(&ar, &st, past, 8, slot, 8));
+        let x = ar.val(1);
+        st.mem.push((past, 8, x));
+        assert_eq!(mem_read(&mut ar, &st, slot, 8), NONE);
+        // No room: the heap top is not a region.
+        let mut st2 = MState::new();
+        st2.heap_reg = 13;
+        assert!(apply_gc(&mut ar, &mut st2, &[], &[], 0));
+        let h2 = reg_get(&mut ar, &mut st2, 13);
+        assert_eq!(region_of(&ar, &st2, h2, 8), RG_NONE);
+    }
+
+    #[test]
+    fn tag_facts_take_and_operands_in_either_order() {
+        let mut ar = Arena::new();
+        let mut st = MState::new();
+        let m3 = ar.imm(3);
+        let t = ar.val(2);
+        let two = ar.imm(crate::abi::TAG_PRIMARY_BOXED);
+        for and in [Node::And(t, m3), Node::And(m3, t)] {
+            let a = ar.intern(and);
+            let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), a, two));
+            st.tags = Vec::new();
+            branch_facts(&mut ar, &mut st, eq, true);
+            assert_eq!(st.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
+        }
+    }
+
+    #[test]
     fn regions_separate_stack_ctx_and_term_objects() {
         let mut ar = Arena::new();
         let sp = ar.intern(Node::SpEntry);
@@ -1268,7 +1346,7 @@ mod tests {
         reg_set(&mut st, 0, v);
         reg_set(&mut st, 1, w);
         reg_set(&mut st, 2, v);
-        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(0), Loc::Reg(1)], &[]));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(0), Loc::Reg(1)], &[], 0));
         assert_eq!(reg_get(&mut ar, &mut st, 0), v);
         assert_ne!(reg_get(&mut ar, &mut st, 1), w);
         assert_ne!(reg_get(&mut ar, &mut st, 2), v);
@@ -1646,6 +1724,11 @@ mod path_check {
     /// **The verdict**: the certificate's format and entry, every target path of every segment
     /// listed (fail-closed coverage, `tgt_cover`: the path walks check only listed paths), and
     /// every listed path checked.
+    ///
+    /// **`segs` must be produced by E2 (`mach_verify::segprod::produce`) from the Mach function
+    /// in this process**, never taken from the certificate or any other input: the checker reads
+    /// no `MachOp`, so a segment's steps (roots, exits, barrier arguments, write values, a `Gc`
+    /// step's `room`) are trusted as the code's denotation, which E2's translation lemmas prove.
     pub fn check_mach(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, abi: &Abi) -> u8 {
         let code = check_mach_listed(ar, f, segs, cert, abi);
         if code != VALID {
@@ -1914,6 +1997,7 @@ mod path_check {
         // Target start state from the contract.
         let mut st = MState::new();
         st.stack_lo = abi.stack_lo;
+        st.heap_reg = abi.heap_reg;
         st.stack_hi = abi.stack_hi;
         let mut u = 0;
         while u < f.val_types.len() {

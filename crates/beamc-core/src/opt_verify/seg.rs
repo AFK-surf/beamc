@@ -119,7 +119,11 @@ pub enum StepKind {
     /// checks every live term of the relation is held at some root location (by the node the
     /// location holds before the step), rebinds each root location to the relocated term of
     /// its old node, keeps `kept` locations, and clobbers every other location holding a term.
-    Gc { sp: u32, roots: Vec<Loc>, kept: Vec<Loc> },
+    ///
+    /// `room`: bytes the heap has free above the heap-top register right after the step
+    /// (`GcAlloc`'s and the inline heap check's guarantee `heap_top + room <= heap_limit`); 0:
+    /// none known.
+    Gc { sp: u32, roots: Vec<Loc>, kept: Vec<Loc>, room: u32 },
     /// Control inside a segment: continue at step `then_step` when node `cond` holds, else at
     /// `else_step` (indices into the same `Segment.steps`).
     Branch { cond: u32, then_step: u32, else_step: u32 },
