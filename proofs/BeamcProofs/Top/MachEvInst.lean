@@ -96,10 +96,12 @@ def callSafepoint (f : mach.PhysMachFunction) : Nat → Option Std.U32
     | _ => none
 
 /-- The tagged-root locations of the `StackMap` row of the call returning to op `k` of function
-`g` of the selected program. -/
+`g` of the selected program. A call with `NO_SAFEPOINT` (`u32::MAX`, an inlined BIF's thunk call)
+has no row, whatever the safepoint table holds (`mach.rs` `op_safepoint`, the encoder's rows). -/
 def machStackRoots (csrs : List Nat) (mach : mach.PhysMachProgram) (g k : Nat) : Option (List FLoc) := do
   let f ← mach.functions.val[g]?
   let sp ← callSafepoint f k
+  if sp.val = 2 ^ 32 - 1 then none else
   let row ← f.safepoints.val[sp.val]?
   some (row.roots.val.filterMap (flocOf csrs))
 

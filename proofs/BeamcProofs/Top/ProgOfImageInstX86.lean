@@ -611,7 +611,10 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
         List.getElem?_eq_getElem hlt
       refine ⟨_, ?_, (hperm.filterMap (flocOf Arch.x86.csrs)).symm⟩
       show machStackRoots Arch.x86.csrs st.mach g (k + 1) = _
-      simp [machStackRoots, hf, hcs, hrow]
+      have hne' : ¬ sp.val = 2 ^ 32 - 1 := fun e => hne (by
+        first | exact UScalar.eq_of_val_eq (by rw [e]; rfl) | (simp only [noSafepoint]; omega) | omega)
+      have h4 : ¬ sp.val = 4294967295 := by simpa using hne'
+      simp [machStackRoots, hf, hcs, hrow, h4]
   · intro g k e hsc he
     obtain ⟨f, op, sp, hf, hop, hsp, hne, -, -⟩ := safepointCall_op (W := W) hsc
     obtain ⟨hlt, hret⟩ := hrets g f k op sp hf hop hsp hne

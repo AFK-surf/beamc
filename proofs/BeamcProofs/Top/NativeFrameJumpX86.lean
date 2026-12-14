@@ -62,16 +62,24 @@ theorem mfIn_instX86 {st img out w addrs bootRet literals bifOfKey} (g : Nat)
       split at h
       · rename_i g' sp hk
         rw [hk]
+        by_cases hmax : sp.val = 2 ^ 32 - 1
+        · simp [hmax] at h
+        have h4 : ¬ sp.val = 4294967295 := by simpa using hmax
+        simp only [hmax, if_false] at h ⊢
         rw [List.getElem?_map] at h
         cases hr : st.mach.functions.val[g].safepoints.val[sp.val]? with
         | none => rw [hr] at h; cases h
-        | some row => rw [hr] at h; simp at h; simp [filterMap_flocOf, hr, h]
+        | some row => rw [hr] at h; simp at h; simp [filterMap_flocOf, hr, h, h4]
       · rename_i s sp hk
         rw [hk]
+        by_cases hmax : sp.val = 2 ^ 32 - 1
+        · simp [hmax] at h
+        have h4 : ¬ sp.val = 4294967295 := by simpa using hmax
+        simp only [hmax, if_false] at h ⊢
         rw [List.getElem?_map] at h
         cases hr : st.mach.functions.val[g].safepoints.val[sp.val]? with
         | none => rw [hr] at h; cases h
-        | some row => rw [hr] at h; simp at h; simp [filterMap_flocOf, hr, h]
+        | some row => rw [hr] at h; simp at h; simp [filterMap_flocOf, hr, h, h4]
       · cases h
   · intro k rs h
     change machStackRoots Arch.x86.csrs st.mach g k = some rs at h
@@ -83,6 +91,9 @@ theorem mfIn_instX86 {st img out w addrs bootRet literals bifOfKey} (g : Nat)
     | some sp =>
       rw [hsp] at h
       simp only [Option.bind_eq_bind, Option.bind_some] at h
+      by_cases hmax : sp.val = 2 ^ 32 - 1
+      · simp [hmax] at h
+      simp only [hmax, if_false] at h
       cases hr : st.mach.functions.val[g].safepoints.val[sp.val]? with
       | none => rw [hr] at h; cases h
       | some row =>

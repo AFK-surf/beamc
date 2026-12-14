@@ -20,7 +20,7 @@ from every boot state of a certified function, whose related states satisfy K2's
 * `inFrame` (`inFrame_of_run`: V2's function-level `roots_in_frame`, #1521);
 * `entryNoRow` (`entryNoRow_of_run`);
 * `noCmp` (`certified_noCmp`: E1's CERT-RT-RELOCS and no defined thunk names, #1500/#1519/#1528);
-* named premise until its rule lands: `safepointOf` (a call with stack roots has a safepoint: `machStackRoots`
+* `safepointOf` (`safepointOf_machStackRoots`) (a call with stack roots has a safepoint: `machStackRoots`
   skipping `NO_SAFEPOINT`, K2).
 -/
 
@@ -117,6 +117,37 @@ theorem inFrame_of_run {prod : Production} {raw : List (Slice Std.U8)}
       exact List.getElem?_eq_none (by omega)
     simp [machStackRoots, this] at hp
 
+/-- **A call with stack roots has a safepoint** (`machStackRoots` skips `NO_SAFEPOINT`): in an
+instance of a run, op `k` of `g` is a call whose safepoint is not `NO_SAFEPOINT` when its return
+point has stack roots. -/
+theorem safepointOf_machStackRoots {W : Type} {target : Target} {st : Stages} {img : Image}
+    {i : MachEvInst} (inst : InstanceOf target st img i) :
+    ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
+      (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k := by
+  intro g k h _
+  rw [inst.stackRoots] at h
+  unfold machStackRoots at h
+  cases hf : st.mach.functions.val[g]? with
+  | none => simp [hf] at h
+  | some f =>
+    have hop : ∀ op, f.ops.val[k]? = some op → i.prog.opAt g k = some op := by
+      intro op hk
+      show (i.prog.funcs[g]?).bind (·[k]?) = _
+      rw [inst.funcs, List.getElem?_map, hf]
+      exact hk
+    simp only [hf, Option.bind_eq_bind, Option.bind_some, callSafepoint] at h
+    cases hk : f.ops.val[k]? with
+    | none => simp [hk] at h
+    | some op =>
+      rw [hk] at h
+      cases op <;> simp at h
+      · rename_i fn sp
+        exact .inl ⟨fn, sp, hop _ hk, fun e => by simp [noSafepoint, e] at h⟩
+      · rename_i sym sp
+        exact .inr (.inr ⟨sym, sp, hop _ hk, fun e => by simp [noSafepoint, e] at h⟩)
+      · rename_i r sp
+        exact .inr (.inl ⟨r, sp, hop _ hk, fun e => by simp [noSafepoint, e] at h⟩)
+
 /-- **The second hop with K2's first-hop guard** (x86-64), in LV's `live` shape: for every
 certificate the narrow check accepts and every boot state of a certified function, the live hop
 whose related states satisfy `GuardLC` over the object's rows. -/
@@ -179,16 +210,14 @@ theorem machSimAtBoot_glc {W : Type} {prod : Production} {raw : List (Slice Std.
     (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val)
     (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
     (entryRet : i.prog.entryRet = bootRet)
-    (entryNoRow : objRows i.arch obj bootRet.toNat = none)
-    (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
-      (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k) :
+    (entryNoRow : objRows i.arch obj bootRet.toNat = none) :
     ComposeX86.MachSimAtBoot i (GuardLC i.arch i.abi i.prog (i.tbl W) (objRows i.arch obj)) st
       runtime lowered := by
   obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table
   refine machSimAtBoot_of_live wiring ?_
   intro s0 f init fc hfc process args boot safe
   exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ (certified_noCmp run inst)
-    (inFrame_of_run run inst built table) safepointOf cert chk
+    (inFrame_of_run run inst built table) (safepointOf_machStackRoots inst) cert chk
     s0 f fc process args init hfc boot safe
 
 end BeamcProofs.Top.General

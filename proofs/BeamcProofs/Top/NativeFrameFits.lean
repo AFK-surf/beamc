@@ -61,7 +61,10 @@ theorem frameFits_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {t
       by_cases hk : k = 0
       · simp [hk] at h'
       · simp only [hk, if_false] at h'
-        split at h' <;> first | exact List.mem_of_getElem? h' | (simp at h')
+        split at h' <;> first
+          | exact List.mem_of_getElem? h'
+          | (split at h' <;> first | cases h' | exact List.mem_of_getElem? h')
+          | (simp at h')
   have hfits := compileSpec_fits spec hc hin
   intro g
   by_cases hg : g < st.mach.functions.val.length
