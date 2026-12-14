@@ -3273,6 +3273,22 @@ theorem test_eval (runtime : Runtime World) (caller : Nat) (process : Process Wo
   | none => simp [h]
   | some b => cases b <;> cases boxed <;> simp [h, FullVal.ofBool]
 
+/-- The extended Boolean type tests (`isAtom` / `isNil` / `isCons` / `isTuple` / `isMap`), boxed
+for a `Term` destination (`boxResult`): `typeTestVal` of their code, in the destination's
+representation. -/
+theorem boolTest_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (boxed : Bool) (va : FullVal) :
+    ∀ (p : ExtPrim) (code : Nat), (p, code) ∈ [(ExtPrim.isAtom, 3), (.isNil, 7), (.isCons, 11),
+        (.isTuple, 12), (.isMap, 13)] →
+      (if boxed then ExtPrim.boxBool p else p).eval runtime caller process [va] =
+        match (typeTestVal code va).map (FullVal.ofBool boxed) with
+        | some w => .values [w] process []
+        | none => .malformed := by
+  intro p code mem
+  simp only [List.mem_cons, Prod.mk.injEq, List.mem_nil_iff, or_false] at mem
+  rcases mem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    cases boxed <;> cases va <;> rfl
+
 /-- The rows `instrSym` (the mirror) leaves unsupported, against `instrExt`. -/
 theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
