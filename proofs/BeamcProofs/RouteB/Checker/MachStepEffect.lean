@@ -34,7 +34,7 @@ abbrev Wr := BeamcCore.CertCheck.opt_verify.seg.Write
 
 /-- A node written by the step: not `NONE`, a machine tree, denoting `v` before the step. -/
 structure Writes (A : WArena) (E : WEnv) (R : Reads) (x : U32) (v : BitVec 64) : Prop where
-  some : x.val ≠ noneIdx
+  ne : x.val ≠ noneIdx
   tree : MachTree A x.val
   den : DenoteW A E R x.val v
 
@@ -156,6 +156,75 @@ theorem StepEffect.store {A : WArena} {E : WEnv} {R R' : Reads} {a x : U32} {wa 
     · simp only [memW, List.filterMap_cons, List.filterMap_nil, List.zip_cons_cons,
         List.zip_nil_left, List.foldl_cons, List.foldl_nil]
       rw [hmem, ha.eval pv]
+
+/-! ## Building `Writes` from the producer's node shapes (E2) -/
+
+section
+variable {A : WArena} {E : WEnv} {R : Reads}
+
+theorem Writes.inReg {x r : U32} (hx : x.val ≠ noneIdx) (hn : A[x.val]? = some (WNode.InReg r)) :
+    Writes A E R x (R.reg r.val) :=
+  ⟨hx, .mk hn rfl (by simp [flagsPlaced, kidsW]) (by simp [kidsW]) (by simp [kidsW]),
+    .inReg hn⟩
+
+theorem Writes.imm {x : U32} {c : U64} (hx : x.val ≠ noneIdx) (hn : A[x.val]? = some (WNode.Imm c)) :
+    Writes A E R x (BitVec.ofNat 64 c.val) :=
+  ⟨hx, .mk hn rfl (by simp [flagsPlaced, kidsW]) (by simp [kidsW]) (by simp [kidsW]), .imm hn⟩
+
+theorem Writes.spEntry {x : U32} (hx : x.val ≠ noneIdx) (hn : A[x.val]? = some WNode.SpEntry) :
+    Writes A E R x E.spEntry :=
+  ⟨hx, .mk hn rfl (by simp [flagsPlaced, kidsW]) (by simp [kidsW]) (by simp [kidsW]),
+    .spEntry hn⟩
+
+theorem Writes.ctx {x : U32} (hx : x.val ≠ noneIdx) (hn : A[x.val]? = some WNode.Ctx) :
+    Writes A E R x E.ctx :=
+  ⟨hx, .mk hn rfl (by simp [flagsPlaced, kidsW]) (by simp [kidsW]) (by simp [kidsW]), .ctx hn⟩
+
+/-- A child read leaf is never the flags leaf (`Writes` excludes it: no word denotes `InFlags`). -/
+theorem Writes.not_flags {x : U32} {v : BitVec 64} (h : Writes A E R x v) :
+    isFlagsLeaf A[x.val]? = false := by
+  cases hx : A[x.val]? with
+  | none => rfl
+  | some w =>
+    cases w <;> simp [isFlagsLeaf]
+    exact not_denote_flags hx h.den
+
+theorem Writes.add {x a b : U32} {wa wb : BitVec 64} (hx : x.val ≠ noneIdx)
+    (hn : A[x.val]? = some (WNode.Add a b)) (lt : a.val < x.val ∧ b.val < x.val)
+    (ha : Writes A E R a wa) (hb : Writes A E R b wb) : Writes A E R x (wa + wb) := by
+  refine ⟨hx, .mk hn rfl ?_ ?_ ?_, .add hn lt ha.den hb.den⟩
+  · simp only [flagsPlaced, kidsW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+      forall_eq]
+    exact ⟨ha.not_flags, hb.not_flags⟩
+  · simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact lt
+  · simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact ⟨ha.tree, hb.tree⟩
+
+theorem Writes.sub {x a b : U32} {wa wb : BitVec 64} (hx : x.val ≠ noneIdx)
+    (hn : A[x.val]? = some (WNode.Sub a b)) (lt : a.val < x.val ∧ b.val < x.val)
+    (ha : Writes A E R a wa) (hb : Writes A E R b wb) : Writes A E R x (wa - wb) := by
+  refine ⟨hx, .mk hn rfl ?_ ?_ ?_, .sub hn lt ha.den hb.den⟩
+  · simp only [flagsPlaced, kidsW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
+      forall_eq]
+    exact ⟨ha.not_flags, hb.not_flags⟩
+  · simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact lt
+  · simp only [kidsW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact ⟨ha.tree, hb.tree⟩
+
+/-- `in_mem(a, w)` (`w` one of the widths `#1511` admits): the `w`-byte read at `a`'s word. -/
+theorem Writes.inMem {x a : U32} {w : U8} {wa : BitVec 64} (hx : x.val ≠ noneIdx)
+    (hn : A[x.val]? = some (WNode.InMem a w)) (lt : a.val < x.val)
+    (hw : w.val = 1 ∨ w.val = 2 ∨ w.val = 4 ∨ w.val = 8) (ha : Writes A E R a wa) :
+    Writes A E R x (R.mem.readSized wa w.val) := by
+  refine ⟨hx, .mk hn (by simpa [allowedW] using hw) ?_ ?_ ?_, .inMem hn lt ha.den⟩
+  · simp only [flagsPlaced, kidsW, List.mem_cons, List.not_mem_nil, or_false, forall_eq]
+    exact ha.not_flags
+  · simpa [kidsW] using lt
+  · simpa [kidsW] using ha.tree
+
+end
 
 /-! ## The reads of a machine post-state -/
 
