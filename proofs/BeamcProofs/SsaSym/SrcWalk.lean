@@ -765,6 +765,16 @@ theorem envDenote_edge {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry :
     rw [(others w notParam).2]
     exact e3 blk' ins' w n mb mi hr back
 
+/-- A jump: one step to `target`, registers and module kept, trace erasing to `[]` (a backward
+jump charges a reduction: `evYield` at most). -/
+theorem jump_ok (runtime : Runtime World) (s : State World) (target : Nat) :
+    ∃ tr s', jump runtime s target = .next tr s' ∧ eraseRuntimeEvents tr = [] ∧
+      s'.frame.point.pc = target ∧ s'.frame.regs = s.frame.regs ∧ s'.currentModule = s.currentModule := by
+  unfold jump
+  split
+  · exact ⟨_, _, rfl, charge_erase runtime s 1, rfl, rfl, rfl⟩
+  · exact ⟨_, _, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- **Rule 8, pure segments.** -/
 theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
