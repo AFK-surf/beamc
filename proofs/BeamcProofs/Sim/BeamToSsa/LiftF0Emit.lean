@@ -27,9 +27,9 @@ scoped elab "reduce_at " h:ident : tactic => withMainContext do
 
 /-! ## The fragment -/
 
-/-- BEAM opcodes of the F0 fragment: `label` 1, `func_info` 2, `int_code_end` 3,
-`return` 19, `move` 64, `call_ext_only` 78, `line` 153. -/
-def F0Opcodes : List Nat := [1, 2, 3, 19, 64, 78, 153]
+/-- BEAM opcodes of the F0 fragment: `label` 1, `func_info` 2, `int_code_end` 3, `call_last` 5,
+`call_only` 6, `return` 19, `move` 64, `call_ext_only` 78, `line` 153. -/
+def F0Opcodes : List Nat := [1, 2, 3, 5, 6, 19, 64, 78, 153]
 
 /-- The sources an F0 `move` reads: an x register, an atom, `[]`, or a small integer. -/
 def F0Src : beam.BeamArg → Prop
@@ -40,7 +40,7 @@ def F0Src : beam.BeamArg → Prop
 /-- An operand of an F0 instruction: `u`, an atom, `[]`, an integer or an x register (no y or float
 register, no list: `compute_layout` counts only x registers). -/
 def F0Arg : beam.BeamArg → Prop
-  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ => True
+  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
   | _ => False
 
 /-- An instruction of the F0 fragment: an F0 opcode, F0 operands, a `call_ext_only` arity of at
@@ -51,7 +51,10 @@ def F0Instr (ins : beam.BeamInstr) : Prop :=
   ins.opcode.val ∈ F0Opcodes ∧ (ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a) ∧
     (ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r) ∧
     (∀ a ∈ ins.args.val, F0Arg a) ∧
-    (ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255)
+    (ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255) ∧
+    (ins.opcode = 6#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
+    (ins.opcode = 5#u16 →
+      ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255)
 
 /-! Named projections of `F0Instr` (use these rather than `.1` / `.2`: the conjunction grows when
 the narrow fragment is strengthened). -/
@@ -69,23 +72,46 @@ theorem F0Instr.args {ins : beam.BeamInstr} (h : F0Instr ins) : ∀ a ∈ ins.ar
 
 theorem F0Instr.arity {ins : beam.BeamInstr} (h : F0Instr ins) :
     ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255 :=
-  h.2.2.2.2
+  h.2.2.2.2.1
 
-/-- What the module's `call_ext_only` sites tell of the direct callees they reach: the tail call
-the lifter builds from a site's operands (`lift_named_call`, opcode 78: count `uval a₀` cast to
-`u32`, callee `mc.imports[uval a₁]`, arguments `x_args`) meets `direct`. Any input meets it for
-`fun _ _ => True`. -/
+/-- `call_only Arity Label`: a local tail call of at most 255 arguments. -/
+theorem F0Instr.callOnly {ins : beam.BeamInstr} (h : F0Instr ins) :
+    ins.opcode = 6#u16 → ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255 :=
+  h.2.2.2.2.2.1
+
+/-- `call_last Arity Label 0`: a local tail call of at most 255 arguments that frees no stack (the
+narrow build allocates none). -/
+theorem F0Instr.callLast {ins : beam.BeamInstr} (h : F0Instr ins) :
+    ins.opcode = 5#u16 →
+      ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255 :=
+  h.2.2.2.2.2.2
+
+/-- What the module's direct tail calls tell of the callees they reach: the tail call the lifter
+builds from a site's operands meets `direct`.
+* `call_ext_only` (78, `lift_named_call`): count `uval a₀` cast to `u32`, callee
+  `mc.imports[uval a₁]`, arguments `x_args`;
+* `call_last` / `call_only` (5 / 6): count `uval a₀` cast to `u32`, callee the function the label
+  `label_of a₁` enters (`local_callee`), arguments `x_args`.
+
+Any input meets it for `fun _ _ => True`. -/
 def CallsDirect (direct : ssa.FuncId → Nat → Prop) (input : LiftInput) : Prop :=
-  ∀ ins ∈ input.m.code.val, ins.opcode = 78#u16 →
+  (∀ ins ∈ input.m.code.val, ins.opcode = 78#u16 →
     ∀ (a0 a1 : beam.BeamArg) (n k : U64) (c : ssa.FuncId) (st : FnLift) (idx : Usize)
       (args : alloc.vec.Vec ssa.ValId),
       ins.args.val[0]? = some a0 → ssa.lift.uval a0 = ok n →
       ins.args.val[1]? = some a1 → ssa.lift.uval a1 = ok k →
       input.mc.imports.val[(UScalar.cast .Usize k).val]? = some (.Direct c) →
-      FnLift.x_args st input (UScalar.cast .U32 n) idx = ok (.Ok args) → direct c args.val.length
+      FnLift.x_args st input (UScalar.cast .U32 n) idx = ok (.Ok args) → direct c args.val.length) ∧
+  (∀ ins ∈ input.m.code.val, (ins.opcode = 5#u16 ∨ ins.opcode = 6#u16) →
+    ∀ (a0 a1 : beam.BeamArg) (n : U64) (l : U32) (c : ssa.FuncId) (st : FnLift) (idx : Usize)
+      (args : alloc.vec.Vec ssa.ValId),
+      ins.args.val[0]? = some a0 → ssa.lift.uval a0 = ok n →
+      ins.args.val[1]? = some a1 → ssa.lift.label_of a1 = ok l →
+      FnLift.local_callee st input l idx = ok (.Ok c) →
+      FnLift.x_args st input (UScalar.cast .U32 n) idx = ok (.Ok args) → direct c args.val.length)
 
 theorem callsDirect_true (input : LiftInput) : CallsDirect (fun _ _ => True) input :=
-  by unfold CallsDirect; intros; trivial
+  ⟨by intros; trivial, by intros; trivial⟩
 
 /-! ## The emitter state -/
 
@@ -445,18 +471,85 @@ theorem lift_named_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact (Steps.refl good).lifted
 
+/-- A local tail call (`call_last` 5 / `call_only` 6) closes the open row with a direct tail call to
+the function its label enters, which meets `direct`. -/
+theorem lift_local_tail_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
+    {op : U16} (local : op = 5#u16 ∨ op = 6#u16) (idx : Usize) (good : Good direct avoid rows s)
+    (calls : ∀ (a0 a1 : beam.BeamArg) (n : U64) (l : U32) (c : ssa.FuncId) (st : FnLift) (j : Usize)
+      (args : alloc.vec.Vec ssa.ValId),
+      a.val[0]? = some a0 → ssa.lift.uval a0 = ok n → a.val[1]? = some a1 → ssa.lift.label_of a1 = ok l →
+      FnLift.local_callee st input l j = ok (.Ok c) →
+      FnLift.x_args st input (UScalar.cast .U32 n) j = ok (.Ok args) → direct c args.val.length) :
+    Post (FnLift.lift_named_call s input a op idx) (fun out => Lifted direct avoid rows s out.2) := by
+  rintro ⟨res, after⟩ run
+  unfold FnLift.lift_named_call at run
+  rcases local with rfl | rfl <;> reduce_at run <;>
+  · obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨n, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨n32, n32Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨a1, a1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨l, lRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨r, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r with
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact (Steps.refl good).lifted
+    | Ok c =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at run
+      obtain ⟨r1, xRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨cf1, cf1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r1 with
+      | Err _ =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+        obtain rfl := Result.ok_injective cf1Run
+        reduce_at run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact (Steps.refl good).lifted
+      | Ok args =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch] at cf1Run
+        obtain rfl := Result.ok_injective cf1Run
+        reduce_at run
+        simp only [lift, bind_ok] at run
+        obtain ⟨⟨s2, o⟩, finRun, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        unfold ssa.lift.finish_tail_call at finRun
+        obtain ⟨term, termRun, finRun⟩ := (bind_eq_ok _ _ _).mp finRun
+        obtain rfl := Result.ok_injective termRun
+        have at0 : a.val[0]? = some a0 := by
+          obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ a0Run
+          rw [e]; simp
+        have at1 : a.val[1]? = some a1 := by
+          obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ a1Run
+          rw [e]; simp
+        obtain rfl : UScalar.cast .U32 n = n32 := Result.ok_injective n32Run
+        have allowed : ∀ cur, s.cur = some cur → F0TermOk direct avoid cur.val (.TailCallDirect c args) :=
+          fun _ _ => calls a0 a1 n l c s idx args at0 nRun at1 lRun cRun xRun
+        obtain ⟨goodOut, closed⟩ := close_steps good _ allowed finRun
+        exact ⟨goodOut, ⟨rfl, rfl, rfl, rfl, rfl⟩, .inl closed⟩
+
 theorem opcode_cases {ins : beam.BeamInstr} (member : ins.opcode.val ∈ F0Opcodes) :
-    ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 19#u16 ∨
+    ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 5#u16 ∨
+      ins.opcode = 6#u16 ∨ ins.opcode = 19#u16 ∨
       ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 := by
   simp only [F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h
   · exact .inl (UScalar.eq_of_val_eq (by simp [h]))
   · exact .inr (.inl (UScalar.eq_of_val_eq (by simp [h])))
   · exact .inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))
   · exact .inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))
   · exact .inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h])))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h])))))))))
 
 /-- One F0 instruction keeps the rows good and the frame. Only `func_info`
 raises, and only where the caller allows it. -/
@@ -472,8 +565,8 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
   obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
   have atIdx : input.m.code.val[idx.val]? = some ins := by
     rw [insEq]; exact List.getElem?_eq_getElem inside
-  obtain ⟨member, moveSrc, -, -, -⟩ := code ins (insEq ▸ List.getElem_mem inside)
-  rcases opcode_cases member with h | h | h | h | h | h | h
+  obtain ⟨member, moveSrc, -, -, -, -, -⟩ := code ins (insEq ▸ List.getElem_mem inside)
+  rcases opcode_cases member with h | h | h | h | h | h | h | h | h
   · -- label
     rw [h] at run
     reduce_at run
@@ -513,6 +606,26 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
     obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact (Steps.refl good).lifted
+  · -- call_last
+    rw [h] at run
+    reduce_at run
+    obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have insMem : ins ∈ input.m.code.val := insEq ▸ List.getElem_mem inside
+    have step := lift_local_tail_f0 s input _ (.inl rfl) idx good
+      (fun a0 a1 n l c st j args at0 n0 at1 l1 callee xs => calls.2 ins insMem (.inl h) a0 a1 n l c st j args
+        (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
+        (by simpa only [BeamcProofs.Ssa.deref_val] using at1) l1 callee xs) _ callRun
+    forward_state <;> exact step
+  · -- call_only
+    rw [h] at run
+    reduce_at run
+    obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have insMem : ins ∈ input.m.code.val := insEq ▸ List.getElem_mem inside
+    have step := lift_local_tail_f0 s input _ (.inr rfl) idx good
+      (fun a0 a1 n l c st j args at0 n0 at1 l1 callee xs => calls.2 ins insMem (.inr h) a0 a1 n l c st j args
+        (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
+        (by simpa only [BeamcProofs.Ssa.deref_val] using at1) l1 callee xs) _ callRun
+    forward_state <;> exact step
   · -- return
     rw [h] at run
     reduce_at run
@@ -569,7 +682,7 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
     obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
     have insMem : ins ∈ input.m.code.val := insEq ▸ List.getElem_mem inside
     have step := lift_named_call_f0 s input _ idx good
-      (fun a0 a1 n k c st j args at0 n0 at1 k1 imp xs => calls ins insMem h a0 a1 n k c st j args
+      (fun a0 a1 n k c st j args at0 n0 at1 k1 imp xs => calls.1 ins insMem h a0 a1 n k c st j args
         (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
         (by simpa only [BeamcProofs.Ssa.deref_val] using at1) k1 imp xs) _ callRun
     forward_state <;> exact step
