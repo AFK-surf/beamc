@@ -66,7 +66,7 @@ private theorem charged (runtime : Runtime Unit) {pc : Nat}
   have debited : ((cpu pc 1).alu .Sub 14 1).adv 4 = cpu (pc + 4) 0 := by
     simp [cpu, X86St.alu, X86St.write, X86St.adv, x86AluFlags, aluVal, Function.update_idem]
   have taken : x86CondHolds (cpu (pc + 4) 0).flags 14 = some true := by change x86CondHolds (x86SubFlags 1 1) 14 = some true; decide
-  refine ⟨debit, branch, 0x83, [1], 1, 0, 0, 0, by decide, rfl, atDebit, ?_, atBranch, ?_, ?_, ?_⟩
+  refine Or.inl ⟨debit, branch, 0x83, [1], 1, 0, 0, 0, by decide, rfl, atDebit, ?_, atBranch, ?_, ?_, ?_⟩
   · with_unfolding_all rfl
   · with_unfolding_all rfl
   · change x86CondHolds (((cpu pc 1).alu .Sub 14 1).adv 4).flags 14 = some true

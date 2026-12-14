@@ -194,7 +194,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   obtain ⟨cr, w₁, holds, hworld⟩ :=
     osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
-        (fun mm => ((unpack (arch.arg mm 1)).map (fun t => t.2.2)).getD 0)
+        (fun _ => 0)
         (.applyMfa unpack exportOf)) sc tr sr from sat)
   -- The request the resolver runs.
   have arg1 : arch.arg sc.m 1 = packed := by
@@ -279,7 +279,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
     · rw [bv_ofNat_toNat] at h
       exfalso
       obtain ⟨-, frame, -⟩ := ua
-      refine not_root envC ok.roots top ?_ hi h
+      refine not_root envC ok.roots top ?_ hi (machRoots_sub h)
       show (m1.regs arch.spReg).toNat + _ ≤ _
       rw [keep1 _ spP]
       rcases frame with h' | h'

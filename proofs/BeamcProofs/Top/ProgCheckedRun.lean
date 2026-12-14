@@ -1,7 +1,7 @@
 /-
 # `ProgChecked` for a certified run, from `CompileSpec` alone (owner P1)
 
-The single entry K2's `X86Owed.ahead` / V2's `guardAhead_of_progChecked` read. Its premises are:
+The single entry K2's `nativeMachEv_x86`'s `ahead` input / V2's `guardAhead_of_progChecked` read. Its premises are:
 
 * `compiled`, `cert`: the certified run (`CompileSpec` in a certified build mode). The strict
   linear check (`strictChecked`) and the lowered program's recheck (`rechecked`) are its

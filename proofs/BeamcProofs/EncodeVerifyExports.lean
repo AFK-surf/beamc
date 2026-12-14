@@ -122,6 +122,13 @@ def RowOk {α : Type} (t : List Std.U8) (j : Nat) (e : Std.U32 × Std.U32 × Std
     rdLe32 t (8 + 24 * j + 8) = some e.2.2.1.val ∧
     ∃ xe, rdLe32 t (8 + 24 * j + 20) = some xe ∧ xe ≠ 0
 
+/-- The x-entry the export table holds for row `j` of export `e`: the word at `+20` is the
+x-entry of `e`'s function in the compiled program (`out.funcs[fid].xentry`, `export_row_ok`). -/
+def RowXe (out : encode.CompiledProgram) (t : List Std.U8) (j : Nat)
+    (e : Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId) : Prop :=
+  ∃ hg : UScalar.val (e.2.2.2 : Std.U32) < out.funcs.val.length,
+    rdLe32 t (8 + 24 * j + 20) = some (out.funcs.val[UScalar.val (e.2.2.2 : Std.U32)]'hg).xentry.val
+
 private theorem eq_some_true {a b : Option Std.U32} {r : Bool}
     (h : BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq
       core.cmp.PartialEqU32 a b = ok r)
@@ -132,19 +139,27 @@ private theorem eq_some_true {a b : Option Std.U32} {r : Bool}
       core.cmp.PartialEqU32, read_discriminant] <;>
     first | decide | (revert h; decide) | skip
 
+private theorem getElem_idx_congr {β : Type} (l : List β) {i j : Nat} (h : i = j)
+    (hi : i < l.length) (hj : j < l.length) : l[i]'hi = l[j]'hj := by
+  subst h; rfl
+
 /-- `export_row_ok` accepting row `k` for export `idx`: the export exists and row `k` names it,
-with a non-zero x-entry. -/
-theorem export_row_ok_true (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+with a non-zero x-entry whose word is the x-entry of the export's function (`RowXe`). -/
+theorem export_row_ok_true_x (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
     (t : Slice Std.U8) (cabi : Slice Std.U32) (k idx : Std.Usize)
     (h : encode.verify.meta.export_row_ok prog out t cabi k idx = ok true) :
-    ∃ hi : idx.val < prog.exports.val.length, RowOk t.val k.val prog.exports.val[idx.val] := by
+    ∃ hi : idx.val < prog.exports.val.length, RowOk t.val k.val prog.exports.val[idx.val] ∧
+      RowXe out t.val k.val prog.exports.val[idx.val] := by
   unfold encode.verify.meta.export_row_ok at h
   obtain ⟨⟨m, f, ar, fid⟩, he, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨hil, hev⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok he
   refine ⟨hil, ?_⟩
   rw [← hev]
   try dsimp only at h
-  obtain ⟨g, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨g, hg, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hgv : g.val = UScalar.val (fid : Std.U32) := by
+    rw [← (Result.ok_injective (show lift (UScalar.cast .Usize fid) = ok g from hg))]
+    exact BeamcProofs.Lift.AtomTable.cast_u32_usize fid
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨row, hrow, h⟩ := (bind_eq_ok _ _ _).mp h
   have hiv := mul_val hi
@@ -175,7 +190,8 @@ theorem export_row_ok_true (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : e
   rename_i hb2t
   obtain ⟨i6, -, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨o3, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  obtain ⟨cf, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cf, hcf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨hcfl, hcfv⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok hcf
   obtain ⟨b3, -, h⟩ := (bind_eq_ok _ _ _).mp h
   split at h
   swap; · cases Result.ok_injective h
@@ -205,7 +221,8 @@ theorem export_row_ok_true (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : e
   have r1 := rd32_some ho1
   have r2 := rd32_some ho2
   have r5 := rd32_some ho5
-  refine ⟨?_, ?_, ?_, cf.xentry.val, ?_, ?_⟩
+  have hfl : UScalar.val (fid : Std.U32) < out.funcs.val.length := by rw [← hgv]; exact hcfl
+  refine ⟨⟨?_, ?_, ?_, cf.xentry.val, ?_, ?_⟩, ⟨hfl, ?_⟩⟩
   · rw [← r0, hrowv, hiv]
   · rw [← r1, v4, hrowv, hiv]
   · rw [← r2, v5, hrowv, hiv]
@@ -213,6 +230,17 @@ theorem export_row_ok_true (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : e
   · intro h0
     have : cf.xentry = 0#u32 := by scalar_tac
     simp [this] at hx
+  · show rdLe32 t.val (8 + 24 * k.val + 20) = some (out.funcs.val[UScalar.val (fid : Std.U32)]'hfl).xentry.val
+    rw [getElem_idx_congr out.funcs.val hgv.symm hfl hcfl, ← hcfv, ← r5, v9, hrowv, hiv]
+
+/-- `export_row_ok` accepting row `k` for export `idx`: the export exists and row `k` names it,
+with a non-zero x-entry. -/
+theorem export_row_ok_true (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (t : Slice Std.U8) (cabi : Slice Std.U32) (k idx : Std.Usize)
+    (h : encode.verify.meta.export_row_ok prog out t cabi k idx = ok true) :
+    ∃ hi : idx.val < prog.exports.val.length, RowOk t.val k.val prog.exports.val[idx.val] :=
+  let ⟨hi, hr, _⟩ := export_row_ok_true_x prog out t cabi k idx h
+  ⟨hi, hr⟩
 
 /-- The `ne` on `Option<u32>` returning `false`: the two are equal. -/
 private theorem ne_opt_false {a b : Option Std.U32} {r : Bool}
@@ -232,9 +260,18 @@ def RowOf {α : Type} (t : List Std.U8) (v : List (Std.U32 × Std.U32 × Std.U32
     Prop :=
   ∃ e, v[x]? = some e ∧ RowOk t j e
 
+/-- `RowOf` with the row's x-entry word (`RowXe`). -/
+def RowOfX (out : encode.CompiledProgram) (t : List Std.U8)
+    (v : List (Std.U32 × Std.U32 × Std.U32 × BeamcCore.Opt.ssa.FuncId)) (j x : Nat) : Prop :=
+  ∃ e, v[x]? = some e ∧ RowOk t j e ∧ RowXe out t j e
+
+theorem RowOfX.rowOf {out t v j x} (h : RowOfX out t v j x) : RowOf t v j x :=
+  let ⟨e, he, hr, _⟩ := h
+  ⟨e, he, hr⟩
+
 /-- The row loop of `export_rows`: from `(true, all false, 0)`, ending `true` means every row is
-some export (`RowOf`) and every export it marked has a row. -/
-theorem export_rows_loop2_ok (P : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+some export (`RowOfX`) and every export it marked has a row. -/
+theorem export_rows_loop2_ok_x (P : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
     (t : Slice Std.U8) (cabi : Slice Std.U32) (n : Std.Usize)
     (by_arity by_mf : alloc.vec.Vec Std.U32) (seen : alloc.vec.Vec Bool)
     (hseen : ∀ x, x < n.val → seen.val[x]? = some false) (hsl : seen.val.length = n.val)
@@ -242,16 +279,16 @@ theorem export_rows_loop2_ok (P : BeamcCore.Mach.mach.PhysMachProgram) (out : en
     (h : encode.verify.meta.export_rows_loop2 P.atom_table P.functions P.exports P.literals P.on_load
       P.records out t cabi n by_arity by_mf true seen 0#usize = ok (okf, seenf)) :
     seenf.val.length = n.val ∧
-    (okf = true → (∀ j < n.val, ∃ x, RowOf t.val P.exports.val j x) ∧
-      (∀ x < n.val, seenf.val[x]? = some true → ∃ j < n.val, RowOf t.val P.exports.val j x)) := by
+    (okf = true → (∀ j < n.val, ∃ x, RowOfX out t.val P.exports.val j x) ∧
+      (∀ x < n.val, seenf.val[x]? = some true → ∃ j < n.val, RowOfX out t.val P.exports.val j x)) := by
   unfold encode.verify.meta.export_rows_loop2 at h
   refine loop_ind _ (fun (z : Bool × alloc.vec.Vec Bool × Std.Usize) => n.val + 1 - z.2.2.val)
     (fun z => z.2.1.val.length = n.val ∧ z.2.2.val ≤ n.val ∧
-      (z.1 = true → (∀ j < z.2.2.val, ∃ x, RowOf t.val P.exports.val j x) ∧
-        (∀ x < n.val, z.2.1.val[x]? = some true → ∃ j < z.2.2.val, RowOf t.val P.exports.val j x)))
+      (z.1 = true → (∀ j < z.2.2.val, ∃ x, RowOfX out t.val P.exports.val j x) ∧
+        (∀ x < n.val, z.2.1.val[x]? = some true → ∃ j < z.2.2.val, RowOfX out t.val P.exports.val j x)))
     (fun (y : Bool × alloc.vec.Vec Bool) => y.2.val.length = n.val ∧
-      (y.1 = true → (∀ j < n.val, ∃ x, RowOf t.val P.exports.val j x) ∧
-        (∀ x < n.val, y.2.val[x]? = some true → ∃ j < n.val, RowOf t.val P.exports.val j x)))
+      (y.1 = true → (∀ j < n.val, ∃ x, RowOfX out t.val P.exports.val j x) ∧
+        (∀ x < n.val, y.2.val[x]? = some true → ∃ j < n.val, RowOfX out t.val P.exports.val j x)))
     ?_ (true, seen, 0#usize) (okf, seenf) ?_ h
   · rintro ⟨ok1, sn, k⟩ ⟨hlen, hle, hinv⟩
     dsimp only at hlen hle hinv
@@ -322,9 +359,9 @@ theorem export_rows_loop2_ok (P : BeamcCore.Mach.mach.PhysMachProgram) (out : en
         obtain ⟨ho2, hbt⟩ := hok
         subst hbt
         obtain ⟨h1, h2⟩ := hinv (hok2' ho2)
-        obtain ⟨hix, hrow⟩ := export_row_ok_true _ out t cabi k idx hb
-        have hrowof : RowOf t.val P.exports.val k.val idx.val :=
-          ⟨_, List.getElem?_eq_getElem hix, hrow⟩
+        obtain ⟨hix, hrow, hxe⟩ := export_row_ok_true_x _ out t cabi k idx hb
+        have hrowof : RowOfX out t.val P.exports.val k.val idx.val :=
+          ⟨_, List.getElem?_eq_getElem hix, hrow, hxe⟩
         refine ⟨fun j hj => ?_, fun x hxn hs => ?_⟩
         · rcases Nat.lt_succ_iff_lt_or_eq.mp (show j < k.val + 1 by omega) with hj' | hj'
           · exact h1 j hj'
@@ -340,6 +377,24 @@ theorem export_rows_loop2_ok (P : BeamcCore.Mach.mach.PhysMachProgram) (out : en
   · refine ⟨hsl, by simp, fun _ => ⟨fun j hj => by simp at hj, fun x hx hs => ?_⟩⟩
     rw [hseen x hx] at hs
     cases hs
+
+/-- The row loop of `export_rows`: from `(true, all false, 0)`, ending `true` means every row is
+some export (`RowOf`) and every export it marked has a row. -/
+theorem export_rows_loop2_ok (P : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (t : Slice Std.U8) (cabi : Slice Std.U32) (n : Std.Usize)
+    (by_arity by_mf : alloc.vec.Vec Std.U32) (seen : alloc.vec.Vec Bool)
+    (hseen : ∀ x, x < n.val → seen.val[x]? = some false) (hsl : seen.val.length = n.val)
+    (okf : Bool) (seenf : alloc.vec.Vec Bool)
+    (h : encode.verify.meta.export_rows_loop2 P.atom_table P.functions P.exports P.literals P.on_load
+      P.records out t cabi n by_arity by_mf true seen 0#usize = ok (okf, seenf)) :
+    seenf.val.length = n.val ∧
+    (okf = true → (∀ j < n.val, ∃ x, RowOf t.val P.exports.val j x) ∧
+      (∀ x < n.val, seenf.val[x]? = some true → ∃ j < n.val, RowOf t.val P.exports.val j x)) := by
+  obtain ⟨hl, hr⟩ := export_rows_loop2_ok_x P out t cabi n by_arity by_mf seen hseen hsl okf seenf h
+  refine ⟨hl, fun hok => ?_⟩
+  obtain ⟨h1, h2⟩ := hr hok
+  exact ⟨fun j hj => let ⟨x, hx⟩ := h1 j hj; ⟨x, hx.rowOf⟩,
+    fun x hx hs => let ⟨j, hj, hr⟩ := h2 x hx hs; ⟨j, hj, hr.rowOf⟩⟩
 
 /-- The `seen` pass of `export_rows`: ending `true` means it started `true` and every flag is
 set. -/
@@ -394,13 +449,13 @@ theorem export_rows_loop3_ok (n : Std.Usize) (seen : alloc.vec.Vec Bool) (ok1 ok
   · exact ⟨by simp, fun h => ⟨h, fun x hx => by simp at hx⟩⟩
 
 /-- **`export_rows` accepting**: the table's count is `|prog.exports|`, every row is some export
-of `prog` with a non-zero x-entry, and every export of `prog` is some row. -/
-theorem export_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+of `prog` with a non-zero x-entry, whose word at `+20` is its function's `out.funcs[fid].xentry` (`RowOfX`), and every export of `prog` is some row. -/
+theorem export_rows_ok_xentry (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
     (t : Slice Std.U8) (cabi : Slice Std.U32)
     (h : encode.verify.meta.export_rows prog out t cabi = ok (.Ok ())) :
     rdLe32 t.val 0 = some prog.exports.val.length ∧
-    (∀ j < prog.exports.val.length, ∃ x, RowOf t.val prog.exports.val j x) ∧
-    (∀ x < prog.exports.val.length, ∃ j < prog.exports.val.length, RowOf t.val prog.exports.val j x) := by
+    (∀ j < prog.exports.val.length, ∃ x, RowOfX out t.val prog.exports.val j x) ∧
+    (∀ x < prog.exports.val.length, ∃ j < prog.exports.val.length, RowOfX out t.val prog.exports.val j x) := by
   unfold encode.verify.meta.export_rows at h
   have hn : (alloc.vec.Vec.len prog.exports).val = prog.exports.val.length := by
     simp [alloc.vec.Vec.len]
@@ -458,13 +513,25 @@ theorem export_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encod
     cases Result.ok_injective h
   rename_i hok2
   obtain ⟨hok1, hall⟩ := export_rows_loop3_ok _ _ _ _ hl3 hok2
-  obtain ⟨hsl1, hrows⟩ := export_rows_loop2_ok prog out t cabi (alloc.vec.Vec.len prog.exports)
+  obtain ⟨hsl1, hrows⟩ := export_rows_loop2_ok_x prog out t cabi (alloc.vec.Vec.len prog.exports)
     by_arity by_mf seen
     (fun x hx => by rw [hsv]; simp [List.resize, List.getElem?_replicate]; omega)
     (by rw [hsv]; simp [List.resize]) ok1 seen1 hl2
   obtain ⟨hr1, hr2⟩ := hrows hok1
   rw [hn] at hr1 hr2 hsl1 hall
   refine ⟨hcount, hr1, fun x hx => hr2 x hx (hall x hx (by omega))⟩
+
+/-- **`export_rows` accepting**: the table's count is `|prog.exports|`, every row is some export
+of `prog` with a non-zero x-entry, and every export of `prog` is some row. -/
+theorem export_rows_ok (prog : BeamcCore.Mach.mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (t : Slice Std.U8) (cabi : Slice Std.U32)
+    (h : encode.verify.meta.export_rows prog out t cabi = ok (.Ok ())) :
+    rdLe32 t.val 0 = some prog.exports.val.length ∧
+    (∀ j < prog.exports.val.length, ∃ x, RowOf t.val prog.exports.val j x) ∧
+    (∀ x < prog.exports.val.length, ∃ j < prog.exports.val.length, RowOf t.val prog.exports.val j x) := by
+  obtain ⟨hc, h1, h2⟩ := export_rows_ok_xentry prog out t cabi h
+  exact ⟨hc, fun j hj => let ⟨x, hx⟩ := h1 j hj; ⟨x, hx.rowOf⟩,
+    fun x hx => let ⟨j, hj, hr⟩ := h2 x hx; ⟨j, hj, hr.rowOf⟩⟩
 
 /-! ## The image's export rows (`exportRows`, as `Image.ofProgram` reads them) -/
 

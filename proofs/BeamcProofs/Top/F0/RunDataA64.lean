@@ -145,7 +145,8 @@ everything but the reduction sites read back, which are the compiler's;
 `F0.EncodedRows.f0_obj_driverAgrees_a64`). -/
 def objF0A64 : Image :=
   { Image.ofCompiled CompiledData.tablesObjF0A64 with
-    redsSites := (Image.ofCompiled CompiledData.tablesF0A64).redsSites }
+    redsSites := (Image.ofCompiled CompiledData.tablesF0A64).redsSites
+    funcs := (Image.ofCompiled CompiledData.tablesF0A64).funcs }
 
 /-- The AArch64 run shares every stage before selection with the x86-64 one. -/
 theorem stF0A64_low : stF0A64.low = stF0.low := rfl

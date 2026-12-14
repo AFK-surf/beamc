@@ -120,6 +120,9 @@ struct ObjTables {
     exports: Option<Vec<(u32, u32, u32, u32)>>,
     /// The `.rela.text` rows: offset, symbol name, ELF type read back as a `RelocKind`, addend.
     relocs: Vec<encode::Relocation>,
+    /// The text offset of the global `beamc_xret` definition, read from the symbol table (its
+    /// section's bytes checked to be `.text`).
+    xret: u32,
     /// The atom names of `beamc_atom_table`, as the runtime reads them.
     atoms: Vec<String>,
 }
@@ -267,7 +270,10 @@ fn read_object(obj: &[u8], target: Target) -> ObjTables {
     let exports = export_rows(t);
     let at = found(beamc_core::abi::SYM_ATOM_TABLE);
     let atoms = atom_names(&at.section[at.offset..]);
-    ObjTables { text, rows, exports, relocs, atoms }
+    let xr = found(beamc_core::abi::SYM_XRET);
+    assert_eq!(xr.section, text, "{target:?}: beamc_xret is defined in .text");
+    let xret = u32::try_from(xr.offset).expect("xret offset");
+    ObjTables { text, rows, exports, relocs, xret, atoms }
 }
 
 fn lean(raw: &[u8]) -> String {
@@ -310,7 +316,19 @@ fn lean(raw: &[u8]) -> String {
         writeln!(s, "  redsSites := some [{}]", sites.join(", ")).unwrap();
         writeln!(s, "  exports := some [{}]", exps.join(", ")).unwrap();
         writeln!(s, "  atoms := some [{}]", atoms.join(", ")).unwrap();
-        writeln!(s, "  relocs := {}\n", relocs(&out.relocs)).unwrap();
+        writeln!(s, "  relocs := {}", relocs(&out.relocs)).unwrap();
+        // The function table (`CompiledTables.ofProgram`: `(xentry, mod_atom, arity)` per
+        // `CompiledProgram.funcs` row) and the `beamc_xret` symbol's text offset.
+        let funcs: Vec<String> =
+            out.funcs.iter().map(|f| format!("({}, {}, {})", f.xentry, f.mod_atom, f.arity)).collect();
+        let xret = out
+            .symbols
+            .iter()
+            .find(|y| y.name == beamc_core::abi::SYM_XRET && y.section == encode::SymSection::Text)
+            .expect("beamc_xret")
+            .offset;
+        writeln!(s, "  funcs := [{}]", funcs.join(", ")).unwrap();
+        writeln!(s, "  xret := some {xret}\n").unwrap();
         // The object the driver writes for the same image, read back from its bytes.
         let obj = beamc_driver::write_object(&out).expect("write_object");
         let back = read_object(&obj, target);
@@ -322,6 +340,8 @@ fn lean(raw: &[u8]) -> String {
         // The object's atoms, as the runtime reads them from its atom table, are the image's, name
         // for name.
         assert_eq!(back.atoms, out.atom_table, "{target:?}: the object's atoms are the image's");
+        // The object's `beamc_xret` is the image's.
+        assert_eq!(back.xret, xret, "{target:?}: the object's beamc_xret is the image's");
         let oatoms: Vec<String> = back.atoms.iter().map(|a| lean_string(a)).collect();
         let otext: Vec<String> = back.text.iter().map(|b| format!("{b}#u8")).collect();
         let orows: Vec<String> = back.rows.iter().map(row).collect();
@@ -336,14 +356,16 @@ fn lean(raw: &[u8]) -> String {
             .unwrap();
         writeln!(s, "(the whole `.text` section, decoded stack-map rows, export rows decoded from the packed").unwrap();
         writeln!(s, "export table, the atoms as the runtime reads them). `none`: not read back. The reduction sites").unwrap();
-        writeln!(s, "are not object data (the validated layout's, a model annotation). -/").unwrap();
+        writeln!(s, "are not object data (the validated layout's, a model annotation), nor is the function table").unwrap();
+        writeln!(s, "(`Image.funcs`, the image's: `RunData.objF0`); `xret` is the `beamc_xret` symbol's offset. -/").unwrap();
         writeln!(s, "def tablesObj{suffix} : CompiledTables where").unwrap();
         writeln!(s, "  text := [{}]", otext.join(", ")).unwrap();
         writeln!(s, "  stackMaps := [\n    {}]", orows.join(",\n    ")).unwrap();
         writeln!(s, "  redsSites := none").unwrap();
         writeln!(s, "  exports := {oexps}").unwrap();
         writeln!(s, "  atoms := some [{}]", oatoms.join(", ")).unwrap();
-        writeln!(s, "  relocs := {}\n", relocs(&back.relocs)).unwrap();
+        writeln!(s, "  relocs := {}", relocs(&back.relocs)).unwrap();
+        writeln!(s, "  xret := some {}\n", back.xret).unwrap();
         let rets: Vec<String> = returns
             .iter()
             .map(|r| format!("[{}]", r.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ")))
