@@ -304,7 +304,7 @@ pub fn mach_tree_ok(ar: &Arena, n: u32) -> bool {
                 // Widths 1, 2, 4, 8 only: `Memory.readSized` reads any other width as 8 bytes,
                 // while `disjoint` would use the declared one.
                 Some(crate::certcheck_mach::Leaf::Mem(_, w)) => {
-                    ok = w == 1 || w == 2 || w == 4 || w == 8;
+                    ok = mem_width_ok(w);
                     (a, NONE)
                 }
                 Some(crate::certcheck_mach::Leaf::Flags) => {
@@ -440,6 +440,12 @@ fn flags_write_ok(ar: &Arena, wr: &Write) -> bool {
         Node::Add(_, _) => true,
         _ => n == crate::certcheck_mach::in_flags(),
     }
+}
+
+/// An `in_mem` read width the machine has: 1, 2, 4 or 8 bytes (loop-free, so the extraction
+/// types it as a `Bool`).
+fn mem_width_ok(w: u8) -> bool {
+    w == 1 || w == 2 || w == 4 || w == 8
 }
 
 /// Is `t` a step index after `i` within `n` steps?

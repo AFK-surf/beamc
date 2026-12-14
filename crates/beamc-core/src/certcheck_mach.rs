@@ -1203,6 +1203,41 @@ mod tests {
         assert!(!check_segment(&ar, &s2));
     }
 
+    /// A flags write's value is `NONE` (a fresh unknown, made by `apply_writes`) or a flag shape
+    /// (`Sub` / `Add` / the flags leaf), never an existing `Fresh` node: `subst` returns a
+    /// `Fresh` as it is, whose meaning is fixed already, so the flags invariant would not hold.
+    #[test]
+    fn flags_writes_are_none_or_a_flag_shape() {
+        use crate::opt_verify::seg::{check_segment, SymStep, Write};
+        let seg = |val: u32| Segment {
+            steps: alloc::vec![
+                SymStep { kind: StepKind::Float, writes: alloc::vec![Write { loc: Loc::Flags, val }], fails: NONE, exit: NONE, next: 1 },
+                SymStep { kind: StepKind::End, writes: Vec::new(), fails: NONE, exit: NONE, next: NONE },
+            ],
+            ends: alloc::vec![(1, SegEnd::Unreachable)],
+        };
+        let mut ar = Arena::new();
+        let r0 = ar.intern(in_reg(0));
+        let r1 = ar.intern(in_reg(1));
+        assert!(check_segment(&ar, &seg(NONE)));
+        let d = ar.intern(Node::Sub(r0, r1));
+        assert!(check_segment(&ar, &seg(d)));
+        let s = ar.intern(Node::Add(r0, r1));
+        assert!(check_segment(&ar, &seg(s)));
+        let fresh = ar.fresh();
+        assert!(!check_segment(&ar, &seg(fresh)));
+        assert!(!check_segment(&ar, &seg(r0)));
+        // A `Fresh` as a register value is an environment leaf and stays allowed.
+        let fr = Segment {
+            steps: alloc::vec![
+                SymStep { kind: StepKind::Float, writes: alloc::vec![Write { loc: Loc::Reg(0), val: fresh }], fails: NONE, exit: NONE, next: 1 },
+                SymStep { kind: StepKind::End, writes: Vec::new(), fails: NONE, exit: NONE, next: NONE },
+            ],
+            ends: alloc::vec![(1, SegEnd::Unreachable)],
+        };
+        assert!(check_segment(&ar, &fr));
+    }
+
     #[test]
     fn fresh_heap_room_is_apart_from_the_stack() {
         // After a `Gc` step with room 16: `[heap0, heap0 + 16)` is fresh young heap, apart from
@@ -1397,7 +1432,7 @@ mod path_check {
     use crate::opt_verify::seg::{check_segment, Callee};
     use crate::opt_verify::{REJECT_SIZE, VALID};
     use crate::ssa::verify::{instr_edge, instr_uses, term_uses};
-    use crate::ssa::{SsaFunction, SsaInstr, SsaTerm, ValId};
+    use crate::ssa::{SsaBlock, SsaFunction, SsaInstr, SsaTerm, ValId};
     use crate::ssa_sym::ssa::{instr_sym_ext, term_sym, InstrSym, Kind, TermSym, OP_ADD_I64, OP_ADD_TERM, OP_CMP, OP_EQ_I64, OP_IS_TAGGED_TUPLE, OP_LT_I64, OP_SUB_I64, OP_SUB_TERM, OP_TEST_ARITY, OP_TYPE_TEST, OP_UNBOX_I64};
     use crate::ssa_sym::sym::{cond_code, shift_code};
 
@@ -1465,30 +1500,48 @@ mod path_check {
         let mut out: Vec<(u32, u32, usize)> = Vec::new();
         let mut b = 0;
         while b < f.blocks.len() {
-            let blk = &f.blocks[b];
-            let mut k = 0;
-            while k <= blk.instrs.len() {
-                let key = if k < blk.instrs.len() {
-                    match &blk.instrs[k] {
-                        SsaInstr::CallBif { mod_atom, fun_atom, args, .. } => Some((*mod_atom, *fun_atom, args.len())),
-                        _ => None,
-                    }
-                } else {
-                    match &blk.term {
-                        SsaTerm::TailCallBif { mod_atom, fun_atom, args } => Some((*mod_atom, *fun_atom, args.len())),
-                        _ => None,
-                    }
-                };
-                if let Some((m, n, a)) = key {
-                    if bif_first(&abi.names, m, n, a) && !has_key(&out, (m, n, a)) {
-                        out.push((m, n, a));
-                    }
-                }
-                k += 1;
-            }
+            out = block_bif_keys(&f.blocks[b], abi, out);
             b += 1;
         }
         out
+    }
+
+    /// `bif_keys` over one block: `out` with the block's new keys appended.
+    fn block_bif_keys(blk: &SsaBlock, abi: &Abi, out: Vec<(u32, u32, usize)>) -> Vec<(u32, u32, usize)> {
+        let mut out = out;
+        let mut k = 0;
+        while k <= blk.instrs.len() {
+            let key = bif_key_at(blk, k);
+            if new_bif_key(abi, &out, key) {
+                out.push(key.unwrap_or((0, 0, 0)));
+            }
+            k += 1;
+        }
+        out
+    }
+
+    /// Is `key` a `bif_first` key not in `out` yet? (Loop-free, apart from `has_key`.)
+    fn new_bif_key(abi: &Abi, out: &[(u32, u32, usize)], key: Option<(u32, u32, usize)>) -> bool {
+        match key {
+            Some((m, n, a)) => bif_first(&abi.names, m, n, a) && !has_key(out, (m, n, a)),
+            None => false,
+        }
+    }
+
+    /// The BIF key of instruction `k` of `blk` (`k == instrs.len()`: its terminator), if it is a
+    /// `CallBif` / `TailCallBif`. Loop-free, apart from `bif_keys`'s loop (for the extraction).
+    fn bif_key_at(blk: &SsaBlock, k: usize) -> Option<(u32, u32, usize)> {
+        if k < blk.instrs.len() {
+            match &blk.instrs[k] {
+                SsaInstr::CallBif { mod_atom, fun_atom, args, .. } => Some((*mod_atom, *fun_atom, args.len())),
+                _ => None,
+            }
+        } else {
+            match &blk.term {
+                SsaTerm::TailCallBif { mod_atom, fun_atom, args } => Some((*mod_atom, *fun_atom, args.len())),
+                _ => None,
+            }
+        }
     }
 
     fn has_key(keys: &[(u32, u32, usize)], x: (u32, u32, usize)) -> bool {
@@ -2550,7 +2603,8 @@ mod path_check {
                 Node::Int(n) => n,
                 _ => return false,
             };
-            if !(0..(1i64 << 30)).contains(&n) {
+            // `n` in `0..2^30` (literal bounds: a constant shift extracts as a panicking shift).
+            if n < 0 || n >= 0x4000_0000 {
                 return false;
             }
             let whole = word_at(ar, x, w, -2) && k == make_header(HDR_TUPLE, n as u64);
@@ -2567,7 +2621,7 @@ mod path_check {
                 _ => return false,
             };
             let (arity, atom) = (p >> 32, p & 0xFFFF_FFFF);
-            if arity == 0 || arity >= (1 << 24) || atom >= (1 << 24) {
+            if arity == 0 || arity >= 0x100_0000 || atom >= 0x100_0000 {
                 return false;
             }
             let hdr = make_header(HDR_TUPLE, arity);
@@ -2596,9 +2650,11 @@ mod path_check {
     /// `Binary` / `Bitstring` (the match-context flag and bit size) are not in the table.
     fn type_shape(code: u16) -> Option<TypeShape> {
         use crate::abi::*;
-        const BOOLEAN_TEST: (u64, u64) = (!(1u64 << IMMED2_SHIFT), encode_atom(ATOM_FALSE));
-        // `false` and `true` differ in bit `IMMED2_SHIFT` only (atom ids 0 and 1).
-        const _: () = assert!(encode_atom(ATOM_TRUE) == encode_atom(ATOM_FALSE) | (1u64 << IMMED2_SHIFT));
+        // `false` and `true` differ in bit `IMMED2_SHIFT` only (atom ids 0 and 1). The bit is the
+        // literal `0x40` (a constant shift extracts as a panicking shift), pinned by the asserts.
+        const BOOLEAN_TEST: (u64, u64) = (!0x40, encode_atom(ATOM_FALSE));
+        const _: () = assert!(1u64 << IMMED2_SHIFT == 0x40);
+        const _: () = assert!(encode_atom(ATOM_TRUE) == encode_atom(ATOM_FALSE) | 0x40);
         match code {
             0 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG])),
             1 => Some((&[], &[HDR_FLOAT])),
@@ -3205,15 +3261,13 @@ mod path_check {
                 if !crate::ssa_sym::ssa::list_items(ar, l, &mut items) || items.len() as u64 != arity {
                     return NONE;
                 }
+                if items.len() > MAX_ALLOC_FIELDS {
+                    return NONE;
+                }
                 want.push(ar.imm(make_header(HDR_TUPLE, arity)));
-                let mut i = 0;
-                while i < items.len() {
-                    let w = field_word(ar, ps, items[i], depth, work);
-                    if w == NONE {
-                        return NONE;
-                    }
-                    want.push(w);
-                    i += 1;
+                match field_words(ar, ps, &items, 0, depth, work, want) {
+                    Some(ws) => want = ws,
+                    None => return NONE,
                 }
                 TAG_PRIMARY_BOXED
             }
@@ -3232,8 +3286,9 @@ mod path_check {
         let size = 8 * want.len() as i64;
         // Candidate bases: the base of each 8-byte write at offset 0 of the epoch whose value is
         // the object's first word.
+        let mut found = NONE;
         let mut c = 0;
-        while c < ps.mem.len() {
+        while c < ps.mem.len() && found == NONE {
             *work += 1;
             let (a, w, val) = ps.mem[c];
             let (h, off) = base_off(ar, a);
@@ -3245,13 +3300,39 @@ mod path_check {
                 let (fb, tf) = base_off(ar, ps.heap);
                 let rel = off.wrapping_sub(t0);
                 if h == tb && fb == tb && rel >= 0 && rel.saturating_add(size) <= tf.wrapping_sub(t0) && alloc_at(ar, ps, h, off, &want) {
-                    let t = ar.imm(tag);
-                    return ar.add(a, t, false);
+                    found = a;
                 }
             }
             c += 1;
         }
-        NONE
+        if found == NONE {
+            NONE
+        } else {
+            let t = ar.imm(tag);
+            ar.add(found, t, false)
+        }
+    }
+
+    /// Bound on the fields of one allocated tuple `alloc_word` relates (more: `NONE`, fail
+    /// closed). It bounds `field_words`'s recursion, which is a recursion rather than a loop so
+    /// that the extracted `alloc_word` / `field_word` / `field_words` group is plainly mutually
+    /// recursive (a loop around a recursive call is not monotone for Lean's `partial_fixpoint`).
+    const MAX_ALLOC_FIELDS: usize = 256;
+
+    /// `want` with the `field_word`s of `items[i..]` appended; `None` when one is `NONE`.
+    fn field_words(ar: &mut Arena, ps: &P, items: &[u32], i: usize, depth: u32, work: &mut u64, want: Vec<u32>) -> Option<Vec<u32>> {
+        if i >= items.len() {
+            Some(want)
+        } else {
+            let w = field_word(ar, ps, items[i], depth, work);
+            if w == NONE {
+                None
+            } else {
+                let mut want = want;
+                want.push(w);
+                field_words(ar, ps, items, i + 1, depth, work, want)
+            }
+        }
     }
 
     /// `vword` of a field, one allocation level deeper.
@@ -3261,6 +3342,15 @@ mod path_check {
             w
         } else {
             alloc_word(ar, ps, x, depth + 1, work)
+        }
+    }
+
+    /// `!seen && val == want` (loop-free, so the extraction types it as a `Bool`).
+    fn unseen_word(seen: bool, val: u32, want: u32) -> bool {
+        if seen {
+            false
+        } else {
+            val == want
         }
     }
 
@@ -3299,7 +3389,7 @@ mod path_check {
                         ok = false;
                     } else {
                         let k = (off / 8) as usize;
-                        ok = !seen[k] && val == want[k];
+                        ok = unseen_word(seen[k], val, want[k]);
                         seen[k] = true;
                     }
                 }
