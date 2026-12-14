@@ -1,0 +1,418 @@
+## lists:reverse/2
+    trap : direct: bif::set_trap::RevState <- bif::b_reverse2
+## erlang:system_info/1
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- nif::atom::atom
+    ets : direct: ets::Table::sort_by_key::all_tables <- ets::all_tables <- bif::b_system_info
+## lists:member/2
+    trap : direct: bif::set_trap::term::Eterm <- bif::b_member
+## lists:keyfind/3
+    trap : direct: bif::set_trap::term::Eterm <- bif::b_keyfind
+## erlang:++/2
+    trap : direct: bif::set_trap::AppendState <- bif::b_append
+## erlang:atom_to_list/1
+## erlang:whereis/1
+    proc_read : direct: scheduler::whereis <- bif::b_whereis
+## erlang:put/2
+## erlang:make_fun/3
+## erlang:get/1
+## erlang:demonitor/2
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_id <- scheduler::demonitor_checked <- bif::b_demonitor
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox : direct: scheduler::recv_remove <- bif::b_demonitor
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:process_info/2
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_id <- scheduler::handle_signal <- scheduler::fetch_signals <- mailbox::SignalQueue::drain_all::scheduler::fetch_signals <- scheduler::fetch_signals <- process_request::process_info
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- process_request::info_value::heap::HeapFrag <- process_request::InfoKeys::collect::heap::HeapFrag <- process_request::InfoKeys::collect_owned <- heap::OwnedTerm::build::process_request::InfoKeys::collect_owned <- process_request::InfoKeys::collect_owned
+    exit : direct: scheduler::handle_exit <- scheduler::handle_signal <- scheduler::fetch_signals <- mailbox::SignalQueue::drain_all::scheduler::fetch_signals <- scheduler::fetch_signals <- process_request::process_info
+    mailbox : direct: scheduler::fetch_signals <- process_request::process_info
+    trap : direct: bif::set_trap::alloc::sync::Arc::std::sync::poison::mutex::Mutex::core::option::Option::result::Result::heap::OwnedTerm::Exc <- process_request::wait_for::process_info <- process_request::process_info
+    wait : direct: process_request::wait_for::process_info <- process_request::process_info
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:node/0
+## erlang:monitor/2
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::monitor_tagged <- scheduler::monitor <- bif::b_monitor
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- nif::atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## ets:insert/2
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::J::LeafOrInternal::get_or_insert_with::N::map::X_8::B2I_E7replace0EB25_ <- ets::OrderedEntry::set_val::SetValZST::replace::b <- ets::OrderedEntry::replace::b <- ets::Table::insert_impl <- ets::Table::insert <- bif_ext::ets_insert
+## erlang:make_ref/0
+## erlang:node/1
+## persistent_term:put/2
+    signal : direct: scheduler::push_signal <- scheduler::wake_literal_readers <- ets::pterm::update::put_term <- ets::pterm::put_term <- bif_ext::pt_put
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::pterm::RetiredSlab::partition_point::reap <- ets::pterm::reap <- ets::pterm::update::put_term <- ets::pterm::put_term <- bif_ext::pt_put
+## ets:lookup_element/4
+    ets : direct: ets::TableRef::ok_or_else::bif::Exc::z::x::badarg <- bif_ext::table <- bif_ext::ets_lookup_element
+## erlang:self/0
+## erlang:process_flag/2
+## erlang:list_to_atom/1
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- bif::to_atom <- bif::b_list_to_atom
+## erlang:posixtime_to_universaltime/1
+## erlang:universaltime_to_localtime/1
+## erlang:=:=/2
+## maps:merge/2
+    trap : direct: bif::set_trap::MapBuildState <- bif::build_map <- bif::b_maps_merge
+## erlang:raise/3
+## persistent_term:get/2
+    ets : direct: ets::pterm::Store::initialize::get_or_init::store <- ets::pterm::Store::get_or_try_init::get_or_init::store <- ets::pterm::Store::get_or_init::store <- ets::pterm::store <- ets::pterm::read::core::option::Option::term::Eterm::get_for_process <- ets::pterm::get_for_process
+## erlang:module_loaded/1
+## erlang:spawn_opt/4
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    spawn : direct: scheduler::make_process <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn_opt
+    proc_table : direct: scheduler::register_name <- scheduler::make_process <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn_opt
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    collect : direct: gc::collect <- scheduler::copy_args <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn_opt
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::pterm::PersistentSlab::partition_point::B15::Sweep::contains <- ets::pterm::Sweep::contains <- gc::Collector::evacuate_retired <- gc::Collector::evacuate_non_immed_to_old <- gc::Collector::scan <- gc::Collector::scan
+## erlang:!/2
+    signal : direct: scheduler::push_signal <- scheduler::deliver_exit <- scheduler::send_exit <- port::close_with <- port::close <- port::close_by_message
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::close_by_message <- port::port_message <- scheduler::send_with
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::close_by_message <- port::port_message <- scheduler::send_with
+    mailbox_self : direct: scheduler::try_deliver_self_direct::N::net::prim_inet::Operation::send_data <- net::prim_inet::Operation::send_data <- net::prim_inet::Driver::deliver <- net::prim_inet::Driver::deliver_slice_batched <- net::prim_inet::Driver::deliver_frames_batched <- net::prim_inet::Driver::deliver_frames
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- nif::atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:register/2
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::register_name <- bif::b_register
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## unicode:characters_to_list/2
+    trap : direct: bif::set_trap::bif_ext::UnicodeState <- bif_ext::convert_unicode <- bif_ext::unicode_characters_to_list
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+## erlang:exit/2
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_id <- scheduler::handle_signal <- scheduler::fetch_signals <- mailbox::SignalQueue::drain_all::scheduler::fetch_signals <- scheduler::fetch_signals <- bif::exit_signal
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    exit : direct: scheduler::handle_exit <- scheduler::handle_signal <- scheduler::fetch_signals <- mailbox::SignalQueue::drain_all::scheduler::fetch_signals <- scheduler::fetch_signals <- bif::exit_signal
+    mailbox : direct: scheduler::fetch_signals <- bif::exit_signal <- bif::b_exit2
+    exit_self : direct: scheduler::die_now <- bif::exit_signal <- bif::b_exit2
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## persistent_term:get/1
+    ets : direct: ets::pterm::Store::initialize::get_or_init::store <- ets::pterm::Store::get_or_try_init::get_or_init::store <- ets::pterm::Store::get_or_init::store <- ets::pterm::store <- ets::pterm::read::core::option::Option::term::Eterm::get_for_process <- ets::pterm::get_for_process
+## erlang:integer_to_list/1
+    trap : direct: bif::set_trap::bignum::soft_rt::ToList <- bignum::soft_rt::to_list <- bif::b_integer_to_list
+## prim_file:internal_name2native/1
+## erlang:unlink/1
+    signal : direct: scheduler::push_signal <- scheduler::unlink <- bif::b_unlink
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## ets:lookup/2
+    ets : direct: ets::TableRef::ok_or_else::bif::Exc::z::x::badarg <- bif_ext::table <- bif_ext::ets_lookup
+## file:native_name_encoding/0
+## ets:new/2
+    ets : direct: ets::lock::Slot::ENCNvMs1_B::b::b::TableLock::collections::btree::set::BTreeSet::d::OrderedEntry::new::f <- ets::lock::TableLock::alloc::collections::btree::set::BTreeSet::OrderedEntry::new <- ets::new_table <- bif_ext::ets_new
+## erlang:function_exported/3
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- NtC6::bif::BifIndex::build
+## lists:keymember/3
+    trap : direct: bif::set_trap::term::Eterm <- bif::b_keyfind <- bif::b_keymember
+## os:getenv/1
+## erlang:band/2
+## erlang:length/1
+    trap : direct: bif::set_trap::LenState <- bif::b_length
+## erlang:map_get/2
+## erlang:spawn_link/3
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    spawn : direct: scheduler::make_process <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn_link
+    proc_table : direct: scheduler::register_name <- scheduler::make_process <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn_link
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    collect : direct: gc::collect <- scheduler::copy_args <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn_link
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::pterm::PersistentSlab::partition_point::B15::Sweep::contains <- ets::pterm::Sweep::contains <- gc::Collector::evacuate_retired <- gc::Collector::evacuate_non_immed_to_old <- gc::Collector::scan <- gc::Collector::scan
+## erts_internal:garbage_collect/1
+## erlang:get_module_info/2
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- dist::etf::Decoder::make_atom
+## erlang:list_to_integer/1
+    trap : direct: bif::set_trap::bignum::soft_rt::Parse <- bignum::soft_rt::parse_list <- bif::b_list_to_integer
+## erlang:=/=/2
+## erlang:load_nif/2
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- nif::install
+## prim_file:internal_native2name/1
+## erlang:bsr/2
+    trap : direct: bif::set_trap::bignum::soft_rt::ArithJob <- bignum::soft_rt::arithmetic <- bif::b_bsr
+## persistent_term:get/0
+    ets : direct: ets::pterm::Store::initialize::get_or_init::store <- ets::pterm::Store::get_or_try_init::get_or_init::store <- ets::pterm::Store::get_or_init::store <- ets::pterm::store <- ets::pterm::read::alloc::vec::Vec::term::Eterm::e::get_all_for_process <- ets::pterm::get_all_for_process
+## erlang:link/1
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erts_internal:port_control/3
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::N::net::prim_inet::Operation::send_data <- net::prim_inet::Operation::send_data <- net::prim_inet::Driver::deliver <- net::prim_inet::Driver::pump_udp <- net::prim_inet::Driver::pump_read <- net::prim_inet::Driver::control_inner
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:bxor/2
+## erlang:list_to_binary/1
+    trap : direct: bif::set_trap::IoState <- bif::continue_iolist <- bif::iolist_to_output <- bif::b_iolist_to_binary
+## erlang:send/2
+    signal : direct: scheduler::push_signal <- scheduler::deliver_exit <- scheduler::send_exit <- port::close_with <- port::close <- port::close_by_message
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::close_by_message <- port::port_message <- scheduler::send_with
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::close_by_message <- port::port_message <- scheduler::send_with
+    mailbox_self : direct: scheduler::try_deliver_self_direct::N::net::prim_inet::Operation::send_data <- net::prim_inet::Operation::send_data <- net::prim_inet::Driver::deliver <- net::prim_inet::Driver::deliver_slice_batched <- net::prim_inet::Driver::deliver_frames_batched <- net::prim_inet::Driver::deliver_frames
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- nif::atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:exit/1
+## maps:to_list/1
+    trap : direct: bif::set_trap::MapListState <- bif::map_list <- bif::b_maps_to_list
+## unicode:characters_to_binary/2
+    trap : direct: bif::set_trap::bif_ext::UnicodeState <- bif_ext::convert_unicode <- bif_ext::unicode_characters_to_binary
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+## maps:from_list/1
+    trap : direct: bif::set_trap::MapBuildState <- bif::build_map <- bif::b_maps_from_list
+## ets:delete/1
+    trap : direct: bif::set_trap::bif_ext::EtsDrain <- bif_ext::drain_ets::ets_delete <- bif_ext::ets_delete
+    ets : direct: ets::TableDrain::begin_delete_table <- ets::begin_delete_table <- bif_ext::ets_delete <- bif_ext::drain_ets::ets_delete <- bif_ext::ets_delete
+## erlang:monotonic_time/1
+## erlang:start_timer/3
+    timer : direct: scheduler::send_after_with_id <- bif::b_start_timer
+## erlang:spawn/3
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    spawn : direct: scheduler::make_process <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn
+    proc_table : direct: scheduler::register_name <- scheduler::make_process <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    collect : direct: gc::collect <- scheduler::copy_args <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::b_spawn
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::pterm::PersistentSlab::partition_point::B15::Sweep::contains <- ets::pterm::Sweep::contains <- gc::Collector::evacuate_retired <- gc::Collector::evacuate_non_immed_to_old <- gc::Collector::scan <- gc::Collector::scan
+## erts_internal:group_leader/2
+    signal : direct: scheduler::push_signal <- process_request::send <- process_request::reply::group_leader <- process_request::group_leader
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:tuple_size/1
+## erlang:--/2
+    trap : direct: bif::set_trap::SubtractState <- bif::b_subtract
+## erlang:group_leader/0
+## erlang:monitor/3
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::monitor_tagged <- bif_apps::monitor3
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## maps:remove/2
+## erlang:rem/2
+    trap : direct: bif::set_trap::bignum::soft_rt::ArithJob <- bignum::soft_rt::arithmetic <- bif::b_rem
+## erlang:bsl/2
+    trap : direct: bif::set_trap::bignum::soft_rt::ArithJob <- bignum::soft_rt::arithmetic <- bif::b_bsl
+## erts_internal:is_system_process/1
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## maps:keys/1
+    trap : direct: bif::set_trap::MapListState <- bif::map_list <- bif::b_maps_keys
+## erlang:unique_integer/0
+## erlang:send/3
+    signal : direct: scheduler::push_signal <- scheduler::deliver_exit <- scheduler::send_exit <- port::close_with <- port::close <- port::close_by_message
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::close_by_message <- port::port_message <- scheduler::send_with
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::close_by_message <- port::port_message <- scheduler::send_with
+    mailbox_self : direct: scheduler::try_deliver_self_direct::N::net::prim_inet::Operation::send_data <- net::prim_inet::Operation::send_data <- net::prim_inet::Driver::deliver <- net::prim_inet::Driver::deliver_slice_batched <- net::prim_inet::Driver::deliver_frames_batched <- net::prim_inet::Driver::deliver_frames
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- nif::atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erts_internal:spawn_system_process/3
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    spawn : direct: scheduler::make_process <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::spawn_system_process
+    proc_table : direct: scheduler::register_name <- scheduler::make_process <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::spawn_system_process
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    collect : direct: gc::collect <- scheduler::copy_args <- scheduler::start_compiled::spawn_compiled <- scheduler::spawn_compiled <- exports::spawn_common <- exports::spawn_system_process
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::pterm::PersistentSlab::partition_point::B15::Sweep::contains <- ets::pterm::Sweep::contains <- gc::Collector::evacuate_retired <- gc::Collector::evacuate_non_immed_to_old <- gc::Collector::scan <- gc::Collector::scan
+erlang:apply/3 {'err': 'not a registered BIF body (dispatched in exports.rs)'}
+## re:compile/2
+    trap : direct: bif::set_trap::re::CompileRun <- re::CompileRun::resume <- re::compile
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+## erts_internal:open_port/2
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- nif::atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:nodes/2
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+## os:set_signal/2
+## erlang:system_flag/2
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    trap : direct: bif::set_trap::alloc::sync::Arc::std::sync::poison::mutex::Mutex::core::option::Option::result::Result::heap::OwnedTerm::Exc <- process_request::wait_for::scheduler_diag::set_wall_time <- scheduler_diag::set_wall_time <- bif_apps::system_flag <- bif::b_system_flag
+    wait : direct: process_request::wait_for::scheduler_diag::set_wall_time <- scheduler_diag::set_wall_time <- bif_apps::system_flag <- bif::b_system_flag
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:unregister/1
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name <- bif::b_unregister
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:processes/0
+## erts_internal:processes_next/1
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::processes_next
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## ets:whereis/1
+    ets : direct: ets::TableRef::map::alloc::sync::Arc::Table::whereis <- ets::whereis <- bif_ext::ets_whereis
+## erlang:and/2
+## erlang:or/2
+## ets:match/2
+    trap : direct: bif::set_trap::bif_ext::EtsScan <- bif_ext::scan_ets::scan_spec <- bif_ext::scan_spec <- bif_ext::ets_match
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- nif::atom::intern <- nif::atom::atom
+    ets : direct: ets::Table::scan_cursor <- ets::Table::scan_cursor <- bif_ext::scan_spec <- bif_ext::scan_ets::scan_spec <- bif_ext::scan_spec <- bif_ext::ets_match
+## erlang:-/2
+## erlang:iolist_to_iovec/1
+    trap : direct: bif::set_trap::IoState <- bif::continue_iolist <- bif::iolist_to_output <- bif::b_iolist_to_iovec
+## erlang:cancel_timer/2
+    signal : direct: scheduler::push_signal <- scheduler::deliver_exit <- scheduler::send_exit <- port::close_with <- port::close <- port::close_by_message
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::close_by_message <- port::port_message <- scheduler::send_with
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::close_by_message <- port::port_message <- scheduler::send_with
+    timer : direct: scheduler::cancel_timer <- bif_apps::cancel_timer2
+    mailbox_self : direct: scheduler::try_deliver_self_direct::N::net::prim_inet::Operation::send_data <- net::prim_inet::Operation::send_data <- net::prim_inet::Driver::deliver <- net::prim_inet::Driver::deliver_slice_batched <- net::prim_inet::Driver::deliver_frames_batched <- net::prim_inet::Driver::deliver_frames
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## ets:delete/2
+    trap : direct: bif::set_trap::bif_ext::EtsDrain <- bif_ext::drain_ets::ets_delete <- bif_ext::ets_delete
+    ets : direct: ets::TableDrain::begin_delete_table <- ets::begin_delete_table <- bif_ext::ets_delete <- bif_ext::drain_ets::ets_delete <- bif_ext::ets_delete
+## erlang:loaded/0
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- code_reg::loaded
+## erlang:finish_loading/1
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+## erlang:pre_loaded/0
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+## erlang:port_set_data/2
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erts_internal:port_close/1
+    signal : direct: scheduler::push_signal <- scheduler::deliver_exit <- scheduler::send_exit <- port::close_with <- port::port_close <- port::internal_close
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::port_close <- port::internal_close
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::port_close <- port::internal_close
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::port_close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:nodes/0
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+## erlang:bor/2
+## erts_internal:scheduler_wall_time/1
+    trap : direct: bif::set_trap::alloc::sync::Arc::std::sync::poison::mutex::Mutex::core::option::Option::result::Result::heap::OwnedTerm::Exc <- process_request::wait_for::scheduler_diag::set_wall_time <- scheduler_diag::set_wall_time
+    wait : direct: process_request::wait_for::scheduler_diag::set_wall_time <- scheduler_diag::set_wall_time
+## erlang:display/1
+## erlang:ports/0
+## erlang:halt/2
+## erlang:binary_to_term/1
+    trap : direct: bif::set_trap::bif_ext::EtfDecode <- bif_ext::binary_to_term
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+## erlang:demonitor/1
+    signal : direct: scheduler::push_signal <- scheduler::send_monitor_down <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell
+    link_monitor : direct: scheduler::demonitor_id <- scheduler::demonitor_checked <- bif::b_demonitor
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    mailbox : direct: scheduler::recv_remove <- bif::b_demonitor
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:send_after/3
+    timer : direct: scheduler::send_after <- bif::b_send_after
+## erlang:is_tuple/1
+## erlang:list_to_tuple/1
+    trap : direct: bif::set_trap::ListTupleState <- bif::b_list_to_tuple
+## erts_internal:port_command/3
+    signal : direct: scheduler::push_signal <- scheduler::deliver_exit <- scheduler::send_exit <- port::close_with <- port::close <- port::enqueue_command
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::enqueue_command <- port::enqueue_port_command <- port::internal_command
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::enqueue_command <- port::enqueue_port_command <- port::internal_command
+    mailbox_self : direct: scheduler::try_deliver_self_direct::N::net::prim_inet::Operation::send_data <- net::prim_inet::Operation::send_data <- net::prim_inet::Driver::deliver <- net::prim_inet::Driver::deliver_slice_batched <- net::prim_inet::Driver::deliver_frames_batched <- net::prim_inet::Driver::deliver_frames
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:binary_to_list/1
+    trap : direct: bif::set_trap::BinaryListState <- bif::bytes_to_list::b_binary_to_list <- bif::b_binary_to_list
+## ets:lookup_element/3
+    ets : direct: ets::TableRef::ok_or_else::bif::Exc::z::x::badarg <- bif_ext::table <- bif_ext::ets_lookup_element
+## erlang:system_time/1
+## erlang:>=/2
+## erts_internal:map_next/3
+## erlang:throw/1
+## ets:member/2
+    ets : direct: ets::TableRef::ok_or_else::bif::Exc::z::x::badarg <- bif_ext::table <- bif_ext::ets_member
+## maps:take/2
+## erlang:is_process_alive/1
+    signal : direct: scheduler::push_signal <- process_request::send <- process_request::is_process_alive_sync <- process_request::wait_for::is_process_alive_sync <- process_request::is_process_alive_sync
+    link_monitor : direct: scheduler::demonitor_remote <- scheduler::answer_dead_signal <- scheduler::answer_dead_signals <- process::ProcCell::core::ops::drop::Drop::drop <- process::ProcCell <- process::ProcCell::drop_slow
+    proc_table : direct: scheduler::unregister_name_of <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    proc_read : direct: scheduler::registered_name <- port::close_with <- port::close <- port::exit_signal_now <- port::exit_signal <- scheduler::deliver_exit
+    trap : direct: bif::set_trap::alloc::sync::Arc::std::sync::poison::mutex::Mutex::core::option::Option::result::Result::heap::OwnedTerm::Exc <- process_request::wait_for::is_process_alive_sync <- process_request::is_process_alive_sync
+    wait : direct: process_request::wait_for::is_process_alive_sync <- process_request::is_process_alive_sync
+    mailbox_self : direct: scheduler::try_deliver_self_direct::net::prim_inet::write_reply_to <- net::prim_inet::write_reply_to <- net::prim_inet::write_reply <- NtNtC6be::net::prim_inet::Driver::close <- port::close_with <- port::close
+    atom_new : direct: atom::try_intern <- atom::try_intern <- atom::lookup_cached::try_intern <- atom::try_intern <- atom::intern <- atom::atom
+    ets : direct: ets::OrderedEntry::set_val::SetValZST::deallocating_end::alloc::Global::O <- ets::OrderedEntry::set_val::SetValZST::dying_next::b <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop::b <- ets::OrderedEntry::set_val::SetValZST::E <- ets::OrderedEntry::set_val::SetValZST::core::ops::drop::Drop::drop <- ets::OrderedEntry::set_val::SetValZST::E
+## erlang:cancel_timer/1
+    timer : direct: scheduler::cancel_timer <- bif::b_cancel_timer

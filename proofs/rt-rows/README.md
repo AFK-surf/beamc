@@ -1,6 +1,6 @@
 # rt-rows: runtime-entry facts for the hello boot (RC)
 
-`rt-rows.tsv` has one row per runtime entry that the hello OTP boot reaches. Each row records the facts that admitting the entry depends on, with a `file:line` for every cell. All paths are relative to `crates/beamrt/src` at beamc `main` `e8cf4e88`.
+`rt-rows.tsv` has one row per runtime entry that the hello OTP boot reaches. Each row records the facts that admitting the entry depends on, with a `file:line` for every cell. All paths are relative to `crates/beamrt/src` at beamc `main` `e8cf4e88`. The facts hold for the native targets (Linux, macOS and OpenBSD on x86-64 and AArch64); rows where a Wasm target differs say so in `notes` (for example `erlang:!/2` to a port on the Wasm reactor).
 
 - **This delivery:** the 30 entries with the most calls in the hello88 boot, plus 8 more rows already checked (38 rows in all).
 - **Row order:** call count, highest first.
@@ -49,11 +49,12 @@ TSV, UTF-8, header first. A cell with several values uses `,`; an empty cell is 
 ## Method and how far the evidence goes
 
 - **Reading the code.** Every row was read by hand from its registered implementation (`cg/extract.py` locates it). The `src` cells cite those lines.
-- **Call graph as a cross-check.** I generated beamrt's LLVM IR call graph at `opt-level=0` on `e8cf4e88` (`cg/parse_ir.py`, 37,482 functions) and checked, for each row, which sink sets its **direct** calls reach (`cg/rows.py`, output in `call-graph-reach-top30.txt`):
+- **Call graph as a cross-check.** I generated beamrt's LLVM IR call graph at `opt-level=0` on `e8cf4e88` (`cg/parse_ir.py`, 37,482 functions) and checked, for each row, which sink sets its **direct** calls reach (`cg/rows.py`, output for every hello88 BIF in `call-graph-reach.txt`):
   - `trap`: `set_trap`;
   - `wait`: `process_request::wait_for`, `b_suspend_process1`, `hibernate_wait`, `port::…::wait`;
   - `collect`: `gc::collect`;
-  - plus exit, mailbox, signal, link/monitor, spawn, the process table, atom interning and ETS.
+  - plus exit, signal, link/monitor, spawn, the process table, atom interning and ETS;
+  - `mailbox` (own mailbox): `fetch_signals`, `recv_remove`, `Process::enqueue_msg` and `try_deliver_self_direct`. The last two were added after Fable's check found `monitor/2`'s DOWN to self (`scheduler.rs:4281-4284`). The direct graph also reaches `try_deliver_self_direct` from many rows through port close, but that path is `write_reply` → `write_reply_to(None, …)` (`net/prim_inet.rs:470-472`, `484`), which never delivers to the caller. Only the inet send paths that pass the caller (`net/prim_inet.rs:267`, `486`, `2697`, `2721`) reach the caller's mailbox.
 
   The hand values agree with it. In particular:
   - Only `reverse/2`, `member/2`, `keyfind/3`, `++/2` and `maps:merge/2` reach `set_trap`, and only `process_info/2` reaches `wait_for`.

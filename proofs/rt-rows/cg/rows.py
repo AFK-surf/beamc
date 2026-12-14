@@ -16,7 +16,7 @@ NEW={
  'collect': ex('gc::collect'),
  'exit_self': ex('scheduler::exit_helper','scheduler::die_now'),
  'yield_now': ex('process::Process::yield_now'),
- 'mailbox_self': ex('scheduler::fetch_signals','scheduler::recv_remove'),
+ 'mailbox_self': ex('scheduler::fetch_signals','scheduler::recv_remove','process::Process::enqueue_msg','scheduler::try_deliver_self_direct'),
  'atom_new': ex('atom::try_intern','atom::intern'),
  'ets': set(n for n in allf if '/ets/' in n or bpath(n).startswith('ets::')),
 }
@@ -44,6 +44,7 @@ rows.sort(key=lambda r:-int(r[2]))
 res={}
 for r in rows[:int(sys.argv[2])]:
     m,fa=r[1].split(':',1); f,a=fa.rsplit('/',1)
+    if (m,f,int(a)) not in reg: res[r[1]]={'err':'not a registered BIF body (dispatched in exports.rs)'}; continue
     path,where=reg[(m,f,int(a))]
     p=path.replace('crate::','').split('::')
     if len(p)==1: p=['bif']+p
