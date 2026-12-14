@@ -220,6 +220,13 @@ structure HoldsM (ρ : Nat → BitVec 64) (φ : Nat → FlagState) (E : WEnv)
   flags : st.flags.val ≠ 4294967295 → R'.flagState.Equiv (φ st.flags.val)
   mem : ∃ M, E.memAt st.epoch.val = some M ∧ R'.mem = applyWrites ρ M st.mem.val
 
+/-- **The pinned registers** at a path index (P1 12-14 01:27): SP is the entry SP plus the
+producer's offset `d` at this point (segment data), the context register is the entry `ctx`.
+Kept by every step that writes neither (`StepEffect.regK` does not cover them: T5's frame
+enter / exit lemmas rebuild it). With `HoldsM` it is the walk invariant's machine half. -/
+def Pins (spR ctxR : Nat) (d : BitVec 64) (E : WEnv) (R' : Reads) : Prop :=
+  R'.reg spR = E.spEntry + d ∧ R'.reg ctxR = E.ctx
+
 /-- **Extension of a path valuation** (the step obligation keeps ρ and the epoch memories, and
 only extends them): a valuation coherent on a prefix of the arena stays coherent when the arena
 grows by nodes the new valuation evaluates coherently, as long as it agrees on the old nodes. The
