@@ -1,6 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftHopF0EntryRow
+import BeamcProofs.Sim.BeamToSsa.LiftPushed
 
 /-! **`ENTRY-AGREE-F0` building blocks (Front C, G2b).** Every numbered block of a linked lift is
 emitted on its schedule, so its start is an emission cursor (`LinkedLift.emits_block`). -/
@@ -71,7 +72,10 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare src.beam = ok (.Ok plan))
     (context : ctx = plan.ctx)
     (run : BeamcCore.Lift.ssa.lift.lift_function src.beam ctx lits id = ok (.Ok (f, locals)))
-    (installed : f ∈ core.functions.val) :
+    (installed : f ∈ core.functions.val)
+    -- the lift ran against the pool before this function and appended its literals unchanged
+    -- (`LiftProgram.lift_program_functions_pooled`)
+    (pooled : lits.val ++ locals.val <+: core.literals.val) :
     ∃ lifted : LiftMixed.LinkedLift core f, ∃ (entry : U32) (initialized params : FnLift)
       (args : alloc.vec.Vec ssa.ValId) (before scheduled : FnLift) (total : U32),
       LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) ∧
@@ -84,7 +88,7 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
       lifted.stop = alloc.vec.Vec.len lifted.ready.bstart ∧
       ∃ info, plan.ctx.funcs.val[f.id.val]? = some info ∧ lifted.ready.fi = info ∧
         src.beam.modules.val[info.module.val]? = some lifted.input.m := by
-  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, _, _, _, _, _, _, ready, emitted, prepared', all, compact, types, _⟩ :=
+  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, _, _, _, _, _, _, ready, emitted, prepared', all, compact, types, pushed⟩ :=
     LiftFunction.lift_function_emission run
   obtain ⟨values, rows, literals⟩ :=
     LiftFunction.lengths_fit_of_lift_function run infoAt moduleAt contextAt prepared' all
@@ -129,7 +133,9 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
       exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩,
-    ⟨values, by omega⟩, rows, rfl, startFresh, startEntered⟩,
+    ⟨values, by omega⟩, rows, rfl, startFresh, startEntered,
+    LiftPushed.pushed_of_pool prepared' all (by show lits.val.length < 2 ^ 32; omega)
+      (by show lits.val ++ emitted.new_lits.val <+: core.literals.val; rw [← pushed]; exact pooled)⟩,
     entry, initialized, params, args, before, scheduled, total, allocated, arguments, installedParams, planned, jump,
     rfl, info, by rw [sameId]; exact infoAt, readyFi, moduleAt⟩
 
@@ -160,16 +166,17 @@ theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime Worl
     injection e with e
     exact e.symm
   subst planEq
-  obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
+  obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_pooled functionsRun
   have idxRow : core.functions.val[(UScalar.cast .Usize id).val]? = some f := by
     rw [BeamcProofs.Ssa.cast_usize]; exact row
-  obtain ⟨pool, newLits, run, _⟩ := rows _ f idxRow
+  obtain ⟨pool, newLits, run, -, inside⟩ := rows _ f idxRow
   have castBack : UScalar.cast .U32 (UScalar.cast .Usize id) = id := by
     apply UScalar.eq_of_val_eq
     rw [UScalar.cast_val_eq, BeamcProofs.Ssa.cast_usize]
     exact Nat.mod_eq_of_lt id.hBounds
   rw [castBack] at run
   exact linked_lift_entry setting.prog prepared rfl run (List.mem_of_getElem? row)
+    (by simpa only [BeamcProofs.Ssa.deref_val] using inside)
 
 /-- **A row no block is numbered to survives the schedule unchanged** (while the rows fit a block
 number): every block start opens its own numbered row, and a block's emission leaves the other rows
@@ -443,9 +450,10 @@ theorem real_linked_lift_mem {World : Type} {runtime : BeamcProofs.Spec.Runtime 
     injection e with e
     exact e.symm
   subst planEq
-  obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_rows functionsRun
-  obtain ⟨pool, newLits, run, _⟩ := rows (UScalar.ofNatCore i bound) f
+  obtain ⟨_, rows⟩ := LiftProgram.lift_program_functions_pooled functionsRun
+  obtain ⟨pool, newLits, run, -, inside⟩ := rows (UScalar.ofNatCore i bound) f
     (by rw [UScalar.ofNatCore_val_eq]; exact atIndex)
   exact linked_lift_entry setting.prog prepared rfl run member
+    (by simpa only [BeamcProofs.Ssa.deref_val] using inside)
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

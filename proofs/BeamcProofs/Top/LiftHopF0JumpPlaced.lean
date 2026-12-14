@@ -45,8 +45,8 @@ theorem FramePlacement.stop_exists {core : ssa.SsaProgram} [ProgOf core] {s t : 
     (site : FramePlacement core s t) : ∃ stop, site.state.bend.val[site.block.val]? = some stop := by
   obtain ⟨_, _, _, _, finish, _, _, _, _, _, _, rest, last⟩ := site.emission
   have bounds := LiftBoundsFields.emission_bounds rest
-  change (finish.1.bstart, finish.1.bend, finish.1.label_block) =
-    (site.state.bstart, site.state.bend, site.state.label_block) at bounds
+  change (finish.1.bstart, finish.1.bend, finish.1.label_block, finish.1.lit_base) =
+    (site.state.bstart, site.state.bend, site.state.label_block, site.state.lit_base) at bounds
   have endsEq : finish.1.bend = site.state.bend := congrArg (fun x => x.2.1) bounds
   unfold FnLift.lift_block_loop2.body at last
   obtain ⟨stop, hstop, _⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp last

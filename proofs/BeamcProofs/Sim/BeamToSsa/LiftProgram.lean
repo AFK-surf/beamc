@@ -504,40 +504,67 @@ private theorem append_nodes_contents {pool nodes out : Literals}
   rw [same] at run
   exact LiftAssembly.append_literals run
 
-/-- The production function loop only appends to the literal pool. Every function it lifts ran
-against a pool extending the starting one and checked that pool fits `u32`, so once there is a
-function the starting pool fits `u32`. -/
-theorem lift_program_functions_pool {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+/-- Each row was lifted against the pool before it, and its pushed literals follow that pool
+inside `pool` (`lift_program_functions_pooled`). -/
+def PooledRows (prog : BeamcCore.Lift.beam.BeamProgram) (ctx : Context) (start pool : Literals)
+    (functions : Functions) : Prop :=
+  ∀ (i : Usize) (f : ssa.SsaFunction), functions.val[i.val]? = some f →
+    ∃ (pre newLits : Literals),
+      lift_function prog ctx (alloc.vec.Vec.deref pre) (UScalar.cast .U32 i) = ok (.Ok (f, newLits)) ∧
+      start.val <+: pre.val ∧ pre.val ++ newLits.val <+: pool.val
+
+private theorem extend_pooled_rows {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {start literals pool : Literals} {functions after : Functions} {index : Usize}
+    (rows : PooledRows prog ctx start literals functions) (begun : start.val <+: literals.val)
+    (width : functions.val.length = index.val)
+    (appended : append_lifted_function prog ctx literals functions (UScalar.cast .U32 index) =
+      ok (.Ok (), pool, after)) :
+    literals.val <+: pool.val ∧ after.val.length = index.val + 1 ∧ PooledRows prog ctx start pool after := by
+  obtain ⟨added, newLits, run, _, contents, nodes⟩ := append_lifted_function_rows appended
+  have grown : pool.val = literals.val ++ newLits.val := append_nodes_contents nodes
+  refine ⟨grown ▸ List.prefix_append _ _, by simp [contents, width], ?_⟩
+  intro i f atIndex
+  rw [contents] at atIndex
+  by_cases before : i.val < functions.val.length
+  · rw [List.getElem?_append_left before] at atIndex
+    obtain ⟨pre, lits, lifted, first, inside⟩ := rows i f atIndex
+    exact ⟨pre, lits, lifted, first, inside.trans (grown ▸ List.prefix_append _ _)⟩
+  · have inside := (List.getElem?_eq_some_iff.mp atIndex).1
+    have atEnd : i.val = index.val := by simp only [List.length_append, List.length_singleton] at inside; omega
+    have sameIndex : i = index := UScalar.eq_of_val_eq atEnd
+    subst i
+    rw [List.getElem?_append_right (by omega), width, Nat.sub_self] at atIndex
+    have same : added = f := Option.some.inj atIndex
+    subst f
+    exact ⟨literals, newLits, run, begun, grown ▸ List.prefix_rfl⟩
+
+/-- **The sequential pool.** Every row of a successful production function loop was lifted
+against a pool extending the starting one, the pool before it (`append_nodes` pushes the row's
+literals unchanged), so its own literals sit right after that pool in the final one. `lift_program` keeps the final pool
+(`lift_program_literals`). -/
+theorem lift_program_functions_pooled {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
     {literals pool : Literals} {functions : Functions}
     (run : lift_program_functions prog ctx literals = ok (.Ok functions, pool)) :
-    literals.val <+: pool.val ∧ (ctx.funcs.val ≠ [] → literals.val.length < 2 ^ 32) := by
+    literals.val <+: pool.val ∧ PooledRows prog ctx literals pool functions := by
   let n := alloc.vec.Vec.len ctx.funcs
   let stateType := Literals × Functions × Usize
-  let inv (s : stateType) := s.2.2.val ≤ n.val ∧ literals.val <+: s.1.val ∧
-    (0 < s.2.2.val → literals.val.length < 2 ^ 32)
+  let inv (s : stateType) := s.2.2.val ≤ n.val ∧
+    s.2.1.val.length = s.2.2.val ∧ literals.val <+: s.1.val ∧ PooledRows prog ctx literals s.1 s.2.1
   let post (out : core.result.Result Functions CompileError × Literals) :=
     match out.1 with
     | .Err _ => True
-    | .Ok _ => literals.val <+: out.2.val ∧ (0 < n.val → literals.val.length < 2 ^ 32)
+    | .Ok fs => literals.val <+: out.2.val ∧ PooledRows prog ctx literals out.2 fs
   unfold lift_program_functions lift_program_functions_loop at run
-  have done := loop_ind _ (fun s : stateType => n.val - s.2.2.val) inv post ?_ _ _ ?_ run
-  · refine ⟨done.1, fun nonempty => done.2 ?_⟩
-    have pos : 0 < ctx.funcs.val.length := List.length_pos_iff.mpr nonempty
-    have h : (alloc.vec.Vec.len ctx.funcs).val = ctx.funcs.val.length := by simp
-    exact h ▸ pos
-  · rintro ⟨pool, fs, index⟩ ⟨within, grown, fits⟩
+  refine loop_ind _ (fun s : stateType => n.val - s.2.2.val) inv post ?_ _ _ ?_ run
+  · rintro ⟨current, fs, index⟩ ⟨within, width, grown, rows⟩
     change index.val ≤ n.val at within
     constructor
     · intro output step
       simp only [lift_program_functions_loop.body, lift, bind_ok] at step
       split at step
-      · rename_i atEnd
-        simp at step
+      · simp at step
         subst output
-        refine ⟨grown, fun positive => fits ?_⟩
-        have := congrArg UScalar.val atEnd
-        rw [this]
-        exact positive
+        exact ⟨grown, rows⟩
       · obtain ⟨⟨result, _, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
         cases result with
         | Ok _ => simp [bind_eq_ok] at step
@@ -560,20 +587,32 @@ theorem lift_program_functions_pool {prog : BeamcCore.Lift.beam.BeamProgram} {ct
           subst next
           have advance := add1_ok _ _ advanced
           have notLast : index.val ≠ n.val := fun e => notEnd (UScalar.eq_of_val_eq e)
-          obtain ⟨_, newLits, lifted, _, _, copied⟩ := append_lifted_function_rows appended
-          have poolFits := BeamcProofs.Sim.BeamToSsa.LiftFunction.pool_fits_of_lift_function lifted
-          simp only [BeamcProofs.Ssa.deref_val] at poolFits
-          have contents := append_nodes_contents copied
-          refine ⟨⟨?_, ?_, fun _ => ?_⟩, ?_⟩
+          obtain ⟨more, size, extend⟩ := extend_pooled_rows rows grown width appended
+          refine ⟨⟨?_, size.trans advance.symm, grown.trans more, extend⟩, ?_⟩
           · change successor.val ≤ n.val
             omega
-          · change literals.val <+: nextPool.val
-            rw [contents]
-            exact grown.trans (List.prefix_append _ _)
-          · exact lt_of_le_of_lt grown.length_le poolFits
           · change n.val - successor.val < n.val - index.val
             omega
-  · exact ⟨by simp, List.prefix_refl _, fun h => by simp at h⟩
+  · simp [inv, PooledRows, alloc.vec.Vec.with_capacity, alloc.vec.Vec.new]
+
+/-- The production function loop only appends to the literal pool. Every function it lifts ran
+against a pool extending the starting one and checked that pool fits `u32`, so once there is a
+function the starting pool fits `u32` (from `lift_program_functions_pooled`). -/
+theorem lift_program_functions_pool {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {literals pool : Literals} {functions : Functions}
+    (run : lift_program_functions prog ctx literals = ok (.Ok functions, pool)) :
+    literals.val <+: pool.val ∧ (ctx.funcs.val ≠ [] → literals.val.length < 2 ^ 32) := by
+  obtain ⟨grown, rows⟩ := lift_program_functions_pooled run
+  refine ⟨grown, fun nonempty => ?_⟩
+  have width := (lift_program_functions_rows run).1
+  obtain ⟨f, first⟩ : ∃ f, functions.val[(0#usize).val]? = some f := by
+    cases h : functions.val with
+    | nil => exact absurd (List.length_eq_zero_iff.mp (width.symm.trans (by rw [h]; rfl))) nonempty
+    | cons f _ => exact ⟨f, by simp [h]⟩
+  obtain ⟨pre, _, lifted, begun, _⟩ := rows _ f first
+  have fits := BeamcProofs.Sim.BeamToSsa.LiftFunction.pool_fits_of_lift_function lifted
+  simp only [BeamcProofs.Ssa.deref_val] at fits
+  exact lt_of_le_of_lt begun.length_le fits
 
 /-- Both production entry points use the same atom, export, record, and
 on-load tables when they use the same preparation. -/

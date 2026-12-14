@@ -10,9 +10,10 @@ cursor inside its block) needs `read_prefix`'s program-level inputs at the dispa
   value count fits `u32` (`READ-WIDTH`, `LinkedLift.fits`);
 * `litsFit`: `LinkedLift.fits` (`READ-WIDTH`).
 
-The two that remain are statements about every placement of a real lifter output:
+The rest are statements about every placement of a real lifter output:
 
-* `linked` — `PlacementImmediates` (`READ-IMM-LINK`, C3);
+* `linked` — its atom and literal maps, `PlacementImmediates` (`READ-IMM-LINK`, C3); its pushed
+  literals are the placement's linked lift's `LinkedLift.pushed` (`LINKED-PUSHED`);
 * `inRange` — G3b `RegistersBelow` (`READ-REG-RANGE`, Front C), of which `ArgInRange` is the
   X/Y part.
 -/
@@ -60,16 +61,21 @@ structure PlacedReads {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Fra
   valuesFit : after.val_types.val.length < 2 ^ 32
 
 /-- **`READ-IMM-LINK` (C3).** At every placement of a real lifter output, the function's atom and
-literal maps agree with the reference link and its pushed literal nodes sit at `lit_base + k`. -/
+literal maps agree with the reference link (`ImmediatesLinked.atoms` / `.literals`; the pushed
+literals are `LinkedLift.pushed`, `LINKED-PUSHED`). -/
 def PlacementImmediates : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World),
     Setting runtime core real lifted folded →
     (site : LiftMixed.FramePlacement core s.frame t.frame) →
-    LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted
+    (∀ (i : Nat) (g : U32), site.lifted.input.mc.atom_map.val[i]? = some g →
+      Frontend.atomId site.context.link site.context.module i = some g.val) ∧
+    (∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
+      site.context.literals[i]? = some (some v) → (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).literal id.val = some v)
 
 /-- **`placement_reads`.** At a placed in-block dispatch, `read_prefix`'s program-level inputs hold,
-given `READ-IMM-LINK` (`PlacementImmediates`) and `READ-REG-RANGE` (G3b `RegistersBelow`). -/
+given `READ-IMM-LINK` (`PlacementImmediates`) and `READ-REG-RANGE` (G3b `RegistersBelow`); the
+pushed literals are the placement's `LinkedLift.pushed`. -/
 theorem placement_reads (immediates : PlacementImmediates) (registers : RegistersBelow)
     {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {real : RealLift core}
     {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
@@ -81,7 +87,8 @@ theorem placement_reads (immediates : PlacementImmediates) (registers : Register
     PlacedReads site after := by
   obtain ⟨types, lits⟩ := dispatch_kept site.lifted site.emission site.active stopAt within dispatch
   exact {
-    linked := immediates runtime core real lifted folded s t setting site
+    linked := ⟨(immediates runtime core real lifted folded s t setting site).1,
+      (immediates runtime core real lifted folded s t setting site).2, site.lifted.pushed⟩
     litsFit := site.lifted.fits.2
     inRange := fun ins arg at_ member =>
       argInRange_of_registerBelow (registers runtime core real lifted folded s t ins setting site stop stopAt within at_ arg member)
