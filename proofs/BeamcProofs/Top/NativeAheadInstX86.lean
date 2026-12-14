@@ -49,7 +49,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (OtpBifTableN)
 
 /-- `instX86` has the value fields of a run's instance, by definition. -/
 theorem instX86_vals {st : Stages} {img out w addrs bootRet literals bifOfKey} :
-    InstVals .LinuxX86_64 st (instX86 st img out w addrs bootRet literals bifOfKey) :=
+    InstVals .LinuxX86_64 st (instX86 st img out w addrs bootRet literals bifOfKey dataAddr) :=
   ⟨rfl, rfl, rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl, fun _ _ => rfl⟩
 
 /-- A function an export resolves to is a selected function. -/
@@ -96,16 +96,16 @@ theorem ahead_instX86 {World : Type} {obj : Image}
         (linkExternal model.link) (some st.funIndex) = some lowered →
       call.entry lowered = some point →
       SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
-      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)) st call
+      MachBoot (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr) st call
         process s0 →
       X86Ahead Sim.F0.AbiWitness.abiReal
-        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog
-        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).tbl World)
+        (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).prog
+        ((instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj) model.link.dataAddr).tbl World)
         model.runtime s0 := by
   intro call process s0 lowered point built entered safe boot
   have cert := certified_certifiedMode
   have inst := instX86_vals (st := st) (img := Image.ofProgram final) (out := out) (w := w)
-    (addrs := steps) (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj)
+    (addrs := steps) (bootRet := bootRet) (literals := literals) (bifOfKey := directBifKey obj) (dataAddr := model.link.dataAddr)
   have mirror := strictMirror_of_compileSpec cs cert inst
   obtain ⟨_mc, -, strict⟩ := cs.strictChecked cert
   -- the BIF table over the lowered program's atoms

@@ -533,7 +533,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstN ApplyNameN BifFirst
 `erlang:apply/2,3` (beamrt's `bif_first` resolver, `R-RT-BIFTABLE`). -/
 noncomputable def linkF0 : Frontend.Linkage :=
   ⟨objF0.atoms, fun m f a => by
-    classical exact decide (BifFirstN objF0.atoms m f a ∧ ¬ ApplyNameN objF0.atoms m f a)⟩
+    classical exact decide (BifFirstN objF0.atoms m f a ∧ ¬ ApplyNameN objF0.atoms m f a),
+    fun _ => none⟩
 
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstExactN) in
 /-- `bifTable` on the witness: its registry is the BIF-first table by definition. -/
