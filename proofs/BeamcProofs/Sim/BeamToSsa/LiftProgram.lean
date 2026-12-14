@@ -782,19 +782,19 @@ theorem sequential_parallel_of_related_emissions
 is within the original pool. The bound uses the pool's natural length. -/
 theorem prepared_lit_root {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan}
     {input : LiftInput} {state : BeamcCore.Lift.ssa.lift.FnLift} {k root : U32}
-    (prepared : lift_prepare prog = ok (.Ok plan))
+    {d : Bool} (prepared : lift_prepare_with_on_load prog d = ok (.Ok plan))
     (selected : input.mc ∈ plan.ctx.mods.val)
     (read : BeamcCore.Lift.ssa.lift.FnLift.lit_root state input k = ok root) :
     root.val < plan.literals.val.length := by
   unfold BeamcCore.Lift.ssa.lift.FnLift.lit_root at read
   simp only [lift, bind_ok] at read
   obtain ⟨inside, item⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ read
-  exact LiftLiteralArena.prepared_module_roots (deferOnLoad := false) prepared selected root
+  exact LiftLiteralArena.prepared_module_roots prepared selected root
     (item ▸ List.getElem_mem inside)
 
 private theorem prepared_lit_root_at_base {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan}
     {input : LiftInput} {state : BeamcCore.Lift.ssa.lift.FnLift} {k root : U32}
-    (prepared : lift_prepare prog = ok (.Ok plan))
+    {d : Bool} (prepared : lift_prepare_with_on_load prog d = ok (.Ok plan))
     (selected : input.mc ∈ plan.ctx.mods.val) (fits : plan.literals.val.length < 2 ^ 32)
     (read : BeamcCore.Lift.ssa.lift.FnLift.lit_root state input k = ok root) :
     root.val < (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)).val := by
@@ -809,7 +809,7 @@ theorem prepared_move_dispatch_relocated {prog : BeamcCore.Lift.beam.BeamProgram
     {source shifted after movedAfter : BeamcCore.Lift.ssa.lift.FnLift} {input : LiftInput}
     {delta : U32} {index block skip movedSkip : Usize} {ins : beam.BeamInstr}
     {pool : Slice ssa.LitNode}
-    (prepared : lift_prepare prog = ok (.Ok plan))
+    {d : Bool} (prepared : lift_prepare_with_on_load prog d = ok (.Ok plan))
     (selected : input.mc ∈ plan.ctx.mods.val)
     (fits : plan.literals.val.length < 2 ^ 32)
     (related : LiftLiteral.RelatedStates (UScalar.cast .U32 (alloc.vec.Vec.len plan.literals)) delta source shifted)
@@ -856,7 +856,7 @@ theorem sequential_parallel_of_related_dispatch
   have width (values : Literals) : Slice.len (alloc.vec.Vec.deref values) = alloc.vec.Vec.len values := by
     apply UScalar.eq_of_val_eq
     exact congrArg List.length (BeamcProofs.Ssa.deref_val values)
-  have source := prepared_program (deferOnLoad := false) prepared
+  have source := prepared_program prepared
   let extension := ((alloc.vec.Vec.deref locals).val.take i.val).flatMap (·.val)
   have extended : (alloc.vec.Vec.deref pool).val =
       (alloc.vec.Vec.deref plan.literals).val ++ extension := by
@@ -878,7 +878,7 @@ theorem sequential_parallel_of_related_dispatch
           rw [Nat.mod_eq_of_lt poolFits, BeamcProofs.Ssa.deref_val]
         · change LiftLiteralArena.ChildrenWithin (alloc.vec.Vec.deref plan.literals).val
           rw [BeamcProofs.Ssa.deref_val]
-          exact LiftLiteralArena.prepared_literal_children (deferOnLoad := false) prepared
+          exact LiftLiteralArena.prepared_literal_children prepared
       exact LiftLiteral.dispatch_relocated_of_remaining (input := input)
         (shiftedInput := { input with lits := alloc.vec.Vec.deref pool }) rfl rfl rfl rfl arena
         (fun _ _ _ read => prepared_lit_root_at_base prepared (List.mem_of_getElem? foundCtx) poolFits read)

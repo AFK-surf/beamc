@@ -1089,9 +1089,9 @@ private theorem resolve_tables_length {prog : BeamcCore.Lift.beam.BeamProgram}
 /-- **Every module of a prepared program has a context.** -/
 theorem prepared_contexts {prog : BeamcCore.Lift.beam.BeamProgram}
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
-    (prepared : BeamcCore.Lift.ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    {d : Bool} (prepared : BeamcCore.Lift.ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∀ k < prog.modules.val.length, ∃ mc, plan.ctx.mods.val[k]? = some mc := by
-  unfold BeamcCore.Lift.ssa.program.lift_prepare
+  unfold
     BeamcCore.Lift.ssa.program.lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
@@ -1130,26 +1130,31 @@ theorem prepared_contexts {prog : BeamcCore.Lift.beam.BeamProgram}
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
-        simp only [Bool.false_eq_true, ite_false] at prepared
-        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ :=
-          (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
-        have kept := resolve_tables_length _ resolving
-        cases resolved with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
-        | Ok records =>
-          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
-          rw [bind_ok] at prepared
-          simp at prepared
-          subst plan
-          intro k hk
-          change changed.val.length = _ at kept
-          refine ⟨_, List.getElem?_eq_getElem (?_ : k < changed.val.length)⟩
-          have : (alloc.vec.Vec.deref mods).val.length = mods.val.length :=
-            congrArg List.length (BeamcProofs.Ssa.deref_val mods)
-          have : mods.slice.val.length = mods.val.length := rfl
-          omega
+        -- both modes: the deferred modules only reach `resolve_module_tables` (their imports resolve
+        -- to `Apply`); every other step is the same
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ :=
+                 (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+               have kept := resolve_tables_length _ resolving
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 intro k hk
+                 change changed.val.length = _ at kept
+                 refine ⟨_, List.getElem?_eq_getElem (?_ : k < changed.val.length)⟩
+                 have : (alloc.vec.Vec.deref mods).val.length = mods.val.length :=
+                   congrArg List.length (BeamcProofs.Ssa.deref_val mods)
+                 have : mods.slice.val.length = mods.val.length := rfl
+                 omega)
+            | obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared)
 
 end Contexts
 

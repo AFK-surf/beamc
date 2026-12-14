@@ -205,9 +205,9 @@ private theorem module_tables_rows {prog : beam.BeamProgram} {atoms : ssa.atoms.
 /-- **Every prepared function row is cut from a scan** of its module, the way `build_module`
 cuts it. -/
 theorem prepared_rows {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
-    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∀ info ∈ plan.ctx.funcs.val, RowOf prog.modules.val info := by
-  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at prepared
+  unfold ssa.program.lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
   obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
@@ -245,18 +245,23 @@ theorem prepared_rows {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        simp only [Bool.false_eq_true, ite_false] at prepared
-        obtain ⟨⟨resolved, _, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        cases resolved with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
-        | Ok records =>
-          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
-          rw [bind_ok] at prepared
-          simp at prepared
-          subst plan
-          exact rows
+        -- both modes: the deferred modules only reach `resolve_module_tables` (their imports resolve
+        -- to `Apply`); every other step is the same
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, _, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 exact rows)
+            | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
 
 /-! ## The range conditions -/
 

@@ -589,13 +589,13 @@ private theorem clone_keys (es : alloc.vec.Vec (U64 × U32)) :
 /-- **The export rows of the production preparation.** Each module context is `Shaped` over the
 final rows, and each row of `exports_in_order` comes from an export of some module. -/
 theorem prepared_export_rows {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
-    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     (∀ (k : Nat) (mc : ssa.program.ModCtx), plan.ctx.mods.val[k]? = some mc → ∃ m, prog.modules.val[k]? = some m ∧
       Shaped k m mc.atom_map.val mc.label_func.val plan.ctx.funcs.val) ∧
     ∀ row ∈ plan.exports_in_order.val, ∃ (k : Nat) (m : beam.BeamModule) (mc : ssa.program.ModCtx),
       prog.modules.val[k]? = some m ∧
       plan.ctx.mods.val[k]? = some mc ∧ RowFrom m mc.label_func.val row := by
-  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at prepared
+  unfold ssa.program.lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
   obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
@@ -635,39 +635,44 @@ theorem prepared_export_rows {prog : beam.BeamProgram} {plan : ssa.program.LiftP
         rw [clone_keys] at cloned
         obtain rfl := Result.ok_injective cloned
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        simp only [Bool.false_eq_true, ite_false] at prepared
-        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        have same := resolve_tables_same _ resolving
-        cases resolved with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
-        | Ok records =>
-          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
-          rw [bind_ok] at prepared
-          simp at prepared
-          subst plan
-          obtain ⟨sameLen, sameAt⟩ := same
-          have carry : ∀ (k : Nat) (mc : ssa.program.ModCtx), mods.val[k]? = some mc →
-              ∃ mc' : ssa.program.ModCtx, changed.val[k]? = some mc' ∧
-              mc'.label_func = mc.label_func ∧ mc'.atom_map = mc.atom_map := by
-            intro k mc found
-            have inside : k < changed.val.length := by
-              change changed.val.length = mods.val.length at sameLen
-              rw [sameLen]; exact (List.getElem?_eq_some_iff.mp found).1
-            obtain ⟨mc0, at0, sL, sA⟩ := sameAt k _ (List.getElem?_eq_getElem inside)
-            change mods.val[k]? = some mc0 at at0
-            rw [found] at at0
-            obtain rfl := Option.some.inj at0
-            exact ⟨_, List.getElem?_eq_getElem inside, sL, sA⟩
-          refine ⟨fun k mc found => ?_, fun row mem => ?_⟩
-          · obtain ⟨mc0, at0, sL, sA⟩ := sameAt k mc found
-            obtain ⟨m, mAt, sh⟩ := shaped k mc0 at0
-            exact ⟨m, mAt, by rw [sL, sA]; exact sh⟩
-          · rcases rows row mem with start | ⟨k, m, mc, mAt, mcAt, from'⟩
-            · first | cases start | simp [alloc.vec.Vec.new] at start
-            · obtain ⟨mc', at', sL, -⟩ := carry k mc mcAt
-              exact ⟨k, m, mc', mAt, at', by rw [sL]; exact from'⟩
+        -- both modes: the deferred modules only reach `resolve_module_tables` (their imports resolve
+        -- to `Apply`); every other step is the same
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+               have same := resolve_tables_same _ resolving
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 obtain ⟨sameLen, sameAt⟩ := same
+                 have carry : ∀ (k : Nat) (mc : ssa.program.ModCtx), mods.val[k]? = some mc →
+                     ∃ mc' : ssa.program.ModCtx, changed.val[k]? = some mc' ∧
+                     mc'.label_func = mc.label_func ∧ mc'.atom_map = mc.atom_map := by
+                   intro k mc found
+                   have inside : k < changed.val.length := by
+                     change changed.val.length = mods.val.length at sameLen
+                     rw [sameLen]; exact (List.getElem?_eq_some_iff.mp found).1
+                   obtain ⟨mc0, at0, sL, sA⟩ := sameAt k _ (List.getElem?_eq_getElem inside)
+                   change mods.val[k]? = some mc0 at at0
+                   rw [found] at at0
+                   obtain rfl := Option.some.inj at0
+                   exact ⟨_, List.getElem?_eq_getElem inside, sL, sA⟩
+                 refine ⟨fun k mc found => ?_, fun row mem => ?_⟩
+                 · obtain ⟨mc0, at0, sL, sA⟩ := sameAt k mc found
+                   obtain ⟨m, mAt, sh⟩ := shaped k mc0 at0
+                   exact ⟨m, mAt, by rw [sL, sA]; exact sh⟩
+                 · rcases rows row mem with start | ⟨k, m, mc, mAt, mcAt, from'⟩
+                   · first | cases start | simp [alloc.vec.Vec.new] at start
+                   · obtain ⟨mc', at', sL, -⟩ := carry k mc mcAt
+                     exact ⟨k, m, mc', mAt, at', by rw [sL]; exact from'⟩)
+            | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
 
 /-! ### Every export has a row (BOOT-ENTRY, C2) -/
 
@@ -871,11 +876,11 @@ theorem module_tables_complete {prog : beam.BeamProgram} {atoms : ssa.atoms.Atom
 /-- **Every export of every module has a row of `exports_in_order`** over its (final) module
 context's label table. -/
 theorem prepared_export_complete {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
-    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∀ (k : Nat) (mc : ssa.program.ModCtx) (m : beam.BeamModule), plan.ctx.mods.val[k]? = some mc →
       prog.modules.val[k]? = some m →
       ∀ e ∈ m.exports.val, ∃ row ∈ plan.exports_in_order.val, RowOf mc.label_func.val e row := by
-  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at prepared
+  unfold ssa.program.lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
   obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
@@ -914,22 +919,27 @@ theorem prepared_export_complete {prog : beam.BeamProgram} {plan : ssa.program.L
         rw [clone_keys] at cloned
         obtain rfl := Result.ok_injective cloned
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        simp only [Bool.false_eq_true, ite_false] at prepared
-        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        have same := resolve_tables_same _ resolving
-        cases resolved with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
-        | Ok records =>
-          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
-          rw [bind_ok] at prepared
-          simp at prepared
-          subst plan
-          obtain ⟨_, sameAt⟩ := same
-          intro k mc m found mAt e eMem
-          obtain ⟨mc0, at0, sL, -⟩ := sameAt k mc found
-          obtain ⟨row, rowMem, rowOf⟩ := state k mc0 m at0 mAt e eMem
-          exact ⟨row, rowMem, by rw [sL]; exact rowOf⟩
+        -- both modes: the deferred modules only reach `resolve_module_tables` (their imports resolve
+        -- to `Apply`); every other step is the same
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+               have same := resolve_tables_same _ resolving
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 obtain ⟨_, sameAt⟩ := same
+                 intro k mc m found mAt e eMem
+                 obtain ⟨mc0, at0, sL, -⟩ := sameAt k mc found
+                 obtain ⟨row, rowMem, rowOf⟩ := state k mc0 m at0 mAt e eMem
+                 exact ⟨row, rowMem, by rw [sL]; exact rowOf⟩)
+            | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
 
 end BeamcProofs.Top.PrepareExports

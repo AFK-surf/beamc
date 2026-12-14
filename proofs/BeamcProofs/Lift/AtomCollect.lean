@@ -403,13 +403,13 @@ set_option maxHeartbeats 2000000 in
 /-- `lift_prepare` builds its atom table with `finish` from the collector that
 `seed_atom_names` started (from an empty collector) and `collect_input_modules` filled. -/
 theorem lift_prepare_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
-    (h : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    {d : Bool} (h : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∃ ea col1 y col2,
       ssa.program.seed_atom_names { appearances := alloc.vec.Vec.new String } = ok (ea, col1) ∧
       ssa.program.collect_input_modules prog col1 = ok (.Ok y, col2) ∧
       ssa.atoms.AtomCollector.finish col2 = ok plan.ctx.atoms ∧
       col2.appearances.val.length < 2 ^ 32 := by
-  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at h
+  unfold ssa.program.lift_prepare_with_on_load at h
   obtain ⟨col, hcol, h⟩ := (bind_ok_iff _ _ _).mp h
   have hc : col = { appearances := alloc.vec.Vec.new String } := (Result.ok_injective hcol).symm
   subst hc
@@ -449,21 +449,26 @@ theorem lift_prepare_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
     obtain ⟨⟨_, _⟩, _, h⟩ := (bind_ok_iff _ _ _).mp h
     try simp only at h
     obtain ⟨_, _, h⟩ := (bind_ok_iff _ _ _).mp h
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨⟨_, _⟩, _, h⟩ := (bind_ok_iff _ _ _).mp h
-    try simp only at h
-    obtain ⟨⟨r3, s12, lits⟩, _, h⟩ := (bind_ok_iff _ _ _).mp h
-    try simp only at h
-    obtain ⟨cf3, hcf3, h⟩ := (bind_ok_iff _ _ _).mp h
-    rcases branch_ok_cases' hcf3 with ⟨v3, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
-    swap
-    · exact absurd h (from_residual_ne_ok' _ _ _)
-    try simp only at h
-    have e := core.result.Result.Ok.inj (Result.ok_injective h)
-    rw [← e]
-    show _ = ok atoms1
-    rw [a1]
-    exact hfin
+    -- both modes: the deferred modules only reach `resolve_module_tables` (their imports resolve
+    -- to `Apply`); every other step is the same
+    split at h
+    all_goals
+      repeat (first
+        | (obtain ⟨⟨_, _⟩, _, h⟩ := (bind_ok_iff _ _ _).mp h
+           try simp only at h
+           obtain ⟨⟨r3, s12, lits⟩, _, h⟩ := (bind_ok_iff _ _ _).mp h
+           try simp only at h
+           obtain ⟨cf3, hcf3, h⟩ := (bind_ok_iff _ _ _).mp h
+           rcases branch_ok_cases' hcf3 with ⟨v3, rfl, rfl⟩ | ⟨e, rfl, rfl⟩
+           swap
+           · exact absurd h (from_residual_ne_ok' _ _ _)
+           try simp only at h
+           have e := core.result.Result.Ok.inj (Result.ok_injective h)
+           rw [← e]
+           show _ = ok atoms1
+           rw [a1]
+           exact hfin)
+        | obtain ⟨_, _, h⟩ := (bind_ok_iff _ _ _).mp h)
   · exact absurd h (from_residual_ne_ok' _ _ _)
 
 end BeamcProofs.Lift.AtomTable

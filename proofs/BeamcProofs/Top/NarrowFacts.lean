@@ -187,9 +187,9 @@ private theorem resolve_tables_first {prog : beam.BeamProgram} {keys deferred : 
 
 /-- **Every prepared module's atom is its atom map's first entry.** -/
 theorem prepared_mod_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
-    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∀ mc ∈ plan.ctx.mods.val, ModAtomFirst mc := by
-  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at prepared
+  unfold ssa.program.lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
   obtain ⟨⟨_, _⟩, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
@@ -226,19 +226,24 @@ theorem prepared_mod_atoms {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
-        simp only [Bool.false_eq_true, ite_false] at prepared
-        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
-        have kept := resolve_tables_first firsts _ resolving
-        cases resolved with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
-        | Ok records =>
-          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
-          rw [bind_ok] at prepared
-          simp at prepared
-          subst plan
-          exact kept
+        -- both modes: the deferred modules only reach `resolve_module_tables` (their imports resolve
+        -- to `Apply`); every other step is the same
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+               have kept := resolve_tables_first firsts _ resolving
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 exact kept)
+            | obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared)
 
 /-! ## The facts -/
 

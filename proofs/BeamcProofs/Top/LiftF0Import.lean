@@ -380,10 +380,10 @@ theorem resolve_tables_imports {prog : beam.BeamProgram} {keys deferred : Slice 
 
 /-- **`lift_prepare` resolves every module's imports.** -/
 theorem prepared_imports {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
-    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∃ (keys deferred : Slice (U64 × U32)) (before : List ssa.program.ModCtx),
       ∀ k < prog.modules.val.length, ResolvedAt prog keys deferred before plan.ctx.mods.val k := by
-  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at prepared
+  unfold ssa.program.lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
   obtain ⟨⟨_, col1⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
@@ -419,19 +419,24 @@ theorem prepared_imports {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        simp only [Bool.false_eq_true, ite_false] at prepared
-        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        have all := resolve_tables_imports _ resolving
-        cases resolved with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
-        | Ok records =>
-          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
-          rw [bind_ok] at prepared
-          simp at prepared
-          subst plan
-          exact ⟨_, _, _, all records rfl⟩
+        -- both modes: the deferred modules only reach `resolve_module_tables` (their imports resolve
+        -- to `Apply`); every other step is the same
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+               have all := resolve_tables_imports _ resolving
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 exact ⟨_, _, _, all records rfl⟩)
+            | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
 
 /-! ## A builtin import: its origin, and both export tables -/
 
@@ -497,6 +502,48 @@ theorem bif_import_origin {m : beam.BeamModule} {mc : ssa.program.ModCtx}
         ← moduleTextEq]
     · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom, List.getElem?_eq_getElem functionTextBound,
         ← functionTextEq]
+
+/-- **A deferred module is never called directly.** In the deferring mode of
+`lift_prepare_with_on_load` (`defer_on_load = true`, the `init:boot/1` entry), `deferred` lists the
+modules with an `on_load`; an import whose module is listed resolves to a BIF (BIF-first) or to
+`Apply`, never to `Direct`: the call goes through the runtime, after the module has been loaded. -/
+theorem resolve_import_deferred {m : beam.BeamModule} {mc : ssa.program.ModCtx}
+    {exports deferred : Slice (U64 × U32)} {index : Usize} {c : ssa.program.Callee}
+    (run : ssa.program.resolve_import m mc exports deferred index = ok (.Ok c))
+    (listed : ∀ (imported : beam.ImportEntry) (mg : U32), m.imports.val[index.val]? = some imported →
+      mc.atom_map.val[imported.mod_atom.val]? = some mg →
+      ∃ p, ssa.atoms.find_pair deferred (UScalar.cast .U64 mg) = ok (some p)) :
+    (∃ mg fg, c = .Bif mg fg) ∨ (∃ mg fg, c = .Apply mg fg) := by
+  unfold ssa.program.resolve_import at run
+  obtain ⟨imported, importedAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [lift, bind_ok] at run
+  obtain ⟨moduleAtom, moduleAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨functionAtom, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨isBif, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases isBif
+  · simp only [Bool.false_eq_true, ite_false] at run
+    obtain ⟨override, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases override
+    · simp only [Bool.false_eq_true, ite_false] at run
+      obtain ⟨importBound, importEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ importedAt
+      obtain ⟨moduleBound, moduleEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleAt
+      obtain ⟨p, found⟩ := listed imported moduleAtom
+        (by rw [List.getElem?_eq_getElem importBound, ← importEq])
+        (by rw [← BeamcProofs.Ssa.cast_usize imported.mod_atom, List.getElem?_eq_getElem moduleBound,
+          ← moduleEq])
+      rw [found] at run
+      simp only [bind_ok, core.option.Option.is_some, ite_true] at run
+      exact .inr ⟨moduleAtom, functionAtom,
+        (core.result.Result.Ok.inj (Result.ok_injective run)).symm⟩
+    · simp only [ite_true] at run
+      exact .inr ⟨moduleAtom, functionAtom,
+        (core.result.Result.Ok.inj (Result.ok_injective run)).symm⟩
+  · simp only [ite_true] at run
+    exact .inl ⟨moduleAtom, functionAtom, (core.result.Result.Ok.inj (Result.ok_injective run)).symm⟩
 
 /-- The lifter reads a `call_ext_only`'s import from the module context's resolved imports. -/
 theorem import_read {state : FnLift} {input : LiftInput} {i : U64} {c : ssa.program.Callee}

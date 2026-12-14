@@ -383,7 +383,7 @@ theorem resolve_tables_maps {prog : beam.BeamProgram} {keys deferred : Slice (U6
 /-- **The prepared atom maps.** `lift_prepare` numbers the collector it filled with `finish`, and
 module `k`'s atom map reads the appearance ids at the base where module `k`'s atoms sit. -/
 theorem prepared_atom_maps {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
-    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+    {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     ∃ (col : ssa.atoms.AtomCollector) (bases : alloc.vec.Vec U32),
       ssa.atoms.AtomCollector.finish col = ok plan.ctx.atoms ∧
       col.appearances.val.length < 2 ^ 32 ∧
@@ -392,7 +392,7 @@ theorem prepared_atom_maps {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
         ∀ a < (prog.modules.val[k]).atoms.val.length,
           col.appearances.val[b.val + a]? = (prog.modules.val[k]).atoms.val[a]?) ∧
       ModuleMaps prog plan.ctx.atoms bases.val plan.ctx.mods.val := by
-  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at prepared
+  unfold ssa.program.lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
   obtain ⟨⟨_, col1⟩, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
@@ -431,26 +431,31 @@ theorem prepared_atom_maps {prog : beam.BeamProgram} {plan : ssa.program.LiftPla
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
-        simp only [Bool.false_eq_true, ite_false] at prepared
-        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
-        have same := resolve_tables_maps _ resolving
-        cases resolved with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
-        | Ok records =>
-          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
-          rw [bind_ok] at prepared
-          simp at prepared
-          subst plan
-          refine ⟨col2, bases, by rw [a1]; exact hfin, based.1, based.2, ?_⟩
-          intro k changedMc found
-          obtain ⟨mc, old, eq⟩ := same k changedMc found
-          obtain ⟨m, b, hm, hb, map⟩ := mapped k mc old
-          have dv : (alloc.vec.Vec.deref bases).val = bases.val := by
-            first | rfl | simp [alloc.vec.Vec.deref]
-          rw [dv] at hb
-          exact ⟨m, b, hm, hb, by rw [MapAt, eq]; exact map⟩
+        -- both modes: the deferred modules only reach `resolve_module_tables` (their imports resolve
+        -- to `Apply`); every other step is the same
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared
+               have same := resolve_tables_maps _ resolving
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 refine ⟨col2, bases, by rw [a1]; exact hfin, based.1, based.2, ?_⟩
+                 intro k changedMc found
+                 obtain ⟨mc, old, eq⟩ := same k changedMc found
+                 obtain ⟨m, b, hm, hb, map⟩ := mapped k mc old
+                 have dv : (alloc.vec.Vec.deref bases).val = bases.val := by
+                   first | rfl | simp [alloc.vec.Vec.deref]
+                 rw [dv] at hb
+                 exact ⟨m, b, hm, hb, by rw [MapAt, eq]; exact map⟩)
+            | obtain ⟨_, _, prepared⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp prepared)
 
 end BeamcProofs.Top.LiftAtomMap
 

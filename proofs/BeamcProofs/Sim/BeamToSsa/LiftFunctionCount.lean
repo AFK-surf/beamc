@@ -145,10 +145,10 @@ private theorem module_tables_fits {prog : beam.BeamProgram} {atoms : ssa.atoms.
       exact build_module_fits fits built
 
 /-- **The prepared function table has fewer than `2^32` rows.** -/
-theorem prepared_functions_fit {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
-    (prepared : ssa.program.lift_prepare prog = ok (.Ok plan)) :
+theorem prepared_functions_fit {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan} {d : Bool}
+    (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
     plan.ctx.funcs.val.length ≤ 2 ^ 32 - 1 := by
-  unfold ssa.program.lift_prepare ssa.program.lift_prepare_with_on_load at prepared
+  unfold ssa.program.lift_prepare_with_on_load at prepared
   simp only [lift, bind_ok] at prepared
   obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
   obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
@@ -185,18 +185,22 @@ theorem prepared_functions_fit {prog : beam.BeamProgram} {plan : ssa.program.Lif
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
         obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        simp only [Bool.false_eq_true, ite_false] at prepared
-        obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
-        cases resolved with
-        | Err _ =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
-        | Ok records =>
-          change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
-          rw [bind_ok] at prepared
-          simp at prepared
-          subst plan
-          exact fitted
+        -- both modes: the deferred modules only feed `resolve_module_tables` (Apply targets)
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 exact fitted)
+            | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
 
 /-- **The functions of a successful sequential lift have distinct ids**: row `i` is lifted as
 `FuncId(i as u32)`, and the table has fewer than `2^32` rows. -/
