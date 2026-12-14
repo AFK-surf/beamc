@@ -112,12 +112,13 @@ private theorem emitted_atomic {step : State World → TracedStep (State World)}
     exact ⟨k + n, AtomicSegment.prepend (k := k) (n := n + 1) head quiet tail⟩
 
 /-- Fallback apply adds a language-level event. The exact-observation
-bridge only uses runs for which no such source/target pair is reachable. -/
+bridge only uses runs for which no such source/target pair is reachable (the target's `apply`
+row may follow a silent prefix from the paired state, the materialized callee atoms). -/
 def FallbackFree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (runtime : Runtime World)
     (source : LiftGuard.SourceProgram) (target : LiftSsaExt.Program) (entry : State World) : Prop :=
-  ∀ s t m f args mode modOperand funOperand operands targetMode,
+  ∀ s t0 t pre m f args mode modOperand funOperand operands targetMode,
     Reachable (LiftGuard.sourceStep runtime source) entry s →
-    StatesAgree core target s t →
+    StatesAgree core target s t0 → LiftBranchTrace.Prefix runtime target t0 t pre →
     source.fetch s.frame.point = some (.reference (.callExt m f args mode)) →
     ¬ ApplyFetch target t.frame.point modOperand funOperand operands targetMode
 
@@ -129,8 +130,8 @@ theorem observed_eq {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed
     eraseRuntimeEvents left = eraseRuntimeEvents right := by
   induction runs with
   | ordinary _ _ eq => exact eq
-  | fallback agree fetch apply _ _ _ _ _ _ _ =>
-    exact (free _ _ _ _ _ _ _ _ _ _ reached agree fetch apply).elim
+  | fallback agree pre fetch apply _ _ _ _ _ _ _ =>
+    exact (free _ _ _ _ _ _ _ _ _ _ _ _ reached agree pre fetch apply).elim
   | append first _ ihFirst ihSecond =>
     simp only [eraseRuntimeEvents_append, ihFirst reached, ihSecond (reached.extend first.runs.1)]
 

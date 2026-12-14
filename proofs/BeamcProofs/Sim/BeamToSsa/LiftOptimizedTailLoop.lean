@@ -187,7 +187,7 @@ private theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSou
   refine ⟨beamState false, ssaState 2, 0, 2, [], [.evYield],
     .nil _, rfl, .cons (run 0 (by decide)) (.cons (run 1 (by decide)) (.nil _)), rfl,
     ⟨CoupledCoverage.ofContinuingSites pairs ⟨false, rfl, rfl⟩ ?_ ?_ ?_ ?_⟩⟩
-  · intro s _ _ _ _ _ _ _ _ _ reached _ atCall
+  · intro s _ _ _ _ _ _ _ _ _ _ _ reached _ _ atCall
     obtain ⟨choice, rfl⟩ := beam_reachable rows reached
     cases choice <;> rw [rows _] at atCall <;> cases atCall
   · rintro _ _ ⟨choice, rfl, rfl⟩

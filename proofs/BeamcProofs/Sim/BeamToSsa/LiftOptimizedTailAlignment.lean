@@ -204,7 +204,7 @@ theorem aligned (prep : Prepared) (raw : SourceProgram) (names : LiftSourceNames
     .cons (sourceNext 0 (by decide)) (.nil _), rfl,
     .cons (ssaNext 0 (by decide)) (.cons (ssaNext 1 (by decide)) (.nil _)), rfl,
     ⟨CoupledCoverage.ofContinuingSites TailPair (.inl ⟨rfl, rfl⟩) ?_ ?_ ?_ ?_⟩⟩
-  · intro s _ _ _ _ _ _ _ _ _ reached _ atCall
+  · intro s _ _ _ _ _ _ _ _ _ _ _ reached _ _ atCall
     obtain ⟨i, _, hi, rfl⟩ := reachable_index (fun i h => ⟨[], sourceNext i h⟩) ⟨_, _, sourceEnd⟩
       (i := 1) (by decide) reached
     interval_cases i <;> rw [fetched _ (by decide)] at atCall <;> cases atCall
