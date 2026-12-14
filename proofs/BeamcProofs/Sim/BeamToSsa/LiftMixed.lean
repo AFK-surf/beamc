@@ -90,6 +90,15 @@ structure LinkedLift (core : ssa.SsaProgram) [ProgOf core] (f : ssa.SsaFunction)
   `LiftFunction.lengths_fit_of_lift_function`). -/
   rows : emitted.blocks.val.length < ssa.verify.NONE.val := by
     first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [verify_none_val]; simp; done)
+  /-- The schedule walks the whole block table: `lift_all` lifts every block in order (`stop` is the
+  table length, so every numbered block after the first is emitted on the schedule). -/
+  stopAll : stop = alloc.vec.Vec.len ready.bstart := by first | rfl | with_unfolding_all decide
+  /-- The schedule starts from `lift_all`'s entry: no block is current, every block number names a row
+  other than the synthetic entry row `0`, and every other row is still blank. -/
+  startFresh : start.cur = none ∧
+    (start.ssa_of.val.all fun id => id == BeamcCore.Lift.ssa.program.NONE || decide (1 ≤ id.val)) = true ∧
+    ((start.blocks.val.drop 1).all fun row => row.instrs.val.isEmpty) = true := by
+    first | exact ⟨rfl, by with_unfolding_all decide, by with_unfolding_all decide⟩ | with_unfolding_all decide
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/
