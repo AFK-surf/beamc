@@ -99,6 +99,86 @@ def JustifiesFails (E : Env) : Prop :=
     BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
     denoteFails (absArena ar') E node.val = some holds
 
+
+/-! ## `src_val` / `syms` -/
+
+local macro "bindv " h:ident " as " x:rcasesPat " with " hx:ident : tactic =>
+  `(tactic| obtain ⟨$x, $hx:ident, $h:ident⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp $h:ident)
+
+theorem cast_usize_val {u : U32} {i : Usize} (h : lift (UScalar.cast .Usize u) = ok i) :
+    i.val = u.val := by
+  have e := Result.ok_injective h
+  rw [← e, UScalar.cast_val_eq]
+  exact Nat.mod_eq_of_lt (by have := u.hBounds; scalar_tac)
+
+/-- `const_node`: the constant row defining `u`, interned. -/
+theorem const_node_sound {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {u i : U32} {E : Env}
+    {entry : List ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.const_node ar f u = ok (i, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
+    (consts : ConstRegs f E entry regs pos) (dom : DefDominates f u pos) (ne : i.val ≠ NONE) :
+    absArena ar <+: absArena ar' ∧ i.val < (absArena ar').length ∧
+      denote (absArena ar') E i.val = regs (slot entry u) := by
+  sorry
+
+/-- `src_val`: a non-`NONE` result denotes the value's register. -/
+theorem src_val_sound {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {u i : U32} {E : Env}
+    {entry : List ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_val ar f ps u = ok (i, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
+    (env : EnvDenote (absArena ar) E f entry ps regs pos) (dom : DefDominates f u pos)
+    (ne : i.val ≠ NONE) :
+    absArena ar <+: absArena ar' ∧ i.val < (absArena ar').length ∧
+      denote (absArena ar') E i.val = regs (slot entry u) := by
+  obtain ⟨hbound, hread, consts⟩ := env
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_val at h
+  bindv h as iu with hiu
+  have iuv := cast_usize_val hiu
+  dsimp only at h
+  split at h
+  · cases (Prod.mk.inj (Result.ok_injective h)).1
+    exact absurd none_val ne
+  · rename_i inside
+    bindv h as i2 with hi2
+    have i2v := cast_usize_val hi2
+    bindv h as i3 with hi3
+    obtain ⟨lt3, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi3
+    have get : (envOf ps)[u.val]? = some (ps.env.val[i2.val]'lt3).val := by
+      simp [envOf, ← i2v, List.getElem?_eq_getElem lt3]
+    split at h
+    · rename_i hne
+      bindv h as i4 with hi4
+      bindv h as i5 with hi5
+      obtain ⟨lt5, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi5
+      have i4v := cast_usize_val hi4
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have same : (ps.env.val[i4.val]'lt5) = (ps.env.val[i2.val]'lt3) := by
+        simp only [i4v, i2v]
+      rw [same] at ne ⊢
+      obtain ⟨lt, d⟩ := hbound u _ get ne
+      exact ⟨List.prefix_refl _, lt, d⟩
+    · rename_i heq
+      have isNone : (ps.env.val[i2.val]'lt3).val = NONE := by
+        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at heq
+        rw [heq]; exact none_val
+      bindv h as i4 with hi4
+      have i4v := cast_usize_val hi4
+      bindv h as rb with hrb
+      obtain ⟨ltb, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hrb
+      split at h
+      · rename_i readable
+        have r := intern_spec (show BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar
+          (BeamcCore.Opt.ssa_sym.sym.Node.Val u) = ok (i, ar') from h) nov bound
+        refine ⟨r.pre, ?_, ?_⟩
+        · exact (List.getElem?_eq_some_iff.mp r.get).1
+        · rw [denote.eq_def, r.get]
+          simp only [absNode]
+          apply hread u (by rw [get, isNone]) 
+          rw [← i4v] at *
+          simp [List.getElem?_eq_getElem ltb, readable]
+      · exact const_node_sound h nov bound consts dom ne
+
 /-- **Rule 8, pure segments.** -/
 theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
