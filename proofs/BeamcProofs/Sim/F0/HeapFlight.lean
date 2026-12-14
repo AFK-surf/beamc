@@ -1,7 +1,7 @@
 /-
 # The hop over a `heap_check` row
 
-The flight of a `HeapCheck` row (`Heap.lean`): elided or the inline check falling through complete
+The flight of a `HeapCheck` row (`Heap.lean`): the inline check falling through completes
 the instance with the source's step (`flight_next`); the cold path reaches the `GcAlloc` call
 (`ColdCollect.cold_collect`), and every step of its row continues to the rejoin label, where the
 instance completes owing nothing (the row's trace is `[]`, the source's `evGcSafepoint` is erased).
@@ -80,51 +80,46 @@ theorem flight_heap (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
   have row' : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.prim ⟨.gcSafepoint words, [], [], none⟩) := by rw [at_.mod]; exact row
   have parity := ((ok.certWf s.func fc at_.hfc).2).parity
-  rcases rok.shape with elided | ⟨s0, s1, heap, ctx, off, loff, cold, back, kc, full⟩
-  · obtain ⟨tr, t', step, htr, hpoint, s', run, rel'⟩ :=
-      heap_elided (tbl := abiTable (W := W) arch thunkOf unpack exportOf) runtime code ok.archOk
-        ok.abiOk ok.hv ok.pok ok.fits at_.rel at_.hfc at_.top row' rok elided
+  obtain ⟨s0, s1, heap, ctx, off, loff, cold, back, kc, full⟩ := rok.shape
+  obtain ⟨tr, t', step, htr, hpoint, hot | ⟨mc, run1, hkc, hc⟩⟩ :=
+    heap_full (tbl := abiTable (W := W) arch thunkOf unpack exportOf) runtime code ok.archOk
+      ok.abiOk ok.hv ok.pok ok.fits at_.rel at_.hfc at_.top row' rok full
+  · obtain ⟨s', run, rel'⟩ := hot
     exact flight_next at_ ih step htr (heap_stack at_.stk row' step) run rel'
       (by rw [hpoint]; exact rk)
-  · obtain ⟨tr, t', step, htr, hpoint, hot | ⟨mc, run1, hkc, hc⟩⟩ :=
-      heap_full (tbl := abiTable (W := W) arch thunkOf unpack exportOf) runtime code ok.archOk
-        ok.abiOk ok.hv ok.pok ok.fits at_.rel at_.hfc at_.top row' rok full
-    · obtain ⟨s', run, rel'⟩ := hot
-      exact flight_next at_ ih step htr (heap_stack at_.stk row' step) run rel'
-        (by rw [hpoint]; exact rk)
-    · obtain ⟨-, -, -, -, -, -, -, -, -, -, hlea, hload, -, hjcc, hcold, -⟩ := full
-      obtain ⟨sem, hrow, hsem⟩ := gcRow
-      obtain ⟨tr', t'', step', htr', hpoint', hregs, hhand, hcaught, hstack, hworld, hmail⟩ :=
-        step_heap runtime code t row'
-      rw [step] at step'
-      cases step'
-      have cs : ColdStart arch abi prog s moves (fun r => r = s0.val ∨ r = s1.val) mc :=
-        { pinned := hc.pinned, view := hc.view, untouched := hc.untouched, env := hc.env
-          words := fun l lok notA nn => hc.words l lok
-            (fun r e => ⟨fun h => notA r e (.inl h), fun h => notA r e (.inr h)⟩) nn }
-      obtain ⟨sc, run2, callee, site, chain, post⟩ :=
-        cold_collect runtime hrow hsem ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity
-          at_.hfc at_.top hpoint' hregs hhand hcaught hstack hworld hmail cs hkc
-          (coldOk s0 s1 heap ctx off loff cold kc hlea hload hjcc hcold)
-      have stk'' := heap_stack at_.stk row' step
-      have seg : Segment (resumeStep (FullSsa.step runtime code)) t 1 (tr ++ []) t' :=
-        .cons (resumeStep_next step) (.nil t')
-      have safe' := safe_after at_.safe seg
-      have runC := run1.trans run2
-      have running := Run.running_of_callee runC at_.rel.running callee
-      have noExit : sc.proc.pendingExit = none := by
-        rw [Run.pendingExit runC]; exact at_.noExit
-      have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
-        (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
-        running callee site chain noExit (fun h => (h rfl).elim)
-        (.inr (hHalt sc ⟨running, _, callee, site, by rw [hrow]; rfl⟩)) (a := 3) (fun trY sy sat => by
-          obtain ⟨rfl, sf, run3, rel3⟩ := post trY sy sat
-          have done : Completes (FullSsa.step runtime code)
-              (HopR arch abi prog cert bootSp runtime code) t ([] ++ []) sf :=
-            ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel3, stk'',
-              safe'⟩
-          exact MFlight.postRun (fun _ => realized_nil t) at_.kept 3 run3 rfl done)
-      obtain ⟨b, h⟩ := MFlight.ofRun (fun h => (h rfl).elim) runC (by simp) callAt
-      exact ⟨b, h⟩
+  · obtain ⟨-, -, -, -, -, -, -, -, -, -, hlea, hload, -, hjcc, hcold, -⟩ := full
+    obtain ⟨sem, hrow, hsem⟩ := gcRow
+    obtain ⟨tr', t'', step', htr', hpoint', hregs, hhand, hcaught, hstack, hworld, hmail⟩ :=
+      step_heap runtime code t row'
+    rw [step] at step'
+    cases step'
+    have cs : ColdStart arch abi prog s moves (fun r => r = s0.val ∨ r = s1.val) mc :=
+      { pinned := hc.pinned, view := hc.view, untouched := hc.untouched, env := hc.env
+        words := fun l lok notA nn => hc.words l lok
+          (fun r e => ⟨fun h => notA r e (.inl h), fun h => notA r e (.inr h)⟩) nn }
+    obtain ⟨sc, run2, callee, site, chain, post⟩ :=
+      cold_collect runtime hrow hsem ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity
+        at_.hfc at_.top hpoint' hregs hhand hcaught hstack hworld hmail cs hkc
+        (coldOk s0 s1 heap ctx off loff cold kc hlea hload hjcc hcold)
+    have stk'' := heap_stack at_.stk row' step
+    have seg : Segment (resumeStep (FullSsa.step runtime code)) t 1 (tr ++ []) t' :=
+      .cons (resumeStep_next step) (.nil t')
+    have safe' := safe_after at_.safe seg
+    have runC := run1.trans run2
+    have running := Run.running_of_callee runC at_.rel.running callee
+    have noExit : sc.proc.pendingExit = none := by
+      rw [Run.pendingExit runC]; exact at_.noExit
+    have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
+      (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
+      running callee site chain noExit (fun h => (h rfl).elim)
+      (.inr (hHalt sc ⟨running, _, callee, site, by rw [hrow]; rfl⟩)) (a := 3) (fun trY sy sat => by
+        obtain ⟨rfl, sf, run3, rel3⟩ := post trY sy sat
+        have done : Completes (FullSsa.step runtime code)
+            (HopR arch abi prog cert bootSp runtime code) t ([] ++ []) sf :=
+          ⟨1, tr ++ [], t', Nat.one_pos, seg, by rw [List.append_nil, htr]; rfl, rel3, stk'',
+            safe'⟩
+        exact MFlight.postRun (fun _ => realized_nil t) at_.kept 3 run3 rfl done)
+    obtain ⟨b, h⟩ := MFlight.ofRun (fun h => (h rfl).elim) runC (by simp) callAt
+    exact ⟨b, h⟩
 
 end BeamcProofs.Sim.F0

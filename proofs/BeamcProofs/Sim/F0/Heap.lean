@@ -6,8 +6,7 @@ to the next row with the event `evGcSafepoint words`, which `eraseRuntimeEvents`
 nothing else. `MachRel` does not relate the heap room to the source, so both machine paths are
 matched by the same source step.
 
-The certificate (`HeapRowOk`): the moves from the row's boundary, then either nothing (`words = 0`,
-elided) or the inline check
+The certificate (`HeapRowOk`): the moves from the row's boundary, then the inline check
 
 ```
 Lea   s0, [heap + 8·words]
@@ -17,7 +16,6 @@ Jcc   Ugt, cold
 back:
 ```
 
-* `heap_elided`: the moves only.
 * `heap_full`: the `Jcc` is not taken (the moves, the check, the rejoin label; the room is E2's
   `GcEffect.heapCheck_room`), or it is taken to the cold label (`HeapCold`), whose fragment calls
   `GcAlloc` (`HeapCold.lean`).
@@ -50,7 +48,7 @@ theorem step_heap (runtime : Runtime W) (code : Program) (t : FullMachine.State 
   simp [execPrim, Prim.eval, bindResults, State.advance, State.withRegs, State.atPc]
 
 /-- **The certificate of a `HeapCheck` row** at `pc` of function `g`: the moves from the row's
-boundary, then either nothing (elided) or `Lea s0, [heap + off]`, `Load s1, [ctx + loff]` (the heap
+boundary, then `Lea s0, [heap + off]`, `Load s1, [ctx + loff]` (the heap
 limit), `CmpRR s0, s1`, the `Jcc Ugt` to the cold label `cold` and the rejoin label; the next row's
 boundary is after them, the locations there not in `s0` / `s1`.
 
@@ -61,9 +59,7 @@ structure HeapRowOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : Func
   start : fc.opAt pc = some k
   laid : ∀ i (h : i < moves.length), ops[k + i]? = some moves[i]
   movesOk : ∀ op ∈ moves, MoveOk arch abi prog g op
-  shape : (fc.opAt (pc + 1) = some (k + moves.length) ∧
-      MovesLocs arch abi prog g fc pc (pc + 1) moves (fun _ => False)) ∨
-    ∃ (s0 s1 heap ctx : Std.U8) (off loff : Std.I32) (cold back : Std.U32) (kc : Nat),
+  shape : ∃ (s0 s1 heap ctx : Std.U8) (off loff : Std.I32) (cold back : Std.U32) (kc : Nat),
       IsGpr s0 ∧ IsGpr s1 ∧ IsGpr heap ∧ IsGpr ctx ∧
       s0.val ∉ pinned arch ∧ s1.val ∉ pinned arch ∧ s0.val ≠ s1.val ∧
       heap.val = arch.heapReg ∧ ctx.val = arch.ctxReg ∧
@@ -131,34 +127,6 @@ theorem heap_next {runtime : Runtime W} (code : Program)
     rw [word]
     exact vals id x l read hl
   · rw [hregs]; exact typed
-
-/-- **`heap_check`, elided.** -/
-theorem heap_elided (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
-    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
-    (hfc : cert.funcs s.func = some fc) (top : s.frames = []) {words : Nat}
-    (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
-      some (.prim ⟨.gcSafepoint words, [], [], none⟩))
-    {ops moves : List mach.MachOp} {k : Nat}
-    (ok : HeapRowOk arch abi prog s.func fc t.frame.point.pc ops moves k)
-    (elided : fc.opAt (t.frame.point.pc + 1) = some (k + moves.length) ∧
-      MovesLocs arch abi prog s.func fc t.frame.point.pc (t.frame.point.pc + 1) moves
-        (fun _ => False)) :
-    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
-      t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 } ∧
-      ∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert bootSp s' t' := by
-  obtain ⟨fc', hfc', -, hop, -, -, -⟩ := rel.here
-  have efc : fc' = fc := Option.some.inj (hfc'.symm.trans hfc)
-  subst fc'
-  obtain rfl : k = s.m.pc := Option.some.inj (ok.start.symm.trans hop)
-  obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
-    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves s rel.running ok.funcs
-      ok.laid ok.movesOk (machRel_moveEnv rel)
-  obtain ⟨tr, t', step, htr, hpoint, hrel⟩ :=
-    heap_next (runtime := runtime) code archOk abiOk fits rel hfc top row elided.2
-      keep1 view1 untouched1 env1 words1 (m' := m1) (fun _ _ => rfl) (fun _ _ h => h) rfl rfl
-      (by rw [pc1]; exact elided.1)
-  exact ⟨tr, t', step, htr, hpoint, _, run1, hrel⟩
 
 /-- Where the cold path of `heap_check` starts: at the cold label, after the moves and the check,
 with the moves' words for every source but `s0` and `s1`. -/
