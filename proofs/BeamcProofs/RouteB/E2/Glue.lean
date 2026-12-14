@@ -3,6 +3,7 @@ import BeamcProofs.RouteB.E2.Barrier
 import BeamcProofs.RouteB.E2.Apply
 import BeamcProofs.RouteB.Checker.MachInv
 import BeamcProofs.CertCheck.Coh
+import BeamcProofs.CertCheck.ArenaOk
 import BeamcProofs.Sim.MachEv
 
 /-!
@@ -29,6 +30,7 @@ namespace BeamcProofs.RouteB.E2.Glue
 
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
+open BeamcProofs.Ssa (bind_eq_ok spec_iff_ok)
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
 open BeamcProofs.Spec (Runtime Trace)
 open BeamcProofs.SsaSym.W
@@ -47,6 +49,8 @@ structure RegsAgree (arch : MachEv.Arch) (ri : mach_verify.segprod.Regs) : Prop 
   cret : ri.cret.val = arch.retReg
   args : ri.args.val.map (·.val) = arch.cArgs
   ret0 : ri.rets.val[0]?.map (·.val) = some arch.retReg
+  retNeCtx : arch.retReg ≠ arch.ctxReg
+  retNeSp : arch.retReg ≠ arch.spReg
 
 /-- The machine state `s` is at op `pos` of a running function whose ops are the producer's
 `mf`. -/
@@ -66,6 +70,131 @@ def argWord (arch : MachEv.Arch) (abi : MachEv.Abi) (s : State W) (j : Nat) : Bi
   | some r => s.m.regs r
   | none => ctxWord abi s (.xReg (j - arch.cArgs.length))
 
+/-! ## The words `ret_words` reads -/
+
+theorem usub_val' {x y z : Std.Usize} (h : x - y = ok z) : z.val = x.val - y.val := by
+  have e := UScalar.sub_equiv x y
+  rw [h] at e
+  simp at e; omega
+
+/-- Word `j` of `ret_words`: return register `j`, past them `ctx` x register `j - rets.length`
+(`xreg_word`), the arena threaded from `arenas[j]` to `arenas[j+1]`. -/
+def RetWords (p : mach_verify.segprod.Prod) (s : Std.I64) (ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (ws : List Std.U32) : Prop :=
+  ∃ arenas : List BeamcCore.Opt.ssa_sym.sym.Arena, arenas.length = ws.length + 1 ∧
+    arenas[0]? = some ar ∧ arenas[ws.length]? = some ar' ∧
+    ∀ j (hj : j < ws.length), ∃ a b, arenas[j]? = some a ∧ arenas[j + 1]? = some b ∧
+      ((∃ r, p.ri.rets.val[j]? = some r ∧ mach_verify.segprod.reg p a r s = ok (ws[j], b)) ∨
+       (p.ri.rets.val.length ≤ j ∧ ∃ k : Std.Usize, k.val = j - p.ri.rets.val.length ∧
+          mach_verify.segprod.xreg_word a k = ok (ws[j], b)))
+
+theorem ret_words_loop_ok {p : mach_verify.segprod.Prod} {s : Std.I64} {n : Std.U32}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ws : alloc.vec.Vec Std.U32}
+    (h : mach_verify.segprod.ret_words_loop p.ri.pool p.ri.args p.ri.rets p.ri.s0 p.ri.s1
+      p.ri.sp p.ri.ctx p.ri.heap p.ri.cret p.ri.fs1 p.label_pos p.is_cut p.frame p.steps p.ends
+      p.resolved p.exc_branches ar n s (alloc.vec.Vec.new Std.U32) 0#usize = ok (ar', ws)) :
+    ws.val.length = n.val ∧ RetWords p s ar ar' ws.val := by
+  unfold mach_verify.segprod.ret_words_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (z : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × Std.Usize) =>
+      z.2.1.val.length = z.2.2.val ∧ z.2.2.val ≤ n.val ∧ RetWords p s ar z.1 z.2.1.val)
+    (fun (y : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32) =>
+      y.2.val.length = n.val ∧ RetWords p s ar y.1 y.2.val) ?_ ?_ _ _ ?_ h
+  · rintro ⟨a1, ws1, j1⟩ ⟨a2, ws2, j2⟩ ⟨hlen, hle, arenas, alen, a0, alast, hall⟩ step
+    dsimp only at hlen hle alen a0 alast hall ⊢
+    unfold mach_verify.segprod.ret_words_loop.body at step
+    obtain ⟨i8, hi8, step⟩ := (bind_eq_ok _ _ _).mp step
+    have e8 : UScalar.cast .Usize n = i8 := by
+      first | exact Result.ok_injective hi8 | (simp only [lift] at hi8; exact Result.ok_injective hi8)
+    have v8 : i8.val = n.val := by rw [← e8]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    split at step
+    · rename_i hlt
+      have jl : j1.val < n.val := by
+        have : j1.val < i8.val := by first | exact hlt | exact UScalar.lt_equiv.mp hlt | simpa using hlt
+        omega
+      obtain ⟨⟨a3, ws3⟩, hw, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨j3, hj3, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      have v3 := BeamcProofs.RouteB.E2.add1_val hj3
+      -- the word: a register or an x register
+      have word : ∃ x, ws3.val = ws1.val ++ [x] ∧
+          ((∃ r, p.ri.rets.val[ws1.val.length]? = some r ∧ mach_verify.segprod.reg p a1 r s = ok (x, a3)) ∨
+           (p.ri.rets.val.length ≤ ws1.val.length ∧ ∃ k : Std.Usize,
+              k.val = ws1.val.length - p.ri.rets.val.length ∧
+              mach_verify.segprod.xreg_word a1 k = ok (x, a3))) := by
+        split at hw
+        · rename_i hin
+          obtain ⟨r, hr, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          obtain ⟨⟨x, a4⟩, hx, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          obtain ⟨o2, ho2, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          have e := Result.ok_injective hw
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          refine ⟨x, BeamcProofs.RouteB.E2.vec_push_val ho2, .inl ⟨r, ?_, hx⟩⟩
+          rw [hlen]; exact BeamcProofs.RouteB.E2.vidx_some hr
+        · rename_i hin
+          obtain ⟨k, hk, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          obtain ⟨⟨x, a4⟩, hx, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          obtain ⟨o2, ho2, hw⟩ := (bind_eq_ok _ _ _).mp hw
+          have e := Result.ok_injective hw
+          simp only [Prod.mk.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          have hge : p.ri.rets.val.length ≤ j1.val := by
+            have : ¬ j1.val < p.ri.rets.val.length := by first | exact hin | simpa using hin
+            omega
+          refine ⟨x, BeamcProofs.RouteB.E2.vec_push_val ho2, .inr ⟨by omega, k, ?_, hx⟩⟩
+          have := usub_val' hk
+          simp [alloc.vec.Vec.len] at this
+          omega
+      obtain ⟨x, av, hword⟩ := word
+      refine ⟨by rw [av, v3]; simp [hlen], by omega, arenas ++ [a3], ?_, ?_, ?_, ?_⟩
+      · rw [av]; simp [alen]
+      · rw [List.getElem?_append_left (by omega)]; exact a0
+      · rw [av, List.getElem?_append_right (by simp; omega)]; simp [alen]
+      · intro j hj
+        rw [av] at hj
+        simp only [List.length_append, List.length_singleton] at hj
+        by_cases ej : j = ws1.val.length
+        · subst ej
+          refine ⟨a1, a3, ?_, ?_, ?_⟩
+          · rw [List.getElem?_append_left (by omega)]; exact alast
+          · rw [List.getElem?_append_right (by omega)]; simp [alen]
+          · simp only [av, List.getElem_append_right (Nat.le_refl _), Nat.sub_self,
+              List.getElem_singleton]
+            exact hword
+        · have hj' : j < ws1.val.length := by omega
+          obtain ⟨a, b, ha, hb, hr⟩ := hall j hj'
+          refine ⟨a, b, ?_, ?_, ?_⟩
+          · rw [List.getElem?_append_left (by omega)]; exact ha
+          · rw [List.getElem?_append_left (by omega)]; exact hb
+          · simp only [av, List.getElem_append_left hj']
+            exact hr
+    · rename_i hge
+      have e := Result.ok_injective step
+      cases e
+  · rintro ⟨a1, ws1, j1⟩ ⟨a2, ws2⟩ ⟨hlen, hle, hws⟩ step
+    dsimp only at hlen hle hws ⊢
+    unfold mach_verify.segprod.ret_words_loop.body at step
+    obtain ⟨i8, hi8, step⟩ := (bind_eq_ok _ _ _).mp step
+    have e8 : UScalar.cast .Usize n = i8 := by
+      first | exact Result.ok_injective hi8 | (simp only [lift] at hi8; exact Result.ok_injective hi8)
+    have v8 : i8.val = n.val := by rw [← e8]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rename_i hge
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have : n.val ≤ j1.val := by
+        have : ¬ j1.val < i8.val := by first | exact hge | simpa using hge
+        omega
+      exact ⟨by omega, hws⟩
+  · exact ⟨rfl, by simp, [ar], rfl, rfl, rfl, fun j hj => by simp at hj⟩
+
 /-! ## T10: exits -/
 
 /-- **T10 `Ret`, the returned word.** The segment ends `Return vals`; with one return value, its
@@ -76,13 +205,82 @@ theorem ret_word {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMa
     {start on_path first prev sub o p' ar' sp' on' first' prev' sub'}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar .Ret pos sp start on_path first prev sub =
       ok (.Ok o, p', ar', sp', on', first', prev', sub'))
-    (ra : RegsAgree arch p.ri) (n1 : mf.nrets.val = 1)
-    {s : State W} (at_ : At prog mf s pos) {E : WEnv} {ρ : Nat → BitVec 64}
-    (pv : PathVal (wArena ar') E ρ) :
+    (ra : RegsAgree arch p.ri) (n1 : mf.nrets.val = 1) (noOvf : ar'.overflow = false)
+    {s : State W} {E : WEnv} {ρ : Nat → BitVec 64} :
     ∃ vals i, p'.ends.val = p.ends.val ++ [(i, .Return vals)] ∧
       ∃ v, vals.val = [v] ∧
         s.m.regs arch.retReg = evalW (wArena ar') E ρ (Reads.ofState s.m) (v.val + 1) v.val := by
-  sorry
+  obtain ⟨-, -, vals, hrw, i, hend⟩ := BeamcProofs.RouteB.E2.one_op_ret h
+  refine ⟨vals, i, hend, ?_⟩
+  unfold mach_verify.segprod.ret_words at hrw
+  obtain ⟨i0, hi0, hrw⟩ := (bind_eq_ok _ _ _).mp hrw
+  obtain ⟨i2, hi2, hrw⟩ := (bind_eq_ok _ _ _).mp hrw
+  split at hrw
+  · cases Result.ok_injective hrw
+  obtain ⟨⟨ar1, out⟩, hl, hrw⟩ := (bind_eq_ok _ _ _).mp hrw
+  have e := Result.ok_injective hrw
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+  obtain ⟨rfl, har⟩ := e
+  subst ar1
+  obtain ⟨hlen, arenas, alen, a0, alast, hall⟩ := ret_words_loop_ok hl
+  rw [n1] at hlen
+  obtain ⟨v, hv⟩ := List.length_eq_one_iff.mp hlen
+  refine ⟨v, hv, ?_⟩
+  obtain ⟨a, b, ha, hb, hw⟩ := hall 0 (by omega)
+  rw [hv] at alast
+  simp only [List.length_singleton] at alast
+  rw [alast] at hb; cases hb
+  have r0 := ra.ret0
+  rcases hw with ⟨r, hr, hreg⟩ | ⟨hle, -⟩
+  · rw [hr] at r0
+    simp only [Option.map_some, Option.some.injEq] at r0
+    simp only [hv, List.getElem_cons_zero] at hreg
+    unfold mach_verify.segprod.reg at hreg
+    have nc : ¬ r = p.ri.ctx := by intro e; apply ra.retNeCtx; rw [← r0, e, ra.ctx]
+    have ns : ¬ r = p.ri.sp := by intro e; apply ra.retNeSp; rw [← r0, e, ra.sp]
+    simp only [nc, ns, ↓reduceIte] at hreg
+    obtain ⟨i1, hi1, hreg⟩ := (bind_eq_ok _ _ _).mp hreg
+    obtain ⟨nd, hnd, hreg⟩ := (bind_eq_ok _ _ _).mp hreg
+    obtain ⟨-, hn, -⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hreg
+    rcases hn with hov | hn
+    · rw [noOvf] at hov; cases hov
+    have e1 : UScalar.cast .U32 r = i1 := by
+      first | exact Result.ok_injective hi1 | (simp only [lift] at hi1; exact Result.ok_injective hi1)
+    have v1 : i1.val = r.val := by rw [← e1]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    unfold certcheck_mach.in_reg at hnd
+    obtain ⟨m1, hm1, hnd⟩ := (bind_eq_ok _ _ _).mp hnd
+    obtain ⟨k1, hk1, hnd⟩ := (bind_eq_ok _ _ _).mp hnd
+    cases Result.ok_injective hnd
+    have vm : m1.val = r.val := by
+      obtain ⟨act, comp, eqn⟩ := (spec_iff_ok _ _).mp
+        (U32.rem_spec i1 (y := certcheck_mach.IN_REG_LIMIT) (by simp [certcheck_mach.IN_REG_LIMIT]))
+      have same := Result.ok_injective (comp.symm.trans hm1)
+      subst same
+      rw [eqn, v1]
+      have : r.val < 256 := r.hBounds
+      simp [certcheck_mach.IN_REG_LIMIT]; omega
+    have vk : k1.val = 509607936 + r.val := by
+      have e := UScalar.add_equiv certcheck_mach.OPQ_IN_REG m1
+      rw [hk1] at e
+      rw [e.2.1, vm]; simp [certcheck_mach.OPQ_IN_REG]
+    have rlt : r.val < 256 := r.hBounds
+    have hw : (wArena ar')[v.val]? = some (.InReg ⟨BitVec.ofNat 32 r.val⟩) := by
+      rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hn]
+      have h0 : ¬ 509607936 + r.val = 61863 := by omega
+      have h1 : r.val < 65536 := by omega
+      simp [ofExtractedLeaf, decodeLeaf, vk, ssa_sym.sym.NONE, U32.rMax, h0, h1]
+    have hu : u (⟨BitVec.ofNat 32 r.val⟩ : Std.U32) = arch.retReg := by
+      rw [← r0]; simp only [u, UScalar.val]; simp; omega
+    show s.m.regs arch.retReg = evalNode (wArena ar') E ρ (Reads.ofState s.m) _ v.val (wArena ar')[v.val]?
+    rw [hw]
+    simp only [evalNode, Reads.ofState]
+    rw [hu]
+  · have := ra.ret0
+    cases hr : p.ri.rets.val[0]? with
+    | none => rw [hr] at this; cases this
+    | some _ =>
+      have := (List.getElem?_eq_some_iff.mp hr).1
+      omega
 
 /-- **T10 `Ret`, with `Coh`** (the shape LV's `exit_sound` reads): the checker's node `x` that its
 register table gives the return register is the returned word. -/
