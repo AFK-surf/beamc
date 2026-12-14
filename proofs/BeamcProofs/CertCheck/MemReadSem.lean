@@ -217,48 +217,78 @@ theorem pair_eq_true {p q : Std.U32 × Std.I64}
     simp_all
   · okc h
 
+/-- **The region premise** (`REGION-APART`, from `MachEv.Separated` / `OffSeparated` through
+`MachRel`, not a walk premise): two byte ranges that `region_of` places in different known regions
+(the bounded stack, the process context, a term object or the fresh young heap) are apart. -/
+def RegionApart (ar : Arena) (st : certcheck_mach.MState) : Prop :=
+  ∀ (a b : Std.U32) (wa wb : Std.U8) (ra rb : Std.U8),
+    certcheck_mach.region_of ar st a wa = ok ra → certcheck_mach.region_of ar st b wb = ok rb →
+    ra ≠ certcheck_mach.RG_NONE → rb ≠ certcheck_mach.RG_NONE → ra ≠ rb →
+    ByteApart (ρ a) wa.val (ρ b) wb.val
+
+/-- **`disjoint_in` is sound** under the region premise. -/
+theorem disjoint_in_sound {ar : Arena} {st : certcheck_mach.MState} (val : AddrVal ρ ar)
+    (reg : RegionApart ρ ar st)
+    {a b : Std.U32} {wa wb : Std.U8} (h : certcheck_mach.disjoint_in ar st a wa b wb = ok true) :
+    ByteApart (ρ a) wa.val (ρ b) wb.val := by
+  unfold certcheck_mach.disjoint_in at h
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b1
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨ra, hra, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨rb, hrb, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases h1 : ra = certcheck_mach.RG_NONE
+    · simp [h1] at h
+    by_cases h2 : rb = certcheck_mach.RG_NONE
+    · simp [h1, h2] at h
+    simp [h1, h2] at h
+    exact reg a b wa wb ra rb hra hrb h1 h2 h
+  · exact disjoint_sound val hb1
+
 /-- **The meaning of `mem_read`'s scan**: on a found write, the word of the path memory at the
 read's address is the written word; with every write apart, it is the entry memory's word. -/
-theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar) 
-    {v : alloc.vec.Vec Write} {addr : Std.U32} {out : Std.U32} {dn : Bool}
-    (h : certcheck_mach.mem_read_loop ar v addr 8#u8 (alloc.vec.Vec.len v) ssa_sym.sym.NONE false =
-      ok (out, dn))
-    (all8 : ∀ x ∈ v.val, x.2.1 = 8#u8) (M : Memory) :
+theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar)
+    {st : certcheck_mach.MState} (reg : RegionApart ρ ar st) {addr : Std.U32} {out : Std.U32}
+    {dn : Bool}
+    (h : certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
+      st.stack_hi st.terms st.tags st.sizes st.heap_reg st.heap0 st.room addr 8#u8
+      (alloc.vec.Vec.len st.mem) ssa_sym.sym.NONE false = ok (out, dn))
+    (all8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8) (M : Memory) :
     (dn = true → out ≠ ssa_sym.sym.NONE →
-      (applyWrites ρ M v.val).read64 (ρ addr) = ρ out) ∧
-    (dn = false → (applyWrites ρ M v.val).read64 (ρ addr) = M.read64 (ρ addr)) := by
+      (applyWrites ρ M st.mem.val).read64 (ρ addr) = ρ out) ∧
+    (dn = false → (applyWrites ρ M st.mem.val).read64 (ρ addr) = M.read64 (ρ addr)) := by
   have spec := mem_read_loop_spec h
-  have apartOf : ∀ x ∈ v.val, certcheck_mach.disjoint ar x.1 x.2.1 addr 8#u8 = ok true →
+  have apartOf : ∀ x ∈ st.mem.val, certcheck_mach.disjoint_in ar st x.1 x.2.1 addr 8#u8 = ok true →
       ByteApart (ρ x.1) 8 (ρ addr) 8 := by
     intro x hx hd
-    have := disjoint_sound val hd
+    have := disjoint_in_sound val reg hd
     rw [all8 x hx] at this
     simpa using this
   refine ⟨fun hd hne => ?_, fun hd => ?_⟩
   · obtain ⟨k, hk, hout, ⟨hw, hsame⟩, hdisj⟩ := spec.1 hd hne
-    have split := List.take_append_drop (k + 1) v.val
-    have hdrop : ∀ x ∈ v.val.drop (k + 1), ByteApart (ρ x.1) 8 (ρ addr) 8 := by
+    have split := List.take_append_drop (k + 1) st.mem.val
+    have hdrop : ∀ x ∈ st.mem.val.drop (k + 1), ByteApart (ρ x.1) 8 (ρ addr) 8 := by
       intro x hx
       obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
       rw [List.getElem_drop]
-      have hj' : k + 1 + j < v.val.length := by simp at hj; omega
+      have hj' : k + 1 + j < st.mem.val.length := by simp at hj; omega
       exact apartOf _ (List.getElem_mem hj') (hdisj _ hj' (by omega))
-    have htake : v.val.take (k + 1) = v.val.take k ++ [v.val[k]] := by
+    have htake : st.mem.val.take (k + 1) = st.mem.val.take k ++ [st.mem.val[k]] := by
       rw [List.take_succ, List.getElem?_eq_getElem hk]; rfl
-    have addrEq : ρ v.val[k].1 = ρ addr := by
+    have addrEq : ρ st.mem.val[k].1 = ρ addr := by
       rcases hsame with e | ⟨p, p1, hp, hp1, heq⟩
       · rw [e]
       · have := pair_eq_true heq
         subst this
         obtain ⟨b0, k0⟩ := p
         rw [base_off_sound val hp, base_off_sound val hp1]
-    calc (applyWrites ρ M v.val).read64 (ρ addr)
-        = (applyWrites ρ M (v.val.take (k + 1) ++ v.val.drop (k + 1))).readSized (ρ addr) 8 := by
+    calc (applyWrites ρ M st.mem.val).read64 (ρ addr)
+        = (applyWrites ρ M (st.mem.val.take (k + 1) ++ st.mem.val.drop (k + 1))).readSized (ρ addr) 8 := by
           rw [split]; rfl
-      _ = (applyWrites ρ (applyWrites ρ M (v.val.take (k + 1))) (v.val.drop (k + 1))).readSized
+      _ = (applyWrites ρ (applyWrites ρ M (st.mem.val.take (k + 1))) (st.mem.val.drop (k + 1))).readSized
             (ρ addr) 8 := by
           unfold applyWrites; rw [List.foldl_append]
-      _ = (applyWrites ρ M (v.val.take (k + 1))).readSized (ρ addr) 8 :=
+      _ = (applyWrites ρ M (st.mem.val.take (k + 1))).readSized (ρ addr) 8 :=
           readSized_applyWrites_apart _ _ _ (by simp) hdrop
       _ = ρ out := by
           rw [htake]
@@ -266,38 +296,40 @@ theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar)
           rw [List.foldl_append, List.foldl_cons, List.foldl_nil, ← hout, ← addrEq]
           exact Memory.read64_write64_same _ _ _
   · obtain ⟨-, hdisj⟩ := spec.2 hd
-    have hall : ∀ x ∈ v.val, ByteApart (ρ x.1) 8 (ρ addr) 8 := by
+    have hall : ∀ x ∈ st.mem.val, ByteApart (ρ x.1) 8 (ρ addr) 8 := by
       intro x hx
       obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
       exact apartOf _ (List.getElem_mem hj) (hdisj j hj (Nat.zero_le _))
-    exact readSized_applyWrites_apart M v.val (ρ addr) (by simp) hall
+    exact readSized_applyWrites_apart M st.mem.val (ρ addr) (by simp) hall
 
 /-- **`mem_read` at any read width** (`1 / 2 / 4 / 8`), all writes 8 bytes: a found write has the
 read's width, so the read is 8 bytes and gives the written word; with every write apart the read
 is the entry memory's. -/
 theorem mem_read_sem_w {ar : Arena} (val : AddrVal ρ ar)
-    {v : alloc.vec.Vec Write} {addr : Std.U32} {wd : Std.U8} {out : Std.U32} {dn : Bool}
-    (h : certcheck_mach.mem_read_loop ar v addr wd (alloc.vec.Vec.len v) ssa_sym.sym.NONE false =
-      ok (out, dn))
-    (all8 : ∀ x ∈ v.val, x.2.1 = 8#u8)
+    {st : certcheck_mach.MState} (reg : RegionApart ρ ar st) {addr : Std.U32} {wd : Std.U8}
+    {out : Std.U32} {dn : Bool}
+    (h : certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
+      st.stack_hi st.terms st.tags st.sizes st.heap_reg st.heap0 st.room addr wd
+      (alloc.vec.Vec.len st.mem) ssa_sym.sym.NONE false = ok (out, dn))
+    (all8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8)
     (hwd : wd.val = 1 ∨ wd.val = 2 ∨ wd.val = 4 ∨ wd.val = 8) (M : Memory) :
     (dn = true → out ≠ ssa_sym.sym.NONE →
-      wd = 8#u8 ∧ (applyWrites ρ M v.val).read64 (ρ addr) = ρ out) ∧
+      wd = 8#u8 ∧ (applyWrites ρ M st.mem.val).read64 (ρ addr) = ρ out) ∧
     (dn = false →
-      (applyWrites ρ M v.val).readSized (ρ addr) wd.val = M.readSized (ρ addr) wd.val) := by
+      (applyWrites ρ M st.mem.val).readSized (ρ addr) wd.val = M.readSized (ρ addr) wd.val) := by
   have spec := mem_read_loop_spec h
   refine ⟨fun hd hne => ?_, fun hd => ?_⟩
   · obtain ⟨k, hk, -, ⟨hw, -⟩, -⟩ := spec.1 hd hne
     have h8 : wd = 8#u8 := by rw [← hw]; exact all8 _ (List.getElem_mem hk)
     subst h8
-    exact ⟨rfl, (mem_read_sem val h all8 M).1 hd hne⟩
+    exact ⟨rfl, (mem_read_sem val reg h all8 M).1 hd hne⟩
   · obtain ⟨-, hdisj⟩ := spec.2 hd
-    have hall : ∀ x ∈ v.val, ByteApart (ρ x.1) 8 (ρ addr) wd.val := by
+    have hall : ∀ x ∈ st.mem.val, ByteApart (ρ x.1) 8 (ρ addr) wd.val := by
       intro x hx
       obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
-      have := disjoint_sound val (hdisj j hj (Nat.zero_le _))
+      have := disjoint_in_sound val reg (hdisj j hj (Nat.zero_le _))
       rw [all8 _ (List.getElem_mem hj)] at this
       simpa using this
-    exact readSized_applyWrites_apart M v.val (ρ addr) hwd hall
+    exact readSized_applyWrites_apart M st.mem.val (ρ addr) hwd hall
 
 end BeamcProofs.CertCheck.MemReadSem

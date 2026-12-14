@@ -100,12 +100,13 @@ theorem write64_readSized_of_disjoint (m : Memory) {A B v : BitVec 64} {wb : Nat
 /-! ## The extracted backward scan -/
 
 abbrev Write := Std.U32 × Std.U8 × Std.U32
+abbrev MState := certcheck_mach.MState
 
 /-- Write `j` was found disjoint from the read. -/
-def Disj (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (mem : List Write) (addr : Std.U32)
+def Disj (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : MState) (mem : List Write) (addr : Std.U32)
     (width : Std.U8) (lo : Nat) : Prop :=
   ∀ j (hj : j < mem.length), lo ≤ j →
-    certcheck_mach.disjoint ar mem[j].1 mem[j].2.1 addr width = ok true
+    certcheck_mach.disjoint_in ar st mem[j].1 mem[j].2.1 addr width = ok true
 
 /-- Write `(a, w, _)` is the read's: the same address node, or the same `base_off`; same width. -/
 def Same (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (addr : Std.U32) (width : Std.U8)
@@ -115,25 +116,25 @@ def Same (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (addr : Std.U32) (width : Std.U8
     Pair.Insts.CoreCmpPartialEqPair.eq core.cmp.PartialEqU32 core.cmp.PartialEqI64 p p1 = ok true)
 
 /-- What the scan establishes. -/
-def ScanPost (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (mem : List Write) (addr : Std.U32)
+def ScanPost (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : MState) (mem : List Write) (addr : Std.U32)
     (width : Std.U8) (out : Std.U32) (done : Bool) : Prop :=
   (done = true → out ≠ ssa_sym.sym.NONE → ∃ k, ∃ hk : k < mem.length,
-      mem[k].2.2 = out ∧ Same ar addr width mem[k].1 mem[k].2.1 ∧ Disj ar mem addr width (k + 1)) ∧
-    (done = false → out = ssa_sym.sym.NONE ∧ Disj ar mem addr width 0)
+      mem[k].2.2 = out ∧ Same ar addr width mem[k].1 mem[k].2.1 ∧ Disj ar st mem addr width (k + 1)) ∧
+    (done = false → out = ssa_sym.sym.NONE ∧ Disj ar st mem addr width 0)
 
 /-- The loop invariant at cursor `i`. -/
-def ScanInv (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (mem : List Write) (addr : Std.U32)
+def ScanInv (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : MState) (mem : List Write) (addr : Std.U32)
     (width : Std.U8) (x : Std.Usize × Std.U32 × Bool) : Prop :=
   x.1.val ≤ mem.length ∧
     (x.2.2 = true → x.2.1 ≠ ssa_sym.sym.NONE → ∃ k, ∃ hk : k < mem.length,
       mem[k].2.2 = x.2.1 ∧ Same ar addr width mem[k].1 mem[k].2.1 ∧
-      Disj ar mem addr width (k + 1)) ∧
-    (x.2.2 = false → x.2.1 = ssa_sym.sym.NONE ∧ Disj ar mem addr width x.1.val)
+      Disj ar st mem addr width (k + 1)) ∧
+    (x.2.2 = false → x.2.1 = ssa_sym.sym.NONE ∧ Disj ar st mem addr width x.1.val)
 
-theorem disj_extend {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {mem : List Write} {addr : Std.U32}
-    {width : Std.U8} {i : Nat} (hi : i < mem.length) (h : Disj ar mem addr width (i + 1))
-    (hd : certcheck_mach.disjoint ar mem[i].1 mem[i].2.1 addr width = ok true) :
-    Disj ar mem addr width i := by
+theorem disj_extend {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : MState} {mem : List Write} {addr : Std.U32}
+    {width : Std.U8} {i : Nat} (hi : i < mem.length) (h : Disj ar st mem addr width (i + 1))
+    (hd : certcheck_mach.disjoint_in ar st mem[i].1 mem[i].2.1 addr width = ok true) :
+    Disj ar st mem addr width i := by
   intro j hj hij
   rcases Nat.lt_or_eq_of_le hij with lt | rfl
   · exact h j hj lt
@@ -141,13 +142,13 @@ theorem disj_extend {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {mem : List Write} {a
 
 /-- The body of `mem_read`'s scan once the write `(a, w, v1)` at `i1` is read (the extracted
 `let (a, w, v1) ← …` continuation, spelled out so `split` sees its `if`s). -/
-def scanBody (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (addr : Std.U32) (width : Std.U8)
+def scanBody (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : MState) (addr : Std.U32) (width : Std.U8)
     (i1 : Std.Usize) (out : Std.U32) (dn : Bool) (a : Std.U32) (w : Std.U8) (v1 : Std.U32) :
     Result (ControlFlow (Std.Usize × Std.U32 × Bool) (Std.U32 × Bool)) :=
   if a = addr then
     if w = width then ok (cont (i1, v1, true))
     else do
-      let b ← certcheck_mach.disjoint ar a w addr width
+      let b ← certcheck_mach.disjoint_in ar st a w addr width
       if b then ok (cont (i1, out, dn)) else ok (cont (i1, out, true))
   else do
     let p ← certcheck_mach.base_off ar a
@@ -156,17 +157,17 @@ def scanBody (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (addr : Std.U32) (width : St
     if b then
       if w = width then ok (cont (i1, v1, true))
       else do
-        let b1 ← certcheck_mach.disjoint ar a w addr width
+        let b1 ← certcheck_mach.disjoint_in ar st a w addr width
         if b1 then ok (cont (i1, out, dn)) else ok (cont (i1, out, true))
     else do
-      let b1 ← certcheck_mach.disjoint ar a w addr width
+      let b1 ← certcheck_mach.disjoint_in ar st a w addr width
       if b1 then ok (cont (i1, out, dn)) else ok (cont (i1, out, true))
 
-theorem scan_step {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {v : alloc.vec.Vec Write}
+theorem scan_step {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : MState}
     {addr : Std.U32} {width : Std.U8} (x x' : Std.Usize × Std.U32 × Bool)
-    (inv : ScanInv ar v.val addr width x)
-    (step : certcheck_mach.mem_read_loop.body ar v addr width x.1 x.2.1 x.2.2 = ok (cont x')) :
-    ScanInv ar v.val addr width x' := by
+    (inv : ScanInv ar st st.mem.val addr width x)
+    (step : certcheck_mach.mem_read_loop.body ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi st.terms st.tags st.sizes st.heap_reg st.heap0 st.room addr width x.1 x.2.1 x.2.2 = ok (cont x')) :
+    ScanInv ar st st.mem.val addr width x' := by
   obtain ⟨i, out, dn⟩ := x
   obtain ⟨hle, hdone, hnot⟩ := inv
   unfold certcheck_mach.mem_read_loop.body at step
@@ -185,33 +186,33 @@ theorem scan_step {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {v : alloc.vec.Vec Writ
       have hipos : 0 < i.val := by simpa [UScalar.lt_equiv] using hpos
       obtain ⟨⟨a, w, v1⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨hlt, hav⟩ := vidx_ok _ _ _ hidx
-      replace step : scanBody ar addr width i1 out dn a w v1 = ok (cont x') := step
+      replace step : scanBody ar st addr width i1 out dn a w v1 = ok (cont x') := step
       unfold scanBody at step
-      have hlen : i1.val < v.val.length := hlt
+      have hlen : i1.val < st.mem.val.length := hlt
       -- the read write, as a list element
-      have hk : v.val[i1.val] = (a, w, v1) := hav.symm
+      have hk : st.mem.val[i1.val] = (a, w, v1) := hav.symm
       -- the three outcomes of one write
       have found : ∀ i' out' dn', (i', out', dn') = (i1, v1, true) →
-          ScanInv ar v.val addr width (i', out', dn') → True := fun _ _ _ _ _ => trivial
+          ScanInv ar st st.mem.val addr width (i', out', dn') → True := fun _ _ _ _ _ => trivial
       clear found
       -- helper: a `disjoint` result
-      have onDisj : ∀ b, certcheck_mach.disjoint ar a w addr width = ok b →
-          (b = true → Disj ar v.val addr width i1.val) := by
+      have onDisj : ∀ b, certcheck_mach.disjoint_in ar st a w addr width = ok b →
+          (b = true → Disj ar st st.mem.val addr width i1.val) := by
         intro b hb hbt
         subst hbt
         refine disj_extend hlen ?_ (by rw [hk]; exact hb)
         rw [show i1.val + 1 = i.val by omega]; exact hdisj
       have onFound : Same ar addr width a w →
-          ScanInv ar v.val addr width (i1, v1, true) := by
+          ScanInv ar st st.mem.val addr width (i1, v1, true) := by
         intro same
         unfold ScanInv; dsimp only
         refine ⟨by omega, fun _ _ => ⟨i1.val, hlen, by rw [hk], by rw [hk]; exact same, ?_⟩,
           fun h => by cases h⟩
         rw [show i1.val + 1 = i.val by omega]; exact hdisj
-      have onStop : ScanInv ar v.val addr width (i1, out, true) := by
+      have onStop : ScanInv ar st st.mem.val addr width (i1, out, true) := by
         unfold ScanInv; dsimp only
         exact ⟨by omega, fun _ hne => absurd hout hne, fun h => by cases h⟩
-      have onGo : Disj ar v.val addr width i1.val → ScanInv ar v.val addr width (i1, out, dn) := by
+      have onGo : Disj ar st st.mem.val addr width i1.val → ScanInv ar st st.mem.val addr width (i1, out, dn) := by
         intro hd
         unfold ScanInv; dsimp only
         exact ⟨by omega, (fun h => by rw [hdn'] at h; cases h), fun _ => ⟨hout, hd⟩⟩
@@ -246,16 +247,17 @@ theorem scan_step {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {v : alloc.vec.Vec Writ
 
 /-- **The backward scan of `mem_read`**: stopped on a write, the result is a same-address write
 with every later write disjoint; run off the front, every write is disjoint. -/
-theorem mem_read_loop_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {v : alloc.vec.Vec Write}
+theorem mem_read_loop_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {st : MState}
     {addr : Std.U32} {width : Std.U8} {out : Std.U32} {dn : Bool}
-    (h : certcheck_mach.mem_read_loop ar v addr width (alloc.vec.Vec.len v) ssa_sym.sym.NONE false =
-      ok (out, dn)) :
-    ScanPost ar v.val addr width out dn := by
+    (h : certcheck_mach.mem_read_loop ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo
+      st.stack_hi st.terms st.tags st.sizes st.heap_reg st.heap0 st.room addr width
+      (alloc.vec.Vec.len st.mem) ssa_sym.sym.NONE false = ok (out, dn)) :
+    ScanPost ar st st.mem.val addr width out dn := by
   have post := BeamcProofs.Opt.Escape.loop_success
     (fun (x : Std.Usize × Std.U32 × Bool) =>
-      certcheck_mach.mem_read_loop.body ar v addr width x.1 x.2.1 x.2.2)
-    (ScanInv ar v.val addr width)
-    (fun (y : Std.U32 × Bool) => ScanPost ar v.val addr width y.1 y.2)
+      certcheck_mach.mem_read_loop.body ar st.regs st.flags st.mem st.epoch st.epoch_regs st.stack_lo st.stack_hi st.terms st.tags st.sizes st.heap_reg st.heap0 st.room addr width x.1 x.2.1 x.2.2)
+    (ScanInv ar st st.mem.val addr width)
+    (fun (y : Std.U32 × Bool) => ScanPost ar st st.mem.val addr width y.1 y.2)
     (fun x x' inv step => scan_step x x' inv step)
     (by
       rintro ⟨i, o, d⟩ ⟨o', d'⟩ ⟨hle, hdone, hnot⟩ step
@@ -268,7 +270,7 @@ theorem mem_read_loop_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {v : alloc.vec
           simp_all
         · obtain ⟨i1, -, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain ⟨⟨a, w, v1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
-          replace step : scanBody ar addr width i1 o d a w v1 = ok (done (o', d')) := step
+          replace step : scanBody ar st addr width i1 o d a w v1 = ok (done (o', d')) := step
           unfold scanBody at step
           split at step
           · split at step
@@ -294,7 +296,7 @@ theorem mem_read_loop_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {v : alloc.vec
         obtain ⟨ho, hdj⟩ := hnot hd
         exact ⟨ho, by rw [hi0] at hdj; exact hdj⟩)
   unfold certcheck_mach.mem_read_loop at h
-  refine post (alloc.vec.Vec.len v, ssa_sym.sym.NONE, false) (out, dn) ?_ h
+  refine post (alloc.vec.Vec.len st.mem, ssa_sym.sym.NONE, false) (out, dn) ?_ h
   unfold ScanInv
   dsimp only
   refine ⟨by simp, fun h => by simp at h, fun _ => ⟨rfl, fun j hj hle => ?_⟩⟩

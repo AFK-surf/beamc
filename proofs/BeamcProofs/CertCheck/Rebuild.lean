@@ -558,21 +558,15 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         simp only [hop]
         exact hc.pv.shift x1.val sc i k op hx hop
     case Op o a b =>
+      -- Value-side operations are not machine nodes: `rebuild` returns `NONE`.
       try dsimp only at h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
       okv h
-      have g := intern_grows hint
-      exact ⟨step_of_grows g, fun _ _ _ => outside_good hlt g.1 hw rfl⟩
+      exact ⟨step_refl _, fun hr _ _ => absurd rfl hr⟩
     case Fails o a b =>
+      -- Value-side operations are not machine nodes: `rebuild` returns `NONE`.
       try dsimp only at h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
       okv h
-      have g := intern_grows hint
-      exact ⟨step_of_grows g, fun _ _ _ => outside_good hlt g.1 hw rfl⟩
+      exact ⟨step_refl _, fun hr _ _ => absurd rfl hr⟩
     case Load a e =>
       try dsimp only at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h

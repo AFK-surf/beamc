@@ -90,6 +90,10 @@ def maxCert : certfmt.Cert where
 
 def abi : certcheck_mach.path_check.Abi where
   arg_locs := vec [.Reg 0#u32, .Reg 1#u32]
+  names := vec []
+  heap_reg := none32
+  stack_lo := 0#i64
+  stack_hi := 0#i64
 
 def step (kind : opt_verify.seg.StepKind) (writes : alloc.vec.Vec opt_verify.seg.Write)
     (next : Std.U32) : opt_verify.seg.SymStep :=
