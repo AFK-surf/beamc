@@ -67,7 +67,7 @@ theorem wArena_prefix {ar ar' : Arena} (h : ar.nodes.val <+: ar'.nodes.val) :
 theorem PathVal.of_prefix {ar ar' : WArena} (pre : ar <+: ar') {E : WEnv} {ρ : Nat → BitVec 64}
     (h : PathVal ar' E ρ) : PathVal ar E ρ := by
   have g := fun {i : Nat} {w : WNode} (hi : ar[i]? = some w) => prefix_getElem? pre hi
-  refine ⟨fun i hv => ?_, fun i c hi => h.imm i c (g hi), fun i k hi => h.fresh i k (g hi),
+  refine ⟨fun i hl hv => ?_, fun i c hi => h.imm i c (g hi), fun i k hi => h.fresh i k (g hi),
     fun i hi => h.spEntry i (g hi), fun i hi => h.ctx i (g hi), fun i k hi => h.csr i k (g hi),
     fun i c k hi => h.callRet i c k (g hi), fun i c hi => h.callExc i c (g hi),
     fun i n hi => h.literal i n (g hi), fun i n hi => h.xentry i n (g hi),
@@ -81,7 +81,7 @@ theorem PathVal.of_prefix {ar ar' : WArena} (pre : ar <+: ar') {E : WEnv} {ρ : 
     fun i k a ei c m hi hk1 hk2 hc => h.loadNarrow i k a ei c m (g hi) hk1 hk2 (g hc)⟩
   cases hw : ar[i]? with
   | none => rw [hw] at hv; simp at hv
-  | some w => rw [hw] at hv; exact h.value i (by rw [g hw]; exact hv)
+  | some w => rw [hw] at hv; exact h.value i hl (by rw [g hw]; exact hv)
 
 theorem FlagsVal.of_prefix {ar ar' : WArena} (pre : ar <+: ar') {ρ : Nat → BitVec 64}
     {φ : Nat → FlagState} (h : FlagsVal ar' ρ φ) : FlagsVal ar ρ φ :=

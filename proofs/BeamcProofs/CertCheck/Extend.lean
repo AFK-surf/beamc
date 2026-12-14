@@ -124,6 +124,7 @@ def φx : Nat → FlagState := phiOf A n0 φ flv (ρx A n0 E ρ φ fv flv)
 noncomputable def Ex : WEnv :=
   open Classical in
   { E with
+    live := fun i => E.live i ∨ n0 ≤ i
     valNode := fun i => if i < n0 then E.valNode i else
       some (.I64, .i64 (Int64.ofInt (ρx A n0 E ρ φ fv flv i).toInt))
     csr := fun k => some ((E.csr k).getD 0)
@@ -229,13 +230,17 @@ theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) 
     ?primDesc, ?add, ?sub, ?band, ?bor, ?bxor, ?mul, ?shift, ?load, ?setCC, ?opaqueOp,
     ?loadNarrow⟩
   case value =>
-    intro i hv
+    intro i hl hv
     by_cases hi : i < n0
-    · cases hw : A[i]? with
+    · have hl' : E.live i := by
+        rcases hl with hl | hl
+        · exact hl
+        · omega
+      cases hw : A[i]? with
       | none => rw [hw] at hv; simp at hv
       | some w =>
         rw [hw] at hv
-        obtain ⟨t, v, h1, h2⟩ := pv.value i (by rw [oldN hw hi]; exact hv)
+        obtain ⟨t, v, h1, h2⟩ := pv.value i hl' (by rw [oldN hw hi]; exact hv)
         refine ⟨t, v, ?_, ?_⟩
         · show (if i < n0 then E.valNode i else _) = _; rw [if_pos hi]; exact h1
         · rw [ρx_old hi]; exact h2
