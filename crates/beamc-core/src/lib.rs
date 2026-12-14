@@ -80,6 +80,28 @@ fn certified_target(mode: u64, target: Target) -> Result<(), CompileError> {
     }
 }
 
+/// The certified build refuses, fail-closed, a module with an `-on_load` hook (`on_load` set),
+/// with either entry: outside the OTP boot the runtime runs the hook through `call_xentry` before
+/// the program's entry, and the hook is not one of the image's entries (`img.entries`), so that
+/// code is outside the top theorems; with the `init:boot/1` entry the runtime calls it back
+/// later (`call_on_load_function`), a dynamic call (SCOPE_REJECT `CERTIFIED-NO-ON-LOAD`).
+fn certified_no_on_load(modules: &[beam::BeamModule], mode: u64) -> Result<(), CompileError> {
+    let mut hooked = false;
+    let mut i = 0;
+    while (mode & build_mode::CERTIFIED != 0) & !hooked & (i < modules.len()) {
+        hooked = modules[i].on_load.is_some();
+        i += 1;
+    }
+    if hooked {
+        Err(CompileError::new(
+            "certified",
+            String::from("the certified build refuses a module with an on_load hook"),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// The orchestration of `compile_program` (extracted: the `orch` slice): decode every module,
 /// take its reflection chunks (the only change to a decoded module), lift, optimize, lower,
 /// select and validate, then the ends' `encode`, validated here (`verify_encoded_layout`, fail
@@ -110,6 +132,7 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
         i += 1;
     }
     beam::check_fragment(&modules, mode & build_mode::CERTIFIED != 0)?;
+    certified_no_on_load(&modules, mode)?;
     let beam_prog = beam::BeamProgram { modules };
     let core_ssa = ssa::program::lift_program(&beam_prog)?;
     let core_atoms = core_ssa.atom_table.clone();
@@ -689,6 +712,24 @@ mod certified_build_tests {
         module.exports[0].arity = arity;
         let refused = ssa::program::check_narrow(&renamed, &core_ssa, true).expect_err("refused");
         assert!(refused.message.contains("override export"), "{refused:?}");
+    }
+
+    /// The certified build refuses, fail-closed, a module with an `-on_load` hook, and the
+    /// default build does not.
+    #[test]
+    fn certified_build_refuses_an_on_load_module() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        assert!(m.on_load.is_none());
+        let mut hooked = m.clone();
+        hooked.on_load = Some((0, 0));
+        let _ = beam::take_reflection_chunks(&mut m);
+        let plain = alloc::vec![m];
+        let with_hook = alloc::vec![plain[0].clone(), hooked];
+        certified_no_on_load(&plain, build_mode::CERTIFIED_BUILD).expect("no hook");
+        certified_no_on_load(&with_hook, 0).expect("default build");
+        let refused = certified_no_on_load(&with_hook, build_mode::CERTIFIED_BUILD).expect_err("refused");
+        assert!(refused.message.contains("on_load hook"), "{refused:?}");
     }
 
     /// The narrow certified build refuses, fail-closed, a module named `erlang`.
