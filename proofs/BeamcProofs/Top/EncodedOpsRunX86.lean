@@ -26,7 +26,7 @@ theorem encodedOps_of_run {prod : Production} {raw : List (Slice Std.U8)}
     ∃ opAddr : Nat → Nat → Nat, ∀ i f k op, st.mach.functions.val[i]? = some f →
       f.ops.val[k]? = some op → EffectOp op → x86Block img.text (opAddr i k) op := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl⟩ := run
-  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode
+  obtain ⟨mc, -, hstrict⟩ := cs.strictChecked certified_certifiedMode cutSwitch_certifiedMode
   rw [certified_certifiedMode] at hfin
   obtain ⟨out, w, sites, steps, rets, hv, -, htext, -, -, -, -, -, -, -, -, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin

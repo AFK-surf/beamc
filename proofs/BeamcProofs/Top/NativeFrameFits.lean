@@ -25,6 +25,7 @@ open BeamcProofs.Top (CompileSpec certified Stages)
 theorem frameFits_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target : Target}
     {witness : witness.ProgramWitness} {extra : Slice ssa.FuncId} {st : Stages}
     (spec : CompileSpec mode raw target witness extra st) (hc : certified mode = true)
+    (linear : cutSwitch mode = false)
     {P : Prog}
     (hframe : ∀ g, P.frameSize g = ((st.mach.functions.val[g]?).map (·.frame_size.val)).getD 0)
     (hmask : ∀ g, P.savedCsrMask g = ((st.mach.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0) :
@@ -65,7 +66,7 @@ theorem frameFits_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {t
           | exact List.mem_of_getElem? h'
           | (split at h' <;> first | cases h' | exact List.mem_of_getElem? h')
           | (simp at h')
-  have hfits := compileSpec_fits spec hc hin
+  have hfits := compileSpec_fits spec hc linear hin
   intro g
   by_cases hg : g < st.mach.functions.val.length
   · obtain ⟨lf, x, -, -, -, hfx, hchk⟩ := hfits g hg

@@ -16,6 +16,11 @@ pub struct ProgramWitness {
     pub sroa_returns: Vec<SroaReturnPlan>,
     /// Non-escaping parameter summaries backing `EscapeKind::StackAlloc` (Track 3 extension).
     pub noescape_params: Vec<NoEscapeParam>,
+    /// Route B certificates, one per selected function (CUT-SWITCH, `beamc-oracle::cut_cert`):
+    /// untrusted; the certified build with `build_mode::CUT_SWITCH` accepts function `i` only if
+    /// `certcheck_mach::check_mach` returns `VALID` for `cut_certs[i]` on the segments core
+    /// produces itself (`certcheck_mach::check_program_cut`).
+    pub cut_certs: Vec<crate::certfmt::Cert>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
