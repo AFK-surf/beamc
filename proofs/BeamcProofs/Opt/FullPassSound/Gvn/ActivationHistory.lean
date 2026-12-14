@@ -182,7 +182,7 @@ theorem ActivationHistory.unchanged_code {linked : LinkedReference edit source t
     rw [activation.originalLink, activation.optimizedLink]
     refine ⟨(FunctionPlacement.header activation.paired).modAtom, ?_, ?_,
       FunctionPlacement.block_location activation.paired, edit.linked_callee,
-      edit.linked_export_ids, ?_, edit.linked_literals⟩
+      edit.linked_export_ids, ?_, edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
     · rw [unchanged]
     · intro row
       rw [unchanged]

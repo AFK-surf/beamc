@@ -54,7 +54,8 @@ protected theorem instr_remap_body_info
         (cS.mod_atom.val = fS.mod_atom.val → Rel fS.mod_atom.val pcS pcT cS.param_types.val.length))
     (hexp : ∀ m n a, linkT.exportId m n a = linkS.exportId m n a)
     (hfuns : ∀ m idx feS, linkS.funs m idx = some feS →
-      ∃ feT, linkT.funs m idx = some feT ∧ feT.signature = feS.signature) :
+      ∃ feT, linkT.funs m idx = some feT ∧ feT.signature = feS.signature)
+    (hkey : linkT.funIndex = linkS.funIndex := by rfl) :
     (∃ pbS pbT, blkS = .prim pbS ∧ blkT = .prim pbT ∧
       pbS.op = pbT.op ∧
       pbS.replacements = (instrDests oi).map (slot entryS) ∧
@@ -373,11 +374,13 @@ protected theorem instr_remap_body_info
       | mk cS pcS =>
         obtain ⟨cT, pcT, hcT, hmod, _, _, _, _, _⟩ := hcallee id cS pcS hcS
         rw [hcS] at hS; rw [hcT] at hT; dsimp only at hS hT
-        cases hfS : linkS.funs cS.mod_atom.val id.val with
+        cases hfS : linkS.funs cS.mod_atom.val (linkS.closureKey cS.mod_atom.val id.val) with
         | none => rw [hfS] at hS; cases hS
         | some feS =>
-          obtain ⟨feT, hfT, hsig⟩ := hfuns cS.mod_atom.val id.val feS hfS
-          rw [hfS] at hS; rw [hmod, hfT] at hT; dsimp only at hS hT
+          obtain ⟨feT, hfT, hsig⟩ := hfuns cS.mod_atom.val _ feS hfS
+          have hck : linkT.closureKey = linkS.closureKey := by
+            funext m i; simp only [CoreToFullSsa.Link.closureKey, hkey]
+          rw [hfS] at hS; rw [hmod, hck, hfT] at hT; dsimp only at hS hT
           rw [hsig] at hT
           split at hS
           · rename_i hcap

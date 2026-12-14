@@ -22,6 +22,7 @@ structure LinkExtends (link next : Link) : Prop where
   exportId : next.exportId = link.exportId
   funs : next.funs = link.funs
   literal : next.literal = link.literal
+  funIndex : next.funIndex = link.funIndex := by rfl
 
 theorem mapM_extend {α β : Type} {f g : α → Option β} {xs : List α} {ys : List β}
     (extends_ : ∀ x ∈ xs, ∀ y, f x = some y → g x = some y) (run : xs.mapM f = some ys) :
@@ -111,7 +112,9 @@ theorem instr_extend (ext : LinkExtends link next) {f : ssa.SsaFunction} {base :
     cases hc : link.callee id with
     | none => simp [hc] at lowered
     | some x =>
-      rw [ext.callee id x hc, ext.funs]
+      have hck : next.closureKey = link.closureKey := by
+        funext m i; simp only [Link.closureKey, ext.funIndex]
+      rw [ext.callee id x hc, ext.funs, hck]
       simpa [hc] using lowered
   case CallBif _ _ _ _ fail => cases fail <;> exact lowered
   case CallApply _ _ _ _ fail => cases fail <;> exact lowered
@@ -176,6 +179,7 @@ structure LinkCovers (link next : Link) : Prop where
   exportId : next.exportId = link.exportId
   funs : funSignatures next.funs = funSignatures link.funs
   literal : next.literal = link.literal
+  funIndex : next.funIndex = link.funIndex := by rfl
 
 theorem directCall_covers (cover : LinkCovers link next) {caller : Nat} {entry : List ssa.ValId}
     {id : ssa.FuncId} {args : List ssa.ValId} {mode : CallMode} {t : Term}
@@ -224,12 +228,15 @@ theorem instr_covers (cover : LinkCovers link next) {f : ssa.SsaFunction} {base 
       simp only at modAtom
       simp only [hc, Option.bind_some] at lowered
       simp only [hy, Option.bind_some, modAtom]
-      cases hf : link.funs c.mod_atom.val id.val with
+      have hck : next.closureKey = link.closureKey := by
+        funext m i; simp only [Link.closureKey, cover.funIndex]
+      rw [hck]
+      cases hf : link.funs c.mod_atom.val (link.closureKey c.mod_atom.val id.val) with
       | none => simp [hf] at lowered
       | some e =>
-        have signature := congrFun (congrFun cover.funs c.mod_atom.val) id.val
+        have signature := congrFun (congrFun cover.funs c.mod_atom.val) (link.closureKey c.mod_atom.val id.val)
         simp only [funSignatures, hf, Option.map_some] at signature
-        cases hf' : next.funs c.mod_atom.val id.val with
+        cases hf' : next.funs c.mod_atom.val (link.closureKey c.mod_atom.val id.val) with
         | none => rw [hf'] at signature; cases signature
         | some e' =>
           rw [hf'] at signature
