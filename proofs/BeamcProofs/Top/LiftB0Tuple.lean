@@ -353,7 +353,7 @@ theorem put_tuple2_site {runtime : Runtime World} {folded : LiftGuard.SourceProg
     (handlers_retarget site.handlers done.handlersTarget.1 done.handlersTarget.2) (value := .tuple xs)
   have process : { s.process with reds := 0 } = { ready.process with reds := 0 } := by
     rw [pre.process]; exact agree.process
-  exact .fallibleValues fetched values rfl rfl pre bodyAt (.reference _ _ _ _) operandsRead rfl rfl process
+  exact .fallibleValues fetched values rfl rfl pre bodyAt (.inl ⟨_, .reference _ _ _ _⟩) operandsRead rfl rfl process
     rfl successor
 
 end BeamcProofs.Top.LiftB0Tuple
