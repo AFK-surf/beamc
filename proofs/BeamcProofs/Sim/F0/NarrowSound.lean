@@ -51,6 +51,16 @@ def FuncChecked (arch : Arch) (prog : Prog) (p : ssa.SsaProgram) (atoms : List S
     fx.f ∈ p.functions.val ∧ ModuleFunctionAt p fx.f base ∧
     modAtom = fx.f.mod_atom.val ∧ prog.modAtom g = modAtom
 
+/-- **A checked function has every StackMap root in its frame** (`check_func_cert`'s function-level
+`roots_in_frame`): the collector's walk reads the current frame's root slots below `stackTop`
+(`ChainHere`'s `CurRootsInStack`). -/
+theorem FuncChecked.rootsInFrame {arch : Arch} {prog : Prog} {p : ssa.SsaProgram}
+    {atoms : List String} {fns : List ssa.SsaFunction} {g : Nat} {fc : FuncCert}
+    (h : FuncChecked arch prog p atoms fns g fc) : RootsInFrame arch prog g := by
+  obtain ⟨fx, -, -, -, -, harch, fits, hchk, -⟩ := h
+  rw [← harch]
+  exact rootsInFrame_of fits (checkFunc_rootsInFrame hchk)
+
 /-- **What the certified run gives** for the narrow hop. -/
 structure ProgChecked (arch : Arch) (prog : Prog) (cert : Cert) (p : ssa.SsaProgram)
     (code : FullSsa.Program) (atoms : List String) (fns : List ssa.SsaFunction)
