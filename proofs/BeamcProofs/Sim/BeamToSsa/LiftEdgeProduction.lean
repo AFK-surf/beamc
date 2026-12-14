@@ -148,15 +148,15 @@ theorem site_tables {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed
     ((LiftEmissionEffects.block_start_frame started).entries.trans
       (LiftEmissionEffects.function_emission_frame path).entries)
   change state.fi.start = start.1.fi.start ∧ state.effs = start.1.effs at stepsEff
-  change (state.bstart, state.bend, state.label_block) =
-    (lifted.start.bstart, lifted.start.bend, lifted.start.label_block) at bounds
+  change (state.bstart, state.bend, state.label_block, state.lit_base) =
+    (lifted.start.bstart, lifted.start.bend, lifted.start.label_block, lifted.start.lit_base) at bounds
   change state.entry_state = lifted.start.entry_state at entries
   have lays : state.lay = lifted.start.lay := (LiftEmissionEffects.emission_frame steps).lay.trans
     ((LiftEmissionEffects.block_start_frame started).lay.trans (LiftEmissionEffects.function_emission_frame path).lay)
   obtain ⟨starts, ends, labels⟩ : state.bstart = lifted.start.bstart ∧ state.bend = lifted.start.bend ∧
       state.label_block = lifted.start.label_block := by
     simp only [Prod.mk.injEq] at bounds
-    exact bounds
+    exact ⟨bounds.1, bounds.2.1, bounds.2.2.1⟩
   unfold analysisTables
   rw [stepsEff.1.trans (startEff.1.trans pathEff.1), stepsEff.2.trans (startEff.2.trans pathEff.2),
     starts, ends, labels, entries, lays]

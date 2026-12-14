@@ -224,7 +224,7 @@ theorem comparison_fail_edge {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s 
   obtain ⟨dest, named, numbered, notNone, edge⟩ := target_label_edge targeted
   obtain ⟨_, _, _, paramsAfter, labelsAfter, numbersAfter, _, _⟩ := LiftB0Test.branch_on_fields branch
   have grown := LiftEmissionGrowth.lift_instr_grows dispatch
-  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2)
+  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2.1)
     (LiftBoundsFields.lift_instr_bounds dispatch)
   simp only [LiftBoundsFields.effectTable] at bounds
   have labels : emitted.label_block = site.state.label_block := labelsAfter.symm.trans bounds
