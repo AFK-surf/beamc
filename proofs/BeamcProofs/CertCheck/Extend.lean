@@ -50,24 +50,24 @@ def phiOf (g : Nat → BitVec 64) (x : Nat) : FlagState :=
 
 /-- An opaque node's word when no uninterpreted operation applies: the narrow load, the flags
 condition. -/
-def opqVal (g : Nat → BitVec 64) (k a b : U32) : BitVec 64 :=
+def opqVal (g : Nat → BitVec 64) (dflt : BitVec 64) (k a b : U32) : BitVec 64 :=
   if 279773184 ≤ k.val ∧ k.val - 279773184 < 256 then
     match A[u b]? with
     | some (.Imm c) =>
       match E.memAt c.val with
       | some m => m.readSized (g (u a)) (k.val - 279773184)
-      | none => 0
-    | _ => 0
+      | none => dflt
+    | _ => dflt
   else if k.val = 61862 then
     match A[u a]? with
     | some (.Imm c) =>
       if c.val ≤ 11 then
         match condOfCode c.val with
         | some cond => optWord ((phiOf A n0 φ flv g (u b)).condition cond)
-        | none => 0
-      else 0
-    | _ => 0
-  else 0
+        | none => dflt
+      else dflt
+    | _ => dflt
+  else dflt
 
 /-- A node's word from its children's words `g`. -/
 def nodeVal (g : Nat → BitVec 64) (i : Nat) : Option WNode → BitVec 64
@@ -91,23 +91,23 @@ def nodeVal (g : Nat → BitVec 64) (i : Nat) : Option WNode → BitVec 64
   | some (.Shift s a k) =>
     match shiftOfCode s.val with
     | some op => shiftVal op (g (u a)) (k.val % 64)
-    | none => 0
+    | none => fv i
   | some (.Load a e) =>
     match E.memAt (u e) with
     | some m => m.read64 (g (u a))
-    | none => 0
+    | none => fv i
   | some (.SetCC c a b) =>
     match condOfCode c.val with
     | some cond =>
       match cmpCond cond (g (u a)) (g (u b)) with
       | some r => boolWord r
-      | none => 0
-    | none => 0
+      | none => fv i
+    | none => fv i
   | some (.Opaque k a b) =>
     match E.opaqueOp (u k) (g (u a)) (g (u b)) with
     | some w => w
-    | none => opqVal A n0 E φ flv g k a b
-  | _ => 0
+    | none => opqVal A n0 E φ flv g (fv i) k a b
+  | _ => fv i
 
 /-- The words with fuel: the old valuation below `n0`. -/
 def ext : Nat → Nat → BitVec 64
