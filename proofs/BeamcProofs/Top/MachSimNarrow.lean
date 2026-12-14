@@ -27,9 +27,11 @@ Named premises, each with its owner (V2's narrow closure table):
   `projectModule` + LiftBridge lemma, then by definition;
 * `xretNotEntry`, `xretNe` — layout (K2's `InstanceOf`).
 
-`TraceReprTotal` is derived from `abiReal`'s modelled `traceRepr` (`Sim/MachToIsa/AbiReal.lean`).
-Exits are matched up to their stack trace (`EndsUpTo`, ERASED-STRIP #1468), so no stack-trace
-premise remains.
+`ExitStacktraceErased` is gone (ERASED-STRIP, #1468): the hop matches exits up to their stack trace
+(`EndsUpTo`). `TraceReprTotal` comes from `abiReal`'s modelled `traceRepr` (`Sim/MachToIsa/AbiReal.lean`,
+the empty trace only); under `EndsUpTo` the stack trace is not compared, so this does not bear on
+soundness; it is needed only so that a raise's trace word decodes (`hTrace`, E2E_UNCLOSABLE
+`compose.traces`).
 -/
 import BeamcProofs.Top.MachEvInstFits
 import BeamcProofs.Top.General
@@ -231,7 +233,7 @@ theorem progChecked_of_run {target : Target} {st : Stages} {i : MachEvInst}
     · rw [certOf_none mirror _ hg] at hfc
       cases hfc
 
-/-- **`ProgChecked` from the certified build's strict check** (E of `X86Owed.ahead`): the strict
+/-- **`ProgChecked` from the certified build's strict check** (E of `nativeMachEv_x86`'s `ahead` input): the strict
 check accepting the run's Mach program gives the shape facts (`sameLen`, `fnsSmall`,
 `check_program_strict_ok`); `rechecked` gives the lowered program's ids and tail targets. The
 per-function mirror verdicts (`StrictMirror`), the module headers (`selHeader`) and the builtins'
@@ -333,7 +335,7 @@ theorem machSim_run {W : Type} {target : Target} {st : Stages} {img : Image} {i 
   rw [← inst.arch] at pc
   have chk := checked_of_prog (W := W) (exportOf := i.exportOf) lowLinks pc
   rw [inst.abi] at init boot ⊢
-  -- `abiReal`'s modelled `traceRepr` (`AbiReal.lean`) gives the total trace representation.
+  -- `abiReal`'s modelled `traceRepr` (`AbiReal.lean`: the erased trace only) gives both.
   have traces : TraceReprTotal AbiWitness.abiReal := fun _ _ _ => ⟨.nil, rfl⟩
   have real : i.arch = Arch.x86 ∨ i.arch = Arch.a64 := by
     rw [inst.arch]; cases target <;> simp [archOf]

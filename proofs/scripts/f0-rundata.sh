@@ -86,12 +86,17 @@ def imgF0 : Image := Image.ofCompiled CompiledData.tablesF0
 
 /-- The object the driver writes on x86-64, read back from its bytes (`CompiledData.tablesObjF0`):
 the `.text` section, the stack-map rows, the export rows (decoded from the packed export table)
-and the atoms (as the runtime reads them), with its `.rela.text`. The reduction sites are not object
-data: the driver model's annotation is the compiler's (`imgF0.redsSites`, `DriverAgrees`).
+and the atoms (as the runtime reads them), with its `.rela.text` and its `beamc_xret` symbol
+(`xret`). The reduction sites and the function table are not object data: the driver model's
+annotations are the compiler's (`imgF0.redsSites`, `imgF0.funcs`, `DriverAgrees`).
 `F0.EncodedRows.f0_obj_driverAgrees`: `DriverAgrees objF0 imgF0`. -/
 def objF0 : Image :=
   { Image.ofCompiled CompiledData.tablesObjF0 with
-    redsSites := (Image.ofCompiled CompiledData.tablesF0).redsSites }
+    redsSites := (Image.ofCompiled CompiledData.tablesF0).redsSites
+    funcs := (Image.ofCompiled CompiledData.tablesF0).funcs }
+
+/-- The object's `beamc_xret` is the Rust run's `XRET x86`. -/
+theorem objF0_xret : objF0.xret = some xretOffF0 := rfl
 
 /-- `CompileSpec.program`. -/
 theorem stF0_program : stF0.beam.modules.val = stF0.modules := rfl
@@ -132,7 +137,8 @@ everything but the reduction sites read back, which are the compiler's;
 `F0.EncodedRows.f0_obj_driverAgrees_a64`). -/
 def objF0A64 : Image :=
   { Image.ofCompiled CompiledData.tablesObjF0A64 with
-    redsSites := (Image.ofCompiled CompiledData.tablesF0A64).redsSites }
+    redsSites := (Image.ofCompiled CompiledData.tablesF0A64).redsSites
+    funcs := (Image.ofCompiled CompiledData.tablesF0A64).funcs }
 
 /-- The AArch64 run shares every stage before selection with the x86-64 one. -/
 theorem stF0A64_low : stF0A64.low = stF0.low := rfl

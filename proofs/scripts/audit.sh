@@ -156,6 +156,7 @@ sys.exit(1 if bad or orphans else 0)
 PY
 python3 "$HERE/scripts/split-roots.py" --check
 python3 "$HERE/scripts/top_obligations.py" "$HERE/BeamcProofs/Top/Obligations.lean" >/dev/null
+python3 "$HERE/scripts/gen-direct-bif.py" --check
 
 [ "$MODE" = static ] && exit 0
 

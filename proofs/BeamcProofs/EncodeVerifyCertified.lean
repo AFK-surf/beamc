@@ -885,7 +885,7 @@ private theorem exp_loop (v : alloc.vec.Vec BeamcCore.Mach.mach.PhysMachFunction
           exact hdup j' m2 f2 a2 fid2 (by omega) hjv'
     · cases Result.ok_injective hx
 
-/-- **`verify_certified_exports`** (K2's `X86Owed.exports`): when the certified build's validator
+/-- **`verify_certified_exports`** (K2's `nativeMachEv_x86`'s `exports` input): when the certified build's validator
 accepts, every selected function's id is its index, every export names a selected function whose
 parameter count is the export's arity, and no two exports share a key `(module, function, arity)`
 (`exports_certified`). -/

@@ -38,7 +38,7 @@ theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (hsep : Separated Arch.a64 abi ms)
     (hlo : ms.stackLo.toNat ≤ (ms.m.regs 31).toNat)
     (htop : (ms.m.regs 31).toNat ≤ ms.stackTop.toNat)
-    (hroots : ∀ p : BitVec 64, MachEv.Loc.slot p ∈ machRoots Arch.a64 abi prog ms (ms.m.pc + 1) (row.liveX ms.m) →
+    (hroots : ∀ p : BitVec 64, MachEv.Loc.slot p ∈ machRoots Arch.a64 abi prog ms (ms.m.pc + 1) (row.liveX ms.m) row.ctxWrites →
       (ms.stackLo.toNat ≤ p.toNat ∧ p.toNat + 8 ≤ ms.stackTop.toNat ∧ p.toNat % 8 = 0) ∨
       ∃ g, RootField g ∧ CtxReal abi g ∧ p = ctxAt abi ms g)
     (hdisj : ∀ f g, CtxReal abi f → CtxReal abi g → f ≠ g →
@@ -86,7 +86,7 @@ theorem a64_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact read64_keep (hctxs f hf).1 (ctxKeep f hf hw hr)
   · intro _ a hin ha8
     by_cases hroot : MachEv.Loc.slot (BitVec.ofNat 64 a) ∈
-        machRoots Arch.a64 abi prog ms (ms.m.pc + 1) (row.liveX ms.m)
+        machRoots Arch.a64 abi prog ms (ms.m.pc + 1) (row.liveX ms.m) row.ctxWrites
     · exact .inr (.inr ⟨hcol, hroot⟩)
     · refine .inr (.inl ?_)
       unfold InStack at hin

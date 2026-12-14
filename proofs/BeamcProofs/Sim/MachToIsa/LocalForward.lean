@@ -24,6 +24,25 @@ namespace BeamcProofs.Sim
 
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.A64 BeamcProofs.Spec.Mach
 
+/-- Bytes of the prefix `code.take n` are bytes of `code`. -/
+theorem X86BytesAt.of_take {code bs : List Std.U8} {n p : Nat} (h : X86BytesAt (code.take n) p bs) :
+    X86BytesAt code p bs := by
+  obtain ⟨pre, post, hc, hp⟩ := h
+  refine ⟨pre, post ++ code.drop n, ?_, hp⟩
+  calc code = code.take n ++ code.drop n := (List.take_append_drop n code).symm
+    _ = pre ++ bs ++ (post ++ code.drop n) := by rw [hc]; simp [List.append_assoc]
+
+/-- Bytes of `code` that end by `n` are bytes of `code.take n`. -/
+theorem X86BytesAt.take {code bs : List Std.U8} {n p : Nat} (h : X86BytesAt code p bs)
+    (hn : p + bs.length ≤ n) : X86BytesAt (code.take n) p bs := by
+  obtain ⟨pre, post, rfl, hp⟩ := h
+  refine ⟨pre, post.take (n - pre.length - bs.length), ?_, hp⟩
+  have e1 : pre ++ bs ++ post = (pre ++ bs) ++ post := rfl
+  rw [e1, List.take_append, List.take_of_length_le (by simp; omega)]
+  simp only [List.length_append]
+  congr 2
+  omega
+
 /-- The end of op `i`'s code for `RunWithin`: its bytes end at `addr (i + 1)`; a branch, whose
 next address a layout does not fix, is one instruction at `addr i`. -/
 def localEnd (addr : Nat → Nat) (i : Nat) : Nat := max (addr (i + 1)) (addr i + 1)
@@ -166,11 +185,13 @@ private theorem x86_cc_bound (c : mach.Cond) : (condX86 c).toNat < 16 := by case
 private theorem x86_local_straight {ops code addr own} (h : X86LocalLayout ops code addr own)
     {op m s} (ho : own m.pc) (hi : ops[m.pc]? = some op) (hop : LocalStraight op)
     (hs : X86Match addr m s) (hen : EffPre op m) :
-    ∃ s', RunWithin (x86LTS code) X86St.pc (addr m.pc) (localEnd addr m.pc) s s' ∧
-      X86Match addr ((effOp op m).adv) s' := by
+    ∃ s', RunWithin (x86LTS (code.take (localEnd addr m.pc))) X86St.pc (addr m.pc)
+      (localEnd addr m.pc) s s' ∧ X86Match addr ((effOp op m).adv) s' := by
   have hpc : s.pc = addr m.pc := hs.1
   obtain ⟨bs, hcode, hlen, hblock, _⟩ := h.straight _ _ ho hi hop
-  obtain ⟨s', hrun, hpc', hr⟩ := hblock code s m (hpc.symm ▸ hcode) hs.2 hen
+  have hcodeT : X86BytesAt (code.take (localEnd addr m.pc)) s.pc bs :=
+    X86BytesAt.take (hpc.symm ▸ hcode) (by rw [hpc]; unfold localEnd; omega)
+  obtain ⟨s', hrun, hpc', hr⟩ := hblock _ s m hcodeT hs.2 hen
   have hp : ((effOp op m).adv).pc = m.pc + 1 := by simp [MState.adv]
   refine ⟨s', ?_, ?_, hr⟩
   · rw [← hpc]
@@ -182,8 +203,8 @@ private theorem x86_local_straight {ops code addr own} (h : X86LocalLayout ops c
 /-- **A local step on x86-64**, as `a64_local_step_of_localLayout`. -/
 theorem x86_local_step_of_localLayout {ops code addr own} (h : X86LocalLayout ops code addr own)
     {m m' : MState} {s : X86St} (ho : own m.pc) (hs : X86Match addr m s) (step : MachStep ops m m') :
-    ∃ s', RunWithin (x86LTS code) X86St.pc (addr m.pc) (localEnd addr m.pc) s s' ∧
-      X86Match addr m' s' := by
+    ∃ s', RunWithin (x86LTS (code.take (localEnd addr m.pc))) X86St.pc (addr m.pc)
+      (localEnd addr m.pc) s s' ∧ X86Match addr m' s' := by
   have loc : ∀ op, ops[m.pc]? = some op → Straight op → LocalStraight op := fun op hop hs =>
     localStraight_of_step hop hs step
   have hpc : s.pc = addr m.pc := hs.1
@@ -208,9 +229,10 @@ theorem x86_local_step_of_localLayout {ops code addr own} (h : X86LocalLayout op
     simp only [effOp, hc] at rel
     exact ⟨s', run, rel⟩
   | @jmp _ k hj ht =>
-    obtain ⟨bs, disp, hf, hd, hb⟩ := h.jmp _ _ ho hj
-    have hf' : X86BytesAt code s.pc bs := hpc.symm ▸ hf
-    have hstep : (x86LTS code).step s none { s with pc := addr k } := by
+    obtain ⟨bs, disp, hf, hd, hnext, hb⟩ := h.jmp _ _ ho hj
+    have hf' : X86BytesAt (code.take (localEnd addr m.pc)) s.pc bs :=
+      X86BytesAt.take (hpc.symm ▸ hf) (by rw [hpc]; unfold localEnd; omega)
+    have hstep : (x86LTS (code.take (localEnd addr m.pc))).step s none { s with pc := addr k } := by
       cases hd with
       | rel32 hd => exact x86_step hf' hd (ExecX86.jmp (hpc.symm ▸ hb _ ht))
       | rel8 hd => exact x86_step hf' hd (ExecX86.jmp8 (hpc.symm ▸ hb _ ht))
@@ -218,10 +240,11 @@ theorem x86_local_step_of_localLayout {ops code addr own} (h : X86LocalLayout op
     refine ⟨_, RunWithin.single (by rw [hpc]) (by rw [hpc]; unfold localEnd; omega) hstep
       (x86_step_only hf' hdi hni hstep), rfl, hs.2⟩
   | @jccTaken _ _ k hj hc ht =>
-    obtain ⟨bs, disp, hf, hd, _, hb⟩ := h.jcc _ _ _ ho hj
-    have hf' : X86BytesAt code s.pc bs := hpc.symm ▸ hf
+    obtain ⟨bs, disp, hf, hd, hnext, hb⟩ := h.jcc _ _ _ ho hj
+    have hf' : X86BytesAt (code.take (localEnd addr m.pc)) s.pc bs :=
+      X86BytesAt.take (hpc.symm ▸ hf) (by rw [hpc]; unfold localEnd; omega)
     have hc' := x86_condition hs.2 hc
-    have hstep : (x86LTS code).step s none { s with pc := addr k } := by
+    have hstep : (x86LTS (code.take (localEnd addr m.pc))).step s none { s with pc := addr k } := by
       cases hd with
       | rel32 hd => exact x86_step hf' hd (ExecX86.jccTaken (x86_cc_bound _) hc' (hpc.symm ▸ hb _ ht))
       | rel8 hd => exact x86_step hf' hd (ExecX86.jcc8Taken (x86_cc_bound _) hc' (hpc.symm ▸ hb _ ht))
@@ -230,9 +253,10 @@ theorem x86_local_step_of_localLayout {ops code addr own} (h : X86LocalLayout op
       (x86_step_only hf' hdi hni hstep), rfl, hs.2⟩
   | jccNot hj hc =>
     obtain ⟨bs, disp, hf, hd, hnext, _⟩ := h.jcc _ _ _ ho hj
-    have hf' : X86BytesAt code s.pc bs := hpc.symm ▸ hf
+    have hf' : X86BytesAt (code.take (localEnd addr m.pc)) s.pc bs :=
+      X86BytesAt.take (hpc.symm ▸ hf) (by rw [hpc]; unfold localEnd; omega)
     have hc' := x86_condition hs.2 hc
-    have hstep : (x86LTS code).step s none (s.adv bs.length) := by
+    have hstep : (x86LTS (code.take (localEnd addr m.pc))).step s none (s.adv bs.length) := by
       cases hd with
       | rel32 hd => exact x86_step hf' hd (ExecX86.jccNot (x86_cc_bound _) hc')
       | rel8 hd => exact x86_step hf' hd (ExecX86.jcc8Not (x86_cc_bound _) hc')

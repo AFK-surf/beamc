@@ -205,9 +205,13 @@ theorem mfIn_of_fields {csrs : List Nat} {P : BeamcProofs.Sim.MachEv.Prog} {mp :
     rw [hroots] at h
     unfold machStackRoots at h
     rw [List.getElem?_eq_getElem hg] at h
-    simp only [Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+    simp only [Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff] at h
+    obtain ⟨sp, -, h⟩ := h
+    by_cases hmax : sp.val = 2 ^ 32 - 1
+    · simp [hmax] at h
+    simp only [hmax, if_false, Option.bind_eq_bind, Option.bind_eq_some_iff,
       Option.some.injEq] at h
-    obtain ⟨sp, -, row, hrow, hrs⟩ := h
+    obtain ⟨row, hrow, hrs⟩ := h
     subst hrs
     exact List.mem_map.mpr ⟨row, List.mem_of_getElem? hrow, by rw [flocOf_eq_rootAbs]⟩
 

@@ -1,0 +1,1597 @@
+import BeamcProofs.Top.LoadsImageWitness
+import BeamcProofs.Sim.MachToIsa.VerifyRtX86
+import BeamcProofs.Lift.AtomCollect
+
+/-!
+# THUNK-RETURN with a runtime call that returns (G4-try, `THUNK-RETURN-NONDEGENERATE`)
+
+The R10 witness that `THUNK-RETURN`'s edge clause is satisfiable by a runtime that returns
+(B on the fail-stop witness `LoadsImageWitness.thunkReturn_f0`, lead 12-13 21:34):
+
+* Part A: the linker symbol of `ApplyMfaPacked`'s thunk names no other runtime callee
+  (`x86CalleeSym_apply_inj`), so a relocation to `beamrt_apply_mfa_packed_thunk` fixes the callee,
+  hence its `abiTable` row.
+* Part B: the return address `call` pushes at `SP - 8` leaves every word apart from it.
+* Part C: `modelLive`, objF0's model where `erlang:get_module_info/1` through the
+  `apply_mfa_packed` thunk returns (`popRet`: the pushed return address, `rax := beamc_xret`), and
+  `live_thunk`: each such native return is a `RowSat` successor of the MachEv call under
+  `ApplyMfaPacked`'s row (pc at the call's next op, registers and memory related, the heap view,
+  roots, `ctx`, stack, off-heap words and binaries unchanged).
+* `thunkReturn_live`: `ThunkReturnAllX86` on `modelLive`; `live_returns`: a concrete thunk-entry
+  state with that edge and no fail-stop (`progOfImage_f0` makes the quantifier non-empty).
+
+What it exercises (the 12-13 fixes, each needed by the proof): `Separated` at the call (the ctx
+words apart from the stack), `liveX = 0` with `Relocated` skipping the row's written ctx fields
+(the BIF's result `ok` overwrites `x_regs[0]`, which held the argument), `RootsInStack` and
+`CurRootsInStack` (no root slot on `SP - 8` or on `x_regs[0]`), `InMem` (off-heap words and
+binaries), objF0's `xret` (`rax := beamc_xret`) and `funcs` (`progOfImage_f0`); and the raised
+branch (P0#3): on the argument `0` the BIF raises `error:badarg` over an earlier exception
+(`live_raises`), writing the class and reason words, which `Relocated` skips as the row's written
+exception roots.
+
+The Yield row (lead 12-14 00:13): at a `beamrt_yield_thunk` entry (objF0's relocations 60 and
+139) `modelLive` suspends the process and resumes it at the call's next op (`yieldRet`, a native
+collection safepoint `[evGcSafepoint 0]`, erased like the row's `[evYield]`); `live_yield` shows
+it a `RowSat` successor under `CallRt Yield`'s row (`x86CalleeSym_yield_inj` fixes the callee),
+`live_yields` a concrete entry that resumes at `64` and does not fail-stop.
+
+**The joint witness** `loadsImage_live`: `modelLive` satisfies every field of
+`LoadsImageX86 objF0` at once (coherent, interned, booting, marks, loads, bifTable,
+thunkReturn); `loadsImage_live_nondegenerate` bundles it with the return, the raise and the yield.
+Not exercised: the Raise and grow rows (objF0 has no such call site).
+-/
+
+namespace BeamcProofs.Top.ThunkReturnLive
+
+open Aeneas Aeneas.Std Result
+open beamc_core
+open BeamcCore.Mach BeamcCore.Verify
+open BeamcProofs.Sim.MachEv (Callee ThunkKind)
+open BeamcProofs.Top.OpFactsX86Cert (symOfId thunkIdOf rtIdOf growId x86CalleeSym)
+open BeamcProofs.Sim.VerifyLocalX86 (rt_u32_add rt_u32_sub thunk_first_func_id)
+
+/-- The symbol of `ApplyMfaPacked`'s thunk. -/
+def applySym : String := "beamrt_apply_mfa_packed_thunk"
+
+/-- A Rust `str` literal's text is the literal. -/
+theorem strText_toStr (s : String) (h : s.toByteArray.size ≤ U32.max) :
+    beamc_core.strText (toStr s h) = s := by
+  unfold beamc_core.strText beamc_core.bytesOf toStr
+  rw [Slice.from_val, List.map_map]
+  have e : ∀ l : List UInt8, ∀ f : UInt8 → U8, (∀ x, (f x).val = x.toNat) →
+      (⟨(l.map ((fun b : U8 => UInt8.ofNat b.val) ∘ f)).toArray⟩ : ByteArray) = ⟨l.toArray⟩ := by
+    intro l f hf
+    congr 2
+    conv => rhs; rw [← List.map_id l]
+    apply List.map_congr_left
+    intro x _
+    simp [hf x]
+  have back : ∀ bs : ByteArray, (⟨bs.toList.toArray⟩ : ByteArray) = bs := by
+    intro bs
+    rw [BeamcProofs.Lift.AtomTable.bytes_toList]
+  rw [e _ _ (fun x => rfl), back]
+  unfold String.fromUTF8?
+  rw [dite_cond_eq_true (eq_true s.isValidUTF8)]
+  cases s
+  rfl
+
+theorem thunk_symbol_of_symOfId {g : Std.U32} {S : String} (h : symOfId g = S) (ne : S ≠ "") :
+    abi_names.native_thunk.thunk_symbol g = ok (some S) := by
+  unfold symOfId at h
+  split at h
+  · rename_i hex
+    rw [← h]
+    exact hex.choose_spec
+  · exact absurd h.symm ne
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+/-- The native thunks' symbols: only `ApplyMfaPacked`'s is `applySym`. -/
+theorem thunk_thunk_symbol (k : ThunkKind)
+    (h : abi_names.native_thunk.thunk_symbol (thunkIdOf k) = ok (some applySym)) :
+    k = .applyMfaPacked := by
+  cases k <;>
+  first
+  | rfl
+  | (exfalso
+     unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol
+       thunkIdOf at h
+     rw [thunk_first_func_id] at h
+     simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+       UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
+       alloc.string.String.Insts.CoreConvertFromShared0Str.from, applySym, strText_toStr] at h)
+
+theorem rtIdOf_eq {s : beamc_core.mach.RtSym} {nt : abi_names.native_thunk.NativeThunk} {g : Std.U32}
+    (h1 : abi_names.native_thunk.NativeThunk.from_rt s = ok nt)
+    (h2 : abi_names.native_thunk.NativeThunk.func_id nt = ok g) : rtIdOf s = g := by
+  have hex : ∃ nt g, abi_names.native_thunk.NativeThunk.from_rt s = ok nt ∧
+      abi_names.native_thunk.NativeThunk.func_id nt = ok g := ⟨nt, g, h1, h2⟩
+  unfold rtIdOf
+  rw [dite_cond_eq_true (eq_true hex)]
+  obtain ⟨e1, e2⟩ := hex.choose_spec.choose_spec
+  have : hex.choose = nt := Result.ok_injective (e1.symm.trans h1)
+  subst this
+  exact Result.ok_injective (e2.symm.trans h2)
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+/-- Only `ApplyMfaPacked`'s id names `applySym`. -/
+theorem nt_of_applySym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
+    (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
+    (h2 : abi_names.native_thunk.thunk_symbol g = ok (some applySym)) :
+    nt = .ApplyMfaPacked := by
+  cases nt <;>
+  first
+  | rfl
+  | (exfalso
+     unfold abi_names.native_thunk.NativeThunk.func_id at h1
+     rw [thunk_first_func_id] at h1
+     simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
+       rt_u32_add, UScalar.add, UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds,
+       Result.ofOption, lift, IScalar.hcast_val_eq] at h1
+     subst h1
+     unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol at h2
+     rw [thunk_first_func_id] at h2
+     simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+       UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
+       alloc.string.String.Insts.CoreConvertFromShared0Str.from, applySym, strText_toStr] at h2)
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+theorem thunk_symbol_zero : abi_names.native_thunk.thunk_symbol 0#u32 = ok none := by
+  unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol
+  rw [thunk_first_func_id]
+  simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+    UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption]
+
+theorem symOfId_zero_ne : symOfId 0#u32 ≠ applySym := by
+  intro h
+  have := thunk_symbol_of_symOfId h (by decide)
+  rw [thunk_symbol_zero] at this
+  exact absurd (Result.ok_injective this) (by simp)
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+/-- **The callee of a relocation to `applySym` is `ApplyMfaPacked`.** -/
+theorem x86CalleeSym_apply_inj (c : Callee) (h : x86CalleeSym c = applySym) :
+    c = .thunk .applyMfaPacked := by
+  cases c with
+  | thunk k =>
+    exact congrArg Callee.thunk (thunk_thunk_symbol k (thunk_symbol_of_symOfId h (by decide)))
+  | rt s =>
+    exfalso
+    change symOfId (rtIdOf s) = applySym at h
+    by_cases hex : ∃ nt g, abi_names.native_thunk.NativeThunk.from_rt s = ok nt ∧
+        abi_names.native_thunk.NativeThunk.func_id nt = ok g
+    · obtain ⟨nt, g, h1, h2⟩ := hex
+      rw [rtIdOf_eq h1 h2] at h
+      have := nt_of_applySym nt h2 (thunk_symbol_of_symOfId h (by decide))
+      subst this
+      cases s <;> simp [abi_names.native_thunk.NativeThunk.from_rt] at h1
+    · have : rtIdOf s = 0#u32 := by
+        unfold rtIdOf
+        rw [dite_cond_eq_false (eq_false hex)]
+      rw [this] at h
+      exact symOfId_zero_ne h
+  | grow =>
+    exfalso
+    change symOfId growId = applySym at h
+    by_cases hex : ∃ g, abi_names.native_thunk.NativeThunk.func_id .GrowStack = ok g
+    · have e : growId = hex.choose := by
+        unfold growId
+        rw [dite_cond_eq_true (eq_true hex)]
+      rw [e] at h
+      have := nt_of_applySym _ hex.choose_spec (thunk_symbol_of_symOfId h (by decide))
+      cases this
+    · have : growId = 0#u32 := by
+        unfold growId
+        rw [dite_cond_eq_false (eq_false hex)]
+      rw [this] at h
+      exact symOfId_zero_ne h
+
+/-- The symbol of the scheduler-yield thunk (`NativeThunk::Yield`). -/
+def yieldSym : String := "beamrt_yield_thunk"
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+/-- No native thunk kind's symbol is `yieldSym`. -/
+theorem thunk_not_yield (k : ThunkKind)
+    (h : abi_names.native_thunk.thunk_symbol (thunkIdOf k) = ok (some yieldSym)) : False := by
+  cases k <;>
+  (unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol
+     thunkIdOf at h
+   rw [thunk_first_func_id] at h
+   simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+     UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
+     alloc.string.String.Insts.CoreConvertFromShared0Str.from, yieldSym, strText_toStr] at h)
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
+/-- Only `Yield`'s id names `yieldSym`. -/
+theorem nt_of_yieldSym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
+    (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
+    (h2 : abi_names.native_thunk.thunk_symbol g = ok (some yieldSym)) :
+    nt = .Yield := by
+  cases nt <;>
+  first
+  | rfl
+  | (exfalso
+     unfold abi_names.native_thunk.NativeThunk.func_id at h1
+     rw [thunk_first_func_id] at h1
+     simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
+       rt_u32_add, UScalar.add, UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds,
+       Result.ofOption, lift, IScalar.hcast_val_eq] at h1
+     subst h1
+     unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol at h2
+     rw [thunk_first_func_id] at h2
+     simp (config := { decide := true }) [rt_u32_add, rt_u32_sub, UScalar.add, UScalar.sub,
+       UScalar.tryMk, UScalar.tryMkOpt, UScalar.check_bounds, Result.ofOption,
+       alloc.string.String.Insts.CoreConvertFromShared0Str.from, yieldSym, strText_toStr] at h2)
+
+theorem symOfId_zero_ne_yield : symOfId 0#u32 ≠ yieldSym := by
+  intro h
+  have := thunk_symbol_of_symOfId h (by decide)
+  rw [thunk_symbol_zero] at this
+  exact absurd (Result.ok_injective this) (by simp)
+
+/-- **The callee of a relocation to `yieldSym` is `CallRt Yield`.** -/
+theorem x86CalleeSym_yield_inj (c : Callee) (h : x86CalleeSym c = yieldSym) :
+    c = .rt .Yield := by
+  cases c with
+  | thunk k => exact (thunk_not_yield k (thunk_symbol_of_symOfId h (by decide))).elim
+  | rt s =>
+    change symOfId (rtIdOf s) = yieldSym at h
+    by_cases hex : ∃ nt g, abi_names.native_thunk.NativeThunk.from_rt s = ok nt ∧
+        abi_names.native_thunk.NativeThunk.func_id nt = ok g
+    · obtain ⟨nt, g, h1, h2⟩ := hex
+      rw [rtIdOf_eq h1 h2] at h
+      have := nt_of_yieldSym nt h2 (thunk_symbol_of_symOfId h (by decide))
+      subst this
+      cases s <;> first | rfl | (simp [abi_names.native_thunk.NativeThunk.from_rt] at h1)
+    · exfalso
+      have : rtIdOf s = 0#u32 := by
+        unfold rtIdOf
+        rw [dite_cond_eq_false (eq_false hex)]
+      rw [this] at h
+      exact symOfId_zero_ne_yield h
+  | grow =>
+    exfalso
+    change symOfId growId = yieldSym at h
+    by_cases hex : ∃ g, abi_names.native_thunk.NativeThunk.func_id .GrowStack = ok g
+    · have e : growId = hex.choose := by
+        unfold growId
+        rw [dite_cond_eq_true (eq_true hex)]
+      rw [e] at h
+      have := nt_of_yieldSym _ hex.choose_spec (thunk_symbol_of_symOfId h (by decide))
+      cases this
+    · have : growId = 0#u32 := by
+        unfold growId
+        rw [dite_cond_eq_false (eq_false hex)]
+      rw [this] at h
+      exact symOfId_zero_ne_yield h
+
+
+/-! ## Part B: memory frames for the return-address write -/
+
+open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv
+open BeamcProofs.Sim.F0 (Apart8 read64_write64_apart mem_write_byte_outside)
+open BeamcProofs.Sim.F0.AbiWitness (abiReal)
+
+theorem apart_of {a b : BitVec 64} (ha : a.toNat + 8 ≤ 2 ^ 64) (hb : b.toNat + 8 ≤ 2 ^ 64)
+    (h : a.toNat + 8 ≤ b.toNat ∨ b.toNat + 8 ≤ a.toNat) : Apart8 a b := by
+  unfold Apart8
+  rw [BitVec.toNat_sub]
+  have := a.isLt
+  have := b.isLt
+  rcases h with h | h <;> constructor <;> omega
+
+/-- The word at `x` survives the write of the return address at `sp - 8` when `x` lies wholly
+below `sp - 8` or at or above `sp`. -/
+theorem read64_ret_write {m : Memory} {sp x w : BitVec 64} (h8 : 8 ≤ sp.toNat)
+    (hx : x.toNat + 8 ≤ 2 ^ 64) (h : x.toNat + 8 ≤ sp.toNat - 8 ∨ sp.toNat ≤ x.toNat) :
+    (m.write64 (sp - 8) w).read64 x = m.read64 x := by
+  have e : (sp - 8).toNat = sp.toNat - 8 := by
+    rw [BitVec.toNat_sub]
+    have := sp.isLt
+    have e8 : (8 : BitVec 64).toNat = 8 := rfl
+    rw [e8]
+    omega
+  apply read64_write64_apart
+  apply apart_of hx (by rw [e]; have := sp.isLt; omega)
+  rw [e]; omega
+
+/-- A byte outside `[sp - 8, sp)` survives the write of the return address. -/
+theorem byte_ret_write {m : Memory} {sp x w : BitVec 64} (h8 : 8 ≤ sp.toNat)
+    (h : x.toNat + 1 ≤ sp.toNat - 8 ∨ sp.toNat ≤ x.toNat) :
+    (m.write64 (sp - 8) w) x = m x := by
+  apply mem_write_byte_outside
+  intro i hi he
+  have e : (sp - 8 + BitVec.ofNat 64 i).toNat = sp.toNat - 8 + i := by
+    rw [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofNat]
+    have := sp.isLt
+    have e8 : (8 : BitVec 64).toNat = 8 := rfl
+    rw [e8]
+    omega
+  have hx : x.toNat = sp.toNat - 8 + i := by rw [he, e]
+  omega
+
+
+/-! ## Part C: a model whose `erlang:get_module_info/1` returns
+
+objF0's `module_info/0,1` call `erlang:get_module_info/1,2` through the `apply_mfa_packed` thunk
+(relocations at 38 and 113). `modelLive` runs that call: at the thunk entry of an `applySym`
+relocation, when the packed MFA (`rsi`) is `erlang:get_module_info/1` and `x_regs[0]` holds an
+immediate, the runtime emits the call's `evBif` and returns to the call's next op (`popRet`: the
+pushed return address), its result the atom `ok` written over the argument in `x_regs[0]` with
+`rax := beamc_xret` (`apply`'s x-return convention), or on the argument `0` the exception
+`error:badarg` written to the class and reason words with `rax := 0` (`runtimeLive`, `gmiOut`).
+Elsewhere it fail-stops at thunk entries as `modelF0` does. -/
+
+open BeamcProofs.Top
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Top.F0.RunData (objF0 xretOffF0 objF0_xret)
+open BeamcProofs.Top.LoadsImageWitness (landingReturn landingExit runtimeF0 linkF0 bootRetNat
+  bootRetBV noLiterals exportBootF0 text_le_extern bootRetBV_toNat text_below_landing
+  returnLanding_f0 linkF0_bifTable noFuns)
+
+/-- The empty heap view: below every view. -/
+def emptyView : HeapView := ⟨fun _ => none, fun _ => none⟩
+
+theorem emptyView_le (h : HeapView) : emptyView.Le h :=
+  ⟨fun _ _ e => by simp [emptyView] at e, fun _ _ e => by simp [emptyView] at e⟩
+
+/-- `ctx.x_regs[0]` at `ctx` address `c`. -/
+def x0Addr (c : BitVec 64) : BitVec 64 := c + BitVec.ofNat 64 (abiReal.ctxOff (.xReg 0))
+
+def mfaMod (w : BitVec 64) : Nat := w.toNat % 65536
+def mfaFun (w : BitVec 64) : Nat := w.toNat / 65536 % 65536
+def mfaArity (w : BitVec 64) : Nat := w.toNat / 4294967296 % 65536
+
+theorem unpackMfa_eq (w : BitVec 64) : unpackMfa w = some (mfaMod w, mfaFun w, mfaArity w) := rfl
+
+/-- At the thunk entry of an `applySym` relocation of the object. -/
+def AtApply (s : X86St) : Prop := ∃ off, s.pc = externPc off ∧ RelocAtX86 objF0.relocs off applySym
+
+/-- The packed MFA names `erlang:get_module_info/1`. -/
+def IsGmi (w : BitVec 64) : Prop :=
+  objF0.atoms.getD (mfaMod w) "" = "erlang" ∧ objF0.atoms.getD (mfaFun w) "" = "get_module_info" ∧
+    mfaArity w = 1
+
+/-- The runtime runs the call. -/
+def Live (s : X86St) : Prop :=
+  AtApply s ∧ IsGmi (s.r 6) ∧ ∃ v, FullRepr emptyView (s.mem.read64 (x0Addr (s.r 15))) v
+
+open Classical in
+noncomputable def liveCall (s : X86St) : Option BifCall :=
+  if h : Live s then some ⟨mfaMod (s.r 6), mfaFun (s.r 6), [h.2.2.choose]⟩ else none
+
+/-- The word of the atom `ok` (atom 2), the BIF's result. -/
+def okWord : BitVec 64 := BitVec.ofNat 64 (encodeAtom 2).toNat
+
+/-- The word of the atom `badarg` (atom 5), the raised exception's reason. -/
+def badargWord : BitVec 64 := BitVec.ofNat 64 (encodeAtom 5).toNat
+
+/-- `error:badarg`. -/
+def badargExc : Exception := ⟨.error, .atom 5, .nil⟩
+
+/-- The BIF's outcome: `error:badarg` on `0`, else `ok`. -/
+def gmiOut : FullVal → BifOutcome
+  | .int 0 => .raised badargExc
+  | _ => .returned (.atom 2)
+
+theorem gmiOut_cases (v : FullVal) :
+    gmiOut v = .returned (.atom 2) ∨ gmiOut v = .raised badargExc := by
+  unfold gmiOut; split <;> simp
+
+/-- The `ctx` words a return writes: the result in `x_regs[0]` (`apply`'s x-return convention),
+or the exception's class and reason. -/
+def writtenFields : BifOutcome → List (CtxField × BitVec 64)
+  | .returned _ => [(.xReg 0, okWord)]
+  | .raised _ => [(.excClass, BitVec.ofNat 64 2), (.excReason, badargWord)]
+
+/-- `rax` after the return: `beamc_xret` for a value, `0` for an exception (`apply`'s row). -/
+def retWord : BifOutcome → BitVec 64
+  | .returned _ => BitVec.ofNat 64 xretOffF0
+  | .raised _ => 0
+
+/-- Write the `ctx` words `ws` at `ctx` address `c`. -/
+def ctxFold (c : BitVec 64) (m : Memory) : List (CtxField × BitVec 64) → Memory
+  | [] => m
+  | (f, w) :: rest => ctxFold c (m.write64 (c + BitVec.ofNat 64 (abiReal.ctxOff f)) w) rest
+
+/-- The return to the call's next op: pop the pushed return address, `rax := retWord`, the
+outcome's `ctx` words written. -/
+def popRet (s : X86St) (out : BifOutcome) : X86St :=
+  { pc := (s.mem.read64 (s.r 4)).toNat,
+    r := Function.update (Function.update s.r 4 (s.r 4 + 8)) 0 (retWord out),
+    flags := s.flags, mem := ctxFold (s.r 15) s.mem (writtenFields out) }
+
+/-- At the thunk entry of a `yieldSym` relocation of the object (objF0's loop back-edges, 60
+and 139). -/
+def AtYield (s : X86St) : Prop := ∃ off, s.pc = externPc off ∧ RelocAtX86 objF0.relocs off yieldSym
+
+/-- The scheduler's resume after a yield: pop the pushed return address, nothing else written
+(this model's collection at the suspend moves nothing). -/
+def yieldRet (s : X86St) : X86St :=
+  { pc := (s.mem.read64 (s.r 4)).toNat, r := Function.update s.r 4 (s.r 4 + 8),
+    flags := s.flags, mem := s.mem }
+
+/-- The ABI: the BIF call at `applySym` entries (`liveCall`, resumed by `popRet`); at `yieldSym`
+entries the process is suspended and resumed (a collection safepoint, `yieldRet`); the landing's
+return and exit; a fail-stop at the other thunk entries. -/
+noncomputable def abiLive : EventABI X86St Unit where
+  definingModule _ := 0
+  bifAt := liveCall
+  resumeBif s out t := t = popRet s out
+  gcAt s words t := AtYield s ∧ words = 0 ∧ t = yieldRet s
+  exitAt := landingExit
+  returnAt := landingReturn
+  otherEvent _ _ _ _ _ := False
+  failStopAt s := (∃ off sym, s.pc = externPc off ∧ RelocAtX86 objF0.relocs off sym) ∧
+    liveCall s = none ∧ ¬ AtYield s
+
+/-- The runtime: `runtimeF0`'s, a BIF returning `ok`, or raising `error:badarg` on `0`. -/
+def runtimeLive : Runtime Unit :=
+  { runtimeF0 with invokeBif := fun w req => (gmiOut (req.args.headD .nil), w) }
+
+noncomputable def modelLive : NativeModel X86St Unit :=
+  ⟨abiLive, runtimeLive, linkF0, exportBootF0.boot⟩
+
+/-! ### Facts about the object -/
+
+/-- The object's relocations. -/
+theorem objF0_relocs' : objF0.relocs =
+    [{ offset := 38#u32, symbol := "beamrt_apply_mfa_packed_thunk", kind := .X86PcRel32, addend := (-4)#i64 },
+     { offset := 60#u32, symbol := "beamrt_yield_thunk", kind := .X86PcRel32, addend := (-4)#i64 },
+     { offset := 113#u32, symbol := "beamrt_apply_mfa_packed_thunk", kind := .X86PcRel32, addend := (-4)#i64 },
+     { offset := 139#u32, symbol := "beamrt_yield_thunk", kind := .X86PcRel32, addend := (-4)#i64 }] := rfl
+
+theorem reloc_sym_unique {off : Nat} {S T : String} (h1 : RelocAtX86 objF0.relocs off S)
+    (h2 : RelocAtX86 objF0.relocs off T) : S = T := by
+  obtain ⟨r1, m1, o1, s1, -, -⟩ := h1
+  obtain ⟨r2, m2, o2, s2, -, -⟩ := h2
+  rw [objF0_relocs'] at m1 m2
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at m1 m2
+  subst s1 s2
+  rcases m1 with rfl | rfl | rfl | rfl <;> rcases m2 with rfl | rfl | rfl | rfl <;>
+    first | rfl | (simp at o1 o2; omega)
+
+theorem externPc_inj {a b : Nat} (h : externPc a = externPc b) : a = b := by
+  unfold externPc at h; omega
+
+theorem atApply_callee {c : Callee} {off : Nat} {s : X86St} (live : AtApply s)
+    (hpc : s.pc = externPc off) (hrel : RelocAtX86 objF0.relocs off (x86CalleeSym c)) :
+    c = .thunk .applyMfaPacked := by
+  obtain ⟨off', hpc', hrel'⟩ := live
+  rw [hpc] at hpc'
+  obtain rfl := externPc_inj hpc'
+  exact x86CalleeSym_apply_inj c (reloc_sym_unique hrel hrel')
+
+theorem gcWalk_rows {arch : Arch} {prog : Prog} {rows : Nat → Option (Nat × List FLoc)}
+    {mem : Memory} {frames : List MachFrame} {a : Nat} (hw : GcWalk arch prog rows mem a frames)
+    (fr : MachFrame) (hm : fr ∈ frames) :
+    ∃ fs l, rows (prog.retAddr fr.func fr.retOp).toNat = some (fs, l) ∧
+      ∃ l', prog.stackRoots fr.func fr.retOp = some l' ∧ l'.Perm l := by
+  induction frames generalizing a with
+  | nil => cases hm
+  | cons f rest ih =>
+    obtain ⟨-, -, fs, l, hr, hl, hw'⟩ := hw
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact ⟨fs, l, hr, hl⟩
+    · exact ih hw' hm
+
+/-- A stack-map root of the object is a CSR or a slot below `2^15`. -/
+theorem objRows_roots {obj : Image} {pc fs : Nat} {l : List FLoc}
+    (h : objRows Arch.x86 obj pc = some (fs, l)) :
+    ∀ x ∈ l, (∃ r ∈ Arch.x86.csrs, x = .reg r) ∨ ∃ off, off < 2 ^ 15 ∧ x = .slot off := by
+  unfold objRows at h
+  obtain ⟨e, -, he⟩ := Option.map_eq_some_iff.mp h
+  obtain ⟨-, rfl⟩ := Prod.mk.inj he
+  intro x hx
+  unfold stackMapRoots at hx
+  obtain ⟨r, -, hr⟩ := List.mem_filterMap.mp hx
+  unfold flocOf at hr
+  split_ifs at hr with h0
+  have hlt : r.reg_or_slot.val < 2 ^ 15 := by scalar_tac
+  cases hk : r.loc_kind <;> rw [hk] at hr
+  · obtain ⟨y, hy, rfl⟩ := Option.map_eq_some_iff.mp hr
+    exact .inl ⟨y, List.mem_of_getElem? hy, rfl⟩
+  · cases hr
+    exact .inr ⟨_, by omega, rfl⟩
+  · cases hr
+
+
+/-! ### The runtime's step -/
+
+theorem getD_eq_some {l : List String} {n : Nat} {x : String} (h : l.getD n "" = x) (ne : x ≠ "") :
+    l[n]? = some x := by
+  rw [List.getD_eq_getElem?_getD] at h
+  cases e : l[n]? with
+  | none => rw [e] at h; exact absurd h.symm ne
+  | some y => rw [e] at h; exact congrArg some h
+
+/-- `get_module_info/1` is no pure BIF: `runtimeLive` asks its oracle (`gmiOut`). -/
+theorem bifStep_gmi {m f : Nat} (hm : objF0.atoms[m]? = some "erlang")
+    (hf : objF0.atoms[f]? = some "get_module_info") (w : Unit) (cm : Nat) (v : FullVal) :
+    runtimeLive.bifStep w cm m f [v] =
+      (gmiOut v, w, [(BifRequest.at runtimeLive.atoms cm m f [v]).event (gmiOut v)]) := by
+  have hp : pureBif runtimeLive.atomNames m f [v].length = none := by
+    change pureBif objF0.atoms m f 1 = none
+    unfold pureBif
+    rw [hm, hf]
+    decide
+  unfold Runtime.bifStep
+  rw [hp]
+  rfl
+
+theorem bifStep_callerMod {m f : Nat} (w : Unit) (a b : Nat) (v : FullVal) :
+    runtimeLive.bifStep w a m f [v] = runtimeLive.bifStep w b m f [v] := by
+  have hs : isCallerModSensitive runtimeLive.atoms m f [v].length = false := by
+    simp [isCallerModSensitive]
+  unfold Runtime.bifStep
+  rw [BifRequest.at_agnostic hs a b]
+
+theorem live_spec {s : X86St} {call : BifCall} (h : liveCall s = some call) :
+    ∃ hl : Live s, call = ⟨mfaMod (s.r 6), mfaFun (s.r 6), [hl.2.2.choose]⟩ := by
+  unfold liveCall at h
+  split at h
+  · rename_i hl
+    exact ⟨hl, (Option.some.inj h).symm⟩
+  · cases h
+
+theorem gmi_names {w : BitVec 64} (h : IsGmi w) :
+    objF0.atoms[mfaMod w]? = some "erlang" ∧ objF0.atoms[mfaFun w]? = some "get_module_info" :=
+  ⟨getD_eq_some h.1 (by decide), getD_eq_some h.2.1 (by decide)⟩
+
+/-! ### The successor of a call site -/
+
+theorem words_ret_write {m : Memory} {sp w : BitVec 64} {a : Nat} (h8 : 8 ≤ sp.toNat)
+    (ha : a + 8 ≤ 2 ^ 64) (h : a + 8 ≤ sp.toNat - 8 ∨ sp.toNat ≤ a) :
+    Memory.words (m.write64 (sp - 8) w) a = Memory.words m a := by
+  unfold Memory.words
+  split_ifs with hal
+  · have e : (BitVec.ofNat 64 a).toNat = a := by
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+    rw [read64_ret_write h8 (by rw [e]; exact ha) (by rw [e]; exact h)]
+  · rfl
+
+theorem wordsKeep_refl (h : HeapView) (ws : List (BitVec 64)) : WordsKeep h h ws ws :=
+  ⟨le_refl _, fun _ w _ hw r => ⟨w, hw, r⟩⟩
+
+/-- A word apart from a written word keeps its value. -/
+theorem read64_far {m : Memory} {b x w : BitVec 64} (hx : x.toNat + 8 ≤ 2 ^ 64)
+    (hb : b.toNat + 8 ≤ 2 ^ 64) (h : x.toNat + 8 ≤ b.toNat ∨ b.toNat + 8 ≤ x.toNat) :
+    (m.write64 b w).read64 x = m.read64 x :=
+  read64_write64_apart _ _ _ _ (apart_of hx hb h)
+
+theorem words_far {m : Memory} {b w : BitVec 64} {a : Nat} (ha : a + 8 ≤ 2 ^ 64)
+    (hb : b.toNat + 8 ≤ 2 ^ 64) (h : a + 8 ≤ b.toNat ∨ b.toNat + 8 ≤ a) :
+    Memory.words (m.write64 b w) a = Memory.words m a := by
+  unfold Memory.words
+  split_ifs with hal
+  · have e : (BitVec.ofNat 64 a).toNat = a := by
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+    rw [read64_far (by rw [e]; exact ha) hb (by rw [e]; exact h)]
+  · rfl
+
+theorem byte_far {m : Memory} {b x w : BitVec 64} (hb : b.toNat + 8 ≤ 2 ^ 64)
+    (h : x.toNat + 1 ≤ b.toNat ∨ b.toNat + 8 ≤ x.toNat) : (m.write64 b w) x = m x := by
+  apply mem_write_byte_outside
+  intro i hi he
+  have e : (b + BitVec.ofNat 64 i).toNat = b.toNat + i := by
+    rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
+  have hx : x.toNat = b.toNat + i := by rw [he, e]
+  omega
+
+/-- A word apart from every written `ctx` word keeps its value. -/
+theorem ctxFold_read {c x : BitVec 64} (hx : x.toNat + 8 ≤ 2 ^ 64) :
+    ∀ (ws : List (CtxField × BitVec 64)) (m : Memory),
+    (∀ p ∈ ws, (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ 2 ^ 64 ∧
+      (x.toNat + 8 ≤ (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat ∨
+        (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ x.toNat)) →
+    (ctxFold c m ws).read64 x = m.read64 x
+  | [], _, _ => rfl
+  | (f, w) :: rest, m, h => by
+    unfold ctxFold
+    rw [ctxFold_read hx rest _ (fun p hp => h p (List.mem_cons_of_mem _ hp))]
+    obtain ⟨hb, hd⟩ := h (f, w) (List.mem_cons_self ..)
+    exact read64_far hx hb hd
+
+theorem ctxFold_byte {c x : BitVec 64} :
+    ∀ (ws : List (CtxField × BitVec 64)) (m : Memory),
+    (∀ p ∈ ws, (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ 2 ^ 64 ∧
+      (x.toNat + 1 ≤ (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat ∨
+        (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ x.toNat)) →
+    (ctxFold c m ws) x = m x
+  | [], _, _ => rfl
+  | (f, w) :: rest, m, h => by
+    unfold ctxFold
+    rw [ctxFold_byte rest _ (fun p hp => h p (List.mem_cons_of_mem _ hp))]
+    obtain ⟨hb, hd⟩ := h (f, w) (List.mem_cons_self ..)
+    exact byte_far hb hd
+
+theorem ctxFold_words {c : BitVec 64} {a : Nat} (ha : a + 8 ≤ 2 ^ 64)
+    (ws : List (CtxField × BitVec 64)) (m : Memory)
+    (h : ∀ p ∈ ws, (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ 2 ^ 64 ∧
+      (a + 8 ≤ (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat ∨
+        (c + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ a)) :
+    Memory.words (ctxFold c m ws) a = Memory.words m a := by
+  unfold Memory.words
+  split_ifs with hal
+  · have e : (BitVec.ofNat 64 a).toNat = a := by
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+    rw [ctxFold_read (by rw [e]; exact ha) ws m (by rw [e]; exact h)]
+  · rfl
+
+theorem ctxOff_lt (f : CtxField) (hf : CtxReal abiReal f) : abiReal.ctxOff f < 0x100 := by
+  cases f <;> simp [abiReal, CtxReal] at * <;> omega
+
+/-- The exception class and reason words do not overlap. -/
+theorem ctx_apart_cls_rsn (c : BitVec 64)
+    (hA : (c + BitVec.ofNat 64 (abiReal.ctxOff .excClass)).toNat + 8 ≤ 2 ^ 64)
+    (hB : (c + BitVec.ofNat 64 (abiReal.ctxOff .excReason)).toNat + 8 ≤ 2 ^ 64) :
+    (c + BitVec.ofNat 64 (abiReal.ctxOff .excClass)).toNat + 8 ≤
+        (c + BitVec.ofNat 64 (abiReal.ctxOff .excReason)).toNat ∨
+      (c + BitVec.ofNat 64 (abiReal.ctxOff .excReason)).toNat + 8 ≤
+        (c + BitVec.ofNat 64 (abiReal.ctxOff .excClass)).toNat := by
+  have e1 : abiReal.ctxOff .excClass = 0x30 := rfl
+  have e2 : abiReal.ctxOff .excReason = 0x38 := rfl
+  simp only [e1, e2] at hA hB ⊢
+  have hc := c.isLt
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat] at hA hB ⊢
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat]
+  omega
+
+/-- The written fields are real `ctx` fields at offsets from `0x30` on (past `heap_limit` and
+`stack_limit`). -/
+theorem writtenFields_real (out : BifOutcome) :
+    ∀ p ∈ writtenFields out, CtxReal abiReal p.1 ∧ 0x30 ≤ abiReal.ctxOff p.1 := by
+  cases out <;> simp [writtenFields, CtxReal, abiReal]
+
+/-- **The yield thunk's clause** at one call site: the scheduler's resume (`yieldRet`, behind the
+native safepoint edge `[evGcSafepoint 0]`) is a `RowSat` successor of the MachEv call under
+`CallRt Yield`'s row (its `[evYield]` erases like the safepoint), at the call's next op, registers
+and memory related; no `ctx` word written, the stack, roots, heap view, off-heap words and
+binaries unchanged. -/
+theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
+    (hp : ProgOfImage Arch.x86 objF0 noLiterals bootRetBV prog tbl)
+    (c : Callee) (off : Nat) (hrel : RelocAtX86 objF0.relocs off (x86CalleeSym c))
+    (t : X86St) (ms1 : State Unit) (hpc : t.pc = externPc off)
+    (running : ms1.outcome = .running)
+    (csok : CallSiteOk Arch.x86 abiReal prog (tbl.row c) c ms1)
+    (sep : Separated Arch.x86 abiReal ms1) (hctx : ms1.m.regs Arch.x86.ctxReg = ms1.proc.ctxAddr)
+    (hhi : (ms1.m.regs Arch.x86.spReg).toNat ≤ ms1.stackTop.toNat)
+    (chain : (tbl.row c).collects = true →
+      GcChain Arch.x86 prog (objRows Arch.x86 objF0) ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1)
+    (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
+    (enter : X86RtEnter prog (x86Scratch c) ms1 t) (hy : AtYield t) :
+    X86RtReturn abiReal prog runtimeLive tbl c ms1 [.evGcSafepoint 0]
+      ⟨yieldRet t, ms1.proc.world⟩ := by
+  have hcc : c = .rt .Yield := by
+    obtain ⟨off', hpc', hrel'⟩ := hy
+    rw [hpc] at hpc'
+    obtain rfl := externPc_inj hpc'
+    exact x86CalleeSym_yield_inj c (reloc_sym_unique hrel hrel')
+  subst hcc
+  have htbl := hp.table
+  subst htbl
+  obtain ⟨hr4, hmem, hregs, -⟩ := enter
+  have hsc : x86Scratch (.rt .Yield) = [] := rfl
+  rw [hsc] at hregs
+  have treg : ∀ r, r < 16 → r ≠ 4 → t.r r = ms1.m.regs r :=
+    fun r h1 h2 => hregs r h1 h2 (List.not_mem_nil)
+  set sp := ms1.m.regs 4 with hsp
+  have hcsok1 : ms1.stackLo.toNat + 8 ≤ sp.toNat := csok.1
+  have h8 : 8 ≤ sp.toNat := by omega
+  have hspLt := sp.isLt
+  have htop : sp.toNat ≤ ms1.stackTop.toNat := hhi
+  have htopLt := ms1.stackTop.isLt
+  -- the `ctx` words lie apart from the pushed return address
+  have ctxKeep : ∀ f, CtxReal abiReal f →
+      t.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) =
+        ms1.m.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
+    intro f hf
+    obtain ⟨hw, -, hs⟩ := sep.2.2 f hf
+    rw [hmem]
+    apply read64_ret_write h8 hw
+    rcases hs with hs | hs <;> omega
+  have memY : (yieldRet t).mem = t.mem := rfl
+  -- the successor: the call's next op, the native registers and memory
+  let m' : MState :=
+    { pc := ms1.m.pc + 1, regs := (yieldRet t).r, flags := none, mem := (yieldRet t).mem,
+      mulOverflow := none, xflags := none, env := prog.consts ms1.func }
+  let s' : State Unit := { ms1 with m := m' }
+  have reg' : ∀ r, r < 16 → r ≠ 4 → s'.m.regs r = ms1.m.regs r := by
+    intro r h1 h2
+    change Function.update t.r 4 (t.r 4 + 8) r = _
+    rw [Function.update_of_ne h2]
+    exact treg r h1 h2
+  have sp' : s'.m.regs 4 = sp := by
+    change Function.update t.r 4 (t.r 4 + 8) 4 = _
+    rw [Function.update_self, hr4]
+    simp
+  have cwH : ctxWord abiReal s' .heapLimit = ctxWord abiReal ms1 .heapLimit :=
+    ctxKeep .heapLimit trivial
+  have heap13 : s'.m.regs 13 = ms1.m.regs 13 := reg' 13 (by decide) (by decide)
+  -- the heap view is unchanged: the young generation lies apart from the stack
+  have hv : heapView Arch.x86 prog s' = heapView Arch.x86 prog ms1 := by
+    unfold heapView
+    congr 1
+    funext a
+    change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
+        Memory.words (yieldRet t).mem a else _) =
+      (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
+        Memory.words ms1.m.mem a else _)
+    rw [heap13]
+    split_ifs with hyy
+    · have h13 := (ms1.m.regs 13).isLt
+      have hhl := sep.1
+      have hsep2 := sep.2.1
+      change (ms1.m.regs 13).toNat ≤ _ at hhl
+      rw [memY, hmem]
+      apply words_ret_write h8 (by omega)
+      rcases hsep2 with hs | hs <;> omega
+    · rfl
+  -- the roots read the same words
+  have readEq : ∀ l ∈ machRoots Arch.x86 abiReal prog ms1 (ms1.m.pc + 1) 0 (osBodyWrites []),
+      s'.read l = ms1.read l := by
+    obtain ⟨⟨fs, l0, hrow, ⟨l', hl', hperm⟩, hwalk⟩, roots⟩ := chain rfl
+    have regCase : ∀ r ∈ Arch.x86.csrs, s'.read (.reg r) = ms1.read (.reg r) := by
+      intro r hr
+      simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
+      change s'.m.regs r = ms1.m.regs r
+      rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
+    intro l hl
+    simp only [machRoots, List.mem_append, List.mem_map, List.mem_filter, List.mem_flatMap,
+      List.mem_range] at hl
+    rcases hl with ((⟨x, hx, rfl⟩ | ⟨fr, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
+    · -- this function's row
+      rw [hl'] at hx
+      rcases objRows_roots hrow x (hperm.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
+      · exact regCase r hr
+      · have hin := curIn rfl o (by rw [hl']; exact hx)
+        change sp.toNat + o + 8 ≤ ms1.stackTop.toNat at hin
+        change (yieldRet t).mem.read64 (sp + BitVec.ofNat 64 o) =
+          ms1.m.mem.read64 (sp + BitVec.ofNat 64 o)
+        rw [memY, hmem]
+        apply read64_write64_apart
+        unfold Apart8
+        have e : (sp + BitVec.ofNat 64 o - (sp - 8)).toNat = o + 8 := by
+          have : sp + BitVec.ofNat 64 o - (sp - 8) = BitVec.ofNat 64 (o + 8) := by
+            apply BitVec.eq_of_toNat_eq
+            have e8 : (8 : BitVec 64).toNat = 8 := rfl
+            simp only [BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_ofNat, e8]
+            omega
+          rw [this, BitVec.toNat_ofNat]
+          omega
+        rw [e]; omega
+    · -- a caller's row
+      obtain ⟨fs', l1, hrow1, l1', hl1', hperm1⟩ := gcWalk_rows hwalk fr hfr
+      have hx' := hx
+      rw [hl1'] at hx
+      rcases objRows_roots hrow1 x (hperm1.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
+      · exact regCase r hr
+      · obtain ⟨hlo', hhi'⟩ := roots fr hfr o hx'
+        change sp.toNat ≤ fr.sp.toNat + 8 + o at hlo'
+        change fr.sp.toNat + 8 + o + 8 ≤ ms1.stackTop.toNat at hhi'
+        change (yieldRet t).mem.read64 (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o) =
+          ms1.m.mem.read64 (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o)
+        have e : (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o).toNat = fr.sp.toNat + 8 + o := by
+          simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
+          omega
+        rw [memY, hmem]
+        apply read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
+    · -- the `ctx` exception roots: the yield writes no `ctx` word
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
+      change t.mem.read64 _ = ms1.m.mem.read64 _
+      rcases hf with rfl | rfl <;> exact ctxKeep _ trivial
+    · simp at hi
+  have regsRel : RegsRelX86 s'.m (yieldRet t) :=
+    { tracked := fun _ _ => rfl
+      cmp := fun _ _ h => by simp [s', m'] at h
+      mem := rfl
+      overflow := fun _ h => by simp [s', m'] at h
+      xflags := fun _ h => by simp [s', m'] at h }
+  have pcRet : (yieldRet t).pc = opAddrOf prog s'.func s'.m.pc := by
+    change (t.mem.read64 (t.r 4)).toNat = (prog.retAddr ms1.func (ms1.m.pc + 1)).toNat
+    rw [hmem, hr4, Memory.read64_write64_same]
+  refine ⟨[.evYield], s', ?_, rfl, Subsingleton.elim _ _, pcRet, regsRel⟩
+  -- `RowSat` under `CallRt Yield`'s row
+  refine ⟨⟨rfl, rfl, rfl, rfl, sp'⟩, running, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    reg' 15 (by decide) (by decide), fun _ h => absurd h (List.not_mem_nil),
+    fun f hf _ => .inl (ctxKeep f hf), ?_, ?_, ?_⟩
+  · -- the stack
+    intro _ a hin _
+    refine .inr (.inl ?_)
+    obtain ⟨hin1, hin2⟩ := hin
+    change sp.toNat ≤ a at hin1
+    have e : (BitVec.ofNat 64 a).toNat = a := by
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+    change (yieldRet t).mem.read64 _ = _
+    rw [memY, hmem]
+    exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
+  · -- a collection that moves nothing
+    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
+      rw [hv, readEq l hl]; exact r
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+      rw [hv]; exact wordsKeep_refl _ _
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+      rw [hv]; exact wordsKeep_refl _ _
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+      rw [hv]; exact wordsKeep_refl _ _
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+      rw [hv]; exact wordsKeep_refl _ _
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s')
+        (ms1.proc.xExtra.take (0 - 16)) ms1.proc.xExtra
+      exact ⟨by simp, fun _ _ _ h => by simp at h⟩
+    · intro r hr _
+      simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
+      rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
+  · -- the scheduler yields (`[evYield]`), no signal arrives, the world is unchanged
+    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, rfl, ?_, ?_, ?_⟩
+    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
+      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
+        rw [List.drop_length]; exact List.Forall₂.nil
+      · change ms1.proc.pendingExit = _
+        cases ms1.proc.pendingExit <;> rfl
+    · intro hs
+      obtain ⟨hs1, hs2, hs3⟩ := hs
+      refine ⟨?_, ?_, ?_⟩
+      · change (s'.m.regs 13).toNat ≤ (ctxWord abiReal s' .heapLimit).toNat
+        rw [heap13, cwH]; exact hs1
+      · change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
+        rw [cwH]; exact hs2
+      · intro f hf
+        obtain ⟨a1, a2, a3⟩ := hs3 f hf
+        refine ⟨a1, ?_, a3⟩
+        change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
+        rw [cwH]; exact a2
+    · rintro ⟨hin, hsep⟩
+      refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
+      · obtain ⟨w1, -, w3, -⟩ := hsep a (by rw [hx]; rfl)
+        change Memory.words (yieldRet t).mem a = some x
+        rw [memY, hmem, words_ret_write h8 w1 (by rcases w3 with w3 | w3 <;> omega)]
+        exact hin a x hx
+      · obtain ⟨w1, w2, w3, w4⟩ := hsep a ha
+        refine ⟨w1, ?_, w3, w4⟩
+        change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ a
+        rw [cwH]; exact w2
+    · rintro ⟨hin, hsep⟩
+      have ra : ∀ a len, RangeApart abiReal ms1 a len → RangeApart abiReal s' a len := by
+        rintro a len ⟨r1, r2, r3, r4⟩
+        refine ⟨r1, ?_, r3, r4⟩
+        change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ a
+        rw [cwH]; exact r2
+      have wd : ∀ rc bs, ms1.proc.bins rc = some bs →
+          Memory.words s'.m.mem (rc + 32) = Memory.words ms1.m.mem (rc + 32) := by
+        intro rc bs hb
+        obtain ⟨⟨q1, -, q3, -⟩, -⟩ := hsep rc bs hb
+        change Memory.words (yieldRet t).mem _ = _
+        rw [memY, hmem]
+        exact words_ret_write h8 (by omega) (by rcases q3 with q3 | q3 <;> omega)
+      refine ⟨fun rc bs hb => ?_, fun rc bs hb => ?_⟩
+      · obtain ⟨d, hd, hbytes⟩ := hin rc bs hb
+        refine ⟨d, by rw [wd rc bs hb]; exact hd, fun i hi => ?_⟩
+        obtain ⟨-, hpay⟩ := hsep rc bs hb
+        obtain ⟨p1, -, p3, -⟩ := hpay d hd
+        change (yieldRet t).mem _ = _
+        have e : (BitVec.ofNat 64 (d.toNat + i)).toNat = d.toNat + i := by
+          rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+        rw [memY, hmem, byte_ret_write h8 (by rw [e]; rcases p3 with p3 | p3 <;> omega)]
+        exact hbytes i hi
+      · obtain ⟨h1, h2⟩ := hsep rc bs hb
+        refine ⟨ra _ _ h1, fun d hd => ra _ _ (h2 d (by rw [← wd rc bs hb]; exact hd))⟩
+
+/-- **The returning thunk's clause** at one call site: what `ThunkReturnX86` asks of `modelLive`. -/
+theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
+    (hp : ProgOfImage Arch.x86 objF0 noLiterals bootRetBV prog tbl)
+    (c : Callee) (off : Nat) (hrel : RelocAtX86 objF0.relocs off (x86CalleeSym c))
+    (t : X86St) (ms1 : State Unit) (hpc : t.pc = externPc off)
+    (running : ms1.outcome = .running) (hc : tbl.calleeAt prog ms1.func ms1.m.pc = some c)
+    (csok : CallSiteOk Arch.x86 abiReal prog (tbl.row c) c ms1)
+    (sep : Separated Arch.x86 abiReal ms1) (hctx : ms1.m.regs Arch.x86.ctxReg = ms1.proc.ctxAddr)
+    (hlo : ms1.stackLo.toNat ≤ (ms1.m.regs Arch.x86.spReg).toNat)
+    (hhi : (ms1.m.regs Arch.x86.spReg).toNat ≤ ms1.stackTop.toNat)
+    (chain : (tbl.row c).collects = true →
+      GcChain Arch.x86 prog (objRows Arch.x86 objF0) ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1)
+    (curIn : (tbl.row c).collects = true → CurRootsInStack Arch.x86 prog ms1.m.pc ms1)
+    (enter : X86RtEnter prog (x86Scratch c) ms1 t) :
+    (∀ out v, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+        (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v →
+      X86RtReturn abiReal prog runtimeLive tbl c ms1 out v) ∧
+    (∀ value, ¬ abiLive.returnAt t value) ∧
+    (∀ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final →
+      ∃ last, MachEv.Ends Arch.x86 abiReal prog tbl ms1 last final ∧
+        eraseRuntimeEvents last = eraseRuntimeEvents out) ∧
+    ((∃ out v, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+        (x86RedsBackend objF0.text) objF0.redsSites ⟨t, ms1.proc.world⟩ out v) ∨
+      (∃ out final, EventFinal abiLive ⟨t, ms1.proc.world⟩ out final) ∨ abiLive.failStopAt t) := by
+  have notLanding : t.pc ≠ bootRetNat := by
+    rw [hpc]; unfold externPc bootRetNat; omega
+  have noSite : objF0.redsSites t.pc = none := by
+    rw [hpc]
+    change (([(12, 1), (83, 1)] : List (Nat × Nat)).find? (fun s => s.1 == externPc off)).map (·.2)
+      = none
+    have h1 : ((12 : Nat) == externPc off) = false := by
+      rw [beq_eq_false_iff_ne]; unfold externPc; omega
+    have h2 : ((83 : Nat) == externPc off) = false := by
+      rw [beq_eq_false_iff_ne]; unfold externPc; omega
+    simp [List.find?, h1, h2]
+  refine ⟨fun out v edge => ?_, fun _ h => notLanding h.1, fun out final ended => ?_, ?_⟩
+  rotate_left
+  · exfalso
+    cases ended with
+    | exited h => exact notLanding h.1
+    | returned h => exact notLanding h.1
+  · -- liveness: the runtime yields and resumes, or runs the call, else the instance fail-stops
+    by_cases hy : AtYield t
+    · exact .inl ⟨_, _, .gc (words := 0) (t := yieldRet t) ⟨hy, rfl, rfl⟩⟩
+    by_cases hl : liveCall t = none
+    · exact .inr (.inr ⟨⟨off, _, hpc, hrel⟩, hl, hy⟩)
+    · obtain ⟨call, hcall⟩ := Option.ne_none_iff_exists'.mp hl
+      obtain ⟨live, rfl⟩ := live_spec hcall
+      obtain ⟨hm, hf⟩ := gmi_names live.2.1
+      exact .inl ⟨_, _, .bif (call := ⟨mfaMod (t.r 6), mfaFun (t.r 6), [live.2.2.choose]⟩)
+        hcall (bifStep_gmi hm hf _ _ _) rfl⟩
+  -- the edges
+  cases edge with
+  | instruction _ step => exact absurd step (x86LTSR_stuck_extern text_le_extern off hpc)
+  | reduction hcost _ =>
+    change objF0.redsSites t.pc = _ at hcost
+    rw [noSite] at hcost
+    cases hcost
+  | gc h =>
+    obtain ⟨hy, rfl, rfl⟩ := h
+    exact live_yield prog tbl hp c off hrel t ms1 hpc running csok sep hctx hhi chain curIn enter hy
+  | observable _ h => exact h.elim
+  | «bif» hbif hstep hres =>
+  obtain ⟨live, rfl⟩ := live_spec hbif
+  obtain ⟨hm, hf⟩ := gmi_names live.2.1
+  have hcc : c = .thunk .applyMfaPacked := atApply_callee live.1 hpc hrel
+  subst hcc
+  subst hres
+  set v0 := live.2.2.choose with hv0
+  have v0spec : FullRepr emptyView (t.mem.read64 (x0Addr (t.r 15))) v0 := live.2.2.choose_spec
+  rw [bifStep_gmi hm hf] at hstep
+  simp only [Prod.mk.injEq] at hstep
+  obtain ⟨rfl, -, rfl⟩ := hstep
+  have htbl := hp.table
+  subst htbl
+  -- the machine facts
+  obtain ⟨hr4, hmem, hregs, -⟩ := enter
+  have hsc : x86Scratch (.thunk .applyMfaPacked) = [] := rfl
+  rw [hsc] at hregs
+  have treg : ∀ r, r < 16 → r ≠ 4 → t.r r = ms1.m.regs r :=
+    fun r h1 h2 => hregs r h1 h2 (List.not_mem_nil)
+  set sp := ms1.m.regs 4 with hsp
+  have hcsok1 : ms1.stackLo.toNat + 8 ≤ sp.toNat := csok.1
+  have h8 : 8 ≤ sp.toNat := by omega
+  have hspLt := sp.isLt
+  have htop : sp.toNat ≤ ms1.stackTop.toNat := hhi
+  have htopLt := ms1.stackTop.isLt
+  have hctx' : ms1.m.regs 15 = ms1.proc.ctxAddr := hctx
+  -- the `ctx` words lie apart from the pushed return address
+  have ctxKeep : ∀ f, CtxReal abiReal f →
+      t.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) =
+        ms1.m.mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
+    intro f hf
+    obtain ⟨hw, -, hs⟩ := sep.2.2 f hf
+    rw [hmem]
+    apply read64_ret_write h8 hw
+    rcases hs with hs | hs <;> omega
+  -- the written `ctx` words: apart from the stack, the young generation and the heap
+  have memPop : (popRet t (gmiOut v0)).mem =
+      ctxFold ms1.proc.ctxAddr t.mem (writtenFields (gmiOut v0)) := by
+    change ctxFold (t.r 15) t.mem _ = _
+    rw [treg 15 (by decide) (by decide), hctx']
+  have wBound : ∀ p ∈ writtenFields (gmiOut v0),
+      (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat + 8 ≤ 2 ^ 64 :=
+    fun p hp => (sep.2.2 p.1 (writtenFields_real _ p hp).1).1
+  have farKeep : ∀ x : BitVec 64, x.toNat + 8 ≤ 2 ^ 64 →
+      (∀ f, CtxReal abiReal f →
+        x.toNat + 8 ≤ (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat ∨
+          (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat + 8 ≤ x.toNat) →
+      (popRet t (gmiOut v0)).mem.read64 x = t.mem.read64 x := by
+    intro x hx h
+    rw [memPop]
+    exact ctxFold_read hx _ _ (fun p hp => ⟨wBound p hp, h p.1 (writtenFields_real _ p hp).1⟩)
+  have stackFar : ∀ x : BitVec 64, ms1.stackLo.toNat ≤ x.toNat →
+      x.toNat + 8 ≤ ms1.stackTop.toNat →
+      (popRet t (gmiOut v0)).mem.read64 x = t.mem.read64 x :=
+    fun x h1 h2 => farKeep x (by omega) (fun f hf => by
+      rcases (sep.2.2 f hf).2.2 with h | h <;> omega)
+  -- `heap_limit` and `stack_limit` lie below the written words
+  have ctxFar : ∀ f, CtxReal abiReal f → abiReal.ctxOff f + 8 ≤ 0x30 →
+      ctxWord abiReal ms1 f =
+        (popRet t (gmiOut v0)).mem.read64 (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)) := by
+    intro f hf ho
+    obtain ⟨hw, -, -⟩ := sep.2.2 f hf
+    rw [memPop, ctxFold_read hw _ _ ?_, ctxKeep f hf]
+    · rfl
+    intro p hp
+    obtain ⟨hpr, hpo⟩ := writtenFields_real _ p hp
+    have hpw := wBound p hp
+    refine ⟨hpw, ?_⟩
+    have hc := ms1.proc.ctxAddr.isLt
+    have hlt2 : abiReal.ctxOff f < 2 ^ 64 := by omega
+    have hlt : abiReal.ctxOff p.1 < 2 ^ 64 := by have := ctxOff_lt p.1 hpr; omega
+    have e1 : (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff f)).toNat =
+        (ms1.proc.ctxAddr.toNat + abiReal.ctxOff f) % 2 ^ 64 := by
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt2]
+    have e2 : (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff p.1)).toNat =
+        (ms1.proc.ctxAddr.toNat + abiReal.ctxOff p.1) % 2 ^ 64 := by
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
+    have hlt' : abiReal.ctxOff p.1 < 0x100 := ctxOff_lt p.1 hpr
+    rw [e1] at hw ⊢
+    rw [e2] at hpw ⊢
+    omega
+  -- the successor: the call's next op, the native registers and memory
+  let m' : MState :=
+    { pc := ms1.m.pc + 1, regs := (popRet t (gmiOut v0)).r, flags := none,
+      mem := (popRet t (gmiOut v0)).mem,
+      mulOverflow := none, xflags := none, env := prog.consts ms1.func }
+  let s' : State Unit := { ms1 with m := m' }
+  have reg' : ∀ r, r < 16 → r ≠ 4 → r ≠ 0 → s'.m.regs r = ms1.m.regs r := by
+    intro r h1 h2 h3
+    change Function.update (Function.update t.r 4 (t.r 4 + 8)) 0 (retWord (gmiOut v0)) r = _
+    rw [Function.update_of_ne h3, Function.update_of_ne h2]
+    exact treg r h1 h2
+  have sp' : s'.m.regs 4 = sp := by
+    change Function.update (Function.update t.r 4 (t.r 4 + 8)) 0 (retWord (gmiOut v0)) 4 = _
+    rw [Function.update_of_ne (by decide), Function.update_self, hr4]
+    simp
+  have cwH : ctxWord abiReal s' .heapLimit = ctxWord abiReal ms1 .heapLimit :=
+    (ctxFar .heapLimit trivial (by decide)).symm
+  have cwS : ctxWord abiReal s' .stackLimit = ctxWord abiReal ms1 .stackLimit :=
+    (ctxFar .stackLimit trivial (by decide)).symm
+  have heap13 : s'.m.regs 13 = ms1.m.regs 13 := reg' 13 (by decide) (by decide) (by decide)
+  -- the heap view is unchanged: the young generation lies apart from the stack
+  have hv : heapView Arch.x86 prog s' = heapView Arch.x86 prog ms1 := by
+    unfold heapView
+    congr 1
+    funext a
+    change (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (s'.m.regs 13).toNat then
+        Memory.words (popRet t (gmiOut v0)).mem a else _) =
+      (if ms1.proc.youngLo.toNat ≤ a ∧ a + 8 ≤ (ms1.m.regs 13).toNat then
+        Memory.words ms1.m.mem a else _)
+    rw [heap13]
+    split_ifs with hy
+    · have h13 := (ms1.m.regs 13).isLt
+      have hhl := sep.1
+      have hsep2 := sep.2.1
+      change (ms1.m.regs 13).toNat ≤ _ at hhl
+      rw [memPop, ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
+        rcases (sep.2.2 p.1 (writtenFields_real _ p hp).1).2.1 with h | h <;> omega⟩), hmem]
+      apply words_ret_write h8 (by omega)
+      rcases hsep2 with hs | hs <;> omega
+    · rfl
+  -- the roots read the same words
+  have readEq : ∀ l ∈ machRoots Arch.x86 abiReal prog ms1 (ms1.m.pc + 1) 0
+      (osBodyWrites [.excClass, .excReason, .excTrace]), s'.read l = ms1.read l := by
+    obtain ⟨⟨fs, l0, hrow, ⟨l', hl', hperm⟩, hwalk⟩, roots⟩ := chain rfl
+    have regCase : ∀ r ∈ Arch.x86.csrs, s'.read (.reg r) = ms1.read (.reg r) := by
+      intro r hr
+      simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
+      change s'.m.regs r = ms1.m.regs r
+      rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
+    intro l hl
+    simp only [machRoots, List.mem_append, List.mem_map, List.mem_filter, List.mem_flatMap,
+      List.mem_range] at hl
+    rcases hl with ((⟨x, hx, rfl⟩ | ⟨fr, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
+    · -- this function's row
+      rw [hl'] at hx
+      rcases objRows_roots hrow x (hperm.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
+      · exact regCase r hr
+      · have hin := curIn rfl o (by rw [hl']; exact hx)
+        change sp.toNat + o + 8 ≤ ms1.stackTop.toNat at hin
+        have eo : (sp + BitVec.ofNat 64 o).toNat = sp.toNat + o := by
+          rw [BitVec.toNat_add, BitVec.toNat_ofNat]; omega
+        change (popRet t (gmiOut v0)).mem.read64 (sp + BitVec.ofNat 64 o) =
+          ms1.m.mem.read64 (sp + BitVec.ofNat 64 o)
+        rw [stackFar (sp + BitVec.ofNat 64 o) (by rw [eo]; omega) (by rw [eo]; omega), hmem]
+        apply read64_write64_apart
+        unfold Apart8
+        have e : (sp + BitVec.ofNat 64 o - (sp - 8)).toNat = o + 8 := by
+          have : sp + BitVec.ofNat 64 o - (sp - 8) = BitVec.ofNat 64 (o + 8) := by
+            apply BitVec.eq_of_toNat_eq
+            have e8 : (8 : BitVec 64).toNat = 8 := rfl
+            simp only [BitVec.toNat_sub, BitVec.toNat_add, BitVec.toNat_ofNat, e8]
+            omega
+          rw [this, BitVec.toNat_ofNat]
+          omega
+        rw [e]; omega
+    · -- a caller's row
+      obtain ⟨fs', l1, hrow1, l1', hl1', hperm1⟩ := gcWalk_rows hwalk fr hfr
+      have hx' := hx
+      rw [hl1'] at hx
+      rcases objRows_roots hrow1 x (hperm1.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
+      · exact regCase r hr
+      · obtain ⟨hlo', hhi'⟩ := roots fr hfr o hx'
+        change sp.toNat ≤ fr.sp.toNat + 8 + o at hlo'
+        change fr.sp.toNat + 8 + o + 8 ≤ ms1.stackTop.toNat at hhi'
+        change (popRet t (gmiOut v0)).mem.read64 (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o) =
+          ms1.m.mem.read64 (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o)
+        have e : (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o).toNat = fr.sp.toNat + 8 + o := by
+          simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
+          omega
+        rw [stackFar (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o) (by rw [e]; omega)
+          (by rw [e]; omega), hmem]
+        apply read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
+    · -- the `ctx` exception roots are written by the row
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
+      rcases hf with rfl | rfl <;> simp [osBodyWrites] at hw
+    · simp at hi
+  have regsRel : RegsRelX86 s'.m (popRet t (gmiOut v0)) :=
+    { tracked := fun _ _ => rfl
+      cmp := fun _ _ h => by simp [s', m'] at h
+      mem := rfl
+      overflow := fun _ h => by simp [s', m'] at h
+      xflags := fun _ h => by simp [s', m'] at h }
+  have pcRet : (popRet t (gmiOut v0)).pc = opAddrOf prog s'.func s'.m.pc := by
+    change (t.mem.read64 (t.r 4)).toNat = (prog.retAddr ms1.func (ms1.m.pc + 1)).toNat
+    rw [hmem, hr4, Memory.read64_write64_same]
+  refine ⟨[(BifRequest.at runtimeLive.atoms 0 (mfaMod (t.r 6)) (mfaFun (t.r 6)) [v0]).event
+    (gmiOut v0)], s', ?_, rfl, Subsingleton.elim _ _, pcRet, regsRel⟩
+  have frameRule : ∀ f, CtxReal abiReal f → osBodyWrites [.excClass, .excReason, .excTrace] f = false →
+      ctxWord abiReal s' f = ctxWord abiReal ms1 f := by
+    intro f _ hw
+    cases f with
+    | stackLimit => exact cwS
+    | xReg i => simp [osBodyWrites] at hw
+    | _ => simp [osBodyWrites] at hw
+  -- `RowSat` under `ApplyMfaPacked`'s row
+  refine ⟨⟨rfl, rfl, rfl, rfl, sp'⟩, running, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    reg' 15 (by decide) (by decide) (by decide), fun _ h => absurd h (List.not_mem_nil),
+    fun f hf hw => .inl (frameRule f hf hw), ?_, ?_, ?_⟩
+  · -- the stack
+    intro _ a hin _
+    refine .inr (.inl ?_)
+    obtain ⟨hin1, hin2⟩ := hin
+    change sp.toNat ≤ a at hin1
+    have e : (BitVec.ofNat 64 a).toNat = a := by
+      rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+    change (popRet t (gmiOut v0)).mem.read64 _ = _
+    rw [stackFar (BitVec.ofNat 64 a) (by rw [e]; omega) (by rw [e]; omega), hmem]
+    exact read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
+  · -- a collection that moves nothing
+    refine ⟨⟨fun l hl v r => ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩
+    · change FullRepr (heapView Arch.x86 prog s') (s'.read l) v
+      rw [hv, readEq l hl]; exact r
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+      rw [hv]; exact wordsKeep_refl _ _
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+      rw [hv]; exact wordsKeep_refl _ _
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+      rw [hv]; exact wordsKeep_refl _ _
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s') _ _
+      rw [hv]; exact wordsKeep_refl _ _
+    · change WordsKeep (heapView Arch.x86 prog ms1) (heapView Arch.x86 prog s')
+        (ms1.proc.xExtra.take (0 - 16)) ms1.proc.xExtra
+      exact ⟨by simp, fun _ _ _ h => by simp at h⟩
+    · intro r hr _
+      simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
+      rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide) (by decide)
+  · -- `get_module_info/1` runs, returns `ok` into `x_regs[0]` (overwritten), `rax := xret`
+    have hx0 : ctxWord abiReal ms1 (.xReg 0) = t.mem.read64 (x0Addr (t.r 15)) := by
+      unfold x0Addr
+      rw [treg 15 (by decide) (by decide), hctx']
+      exact (ctxKeep (.xReg 0) (show 0 < 16 by decide)).symm
+    have hrepr : FullRepr (heapView Arch.x86 prog ms1) (ctxWord abiReal ms1 (.xReg 0)) v0 := by
+      rw [hx0]; exact v0spec.mono (emptyView_le _)
+    have hxret : prog.xret = BitVec.ofNat 64 xretOffF0 := by
+      have := hp.xret
+      rw [objF0_xret] at this
+      simp only [Option.map_some, Option.some.injEq] at this
+      exact this.symm
+    have hgmi := live.2.1
+    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, by decide, ?_⟩, ?_, rfl, ?_, ?_, ?_⟩
+    · change unpackMfa (ms1.m.regs 6) = _
+      rw [← treg 6 (by decide) (by decide), unpackMfa_eq, hgmi.2.2]
+    · rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)]
+      refine ⟨[v0], gmiOut v0, ?_, ?_, ?_⟩
+      · exact List.Forall₂.cons hrepr List.Forall₂.nil
+      · exact (bifStep_callerMod _ _ 0 _).trans (bifStep_gmi hm hf _ _ _)
+      · -- the outcome: `ok` over `x_regs[0]`, or `error:badarg` in the exception words
+        have hcA := (sep.2.2 .excClass trivial).1
+        have hrA := (sep.2.2 .excReason trivial).1
+        rcases gmiOut_cases v0 with hg | hg
+        · rw [hg]
+          refine ⟨?_, ?_⟩
+          · show retWord (gmiOut v0) = prog.xret
+            rw [hg, hxret]; rfl
+          · change FullRepr _ ((popRet t (gmiOut v0)).mem.read64
+              (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff (.xReg 0)))) _
+            rw [memPop, hg]
+            simp only [writtenFields, ctxFold]
+            rw [Memory.read64_write64_same]
+            exact fullRepr_atom (by decide)
+        · rw [hg]
+          refine ⟨?_, ?_, ?_, rfl⟩
+          · show retWord (gmiOut v0) = 0
+            rw [hg]; rfl
+          · change abiReal.excClassOf ((popRet t (gmiOut v0)).mem.read64
+              (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff .excClass))) = _
+            rw [memPop, hg]
+            simp only [writtenFields, ctxFold]
+            rw [read64_far hcA hrA (ctx_apart_cls_rsn ms1.proc.ctxAddr hcA hrA),
+              Memory.read64_write64_same]
+            rfl
+          · change FullRepr _ ((popRet t (gmiOut v0)).mem.read64
+              (ms1.proc.ctxAddr + BitVec.ofNat 64 (abiReal.ctxOff .excReason))) _
+            rw [memPop, hg]
+            simp only [writtenFields, ctxFold]
+            rw [Memory.read64_write64_same]
+            exact fullRepr_atom (by decide)
+    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
+      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
+        rw [List.drop_length]; exact List.Forall₂.nil
+      · change ms1.proc.pendingExit = _
+        cases ms1.proc.pendingExit <;> rfl
+    · intro hs
+      obtain ⟨hs1, hs2, hs3⟩ := hs
+      refine ⟨?_, ?_, ?_⟩
+      · change (s'.m.regs 13).toNat ≤ (ctxWord abiReal s' .heapLimit).toNat
+        rw [heap13, cwH]; exact hs1
+      · change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
+        rw [cwH]; exact hs2
+      · intro f hf
+        obtain ⟨a1, a2, a3⟩ := hs3 f hf
+        refine ⟨a1, ?_, a3⟩
+        change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ _
+        rw [cwH]; exact a2
+    · rintro ⟨hin, hsep⟩
+      refine ⟨fun a x hx => ?_, fun a ha => ?_⟩
+      · obtain ⟨w1, -, w3, w4⟩ := hsep a (by rw [hx]; rfl)
+        change Memory.words (popRet t (gmiOut v0)).mem a = some x
+        rw [memPop, ctxFold_words w1 _ _ (fun p hp => ⟨wBound p hp, by
+            rcases w4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩),
+          hmem, words_ret_write h8 w1 (by rcases w3 with w3 | w3 <;> omega)]
+        exact hin a x hx
+      · obtain ⟨w1, w2, w3, w4⟩ := hsep a ha
+        refine ⟨w1, ?_, w3, w4⟩
+        change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ a
+        rw [cwH]; exact w2
+    · rintro ⟨hin, hsep⟩
+      have ra : ∀ a len, RangeApart abiReal ms1 a len → RangeApart abiReal s' a len := by
+        rintro a len ⟨r1, r2, r3, r4⟩
+        refine ⟨r1, ?_, r3, r4⟩
+        change _ ∨ (ctxWord abiReal s' .heapLimit).toNat ≤ a
+        rw [cwH]; exact r2
+      have wd : ∀ rc bs, ms1.proc.bins rc = some bs →
+          Memory.words s'.m.mem (rc + 32) = Memory.words ms1.m.mem (rc + 32) := by
+        intro rc bs hb
+        obtain ⟨⟨q1, -, q3, q4⟩, -⟩ := hsep rc bs hb
+        change Memory.words (popRet t (gmiOut v0)).mem _ = _
+        rw [memPop, ctxFold_words (by omega) _ _ (fun p hp => ⟨wBound p hp, by
+          rcases q4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩), hmem]
+        exact words_ret_write h8 (by omega) (by rcases q3 with q3 | q3 <;> omega)
+      refine ⟨fun rc bs hb => ?_, fun rc bs hb => ?_⟩
+      · obtain ⟨d, hd, hbytes⟩ := hin rc bs hb
+        refine ⟨d, by rw [wd rc bs hb]; exact hd, fun i hi => ?_⟩
+        obtain ⟨-, hpay⟩ := hsep rc bs hb
+        obtain ⟨p1, -, p3, p4⟩ := hpay d hd
+        change (popRet t (gmiOut v0)).mem _ = _
+        have e : (BitVec.ofNat 64 (d.toNat + i)).toNat = d.toNat + i := by
+          rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by omega)
+        rw [memPop, ctxFold_byte _ _ (fun p hp => ⟨wBound p hp, by
+          rw [e]; rcases p4 p.1 (writtenFields_real _ p hp).1 with h | h <;> omega⟩), hmem]
+        rw [byte_ret_write h8 (by rw [e]; rcases p3 with p3 | p3 <;> omega)]
+        exact hbytes i hi
+      · obtain ⟨h1, h2⟩ := hsep rc bs hb
+        refine ⟨ra _ _ h1, fun d hd => ra _ _ (h2 d (by rw [← wd rc bs hb]; exact hd))⟩
+
+
+/-! ## The witness -/
+
+/-- **`THUNK-RETURN` on a model whose runtime returns** (R10, `THUNK-RETURN-NONDEGENERATE`): every
+program the object describes, every call site the clause admits. At an `applySym` thunk entry
+with `erlang:get_module_info/1` packed in `rsi` and an immediate in `x_regs[0]`, the edge clause
+runs: the native return, `ok` over the argument in `x_regs[0]`, is a `RowSat` successor of the call
+under `ApplyMfaPacked`'s row. -/
+theorem thunkReturn_live :
+    General.ThunkReturnAllX86 (obj := objF0) modelLive bootRetBV noLiterals := by
+  intro prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi _guard _inmem chain enter
+  exact live_thunk prog tbl hp c off hrel t ms1 hpc running hc csok sep hctx hlo hhi
+    (fun h => ⟨(chain h).1, (chain h).2.1⟩) (fun h => (chain h).2.2) enter
+
+/-- The packed MFA of `erlang:get_module_info/1` (`m | f << 16 | arity << 32`, atoms 25 and 34). -/
+def gmiKey : BitVec 64 := BitVec.ofNat 64 (25 + 34 * 65536 + 4294967296)
+
+/-- A native state at the thunk entry of the relocation at 38 (`module_info/0`'s call), the key
+in `rsi`, `ctx` at `ctxBase`, every aligned word `nil`. -/
+noncomputable def liveState : X86St :=
+  { pc := externPc 38,
+    r := fun i => if i = 6 then gmiKey
+      else if i = 15 then BitVec.ofNat 64 BeamcProofs.Top.LoadsImageWitness.ctxBase else 0,
+    flags := ⟨none, none, none, none, none⟩,
+    mem := BeamcProofs.Top.LoadsImageWitness.wordMem (fun _ => BitVec.ofNat 64 termNil.toNat) }
+
+set_option maxHeartbeats 2000000 in
+theorem liveState_live : Live liveState := by
+  refine ⟨⟨38, rfl, ?_⟩, ?_, ⟨.nil, ?_⟩⟩
+  · refine ⟨⟨38#u32, "beamrt_apply_mfa_packed_thunk", .X86PcRel32, (-4)#i64⟩, ?_, rfl, rfl, rfl, rfl⟩
+    rw [objF0_relocs']; simp
+  · have h6 : liveState.r 6 = gmiKey := rfl
+    rw [h6]
+    have hm : mfaMod gmiKey = 25 := by unfold mfaMod gmiKey; simp
+    have hf : mfaFun gmiKey = 34 := by unfold mfaFun gmiKey; simp
+    have ha : mfaArity gmiKey = 1 := by unfold mfaArity gmiKey; simp
+    rw [IsGmi, hm, hf, ha]
+    exact ⟨rfl, rfl, rfl⟩
+  · have al : (x0Addr (liveState.r 15)).toNat % 8 = 0 := by
+      simp [x0Addr, liveState, BeamcProofs.Top.LoadsImageWitness.ctxBase, abiReal]
+    have hmem : liveState.mem =
+        BeamcProofs.Top.LoadsImageWitness.wordMem (fun _ => BitVec.ofNat 64 termNil.toNat) := rfl
+    rw [hmem, BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _ al]
+    exact fullRepr_nil
+
+theorem functional_of_eq {h : HeapView} {w w' : BitVec 64} {v v' : FullVal}
+    (r : FullRepr h w v) (e : w = w') (r' : FullRepr h w' v') : v = v' := by
+  subst e; exact FullRepr.functional r r'
+
+theorem choose_nil {s : X86St} (hl : Live s)
+    (hw : s.mem.read64 (x0Addr (s.r 15)) = BitVec.ofNat 64 termNil.toNat) :
+    hl.2.2.choose = .nil :=
+  functional_of_eq hl.2.2.choose_spec hw fullRepr_nil
+
+/-- **The runtime returns** (non-degeneracy): at the thunk entry of objF0's `module_info/0`
+call, `modelLive` has a native edge (the `get_module_info/1` call and its return to the call's
+next op), the return overwrites `x_regs[0]` with a word other than the argument's, and the
+instance does not fail-stop there. With `thunkReturn_live`, every MachEv call state that state
+enters from has a `RowSat` successor that edge represents. -/
+theorem live_returns :
+    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+        (x86RedsBackend objF0.text) objF0.redsSites ⟨liveState, ()⟩ out
+        ⟨popRet liveState (.returned (.atom 2)), ()⟩ ∧
+      (popRet liveState (.returned (.atom 2))).mem.read64 (x0Addr (liveState.r 15)) ≠
+        liveState.mem.read64 (x0Addr (liveState.r 15)) ∧
+      ¬ abiLive.failStopAt liveState := by
+  have hl := liveState_live
+  have al : (x0Addr (liveState.r 15)).toNat % 8 = 0 := by
+    simp [x0Addr, liveState, BeamcProofs.Top.LoadsImageWitness.ctxBase, abiReal]
+  have hmem : liveState.mem =
+      BeamcProofs.Top.LoadsImageWitness.wordMem (fun _ => BitVec.ofNat 64 termNil.toNat) := rfl
+  have hw : liveState.mem.read64 (x0Addr (liveState.r 15)) = BitVec.ofNat 64 termNil.toNat := by
+    rw [hmem, BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _ al]
+  have hcall : liveCall liveState =
+      some ⟨mfaMod (liveState.r 6), mfaFun (liveState.r 6), [hl.2.2.choose]⟩ := by
+    unfold liveCall; rw [dif_pos hl]
+  obtain ⟨hm, hf⟩ := gmi_names hl.2.1
+  have hout : gmiOut hl.2.2.choose = .returned (.atom 2) := by rw [choose_nil hl hw]; rfl
+  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+    (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
+    (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
+  rw [hout] at edge
+  refine ⟨_, edge, ?_, fun h => ?_⟩
+  · change (ctxFold (liveState.r 15) liveState.mem [(.xReg 0, okWord)]).read64 _ ≠ _
+    simp only [ctxFold]
+    rw [show liveState.r 15 + BitVec.ofNat 64 (abiReal.ctxOff (.xReg 0)) = x0Addr (liveState.r 15)
+      from rfl, Memory.read64_write64_same, hw]
+    decide
+  · have h2 : liveCall liveState = none := h.2.1
+    rw [hcall] at h2
+    cases h2
+
+/-- The word of the atom `badarith` (atom 6), an earlier exception's reason. -/
+def badarithWord : BitVec 64 := BitVec.ofNat 64 (encodeAtom 6).toNat
+
+/-- `liveState` with the argument `0` in `x_regs[0]` and an earlier `error:badarith` still in
+`ctx` (class `2`, reason `badarith`). -/
+noncomputable def raiseState : X86St :=
+  { liveState with
+    mem := BeamcProofs.Top.LoadsImageWitness.wordMem (fun a =>
+      if a = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x68 then
+        BitVec.ofNat 64 (encodeSmall 0).toNat
+      else if a = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x38 then badarithWord
+      else if a = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x30 then BitVec.ofNat 64 2
+      else BitVec.ofNat 64 termNil.toNat) }
+
+theorem raiseState_word (o : Nat) (ho : o < 0x100) (al : o % 8 = 0) :
+    raiseState.mem.read64 (raiseState.r 15 + BitVec.ofNat 64 o) =
+      (if BeamcProofs.Top.LoadsImageWitness.ctxBase + o = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x68 then
+        BitVec.ofNat 64 (encodeSmall 0).toNat
+      else if BeamcProofs.Top.LoadsImageWitness.ctxBase + o = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x38 then badarithWord
+      else if BeamcProofs.Top.LoadsImageWitness.ctxBase + o = BeamcProofs.Top.LoadsImageWitness.ctxBase + 0x30 then BitVec.ofNat 64 2
+      else BitVec.ofNat 64 termNil.toNat) := by
+  have e : (raiseState.r 15 + BitVec.ofNat 64 o).toNat = BeamcProofs.Top.LoadsImageWitness.ctxBase + o := by
+    change (BitVec.ofNat 64 BeamcProofs.Top.LoadsImageWitness.ctxBase + BitVec.ofNat 64 o).toNat = _
+    simp only [BitVec.toNat_add, BitVec.toNat_ofNat, BeamcProofs.Top.LoadsImageWitness.ctxBase]
+    omega
+  change (BeamcProofs.Top.LoadsImageWitness.wordMem _).read64 _ = _
+  rw [BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _ (by rw [e]; simp [BeamcProofs.Top.LoadsImageWitness.ctxBase]; omega), e]
+
+set_option maxHeartbeats 2000000 in
+theorem raiseState_live : Live raiseState := by
+  refine ⟨liveState_live.1, liveState_live.2.1, ⟨.int 0, ?_⟩⟩
+  change FullRepr emptyView (raiseState.mem.read64 (raiseState.r 15 + BitVec.ofNat 64 0x68)) _
+  rw [raiseState_word 0x68 (by decide) (by decide), if_pos rfl]
+  exact fullRepr_small (by unfold IsFixnum fixMin fixMax; norm_num)
+
+/-- **The runtime raises over an earlier exception** (non-degeneracy of the raised branch, P0#3):
+at the same thunk entry with the argument `0` and an earlier `error:badarith` in `ctx`,
+`modelLive`'s edge raises `error:badarg`: the reason word goes from `badarith` (a value the old
+word represents) to `badarg`. With `thunkReturn_live`, that return too is a `RowSat` successor
+of the call: `Relocated` skips the exception roots the row writes. -/
+theorem live_raises :
+    ∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+        (x86RedsBackend objF0.text) objF0.redsSites ⟨raiseState, ()⟩ out
+        ⟨popRet raiseState (.raised badargExc), ()⟩ ∧
+      FullRepr emptyView (raiseState.mem.read64
+        (raiseState.r 15 + BitVec.ofNat 64 (abiReal.ctxOff .excReason))) (.atom 6) ∧
+      (popRet raiseState (.raised badargExc)).mem.read64
+          (raiseState.r 15 + BitVec.ofNat 64 (abiReal.ctxOff .excReason)) = badargWord ∧
+      badargWord ≠ badarithWord ∧
+      ¬ abiLive.failStopAt raiseState := by
+  have hl := raiseState_live
+  have hcall : liveCall raiseState =
+      some ⟨mfaMod (raiseState.r 6), mfaFun (raiseState.r 6), [hl.2.2.choose]⟩ := by
+    unfold liveCall; rw [dif_pos hl]
+  obtain ⟨hm, hf⟩ := gmi_names hl.2.1
+  have hw0 : raiseState.mem.read64 (x0Addr (raiseState.r 15)) =
+      BitVec.ofNat 64 (encodeSmall 0).toNat :=
+    (raiseState_word 0x68 (by decide) (by decide)).trans (if_pos rfl)
+  have hv : hl.2.2.choose = .int 0 :=
+    functional_of_eq hl.2.2.choose_spec hw0
+      (fullRepr_small (by unfold IsFixnum fixMin fixMax; norm_num))
+  have hout : gmiOut hl.2.2.choose = .raised badargExc := by rw [hv]; rfl
+  have edge := EventEdge.bif (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+    (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
+    (world := ()) hcall (bifStep_gmi hm hf _ _ _) rfl
+  rw [hout] at edge
+  refine ⟨_, edge, ?_, ?_, by decide, fun h => ?_⟩
+  · change FullRepr emptyView (raiseState.mem.read64 (raiseState.r 15 + BitVec.ofNat 64 0x38)) _
+    rw [raiseState_word 0x38 (by decide) (by decide), if_neg (by decide), if_pos rfl]
+    exact fullRepr_atom (by decide)
+  · change (ctxFold (raiseState.r 15) raiseState.mem
+      [(.excClass, BitVec.ofNat 64 2), (.excReason, badargWord)]).read64 _ = _
+    simp only [ctxFold]
+    exact Memory.read64_write64_same _ _ _
+  · have h2 : liveCall raiseState = none := h.2.1
+    rw [hcall] at h2
+    cases h2
+
+
+/-! ## The yield resumes -/
+
+/-- A native state at the thunk entry of the relocation at 60 (objF0's first `beamrt_yield_thunk`
+call, its rel32 field at 60..64), the return address `64` (the op after that call) on the stack
+at `rsp`. -/
+noncomputable def yieldState : X86St :=
+  { pc := externPc 60,
+    r := fun i => if i = 4 then BitVec.ofNat 64 BeamcProofs.Top.LoadsImageWitness.spAt
+      else if i = 15 then BitVec.ofNat 64 BeamcProofs.Top.LoadsImageWitness.ctxBase else 0,
+    flags := ⟨none, none, none, none, none⟩,
+    mem := BeamcProofs.Top.LoadsImageWitness.wordMem (fun _ => BitVec.ofNat 64 64) }
+
+theorem yieldState_at : AtYield yieldState := by
+  refine ⟨60, rfl, ?_⟩
+  refine ⟨⟨60#u32, "beamrt_yield_thunk", .X86PcRel32, (-4)#i64⟩, ?_, rfl, rfl, rfl, rfl⟩
+  rw [objF0_relocs']; simp
+
+/-- **The yield is no fail-stop** (non-degeneracy of the Yield row): at the thunk entry of
+objF0's `beamrt_yield_thunk` call, `modelLive` suspends the process (the safepoint edge, its
+`evGcSafepoint` erased like the row's `evYield`) and resumes it at the op after the call (`64`),
+and the instance does not fail-stop there. With `thunkReturn_live` (`live_yield`), that resume is
+a `RowSat` successor of every MachEv call state the entry represents, under `CallRt Yield`'s row. -/
+theorem live_yields :
+    EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+        (x86RedsBackend objF0.text) objF0.redsSites ⟨yieldState, ()⟩ [.evGcSafepoint 0]
+        ⟨yieldRet yieldState, ()⟩ ∧
+      (yieldRet yieldState).pc = 64 ∧ ¬ abiLive.failStopAt yieldState := by
+  refine ⟨EventEdge.gc (I := x86LTSR objF0.text objF0.relocs) (abi := abiLive)
+    (runtime := runtimeLive) (reds := x86RedsBackend objF0.text) (costs := objF0.redsSites)
+    (world := ()) (words := 0) (t := yieldRet yieldState)
+    (show abiLive.gcAt yieldState 0 (yieldRet yieldState) from ⟨yieldState_at, rfl, rfl⟩), ?_,
+    fun h => h.2.2 yieldState_at⟩
+  change ((BeamcProofs.Top.LoadsImageWitness.wordMem (fun _ => BitVec.ofNat 64 64)).read64
+    (BitVec.ofNat 64 BeamcProofs.Top.LoadsImageWitness.spAt)).toNat = 64
+  rw [BeamcProofs.Top.LoadsImageWitness.read64_wordMem _ _ (by
+    simp [BeamcProofs.Top.LoadsImageWitness.spAt, BeamcProofs.Top.LoadsImageWitness.stackEnd])]
+  rfl
+
+/-! ## The joint `LoadsImage` witness -/
+
+/-- Away from the thunk entries `modelLive` marks no runtime event and does not fail-stop. -/
+theorem quiet_far {s : X86St} (far : ∀ off, s.pc ≠ externPc off) :
+    abiLive.bifAt s = none ∧ (∀ words t, ¬ abiLive.gcAt s words t) ∧
+      (∀ event world next t, ¬ abiLive.otherEvent s event world next t) ∧
+      ¬ abiLive.failStopAt s := by
+  refine ⟨?_, fun _ _ h => ?_, fun _ _ _ _ h => h, fun h => ?_⟩
+  · change liveCall s = none
+    unfold liveCall
+    split
+    · rename_i hl
+      obtain ⟨⟨off, h, -⟩, -⟩ := hl
+      exact (far off h).elim
+    · rfl
+  · obtain ⟨⟨off, h, -⟩, -⟩ := h
+    exact far off h
+  · obtain ⟨⟨off, _, h, -⟩, -⟩ := h
+    exact far off h
+
+theorem codeQuiet_live : CodeQuiet x86View abiLive objF0.text.length := by
+  intro s lt
+  change s.pc < _ at lt
+  have far : ∀ off, s.pc ≠ externPc off := by
+    intro off h
+    have := text_le_extern
+    unfold externPc at h
+    omega
+  have ne : s.pc ≠ bootRetNat := by
+    have := text_below_landing
+    omega
+  obtain ⟨q1, q2, q3, q4⟩ := quiet_far far
+  exact ⟨q1, q2, q3, fun _ h => ne h.1, fun _ h => ne h.1, q4⟩
+
+/-- The landing: `modelF0`'s (the return and exit relations are the same), quiet there. -/
+theorem returnLanding_live :
+    ReturnLanding x86View abiLive Arch.x86 abiReal noLiterals objF0.text.length bootRetBV.toNat where
+  outside := returnLanding_f0.outside
+  notThunk := returnLanding_f0.notThunk
+  quiet s hpc := by
+    rw [bootRetBV_toNat] at hpc
+    change s.pc = bootRetNat at hpc
+    have far : ∀ off, s.pc ≠ externPc off := by
+      intro off h
+      rw [hpc] at h
+      unfold externPc bootRetNat at h
+      omega
+    exact quiet_far far
+  done := returnLanding_f0.done
+  nonValue := returnLanding_f0.nonValue
+  repr := returnLanding_f0.repr
+  exitSound := returnLanding_f0.exitSound
+
+theorem failStopScope_live : FailStopScope x86View abiLive (RelocAtX86 objF0.relocs) :=
+  fun _ h => h.1
+
+theorem runtimeLive_agrees : RuntimeAtomsAgree objF0.atoms runtimeLive where
+  erlang := Or.inl (by decide)
+  loadNif := Or.inr ⟨by decide, by decide⟩
+  tryClause := Or.inl (by decide)
+  exceptionExit := Or.inr ⟨by decide, by decide⟩
+  infinity := Or.inr ⟨by decide, by decide⟩
+  timeoutValue := Or.inr ⟨by decide, by decide⟩
+  all := Or.inl (by decide)
+  badfield := Or.inr ⟨by decide, by decide⟩
+  novalue := Or.inr ⟨by decide, by decide⟩
+  names := rfl
+
+/-- **The joint `LoadsImage` witness (x86-64)**: one model, `modelLive`, satisfies every field of
+the headline's loader premise on objF0 at once (coherent, interned, booting, marks, loads,
+bifTable, thunkReturn), and in it the runtime really runs: `apply_mfa_packed`'s
+`get_module_info/1` returns (`live_returns`) and raises (`live_raises`), and the yield suspends
+and resumes without fail-stop (`live_yields`), each a `RowSat` successor of the MachEv call
+(`thunkReturn_live`). -/
+theorem loadsImage_live :
+    General.LoadsImageX86 (obj := objF0) modelLive noFuns bootRetBV noLiterals :=
+  { coherent := ⟨fun _ _ _ _ _ _ _ h => h.elim, fun _ _ _ _ _ _ h => h.elim,
+      fun _ _ _ _ _ h _ => h.elim⟩
+    interned := runtimeLive_agrees
+    booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landing⟩
+    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live⟩
+    loads := rfl
+    bifTable := linkF0_bifTable
+    thunkReturn := thunkReturn_live }
+
+/-- The joint witness and its three non-degenerate runtime transitions, in one statement. -/
+theorem loadsImage_live_nondegenerate :
+    General.LoadsImageX86 (obj := objF0) modelLive noFuns bootRetBV noLiterals ∧
+      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+        (x86RedsBackend objF0.text) objF0.redsSites ⟨liveState, ()⟩ out
+        ⟨popRet liveState (.returned (.atom 2)), ()⟩) ∧
+      (∃ out, EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+        (x86RedsBackend objF0.text) objF0.redsSites ⟨raiseState, ()⟩ out
+        ⟨popRet raiseState (.raised badargExc), ()⟩) ∧
+      EventEdge (x86LTSR objF0.text objF0.relocs) abiLive runtimeLive
+        (x86RedsBackend objF0.text) objF0.redsSites ⟨yieldState, ()⟩ [.evGcSafepoint 0]
+        ⟨yieldRet yieldState, ()⟩ ∧
+      ¬ abiLive.failStopAt liveState ∧ ¬ abiLive.failStopAt raiseState ∧
+      ¬ abiLive.failStopAt yieldState := by
+  obtain ⟨o1, e1, -, f1⟩ := live_returns
+  obtain ⟨o2, e2, -, -, -, f2⟩ := live_raises
+  obtain ⟨e3, -, f3⟩ := live_yields
+  exact ⟨loadsImage_live, ⟨o1, e1⟩, ⟨o2, e2⟩, e3, f1, f2, f3⟩
+
+end BeamcProofs.Top.ThunkReturnLive

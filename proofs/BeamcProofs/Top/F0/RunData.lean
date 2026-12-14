@@ -419,7 +419,8 @@ def funcOffsetsF0 : List Nat :=
 
 /-- The offset of the `beamc_xret` symbol (`mach::SYM_XRET`, the x-return stub) in the x86-64
 text: the Rust run's `XRET x86`, read from the certified build's symbol table (not extracted). The
-value `Prog.xret` should take for the F0 program; the F0 witness does not use it yet (a later PR). -/
+value `Prog.xret` takes for the F0 program; `objF0.xret` (read back from the object's symbol
+table) is it (`objF0_xret`). -/
 def xretOffF0 : Nat :=
   368
 
@@ -438,12 +439,17 @@ def imgF0 : Image := Image.ofCompiled CompiledData.tablesF0
 
 /-- The object the driver writes on x86-64, read back from its bytes (`CompiledData.tablesObjF0`):
 the `.text` section, the stack-map rows, the export rows (decoded from the packed export table)
-and the atoms (as the runtime reads them), with its `.rela.text`. The reduction sites are not object
-data: the driver model's annotation is the compiler's (`imgF0.redsSites`, `DriverAgrees`).
+and the atoms (as the runtime reads them), with its `.rela.text` and its `beamc_xret` symbol
+(`xret`). The reduction sites and the function table are not object data: the driver model's
+annotations are the compiler's (`imgF0.redsSites`, `imgF0.funcs`, `DriverAgrees`).
 `F0.EncodedRows.f0_obj_driverAgrees`: `DriverAgrees objF0 imgF0`. -/
 def objF0 : Image :=
   { Image.ofCompiled CompiledData.tablesObjF0 with
-    redsSites := (Image.ofCompiled CompiledData.tablesF0).redsSites }
+    redsSites := (Image.ofCompiled CompiledData.tablesF0).redsSites
+    funcs := (Image.ofCompiled CompiledData.tablesF0).funcs }
+
+/-- The object's `beamc_xret` is the Rust run's `XRET x86`. -/
+theorem objF0_xret : objF0.xret = some xretOffF0 := rfl
 
 /-- `CompileSpec.program`. -/
 theorem stF0_program : stF0.beam.modules.val = stF0.modules := rfl
