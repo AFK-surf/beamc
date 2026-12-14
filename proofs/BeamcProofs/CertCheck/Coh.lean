@@ -111,7 +111,7 @@ is the machine's flag state; any other node to a node whose word is the segment 
 this step. -/
 def GoodV (R : Reads) (ar : Arena) (E : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
     (x r : U32) : Prop :=
-  if isFlagsLeaf ((wArena ar)[x.val]?) = true then R.flagState = φ r.val
+  if isFlagsLeaf ((wArena ar)[x.val]?) = true then R.flagState.Equiv (φ r.val)
   else ρ r.val = evalC (wArena ar) E ρ R x.val
 
 /-- **The per-entry invariant of `subst`**: `x` is a node of the arena, and on a machine tree the

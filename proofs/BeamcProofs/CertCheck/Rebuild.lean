@@ -83,7 +83,7 @@ theorem good_word {R : Reads} {ar : Arena} {st : MState} {x r : U32} (g : Good R
 theorem good_flags {R : Reads} {ar : Arena} {st : MState} {x r : U32} (g : Good R ar st x r)
     (mt : MachTree (wArena ar) x.val) (fl : isFlagsLeaf ((wArena ar)[x.val]?) = true)
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ) :
-    R.flagState = φ r.val := by
+    R.flagState.Equiv (φ r.val) := by
   have := g.2 mt E ρ φ hc
   unfold GoodV at this
   rw [if_pos fl] at this
@@ -637,7 +637,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         have common : ∀ ar1 : Arena, Grows ar ar1 → ∀ E ρ φ, Coh R ar1 st E ρ φ →
             MachTree (wArena ar1) top.val → (∀ p ∈ memo.val, Good R ar st p.1 p.2) →
             KidsDone ar memo top →
-            ∃ cond, condOfCode c.val = some cond ∧ c.val ≤ 11 ∧ R.flagState = φ fl.val ∧
+            ∃ cond, condOfCode c.val = some cond ∧ c.val ≤ 11 ∧ R.flagState.Equiv (φ fl.val) ∧
               evalC (wArena ar1) E ρ R top.val = optWord (R.condition cond) ∧
               cond ≠ .MulOvf := by
           intro ar1 g E ρ φ hc mt hgood kd
@@ -678,7 +678,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
           obtain ⟨cond, hcond, hc11, hflag, hev, hne⟩ := common ar1 g E ρ φ hc mt hgood kd
           unfold GoodV
           rw [wArena_getElem?_of_lt g.1 hlt, hw, if_neg (by simp [isFlagsLeaf, ofExtracted]), hev,
-            R.condition_eq cond hne, hflag]
+            R.condition_eq cond hne, hflag cond]
           have hsubW : (wArena ar1)[fl.val]? = some (.Sub p q) := by
             have := BeamcProofs.CertCheck.PathValBridge.w_of
               (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hn3')
@@ -709,7 +709,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
                obtain ⟨cond, hcond, hc11, hflag, hev, hne⟩ := common ar2 g E ρ φ hc mt hgood kd
                unfold GoodV
                rw [wArena_getElem?_of_lt g.1 hlt, hw,
-                 if_neg (by simp [isFlagsLeaf, ofExtracted]), hev, R.condition_eq cond hne, hflag]
+                 if_neg (by simp [isFlagsLeaf, ofExtracted]), hev, R.condition_eq cond hne, hflag cond]
                have hciv : ci0.val = c.val := by
                  have e := Result.ok_injective hci0
                  rw [← e]

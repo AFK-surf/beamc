@@ -164,6 +164,11 @@ def FlagState.condition (f : FlagState) (c : beamc_core.mach.Cond) : Option Bool
   | some (a, b) => cmpCond c a b
   | none => f.2.bind (·.condition c)
 
+/-- Two flag states give every condition alike: how a branch reads flags (`evalNode`'s `SetCC`,
+`FlagsVal.cond`). A compare node reused by hash-consing fixes the compared pair, not `xflags`
+(V2 / P1 12-14 00:23). -/
+def FlagState.Equiv (f g : FlagState) : Prop := ∀ c, f.condition c = g.condition c
+
 /-- The flag state of a machine read. -/
 def _root_.BeamcProofs.SsaSym.W.Reads.flagState (R : Reads) : FlagState := (R.flags, R.xflags)
 
@@ -211,8 +216,8 @@ st.epoch` plus this epoch's writes). -/
 structure HoldsM (ρ : Nat → BitVec 64) (φ : Nat → FlagState) (E : WEnv)
     (st : BeamcCore.CertCheck.certcheck_mach.MState) (R' : Reads) : Prop where
   regs : ∀ r x, RegHolds st r x → R'.reg r = ρ x
-  /-- The flags: while the checker has a flags node, the machine's flag state is `φ` of it. -/
-  flags : st.flags.val ≠ 4294967295 → R'.flagState = φ st.flags.val
+  /-- The flags: while the checker has a flags node, the machine's flag state reads as `φ` of it. -/
+  flags : st.flags.val ≠ 4294967295 → R'.flagState.Equiv (φ st.flags.val)
   mem : ∃ M, E.memAt st.epoch.val = some M ∧ R'.mem = applyWrites ρ M st.mem.val
 
 /-- **Extension of a path valuation** (the step obligation keeps ρ and the epoch memories, and
