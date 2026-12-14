@@ -42,6 +42,19 @@ fn same_as_core(a: &Result<Vec<u8>, String>, c: &Result<Vec<u8>, String>, what: 
     }
 }
 
+/// `beamc` with none of the variables a certified build refuses (a CI job may set WASM_LD).
+fn certified_cli() -> std::process::Command {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"));
+    for (key, _) in std::env::vars_os() {
+        let key = key.to_string_lossy().into_owned();
+        if beamc_driver::certified_inputs::ENV_PREFIXES.iter().any(|p| key.starts_with(p)) {
+            cmd.env_remove(key);
+        }
+    }
+    cmd.env_remove("BEAMC_LINEAR_CHECK");
+    cmd
+}
+
 fn gzip(raw: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -197,8 +210,7 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     assert!(ssa_entry.is_err(), "the SSA-level backend entry is not a certified build");
 
     // The CLI refuses --cache-dir before any work.
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
-        .env_remove("BEAMC_LINEAR_CHECK")
+    let out = certified_cli()
         .args(["--certified", "--cache-dir"])
         .arg(&dir)
         .arg("-o")
@@ -213,8 +225,7 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     // The CLI refuses native code linked in (`--link-extra`) before compiling or linking, even a
     // file that does not exist (CERTIFIED-NO-NATIVE-INPUTS).
     let nif = dir.with_extension("nif.a");
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
-        .env_remove("BEAMC_LINEAR_CHECK")
+    let out = certified_cli()
         .args(["--certified", "--target", "linux-x86_64", "--link-extra"])
         .arg(&nif)
         .arg("-o")
@@ -223,32 +234,33 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
         .output()
         .expect("run beamc");
     assert!(!out.status.success(), "beamc --certified --link-extra must fail");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("CERTIFIED-NO-NATIVE-INPUTS"));
+    // Refused by the option list (CERTIFIED-CLOSED-INPUTS) before the CERTIFIED-NO-NATIVE-INPUTS check.
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not accept --link-extra"));
     assert!(!dir.with_extension("native.o").exists(), "no object is written");
 
-    // The CLI object is core's image too (oracle on, as by default). The target is explicit:
-    // `core()` builds for Linux x86-64, and the CLI defaults to the host's target.
+    // The CLI makes no object to link elsewhere (CERTIFIED-CLOSED-INPUTS); `--emit check` runs
+    // core's certified compile and every check, writes nothing, and fails where core does. The
+    // target is explicit: `core()` builds for Linux x86-64, the CLI defaults to the host's.
     let out_dir = std::env::temp_dir().join(format!("beamc-certified-cli-{}", std::process::id()));
     std::fs::create_dir_all(&out_dir).unwrap();
     let obj = out_dir.join("f0.o");
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
-        .env_remove("BEAMC_LINEAR_CHECK")
-        .args(["--certified", "--target", "linux-x86_64"])
-        .arg("-o")
-        .arg(&obj)
-        .arg(root.join("f0/f0.beam"))
-        .output()
-        .expect("run beamc");
+    let cli = |emit: &str| {
+        certified_cli()
+            .args(["--certified", "--target", "linux-x86_64", "--emit", emit])
+            .arg("-o")
+            .arg(&obj)
+            .arg(root.join("f0/f0.beam"))
+            .output()
+            .expect("run beamc")
+    };
+    let refused = cli("obj");
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("--emit obj"));
+    assert!(!obj.exists(), "no object is written");
+    let out = cli("check");
     match core(&[raws[0].as_slice()], true) {
-        Ok(c) => {
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            let cli = std::fs::read(&obj).unwrap();
-            assert_eq!(cli, c, "beamc --certified -o x.o is core's image");
-        }
-        Err(stage) => {
-            assert!(!out.status.success(), "beamc --certified must fail where core does ({stage})");
-            assert!(!obj.exists(), "no object is written for a refused program");
-        }
+        Ok(_) => assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr)),
+        Err(stage) => assert!(!out.status.success(), "beamc --certified --emit check must fail where core does ({stage})"),
     }
+    assert!(!obj.exists(), "--emit check writes nothing");
     let _ = std::fs::remove_dir_all(&out_dir);
 }

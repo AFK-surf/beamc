@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the certified build really compiles: the driver's `beamc --certified --emit obj`, which
+"""What the certified build really compiles: the driver's `beamc --certified --emit check`, which
 calls core `compile_program_certified`, on each compilation unit. Exit 0 when every unit ran
 (accepted or rejected); non-zero only when the measurement itself could not run.
 
@@ -62,12 +62,13 @@ def run(unit, without_selection_check=False):
         obj = os.path.join(d, "out.o")
         t = time.time()
         try:
-            p = subprocess.run([beamc, "--certified", "--target", "x86_64-linux", "--emit", "obj", "-o", obj] + files,
+            p = subprocess.run([beamc, "--certified", "--target", "x86_64-linux", "--emit", "check", "-o", obj] + files,
                                capture_output=True, text=True, timeout=TIMEOUT, env=env)
             rc, msg = p.returncode, (p.stderr.strip() or p.stdout.strip())
         except subprocess.TimeoutExpired:
             rc, msg = None, f"timeout after {TIMEOUT} s"
-        ok = rc == 0 and os.path.exists(obj) and os.path.getsize(obj) > 0
+        # `--emit check` (CERTIFIED-CLOSED-INPUTS): the certified compile and every check, no output.
+        ok = rc == 0
     lines = [l for l in msg.splitlines() if l.strip() and NO_SEL + "=1: not a certified build" not in l]
     r = {
         "unit": name,
@@ -105,7 +106,7 @@ mods_r = [r for r in results if r["unit"].startswith("mod:")]
 for r in mods_r:
     r["app"] = app_of[r["unit"][4:]]
 json.dump({
-    "driver": "beamc --certified --emit obj (core compile_program_certified)",
+    "driver": "beamc --certified --emit check (core compile_program_certified, nothing written)",
     "otp": whole,
     "apps": {
         "total": len(apps_r),
