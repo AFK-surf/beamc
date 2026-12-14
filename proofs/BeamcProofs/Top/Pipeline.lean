@@ -546,7 +546,9 @@ GC safepoint events, a prefix of what some source execution from `start` emits; 
 or return is reached by a source run with the same result and the same events; the native
 machine never gets stuck (every reachable state steps, ends, or is a fail-stop state of the
 runtime, `EventABI.failStopAt`, where the whole instance ends after the events emitted so far,
-which `prefixes` covers); and an infinite native execution
+or a stack exhaustion at a grow call, `EventABI.stackExitAt`, where the runtime ends this process
+with `system_limit` and the instance runs on; both are covered by `prefixes` only: the source has
+no such end, and the theorem says nothing after it); and an infinite native execution
 is matched by an infinite source run with the same language-level events, or by a source run that
 blocks after emitting exactly those events (`DivergeMatch`). So a native run cannot go silent
 while the source would emit more or terminate.
@@ -566,7 +568,7 @@ structure NativeRefines {S World : Type} (edge : EventState S World → Trace �
       eraseRuntimeEvents events = eraseRuntimeEvents (trace ++ last)
   progress : ∀ trace reached, EventPath edge native trace reached →
     (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
-        abi.failStopAt reached.cpu
+        abi.failStopAt reached.cpu ∨ abi.stackExitAt reached.cpu
   diverges : ∀ states events, NativeInfiniteRun edge native states events →
     DivergeMatch step start events
 

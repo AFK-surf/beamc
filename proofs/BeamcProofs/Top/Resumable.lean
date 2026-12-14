@@ -288,7 +288,7 @@ theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
     · rw [List.nil_append] at same
       simp only [eraseRuntimeEvents_append, List.append_assoc] at same projected ⊢
       rw [projected, ← List.append_assoc, ← same]
-  progress := progress
+  progress trace reached path := (progress trace reached path).imp_right (Or.imp_right Or.inl)
   diverges states events run := by
     have initial : sim.related (states 0) start [] := by
       rw [run.1]
