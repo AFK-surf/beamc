@@ -119,13 +119,13 @@ theorem open_dispatches {input : LiftInput} {block : Usize} {start finish : FnLi
     · exact ih (body_active body) j lo (by omega)
 
 /-- At an emission cursor of an open block, the analysis walked the block up
-to the cursor with the cursor's stack, so the cursor's effect fits that stack
-and its edges and handler label are recorded at their blocks. The analysis
+to the cursor with the cursor's stack, and records the edges and handler labels
+of every instruction it visited. The analysis
 walked the block from the same entry stack over the same handler columns; the
 block's label instruction sets no handler, and no instruction before the
 cursor ends the block. The analysed state `fin` has the schedule start's
 handler columns, block starts and entry table. -/
-theorem site_recorded {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
+theorem site_walked {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
     (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
     (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
     {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
@@ -142,7 +142,9 @@ theorem site_recorded {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
       lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
       e.terminator = false)
     (inside : index.val < stop.val) :
-    EdgesRecorded fin fin state.hstack index := by
+    AnalysisWalk fin stop (st0, label) (state.hstack, index) ∧
+      ∀ (stj : Stack) (j : Usize), AnalysisWalk fin stop (st0, label) (stj, j) → j.val < stop.val →
+        EdgesRecorded fin fin stj j := by
   have entered : lifted.start.entry_state.val[block.val]? = some (some st0) := by
     rw [sameEntries]; exact recorded
   have labelAt : lifted.start.bstart.val[block.val]? = some label := by rw [sameStarts]; exact finStart
@@ -173,6 +175,34 @@ theorem site_recorded {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
       obtain ⟨ins, atIndex, term⟩ := dispatched j lo hi
       exact continues j e' ins (by change start.2.val ≤ j.val at lo; omega) hi read' atIndex term)
     inside.le
+  exact ⟨walked, blockDone⟩
+
+/-- At an emission cursor of an open block, the analysis walked the block up
+to the cursor with the cursor's stack, so the cursor's effect fits that stack
+and its edges and handler label are recorded at their blocks. The analysis
+walked the block from the same entry stack over the same handler columns; the
+block's label instruction sets no handler, and no instruction before the
+cursor ends the block. The analysed state `fin` has the schedule start's
+handler columns, block starts and entry table. -/
+theorem site_recorded {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
+    (lifted : LiftMixed.LinkedLift core f) {block index : Usize} {state : FnLift}
+    (emission : lifted.emitsIn block index state) (open' : state.cur ≠ none)
+    {fin : FnLift} (analysed : ∀ b st0, Recorded fin b st0 → BlockDone fin b)
+    (sameHandlers : LiftLiteral.HandlerEffects fin = LiftLiteral.HandlerEffects lifted.start)
+    (sameEntries : lifted.start.entry_state = fin.entry_state)
+    (sameStarts : lifted.start.bstart = fin.bstart)
+    {st0 : Stack} {label stop : Usize}
+    (recorded : Recorded fin block.val st0)
+    (finStart : fin.bstart.val[block.val]? = some label)
+    (finStop : fin.bend.val[block.val]? = some stop)
+    (labelPlain : Plain fin label)
+    (continues : ∀ (j : Usize) (e : BeamcCore.Lift.ssa.lift.Eff) (ins : beam.BeamInstr),
+      label.val < j.val → j.val < index.val → FnLift.eff fin j = ok e →
+      lifted.input.m.code.val[j.val]? = some ins → LiftCloseFields.terminatorOpcode ins.opcode = false →
+      e.terminator = false)
+    (inside : index.val < stop.val) :
+    EdgesRecorded fin fin state.hstack index := by
+  obtain ⟨walked, blockDone⟩ := site_walked lifted emission open' analysed sameHandlers sameEntries sameStarts recorded finStart finStop labelPlain continues inside
   exact blockDone state.hstack index walked inside
 
 /-- At an emission cursor of an open block, the analysis records the cursor's

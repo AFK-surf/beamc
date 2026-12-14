@@ -339,19 +339,18 @@ theorem header_width (header : Bool) (instructions : List ssa.SsaInstr) :
     | nil => simp [LiftCompaction.headerInstructions]
     | cons first rest => cases first <;> simp [LiftCompaction.headerInstructions]
 
-/-- A production edge out of a live placement enters its destination block at
-the block's label. The destination's own block start supplies the compiler
-state; the edge carries the live registers into the block parameters; the
-analysed handler stack at the block entry equals the stack at the edge; and
-the production compactor fixes the destination's dense row. The landing frame
-is the target after the edge writes. Loop headers, whose compacted row starts
-with an inserted reduction check, land one instruction later. -/
-theorem FramePlacement.edge_label {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
+/-- `FramePlacement.edge_label` for an edge read in any register state `state` agreeing with source
+registers `sRegs` and target registers `tRegs` (the site's own, or the site's with X0 replaced by a
+catch value). -/
+theorem FramePlacement.edge_label_with {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
     {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
     {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
     {writes : List (Nat × FullVal)} {sLabel tLanding : Frame}
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    (edge : FnLift.edge_args site.state site.lifted.input dest none index = ok (.Ok arguments))
+    {state : FnLift} {sRegs tRegs : RegFile}
+    (current : LiftFrame.RegistersAgree state site.entry.params.val sRegs tRegs)
+    (stateRows : state.param_regs = site.lifted.start.param_regs) (stateLay : state.lay = site.lifted.start.lay)
+    (edge : FnLift.edge_args state site.lifted.input dest none index = ok (.Ok arguments))
     (destEmission : site.lifted.emitsIn dest bytecode destState)
     (labelAt : destState.bstart.val[dest.val]? = some label) (atLabel : bytecode.val = label.val + 1)
     (numbered : destState.ssa_of.val[dest.val]? = some id)
@@ -363,17 +362,17 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamT
     (distinctParams : before.params.val.Nodup) (arity : before.params.val.length = arguments.val.length)
     (read : ((before.params.val.zip arguments.val).map fun (d, a) =>
         (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a)).mapM
-        (fun (slot, value) => (value.read t.regs).map (slot, ·)) = some writes)
+        (fun (slot, value) => (value.read tRegs).map (slot, ·)) = some writes)
     (labelPc : site.context.offsets[label.val]? = some sLabel.point.pc)
     (nextPc : site.context.offsets[label.val + 1]? = some (sLabel.point.pc + 1))
     (labelCode : site.lifted.input.m.code.val[label.val]? = some instruction) (labelOp : instruction.opcode = 1#u16)
-    (sourceFrame : sLabel = { s with point := sLabel.point }) (sourceMod : sLabel.point.modAtom = s.point.modAtom)
+    (sourceFrame : sLabel = { s with point := sLabel.point, regs := sRegs }) (sourceMod : sLabel.point.modAtom = s.point.modAtom)
     (landing : ∀ (dense : U32) (final : ssa.SsaBlock),
       dense.val = LiftNumbering.reachableRank site.visited.val id.val → site.fn.blocks.val[dense.val]? = some final →
       tLanding.point = ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
         (final.instrs.val.length - original.instrs.val.length)⟩)
     (landingFrame : tLanding = { t with point := tLanding.point, regs := tLanding.regs })
-    (landingRegs : tLanding.regs = writes.foldl (fun rs (slot, value) => rs.write slot value) t.regs) :
+    (landingRegs : tLanding.regs = writes.foldl (fun rs (slot, value) => rs.write slot value) tRegs) :
     PendingBlockLabel core sLabel tLanding := by
   -- The destination block start on the schedule.
   obtain ⟨next, blockIn, blockOut, start, finish, path, run, width, suffix, started, walked, rest, last⟩ :=
@@ -409,12 +408,12 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamT
     rw [rank]
     exact rank_congr (fun j => (marked j).trans (site.visitedRows j).symm) _
   -- The edge carries the live registers into the destination parameters.
-  have registers := site.lifted.entry_registers site.registers siteFrame.1 edge path started
-    (by rw [← numbers]; exact numbered) (by rw [blockRows]; exact fresh) siteFrame.2.2
+  have registers := site.lifted.entry_registers current stateRows edge path started
+    (by rw [← numbers]; exact numbered) (by rw [blockRows]; exact fresh) stateLay
     (fun k parameter argument parameterAt argumentAt =>
       edge_entry_writes distinctParams arity read k parameter argument parameterAt argumentAt)
   have startState : start.1 = destState := (congrArg Prod.fst atStart).symm
-  have sourceRegs : ({ sLabel with point := { sLabel.point with pc := sLabel.point.pc + 1 } } : Frame).regs = s.regs := by
+  have sourceRegs : ({ sLabel with point := { sLabel.point with pc := sLabel.point.pc + 1 } } : Frame).regs = sRegs := by
     rw [sourceFrame]
   refine ⟨{
     fn := site.fn
@@ -460,15 +459,57 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamT
     contextOrigin := site.contextOrigin }, label, instruction, ?_, atLabel.symm, labelPc, labelCode, labelOp⟩
   exact labelAt
 
+/-- A production edge out of a live placement enters its destination block at
+the block's label. The destination's own block start supplies the compiler
+state; the edge carries the live registers into the block parameters; the
+analysed handler stack at the block entry equals the stack at the edge; and
+the production compactor fixes the destination's dense row. The landing frame
+is the target after the edge writes. Loop headers, whose compacted row starts
+with an inserted reduction check, land one instruction later. -/
+theorem FramePlacement.edge_label {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : Frame} (site : FramePlacement core s t)
+    {dest index bytecode label : Usize} {arguments : alloc.vec.Vec ssa.ValId} {id : U32}
+    {destState : FnLift} {before original : ssa.SsaBlock} {instruction : beam.BeamInstr}
+    {writes : List (Nat × FullVal)} {sLabel tLanding : Frame}
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    (edge : FnLift.edge_args site.state site.lifted.input dest none index = ok (.Ok arguments))
+    (destEmission : site.lifted.emitsIn dest bytecode destState)
+    (labelAt : destState.bstart.val[dest.val]? = some label) (atLabel : bytecode.val = label.val + 1)
+    (numbered : destState.ssa_of.val[dest.val]? = some id)
+    (fresh : destState.blocks.val[id.val]? = some before) (empty : before.instrs.val = [])
+    (originalAt : site.lifted.emitted.blocks.val[id.val]? = some original)
+    (reached : LiftReachability.Reachable site.lifted.emitted.blocks id.val)
+    (entryStack : destState.entry_state.val[dest.val]? = some (some site.state.hstack))
+    (destSized : LiftFrame.RegistersSized destState)
+    (distinctParams : before.params.val.Nodup) (arity : before.params.val.length = arguments.val.length)
+    (read : ((before.params.val.zip arguments.val).map fun (d, a) =>
+        (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a)).mapM
+        (fun (slot, value) => (value.read t.regs).map (slot, ·)) = some writes)
+    (labelPc : site.context.offsets[label.val]? = some sLabel.point.pc)
+    (nextPc : site.context.offsets[label.val + 1]? = some (sLabel.point.pc + 1))
+    (labelCode : site.lifted.input.m.code.val[label.val]? = some instruction) (labelOp : instruction.opcode = 1#u16)
+    (sourceFrame : sLabel = { s with point := sLabel.point }) (sourceMod : sLabel.point.modAtom = s.point.modAtom)
+    (landing : ∀ (dense : U32) (final : ssa.SsaBlock),
+      dense.val = LiftNumbering.reachableRank site.visited.val id.val → site.fn.blocks.val[dense.val]? = some final →
+      tLanding.point = ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+        (final.instrs.val.length - original.instrs.val.length)⟩)
+    (landingFrame : tLanding = { t with point := tLanding.point, regs := tLanding.regs })
+    (landingRegs : tLanding.regs = writes.foldl (fun rs (slot, value) => rs.write slot value) t.regs) :
+    PendingBlockLabel core sLabel tLanding := by
+  have siteFrame := site.lifted.emitsIn_frame site.emission
+  exact site.edge_label_with fits site.registers siteFrame.1 siteFrame.2.2 edge destEmission labelAt atLabel numbered
+    fresh empty originalAt reached entryStack destSized distinctParams arity read labelPc nextPc labelCode labelOp
+    (by rw [sourceFrame]) sourceMod landing landingFrame landingRegs
+
 
 /-- **EDGE-ARGS-READ.** Every argument the lifter passes along an edge names a value the target
 frame holds: the lifter reads each argument from a mapped register (`lifted_edge_arguments`), the
 register lies in the X, Y or F bank (`RegistersSized`), and a mapped register's SSA name is
 defined in the target frame (`RegistersAgree.mapped_defined_x/_y/_f`). -/
-theorem FramePlacement.edge_args_read {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
-    (site : FramePlacement core s t) {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId}
-    (edge : FnLift.edge_args site.state site.lifted.input dest none index = ok (.Ok arguments)) :
-    ∀ a ∈ arguments.val, ((CoreToFullSsa.operand site.entry.params.val a).read t.regs).isSome := by
+theorem edge_args_read_with {state : FnLift} {input : LiftInput} {entry : List ssa.ValId} {source target : RegFile}
+    (sized : LiftFrame.RegistersSized state) (agree : LiftFrame.RegistersAgree state entry source target)
+    {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId}
+    (edge : FnLift.edge_args state input dest none index = ok (.Ok arguments)) :
+    ∀ a ∈ arguments.val, ((CoreToFullSsa.operand entry a).read target).isSome := by
   intro a member
   obtain ⟨registers, _, width, bound⟩ := LiftCfgSim.lifted_edge_arguments edge
   obtain ⟨k, atK⟩ := List.mem_iff_getElem?.mp member
@@ -478,27 +519,35 @@ theorem FramePlacement.edge_args_read {core : ssa.SsaProgram} [ProgOf core] {s t
   obtain ⟨register, registerAt⟩ : ∃ register, registers.val[k]? = some register :=
     ⟨_, List.getElem?_eq_getElem inside⟩
   have mapped := bound k register a registerAt atK
-  have below : register.val < site.state.lay.nx.val + site.state.lay.ny.val + site.state.lay.nf.val := by
-    rw [← site.registerWidth.1]
+  have below : register.val < state.lay.nx.val + state.lay.ny.val + state.lay.nf.val := by
+    rw [← sized.1]
     exact (List.getElem?_eq_some_iff.mp mapped).1
-  have held : ∃ value, t.regs (CoreToFullSsa.slot site.entry.params.val a) = some value := by
-    by_cases inX : register.val < site.state.lay.nx.val
-    · obtain ⟨value, _, read⟩ := site.registers.mapped_defined_x inX mapped
+  have held : ∃ value, target (CoreToFullSsa.slot entry a) = some value := by
+    by_cases inX : register.val < state.lay.nx.val
+    · obtain ⟨value, _, read⟩ := agree.mapped_defined_x inX mapped
       exact ⟨value, read⟩
-    by_cases inY : register.val < site.state.lay.nx.val + site.state.lay.ny.val
-    · have position : site.state.lay.nx.val + (register.val - site.state.lay.nx.val) = register.val := by
+    by_cases inY : register.val < state.lay.nx.val + state.lay.ny.val
+    · have position : state.lay.nx.val + (register.val - state.lay.nx.val) = register.val := by
         omega
-      obtain ⟨value, _, read⟩ := site.registers.mapped_defined_y (i := register.val - site.state.lay.nx.val)
+      obtain ⟨value, _, read⟩ := agree.mapped_defined_y (i := register.val - state.lay.nx.val)
         (by omega) (by rw [position]; exact mapped)
       exact ⟨value, read⟩
-    · have position : site.state.lay.nx.val + site.state.lay.ny.val +
-          (register.val - (site.state.lay.nx.val + site.state.lay.ny.val)) = register.val := by
+    · have position : state.lay.nx.val + state.lay.ny.val +
+          (register.val - (state.lay.nx.val + state.lay.ny.val)) = register.val := by
         omega
-      obtain ⟨value, _, read⟩ := site.registers.mapped_defined_f
-        (i := register.val - (site.state.lay.nx.val + site.state.lay.ny.val))
+      obtain ⟨value, _, read⟩ := agree.mapped_defined_f
+        (i := register.val - (state.lay.nx.val + state.lay.ny.val))
         (by omega) (by rw [position]; exact mapped)
       exact ⟨value, read⟩
   obtain ⟨value, read⟩ := held
   simp [CoreToFullSsa.operand, FullSsa.Operand.read, read]
+
+
+/-- `edge_args_read_with` at a placement's own registers. -/
+theorem FramePlacement.edge_args_read {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId}
+    (edge : FnLift.edge_args site.state site.lifted.input dest none index = ok (.Ok arguments)) :
+    ∀ a ∈ arguments.val, ((CoreToFullSsa.operand site.entry.params.val a).read t.regs).isSome :=
+  edge_args_read_with site.registerWidth site.registers edge
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

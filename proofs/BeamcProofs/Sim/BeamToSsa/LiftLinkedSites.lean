@@ -315,7 +315,7 @@ theorem production_try_case_successor {core : ssa.SsaProgram} [BeamcProofs.Sim.B
       FrameHandlersAgree site.context after { s with caught := none } { t with caught := none } ∧
       after.cur = some site.current := by
   obtain ⟨slot, popped, allocated, emitted, clobbered, cls, reason, trace, instruction,
-    clearedSlot, poppedRun, poppedBlocks, poppedCur, allocatedShape, built, append, clobber, afterShape⟩ :=
+    clearedSlot, poppedRun, poppedBlocks, poppedCur, allocatedShape, built, append, clobber, afterShape, -⟩ :=
     LiftFrame.try_case_dispatch_fields bytecode opcode operand dispatch
   obtain ⟨dsts, resultSlots, rfl⟩ := get_exception_destinations built
   have emittedFields := LiftLiteral.emit_fields append

@@ -564,6 +564,104 @@ theorem fallthrough_stack {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t :
 block whose start is a `label` instruction at source PC `pc`, with the site's stack recorded at the
 block. The effect-edge (`edge_label_landing`) and fall-through (`fallthroughSiteF0`) wrappers supply
 the label and the stack. -/
+theorem edge_label_reached_with
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded)
+    {s t : Frame} (site : LiftMixed.FramePlacement core s t)
+    {dest index : Usize} {id : U32} {arguments : alloc.vec.Vec ssa.ValId}
+    (numbered : site.state.ssa_of.val[dest.val]? = some id) (present : id ≠ BeamcCore.Lift.ssa.program.NONE)
+    {state : BeamcCore.Lift.ssa.lift.FnLift} {sRegs tRegs : RegFile}
+    (current : LiftFrame.RegistersAgree state site.entry.params.val sRegs tRegs)
+    (sized : LiftFrame.RegistersSized state)
+    (stateRows : state.param_regs = site.lifted.start.param_regs) (stateLay : state.lay = site.lifted.start.lay)
+    (edge : BeamcCore.Lift.ssa.lift.FnLift.edge_args state site.lifted.input dest none index =
+      ok (.Ok arguments))
+    (reached : LiftReachability.Reachable site.lifted.emitted.blocks id.val)
+    (arity : ∀ destination : ssa.SsaBlock, site.lifted.emitted.blocks.val[id.val]? = some destination →
+      destination.params.val.length = arguments.val.length)
+    (stackAt : site.lifted.start.entry_state.val[dest.val]? = some (some site.state.hstack))
+    {p : Usize} {ins : beamc_core.beam.BeamInstr} {pc : Nat}
+    (labelStart : site.state.bstart.val[dest.val]? = some p)
+    (labelCode : site.lifted.input.m.code.val[p.val]? = some ins) (labelOp : ins.opcode = 1#u16)
+    (pcAt : site.context.offsets[p.val]? = some pc) (nextAt : site.context.offsets[p.val + 1]? = some (pc + 1)) :
+    ∃ (destination final : ssa.SsaBlock) (dense : U32) (writes : List (Nat × FullVal)),
+      site.lifted.emitted.blocks.val[id.val]? = some destination ∧
+      LiftReachability.Reachable site.lifted.emitted.blocks id.val ∧
+      dense.val = LiftNumbering.reachableRank site.visited.val id.val ∧
+      site.fn.blocks.val[dense.val]? = some final ∧ final.params = destination.params ∧
+      destination.params.val.length = arguments.val.length ∧
+      ((destination.params.val.zip arguments.val).map fun (d, a) =>
+        (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a)).mapM
+        (fun (slot, value) => (value.read tRegs).map (slot, ·)) = some writes ∧
+      (∀ frame : Frame, frame.point = ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ →
+        LiftMixed.LandingPrefixAt lifted frame
+          { frame with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+            (final.instrs.val.length - destination.instrs.val.length)⟩ }
+          (final.instrs.val.length - destination.instrs.val.length)) ∧
+      LiftMixed.PendingBlockLabel core { s with point := ⟨s.point.modAtom, pc⟩, regs := sRegs }
+        { t with
+          point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+            (final.instrs.val.length - destination.instrs.val.length)⟩
+          regs := writes.foldl (fun rs (slot, value) => rs.write slot value) tRegs } := by
+  obtain ⟨destination, destRow⟩ := site.numbered_row numbered present
+  have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
+  have located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base :=
+    LiftSsaExt.module_function_at_of_callee unique site.linked
+  have arity := arity destination destRow
+  have room : dest.val < site.state.bstart.val.length := (List.getElem?_eq_some_iff.mp labelStart).1
+  obtain ⟨destState, label, bytecode, before, destEmission, indexEq, labelAt, startsEq, numberedD, fresh, empty,
+    destSized, beforeParams⟩ := site.next_block_start room numbered present destRow
+  have labelEq : label = p := by
+    rw [startsEq] at labelAt
+    exact Option.some.inj (labelAt.symm.trans labelStart)
+  subst labelEq
+  obtain ⟨dense, final, moved, header, rankEq, finalRow, finalParams, finalInstrs, movedLen⟩ :=
+    site.target_landing destRow reached
+  have distinctParams : before.params.val.Nodup := by
+    rw [beforeParams]
+    refine entryLift_paramsDistinct site.lifted ?_ id.val destination destRow
+    have := site.lifted.fits.1
+    simp [U32.max, U32.numBits]
+    omega
+  have reads := LiftMixed.edge_args_read_with sized current edge
+  obtain ⟨writes, readOk⟩ := mapM_read_some (t := { t with regs := tRegs }) site.entry.params.val
+    destination.params.val arguments.val reads
+  obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, walked, _, _⟩ := _root_.id destEmission
+  have entries : destState.entry_state = site.lifted.start.entry_state :=
+    (LiftEmissionEffects.emission_frame walked).entries.trans
+      ((LiftEmissionEffects.block_start_frame started).entries.trans
+        (LiftEmissionEffects.function_emission_frame path).entries)
+  have entryStack : destState.entry_state.val[dest.val]? = some (some site.state.hstack) := by
+    rw [entries]; exact stackAt
+  let tLanding : Frame :=
+    { t with
+      point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+        (final.instrs.val.length - destination.instrs.val.length)⟩
+      regs := writes.foldl (fun rs (slot, value) => rs.write slot value) tRegs }
+  have pending : LiftMixed.PendingBlockLabel core { s with point := ⟨s.point.modAtom, pc⟩, regs := sRegs } tLanding :=
+    LiftMixed.FramePlacement.edge_label_with site (sLabel := { s with point := ⟨s.point.modAtom, pc⟩, regs := sRegs })
+      (tLanding := tLanding) site.lifted.rows current stateRows stateLay edge destEmission labelAt indexEq numberedD fresh empty destRow
+      reached entryStack destSized distinctParams
+      (by rw [beforeParams]; exact arity) (by rw [beforeParams]; exact readOk) pcAt nextAt labelCode labelOp rfl rfl
+      (by
+        intro dense' final' rank' finalAt'
+        change dense'.val = LiftNumbering.reachableRank site.visited.val id.val at rank'
+        change site.fn.blocks.val[dense'.val]? = some final' at finalAt'
+        have denseEq : dense' = dense := UScalar.eq_of_val_eq (by rw [rank', rankEq])
+        subst denseEq
+        rw [finalRow] at finalAt'
+        obtain rfl := Option.some.inj finalAt'
+        rfl)
+      rfl rfl
+  exact ⟨destination, final, dense, writes, destRow, reached, rankEq, finalRow, finalParams, arity,
+    readOk, fun frame at_ => LiftMixed.header_landing setting.links site.lifted.installed located finalRow
+      finalInstrs movedLen frame at_, pending⟩
+
+/-- **The shared landing core, from any reached edge** (no `effect_of`): an edge, from any row, to a numbered
+block whose start is a `label` instruction at source PC `pc`, with the site's stack recorded at the
+block. The effect-edge (`edge_label_landing`) and fall-through (`fallthroughSiteF0`) wrappers supply
+the label and the stack. -/
 theorem edge_label_reached_core (argsRead : EdgeArgsRead)
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
@@ -603,60 +701,10 @@ theorem edge_label_reached_core (argsRead : EdgeArgsRead)
           point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
             (final.instrs.val.length - destination.instrs.val.length)⟩
           regs := writes.foldl (fun rs (slot, value) => rs.write slot value) regs } := by
-  obtain ⟨destination, destRow⟩ := site.numbered_row numbered present
-  have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
-  have located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base :=
-    LiftSsaExt.module_function_at_of_callee unique site.linked
-  have arity := arity destination destRow
-  have room : dest.val < site.state.bstart.val.length := (List.getElem?_eq_some_iff.mp labelStart).1
-  obtain ⟨destState, label, bytecode, before, destEmission, indexEq, labelAt, startsEq, numberedD, fresh, empty,
-    destSized, beforeParams⟩ := site.next_block_start room numbered present destRow
-  have labelEq : label = p := by
-    rw [startsEq] at labelAt
-    exact Option.some.inj (labelAt.symm.trans labelStart)
-  subst labelEq
-  obtain ⟨dense, final, moved, header, rankEq, finalRow, finalParams, finalInstrs, movedLen⟩ :=
-    site.target_landing destRow reached
-  have distinctParams : before.params.val.Nodup := by
-    rw [beforeParams]
-    refine entryLift_paramsDistinct site.lifted ?_ id.val destination destRow
-    have := site.lifted.fits.1
-    simp [U32.max, U32.numBits]
-    omega
+  have frame := site.lifted.emitsIn_frame site.emission
   let site' := site.withRegs regs kept
-  have reads := argsRead core site' edge
-  obtain ⟨writes, readOk⟩ := mapM_read_some (t := { t with regs := regs }) site.entry.params.val
-    destination.params.val arguments.val reads
-  obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, walked, _, _⟩ := _root_.id destEmission
-  have entries : destState.entry_state = site.lifted.start.entry_state :=
-    (LiftEmissionEffects.emission_frame walked).entries.trans
-      ((LiftEmissionEffects.block_start_frame started).entries.trans
-        (LiftEmissionEffects.function_emission_frame path).entries)
-  have entryStack : destState.entry_state.val[dest.val]? = some (some site'.state.hstack) := by
-    rw [entries]; exact stackAt
-  let tLanding : Frame :=
-    { t with
-      point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
-        (final.instrs.val.length - destination.instrs.val.length)⟩
-      regs := writes.foldl (fun rs (slot, value) => rs.write slot value) regs }
-  have pending : LiftMixed.PendingBlockLabel core { s with point := ⟨s.point.modAtom, pc⟩ } tLanding :=
-    LiftMixed.FramePlacement.edge_label site' (sLabel := { s with point := ⟨s.point.modAtom, pc⟩ })
-      (tLanding := tLanding) site.lifted.rows edge destEmission labelAt indexEq numberedD fresh empty destRow
-      reached entryStack destSized distinctParams
-      (by rw [beforeParams]; exact arity) (by rw [beforeParams]; exact readOk) pcAt nextAt labelCode labelOp rfl rfl
-      (by
-        intro dense' final' rank' finalAt'
-        change dense'.val = LiftNumbering.reachableRank site.visited.val id.val at rank'
-        change site.fn.blocks.val[dense'.val]? = some final' at finalAt'
-        have denseEq : dense' = dense := UScalar.eq_of_val_eq (by rw [rank', rankEq])
-        subst denseEq
-        rw [finalRow] at finalAt'
-        obtain rfl := Option.some.inj finalAt'
-        rfl)
-      rfl rfl
-  exact ⟨destination, final, dense, writes, destRow, reached, rankEq, finalRow, finalParams, arity,
-    readOk, fun frame at_ => LiftMixed.header_landing setting.links site.lifted.installed located finalRow
-      finalInstrs movedLen frame at_, pending⟩
+  exact edge_label_reached_with setting site' numbered present site'.registers site.registerWidth frame.1 frame.2.2
+    edge reached arity stackAt labelStart labelCode labelOp pcAt nextAt
 
 /-- **The shared landing core** (no `effect_of`, `edge_label_reached_core` at the placed row): an edge of the placed row's terminator to a numbered
 block whose start is a `label` instruction at source PC `pc`, with the site's stack recorded at the

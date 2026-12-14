@@ -743,7 +743,9 @@ theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
       FnLift.emit allocated readException = ok emitted ∧
       FnLift.clobber_x emitted = ok clobbered ∧
       after = { clobbered with regs := ((clobbered.regs.set 0#usize (some cls)).set
-        1#usize (some reason)).set 2#usize (some stacktrace) } := by
+        1#usize (some reason)).set 2#usize (some stacktrace) } ∧
+      ∃ (first second : FnLift) (t1 t2 t3 : ssa.ValType), FnLift.new_val popped t1 = ok (cls, first) ∧
+        FnLift.new_val first t2 = ok (reason, second) ∧ FnLift.new_val second t3 = ok (stacktrace, allocated) := by
   have read : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
       input.m.code index = ok ins := by
     simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, atIndex]
@@ -811,7 +813,8 @@ theorem try_case_dispatch_fields {state after : FnLift} {input : LiftInput}
       have sameBlocks := congrArg FnLift.blocks poppedFields.1
       have sameCurrent := congrArg FnLift.cur poppedFields.1
       exact ⟨slot, popped, allocated, emitted, clobbered, cls, reason, stacktrace, readException,
-        add_value added, stack, sameBlocks, sameCurrent, allocation, build, emit, clear, shape⟩
+        add_value added, stack, sameBlocks, sameCurrent, allocation, build, emit, clear, shape,
+        first, second, _, _, _, classRun, reasonRun, traceRun⟩
 
 /-- Nonzeroing allocate and deallocate apply exactly the Y-bank reset.
 They do not emit any CoreSSA code, so their reference steps stutter on SSA. -/
