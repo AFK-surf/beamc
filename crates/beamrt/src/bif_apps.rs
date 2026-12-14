@@ -1053,6 +1053,15 @@ pub fn warning_map(_: &mut Process, _: &[Eterm]) -> BifResult {
     Ok(a("warning"))
 }
 
+/// Names in the BIF table that OTP 29 defines in Erlang (`erlang.erl` calls
+/// `erts_internal:system_monitor/1,3`): beamrt runs them as builtins, but
+/// `erlang:is_builtin/3` answers `false` for them, as OTP 29.1.2 does.
+const OTP_ERLANG_WRAPPERS: [(&str, &str, u32); 3] = [
+    ("erlang", "system_monitor", 0),
+    ("erlang", "system_monitor", 1),
+    ("erlang", "system_monitor", 2),
+];
+
 pub fn is_builtin(_: &mut Process, x: &[Eterm]) -> BifResult {
     let [module, function, arity] = [x[0], x[1], x[2]];
     if !module.is_atom() || !function.is_atom() || !arity.is_small() {
@@ -1062,6 +1071,7 @@ pub fn is_builtin(_: &mut Process, x: &[Eterm]) -> BifResult {
     let builtin = match (atom::name(module.atom_id()), atom::name(function.atom_id())) {
         (Some(module), Some(function)) if (0..=255).contains(&n) => {
             beamc_core::ssa::bifs::is_otp_bif(module, function, n as u32)
+                && !OTP_ERLANG_WRAPPERS.contains(&(module, function, n as u32))
         }
         _ => false,
     };

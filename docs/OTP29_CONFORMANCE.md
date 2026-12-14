@@ -163,7 +163,34 @@ As in OTP 29.1.2, under `--keep-boot` (checked against OTP by `scripts/test-beam
 - The loading process reaches the body of a `-nifs` stub (`erlang:nif_error(not_loaded)`) before its `erlang:load_nif/2`, and the NIF after it.
 - A fun of the module, running in another process, calls a stub locally and gets the NIF as soon as `erlang:load_nif/2` has loaded it, before the on-load function returns. That is why the stub's `nif_start` check asks only whether the NIF is loaded (`prim.rs` `nif_loaded`), not which process asks.
 
-**Known difference.** The stack trace of a stub's `not_loaded` error lacks OTP's top frame `{erlang,nif_error,[not_loaded],[{error_info,#{module => erl_erts_errors}}]}`, and its frames carry no `file`. This is one of the stack trace formatting differences counted under "Remaining failures".
+**Known difference.** The frames of a stub's `not_loaded` error carry no `file`. Its top frame is OTP's `{erlang,nif_error,[not_loaded],[{error_info,#{module => erl_erts_errors}}]}`, as for every failing BIF (see "BIF errors and `erlang:is_builtin/3`"). This is one of the stack trace formatting differences counted under "Remaining failures".
+
+## BIF errors and `erlang:is_builtin/3`
+
+- **The failing BIF's own frame.** A BIF called through the runtime that fails puts its own frame `{M, F, Args, Info}` on top of the stack trace, as OTP 29.1.2's `save_stacktrace` does (`erts/emulator/beam/beam_common.c`). Only that frame is built when the BIF fails; the rest of the trace stays as raw return addresses until the program reads the stack trace (`try ... catch error:badarg -> ...` in a loop builds nothing more). `Info` is `[{error_info, #{module => Mod}}]`, where `Mod` is the module OTP names for that BIF module: `erl_erts_errors` for `atomics`, `counters`, `erlang`, `erts_internal` and `persistent_term`; `erl_kernel_errors` for `code` and `os`; `erl_stdlib_errors` for `binary`, `ets`, `lists`, `maps`, `math`, `re` and `unicode`. For any other module `Info` is `[]`.
+- **The caller's frame instead.** `erlang:error/1,2,3`, `exit/1` and `throw/1` keep the caller's frame, as in OTP.
+- **Builtins for Erlang functions.** The same frame appears when beamrt runs as a builtin a function that OTP defines in Erlang and that raises with `error_info`. Examples are `erlang:list_to_integer/1,2`, `binary_to_integer/1,2`, `atom_to_binary/1`, `binary_to_atom/1`, `binary_to_existing_atom/1` and `binary:bin_to_list/1,2,3`.
+- **`erlang:is_builtin/3`** answers as OTP 29.1.2 does for every exported function of the OTP modules: `true` for exactly its 556 BIFs. beamc's BIF table (`ssa/bifs.rs`, `is_otp_bif`) also lists `erlang:system_monitor/0,1,2`, which OTP 29 defines in Erlang; `erlang:is_builtin/3` answers `false` for them (`bif_apps.rs`, `OTP_ERLANG_WRAPPERS`).
+- **Check.** `scripts/test-beamc-bif-errors.py` compares with OTP's output, byte for byte, 62 calls through `apply/3` (30 names), `is_builtin/3` and `function_exported/3` for 37 name and arity pairs, and the BIF frame through `catch` and through a re-raise of a caught stack trace.
+- **Known differences, not covered:**
+  - **BIFs that compiled code evaluates inline** (arithmetic, `element/2`, `hd/1`, `tuple_size/1`, comparisons and other guard BIFs in a function body) do not go through the runtime. When they fail, the stack trace still has no frame of their own; OTP's has one.
+  - **`raise/3` called through the BIF table** (`apply(erlang, raise, [C, R, St])`, a fun of it): with a valid class the exception gets the caller's stack trace, not `St` as in OTP. With an invalid class it raises `badarg`, where OTP returns the atom `badarg`.
+  - **`error_info`'s `cause` key** appears only for `re`. OTP also gives one for, for example, `ets` (`cause => id` for a table that does not exist).
+  - **Builtins standing in for Erlang functions** when the program does not link their module, for example `erlang:spawn/1..4`, `binary:replace/3,4` and `lists:reverse/1`, also get the BIF frame with `error_info`. In OTP, some of these raise without `error_info`; `lists:reverse(foo)` is a `function_clause` there. `test-beamc-bif-errors.py` links all of erts, kernel and stdlib, so it does not exercise this case.
+
+## Map iteration order
+
+**Known difference.** OTP leaves the order of a map's elements unspecified (`maps:to_list/1`: "in any order"), and beamrt's order differs from OTP 29.1.2's:
+
+- **Maps of more than 32 keys.** OTP hashes keys with `erts_map_hash` (32 bits, salted) into a 16-way HAMT that rehashes after 8 levels (`erts/emulator/beam/erl_map.h`). beamrt hashes with `term::hash_term` (64 bits) into a 32-way HAMT (`map.rs`). Different hashes and branching give different orders.
+- **Maps of up to 32 keys with atom keys.** OTP sorts atom keys by their index in the atom table (`erts_cmp_flatmap_keys`, `erts/emulator/beam/erl_utils.h`); beamrt sorts them in term order. `maps:keys(#{b => 1, a => 2, c => 3})` is `[c,b,a]` on OTP and `[a,b,c]` on beamc. Small maps with other keys have the same order on both.
+
+Comparisons that sort first see no difference; `tools/diff-fuzz/diff_beam.py` and the e2e fixtures sort keys and pairs. Two kinds of output are not covered by that:
+
+1. Unsorted printing and iteration of a map: `~p` / `~w`, `maps:to_list/1`, `maps:keys/1`, `maps:fold/3`, iterators.
+2. The bytes of `term_to_binary/1,2` of a map, which follow the iteration order. The decoded term is the same.
+
+Matching OTP's order for large maps would need OTP's map hash and HAMT shape, a change of the `HDR_MAP` layout. Matching it for small maps would need OTP's atom numbering. Neither is planned while no user depends on OTP's bytes.
 
 ## Runtime-provided I/O servers
 

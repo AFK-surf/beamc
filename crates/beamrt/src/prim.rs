@@ -421,14 +421,7 @@ fn class_of_atom(t: Eterm) -> Option<u64> {
 
 /// Stacktrace term of the pending exception (materialized from the raw return addresses).
 fn current_stacktrace(p: &mut Process) -> Eterm {
-    let t = Eterm(p.ctx.exc_trace);
-    if !t.is_nil() && t.is_list() {
-        return t;
-    }
-    let pcs = p.raw_trace.clone();
-    let st = gc::build_stacktrace(p, &pcs);
-    p.ctx.exc_trace = st.0;
-    st
+    crate::exports::materialize_trace(p)
 }
 
 /// Raw stacktrace handed to compiled code: `{'$beamrt_raw_stacktrace', Class, Stacktrace}`,
@@ -449,54 +442,71 @@ fn raw_stacktrace(p: &mut Process, class: u64) -> Eterm {
         heap::make_binary(p, &bytes[..8 * n])
     };
     let ca = class_atom(class);
+    // A failing BIF's frame waiting on top of the raw addresses travels with them.
+    let pending = Eterm(p.ctx.exc_trace);
+    if pending.is_tuple() && st.is_bitstring() {
+        return heap::make_tuple(p, &[crate::atom!("$beamrt_raw_stacktrace"), ca, st, pending]);
+    }
     heap::make_tuple(p, &[crate::atom!("$beamrt_raw_stacktrace"), ca, st])
+}
+
+/// The raw stacktrace tuple's parts: class, stacktrace or addresses, and a BIF frame on top.
+fn raw_parts(raw: Eterm) -> Option<(Eterm, Eterm, Option<Eterm>)> {
+    if !raw.is_tuple() {
+        return None;
+    }
+    match *raw.tuple_elems() {
+        [tag, class, st] if tag == crate::atom!("$beamrt_raw_stacktrace") => Some((class, st, None)),
+        [tag, class, st, frame] if tag == crate::atom!("$beamrt_raw_stacktrace") => {
+            Some((class, st, Some(frame)))
+        }
+        _ => None,
+    }
 }
 
 /// `(class, stacktrace)` of a raw stacktrace (a plain stacktrace list means `error`).
 fn unpack_raw(p: &mut Process, raw: Eterm) -> (u64, Eterm) {
-    if raw.is_tuple() {
-        let e = raw.tuple_elems();
-        if e.len() == 3 && e[0] == crate::atom!("$beamrt_raw_stacktrace") {
-            let class = class_of_atom(e[1]).unwrap_or(abi::EXC_ERROR);
-            let st = e[2];
-            if !st.is_bitstring() {
-                return (class, st);
-            }
-            let bytes = binary::borrow_or_pack(st);
-            let pcs: Vec<usize> = bytes
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|c| u64::from_ne_bytes(*c) as usize)
-                .collect();
-            return (class, gc::build_stacktrace(p, &pcs));
+    if let Some((class, st, frame)) = raw_parts(raw) {
+        let class = class_of_atom(class).unwrap_or(abi::EXC_ERROR);
+        if !st.is_bitstring() {
+            return (class, st);
         }
+        let pcs = raw_pcs(st);
+        let Some(frame) = frame else {
+            return (class, gc::build_stacktrace(p, &pcs));
+        };
+        let depth = crate::bif_apps::backtrace_depth();
+        let rest = gc::build_stacktrace_limited(p, &pcs, depth.saturating_sub(1));
+        return (class, heap::make_cons(p, frame, rest));
     }
     (abi::EXC_ERROR, if raw.is_list() { raw } else { Eterm::NIL })
 }
 
+/// The return addresses packed in a raw stacktrace (native-endian `u64`s).
+fn raw_pcs(st: Eterm) -> Vec<usize> {
+    let bytes = binary::borrow_or_pack(st);
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| u64::from_ne_bytes(*c) as usize)
+        .collect()
+}
+
 fn re_raise_raw(p: &mut Process, class_override: Option<u64>, raw: Eterm, reason: Eterm) -> u64 {
-    if raw.is_tuple() {
-        let e = raw.tuple_elems();
-        if e.len() == 3 && e[0] == crate::atom!("$beamrt_raw_stacktrace") {
-            let class = class_override
-                .unwrap_or_else(|| class_of_atom(e[1]).unwrap_or(abi::EXC_ERROR));
-            let st = e[2];
-            if st.is_bitstring() {
-                let bytes = binary::borrow_or_pack(st);
-                p.raw_trace.clear();
-                p.raw_trace.extend(
-                    bytes
-                        .as_chunks::<8>()
-                        .0
-                        .iter()
-                        .map(|c| u64::from_ne_bytes(*c) as usize),
-                );
-                record_exception(p, class, reason, ExcTrace::Raw);
-                return 0;
+    if let Some((class, st, frame)) = raw_parts(raw) {
+        let class = class_override.unwrap_or_else(|| class_of_atom(class).unwrap_or(abi::EXC_ERROR));
+        if st.is_bitstring() {
+            let pcs = raw_pcs(st);
+            p.raw_trace.clear();
+            p.raw_trace.extend(pcs);
+            record_exception(p, class, reason, ExcTrace::Raw);
+            if let Some(frame) = frame {
+                p.ctx.exc_trace = frame.0;
             }
-            return raise_with(p, class, reason, st);
+            return 0;
         }
+        return raise_with(p, class, reason, st);
     }
     let (c, st) = unpack_raw(p, raw);
     raise_with(p, class_override.unwrap_or(c), reason, st)

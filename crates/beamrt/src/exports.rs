@@ -1066,6 +1066,9 @@ crate::gc_thunk!(
 /// (`ctx.exc_class != 0`): `Reason` for `exit`, `{Reason, Stack}` for `error`,
 /// `{{nocatch, Reason}, Stack}` for `throw`.
 pub fn uncaught_exit_reason(p: &mut Process) -> OwnedTerm {
+    if Eterm(p.ctx.exc_trace).is_tuple() {
+        materialize_trace(p);
+    }
     let r = Eterm(p.ctx.exc_reason);
     let pcs = std::mem::take(&mut p.raw_trace);
     // An already materialized trace (e.g. `undef`'s leading `{M, F, Args, []}` frame) wins.
@@ -1097,12 +1100,7 @@ pub fn uncaught_exit_reason(p: &mut Process) -> OwnedTerm {
 
 extern "C" fn build_stacktrace_impl(ctx: *mut ProcessCtx) -> u64 {
     let p = unsafe { from_ctx(ctx) };
-    if Eterm(p.ctx.exc_trace).is_nil() && !p.raw_trace.is_empty() {
-        let pcs = p.raw_trace.clone();
-        let t = gc::build_stacktrace(p, &pcs);
-        p.ctx.exc_trace = t.0;
-    }
-    p.ctx.exc_trace
+    materialize_trace(p).0
 }
 crate::os_thunk!(
     /// Materializes the lazy stacktrace of the last exception (unfolding inlined frames).
@@ -1237,6 +1235,39 @@ fn error_info_from_options(options: Eterm) -> Option<Eterm> {
     None
 }
 
+/// Whether an error raised by `entry` gets the BIF's own frame `{M, F, Args, Info}` on top
+/// of its stack trace, as every failing BIF does in OTP 29 (`save_stacktrace`,
+/// `erts/emulator/beam/beam_common.c`) except `error/1,2,3`, `exit/1` and `throw/1`, whose
+/// trace is the caller's. `raise/3` with a valid class re-raises with the caller's trace too.
+fn bif_frame_on_error(entry: &bif::BifEntry, argv: &[Eterm]) -> bool {
+    if entry.module != "erlang" {
+        return true;
+    }
+    match (entry.name, entry.arity) {
+        ("error", 1..=3) | ("exit", 1) | ("throw", 1) => false,
+        ("raise", 3) => ![abi::ATOM_ERROR, abi::ATOM_EXIT, abi::ATOM_THROW]
+            .iter()
+            .any(|&class| argv.first() == Some(&Eterm::from_atom(class))),
+        _ => true,
+    }
+}
+
+/// The module whose `format_error/2` explains a BIF's errors, which OTP 29 names in the BIF
+/// frame's `error_info` (`save_stacktrace`, `erts/emulator/beam/beam_common.c`); `None` for
+/// the other modules, whose BIF frames carry no `error_info`.
+fn bif_error_module(module: &str) -> Option<Eterm> {
+    match module {
+        "atomics" | "counters" | "erlang" | "erts_internal" | "persistent_term" => {
+            Some(crate::atom!("erl_erts_errors"))
+        }
+        "code" | "os" => Some(crate::atom!("erl_kernel_errors")),
+        "binary" | "ets" | "lists" | "maps" | "math" | "re" | "unicode" => {
+            Some(crate::atom!("erl_stdlib_errors"))
+        }
+        _ => None,
+    }
+}
+
 fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm], e: Exc) {
     // `erlang:error/2` and `erlang:error/3` annotate the caller's top frame with
     // the explicit `Args` list (only when it is a proper list) and optional
@@ -1277,20 +1308,10 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
         p.raw_trace = pcs;
         return;
     }
-    if e.class != abi::EXC_ERROR {
+    if e.class != abi::EXC_ERROR || !bif_frame_on_error(entry, argv) {
         return;
     }
-    let err_mod = match (entry.module, entry.name) {
-        ("maps", _) | ("re", _) => Some(crate::atom!("erl_stdlib_errors")),
-        (
-            "erlang",
-            "map_get" | "map_size" | "is_map_key" | "memory" | "spawn_request" | "suspend_process",
-        ) => Some(crate::atom!("erl_erts_errors")),
-        _ => None,
-    };
-    let Some(err_mod) = err_mod else {
-        return;
-    };
+    let err_mod = bif_error_module(entry.module);
     let depth = crate::bif_apps::backtrace_depth();
     if depth == 0 {
         p.raw_trace.clear();
@@ -1305,22 +1326,48 @@ fn attach_bif_stacktrace(p: &mut Process, entry: &bif::BifEntry, argv: &[Eterm],
     let m = crate::atom::atom(entry.module);
     let f = crate::atom::atom(entry.name);
     let args_list = heap::make_list(p, argv);
-    let info_map = match cause {
-        Some(c) => map::from_pairs(
-            p,
-            &[
-                (crate::atom!("cause"), crate::atom::atom(c)),
-                (crate::atom!("module"), err_mod),
-            ],
-        ),
-        None => map::from_pairs(p, &[(crate::atom!("module"), err_mod)]),
+    // `[{error_info, #{module => M}}]` for a module whose errors OTP formats, else `[]`.
+    let extra = match err_mod {
+        Some(err_mod) => {
+            let info_map = match cause {
+                Some(c) => map::from_pairs(
+                    p,
+                    &[
+                        (crate::atom!("cause"), crate::atom::atom(c)),
+                        (crate::atom!("module"), err_mod),
+                    ],
+                ),
+                None => map::from_pairs(p, &[(crate::atom!("module"), err_mod)]),
+            };
+            let info_pair = heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
+            heap::make_list(p, &[info_pair])
+        }
+        None => Eterm::NIL,
     };
-    let info_pair = heap::make_tuple(p, &[crate::atom!("error_info"), info_map]);
-    let extra = heap::make_list(p, &[info_pair]);
-    let frame = heap::make_tuple(p, &[m, f, args_list, extra]);
-    let rest = gc::build_stacktrace_limited(p, &pcs, depth - 1);
-    p.ctx.exc_trace = heap::make_cons(p, frame, rest).0;
+    // The frame alone: the rest stays raw until the stack trace is used, as for any other
+    // exception (`try ... catch error:badarg -> ...` in a loop never builds it).
+    p.ctx.exc_trace = heap::make_tuple(p, &[m, f, args_list, extra]).0;
     p.raw_trace = pcs;
+}
+
+/// The pending exception's stack trace as a term, built now if it is still raw. `exc_trace`
+/// is `[]` (all raw), a list (built), or a failing BIF's frame `{M, F, Args, Info}` waiting
+/// on top of the raw trace (`attach_bif_stacktrace`).
+pub(crate) fn materialize_trace(p: &mut Process) -> Eterm {
+    let t = Eterm(p.ctx.exc_trace);
+    if t.is_list() && !t.is_nil() {
+        return t;
+    }
+    let pcs = p.raw_trace.clone();
+    let st = if t.is_tuple() {
+        let depth = crate::bif_apps::backtrace_depth();
+        let rest = gc::build_stacktrace_limited(p, &pcs, depth.saturating_sub(1));
+        heap::make_cons(p, t, rest)
+    } else {
+        gc::build_stacktrace(p, &pcs)
+    };
+    p.ctx.exc_trace = st.0;
+    st
 }
 crate::blocking_thunk!(
     /// `beamrt_call_bif(ctx, bif_index, args) -> result`; long BIFs trap (the process yields
@@ -3236,7 +3283,7 @@ mod resolve_call_tests {
         let err = bif::call(&mut p, idx, &argv).unwrap_err();
         let res = bif_failure_with(&mut p, err, entry, &argv);
         assert_eq!(res, NON_VALUE);
-        let trace = Eterm(p.ctx.exc_trace);
+        let trace = materialize_trace(&mut p);
         assert!(trace.is_cons());
         let top = trace.head();
         assert!(top.is_tuple());
@@ -3258,6 +3305,52 @@ mod resolve_call_tests {
         );
     }
 
+    /// A failing BIF gets its own frame, as in OTP's `save_stacktrace`; `error/1`, `throw/1`
+    /// and `raise/3` with a valid class keep the caller's trace. The frame waits on top of
+    /// the raw trace until the stack trace is read.
+    #[test]
+    fn every_failing_bif_attaches_its_frame_but_error_throw_and_raise_do_not() {
+        let mut p = test_proc();
+        let top_frame = |p: &mut Process, m: Eterm, f: Eterm, argv: &[Eterm]| {
+            let idx = bif::lookup(m, f, argv.len()).unwrap();
+            let entry = &bif::registered()[idx];
+            p.ctx.exc_trace = Eterm::NIL.0;
+            let err = bif::call(p, idx, argv).unwrap_err();
+            assert_eq!(bif_failure_with(p, err, entry, argv), NON_VALUE);
+            let pending = Eterm(p.ctx.exc_trace);
+            assert!(pending.is_nil() || pending.is_tuple(), "nothing is built before it is read");
+            let trace = materialize_trace(p);
+            trace.is_cons().then(|| trace.head())
+        };
+        let member = top_frame(
+            &mut p,
+            crate::atom!("lists"),
+            crate::atom!("member"),
+            &[crate::atom!("a"), crate::atom!("b")],
+        )
+        .expect("lists:member/2 frame");
+        let &[m, f, args, extra] = member.tuple_elems() else {
+            panic!("expected 4-tuple stack frame");
+        };
+        assert_eq!((m, f), (crate::atom!("lists"), crate::atom!("member")));
+        assert_eq!(args.proper_list_len(), Some(2));
+        let &[_, info_map] = extra.head().tuple_elems() else {
+            panic!("expected {{error_info, Map}}");
+        };
+        assert_eq!(
+            map::get(info_map, crate::atom!("module")),
+            Some(crate::atom!("erl_stdlib_errors"))
+        );
+        for (f, argv) in [
+            ("error", vec![crate::atom!("boom")]),
+            ("throw", vec![crate::atom!("ball")]),
+            ("raise", vec![Eterm::from_atom(abi::ATOM_ERROR), crate::atom!("boom"), Eterm::NIL]),
+        ] {
+            let frame = top_frame(&mut p, crate::atom!("erlang"), crate::atom::atom(f), &argv);
+            assert_eq!(frame, None, "erlang:{f}/{} must keep the caller's trace", argv.len());
+        }
+    }
+
     #[test]
     fn memory_bif_failure_attaches_erl_erts_errors_and_error2_rejects_improper_args() {
         let mut p = test_proc();
@@ -3266,7 +3359,7 @@ mod resolve_call_tests {
         let mem_argv = [crate::atom!("bogus")];
         let err = bif::call(&mut p, mem_idx, &mem_argv).unwrap_err();
         assert_eq!(bif_failure_with(&mut p, err, mem_entry, &mem_argv), NON_VALUE);
-        let top = Eterm(p.ctx.exc_trace).head();
+        let top = materialize_trace(&mut p).head();
         let &[m, f, args, extra] = top.tuple_elems() else {
             panic!("expected 4-tuple stack frame");
         };
