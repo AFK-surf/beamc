@@ -969,6 +969,12 @@ fn is_non_module_bif_arg(m: &str, f: &str, arity: u32, arg_idx: usize) -> bool {
             | ("erlang", "spawn_opt", 4, 1)
             | ("erlang", "apply", 3, 1)
             | ("erts_internal", "spawn_system_process", 3, 1)
+            | ("erlang", "hibernate", 3, 1)
+            // The node-qualified forms: argument 0 is the node, argument 2 the function name.
+            | ("erlang", "spawn", 4, 0 | 2)
+            | ("erlang", "spawn_link", 4, 0 | 2)
+            | ("erlang", "spawn_monitor", 4, 0 | 2)
+            | ("erlang", "spawn_opt", 5, 0 | 2)
             | ("persistent_term", "get", 1, 0)
             | ("persistent_term", "get", 2, 0)
             | ("persistent_term", "erase", 1, 0)
@@ -1028,16 +1034,23 @@ fn is_self_module_info_bif_arg(
         && atom_name == current_mod
 }
 
-fn is_mfa_dispatch_bif(m: &str, f: &str, arity: u32) -> bool {
-    matches!(
-        (m, f, arity),
+/// The x registers holding the module and the function of a BIF that dispatches to `M:F(A)`:
+/// `(module register, function register)`. The node-qualified `spawn*` forms take the node first.
+fn mfa_dispatch_regs(m: &str, f: &str, arity: u32) -> Option<(u32, u32)> {
+    match (m, f, arity) {
         ("erlang", "spawn", 3)
-            | ("erlang", "spawn_link", 3)
-            | ("erlang", "spawn_monitor", 3)
-            | ("erlang", "spawn_opt", 4)
-            | ("erlang", "apply", 3)
-            | ("erts_internal", "spawn_system_process", 3)
-    )
+        | ("erlang", "spawn_link", 3)
+        | ("erlang", "spawn_monitor", 3)
+        | ("erlang", "spawn_opt", 4)
+        | ("erlang", "apply", 3)
+        | ("erlang", "hibernate", 3)
+        | ("erts_internal", "spawn_system_process", 3) => Some((0, 1)),
+        ("erlang", "spawn", 4)
+        | ("erlang", "spawn_link", 4)
+        | ("erlang", "spawn_monitor", 4)
+        | ("erlang", "spawn_opt", 5) => Some((1, 2)),
+        _ => None,
+    }
 }
 
 fn arg_mentions_xreg(arg: &BeamArg, target_reg: u32) -> bool {
@@ -1254,11 +1267,14 @@ fn classify_move_atom_consumer(
                             {
                                 return MoveAtomUse::Skip;
                             }
-                            if reg == 0 && is_mfa_dispatch_bif(im, ifun, imp.arity) {
-                                if let Some(target_fun) =
-                                    find_const_xreg_before_call(body, k, 1, m)
-                                {
-                                    return MoveAtomUse::CallModFun(target_fun);
+                            let dispatch = mfa_dispatch_regs(im, ifun, imp.arity);
+                            if let Some((mod_reg, fun_reg)) = dispatch {
+                                if reg == mod_reg {
+                                    if let Some(target_fun) =
+                                        find_const_xreg_before_call(body, k, fun_reg, m)
+                                    {
+                                        return MoveAtomUse::CallModFun(target_fun);
+                                    }
                                 }
                             }
                         }
@@ -4101,6 +4117,20 @@ mod tests {
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
     use std::io::Write;
+
+    #[test]
+    fn mfa_dispatch_regs_cover_hibernate_and_node_spawns() {
+        assert_eq!(mfa_dispatch_regs("erlang", "spawn", 3), Some((0, 1)));
+        assert_eq!(mfa_dispatch_regs("erlang", "hibernate", 3), Some((0, 1)));
+        assert_eq!(mfa_dispatch_regs("erlang", "spawn", 4), Some((1, 2)));
+        assert_eq!(mfa_dispatch_regs("erlang", "spawn_opt", 5), Some((1, 2)));
+        assert_eq!(mfa_dispatch_regs("erlang", "spawn_opt", 4), Some((0, 1)));
+        assert_eq!(mfa_dispatch_regs("erlang", "send", 2), None);
+        assert!(is_non_module_bif_arg("erlang", "hibernate", 3, 1));
+        assert!(is_non_module_bif_arg("erlang", "spawn", 4, 0));
+        assert!(is_non_module_bif_arg("erlang", "spawn", 4, 2));
+        assert!(!is_non_module_bif_arg("erlang", "spawn", 4, 1));
+    }
 
     /// Build a minimal valid IFF BEAM binary containing `AtU8`, `Code`, `StrT`, `ImpT`,
     /// `ExpT`, and optional `LitT` / `Attr` chunks.
