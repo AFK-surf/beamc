@@ -3230,6 +3230,49 @@ theorem sound_makeTuple (runtime : Runtime World) (p : Program) (s : State World
       have hl := denoteAll_length hd
       simp [evalOpX_14_some, listVals_listOfVals, hl, len, extPureEval]
 
+/-! ### Prim tests (rows of `testPrim` / the extended Boolean producers) -/
+
+/-- A one-operand extended primitive that is a total function `g` of its operand where defined
+(no event, process kept, malformed elsewhere) is sound against `Op` nodes denoting `g`. -/
+theorem sound_ext1 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
+    {syms : List Nat} {i : Nat} {dst a : ssa.ValId} {op : ExtPrim} {g : FullVal → Option FullVal}
+    (hev : ∀ va, op.eval runtime s.currentModule s.process [va] =
+      match g va with | some w => .values [w] s.process [] | none => .malformed)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry a) with | some va => g va | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.ext (.primitive op [operand entry a] [slot entry dst] none)) := by
+  unfold InstrSound
+  dsimp only
+  rw [dsym]
+  cases hx : s.frame.regs (slot entry a) with
+  | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx]
+  | some va =>
+    have e := hev va
+    cases hg : g va with
+    | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, e, hg]
+    | some w =>
+      simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, e, hg, bindResults]
+      rfl
+
+/-- Unfold a private definition of `Spec/FullPrim.lean` in the goal. -/
+local elab "unfold_full_prim " helper:ident : tactic => do
+  let declaration := Lean.mkPrivateNameCore `BeamcProofs.Spec.FullPrim
+    (Lean.Name.append `BeamcProofs.Spec helper.getId.eraseMacroScopes)
+  Lean.Elab.Tactic.unfoldTarget declaration
+
+theorem test_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (t : TypeTest) (boxed : Bool) (va : FullVal) :
+    (ExtPrim.test (.typeTest t) boxed).eval runtime caller process [va] =
+      match (t.check [va]).map (FullVal.ofBool boxed) with
+      | some w => .values [w] process []
+      | none => .malformed := by
+  simp only [ExtPrim.eval, Prim.eval]
+  unfold_full_prim evalIndependent
+  cases h : t.check [va] with
+  | none => simp [h]
+  | some b => cases b <;> cases boxed <;> simp [h, FullVal.ofBool]
+
 /-- The rows `instrSym` (the mirror) leaves unsupported, against `instrExt`. -/
 theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
