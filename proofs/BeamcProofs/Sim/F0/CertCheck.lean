@@ -17,6 +17,8 @@ over naturals, so the Bridge reads each `u64` comparison as the natural one.
 import BeamcProofs.Sim.F0.HopRows
 import BeamcProofs.Sim.F0.AbiWitness
 import BeamcProofs.Sim.F0.TailDirectRow
+import BeamcProofs.Sim.F0.Heap
+import BeamcProofs.Sim.F0.ColdCollect
 
 open Aeneas Aeneas.Std
 
@@ -1392,6 +1394,156 @@ structure ProgFits (atoms : List String) (prog : Prog) (thunkOf : Nat → Option
   atoms : ∀ i s, atoms[i]? = some s → prog.atomName i = s
   mfaThunk : thunkOf applyMfaPackedId = some .applyMfaPacked
   unpack : ∀ m f n p, packedMfa m f n = some p → unpack (BitVec.ofNat 64 p) = some (m, f, n)
+
+/-! ## `heap_row` -/
+
+theorem MovesLocs.or {arch : Arch} {abi : Abi} {prog : Prog} {g : Nat} {fc : FuncCert} {pc pc' : Nat}
+    {moves : List mach.MachOp} {P Q : Nat → Prop} (hP : MovesLocs arch abi prog g fc pc pc' moves P)
+    (hQ : MovesLocs arch abi prog g fc pc pc' moves Q) :
+    MovesLocs arch abi prog g fc pc pc' moves (fun r => P r ∨ Q r) := by
+  intro id l' hl'
+  obtain ⟨l, h1, h2, h3, h4⟩ := hP id l' hl'
+  obtain ⟨-, -, h2', -, -⟩ := hQ id l' hl'
+  exact ⟨l, h1, fun r hr hpq => hpq.elim (h2 r hr) (h2' r hr), h3, h4⟩
+
+theorem rtAlign_gcAlloc (fits : Fits fx prog g) :
+    fx.arch.callAlign (.rt .GcAlloc) = fx.rtAlign ∧ (fx.rtAlign = 8 ∨ fx.rtAlign = 16) := by
+  rcases fits.real with h | h <;> simp [Fx.rtAlign, h, Arch.x86, Arch.a64]
+
+theorem heapColdOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (fits : Fits fx prog g) {i k mend s0 s1 kc p : Nat}
+    (h : heapCold fx i k mend s0 s1 kc p = true) :
+    ColdOk fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) .GcAlloc g
+      (toFuncCert fx.f modAtom base entry fx.rows) (base + i) (seg fx.ops k mend)
+      (fun r => r = s0 ∨ r = s1) kc p := by
+  simp only [heapCold, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hlab, hm1⟩, hcall⟩, hm2⟩, hjmp⟩, hrej⟩, hnext⟩, hcc⟩, hroots⟩, hra⟩, h⟩ := h
+  generalize hc1e : movesEnd fx.ops (kc + 1) = c1e at *
+  generalize hc2e : movesEnd fx.ops (c1e + 1) = c2e at *
+  have h1 : kc + 1 ≤ c1e := hc1e ▸ le_movesEnd _ _
+  have h2 : c1e + 1 ≤ c2e := hc2e ▸ le_movesEnd _ _
+  obtain ⟨hl1, mok1⟩ := movesOk_of fits.frame fits.save hm1
+  obtain ⟨hl2, mok2⟩ := movesOk_of fits.frame fits.save hm2
+  have len1 := seg_length h1 hl1
+  have len2 := seg_length h2 hl2
+  obtain ⟨sym, hsym⟩ := isGcAllocAt_spec hcall
+  obtain ⟨gl, hgl, hglp⟩ := jmpToAt_spec fits.labels hjmp
+  obtain ⟨back, hback⟩ := isLabelAt_spec hrej
+  obtain ⟨al, al8⟩ := rtAlign_gcAlloc fits
+  split at h
+  · rename_i rs r2 hrs hr2
+    simp only [List.all_eq_true] at h
+    have e1 : kc + 1 + (seg fx.ops (kc + 1) c1e).length = c1e := by rw [len1]; omega
+    have e2 : kc + 1 + (seg fx.ops (kc + 1) c1e).length + 1 + (seg fx.ops (c1e + 1) c2e).length = c2e := by
+      rw [len1, len2]; omega
+    refine ⟨⟨fx.ops, seg fx.ops (kc + 1) c1e, seg fx.ops (c1e + 1) c2e, sym, gl, back, rs, fits.hops,
+      isLabelAt_spec hlab, seg_laid, mok1, by rw [e1]; exact hsym, by rw [e1]; exact fits.roots _ _ hrs,
+      by rw [e1]; exact callCert_of fits al al8 hcc, ?_, mok2, by rw [e2]; exact hgl, hglp, hback, ?_,
+      ?_⟩, rootsInFrame_of fits hroots, raFrame_of fits hra⟩
+    · intro j hj
+      rw [e1]
+      exact seg_laid j hj
+    · have hp := lt_of_getElem?_some hback
+      have hs := fits.small
+      rw [show base + i + 1 = base + (i + 1) by omega, ← hnext]
+      exact opAt_cert (by rw [hnext]; unfold NONE at hs ⊢; omega)
+    · intro id l' hl'
+      rw [show base + i + 1 = base + (i + 1) by omega, loc_cert] at hl'
+      simp only [Fx.loc] at hl'
+      rw [hr2] at hl'
+      obtain ⟨e, he, hid, hloc⟩ := findLoc_mem hl'
+      have hid' : e.id = id := UScalar.eq_of_val_eq hid
+      subst hid' hloc
+      have hc := h e he
+      simp only [heapColdLoc, Bool.and_eq_true] at hc
+      obtain ⟨⟨⟨⟨⟨hs1, hsafe⟩, hs2⟩, hs3⟩, hav⟩, hc⟩ := hc
+      split at hc
+      · rename_i l hl
+        simp only [decide_eq_true_eq] at hc
+        refine ⟨l, fx.msrc (c1e + 1) c2e (Src.ofVLoc e.loc), by rw [loc_cert]; exact hl,
+          srcOk_of fits.frame fits.save hs1, rfl, callSafe_of hsafe, srcOk_of fits.frame fits.save hs2,
+          srcOk_of fits.frame fits.save hs3, fun r hr hrs => ?_, hc⟩
+        simp only [Fx.msrc] at hav hr
+        rw [hr] at hav
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hav
+        rcases hrs with rfl | rfl
+        · exact hav.1 rfl
+        · exact hav.2 rfl
+      · cases hc
+  · simp at h
+
+theorem loff_heapLimit {loff : Std.I32} (h : loff.val = 8) :
+    (loff.bv.signExtend 64).toNat = abiReal.ctxOff .heapLimit := by
+  have : loff = 8#i32 := IScalar.eq_of_val_eq (by rw [h]; rfl)
+  subst this
+  decide
+
+theorem heapRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)} {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    (fits : Fits fx prog g) {i : Nat} (hk : fx.opAtR i ≠ NONE) (h : heapRow fx i = true) :
+    ∃ moves, HeapRowOk fx.arch abiReal prog g (toFuncCert fx.f modAtom base entry fx.rows) (base + i)
+        fx.ops moves (fx.opAtR i) ∧
+      (∀ (s0 s1 heap ctx : Std.U8) (off loff : Std.I32) (cold : Std.U32) (kc : Nat),
+        fx.ops[fx.opAtR i + moves.length]? = some (.Lea s0 heap off) →
+        fx.ops[fx.opAtR i + moves.length + 1]? = some (.Load s1 ctx loff) →
+        fx.ops[fx.opAtR i + moves.length + 3]? = some (.Jcc .Ugt cold) → LabelAt fx.ops cold kc →
+        ColdOk fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) .GcAlloc g
+          (toFuncCert fx.f modAtom base entry fx.rows) (base + i) moves
+          (fun r => r = s0.val ∨ r = s1.val) kc (fx.opAtR i + moves.length + 4)) ∧
+      ((toFuncCert fx.f modAtom base entry fx.rows).opAt (base + i + 1) =
+          (toFuncCert fx.f modAtom base entry fx.rows).opAt (base + i) → fx.rank (i + 1) < fx.rank i) := by
+  simp only [heapRow, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hrank, h⟩ := h
+  have rankOk : (toFuncCert fx.f modAtom base entry fx.rows).opAt (base + i + 1) =
+      (toFuncCert fx.f modAtom base entry fx.rows).opAt (base + i) → fx.rank (i + 1) < fx.rank i := by
+    rw [show base + i + 1 = base + (i + 1) by omega, opAt_cert', opAt_cert']
+    intro he; exact hrank (opt_inj he)
+  have start := opAt_cert (fx := fx) (modAtom := modAtom) (base := base) (entry := entry) hk
+  generalize hkdef : fx.opAtR i = k at h hk start
+  generalize hmend : movesEnd fx.ops k = mend at h
+  have hkm : k ≤ mend := hmend ▸ le_movesEnd _ _
+  split at h
+  · rename_i s0 heap off s1 ctx loff a b l hL hD hC hJ
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hg0, hg1⟩, hp0⟩, hp1⟩, hne⟩, hheap⟩, hctx⟩, hloff⟩, ha⟩, hb⟩, hkc⟩,
+      hback⟩, hnext⟩, hmo⟩, hml0⟩, hml1⟩, hcold⟩ := h
+    subst ha hb
+    obtain ⟨hl, mok⟩ := movesOk_of fits.frame fits.save hmo
+    have len := seg_length hkm hl
+    have hkl : k + (seg fx.ops k mend).length = mend := by rw [len]; omega
+    obtain ⟨back, hbk⟩ := isLabelAt_spec hback
+    obtain ⟨l'', hv, hlab⟩ := fits.labels.sound l.val _ rfl hkc
+    have : l'' = l := UScalar.eq_of_val_eq hv
+    subst this
+    have gprOf : ∀ r : Std.U8, r.val = fx.arch.heapReg ∨ r.val = fx.arch.ctxReg → IsGpr r := by
+      intro r hr
+      unfold IsGpr
+      rcases fits.real with e | e <;> rw [e] at hr <;> simp [Arch.x86, Arch.a64] at hr <;> omega
+    refine ⟨seg fx.ops k mend, ⟨fits.hops, start, seg_laid, mok, ⟨s0, s1, heap, ctx, off, loff, l'',
+      back, labelPos fx.labels l''.val, hg0, hg1, gprOf heap (.inl hheap), gprOf ctx (.inr hctx),
+      not_pinned hp0, not_pinned hp1, fun e => hne (UScalar.eq_of_val_eq e), hheap, hctx,
+      loff_heapLimit hloff, by rw [hkl]; exact hL, by rw [hkl]; exact hD, by rw [hkl]; exact hC,
+      by rw [hkl]; exact hJ, hlab, by rw [hkl]; exact hbk, ?_, ?_⟩⟩, ?_, rankOk⟩
+    · have hp := lt_of_getElem?_some hbk
+      have hs := fits.small
+      rw [hkl, show base + i + 1 = base + (i + 1) by omega, ← hnext]
+      exact opAt_cert (by rw [hnext]; unfold NONE at hs ⊢; omega)
+    · exact MovesLocs.or (MovesLocs.mono (movesLocs_of fits hml0) (fun r hr => by rw [hr]))
+        (MovesLocs.mono (movesLocs_of fits hml1) (fun r hr => by rw [hr]))
+    · intro s0' s1' heap' ctx' off' loff' cold' kc' hL' hD' hJ' hLab'
+      rw [hkl] at hL' hD' hJ' ⊢
+      have e1 := hL.symm.trans hL'
+      have e2 := hD.symm.trans hD'
+      have e3 := hJ.symm.trans hJ'
+      simp only [Option.some.injEq, mach.MachOp.Lea.injEq, mach.MachOp.Load.injEq,
+        mach.MachOp.Jcc.injEq, true_and] at e1 e2 e3
+      obtain ⟨rfl, -, -⟩ := e1
+      obtain ⟨rfl, -, -⟩ := e2
+      subst e3
+      rw [← fits.labels.complete l'' kc' hLab']
+      exact heapColdOk_of fits hcold
+  · cases h
 
 /-- The linear checker's MFA unpacking (`matcher::packed_mfa` read back): module, function and
 arity in the low three 16-bit fields. -/
