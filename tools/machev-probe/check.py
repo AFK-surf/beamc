@@ -7,7 +7,7 @@ rows.json: exported from Lean (`tools/machev-probe/RowExport.lean`: `abiTable Ar
 events.jsonl: from probe.py (pre / post snapshots around each call).
 
 Clauses checked (x86-64): see README.md (C1 resume, C2 ctx register, C3 CSRs / StackMap
-PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated on immediate roots).
+PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated on immediate roots, C9 the result is a FullRepr).
 Every failure names the clause and shows the pre / post words.
 """
 import json, sys, struct, collections
@@ -68,6 +68,31 @@ def main():
                 return model, real, False
             pc = struct.unpack_from("<Q", stk, off)[0] - base - code; sp = off + 8
         return model, real, False
+    # C9: which term shapes FullRepr covers, from its constructors as Lean has them (RowExport.lean
+    # `fullRepr` / `refinesVal`: constructor names). A `legacy` leaf is a `RefinesVal` constructor
+    # other than cons / tuple; cons cells and tuples are FullRepr's own constructors when it has
+    # them (then a cell's words represent any value, binaries included), otherwise only through
+    # `legacy`, whose cells hold RefinesVal values only (no binary inside); `binary` covers heap
+    # and refc binaries, `subBinary` sub-binaries over them. Any other kind (maps, funs, other
+    # headers or immediates) no constructor covers.
+    fr = rows.get("fullRepr")
+    def fr_allows(kind, nested, kinds):
+        frc, rvc = set(fr["fullRepr"]), set(fr["refinesVal"])
+        legacy_leaf = kind in rvc - {"cons", "tuple"} and "legacy" in frc
+        if kind in ("heapbin", "refcbin"):
+            ok = "binary" in frc
+        elif kind == "subbin":
+            ok = "subBinary" in frc
+        elif kind in ("cons", "tuple"):
+            ok = kind in frc or (kind in rvc and "legacy" in frc)
+        else:
+            return legacy_leaf
+        if not ok:
+            return False
+        if kind in ("heapbin", "refcbin", "subbin") and nested:
+            # a binary inside a cell: only when cells are FullRepr's own constructors
+            return "cons" in frc and "tuple" in frc
+        return True
     stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
     for e in evs:
         row = R[e["callee"]]
@@ -164,6 +189,40 @@ def main():
                 w0, w1 = cw(ca, f), cw(cb, f)
                 if (w0 & 3) == 3 and w0 != (tnv or -1) and w1 != w0:
                     fail("C8 Relocated(immediate root)", "%s %#x -> %#x (liveX %d)" % (f, w0, w1, lx))
+        # C9 the result is a FullRepr (RowSem bifDirect / applyMfa, MachEv.lean): bifDirect returned
+        # -> rax, raised (rax = theNonValue) -> excReason; applyMfa builtin returned (rax = xret) ->
+        # x0, raised (rax = 0) -> excReason, export (rax = a function's entry) -> no result.
+        dec = e["post"].get("decoded")
+        if dec is not None and fr is not None:
+            if row["sem"] == "bifDirect":
+                which = "excReason" if b[ret] == tnv else "rax"
+            elif row["sem"] == "applyMfa":
+                # identified positively: rax = the xret stub (`beamc_xret`) -> x0; rax = a compiled
+                # function's entry (`beam.*` / `beamx.*`, no offset) -> export, no result; anything else is
+                # counted unclassified (undecided), never read as x0
+                rs = e["post"].get("rax_sym", "").split(" in section")[0]
+                which = ("excReason" if b[ret] == 0 else "x0" if rs == "beamc_xret" else
+                         "export" if rs.startswith(("beam.", "beamx.")) and " + " not in rs else "unclassified")
+            else:
+                which = None
+            if which == "export":
+                which = None
+            elif which == "unclassified":
+                stats[(e["callee"], "c9-checked")] += 1
+                stats[(e["callee"], "c9-undecided")] += 1
+                which = None
+            if which is not None:
+                stats[(e["callee"], "c9-checked")] += 1
+                d = dec[which]
+                if d["truncated"]:
+                    stats[(e["callee"], "c9-undecided")] += 1
+                else:
+                    bad = [k for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])]
+                    if bad:
+                        fail("C9 result FullRepr", "%s %#x: %s not representable (FullRepr ctors %s)" %
+                             (which, b[ret] if which == "rax" else cw(cb, which),
+                              ", ".join("%s%s" % (k[0], " (inside a cell)" if k[1] else "") for k in bad),
+                              ",".join(fr["fullRepr"])))
         # C7
         if row["sem"] == "grow":
             if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
@@ -172,7 +231,9 @@ def main():
     for c in sorted(set(k[0] for k in stats)):
         n = stats[(c, "events")]
         bad = sum(len(v) for k, v in fails.items() if k[0] == c and "v2" not in k[1])
-        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")]))
+        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d  c9-results %d (undecided %d)" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")], stats[(c, "c9-checked")], stats[(c, "c9-undecided")]))
+    if fr is None:
+        print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     for (c, cl), lst in sorted(fails.items()):
         print("\n## %s / %s: %d" % (c, cl, len(lst)))
         for eid, site, msg in lst[:maxp]:

@@ -31,19 +31,28 @@ definitions.
 | C6 | `RowSem.raise` |
 | C7 | `RowSem.grow`: `stack_limit` does not rise (the lowering by the frame and the guard bound are not checked yet) |
 | C8 | `Relocated` on immediate roots: an immediate represents the same value in every view, so a collecting row leaves an immediate root unchanged (`machRoots`' `ctx` part with the exported `liveX` and written-field rule) |
+| C9 | the result is a `FullRepr` (`RowSem.bifDirect` / `.applyMfa`): `bifDirect` returned → `rax`, raised (`rax` = `theNonValue`) → `excReason`; `applyMfa` builtin returned (`rax` = `xret`) → `x0`, raised (`rax` = 0) → `excReason`, export (`rax` a function's entry) → none. The probe decodes the term from the live heap at the return (node kinds: immediates, cons, tuple, float, bignum, heap / refc / sub binary, map, fun, …); which kinds `FullRepr` covers, and whether a cell may hold a binary, comes from `FullRepr`'s and `RefinesVal`'s constructors as Lean has them (`rows.json` `fullRepr`, `RowExport.lean`), not from a list written here (the kind names are the constructor names; a renamed constructor turns every such result red, never green). An `applyMfa` return whose `rax` is neither 0, `beamc_xret` nor a function's entry is counted undecided |
 
 Not checked yet: the `restart` resume, the heap / mailbox / dictionary parts of `Relocated`,
-`FullRepr` of results, AArch64. An immediate-tagged word that names no atom (an out-of-range atom
+`FullRepr` of the values a collection relocates (C9 checks the results only), AArch64. C9 checks
+the kinds of a result's nodes, not the bytes of its binaries or that a term is acyclic; a result
+larger than `PROBE_DECODE_LIMIT` nodes (20,000) is counted as undecided, not passed. An immediate-tagged word that names no atom (an out-of-range atom
 index) represents no value, so C8 would report it although the model does not constrain it; none
 has been seen.
 
-`run.sh` builds `sfrows.erl` (a corpus that reaches all five rows) and runs the probe and the
+`run.sh` builds `sfrows.erl` (a corpus that reaches all five rows, and for C9 results with a binary inside a cell: `module_info/0`, `erlang:get_module_info/1`) and runs the probe and the
 checker. CI runs it in report mode (`.github/workflows/machev-probe.yml`): failing clauses become a warning annotation and the job stays green; `MACHEV_PROBE_STRICT=1` makes them fail it (for when it becomes a gate).
 
 Found so far: on main `5dfc4b21`, C8 fails on `applyMfaPacked` (the builtin branch's result in x0,
 RELOCATED-WRITTEN-ROOTS P0#2) and on the raised branch of the collecting BIF rows (`excReason`,
 P0#3); with the fix's rows (`machRootsMinusWrites`, `liveX = 0`) every clause holds on hello and
 on `sfrows`.
+
+C9 on main `65718c54` (`FullRepr` = `legacy`, `binary`, `subBinary`): fails twice on
+`applyMfaPacked`, `module_info/0` and `erlang:apply(erlang, get_module_info, [M])`: the result list
+holds `{md5, <<...>>}`, a heap binary inside a cell, which no `FullRepr` derivation covers
+(FULLREPR-NESTED-BIN). With `FullRepr`'s own `cons` / `tuple` constructors (#1583, on main from
+`044ba22a`; `rows.json` carries them) the same events pass.
 
 ## x-entry check (`xrun.sh`)
 

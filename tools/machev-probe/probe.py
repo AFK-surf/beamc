@@ -15,6 +15,8 @@ SYMS = {
 }
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
 CTX_BYTES = 0x68 + 8 * 16
+_ROWS = json.load(open(os.environ.get("PROBE_ROWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json"))))
+CTXOFF = _ROWS["abi"]["ctxOff"]
 STACK_BYTES = int(os.environ.get("PROBE_STACK", "512"))
 MASK = (1 << 64) - 1
 inf = None
@@ -45,6 +47,72 @@ def where(pc):
         symcache[pc] = s
     return symcache[pc]
 
+
+# C9: the term a result word stands for, decoded from the live heap at the return (gdb memory
+# reads), as the kinds of its nodes: each node one (kind, under_a_cell) pair. Kinds follow the
+# tagged-term layout of beamc_core::abi / proofs Spec/Value.lean (TAG_PRIMARY_* in the low 2
+# bits; immediates small 0xF/4, atom 0x0B/6, nil 0x1B, pid 0x03/6, port 0x07/6; headers makeHeader(subtag,
+# arity) = arity << 6 | subtag). check.py decides FullRepr on them with the constructor lists
+# RowExport.lean exports; kinds no constructor covers (map, fun, other headers, other
+# immediates) are their own names.
+DEC_LIMIT = int(os.environ.get("PROBE_DECODE_LIMIT", "20000"))
+HDR = {0x00: "tuple", 0x04: "resourcebin", 0x08: "bignum", 0x0C: "bignum", 0x10: "ref", 0x14: "fun",
+       0x18: "float", 0x1C: "export", 0x20: "refcbin", 0x24: "heapbin", 0x28: "subbin", 0x2C: "map",
+       0x30: "nativerecord", 0x34: "extpid", 0x38: "extport", 0x3C: "extref"}  # abi.rs HDR_*
+
+def rd64(a):
+    b = rd(a, 8)
+    return None if b is None else struct.unpack("<Q", b)[0]
+
+def decode(w):
+    """Kinds of the nodes of the term `w` stands for: {"kinds": [[kind, nested], ...] (deduplicated),
+    "truncated": more than DEC_LIMIT nodes or an unreadable word}."""
+    kinds, work, n, trunc = set(), [(w, False)], 0, False
+    while work:
+        w, nested = work.pop()
+        n += 1
+        if n > DEC_LIMIT:
+            trunc = True; break
+        t = w & 3
+        if t == 3:
+            k = ("small" if w & 0xF == 0xF else "nil" if w == 0x1B else
+                 "atom" if w & 0x3F == 0x0B else "pid" if w & 0x3F == 0x03 else
+                 "port" if w & 0x3F == 0x07 else "immediate?")
+            kinds.add((k, nested)); continue
+        if t == 0:
+            kinds.add(("header-word", nested)); continue
+        p = w - t
+        if t == 1:
+            hd, tl = rd64(p), rd64(p + 8)
+            if hd is None or tl is None:
+                trunc = True; continue
+            kinds.add(("cons", nested)); work += [(hd, True), (tl, True)]; continue
+        hw = rd64(p)
+        if hw is None:
+            trunc = True; continue
+        k = HDR.get(hw & 0x3F, "header?%#x" % (hw & 0x3F))
+        if k == "tuple":
+            kinds.add(("tuple", nested))
+            for i in range(hw >> 6):
+                e = rd64(p + 8 + 8 * i)
+                if e is None:
+                    trunc = True; break
+                work.append((e, True))
+        elif k == "subbin":
+            offw, orig = rd64(p + 16), rd64(p + 24)
+            rh = rd64(orig - 2) if orig is not None and orig & 3 == 2 else None
+            if offw is None or rh is None:
+                trunc = True; continue
+            root = HDR.get(rh & 0x3F)
+            # a match context (MATCH_CTX_FLAG, bit 62 of the offset word) or a non-binary root is
+            # not a sub-binary FullRepr's subBinary covers
+            kinds.add(("subbin" if root in ("heapbin", "refcbin") and not offw >> 62 & 1 else "subbin?", nested))
+        else:
+            kinds.add((k, nested))
+    return {"kinds": sorted([list(x) for x in kinds]), "truncated": trunc}
+
+RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
+
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
         super().__init__("*%d" % addr, internal=True)
@@ -61,6 +129,15 @@ class Ret(gdb.Breakpoint):
         for i, (eid, sym, r15, rsp, pre) in enumerate(lst):
             if r15 == s["regs"]["r15"] and rsp == s["regs"]["rsp"]:
                 del lst[i]
+                if sym in RESULT_ROWS and s["ctx"]:
+                    # the words RowSem reads the result from (check.py picks which one applies)
+                    ctx = bytes.fromhex(s["ctx"])
+                    cand = {"rax": s["regs"]["rax"]}
+                    for f in ("x0", "excReason"):
+                        o = CTXOFF[f]
+                        cand[f] = struct.unpack_from("<Q", ctx, o)[0]
+                    s["decoded"] = {k: decode(v) for k, v in cand.items()}
+                    s["rax_sym"] = where(s["regs"]["rax"])
                 OUT.write(json.dumps({"id": eid, "callee": sym, "ra": self.addr, "site": where(self.addr), "pre": pre, "post": s}) + "\n")
                 break
         return False
