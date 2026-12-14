@@ -1,0 +1,359 @@
+/-
+# The cold fragment of a runtime check: a collecting runtime call (`cold_yield`, `cold_gc`)
+
+Table entries `cold_yield` (`reds_check`'s cold path, `CallRt Yield`) and `cold_gc` (`heap_check`'s,
+`CallRt GcAlloc`): `Label; Moves; CallRt sym sp; Moves; Jmp back`. Both rows are collecting OSBODY
+rows (`osBodyRow true true [] (fun _ => 0) sem`) whose `sem` leaves the world and emits a fixed
+trace; the argument of `RedsCold.lean`'s `reds_cold` does not depend on which one, so it is made
+once here (`cold_collect`), over the row (`hrow`), its trace (`hsem`), the registers the inline
+check wrote (`avoid`) and the source's step (whatever row it is, it goes to `pc + 1` and keeps
+the rest).
+-/
+import BeamcProofs.Sim.F0.RedsCold
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim.F0
+
+open beamc_core BeamcProofs.Spec FullMachine FullSsa
+open BeamcCore.Opt
+open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open MachEv MachRel
+
+variable {W : Type}
+
+/-- Where a cold path starts: at the cold label, after the row's moves and its inline check, with
+the moves' words for every source but the registers the check wrote (`avoid`). -/
+structure ColdStart (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W)
+    (moves : List mach.MachOp) (avoid : Nat → Prop) (mc : MState) : Prop where
+  pinned : ∀ r ∈ pinned arch, mc.regs r = s.m.regs r
+  view : heapView arch prog { s with m := mc } = heapView arch prog s
+  untouched : ∀ a, Untouched arch abi prog s a → mc.mem.read64 a = s.m.mem.read64 a
+  env : mc.env = s.m.env
+  words : ∀ l, SrcOk arch abi prog s.func l → (∀ r, l = .reg r → ¬ avoid r) →
+    movesSrc arch moves l ≠ .none → srcWord arch mc l = srcWord arch s.m (movesSrc arch moves l)
+
+/-- **The certificate of a cold fragment** calling `sym` for the row at `pc` whose moves are
+`moves`, whose check wrote `avoid`, whose cold label is at `kc` and whose rejoin label is at `p`
+(`RedsColdOk` with `Yield` and `reds`). -/
+structure ColdOk (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (sym : mach.RtSym)
+    (g : Nat) (fc : FuncCert) (pc : Nat) (moves : List mach.MachOp) (avoid : Nat → Prop)
+    (kc p : Nat) : Prop where
+  ops : ∃ (ops cm1 cm2 : List mach.MachOp) (spt gl back : Std.U32) (rs : List FLoc),
+    prog.funcs[g]? = some ops ∧
+    (∃ l, ops[kc]? = some (.Label l)) ∧
+    (∀ i (h : i < cm1.length), ops[kc + 1 + i]? = some cm1[i]) ∧
+    (∀ op ∈ cm1, MoveOk arch abi prog g op) ∧
+    ops[kc + 1 + cm1.length]? = some (.CallRt sym spt) ∧
+    prog.stackRoots g (kc + 1 + cm1.length + 1) = some rs ∧
+    CallCert arch prog tbl g (kc + 1 + cm1.length) (.rt sym) ∧
+    (∀ i (h : i < cm2.length), ops[kc + 1 + cm1.length + 1 + i]? = some cm2[i]) ∧
+    (∀ op ∈ cm2, MoveOk arch abi prog g op) ∧
+    ops[kc + 1 + cm1.length + 1 + cm2.length]? = some (.Jmp gl) ∧ LabelAt ops gl p ∧
+    ops[p]? = some (.Label back) ∧ fc.opAt (pc + 1) = some (p + 1) ∧
+    ∀ id l', fc.loc (pc + 1) id = some l' → ∃ l c, fc.loc pc id = some l ∧
+      SrcOk arch abi prog g (Src.ofVLoc l') ∧ movesSrc arch cm2 (Src.ofVLoc l') = c ∧
+      CallSafe arch fc.fn rs id c ∧ SrcOk arch abi prog g c ∧
+      SrcOk arch abi prog g (movesSrc arch cm1 c) ∧
+      (∀ r, movesSrc arch cm1 c = .reg r → ¬ avoid r) ∧
+      movesSrc arch moves (movesSrc arch cm1 c) = Src.ofVLoc l
+  roots : RootsInFrame arch prog g
+  raFrame : ∀ r, arch.raReg = some r → prog.frameSize g ≠ 0
+
+variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 64}
+  {s : MachEv.State W} {t : FullMachine.State W} {fc : FuncCert}
+
+/-- **A cold fragment calling a collecting OSBODY row.** From the cold label (`ColdStart`), the run
+reaches the call with `CallSiteOk`; for every step the row allows, the call emits `trS` and the run
+continues to the rejoin label, after which `MachRel` holds with the source's step `t ⟶ t'` (which
+goes to `pc + 1` keeping the rest). -/
+theorem cold_collect (runtime : Runtime W)
+    {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
+    {sym : mach.RtSym} {sem : RowSem} {trS : Trace}
+    (hrow : (abiTable (W := W) arch thunkOf unpack exportOf).row (.rt sym) =
+      osBodyRow true true [] (fun _ => 0) sem)
+    (hsem : ∀ s0 tr w s1, RowSem.holds arch abi prog runtime sem s0 tr w s1 → tr = trS ∧ w = s0.proc.world)
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
+    (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
+    {t' : FullMachine.State W}
+    (hpoint : t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 })
+    (hregs : t'.frame.regs = t.frame.regs) (hhand : t'.frame.handlers = t.frame.handlers)
+    (hcaught : t'.frame.caught = t.frame.caught) (hstack : t'.stack = t.stack)
+    (hworld : t'.process.world = t.process.world) (hmail : t'.process.mailbox = t.process.mailbox)
+    {moves : List mach.MachOp} {avoid : Nat → Prop} {kc p : Nat} {mc : MState}
+    (cold : ColdStart arch abi prog s moves avoid mc) (hkc : mc.pc = kc)
+    (ok : ColdOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) sym s.func fc
+      t.frame.point.pc moves avoid kc p) :
+    let tbl := abiTable (W := W) arch thunkOf unpack exportOf
+    ∃ sc, Run arch abi prog tbl runtime { s with m := mc } [] sc ∧
+        tbl.calleeAt prog sc.func sc.m.pc = some (.rt sym) ∧
+        CallSiteOk arch abi prog (tbl.row (.rt sym)) (.rt sym) sc ∧
+        ChainHereF arch prog tbl sc ∧
+        ∀ trY sy, RowSat arch abi prog runtime tbl.signals (tbl.row (.rt sym)) sc trY sy →
+          trY = trS ∧ ∃ sf, Run arch abi prog tbl runtime sy [] sf ∧
+            MachRel arch abi prog cert bootSp sf t' := by
+  intro tbl
+  obtain ⟨ops, cm1, cm2, spt, gl, back, rs, hops, ⟨lc, hlc⟩, laid1, ok1, hcall, hrs, hcc, laid2, ok2,
+    hjmp, hgl, hback, hnext, locs⟩ := ok.ops
+  obtain ⟨fc0, hfc0, -, -, henv, vals, typed⟩ := rel.here
+  have efc : fc0 = fc := Option.some.inj (hfc0.symm.trans hfc)
+  subst fc0
+  have spP : arch.spReg ∈ pinned arch := by simp [pinned]
+  have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
+  have heapP : arch.heapReg ∈ pinned arch := by simp [pinned]
+  have envS := machRel_moveEnv rel
+  -- The cold label and the moves before the call.
+  have eLab : MachEvStep arch abi prog tbl runtime { s with m := mc } [] { s with m := mc.adv } :=
+    .localOp rel.running hops (.label (by rw [hkc]; exact hlc)) (.of_mem rfl)
+  have deLab : Det arch abi prog tbl runtime { s with m := mc } [] { s with m := mc.adv } :=
+    step_local' (s := { s with m := mc }) pok rel.running hops (.label (by rw [hkc]; exact hlc)) (wkAt_ops (s := { s with m := mc }) hops (by rw [hkc]; exact hlc) (by simp [Quiet]))
+  have envL : MoveEnv arch abi prog ({ s with m := mc.adv } : MachEv.State W)
+      (ctxWord abi s .heapLimit).toNat :=
+    envS.with (cold.pinned _ spP) (cold.pinned _ ctxP) (cold.pinned _ heapP)
+  obtain ⟨m1, run1, pc1, env1, keep1, view1, untouched1, words1⟩ :=
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm1
+      ({ s with m := mc.adv } : MachEv.State W) rel.running hops
+      (by intro i h; show ops[mc.pc + 1 + i]? = _; rw [hkc]; exact laid1 i h) ok1 envL
+  have pin1 : ∀ r ∈ pinned arch, m1.regs r = s.m.regs r := fun r hr => by
+    rw [keep1 r hr]; exact cold.pinned r hr
+  have untL : ∀ a, Untouched arch abi prog s a →
+      Untouched arch abi prog ({ s with m := mc.adv } : MachEv.State W) a := by
+    intro a ⟨f1, f2, f3⟩
+    refine ⟨f1, ?_, f3⟩
+    show a.toNat + 8 ≤ (mc.regs arch.spReg).toNat ∨
+      (mc.regs arch.spReg).toNat + (prog.frameSize s.func - saveBytes arch prog s.func) ≤ a.toNat
+    rw [cold.pinned _ spP]; exact f2
+  have unt1 : ∀ a, Untouched arch abi prog s a → m1.mem.read64 a = s.m.mem.read64 a :=
+    fun a ua => by rw [untouched1 a (untL a ua)]; exact cold.untouched a ua
+  let sc : MachEv.State W := { s with m := m1 }
+  have pcC : m1.pc = kc + 1 + cm1.length := by rw [pc1]; show mc.pc + 1 + _ = _; rw [hkc]
+  have callAt : prog.opAt s.func m1.pc = some (.CallRt sym spt) :=
+    opAt_of hops (by rw [pcC]; exact hcall)
+  have callee : tbl.calleeAt prog sc.func sc.m.pc = some (.rt sym) := by
+    show (abiTable (W := W) arch thunkOf unpack exportOf).calleeAt prog s.func m1.pc = _
+    simp [AbiTable.calleeAt, callAt]
+  have siteOk : CallSiteOk arch abi prog (tbl.row (.rt sym)) (.rt sym) sc :=
+    machRel_callSiteOk rel parity (pin1 _ spP) (pin1 _ ctxP) (by rw [pcC]; exact hcc)
+      (by intro fr h; rw [top] at h; cases h) (by have := archOk.raPush_le; omega)
+  refine ⟨sc, by simpa only [List.nil_append] using (Run.single eLab deLab).trans run1, callee, siteOk,
+    chainHereF_of_rel rel top pin1 unt1, ?_⟩
+  intro trY sy sat
+  rw [hrow] at sat
+  obtain ⟨cr, w₁, holds, hw⟩ :=
+    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+      (osBodyRow true true [] (fun _ => 0) sem) sc trY sy from sat)
+  obtain ⟨htrY, hw₁⟩ := hsem _ _ _ _ holds
+  refine ⟨htrY, ?_⟩
+  -- The values at the call.
+  have envC : MoveEnv arch abi prog sc (ctxWord abi s .heapLimit).toNat :=
+    envS.with (pin1 _ spP) (pin1 _ ctxP) (pin1 _ heapP)
+  have viewC : heapView arch prog sc = heapView arch prog s :=
+    view1.trans ((heapView_eq (arch := arch) (prog := prog) (s := ({ s with m := mc } : MachEv.State W))
+      (s' := ({ s with m := mc.adv } : MachEv.State W)) rfl rfl rfl).trans cold.view)
+  have hrsC : prog.stackRoots sc.func (sc.m.pc + 1) = some rs := by
+    show prog.stackRoots s.func (m1.pc + 1) = _; rw [pcC]; exact hrs
+  -- After the call.
+  have funcY : sy.func = s.func := cr.func
+  have spY : sy.m.regs arch.spReg = s.m.regs arch.spReg := by rw [cr.sp]; exact pin1 _ spP
+  have sepC : Separated arch abi sc := sep_after abiOk rel pin1 unt1
+  have sepY : Separated arch abi sy := cr.sep sepC
+  have envY : MoveEnv arch abi prog sy (ctxWord abi sy .heapLimit).toNat :=
+    { ctx := by rw [cr.ctxReg, cr.ctxAddr]; exact envC.ctx
+      lo := by rw [spY, cr.stackLo]; exact envS.lo
+      room := by rw [spY, cr.stackTop, funcY]; exact envS.room
+      heap := sepY.1
+      stackYoung := sepY.2.1
+      ctxw := sepY.2.2
+      ent := by rw [cr.entered, funcY]; exact rel.entered }
+  obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
+    moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok cm2 sy cr.running
+      (by rw [funcY]; exact hops)
+      (by intro i h; rw [cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact laid2 i h)
+      (by rw [funcY]; exact ok2) envY
+  -- `Jmp back` and the rejoin label.
+  let m3 := (m2.goto p).adv
+  have eJ : MachEvStep arch abi prog tbl runtime { sy with m := m2 } [] { sy with m := m2.goto p } :=
+    .localOp cr.running (by rw [funcY]; exact hops)
+      (.jmp (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp)
+        hgl) (.of_mem rfl)
+  have deJ : Det arch abi prog tbl runtime { sy with m := m2 } [] { sy with m := m2.goto p } :=
+    step_local' (s := { sy with m := m2 }) pok cr.running (by rw [funcY]; exact hops)
+      (.jmp (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp)
+        hgl) (wkAt_ops (s := { sy with m := m2 }) (by rw [funcY]; exact hops) (by show ops[m2.pc]? = _; rw [pc2, cr.pc, show sc.m.pc = m1.pc from rfl, pcC]; exact hjmp) (by simp [Quiet]))
+  have eB : MachEvStep arch abi prog tbl runtime { sy with m := m2.goto p } [] { sy with m := m3 } :=
+    .localOp cr.running (by rw [funcY]; exact hops) (.label hback) (.of_mem rfl)
+  have deB : Det arch abi prog tbl runtime { sy with m := m2.goto p } [] { sy with m := m3 } :=
+    step_local' (s := { sy with m := m2.goto p }) pok cr.running (by rw [funcY]; exact hops) (.label hback) (wkAt_ops (s := { sy with m := m2.goto p }) (by rw [funcY]; exact hops) hback (by simp [Quiet]))
+  have eta : ({ sy with m := m3 } : MachEv.State W) = { s with m := m3, proc := sy.proc } :=
+    state_eta funcY (by rw [cr.frames]) (by rw [cr.running]; exact rel.running.symm) cr.stackTop
+      cr.stackLo cr.entered
+  have untY : ∀ a, Untouched arch abi prog s a → Untouched arch abi prog sy a := by
+    intro a ⟨f1, f2, f3⟩
+    refine ⟨f1, ?_, ?_⟩
+    · rw [spY, funcY]; exact f2
+    · intro i hi; simp only [ctxA, cr.ctxAddr]; exact f3 i hi
+  -- Stack words above the slot area survive the call.
+  have stackWord : ∀ a, Untouched arch abi prog s a → (s.m.regs arch.spReg).toNat ≤ a.toNat →
+      a.toNat + 8 ≤ s.stackTop.toNat → a.toNat % 8 = 0 → m3.mem.read64 a = s.m.mem.read64 a := by
+    intro a ua lo hi al
+    show m2.mem.read64 a = _
+    rw [untouched2 a (untY a ua)]
+    have inS : InStack arch sc a.toNat := ⟨by show (m1.regs _).toNat ≤ _; rw [pin1 _ spP]; exact lo, hi⟩
+    rcases cr.stack a.toNat inS al with h | h
+    · rw [bv_ofNat_toNat] at h; rw [h]; exact unt1 a ua
+    · rw [bv_ofNat_toNat] at h
+      exfalso
+      obtain ⟨-, frame, -⟩ := ua
+      refine not_root envC ok.roots top ?_ hi (machRoots_sub h)
+      show (m1.regs arch.spReg).toNat + _ ≤ _
+      rw [pin1 _ spP]
+      rcases frame with h' | h'
+      · omega
+      · exact h'
+  have notXsl : ∀ i, CtxField.stackLimit ≠ .xReg i := fun _ h => by cases h
+  have limitY : ctxWord abi sy .stackLimit = ctxWord abi s .stackLimit := by
+    rw [cr.ctxKept _ (by simp [List.not_mem_nil]) notXsl (by simp) (by simp) (by simp) (by simp)
+      (by simp) (by simp) (by simp)]
+    exact unt1 _ (untouched_ctx abiOk envS notXsl)
+  have viewF : heapView arch prog ({ s with m := m3, proc := sy.proc } : MachEv.State W) =
+      heapView arch prog sy :=
+    (heapView_eq (arch := arch) (prog := prog) (s := { sy with m := m2 })
+      (s' := { s with m := m3, proc := sy.proc }) rfl rfl rfl).trans view2
+  obtain ⟨ra, hra, raAbove, raBelow, raAl⟩ :=
+    raLoc_slot (bootSp := bootSp) archOk fits rel top ok.raFrame
+  have runF : Run arch abi prog tbl runtime sy [] { sy with m := m3 } := by
+    simpa only [List.nil_append] using run2.trans ((Run.single eJ deJ).trans (Run.single eB deB))
+  refine ⟨{ sy with m := m3 }, runF, ?_⟩
+  rw [eta]
+  apply machRel_rebuild rel top hfc
+    (by show m2.regs _ = _; rw [keep2 _ spP]; exact spY)
+    (by show m2.regs _ = _; rw [keep2 _ ctxP, cr.ctxReg]; exact pin1 _ ctxP) cr.ctxAddr
+    (fun a h => by
+      rw [hra] at h; cases h
+      have ua : Untouched arch abi prog s ra := by
+        have := envS.ctxw
+        exact untouched_of_stack envS raAbove raBelow
+      exact stackWord ra ua (by omega) raBelow raAl)
+    (fun r h => by rw [hra] at h; cases h)
+    (by
+      show m2.mem.read64 (ctxA abi sy .stackLimit) = _
+      rw [untouched2 _ (untouched_ctx abiOk envY notXsl)]
+      exact limitY)
+    (by
+      have := sep_kept abiOk envY sepY keep2 untouched2
+      rw [← eta]
+      exact this)
+    (by show m2.env = _; rw [env2, cr.env, funcY]; exact henv.symm)
+    (by rw [hpoint]) hstack hhand hcaught
+    (by rw [hworld, ← rel.world, hw, hw₁])
+    ?_ (by rw [cr.pending]; exact rel.noExit)
+    (by rw [hpoint]; show fc.opAt (t.frame.point.pc + 1) = some ((m2.goto p).pc + 1)
+        exact hnext)
+    ?_ (by rw [hregs]; exact typed)
+  · -- The mailbox.
+    rw [viewF, hmail]
+    have mail0 := rel.mailbox
+    rw [show heapView arch prog s = heapView arch prog sc from viewC.symm] at mail0
+    obtain ⟨len, keep⟩ := cr.relocated.2.1
+    have lenEq : sy.proc.mailbox.length = sc.proc.mailbox.length := by
+      have := cr.mailDrop
+      have : sy.proc.mailbox.length ≤ sc.proc.mailbox.length := by
+        rw [← List.drop_eq_nil_iff]; exact this
+      omega
+    apply List.forall₂_iff_get.mpr
+    refine ⟨by rw [lenEq]; exact (List.forall₂_iff_get.mp mail0).1, fun i h1 h2 => ?_⟩
+    have h1' : i < sc.proc.mailbox.length := by rw [← lenEq]; exact h1
+    have repr := (List.forall₂_iff_get.mp mail0).2 i h1' h2
+    obtain ⟨w', hw', repr'⟩ := keep i _ _ (List.getElem?_eq_getElem h1') repr
+    rw [List.getElem?_eq_getElem h1] at hw'
+    cases hw'
+    exact repr'
+  · -- The values at the next row.
+    rw [hregs, hpoint]
+    intro id x l' read hl'
+    obtain ⟨l, c, hl, okL', hc, safe, okC, okC1, notAvoid, hsrc⟩ := locs id l' hl'
+    obtain ⟨ty, hty, lane⟩ := vals id x l read hl
+    -- The word at `c` before the call is the word at `l` at the boundary.
+    have c1None : movesSrc arch cm1 c ≠ .none := by
+      intro h; rw [h, movesSrc_none] at hsrc; exact ofVLoc_ne_none l hsrc.symm
+    have cNone : c ≠ .none := by
+      intro h; rw [h, movesSrc_none] at c1None; exact c1None rfl
+    have wordC : srcWord arch m1 c = vlocWord arch s l := by
+      rw [words1 c okC c1None, show srcWord arch mc.adv (movesSrc arch cm1 c) =
+          srcWord arch mc (movesSrc arch cm1 c) by cases movesSrc arch cm1 c <;> rfl,
+        cold.words _ okC1 notAvoid (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc, srcWord_ofVLoc]
+    -- The word at `l'` at the end is the word at `c` after the call.
+    have wordF : vlocWord arch ({ s with m := m3, proc := sy.proc } : MachEv.State W) l' =
+        srcWord arch sy.m c := by
+      rw [← srcWord_ofVLoc]
+      show srcWord arch ((m2.goto p).adv) _ = _
+      rw [show srcWord arch ((m2.goto p).adv) (Src.ofVLoc l') = srcWord arch m2 (Src.ofVLoc l') by
+          cases Src.ofVLoc l' <;> rfl,
+        words2 _ (by rw [funcY]; exact okL') (by rw [hc]; exact cNone), hc]
+    rw [viewF, wordF]
+    have viewS : heapView arch prog s = heapView arch prog sc := viewC.symm
+    rw [viewS] at lane
+    have lane' : LaneRepr (heapView arch prog sc) ty (srcWord arch m1 c) x := by
+      rw [wordC]; exact lane
+    have spCY : sy.m.regs arch.spReg = sc.m.regs arch.spReg := cr.sp
+    have tyFun : ∀ t1 t2, SsaSym.TyIs fc.fn id t1 → SsaSym.TyIs fc.fn id t2 → t1 = t2 :=
+      fun t1 t2 h1 h2 => Option.some.inj ((show _ = _ from h1).symm.trans (show _ = _ from h2))
+    refine ⟨ty, hty, ?_⟩
+    cases c with
+    | none => exact absurd rfl cNone
+    | ctxw o => exact absurd safe (by simp [CallSafe])
+    | imm w =>
+      cases ty with
+      | Term => exact safe hty _ _ _ lane'
+      | _ => exact lane'
+    | reg r =>
+      obtain ⟨rCsr, rootT, rootN⟩ := safe
+      by_cases isT : SsaSym.TyIs fc.fn id .Term
+      · obtain rfl := tyFun _ _ hty isT
+        have inRoots : Loc.reg r ∈ machRoots arch abi prog sc (sc.m.pc + 1) 0 (osBodyWrites []) :=
+          (reg_root_iff (s := sc) top hrsC r).mpr (rootT isT)
+        exact cr.relocated.1 _ inRoots x lane'
+      · have notRoot : Loc.reg r ∉ machRoots arch abi prog sc (sc.m.pc + 1) 0 (osBodyWrites []) :=
+          fun h => rootN isT ((reg_root_iff (s := sc) top hrsC r).mp h)
+        show LaneRepr _ ty (sy.m.regs r) x
+        rw [cr.csrs r rCsr notRoot]
+        cases ty with
+        | Term => exact absurd hty isT
+        | _ => exact lane'
+    | slot o =>
+      obtain ⟨oAl, rootT, rootN⟩ := safe
+      have slotIn : SlotIn arch prog sc.func o := okC
+      by_cases isT : SsaSym.TyIs fc.fn id .Term
+      · obtain rfl := tyFun _ _ hty isT
+        have inRoots : Loc.slot (sc.m.regs arch.spReg + o) ∈
+            machRoots arch abi prog sc (sc.m.pc + 1) 0 (osBodyWrites []) :=
+          (slot_root_iff (s := sc) envC top ok.roots hrsC slotIn).mpr (rootT isT)
+        have := cr.relocated.1 _ inRoots x lane'
+        show FullRepr _ (sy.m.mem.read64 (sy.m.regs arch.spReg + o)) x
+        rw [spCY]; exact this
+      · have notRoot : Loc.slot (sc.m.regs arch.spReg + o) ∉
+            machRoots arch abi prog sc (sc.m.pc + 1) 0 (osBodyWrites []) :=
+          fun h => rootN isT ((slot_root_iff (s := sc) envC top ok.roots hrsC slotIn).mp h)
+        have room := envC.room
+        have lo := envC.lo
+        have topLt := sc.stackTop.isLt
+        unfold SlotIn at slotIn
+        have aNat : (sc.m.regs arch.spReg + o).toNat = (sc.m.regs arch.spReg).toNat + o.toNat :=
+          toNat_add_small _ _ (by omega)
+        have spAl : (sc.m.regs arch.spReg).toNat % 8 = 0 := by
+          have := siteOk.2.2.1
+          rcases (show CallCert arch prog tbl s.func m1.pc (.rt sym) by rw [pcC]; exact hcc).align with h | h <;> rw [h] at this <;> omega
+        have inS : InStack arch sc (sc.m.regs arch.spReg + o).toNat := ⟨by omega, by omega⟩
+        rcases cr.stack _ inS (by omega) with h | h
+        · rw [bv_ofNat_toNat] at h
+          show LaneRepr _ ty (sy.m.mem.read64 (sy.m.regs arch.spReg + o)) x
+          rw [spCY, h]
+          cases ty with
+          | Term => exact absurd hty isT
+          | _ => exact lane'
+        · rw [bv_ofNat_toNat] at h; exact absurd h notRoot
+
+end BeamcProofs.Sim.F0
