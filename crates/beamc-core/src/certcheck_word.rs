@@ -44,8 +44,6 @@ pub const W_TUPLE_GET: u16 = 3;
 pub const W_CONS_GET: u16 = 4;
 pub const W_I64_CMP: u16 = 6;
 pub const W_CONST: u16 = 7;
-/// Immediate tag bits decide a type test (prototype `R_TAG_BITS`).
-pub const W_TAG_BITS: u16 = 9;
 /// `=:=` / `=/=` against an immediate word is word equality (prototype `R_EXACT_EQ`).
 pub const W_EXACT_EQ_IMM: u16 = 11;
 /// Term `<` of two smalls is the signed word order (prototype `R_TERM_ORDER`).
@@ -54,12 +52,13 @@ pub const W_BOX_SMALL: u16 = 16;
 pub const W_UNBOX: u16 = 18;
 /// Not in the prototype's table: `ADD/SUB_I64` words are the machine sum (L1 `add` rows).
 pub const W_I64_ARITH: u16 = 23;
-/// A boxed type test (`is_tuple` / `is_map` / `is_float`) is the primary tag `0b10` and the
-/// header word's subtag (`[w - 2] & HDR_SUBTAG_MASK`).
-pub const W_HDR_SUBTAG: u16 = 25;
 /// Tuple arity tests (`TestArity`, `IsTaggedTuple`, and `is_tuple` decided by an exact
 /// header): the header word `[w - 2]` equals `make_header(HDR_TUPLE, n)`.
 pub const W_HDR_ARITY: u16 = 26;
+/// A type test from its representation table (`certcheck_mach::type_shape`): immediate tag
+/// tests and the boxed header subtags of the type. (Replaces the earlier `W_TAG_BITS` (9) and
+/// `W_HDR_SUBTAG` (25), which are retired: a decision naming them is refused.)
+pub const W_TYPE_SET: u16 = 27;
 
 /// Bound on the nodes one expansion visits.
 const MAX_EXPAND: usize = 4096;

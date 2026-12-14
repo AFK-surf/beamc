@@ -1306,7 +1306,7 @@ pub use path_check::{barrier_key, bif_first, check_mach, check_mach_listed, inst
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_HDR_SUBTAG, W_I64_CMP, W_TAG_BITS, W_TERM_ORDER};
+    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_ORDER, W_TYPE_SET};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -2320,23 +2320,6 @@ mod path_check {
         }
     }
 
-    /// Immediate representation of type test `code` (`ssa_sym::ssa::type_test_code`, `term.rs`
-    /// layout): `(mask, imm, has boxed forms)`.
-    fn tag_rule(code: u16) -> Option<(u64, u64, bool)> {
-        use crate::abi::{TAG_ATOM, TAG_IMMED2_MASK, TAG_PID, TAG_PORT, TAG_PRIMARY_LIST, TAG_PRIMARY_MASK, TAG_SMALL, TAG_SMALL_MASK, TERM_NIL};
-        match code {
-            0 => Some((TAG_SMALL_MASK, TAG_SMALL, true)),
-            2 => Some((TAG_SMALL_MASK, TAG_SMALL, true)),
-            3 => Some((TAG_IMMED2_MASK, TAG_ATOM, false)),
-            4 => Some((TAG_IMMED2_MASK, TAG_PID, true)),
-            6 => Some((TAG_IMMED2_MASK, TAG_PORT, true)),
-            7 => Some((u64::MAX, TERM_NIL, false)),
-            11 => Some((TAG_PRIMARY_MASK, TAG_PRIMARY_LIST, false)),
-            15 => Some((!(1u64 << crate::abi::IMMED2_SHIFT), TAG_ATOM, false)),
-            _ => None,
-        }
-    }
-
     fn negate(c: u8) -> u8 {
         let pairs = [
             (Cond::Eq, Cond::Ne),
@@ -2513,6 +2496,132 @@ mod path_check {
         }
     }
 
+    /// A row of `type_shape`: the immediate tests and the boxed subtags.
+    type TypeShape = (&'static [(u64, u64)], &'static [u64]);
+
+    /// **The type representation table** (`W_TYPE_SET`), one row per `type_test_code`: the
+    /// immediate tag tests `(mask, imm)` (`w & mask == imm`; `mask = u64::MAX`: `w == imm`) any of
+    /// which makes the value of the type, and the header subtags `S` of its boxed forms (`w`
+    /// boxed and `[w - 2] & HDR_SUBTAG_MASK ∈ S`). A value is of the type iff one immediate test
+    /// holds or it is boxed with a subtag in `S`. Shared with the Lean side (`typeShape`).
+    /// `Binary` / `Bitstring` (the match-context flag and bit size) are not in the table.
+    fn type_shape(code: u16) -> Option<TypeShape> {
+        use crate::abi::*;
+        const BOOLEAN_TEST: (u64, u64) = (!(1u64 << IMMED2_SHIFT), encode_atom(ATOM_FALSE));
+        // `false` and `true` differ in bit `IMMED2_SHIFT` only (atom ids 0 and 1).
+        const _: () = assert!(encode_atom(ATOM_TRUE) == encode_atom(ATOM_FALSE) | (1u64 << IMMED2_SHIFT));
+        match code {
+            0 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG])),
+            1 => Some((&[], &[HDR_FLOAT])),
+            2 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG, HDR_FLOAT])),
+            3 => Some((&[(TAG_IMMED2_MASK, TAG_ATOM)], &[])),
+            4 => Some((&[(TAG_IMMED2_MASK, TAG_PID)], &[HDR_EXT_PID])),
+            5 => Some((&[], &[HDR_REF, HDR_EXT_REF, HDR_RESOURCE_BIN])),
+            6 => Some((&[(TAG_IMMED2_MASK, TAG_PORT)], &[HDR_EXT_PORT])),
+            7 => Some((&[(u64::MAX, TERM_NIL)], &[])),
+            10 => Some((&[(u64::MAX, TERM_NIL), (TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
+            11 => Some((&[(TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
+            12 => Some((&[], &[HDR_TUPLE])),
+            13 => Some((&[], &[HDR_MAP])),
+            14 => Some((&[], &[HDR_FUN, HDR_EXPORT])),
+            // `false` / `true` (atom ids 0 and 1: their words differ only in bit `IMMED2_SHIFT`).
+            15 => Some((&[BOOLEAN_TEST], &[])),
+            16 => Some((&[], &[HDR_NATIVE_RECORD])),
+            _ => None,
+        }
+    }
+
+    /// Some literal of `l` says `p != q` (`SetCC(Ne, p, q)` true or `SetCC(Eq, p, q)` false,
+    /// either operand order).
+    fn says_ne(ar: &Arena, l: &Lits, p: u32, q: u32) -> bool {
+        let mut found = false;
+        let mut i = 0;
+        while i < l.v.len() && !found {
+            let (n, pol) = l.v[i];
+            if let Node::SetCC(c, a, b) = ar.get(n) {
+                let ne = (c == cond_code(Cond::Ne) && pol) || (c == cond_code(Cond::Eq) && !pol);
+                found = ne && ((a == p && b == q) || (a == q && b == p));
+            }
+            i += 1;
+        }
+        found
+    }
+
+    /// `W_TYPE_SET`: type test `code` on word `w` from the literals `l` (the path's premises and
+    /// the decision's own literal) and the type's row of `type_shape`. True: one immediate test
+    /// holds, or `w` is boxed and its header subtag is one of `S`. False: every immediate test
+    /// fails, and (`S` empty, or `w` is not boxed, or its header subtag is none of `S`).
+    fn type_set_rule(ar: &mut Arena, l: &Lits, code: u16, w: u32, holds: bool) -> bool {
+        use crate::abi::{TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        let (imms, subs) = match type_shape(code) {
+            Some(x) => x,
+            None => return false,
+        };
+        // Header subtag operands `And([w - 2], HDR_SUBTAG_MASK)` the literals compare.
+        let mut hdrs: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < l.v.len() {
+            if let Some(p) = header_subtag_of(ar, l.v[i].0, w) {
+                if !hdrs.contains(&p) {
+                    hdrs.push(p);
+                }
+            }
+            i += 1;
+        }
+        let k3 = ar.imm(TAG_PRIMARY_MASK);
+        let tag = ar.alu(crate::mach::AluOp::And, w, k3);
+        let boxed = ar.imm(TAG_PRIMARY_BOXED);
+        let mut imm_true = false;
+        let mut imm_all_false = true;
+        let mut j = 0;
+        while j < imms.len() {
+            let (mask, imm) = imms[j];
+            let lhs = if mask == u64::MAX {
+                w
+            } else {
+                let k = ar.imm(mask);
+                ar.alu(crate::mach::AluOp::And, w, k)
+            };
+            let iv = ar.imm(imm);
+            if says_eq(ar, l, lhs, iv) {
+                imm_true = true;
+            }
+            if !says_ne(ar, l, lhs, iv) {
+                imm_all_false = false;
+            }
+            j += 1;
+        }
+        // Some header operand equal to one of `S` / different from all of `S`.
+        let mut sub_true = false;
+        let mut sub_all_false = false;
+        let mut h = 0;
+        while h < hdrs.len() {
+            let mut all_ne = true;
+            let mut t = 0;
+            while t < subs.len() {
+                let sv = ar.imm(subs[t]);
+                if says_eq(ar, l, hdrs[h], sv) {
+                    sub_true = true;
+                }
+                if !says_ne(ar, l, hdrs[h], sv) {
+                    all_ne = false;
+                }
+                t += 1;
+            }
+            if all_ne {
+                sub_all_false = true;
+            }
+            h += 1;
+        }
+        let is_boxed = says_eq(ar, l, tag, boxed);
+        let not_boxed = says_ne(ar, l, tag, boxed);
+        if holds {
+            imm_true || (is_boxed && sub_true)
+        } else {
+            imm_all_false && (subs.is_empty() || not_boxed || (is_boxed && sub_all_false))
+        }
+    }
+
     /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
     fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, work: &mut u64) -> bool {
         let (op, a, b) = match ar.get(cond) {
@@ -2561,51 +2670,16 @@ mod path_check {
             no_ovf(ar, pre, wa, b15, is_sub)
         } else if rule == W_HDR_ARITY {
             hdr_arity_rule(ar, pre, op, wa, b, holds, lit, pol)
-        } else if rule == W_HDR_SUBTAG && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
-            // `is_tuple` / `is_map` / `is_float` (one header subtag each): true iff the word is
-            // boxed (primary tag `0b10`) and its header `[w - 2]` has the subtag. True: the tag
-            // from a premise literal, the subtag from the decision's literal. False: the
-            // literal says not boxed, or (boxed by a premise) another subtag.
-            let sub = match op - OP_TYPE_TEST {
-                12 => crate::abi::HDR_TUPLE,
-                13 => crate::abi::HDR_MAP,
-                1 => crate::abi::HDR_FLOAT,
-                _ => return false,
-            };
-            let k3 = ar.imm(crate::abi::TAG_PRIMARY_MASK);
-            let tag = ar.alu(crate::mach::AluOp::And, wa, k3);
-            let boxed = ar.imm(crate::abi::TAG_PRIMARY_BOXED);
-            let subw = ar.imm(sub);
-            let hdr = header_subtag_of(ar, lit, wa);
-            let boxed_pre = says_eq(ar, pre, tag, boxed);
-            if holds {
-                match hdr {
-                    Some(p) => boxed_pre && lit_says(ar, lit, pol, cond_code(Cond::Eq), p, subw, true),
-                    None => false,
-                }
-            } else {
-                lit_says(ar, lit, pol, cond_code(Cond::Eq), tag, boxed, false)
-                    || match hdr {
-                        Some(p) => boxed_pre && lit_says(ar, lit, pol, cond_code(Cond::Eq), p, subw, false),
-                        None => false,
-                    }
+        } else if rule == W_TYPE_SET && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
+            // The premises and the decision's own literal.
+            let mut all = Lits::new();
+            let mut i = 0;
+            while i < pre.v.len() {
+                all.push(pre.v[i].0, pre.v[i].1);
+                i += 1;
             }
-        } else if rule == W_TAG_BITS && op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 {
-            // Immediate tag test: `x & mask == imm`. True when the tag matches; false only for
-            // types with no boxed representation (no header subtags).
-            match tag_rule(op - OP_TYPE_TEST) {
-                Some((mask, imm, boxed_too)) => {
-                    let lhs = if mask == u64::MAX {
-                        wa
-                    } else {
-                        let k = ar.imm(mask);
-                        ar.alu(crate::mach::AluOp::And, wa, k)
-                    };
-                    let iv = ar.imm(imm);
-                    (holds || !boxed_too) && lit_says(ar, lit, pol, cond_code(Cond::Eq), lhs, iv, holds)
-                }
-                None => false,
-            }
+            all.push(lit, pol);
+            type_set_rule(ar, &all, op - OP_TYPE_TEST, wa, holds)
         } else if rule == crate::certcheck_word::W_UNBOX && !holds {
             op == (OP_UNBOX_I64 | 0x8000) && is_small(ar, pre, wa)
         } else if rule == crate::certcheck_word::W_I64_ARITH && !holds {
@@ -3465,7 +3539,7 @@ mod path_check {
         }
 
         fn atom_cert() -> Cert {
-            let d = Decision::FromTgtWord { step: 1, rule: W_TAG_BITS, first: 0, count: 0 };
+            let d = Decision::FromTgtWord { step: 1, rule: W_TYPE_SET, first: 0, count: 0 };
             let path = |arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
             let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
             Cert {
@@ -3848,7 +3922,7 @@ mod path_check {
 
         fn boxed_test_cert() -> Cert {
             use crate::certfmt::WordPremise;
-            let d = |step: u32, count: u32| Decision::FromTgtWord { step, rule: W_HDR_SUBTAG, first: 0, count };
+            let d = |step: u32, count: u32| Decision::FromTgtWord { step, rule: W_TYPE_SET, first: 0, count };
             let path = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
             let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
             let with_pre = |d: Decision| {
@@ -3870,7 +3944,7 @@ mod path_check {
         }
 
         #[test]
-        fn header_subtag_decides_boxed_type_tests() {
+        fn type_set_decides_boxed_type_tests() {
             let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
             let mut ar = Arena::new();
@@ -3889,9 +3963,15 @@ mod path_check {
             let seg4 = boxed_test_seg(&mut ar4, crate::abi::HDR_TUPLE);
             let mut c4 = boxed_test_cert();
             c4.paths[0].word_premises = Vec::new();
-            c4.paths[0].decisions = alloc::vec![Decision::FromTgtWord { step: 3, rule: W_HDR_SUBTAG, first: 0, count: 0 }];
+            c4.paths[0].decisions = alloc::vec![Decision::FromTgtWord { step: 3, rule: W_TYPE_SET, first: 0, count: 0 }];
             assert_eq!(check_mach(&mut ar4, &f, &[seg4], &c4, &one), CC_DECIDE);
-            // A type with several subtags (`is_binary`) is not this rule's.
+            // `is_function` (subtags FUN, EXPORT): one subtag compare decides true, but false
+            // needs every subtag of the set ruled out.
+            let fu = atom_test_fn(crate::ssa::TypeTest::Function);
+            let mut ar6 = Arena::new();
+            let seg6 = boxed_test_seg(&mut ar6, crate::abi::HDR_FUN);
+            assert_eq!(check_mach(&mut ar6, &fu, &[seg6], &boxed_test_cert(), &one), CC_DECIDE);
+            // `is_binary` (match context, bit size) is not in the table.
             let h = atom_test_fn(crate::ssa::TypeTest::Binary);
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
@@ -4057,8 +4137,81 @@ mod path_check {
             assert_eq!(check(h3, encode_atom(8), 2), CC_DECIDE);
         }
 
+        /// `is_list`: `cmp r0, NIL; je yes; t = r0 & 3; cmp t, 1; je yes; ud2`.
+        fn list_test_seg(ar: &mut Arena) -> Segment {
+            let r0 = ar.intern(in_reg(0));
+            let nil = ar.imm(crate::abi::TERM_NIL);
+            let c1 = ar.intern(Node::Sub(r0, nil));
+            let k3 = ar.imm(3);
+            let t = ar.intern(Node::And(r0, k3));
+            let one = ar.imm(1);
+            let c2 = ar.intern(Node::Sub(t, one));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            Segment {
+                steps: alloc::vec![
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
+                    st(StepKind::Branch { cond: eq, then_step: 5, else_step: 2 }, Vec::new(), NONE),
+                    st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c2 }], 3),
+                    st(StepKind::Branch { cond: eq, then_step: 4, else_step: 6 }, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                    st(StepKind::End, Vec::new(), NONE),
+                ],
+                ends: alloc::vec![
+                    (4, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (5, SegEnd::Return { vals: alloc::vec![r0] }),
+                    (6, SegEnd::Unreachable),
+                ],
+            }
+        }
+
+        fn list_cert(premises: bool) -> Cert {
+            use crate::certfmt::WordPremise;
+            let d = |step: u32, count: u32| Decision::FromTgtWord { step, rule: W_TYPE_SET, first: 0, count };
+            let path = |g: Vec<u32>, arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: g, f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let with_pre = |d: Decision| {
+                let mut p = px(alloc::vec![d]);
+                if premises {
+                    p.word_premises = alloc::vec![WordPremise::TgtLit { step: 1, polarity: false }];
+                }
+                p
+            };
+            let n = if premises { 1 } else { 0 };
+            Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![path(alloc::vec![0], 0, 1), path(alloc::vec![1, 0], 0, 1), path(alloc::vec![1, 1], 1, 2)],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![px(alloc::vec![d(1, 0)]), with_pre(d(3, n)), with_pre(d(3, n))],
+                cut_rank: alloc::vec![0],
+            }
+        }
+
         #[test]
-        fn tag_bits_decide_immediate_type_tests_only() {
+        fn type_set_decides_lists_by_either_test() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::List);
+            let mut ar = Arena::new();
+            let seg = list_test_seg(&mut ar);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &list_cert(true), &one), VALID);
+            // False needs both tests ruled out: without the `!= NIL` premise it is not decided.
+            let mut ar2 = Arena::new();
+            let seg2 = list_test_seg(&mut ar2);
+            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &list_cert(false), &one), CC_DECIDE);
+            // `is_nonempty_list` is not true on the `== NIL` arm.
+            let g = atom_test_fn(crate::ssa::TypeTest::NonEmptyList);
+            let mut ar3 = Arena::new();
+            let seg3 = list_test_seg(&mut ar3);
+            assert_eq!(check_mach(&mut ar3, &g, &[seg3], &list_cert(true), &one), CC_DECIDE);
+        }
+
+        #[test]
+        fn type_set_decides_immediate_type_tests() {
             let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
             let mut ar = Arena::new();
             let seg = atom_test_seg(&mut ar);
