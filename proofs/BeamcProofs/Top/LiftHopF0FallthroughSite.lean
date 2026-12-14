@@ -147,15 +147,14 @@ theorem verify_succs_copy_ok (ts : alloc.vec.Vec (ssa.BlockId × Usize)) :
       have := (List.getElem?_eq_some_iff.mp found).1
       omega
 
-/-- The verifier's `block_succs` that succeeded on a row ending in a jump bounds its edge count:
-its scan pushed one target per edged instruction, then the copy pushed the jump target. -/
-theorem jump_succs_bound {b : ssa.SsaBlock} {id : U32} {args : alloc.vec.Vec ssa.ValId}
-    {edges : alloc.vec.Vec U32} (term : b.term = .Jump id args)
+/-- The verifier's `block_succs` that succeeded bounds the edge count: its scan pushed one target per
+edged instruction, then the copy pushed every terminator target. -/
+theorem succs_bound {b : ssa.SsaBlock} {ts : alloc.vec.Vec (ssa.BlockId × Usize)} {edges : alloc.vec.Vec U32}
+    (tsRun : ssa.verify.term_succs b.term (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts)
     (run : ssa.verify.block_succs b (alloc.vec.Vec.new U32) = ok edges) :
-    (b.instrs.val.filter hasEdge).length + 1 ≤ Usize.max := by
+    (b.instrs.val.filter hasEdge).length + ts.val.length ≤ Usize.max := by
   unfold ssa.verify.block_succs at run
   obtain ⟨⟨st, out⟩, scan, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  -- the scan
   have scanned : st = b.term ∧ out.val.length = (b.instrs.val.filter hasEdge).length := by
     unfold ssa.verify.block_succs_loop0 at scan
     refine BeamcProofs.Opt.Escape.loop_success _
@@ -208,18 +207,14 @@ theorem jump_succs_bound {b : ssa.SsaBlock} {id : U32} {args : alloc.vec.Vec ssa
         have held' : cur.val.length = ((b.instrs.val.take j.val).filter hasEdge).length := held
         rw [held', this, List.take_length]
   obtain ⟨rfl, outLen⟩ := scanned
-  rw [term] at run
-  obtain ⟨ts, tsRun, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
-  simp only [ssa.verify.term_succs] at tsRun
-  have tsVal : ts.val = [(id, alloc.vec.Vec.len args)] := by
-    simpa [alloc.vec.Vec.new] using BeamcProofs.Ssa.push_ok _ _ _ tsRun
-  -- the copy pushes the one target
-  have copied : out.val.length + 1 ≤ edges.val.length := by
+  obtain ⟨ts', tsRun', run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+  obtain rfl := Result.ok_injective (tsRun'.symm.trans tsRun)
+  have copied : out.val.length + ts'.val.length ≤ edges.val.length := by
     unfold ssa.verify.block_succs_loop1 at run
     refine BeamcProofs.Opt.Escape.loop_success _
       (fun state : alloc.vec.Vec U32 × Usize =>
-        out.val.length + state.2.val ≤ state.1.val.length ∧ state.2.val ≤ 1)
-      (fun result => out.val.length + 1 ≤ result.val.length)
+        out.val.length + state.2.val ≤ state.1.val.length ∧ state.2.val ≤ ts'.val.length)
+      (fun result => out.val.length + ts'.val.length ≤ result.val.length)
       ?_ ?_ _ _ ⟨by simp, by simp⟩ run
     · rintro ⟨cur, j⟩ next ⟨held, le⟩ step
       simp only [ssa.verify.block_succs_loop1.body] at step
@@ -230,10 +225,8 @@ theorem jump_succs_bound {b : ssa.SsaBlock} {id : U32} {args : alloc.vec.Vec ssa
         obtain ⟨j', jRun, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
         have jv := BeamcProofs.Ssa.add1_ok _ _ jRun
-        have ltv : j.val < ts.val.length := lt
-        rw [tsVal] at ltv
-        simp only [List.length_cons, List.length_nil] at ltv
-        refine ⟨?_, by show j'.val ≤ 1; omega⟩
+        have ltv : j.val < ts'.val.length := lt
+        refine ⟨?_, by show j'.val ≤ ts'.val.length; omega⟩
         show out.val.length + j'.val ≤ cur'.val.length
         simp only at held
         rw [BeamcProofs.Ssa.push_ok _ _ _ pushed, jv]
@@ -249,38 +242,76 @@ theorem jump_succs_bound {b : ssa.SsaBlock} {id : U32} {args : alloc.vec.Vec ssa
         cases Result.ok_injective step
       · rename_i notLt
         obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
-        have : ¬ j.val < ts.val.length := notLt
-        rw [tsVal] at this
-        simp only [List.length_singleton] at this
-        simp only at held
+        have : ¬ j.val < ts'.val.length := notLt
+        simp only at held le
         omega
   have bound := edges.property
   omega
+
+/-- A row has every target its terminator names among its verifier successors, when its edges fit. -/
+theorem term_successor {blocks : alloc.vec.Vec ssa.SsaBlock} {i : Nat} {b : ssa.SsaBlock}
+    {ts : alloc.vec.Vec (ssa.BlockId × Usize)} (at_ : blocks.val[i]? = some b)
+    (tsRun : ssa.verify.term_succs b.term (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts)
+    (cap : (b.instrs.val.filter hasEdge).length + ts.val.length ≤ Usize.max)
+    {k : Nat} {p : ssa.BlockId × Usize} (target : ts.val[k]? = some p) :
+    LiftReachability.Successor blocks i p.1.val := by
+  obtain ⟨out', scan, len⟩ := verify_succs_scan_ok b _ (alloc.vec.Vec.new U32) 0#usize (le_refl _)
+    (by simp; omega)
+  simp at len
+  obtain ⟨out2, copy, _, keep⟩ := verify_succs_copy_ok ts _ out' 0#usize (le_refl _) (by simp; omega)
+  have member : p.1 ∈ out2.val := keep k p (Nat.zero_le _) target
+  refine ⟨b, out2, p.1, at_, ?_, member, rfl⟩
+  unfold ssa.verify.block_succs
+  simp only [scan, bind_ok]
+  show (do
+      let ts ← ssa.verify.term_succs b.term (alloc.vec.Vec.new (ssa.BlockId × Usize))
+      ssa.verify.block_succs_loop1 out' 0#usize ts) = ok out2
+  rw [tsRun, bind_ok]
+  exact copy
+
+/-- `term_succs` of a `Branch` lists the then target, then the else target. -/
+theorem branch_succs {cond : ssa.ValId} {yes no : ssa.BlockId} {yesArgs noArgs : alloc.vec.Vec ssa.ValId} :
+    ∃ ts, ssa.verify.term_succs (.Branch cond yes yesArgs no noArgs)
+        (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts ∧
+      ts.val = [(yes, alloc.vec.Vec.len yesArgs), (no, alloc.vec.Vec.len noArgs)] := by
+  simp only [ssa.verify.term_succs]
+  obtain ⟨one, oneRun, oneVal⟩ := push_ok' (alloc.vec.Vec.new (ssa.BlockId × Usize)) (yes, alloc.vec.Vec.len yesArgs)
+    (by simp; scalar_tac)
+  obtain ⟨two, twoRun, twoVal⟩ := push_ok' one (no, alloc.vec.Vec.len noArgs) (by rw [oneVal]; simp; scalar_tac)
+  refine ⟨two, by rw [oneRun, bind_ok]; exact twoRun, ?_⟩
+  rw [twoVal, oneVal]
+  simp [alloc.vec.Vec.new]
+
+
+/-- `term_succs` of a `Jump` lists its target. -/
+theorem jump_succs {id : U32} {args : alloc.vec.Vec ssa.ValId} :
+    ∃ ts, ssa.verify.term_succs (.Jump id args) (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts ∧
+      ts.val = [(id, alloc.vec.Vec.len args)] := by
+  simp only [ssa.verify.term_succs]
+  obtain ⟨ts, tsRun, tsVal⟩ := push_ok' (alloc.vec.Vec.new (ssa.BlockId × Usize)) (id, alloc.vec.Vec.len args)
+    (by simp; scalar_tac)
+  exact ⟨ts, tsRun, by simpa [alloc.vec.Vec.new] using tsVal⟩
+
+/-- The verifier's `block_succs` that succeeded on a row ending in a jump bounds its edge count:
+its scan pushed one target per edged instruction, then the copy pushed the jump target. -/
+theorem jump_succs_bound {b : ssa.SsaBlock} {id : U32} {args : alloc.vec.Vec ssa.ValId}
+    {edges : alloc.vec.Vec U32} (term : b.term = .Jump id args)
+    (run : ssa.verify.block_succs b (alloc.vec.Vec.new U32) = ok edges) :
+    (b.instrs.val.filter hasEdge).length + 1 ≤ Usize.max := by
+  obtain ⟨ts, tsRun, tsVal⟩ := jump_succs (id := id) (args := args)
+  rw [← term] at tsRun
+  have bound := succs_bound tsRun run
+  rw [tsVal] at bound
+  simpa using bound
 
 /-- A row ending in `Jump id _` has `id` among its verifier successors. -/
 theorem jump_successor {blocks : alloc.vec.Vec ssa.SsaBlock} {i : Nat} {b : ssa.SsaBlock}
     {id : U32} {args : alloc.vec.Vec ssa.ValId} (at_ : blocks.val[i]? = some b)
     (term : b.term = .Jump id args) (cap : (b.instrs.val.filter hasEdge).length + 1 ≤ Usize.max) :
     LiftReachability.Successor blocks i id.val := by
-  obtain ⟨out', scan, len⟩ := verify_succs_scan_ok b _ (alloc.vec.Vec.new U32) 0#usize (le_refl _)
-    (by simp; omega)
-  simp at len
-  obtain ⟨ts, tsRun, tsVal0⟩ := push_ok' (alloc.vec.Vec.new (ssa.BlockId × Usize)) (id, alloc.vec.Vec.len args)
-    (by simp; scalar_tac)
-  have tsVal : ts.val = [(id, alloc.vec.Vec.len args)] := by simpa [alloc.vec.Vec.new] using tsVal0
-  obtain ⟨out2, copy, _, keep⟩ := verify_succs_copy_ok ts _ out' 0#usize (le_refl _)
-    (by have one : ts.val.length = 1 := by simp [tsVal]
-        simp only [one]; omega)
-  have member : id ∈ out2.val := keep 0 (id, alloc.vec.Vec.len args) (le_refl _) (by simp [tsVal])
-  refine ⟨b, out2, id, at_, ?_, member, rfl⟩
-  unfold ssa.verify.block_succs
-  simp only [scan, bind_ok]
-  show (do
-      let ts ← ssa.verify.term_succs b.term (alloc.vec.Vec.new (ssa.BlockId × Usize))
-      ssa.verify.block_succs_loop1 out' 0#usize ts) = ok out2
-  rw [term]
-  simp only [ssa.verify.term_succs, tsRun, bind_ok]
-  exact copy
+  obtain ⟨ts, tsRun, tsVal⟩ := jump_succs (id := id) (args := args)
+  rw [← term] at tsRun
+  exact term_successor at_ tsRun (by rw [tsVal]; simpa using cap) (k := 0) (by rw [tsVal]; rfl)
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
 
