@@ -249,14 +249,15 @@ def extEval (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) :
     | 30, .bool x, none => some (FullVal.ofBool true x)
     | _, _, _ => none
 
-/-- Failure of an operation outside the mirror's codes: `UNBOX_I64` and `FLOAT_UNBOX`. -/
-def extFails (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
+/-- Failure of an operation outside the mirror's codes: `UNBOX_I64` and `FLOAT_UNBOX` fail off
+their domain; every other code is total where it has a value. -/
+def extFails (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
   match o, a, b with
   | 18, .int v, none => some (!decide (fixMin ≤ v ∧ v ≤ fixMax))
   | 18, _, none => some true
   | 23, .floatBits _, none => some false
   | 23, _, none => some true
-  | _, _, _ => none
+  | _, _, _ => (extEval names o a b).map fun _ => false
 
 /-- `evalOp` on the mirror's codes, `extEval` on the others. -/
 def evalOpX (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=
@@ -265,17 +266,17 @@ def evalOpX (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) :
   | none => extEval names o a b
 
 /-- `failsOp` on the mirror's codes, `extFails` on the others. -/
-def failsOpX (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
+def failsOpX (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
   match opRow o a b with
   | some _ => failsOp o a b
-  | none => extFails o a b
+  | none => extFails names o a b
 
 theorem evalOpX_of_opRow {names : List String} {o : Nat} {a : FullVal} {b : Option FullVal}
     {r : Prim × List FullVal} (h : opRow o a b = some r) : evalOpX names o a b = evalOp o a b := by
   simp [evalOpX, h]
 
-theorem failsOpX_of_opRow {o : Nat} {a : FullVal} {b : Option FullVal}
-    {r : Prim × List FullVal} (h : opRow o a b = some r) : failsOpX o a b = failsOp o a b := by
+theorem failsOpX_of_opRow {names : List String} {o : Nat} {a : FullVal} {b : Option FullVal}
+    {r : Prim × List FullVal} (h : opRow o a b = some r) : failsOpX names o a b = failsOp o a b := by
   simp [failsOpX, h]
 
 /-- `⟦i⟧`: the value arena node `i` denotes. -/
@@ -314,11 +315,11 @@ def denoteFails (ar : Arena) (E : Env) (i : Nat) : Option Bool :=
       match denote ar E a with
       | none => none
       | some va =>
-        if b = NONE then failsOpX o va none
+        if b = NONE then failsOpX E.names o va none
         else if b < i then
           match denote ar E b with
           | none => none
-          | some vb => failsOpX o va (some vb)
+          | some vb => failsOpX E.names o va (some vb)
         else none
     else none
   | _ => none

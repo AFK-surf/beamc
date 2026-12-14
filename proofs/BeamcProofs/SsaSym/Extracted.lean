@@ -2116,10 +2116,10 @@ def STree.eval (ar : Arena) (E : Env) : STree → Option FullVal
     match a.eval ar E with
     | none => none
     | some va =>
-      if b.isAbsent then evalOp o va none
+      if b.isAbsent then evalOpX E.names o va none
       else match b.eval ar E with
         | none => none
-        | some vb => evalOp o va (some vb)
+        | some vb => evalOpX E.names o va (some vb)
   | .fails .. => none
 
 /-- `denoteFails` of a `fails` tree. -/
@@ -2128,10 +2128,10 @@ def STree.evalFails (ar : Arena) (E : Env) : STree → Option Bool
     match a.eval ar E with
     | none => none
     | some va =>
-      if b.isAbsent then failsOp o va none
+      if b.isAbsent then failsOpX E.names o va none
       else match b.eval ar E with
         | none => none
-        | some vb => failsOp o va (some vb)
+        | some vb => failsOpX E.names o va (some vb)
   | _ => none
 
 /-- `denoteFailExc` of a `fails` tree. -/

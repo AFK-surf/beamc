@@ -76,6 +76,14 @@ theorem failsOp_false_iff_isSome (o : Nat) (a : FullVal) (b : Option FullVal) :
     | failed e => simp
     | malformed => simp
 
+theorem failsOpX_false_iff_isSome (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) :
+    failsOpX names o a b = some false ↔ (evalOpX names o a b).isSome := by
+  unfold failsOpX evalOpX
+  split
+  · exact failsOp_false_iff_isSome o a b
+  · unfold extFails extEval
+    split <;> simp_all <;> (try split) <;> simp_all <;> (try split) <;> simp_all
+
 /-- On the arena: `Fails(o, a, b)` is false exactly when `Op(o, a, b)` has a value. -/
 theorem denoteFails_false_iff {ar : Arena} (E : Env) (wf : ar.WF) {i j o a b : Nat}
     (opNode : ar[i]? = some (.op o a b)) (failsNode : ar[j]? = some (.fails o a b)) :
@@ -93,11 +101,11 @@ theorem denoteFails_false_iff {ar : Arena} (E : Env) (wf : ar.WF) {i j o a b : N
     dsimp only
     by_cases hn : b = NONE
     · rw [if_pos hn, if_pos hn]
-      exact failsOp_false_iff_isSome o va none
+      exact failsOpX_false_iff_isSome E.names o va none
     · rw [if_neg hn, if_neg hn, if_pos (bi.resolve_left hn), if_pos (bj.resolve_left hn)]
       cases denote ar E b with
       | none => simp
-      | some vb => exact failsOp_false_iff_isSome o va (some vb)
+      | some vb => exact failsOpX_false_iff_isSome E.names o va (some vb)
 
 private theorem failed_wrap {op : I64Op} {args : List FullVal} {exc : Exception}
     (h : pureEval (.wrapI64 op) args = .failed exc) : False := by
