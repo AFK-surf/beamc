@@ -21,6 +21,8 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.EvalStable
 open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.Live
+open BeamcCore.CertCheck
+open BeamcProofs.CertCheck.Coh
 
 /-- A read leaf (`InReg` / `InFlags` / `InMem`), as a test. -/
 def isReadLeaf : WNode → Bool
@@ -229,5 +231,127 @@ theorem write64_read64_self (m : BeamcProofs.Sim.Memory) (p : BitVec 64) :
       rw [h i (by simp)]
       exact ih (fun j hj => h j (by simp [hj]))
   exact gen _ step
+
+section
+variable (A : WArena) (E0 : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState)
+  (fv : Nat → BitVec 64) (live' : Nat → Prop)
+
+/-- **The environment after a collection**: `E0` (the new view, epoch and memory) extended by `Ex`
+over the whole arena, with the value layer's meanings (`E0.valNode`) and the new live set. -/
+noncomputable def collectEnv : WEnv :=
+  { Ex A 0 E0 ρ φ fv φ with valNode := E0.valNode, live := live' }
+
+/-- **The valuation after a collection**: the whole arena re-evaluated under `E0`, `fv` giving the
+leaves' words (the relocated words of live value nodes, the clobbers' words, else the old words). -/
+noncomputable def collectVal : Nat → BitVec 64 := ρx A 0 E0 ρ φ fv φ
+
+/-- The flag states after a collection. -/
+noncomputable def collectFlags : Nat → FlagState := φx A 0 E0 ρ φ fv φ
+
+end
+
+theorem pathVal_nil (E : WEnv) (ρ : Nat → BitVec 64) : PathVal [] E ρ := by
+  constructor <;> intros <;> simp_all
+
+theorem flagsVal_nil (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : FlagsVal [] ρ φ := by
+  constructor <;> intros <;> simp_all
+
+/-- **The re-evaluated valuation is coherent** with the collected environment, given that every
+live value node's word (`fv`) represents its value in the new view. -/
+theorem collect_pathVal {A : WArena} {E0 : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    {fv : Nat → BitVec 64} {live' : Nat → Prop}
+    (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E0)
+    (hval : ∀ i w, A[i]? = some w → isValueNode w = true → live' i →
+      ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v) :
+    PathVal A (collectEnv A E0 ρ φ fv live') (collectVal A E0 ρ φ fv) := by
+  have p := extend_pathVal (A := A) (n0 := 0) (E := E0) (ρ := ρ) (φ := φ) (fv := fv) (flv := φ)
+    wf fu opq (List.nil_prefix) rfl (pathVal_nil _ _)
+  refine ⟨?_, p.imm, p.fresh, p.spEntry, p.ctx, p.csr, p.callRet, p.callExc, p.literal,
+    p.xentry, p.xret, p.primDesc, p.add, p.sub, p.band, p.bor, p.bxor, p.mul, p.shift, p.load,
+    p.setCC, p.opaqueOp, p.loadNarrow⟩
+  intro i hl hv
+  cases hw : A[i]? with
+  | none => rw [hw] at hv; simp at hv
+  | some w =>
+    rw [hw] at hv
+    have hv' : isValueNode w = true := by simpa using hv
+    have e : collectVal A E0 ρ φ fv i = fv i := by
+      unfold collectVal
+      rw [ρx_new wf (Nat.zero_le i), hw]
+      cases w <;> simp_all [isValueNode, nodeVal]
+    rw [e]
+    exact hval i w hw hv' hl
+
+theorem collect_flagsVal {A : WArena} {E0 : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    {fv : Nat → BitVec 64} (wf : Arena.WF A) (opq : OpqFree E0) :
+    FlagsVal A (collectVal A E0 ρ φ fv) (collectFlags A E0 ρ φ fv) :=
+  extend_flagsVal (A := A) (n0 := 0) (E := E0) (ρ := ρ) (φ := φ) (fv := fv) (flv := φ)
+    wf opq (List.nil_prefix) rfl (flagsVal_nil _ _)
+
+/-- A value node's word under `nodeVal` is the caller's. -/
+theorem nodeVal_of_value {A : WArena} {n0 : Nat} {E : WEnv} {φ : Nat → FlagState}
+    {fv : Nat → BitVec 64} {flv : Nat → FlagState} {g : Nat → BitVec 64} {i : Nat} {w : WNode}
+    (h : isValueNode w = true) : nodeVal A n0 E φ fv flv g i (some w) = fv i := by
+  cases w <;> first | rfl | (simp [isValueNode] at h)
+
+/-- Writes that put back the words already there leave the memory as it is. -/
+theorem applyWrites_fixed (ρ : Nat → BitVec 64) (M : BeamcProofs.Sim.Memory) :
+    ∀ ws : List (U32 × U8 × U32), (∀ e ∈ ws, M.read64 (ρ e.1.val) = ρ e.2.2.val) →
+      applyWrites ρ M ws = M := by
+  intro ws
+  induction ws with
+  | nil => intro _; rfl
+  | cons e ws ih =>
+    intro h
+    unfold applyWrites
+    simp only [List.foldl_cons]
+    rw [← h e (by simp), write64_read64_self]
+    exact ih (fun e' he' => h e' (by simp [he']))
+
+set_option maxHeartbeats 1000000 in
+open BeamcProofs.CertCheck.Coh in
+/-- **`cohCollect`: a collection keeps a coherent valuation** (rule 5's `Gc` step, P1's possibly
+collecting barriers). The checker's new state `st'` keeps, per register, a GC-stable old node
+(the machine register unchanged) or a node whose word is the caller's `fv` (a root's value node,
+relocated; a clobber's `Fresh`); its flags are unknown; its memory writes are words the machine
+memory holds; the new environment `E0` agrees with the old one on what old nodes read. The new
+valuation re-evaluates the whole arena (`collectVal`). -/
+theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    (pre : ar.nodes.val <+: ar'.nodes.val)
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar'))
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    (E0 : WEnv) (ag : EnvAgree (wArena ar) E E0) (opq : OpqFree E0)
+    (fv : Nat → BitVec 64) (live' : Nat → Prop)
+    (hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → fv i = ρ i)
+    (hval : ∀ i w, (wArena ar')[i]? = some w → isValueNode w = true → live' i →
+      ∃ t v, E0.valNode i = some (t, v) ∧ BeamcProofs.Sim.LaneRepr E0.view t (fv i) v)
+    (regs : ∀ r x, RegHolds st' r x →
+      (Stable (wArena ar) x ∧ R'.reg r = R.reg r ∧ RegHolds st r x) ∨
+      (R'.reg r = fv x ∧ ∃ w, (wArena ar')[x]? = some w ∧
+        (isValueNode w = true ∨ ∃ k, w = .Fresh k)))
+    (flags : st'.flags = ssa_sym.sym.NONE)
+    (memEnv : E0.memAt st'.epoch.val = some R'.mem)
+    (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
+      R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
+        collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
+    (region : BeamcProofs.CertCheck.Region.RegionFactsE
+      (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st') :
+    Coh R' ar' st' (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv)
+      (collectFlags (wArena ar') E0 ρ φ fv) := by
+  refine ⟨collect_pathVal wf fu opq hval, collect_flagsVal wf opq,
+    ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, fun e he => (mem e he).1, region⟩
+  · rcases regs r x hx with ⟨stb, e1, hold⟩ | ⟨e1, w, hw, hk⟩
+    · rw [e1, hc.hm.regs r x hold]
+      exact (stable_eval (wArena_prefix pre) wf hc.pv hc.fv ag hfv (fun _ => rfl) x stb).symm
+    · rw [e1]
+      show fv x = ρx (wArena ar') 0 E0 ρ φ fv φ x
+      rw [ρx_new wf (Nat.zero_le x), hw]
+      rcases hk with hk | ⟨k, rfl⟩
+      · exact (nodeVal_of_value hk).symm
+      · rfl
+  · exact (hne (by rw [flags]; exact none_val)).elim
+  · exact ⟨R'.mem, memEnv,
+      (applyWrites_fixed _ _ _ (fun e he => (mem e he).2)).symm⟩
 
 end BeamcProofs.CertCheck.Collect
