@@ -438,7 +438,7 @@ theorem CertParts.relocation (parts : CertParts input optimized) {g : ssa.SsaFun
   ⟨rfl, rfl, fun _ => rfl, fun _ within => certLayout_block parts.paired pair within,
     certLayout_callee parts.paired parts.nonempty, parts.exportIds,
     by rw [parts.closures]; exact BeamcProofs.Opt.FullPassSound.PcLayout.closure_signatures _ _,
-    parts.literals⟩
+    parts.literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
 
 /-! ## The rows of an unchanged function -/
 

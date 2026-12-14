@@ -41,7 +41,7 @@ def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
   | .MakeFun _ id free => ∃ callee pc fnEntry, link.callee id = some (callee, pc) ∧
-      link.funs callee.mod_atom.val id.val = some fnEntry ∧
+      link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) = some fnEntry ∧
       fnEntry.signature.captures = free.val.length
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ DirectCallOk link f c args.val
   | _ => False

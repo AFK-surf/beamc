@@ -71,7 +71,7 @@ theorem linked_peephole (coordinates : PeepholeCoordinates run)
     exact fun _ _ found named boxed => Dce.checked_closure_count checkedClosures found named boxed
   have relocation : ReferenceLinkRelocation coordinates.layout run.original run.updated original.link updated.link := by
     rw [link, link']
-    refine ⟨edit.header.modAtom, edit.linked_callee entries, edit.linked_export_ids, ?_, edit.linked_literals⟩
+    refine ⟨edit.header.modAtom, edit.linked_callee entries, edit.linked_export_ids, ?_, edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
     rw [closures]
     exact coordinates.layout.closure_signatures _
   exact ⟨⟨original, updated, resolves, resolves', link, link', entryParams, entries, externalEntries,

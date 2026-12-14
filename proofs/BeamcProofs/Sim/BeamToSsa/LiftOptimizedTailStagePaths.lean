@@ -402,12 +402,7 @@ private theorem noClosures (atoms : alloc.vec.Vec String) :
   refine ⟨?_, ?_, ?_⟩
   all_goals
     funext m i
-    rcases i with _ | _ | i
-    · with_unfolding_all change (if (0 : Nat) ≠ 0 ∨ 31 ≠ m then none else none) = _
-      split <;> rfl
-    · with_unfolding_all change (if (1 : Nat) ≠ 1 ∨ 31 ≠ m then none else none) = _
-      split <;> rfl
-    · with_unfolding_all rfl
+    with_unfolding_all rfl
 
 theorem boundaries (atoms : alloc.vec.Vec String) :
     StageBoundary (before atoms) (merged atoms) ∧ StageBoundary (merged atoms) (compacted atoms) := by

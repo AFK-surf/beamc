@@ -103,6 +103,7 @@ structure SameLink (a b : CoreToFullSsa.Link) : Prop where
     | none, none => True
     | some (f, x), some (g, y) => FunctionRows SameOperands f g ∧ x = y
     | _, _ => False
+  funIndex : a.funIndex = b.funIndex
 
 private theorem same_direct_calls {a b : CoreToFullSsa.Link} (links : SameLink a b)
     (caller : Nat) (entry : List ssa.ValId) (id : ssa.FuncId) (args : List ssa.ValId) (mode : CallMode) :
@@ -143,7 +144,7 @@ private theorem same_closure_creation {f g : ssa.SsaFunction} {a b : CoreToFullS
     obtain ⟨rows, rfl⟩ := rel
     have modId := congrArg ssa.SsaFunction.mod_atom rows.1
     change revised.mod_atom = callee.mod_atom at modId
-    simp [CoreToFullSsa.instr, source, target, modId, links.closures]
+    simp [CoreToFullSsa.instr, CoreToFullSsa.Link.closureKey, source, target, modId, links.closures, links.funIndex]
 
 theorem instruction_projection {f g : ssa.SsaFunction} {a b : CoreToFullSsa.Link}
     (rows : FunctionRows SameOperands f g) (links : SameLink a b) (base : Nat)

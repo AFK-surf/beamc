@@ -661,12 +661,12 @@ theorem lowered_instruction_transfer {f : ssa.SsaFunction} {base pc next : Nat}
       obtain ⟨fn, address⟩ := loc
       rw [atCallee] at lowered
       change (do
-        let fnEntry ← link.funs fn.mod_atom.val id.val
+        let fnEntry ← link.funs fn.mod_atom.val (link.closureKey fn.mod_atom.val id.val)
         if fnEntry.signature.captures = free.val.length then
-          some (.prim ⟨.makeFun (.local fn.mod_atom.val id.val fnEntry.signature.arity),
+          some (.prim ⟨.makeFun (.local fn.mod_atom.val (link.closureKey fn.mod_atom.val id.val) fnEntry.signature.arity),
             free.val.map (operand entry), [CoreToFullSsa.slot entry dst], none⟩ : Block)
         else none) = some actual at lowered
-      cases atEntry : link.funs fn.mod_atom.val id.val with
+      cases atEntry : link.funs fn.mod_atom.val (link.closureKey fn.mod_atom.val id.val) with
       | none => rw [atEntry] at lowered; cases lowered
       | some known =>
         rw [atEntry] at lowered
@@ -857,12 +857,12 @@ theorem lowered_instruction_cfg_edges {f : ssa.SsaFunction} {base pc : Nat}
       obtain ⟨fn, address⟩ := loc
       rw [atCallee] at lowered
       change (do
-        let fnEntry ← link.funs fn.mod_atom.val id.val
+        let fnEntry ← link.funs fn.mod_atom.val (link.closureKey fn.mod_atom.val id.val)
         if fnEntry.signature.captures = free.val.length then
-          some (.prim ⟨.makeFun (.local fn.mod_atom.val id.val fnEntry.signature.arity),
+          some (.prim ⟨.makeFun (.local fn.mod_atom.val (link.closureKey fn.mod_atom.val id.val) fnEntry.signature.arity),
             free.val.map (operand entry), [CoreToFullSsa.slot entry dst], none⟩ : Block)
         else none) = some actual at lowered
-      cases atEntry : link.funs fn.mod_atom.val id.val with
+      cases atEntry : link.funs fn.mod_atom.val (link.closureKey fn.mod_atom.val id.val) with
       | none => rw [atEntry] at lowered; cases lowered
       | some known =>
         rw [atEntry] at lowered

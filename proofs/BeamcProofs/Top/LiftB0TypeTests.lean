@@ -26,6 +26,7 @@ open BeamcProofs.Ssa (bind_eq_ok)
 variable {World : Type}
 
 open private unary_guard_dispatch_fields unary_guard_reads guardPrimitive liftUnaryGuard
+  extended_guard_dispatch_fields readGuardArg extendGuard twoGuardArgs
   from BeamcProofs.Sim.BeamToSsa.LiftLiteral
 open private primitiveBlock continuation_none from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open private mapGetMany from BeamcProofs.Spec.FullPrim
@@ -671,5 +672,231 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     grown.types.length_le condNum appended noEdge closedAt contVal moved contAt contEmpty afterRegs afterHstack
     lowers targetRead (LiftB0Test.map_fields_eval runtime ready.currentModule ready.process m keys)
     (LiftB0Test.map_fields_source_step runtime source s fetched (src := .reg r.val) read keyValues)
+
+/-! ### `is_function2` (115) -/
+
+/-- **`is_function2`'s effect lists its fail label.** -/
+theorem function_arity_edges {s : FnLift} {input : LiftInput} {j : Usize} {ins : beam.BeamInstr}
+    (atIndex : input.m.code.val[j.val]? = some ins) (opcode : ins.opcode = 115#u16)
+    {e0 : Eff} (run : FnLift.effect_of s input j = ok (.Ok e0))
+    {a : beam.BeamArg} {label : U32} (failArg : ins.args.val[0]? = some a)
+    (labelOf : ssa.lift.label_of a = ok label) : label ∈ e0.edges.val := by
+  unfold FnLift.effect_of at run
+  rw [LiftRegisters.indexed_of_getElem? _ _ _ atIndex, bind_ok] at run
+  obtain ⟨e, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  rw [opcode] at run
+  reduce_at run
+  obtain ⟨a0, a0At, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨target, targetRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨v, push, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨e1, loopRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := core.result.Result.Ok.inj (Result.ok_injective run)
+  refine LiftB0Arms.pushed_label a0At targetRun push ?_ failArg labelOf
+  unfold FnLift.effect_of_loop36 at loopRun
+  exact LiftB0Arms.loop_edges (fun ⟨_, _⟩ _ h => LiftB0Arms.use_step_edges (by
+    dsimp only at h; unfold FnLift.effect_of_loop36.body at h; exact h)) loopRun
+
+/-- **`is_function2` (115), source side.** `typeTest functionArity [f, n]` advances when `f` is a
+function of arity `n` and jumps to the fail label otherwise. -/
+theorem function_arity_source_step (runtime : Runtime World) (source : LiftGuard.SourceProgram)
+    (s : State World) {fSrc nSrc : FullBeam.Src} {failure : Nat} {f n : FullVal} {passes : Bool}
+    (fetched : source.fetch s.frame.point =
+      some (.reference (.exec (.typeTest .functionArity) [fSrc, nSrc] [] (some failure))))
+    (fRead : fSrc.read s.frame.regs = some f) (nRead : nSrc.read s.frame.regs = some n)
+    (checked : BeamcProofs.Spec.TypeTest.functionArity.check [f, n] = some passes) :
+    LiftGuard.sourceStep runtime source s =
+      if passes then .next [] s.advance else jump runtime s failure := by
+  have step := LiftGuard.source_fetch_reference runtime source s fetched
+  have nilPrepend : ∀ x : TracedStep (State World), x.prepend [] = x := fun x => by cases x <;> rfl
+  rw [step]
+  cases passes <;>
+    simp [FullBeam.exec, fRead, nRead, Prim.eval, checked, RegFile.writeMany, nilPrepend, State.withRegs,
+      State.advance, State.atPc]
+
+/-- The linked `is_function2` row: the raw-Boolean `functionArity` test on both operands. -/
+theorem function_arity_body {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {cond first second : ssa.ValId}
+    {instruction : ssa.SsaInstr}
+    (made : ssa.lift.result_primitive cond .IsFunctionArity (twoGuardArgs first second) none = ok instruction)
+    (condType : f.val_types.val[cond.val]? = some .Bool) :
+    LiftSsaExt.instr names f base entry instruction link =
+      some (.primitive (.test (.typeTest .functionArity) false)
+        [CoreToFullSsa.operand entry first, CoreToFullSsa.operand entry second]
+        [CoreToFullSsa.slot entry cond] none) := by
+  have two : (twoGuardArgs first second).val = [first, second] := rfl
+  obtain ⟨dsts, rfl, outputs⟩ := LiftControl.result_primitive_spec made
+  simp [LiftSsaExt.instr, LiftSsaExt.callEdge, primitiveBlock, CoreToFullSsa.instr, CoreToFullSsa.prim,
+    LiftSsaExt.testPrim, LiftSsaExt.boolRep, outputs, condType, continuation_none, two]
+
+/-- **`is_function2` (115) at a frame placement, both arms closed.** The lifter reads the subject and
+the arity operand (`read_step` each), emits the raw-Boolean `IsFunctionArity` test and its branch. -/
+theorem function_arity_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} {failArg fArg nArg : beam.BeamArg}
+    {fSrc nSrc : FullBeam.Src} {f n : FullVal} {passes : Bool} {failure : Nat}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 115#u16)
+    (args : ins.args.val = [failArg, fArg, nArg])
+    (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (fRange : LiftReadPrefix.ArgInRange site.state fArg)
+    (nRange : LiftReadPrefix.ArgInRange site.state nArg)
+    (fDecoded : site.context.src fArg = some fSrc) (nDecoded : site.context.src nArg = some nSrc)
+    (fValue : fSrc.read s.frame.regs = some f) (nValue : nSrc.read s.frame.regs = some n)
+    (fetched : source.fetch s.frame.point =
+      some (.reference (.exec (.typeTest .functionArity) [fSrc, nSrc] [] (some failure))))
+    (checked : BeamcProofs.Spec.TypeTest.functionArity.check [f, n] = some passes)
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (argsRead : LiftHopGeneric.EdgeArgsRead)
+    {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
+    (codeFits : LiftHopGeneric.F0CodeFits real)
+    {label : U32} (labelOf : ssa.lift.label_of failArg = ok label)
+    (failPc : site.context.pc label.val = some failure) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨rowsFit, typesKept, litsKept, valuesFit⟩ := LiftB0Test.dispatch_bounds site fits stopAt within dispatch
+  obtain ⟨skipZero, guard⟩ := extended_guard_dispatch_fields (kind := .functionArity) found opcode dispatch
+  obtain ⟨first, firstState, readF, rest⟩ := LiftLiteral.lift_continue_success guard
+  simp only [extendGuard] at rest
+  obtain ⟨second, secondState, readN, rest⟩ := LiftLiteral.lift_continue_success rest
+  simp only [LiftLiteral.finishGuard] at rest
+  obtain ⟨failArg', failAt, rest⟩ := (bind_eq_ok _ _ _).mp rest
+  obtain ⟨label', labelAt, rest⟩ := (bind_eq_ok _ _ _).mp rest
+  obtain ⟨_, testState, tested, finishRun⟩ := LiftLiteral.lift_continue_success rest
+  have testEq : testState = after := by simpa using finishRun
+  subst testState
+  simp only [readGuardArg] at readF readN
+  obtain ⟨fArg', fAt, readF⟩ := (bind_eq_ok _ _ _).mp readF
+  obtain ⟨nArg', nAt, readN⟩ := (bind_eq_ok _ _ _).mp readN
+  have fIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok fArg := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
+  have nIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok nArg := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
+  have failIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok failArg := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
+  have fEq := Result.ok_injective (fAt.symm.trans fIs)
+  subst fArg'
+  have nEq := Result.ok_injective (nAt.symm.trans nIs)
+  subst nArg'
+  have failEq := Result.ok_injective (failAt.symm.trans failIs)
+  subst failArg'
+  have labelEq := Result.ok_injective (labelAt.symm.trans labelOf)
+  subst label'
+  -- the two reads keep the frame and only grow the active row
+  have firstMono := LiftReadPrefix.read_mono readF site.active
+  have fActive : firstState.cur = some site.current := firstMono.fields.2.2.1.trans site.active
+  have secondMono := LiftReadPrefix.read_mono readN fActive
+  have nActive : secondState.cur = some site.current := secondMono.fields.2.2.1.trans fActive
+  obtain ⟨fRow, fRowAt, fGrown⟩ := firstMono.row _ site.prefixAt
+  obtain ⟨nRow, nRowAt, nGrown⟩ := secondMono.row _ fRowAt
+  -- the test and the branch
+  obtain ⟨cond, instruction, instrs, cont, failureB, failureArgs, testedS, made, appended, condNum, targeted,
+    contVal, moved, afterTypes, afterLits, closedAt, testedRegs, testedHstack, branchRun, contRow, contAt,
+    contEmpty⟩ := LiftB0Test.test_shape tested valuesFit rowsFit nActive nRowAt
+  have noEdge : ssa.verify.instr_edge instruction = ok none := by
+    obtain ⟨_, rfl, _⟩ := LiftControl.result_primitive_spec made
+    rfl
+  have nTypes : secondState.val_types.val <+: after.val_types.val := by
+    rw [afterTypes]; exact List.prefix_append _ _
+  have nLits : secondState.new_lits.val <+: site.lifted.emitted.new_lits.val := by
+    rw [← afterLits]; exact litsKept
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch
+    (by
+      rw [moved]; intro same
+      have := (List.getElem?_eq_some_iff.mp nRowAt).1
+      rw [Option.some.inj same] at contVal
+      omega)
+    (List.getElem?_eq_some_iff.mp closedAt).1 (by
+      have := fits
+      rw [BeamcProofs.Ssa.none_val] at this
+      simp [U32.max, U32.numBits] at this
+      omega)
+  have rawAt := closedAt
+  rw [← final, site.originalAt] at rawAt
+  have nLater : nRow.instrs.val <+: site.original.instrs.val := by
+    rw [Option.some.inj rawAt]; show nRow.instrs.val <+: instrs.val
+    rw [appended]; exact List.prefix_append _ _
+  have valuesBelow : ∀ st : FnLift, st.val_types.val <+: after.val_types.val →
+      st.val_types.val.length < 2 ^ 32 := fun st kept => by
+    have := kept.length_le
+    omega
+  -- the operand prefix
+  obtain ⟨middle, leftEvents, leftRun, leftDone, leftRead, leftGrows⟩ :=
+    LiftReadPrefix.read_step site projected unique fits (LiftReadPrefix.ReadDone.start site) readF fDecoded
+      fValue fRange linked (secondMono.lits.trans nLits) fRowAt (nGrown.trans nLater)
+      (LiftMixed.types_kept_of_prefix ((secondMono.types.trans nTypes).trans typesKept)) site.lifted.fits.2
+      (valuesBelow _ ((firstMono.types.trans secondMono.types).trans nTypes))
+  obtain ⟨ready, rightEvents, rightRun, rightDone, rightRead, rightGrows⟩ :=
+    LiftReadPrefix.read_step site projected unique fits leftDone readN nDecoded nValue
+      (LiftB0Test.argInRange_of_lay firstMono.fields.2.1 nRange) linked nLits nRowAt nLater
+      (LiftMixed.types_kept_of_prefix (nTypes.trans typesKept)) site.lifted.fits.2
+      (valuesBelow _ (secondMono.types.trans nTypes))
+  have fReady : (CoreToFullSsa.operand site.entry.params.val first).read ready.frame.regs = some f := by
+    show ready.frame.regs (CoreToFullSsa.slot site.entry.params.val first) = some f
+    rw [rightGrows.kept first leftGrows.named]
+    exact leftRead
+  -- the fail label
+  obtain ⟨dest, named, numbered, present, edge⟩ := LiftB0Arms.target_label_edge targeted
+  obtain ⟨_, _, regsAfter, paramsAfter, labelsAfter, numbersAfter, hstackAfter, _⟩ :=
+    LiftB0Test.branch_on_fields branchRun
+  have grownAll := LiftEmissionGrowth.lift_instr_grows dispatch
+  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2.1)
+    (LiftBoundsFields.lift_instr_bounds dispatch)
+  simp only [LiftBoundsFields.effectTable] at bounds
+  have labels : testedS.label_block = site.state.label_block := labelsAfter.symm.trans bounds
+  have params : testedS.param_regs = site.state.param_regs := paramsAfter.symm.trans grownAll.params
+  have numbers : testedS.ssa_of = site.state.ssa_of := numbersAfter.symm.trans grownAll.numbers
+  have regs : testedS.regs = site.state.regs :=
+    testedRegs.trans (secondMono.fields.1.trans firstMono.fields.1)
+  have named' : LiftHandlerAnalysis.LabelBlock site.state label dest := by
+    obtain ⟨number, at_, ne, eq⟩ := named
+    exact ⟨number, by rw [← labels]; exact at_, ne, eq⟩
+  have numbered' : site.state.ssa_of.val[dest.val]? = some failureB := by rw [← numbers]; exact numbered
+  have listedEdges : ∀ (st : FnLift) (e0 : Eff), FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
+      label ∈ e0.edges.val := fun st e0 run => function_arity_edges found opcode run (by simp [args]) labelOf
+  have afterRegs : after.regs = site.state.regs := regsAfter.trans regs
+  have afterHstack : after.hstack = site.state.hstack :=
+    hstackAfter.trans (testedHstack.trans (secondMono.fields.2.2.2.2.1.trans firstMono.fields.2.2.2.2.1))
+  have readKept : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+        t.frame.regs (CoreToFullSsa.slot site.entry.params.val a) := by
+    intro a small
+    have fSmall : a.val < firstState.val_types.val.length := by
+      have := firstMono.types.length_le; omega
+    rw [rightGrows.kept a fSmall, leftGrows.kept a small]
+  have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
+    LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
+  have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
+      (CoreToFullSsa.programLink core) = some body →
+      body = .primitive (.test (.typeTest .functionArity) false)
+        [CoreToFullSsa.operand site.entry.params.val first, CoreToFullSsa.operand site.entry.params.val second]
+        [CoreToFullSsa.slot site.entry.params.val cond] none := by
+    intro body lowered
+    cases program with
+    | reference old =>
+      exfalso
+      obtain ⟨_, rfl, _⟩ := LiftControl.result_primitive_spec made
+      simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
+    | extended tables code =>
+      simp only [LiftSsaExt.Program.lowerInstr] at lowered
+      rw [function_arity_body made condType] at lowered
+      exact (Option.some.inj lowered).symm
+  have targetRead : [CoreToFullSsa.operand site.entry.params.val first,
+      CoreToFullSsa.operand site.entry.params.val second].mapM (FullSsa.Operand.read ready.frame.regs) =
+      some [f, n] := by
+    simp [fReady, rightRead]
+  have eval : (LiftSsaExt.Primitive.test (.typeTest .functionArity) false).eval runtime ready.currentModule
+      ready.process [f, n] = .values [.bool passes] ready.process [] := by
+    cases passes <;> simp [LiftSsaExt.Primitive.eval, FullSsa.ExtPrim.eval, Prim.eval, checked]
+  exact LiftB0Arms.guard_arms site projected unique fits stopAt within found (by rw [opcode]; decide)
+    (by rw [opcode]; decide) dispatch skipZero nextPc argsRead setting codeFits named' numbered' present
+    (LiftB0Arms.edge_args_congr regs params edge) listedEdges failPc (leftRun.append rightRun) rightDone
+    readKept (firstMono.types.trans secondMono.types).length_le condNum appended noEdge closedAt contVal
+    moved contAt contEmpty afterRegs afterHstack lowers targetRead eval
+    (function_arity_source_step runtime source s fetched fValue nValue checked)
 
 end BeamcProofs.Top.LiftB0TypeTests

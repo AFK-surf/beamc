@@ -820,8 +820,8 @@ theorem tablesAccepted_of_narrow {m : BeamModule} (narrow : TablesNarrow m)
   have h3 := narrow.labelsUnique
   unfold tablesAccepted
   simp only [Bool.and_eq_true, decide_eq_true_eq]
-  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, exportsUnique⟩, by simp [narrow.funsEmpty]⟩,
-    by simp [narrow.recordsEmpty]⟩, imps⟩, exps⟩, by simp [narrow.funsEmpty]⟩,
+  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, exportsUnique⟩, by simp [narrow.funsEmpty]⟩,
+    by simp [narrow.funsEmpty]⟩, by simp [narrow.recordsEmpty]⟩, imps⟩, exps⟩, by simp [narrow.funsEmpty]⟩,
     by simp [narrow.recordsEmpty]⟩
 
 /-! ### Instructions -/

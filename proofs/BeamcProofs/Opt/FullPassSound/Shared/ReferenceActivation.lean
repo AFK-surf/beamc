@@ -200,7 +200,7 @@ theorem ReplacementActivation.unchanged_code {edit : FunctionReplacement p q fi}
     rw [activation.originalLink, activation.optimizedLink]
     refine ⟨(FunctionPlacement.header activation.paired).modAtom, ?_, ?_,
       ?_, edit.linked_callee entries,
-      edit.linked_export_ids, ?_, edit.linked_literals⟩
+      edit.linked_export_ids, ?_, edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
     · rw [unchanged]
     · intro row
       rw [unchanged]

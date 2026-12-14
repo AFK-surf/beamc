@@ -442,16 +442,33 @@ theorem LocalCallRun.values_grow (run : LocalCallRun state after input arity lab
     rw [e, shape, fields]
   omega
 
-/-- A direct call appends exactly its own instruction to the current row. It
-keeps the Y bindings, clears the X bank, and names X0 with the fresh result. -/
-theorem CallEmission.effects (run : CallEmission state after input arity)
+/-- What one successful production non-tail call emitted, for any call row `row` (a direct
+`CallDirect`, a closure `CallFun`, an `apply`'s `CallApply`): the exception edge, the fresh result,
+the row appended, the X bank clobbered and X0 bound to the result. -/
+structure CallRowEmission (state after : FnLift) (input : LiftInput) (row : ssa.SsaInstr) where
+  handler : Option ssa.BlockId
+  dst : ssa.ValId
+  exceptional : FnLift
+  allocated : FnLift
+  emitted : FnLift
+  clobbered : FnLift
+  edge : ∃ index, FnLift.exc_edge state input index = ok (.Ok handler, exceptional)
+  fresh : FnLift.new_val exceptional .Term = ok (dst, allocated)
+  emit : FnLift.emit allocated row = ok emitted
+  clobber : FnLift.clobber_x emitted = ok clobbered
+  width : 0 < clobbered.regs.val.length
+  finish : after = { clobbered with regs := clobbered.regs.set 0#usize (some dst) }
+
+/-- A non-tail call appends exactly its own row to the current row. It keeps the Y bindings,
+clears the X bank, and names X0 with the fresh result. -/
+theorem CallRowEmission.effects {row : ssa.SsaInstr} (run : CallRowEmission state after input row)
     (fits : state.blocks.val.length < 2 ^ 32) (valuesFit : state.val_types.val.length + 1 < 2 ^ 32)
-    {current : U32} {row : ssa.SsaBlock} (active : state.cur = some current)
-    (atRow : state.blocks.val[current.val]? = some row) :
+    {current : U32} {block : ssa.SsaBlock} (active : state.cur = some current)
+    (atRow : state.blocks.val[current.val]? = some block) :
     after.cur = some current ∧ after.hstack = state.hstack ∧ after.lay = state.lay ∧
     after.regs.val.length = state.regs.val.length ∧
     (∃ next, after.blocks.val[current.val]? = some next ∧
-      next.instrs.val = row.instrs.val ++ [.CallDirect run.dsts run.callee run.args run.handler]) ∧
+      next.instrs.val = block.instrs.val ++ [row]) ∧
     (∀ i < state.lay.nx.val, ∀ id, after.regs.val[i]? = some (some id) → i = 0 ∧ id = run.dst) ∧
     (∀ i, 0 < i → state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) ∧
     state.val_types.val.length ≤ run.dst.val ∧ (run.handler = none ↔ state.hstack.val = []) := by
@@ -490,6 +507,27 @@ theorem CallEmission.effects (run : CallEmission state after input arity)
       cases Option.some.inj bound
   · intro i positive above
     rw [regs, List.getElem?_set_ne (by omega), high i above]
+
+/-- The row emission of a direct call. -/
+def CallEmission.toRow (run : CallEmission state after input arity) :
+    CallRowEmission state after input (.CallDirect run.dsts run.callee run.args run.handler) :=
+  ⟨run.handler, run.dst, run.exceptional, run.allocated, run.emitted, run.clobbered, run.edge, run.fresh,
+    run.emit, run.clobber, run.width, run.finish⟩
+
+/-- A direct call appends exactly its own instruction to the current row. It
+keeps the Y bindings, clears the X bank, and names X0 with the fresh result. -/
+theorem CallEmission.effects (run : CallEmission state after input arity)
+    (fits : state.blocks.val.length < 2 ^ 32) (valuesFit : state.val_types.val.length + 1 < 2 ^ 32)
+    {current : U32} {row : ssa.SsaBlock} (active : state.cur = some current)
+    (atRow : state.blocks.val[current.val]? = some row) :
+    after.cur = some current ∧ after.hstack = state.hstack ∧ after.lay = state.lay ∧
+    after.regs.val.length = state.regs.val.length ∧
+    (∃ next, after.blocks.val[current.val]? = some next ∧
+      next.instrs.val = row.instrs.val ++ [.CallDirect run.dsts run.callee run.args run.handler]) ∧
+    (∀ i < state.lay.nx.val, ∀ id, after.regs.val[i]? = some (some id) → i = 0 ∧ id = run.dst) ∧
+    (∀ i, 0 < i → state.lay.nx.val ≤ i → after.regs.val[i]? = state.regs.val[i]?) ∧
+    state.val_types.val.length ≤ run.dst.val ∧ (run.handler = none ↔ state.hstack.val = []) :=
+  run.toRow.effects fits valuesFit active atRow
 
 theorem arity_cast (byte : arity.val ≤ 255) : (UScalar.cast .U32 arity).val = arity.val := by
   rw [UScalar.cast_val_eq]
