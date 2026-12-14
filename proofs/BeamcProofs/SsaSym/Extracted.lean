@@ -2340,6 +2340,106 @@ theorem realized_fails {ar ar' : Arena} {o : Nat} {a b : STree} {i : Nat} (E : E
 
 /-! ## Step 3: soundness -/
 
+/-- The trees of a recipe are well formed over the first `k` arena entries. -/
+def RecipeOk (k : Nat) : Recipe → Prop
+  | .pure _ t => t.Ok k ∧ t.isAbsent = false
+  | .fallible _ t u _ | .raising _ t u =>
+    t.Ok k ∧ t.isAbsent = false ∧ ∃ o a b, u = .fails o a b ∧ (STree.fails o a b).Ok k
+  | _ => True
+
+/-- A realized non-absent tree denotes its value in every later arena. -/
+theorem realized_denote_after {ar mid ar' : Arena} {t : STree} {i : Nat} (E : Env)
+    (h : Realized ar t mid i) (pre : mid <+: ar') (wf : ar.WF) (ok : t.Ok ar.length)
+    (na : t.isAbsent = false) (bound : ar'.length < NONE) :
+    denote ar' E i = t.eval ar E := by
+  obtain ⟨-, -, -, inside⟩ := realized_basic h wf ok
+  rw [denote_prefix E pre i (inside na)]
+  exact realized_denote E h wf ok (by have := pre.length_le; omega)
+
+/-- **Transfer.** Two results that realize the same recipe from the same arena say the same
+thing about a row: `InstrSound` reads them only through the denotations of their symbols. -/
+theorem instrSound_transfer (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {row : Block}
+    {ar ar1 ar2 : Arena} {E : Env} {syms : List Nat} {rc : Recipe} {r1 r2 : InstrSym}
+    (h1 : RecipeR ar rc ar1 r1) (h2 : RecipeR ar rc ar2 r2) (wf : ar.WF) (ok : RecipeOk ar.length rc)
+    (b1 : ar1.length < NONE) (b2 : ar2.length < NONE)
+    (sound : InstrSound runtime p s f base entry ar1 E syms r1 row) :
+    InstrSound runtime p s f base entry ar2 E syms r2 row := by
+  cases rc with
+  | pure dst t =>
+    obtain ⟨i1, R1, rfl⟩ := h1
+    obtain ⟨i2, R2, rfl⟩ := h2
+    obtain ⟨okt, na⟩ := ok
+    have e1 := realized_denote_after E R1 (List.prefix_refl _) wf okt na b1
+    have e2 := realized_denote_after E R2 (List.prefix_refl _) wf okt na b2
+    unfold InstrSound at sound ⊢
+    simp only at sound ⊢
+    rw [e1] at sound
+    rw [e2]
+    exact sound
+  | fallible dst t u e =>
+    obtain ⟨mid1, i1, j1, T1, U1, rfl⟩ := h1
+    obtain ⟨mid2, i2, j2, T2, U2, rfl⟩ := h2
+    obtain ⟨okt, na, o, a, b, rfl, oku⟩ := ok
+    have wf1 := (realized_basic T1 wf okt).2.1
+    have wf2 := (realized_basic T2 wf okt).2.1
+    have p1 := (realized_basic T1 wf okt).1
+    have p2 := (realized_basic T2 wf okt).1
+    have e1 := realized_denote_after E T1 (realized_prefix U1) wf okt na b1
+    have e2 := realized_denote_after E T2 (realized_prefix U2) wf okt na b2
+    obtain ⟨f1, x1⟩ := realized_fails E U1 wf1 (oku.mono p1.length_le) b1
+    obtain ⟨f2, x2⟩ := realized_fails E U2 wf2 (oku.mono p2.length_le) b2
+    have q1 : (STree.fails o a b).evalFails mid1 E = (STree.fails o a b).evalFails ar E := by
+      obtain ⟨-, oa, ob⟩ := oku
+      simp only [STree.evalFails, eval_prefix E p1 oa, eval_prefix E p1 ob]
+    have q2 : (STree.fails o a b).evalFails mid2 E = (STree.fails o a b).evalFails ar E := by
+      obtain ⟨-, oa, ob⟩ := oku
+      simp only [STree.evalFails, eval_prefix E p2 oa, eval_prefix E p2 ob]
+    unfold InstrSound at sound ⊢
+    simp only at sound ⊢
+    rw [e1, f1, q1] at sound
+    rw [e2, f2, q2]
+    exact sound
+  | raising dst t u =>
+    obtain ⟨mid1, i1, j1, T1, U1, rfl⟩ := h1
+    obtain ⟨mid2, i2, j2, T2, U2, rfl⟩ := h2
+    obtain ⟨okt, na, o, a, b, rfl, oku⟩ := ok
+    have wf1 := (realized_basic T1 wf okt).2.1
+    have wf2 := (realized_basic T2 wf okt).2.1
+    have p1 := (realized_basic T1 wf okt).1
+    have p2 := (realized_basic T2 wf okt).1
+    have e1 := realized_denote_after E T1 (realized_prefix U1) wf okt na b1
+    have e2 := realized_denote_after E T2 (realized_prefix U2) wf okt na b2
+    obtain ⟨f1, x1⟩ := realized_fails E U1 wf1 (oku.mono p1.length_le) b1
+    obtain ⟨f2, x2⟩ := realized_fails E U2 wf2 (oku.mono p2.length_le) b2
+    obtain ⟨-, oa, ob⟩ := oku
+    have q1 : (STree.fails o a b).evalFails mid1 E = (STree.fails o a b).evalFails ar E := by
+      simp only [STree.evalFails, eval_prefix E p1 oa, eval_prefix E p1 ob]
+    have q2 : (STree.fails o a b).evalFails mid2 E = (STree.fails o a b).evalFails ar E := by
+      simp only [STree.evalFails, eval_prefix E p2 oa, eval_prefix E p2 ob]
+    have y1 : (STree.fails o a b).evalFailExc mid1 E = (STree.fails o a b).evalFailExc ar E := by
+      simp only [STree.evalFailExc, eval_prefix E p1 oa, eval_prefix E p1 ob]
+    have y2 : (STree.fails o a b).evalFailExc mid2 E = (STree.fails o a b).evalFailExc ar E := by
+      simp only [STree.evalFailExc, eval_prefix E p2 oa, eval_prefix E p2 ob]
+    unfold InstrSound at sound ⊢
+    simp only at sound ⊢
+    rw [e1, f1, q1, x1, y1] at sound
+    rw [e2, f2, q2, x2, y2]
+    exact sound
+  | effect dsts =>
+    obtain ⟨rfl, rfl⟩ := h1
+    obtain ⟨rfl, rfl⟩ := h2
+    exact sound
+  | marker =>
+    obtain ⟨rfl, rfl⟩ := h1
+    obtain ⟨rfl, rfl⟩ := h2
+    exact sound
+  | unsupported =>
+    obtain ⟨-, k2⟩ := h2
+    unfold InstrSound
+    rw [k2]
+    trivial
+
 /-- **Rule 8, instructions.** `InstrSymR` is sound against the `CoreToFullSsa` row of the same
 instruction, lowered by `instrExt` (the lowering the Route B checker relates, `CertRows.instrExt_row`). -/
 theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World)
