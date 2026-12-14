@@ -31,17 +31,18 @@ theorem compose_x86_first {World : Type} {obj : Image} {st : Stages} {prod : Pro
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     (env : LoadsImageX86 model funs bootRet literals)
     (gc : parts.GcCovered) (agrees : DriverAgrees obj img) (coherent : model.Coherent)
-    (mach : ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i →
+    (mach : ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i → i.prog.entryRet = bootRet →
+      ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) →
       MachSimAtBoot i (GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) st
         model.runtime parts.lowered) :
     BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered :=
   compose_x86_narrow run parts
     (fun i => GuardLC i.arch i.abi i.prog (i.tbl World) (objRows i.arch obj)) env gc agrees coherent
     (fun booting marks => by
-      obtain ⟨i, inst, -, -, outer, boot, local_⟩ :=
+      obtain ⟨i, inst, ret, -, progOf, outer, boot, local_⟩ :=
         nativeMachEv_all World obj model prod raw witness st img funs bootRet literals run agrees
           coherent booting marks env.loads env.otpBifTableN env.thunkReturn
-      exact ⟨i, inst, outer, boot, local_⟩)
+      exact ⟨i, inst, ret, progOf, outer, boot, local_⟩)
     mach
 
 end BeamcProofs.Top.ComposeX86
