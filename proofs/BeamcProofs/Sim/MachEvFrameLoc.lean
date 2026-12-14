@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.F0.Moves
+import BeamcProofs.Sim.OffKeep
 
 /-!
 # Callers' CSR roots across a call and a return (rule 7, CSR roots; L1 12-14)
@@ -404,5 +405,68 @@ theorem framesWords_enter (regs : CsrRegs arch) (rowsCsr : RowsCsr arch prog)
     unfold callerLocs
     refine List.mem_append_right _ (List.mem_flatMap.mpr ⟨(fr', j), mem, ?_⟩)
     exact List.mem_map.mpr ⟨fl, hfl, by rw [frameLoc_eq]; exact ha⟩
+
+/-! ## The caller's words survive the call and the `FrameEnter` -/
+
+/-- **`keep` of `read_enter` / `framesWords_enter`, from the stack layout**: a word at or above the
+call's SP (and not wrapping) is untouched by the call (it pushes the return address just below SP,
+or writes no memory) and by the callee's `FrameEnter` (it writes only its frame, below that), given
+that the callee's frame and the return address fit below SP (`room`: the `frameEnter` and `callFunc`
+steps' stack-bound premises). The caller's root slots are such words: `RootsInStack` /
+`CurRootsInStack` (K2). -/
+theorem keep_of_callEnter (archOk : ArchOk arch) {s s2 : State W} {m1 : MState} {ra : BitVec 64}
+    {env : MachConsts}
+    (call : CallPost arch ra s.m env m1)
+    (enter : (s2.entered = true ∧
+        FrameEnterPost arch (prog.saved arch s2.func) (prog.frameSize s2.func) m1 s2.m) ∨
+      (s2.entered = false ∧ s2.m = m1))
+    (room : prog.frameSize s2.func + arch.raPush ≤ (s.m.regs arch.spReg).toNat)
+    {a : BitVec 64} (lo : (s.m.regs arch.spReg).toNat ≤ a.toNat) (hi : a.toNat + 8 ≤ 2 ^ 64) :
+    s2.m.mem.read64 a = s.m.mem.read64 a := by
+  obtain ⟨sp1, ramem, -⟩ := call
+  have raLe := archOk.raPush_le
+  -- the call
+  have m1mem : m1.mem.read64 a = s.m.mem.read64 a := by
+    rcases archOk.ra with ⟨hn, -, h8⟩ | ⟨r, slot, hr, -⟩
+    · rw [hn] at ramem
+      simp only at ramem
+      rw [ramem]
+      apply read64_write64_apart
+      have le : BitVec.ofNat 64 arch.raPush ≤ s.m.regs arch.spReg := by
+        rw [BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega
+      have e1 : (s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush).toNat =
+          (s.m.regs arch.spReg).toNat - arch.raPush := by
+        rw [BitVec.toNat_sub_of_le le, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+      have le2 : s.m.regs arch.spReg - BitVec.ofNat 64 arch.raPush ≤ a := by
+        rw [BitVec.le_def, e1]; omega
+      unfold Apart8
+      rw [BitVec.toNat_sub_of_le le2, e1]
+      omega
+    · rw [hr] at ramem
+      rw [ramem.2]
+  rcases enter with ⟨-, post⟩ | ⟨-, e⟩
+  · unfold FrameEnterPost at post
+    obtain ⟨-, -, -, -, outside, -⟩ := post
+    rw [← m1mem]
+    apply read64_congr
+    intro i hi
+    apply outside
+    have spv : (m1.regs arch.spReg).toNat = (s.m.regs arch.spReg).toNat - arch.raPush := by
+      rw [sp1]
+      have le : BitVec.ofNat 64 arch.raPush ≤ s.m.regs arch.spReg := by
+        rw [BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega
+      rw [BitVec.toNat_sub_of_le le, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    have le3 : BitVec.ofNat 64 (prog.frameSize s2.func) ≤ m1.regs arch.spReg := by
+      rw [BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]; omega
+    have e2 : (m1.regs arch.spReg - BitVec.ofNat 64 (prog.frameSize s2.func)).toNat =
+        (m1.regs arch.spReg).toNat - prog.frameSize s2.func := by
+      rw [BitVec.toNat_sub_of_le le3, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    have ai : (a + BitVec.ofNat 64 i).toNat = a.toNat + i := by
+      rw [BitVec.toNat_add_of_lt] <;> rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] <;> omega
+    have le4 : m1.regs arch.spReg - BitVec.ofNat 64 (prog.frameSize s2.func) ≤ a + BitVec.ofNat 64 i := by
+      rw [BitVec.le_def, e2, ai]; omega
+    rw [BitVec.toNat_sub_of_le le4, e2, ai]
+    omega
+  · rw [e]; exact m1mem
 
 end BeamcProofs.Sim.MachEvFrameLoc
