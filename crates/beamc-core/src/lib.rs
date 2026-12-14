@@ -159,12 +159,24 @@ pub(crate) fn compile_program_with<I: RawModules, E: PipelineEnds>(
         &extra_external,
         mode & build_mode::CERTIFIED != 0,
     )?;
-    // Certified build: every function must be accepted by the strict linear checker
+    // Certified build, CUT-SWITCH on: every function must be accepted by Route B (E2's segments
+    // of the selected code, made here, and `check_mach` on the witness's certificate).
+    // Otherwise every function must be accepted by the strict linear checker
     // (`mach_verify::linear`), whose acceptance the F0 template lemmas assume (`Cert.WellFormed`,
     // the `*RowOk` mirrors; scoreboard SCOPE-VERIFY-LINEAR / VERIFY-LINEAR-ROWS).
     if mode & build_mode::CERTIFIED != 0 {
-        let mc = mach::compute_match_ctx_params_with_external(&low_ssa, &extra_external);
-        mach_verify::linear::check_program_strict(&low_ssa, target, &mach_prog, &mc)?;
+        if mode & build_mode::CUT_SWITCH != 0 {
+            let verdict = certcheck_mach::check_program_cut(&low_ssa, target, &mach_prog, &program_witness.cut_certs);
+            if verdict.1 != opt_verify::VALID {
+                return Err(CompileError::new(
+                    "cut_check",
+                    String::from("a function is refused by the Route B check (certcheck_mach::check_program_cut)"),
+                ));
+            }
+        } else {
+            let mc = mach::compute_match_ctx_params_with_external(&low_ssa, &extra_external);
+            mach_verify::linear::check_program_strict(&low_ssa, target, &mach_prog, &mc)?;
+        }
     }
     // The selected program's atom table is the lifted program's, name by name (fail closed):
     // the validator checks the encoding's atoms against `mach_prog`'s, this ties those to
@@ -418,6 +430,25 @@ pub fn compile_program_certified(
     }
 }
 
+/// The certified build with CUT-SWITCH on (`CERTIFIED_BUILD | CUT_SWITCH`): selection is
+/// accepted by Route B (`certcheck_mach::check_program_cut` on `program_witness.cut_certs`)
+/// instead of the strict linear checker. A feature switch until the Lean composition states the
+/// top theorems at this mode (CUT-SWITCH page §1); then it becomes `compile_program_certified`.
+pub fn compile_program_certified_cut(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+) -> Result<encode::CompiledProgram, CompileError> {
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
+    compile_program_with(
+        &SliceModules(raw_modules),
+        target,
+        program_witness,
+        build_mode::CERTIFIED_BUILD | build_mode::CUT_SWITCH,
+        &mut ends,
+    )
+}
+
 /// The certified build after selection, for tools that run the earlier stages themselves (the
 /// headline census, the F0 data): `finish_checked` in the certified mode at the certified ends
 /// (the plain encoding, `verify_encoded_layout_certified`, the reflection table linked), the
@@ -430,6 +461,41 @@ pub fn finish_certified(
 ) -> Result<encode::CompiledProgram, CompileError> {
     let mut ends = ProductionEnds { reflection, plain: true };
     finish_checked(&mut ends, mach_prog, target, true)
+}
+
+/// The certified build up to selection, for the oracle's Route B certificate producer
+/// (`beamc-oracle::cut_cert`, CUT-SWITCH): the lowered program and the selected program exactly as
+/// `compile_program_with` makes them in mode `CERTIFIED_BUILD` (the same stage calls, in order,
+/// with the production ends' extra externals). Untrusted use only: a certificate made from a
+/// different selection is refused by `check_program_cut`, never trusted.
+#[doc(hidden)]
+pub fn certified_selection(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+) -> Result<(lower_rt::LowProgram, mach::PhysMachProgram), CompileError> {
+    let mode = build_mode::CERTIFIED_BUILD;
+    let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
+    certified_target(mode, target)?;
+    let mut modules = Vec::with_capacity(raw_modules.len());
+    for raw in raw_modules {
+        let mut module = beam::decode_module(raw)?;
+        let (attributes, compile) = beam::take_reflection_chunks(&mut module);
+        ends.record(&module, attributes, compile, raw);
+        modules.push(module);
+    }
+    beam::check_fragment(&modules, true)?;
+    certified_no_on_load(&modules, mode)?;
+    let beam_prog = beam::BeamProgram { modules };
+    let core_ssa = ssa::program::lift_program(&beam_prog)?;
+    ssa::program::check_narrow(&beam_prog, &core_ssa, true)?;
+    opt::wf::check_program(&core_ssa)?;
+    let low_ssa = lower_rt::lower_program_mode(&core_ssa, target, mode)?;
+    recheck_lowered(&low_ssa)?;
+    let extra_external = ends.extra_external(&low_ssa);
+    let mach_prog =
+        mach::select_and_validate_mode(&low_ssa, target, &program_witness.regalloc, &extra_external, true)?;
+    Ok((low_ssa, mach_prog))
 }
 
 pub mod abi_names;
