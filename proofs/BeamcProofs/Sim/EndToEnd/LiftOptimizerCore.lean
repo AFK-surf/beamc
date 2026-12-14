@@ -39,7 +39,7 @@ open Spec.Mach (LTS)
 open BeamToSsa
 open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines eraseInternalEvents)
 
 /-- Both observations originate at the same successfully linked lift result. -/
 structure SelectedLiftRefinement {World : Type} {isa : LTS} {abi : EventABI isa.St World}
@@ -53,7 +53,7 @@ structure SelectedLiftRefinement {World : Type} {isa : LTS} {abi : EventABI isa.
   terminal : ∀ {trace final}, SelectedTermination selected.group selected.stops native trace final →
     ∃ fuel events,
       TracedStep.run (LiftSsaExt.step runtime lifted) fuel start = (events, some (.inl final)) ∧
-      eraseRuntimeEvents events = eraseRuntimeEvents trace
+      eraseInternalEvents events = eraseInternalEvents trace
 
 /-- Compose the linked lifter, a checked SSA rewrite, and the selected native
 execution. Representable extended rows use the same bridge as reference rows. -/

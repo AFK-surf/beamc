@@ -271,7 +271,7 @@ theorem semantic_refinement (runtime : Runtime World) {input output : ssa.SsaFun
     ∀ (fuel : Nat) (trace : Trace) (final : Final),
       TracedStep.run (step runtime target) fuel t₀ = (trace, some (.inl final)) →
       ∃ sourceFuel events, TracedStep.run (step runtime source) sourceFuel s₀ =
-        (events, some (.inl final)) ∧ eraseRuntimeEvents events = eraseRuntimeEvents trace := by
+        (events, some (.inl final)) ∧ eraseInternalEvents events = eraseInternalEvents trace := by
   obtain ⟨graph, loops, defs, webs, built, nested, known, classified, scan⟩ := production_scan run
   have matched (s t) (reachable : PairedReachable (step runtime source) (step runtime target) s₀ t₀ s t)
       (agreement : related s t) : MatchStep (step runtime source) related s (step runtime target t) := by

@@ -7,7 +7,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall
 open BeamcCore.Opt Spec FullMachine LiftGuard LiftReachableFrames
 open BeamcProofs.Opt.Extracted
 open ProgramSimulation (Steps PairedReachable)
-open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines observableTraces eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines observableTraces eraseInternalEvents)
 
 /-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
 local instance progOfLiftTryCallRefines (a) : LiftMixed.ProgOf (core a) := ⟨none⟩

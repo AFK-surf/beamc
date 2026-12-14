@@ -6,7 +6,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftRename
 
 open Spec FullMachine LiftGuard LiftSourceNames
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps Reachable)
-open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines observableTraces eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (ObservableTraceRefines observableTraces eraseInternalEvents)
 open BeamcProofs.Spec.Mach (LTS)
 open Aeneas Aeneas.Std Result BeamcCore.Opt
 open BeamcCore.Lift.ssa.program (LiftPlan lift_prepare lift_program lift_planned lift_finish)
@@ -731,7 +731,7 @@ theorem visible_prefix_renamed (rename : Rename) (events : Nat → Trace) (visib
   constructor
   · rintro ⟨n, suffix, seen⟩
     rw [rename_accumulated, trace_visible] at seen
-    let raw := eraseRuntimeEvents (accumulated events n)
+    let raw := eraseInternalEvents (accumulated events n)
     refine ⟨raw.take visible.length, ⟨n, raw.drop visible.length, (List.take_append_drop _ _).symm⟩, ?_⟩
     change (raw.take visible.length).map (event rename) = visible
     rw [List.map_take]

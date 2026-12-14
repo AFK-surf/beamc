@@ -27,7 +27,7 @@ namespace BeamcProofs.Top
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.A64 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {W : Type}
 
@@ -50,7 +50,7 @@ at the restarted function's x-entry (`A64RtRestartAt`). -/
 def A64RtReturn (mabi : Abi) (prog : Prog) (runtime : Runtime W) (tbl : AbiTable W) (c : Callee)
     (ms1 : State W) (out : Trace) (v : EventState A64St W) : Prop :=
   ∃ tr s', RowSat Arch.a64 mabi prog runtime tbl.signals (tbl.row c) ms1 tr s' ∧
-    eraseRuntimeEvents out = eraseRuntimeEvents tr ∧ v.world = s'.proc.world ∧
+    eraseInternalEvents out = eraseInternalEvents tr ∧ v.world = s'.proc.world ∧
     match (tbl.row c).resumes with
     | .next => v.cpu.pc = opAddrOf prog s'.func s'.m.pc ∧ RegsRel s'.m v.cpu
     | .restart => A64RtRestartAt mabi prog s' v.cpu
@@ -70,7 +70,7 @@ def ThunkReturnA64 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI A6
       (∀ value, ¬ abi.returnAt t value) ∧
       (∀ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final →
         ∃ last, MachEv.Ends Arch.a64 mabi prog tbl ms1 last final ∧
-          eraseRuntimeEvents last = eraseRuntimeEvents out) ∧
+          eraseInternalEvents last = eraseInternalEvents out) ∧
       ((∃ out v, EventEdge (a64LTSR code relocs) abi runtime reds costs ⟨t, ms1.proc.world⟩ out v) ∨
         (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t)
 

@@ -41,18 +41,18 @@ structure StutteringSimulation (target : StepFn T) (source : StepFn S) where
   continuing : ∀ {t s}, related t s → ∀ {output t'},
     target t = .next output t' →
     ∃ n trace s', Segment source s n trace s' ∧ related t' s' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s)
   finished : ∀ {t s}, related t s → ∀ {output final},
     target t = .done output final →
     ∃ n traceBefore last s', Segment source s n traceBefore s' ∧
       source s' = .done last final ∧
-      eraseRuntimeEvents (traceBefore ++ last) = eraseRuntimeEvents output
+      eraseInternalEvents (traceBefore ++ last) = eraseInternalEvents output
   suspended : ∀ {t s}, related t s → ∀ {output t'},
     target t = .blocked output t' →
     ∃ n traceBefore last s' s'', Segment source s n traceBefore s' ∧
       source s' = .blocked last s'' ∧ related t' s'' ∧
-      eraseRuntimeEvents (traceBefore ++ last) = eraseRuntimeEvents output
+      eraseInternalEvents (traceBefore ++ last) = eraseInternalEvents output
 
 theorem StutteringSimulation.finite {target : StepFn T} {source : StepFn S}
     (sim : StutteringSimulation target source) {t s} (rel : sim.related t s) :
@@ -80,7 +80,7 @@ theorem StutteringSimulation.finite {target : StepFn T} {source : StepFn S}
       refine ⟨trace ++ tail, ⟨n + k, ?_⟩, ?_⟩
       · rw [segment.run]
         simp only [run]
-      · simp only [eraseRuntimeEvents_append, projection, projectedTail]
+      · simp only [eraseInternalEvents_append, projection, projectedTail]
 
 
 def accumulated (events : Nat → Trace) : Nat → Trace
@@ -95,11 +95,11 @@ private theorem accumulated_succ (events : Nat → Trace) (n : Nat) :
 
 /-- A finite visible prefix may end within a step's event list. -/
 def VisiblePrefix (events : Nat → Trace) (visible : Trace) : Prop :=
-  ∃ n suffix, eraseRuntimeEvents (accumulated events n) = visible ++ suffix
+  ∃ n suffix, eraseInternalEvents (accumulated events n) = visible ++ suffix
 
 private theorem accumulated_extends (events : Nat → Trace) {m n : Nat} (h : m ≤ n) :
-    ∃ suffix, eraseRuntimeEvents (accumulated events n) =
-      eraseRuntimeEvents (accumulated events m) ++ suffix := by
+    ∃ suffix, eraseInternalEvents (accumulated events n) =
+      eraseInternalEvents (accumulated events m) ++ suffix := by
   induction n with
   | zero =>
     have hm : m = 0 := by omega
@@ -107,8 +107,8 @@ private theorem accumulated_extends (events : Nat → Trace) {m n : Nat} (h : m 
   | succ n ih =>
     by_cases hm : m ≤ n
     · obtain ⟨extra, extend⟩ := ih hm
-      refine ⟨extra ++ eraseRuntimeEvents (events n), ?_⟩
-      simp only [accumulated, eraseRuntimeEvents_append, extend, List.append_assoc]
+      refine ⟨extra ++ eraseInternalEvents (events n), ?_⟩
+      simp only [accumulated, eraseInternalEvents_append, extend, List.append_assoc]
     · have hm' : m = n + 1 := by omega
       exact ⟨[], by simp [hm']⟩
 
@@ -171,7 +171,7 @@ private structure MatchedStep {target : StepFn T} {source : StepFn S}
   finish : S
   path : Segment source s count trace finish
   related : sim.related t' finish
-  projected : eraseRuntimeEvents trace = eraseRuntimeEvents output
+  projected : eraseInternalEvents trace = eraseInternalEvents output
   progress : count = 0 → sim.rank t' finish < sim.rank t s
 
 private noncomputable def chooseStep {target : StepFn T} {source : StepFn S}
@@ -189,20 +189,20 @@ private structure Checkpoint {target : StepFn T} {source : StepFn S}
   finish : S
   path : Segment source start count trace finish
   related : sim.related state finish
-  projected : eraseRuntimeEvents trace = visible
+  projected : eraseInternalEvents trace = visible
 
 private noncomputable def replay {target : StepFn T} {source : StepFn S}
     (sim : StutteringSimulation target source) {t s states events}
     (infinite : InfiniteRun target t states events) (rel : sim.related t s) :
-    (n : Nat) → Checkpoint sim s (states n) (eraseRuntimeEvents (accumulated events n))
+    (n : Nat) → Checkpoint sim s (states n) (eraseInternalEvents (accumulated events n))
   | 0 => ⟨0, [], s, .nil s, infinite.1.symm ▸ rel, rfl⟩
   | n + 1 =>
     let prior := replay sim infinite rel n
     let step := chooseStep sim prior.related (infinite.2 n)
     ⟨prior.count + step.count, prior.trace ++ step.trace, step.finish,
       prior.path.append step.path, step.related, by
-        rw [eraseRuntimeEvents_append, prior.projected, step.projected,
-          accumulated, eraseRuntimeEvents_append]⟩
+        rw [eraseInternalEvents_append, prior.projected, step.projected,
+          accumulated, eraseInternalEvents_append]⟩
 
 private theorem replay_progress {target : StepFn T} {source : StepFn S}
     (sim : StutteringSimulation target source) {t s states events}
@@ -268,9 +268,9 @@ theorem StutteringSimulation.infinite {target : StepFn T} {source : StepFn S}
     obtain ⟨n, inside⟩ := unbounded i
     exact (checkpoints n).path.nonterminal inside
   · have equal (n : Nat) :
-        eraseRuntimeEvents (accumulated (eventsAt source s) (count n)) =
-          eraseRuntimeEvents (accumulated events n) :=
-      (congrArg eraseRuntimeEvents (checkpoints n).path.accumulated_eq).trans
+        eraseInternalEvents (accumulated (eventsAt source s) (count n)) =
+          eraseInternalEvents (accumulated events n) :=
+      (congrArg eraseInternalEvents (checkpoints n).path.accumulated_eq).trans
         (checkpoints n).projected
     intro visible
     constructor

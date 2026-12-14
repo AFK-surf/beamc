@@ -25,7 +25,7 @@ namespace BeamcProofs.RouteB.Checker
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Spec.FullSsa.Frame
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Refine.FrameLift (FunSim FSeg OutRel outTrace catchIn)
 
 variable {World : Type}
@@ -37,9 +37,9 @@ def frameSem (runtime : Runtime World) (target source : FullSsa.Program) : Sem w
   Ev := Event
   srcStep s e s' := frameStep runtime source s.1 s.2 = .next e s'.1 [] s'.2
   tgtStep t e t' := frameStep runtime target t.1 t.2 = .next e t'.1 [] t'.2
-  erase := eraseRuntimeEvents
-  erase_nil := by simp [eraseRuntimeEvents]
-  erase_append := eraseRuntimeEvents_append
+  erase := eraseInternalEvents
+  erase_nil := by simp [eraseInternalEvents]
+  erase_append := eraseInternalEvents_append
 
 variable {runtime : Runtime World} {target source : FullSsa.Program}
 
@@ -127,8 +127,8 @@ structure FunCert (runtime : Runtime World) (target source : FullSsa.Program)
     ∃ n trF ff' πf', FSeg runtime source ff πf n trF ff' πf' ∧
       OutRel (fun a πa b πb => (∃ x', RelI C x' (b, πb) (a, πa)) ∨ (Entry a b ∧ proc πa πb))
           proc cont (frameStep runtime target fg πg) (frameStep runtime source ff' πf') ∧
-        eraseRuntimeEvents (outTrace (frameStep runtime target fg πg)) =
-          eraseRuntimeEvents (trF ++ outTrace (frameStep runtime source ff' πf'))
+        eraseInternalEvents (outTrace (frameStep runtime target fg πg)) =
+          eraseInternalEvents (trF ++ outTrace (frameStep runtime source ff' πf'))
   /-- A return of the same values resumes related callers at some index, or neither. -/
   returns : ∀ {cg cf : Continuation} {πg πf : Process World} (values : List FullVal),
     cont cg cf → proc πg πf →

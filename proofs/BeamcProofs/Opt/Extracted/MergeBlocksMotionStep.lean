@@ -13,7 +13,7 @@ import BeamcProofs.Opt.FullPassSound.Licm.Budget
 namespace BeamcProofs.Opt.Extracted.MergeBlocksEntry
 
 open BeamcProofs.Spec FullMachine FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (SameProcess)
 open BeamcProofs.Opt.FullPassSound.Gvn (ReferenceBlock)
 
@@ -45,21 +45,21 @@ structure Moved (s t : State World) : Prop where
 /-- One step of each run: the same observable trace and moved states, the
 same end, or both runs stuck. -/
 def LockStep : TracedStep (State World) → TracedStep (State World) → Prop
-  | .next a s', .next b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ Moved move s' t'
-  | .done a f, .done b g => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ f = g
-  | .blocked a s', .blocked b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ Moved move s' t'
+  | .next a s', .next b t' => eraseInternalEvents a = eraseInternalEvents b ∧ Moved move s' t'
+  | .done a f, .done b g => eraseInternalEvents a = eraseInternalEvents b ∧ f = g
+  | .blocked a s', .blocked b t' => eraseInternalEvents a = eraseInternalEvents b ∧ Moved move s' t'
   | .stuck, .stuck => True
   | _, _ => False
 
 variable {move}
 
 theorem LockStep.prepend {x y : TracedStep (State World)} (lock : LockStep move x y) {a b : Trace}
-    (same : eraseRuntimeEvents a = eraseRuntimeEvents b) : LockStep move (x.prepend a) (y.prepend b) := by
+    (same : eraseInternalEvents a = eraseInternalEvents b) : LockStep move (x.prepend a) (y.prepend b) := by
   cases x <;> cases y <;> simp only [LockStep, TracedStep.prepend] at lock ⊢ <;>
     first
     | trivial
     | exact lock.elim
-    | exact ⟨by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, same, lock.1], lock.2⟩
+    | exact ⟨by rw [eraseInternalEvents_append, eraseInternalEvents_append, same, lock.1], lock.2⟩
 
 theorem LockStep.stuck : LockStep move (.stuck : TracedStep (State World)) .stuck := trivial
 
@@ -68,10 +68,10 @@ theorem LockStep.stuck_left {x : TracedStep (State World)} (lock : LockStep move
   cases x <;> first | rfl | exact (lock : False).elim
 
 theorem charge_erased {World : Type} (runtime : Runtime World) (s : State World) (cost : Nat) :
-    eraseRuntimeEvents (s.charge runtime cost).1 = [] := by
-  have erased : eraseRuntimeEvents (charge runtime.sliceReds s.process.reds cost).1 = [] := by
+    eraseInternalEvents (s.charge runtime cost).1 = [] := by
+  have erased : eraseInternalEvents (charge runtime.sliceReds s.process.reds cost).1 = [] := by
     unfold charge
-    split <;> simp [yieldTrace, eraseRuntimeEvents]
+    split <;> simp [yieldTrace, eraseInternalEvents]
   simpa only [State.charge] using erased
 
 theorem Moved.charge {runtime : Runtime World} {s t : State World} (moved : Moved move s t) (cost : Nat) :
@@ -138,8 +138,8 @@ theorem Moved.jump (runtime : Runtime World) {s t : State World} (moved : Moved 
   rw [jump_eq, jump_eq]
   split <;> split <;> simp only [LockStep, charge_erased]
   · exact ⟨trivial, ((moved.chargeSource 1).chargeTarget 1).atPc landed⟩
-  · exact ⟨by simp [eraseRuntimeEvents], (moved.chargeSource 1).atPc landed⟩
-  · exact ⟨by simp [eraseRuntimeEvents], (moved.chargeTarget 1).atPc landed⟩
+  · exact ⟨by simp [eraseInternalEvents], (moved.chargeSource 1).atPc landed⟩
+  · exact ⟨by simp [eraseInternalEvents], (moved.chargeTarget 1).atPc landed⟩
   · exact ⟨trivial, moved.atPc landed⟩
 
 theorem unwind_handlerless (process : Process World) (exc : Exception) (frame : Frame)

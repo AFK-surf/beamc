@@ -82,7 +82,7 @@ theorem exit_of_quiet {M : Type} {midEdge : M → Trace → M → Prop}
     {n k : Nat} {x u x' : I.St} {m m' : M} {trace : Trace} (run : QuietN I abi reds costs n x u)
     (here : QuietPoint I abi reds costs u) (last : I.step u none x')
     (pos : 0 < k) (path : RelSeg midEdge m k trace m')
-    (erased : BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents trace = [])
+    (erased : BeamcProofs.Opt.FullPassSound.eraseInternalEvents trace = [])
     (world : World) (block : Block ⟨x', world⟩ m' []) :
     Lane (EventEdge I abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ ⟨u, world⟩ ∧
       BlockExit (EventEdge I abi runtime reds costs) (EventFinal abi) halt midEdge midEnds stuck Block m

@@ -7,7 +7,7 @@ or into unlabelled single-entry t (params = args)` (`table.rs`).
 The lowered row of `Jump target args` is `condBr (.constant (.bool true)) e e` with
 `e = CoreToFullSsa.edge … target args` (`termBlockExt`). The source writes the target's
 parameters from the arguments, read together, and goes to the target block (charging a reduction
-on a backward edge: the only possible event is `evYield`, which `eraseRuntimeEvents` drops).
+on a backward edge: the only possible event is `evYield`, which `eraseInternalEvents` drops).
 
 **Certificate** (`JumpRowOk`): the moves, the edge ops (`EdgeOps`: nothing, a `Label`, or a
 `Jmp` to a `Label`), the target's boundary op, and for every value located at the target its
@@ -28,7 +28,7 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec FullMachine FullSsa
 open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot slot_injective blockPc)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open MachEv MachRel
 
 variable {W : Type}
@@ -37,7 +37,7 @@ variable {W : Type}
 
 /-- A jump is a step to the target row of the same frame, with no language-level events. -/
 theorem jump_spec (runtime : Runtime W) (u : FullMachine.State W) (target : Nat) :
-    ∃ tr u', FullMachine.jump runtime u target = .next tr u' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ tr u', FullMachine.jump runtime u target = .next tr u' ∧ eraseInternalEvents tr = [] ∧
       u'.frame.point = { u.frame.point with pc := target } ∧ u'.frame.regs = u.frame.regs ∧
       u'.frame.handlers = u.frame.handlers ∧ u'.frame.caught = u.frame.caught ∧
       u'.stack = u.stack ∧ u'.process.world = u.process.world ∧
@@ -310,7 +310,7 @@ theorem jump_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
         ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩
         ⟨tpc, (params.zip args).map (fun q => (slot fc.entry q.1, operand fc.entry q.2))⟩)))
     (defined : ∀ a ∈ args, ∃ v, (operand fc.entry a).read t.frame.regs = some v) :
-    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseInternalEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := tpc } ∧ t'.stack = t.stack ∧
       ∃ s', (empty = true → s' = s) ∧
         (empty = false → ∃ s₁, MachEvStep arch abi prog tbl runtime s [] s₁ ∧

@@ -229,7 +229,7 @@ structure SpecLoopPlan {World : Type} (runtime : Runtime World)
   (fixnum) or Tier 1 `atEntryDeopt` (bignum / non-integer). -/
   entryGuard_step : ∀ {t s out t'}, rel .atEntryGuard t s →
     FullSsa.step runtime target t = .next out t' →
-    eraseRuntimeEvents out = [] ∧
+    eraseInternalEvents out = [] ∧
       ((rel .atEntryGuard t' s ∧ stepRank t' s < stepRank t s) ∨
        rel .fastLoop t' s ∨ rel .atEntryDeopt t' s)
   entryGuard_no_done : ∀ {t s out final}, rel .atEntryGuard t s →
@@ -246,7 +246,7 @@ structure SpecLoopPlan {World : Type} (runtime : Runtime World)
   fast_step : ∀ {t s out t'}, rel .fastLoop t s →
     FullSsa.step runtime target t = .next out t' →
     ∃ n tr s', Segment (FullSsa.step runtime source) s n tr s' ∧
-      eraseRuntimeEvents tr = eraseRuntimeEvents out ∧
+      eraseInternalEvents tr = eraseInternalEvents out ∧
       ((1 ≤ n ∧ (rel .fastLoop t' s' ∨ rel .synced t' s')) ∨
        (n = 0 ∧ rel .fastLoop t' s' ∧ stepRank t' s' < stepRank t s) ∨
        (n = 0 ∧ (rel .atOverflowDeopt t' s' ∨ rel .inWorker t' s')))
@@ -254,18 +254,18 @@ structure SpecLoopPlan {World : Type} (runtime : Runtime World)
     FullSsa.step runtime target t = .done out final →
     ∃ n tr last s', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .done last final ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
+      eraseInternalEvents (tr ++ last) = eraseInternalEvents out
   fast_blocked : ∀ {t s out t'}, rel .fastLoop t s →
     FullSsa.step runtime target t = .blocked out t' →
     ∃ n tr last s' s'', Segment (FullSsa.step runtime source) s n tr s' ∧
       FullSsa.step runtime source s' = .blocked last s'' ∧
       rel .fastLoop t' s'' ∧
-      eraseRuntimeEvents (tr ++ last) = eraseRuntimeEvents out
+      eraseInternalEvents (tr ++ last) = eraseInternalEvents out
   /-- Preheader non-fixnum recovery block (Tier 1): arbitrary finite silent steps
   (`stepRank` decreasing within `atEntryDeopt`), terminating in Tier 0 `inWorker`. -/
   entryDeopt_step : ∀ {t s out t'}, rel .atEntryDeopt t s →
     FullSsa.step runtime target t = .next out t' →
-    eraseRuntimeEvents out = [] ∧
+    eraseInternalEvents out = [] ∧
       ((rel .atEntryDeopt t' s ∧ stepRank t' s < stepRank t s) ∨
        rel .inWorker t' s)
   entryDeopt_no_done : ∀ {t s out final}, rel .atEntryDeopt t s →
@@ -277,7 +277,7 @@ structure SpecLoopPlan {World : Type} (runtime : Runtime World)
   terminating in Tier 0 `inWorker`. -/
   overflowDeopt_step : ∀ {t s out t'}, rel .atOverflowDeopt t s →
     FullSsa.step runtime target t = .next out t' →
-    eraseRuntimeEvents out = [] ∧
+    eraseInternalEvents out = [] ∧
       ((rel .atOverflowDeopt t' s ∧ stepRank t' s < stepRank t s) ∨
        rel .inWorker t' s)
   overflowDeopt_no_done : ∀ {t s out final}, rel .atOverflowDeopt t s →

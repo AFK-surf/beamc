@@ -49,7 +49,7 @@ theorem lock_match {rel : Point → Point → Prop} {inWrap : Point → Point �
     MatchStep (step runtime source) (Related rel inWrap wrap) s (step runtime target t) ∧
       ∀ {output t'}, step runtime target t = .next output t' →
         ∃ trace s', step runtime source s = .next trace s' ∧ Related rel inWrap wrap s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output := by
+          eraseInternalEvents trace = eraseInternalEvents output := by
   constructor
   · generalize sourceStep : step runtime source s = left at lock
     generalize targetStep : step runtime target t = right at lock

@@ -5,7 +5,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftBranchTrace
 
 open Aeneas.Std BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open ProgramSimulation (Steps)
 
 variable {World : Type}
@@ -15,7 +15,7 @@ changing the stack, handlers, pending exception, or user-visible process. -/
 structure Prefix (runtime : Runtime World) (program : LiftSsaExt.Program)
     (start finish : State World) (events : Trace) : Prop where
   steps : Steps (LiftSsaExt.step runtime program) start events finish
-  silent : eraseRuntimeEvents events = []
+  silent : eraseInternalEvents events = []
   stack : finish.stack = start.stack
   process : finish.process = { start.process with reds := finish.process.reds }
   handlers : finish.frame.handlers = start.frame.handlers
@@ -32,7 +32,7 @@ theorem append {runtime : Runtime World} {program : LiftSsaExt.Program}
     Prefix runtime program s u (left ++ right) := by
   refine ⟨first.steps.append rest.steps, ?_, rest.stack.trans first.stack, ?_,
     rest.handlers.trans first.handlers, rest.caught.trans first.caught⟩
-  · simp only [eraseRuntimeEvents_append, first.silent, rest.silent, List.nil_append]
+  · simp only [eraseInternalEvents_append, first.silent, rest.silent, List.nil_append]
   · rw [rest.process, first.process]
 
 theorem primitive {runtime : Runtime World} {program : LiftSsaExt.Program} {s : State World}

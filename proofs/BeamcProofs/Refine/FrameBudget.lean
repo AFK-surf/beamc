@@ -17,32 +17,32 @@ namespace BeamcProofs.Refine.FrameBudget
 
 open BeamcProofs.Spec FullMachine FullSsa
 open BeamcProofs.Spec.FullSsa.Frame
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Opt.FullPassSound.Licm (outcomeBudget primitive_budget)
 
 variable {World : Type}
 
 /-- A frame outcome with yield events erased and the budget forgotten. -/
 def observed : FrameOut World → FrameOut World
-  | .next tr frame pushed process => .next (eraseRuntimeEvents tr) frame pushed { process with reds := 0 }
+  | .next tr frame pushed process => .next (eraseInternalEvents tr) frame pushed { process with reds := 0 }
   | .blocked tr frame pushed process =>
-    .blocked (eraseRuntimeEvents tr) frame pushed { process with reds := 0 }
-  | .ret tr values process => .ret (eraseRuntimeEvents tr) values { process with reds := 0 }
-  | .raise tr exc process => .raise (eraseRuntimeEvents tr) exc { process with reds := 0 }
-  | .final tr fin => .final (eraseRuntimeEvents tr) fin
+    .blocked (eraseInternalEvents tr) frame pushed { process with reds := 0 }
+  | .ret tr values process => .ret (eraseInternalEvents tr) values { process with reds := 0 }
+  | .raise tr exc process => .raise (eraseInternalEvents tr) exc { process with reds := 0 }
+  | .final tr fin => .final (eraseInternalEvents tr) fin
   | .stuck => .stuck
 
 /-- The state with another budget. -/
 abbrev rb (s : State World) (b : Nat) : State World := { s with process := { s.process with reds := b } }
 
 theorem observed_prepend (tr : Trace) (out : FrameOut World) :
-    observed (out.prepend tr) = (observed out).prepend (eraseRuntimeEvents tr) := by
-  cases out <;> simp [observed, FrameOut.prepend, eraseRuntimeEvents_append]
+    observed (out.prepend tr) = (observed out).prepend (eraseInternalEvents tr) := by
+  cases out <;> simp [observed, FrameOut.prepend, eraseInternalEvents_append]
 
 theorem erase_charge (slice reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge slice reds cost).1 = [] := by
+    eraseInternalEvents (Spec.charge slice reds cost).1 = [] := by
   unfold Spec.charge
-  split <;> simp [yieldTrace, eraseRuntimeEvents]
+  split <;> simp [yieldTrace, eraseInternalEvents]
 
 theorem prepend_nil (out : FrameOut World) : out.prepend [] = out := by
   cases out <;> rfl
@@ -338,12 +338,12 @@ theorem fExecExtPrimitive_budget (runtime : Runtime World) (s : State World) (b 
     exact hfail _ _ exc (by rfl)
 
 theorem finish_ret (handler : Handler) (t₁ t₂ : Trace) (values : List FullVal)
-    (p₁ p₂ : Process World) (ht : eraseRuntimeEvents t₁ = eraseRuntimeEvents t₂) :
+    (p₁ p₂ : Process World) (ht : eraseInternalEvents t₁ = eraseInternalEvents t₂) :
     observed (fFinishCaughtCall handler (.ret t₁ values p₁)) =
       observed (fFinishCaughtCall handler (.ret t₂ values p₂)) := by
   rcases values with _ | ⟨v, _ | ⟨w, rest⟩⟩ <;>
     simp [fFinishCaughtCall, FrameOut.resume, pre_eq, returnInto, TracedStep.prepend, observed,
-      eraseRuntimeEvents_append, ht]
+      eraseInternalEvents_append, ht]
 
 theorem finish_same (handler : Handler) {i j : FrameOut World} (h : observed i = observed j) :
     observed (fFinishCaughtCall handler i) = observed (fFinishCaughtCall handler j) := by
@@ -357,7 +357,7 @@ theorem finish_same (handler : Handler) {i j : FrameOut World} (h : observed i =
        simp only [fFinishCaughtCall, FrameOut.resume, observed, ht]; done)
     | (obtain ⟨ht, rfl, -⟩ := h
        simp [fFinishCaughtCall, FrameOut.resume, pre_eq, unwindCallers, TracedStep.prepend, observed,
-         eraseRuntimeEvents_append, ht]; done)
+         eraseInternalEvents_append, ht]; done)
     | (obtain ⟨ht, rfl, -⟩ := h
        exact finish_ret _ _ _ _ _ _ ht)
 

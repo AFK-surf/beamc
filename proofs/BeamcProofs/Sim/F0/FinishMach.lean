@@ -21,7 +21,7 @@ open Aeneas Aeneas.Std
 namespace BeamcProofs.Sim.F0
 
 open beamc_core BeamcProofs.Spec FullMachine BeamcProofs.Top MachEv
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents eraseInternalEvents_append)
 
 variable {W : Type} {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
   {runtime : Runtime W} {S : Type} {low : StepFn S} {R : MachEv.State W → S → Prop}

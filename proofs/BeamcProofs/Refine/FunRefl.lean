@@ -27,7 +27,7 @@ namespace BeamcProofs.Refine.FrameLift
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Spec.FullSsa.Frame
-open BeamcProofs.Opt.FullPassSound (PcLayout rewriteBlock eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (PcLayout rewriteBlock eraseInternalEvents)
 open BeamcProofs.Opt.Extracted.RelocatedCodeRegion (RowLayout)
 
 variable {World : Type}

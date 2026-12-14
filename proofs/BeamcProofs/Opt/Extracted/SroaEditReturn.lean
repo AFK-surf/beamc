@@ -137,7 +137,7 @@ theorem CallEdit.edited_return (code : ReferenceEditCode (edit.functionEdit p0) 
       (∃ sw, returnValues s values = .next [] sw ∧ Segment (step runtime source) sw 3 trace s') ∧
       Related (edit.rel p0 source) (edit.view p0 code.original.entry.params.val) (edit.WrapCont wB resW)
         (edit.EditCont p0 code.original.entry.params.val) (Flagged source) s' t' ∧
-      eraseRuntimeEvents trace = [] := by
+      eraseInternalEvents trace = [] := by
   obtain ⟨cw, c, c', S', T', b, sStack, tStack, wrapped, editedC, rest, flag⟩ := edited.edited_inv
   obtain ⟨cwPoint, cwDsts, cwHandlers⟩ := wrapped
   obtain ⟨cPoint, cDsts, cHandlers, c'Point, c'Dsts, c'Handlers, regsC⟩ := editedC
@@ -238,7 +238,7 @@ theorem CallEdit.edited_return (code : ReferenceEditCode (edit.functionEdit p0) 
         exact related.saved x (by rw [sStack]; exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ member))
       · intro x member
         exact related.savedTarget x (by rw [tStack]; exact List.mem_cons_of_mem _ member)
-    · simp [eraseRuntimeEvents]
+    · simp [eraseInternalEvents]
 
 end Code
 
