@@ -16,6 +16,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec.Mach
 
 theorem X86BytesAt.append_right {code pad bs : List Std.U8} {p : Nat}
@@ -70,12 +72,39 @@ theorem externSite_append {relocs extra : List Reloc} {off n : Nat}
   · rintro ⟨S, r, hr, ho, hs, hk, ha⟩
     exact ⟨S, r, List.mem_append_left _ hr, ho, hs, hk, ha⟩
 
+/-- A literal's `lea` at an image instruction start is the same on the image and on the padded
+buffer with the extra relocations past the image. -/
+theorem dataLea_append {code pad : List Std.U8} {relocs extra : List Reloc}
+    (hextra : ∀ r ∈ extra, code.length ≤ r.offset.val) {pc : Nat} {bs0 : List Std.U8}
+    {i0 : X86.Inst} (hb0 : X86BytesAt code pc bs0)
+    (hd0 : X86.decodeX86 (bs0.map (·.bv)) = some i0) (r : Std.U8) (a : BitVec 64) :
+    X86DataLeaAt (code ++ pad) (relocs ++ extra) dataAddr pc r a ↔
+      X86DataLeaAt code relocs dataAddr pc r a := by
+  constructor
+  · rintro ⟨hr, disp, S, hb, ⟨q, hq, hoff, hsym, hk, hadd⟩, ha, hall⟩
+    obtain ⟨rfl, -⟩ := x86_decode_boundary hb0.append_right hd0 hb (lea_rip_decode r disp)
+    have hend := hb0.end_le
+    rw [leaRipBytes_length] at hend
+    refine ⟨hr, disp, S, hb0, ⟨q, ?_, hoff, hsym, hk, hadd⟩, ha, fun rr hrr =>
+      hall rr (List.mem_append_left _ hrr)⟩
+    rcases List.mem_append.mp hq with hq | hq
+    · exact hq
+    · exact absurd (hextra q hq) (by omega)
+  · rintro ⟨hr, disp, S, hb, ⟨q, hq, hoff, hsym, hk, hadd⟩, ha, hall⟩
+    have hend := hb.end_le
+    rw [leaRipBytes_length] at hend
+    refine ⟨hr, disp, S, hb.append_right, ⟨q, List.mem_append_left _ hq, hoff, hsym, hk, hadd⟩, ha,
+      fun rr hrr => ?_⟩
+    rcases List.mem_append.mp hrr with hrr | hrr
+    · exact hall rr hrr
+    · exact Or.inr (Or.inr (by have := hextra rr hrr; omega))
+
 /-- **The machines agree at an instruction start of the image** (both directions). -/
 theorem x86LTSR_prefix_step {code pad : List Std.U8} {relocs extra : List Reloc}
     (hextra : ∀ r ∈ extra, code.length ≤ r.offset.val) {s : X86St} {bs0 : List Std.U8}
     {i0 : X86.Inst} (hb0 : X86BytesAt code s.pc bs0)
     (hd0 : X86.decodeX86 (bs0.map (·.bv)) = some i0) (e : Option Obs) (s' : X86St) :
-    (x86LTSR (code ++ pad) (relocs ++ extra)).step s e s' ↔ (x86LTSR code relocs).step s e s' := by
+    (x86LTSR (code ++ pad) (relocs ++ extra) dataAddr).step s e s' ↔ (x86LTSR code relocs dataAddr).step s e s' := by
   have hend := hb0.end_le
   have hpos : 0 < bs0.length := by
     rcases bs0 with _ | ⟨b, r⟩
@@ -122,15 +151,17 @@ theorem x86LTSR_prefix_step {code pad : List Std.U8} {relocs extra : List Reloc}
     (x86_decode_boundary hb0.append_right hd0 hb hd).1.symm
   simp only [x86LTSR]
   constructor
-  · rintro ⟨he, ⟨hx, hst⟩ | ⟨hx, bs, i, hb, hd, hn, hexec⟩⟩
+  · rintro ⟨he, ⟨hx, hst⟩ | ⟨hx, bs, i, hb, hd, hn, hexec⟩ | ⟨r, a, hl, rfl⟩⟩
     · exact ⟨he, Or.inl ⟨hext.mp hx, (hxs s').mp hst⟩⟩
     · obtain rfl := same bs i hb hd
-      exact ⟨he, Or.inr ⟨fun h => hx (hext.mpr h), bs, i, hb0, hd,
-        (noRelocIn_append hextra hend).mp hn, hexec⟩⟩
-  · rintro ⟨he, ⟨hx, hst⟩ | ⟨hx, bs, i, hb, hd, hn, hexec⟩⟩
+      exact ⟨he, Or.inr (Or.inl ⟨fun h => hx (hext.mpr h), bs, i, hb0, hd,
+        (noRelocIn_append hextra hend).mp hn, hexec⟩)⟩
+    · exact ⟨he, Or.inr (Or.inr ⟨r, a, (dataLea_append hextra hb0 hd0 r a).mp hl, rfl⟩)⟩
+  · rintro ⟨he, ⟨hx, hst⟩ | ⟨hx, bs, i, hb, hd, hn, hexec⟩ | ⟨r, a, hl, rfl⟩⟩
     · exact ⟨he, Or.inl ⟨hext.mpr hx, (hxs s').mpr hst⟩⟩
     · have hbend := hb.end_le
-      exact ⟨he, Or.inr ⟨fun h => hx (hext.mp h), bs, i, hb.append_right, hd,
-        (noRelocIn_append hextra hbend).mpr hn, hexec⟩⟩
+      exact ⟨he, Or.inr (Or.inl ⟨fun h => hx (hext.mp h), bs, i, hb.append_right, hd,
+        (noRelocIn_append hextra hbend).mpr hn, hexec⟩)⟩
+    · exact ⟨he, Or.inr (Or.inr ⟨r, a, (dataLea_append hextra hb0 hd0 r a).mpr hl, rfl⟩)⟩
 
 end BeamcProofs.Sim

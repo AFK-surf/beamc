@@ -38,6 +38,8 @@ import BeamcProofs.Top.MarksRuntime
 
 namespace BeamcProofs.Top.LoadsImageWitness
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open BeamcProofs.Spec
 open BeamcProofs.Sim
 open BeamcProofs.Sim.MachEv (Arch Abi Proc ctxWord theNonValue exitOf CtxReal CtxField)
@@ -469,7 +471,7 @@ open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstN ApplyNameN BifFirst
 noncomputable def linkF0 : Frontend.Linkage :=
   ⟨objF0.atoms, fun m f a => by
     classical exact decide (BifFirstN objF0.atoms m f a ∧ ¬ ApplyNameN objF0.atoms m f a),
-    fun _ => none⟩
+    fun _ => none, fun _ => 0⟩
 
 open BeamcProofs.Sim.BeamToSsa.LiftVisibleExports (BifFirstExactN) in
 /-- `bifTable` on the witness: its registry is the BIF-first table by definition. -/
@@ -678,7 +680,7 @@ theorem thunkReturn_f0 : General.ThunkReturnAllX86 (obj := objF0) modelF0 bootRe
 
 /-- **D4: `LoadsImage` holds on the real F0 object (x86-64)**, THUNK-RETURN by `thunkReturn_f0`. -/
 theorem loadsImage_f0_x86 :
-    ∃ (World : Type) (model : NativeModel (x86LTSR objF0.text objF0.relocs).St World)
+    ∃ (World : Type) (model : NativeModel (X86StOf objF0.text objF0.relocs) World)
       (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem),
       model.LoadsImage objF0 (x86RedsBackend objF0.text).pc x86BootRet funs bootRet
         (fun _ args process s => BootEnteredX86 abiReal literals args process s)
@@ -691,7 +693,8 @@ theorem loadsImage_f0_x86 :
       marks := marks_f0
       loads := rfl
       bifTable := linkF0_bifTable
-      thunkReturn := thunkReturn_f0 }⟩
+      thunkReturn := thunkReturn_f0
+      linkData := fun _ => rfl }⟩
 
 /-! ## Non-vacuity (R10) -/
 

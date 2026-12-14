@@ -16,6 +16,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 
 variable {W : Type}
@@ -64,7 +66,7 @@ theorem x86_yield_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     let row := osBodyRow true true [] (fun _ => 0) .yield
     let tbl := abiTable (W := W) Arch.x86 thunkOf unpack exportOf
     MachEvStep Arch.x86 abi prog tbl runtime ms [] ms1 ∧
-    ∃ t, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc (stub + 3 + 1) ∧
+    ∃ t, Star (x86LTSR code relocs dataAddr) s [] t ∧ t.pc = externPc (stub + 3 + 1) ∧
       ∀ t' (proc' : Proc W) tr,
         X86RtThunk (rtKept Arch.x86 abi prog row ms1) (RtWritable Arch.x86 abi prog row ms1) t t' →
         RtCollectSem Arch.x86 abi prog runtime tbl.signals row ms1 tr

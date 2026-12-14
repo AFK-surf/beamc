@@ -29,6 +29,8 @@ import BeamcCore.Orch.Funs
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 open BeamcProofs.Spec FullMachine
@@ -189,7 +191,7 @@ structure Image where
   to when it starts a process there. The first data section `Image` carries (`IMAGE-DATA`). -/
   entries : Nat → Nat → Nat → Option Nat
   /-- The object's own relocation table (`CompiledProgram.relocs`, the written object's text
-  relocations): the native semantics run `text` on `x86LTSR text relocs` / `a64LTSR text relocs`,
+  relocations): the native semantics run `text` on `x86LTSR text relocs dataAddr` / `a64LTSR text relocs`,
   so a branch to an external symbol goes to that symbol (`externPc`) instead of running the
   linker's placeholder bytes, and any other relocated instruction is stuck (fail-closed). Read
   from the object, never chosen by a proof (`DriverAgrees` ties it to the compiled image). -/
@@ -213,6 +215,18 @@ structure Image where
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
+  /-- The object's literal symbols (`beamc_lit_n`, `encode::emit_data_tables`): each one's section
+  index (`Image.secIdx`) and offset in it (`IMAGE-DATA`, `CompiledProgram.symbols`). Read from the object, never chosen by
+  a proof; `DriverAgrees` ties it to the compiled image. Where the linker places them is
+  `LoadsImage.linkData` (`TCB-LINK-DATA`). -/
+  dataSyms : String → Option (Nat × Nat) := fun _ => none
+
+/-- A section's index in `Image.dataSyms` / `Linkage.dataBase`. -/
+def Image.secIdx : BeamcCore.Verify.encode.SymSection → Nat
+  | .Text => 0
+  | .Rodata => 1
+  | .Relro => 2
+  | .Bss => 3
 
 /-- The tables of a Rust `CompiledProgram` the `Image` reading uses (see the module doc). -/
 structure CompiledTables where
@@ -224,6 +238,7 @@ structure CompiledTables where
   relocs : List BeamcProofs.Sim.Reloc
   funcs : List (Nat × Nat × Nat) := []
   xret : Option Nat := none
+  dataSyms : String → Option (Nat × Nat) := fun _ => none
 
 /-- A compiled program as an `Image`: the first stack-map row and reduction site at an address,
 and the x-entry of an export (`none` where it has none). -/
@@ -238,6 +253,7 @@ def Image.ofCompiled (t : CompiledTables) : Image where
   atoms := t.atoms.getD []
   funcs := t.funcs
   xret := t.xret
+  dataSyms := t.dataSyms
 
 /-- Little-endian `u32` at byte `i` of `bs` (`none` past the end). -/
 def rdLe32 (bs : List Std.U8) (i : Nat) : Option Nat := do
@@ -281,6 +297,9 @@ noncomputable def CompiledTables.ofProgram (out : BeamcCore.Verify.encode.Compil
   funcs := out.funcs.val.map fun f => (f.xentry.val, f.mod_atom.val, f.arity.val)
   xret := (out.symbols.val.find? fun s =>
     s.name == "beamc_xret" && (match s.section with | .Text => true | _ => false)).map (·.offset.val)
+  dataSyms S := (out.symbols.val.find? fun s =>
+    s.name == S && "beamc_lit_".isPrefixOf S && (match s.section with | .Text => false | _ => true)).map
+      fun s => (Image.secIdx s.section, s.offset.val)
 
 /-! ## The local fun rows of a compiled program (`IMAGE-DATA`, F-A #1451) -/
 
@@ -473,6 +492,7 @@ def SourceSafe {World : Type} (runtime : Runtime World) (source : LiftGuard.Sour
 /-- The trusted model of everything that is not compiled code: the runtime's event ABI
 (BIF calls, GC, sends and receives, exits), the BIF oracle and scheduler (`runtime`), the atom
 namespace (`link`) and the loader that starts a process at an exported function (`boot`).
+
 Its contract with the compiled code is `R-GC-1` and the `R-RT-*` entries of
 `proofs/README.md` ("Runtime assumptions"). -/
 structure NativeModel (St World : Type) where

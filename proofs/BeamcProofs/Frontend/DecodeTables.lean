@@ -11,9 +11,13 @@ values use IDs from this namespace. An atom ID is its index in `names`. -/
 structure Linkage where
   names : List String
   builtin : Nat → Nat → Nat → Bool
-  /-- The linked address of each data symbol (`TCB-LINK`, ISA-DATA-RELOC): the linker places
-  data symbol `S` at `dataAddr S`; `none` where unlinked. -/
+  /-- The linked address of each data symbol (ISA-DATA-RELOC): the linker places data symbol `S`
+  at `dataAddr S`; `none` where unlinked. The headline ties it to the object's own symbol table
+  (`LoadsImage.linkData`, `TCB-LINK-DATA`): section base plus the symbol's offset. -/
   dataAddr : String → Option (BitVec 64) := fun _ => none
+  /-- The load address of each data section of the object, by section index (`Image.secIdx`:
+  `.rodata` 1, `.data.rel.ro` 2, `.bss` 3; `TCB-LINK-DATA`). -/
+  dataBase : Nat → BitVec 64 := fun _ => 0
 
 /-- Resolve a zero-based module-local position through the actual AtU8 table. -/
 def atomId (link : Linkage) (m : BeamModule) (i : Nat) : Option Nat :=
