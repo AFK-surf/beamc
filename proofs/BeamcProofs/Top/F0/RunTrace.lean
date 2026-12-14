@@ -36,7 +36,7 @@ no line is not checked by `--check`; the reason is given. A PR that adds a field
 
 | field | `--check` lines | |
 |---|---|---|
-| `ran` | none | the driver is not run by `--check`; the object it writes is read back by B2's Rust test `f0_compiled_data` (`CompiledData.tablesObjF0`) |
+| `ran` | none (Rust) | not by `--check`: B2's Rust test `f0_compiled_data` runs the production driver in a certified build (`compile_beams`) on the input and compares the object it writes, read back from its bytes, with `CompiledData.tablesObjF0` field by field |
 | `compiled` | `rawF0`, `witnessF0`, `extraF0`, `stF0` (each `CompileSpec` stage is the extracted function's result on `rawF0`) | `finish`'s output `img`: see `image` |
 | `agrees` | none | a proof obligation, not data: on F0 `F0.EncodedRows.f0_obj_driverAgrees` / `_a64`, for the object read back by B2's Rust test `f0_compiled_data` (`CompiledData.tablesObjF0`) |
 | `image` | `CompiledData.tablesF0.text = rust TEXT`, `.stackMaps = rust STACKMAP rows (pc, frame size, roots)`, `.redsSites = rust REDS x86`, `.relocs = rust RELOC rows`, `.exports = rust FUNC (module, function, arity, xentry)`, `.atoms = stF0.mach.atom_table` | every part of `enc` that `Image.ofCompiled` reads |

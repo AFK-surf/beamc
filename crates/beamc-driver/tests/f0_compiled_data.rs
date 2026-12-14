@@ -314,6 +314,21 @@ fn lean(raw: &[u8]) -> String {
         // The object the driver writes for the same image, read back from its bytes.
         let obj = beamc_driver::write_object(&out).expect("write_object");
         let back = read_object(&obj, target);
+        // `F0-RUN-TRACE` field `ran`: the production driver itself (`--certified`, `compile_beams`
+        // in a certified build: core `compile_program_certified` at the production ends), run on
+        // the same input, writes this object, field by field (`tablesObjF0`).
+        if target == Target::LinuxX86_64 {
+            beamc_driver::set_certified_build(true);
+            let driven = beamc_driver::compile_beams(&[raw], target, false).expect("certified driver");
+            beamc_driver::set_certified_build(false);
+            let written = beamc_driver::write_object(&driven).expect("write_object (driver)");
+            let ran = read_object(&written, target);
+            assert_eq!(ran.text, back.text, "{target:?}: the driver's object has this .text");
+            assert_eq!(ran.rows, back.rows, "{target:?}: the driver's object has these stack-map rows");
+            assert_eq!(ran.exports, back.exports, "{target:?}: the driver's object has these export rows");
+            assert_eq!(ran.relocs, back.relocs, "{target:?}: the driver's object has these relocations");
+            assert_eq!(ran.atoms, back.atoms, "{target:?}: the driver's object has these atoms");
+        }
         // The object's `.text` relocations are the image's, row for row (`DriverAgrees`:
         // `obj.relocs = img.relocs ++ extra`, here with no extra rows).
         assert_eq!(back.relocs, out.relocs, "{target:?}: the object's .rela.text is the image's relocations");
