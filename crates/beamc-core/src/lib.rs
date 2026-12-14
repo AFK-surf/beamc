@@ -522,6 +522,40 @@ mod certified_build_tests {
         m
     }
 
+    /// A direct import must be the export row with its names, and no other row may carry them
+    /// (`direct_imports_exported`, fail closed).
+    #[test]
+    fn direct_imports_must_be_the_unique_export_of_their_name() {
+        use ssa::program::{direct_imports_exported, Callee, ModCtx};
+        use ssa::FuncId;
+        let m = f0_module();
+        let im = m.imports[0];
+        let mut atom_map = alloc::vec![0u32; m.atoms.len() + 1];
+        let mut a = 0;
+        while a < atom_map.len() {
+            atom_map[a] = a as u32 + 10;
+            a += 1;
+        }
+        let mut imports = alloc::vec![Callee::Apply { mod_atom: 0, fun_atom: 0 }; m.imports.len()];
+        imports[0] = Callee::Direct(FuncId(7));
+        let mods = alloc::vec![ModCtx {
+            mod_atom: 0,
+            atom_map,
+            lit_map: alloc::vec::Vec::new(),
+            label_func: alloc::vec::Vec::new(),
+            imports,
+        }];
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let row = (im.mod_atom + 10, im.fun_atom + 10, im.arity, FuncId(7));
+        let other = (im.mod_atom + 10, im.fun_atom + 11, im.arity, FuncId(3));
+        assert!(direct_imports_exported(&prog, &mods, &[other, row]));
+        assert!(!direct_imports_exported(&prog, &mods, &[other]));
+        assert!(!direct_imports_exported(&prog, &mods, &[(row.0, row.1, row.2, FuncId(8))]));
+        assert!(!direct_imports_exported(&prog, &mods, &[row, (row.0, row.1, row.2, FuncId(3))]));
+        assert!(!direct_imports_exported(&prog, &mods, &[row, row]));
+        assert!(!direct_imports_exported(&prog, &mods, &[row, (1 << 28, 0, 0, FuncId(1))]));
+    }
+
     /// The narrow certified build refuses, fail-closed, a module with a lambda (`FunT` entry).
     #[test]
     fn certified_build_refuses_a_lambda_table() {
