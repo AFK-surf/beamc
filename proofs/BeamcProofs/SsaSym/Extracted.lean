@@ -1,4 +1,5 @@
 import BeamcProofs.SsaSym.Instr
+import BeamcProofs.SsaSym.PureExt
 import BeamcProofs.SsaSym.Intern
 import BeamcProofs.SsaSym.Arena
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
@@ -2747,6 +2748,172 @@ theorem sound_effect_barrier (runtime : Runtime World) (p : Program) (s : State 
     subst lowered
     exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
 
+/-! ### Rule 8: rows the mirror does not cover -/
+
+/-- Unfold a private definition of `Opt/Extracted/CoreToFullSsa.lean` in a hypothesis. -/
+local elab "unfold_c2f " helper:ident " at " h:ident : tactic => do
+  let declaration := Lean.mkPrivateNameCore `BeamcProofs.Opt.Extracted.CoreToFullSsa
+    (Lean.Name.append `BeamcProofs.Opt.Extracted.CoreToFullSsa helper.getId.eraseMacroScopes)
+  Lean.Elab.Tactic.unfoldLocalDecl declaration (← Lean.Elab.Tactic.getFVarId h)
+
+/-- A realized pure recipe: its symbol denotes the tree's value. -/
+theorem recipe_pure_denote {ar ar' : Arena} (E : Env) {dst : ssa.ValId} {t : STree} {r : InstrSym}
+    (rr : RecipeR ar (.pure dst t) ar' r) (wf : ar.WF) (ok : RecipeOk ar.length (.pure dst t))
+    (bound : ar'.length < NONE) :
+    ∃ i, r = ⟨.pure, [(dst, i)], NONE, none⟩ ∧ denote ar' E i = t.eval ar E := by
+  obtain ⟨i, R, rfl⟩ := rr
+  exact ⟨i, rfl, realized_denote_after E R (List.prefix_refl _) wf ok.1 ok.2 bound⟩
+
+/-- A realized fallible recipe: its symbols denote the tree's value and failure. -/
+theorem recipe_fallible_denote {ar ar' : Arena} (E : Env) {dst : ssa.ValId} {t : STree}
+    {o : Nat} {a b : STree} {e : ssa.BlockId} {r : InstrSym}
+    (rr : RecipeR ar (.fallible dst t (.fails o a b) e) ar' r) (wf : ar.WF)
+    (ok : RecipeOk ar.length (.fallible dst t (.fails o a b) e)) (bound : ar'.length < NONE) :
+    ∃ i j, r = ⟨.fallible, [(dst, i)], j, some e⟩ ∧ denote ar' E i = t.eval ar E ∧
+      denoteFails ar' E j = (STree.fails o a b).evalFails ar E := by
+  obtain ⟨mid, i, j, T, U, rfl⟩ := rr
+  obtain ⟨okt, na, o', a', b', heq, oku⟩ := ok
+  simp only [STree.fails.injEq] at heq
+  obtain ⟨rfl, rfl, rfl⟩ := heq
+  have wf1 := (realized_basic T wf okt).2.1
+  have p1 := (realized_basic T wf okt).1
+  refine ⟨i, j, rfl, realized_denote_after E T (realized_prefix U) wf okt na bound, ?_⟩
+  obtain ⟨f1, -⟩ := realized_fails E U wf1 (oku.mono p1.length_le) bound
+  rw [f1]
+  obtain ⟨-, oa, ob⟩ := oku
+  simp only [STree.evalFails, eval_prefix E p1 oa, eval_prefix E p1 ob]
+
+/-- An unsupported result is vacuously sound. -/
+theorem sound_unsupported (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
+    {syms : List Nat} {r : InstrSym} {row : Block} (k : r.kind = .unsupported) :
+    InstrSound runtime p s f base entry ar' E syms r row := by
+  unfold InstrSound
+  rw [k]
+  trivial
+
+/-- `OP_BOX_I64` on one value. -/
+theorem evalOpX_17 (names : List String) (a : FullVal) :
+    evalOpX names 17 a none = (match a with | .i64 v => some (.int v.toInt) | _ => none) := by
+  cases a <;> rfl
+
+/-- `OP_UNBOX_I64` on one value. -/
+theorem evalOpX_18 (names : List String) (a : FullVal) :
+    evalOpX names 18 a none = (match a with
+      | .int v => if fixMin ≤ v ∧ v ≤ fixMax then some (.i64 (Int64.ofInt v)) else none
+      | _ => none) := by
+  cases a <;> rfl
+
+theorem failsOpX_18 (names : List String) (a : FullVal) :
+    failsOpX names 18 a none = (match a with
+      | .int v => if fixMin ≤ v ∧ v ≤ fixMax then some false else some true
+      | _ => some true) := by
+  have e : failsOpX names 18 a none = extFails names 18 a none := by cases a <;> rfl
+  have x : extEval names 18 a none = evalOpX names 18 a none := by cases a <;> rfl
+  rw [e]
+  unfold extFails
+  rw [x, evalOpX_18]
+  cases a
+  case int v =>
+    by_cases h : fixMin ≤ v ∧ v ≤ fixMax <;> simp [h]
+  all_goals simp
+
+/-- `BoxI64`: `Op(OP_BOX_I64, a)` against `boxI64`. -/
+theorem sound_boxI64 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i sa : Nat} {dst src : ssa.ValId}
+    (da : denote ar E sa = s.frame.regs (slot entry src))
+    (dsym : denote ar' E i = (STree.op 17 (.sym sa) .absent).eval ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.prim ⟨.boxI64, [operand entry src], [slot entry dst], none⟩) := by
+  unfold InstrSound
+  dsimp only
+  rw [exec, execPrim_of_eval runtime s _ (extPureEval .boxI64)
+    (fun args => eval_boxI64 runtime s.currentModule s.process args) rfl, dsym]
+  simp only [STree.eval, STree.isAbsent, if_true, da]
+  cases hx : s.frame.regs (slot entry src) with
+  | none => simp [operand, Operand.read, hx]
+  | some va =>
+    simp only [evalOpX_17]
+    cases va <;> simp [operand, Operand.read, hx, extPureEval]
+
+/-- `UnboxI64`: `Op(OP_UNBOX_I64, a)` / `Fails(OP_UNBOX_I64, a)` against `unboxI64` with its
+failure exit. -/
+theorem sound_unboxI64 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i j sa : Nat} {dst src : ssa.ValId} {e : ssa.BlockId}
+    (da : denote ar E sa = s.frame.regs (slot entry src))
+    (dsym : denote ar' E i = (STree.op 18 (.sym sa) .absent).eval ar E)
+    (dfl : denoteFails ar' E j = (STree.fails 18 (.sym sa) .absent).evalFails ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.fallible, [(dst, i)], j, some e⟩
+      (.prim ⟨.unboxI64, [operand entry src], [slot entry dst], some (blockPc f base e.val)⟩) := by
+  unfold InstrSound
+  dsimp only
+  refine ⟨e, rfl, ?_⟩
+  rw [exec, execPrim_pure runtime s _ rfl rfl, dsym, dfl]
+  simp only [STree.eval, STree.evalFails, STree.isAbsent, if_true, da]
+  cases hx : s.frame.regs (slot entry src) with
+  | none => simp [operand, Operand.read, hx]
+  | some va =>
+    simp only [evalOpX_18, failsOpX_18]
+    cases va
+    case int v =>
+      by_cases hr : fixMin ≤ v ∧ v ≤ fixMax
+      · simp [operand, Operand.read, hx, pureEval, hr]
+      · simp [operand, Operand.read, hx, pureEval, hr]
+    all_goals simp [operand, Operand.read, hx, pureEval]
+
+/-- The rows `instrSym` (the mirror) leaves unsupported, against `instrExt`. -/
+theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {ins : ssa.SsaInstr} {row : Block} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {r : InstrSym}
+    (wf : ar.WF) (bound : ar'.length < NONE)
+    (inArena : ∀ a ∈ syms, a < ar.length)
+    (nc : NoCaughtEdge f base ins)
+    (lowered : instrExt names f base entry ins link resume = some row)
+    (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) syms)
+    (rr : RecipeR ar (recipe f ins syms) ar' r) :
+    InstrSound runtime p s f base entry ar' E syms r row := by
+  cases ins
+  case BoxI64 dst src =>
+    have ops : ArgsDenote ar E entry s.frame.regs [src] syms := operands
+    obtain ⟨sa, rfl, da⟩ := one_sym ops
+    have hl := instr_of_instrExt nc rfl rfl lowered
+    have hrow : instr f base entry (.BoxI64 dst src) link =
+        some (.prim ⟨.boxI64, [operand entry src], [slot entry dst], none⟩) := rfl
+    rw [hrow, Option.some.injEq] at hl
+    subst hl
+    simp only [recipe, extRecipe, baseRecipe] at rr
+    split at rr
+    · obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E rr wf
+        ⟨⟨rfl, inArena sa (by simp), trivial⟩, rfl⟩ bound
+      exact sound_boxI64 runtime p s da (by simpa [arg] using dsym)
+    · exact sound_unsupported runtime p s rr.2
+  case UnboxI64 dst src e =>
+    have ops : ArgsDenote ar E entry s.frame.regs [src] syms := operands
+    obtain ⟨sa, rfl, da⟩ := one_sym ops
+    have hl := instr_of_instrExt nc rfl rfl lowered
+    unfold instr at hl
+    unfold_c2f continuation at hl
+    unfold_c2f operation at hl
+    cases hblk : f.blocks.val[e.val]? with
+    | none => simp [hblk] at hl
+    | some blk =>
+      by_cases hp : blk.params.val = []
+      · simp only [hblk, hp, List.isEmpty_nil, Option.bind_eq_bind, Option.bind_some,
+          Option.pure_def, if_true, Option.some.injEq] at hl
+        subst hl
+        simp only [recipe, extRecipe, baseRecipe] at rr
+        split at rr
+        · have sa_lt := inArena sa (by simp)
+          obtain ⟨i, j, rfl, dsym, dfl⟩ := recipe_fallible_denote E rr wf
+            ⟨⟨rfl, sa_lt, trivial⟩, rfl, _, _, _, rfl, ⟨rfl, sa_lt, trivial⟩⟩ bound
+          exact sound_unboxI64 runtime p s da (by simpa [arg] using dsym) (by simpa [arg] using dfl)
+        · exact sound_unsupported runtime p s rr.2
+      · simp [hblk, hp] at hl
+  all_goals sorry
+
 /-- **Rule 8, instructions.** `InstrSymR` is sound against the `CoreToFullSsa` row of the same
 instruction, lowered by `instrExt` (the lowering the Route B checker relates, `CertRows.instrExt_row`). -/
 theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World)
@@ -2773,7 +2940,7 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
         exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
     · by_cases hm : (instrSym ar f ins syms).2.kind = .unsupported
       · -- rows the mirror does not cover: `Prim` tests / floats, tuples, cons, boxing
-        sorry
+        exact sound_new_rows runtime p s wf bound inArena nc lowered operands rr
       · obtain ⟨np, hce, nx, nb, ns⟩ := mirror_shape hm
         rw [recipe_base np nb ns] at rr
         have room' : ar.length < NONE := by omega
