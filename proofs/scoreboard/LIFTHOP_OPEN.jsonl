@@ -16,3 +16,10 @@
 ["READ-IMM-LINK", "READ-IMM-LINK (C3): Top/LiftReadPrefix ImmediatesLinked.literals (lit_map / programLink.literal) and .pushed (lit_base + k); the atoms part (ImmediatesLinked.atoms / ConstInputs.atoms) is proved per placement, Top/LiftAtomSite.constAtoms (from LinkedLift.origin, RealLift.atomMap_linked and FramePlacement.contextOrigin); LINK-NAMES is the field RealLift.linkNames, which Stmt.realLift's premise gives"]
 ["PIECES-RECV", "PIECES-RECV (C2 receive family, from G0b #1296; by 12-13 22:00): the step out of PendingPieces.recvEnd, source jump L against the target goto edge (jump template), producing ContinuingSite.piece; derive from the layout of the start site (or add as a recvEnd field) that the target stands on the goto after recvNext"]
 ["PIECES-MATCH", "PIECES-MATCH (G4-bsmatch, from G0b #1296; by 12-13 22:00): matchPiece_start, the snapshot move (LocalStepSite.valuesPiece) to MatchPiecePlacement with done = 0, and the step from piece k to piece k+1 or out of bs_match, producing ContinuingSite.piece"]
+# --- switch prerequisites (switch-gate) ---
+# Not open premises of the narrow closure (`liftHop_f0_closed` keeps `F0NoFallthrough` from
+# `check_narrow`, unconditional), so not counted in WEIGHTS.liftHop. The PR that drops `falls_through`
+# from `check_narrow` consumes them (`LiftHopF0AtStop.jumpPlacedF0NF_of`) and must close every one in
+# that same PR; until then each stays here as a comment row, in its entry shape.
+# ["FALLTHROUGH-SITE-F0", "FALLTHROUGH-SITE-F0 (P2 #1478; proof Front C #1504/#1513, switch-gate): Top/LiftHopF0AtStop FallthroughSiteF0, a placement on the block end fetching jump (pc+1) is a continuing site (the fall-through Jump into the next block's label); proved from EDGE-LABEL-LANDING under EDGE-ARGS-READ"]
+# ["EDGE-ARGS-READ", "EDGE-ARGS-READ (G4-bsmatch, switch-gate): the edge arguments of a block-end Jump are read from RegistersAgree (mapped => defined), sub-row of FALLTHROUGH-SITE-F0"]
