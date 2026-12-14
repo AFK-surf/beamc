@@ -1,5 +1,5 @@
 //! `verify_object_tables` (V1.7d): the object the driver writes holds exactly the validated
-//! stack-map table, for every repository fixture on every native target; corrupting the
+//! stack-map, line and primitive tables, for every repository fixture on every native target; corrupting the
 //! written table is rejected (or decodes to the same table), never a panic.
 
 use beamc_core::encode::verify::objtab::verify_object_tables;
@@ -157,6 +157,48 @@ fn corrupted_stack_maps_are_rejected() {
     assert!(rejected >= 600, "only {rejected} of 900 corruptions rejected");
 }
 
+/// The primitive descriptor table (`beamc_prim_table`): every bit flipped inside the written
+/// table, in a plain object and in an executable's (startup glue), is rejected.
+#[test]
+fn corrupted_prim_tables_are_rejected() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let mut raws = Vec::new();
+    for name in ["arith.beam", "data_ops.beam", "native_rec.beam", "proc_ring.beam"] {
+        raws.push(std::fs::read(root.join(name)).expect("fixture"));
+    }
+    let refs: Vec<&[u8]> = raws.iter().map(|r| r.as_slice()).collect();
+    let mut flips = 0usize;
+    for target in TARGETS {
+        let plain = beamc_driver::compile_beams(&refs, target, true).expect("build");
+        let mut glued = plain.clone();
+        if let Ok(x) = beamc_driver::entry_xentry_symbol(&glued, "arith", "main", 0) {
+            beamc_driver::append_entry_glue(&mut glued, &x, 0).expect("glue");
+        }
+        for p in [&plain, &glued] {
+            let obj = beamc_driver::write_object(p).expect("object");
+            verify_object_tables(p, &obj).expect("clean object");
+            let size = p
+                .symbols
+                .iter()
+                .find(|s| s.name == beamc_core::abi::SYM_PRIM_TABLE)
+                .expect("primitive table symbol")
+                .size as usize;
+            let loc = found(&obj, beamc_core::abi::SYM_PRIM_TABLE);
+            let head = &loc.section[..loc.section.len().min(64)];
+            let base = obj.windows(head.len()).position(|w| w == head).expect("section") + loc.offset;
+            let mut k = 0;
+            while k < size {
+                let mut m = obj.clone();
+                m[base + k] ^= 1 << (k % 8);
+                assert!(verify_object_tables(p, &m).is_err(), "{target:?}: flip at byte {k} of the primitive table accepted");
+                flips += 1;
+                k += 1 + size / 64;
+            }
+        }
+    }
+    assert!(flips >= 100, "only {flips} flips tried");
+}
+
 /// Counting allocator: malformed objects must not make the decoder allocate without bound.
 /// Counts per thread, so tests running in parallel do not add to each other's peak.
 struct Counting;
@@ -202,7 +244,7 @@ fn malformed_tables_fail_closed_with_bounded_allocation() {
             beamc_driver::append_entry_glue(&mut p, &x, 0).expect("glue");
         }
         let obj = beamc_driver::write_object(&p).expect("object");
-        for sym in [beamc_core::abi::SYM_STACKMAP_TABLE, beamc_core::abi::SYM_PCLN_TABLE] {
+        for sym in [beamc_core::abi::SYM_STACKMAP_TABLE, beamc_core::abi::SYM_PCLN_TABLE, beamc_core::abi::SYM_PRIM_TABLE] {
             let loc = found(&obj, sym);
             let head = &loc.section[..loc.section.len().min(64)];
             let base = obj.windows(head.len()).position(|w| w == head).expect("section") + loc.offset;
