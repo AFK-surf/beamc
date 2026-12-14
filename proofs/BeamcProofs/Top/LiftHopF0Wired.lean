@@ -29,7 +29,8 @@ theorem liftHop_f0_wired
     {World : Type} (runtime : Runtime World) (real : RealLift st.core)
     (beam : real.beam = st.beam)
     (atoms : RuntimeAtomsAgree real.link.names runtime)
-    (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names) :
+    (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (pending : Narrow.SwitchPending st.beam st.core) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program st.core (linkExternal real.link) = some lifted ∧
         LiftVertical.project lifted = input ∧
@@ -43,6 +44,6 @@ theorem liftHop_f0_wired
     have h := compiled.narrow
     rw [certified_certifiedMode] at h
     rw [beam]; exact h
-  exact liftHop_f0_closed runtime real narrow exactTable atoms
+  exact liftHop_f0_closed runtime real narrow exactTable atoms (by rw [beam]; exact pending)
 
 end BeamcProofs.Top.LiftHopGeneric

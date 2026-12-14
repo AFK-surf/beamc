@@ -22,11 +22,17 @@ theorem generalObligations : GeneralObligations where
   exportsEntered := exportsEntered_all
   compose := compose_all
 
-/-- **The headline** (`General.stages.tsv` stage `headline`). -/
-theorem endToEnd_all : Stmt.endToEnd := endToEnd_of_obligations generalObligations
+/-- **The headline** (`General.stages.tsv` stage `headline`) under `APPLY-SWITCH-PENDING`
+(`Stmt.switchPending`): what the narrow build stopped giving when the local-call / apply switch
+opened `call` / `call_last` / `call_only` / `apply` / `apply_last`. DO NOT MERGE: this switch Draft
+leaves `GeneralObligations` alone; `endToEnd_all` returns, unconditional, once every field of
+`Narrow.SwitchPending` is discharged by its owner. -/
+theorem endToEnd_all_of_switchPending (switchPending : Stmt.switchPending) : Stmt.endToEnd :=
+  endToEnd_of_obligations generalObligations switchPending
 
-/-- Workflow A's theorem for every input (stage `obligations`). -/
-theorem certifiedObligations_all : Stmt.certifiedObligations :=
-  certifiedObligations_of_obligations generalObligations
+/-- Workflow A's theorem for every input (stage `obligations`), under `APPLY-SWITCH-PENDING`. -/
+theorem certifiedObligations_all_of_switchPending (switchPending : Stmt.switchPending) :
+    Stmt.certifiedObligations :=
+  certifiedObligations_of_obligations generalObligations switchPending
 
 end BeamcProofs.Top.General

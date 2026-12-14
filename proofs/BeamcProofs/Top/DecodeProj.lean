@@ -1384,6 +1384,7 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
+    (opsFree : Narrow.ApplyOpFree st.beam)
     (literalsEmpty : ∀ m ∈ st.beam.modules.val, m.literals.val = [])
     (tables : ∀ m ∈ st.beam.modules.val, TablesNarrow m)
     (namesDistinct : ∀ (i j : Nat) (m m' : BeamModule), st.beam.modules.val[i]? = some m →
@@ -1391,7 +1392,9 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     ∃ raw names, LiftSourceNames.projectModules link plan
       (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
   have planProg : plan.prog = st.beam := LiftProgram.prepared_program (deferOnLoad := false) prepared
-  have f0 := Narrow.CompileSpec.f0Instr compiled
+  have f0 : ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins :=
+    fun m mem ins insMem =>
+      (Narrow.CompileSpec.f0Instr compiled m mem ins insMem).resolve_right (opsFree m mem ins insMem)
   -- every module's facts
   have facts : ∀ k m, st.beam.modules.val[k]? = some m →
       ∃ mc, plan.ctx.mods.val[k]? = some mc ∧ atomId link m 0 = some mc.mod_atom.val ∧
@@ -1502,14 +1505,15 @@ theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCo
     {plan : BeamcCore.Lift.ssa.program.LiftPlan}
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
-      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i)) :
+      Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
+    (opsFree : Narrow.ApplyOpFree st.beam) :
     ∃ raw names, LiftSourceNames.projectModules link plan
       (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
   obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
   have untabled := first_untabled_module_ok ht tge
-  refine sourceProjects_narrow compiled linked prepared inFragment
+  refine sourceProjects_narrow compiled linked prepared inFragment opsFree
     (fun m mem => (narrow m mem).1) (fun m mem => ?_) (fun i j m m' hm hm' same => ?_)
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
     exact (untabled i hi).1

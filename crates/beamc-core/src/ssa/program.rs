@@ -4,7 +4,7 @@
 use super::atoms::{find_pair, sort_pairs, AtomCollector, AtomTable};
 use super::bifs::resolves_to_bif;
 use super::{
-    lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef, SsaTerm,
+    lift, verify, FuncId, LitNode, SsaFunction, SsaInstr, SsaProgram, SsaRecordDef,
     ValType,
 };
 use crate::abi_names::is_closed_world_override;
@@ -1111,7 +1111,7 @@ fn assemble_program(
 /// `func_info` 2, `int_code_end` 3, `return` 19, `move` 64, `call_ext_only` 78, `line` 153
 /// (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
 /// lift hop is proved.
-pub const CERTIFIED_OPCODES: [u16; 7] = [1, 2, 3, 19, 64, 78, 153];
+pub const CERTIFIED_OPCODES: [u16; 12] = [1, 2, 3, 4, 5, 6, 19, 64, 78, 112, 113, 153];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1135,12 +1135,21 @@ fn narrow_src(a: &BeamArg) -> bool {
     }
 }
 
-/// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer or an
-/// x register. No y or float register and no list, so `compute_layout` counts only x registers.
+/// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer, an
+/// x register or a label. No y or float register and no list, so `compute_layout` counts only x
+/// registers. A label stands only where the opcode's operand kind spec has one: `validate_module`
+/// checks every operand against `OpInfo::spec` (`check_spec`, `beam/validate.rs:174`), and among
+/// the narrow opcodes only `label` and the call target of `call` / `call_last` / `call_only` (the
+/// shapes `narrow_instr` checks) take a label.
 fn narrow_arg(a: &BeamArg) -> bool {
     matches!(
         a,
-        BeamArg::Unsigned(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralInt(_) | BeamArg::XReg(_)
+        BeamArg::Unsigned(_)
+            | BeamArg::Atom(_)
+            | BeamArg::Nil
+            | BeamArg::LiteralInt(_)
+            | BeamArg::XReg(_)
+            | BeamArg::Label(_)
     )
 }
 
@@ -1174,15 +1183,38 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         ins.args.len() == 2
             && narrow_src(&ins.args[0])
             && matches!(ins.args[1], BeamArg::XReg(_))
+    } else if ins.opcode == 4 || ins.opcode == 6 {
+        // `call Arity Label` / `call_only Arity Label`: a local call, arity inside the X bank.
+        ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
+    } else if ins.opcode == 112 {
+        // `apply Arity`: `x[Arity]` is the module, `x[Arity + 1]` the function.
+        ins.args.len() == 1 && arity_below(&ins.args[0])
+    } else if ins.opcode == 113 {
+        // `apply_last Arity 0`: a tail apply with no frame to drop (F0 has none).
+        ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Unsigned(0))
+    } else if ins.opcode == 5 {
+        // `call_last Arity Label 0`: a local tail call with no frame to drop (F0 has none).
+        ins.args.len() == 3
+            && arity_below(&ins.args[0])
+            && matches!(ins.args[1], BeamArg::Label(_))
+            && matches!(ins.args[2], BeamArg::Unsigned(0))
     } else {
         true
     }
 }
 
-/// An opcode that ends a block without falling through: `func_info` (2), `return` (19) or
-/// `call_ext_only` (78).
+/// An unsigned call arity of at most 255 (`CALL-ARITY-BELOW`).
+fn arity_below(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Unsigned(n) => *n <= 255,
+        _ => false,
+    }
+}
+
+/// An opcode that ends a block without falling through: `func_info` (2), `call_last` (5),
+/// `call_only` (6), `return` (19), `call_ext_only` (78) or `apply_last` (113).
 fn closes_block(op: u16) -> bool {
-    op == 2 || op == 19 || op == 78
+    op == 2 || op == 5 || op == 6 || op == 19 || op == 78 || op == 113
 }
 
 /// `NO-FALLTHROUGH`: the instruction before every label and before `int_code_end` closes its
@@ -1251,25 +1283,16 @@ fn caught_send(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, caught: bool) 
         && lifted.atom_table[fun_atom as usize] == "!"
 }
 
-/// `erlang:apply/2` or `erlang:apply/3` as a builtin tail call (`IMPORT-NO-APPLY-BIF`): the lifter
-/// resolves it to `Callee::Bif` (`is_otp_bif`), but the runtime expands `apply` itself rather than
-/// through its builtin table, so the narrow build's import facts do not cover it.
-fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) -> bool {
-    (arity == 2 || arity == 3)
-        && (mod_atom as usize) < lifted.atom_table.len()
-        && (fun_atom as usize) < lifted.atom_table.len()
-        && lifted.atom_table[mod_atom as usize] == "erlang"
-        && lifted.atom_table[fun_atom as usize] == "apply"
-}
-
-/// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
-/// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
-/// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
-/// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
-/// kept, across modules too.
+/// An instruction the narrow build refuses after lifting: a caught `send`, or a `ConstSmall` of a
+/// non-`Term` value. A direct call (`CallDirect`, `TailCallDirect`) names a function of the program
+/// itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is kept, across
+/// modules too; an `apply` (`CallApply` / `TailCallApply`, and `erlang:apply/2,3` as a builtin) is
+/// kept too (`APPLY-SWITCH`: where it lands is `APPLY-CALLEE-AGREE`), when it has at most
+/// `CTX_X_REG_COUNT` arguments, the x registers the machine's apply row passes them in
+/// (`APPLY-ARITY-XREGS`).
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
-        SsaInstr::CallApply { .. } => true,
+        SsaInstr::CallApply { args, .. } => args.len() > crate::abi::CTX_X_REG_COUNT,
         SsaInstr::ConstSmall { dst, .. } => {
             let d = dst.0 as usize;
             if d < val_types.len() {
@@ -1287,12 +1310,7 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
 
 fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock) -> bool {
     let mut bad = match &b.term {
-        SsaTerm::TailCallApply { .. } => true,
-        SsaTerm::TailCallBif {
-            mod_atom,
-            fun_atom,
-            args,
-        } => apply_bif(lifted, *mod_atom, *fun_atom, args.len()),
+        super::SsaTerm::TailCallApply { args, .. } => args.len() > crate::abi::CTX_X_REG_COUNT,
         _ => false,
     };
     let mut k = 0;
@@ -1682,10 +1700,7 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - every module has an empty literal table, and every instruction of it is in the narrow
 ///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register), and no
 ///   label or `int_code_end` is reached by falling through (`NO-FALLTHROUGH`, `falls_through`);
-/// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
-///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
-/// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
 ///   module exports a closed-world override name;
@@ -1720,7 +1735,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+        return Err(lerr("apply beyond CTX_X_REG_COUNT arguments, caught send or non-Term constant in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
@@ -2049,5 +2064,79 @@ mod register_window_tests {
         assert!(registers_narrow(&list(alloc::vec![BeamArg::XReg(5), BeamArg::YReg(2000)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::XReg(1024)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::List(alloc::vec![])])));
+    }
+}
+
+#[cfg(test)]
+mod local_call_tests {
+    use super::*;
+    use crate::beam::BeamInstr;
+    use crate::ssa::{SsaInstr, SsaTerm, ValId};
+
+    /// The local-call switch: `call` / `call_only Arity Label` and `call_last Arity Label 0` with an
+    /// arity of at most 255 are in the narrow fragment; other shapes are refused; `call_last` and
+    /// `call_only` close their block, `call` does not.
+    #[test]
+    fn local_calls_and_apply_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        assert!(narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(2), BeamArg::Label(7)])));
+        assert!(narrow_instr(&ins(6, alloc::vec![BeamArg::Unsigned(255), BeamArg::Label(7)])));
+        assert!(narrow_instr(&ins(
+            5,
+            alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(0)]
+        )));
+        assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(256), BeamArg::Label(7)])));
+        assert!(!narrow_instr(&ins(6, alloc::vec![BeamArg::Unsigned(1), BeamArg::XReg(0)])));
+        assert!(!narrow_instr(&ins(
+            5,
+            alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(2)]
+        )));
+        assert!(!narrow_instr(&ins(5, alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7)])));
+        assert!(narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
+        assert!(narrow_instr(&ins(113, alloc::vec![BeamArg::Unsigned(3), BeamArg::Unsigned(0)])));
+        assert!(!narrow_instr(&ins(113, alloc::vec![BeamArg::Unsigned(3), BeamArg::Unsigned(1)])));
+        assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::XReg(3)])));
+        assert!(closes_block(5) && closes_block(6) && closes_block(113) && !closes_block(4));
+        assert!(!closes_block(112));
+    }
+
+    /// APPLY-ARITY-XREGS: `check_narrow` refuses a fallback apply, non-tail (`CallApply`) or tail
+    /// (`TailCallApply`), with more than `CTX_X_REG_COUNT` arguments; `refused_block` keeps one
+    /// with exactly that many.
+    #[test]
+    fn apply_beyond_the_x_bank_is_refused() {
+        let raw: &[u8] = include_bytes!("../../../../tests/fixtures/f0/f0.beam");
+        let mut m = crate::beam::decode_module(raw).expect("decodes");
+        let _ = crate::beam::take_reflection_chunks(&mut m);
+        let prog = crate::beam::BeamProgram { modules: alloc::vec![m] };
+        let core = lift_program(&prog).expect("lifts");
+        check_narrow(&prog, &core, true).expect("f0 is narrow");
+        let n = crate::abi::CTX_X_REG_COUNT;
+        let args = |k: usize| (0..k).map(|_| ValId(0)).collect::<Vec<_>>();
+        let call = |k: usize| SsaInstr::CallApply {
+            dst: ValId(0),
+            mod_val: ValId(0),
+            fun_val: ValId(0),
+            args: args(k),
+            exc: None,
+        };
+        let tail = |k: usize| SsaTerm::TailCallApply { mod_val: ValId(0), fun_val: ValId(0), args: args(k) };
+        let vt = &core.functions[0].val_types;
+        let mut b = core.functions[0].blocks[0].clone();
+        b.instrs.push(call(n));
+        assert!(!refused_block(&core, vt, &b));
+        b.term = tail(n);
+        assert!(!refused_block(&core, vt, &b));
+        for over in [true, false] {
+            let mut wide = core.clone();
+            let blk = &mut wide.functions[0].blocks[0];
+            if over {
+                blk.instrs.push(call(n + 1));
+            } else {
+                blk.term = tail(n + 1);
+            }
+            let refused = check_narrow(&prog, &wide, true).expect_err("refused");
+            assert!(refused.message.contains("CTX_X_REG_COUNT"), "{refused:?}");
+        }
     }
 }

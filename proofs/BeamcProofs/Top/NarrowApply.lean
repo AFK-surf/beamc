@@ -181,17 +181,17 @@ theorem reference_row {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
       exact .inr ⟨last, hlast, inTail⟩
 
 /-- **No `callApply` row in the reference translation of a kept program.** -/
-theorem reference_no_apply {core : BeamcCore.Opt.ssa.SsaProgram} (kept : KeptProgram core)
+theorem reference_no_apply {core : BeamcCore.Opt.ssa.SsaProgram} (free : SsaApplyFree core)
     {external : Exports} {code : FullSsa.Program}
     (built : CoreToFullSsa.program core external = some code) {m pc : Nat}
     {mo fo : FullSsa.Operand} {args : List FullSsa.Operand} {mode : CallMode} :
     (code.blocks m)[pc]? ≠ some (.control (.callApply mo fo args mode)) := by
   intro h
   obtain ⟨f, fMem, base, link, b, bMem, entry, origin⟩ := reference_row built h
-  have kb := kept f fMem b bMem
+  have kb := free f fMem b bMem
   rcases origin with ⟨i, iMem, hi⟩ | ⟨t, ht, e⟩
   · obtain ⟨d, mm, n, a, ex, rfl⟩ := instr_callApply hi
-    exact kept_not_apply (kb.2.1 _ iMem) d mm n a ex rfl
+    exact kb.2 _ iMem d mm n a ex rfl
   · cases e
     obtain ⟨mm, n, a, et⟩ := term_callApply ht
     exact kb.1 mm n a et
@@ -384,7 +384,7 @@ theorem extended_row {core : BeamcCore.Opt.ssa.SsaProgram} {external : Exports}
 
 /-- **`F0NoApply` (E1)**: the linked program of a kept lifted program has no fallback
 `apply` row, plain or caught. -/
-theorem no_applyFetch {core : BeamcCore.Opt.ssa.SsaProgram} (kept : KeptProgram core)
+theorem no_applyFetch {core : BeamcCore.Opt.ssa.SsaProgram} (free : SsaApplyFree core)
     {external : Exports} {lifted : LiftSsaExt.Program}
     (built : LiftSsaExt.program core external = some lifted) :
     ∀ point modOp funOp operands mode,
@@ -398,7 +398,7 @@ theorem no_applyFetch {core : BeamcCore.Opt.ssa.SsaProgram} (kept : KeptProgram 
     simp only [LiftSsaExt.Program.fetch, Option.map_eq_some_iff] at fetch
     rcases fetch with ⟨row, hrow, e⟩ | ⟨edge, row, hrow, e⟩
     · cases e
-      exact reference_no_apply kept hold hrow
+      exact reference_no_apply free hold hrow
     · cases e
   · rename_i hnone
     -- the extended program
@@ -411,10 +411,10 @@ theorem no_applyFetch {core : BeamcCore.Opt.ssa.SsaProgram} (kept : KeptProgram 
     rcases fetch with hrow | ⟨edge, hrow⟩
     all_goals
       obtain ⟨f, fMem, names, base, link, b, bMem, entry, origin⟩ := extended_row built hrow
-      have kbl := kept f fMem b bMem
+      have kbl := free f fMem b bMem
       rcases origin with ⟨i, iMem, hi⟩ | ht
       · obtain ⟨d, mm, n, a, ex, rfl⟩ := ext_instr_apply hi (by first | exact .inl rfl | exact .inr ⟨_, rfl⟩)
-        exact kept_not_apply (kbl.2.1 _ iMem) d mm n a ex rfl
+        exact kbl.2 _ iMem d mm n a ex rfl
       · obtain ⟨mm, n, a, et⟩ := ext_term_apply ht (by first | exact .inl rfl | exact .inr ⟨_, rfl⟩)
         exact kbl.1 mm n a et
 
@@ -424,10 +424,11 @@ program has no fallback `apply` row (`LiftHopGeneric.F0NoApply real` for a `real
 is `st.core`). -/
 theorem CompileSpec.f0NoApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
+    {st : Stages} (_compiled : CompileSpec certifiedMode raw target witness extra st)
+    (free : SsaApplyFree st.core) :
     ∀ external lifted, LiftSsaExt.program st.core external = some lifted →
       ∀ point modOp funOp operands mode,
         ¬ LiftMixed.ApplyFetch lifted point modOp funOp operands mode :=
-  fun _ _ built => no_applyFetch (CompileSpec.noApply compiled) built
+  fun _ _ built => no_applyFetch free built
 
 end BeamcProofs.Top.Narrow

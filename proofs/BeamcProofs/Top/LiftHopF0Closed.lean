@@ -53,12 +53,13 @@ theorem f0_plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, S
 
 /-- The allowlist facts of a real lifter output the narrow certified build accepted. -/
 theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
+    (pending : Narrow.SwitchPending real.beam core) :
     F0Only real ∧ F0NoApply real ∧ F0NoFallthrough real ∧ F0CodeFits real := by
-  obtain ⟨modules, kept, _⟩ := Narrow.check_narrow_ok narrow
-  refine ⟨?_, fun _ built => Narrow.no_applyFetch kept built, ?_, ?_⟩
-  · intro m mem ins insMem
-    exact Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem)
+  obtain ⟨modules, _, _⟩ := Narrow.check_narrow_ok narrow
+  have f0 : F0Only real := fun m mem ins insMem =>
+    Narrow.narrow_instr_f0 ((modules m mem).2.1 ins insMem) (pending.opsFree m mem ins insMem)
+  refine ⟨f0, fun _ built => Narrow.no_applyFetch pending.ssaFree built, ?_, ?_⟩
   · intro m mem k labelled
     have closed := (modules m mem).2.2.1
     unfold LiftF0Split.opAt at labelled
@@ -67,7 +68,18 @@ theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core
     · rw [e] at labelled
       have lab : next.opcode = beamc_core.beam.opcodes.OP_LABEL := Option.some.inj labelled
       obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.mp e
-      exact ⟨_, List.getElem?_eq_getElem (by omega), closed k hk (Or.inl lab)⟩
+      have c := closed k hk (Or.inl lab)
+      obtain ⟨no5, no6⟩ := pending.localTailNotLast m mem k hk lab
+      have inF0 := (f0 m mem _ (List.getElem_mem (l := m.code.val) (n := k) (by omega))).opcode
+      refine ⟨_, List.getElem?_eq_getElem (by omega), ?_⟩
+      unfold Narrow.Closes at c
+      rcases c with c | c | c | c | c | c
+      · exact Or.inl c
+      · exact absurd c no5
+      · exact absurd c no6
+      · exact Or.inr (Or.inl c)
+      · exact Or.inr (Or.inr c)
+      · exfalso; rw [c] at inF0; revert inF0; decide
   · intro m mem
     exact (modules m mem).2.2.2
 
@@ -121,7 +133,8 @@ theorem liftHop_f0_closed
     (real : RealLift core)
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
     (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names)
-    (atoms : RuntimeAtomsAgree real.link.names runtime) :
+    (atoms : RuntimeAtomsAgree real.link.names runtime)
+    (pending : Narrow.SwitchPending real.beam core) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
         LiftVertical.project lifted = input ∧
@@ -131,15 +144,15 @@ theorem liftHop_f0_closed
           ∃ s, call.entry input = some s ∧
             SafeHop (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
               (State.initial s process call.args) start := by
-  obtain ⟨allowed, noApply, noFall, codeFits⟩ := narrow_facts real narrow
+  obtain ⟨allowed, noApply, noFall, codeFits⟩ := narrow_facts real narrow pending
   have bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table) := by
     apply LiftVisibleExports.otpBifTable_of_n
     rw [BeamcProofs.Ssa.deref_val, ← real.linkNames]
     exact LiftVisibleExports.otpBifTableN_of_exact exactTable
-  have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
-  have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
+  have noApplyBif := pending.noApplyBif
+  have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_free pending.ssaFree, noApplyBif,
     DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits⟩
-  have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
+  have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow pending.opsFree
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
   have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
   have inputs : LiftF0Sites.F0Inputs :=
@@ -179,7 +192,7 @@ theorem liftHop_f0_closed
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0 inputs constInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
-    (directTailsLinked_of_real real narrow) (directCallsLinked_of_real real narrow) constTyped
+    (directTailsLinked_of_real real narrow pending.opsFree) (directCallsLinked_of_real real narrow pending.opsFree) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
   exact liftHop_f0 coverage runtime real allowed noApply noFall tailBif codeFits atoms linked

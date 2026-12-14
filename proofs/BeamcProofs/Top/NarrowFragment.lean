@@ -25,10 +25,15 @@ open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Instr F0Opcodes)
 no instruction of the module is in the group. -/
 theorem groupLowers_of_f0 {link : Frontend.Linkage} {m : beamc_core.beam.BeamModule}
     {literals : List (Option Spec.FullVal)} {ops : List Nat}
-    (f0 : ∀ ins ∈ m.code.val, F0Instr ins) (disjoint : ∀ n ∈ ops, n ∉ F0Opcodes) :
+    (f0 : ∀ ins ∈ m.code.val, Narrow.NarrowInstr ins)
+    (disjoint : ∀ n ∈ ops, n ∉ F0Opcodes ∧ n ≠ 112 ∧ n ≠ 113) :
     Fragment.GroupLowers link m literals ops := by
   intro _ _ index ins hins member
-  exact absurd (f0 ins (List.mem_of_getElem? hins)).opcode (disjoint _ member)
+  obtain ⟨notF0, n112, n113⟩ := disjoint _ member
+  rcases (f0 ins (List.mem_of_getElem? hins)).opcode with h | h | h
+  · exact absurd h notF0
+  · exact absurd h n112
+  · exact absurd h n113
 
 /-- **`InFragmentRest` on every module of a certified compilation** (narrow build). -/
 theorem Narrow.CompileSpec.inFragmentRest {raw : List (Slice Std.U8)} {target : Target}

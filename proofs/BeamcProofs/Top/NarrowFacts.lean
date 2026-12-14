@@ -9,10 +9,10 @@ as its one narrow premise. This file reads off it, stated against `real.beam` / 
 
 * `F0Functions real` — every prepared function row is `F0Function` (`f0Functions_of_narrow`);
 * `ConstTyped core` — every `ConstSmall` writes a `Term` value (`constTyped_of_narrow`);
-* `noApplyBif` — no builtin tail call of `erlang:apply/2,3` (`noApplyBif_of_narrow`);
 * `NoErlangModuleF0 real` — no prepared module's atom is `erlang` (`noErlang_of_narrow`, given the
   linkage names are the program's atom table);
-* no fallback-`apply` tail call (`noTailApply_of_narrow`);
+* no fallback-`apply` tail call (`noTailApply_of_free`, from the apply switch's named premise
+  `SsaApplyFree`; `noApplyBif` likewise became a premise of its consumers);
 * no closed-world override export (`noOverrideExport_of_narrow`).
 
 The bodies are stated literally, so they are the definitions the closing theorem names. -/
@@ -251,12 +251,13 @@ variable {core : BeamcCore.Opt.ssa.SsaProgram}
 
 /-- **`F0Functions real`** from the narrow check. -/
 theorem f0Functions_of_narrow (real : RealLift core)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ())) :
+    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
+    (opsFree : ApplyOpFree real.beam) :
     ∀ (fid : Nat) info m, real.plan.ctx.funcs.val[fid]? = some info →
       real.beam.modules.val[info.module.val]? = some m → BeamcProofs.Sim.BeamToSsa.LiftF0Rows.F0Function m info := by
   obtain ⟨modules, _, few, ranges⟩ := check_narrow_ok narrow
   exact BeamcProofs.Sim.BeamToSsa.LiftFuncRows.f0Function_of_ranges real.prepares
-    (fun m mem ins insMem => narrow_instr_true ((modules m mem).2.1 ins insMem))
+    (fun m mem ins insMem => narrow_instr_f0 ((modules m mem).2.1 ins insMem) (opsFree m mem ins insMem))
     (fun m mem => (ranges m mem).1) few
 
 /-- **`ConstTyped core`** from the narrow check. -/
@@ -266,25 +267,14 @@ theorem constTyped_of_narrow {prog : beam.BeamProgram}
       BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term := by
   intro f fMem b bMem d n mem
-  have r := kept_const_term (((check_narrow_ok narrow).2.1 f fMem b bMem).2.1 _ mem)
+  have r := kept_const_term (((check_narrow_ok narrow).2.1 f fMem b bMem).2 _ mem)
   rwa [Narrow.deref_val'] at r
 
-/-- **`noApplyBif`** from the narrow check. -/
-theorem noApplyBif_of_narrow {prog : beam.BeamProgram}
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
-    ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
-      ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
-         (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
-         (args.val.length = 2 ∨ args.val.length = 3)) :=
-  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).2.2
-
-/-- **No fallback-`apply` tail call** from the narrow check (`noTailApply`; it replaces
-`tailBif_of_narrow`, whose no-`TailCallDirect` half the narrow build no longer gives: in-program
-direct tail calls, across modules too, are kept). -/
-theorem noTailApply_of_narrow {prog : beam.BeamProgram}
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+/-- **No fallback-`apply` tail call** (`noTailApply`). Since the apply switch the narrow build
+keeps `apply`; this reads it off the switch's named premise `SsaApplyFree` (`APPLY-SSA-FREE`). -/
+theorem noTailApply_of_free (free : SsaApplyFree core) :
     ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args :=
-  fun f fMem b bMem => ((check_narrow_ok narrow).2.1 f fMem b bMem).1
+  fun f fMem b bMem => (free f fMem b bMem).1
 
 /-- **`NoErlangModuleF0 real`** from the narrow check, given the linkage names are the program's
 atom table (LINK-NAMES). -/

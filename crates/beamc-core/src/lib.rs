@@ -797,37 +797,6 @@ mod certified_build_tests {
         assert!(refused.message.contains("repeated atom"), "{refused:?}");
     }
 
-    /// The narrow certified build refuses, fail-closed, a builtin tail call of `erlang:apply/3`.
-    #[test]
-    fn certified_build_refuses_an_apply_builtin_tail_call() {
-        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
-        let mut m = beam::decode_module(raw).expect("decodes");
-        let _ = beam::take_reflection_chunks(&mut m);
-        let prog = beam::BeamProgram { modules: alloc::vec![m] };
-        let mut core_ssa = ssa::program::lift_program(&prog).expect("lifts");
-        let erlang = core_ssa
-            .atom_table
-            .iter()
-            .position(|a| a == "erlang")
-            .expect("erlang atom") as u32;
-        core_ssa.atom_table.push(alloc::string::String::from("apply"));
-        let apply = (core_ssa.atom_table.len() - 1) as u32;
-        let term = core_ssa
-            .functions
-            .iter_mut()
-            .flat_map(|f| f.blocks.iter_mut())
-            .map(|b| &mut b.term)
-            .find(|t| matches!(t, ssa::SsaTerm::TailCallBif { .. }))
-            .expect("a builtin tail call");
-        *term = ssa::SsaTerm::TailCallBif {
-            mod_atom: erlang,
-            fun_atom: apply,
-            args: alloc::vec![ssa::ValId(0), ssa::ValId(0), ssa::ValId(0)],
-        };
-        let refused = ssa::program::check_narrow(&prog, &core_ssa, true).expect_err("refused");
-        assert!(refused.message.contains("apply builtin"), "{refused:?}");
-    }
-
     /// The narrow certified build refuses, fail-closed, a `ConstSmall` whose value is not a `Term`.
     #[test]
     fn certified_build_refuses_a_non_term_constant() {

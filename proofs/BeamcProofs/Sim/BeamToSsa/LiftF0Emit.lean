@@ -37,8 +37,10 @@ def F0Src : beam.BeamArg → Prop
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
-/-- An operand of an F0 instruction: `u`, an atom, `[]`, an integer or an x register (no y or float
-register, no list: `compute_layout` counts only x registers). -/
+/-- An operand of an F0 instruction: `u`, an atom, `[]`, an integer, an x register or a label (no y
+or float register, no list: `compute_layout` counts only x registers). A label stands only where the
+opcode's operand kind spec has one (`validate_module`'s `check_spec`): `label` and the call target
+of `call` / `call_last` / `call_only`. -/
 def F0Arg : beam.BeamArg → Prop
   | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
   | _ => False

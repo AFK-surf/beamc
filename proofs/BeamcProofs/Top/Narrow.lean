@@ -69,13 +69,12 @@ private theorem done_cont {α β : Type} {a : α} {b : β} :
 
 /-! ### The allowlist -/
 
-/-- An allowed opcode is F0 and, until the local-call switch adds them to `CERTIFIED_OPCODES`,
-neither `call` (4), `call_last` (5) nor `call_only` (6). -/
-theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
-    op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6 := by
+/-- An allowed opcode is F0, `apply` (112) or `apply_last` (113) (`APPLY-SWITCH`). -/
+theorem opcode_allowed_true' {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
+    op.val ∈ F0Opcodes ∨ op.val = 112 ∨ op.val = 113 := by
   unfold ssa.program.opcode_allowed ssa.program.opcode_allowed_loop at h
-  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6) s.1 s.2)
-    (fun r => r = true → op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6) ?_ ?_ _ _ (by simp) h rfl
+  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ F0Opcodes ∨ op.val = 112 ∨ op.val = 113) s.1 s.2)
+    (fun r => r = true → op.val ∈ F0Opcodes ∨ op.val = 112 ∨ op.val = 113) ?_ ?_ _ _ (by simp) h rfl
   · rintro ⟨found, k⟩ ⟨found', k'⟩ inv step
     try simp only at inv ⊢
     try dsimp only at step
@@ -101,7 +100,8 @@ theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed 
             subst this
             exact List.mem_of_getElem? hy
         simp [ssa.program.CERTIFIED_OPCODES, Array.make] at mem
-        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [F0Opcodes]
+        rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+          simp [F0Opcodes]
       · simp only [same, ↓reduceIte] at hf
         cases Result.ok_injective hf
         exact inv now
@@ -123,9 +123,6 @@ theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed 
       subst e
       exact inv
 
-theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
-    op.val ∈ F0Opcodes :=
-  (opcode_allowed_true_nonlocal h).1
 
 theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok true) : F0Src a := by
   cases a <;> simp_all [ssa.program.narrow_src, F0Src]
@@ -192,9 +189,66 @@ theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_arg
       intro t j hj
       exact inv t j hj (by omega)
 
-/-- **One accepted instruction is an `F0Instr`.** -/
+/-- `apply Arity` / `apply_last Arity 0` (112 / 113) in the narrow fragment (`APPLY-SWITCH`): an
+arity of at most 255, no frame to drop. -/
+def ApplyOp (ins : beam.BeamInstr) : Prop :=
+  (ins.opcode = 112#u16 ∧ ∃ a : U64, ins.args.val = [.Unsigned a] ∧ a.val ≤ 255) ∨
+    (ins.opcode = 113#u16 ∧ ∃ a : U64, ins.args.val = [.Unsigned a, .Unsigned 0#u64] ∧ a.val ≤ 255)
+
+/-- An instruction of the narrow fragment after the local-call / apply switch: an `F0Instr`, or an
+`apply` / `apply_last` (`ApplyOp`, lifted by Front B's apply rows). -/
+def NarrowInstr (ins : beam.BeamInstr) : Prop := F0Instr ins ∨ ApplyOp ins
+
+theorem arity_below_true {a : beam.BeamArg} (h : ssa.program.arity_below a = ok true) :
+    ∃ n : U64, a = .Unsigned n ∧ n.val ≤ 255 := by
+  cases a <;> simp only [ssa.program.arity_below, ok.injEq, reduceCtorEq] at h
+  case Unsigned n => exact ⟨n, rfl, by simpa using h⟩
+
+private theorem len_eq {v : alloc.vec.Vec beam.BeamArg} {n : Usize} (h : alloc.vec.Vec.len v = n) :
+    v.val.length = n.val := by rw [← vlen, h]
+
+private theorem args_of_len1 {v : alloc.vec.Vec beam.BeamArg} (h : alloc.vec.Vec.len v = 1#usize) :
+    ∃ a, v.val = [a] := by
+  have l := len_eq h
+  match hv : v.val, l with
+  | [a], _ => exact ⟨a, rfl⟩
+
+private theorem args_of_len2 {v : alloc.vec.Vec beam.BeamArg} (h : alloc.vec.Vec.len v = 2#usize) :
+    ∃ a b, v.val = [a, b] := by
+  have l := len_eq h
+  match hv : v.val, l with
+  | [a, b], _ => exact ⟨a, b, rfl⟩
+
+private theorem args_of_len3 {v : alloc.vec.Vec beam.BeamArg} (h : alloc.vec.Vec.len v = 3#usize) :
+    ∃ a b c, v.val = [a, b, c] := by
+  have l := len_eq h
+  match hv : v.val, l with
+  | [a, b, c], _ => exact ⟨a, b, c, rfl⟩
+
+private theorem vidx_list {v : alloc.vec.Vec beam.BeamArg} {l : List beam.BeamArg} (hv : v.val = l)
+    (i : Usize) (hi : i.val < l.length) :
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) v i = ok (l[i.val]'hi) := by
+  rw [vidx_eq (by rw [hv]; exact hi)]
+  simp only [hv]
+
+/-- **`APPLY-OPS-LIFTED` (named premise of the switch, owner Front B):** no module of `beam` has an
+`apply` / `apply_last`. The narrow build accepts them since the apply switch; the F0 lift proofs
+take this until Front B's lift covers opcodes 112 / 113, and then it is dropped. -/
+def ApplyOpFree (beam : beam.BeamProgram) : Prop :=
+  ∀ m ∈ beam.modules.val, ∀ ins ∈ m.code.val, ¬ ApplyOp ins
+
+/-- **`APPLY-SSA-FREE` (named premise of the switch, owner C2 PR-C / Front B):** the lifted program
+has no `apply` (`CallApply` instruction or `TailCallApply` terminator). The narrow build no longer
+refuses them (`APPLY-SWITCH`); the F0 proofs that read "no `apply` row" take this until the apply
+rows are simulated (`APPLY-CALLEE-AGREE`), and then it is dropped. -/
+def SsaApplyFree (core : ssa.SsaProgram) : Prop :=
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val,
+    (∀ m fn args, b.term ≠ .TailCallApply m fn args) ∧
+    ∀ ins ∈ b.instrs.val, ∀ dst m fn args exc, ins ≠ .CallApply dst m fn args exc
+
+/-- **One accepted instruction is an `F0Instr` or an `apply` / `apply_last`.** -/
 theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true) :
-    F0Instr ins := by
+    NarrowInstr ins := by
   unfold ssa.program.narrow_instr at h
   obtain ⟨allowed, ha, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases allowed
@@ -210,20 +264,19 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
       show (Slice.from ins.args.val ins.args.property).val = ins.args.val
       rw [Slice.from_val]
     rwa [dv] at this
-  obtain ⟨member, no4, no5, no6⟩ := opcode_allowed_true_nonlocal ha
-  have noLocal : (ins.opcode = 6#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
-      (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
-      (ins.opcode = 4#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) :=
-    ⟨fun e => absurd (by rw [e]; rfl) no6, fun e => absurd (by rw [e]; rfl) no5,
-      fun e => absurd (by rw [e]; rfl) no4⟩
+  have member := opcode_allowed_true' ha
+  -- the opcode cases, in the order `narrow_instr` tests them
   by_cases o78 : ins.opcode = 78#u16
   · simp only [o78, ↓reduceIte] at h
+    have m : ins.opcode.val ∈ F0Opcodes := by rw [o78]; decide
     by_cases two78 : alloc.vec.Vec.len ins.args = 2#usize
     · simp only [two78, ↓reduceIte] at h
       obtain ⟨ba, hba, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨hlt, e0⟩ := vec_index hba
-      refine ⟨member, fun e => absurd (o78.symm.trans e) (by decide),
-        fun e => absurd (o78.symm.trans e) (by decide), args, fun _ n i hargs => ?_, noLocal⟩
+      refine Or.inl ⟨m, fun e => absurd (o78.symm.trans e) (by decide),
+        fun e => absurd (o78.symm.trans e) (by decide), args, fun _ n i hargs => ?_,
+        fun e => absurd (o78.symm.trans e) (by decide), fun e => absurd (o78.symm.trans e) (by decide),
+        fun e => absurd (o78.symm.trans e) (by decide)⟩
       have g0 : ins.args.val[0]? = some ba := by rw [e0]; exact List.getElem?_eq_getElem hlt
       have eb : ba = .Unsigned n := by
         rw [hargs] at g0; exact (Option.some.inj g0).symm
@@ -231,36 +284,164 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
       simpa using h
     · simp only [two78, ↓reduceIte] at h
       simp at h
-  · simp only [o78, ↓reduceIte] at h
-    have no78 : ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] →
-        n.val ≤ 255 := fun e => absurd e o78
-    by_cases o64 : ins.opcode = 64#u16
-    · simp only [o64, ↓reduceIte] at h
-      by_cases two : alloc.vec.Vec.len ins.args = 2#usize
-      · simp only [two, ↓reduceIte] at h
-        obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨s, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        cases s
-        · simp at h
-        simp only [↓reduceIte] at h
-        obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-        obtain ⟨lt0, e0⟩ := vec_index h0
-        obtain ⟨lt1, e1⟩ := vec_index h1
-        refine ⟨member, fun _ a arg => ?_, fun _ a b ab => ?_, args, no78, noLocal⟩
-        · have g0 : ins.args.val[0]? = some a0 := by
-            rw [e0]; exact List.getElem?_eq_getElem lt0
-          have : a = a0 := Option.some.inj (arg.symm.trans g0)
-          subst this
-          exact narrow_src_true hs
-        · have g1 : ins.args.val[1]? = some a1 := by rw [e1]; exact List.getElem?_eq_getElem lt1
-          have eb : a1 = b := by
-            rw [ab] at g1; exact (Option.some.inj g1).symm
-          subst eb
-          cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
-      · simp only [two, ↓reduceIte] at h
-        simp at h
-    · exact ⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78, noLocal⟩
-
+  simp only [o78, ↓reduceIte] at h
+  have no78 : ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] →
+      n.val ≤ 255 := fun e => absurd e o78
+  by_cases o64 : ins.opcode = 64#u16
+  · simp only [o64, ↓reduceIte] at h
+    have m : ins.opcode.val ∈ F0Opcodes := by rw [o64]; decide
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨a0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨s, hs, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases s
+      · simp at h
+      simp only [↓reduceIte] at h
+      obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      obtain ⟨lt0, e0⟩ := vec_index h0
+      obtain ⟨lt1, e1⟩ := vec_index h1
+      refine Or.inl ⟨m, fun _ a arg => ?_, fun _ a b ab => ?_, args, no78,
+        fun e => absurd (o64.symm.trans e) (by decide), fun e => absurd (o64.symm.trans e) (by decide),
+        fun e => absurd (o64.symm.trans e) (by decide)⟩
+      · have g0 : ins.args.val[0]? = some a0 := by
+          rw [e0]; exact List.getElem?_eq_getElem lt0
+        have : a = a0 := Option.some.inj (arg.symm.trans g0)
+        subst this
+        exact narrow_src_true hs
+      · have g1 : ins.args.val[1]? = some a1 := by rw [e1]; exact List.getElem?_eq_getElem lt1
+        have eb : a1 = b := by
+          rw [ab] at g1; exact (Option.some.inj g1).symm
+        subst eb
+        cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
+    · simp only [two, ↓reduceIte] at h
+      simp at h
+  simp only [o64, ↓reduceIte] at h
+  have no64a : ins.opcode = 64#u16 → ∀ a, ins.args.val[0]? = some a → F0Src a := fun e => absurd e o64
+  have no64b : ins.opcode = 64#u16 → ∀ a b, ins.args.val = [a, b] → ∃ r, b = .XReg r :=
+    fun e => absurd e o64
+  by_cases o4 : ins.opcode = 4#u16
+  · simp only [o4, ↓reduceIte] at h
+    have m : ins.opcode.val ∈ F0Opcodes := by rw [o4]; decide
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨x, y, hv⟩ := args_of_len2 two
+      rw [vidx_list hv 0#usize (by simp), bind_ok] at h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      obtain ⟨n, rfl, le⟩ := arity_below_true hb2
+      try simp only [↓reduceIte] at h
+      rw [vidx_list hv 1#usize (by simp), bind_ok] at h
+      cases y <;> simp [ssa.program.arity_below] at h
+      case Label l =>
+        have shape : ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255 :=
+          ⟨n, l, hv, le⟩
+        refine Or.inl ⟨m, no64a, no64b, args, no78, ?_, ?_, ?_⟩
+        · exact fun e => absurd (o4.symm.trans e) (by decide)
+        · exact fun e => absurd (o4.symm.trans e) (by decide)
+        · intro _; exact shape
+    · simp only [two, ↓reduceIte] at h
+      simp at h
+  simp only [o4, ↓reduceIte] at h
+  by_cases o6 : ins.opcode = 6#u16
+  · simp only [o6, ↓reduceIte] at h
+    have m : ins.opcode.val ∈ F0Opcodes := by rw [o6]; decide
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨x, y, hv⟩ := args_of_len2 two
+      rw [vidx_list hv 0#usize (by simp), bind_ok] at h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      obtain ⟨n, rfl, le⟩ := arity_below_true hb2
+      try simp only [↓reduceIte] at h
+      rw [vidx_list hv 1#usize (by simp), bind_ok] at h
+      cases y <;> simp [ssa.program.arity_below] at h
+      case Label l =>
+        have shape : ∃ (a : U64) (l : U32), ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255 :=
+          ⟨n, l, hv, le⟩
+        refine Or.inl ⟨m, no64a, no64b, args, no78, ?_, ?_, ?_⟩
+        · intro _; exact shape
+        · exact fun e => absurd (o6.symm.trans e) (by decide)
+        · exact fun e => absurd (o6.symm.trans e) (by decide)
+    · simp only [two, ↓reduceIte] at h
+      simp at h
+  simp only [o6, ↓reduceIte] at h
+  by_cases o112 : ins.opcode = 112#u16
+  · simp only [o112, ↓reduceIte] at h
+    by_cases one : alloc.vec.Vec.len ins.args = 1#usize
+    · simp only [one, ↓reduceIte] at h
+      obtain ⟨x, hv⟩ := args_of_len1 one
+      rw [vidx_list hv 0#usize (by simp), bind_ok] at h
+      obtain ⟨n, rfl, le⟩ := arity_below_true h
+      exact Or.inr (Or.inl ⟨o112, n, hv, le⟩)
+    · simp only [one, ↓reduceIte] at h
+      simp at h
+  simp only [o112, ↓reduceIte] at h
+  by_cases o113 : ins.opcode = 113#u16
+  · simp only [o113, ↓reduceIte] at h
+    by_cases two : alloc.vec.Vec.len ins.args = 2#usize
+    · simp only [two, ↓reduceIte] at h
+      obtain ⟨x, y, hv⟩ := args_of_len2 two
+      rw [vidx_list hv 0#usize (by simp), bind_ok] at h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      obtain ⟨n, rfl, le⟩ := arity_below_true hb2
+      try simp only [↓reduceIte] at h
+      rw [vidx_list hv 1#usize (by simp), bind_ok] at h
+      simp only [hb2, bind_ok, ↓reduceIte] at h
+      cases y with
+      | Unsigned z =>
+        have z0 : z = 0#u64 := by
+          first
+            | (by_contra hz; simp [hz] at h; done)
+            | (revert h; simp only [List.getElem_cons_succ, List.getElem_cons_zero]
+               split <;> intro h' <;> first | rfl | (simp at h'; done))
+            | (simp at h; revert h; split <;> intro h' <;> first | rfl | (simp at h'; done))
+        subst z0
+        exact Or.inr (Or.inr ⟨o113, n, hv, le⟩)
+      | _ => simp at h
+    · simp only [two, ↓reduceIte] at h
+      simp at h
+  simp only [o113, ↓reduceIte] at h
+  have mem : ins.opcode.val ∈ F0Opcodes := by
+    rcases member with m | m | m
+    · exact m
+    · exact absurd (UScalar.eq_of_val_eq (by rw [m]; rfl)) o112
+    · exact absurd (UScalar.eq_of_val_eq (by rw [m]; rfl)) o113
+  by_cases o5 : ins.opcode = 5#u16
+  · simp only [o5, ↓reduceIte] at h
+    by_cases three : alloc.vec.Vec.len ins.args = 3#usize
+    · simp only [three, ↓reduceIte] at h
+      obtain ⟨x, y, z, hv⟩ := args_of_len3 three
+      rw [vidx_list hv 0#usize (by simp), bind_ok] at h
+      obtain ⟨b2, hb2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b2
+      · simp at h
+      obtain ⟨n, rfl, le⟩ := arity_below_true hb2
+      try simp only [↓reduceIte] at h
+      rw [vidx_list hv 1#usize (by simp), vidx_list hv 2#usize (by simp), bind_ok] at h
+      simp only [hb2, bind_ok, ↓reduceIte] at h
+      cases y with
+      | Label l =>
+        cases z with
+        | Unsigned w =>
+          have w0 : w = 0#u64 := by
+            first
+              | (by_contra hz; simp [hz] at h; done)
+              | (revert h; simp only [List.getElem_cons_succ, List.getElem_cons_zero]
+                 split <;> intro h' <;> first | rfl | (simp at h'; done))
+              | (simp at h; revert h; split <;> intro h' <;> first | rfl | (simp at h'; done))
+          subst w0
+          refine Or.inl ⟨mem, no64a, no64b, args, no78, fun e => absurd (o5.symm.trans e) (by decide), fun _ => ⟨n, _, hv, le⟩, fun e => absurd (o5.symm.trans e) (by decide)⟩
+        | _ => simp at h
+      | _ => simp at h
+    · simp only [three, ↓reduceIte] at h
+      simp at h
+  simp only [o5, ↓reduceIte] at h
+  exact Or.inl ⟨mem, no64a, no64b, args, no78, fun e => absurd e o6, fun e => absurd e o5,
+    fun e => absurd e o4⟩
 /-! ### No fallthrough into a label -/
 
 private theorem deref_val {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := by
@@ -269,18 +450,26 @@ private theorem deref_val {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).
 
 theorem deref_val' {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v.val := deref_val v
 
-/-- `func_info` (2), `return` (19), `call_ext_only` (78): the opcodes that close a block. -/
-def Closes (op : U16) : Prop := op = 2#u16 ∨ op = 19#u16 ∨ op = 78#u16
+/-- `func_info` (2), `call_last` (5), `call_only` (6), `return` (19), `call_ext_only` (78),
+`apply_last` (113): the opcodes that close a block. -/
+def Closes (op : U16) : Prop :=
+  op = 2#u16 ∨ op = 5#u16 ∨ op = 6#u16 ∨ op = 19#u16 ∨ op = 78#u16 ∨ op = 113#u16
 
 theorem closes_block_true {op : U16} (h : ssa.program.closes_block op = ok true) : Closes op := by
   unfold ssa.program.closes_block at h
   unfold Closes
   by_cases a : op = 2#u16
   · exact Or.inl a
-  · by_cases b : op = 19#u16
-    · exact Or.inr (Or.inl b)
-    · simp only [a, b, ↓reduceIte] at h
-      exact Or.inr (Or.inr (by simpa using Result.ok_injective h))
+  by_cases b : op = 5#u16
+  · exact Or.inr (Or.inl b)
+  by_cases c : op = 6#u16
+  · exact Or.inr (Or.inr (Or.inl c))
+  by_cases d : op = 19#u16
+  · exact Or.inr (Or.inr (Or.inr (Or.inl d)))
+  by_cases e : op = 78#u16
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl e))))
+  simp only [a, b, c, d, e, ↓reduceIte] at h
+  exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (by simpa using Result.ok_injective h)))))
 
 /-- What `falls_through` refuses, absent: the instruction before a label or `int_code_end` closes
 its block. -/
@@ -628,11 +817,16 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
 def Kept (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (ins : ssa.SsaInstr) : Prop :=
   ssa.program.refused_instr core vt ins = ok false
 
-theorem kept_not_apply {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {ins : ssa.SsaInstr}
-    (h : Kept core vt ins) : ∀ dst m f args exc, ins ≠ .CallApply dst m f args exc := by
+/-- A kept `apply` passes at most `CTX_X_REG_COUNT = 16` arguments (`APPLY-ARITY-XREGS`). -/
+theorem kept_apply_small {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {ins : ssa.SsaInstr}
+    (h : Kept core vt ins) : ∀ dst m f args exc, ins = .CallApply dst m f args exc →
+      args.val.length ≤ 16 := by
   intro dst m f args exc e
   subst e
-  simp [Kept, ssa.program.refused_instr] at h
+  simp only [Kept, ssa.program.refused_instr, ok.injEq, decide_eq_false_iff_not, not_lt] at h
+  have : (alloc.vec.Vec.len args).val ≤ (beamc_core.abi.CTX_X_REG_COUNT).val := h
+  rw [vlen] at this
+  simpa [beamc_core.abi.CTX_X_REG_COUNT] using this
 
 /-- A kept `ConstSmall` writes a `Term` value. -/
 theorem kept_const_term {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : ssa.ValId} {n : Std.I64}
@@ -656,19 +850,20 @@ theorem kept_const_term {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {d : ss
   · cases Result.ok_injective h
 
 /-- A block that does not end in a builtin tail call of `erlang:apply/2` or `/3`
-(`IMPORT-NO-APPLY-BIF`). -/
+(`IMPORT-NO-APPLY-BIF`). No longer a consequence of the narrow build (`APPLY-SWITCH`): kept as
+the statement its former consumers take as a premise until the apply rows are lifted. -/
 def NoApplyBif (core : ssa.SsaProgram) (b : ssa.SsaBlock) : Prop :=
   ∀ m fn args, b.term = .TailCallBif m fn args →
     ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
        (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
        (args.val.length = 2 ∨ args.val.length = 3))
 
-/-- A block the narrow build does not refuse: no fallback-`apply` tail call, every instruction
-kept, no `apply` builtin tail call. A direct tail call (`TailCallDirect`, an in-program callee,
-across modules too) is kept. -/
+/-- A block the narrow build does not refuse: a tail `apply` passes at most 16 arguments, every
+instruction kept. A direct tail call (`TailCallDirect`, an in-program callee, across modules too)
+and an `apply` (`APPLY-SWITCH`) are kept. -/
 def KeptBlock (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (b : ssa.SsaBlock) : Prop :=
-  (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ (∀ ins ∈ b.instrs.val, Kept core vt ins) ∧
-    NoApplyBif core b
+  (∀ m f args, b.term = .TailCallApply m f args → args.val.length ≤ 16) ∧
+    (∀ ins ∈ b.instrs.val, Kept core vt ins)
 
 
 
@@ -764,59 +959,19 @@ private theorem str_eq_self (lit : String) (t : Str) (e : beamc_core.utf8Bytes l
   unfold alloc.string.String.Insts.CoreCmpPartialEqShared0Str.eq
   rw [e]; simp
 
-/-- `apply_bif` answers `false` only off `erlang:apply/2|3`. -/
-theorem apply_bif_false {pr : ssa.SsaProgram} {m fn : U32} {arity : Usize}
-    (h : ssa.program.apply_bif pr m fn arity = ok false) :
-    ¬ ((alloc.vec.Vec.deref pr.atom_table).val[m.val]? = some "erlang" ∧
-       (alloc.vec.Vec.deref pr.atom_table).val[fn.val]? = some "apply" ∧
-       (arity.val = 2 ∨ arity.val = 3)) := by
-  rintro ⟨hm, hf, ha⟩
-  rw [deref_val] at hm hf
-  obtain ⟨mIn, mAt⟩ := List.getElem?_eq_some_iff.mp hm
-  obtain ⟨fIn, fAt⟩ := List.getElem?_eq_some_iff.mp hf
-  have lt1 : UScalar.cast .Usize m < alloc.vec.Vec.len pr.atom_table := by
-    show (UScalar.cast .Usize m).val < (alloc.vec.Vec.len pr.atom_table).val
-    rw [cast_u32_usize, vlen]; exact mIn
-  have lt2 : UScalar.cast .Usize fn < alloc.vec.Vec.len pr.atom_table := by
-    show (UScalar.cast .Usize fn).val < (alloc.vec.Vec.len pr.atom_table).val
-    rw [cast_u32_usize, vlen]; exact fIn
-  have i1 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String) pr.atom_table
-      (UScalar.cast .Usize m) = ok "erlang" := by
-    rw [vidx_eq (by rw [cast_u32_usize]; exact mIn)]
-    simp only [cast_u32_usize, mAt]
-  have i2 : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String) pr.atom_table
-      (UScalar.cast .Usize fn) = ok "apply" := by
-    rw [vidx_eq (by rw [cast_u32_usize]; exact fIn)]
-    simp only [cast_u32_usize, fAt]
-  have e1 := str_eq_self "erlang" (toStr "erlang") (by first | rfl | decide +kernel)
-  have e2 := str_eq_self "apply" (toStr "apply") (by first | rfl | decide +kernel)
-  unfold ssa.program.apply_bif at h
-  simp only [lift, bind_ok] at h
-  rcases ha with a2 | a3
-  · have : arity = 2#usize := UScalar.eq_of_val_eq (by rw [a2]; rfl)
-    subst this
-    simp only [↓reduceIte, lt1, lt2, i1, i2, e1, e2, bind_ok] at h
-    cases Result.ok_injective h
-  · have : arity = 3#usize := UScalar.eq_of_val_eq (by rw [a3]; rfl)
-    subst this
-    have n32 : ¬ ((3#usize : Usize) = 2#usize) := by decide
-    simp only [n32, ↓reduceIte, lt1, lt2, i1, i2, e1, e2, bind_ok] at h
-    cases Result.ok_injective h
-
 theorem refused_block_false {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {b : ssa.SsaBlock}
     (h : ssa.program.refused_block core vt b = ok false) : KeptBlock core vt b := by
   unfold ssa.program.refused_block at h
   obtain ⟨bad, hbad, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
   cases bad
-  · have nt : ∀ m f args, b.term ≠ .TailCallApply m f args := by
+  · have nt : ∀ m f args, b.term = .TailCallApply m f args → args.val.length ≤ 16 := by
       intro m f args e
       rw [e] at hbad
-      simp at hbad
-    have na : NoApplyBif core b := by
-      intro m fn args e
-      rw [e] at hbad
-      exact apply_bif_false hbad
-    refine ⟨nt, fun ins mem => ?_, na⟩
+      simp only [ok.injEq, decide_eq_false_iff_not, not_lt] at hbad
+      have : (alloc.vec.Vec.len args).val ≤ (beamc_core.abi.CTX_X_REG_COUNT).val := hbad
+      rw [vlen] at this
+      simpa [beamc_core.abi.CTX_X_REG_COUNT] using this
+    refine ⟨nt, fun ins mem => ?_⟩
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
     exact block_loop core vt b.instrs 0#usize false h rfl j hj (by simp)
   · cases block_loop_true core vt b.instrs 0#usize false h
@@ -1068,12 +1223,12 @@ theorem CompileSpec.atomsUnique {raw : List (Slice Std.U8)} {target : BeamcCore.
   rw [certified_certifiedMode] at h
   exact (check_narrow_all h).2
 
-/-- **`F0Only` (E1)**: in the certified build every instruction of every compiled module is an
-`F0Instr` (`LiftHopGeneric.F0Only real` for a `real` with `real.beam = st.beam`). -/
+/-- **Narrow instructions (E1)**: in the certified build every instruction of every compiled module
+is an `F0Instr` or an `apply` / `apply_last` (`NarrowInstr`, `APPLY-SWITCH`). -/
 theorem CompileSpec.f0Instr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
-    ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, F0Instr ins := by
+    ∀ m ∈ st.beam.modules.val, ∀ ins ∈ m.code.val, NarrowInstr ins := by
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
   intro m mem ins insMem
@@ -1106,18 +1261,8 @@ theorem CompileSpec.noApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
   rw [certified_certifiedMode] at h
   exact (check_narrow_ok h).2.1
 
-/-- **No fallback-`apply` tail call** (E1; was `F0TailBifOnly`, C3 ruling 12-12, before the
-narrow build kept in-program direct tail calls): in the certified build no block of the lifted
-program ends in a fallback-`apply` tail call, so a `call_ext_only` import resolved to a builtin
-(`TailCallBif`) or to a function of the program (`TailCallDirect`). -/
-theorem CompileSpec.tailBifOnly {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
-    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args :=
-  fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).1
-
 /-- **`NO-FALLTHROUGH` (E1, C3 ruling 12-12; statement by Front C)**: in the certified build the
-instruction right before a label is `func_info`, `return` or `call_ext_only` in every module —
+instruction right before a label closes its block (`Closes`) in every module —
 the body of `LiftHopF0.F0NoFallthrough real` for a `real` with `real.beam = st.beam`.
 `falls_through` also checks the instruction before `int_code_end`; that half is not needed here. -/
 theorem CompileSpec.noFallthrough {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
@@ -1125,8 +1270,7 @@ theorem CompileSpec.noFallthrough {raw : List (Slice Std.U8)} {target : BeamcCor
     {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
     ∀ m ∈ st.beam.modules.val, ∀ k : Nat,
       BeamcProofs.Sim.BeamToSsa.LiftF0Split.opAt m.code (k + 1) = some beam.opcodes.OP_LABEL →
-      ∃ ins, m.code.val[k]? = some ins ∧
-        (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16) := by
+      ∃ ins, m.code.val[k]? = some ins ∧ Closes ins.opcode := by
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
   intro m mem k labelled
@@ -1189,18 +1333,42 @@ theorem CompileSpec.constTyped {raw : List (Slice Std.U8)} {target : BeamcCore.O
       BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term := by
   intro f fMem b bMem d n mem
-  have r := kept_const_term ((CompileSpec.noApply compiled f fMem b bMem).2.1 _ mem)
+  have r := kept_const_term ((CompileSpec.noApply compiled f fMem b bMem).2 _ mem)
   rwa [deref_val] at r
 
-/-- **`IMPORT-NO-APPLY-BIF` (E1, C3 12-13; statement agreed with G4-try)**: in the certified
-build no block of the lifted program ends in a builtin tail call of `erlang:apply/2` or `/3`. -/
-theorem CompileSpec.noApplyBif {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
-    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
-      ¬ ((alloc.vec.Vec.deref st.core.atom_table).val[m.val]? = some "erlang" ∧
-         (alloc.vec.Vec.deref st.core.atom_table).val[fn.val]? = some "apply" ∧
-         (args.val.length = 2 ∨ args.val.length = 3)) :=
-  fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).2.2
+/-- **`APPLY-SWITCH-PENDING` (named premise of the local-call / apply switch, E1 Draft; to be
+discharged by the lift side and dropped).** What the narrow build gave before the switch and no
+longer does, as the F0 lift hop reads it:
+* `opsFree` — no `apply` / `apply_last` (112 / 113; owner Front B, lifting them);
+* `ssaFree` — no `CallApply` / `TailCallApply` in the lifted program (owner C2 PR-C, with V5's
+  `APPLY-CALLEE-AGREE`);
+* `noApplyBif` — no builtin tail call of `erlang:apply/2,3` (owner C2 PR-C / P1's BIF model);
+* `localTailNotLast` — no `call_last` / `call_only` right before a label (owner C2: the F0
+  fallthrough facts still list only `func_info` / `return` / `call_ext_only`). -/
+structure SwitchPending (beam : beam.BeamProgram) (core : ssa.SsaProgram) : Prop where
+  opsFree : ApplyOpFree beam
+  ssaFree : SsaApplyFree core
+  noApplyBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, NoApplyBif core b
+  localTailNotLast : ∀ m ∈ beam.modules.val, ∀ k (hk : k + 1 < m.code.val.length),
+    m.code.val[k + 1].opcode = beamc_core.beam.opcodes.OP_LABEL →
+    m.code.val[k].opcode ≠ 5#u16 ∧ m.code.val[k].opcode ≠ 6#u16
+
+/-- A narrow instruction's opcode: F0, `apply` (112) or `apply_last` (113). -/
+theorem NarrowInstr.opcode {ins : beam.BeamInstr} (h : NarrowInstr ins) :
+    ins.opcode.val ∈ F0Opcodes ∨ ins.opcode.val = 112 ∨ ins.opcode.val = 113 := by
+  rcases h with h | ⟨o, _⟩ | ⟨o, _⟩
+  · exact Or.inl h.opcode
+  · exact Or.inr (Or.inl (by rw [o]; rfl))
+  · exact Or.inr (Or.inr (by rw [o]; rfl))
+
+/-- An accepted instruction with an opcode other than 112 / 113 is an `F0Instr`. -/
+theorem narrow_instr_f0_of_ne {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true)
+    (n112 : ins.opcode ≠ 112#u16) (n113 : ins.opcode ≠ 113#u16) : F0Instr ins :=
+  (narrow_instr_true h).resolve_right (by rintro (⟨o, _⟩ | ⟨o, _⟩); exacts [n112 o, n113 o])
+
+/-- An accepted instruction that is not an `apply` / `apply_last` is an `F0Instr`. -/
+theorem narrow_instr_f0 {ins : beam.BeamInstr} (h : ssa.program.narrow_instr ins = ok true)
+    (free : ¬ ApplyOp ins) : F0Instr ins :=
+  (narrow_instr_true h).resolve_right free
 
 end BeamcProofs.Top.Narrow
