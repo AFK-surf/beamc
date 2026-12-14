@@ -181,7 +181,7 @@ fn unsigned_overflow(a: &BeamArg) -> bool {
     }
 }
 
-fn implicit_x(ins: &BeamInstr) -> u32 {
+pub(crate) fn implicit_x(ins: &BeamInstr) -> u32 {
     let a0 = if ins.args.is_empty() {
         0
     } else {
