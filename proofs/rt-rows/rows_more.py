@@ -19,9 +19,9 @@ MORE={
 'erlang:function_exported/3':(0,'-',EXC,0,1,'-','-','-',f'body=exports.rs:2645-2654;raises=exports.rs:2646;{RAISE_PATH}','reads world (export table, on_load state)'),
 'lists:keymember/3':(0,'trap',EXC,0,1,'-','-','-',f'body=bif.rs:1049-1051 -> b_keyfind;suspends=bif.rs:1044;{TRAP_PATH};raises=bif.rs:1026,1028;{RAISE_PATH}','result boolean'),
 'os:getenv/1':(0,'-',EXC,0,1,'-','-','-',f'body=bif.rs:3131-3134;raises=bif.rs:3132;{RAISE_PATH}','reads world (host environment)'),
-'erlang:band/2':(0,'-',EXC,0,1,'-','-',0,f'body=bif.rs:417-419 -> bitop bif.rs:249-258 (bignum::bitop_terms);raises=badarith in bitop_terms;{RAISE_PATH}','result no wider than the operands'),
+'erlang:band/2':(0,'-',EXC,0,1,'-','-',1,f'body=bif.rs:417-419 -> bitop bif.rs:249-258 (bignum::bitop_terms);raises=badarith in bitop_terms;int_system_limit=bignum.rs:1156-1170 (to_term_checked);{RAISE_PATH}','two negative operands can give a result one bit wider (-6 band -11 = -16): system_limit at the limb cap (Fable 15:43)'),
 'erlang:bor/2':(0,'-',EXC,0,1,'-','-',0,f'body=bif.rs:420-422 -> bitop bif.rs:249-258;{RAISE_PATH}','result no wider than the operands'),
-'erlang:bxor/2':(0,'-',EXC,0,1,'-','-',0,f'body=bif.rs:423-425 -> bitop bif.rs:249-258;{RAISE_PATH}','result no wider than the operands'),
+'erlang:bxor/2':(0,'-',EXC,0,1,'-','-',1,f'body=bif.rs:423-425 -> bitop bif.rs:249-258;int_system_limit=bignum.rs:1156-1170 (to_term_checked);{RAISE_PATH}','mixed signs can give a result one bit wider (5 bxor -11 = -16): system_limit at the limb cap'),
 'erlang:length/1':(0,'trap',EXC,0,1,'-','-','-',f'body=bif.rs:912-928;suspends=bif.rs:921;{TRAP_PATH};raises=bif.rs:925;{RAISE_PATH}',''),
 'erlang:map_get/2':(0,'-',EXC,0,1,'map,passthrough','-','-',f'body=bif.rs:2158-2160 -> b_maps_get;{RAISE_PATH}','badmap / badkey'),
 'erlang:spawn_link/3':(0,'-',EXC,0,1,'passthrough','world,procLocal','-',f'body=exports.rs:2372-2382 -> spawn_common;raises=exports.rs:2336,2340,2342;{RAISE_PATH};collects=scheduler.rs:3153-3158 (the new process heap only)','link added to the caller (procLocal); arguments copied to the child'),
@@ -86,7 +86,7 @@ MORE={
 'erts_internal:scheduler_wall_time/1':(0,'wait','-',0,0,'-','world','-',f'body=scheduler_diag.rs:123-138;suspends=scheduler_diag.rs:125 (wait_for);{TRAP_PATH}',''),
 'erlang:display/1':(0,'-','-',0,0,'-','world','-','body=bif.rs:2978-2992 (writes stdout)','charges reductions per byte'),
 'erlang:ports/0':(0,'-','-',0,0,'port','-','-','body=port.rs:504-511','reads world; list of ports'),
-'erlang:halt/2':(0,'-',EXC,1,1,'-','world','-',f'body=bif.rs:3217-3242;raises=bif.rs:3218;{RAISE_PATH};may_exit=bif.rs:3237-3241 (request_halt, EXC_KILL)','never returns a value: the instance halts'),
+'erlang:halt/2':(0,'-',EXC,0,1,'-','world','-',f'body=bif.rs:3244-3262 (native: std::process::exit / abort);raises=bif.rs:3218 (parse_halt_args);{RAISE_PATH}','ends the instance, not the process: a fail-stop of META-RT (#1505), not may_exit; the Wasm body (bif.rs:3217-3242) requests the halt and returns EXC_KILL'),
 'erlang:binary_to_term/1':(0,'trap',EXC,0,1,'map,ref,port,fun,passthrough','world','-',f'body=bif_ext.rs:1331-1381;suspends=bif_ext.rs:1360;{TRAP_PATH};raises=bif_ext.rs:1337,1339,1370;{RAISE_PATH}','decodes any kind; may create atoms (world)'),
 'erlang:demonitor/1':(0,'-',EXC,0,1,'ref','world','-',f'body=bif.rs:2585-2611;raises=bif.rs:2587;{RAISE_PATH}','no flush option at arity 1'),
 'erlang:list_to_tuple/1':(0,'trap',EXC,0,1,'passthrough','-','-',f'body=bif.rs:675-711;suspends=bif.rs:692,707;{TRAP_PATH};raises=bif.rs:688,696;{RAISE_PATH}',''),
@@ -111,10 +111,10 @@ MORE={
 }
 # Thunk rows: they restate entryOf (#1613, MachEv.lean) with the runtime evidence for each cell.
 THUNK={
-'thunk:Yield':(1,'yield',None,1,0,'-','-','-','body=exports.rs:778-831 (beamrt_yield: ends the slice);collects=gc.rs:1398 (collect_at_suspend)','kind rtYield; the process may be killed while switched out'),
+'thunk:Yield':(1,'yield',None,0,0,'-','-','-','body=exports.rs:778-831 (beamrt_yield: ends the slice);collects=gc.rs:1398 (collect_at_suspend)','kind rtYield; by the suspends rule (README) the process may take arrivals and end while switched out: entryOf mayExit = yes'),
 'thunk:GcAlloc':(1,'-',None,1,0,'-','-','-','body=exports.rs:895-915;collects=exports.rs:907 (gc::collect);may_exit=exports.rs:908-910 (exit_helper);ctx=exports.rs:901 (x_regs := NIL, common set)','kind rtGcAlloc; a collection that cannot give the words is fatal::collection_short (internal error)'),
 'thunk:Raise':(0,'-','exc_class,exc_reason,exc_trace',0,1,'-','-','-','body=exports.rs:1049-1057 (record_exception or the pending one kept)','kind rtRaise'),
-'thunk:GrowStack':(0,'-','stack_limit',1,0,'-','-','-','body=exports.rs:952-973 (stack_limit lowered: exports.rs:970);may_exit=exports.rs:976-987 (stack_exhausted: system_limit, exit_helper)','kind rtGrow; the reservation end ends the process (requester 12-14 15:13); entryOf also lists savedSp, which this reading did not confirm'),
+'thunk:GrowStack':(0,'-','stack_limit,saved_sp',1,0,'-','-','-','body=exports.rs:952-973 (stack_limit lowered: exports.rs:970);may_exit=exports.rs:976-987 (stack_exhausted: system_limit, exit_helper)','kind rtGrow; the reservation end ends the process (requester 12-14 15:13); saved_sp is written by the thunk: asm_ctx.rs:3736 (x86-64), :3767 (AArch64), found by Fable'),
 'thunk:CallBifDirect':(1,'per BIF',None,1,1,'per BIF','per BIF','-','body=bif_fast.rs:157-215 (call_direct -> dispatch_direct);collects=bif_fast.rs:201-203 (gc wanted, override or tracing: static_bif_slow -> resolve_mfa_impl -> gc::collect_at_call exports.rs:1554);suspends=bif_fast.rs:207-210 (trap: suspend_direct);raises=exports.rs:1196-1220','kind oracleValue; the per-BIF rows above give suspends / unrepr / footprint'),
 'thunk:ApplyMfaPacked':(1,'per BIF',None,1,1,'per BIF','per BIF','-','body=bif_fast.rs apply_mfa_packed -> exports.rs:1534 (resolve_mfa_impl);collects=exports.rs:1554 (gc::collect_at_call);raises=exports.rs:1491-1497','kind oracleXRet; per-BIF rows above'),
 'thunk:Prim':(1,'-',None,1,1,'per PrimOp','-','-','body=prim.rs:1676-1718 (prim_impl);collects=prim.rs:1700-1704 (BsCreateBin / GetException only)','per-PrimOp rows above'),

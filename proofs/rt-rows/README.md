@@ -17,7 +17,7 @@ TSV, UTF-8, header first. A cell with several values uses `,`; an empty cell is 
 | `entry` | `beamrt_call_bif_direct`, `beamrt_apply_mfa_packed_thunk` | the helpers the boot enters it through: static direct call, dynamic apply, or both |
 | `calls` | integer | calls during the hello boot |
 | `collects` | `0`/`1` | the **body** may run a collection on the caller's heap. The thunk's own collect point (`CallBifDirect` / `ApplyMfaPacked`) is already in `entryOf`; it is not repeated here. |
-| `suspends` | `-` or a subset of `trap,wait,hibernate,yield` | the body may switch the process out |
+| `suspends` | `-` or a subset of `trap,wait,hibernate,yield` | the body may switch the process out. **A non-empty `suspends` implies more than the other cells say:** when the process is switched back in, the scheduler takes its signals first (`prepare_slice`, `scheduler.rs:2305-2319`, `fetch_signals`), so messages may arrive in its mailbox and an exit may end it. The `may_exit` and `footprint` cells record only what the entry itself does; read them together with `suspends`. |
 | `ctx_writes` | `ProcessCtx` field names | `ctx` fields written **beyond OSBODY's common set**. The common set is `heap_top, heap_limit, reds_left, saved_pc, saved_sp, x_regs` (`osBodyWrites`). |
 | `may_exit` | `0`/`1` | the body itself may make an exit pending, which leaves through `exit_helper` on return. Not counted: the instance-wide fail-stops every row shares (out of memory, panic: META-RT), and an exit that was already pending, which the thunk handles. |
 | `raises` | `0`/`1` | the entry may return an exception (`NON_VALUE` with the `exc_*` fields set) |
