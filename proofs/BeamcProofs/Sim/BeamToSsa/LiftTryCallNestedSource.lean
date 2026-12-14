@@ -6,7 +6,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall.Nested
 open Spec FullMachine LiftGuard
 open BeamcProofs.Opt.Extracted
 
-def linkage : Frontend.Linkage := ⟨atoms, fun _ _ _ => false⟩
+def linkage : Frontend.Linkage := ⟨atoms, fun _ _ _ => false, fun _ => none⟩
 
 private theorem raw_exists : (LiftSourceNames.projectModules linkage plan (fun _ => [])).isSome = true := by
   with_unfolding_all rfl

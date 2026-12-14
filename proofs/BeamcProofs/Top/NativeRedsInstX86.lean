@@ -40,8 +40,8 @@ theorem siteCost_none_of_byte {prog : mach.PhysMachProgram} {out : encode.Compil
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h2
     rw [← h2]; exact hna
 
-theorem instX86_opAddr_enc {st img out w addrs bootRet literals bifOfKey} (g k : Nat) :
-    opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog g k =
+theorem instX86_opAddr_enc {st img out w addrs bootRet literals bifOfKey dataAddr} (g k : Nat) :
+    opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog g k =
       encAddr out addrs g k := by
   rw [instX86_opAddr, BitVec.toNat_ofNat]
   exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
@@ -60,12 +60,12 @@ theorem trapNoSite_certified {mp : mach.PhysMachProgram} {out : encode.CompiledP
 /-- **`costsRt`** at `instX86`: no site at a `CallRt` op (its bytes are `call rel32`, `E8`). -/
 theorem costsRt_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {reds rets}
+    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)} {reds rets}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets))) :
     ∀ f k s n,
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.CallRt s n) →
-      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k) =
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.CallRt s n) →
+      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k) =
         none := by
   intro f k s n hop
   obtain ⟨hlt, hop'⟩ := opAt_mach rfl hop
@@ -79,7 +79,7 @@ theorem costsRt_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgra
 `call rel32`, `E8`). The register-class and frame premises are `x86OpFacts_instX86`'s own. -/
 theorem costsThunk_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {reds rets}
+    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)} {reds rets}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hreg : ∀ (i : Nat) (f : mach.PhysMachFunction) (k : Nat) (op : mach.MachOp),
@@ -96,9 +96,9 @@ theorem costsThunk_instX86 {st : Stages} {img : Image} {out : encode.CompiledPro
       (f.ops.val[k]? = some (.FrameEnter fr) ∨ f.ops.val[k]? = some (.FrameExit fr)) →
       fr.val < 2 ^ 31) :
     ∀ f k g n kk,
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.CallFunc g n) →
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.CallFunc g n) →
       reservedThunk g.val = some kk →
-      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k) =
+      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k) =
         none := by
   have E := EncInX86.encodedInX86_of_certified ht h hreg hfreg hpreg hmask hfr
   intro f k g n kk hop _

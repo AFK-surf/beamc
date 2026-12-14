@@ -183,7 +183,7 @@ theorem leaSymXZone_of_certified {mp : mach.PhysMachProgram} {out : encode.Compi
 /-- **`leaSymXZone` at `instX86`**: the shape LV's `plain` assembly reads. -/
 theorem leaSymXZone_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
-    {bifOfKey : Nat → Option (Nat × Nat × Nat)}
+    {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hdisj : ∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
@@ -192,12 +192,12 @@ theorem leaSymXZone_instX86 {st : Stages} {img : Image} {out : encode.CompiledPr
         ¬ (out.funcs.val[k].text_offset.val ≤ x ∧
           x < out.funcs.val[k].text_offset.val + out.funcs.val[k].text_len.val)) :
     ∀ f k d x,
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.LeaSym d x) →
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.LeaSym d x) →
       (∀ n, x ≠ .Literal n) →
-      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k) = none →
+      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k) = none →
       X86PlainZone out.text.val out.relocs.val (siteCost reds)
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k)
-        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f) k) :=
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k)
+        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f) k) :=
   leaSymXZone_of_certified ht h rfl (fun g k => (instX86_opAddr_enc g k).trans rfl) hdisj
 
 end BeamcProofs.Top.LeaSymXZoneX86

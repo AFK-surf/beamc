@@ -12,7 +12,7 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
-def linkage : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false⟩
+def linkage : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false, fun _ => none⟩
 def literals : Nat → List (Option FullVal) := fun _ => []
 
 private theorem source_some (table : ssa.atoms.AtomTable) :

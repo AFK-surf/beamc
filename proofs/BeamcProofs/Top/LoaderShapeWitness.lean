@@ -142,7 +142,7 @@ def wModule : BeamModule where
   code_format := 0#u32
 
 /-- The link of a program made of `w` alone: its atoms in table order. -/
-def wLink : Frontend.Linkage := ⟨wModule.atoms.val, fun _ _ _ => false⟩
+def wLink : Frontend.Linkage := ⟨wModule.atoms.val, fun _ _ _ => false, fun _ => none⟩
 
 theorem witness (literals : List (Option FullVal)) : LoaderShape wLink wModule literals := by
   intro ctx hctx index ins hins

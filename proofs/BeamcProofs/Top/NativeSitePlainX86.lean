@@ -441,7 +441,7 @@ theorem sitePlain_of_certified {mp : mach.PhysMachProgram} {out : encode.Compile
 /-- **`sitePlain` at `instX86`**: K2's `nativeMachEv_x86`'s `sitePlain` input shape. -/
 theorem sitePlain_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
-    {bifOfKey : Nat → Option (Nat × Nat × Nat)}
+    {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hmask : ∀ (i : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[i]? = some f →
@@ -456,20 +456,20 @@ theorem sitePlain_instX86 {st : Stages} {img : Image} {out : encode.CompiledProg
         ¬ (out.funcs.val[k].text_offset.val ≤ x ∧
           x < out.funcs.val[k].text_offset.val + out.funcs.val[k].text_len.val))
     (callField : ∀ f k op,
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some op → FuncSite op →
-      (funcSiteCallee op).val < (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs.length →
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some op → FuncSite op →
+      (funcSiteCallee op).val < (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs.length →
       ∀ q < 4, VerifyLocalX86.NoRelocAt out.relocs.val
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k + 1 + q)) :
-    ∀ f k op, (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some op →
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k + 1 + q)) :
+    ∀ f k op, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some op →
       SiteOp op →
       (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) →
       (∀ g n, op = .CallFunc g n → reservedThunk g.val = none ∧
-        g.val < (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs.length) →
+        g.val < (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs.length) →
       (∀ g, op = .TailJmpFunc g → reservedThunk g.val = none ∧
-        g.val < (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs.length) →
+        g.val < (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs.length) →
       X86PlainZone out.text.val out.relocs.val (siteCost reds)
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k)
-        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f) k) :=
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k)
+        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f) k) :=
   sitePlain_of_certified ht h rfl (fun g k => (instX86_opAddr_enc g k).trans rfl) hmask hfr hdisj
     callField
 

@@ -211,7 +211,7 @@ theorem plain_of_certified {mp : mach.PhysMachProgram} {out : encode.CompiledPro
 /-- **`nativeMachEv_x86`'s `plain` input at `instX86`**: the shape K2's statement reads. -/
 theorem plain_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
-    {bifOfKey : Nat → Option (Nat × Nat × Nat)}
+    {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hmask : ∀ (i : Nat) (f : mach.PhysMachFunction), st.mach.functions.val[i]? = some f →
@@ -225,13 +225,13 @@ theorem plain_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
           x < out.funcs.val[j].text_offset.val + out.funcs.val[j].text_len.val) →
         ¬ (out.funcs.val[k].text_offset.val ≤ x ∧
           x < out.funcs.val[k].text_offset.val + out.funcs.val[k].text_len.val)) :
-    ∀ f ops (m m' : MState), (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs[f]? = some ops →
+    ∀ f ops (m m' : MState), (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs[f]? = some ops →
       MachStep ops m m' →
       (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
-      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f m.pc) = none →
+      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f m.pc) = none →
       X86PlainBody out.text.val out.relocs.val (siteCost reds)
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f m.pc)
-        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f) m.pc) :=
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f m.pc)
+        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f) m.pc) :=
   plain_of_certified ht h rfl (fun g k => instX86_opAddr_enc g k) hmask hfr hdisj
 
 end BeamcProofs.Top.PlainX86
