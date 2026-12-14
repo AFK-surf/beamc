@@ -2799,16 +2799,14 @@ fn clear_exception(p: &mut Process) {
     p.raw_trace.clear();
 }
 
-/// The `on_load/0` calls of OTP 29.1.2's `erl_init:start/2` (`erts/preloaded/src/erl_init.erl`,
-/// lines 37-48 at tag `OTP-29.1.2`; compare when moving to another OTP release),
-/// in its order, for a program that does not boot OTP and so has no `erl_init`. Each runs
+/// For a program that does not boot OTP and so has no `erl_init`: the `on_load/0` calls of
+/// `erl_init:start/2` ([`beamc_core::abi_names::ERL_INIT_ON_LOADS`]), in its order. Each runs
 /// when the program links the module and loads ERTS's static NIF library of that name.
 /// `erl_init` calls the network pair only when `prim_socket` is loaded, which in ERTS
 /// means socket support; here a linked `prim_net` without `prim_socket` is a program
 /// whose tree shaking dropped `prim_socket` (`net:gethostname/0` alone, say), and its
 /// `prim_net:on_load/0` still runs, as it did before this table.
-const ERL_INIT_ON_LOADS: [&str; 6] =
-    ["zlib", "erl_tracer", "prim_buffer", "prim_file", "prim_socket", "prim_net"];
+use beamc_core::abi_names::ERL_INIT_ON_LOADS;
 
 /// The system processes ERTS starts before its first process runs, of those beamrt has:
 /// `erts_code_purger:start/0`, when the program links it. (ERTS also starts

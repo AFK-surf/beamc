@@ -448,14 +448,24 @@ fn main() {
     let defer_on_load = entry.as_ref().is_some_and(|(module, function, arity)| {
         (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
     });
-    // OTP's boot starts as ERTS's first process does, in `erl_init:start/2`, which loads
-    // the static NIF libraries and calls `init:boot/1` (beamrt `exports::Boot`).
-    if defer_on_load
-        && !inputs
-            .iter()
-            .any(|input| input.file_stem().is_some_and(|stem| stem == "erl_init"))
-    {
-        fail("--entry init:boot/1 needs OTP's erl_init module (erts/ebin/erl_init.beam) among the inputs: OTP's boot starts in erl_init:start/2");
+    // OTP's boot starts as ERTS's first process does, in `erl_init:start/2`, which calls
+    // the `on_load/0` of four modules whatever is loaded, then `init:boot/1` (beamrt
+    // `exports::Boot`): each must be among the inputs, or the boot would end in `undef`.
+    if defer_on_load {
+        use beamc_core::abi_names::{ERL_INIT_ON_LOADS, ERL_INIT_UNCONDITIONAL};
+        let required = core::iter::once("erl_init").chain(ERL_INIT_ON_LOADS[..ERL_INIT_UNCONDITIONAL].iter().copied());
+        let given = |module: &str| inputs.iter().any(|input| input.file_stem().is_some_and(|stem| stem == module));
+        let mut missing: Vec<&str> = required.filter(|module| !given(module)).collect();
+        // With `prim_socket` loaded, `erl_init` calls `prim_net:on_load/0` too.
+        if given("prim_socket") && !given("prim_net") {
+            missing.push("prim_net");
+        }
+        if !missing.is_empty() {
+            fail(format!(
+                "--entry init:boot/1 needs OTP's {} among the inputs (erts/ebin): OTP's boot starts in erl_init:start/2, which calls the on_load/0 of zlib, erl_tracer, prim_buffer and prim_file",
+                missing.join(", ")
+            ));
+        }
     }
     if beamc_driver::certified_build() {
         // Refuse what a certified build does not cover before any work is done.
