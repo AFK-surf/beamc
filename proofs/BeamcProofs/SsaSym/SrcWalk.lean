@@ -1,5 +1,6 @@
 import BeamcProofs.SsaSym.Extracted
 import BeamcProofs.Refine.Resumable
+import BeamcProofs.Opt.Extracted.SroaPosScope
 
 /-!
 # CUT-SWITCH rule 8: the src walk (`path_check::src_block` / `src_row` / `src_term`)
@@ -42,23 +43,32 @@ inductive ResSteps (runtime : Runtime World) (code : Program) :
 /-- The walk environment of `ps`, as numbers. -/
 def envOf (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) : List Nat := ps.env.val.map (·.val)
 
-/-- **`ConstRegs`**: a value defined by a constant row (`const_node`'s rows: the recipe is a
-leaf) holds that constant in its register. LV's `Inv` gives it (SSA dominance: the defining row
-ran before any use). -/
-def ConstRegs (f : ssa.SsaFunction) (E : Env) (entry : List ssa.ValId) (regs : RegFile) : Prop :=
+/-- **`DefDominates`**: a definition of `v` dominates position `pos` (row, index; the row length
+is its terminator), Sroa's `PDefBefore` (`SroaPosScope.lean`). A verified function reads only such
+values (`Sroa.verified_pos_scoped`: `PScoped`). -/
+abbrev DefDominates (f : ssa.SsaFunction) (v : ssa.ValId) (pos : Nat × Nat) : Prop :=
+  BeamcProofs.Opt.Extracted.Sroa.PDefBefore f v pos
+
+/-- **`ConstRegs`** at position `pos`: a value defined by a constant row (`const_node`'s rows: the
+recipe is a leaf) whose definition dominates `pos` holds that constant in its register (LV, 12-14
+21:13: relative to the position; SSA writes each slot once). -/
+def ConstRegs (f : ssa.SsaFunction) (E : Env) (entry : List ssa.ValId) (regs : RegFile)
+    (pos : Nat × Nat) : Prop :=
   ∀ blk ins (v : ssa.ValId) (n : Node), blk ∈ f.blocks.val → ins ∈ blk.instrs.val →
-    baseRecipe f ins [] = .pure v (.leaf n) → regs (slot entry v) = denote [n] E 0
+    baseRecipe f ins [] = .pure v (.leaf n) → DefDominates f v pos →
+    regs (slot entry v) = denote [n] E 0
 
 /-- **`EnvDenote`**: `src_val`'s three sources denote the registers: a value the walk has bound
 (`P.env[v] ≠ NONE`) by its symbol, a value readable from the start contract by `Val(v)`, any
 other value by its constant row (`ConstRegs`). -/
 def EnvDenote (ar : Arena) (E : Env) (f : ssa.SsaFunction) (entry : List ssa.ValId)
-    (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (regs : RegFile) : Prop :=
+    (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P) (regs : RegFile) (pos : Nat × Nat) :
+    Prop :=
   (∀ (v : ssa.ValId) (i : Nat), (envOf ps)[v.val]? = some i → i ≠ NONE →
-    denote ar E i = regs (slot entry v)) ∧
+    i < ar.length ∧ denote ar E i = regs (slot entry v)) ∧
   (∀ (v : ssa.ValId), (envOf ps)[v.val]? = some NONE → ps.readable.val[v.val]? = some true →
     E.val v.val = regs (slot entry v)) ∧
-  ConstRegs f E entry regs
+  ConstRegs f E entry regs pos
 
 /-- Block `b` of `f` is lowered (`blockExt`) at `blockPc f base b` in module `m` of `code`. -/
 def RowsAt (names : ExtCtx) (code : Program) (m : Nat) (f : ssa.SsaFunction) (base : Nat)
@@ -98,7 +108,7 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     (rows : RowsAt names code m f base entry link b.val)
     (run : RowsNext f px b k (ar, ps, w) k' (ar', ps', w'))
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + k)
-    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs)
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k))
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
     (literals : E.literal = link.literal)
     (noCaught : ∀ blk ins, f.blocks.val[b.val]? = some blk → ins ∈ blk.instrs.val →
@@ -106,7 +116,7 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     (just : JustifiesFails E) :
     ∃ s' tr, ResSteps runtime code s tr s' ∧ eraseRuntimeEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base b.val + k' ∧
-      EnvDenote (absArena ar') E f entry ps' s'.frame.regs := by
+      EnvDenote (absArena ar') E f entry ps' s'.frame.regs (b.val, k') := by
   sorry
 
 /-- **Rule 8, the edge out of a block** (`src_term = Edge t a`, then `bind_params`): one step to
@@ -122,13 +132,13 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge t a, ar', ps', w'))
     (bind : BeamcCore.CertCheck.certcheck_mach.path_check.bind_params f ps' t a.deref = ok (true, ps''))
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + blk.instrs.val.length)
-    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs)
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, blk.instrs.val.length))
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
     (just : JustifiesFails E) :
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseRuntimeEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
-      EnvDenote (absArena ar') E f entry ps'' s'.frame.regs := by
+      EnvDenote (absArena ar') E f entry ps'' s'.frame.regs (t.val, 0) := by
   sorry
 
 /-- **Rule 8, a taken failure row** (`src_row … takes = Left t []`): one step to row 0 of the
@@ -142,7 +152,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     (row : BeamcCore.CertCheck.certcheck_mach.path_check.src_row ar f px ps b k true w =
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.RowOut.Left t a, ar', ps', w'))
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + k.val)
-    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs)
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, k.val))
     (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length + 4 < NONE)
     (literals : E.literal = link.literal)
     (noCaught : ∀ blk ins, f.blocks.val[b.val]? = some blk → ins ∈ blk.instrs.val →
@@ -151,7 +161,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
     ∃ s' tr, BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next tr s' ∧
       eraseRuntimeEvents tr = [] ∧
       s'.currentModule = m ∧ s'.frame.point.pc = blockPc f base t.val ∧
-      EnvDenote (absArena ar') E f entry ps' s'.frame.regs := by
+      EnvDenote (absArena ar') E f entry ps' s'.frame.regs (t.val, 0) := by
   sorry
 
 /-- **Rule 8, the exit row**: an `Exit` / `Raise` terminator (`src_term`) is `TermSound` against
@@ -166,7 +176,7 @@ theorem src_exit_rows (runtime : Runtime World) (code : Program) (names : ExtCtx
     (lowered : termExt f base entry blk.term link = some t)
     (term : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w =
       ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
-    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs) :
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, blk.instrs.val.length)) :
     TermSound runtime code s f base entry (absArena ar') E (absTermSym ts) t := by
   sorry
 
