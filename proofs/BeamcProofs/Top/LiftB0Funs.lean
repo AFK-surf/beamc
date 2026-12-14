@@ -261,4 +261,156 @@ theorem apply_last_parts {state after : FnLift} {input : LiftInput} {args : Slic
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
         exact ⟨arityArg, i, n, n1, vals, modV, funV, harg, hi, hn', hx, hm, hn1, hf, hterm⟩
 
+
+/-- What a successful closure call emits once the closure value and the arguments are read: a tail
+call that closes the block (`tail_after` positive, that many bytecodes skipped), or the exception
+edge, one fresh term value, its call row, the x registers clobbered and `x0` bound to the result. -/
+def ClosureCallTail (ready after : FnLift) (input : LiftInput) (index block skip : Usize)
+    (closure : ssa.ValId) (vals : alloc.vec.Vec ssa.ValId) : Prop :=
+  ∃ tail, FnLift.tail_after ready input index block = ok tail ∧
+    ((0#usize < tail ∧ skip = tail ∧ ∃ blocks cur,
+        ssa.lift.finish_tail_call (alloc.vec.Vec.deref ready.blocks) ready.cur
+          (.Closure closure) vals = ok (blocks, cur) ∧
+        after = { ready with blocks := (alloc.vec.Vec.deref_mut ready.blocks).2 blocks, cur := cur }) ∨
+     (¬ 0#usize < tail ∧ skip = 0#usize ∧
+      ∃ (handler : Option ssa.BlockId) (exceptional allocated emitted clobbered : FnLift)
+        (d : ssa.ValId) (row : ssa.SsaInstr),
+        FnLift.exc_edge ready input index = ok (.Ok handler, exceptional) ∧
+        FnLift.new_val exceptional ssa.ValType.Term = ok (d, allocated) ∧
+        ssa.lift.call_instr d (.Closure closure) vals handler = ok row ∧
+        FnLift.emit allocated row = ok emitted ∧
+        FnLift.clobber_x emitted = ok clobbered ∧
+        0 < clobbered.regs.val.length ∧
+        after = { clobbered with regs := clobbered.regs.set 0#usize (some d) }))
+
+set_option maxHeartbeats 1600000 in
+/-- **A successful `call_fun` (75) / `call_fun2` (178).** The closure value (`call_fun`: the
+register `x[n]`; `call_fun2`: the operand after the tag), the `n` argument registers, then the
+closure call (`ClosureCallTail`). -/
+theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice beam.BeamArg}
+    {op : U16} {index block skip : Usize}
+    (run : FnLift.lift_fun_call state input args op index block = ok (.Ok skip, after)) :
+    ∃ (arityArg : beam.BeamArg) (i : U64) (n : U32) (closure : ssa.ValId) (ready : FnLift)
+      (vals : alloc.vec.Vec ssa.ValId),
+      ((op = 75#u16 ∧ Slice.index_usize args 0#usize = ok arityArg ∧
+          FnLift.reg_val state input n index = ok (.Ok closure) ∧ ready = state) ∨
+       (op = 178#u16 ∧ Slice.index_usize args 1#usize = ok arityArg ∧
+          ∃ closureArg, Slice.index_usize args 2#usize = ok closureArg ∧
+            FnLift.read state input closureArg index = ok (.Ok closure, ready))) ∧
+      BeamcCore.Lift.ssa.lift.uval arityArg = ok i ∧
+      UScalar.cast .U32 i = n ∧
+      FnLift.x_args ready input n index = ok (.Ok vals) ∧
+      ClosureCallTail ready after input index block skip closure vals := by
+  unfold FnLift.lift_fun_call at run
+  have hop : op = 75#u16 ∨ op = 178#u16 := by
+    by_contra c
+    push_neg at c
+    obtain ⟨c1, c2⟩ := c
+    have : (match op with | 75#uscalar => ok () | 178#uscalar => ok () | _ => fail panic :
+        Result Unit) = fail panic := by split <;> simp_all
+    rw [this] at run
+    cases run
+  -- the tail of either branch, once the closure and `ready` are fixed
+  have finish : ∀ (ready : FnLift) (closure : ssa.ValId) (n : U32),
+      (do
+        let r1 ← FnLift.x_args ready input n index
+        let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
+        match cf1 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let tail ← FnLift.tail_after ready input index block
+          if tail > 0#usize
+          then
+            let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut ready.blocks)
+            let (s1, o) ← ssa.lift.finish_tail_call s ready.cur (ssa.lift.CallTarget.Closure closure) val1
+            let v := deref_mut_back s1
+            ok (core.result.Result.Ok tail, { ready with blocks := v, cur := o })
+          else
+            let (r2, self1) ← FnLift.exc_edge ready input index
+            let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+            match cf2 with
+            | core.ops.control_flow.ControlFlow.Continue val2 =>
+              let (d, self2) ← FnLift.new_val self1 ssa.ValType.Term
+              let si ← ssa.lift.call_instr d (ssa.lift.CallTarget.Closure closure) val1 val2
+              let self3 ← FnLift.emit self2 si
+              let self4 ← FnLift.clobber_x self3
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option ssa.ValId))
+                  self4.regs 0#usize
+              let v := index_mut_back (some d)
+              ok (core.result.Result.Ok 0#usize, { self4 with regs := v })
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                Std.Usize (core.convert.FromSame CompileError) residual
+              ok (r3, self1)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r2 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Std.Usize (core.convert.FromSame CompileError) residual
+          ok (r2, ready)) = ok (.Ok skip, after) →
+      ∃ vals, FnLift.x_args ready input n index = ok (.Ok vals) ∧
+        ClosureCallTail ready after input index block skip closure vals := by
+    intro ready closure n h
+    obtain ⟨rx, hx, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases rx with
+    | Err e =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+    | Ok vals =>
+      refine ⟨vals, hx, ?_⟩
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+      obtain ⟨tail, htail, h⟩ := (bind_eq_ok _ _ _).mp h
+      refine ⟨tail, htail, ?_⟩
+      split at h
+      · rename_i hpos
+        simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at h
+        obtain ⟨⟨blocks, cur⟩, hfin, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨hs, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact .inl ⟨hpos, (Result.Ok.inj hs).symm, blocks, cur, hfin, rfl⟩
+      · rename_i hpos
+        obtain ⟨⟨re, exceptional⟩, he, h⟩ := (bind_eq_ok _ _ _).mp h
+        cases re with
+        | Err e =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+        | Ok handler =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+          obtain ⟨⟨d, allocated⟩, hnew, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨row, hrow, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨emitted, hemit, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨clobbered, hclob, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨⟨_, put⟩, stored, h⟩ := (bind_eq_ok _ _ _).mp h
+          obtain ⟨width, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ stored
+          obtain ⟨hs, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact .inr ⟨hpos, (Result.Ok.inj hs).symm, handler, exceptional, allocated, emitted,
+            clobbered, d, row, he, hnew, hrow, hemit, hclob, width, rfl⟩
+  rcases hop with rfl | rfl
+  · simp only [bind_ok, beam.opcodes.OP_CALL_FUN, ite_true] at run
+    obtain ⟨arityArg, harg, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨i, hi, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [lift, bind_ok] at run
+    obtain ⟨rc, hc, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases rc with
+    | Err e =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok closure =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      obtain ⟨vals, hx, call⟩ := finish state closure _ run
+      exact ⟨arityArg, i, _, closure, state, vals, .inl ⟨rfl, harg, hc, rfl⟩, hi, rfl, hx, call⟩
+  · simp only [bind_ok, beam.opcodes.OP_CALL_FUN,
+      ite_eq_right (by decide : (178#u16) ≠ 75#u16), if_neg (by decide : (178#u16) ≠ 75#u16)] at run
+    obtain ⟨arityArg, harg, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨i, hi, run⟩ := (bind_eq_ok _ _ _).mp run
+    simp only [lift, bind_ok] at run
+    obtain ⟨closureArg, hca, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨⟨rc, ready⟩, hc, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases rc with
+    | Err e =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok closure =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      obtain ⟨vals, hx, call⟩ := finish ready closure _ run
+      exact ⟨arityArg, i, _, closure, ready, vals, .inr ⟨rfl, harg, closureArg, hca, hc⟩, hi, rfl,
+        hx, call⟩
+
 end BeamcProofs.Top.LiftB0Funs
