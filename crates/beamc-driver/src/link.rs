@@ -25,6 +25,10 @@ pub struct LinkConfig {
     /// where both ends are known to support it: the auto-selected native `ld.lld` and a host
     /// glibc >= 2.36 that will load the executable.
     pub pack_relative_relocs: Option<bool>,
+    /// A certified build's link (CERTIFIED-CLOSED-INPUTS): the clang and ld.lld whose absolute
+    /// paths were baked into beamc, no sysroot, no DT_RELR, nothing from the environment.
+    /// (clang, ld.lld, the private directory holding the baked runtime: the linker's TMPDIR).
+    pub certified_linker: Option<(PathBuf, PathBuf, PathBuf)>,
 }
 
 /// The native object ABI. Use [`target::host_target`] for the executable platform.
@@ -504,6 +508,17 @@ fn configured_command<T: Into<BuildTarget> + Copy>(
         return wasm_command(opts, config, target).map(|(cmd, libs)| (cmd, libs, false));
     }
     let host = target::host_target();
+    if let Some((clang, lld, private)) = &config.certified_linker {
+        // Nothing from the environment (clang and lld read LIBRARY_PATH, COMPILER_PATH,
+        // CCC_OVERRIDE_OPTIONS, ...) but TMPDIR, the private directory; no clang
+        // configuration file; ld.lld by absolute path (`--ld-path=`).
+        let linker = Linker::Clang(clang.clone(), Some(lld.clone()));
+        let mut cmd = make_command(opts, target, host, &linker, None)?;
+        cmd.env_clear()
+            .env("TMPDIR", private)
+            .arg("--no-default-config");
+        return Ok((cmd, Vec::new(), false));
+    }
     let native = Some(target) == host;
     let getenv = |key: &str| std::env::var_os(key);
     let sysroot = resolve_sysroot(target, native, config.sysroot.as_deref(), getenv, macos_sdk)?;

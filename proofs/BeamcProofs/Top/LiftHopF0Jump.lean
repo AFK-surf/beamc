@@ -33,7 +33,7 @@ def JumpPlacedF0 : Prop :=
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (ins : beamc_core.beam.BeamInstr),
-    Setting runtime core real lifted folded → F0Only real → F0NoFallthrough real →
+    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
     (site : LiftMixed.FramePlacement core s.frame t.frame) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
     ins.opcode.val ∈ [1, 3, 153] →
@@ -44,7 +44,7 @@ def JumpPlacedF0 : Prop :=
 /-- **`FamilySitesF0 .jump`.** -/
 theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : JumpPlacedF0) :
     FamilySitesF0 .jump := by
-  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ noFall _tailBif
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ _tailBif codeFits
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
       empty entryAgree s t reached agree with placedSite | label
@@ -53,10 +53,14 @@ theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : J
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
     rcases f0_lowered f0 lowered with ⟨op, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-        ⟨_, _, _, _, _, _, _, _, hl⟩
+        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
+    rotate_left 5
+    · obtain ⟨rfl, -⟩ := List.cons.inj hl
+      rw [image_gcSafepoint image] at family
+      simp [instrFamily, primFamily] at family
     · obtain ⟨rfl, -⟩ := List.cons.inj hl
       obtain rfl := sourceImage_jump image
-      exact sites runtime core real lifted folded s t ins setting allowed noFall site code op fetched agree
+      exact sites runtime core real lifted folded s t ins setting allowed codeFits site code op fetched agree
     all_goals
       obtain ⟨rfl, -⟩ := List.cons.inj hl
       simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at image
@@ -84,7 +88,8 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
     (agree : LiftMixed.StatesAgree core lifted s t)
     (fetched : folded.fetch s.frame.point = some instruction) :
     instrFamily instruction = .jump ∨ instrFamily instruction = .try ∨
-      instrFamily instruction = .call ∨ instrFamily instruction = .arith := by
+      instrFamily instruction = .call ∨ instrFamily instruction = .arith ∨
+      instrFamily instruction = .frame := by
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
       empty entryAgree s t reached agree with placedSite | label
   · obtain ⟨site⟩ : Nonempty (LiftMixed.FramePlacement core s.frame t.frame) := placedSite
@@ -92,7 +97,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
     rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-        ⟨_, _, _, _, _, _, _, _, hl⟩
+        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
     all_goals
       obtain ⟨rfl, -⟩ := List.cons.inj hl
       simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,
@@ -105,11 +110,12 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
 
 /-- **The families no F0 instruction reaches close vacuously.** -/
 theorem vacuous_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) {fam : Family}
-    (notJump : fam ≠ .jump) (notTry : fam ≠ .try) (notCall : fam ≠ .call) (notArith : fam ≠ .arith) :
+    (notJump : fam ≠ .jump) (notTry : fam ≠ .try) (notCall : fam ≠ .call) (notArith : fam ≠ .arith)
+    (notFrame : fam ≠ .frame) :
     FamilySitesF0 fam := by
   intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ _ _
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases f0_instruction_family placedOrLabel placed bridge pending setting allowed noHandlers uncaught
-      empty entryAgree reached agree fetched with h | h | h | h <;> rw [family] at h <;> contradiction
+      empty entryAgree reached agree fetched with h | h | h | h | h <;> rw [family] at h <;> contradiction
 
 end BeamcProofs.Top.LiftHopGeneric

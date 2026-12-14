@@ -32,6 +32,9 @@ pub(crate) const EXC_WAIT: u64 = 0x7D;
 pub(crate) const EXC_FALLBACK: u64 = 0x7C;
 #[cfg(target_arch = "wasm32")]
 pub(crate) const EXC_KILL: u64 = 0x7B;
+/// Returned only by [`gated_bif`], the stand-in of a builtin a certified image does not admit;
+/// [`call_entry`] ends the instance on it, naming the builtin (R-RT-BIF-GATE).
+const EXC_GATED: u64 = 0x7A;
 
 const _: () = {
     assert!(EXC_TRAP != EXC_HIBERNATE);
@@ -44,6 +47,10 @@ const _: () = {
     assert!(EXC_FALLBACK != abi::EXC_THROW);
     assert!(EXC_FALLBACK != abi::EXC_ERROR);
     assert!(EXC_FALLBACK != abi::EXC_EXIT);
+    assert!(EXC_GATED != EXC_TRAP && EXC_GATED != EXC_HIBERNATE && EXC_GATED != EXC_WAIT);
+    assert!(EXC_GATED != EXC_FALLBACK && EXC_GATED != 0x7B);
+    assert!(EXC_GATED != abi::EXC_NONE && EXC_GATED != abi::EXC_THROW);
+    assert!(EXC_GATED != abi::EXC_ERROR && EXC_GATED != abi::EXC_EXIT);
 };
 
 /// A raised exception (`class` is `abi::EXC_*`).
@@ -2749,7 +2756,13 @@ fn b_unregister(_: &mut Process, a: &[Eterm]) -> BifResult {
         Err(Exc::badarg())
     }
 }
+/// `erlang:whereis/1`: `badarg` for a name that is not an atom, as in OTP 29 (`whereis_1`,
+/// `erts/emulator/beam/register.c`). The registry is keyed by atom index, so another term must
+/// not be looked up by its bits.
 fn b_whereis(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_atom() {
+        return Err(Exc::badarg());
+    }
     Ok(scheduler::whereis(a[0]).unwrap_or(Eterm::UNDEFINED))
 }
 fn b_registered(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -4184,7 +4197,7 @@ pub(crate) fn link_bif_families_iter(families: impl IntoIterator<Item = &'static
         }
     }
     if linked.len() != before && !INDEX.load(Ordering::Acquire).is_null() {
-        let index = Box::leak(Box::new(BifIndex::build(&linked)));
+        let index = Box::leak(Box::new(BifIndex::build(&linked, crate::certified::enabled())));
         // The previous index stays alive (leaked): concurrent readers may still hold it.
         INDEX.store(index, Ordering::Release);
         crate::exports::invalidate_call_cache();
@@ -4599,12 +4612,21 @@ impl BifIndex {
         (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> shift) as usize
     }
 
-    fn build(families: &[&'static BifFamily]) -> BifIndex {
+    /// `gated`: the index of a certified image, where every entry the admitted list does not
+    /// hold runs [`gated_bif`] instead (R-RT-BIF-GATE). Its MFA stays, so it resolves as
+    /// before and the instance ends naming it.
+    fn build(families: &[&'static BifFamily], gated: bool) -> BifIndex {
         let entries: Box<[BifEntry]> = BIFS
             .iter()
             .chain(WASM_BIFS)
             .chain(families.iter().flat_map(|f| f.entries))
-            .copied()
+            .map(|&entry| {
+                if gated && !crate::certified::admitted(entry.module, entry.name, entry.arity.into()) {
+                    BifEntry { f: gated_bif, ..entry }
+                } else {
+                    entry
+                }
+            })
             .collect();
         assert!(entries.len() as u64 <= u64::MAX >> BifIndex::KEY_BITS);
         let n = (entries.len() * 2).next_power_of_two().max(16);
@@ -4683,9 +4705,28 @@ fn build_index() -> &'static BifIndex {
         // SAFETY: as above.
         return unsafe { &*current };
     }
-    let index: &'static BifIndex = Box::leak(Box::new(BifIndex::build(&linked)));
+    let index: &'static BifIndex =
+        Box::leak(Box::new(BifIndex::build(&linked, crate::certified::enabled())));
     INDEX.store(index as *const BifIndex as *mut BifIndex, Ordering::Release);
     index
+}
+
+/// Rebuilds a built index (a certified image's, gated: `certified::enable`). An index not
+/// built yet is built gated when it is first read.
+pub(crate) fn rebuild_index() {
+    let linked = LINKED_FAMILIES.lock().unwrap_or_else(|e| e.into_inner());
+    if !INDEX.load(Ordering::Acquire).is_null() {
+        let index = Box::leak(Box::new(BifIndex::build(&linked, crate::certified::enabled())));
+        // The previous index stays alive (leaked): concurrent readers may still hold it.
+        INDEX.store(index, Ordering::Release);
+        crate::exports::invalidate_call_cache();
+    }
+}
+
+/// The stand-in of a builtin a certified image does not admit: [`call_entry`], its only
+/// caller, ends the instance before anything else happens.
+fn gated_bif(_: &mut Process, _: &[Eterm]) -> BifResult {
+    Err(Exc { class: EXC_GATED, reason: Eterm::NIL })
 }
 
 /// BIF index for `{M, F, A}` (atoms), used by compiled code through `beamrt_call_bif`.
@@ -4808,6 +4849,11 @@ pub(crate) fn call_entry(p: &mut Process, b: &BifEntry, args: &[Eterm]) -> BifRe
     }
     charge(p, 1);
     let result = (b.f)(p, args);
+    if let Err(e) = &result {
+        if e.class == EXC_GATED {
+            crate::fatal::gated("builtin", b.module, b.name, Some(b.arity.into()));
+        }
+    }
     // A BIF that returns (or raises) has taken its continuation: none stays pending past a
     // call that does not trap or wait (`Process::put_trap`).
     debug_assert!(
@@ -4856,7 +4902,7 @@ mod tests {
             .chain(CONTROL_FAMILIES)
             .copied()
             .collect();
-        let index = BifIndex::build(&families);
+        let index = BifIndex::build(&families, false);
         let mut seen = std::collections::HashMap::new();
         for (i, b) in index.entries.iter().enumerate() {
             let key = (b.module, b.name, b.arity);
@@ -4868,6 +4914,52 @@ mod tests {
             let key = BifIndex::key(id(b.module), id(b.name), b.arity);
             assert_eq!(index.get(key), Some(i), "{}:{}/{}", b.module, b.name, b.arity);
         }
+    }
+
+    /// R-RT-BIF-GATE: a gated index admits exactly `F0_BUILTINS` among the registered BIFs
+    /// (the rest run `gated_bif`, their MFAs kept); an ungated one is the registry as it is.
+    /// The core direct-call slots admitted are exactly `F0_BUILTINS` among them.
+    #[test]
+    fn a_certified_index_admits_exactly_f0_builtins() {
+        let families: Vec<&'static BifFamily> =
+            MODULE_BIF_FAMILIES.iter().chain(CONTROL_FAMILIES).copied().collect();
+        let plain = BifIndex::build(&families, false);
+        let gated = BifIndex::build(&families, true);
+        assert_eq!(plain.entries.len(), gated.entries.len());
+        let f0 = beamc_core::mach_verify::linear::table::F0_BUILTINS;
+        let mut admitted = Vec::new();
+        for (p, g) in plain.entries.iter().zip(gated.entries.iter()) {
+            assert_eq!((p.module, p.name, p.arity), (g.module, g.name, g.arity));
+            assert!(p.f as usize != gated_bif as *const () as usize, "an ungated entry is gated");
+            if g.f as usize == gated_bif as *const () as usize {
+                assert!(!f0.contains(&(g.module, g.name, g.arity.into())));
+            } else {
+                assert_eq!(p.f as usize, g.f as usize);
+                admitted.push((g.module, g.name, usize::from(g.arity)));
+            }
+        }
+        admitted.sort_unstable();
+        admitted.dedup();
+        let mut expected: Vec<_> = f0
+            .iter()
+            .copied()
+            .filter(|&(m, f, a)| plain.entries.iter().any(|b| (b.module, b.name, usize::from(b.arity)) == (m, f, a)))
+            .collect();
+        expected.sort_unstable();
+        assert_eq!(admitted, expected);
+        let mut direct: Vec<_> = DIRECT_BIFS
+            .iter()
+            .filter(|s| !s.family && crate::certified::admitted(s.module, s.name, s.arity.into()))
+            .map(|s| (s.module, s.name, usize::from(s.arity)))
+            .collect();
+        let mut expected_direct: Vec<_> = f0
+            .iter()
+            .copied()
+            .filter(|&(m, f, a)| DIRECT_BIFS.iter().any(|s| !s.family && (s.module, s.name, usize::from(s.arity)) == (m, f, a)))
+            .collect();
+        direct.sort_unstable();
+        expected_direct.sort_unstable();
+        assert_eq!(direct, expected_direct);
     }
 
     #[test]
@@ -4954,6 +5046,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn whereis_and_unregister_of_a_non_atom_are_badarg() {
+        let guard = crate::scheduler::TestProcGuard::register(990_903);
+        let p = unsafe { guard.cell.proc_mut() };
+        let name = crate::atom::atom("rc_whereis_badarg_probe");
+        // A small integer whose bits read as the registered atom's index (`atom_id`).
+        let alias = Eterm::small(i64::from(name.atom_id()) << (abi::IMMED2_SHIFT - abi::SMALL_SHIFT));
+        assert_eq!(alias.atom_id(), name.atom_id());
+        assert_eq!(b_register(p, &[name, p.pid()]), Ok(Eterm::TRUE));
+        assert_eq!(b_whereis(p, &[name]), Ok(p.pid()));
+        for term in [alias, Eterm::small(0), Eterm::NIL, p.pid()] {
+            assert_eq!(b_whereis(p, &[term]), Err(Exc::badarg()), "{term:?}");
+            // The NIF API (`enif_whereis_pid` / `enif_whereis_port`) asks the registry directly.
+            assert_eq!(scheduler::whereis(term), None, "{term:?}");
+            assert_eq!(b_unregister(p, &[term]), Err(Exc::badarg()), "{term:?}");
+        }
+        assert_eq!(b_whereis(p, &[name]), Ok(p.pid()), "a non-atom unregistered nothing");
+        assert_eq!(b_unregister(p, &[name]), Ok(Eterm::TRUE));
     }
 
     #[test]

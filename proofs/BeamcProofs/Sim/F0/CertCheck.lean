@@ -316,6 +316,8 @@ structure Fx where
   rows : List RowC
   /-- The StackMap rows, as `FLoc`s. -/
   safepoints : List (List FLoc)
+  /-- The function's saved-CSR mask (`saved_csr_mask`). -/
+  csrMask : Nat := 0
 
 /-- `roots_after k`: the StackMap row of the call at op `k - 1` (none for `NO_SAFEPOINT`). -/
 def Fx.rootsAfter (fx : Fx) (k : Nat) : Option (List FLoc) :=

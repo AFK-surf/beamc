@@ -41,13 +41,13 @@ Scope clauses used below (not gaps of a row, recorded once):
 | | raised `e`, no stale exception | yes | yes | old exc words NIL (immediates) | — |
 | | trapping BIF (`EXC_TRAP` / `EXC_WAIT` / `EXC_HIBERNATE`: thunk loops) | **no** (no branch) | **no** | `exports.rs:1196-1222` (`bif_failure_with`) | out of the admitted BIF set: only non-trapping BIFs are admitted (F0 builtins; BIF-oracle step 1 = pure BIFs, lead 21:27). Runtime gate fail-stops others |
 | | exit while in the BIF | S2 | S2 | `mayExit` | — |
-| | `erlang:halt/0,1` (F0 c8-terminal, P1 12-13 23:24), legal argument: the instance ends | S2 | S2 | `bif.rs:3215-3232`: all three exits are `-> !`; a `Halts` end (`failStopAt` / `MachEv.Halts`), not a `RowSat` successor. The row's `returned` branch is an over-approximation for `halt` (the runtime never returns): sound, never taken | — |
-| | `erlang:halt/0,1`, illegal argument | yes | yes | raises `badarg`: the `raised` branch (`ExcOf`), as any raising BIF after the fix | — |
 | `thunk applyMfaPacked` — osBody(collects, mayExit, writes exc*, liveX 0 [K2]), `.applyMfa` | builtin returned `v` (`x0 := v`, `retReg := xret`) | **no (P0#2)** while liveX = arity | yes | `exports.rs:1404-1453` (`run_bif_xregs`, `x_regs[0] = result` `:1427`); K2 `liveX := 0` and the fix (xReg ∈ `osBodyWrites`) both drop x0 from the roots | fixed (K2 + V2; kept both: K2's `liveX := 0` states the builtin arguments are no roots, V2's filter is the general rule) |
 | | builtin raised `e` (stale exception present) | **no (P0#3)** | yes | as bifDirect raised; `retReg := 0`, `ExcOf` | fixed |
 | | export `entry` (`retReg := entry`, args kept) | yes | yes | `RowSem.applyMfa` export branch keeps `x_i`, `i < arity`; `collect_at_call(p, arity)` relocates them (`gc.rs:1352`, `exports.rs:1507`) | — |
 | | no export, not a builtin (`error:undef`) | **no** (`exportOf = none` ⇒ `False`) | **no** | `resolve_call` raises `undef` | out of the narrow build: the certified tail MFA targets are F0 builtins (`tailMfaRow` / `isF0Builtin`, `Sim/F0/CertCheck.lean:1400`). Widening: add a raised branch |
 | | `arity > xRegs` (args in `x_extra`) | **no** | **no** | `RowSem.applyMfa` `arity ≤ abi.xRegs` | out of scope (F0: arity ≤ X bank, CALL-ARITY-BELOW) |
+| | `erlang:halt/2` (F0 c8-terminal, the only `halt` BIF in OTP 29; `halt/0,1` are Erlang functions of `erlang`), legal arguments: the instance ends | S2 | S2 | native `b_halt`, `bif.rs:3244-3262`: all three exits (`exit` / `abort` / slogan + `exit(1)`) are `-> !`; a `Halts` end (`failStopAt` / `MachEv.Halts`), not a `RowSat` successor. The row's `returned` branch is an over-approximation for `halt` (the runtime never returns): sound, never taken. (The Wasm `b_halt`, `:3216`, returns and is not certified.) | — |
+| | `erlang:halt/2`, illegal argument or option list | yes | yes | `parse_halt_args` (`bif.rs:3153-3213`) raises `badarg`: the `raised` branch (`retReg := 0`, `ExcOf`), as any raising builtin | — |
 | | exit while resolving | S2 | S2 | `mayExit` | — |
 | `grow` — no collect, writes `stackLimit`/`savedSp`, `.grow` | limit lowered in place | yes | yes | `exports.rs:952-970` (`grow_stack_impl`: O(1), no copy, `asm_ctx.rs:13`), SP unchanged | — |
 | | `system_limit` (reservation exhausted) | **no** | **no** | `exports.rs:960-961` → `stack_exhausted` `:976-987`: beamc code (`sched_os_sp` set) gets `pending_exit := system_limit` *inside* the call, then `exit_helper` (process ends, instance continues). Middle: `MachEv.StackExit`, not `Ends` (`Ends.exited` needs the pending exit before the call) and not `Halts`. `THUNK-RETURN` (`ThunkReturnX86` conj. 3) admits only `Ends` for a target end at the thunk, so a model that marks this exit as an exit makes `THUNK-RETURN` false; only marking it `failStopAt` satisfies it (mislabelled as an instance fail-stop). F0 / objF0: no `GrowStack` (`f0_stackExit_absent`), no grow relocation, the clause is vacuous there | (b) now: E1 drops `GrowStack` from `CERTIFIED_RT_THUNKS` (#1500 follow-up), census first; (a) with `STACK-EXIT` closure: `THUNK-RETURN` conj. 3 gains `c = .grow ∧ StackExit … ∧ out ≈ [evExit growExit]`, mapped to V5's explicit `StackExit` terminal, then `GrowStack` returns to the set |
@@ -68,6 +68,19 @@ both. The 11 CSR changes on collecting rows are all roots: 8 are the site's Stac
 roots, 3 a caller frame's `PhysReg` roots (unsaved by the current frame, so still in the
 register), the `s.frames` part of `machRoots` (SF second pass; checker C3 now walks the frame
 chain). No further mismatch. Re-run on #1517's head (`84471a42`, rows re-exported from Lean, SF 12-14 00:41): C1–C8 0 violations on hello82 and sfrows; every CSR change on a collecting row is a `PhysReg` root.
+
+CSR roots in save slots (K2 `feat/k2-csr-roots`, M1): a caller frame's `PhysReg` root that a
+younger frame saved is no longer read from the register but from the first younger frame's save
+slot (`saveSlot` / `youngerFrames` / `frameLoc` in `machRoots`; the current activation counts as
+younger only once `entered`). `RootsInStack` bounds those save slots too. Rows, `RowSat`,
+`RowSem` are unchanged, but the three `RowSat` clauses that read `machRoots` change with it:
+`Relocated`'s root set (a saved caller CSR root moves from the register to the save slot), the
+stack bytes the runtime may write (looser: those save slots), and the non-root CSRs it must keep
+(tighter: such a register is no longer a root). `ProgOfImage.csrMask` binds the saved CSRs to the
+object's row (`SavedCsrMask`, what the collector reads). On F0 / objF0 `s.frames = []` at every
+call (`machRoots_frames_nil`), so the table above is unchanged. SF's machev-probe verdicts on this
+head equal main's (#1586 changes no Rust; `RowExport` prints main's `rows.json`); its C3 / C8 CSR
+root set moves to the save-slot reading after merge (TCB_UNTESTED `U-RT-GC`, owner SF).
 
 Sources: V2 (beamrt reading), RC (`exc_*` facts, `chat:c-a7ecaf41fc`), G4-try (row review on
 `475a9193`, `chat:c-a01c6c42f3`).

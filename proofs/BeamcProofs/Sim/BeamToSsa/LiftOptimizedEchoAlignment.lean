@@ -262,6 +262,23 @@ private theorem echoRegisterAgreement (plan : LiftPlan) (mc : ssa.program.ModCtx
   · intro i range
     change i < 0 at range
     omega
+  · intro i range id binding
+    change i < 3 at range
+    change ([some 1#u32, none, none] : List (Option U32))[i]? = some (some id) at binding
+    rcases i with _ | _ | _ | i
+    · with_unfolding_all rfl
+    · cases binding
+    · cases binding
+    · omega
+  · intro i range
+    change i < 0 at range
+    omega
+  · intro i range
+    change i < 0 at range
+    omega
+  · intro i range
+    change i < 0 at range
+    omega
 
 theorem echoBodySite (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (emptyLiterals : plan.literals.val = []) :

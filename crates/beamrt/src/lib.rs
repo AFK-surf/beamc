@@ -24,6 +24,7 @@ pub mod asm_ctx;
 pub mod asm_ctx;
 pub mod atom;
 pub mod bif;
+mod certified;
 pub mod bif_apps;
 pub mod bif_ext;
 // Registered on Wasm only; native unit tests cover the digests.

@@ -770,8 +770,9 @@ fn written_magic_ok(has_desc: bool, validated: u64, written: u64) -> bool {
 
 /// `verify_object_tables`: the object bytes the driver wrote (`obj`) hold, at the symbols the
 /// runtime reads, exactly the tables `verify_encoded` validated for `out`. V1.7d-a: the
-/// descriptor magic, the stack-map table and the line table, each read in the form the
-/// runtime reads it (`abi_names::desc_mode`, shared with `beamrt::program`).
+/// descriptor magic, the stack-map table, the line table and the primitive descriptor table,
+/// each read in the form the runtime reads it (`abi_names::desc_mode`, shared with
+/// `beamrt::program`; `beamrt::prim::descriptor`).
 pub fn verify_object_tables(out: &crate::encode::CompiledProgram, obj: &[u8]) -> Result<(), crate::CompileError> {
     use super::objfile::Find;
     // Objects without startup glue carry no program descriptor; the runtime then reads the
@@ -810,7 +811,10 @@ pub fn verify_object_tables(out: &crate::encode::CompiledProgram, obj: &[u8]) ->
     match decode_stack_maps(table, packed, mode.compact_stack_maps) {
         Some(rows) => {
             if same_stack_maps(&rows, &out.stack_maps) {
-                verify_pcln(out, obj, &mode)
+                match verify_pcln(out, obj, &mode) {
+                    Ok(()) => verify_prims(out, obj),
+                    Err(e) => Err(e),
+                }
             } else {
                 Err(verr("object: stack-map table differs from the validated one"))
             }
@@ -1132,4 +1136,34 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
 
 fn same_owners(a: &[(u32, u32)], b: &[(u32, u32)]) -> bool {
     a == b
+}
+
+// ---- Primitive descriptor table (`beamc_prim_table`) ----------------------------------------
+
+/// The primitive table written in `obj` is `out`'s, byte for byte: the writer copies `.rodata`,
+/// and the runtime reads the table at the symbol in whichever form it is (flat, or the
+/// startup glue's `PACKED_PRIM_TABLE`, `beamrt::prim::descriptor`). For a plain object `out`'s
+/// table is the one `verify_encoded` validated (`lits::check_prims`); that the startup glue's
+/// repacking keeps its rows is `DRIVER-ENTRY-GLUE`'s (V1.7d-b: compare against the validated
+/// image). Bytes after the table in the object's section are not compared: the runtime reads
+/// the row count from the header and every row and payload through the header's offsets
+/// (`beamrt::prim::descriptor`, `desc < count`), and `lits::check_prims` keeps those offsets
+/// inside the validated table, so nothing past `want.len()` is read.
+fn verify_prims(out: &crate::encode::CompiledProgram, obj: &[u8]) -> Result<(), crate::CompileError> {
+    let (wa, wb) = match super::lits::table_range(out, crate::abi::SYM_PRIM_TABLE) {
+        Some(r) => r,
+        None => return Err(verr("validated primitive table not found")),
+    };
+    let want: &[u8] = &out.rodata[wa..wb];
+    let got = match super::objfile::locate(obj, crate::abi::SYM_PRIM_TABLE) {
+        super::objfile::Find::Found(l) => l,
+        super::objfile::Find::Absent => return Err(verr("object: primitive table not found")),
+        super::objfile::Find::Malformed => return Err(verr("object: primitive table symbol malformed or not unique")),
+    };
+    let t = &got.section[got.offset..];
+    if want.len() >= 8 && t.len() >= want.len() && same_bytes(&t[..want.len()], want) {
+        Ok(())
+    } else {
+        Err(verr("object: primitive table differs from the validated one"))
+    }
 }

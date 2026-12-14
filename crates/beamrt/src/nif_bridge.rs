@@ -59,6 +59,7 @@ pub fn call_nif_xregs(p: &mut Process, nif: &Arc<NifExport>, arity: usize) -> u6
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn call_nif_xregs_ref(p: &mut Process, nif: &NifExport, arity: usize) -> u64 {
+    crate::nif::check_gated(nif);
     if let Some(call) = p.nif_call.take() {
         return step_nif(p, call);
     }
@@ -139,6 +140,7 @@ fn park_nif(p: &mut Process, mut call: Box<NifCall>) -> u64 {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn call_nif_xregs_ref(p: &mut Process, nif: &NifExport, arity: usize) -> u64 {
+    crate::nif::check_gated(nif);
     let call = if nif.dirty().is_none() && arity <= 16 {
         match NifCall::run_normal_inline(nif, p, arity) {
             Ok(out) => return finish_nif(p, out),

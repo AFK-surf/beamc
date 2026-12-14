@@ -193,9 +193,38 @@ that image to an object and links it as usual. Before the call, the driver only 
 things: it inflates gzip inputs, puts the modules in `canonical_module_order`, and computes
 the oracle witness, which core validates.
 
-None of the driver's parallel pipeline runs. For a plain object (`-o x.o`), the result is
-the same, byte for byte, as core's image written by `write_object`; `crates/beamc-driver/tests/certified_build_tests.rs` checks
-this.
+None of the driver's parallel pipeline runs. The library entry (`compile_beams` with the
+certified switch) gives, byte for byte, core's image written by `write_object`;
+`crates/beamc-driver/tests/certified_build_tests.rs` checks this.
+
+**Closed inputs** (CERTIFIED-CLOSED-INPUTS). In a certified build, only the `.beam` inputs, the
+OTP boot data (the `--keep-boot` script, `--boot-arg`s and the `.app` specs the boot script
+gives: embedded verbatim, read by the compiled code at run time) and the runtime archive whose
+SHA-256 is baked into this beamc shape the image. Non-certified builds are unaffected:
+- Only `--certified`, `--target`, `--emit exe|check`, `--entry`, `-o`, `--keep-module`,
+  `--tree-shake` / `--no-tree-shake`, `--keep-boot`, `--boot-arg`, `--runtime` and `--timings`
+  are accepted (`beamc_driver::certified_inputs`). Any other option is refused,
+  naming it. No `.app` file is taken from beside the inputs or from a search directory
+  (`--app-dir`, `--keep-app` are refused).
+- No object is written to be linked elsewhere: `--emit exe` links the image, and
+  `--emit check` runs the certified compile and every check and writes nothing.
+- Any `BEAMC_*`, `BEAMRT_*` or `WASM_LD*` variable is refused except `BEAMC_TIMINGS`
+  and `BEAMC_LINEAR_CHECK`.
+- The runtime archive (`--runtime`, or the usual place) is read once and must hash to the
+  SHA-256 baked into beamc when it was built (`BEAMC_CERTIFIED_RUNTIME_SHA256`); the link uses
+  that checked copy, written with the object into a new directory only this user can enter.
+  A thin archive is refused. The linker is the clang and ld.lld whose absolute paths and
+  SHA-256 were baked in (`BEAMC_CERTIFIED_CLANG[_SHA256]`, `BEAMC_CERTIFIED_LLD[_SHA256]`),
+  checked before the link and run with an environment holding only `TMPDIR` (that
+  directory), no clang configuration file and no sysroot. A beamc built without these makes
+  no certified executable. The release bakes them.
+- What this does not close: the linker programs are checked by content but run by path (a
+  window remains, and on many distributions the hash pins only a launcher whose code is in a
+  dynamically linked libLLVM / libclang-cpp: the check catches a different version, not a
+  deliberate swap), and clang's resource directory, the CRT objects and the libraries it reads are
+  not checked; libc, the CRT
+  objects, the dynamic loader and the run-time environment (`LD_PRELOAD`) come from the host.
+  They are TCB-LINK items.
 
 **What a certified build gives up**
 - Core compiles sequentially. The driver's input decoding and the oracle witness still run in

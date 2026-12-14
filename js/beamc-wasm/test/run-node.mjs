@@ -1,6 +1,6 @@
 // Runs test/suite.mjs on Node or Bun with the adapter the package's `platform` export
 // selects for the running runtime.
-// node|bun test/run-node.mjs SUITE.wasm [--only NAME]...
+// node|bun test/run-node.mjs SUITE.wasm [--only NAME]... [--skip NAME]...
 import { createServer } from 'node:net';
 import { nodeTcp, platformAdapter, platformWs, loadWasm } from '@beamc/wasm/platform';
 import { startServers } from './servers.mjs';
@@ -9,6 +9,7 @@ import { runSuite } from './suite.mjs';
 
 const args = process.argv.slice(2);
 const only = args.flatMap((arg, i) => (args[i - 1] === '--only' ? [arg] : []));
+const skip = args.flatMap((arg, i) => (args[i - 1] === '--skip' ? [arg] : []));
 const adapter = platformAdapter();
 const runtime = typeof Bun !== 'undefined' ? `bun ${Bun.version}` : `node ${process.version}`;
 const expected = typeof Bun !== 'undefined' ? 'bun' : 'node';
@@ -37,6 +38,7 @@ const report = await runSuite({
     activeHandles: socketHandles() === undefined ? undefined : socketHandles,
   },
   only: only.length ? only : undefined,
+  skip: skip.length ? skip : undefined,
   log: result => console.error(`${result.ok ? 'ok' : 'FAIL'} ${result.name} (${result.ms} ms)` +
     `${result.note ? ` [${result.note}]` : ''}${result.metrics ? ` ${JSON.stringify(result.metrics)}` : ''}` +
     `${result.error ? `\n${result.error}` : ''}`),

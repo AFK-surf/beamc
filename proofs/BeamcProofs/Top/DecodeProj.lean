@@ -842,6 +842,25 @@ private theorem kind_import {m : BeamModule} {op : U16} {a : BeamArg}
        have h2 : false = true := Result.ok_injective h'
        cases h2)
 
+/-- A decoded module's `call_ext_only` has an unsigned count and an import index (`validate_module`'s
+operand kinds `UI`). -/
+theorem call_ext_operands (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
+    {ins : BeamInstr} (mem : ins ∈ m.code.val) (op : ins.opcode.val = 78) :
+    ∃ n i, ins.args.val = [.Unsigned n, .Unsigned i] := by
+  subst hm
+  obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
+  have hops := ops ins mem
+  obtain ⟨oi, hoi, len, kinds⟩ := check_instr_operands_facts hops
+  have kinds' : Loader.Kinds d ins oi.spec := by
+    intro j hj
+    obtain ⟨ha, k⟩ := kinds j hj
+    exact ⟨by simpa using ha, by simpa using k⟩
+  cases Loader.entry_of hoi (X := 78#u32) (by rw [op]; rfl) opInfo_78
+  obtain ⟨a0, a1, h⟩ := Loader.len2 (by simpa using len)
+  obtain ⟨n, rfl⟩ := kind_unsigned (Loader.kindAt spec_UI kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+  obtain ⟨i, rfl⟩ := kind_import (Loader.kindAt spec_UI kinds' 1 (by simp) _ rfl a1 (by simp [h]))
+  exact ⟨n, i, h⟩
+
 /-- Every F0 instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
@@ -863,7 +882,7 @@ theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripRef
   obtain ⟨hlink, hm, hlit, _⟩ := Loader.context_eq hctx
   have op := f0.opcode
   simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at op
-  rcases op with op | op | op | op | op | op | op
+  rcases op with op | op | op | op | op | op | op | op
   · -- label
     cases Loader.entry_of hoi (X := 1#u32) (by rw [op]; rfl) opInfo_1
     obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
@@ -925,6 +944,14 @@ theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripRef
     cases Loader.entry_of hoi (X := 153#u32) (by rw [op]; rfl) opInfo_153
     obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
     exact lower_line_isSome ctx pc ins a0 op h
+  · -- test_heap
+    cases Loader.entry_of hoi (X := 16#u32) (by rw [op]; rfl) opInfo_16
+    obtain ⟨a0, a1, h⟩ := Loader.len2 (by simpa using len)
+    obtain ⟨live, rfl⟩ := kind_unsigned (Loader.kindAt spec_MU kinds' 1 (by simp) _ rfl a1 (by simp [h]))
+    obtain ⟨_, hshape⟩ := check_instr_operands_parts hops
+    obtain ⟨_, _, _, pheap, _⟩ := check_loader_shape_parts hshape
+    exact lower_test_heap_isSome ctx pc ins a0 live op h
+      ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
 
 end Lower
 

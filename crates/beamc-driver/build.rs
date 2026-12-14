@@ -16,6 +16,32 @@ fn main() {
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
 
     println!("cargo:rustc-env=BEAMC_VERSION={version}");
+
+    // What a certified build (`--certified`) links with, baked in by the build that also built
+    // the runtime (the release pipeline): the SHA-256 of that linux-x86_64 `libbeamrt.a`, and the
+    // absolute paths and SHA-256 of clang and ld.lld. Without them this beamc makes no certified
+    // executable.
+    for key in [
+        "BEAMC_CERTIFIED_RUNTIME_SHA256",
+        "BEAMC_CERTIFIED_CLANG",
+        "BEAMC_CERTIFIED_CLANG_SHA256",
+        "BEAMC_CERTIFIED_LLD",
+        "BEAMC_CERTIFIED_LLD_SHA256",
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+        let value = std::env::var(key).unwrap_or_default().trim().to_string();
+        if key.ends_with("_SHA256") {
+            let value = value.to_ascii_lowercase();
+            assert!(
+                value.is_empty() || (value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())),
+                "{key} must be 64 hex digits"
+            );
+            println!("cargo:rustc-env=BEAMC_BAKED_{}={value}", &key["BEAMC_CERTIFIED_".len()..]);
+        } else {
+            assert!(value.is_empty() || Path::new(&value).is_absolute(), "{key} must be an absolute path");
+            println!("cargo:rustc-env=BEAMC_BAKED_{}={value}", &key["BEAMC_CERTIFIED_".len()..]);
+        }
+    }
 }
 
 fn git_exact_tag() -> Option<String> {

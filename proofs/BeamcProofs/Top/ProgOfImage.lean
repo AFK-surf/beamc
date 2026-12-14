@@ -50,6 +50,17 @@ def directBifKey (obj : Image) (key : Nat) : Option (Nat × Nat × Nat) :=
 
 -- `noSafepoint` and `SafepointCallAt` are `MachEv`'s (`Sim/MachEvFrameChain.lean`).
 
+/-- The saved-CSR mask a stack-map row names, as the collector reads it (beamrt
+`scan_stack_roots`, `gc.rs:2134-2144`): the bitwise OR of its `SavedCsrMask` roots' values in
+`[0, 255]` (`savedCsrs` then reads its low `csrs.length` bits, beamrt's `& ((1 << CSR_COUNT) - 1)`). -/
+def rowCsrMask (e : beamc_core.abi.StackMapEntry) : Nat :=
+  e.roots.val.foldl (fun acc r =>
+    match r.loc_kind with
+    | .SavedCsrMask =>
+      if 0 ≤ r.reg_or_slot.val ∧ r.reg_or_slot.val ≤ 255 then acc ||| r.reg_or_slot.val.toNat
+      else acc
+    | _ => acc) 0
+
 
 /-- **The programs `obj` describes** on architecture `arch`, with the runtime table `tbl`. -/
 structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (bootRet : BitVec 64)
@@ -66,6 +77,14 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   the collector steps over to reach the caller's frame, `R-GC-1`; P-B2's frame conjunct). -/
   frameSize : ∀ g k e, SafepointCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
     e.frame_size.val = prog.frameSize g
+  /-- The callee-saved registers a function's frame saves are those its stack-map row at a return
+  point names (`rowCsrMask`, R-GC-CSR: the collector redirects a caller's CSR roots to the save
+  slots of the frames whose rows name them, `frameLoc` / `machRoots`), and the save area lies in the
+  frame (beamrt's `csr_save_slot_offset` does not underflow). -/
+  csrMask : ∀ g k e, SafepointCallAt prog g k → obj.stackMap (prog.retAddr g (k + 1)).toNat = some e →
+    savedCsrs arch.csrs (rowCsrMask e) = prog.saved arch g ∧
+      (prog.saved arch g ≠ [] →
+        8 * ((prog.saved arch g).length + (if arch.lr.isSome then 1 else 0)) ≤ prog.frameSize g)
   /-- A return point the collector may walk has a stack-map row in the object: every call with a
   safepoint but `BifCmp` (a frame below a collection, a collecting runtime call: `CallSiteOk`
   asks for both; the runtime fail-stops at a collection without one). V1b: such safepoints are

@@ -77,7 +77,7 @@ theorem frameFits_of_strict
     fun i f k fr hf hop => ?_⟩
   obtain ⟨hi, hfe⟩ := List.getElem?_eq_some_iff.mp hf
   subst hfe
-  obtain ⟨x, hmf, -, -, -, -, -, -, ⟨q, kc, hfd⟩, -, -, hcheck⟩ := checked_fx h hi
+  obtain ⟨x, hmf, -, -, -, -, -, -, ⟨q, kc, hfd, -⟩, -, -, hcheck⟩ := checked_fx h hi
   have hop' : (absFx x (archOfTarget target)).ops[k]? = some (.FrameEnter fr) ∨
       (absFx x (archOfTarget target)).ops[k]? = some (.FrameExit fr) := by
     rw [absFx_ops, hmf]; exact hop

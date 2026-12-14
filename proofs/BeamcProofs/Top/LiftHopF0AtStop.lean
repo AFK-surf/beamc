@@ -39,8 +39,8 @@ theorem LiftCfgSim.EmissionSteps.le_stop {input : LiftInput} {block : Usize}
     have zero : skip.val = 0 := (LiftSkipFields.skip_closes dispatch).resolve_right open'
     have endsEq : before.1.bend = start.1.bend := by
       have bounds := LiftBoundsFields.emission_bounds prior
-      change (before.1.bstart, before.1.bend, before.1.label_block) =
-        (start.1.bstart, start.1.bend, start.1.label_block) at bounds
+      change (before.1.bstart, before.1.bend, before.1.label_block, before.1.lit_base) =
+        (start.1.bstart, start.1.bend, start.1.label_block, start.1.lit_base) at bounds
       exact congrArg (fun x => x.2.1) bounds
     have stopBefore : before.1.bend.val[block.val]? = some stop := by rw [endsEq]; exact stopAt
     have below := ih (body_open body)
@@ -74,8 +74,8 @@ theorem FramePlacement.le_stop {core : ssa.SsaProgram} [ProgOf core] {s t : Fram
   have labelBelow : label.val < stop.val := ordered _ _ _ labelHere stopAt
   have endsEq : start.1.bend = site.state.bend := by
     have bounds := LiftBoundsFields.emission_bounds walked
-    change (site.state.bstart, site.state.bend, site.state.label_block) =
-      (start.1.bstart, start.1.bend, start.1.label_block) at bounds
+    change (site.state.bstart, site.state.bend, site.state.label_block, site.state.lit_base) =
+      (start.1.bstart, start.1.bend, start.1.label_block, start.1.lit_base) at bounds
     exact (congrArg (fun x => x.2.1) bounds).symm
   exact LiftCfgSim.EmissionSteps.le_stop walked (by rw [endsEq]; exact stopAt)
     (by rw [startIndex]; omega) open'
@@ -122,9 +122,9 @@ open Aeneas Aeneas.Std
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 
-/-- **Named input `FALLTHROUGH-SITE-F0` (P2, batch 0; a switch prerequisite).** Not consumed by the
-narrow closure, which keeps `F0NoFallthrough` from `check_narrow`: this file is for the PR that drops
-`falls_through` from `check_narrow`, which must close this input (and its sub-rows) in the same PR. A placement on
+/-- **`FALLTHROUGH-SITE-F0` (P2, batch 0).** Proved by `LiftEdgeLabelLanding.fallthroughSiteF0`
+(Front C); the narrow closure consumes it through `jumpPlacedF0_of` since `check_narrow` no longer
+refuses a fallthrough into a label. A placement on
 the block end (the label that starts the next block, `at_stop_label`), the source fetching
 `jump (pc + 1)`, is a continuing site: the target stands on the fall-through `Jump` the emitter
 closes the block with (`FramePlacement.stop_edge` / `stop_fetch`) and lands on the next block's label
@@ -143,24 +143,10 @@ def FallthroughSiteF0 : Prop :=
     LiftMixed.StatesAgree core lifted s t →
     ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
 
-/-- `JumpPlacedF0` without `F0NoFallthrough`. -/
-def JumpPlacedF0NF : Prop :=
-  ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
-    (real : RealLift core)
-    (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
-    (ins : beamc_core.beam.BeamInstr),
-    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
-    (site : LiftMixed.FramePlacement core s.frame t.frame) →
-    site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
-    ins.opcode.val ∈ [1, 3, 153] →
-    folded.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
-    LiftMixed.StatesAgree core lifted s t →
-    ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
-
 /-- **`JUMP-PLACED-F0` without `F0NoFallthrough`.** `int_code_end` and `line` are not labels, so they
 stand inside their block (`before_stop_of_not_label`); a `label` inside its block is
 `LocalStepSite.label`, on the block end it is the fall-through site. -/
-theorem jumpPlacedF0NF_of (line : LinePlacedF0) (fall : FallthroughSiteF0) : JumpPlacedF0NF := by
+theorem jumpPlacedF0_of (line : LinePlacedF0) (fall : FallthroughSiteF0) : JumpPlacedF0 := by
   intro World runtime core _ real lifted folded s t ins setting allowed codeFits site code op fetched agree
   obtain ⟨stop, stopAt⟩ := site.stop_exists
   have member := placement_module_mem setting site

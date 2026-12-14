@@ -233,7 +233,7 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     folded_fetch_piece setting fetched
   have f0 := allowed m inModules ins member
   rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
   all_goals
     subst hl
     rw [List.mem_singleton] at inside
@@ -247,6 +247,7 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
   · exact .inr (.inr (.inl ⟨_, rfl⟩))
   · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   · exact .inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))
+  · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
 
 /-! ### No F0 shape suspends -/
 
@@ -396,7 +397,7 @@ theorem lowerSource_width_f0 {ctx : Frontend.Context} {pc : Nat} {ins : beamc_co
     split <;> omega
   rw [w]
   rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
   all_goals
     subst hl
     rfl

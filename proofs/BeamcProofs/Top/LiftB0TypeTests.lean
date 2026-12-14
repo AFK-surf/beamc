@@ -241,7 +241,7 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
   obtain ⟨_, _, regsAfter, paramsAfter, labelsAfter, numbersAfter, hstackAfter, _⟩ :=
     LiftB0Test.branch_on_fields branchRun
   have grown := LiftEmissionGrowth.lift_instr_grows dispatch
-  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2)
+  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2.1)
     (LiftBoundsFields.lift_instr_bounds dispatch)
   simp only [LiftBoundsFields.effectTable] at bounds
   have labels : testedS.label_block = site.state.label_block := labelsAfter.symm.trans bounds
@@ -630,7 +630,7 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   obtain ⟨_, _, regsAfter, paramsAfter, labelsAfter, numbersAfter, hstackAfter, _⟩ :=
     LiftB0Test.branch_on_fields branchRun
   have grownAll := LiftEmissionGrowth.lift_instr_grows dispatch
-  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2)
+  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2.1)
     (LiftBoundsFields.lift_instr_bounds dispatch)
   simp only [LiftBoundsFields.effectTable] at bounds
   have labels : testedS.label_block = site.state.label_block := labelsAfter.symm.trans bounds

@@ -18,7 +18,7 @@ use crate::term::{Eterm, FunEntry};
 use crate::{atom, gc, record};
 use beamc_core::abi_names::tables::{
     BootArgEntry, BundleDesc, EmbeddedAppEntry, EmbeddedFileEntry, StaticNifEntry, BUNDLE_VERSION,
-    PROGRAM_DESC_FLAG_BUNDLE,
+    PROGRAM_DESC_FLAG_BUNDLE, PROGRAM_DESC_FLAG_CERTIFIED,
 };
 use beamc_core::abi;
 use beamc_core::abi_names::tables::{
@@ -124,6 +124,12 @@ pub unsafe fn link_bif_families(d: *const ProgramDesc) -> Result<ProgramDesc, Re
     let table = *trailing as usize as *const u64;
     let count = *table as usize;
     let addresses = core::slice::from_raw_parts(table.add(1), count);
+    // Before the families are linked and the BIF index is (re)built: the index of a
+    // certified image is built gated (R-RT-BIF-GATE).
+    if desc.magic & PROGRAM_DESC_FLAG_CERTIFIED != 0 {
+        desc.magic &= !PROGRAM_DESC_FLAG_CERTIFIED;
+        crate::certified::enable();
+    }
     crate::bif::link_bif_families_iter(
         addresses.iter().map(|&address| &*(address as usize as *const crate::bif::BifFamily)),
     );
@@ -183,7 +189,10 @@ unsafe fn install_bundle(bundle: &'static BundleDesc) -> Result<(), RegisterErro
 const _: () = {
     use beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_MASK;
     use beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES;
-    assert!(PROGRAM_DESC_FLAG_MASK == PROGRAM_DESC_FLAG_BIF_FAMILIES | PROGRAM_DESC_FLAG_BUNDLE);
+    assert!(
+        PROGRAM_DESC_FLAG_MASK
+            == PROGRAM_DESC_FLAG_BIF_FAMILIES | PROGRAM_DESC_FLAG_BUNDLE | PROGRAM_DESC_FLAG_CERTIFIED
+    );
 };
 
 // The driver emits this descriptor as fourteen consecutive 64-bit words, followed by the

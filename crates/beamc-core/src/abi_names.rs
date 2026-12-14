@@ -54,9 +54,31 @@ pub const PROGRAM_DESC_SYMBOL: &str = "beamc_program_desc";
 /// Little-endian magic for the v1 program descriptor (`beamc\0\0\x01`).
 pub const PROGRAM_DESC_MAGIC: u64 = u64::from_le_bytes(*b"beamc\0\0\x01");
 
+/// The `on_load/0` calls of OTP 29.1.2's `erl_init:start/2` (`erts/preloaded/src/erl_init.erl`,
+/// lines 37-48 at tag `OTP-29.1.2`; compare when moving to another OTP release), in its order.
+/// The first [`ERL_INIT_UNCONDITIONAL`] are unconditional; the network pair runs only when
+/// `prim_socket` is loaded. The driver requires `erl_init` and the unconditional ones among
+/// the inputs of an OTP boot; beamrt calls the linked ones for a program that does not boot
+/// OTP.
+pub const ERL_INIT_ON_LOADS: [&str; 6] =
+    ["zlib", "erl_tracer", "prim_buffer", "prim_file", "prim_socket", "prim_net"];
+/// How many of [`ERL_INIT_ON_LOADS`] `erl_init:start/2` calls whatever is loaded.
+pub const ERL_INIT_UNCONDITIONAL: usize = 4;
+
 /// Version bit for the family table after `entry_arity` (see [`bif_family`]).
 /// Older descriptors omit the debug and control families.
 pub const PROGRAM_DESC_FLAG_BIF_FAMILIES: u64 = 1 << 50;
+
+/// The calls `resolve_call` sends to the program's own export before the BIF index while the
+/// OTP boot's `on_load` gate is enabled: `init` and `code` define them in Erlang, and the boot
+/// must run that definition, not a runtime builtin of the same name. One list for the runtime's
+/// check and the proofs' model of it (P1, override names).
+pub const BOOT_EXPORT_FIRST: &[(&str, &str, u8)] = &[
+    ("init", "get_argument", 1),
+    ("init", "get_arguments", 0),
+    ("init", "get_plain_arguments", 0),
+    ("code", "get_mode", 0),
+];
 
 pub mod bif_family;
 pub mod tables;

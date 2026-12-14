@@ -1,0 +1,50 @@
+# cargo-nextest runs each test in its own process and runs the test binaries side by side
+# (`cargo test` runs the binaries one after another). Two things a test could rely on under
+# `cargo test` therefore need saying here:
+#   - a process-wide lock (`HEAVY` in beamrt's runtime_tests) no longer keeps tests apart, and
+#     a timing test now shares the machine with other binaries: the timing tests below run
+#     alone (no other test at all while they run);
+#   - a `OnceLock` no longer guards a fixed path under `CARGO_TARGET_TMPDIR` (each process
+#     writes it again): those binaries run their tests one at a time.
+# No retries: a test that fails fails the run.
+
+[profile.default]
+retries = 0
+
+[test-groups]
+backend-tests-tmpdir = { max-threads = 1 }
+corpus-tests-tmpdir = { max-threads = 1 }
+perf-tests-tmpdir = { max-threads = 1 }
+t5-nif-tmpdir = { max-threads = 1 }
+
+# Latency, CPU-time, wall-clock and lock-free timing tests: nothing else runs while one of
+# them runs.
+[[profile.default.overrides]]
+filter = '''
+(binary_id(beamrt::runtime_tests) & test(/^(context_switch_cost|dirty_nif_message_survives_sender_exit_and_gc|dirty_nif_migrates_process_and_keeps_normal_schedulers_responsive|dirty_nif_through_erlang_apply_resumes_correctly|dirty_scheduler_does_not_block_normal_schedulers|eep76_priority_message_bypasses_flood|fanout_rounds_lose_no_wakeups_and_do_not_herd_spinners|gc_heap_options_consistent_across_process_flag_and_process_info|gc_stress_concurrent_processes|ordered_is_process_alive_observes_prior_exit_kill_across_schedulers|port_cat_packet4_roundtrip|port_write_to_closed_pipe_is_epipe_not_sigpipe|receive_after_timeout|resources_and_magic_refs_survive_ets_persistent_term_gc_and_owner_exit|ring_50k_processes|scheduler_hop_latency_and_idle_cpu|soft_realtime_preemption_latency|t12b_gc_statistics_are_striped_but_exact)$/))
+| (binary_id(beamrt::nif_ets_dist_tests) & test(=persistent_term_lock_free_reads_under_concurrent_puts))
+| binary_id(beamrt::carrier_churn)
+| (binary_id(beamrt) & test(/(^|::)(dirty_queue_spins_after_sub_2ms_job_and_parks_after_long_job|dirty_parked_short_gap_adapts_next_budget|dirty_yield_phase_hit_decays_budget_without_ratchet|dirty_lockfree_handoff_stress_multi_producer_multi_worker|poll_blocking_invokes_on_wake_before_callback_and_breaks_on_signal_wake|integrated_poll_nonblocking_fires_due_timer_even_without_wake_token|concurrent_full_duplex_read_write_and_send_close_stress|spin_preemption_cooldown_suppresses_spin_until_expiry|runtime_oversubscription_backoff_triggers_on_repeated_or_severe_slow_wakes|scheduler_yield_phase_contention_threshold_and_hit_exit|spin_for_work_preserves_deadline_across_steal_race_retries|mixed_cpu_bound_and_io_wakeup_keeps_bounded_p99_latency)$/))
+| (binary_id(beamc-driver::e2e_beamrt_tests) & test(=e2e_hibernate_with_otp_preloaded_erlang))
+| (binary_id(beamc-driver::net_tls_e2e_tests) & test(=otp29_start_clean_sigterm_graceful_shutdown))
+| (binary_id(beamrt::failstop_tests) & test(=the_out_of_memory_exit_does_not_wait_for_a_full_stderr))
+'''
+threads-required = "num-test-threads"
+
+# Fixed work directories under CARGO_TARGET_TMPDIR (work_dir, tmp_dir): one test at a time
+# per binary.
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::backend_tests)'
+test-group = 'backend-tests-tmpdir'
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::corpus_tests)'
+test-group = 'corpus-tests-tmpdir'
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamc-driver::perf_tests)'
+test-group = 'perf-tests-tmpdir'
+
+[[profile.default.overrides]]
+filter = 'binary_id(beamrt::nif_ets_dist_tests)'
+test-group = 't5-nif-tmpdir'

@@ -296,6 +296,25 @@ theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
   · intro i range
     have : i < 0 := by cases tag <;> exact range
     omega
+  · intro i range id binding
+    have inside : i < 3 := by cases tag <;> exact range
+    interval_cases i
+    · cases tag
+      all_goals
+        first
+        | cases hit <;> with_unfolding_all rfl
+        | cases binding
+    · cases tag <;> cases binding
+    · cases tag <;> cases binding
+  · intro i range
+    have : i < 0 := by cases tag <;> exact range
+    omega
+  · intro i range id binding
+    have : i < 0 := by cases tag <;> exact range
+    omega
+  · intro i range id binding
+    have : i < 0 := by cases tag <;> exact range
+    omega
 
 open scoped LiftOptimizedEcho.Fixture.Evaluation in
 /-- The select's production edge lands on its destination label. The

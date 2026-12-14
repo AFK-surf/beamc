@@ -22011,6 +22011,75 @@ def encode.verify.objtab.written_magic_ok
             else ok false
   else ok false
 
+/-- [beamc_core::encode::verify::objtab::same_bytes]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.same_bytes
+  (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
+  core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU8 a b
+
+/-- [beamc_core::encode::verify::objtab::verify_prims]:
+    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
+def encode.verify.objtab.verify_prims
+  (out : encode.CompiledProgram) (obj : Slice Std.U8) :
+  Result (core.result.Result Unit BeamcCore.Opt.CompileError)
+  := do
+  let o ← encode.verify.lits.table_range out beamc_core.abi.SYM_PRIM_TABLE
+  match o with
+  | none =>
+    let ce ←
+      encode.verify.objtab.verr (toStr "validated primitive table not found")
+    ok (core.result.Result.Err ce)
+  | some r =>
+    let (wa, wb) := r
+    let want ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice Std.U8)
+        out.rodata { start := wa, «end» := wb }
+    let f ← encode.verify.objfile.locate obj beamc_core.abi.SYM_PRIM_TABLE
+    match f with
+    | encode.verify.objfile.Find.Absent =>
+      let ce ←
+        encode.verify.objtab.verr (toStr "object: primitive table not found")
+      ok (core.result.Result.Err ce)
+    | encode.verify.objfile.Find.Found l =>
+      let t ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice
+          Std.U8) l.section { start := l.offset }
+      let i := Slice.len want
+      if i >= 8#usize
+      then
+        let i1 := Slice.len t
+        let i2 := Slice.len want
+        if i1 >= i2
+        then
+          let i3 := Slice.len want
+          let s ←
+            core.slice.index.Slice.index
+              (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8) t
+              { «end» := i3 }
+          let b ← encode.verify.objtab.same_bytes s want
+          if b
+          then ok (core.result.Result.Ok ())
+          else
+            let ce ←
+              encode.verify.objtab.verr (toStr
+                "object: primitive table differs from the validated one")
+            ok (core.result.Result.Err ce)
+        else
+          let ce ←
+            encode.verify.objtab.verr (toStr
+              "object: primitive table differs from the validated one")
+          ok (core.result.Result.Err ce)
+      else
+        let ce ←
+          encode.verify.objtab.verr (toStr
+            "object: primitive table differs from the validated one")
+        ok (core.result.Result.Err ce)
+    | encode.verify.objfile.Find.Malformed =>
+      let ce ←
+        encode.verify.objtab.verr (toStr
+          "object: primitive table symbol malformed or not unique")
+      ok (core.result.Result.Err ce)
+
 /-- [beamc_core::encode::verify::objtab::same_owners]:
     Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
 def encode.verify.objtab.same_owners
@@ -22019,12 +22088,6 @@ def encode.verify.objtab.same_owners
   := do
   core.slice.cmp.PartialEqSlice.eq (Pair.Insts.CoreCmpPartialEqPair
     core.cmp.PartialEqU32 core.cmp.PartialEqU32) a b
-
-/-- [beamc_core::encode::verify::objtab::same_bytes]:
-    Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
-def encode.verify.objtab.same_bytes
-  (a : Slice Std.U8) (b : Slice Std.U8) : Result Bool := do
-  core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU8 a b
 
 /-- [beamc_core::encode::verify::objtab::pcln_range]:
     Source: 'crates/beamc-core/src/encode/verify/objtab.rs' -/
@@ -23399,7 +23462,12 @@ def encode.verify.objtab.verify_object_tables
                   let s1 := alloc.vec.Vec.deref out.stack_maps
                   let b1 ← encode.verify.objtab.same_stack_maps s s1
                   if b1
-                  then encode.verify.objtab.verify_pcln out obj m
+                  then
+                    let r ← encode.verify.objtab.verify_pcln out obj m
+                    match r with
+                    | core.result.Result.Ok _ =>
+                      encode.verify.objtab.verify_prims out obj
+                    | core.result.Result.Err _ => ok r
                   else
                     let ce ←
                       encode.verify.objtab.verr (toStr
@@ -23507,7 +23575,12 @@ def encode.verify.objtab.verify_object_tables
                       let s3 := alloc.vec.Vec.deref out.stack_maps
                       let b1 ← encode.verify.objtab.same_stack_maps s2 s3
                       if b1
-                      then encode.verify.objtab.verify_pcln out obj m
+                      then
+                        let r ← encode.verify.objtab.verify_pcln out obj m
+                        match r with
+                        | core.result.Result.Ok _ =>
+                          encode.verify.objtab.verify_prims out obj
+                        | core.result.Result.Err _ => ok r
                       else
                         let ce ←
                           encode.verify.objtab.verr (toStr

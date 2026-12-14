@@ -2,8 +2,21 @@
 """Put the headline measurement together (`run.sh`).
 
 usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provenance.json> <mutants.json>
-                  <summary.txt> <functions-alone.tsv> <programs.json>
+                  <summary.txt> <functions-alone.tsv> <programs.json> <b2.tsv> <b3.json>
   writes headline.json on stdout and the one-line summary (<= 140 characters) to <summary.txt>.
+
+The summary leads with the theorem and reading (b) (proofs/README, readings):
+  `thm proved|pending|unproved|unchecked · b1 yes|no · b2 N/M · b3 <n>@<MFA>`
+- b1: does the certified build (`compile_program_certified`) make a binary of hello88
+  (hello88.txt, `b2-census`'s `#b1`);
+- b2: the functions of hello88 (module_info excluded) the certified build refuses neither for
+  themselves nor for their module (`b2-census`'s `#count b2`); the whole-program and module-level
+  refusals are listed beside it (`reading_b`), never zeroing the others;
+- b3: where hello88's run halts at the certified build's gate, simulated on the production build
+  (b3.json: functions entered before it @ the MFA refused; measured off the train with gdb, its
+  `beamc_sha` shown when it is not this commit's), `n/a` without the file.
+The per-module count follows in the side column, marked as the single-module world (each module
+alone as one program, calls to other modules external): `1-module world M/T (k fn)`.
 
 Two numbers, named for what they are:
 - headline: modules of OTP the certified build really compiles, each alone as one program, and
@@ -40,7 +53,9 @@ build), per-module is what the driver compiles; build_side stays in the JSON bes
 """
 import collections, json, sys
 
-raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p, alone_p, prog_p = sys.argv[1:10]
+import os
+
+raw_p, fns_p, truth_p, proved_p, prov_p, mut_p, summary_p, alone_p, prog_p, b2_p, b3_p = sys.argv[1:12]
 raw = json.load(open(raw_p))
 truth = json.load(open(truth_p))
 proved = json.load(open(proved_p))
@@ -189,7 +204,7 @@ for line in open(alone_p):
 if set(sel_ok) != set(modules_all):
     sys.exit(f"combine: functions-alone.tsv covers {len(sel_ok)} modules, the census {len(modules_all)}")
 build_side = sorted(u["unit"][len("mod:"):] for u in truth["modules"]["units"]
-                    if u["compiled_without_selection_check"] and sel_ok[u["unit"][len("mod:"):]])
+                    if u["compiled"] and sel_ok[u["unit"][len("mod:"):]])
 
 whole = truth["otp"]
 pm = truth["modules"]
@@ -218,7 +233,61 @@ otp_whole = {
                   "compiled or rejected, and the functions (module_info/0,1 excluded) it compiles. "
                   "A column beside the headline, never counted in it",
 }
+# Reading (b) (b2-census over hello88; b3.json).
+b2_counts, b2_modules, b2_unmodeled, b2_b1, b2_finish, b2_check = {}, {}, [], None, None, None
+for line in open(b2_p):
+    if not line.startswith("#"):
+        continue
+    c = line.rstrip("\n").split("\t")
+    if c[0] == "#count":
+        b2_counts[c[1]] = int(c[2])
+    elif c[0] == "#module":
+        b2_modules[c[1]] = c[2].split(";")
+    elif c[0] == "#unmodeled":
+        b2_unmodeled.append({"thunk": c[1], "functions": int(c[2])})
+    elif c[0] == "#b1":
+        b2_b1 = c[1]
+    elif c[0] == "#finish_certified":
+        b2_finish = c[1]
+    elif c[0] == "#check":
+        b2_check = c[1]
+for k in ("functions", "b2", "fn_only"):
+    if k not in b2_counts:
+        sys.exit(f"combine: b2.tsv has no #count {k}")
+if b2_b1 is None:
+    sys.exit("combine: b2.tsv has no #b1")
+b3 = json.load(open(b3_p)) if os.path.exists(b3_p) else None
+reading_b = {
+    "program": "hello88 (scripts/headline/hello88.txt), x86-64, the certified build (b2-census)",
+    "b1": {"binary": b2_b1 == "binary", "verdict": b2_b1, "finish_certified": b2_finish,
+           "definition": "compile_program_certified on hello88 as one program makes a binary (then: its run "
+                         "against erl, not measured yet)"},
+    "b2": {"functions": b2_counts["b2"], "of": b2_counts["functions"], "fn_only": b2_counts["fn_only"],
+           "stages": {k[len("stage:"):]: v for k, v in b2_counts.items() if k.startswith("stage:")},
+           "csr_sp": b2_counts.get("csr_sp"), "narrow_report_check": b2_check,
+           "definition": "functions (module_info excluded) with no refusal of their own (check_narrow's "
+                         "function checks, certified lower_rt, linear_check_certified, the function's own "
+                         "unmodelled runtime relocations) and none of their module (check_fragment, on_load, "
+                         "check_narrow's module checks); fn_only: no refusal of their own"},
+    "whole_program_refusals": {
+        "modules": b2_modules,
+        "unmodeled_runtime_thunks": b2_unmodeled,
+        "definition": "module-level refusals (module -> reasons) and the unmodelled runtime callees by the "
+                      "number of functions relocating against each (CERT-RT-RELOCS refuses the whole program "
+                      "on any one): listed, never zeroing other functions",
+    },
+    "b3": b3,
+}
+sha = prov.get("beamc_sha", "")
+if b3 is None:
+    b3_s = "b3 n/a"
+else:
+    b3_s = "b3 {}@{}".format(b3["functions_before"], b3["halted_at"])
+    if not sha.startswith(b3["beamc_sha"]):
+        b3_s += " ({})".format(b3["beamc_sha"][:8])
+
 out = {
+    "reading_b": reading_b,
     "headline": headline,
     "otp_whole": otp_whole,
     "truth": truth,
@@ -241,8 +310,7 @@ out = {
         "build_side": {
             "modules": len(build_side),
             "functions": sum(fn_count[m] for m in build_side),
-            "definition": "modules the certified path compiles alone with the selection validator's "
-                          "refusal lifted (compiled_without_selection_check) and whose every function "
+            "definition": "modules the certified path compiles alone (compiled) and whose every function "
                           "(module_info/0,1 included) linear_check accepts in the census (functions: "
                           "module_info/0,1 excluded). The selection verdicts come from the census of "
                           "the module alone (functions-alone.tsv), the program the single-module build "
@@ -288,16 +356,11 @@ def si(n):
     return f"{n / 1e6:.1f}M" if n >= 10**6 else f"{n / 1e3:.1f}k" if n >= 10**3 else str(n)
 
 
-t = truth["apps"]
-# Proved: the headline is the per-module count, said once. Unproved: headline 0 and the
-# per-module column (no lift: the census does not check the lift fragment).
-lead = ("headline {}/{} ({} fn) · thm proved".format(headline["modules"], headline["of"], headline["functions"])
-        if counted else "headline 0 · thm {} · per-module {}/{} ({} fn, no lift)".format(
-            "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked", pm["compiled"], pm["total"], pm["functions_compiled"]))
-# The whole-OTP build is all or nothing: rejected compiles 0 functions, so only ok carries a count.
-summary = "{} · apps {}/{} · otp whole {} · prog {}/{} · mut esc {}/{}, {}/{}".format(
-    lead, t["compiled"], t["total"],
-    "ok/{} fn".format(otp_whole["functions"]) if whole["compiled"] else "rejected",
+# The theorem and reading (b) lead; the per-module count (the single-module world) follows.
+thm = "proved" if counted else "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked"
+summary = "thm {} · b1 {} · b2 {}/{} · {} | 1-module world {}/{} ({} fn) · prog {}/{} · mut esc {}/{}, {}/{}".format(
+    thm, "yes" if reading_b["b1"]["binary"] else "no", b2_counts["b2"], b2_counts["functions"], b3_s,
+    pm["compiled"], pm["total"], pm["functions_compiled"],
     programs["passed"], programs["total"],
     mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
     mut["lower_rt"]["escapes"], si(mut["lower_rt"]["result"]["mutants"]))

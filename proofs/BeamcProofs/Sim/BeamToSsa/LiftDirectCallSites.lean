@@ -763,7 +763,7 @@ theorem call_resume {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed
     instructionPrefix := kept
     offsetEq := ?_
     targetPc := ?_
-    registers := ⟨?_, ?_⟩
+    registers := ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     registerWidth := ?_
     handlers := ?_ }⟩
   · rw [step]
@@ -782,6 +782,26 @@ theorem call_resume {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed
     simp only [RegFile.write, ite_eq_right (show 0 ≠ 1024 + i by omega), ite_eq_right (Ne.symm (fresh _ id bound))]
     rw [regsKept id (site.lifted.emitsIn_names site.emission _ id bound)]
     exact site.registers.2 i inside id bound
+  · intro i inside id bound
+    rw [layout] at inside
+    obtain ⟨rfl, rfl⟩ := xRegs i inside id bound
+    simp [RegFile.write]
+  · intro i inside id bound
+    rw [layout] at inside bound
+    rw [yRegs _ (by have := xBank; omega) (by omega)] at bound
+    simp only [RegFile.write, ite_eq_right (show 0 ≠ 1024 + i by omega)]
+    exact site.registers.y_defined i inside id bound
+  · intro i inside id bound
+    rw [layout] at inside bound
+    rw [yRegs _ (by have := xBank; omega) (by omega)] at bound
+    simp only [RegFile.write, ite_eq_right (show 0 ≠ 2049 + i by omega), ite_eq_right (Ne.symm (fresh _ id bound))]
+    rw [regsKept id (site.lifted.emitsIn_names site.emission _ id bound)]
+    exact site.registers.f_agree i inside id bound
+  · intro i inside id bound
+    rw [layout] at inside bound
+    rw [yRegs _ (by have := xBank; omega) (by omega)] at bound
+    simp only [RegFile.write, ite_eq_right (show 0 ≠ 2049 + i by omega)]
+    exact site.registers.f_defined i inside id bound
   · unfold LiftFrame.RegistersSized
     rw [layout, width]
     exact site.registerWidth

@@ -53,13 +53,15 @@ def GcChain (arch : Arch) (prog : Prog) (rows : Nat → Option (Nat × List FLoc
     (∃ l', prog.stackRoots ms.func (pc + 1) = some l' ∧ l'.Perm l) ∧
     GcWalk arch prog rows ms.m.mem ((ms.m.regs arch.spReg).toNat + fs) ms.frames
 
-/-- **The callers' root slots lie in the live stack** `[SP, stackTop)` (G4-try, 12-13): the
-collector relocates them (`machRoots`' frame part), so none may alias the word the `call` pushes at
-`SP - raPush`; a slot past `stackTop` could wrap onto it and leave `Relocated` without successor. -/
+/-- **The callers' roots in memory lie in the live stack** `[SP, stackTop)` (G4-try, 12-13): the
+collector relocates them (`machRoots`' frame part, `frameLoc`: a caller's StackMap slot, or the
+save slot of a younger frame holding a caller's CSR root), so none may alias the word the `call`
+pushes at `SP - raPush`; a slot past `stackTop` could wrap onto it and leave `Relocated` without
+successor. -/
 def RootsInStack (arch : Arch) (prog : Prog) (s : State W) : Prop :=
-  ∀ fr ∈ s.frames, ∀ off, FLoc.slot off ∈ (prog.stackRoots fr.func fr.retOp).getD [] →
-    (s.m.regs arch.spReg).toNat ≤ fr.sp.toNat + arch.raPush + off ∧
-      fr.sp.toNat + arch.raPush + off + 8 ≤ s.stackTop.toNat
+  ∀ p ∈ s.frames.zipIdx, ∀ x ∈ (prog.stackRoots p.1.func p.1.retOp).getD [], ∀ a,
+    frameLoc arch prog s p.2 (p.1.sp + BitVec.ofNat 64 arch.raPush) x = .slot a →
+    (s.m.regs arch.spReg).toNat ≤ a.toNat ∧ a.toNat + 8 ≤ s.stackTop.toNat
 
 /-- **The current frame's root slots at the call op `pc` lie below `stackTop`** (G4-try P1b, 12-13):
 `SP + off` for each slot root of the call's return point (`machRoots`' first part); past
@@ -73,7 +75,7 @@ def CurRootsInStack (arch : Arch) (prog : Prog) (pc : Nat) (s : State W) : Prop 
 /-- No frames, no caller root slots. -/
 theorem RootsInStack.of_nil {arch : Arch} {prog : Prog} {s : State W} (h : s.frames = []) :
     RootsInStack arch prog s := by
-  intro fr hfr; rw [h] at hfr; cases hfr
+  intro p hp; simp [h] at hp
 
 /-- **At a collecting runtime call, the frames are the collector's walk**, looking past `Label`s
 (`nextNonLabel`, the first hop's block `Label* op`, as `StoreKept`), on a running state, and the callers' root slots

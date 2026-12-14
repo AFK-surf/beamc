@@ -285,8 +285,17 @@ theorem apply_stack_rows {Q : U32 × Bool → Prop} {st st' : Rows} {e : BeamcCo
     simp only at run
     split at run
     · obtain ⟨⟨st2, k⟩, loopRun, run⟩ := (bind_eq_ok _ _ _).mp run
-      cases (Prod.mk.inj (Result.ok_injective run)).2
-      exact trim_loop0_rows held1 loopRun
+      have rows := trim_loop0_rows held1 loopRun
+      change (if k = st2.len then (do let b ← st2.is_empty; ok (b, st2)) else ok (false, st2)) =
+        ok (fits, st') at run
+      -- `TRIM-HANDLER-FREE`: the trim also asks for an empty stack
+      have e : st' = st2 := by
+        split at run
+        · simp only [alloc.vec.Vec.is_empty, bind_ok, Result.ok.injEq, Prod.mk.injEq] at run
+          exact run.2.symm
+        · simp only [Result.ok.injEq, Prod.mk.injEq] at run
+          exact run.2.symm
+      subst e; exact rows
     · cases (Prod.mk.inj (Result.ok_injective run)).2; exact held1
   | some y =>
     rw [hpop] at run
@@ -303,8 +312,12 @@ theorem apply_stack_rows {Q : U32 × Bool → Prop} {st st' : Rows} {e : BeamcCo
         have copiedOk := copy_loop1_rows held1 (fun r mem => by first | cases mem | simp [alloc.vec.Vec.with_capacity] at mem) copiedRun
         split at run
         · obtain ⟨⟨st2, k⟩, loopRun, run⟩ := (bind_eq_ok _ _ _).mp run
-          cases (Prod.mk.inj (Result.ok_injective run)).2
-          exact trim_loop2_rows copiedOk loopRun
+          have rows := trim_loop2_rows copiedOk loopRun
+          change (if k = st2.len then ok (decide (st2.length = 0), st2) else ok (false, st2)) =
+            ok (fits, st') at run
+          have e : st' = st2 := by
+            split at run <;> simp only [Result.ok.injEq, Prod.mk.injEq] at run <;> exact run.2.symm
+          subst e; exact rows
         · cases (Prod.mk.inj (Result.ok_injective run)).2; exact copiedOk
 
 /-! ## The handler analysis records only pushed rows -/

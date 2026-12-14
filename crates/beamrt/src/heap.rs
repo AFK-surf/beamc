@@ -1243,6 +1243,26 @@ impl HeapFrag {
         }
     }
 
+    /// The MSO objects (on-fragment headers of off-heap binaries and resources) of every chunk.
+    #[cfg(test)]
+    pub(crate) fn mso_objects(&self) -> Vec<*mut u64> {
+        let mut out = Vec::new();
+        if self.tail.is_null() {
+            return out;
+        }
+        unsafe {
+            let mut cur = (*self.tail).next;
+            loop {
+                out.extend_from_slice((*cur).mso.as_slice());
+                if cur == self.tail {
+                    break;
+                }
+                cur = (*cur).next;
+            }
+        }
+        out
+    }
+
     #[cfg(test)]
     pub(crate) fn mso_heap_bytes(&self) -> usize {
         if self.tail.is_null() {

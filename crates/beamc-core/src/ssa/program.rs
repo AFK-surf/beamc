@@ -13,6 +13,7 @@ use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
     OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE, OP_MOVE,
+    OP_IS_TAGGED_TUPLE, OP_JUMP, OP_SELECT_TUPLE_ARITY, OP_SELECT_VAL, OP_TRY, OP_TRY_CASE,
 };
 use crate::beam::{BeamArg, BeamModule, BeamProgram, NativeRecordDef};
 use crate::CompileError;
@@ -917,6 +918,9 @@ fn program_tables(
     records: Vec<SsaRecordDef>,
 ) -> Result<SsaProgram, CompileError> {
     let exports = visible_exports(&ctx.atoms.names, &export_rows(&ctx.funcs, &ctx.mods, exports_in_order));
+    if !direct_imports_exported(prog, &ctx.mods, &exports) {
+        return Err(lerr("a direct import is not the program's export of its name"));
+    }
     let on_load = collect_on_load(prog, &ctx.mods, fun_keys)?;
     Ok(assemble_program(
         ctx.atoms.names.clone(),
@@ -926,6 +930,154 @@ fn program_tables(
         on_load,
         records,
     ))
+}
+
+/// Index of `key` in `v` sorted by key (binary search), `v.len()` if absent.
+fn find_index(v: &[(u64, u32)], key: u64) -> usize {
+    let mut lo = 0;
+    let mut hi = v.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if v[mid].0 < key {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo < v.len() && v[lo].0 == key {
+        lo
+    } else {
+        v.len()
+    }
+}
+
+/// `v`'s keys are strictly increasing.
+fn strictly_increasing(v: &[(u64, u32)]) -> bool {
+    let mut ok = true;
+    let mut k = 1;
+    while k < v.len() {
+        if v[k - 1].0 >= v[k].0 {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// The export rows' packed names with their row indices, sorted, when every row's names pack.
+fn export_table(exports: &[(u32, u32, u32, FuncId)]) -> Option<Vec<(u64, u32)>> {
+    if exports.len() > u32::MAX as usize {
+        return None;
+    }
+    let mut table = Vec::with_capacity(exports.len());
+    let mut ok = true;
+    let mut e = 0;
+    while e < exports.len() {
+        let (m, f, a, _) = exports[e];
+        match packed_mfa(m, f, a) {
+            Some(key) => table.push((key, e as u32)),
+            None => ok = false,
+        }
+        e += 1;
+    }
+    if ok {
+        sort_pairs(&mut table);
+        Some(table)
+    } else {
+        None
+    }
+}
+
+/// Every export row, looked up by its packed names in the table, is found with its own index.
+fn rows_in_table(exports: &[(u32, u32, u32, FuncId)], table: &[(u64, u32)]) -> bool {
+    let mut ok = true;
+    let mut e = 0;
+    while e < exports.len() {
+        let (m, f, a, _) = exports[e];
+        match packed_mfa(m, f, a) {
+            Some(key) => {
+                let i = find_index(table, key);
+                if !(i < table.len() && table[i].1 as usize == e) {
+                    ok = false;
+                }
+            }
+            None => ok = false,
+        }
+        e += 1;
+    }
+    ok
+}
+
+/// The row the table holds for `want`'s packed names is `want`.
+fn names_found(exports: &[(u32, u32, u32, FuncId)], table: &[(u64, u32)], want: (u32, u32, u32, FuncId)) -> bool {
+    let (mg, fg, ar, fid) = want;
+    match packed_mfa(mg, fg, ar) {
+        Some(key) => {
+            let i = find_index(table, key);
+            if i < table.len() && (table[i].1 as usize) < exports.len() {
+                let (m, f, a, id) = exports[table[i].1 as usize];
+                m == mg && f == fg && a == ar && id.0 == fid.0
+            } else {
+                false
+            }
+        }
+        None => false,
+    }
+}
+
+/// Every `Callee::Direct(fid)` import (resolved by `resolve_import`) is the function of an export
+/// row with its global names and arity, and every row with those names is that row: the reading of
+/// a direct call by name (`CoreToFullSsa.programLink.exportId`, the first row in row order) gives
+/// the same function. O((imports + exports) log exports): the import's names are looked up in a
+/// sorted table of (packed names, row index) and the row found is compared field by field; the
+/// table's keys are strictly increasing and every row is found at its own index, so no property of
+/// the sort or of the packing is relied on. Fail closed (`DirectImportsExported`).
+pub(crate) fn direct_imports_exported(prog: &BeamProgram, mods: &[ModCtx], exports: &[(u32, u32, u32, FuncId)]) -> bool {
+    let table = match export_table(exports) {
+        Some(t) => t,
+        None => return false,
+    };
+    if !(strictly_increasing(&table) && rows_in_table(exports, &table)) {
+        return false;
+    }
+    let mut ok = true;
+    let mut mi = 0;
+    while mi < mods.len() {
+        let mut t = 0;
+        while t < mods[mi].imports.len() {
+            ok &= import_exported(prog, mods, mi, t, exports, &table);
+            t += 1;
+        }
+        mi += 1;
+    }
+    ok
+}
+
+/// Import `t` of module `mi`, when `Callee::Direct(fid)`, is the export row of its global names.
+fn import_exported(
+    prog: &BeamProgram,
+    mods: &[ModCtx],
+    mi: usize,
+    t: usize,
+    exports: &[(u32, u32, u32, FuncId)],
+    table: &[(u64, u32)],
+) -> bool {
+    match mods[mi].imports[t] {
+        Callee::Direct(fid) => {
+            if mi < prog.modules.len() && t < prog.modules[mi].imports.len() {
+                let im = prog.modules[mi].imports[t];
+                let map = &mods[mi].atom_map;
+                if (im.mod_atom as usize) < map.len() && (im.fun_atom as usize) < map.len() {
+                    names_found(exports, table, (map[im.mod_atom as usize], map[im.fun_atom as usize], im.arity, fid))
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        _ => true,
+    }
 }
 
 fn append_nodes(pool: &mut Vec<LitNode>, nodes: &[LitNode]) {
@@ -957,10 +1109,10 @@ fn assemble_program(
 // ---- The narrow certified build (fail-closed allowlist) ----
 
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
-/// `func_info` 2, `int_code_end` 3, `return` 19, `move` 64, `call_ext_only` 78, `line` 153
-/// (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
+/// `func_info` 2, `int_code_end` 3, `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78,
+/// `line` 153 (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
 /// lift hop is proved.
-pub const CERTIFIED_OPCODES: [u16; 7] = [1, 2, 3, 19, 64, 78, 153];
+pub const CERTIFIED_OPCODES: [u16; 8] = [1, 2, 3, 16, 19, 64, 78, 153];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1028,31 +1180,8 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     }
 }
 
-/// An opcode that ends a block without falling through: `func_info` (2), `return` (19) or
-/// `call_ext_only` (78).
-fn closes_block(op: u16) -> bool {
-    op == 2 || op == 19 || op == 78
-}
-
-/// `NO-FALLTHROUGH`: the instruction before every label and before `int_code_end` closes its
-/// block. A function ends at a label or at `int_code_end` (`check_function_end`), so the last
-/// instruction of every function and the one before every label inside it closes its block: the
-/// narrow fragment never falls into a label.
-fn falls_through(code: &[crate::beam::BeamInstr]) -> bool {
-    let mut bad = false;
-    let mut k = 0;
-    while !bad && k + 1 < code.len() {
-        let next = code[k + 1].opcode;
-        if (next == OP_LABEL || next == OP_INT_CODE_END) && !closes_block(code[k].opcode) {
-            bad = true;
-        }
-        k += 1;
-    }
-    bad
-}
-
-/// Index of the first module with a literal table, an instruction outside the narrow fragment or a
-/// fallthrough into a label (`len` if none).
+/// Index of the first module with a literal table or an instruction outside the narrow fragment
+/// (`len` if none).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn first_wide_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
@@ -1077,9 +1206,6 @@ fn first_wide_module(prog: &BeamProgram) -> usize {
                 bad = i;
                 j = code.len();
             }
-        }
-        if bad == prog.modules.len() && falls_through(code) {
-            bad = i;
         }
         if bad < prog.modules.len() {
             i = prog.modules.len();
@@ -1113,7 +1239,9 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
 /// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
-/// direct or fallback-`apply` tail call.
+/// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
+/// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
+/// kept, across modules too.
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
@@ -1134,7 +1262,7 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
 
 fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock) -> bool {
     let mut bad = match &b.term {
-        SsaTerm::TailCallApply { .. } | SsaTerm::TailCallDirect { .. } => true,
+        SsaTerm::TailCallApply { .. } => true,
         SsaTerm::TailCallBif {
             mod_atom,
             fun_atom,
@@ -1373,6 +1501,230 @@ fn first_wide_register_module(prog: &BeamProgram) -> usize {
     bad
 }
 
+/// A `select_val` / `select_tuple_arity` key the lifter's `switch_key` reads as a `Switch` case: a
+/// small integer, an unsigned below `2^59`, or an atom.
+fn switch_key_shape(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::LiteralInt(x) => small_fits(*x),
+        BeamArg::Unsigned(x) => *x < (1u64 << 59),
+        BeamArg::Atom(_) => true,
+        _ => false,
+    }
+}
+
+/// Every key of a `select_val` / `select_tuple_arity` has `switch_key_shape`, so the lifter takes
+/// the `Switch` path (`all_keys_ok`), never the compare-chain fallback.
+fn select_keys_narrow(ins: &crate::beam::BeamInstr) -> bool {
+    if (ins.opcode == OP_SELECT_VAL || ins.opcode == OP_SELECT_TUPLE_ARITY) && ins.args.len() > 2 {
+        match &ins.args[2] {
+            BeamArg::List(items) => {
+                let mut ok = true;
+                let mut k = 0;
+                while k + 1 < items.len() {
+                    ok &= switch_key_shape(&items[k]);
+                    k += 2;
+                }
+                ok
+            }
+            _ => true,
+        }
+    } else {
+        true
+    }
+}
+
+/// An `is_tagged_tuple` names its arity as an unsigned that fits `u32` (the lifter reads it
+/// `as u32`).
+fn tagged_arity_narrow(ins: &crate::beam::BeamInstr) -> bool {
+    if ins.opcode == OP_IS_TAGGED_TUPLE {
+        if ins.args.len() > 2 {
+            match ins.args[2] {
+                BeamArg::Unsigned(x) => x <= u32::MAX as u64,
+                _ => false,
+            }
+        } else {
+            false
+        }
+    } else {
+        true
+    }
+}
+
+/// No node of the decoded term is a native record.
+fn record_free(t: &EtfTerm) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < t.nodes.len() {
+        ok &= !matches!(t.nodes[i], EtfNode::NativeRecord { .. });
+        i += 1;
+    }
+    ok
+}
+
+/// Every literal of `m` that decodes has no native record node, every select key of `m` has
+/// `switch_key_shape`, and every `is_tagged_tuple` arity of `m` fits `u32`.
+fn module_literals_keys_narrow(m: &BeamModule) -> bool {
+    let mut ok = true;
+    let mut l = 0;
+    while l < m.literals.len() {
+        ok &= match decode_etf(&m.literals[l]) {
+            Ok(t) => record_free(&t),
+            Err(_) => true,
+        };
+        l += 1;
+    }
+    let mut j = 0;
+    while j < m.code.len() {
+        ok &= select_keys_narrow(&m.code[j]);
+        ok &= tagged_arity_narrow(&m.code[j]);
+        j += 1;
+    }
+    ok
+}
+
+/// `line` / `executable_line` / `debug_line`: the instructions the lifter treats as no-ops between a
+/// `label` and what it labels (as the `func_info` scan above does).
+fn source_marker(op: u16) -> bool {
+    op == OP_LINE || op == OP_EXECUTABLE_LINE || op == OP_DEBUG_LINE
+}
+
+/// The first instruction of `code` after index `i`, skipping source markers, is `try_case`: a
+/// `label` at `i` opens a try landing (the only source of `GetException`).
+fn opens_try_landing(code: &[crate::beam::BeamInstr], i: usize) -> bool {
+    let mut j = i + 1;
+    while j < code.len() && source_marker(code[j].opcode) {
+        j += 1;
+    }
+    j < code.len() && code[j].opcode == OP_TRY_CASE
+}
+
+/// A `try_case` at `j` opens a landing: the first instruction before it, skipping source markers,
+/// is a `label` (`TRY-CASE-AT-LANDING`), so `GetException` is reached only through that label.
+fn try_case_at_landing(code: &[crate::beam::BeamInstr], j: usize) -> bool {
+    if code[j].opcode != OP_TRY_CASE {
+        return true;
+    }
+    let mut k = j;
+    let mut found = false;
+    let mut scanning = true;
+    while scanning && k > 0 {
+        k -= 1;
+        if code[k].opcode == OP_LABEL {
+            found = true;
+            scanning = false;
+        } else if !source_marker(code[k].opcode) {
+            scanning = false;
+        }
+    }
+    found
+}
+
+/// `landing[l]` for every label number `l` of `m` that opens a try landing; the table covers every
+/// label number `m` defines.
+fn try_landings(m: &BeamModule) -> Vec<bool> {
+    let mut top: u64 = 0;
+    let mut i = 0;
+    while i < m.code.len() {
+        if let Some(l) = label_number(&m.code[i]) {
+            if l >= top {
+                top = l + 1;
+            }
+        }
+        i += 1;
+    }
+    let mut landing = Vec::new();
+    if top <= u32::MAX as u64 {
+        landing.resize(top as usize, false);
+    }
+    let mut k = 0;
+    while k < m.code.len() {
+        if let Some(l) = label_number(&m.code[k]) {
+            if l < landing.len() as u64 && opens_try_landing(&m.code, k) {
+                landing[l as usize] = true;
+            }
+        }
+        k += 1;
+    }
+    landing
+}
+
+/// An operand naming a label, if any, names no try landing; a label number outside the table is
+/// refused (fail closed).
+fn label_not_landing(landing: &[bool], a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Label(l) => (*l as usize) < landing.len() && !landing[*l as usize],
+        _ => true,
+    }
+}
+
+/// An instruction other than `try` and `jump` names no try landing, in its operands or their lists
+/// (erlc does jump to a shared landing; a test's or fallible primitive's fail label never names
+/// one). A label number past the table is refused.
+fn labels_not_try(landing: &[bool], ins: &crate::beam::BeamInstr) -> bool {
+    let mut ok = true;
+    if ins.opcode != OP_TRY && ins.opcode != OP_JUMP {
+        let mut k = 0;
+        while k < ins.args.len() {
+            match &ins.args[k] {
+                BeamArg::List(items) => {
+                    let mut i = 0;
+                    while i < items.len() {
+                        ok &= label_not_landing(landing, &items[i]);
+                        i += 1;
+                    }
+                }
+                other => ok &= label_not_landing(landing, other),
+            }
+            k += 1;
+        }
+    }
+    ok
+}
+
+/// A `try` names only try landings (`TRY-LABEL-CASE`): its handler label's first instruction,
+/// skipping source markers, is `try_case`. A label number past the table is refused.
+fn try_label_case(landing: &[bool], ins: &crate::beam::BeamInstr) -> bool {
+    let mut ok = true;
+    if ins.opcode == OP_TRY {
+        let mut k = 0;
+        while k < ins.args.len() {
+            if let BeamArg::Label(l) = &ins.args[k] {
+                ok &= (*l as usize) < landing.len() && landing[*l as usize];
+            }
+            k += 1;
+        }
+    }
+    ok
+}
+
+/// No instruction of `m` other than `try` and `jump` names a try landing (`LABEL-NOT-TRY`), every
+/// `try` names one (`TRY-LABEL-CASE`), and every `try_case` opens a landing (`TRY-CASE-AT-LANDING`).
+fn module_labels_not_try(m: &BeamModule) -> bool {
+    let landing = try_landings(m);
+    let mut ok = true;
+    let mut j = 0;
+    while j < m.code.len() {
+        ok &= labels_not_try(&landing, &m.code[j]);
+        ok &= try_label_case(&landing, &m.code[j]);
+        ok &= try_case_at_landing(&m.code, j);
+        j += 1;
+    }
+    ok
+}
+
+/// Index of the first module outside `module_literals_keys_narrow` (`len` if none).
+fn first_wide_literal_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while bad == prog.modules.len() && i < prog.modules.len() {
+        if !(module_literals_keys_narrow(&prog.modules[i]) && module_labels_not_try(&prog.modules[i])) {
+            bad = i;
+        }
+        i += 1;
+    }
+    bad
+}
+
 /// Index of the first module whose atom table repeats a name (`len` if none).
 fn first_repeated_atoms_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
@@ -1527,8 +1879,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
 /// - every module has an empty literal table, and every instruction of it is in the narrow
-///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register), and no
-///   label or `int_code_end` is reached by falling through (`NO-FALLTHROUGH`, `falls_through`);
+///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register); a
+///   fallthrough into a label is allowed (the lift hop covers it, `FALLTHROUGH-SITE-F0`);
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
@@ -1555,7 +1907,7 @@ pub fn check_narrow(
     }
     let m = first_wide_module(prog);
     if m < prog.modules.len() {
-        return Err(lerr("instruction outside the certified build's allowlist, or a fallthrough into a label"));
+        return Err(lerr("instruction outside the certified build's allowlist"));
     }
     let r = first_unranged_module(prog);
     if r < prog.modules.len() {
@@ -1577,9 +1929,144 @@ pub fn check_narrow(
     if w < prog.modules.len() {
         return Err(lerr("X register beyond MAX_REG, nested operand list or typed register in a move in the certified build"));
     }
+    let n = first_wide_literal_module(prog);
+    if n < prog.modules.len() {
+        return Err(lerr("native record literal, select key outside small integers and atoms, is_tagged_tuple arity beyond u32, or a label naming a try landing in the certified build"));
+    }
     Ok(())
 }
 
+
+/// `check_narrow`'s checks attributed to the module and the function they fail in: a
+/// measurement (`beamc-bench`'s `b2-census`, reading (b2)), not a gate and not trusted: no build
+/// calls it (the certified build calls `check_narrow`), and it is outside every extraction slice.
+/// The report is all clear exactly when `check_narrow` accepts (`b2-census` and the test
+/// `narrow_report_attributes_check_narrow` check it), so a check added there and not here fails. Every check is one of `check_narrow`'s predicates, cut by function
+/// range (`scan_functions`; a range ends at the next range's start, or at `code.len() - 1`).
+pub struct NarrowReport {
+    /// Per module, `NARROW_MOD_*` bits.
+    pub module: Vec<u8>,
+    /// Per module, per function range in code order: `(func_info index, NARROW_FN_* bits)`.
+    pub functions: Vec<Vec<(usize, u8)>>,
+    /// Per lifted function: a refused call or constant (`refused_block`).
+    pub lifted: Vec<bool>,
+}
+
+/// A literal table, or more than `u32::MAX` instructions.
+pub const NARROW_MOD_LITERALS: u8 = 1;
+/// An instruction outside every function range outside the narrow fragment, or falling
+/// through into a label there.
+pub const NARROW_MOD_CODE: u8 = 2;
+/// Named `erlang`, or exporting a closed-world override name (`first_unranged_module`).
+pub const NARROW_MOD_NAME: u8 = 4;
+/// An atom named twice in the atom table.
+pub const NARROW_MOD_ATOMS: u8 = 8;
+/// Tables outside `tables_narrow` (lambdas, native records, ...), or a later module of the same
+/// name.
+pub const NARROW_MOD_TABLES: u8 = 16;
+/// The function ranges cannot be cut (`scan_functions` fails).
+pub const NARROW_MOD_SCAN: u8 = 32;
+/// An instruction of the function outside the narrow fragment (`narrow_instr`).
+pub const NARROW_FN_INSTR: u8 = 1;
+/// Retired: `check_narrow` admits a fallthrough into a label (the lift hop covers it,
+/// `FALLTHROUGH-SITE-F0`), so `narrow_report` never sets this bit. Kept so the bit numbering and
+/// the census tools' tables stay stable.
+pub const NARROW_FN_FALLTHROUGH: u8 = 2;
+/// The range is outside `range_ok`.
+pub const NARROW_FN_RANGE: u8 = 4;
+/// An instruction of the function outside `registers_narrow` (`first_wide_register_module`).
+pub const NARROW_FN_REGS: u8 = 8;
+
+#[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
+fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
+    let m = &prog.modules[i];
+    let mut bits: u8 = 0;
+    if m.literals.len() != 0 || m.code.len() > u32::MAX as usize {
+        bits |= NARROW_MOD_LITERALS;
+    }
+    if erlang_module(m) || exports_override(m) {
+        bits |= NARROW_MOD_NAME;
+    }
+    if atoms_repeat(m) {
+        bits |= NARROW_MOD_ATOMS;
+    }
+    if !tables_narrow(m) || module_from(&prog.modules, i + 1, i) {
+        bits |= NARROW_MOD_TABLES;
+    }
+    let mut out: Vec<(usize, u8)> = Vec::new();
+    match scan_functions(m) {
+        Err(_) => {
+            bits |= NARROW_MOD_SCAN;
+        }
+        Ok(fns) => {
+            let mut f = 0;
+            while f < fns.len() {
+                let (start, info_idx) = fns[f];
+                let end = if f + 1 < fns.len() { fns[f + 1].0 } else { m.code.len() - 1 };
+                let mut fb: u8 = 0;
+                if !range_ok(m, start, info_idx, end) {
+                    fb |= NARROW_FN_RANGE;
+                }
+                out.push((info_idx, fb));
+                f += 1;
+            }
+            let code = &m.code;
+            // `r`: the range holding instruction `k` (`fns.len()` before the first one).
+            let mut r = fns.len();
+            let mut k = 0;
+            while k < code.len() {
+                let nxt = if r < fns.len() { r + 1 } else { 0 };
+                if nxt < fns.len() && fns[nxt].0 <= k {
+                    r = nxt;
+                }
+                let mut kb: u8 = 0;
+                if !narrow_instr(&code[k]) {
+                    kb |= NARROW_FN_INSTR;
+                }
+                if !registers_narrow(&code[k]) {
+                    kb |= NARROW_FN_REGS;
+                }
+                if kb != 0 {
+                    if r < out.len() {
+                        out[r].1 |= kb;
+                    } else {
+                        bits |= NARROW_MOD_CODE;
+                    }
+                }
+                k += 1;
+            }
+        }
+    }
+    (bits, out)
+}
+
+/// `check_narrow`'s checks per module and per function (`NarrowReport`).
+pub fn narrow_report(prog: &BeamProgram, lifted: &SsaProgram) -> NarrowReport {
+    let mut module: Vec<u8> = Vec::new();
+    let mut functions: Vec<Vec<(usize, u8)>> = Vec::new();
+    let mut i = 0;
+    while i < prog.modules.len() {
+        let (b, f) = narrow_module(prog, i);
+        module.push(b);
+        functions.push(f);
+        i += 1;
+    }
+    let mut refused: Vec<bool> = Vec::new();
+    let mut f = 0;
+    while f < lifted.functions.len() {
+        let blocks = &lifted.functions[f].blocks;
+        let val_types = &lifted.functions[f].val_types;
+        let mut found = false;
+        let mut b = 0;
+        while !found && b < blocks.len() {
+            found = refused_block(lifted, val_types, &blocks[b]);
+            b += 1;
+        }
+        refused.push(found);
+        f += 1;
+    }
+    NarrowReport { module, functions, lifted: refused }
+}
 
 /// The sequential reference lifter: every function lifted in order against the pool grown
 /// by the functions before it.
@@ -1896,5 +2383,58 @@ mod register_window_tests {
         assert!(registers_narrow(&list(alloc::vec![BeamArg::XReg(5), BeamArg::YReg(2000)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::XReg(1024)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::List(alloc::vec![])])));
+    }
+
+    /// Select keys outside small integers and atoms, and native record literals, are refused.
+    #[test]
+    fn select_keys_and_record_literals_outside_the_narrow_shape_are_refused() {
+        let sel = |items: Vec<BeamArg>| BeamInstr {
+            opcode: OP_SELECT_VAL,
+            args: alloc::vec![BeamArg::XReg(0), BeamArg::Label(1), BeamArg::List(items)],
+        };
+        assert!(select_keys_narrow(&sel(alloc::vec![BeamArg::Atom(1), BeamArg::Label(2), BeamArg::LiteralInt(5), BeamArg::Label(3)])));
+        assert!(!select_keys_narrow(&sel(alloc::vec![BeamArg::LiteralRef(0), BeamArg::Label(2)])));
+        assert!(!select_keys_narrow(&sel(alloc::vec![BeamArg::LiteralInt(i64::MAX), BeamArg::Label(2)])));
+        assert!(!select_keys_narrow(&sel(alloc::vec![BeamArg::Unsigned(1u64 << 59), BeamArg::Label(2)])));
+        let plain = EtfTerm { nodes: alloc::vec![EtfNode::Nil], root: 0 };
+        assert!(record_free(&plain));
+        let tagged = |a: BeamArg| BeamInstr {
+            opcode: OP_IS_TAGGED_TUPLE,
+            args: alloc::vec![BeamArg::Label(1), BeamArg::XReg(0), a, BeamArg::Atom(1)],
+        };
+        assert!(tagged_arity_narrow(&tagged(BeamArg::Unsigned(u32::MAX as u64))));
+        assert!(!tagged_arity_narrow(&tagged(BeamArg::Unsigned(u32::MAX as u64 + 1))));
+        assert!(!tagged_arity_narrow(&tagged(BeamArg::XReg(2))));
+        let landing = alloc::vec![false, false, true];
+        let jump = |l: u32| BeamInstr { opcode: OP_CALL, args: alloc::vec![BeamArg::Label(l)] };
+        assert!(labels_not_try(&landing, &jump(1)));
+        assert!(!labels_not_try(&landing, &jump(2)));
+        assert!(!labels_not_try(&landing, &jump(3)));
+        let try_ins = BeamInstr { opcode: OP_TRY, args: alloc::vec![BeamArg::YReg(0), BeamArg::Label(2)] };
+        assert!(labels_not_try(&landing, &try_ins));
+        let jmp = BeamInstr { opcode: OP_JUMP, args: alloc::vec![BeamArg::Label(2)] };
+        assert!(labels_not_try(&landing, &jmp));
+        assert!(!labels_not_try(&landing, &sel(alloc::vec![BeamArg::Atom(1), BeamArg::Label(2)])));
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        let landing_code = alloc::vec![
+            ins(OP_LABEL, alloc::vec![BeamArg::Unsigned(2)]),
+            ins(OP_DEBUG_LINE, alloc::vec![]),
+            ins(OP_TRY_CASE, alloc::vec![BeamArg::YReg(0)]),
+        ];
+        assert!(opens_try_landing(&landing_code, 0));
+        assert!(try_case_at_landing(&landing_code, 2));
+        let buried = alloc::vec![
+            ins(OP_LABEL, alloc::vec![BeamArg::Unsigned(2)]),
+            ins(OP_MOVE, alloc::vec![BeamArg::XReg(0), BeamArg::XReg(1)]),
+            ins(OP_TRY_CASE, alloc::vec![BeamArg::YReg(0)]),
+        ];
+        assert!(!opens_try_landing(&buried, 0));
+        assert!(!try_case_at_landing(&buried, 2));
+        assert!(!try_case_at_landing(&buried[2..], 0));
+        assert!(try_label_case(&landing, &try_ins));
+        let try_elsewhere = BeamInstr { opcode: OP_TRY, args: alloc::vec![BeamArg::YReg(0), BeamArg::Label(1)] };
+        assert!(!try_label_case(&landing, &try_elsewhere));
+        let try_past = BeamInstr { opcode: OP_TRY, args: alloc::vec![BeamArg::YReg(0), BeamArg::Label(9)] };
+        assert!(!try_label_case(&landing, &try_past));
     }
 }

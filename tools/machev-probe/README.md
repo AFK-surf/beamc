@@ -31,19 +31,31 @@ definitions.
 | C6 | `RowSem.raise` |
 | C7 | `RowSem.grow`: `stack_limit` does not rise (the lowering by the frame and the guard bound are not checked yet) |
 | C8 | `Relocated` on immediate roots: an immediate represents the same value in every view, so a collecting row leaves an immediate root unchanged (`machRoots`' `ctx` part with the exported `liveX` and written-field rule) |
+| C9 | the result is a `FullRepr` (`RowSem.bifDirect` / `.applyMfa`): `bifDirect` returned → `rax`, raised (`rax` = `theNonValue`) → `excReason`; `applyMfa` builtin returned (`rax` = `xret`) → `x0`, raised (`rax` = 0) → `excReason`, export (`rax` a function's entry) → none. The probe decodes the term from the live heap at the return (node kinds: immediates, cons, tuple, float, bignum, heap / refc / sub binary, map, fun, …); which kinds `FullRepr` covers, and whether a cell may hold a binary, comes from `FullRepr`'s and `RefinesVal`'s constructors as Lean has them (`rows.json` `fullRepr`, `RowExport.lean`), not from a list written here (the kind names are the constructor names; a renamed constructor turns every such result red, never green). An `applyMfa` return whose `rax` is neither 0, `beamc_xret` nor a function's entry is counted undecided |
+| C10 | `R-GC-CSR`, `machRoots`' `frameLoc`: a caller frame's CSR root (StackMap `PhysReg`) that a younger frame saved lives in that frame's save slot (`saveSlot`: body SP + frame − 8·(n − i), `Arch.x86.csrSaveSlotOffset`), and a collection relocates it there. At every collecting call (and at `beamrt_gc_alloc_thunk`, the collection on a failed heap check, `unmodeled` in MachEv, probed for C10 only: moving collections happen there in practice) the probe walks the frame chain with the StackMap (`PROBE_SM`), locates each such slot and fingerprints the term in it before and after (contents: immediates, cells, tuples, binary bytes; not addresses). Red: the term changed; the word was readable before and is not after; or **a collection of this process ran** (the collector entries counted per `Process`, their first argument) and the slot still holds a word inside the block it evacuated (young `[ptr, heap_top)`, or the old block when that block changed): a stale root. `moved`: the word changed and the term is the same; `kept`: unchanged and outside the evacuated block; `weak`: maps, funs, refs, resources and other boxes whose payload layout the decoder does not read are compared by kind and size only, so a wrong pointer inside them is not seen. The `Process` offsets (young and old block) come from `layout.py`, which reads them from the same runtime built with debug info (`target/machev-dw`); the probed program links the plain build (debug info changes the runtime's `.text`, 7,208,928 vs 7,205,792 bytes on sfrows, but not type layout). The restore: a one-shot breakpoint at the return address of the frame that saved the CSR (matched by landing SP and `ctx`) checks that the register its `FrameExit` reloaded stands for the same term, and is not the pre-collection word of a slot the collection relocated; the slot's memory there is informational (a frame a tail call reused may have overwritten it); a frame that leaves another way is counted, not checked. Not checked: a caller's CSR root no younger frame saved (it stays in the register, `frameLoc`'s `.reg` case) |
 
 Not checked yet: the `restart` resume, the heap / mailbox / dictionary parts of `Relocated`,
-`FullRepr` of results, AArch64. An immediate-tagged word that names no atom (an out-of-range atom
+`FullRepr` of the values a collection relocates (C9 checks the results only), AArch64. C9 checks
+the kinds of a result's nodes, not the bytes of its binaries or that a term is acyclic; a result
+larger than `PROBE_DECODE_LIMIT` nodes (20,000) is counted as undecided, not passed. An immediate-tagged word that names no atom (an out-of-range atom
 index) represents no value, so C8 would report it although the model does not constrain it; none
 has been seen.
 
-`run.sh` builds `sfrows.erl` (a corpus that reaches all five rows) and runs the probe and the
+`run.sh` builds `sfrows.erl` (a corpus that reaches all five rows; for C9 results with a binary inside a cell: `module_info/0`, `erlang:get_module_info/1`; for C10 `csr_caller` / `csr_callee`: caller terms live across a callee that collects) and runs the probe and the
 checker. CI runs it in report mode (`.github/workflows/machev-probe.yml`): failing clauses become a warning annotation and the job stays green; `MACHEV_PROBE_STRICT=1` makes them fail it (for when it becomes a gate).
 
 Found so far: on main `5dfc4b21`, C8 fails on `applyMfaPacked` (the builtin branch's result in x0,
 RELOCATED-WRITTEN-ROOTS P0#2) and on the raised branch of the collecting BIF rows (`excReason`,
 P0#3); with the fix's rows (`machRootsMinusWrites`, `liveX = 0`) every clause holds on hello and
 on `sfrows`.
+
+C9 on main `65718c54` (`FullRepr` = `legacy`, `binary`, `subBinary`): fails twice on
+`applyMfaPacked`, `module_info/0` and `erlang:apply(erlang, get_module_info, [M])`: the result list
+holds `{md5, <<...>>}`, a heap binary inside a cell, which no `FullRepr` derivation covers
+(FULLREPR-NESTED-BIN). With `FullRepr`'s own `cons` / `tuple` constructors (#1583, on main from
+`044ba22a`; `rows.json` carries them) the same events pass.
+
+C10 on main (`run.sh`, sfrows): 492 caller CSR roots in a younger frame's save slot at collecting calls, 84 moved (all at `rt.GcAlloc`), 39 kept outside the evacuated block, 0 red; 43 restores, 0 red. hello82: 562 roots, 228 moved (34 weak), 76 kept, 0 red; 1806 restores, 0 red. Negative control (a local beamrt patch, not committed, making `scan_stack_roots` skip `PhysReg` roots held in a save slot): C10 reports the stale root at the first collection, and the program's own comparison fails (`csr_mismatch`).
 
 ## x-entry check (`xrun.sh`)
 
