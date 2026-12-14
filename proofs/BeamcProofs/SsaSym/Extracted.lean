@@ -2440,6 +2440,179 @@ theorem instrSound_transfer (runtime : Runtime World) (p : Program) (s : State W
     rw [k2]
     trivial
 
+/-! ### The mirror realizes the same recipes -/
+
+theorem m_internR (ar : Arena) (n : Node) : InternR ar n (ar.intern n).1 (ar.intern n).2 := by
+  refine ⟨?_, intern_get ar n⟩
+  unfold Arena.intern
+  split
+  · exact Or.inl rfl
+  · exact Or.inr rfl
+
+theorem m_pure_leaf (ar : Arena) (dst : ssa.ValId) (n : Node) :
+    RecipeR ar (.pure dst (.leaf n)) (pureDef ar dst n).1 (pureDef ar dst n).2 :=
+  ⟨_, .leaf (m_internR ar n), rfl⟩
+
+theorem m_pure_op (ar : Arena) (dst : ssa.ValId) (o a b : Nat) :
+    RecipeR ar (.pure dst (.op o (.sym a) (.sym b))) (pureDef ar dst (.op o a b)).1
+      (pureDef ar dst (.op o a b)).2 :=
+  ⟨_, .op .sym .sym (m_internR ar _), rfl⟩
+
+theorem m_pure_op1 (ar : Arena) (dst : ssa.ValId) (o a : Nat) :
+    RecipeR ar (.pure dst (.op o (.sym a) .absent)) (pureDef ar dst (.op o a NONE)).1
+      (pureDef ar dst (.op o a NONE)).2 :=
+  ⟨_, .op .sym .absent (m_internR ar _), rfl⟩
+
+theorem m_fallible (ar : Arena) (dst : ssa.ValId) (o a b : Nat) (e : ssa.BlockId) :
+    RecipeR ar (.fallible dst (.op o (.sym a) (.sym b)) (.fails o (.sym a) (.sym b)) e)
+      ((ar.intern (.op o a b)).1.intern (.fails o a b)).1
+      ⟨.fallible, [(dst, (ar.intern (.op o a b)).2)], ((ar.intern (.op o a b)).1.intern (.fails o a b)).2,
+        some e⟩ :=
+  ⟨_, _, _, .op .sym .sym (m_internR ar _), .fails .sym .sym (m_internR _ _), rfl⟩
+
+theorem m_raising (ar : Arena) (dst : ssa.ValId) (o a b : Nat) :
+    RecipeR ar (.raising dst (.op o (.sym a) (.sym b)) (.fails o (.sym a) (.sym b)))
+      ((ar.intern (.op o a b)).1.intern (.fails o a b)).1
+      ⟨.raising, [(dst, (ar.intern (.op o a b)).2)], ((ar.intern (.op o a b)).1.intern (.fails o a b)).2,
+        none⟩ :=
+  ⟨_, _, _, .op .sym .sym (m_internR ar _), .fails .sym .sym (m_internR _ _), rfl⟩
+
+theorem hcast_u32 (x : U32) : (UScalar.hcast .I64 x).val = (x.val : Int) := by
+  rw [UScalar.hcast_val_eq]
+  have hb : x.val < 2 ^ 32 := by have := x.hBounds; simpa using this
+  simp only [IScalarTy.I64_numBits_eq]
+  have h0 : (0:Int) ≤ ((x.val : Nat) : Int) := by omega
+  unfold Int.bmod
+  rw [Int.emod_eq_of_lt h0 (by omega)]
+  dsimp only
+  rw [if_pos (by omega)]
+
+local macro "mclose" : tactic =>
+  `(tactic| first
+    | exact m_pure_leaf _ _ _
+    | exact m_pure_op _ _ _ _ _
+    | exact m_pure_op1 _ _ _ _
+    | exact m_fallible _ _ _ _ _ _
+    | exact m_raising _ _ _ _ _)
+
+/-- On the instructions the mirror covers, its `instrSym` realizes the same recipe. -/
+theorem mirror_realizes {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
+    (hk : (instrSym ar f ins A).2.kind ≠ .unsupported) :
+    RecipeR ar (baseRecipe f ins A) (instrSym ar f ins A).1 (instrSym ar f ins A).2 := by
+  cases ins
+  case ConstNil dst => exact m_pure_leaf ar dst .nilC
+  case ConstLiteral dst lit => exact m_pure_leaf ar dst _
+  case ConstAtom dst atom =>
+    by_cases h : hasType f dst .Term
+    · simp only [instrSym, baseRecipe, h, if_true]; mclose
+    · simp [instrSym, h, InstrSym.other] at hk
+  case ConstSmall dst n =>
+    rcases hty : valType f dst with _ | t
+    · simp [instrSym, hty, InstrSym.other] at hk
+    · cases t <;> simp [instrSym, hty, InstrSym.other] at hk
+      · simp only [instrSym, baseRecipe, hty, hasType, valTypeCode, Option.map_some]
+        simp; mclose
+      · simp only [instrSym, baseRecipe, hty, hasType, valTypeCode, Option.map_some]
+        simp; mclose
+      · by_cases h0 : n.val = 0
+        · simp only [instrSym, baseRecipe, hty, hasType, valTypeCode, Option.map_some, h0]
+          simp; mclose
+        · by_cases h1 : n.val = 1
+          · simp only [instrSym, baseRecipe, hty, hasType, valTypeCode, Option.map_some, h0, h1]
+            simp; mclose
+          · simp [instrSym, hty, h0, h1, InstrSym.other] at hk
+  case ConstFloatBits dst bits =>
+    rcases hty : valType f dst with _ | t
+    · simp [instrSym, hty, InstrSym.other] at hk
+    · cases t <;> simp [instrSym, hty, InstrSym.other] at hk
+      · simp only [instrSym, baseRecipe, hty, hasType, valTypeCode, Option.map_some]
+        simp; mclose
+      · simp only [instrSym, baseRecipe, hty, hasType, valTypeCode, Option.map_some]
+        simp; mclose
+  case Add dst lhs rhs ov =>
+    by_cases hI : (hasType f dst .I64 && hasType f lhs .I64 && hasType f rhs .I64) = true
+    · cases ov with
+      | some e => simp only [instrSym, baseRecipe, hI, if_true]; mclose
+      | none => simp only [instrSym, baseRecipe, hI, if_true]; mclose
+    · by_cases hT : (hasType f dst .Term && hasType f lhs .Term && hasType f rhs .Term && ov.isNone) = true
+      · simp only [Bool.and_eq_true] at hT
+        obtain ⟨hT, hn⟩ := hT
+        cases ov with
+        | some e => simp at hn
+        | none =>
+          simp only [Bool.not_eq_true] at hI
+          simp only [instrSym, baseRecipe, hI, hT, Bool.false_eq_true, if_false, Option.isNone_none,
+            Bool.and_true, if_true]
+          mclose
+      · simp only [Bool.not_eq_true] at hI hT
+        simp [instrSym, hI, hT, InstrSym.other] at hk
+  case Sub dst lhs rhs ov =>
+    by_cases hI : (hasType f dst .I64 && hasType f lhs .I64 && hasType f rhs .I64) = true
+    · cases ov with
+      | some e => simp only [instrSym, baseRecipe, hI, if_true]; mclose
+      | none => simp only [instrSym, baseRecipe, hI, if_true]; mclose
+    · by_cases hT : (hasType f dst .Term && hasType f lhs .Term && hasType f rhs .Term && ov.isNone) = true
+      · simp only [Bool.and_eq_true] at hT
+        obtain ⟨hT, hn⟩ := hT
+        cases ov with
+        | some e => simp at hn
+        | none =>
+          simp only [Bool.not_eq_true] at hI
+          simp only [instrSym, baseRecipe, hI, hT, Bool.false_eq_true, if_false, Option.isNone_none,
+            Bool.and_true, if_true]
+          mclose
+      · simp only [Bool.not_eq_true] at hI hT
+        simp [instrSym, hI, hT, InstrSym.other] at hk
+  case Mul dst lhs rhs ov =>
+    by_cases hI : (hasType f dst .I64 && hasType f lhs .I64 && hasType f rhs .I64) = true
+    · cases ov with
+      | some e => simp only [instrSym, baseRecipe, hI, if_true]; mclose
+      | none => simp only [instrSym, baseRecipe, hI, if_true]; mclose
+    · by_cases hT : (hasType f dst .Term && hasType f lhs .Term && hasType f rhs .Term && ov.isNone) = true
+      · simp only [Bool.and_eq_true] at hT
+        obtain ⟨hT, hn⟩ := hT
+        cases ov with
+        | some e => simp at hn
+        | none =>
+          simp only [Bool.not_eq_true] at hI
+          simp only [instrSym, baseRecipe, hI, hT, Bool.false_eq_true, if_false, Option.isNone_none,
+            Bool.and_true, if_true]
+          mclose
+      · simp only [Bool.not_eq_true] at hI hT
+        simp [instrSym, hI, hT, InstrSym.other] at hk
+  case CmpEq dst lhs rhs =>
+    by_cases h : (hasType f lhs .I64 && hasType f rhs .I64 && hasType f dst .Bool) = true
+    · simp only [instrSym, baseRecipe, h, if_true]; mclose
+    · simp only [Bool.not_eq_true] at h; simp [instrSym, h, InstrSym.other] at hk
+  case CmpLt dst lhs rhs =>
+    by_cases h : (hasType f lhs .I64 && hasType f rhs .I64 && hasType f dst .Bool) = true
+    · simp only [instrSym, baseRecipe, h, if_true]; mclose
+    · simp only [Bool.not_eq_true] at h; simp [instrSym, h, InstrSym.other] at hk
+  case TupleGet dst tuple idx =>
+    by_cases h : (hasType f tuple .Term && hasType f dst .Term) = true
+    · simp only [instrSym, baseRecipe, h, if_true, hcast_u32]
+      exact ⟨_, .op .sym (.leaf (m_internR _ _)) (m_internR _ _), rfl⟩
+    · simp only [Bool.not_eq_true] at h; simp [instrSym, h, InstrSym.other] at hk
+  case ConsHead dst l =>
+    by_cases h : (hasType f l .Term && hasType f dst .Term) = true
+    · simp only [instrSym, baseRecipe, h, if_true]; mclose
+    · simp only [Bool.not_eq_true] at h; simp [instrSym, h, InstrSym.other] at hk
+  case ConsTail dst l =>
+    by_cases h : (hasType f l .Term && hasType f dst .Term) = true
+    · simp only [instrSym, baseRecipe, h, if_true]; mclose
+    · simp only [Bool.not_eq_true] at h; simp [instrSym, h, InstrSym.other] at hk
+  case Line _ => exact ⟨rfl, rfl⟩
+  case RedsCheck _ => exact ⟨rfl, rfl⟩
+  case HeapCheck _ => exact ⟨rfl, rfl⟩
+  case CallDirect dsts fn cargs exc =>
+    by_cases h : (exc.isSome || decide (dsts.val.length > 1)) = true
+    · simp [instrSym, h, InstrSym.other] at hk
+    · simp only [Bool.not_eq_true] at h
+      simp only [instrSym, baseRecipe, h, Bool.false_eq_true, if_false]
+      exact ⟨rfl, rfl⟩
+  all_goals simp [instrSym, InstrSym.other] at hk
+
+
 /-- **Rule 8, instructions.** `InstrSymR` is sound against the `CoreToFullSsa` row of the same
 instruction, lowered by `instrExt` (the lowering the Route B checker relates, `CertRows.instrExt_row`). -/
 theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World)
