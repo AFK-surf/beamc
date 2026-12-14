@@ -107,6 +107,20 @@ theorem rule_unbox {n : Int} (hn : IsFixnum n) :
   push_cast
   split <;> omega
 
+/-- `(x << 4) | 15 = (x << 4) + 15`: the low four bits of `x << 4` are zero. -/
+theorem shl4_or15 (x : BitVec 64) : (x <<< 4 ||| 15#64) = x <<< 4 + 15#64 := by
+  have hz : x <<< 4 &&& 15#64 = 0#64 := by
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp only [BitVec.getLsbD_and, BitVec.getLsbD_shiftLeft, BitVec.getLsbD_ofNat]
+    by_cases h4 : i < 4
+    · simp [h4]
+    · have : Nat.testBit 15 i = false :=
+        Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (by decide : 15 < 2 ^ 4)
+          (Nat.pow_le_pow_right (by decide) (Nat.le_of_not_lt h4)))
+      simp [this]
+  exact (BitVec.add_eq_or_of_and_eq_zero _ _ hz).symm
+
 /-- `R_BOX_SMALL`: when the shift round trip keeps `x`, `x` is a fixnum and the tagged word is
 its small. -/
 theorem rule_box_small {x : BitVec 64} (keep : (x <<< 4).sshiftRight 4 = x) :
@@ -122,7 +136,7 @@ theorem rule_box_small {x : BitVec 64} (keep : (x <<< 4).sshiftRight 4 = x) :
     push_cast at hi lo hi'
     omega
   refine ⟨fx, ?_⟩
-  have orAdd : (x <<< 4 ||| 15#64) = x <<< 4 + 15#64 := by bv_decide
+  have orAdd := shl4_or15 x
   rw [orAdd]
   apply BitVec.eq_of_toNat_eq
   have hs := toNat_smallWord x.toInt
@@ -203,6 +217,14 @@ theorem rule_term_sub_noOvf {h : HeapView} {a b : Int} (ha : IsFixnum a) (hb : I
 /-- The double-AND small test: `((x & y) & 15) == 15` puts the small tag on both words. -/
 theorem small_tag_and_and {x y : BitVec 64} (h : (x &&& y) &&& 15#64 = 15#64) :
     x &&& 15#64 = 15#64 ∧ y &&& 15#64 = 15#64 := by
-  constructor <;> bv_decide
+  have hb : ∀ i, ((x &&& y) &&& 15#64).getLsbD i = (15#64).getLsbD i :=
+    fun i => congrArg (fun v => BitVec.getLsbD v i) h
+  constructor <;>
+  · apply BitVec.eq_of_getLsbD_eq
+    intro i _
+    have hi := hb i
+    simp only [BitVec.getLsbD_and] at hi ⊢
+    cases hx : x.getLsbD i <;> cases hy : y.getLsbD i <;> cases h15 : (15#64).getLsbD i <;>
+      simp_all
 
 end BeamcProofs.Sim.ReprRules
