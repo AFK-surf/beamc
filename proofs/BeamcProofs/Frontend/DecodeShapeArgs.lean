@@ -139,10 +139,11 @@ def LabelDefined (m : BeamModule) (l : Nat) : Prop :=
   ∃ ins ∈ m.code.val, ins.opcode = beam.opcodes.OP_LABEL ∧
     ∃ v : U64, ins.args.val[0]? = some (.Unsigned v) ∧ v.val = l
 
-/-- `label_def` accepts a `label` instruction only with an unsigned label below the count. -/
+/-- `label_def` accepts a `label` instruction only with a nonzero unsigned label below the
+count. -/
 theorem label_def_ok {ins : BeamInstr} {lc : U32} {d : Slice Bool} {v : U64}
     (h : beam.validate.label_def ins lc d = ok (.Ok v)) :
-    ins.args.val[0]? = some (.Unsigned v) ∧ v.val < lc.val := by
+    ins.args.val[0]? = some (.Unsigned v) ∧ v.val < lc.val ∧ v.val ≠ 0 := by
   unfold beam.validate.label_def at h
   obtain ⟨a, ha, h⟩ := (bind_tc_ok_iff _ _ _).mp h
   have ha' := vec_index_some ha
@@ -152,7 +153,8 @@ theorem label_def_ok {ins : BeamInstr} {lc : U32} {d : Slice Bool} {v : U64}
   rename_i x
   split at h
   · obtain ⟨_, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h; simp at h
-  · obtain ⟨i, hi, h⟩ := (bind_tc_ok_iff _ _ _).mp h
+  · rename_i nz0
+    obtain ⟨i, hi, h⟩ := (bind_tc_ok_iff _ _ _).mp h
     split at h
     · obtain ⟨_, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h; simp at h
     · rename_i below
@@ -162,7 +164,7 @@ theorem label_def_ok {ins : BeamInstr} {lc : U32} {d : Slice Bool} {v : U64}
       · obtain ⟨_, _, h⟩ := (bind_tc_ok_iff _ _ _).mp h; simp at h
       · have e := core.result.Result.Ok.inj (Result.ok_injective h)
         subst e
-        refine ⟨ha', ?_⟩
+        refine ⟨ha', ?_, fun h0 => nz0 (UScalar.eq_of_val_eq (by simpa using h0))⟩
         have hi' : i = UScalar.cast .U64 lc := (Result.ok_injective hi).symm
         subst hi'
         have hv : x.val < (UScalar.cast .U64 lc).val := by scalar_tac
@@ -212,7 +214,7 @@ theorem define_labels_loop_defined {m : BeamModule} :
         obtain ⟨s, hs, h⟩ := (bind_tc_ok_iff _ _ _).mp h
         obtain ⟨i3, hi3, h⟩ := (bind_tc_ok_iff _ _ _).mp h
         have next := add_one_val hi3
-        obtain ⟨arg0, bound⟩ := label_def_ok hr
+        obtain ⟨arg0, bound, -⟩ := label_def_ok hr
         have i2v : i2.val = v.val := by
           have e : i2 = UScalar.cast .Usize v := (Result.ok_injective hi2).symm
           subst e

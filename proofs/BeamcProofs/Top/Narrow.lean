@@ -69,11 +69,13 @@ private theorem done_cont {α β : Type} {a : α} {b : β} :
 
 /-! ### The allowlist -/
 
-theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
-    op.val ∈ F0Opcodes := by
+/-- An allowed opcode is F0 and, until the local-call switch adds them to `CERTIFIED_OPCODES`,
+neither `call_last` (5) nor `call_only` (6). -/
+theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
+    op.val ∈ F0Opcodes ∧ op.val ≠ 5 ∧ op.val ≠ 6 := by
   unfold ssa.program.opcode_allowed ssa.program.opcode_allowed_loop at h
-  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ F0Opcodes) s.1 s.2)
-    (fun r => r = true → op.val ∈ F0Opcodes) ?_ ?_ _ _ (by simp) h rfl
+  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ F0Opcodes ∧ op.val ≠ 5 ∧ op.val ≠ 6) s.1 s.2)
+    (fun r => r = true → op.val ∈ F0Opcodes ∧ op.val ≠ 5 ∧ op.val ≠ 6) ?_ ?_ _ _ (by simp) h rfl
   · rintro ⟨found, k⟩ ⟨found', k'⟩ inv step
     try simp only at inv ⊢
     try dsimp only at step
@@ -120,6 +122,10 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
       have e := ControlFlow.done.inj (Result.ok_injective step)
       subst e
       exact inv
+
+theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
+    op.val ∈ F0Opcodes :=
+  (opcode_allowed_true_nonlocal h).1
 
 theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok true) : F0Src a := by
   cases a <;> simp_all [ssa.program.narrow_src, F0Src]
@@ -204,7 +210,10 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
       show (Slice.from ins.args.val ins.args.property).val = ins.args.val
       rw [Slice.from_val]
     rwa [dv] at this
-  have member := opcode_allowed_true ha
+  obtain ⟨member, no5, no6⟩ := opcode_allowed_true_nonlocal ha
+  have noLocal : (ins.opcode = 6#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
+      (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) :=
+    ⟨fun e => absurd (by rw [e]; rfl) no6, fun e => absurd (by rw [e]; rfl) no5⟩
   by_cases o78 : ins.opcode = 78#u16
   · simp only [o78, ↓reduceIte] at h
     by_cases two78 : alloc.vec.Vec.len ins.args = 2#usize
@@ -212,7 +221,7 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
       obtain ⟨ba, hba, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       obtain ⟨hlt, e0⟩ := vec_index hba
       refine ⟨member, fun e => absurd (o78.symm.trans e) (by decide),
-        fun e => absurd (o78.symm.trans e) (by decide), args, fun _ n i hargs => ?_⟩
+        fun e => absurd (o78.symm.trans e) (by decide), args, fun _ n i hargs => ?_, noLocal⟩
       have g0 : ins.args.val[0]? = some ba := by rw [e0]; exact List.getElem?_eq_getElem hlt
       have eb : ba = .Unsigned n := by
         rw [hargs] at g0; exact (Option.some.inj g0).symm
@@ -235,7 +244,7 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
         obtain ⟨a1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
         obtain ⟨lt0, e0⟩ := vec_index h0
         obtain ⟨lt1, e1⟩ := vec_index h1
-        refine ⟨member, fun _ a arg => ?_, fun _ a b ab => ?_, args, no78⟩
+        refine ⟨member, fun _ a arg => ?_, fun _ a b ab => ?_, args, no78, noLocal⟩
         · have g0 : ins.args.val[0]? = some a0 := by
             rw [e0]; exact List.getElem?_eq_getElem lt0
           have : a = a0 := Option.some.inj (arg.symm.trans g0)
@@ -248,7 +257,7 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
           cases a1 <;> first | exact ⟨_, rfl⟩ | simp at h
       · simp only [two, ↓reduceIte] at h
         simp at h
-    · exact ⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78⟩
+    · exact ⟨member, fun e => absurd e o64, fun e => absurd e o64, args, no78, noLocal⟩
 
 /-! ### No fallthrough into a label -/
 
