@@ -356,7 +356,7 @@ theorem first_wide_register_module_ok {prog : BeamcCore.Lift.beam.BeamProgram} {
 theorem registers_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     ∀ m ∈ prog.modules.val, ∀ ins ∈ m.code.val, RegistersNarrow ins := by
-  obtain ⟨_, _, _, _, _, w, hw, wge⟩ := Narrow.check_narrow_ok' h
+  obtain ⟨_, _, _, _, _, w, hw, wge, -⟩ := Narrow.check_narrow_ok' h
   exact first_wide_register_module_ok hw wge
 
 /-- A prepared function's arity is at most 1024 when its `func_info` is `RegistersNarrow`: the arity

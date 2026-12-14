@@ -13,6 +13,7 @@ use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
     OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE, OP_MOVE,
+    OP_IS_TAGGED_TUPLE, OP_JUMP, OP_SELECT_TUPLE_ARITY, OP_SELECT_VAL, OP_TRY, OP_TRY_CASE,
 };
 use crate::beam::{BeamArg, BeamModule, BeamProgram, NativeRecordDef};
 use crate::CompileError;
@@ -1373,6 +1374,213 @@ fn first_wide_register_module(prog: &BeamProgram) -> usize {
     bad
 }
 
+/// A `select_val` / `select_tuple_arity` key the lifter's `switch_key` reads as a `Switch` case: a
+/// small integer, an unsigned below `2^59`, or an atom.
+fn switch_key_shape(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::LiteralInt(x) => small_fits(*x),
+        BeamArg::Unsigned(x) => *x < (1u64 << 59),
+        BeamArg::Atom(_) => true,
+        _ => false,
+    }
+}
+
+/// Every key of a `select_val` / `select_tuple_arity` has `switch_key_shape`, so the lifter takes
+/// the `Switch` path (`all_keys_ok`), never the compare-chain fallback.
+fn select_keys_narrow(ins: &crate::beam::BeamInstr) -> bool {
+    if (ins.opcode == OP_SELECT_VAL || ins.opcode == OP_SELECT_TUPLE_ARITY) && ins.args.len() > 2 {
+        match &ins.args[2] {
+            BeamArg::List(items) => {
+                let mut ok = true;
+                let mut k = 0;
+                while k + 1 < items.len() {
+                    ok &= switch_key_shape(&items[k]);
+                    k += 2;
+                }
+                ok
+            }
+            _ => true,
+        }
+    } else {
+        true
+    }
+}
+
+/// An `is_tagged_tuple` names its arity as an unsigned that fits `u32` (the lifter reads it
+/// `as u32`).
+fn tagged_arity_narrow(ins: &crate::beam::BeamInstr) -> bool {
+    if ins.opcode == OP_IS_TAGGED_TUPLE {
+        if ins.args.len() > 2 {
+            match ins.args[2] {
+                BeamArg::Unsigned(x) => x <= u32::MAX as u64,
+                _ => false,
+            }
+        } else {
+            false
+        }
+    } else {
+        true
+    }
+}
+
+/// No node of the decoded term is a native record.
+fn record_free(t: &EtfTerm) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < t.nodes.len() {
+        ok &= !matches!(t.nodes[i], EtfNode::NativeRecord { .. });
+        i += 1;
+    }
+    ok
+}
+
+/// Every literal of `m` that decodes has no native record node, every select key of `m` has
+/// `switch_key_shape`, and every `is_tagged_tuple` arity of `m` fits `u32`.
+fn module_literals_keys_narrow(m: &BeamModule) -> bool {
+    let mut ok = true;
+    let mut l = 0;
+    while l < m.literals.len() {
+        ok &= match decode_etf(&m.literals[l]) {
+            Ok(t) => record_free(&t),
+            Err(_) => true,
+        };
+        l += 1;
+    }
+    let mut j = 0;
+    while j < m.code.len() {
+        ok &= select_keys_narrow(&m.code[j]);
+        ok &= tagged_arity_narrow(&m.code[j]);
+        j += 1;
+    }
+    ok
+}
+
+/// `line` / `executable_line` / `debug_line`: the instructions the lifter treats as no-ops between a
+/// `label` and what it labels (as the `func_info` scan above does).
+fn source_marker(op: u16) -> bool {
+    op == OP_LINE || op == OP_EXECUTABLE_LINE || op == OP_DEBUG_LINE
+}
+
+/// The first instruction of `code` after index `i`, skipping source markers, is `try_case`: a
+/// `label` at `i` opens a try landing (the only source of `GetException`).
+fn opens_try_landing(code: &[crate::beam::BeamInstr], i: usize) -> bool {
+    let mut j = i + 1;
+    while j < code.len() && source_marker(code[j].opcode) {
+        j += 1;
+    }
+    j < code.len() && code[j].opcode == OP_TRY_CASE
+}
+
+/// A `try_case` at `j` opens a landing: the first instruction before it, skipping source markers,
+/// is a `label` (`TRY-CASE-AT-LANDING`), so `GetException` is reached only through that label.
+fn try_case_at_landing(code: &[crate::beam::BeamInstr], j: usize) -> bool {
+    if code[j].opcode != OP_TRY_CASE {
+        return true;
+    }
+    let mut k = j;
+    let mut found = false;
+    let mut scanning = true;
+    while scanning && k > 0 {
+        k -= 1;
+        if code[k].opcode == OP_LABEL {
+            found = true;
+            scanning = false;
+        } else if !source_marker(code[k].opcode) {
+            scanning = false;
+        }
+    }
+    found
+}
+
+/// `landing[l]` for every label number `l` of `m` that opens a try landing; the table covers every
+/// label number `m` defines.
+fn try_landings(m: &BeamModule) -> Vec<bool> {
+    let mut top: u64 = 0;
+    let mut i = 0;
+    while i < m.code.len() {
+        if let Some(l) = label_number(&m.code[i]) {
+            if l >= top {
+                top = l + 1;
+            }
+        }
+        i += 1;
+    }
+    let mut landing = Vec::new();
+    if top <= u32::MAX as u64 {
+        landing.resize(top as usize, false);
+    }
+    let mut k = 0;
+    while k < m.code.len() {
+        if let Some(l) = label_number(&m.code[k]) {
+            if l < landing.len() as u64 && opens_try_landing(&m.code, k) {
+                landing[l as usize] = true;
+            }
+        }
+        k += 1;
+    }
+    landing
+}
+
+/// An operand naming a label, if any, names no try landing; a label number outside the table is
+/// refused (fail closed).
+fn label_not_landing(landing: &[bool], a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Label(l) => (*l as usize) < landing.len() && !landing[*l as usize],
+        _ => true,
+    }
+}
+
+/// An instruction other than `try` and `jump` names no try landing, in its operands or their lists
+/// (erlc does jump to a shared landing; a test's or fallible primitive's fail label never names
+/// one). A label number past the table is refused.
+fn labels_not_try(landing: &[bool], ins: &crate::beam::BeamInstr) -> bool {
+    let mut ok = true;
+    if ins.opcode != OP_TRY && ins.opcode != OP_JUMP {
+        let mut k = 0;
+        while k < ins.args.len() {
+            match &ins.args[k] {
+                BeamArg::List(items) => {
+                    let mut i = 0;
+                    while i < items.len() {
+                        ok &= label_not_landing(landing, &items[i]);
+                        i += 1;
+                    }
+                }
+                other => ok &= label_not_landing(landing, other),
+            }
+            k += 1;
+        }
+    }
+    ok
+}
+
+/// No instruction of `m` other than `try` and `jump` names a try landing (`LABEL-NOT-TRY`), and
+/// every `try_case` opens a landing (`TRY-CASE-AT-LANDING`).
+fn module_labels_not_try(m: &BeamModule) -> bool {
+    let landing = try_landings(m);
+    let mut ok = true;
+    let mut j = 0;
+    while j < m.code.len() {
+        ok &= labels_not_try(&landing, &m.code[j]);
+        ok &= try_case_at_landing(&m.code, j);
+        j += 1;
+    }
+    ok
+}
+
+/// Index of the first module outside `module_literals_keys_narrow` (`len` if none).
+fn first_wide_literal_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while bad == prog.modules.len() && i < prog.modules.len() {
+        if !(module_literals_keys_narrow(&prog.modules[i]) && module_labels_not_try(&prog.modules[i])) {
+            bad = i;
+        }
+        i += 1;
+    }
+    bad
+}
+
 /// Index of the first module whose atom table repeats a name (`len` if none).
 fn first_repeated_atoms_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
@@ -1576,6 +1784,10 @@ pub fn check_narrow(
     let w = first_wide_register_module(prog);
     if w < prog.modules.len() {
         return Err(lerr("X register beyond MAX_REG, nested operand list or typed register in a move in the certified build"));
+    }
+    let n = first_wide_literal_module(prog);
+    if n < prog.modules.len() {
+        return Err(lerr("native record literal, select key outside small integers and atoms, is_tagged_tuple arity beyond u32, or a label naming a try landing in the certified build"));
     }
     Ok(())
 }
@@ -1896,5 +2108,53 @@ mod register_window_tests {
         assert!(registers_narrow(&list(alloc::vec![BeamArg::XReg(5), BeamArg::YReg(2000)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::XReg(1024)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::List(alloc::vec![])])));
+    }
+
+    /// Select keys outside small integers and atoms, and native record literals, are refused.
+    #[test]
+    fn select_keys_and_record_literals_outside_the_narrow_shape_are_refused() {
+        let sel = |items: Vec<BeamArg>| BeamInstr {
+            opcode: OP_SELECT_VAL,
+            args: alloc::vec![BeamArg::XReg(0), BeamArg::Label(1), BeamArg::List(items)],
+        };
+        assert!(select_keys_narrow(&sel(alloc::vec![BeamArg::Atom(1), BeamArg::Label(2), BeamArg::LiteralInt(5), BeamArg::Label(3)])));
+        assert!(!select_keys_narrow(&sel(alloc::vec![BeamArg::LiteralRef(0), BeamArg::Label(2)])));
+        assert!(!select_keys_narrow(&sel(alloc::vec![BeamArg::LiteralInt(i64::MAX), BeamArg::Label(2)])));
+        assert!(!select_keys_narrow(&sel(alloc::vec![BeamArg::Unsigned(1u64 << 59), BeamArg::Label(2)])));
+        let plain = EtfTerm { nodes: alloc::vec![EtfNode::Nil], root: 0 };
+        assert!(record_free(&plain));
+        let tagged = |a: BeamArg| BeamInstr {
+            opcode: OP_IS_TAGGED_TUPLE,
+            args: alloc::vec![BeamArg::Label(1), BeamArg::XReg(0), a, BeamArg::Atom(1)],
+        };
+        assert!(tagged_arity_narrow(&tagged(BeamArg::Unsigned(u32::MAX as u64))));
+        assert!(!tagged_arity_narrow(&tagged(BeamArg::Unsigned(u32::MAX as u64 + 1))));
+        assert!(!tagged_arity_narrow(&tagged(BeamArg::XReg(2))));
+        let landing = alloc::vec![false, false, true];
+        let jump = |l: u32| BeamInstr { opcode: OP_CALL, args: alloc::vec![BeamArg::Label(l)] };
+        assert!(labels_not_try(&landing, &jump(1)));
+        assert!(!labels_not_try(&landing, &jump(2)));
+        assert!(!labels_not_try(&landing, &jump(3)));
+        let try_ins = BeamInstr { opcode: OP_TRY, args: alloc::vec![BeamArg::YReg(0), BeamArg::Label(2)] };
+        assert!(labels_not_try(&landing, &try_ins));
+        let jmp = BeamInstr { opcode: OP_JUMP, args: alloc::vec![BeamArg::Label(2)] };
+        assert!(labels_not_try(&landing, &jmp));
+        assert!(!labels_not_try(&landing, &sel(alloc::vec![BeamArg::Atom(1), BeamArg::Label(2)])));
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        let landing_code = alloc::vec![
+            ins(OP_LABEL, alloc::vec![BeamArg::Unsigned(2)]),
+            ins(OP_DEBUG_LINE, alloc::vec![]),
+            ins(OP_TRY_CASE, alloc::vec![BeamArg::YReg(0)]),
+        ];
+        assert!(opens_try_landing(&landing_code, 0));
+        assert!(try_case_at_landing(&landing_code, 2));
+        let buried = alloc::vec![
+            ins(OP_LABEL, alloc::vec![BeamArg::Unsigned(2)]),
+            ins(OP_MOVE, alloc::vec![BeamArg::XReg(0), BeamArg::XReg(1)]),
+            ins(OP_TRY_CASE, alloc::vec![BeamArg::YReg(0)]),
+        ];
+        assert!(!opens_try_landing(&buried, 0));
+        assert!(!try_case_at_landing(&buried, 2));
+        assert!(!try_case_at_landing(&buried[2..], 0));
     }
 }
