@@ -655,6 +655,11 @@ inductive RowSem where
   `badarity`, a non-closure `badfun` (return `0`, exception pending). An exported fun
   (`HDR_EXPORT`) has no behaviour yet (no `FullRepr` for it). No event (`evFunCall` erased). -/
   | applyFun
+  /-- `CallRt GcAlloc` (R-RT-GcAlloc, `beamrt_gc_alloc(ctx, words)`): returns with room for `words`
+  (argument 1) words above the heap top, `heap_top + 8 · words ≤ heap_limit`; the heap top is the
+  pinned register (OSBODY writes `heap_top` back and reloads it). No event: the source side's
+  `evGcSafepoint` is erased (`eraseRuntimeEvents`). Its fail-stop ends have no edge. -/
+  | gcAlloc
   | unmodeled
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -785,6 +790,9 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       | .fn _ _ => False
       | _ => s'.m.regs arch.retReg = 0 ∧
           ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩
+  | .gcAlloc, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    (s'.m.regs arch.heapReg).toNat + 8 * (arch.arg s.m 1).toNat ≤ (ctxWord abi s' .heapLimit).toNat
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -973,6 +981,9 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
   signals w msgs exit w' := msgs = [] ∧ exit = none ∧ w' = w
   row
     | .rt .Yield => osBodyRow true true [] (fun _ => 0) .yield
+    -- R-RT-GcAlloc: may collect, a pending exit leaves through `exit_helper`, and the x registers
+    -- are set to NIL with `live_x = 0` before any collection (no x root).
+    | .rt .GcAlloc => osBodyRow true true [] (fun _ => 0) .gcAlloc
     | .rt .Raise => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise
     | .thunk .bifDirect =>
       osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect
