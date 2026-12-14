@@ -7,7 +7,9 @@ narrow certified build gives taken from its run, so that only the runtime's BIF 
 | `liftHop_f0_closed` input | here |
 |---|---|
 | `narrow` | `CompileSpec certifiedMode`'s `narrow` field (`check_narrow` in the certified build), at `real.beam = st.beam` |
-| `bifTable` | named: `R-RT-BIFTABLE`, the runtime's BIF registry (`crates/beamrt/tests/bif_registry.rs`) |
+| `exactTable` | named: `R-RT-BIFTABLE`, the runtime's builtins are exactly the BIF-first table (the headline's `LoadsImage.bifTable`) |
+| `directExported` | named until E1's `program_tables` check lands (`direct_imports_exported`, integration branch `integ/cross-module-direct`) |
+| `directTails` | named until F-B's ★1 proves `DirectTailsLinked` (`REFERENCE-F0`) |
 | `atoms` | `atoms`: the headline's `InternedAtomsAgree` (`Stmt.liftHop`'s `RuntimeAtomsAgree`) |
 
 `compiled` and `beam` are what the run gives once V5's chain (`CertifiedRun`, `Stmt.realLift`)
@@ -28,7 +30,8 @@ theorem liftHop_f0_wired
     {World : Type} (runtime : Runtime World) (real : RealLift st.core)
     (beam : real.beam = st.beam)
     (atoms : RuntimeAtomsAgree real.link.names runtime)
-    (bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref st.core.atom_table)) :
+    (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names)
+    (directExported : DirectImportsExported real) (directTails : DirectTailsLinked st.core) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt st.core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program st.core (linkExternal real.link) = some lifted ∧
         LiftVertical.project lifted = input ∧
@@ -42,6 +45,6 @@ theorem liftHop_f0_wired
     have h := compiled.narrow
     rw [certified_certifiedMode] at h
     rw [beam]; exact h
-  exact liftHop_f0_closed runtime real narrow bifTable atoms
+  exact liftHop_f0_closed runtime real narrow exactTable directExported directTails atoms
 
 end BeamcProofs.Top.LiftHopGeneric
