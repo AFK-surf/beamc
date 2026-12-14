@@ -1849,11 +1849,46 @@ fn relocs_modeled(out: &CompiledProgram, relocs: &[super::Relocation]) -> bool {
 
 /// **The certified image relocates only against modelled runtime callees** (a general
 /// invariant of the certified build): every `.text` and `.data.rel.ro` relocation names a symbol
-/// the program defines or one of `CERTIFIED_RT_THUNKS`. The machine model's trusted thunk-return
+/// the program defines or one of `CERTIFIED_RT_THUNKS`, and no symbol the program defines carries
+/// a native thunk's name (`defines_thunk_name`). The machine model's trusted thunk-return
 /// clause quantifies over the object's runtime relocations; a callee without a row would make it
 /// unsatisfiable.
 pub(crate) fn runtime_relocs_modeled(out: &CompiledProgram) -> bool {
-    relocs_modeled(out, &out.relocs) & relocs_modeled(out, &out.relro_relocs)
+    relocs_modeled(out, &out.relocs) & relocs_modeled(out, &out.relro_relocs) & !defines_thunk_name(out)
+}
+
+/// `name` is the symbol of some native runtime thunk (`NativeThunk::func_symbol` of a reserved id,
+/// certified or not).
+fn thunk_name(name: &str) -> bool {
+    let mut found = false;
+    let mut id = crate::abi_names::native_thunk::NativeThunk::FIRST_FUNC_ID;
+    let mut more = true;
+    while more {
+        if let Some(symbol) = crate::abi_names::native_thunk::NativeThunk::func_symbol(id) {
+            found |= symbol == name;
+        }
+        if id == u32::MAX {
+            more = false;
+        } else {
+            id += 1;
+        }
+    }
+    found
+}
+
+/// Some symbol the program defines carries a native thunk's name. The certified build refuses
+/// it: a relocation against such a name would resolve to the program's own code, not the runtime,
+/// so the runtime-callee reading of a relocation (`certified_rt_symbol`) needs the names apart.
+fn defines_thunk_name(out: &CompiledProgram) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < out.symbols.len() {
+        if thunk_name(out.symbols[i].name.as_str()) {
+            found = true;
+        }
+        i += 1;
+    }
+    found
 }
 
 /// The export table and the functions agree: every function's id is its index, every export
