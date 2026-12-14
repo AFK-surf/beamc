@@ -7,10 +7,11 @@ nonempty and whose rows are the ones the lifter emits for the F0 fragment after 
 (constants typed `Term`, `line`, reduction checks; `Return`, an arity-correct `Jump`, a builtin
 or `apply` tail call, a direct tail call to a linked boxed callee, `Unreachable`), and the closure
 rows of the funs/apply package (`MakeFun`, a non-raising `CallFun` / `CallApply`, `TailCallFun`), is
-in the domain of `CoreToFullSsa.program`, for any `external`. Two rows read the program link:
-`MakeFun` (its callee's entry and capture count, the `RefInstr` condition) and a direct tail call,
+in the domain of `CoreToFullSsa.program`, for any `external`. Three rows read the program link:
+`MakeFun` (its callee's entry and capture count, the `RefInstr` condition), a direct tail call,
 which lowers through `directCall … .tail` and needs the callee in `link.callee`, boxed, with the
-call's arity, and in the caller's module or exported under its own id (`DirectTailOk`).
+call's arity, and in the caller's module or exported under its own id (`DirectTailOk`), and a
+non-tail direct call with one result (`DirectCallOk`: the same callee, returning one value).
 -/
 
 namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -20,8 +21,21 @@ open BeamcCore.Opt
 open Spec FullMachine FullSsa
 open private smallValue valueType placeFunctions moduleLayout moduleCode directCall from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
+/-- A direct tail call of `f` the reference translation accepts under `link`: exactly when
+`directCall f.mod_atom.val _ link c args .tail` answers (a boxed linked callee of the call's arity,
+in the caller's module, or exported under its own id). -/
+def DirectTailOk (link : Link) (f : ssa.SsaFunction) (c : ssa.FuncId) (args : List ssa.ValId) : Prop :=
+  ∃ g pc, link.callee c = some (g, pc) ∧ g.conv = .Boxed ∧ g.param_types.val.length = args.length ∧
+    (g.mod_atom.val = f.mod_atom.val ∨ link.exportId g.mod_atom.val g.fun_atom.val args.length = some c)
+
+/-- A non-tail direct call of `f` with one result the reference translation accepts under `link`:
+a callee `DirectTailOk` accepts, returning one value (`directCall … (.keepMany [dst])`). -/
+def DirectCallOk (link : Link) (f : ssa.SsaFunction) (c : ssa.FuncId) (args : List ssa.ValId) : Prop :=
+  DirectTailOk link f c args ∧ ∀ g pc, link.callee c = some (g, pc) → g.ret_types.val.length = 1
+
 /-- An instruction the reference translation accepts under the link `link`. A closure creation
-names a function of the link whose closure entry captures exactly the free values given. -/
+names a function of the link whose closure entry captures exactly the free values given; a
+non-tail direct call names a callee `DirectCallOk` accepts. -/
 def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .ConstSmall dst _ => f.val_types.val[dst.val]? = some .Term
   | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ => True
@@ -29,14 +43,8 @@ def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .MakeFun _ id free => ∃ callee pc fnEntry, link.callee id = some (callee, pc) ∧
       link.funs callee.mod_atom.val id.val = some fnEntry ∧
       fnEntry.signature.captures = free.val.length
+  | .CallDirect dsts c args none => dsts.val.length = 1 ∧ DirectCallOk link f c args.val
   | _ => False
-
-/-- A direct tail call of `f` the reference translation accepts under `link`: exactly when
-`directCall f.mod_atom.val _ link c args .tail` answers (a boxed linked callee of the call's arity,
-in the caller's module, or exported under its own id). -/
-def DirectTailOk (link : Link) (f : ssa.SsaFunction) (c : ssa.FuncId) (args : List ssa.ValId) : Prop :=
-  ∃ g pc, link.callee c = some (g, pc) ∧ g.conv = .Boxed ∧ g.param_types.val.length = args.length ∧
-    (g.mod_atom.val = f.mod_atom.val ∨ link.exportId g.mod_atom.val g.fun_atom.val args.length = some c)
 
 /-- A terminator the reference translation accepts under `link`. -/
 def RefTerm (link : Link) (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
@@ -63,7 +71,7 @@ theorem mapM_isSome {α β : Type} {g : α → Option β} :
 
 theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
     {ins : ssa.SsaInstr} (ok : RefInstr link f ins) : (instr f base entry ins link).isSome := by
-  cases ins <;> simp only [RefInstr] at ok
+  cases ins <;> try simp only [RefInstr] at ok
   case ConstSmall dst n =>
     simp [instr, smallValue, valueType, ok]
   case CallFun dst fn args fail =>
@@ -77,6 +85,19 @@ theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
   case MakeFun dst id free =>
     obtain ⟨callee, pc, fnEntry, calleeAt, funsAt, captures⟩ := ok
     simp [instr, calleeAt, funsAt, captures]
+  case CallDirect dsts c args exc =>
+    cases exc
+    · simp only [RefInstr] at ok
+      obtain ⟨one, ⟨g, pc, resolved, conv, arity, home⟩, returns⟩ := ok
+      have ret := returns g pc resolved
+      have ret' : g.ret_types.val.length = (dsts.val.map (slot entry)).length := by
+        rw [List.length_map, one, ret]
+      rcases home with same | exported
+      · simp [instr, directCall, resolved, conv, arity, same, ret']
+      · by_cases same : g.mod_atom.val = f.mod_atom.val
+        · simp [instr, directCall, resolved, conv, arity, same, ret']
+        · simp [instr, directCall, resolved, conv, arity, same, exported, ret']
+    · simp only [RefInstr] at ok
   all_goals simp [instr]
 
 theorem term_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}

@@ -219,7 +219,7 @@ theorem folded_fetch_piece {World : Type} {runtime : Runtime World} {core : Beam
   rw [planProg] at atIndex
   exact ⟨m, List.mem_of_getElem? atIndex, ins, member, ctx, pc, pieces, piece, lowered, inside, rfl⟩
 
-/-- **On F0 programs every fetched instruction is one of the five F0 shapes.** -/
+/-- **On F0 programs every fetched instruction is one of the six F0 shapes.** -/
 theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (allowed : F0Only real) {point : Point}
@@ -229,12 +229,12 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     (∃ arg, instruction = .reference (.ret arg)) ∨
     (∃ op args dsts fail, instruction = .reference (.exec op args dsts fail)) ∨
     (∃ m f args, instruction = .reference (.callExt m f args .tail)) ∨
-    (∃ target args, instruction = .reference (.callLocal target args .tail)) := by
+    (∃ target args mode, instruction = .reference (.callLocal target args mode)) := by
   obtain ⟨m, inModules, ins, member, ctx, pc, pieces, piece, lowered, inside, image⟩ :=
     folded_fetch_piece setting fetched
   have f0 := allowed m inModules ins member
   rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩
   all_goals
     subst hl
     rw [List.mem_singleton] at inside
@@ -248,7 +248,8 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
   · exact .inr (.inr (.inl ⟨_, rfl⟩))
   · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
   · exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩))))
-  · exact .inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
 
 /-! ### No F0 shape suspends -/
 
@@ -340,7 +341,7 @@ theorem neverBlocksF0 : NeverBlocksF0 := by
       rw [blocked] at quiet
       cases quiet
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, rfl⟩
+        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩
     · exact never _ rfl (jump_suspends _ _ _)
     · refine never _ rfl ?_
       simp only [FullBeam.exec]
@@ -405,7 +406,7 @@ theorem lowerSource_width_f0 {ctx : Frontend.Context} {pc : Nat} {ins : beamc_co
     split <;> omega
   rw [w]
   rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩
   all_goals
     subst hl
     rfl
@@ -702,7 +703,7 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
     cases stepped
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, rfl⟩
+        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩
     all_goals rw [LiftGuard.source_fetch_reference runtime folded s fetched] at stepped
     · exact jump_unhandled clear stepped
     · simp only [FullBeam.exec] at stepped

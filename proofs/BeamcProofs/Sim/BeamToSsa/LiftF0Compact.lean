@@ -16,9 +16,11 @@ open BeamcProofs.Opt.Extracted.LiftLayout (RemappedBlock compact_and_mark_loop_l
 
 variable {direct : ssa.FuncId → Nat → Prop}
 
-/-- The rows the lifter emits for the F0 fragment. -/
-def F0Emit : ssa.SsaInstr → Prop
+/-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
+result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call. -/
+def F0Emit (direct : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ => True
+  | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment. A jump never enters
@@ -34,17 +36,19 @@ def F0TermOk (direct : ssa.FuncId → Nat → Prop) (avoid here : Nat) : ssa.Ssa
 /-- Every row of the lifter's output before compaction has the F0 shape. -/
 def RowsOk (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (blocks : List ssa.SsaBlock) : Prop :=
   ∀ (k : Nat) (blk : ssa.SsaBlock), blocks[k]? = some blk →
-    (∀ ins ∈ blk.instrs.val, F0Emit ins) ∧ F0TermOk direct avoid k blk.term
+    (∀ ins ∈ blk.instrs.val, F0Emit direct ins) ∧ F0TermOk direct avoid k blk.term
 
-theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit ins) : ssa.verify.instr_edge ins = ok none := by
-  cases ins <;> simp_all [F0Emit, ssa.verify.instr_edge]
+theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct ins) : ssa.verify.instr_edge ins = ok none := by
+  cases ins <;> try simp_all [F0Emit, ssa.verify.instr_edge]
+  case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.instr_edge]
 
-theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit ins) (map : Slice U32) :
+theorem set_instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit direct ins) (map : Slice U32) :
     ssa.verify.set_instr_edge ins map = ok ins := by
-  cases ins <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
+  cases ins <;> try simp_all [F0Emit, ssa.verify.set_instr_edge]
+  case CallDirect exc => cases exc <;> simp_all [F0Emit, ssa.verify.set_instr_edge]
 
 /-- With F0 rows the instruction scan of `block_succs` adds no edge. -/
-private theorem succs_scan {b : ssa.SsaBlock} (rows : ∀ ins ∈ b.instrs.val, F0Emit ins)
+private theorem succs_scan {b : ssa.SsaBlock} (rows : ∀ ins ∈ b.instrs.val, F0Emit direct ins)
     {out : alloc.vec.Vec U32} {k : Usize} {result : ssa.SsaTerm × alloc.vec.Vec U32}
     (run : ssa.verify.block_succs_loop0 b out k = ok result) : result = (b.term, out) := by
   unfold ssa.verify.block_succs_loop0 at run
@@ -142,7 +146,7 @@ theorem reachable_avoid {avoid : Nat} {blocks : alloc.vec.Vec ssa.SsaBlock} (row
   | edge _ step _ => exact succ_avoid rows step
 
 private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc.vec.Vec ssa.SsaInstr}
-    (rows : ∀ ins ∈ instrs.val, F0Emit ins)
+    (rows : ∀ ins ∈ instrs.val, F0Emit direct ins)
     (run : ssa.verify.compact_and_mark_loops_core_loop1_loop0 map instrs 0#usize = ok result) :
     result.val = instrs.val := by
   unfold ssa.verify.compact_and_mark_loops_core_loop1_loop0 at run
@@ -219,8 +223,8 @@ theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U
   | Switch _ _ _ _ _ => exact allowed.elim
   | TailCallFun _ _ => exact allowed.elim
 
-theorem header_f0 {flag : Bool} {instrs : List ssa.SsaInstr} (rows : ∀ ins ∈ instrs, F0Emit ins) :
-    ∀ ins ∈ headerInstructions flag instrs, F0Emit ins := by
+theorem header_f0 {flag : Bool} {instrs : List ssa.SsaInstr} (rows : ∀ ins ∈ instrs, F0Emit direct ins) :
+    ∀ ins ∈ headerInstructions flag instrs, F0Emit direct ins := by
   unfold headerInstructions
   split
   · split
@@ -237,7 +241,7 @@ theorem compacted_f0 {avoid : Nat} {source output : alloc.vec.Vec ssa.SsaBlock}
     (fits : source.val.length < ssa.verify.NONE.val)
     (run : ssa.verify.compact_and_mark_loops_core source = ok (.Ok output))
     (rows : RowsOk direct avoid source.val) (entry : avoid ≠ 0) :
-    ∀ final ∈ output.val, (∀ ins ∈ final.instrs.val, F0Emit ins) ∧ F0TermOut direct final.term := by
+    ∀ final ∈ output.val, (∀ ins ∈ final.instrs.val, F0Emit direct ins) ∧ F0TermOut direct final.term := by
   obtain ⟨visited, ids, count, beforeHeaders, headers, size, _, correct, number, layout, _, marks⟩ :=
     compact_and_mark_loop_layout fits run
   intro final member

@@ -81,7 +81,7 @@ theorem lower_single_f0 {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.be
     {l : List LiftGuard.SourceInstruction} (f0 : LiftF0Rows.F0Instr ins)
     (lowered : LiftGuard.lowerSource ctx pc ins = some l) : ∃ x, l = [x] := by
   rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ <;> exact ⟨_, hl⟩
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ <;> exact ⟨_, hl⟩
 
 /-- An F0 instruction is one PC wide. -/
 theorem width_f0 {m : beamc_core.beam.BeamModule} {ins : beamc_core.beam.BeamInstr}
@@ -334,7 +334,7 @@ theorem pendingDecodesF0 : PendingDecodesF0 := by
   have opcodeVal : instr.opcode.val = 1 := by rw [opcode]; rfl
   have rowEq : row = [.reference (.jump (index.val + 1))] := by
     rcases f0_lowered (allF0 instr (List.mem_of_getElem? atIns)) low with ⟨_, hl⟩ | ⟨h, _⟩ | ⟨h, _⟩ |
-        ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
+        ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
     · exact hl
     all_goals omega
   have point : s.frame.point = ⟨site.context.modAtom, index.val⟩ := by

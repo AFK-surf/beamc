@@ -427,6 +427,21 @@ private theorem exception_edge_fields {index : Usize} {handler : Option ssa.Bloc
           simp only [alloc.vec.Vec.set_val_eq, BeamcProofs.Ssa.cast_usize, rows]
           exact earlier_row atEnd found
 
+/-- A direct call allocates its result: the value count grows by at least one. -/
+theorem LocalCallRun.values_grow (run : LocalCallRun state after input arity label)
+    (fits : state.blocks.val.length < 2 ^ 32) :
+    state.val_types.val.length + 1 ≤ after.val_types.val.length := by
+  obtain ⟨_, edge⟩ := run.edge
+  obtain ⟨_, lower, _⟩ := exception_edge_fields edge fits
+  have count := (new_value_id run.fresh).1
+  obtain ⟨fields, _⟩ := LiftLiteral.emit_fields run.emit
+  obtain ⟨shape, _⟩ := LiftFrame.clobber_x_fields run.clobber
+  have types : after.val_types.val.length = run.allocated.val_types.val.length := by
+    have e := congrArg (fun x : FnLift => x.val_types.val.length) run.finish
+    simp only at e
+    rw [e, shape, fields]
+  omega
+
 /-- A direct call appends exactly its own instruction to the current row. It
 keeps the Y bindings, clears the X bank, and names X0 with the fresh result. -/
 theorem CallEmission.effects (run : CallEmission state after input arity)

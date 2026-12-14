@@ -1,5 +1,5 @@
 /-
-**What the nine F0 opcodes lower to (C3, narrow closure).** `f0_lowered` classifies
+**What the ten F0 opcodes lower to (C3, narrow closure).** `f0_lowered` classifies
 `LiftGuard.lowerSource` on an F0 instruction: under the allowlist every module projects through the
 reference front end (`f0_extended_none`: the extended decoders never decode an F0 opcode), and each
 opcode lowers to exactly one reference instruction. One helper per opcode.
@@ -22,7 +22,7 @@ theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamIns
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
   simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h <;>
+  rcases member with h | h | h | h | h | h | h | h | h | h <;>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
       LiftGuard.decodeRaise, LiftGuard.decodeTrim, h]
@@ -111,6 +111,49 @@ def LocalCallDecoded (ctx : Frontend.Context) (n : U64) (lab : U32) (spc : Nat) 
     ctx.module.code.val[index - 1]? = some info ∧ info.args.val = [.Atom x, .Atom y, .Unsigned declared] ∧
     info.opcode.val = 2 ∧ declared.val = n.val ∧ ctx.offsets[index]? = some spc
 
+/-- A local call's lowering (`Frontend.callLocal`, any mode): the label's entry after a `func_info`
+of the call's arity, with the X registers as arguments. -/
+theorem lowered_callLocal_body {ctx : Frontend.Context} {mode : FullMachine.CallMode} (n : U64) (target : beamc_core.beam.BeamArg)
+    (is : FullBeam.Instr) (run : callLocal ctx n target mode = some is) :
+    ∃ (lab : U32) (spc : Nat), target = .Label lab ∧ LocalCallDecoded ctx n lab spc ∧ n.val ≤ 255 ∧
+      is = .callLocal spc ((List.range n.val).map FullBeam.Src.reg) mode := by
+  cases target
+  case Label lab =>
+    let arguments := fun (declared : Nat) => if declared ≤ 255 then
+      some ((List.range declared).map FullBeam.Src.reg) else none
+    have run' : (if lab.val = 0 then none else do
+        let index ← Frontend.target ctx.module lab.val
+        if index = 0 then none else
+          let info ← ctx.module.code.val[index - 1]?
+          let [.Atom _, .Atom _, .Unsigned declared] := info.args.val | none
+          if info.opcode.val ≠ 2 ∨ declared.val ≠ n.val then none else
+            return FullBeam.Instr.callLocal (← ctx.offsets[index]?) (← arguments n.val) mode) = some is := run
+    split at run'
+    · cases run'
+    rename_i zero
+    obtain ⟨index, indexAt, run'⟩ := Option.bind_eq_some_iff.mp run'
+    split at run'
+    · cases run'
+    rename_i i0
+    obtain ⟨info, infoAt, run'⟩ := Option.bind_eq_some_iff.mp run'
+    split at run'
+    · rename_i x y declared hargs
+      split at run'
+      · cases run'
+      rename_i good
+      push_neg at good
+      obtain ⟨spc, spcAt, run'⟩ := Option.bind_eq_some_iff.mp run'
+      obtain ⟨args, bounded, run'⟩ := Option.bind_eq_some_iff.mp run'
+      simp only [arguments] at bounded
+      split at bounded
+      · rename_i small
+        obtain rfl := Option.some.inj bounded
+        exact ⟨lab, spc, rfl, ⟨zero, index, info, x, y, declared, indexAt, i0, infoAt, hargs, good.1, good.2, spcAt⟩,
+          small, (Option.some.inj run').symm⟩
+      · cases bounded
+    · cases run'
+  all_goals first | cases run | simp at run
+
 theorem lowered_call_local {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
     {is : List FullBeam.Instr} (op : ins.opcode.val = 5 ∨ ins.opcode.val = 6)
     (ref : Frontend.lowerInstruction ctx pc ins = some is) :
@@ -118,47 +161,8 @@ theorem lowered_call_local {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core
       (ins.args.val = [.Unsigned n, .Label lab] ∨ ∃ z, ins.args.val = [.Unsigned n, .Label lab, .Unsigned z]) ∧
       LocalCallDecoded ctx n lab spc ∧ n.val ≤ 255 ∧
       is = [.callLocal spc ((List.range n.val).map FullBeam.Src.reg) .tail] := by
-  have body : ∀ (n : U64) (target : beamc_core.beam.BeamArg) (is : FullBeam.Instr),
-      callLocal ctx n target .tail = some is →
-      ∃ (lab : U32) (spc : Nat), target = .Label lab ∧ LocalCallDecoded ctx n lab spc ∧ n.val ≤ 255 ∧
-        is = .callLocal spc ((List.range n.val).map FullBeam.Src.reg) .tail := by
-    intro n target is run
-    cases target
-    case Label lab =>
-      let arguments := fun (declared : Nat) => if declared ≤ 255 then
-        some ((List.range declared).map FullBeam.Src.reg) else none
-      have run' : (if lab.val = 0 then none else do
-          let index ← Frontend.target ctx.module lab.val
-          if index = 0 then none else
-            let info ← ctx.module.code.val[index - 1]?
-            let [.Atom _, .Atom _, .Unsigned declared] := info.args.val | none
-            if info.opcode.val ≠ 2 ∨ declared.val ≠ n.val then none else
-              return FullBeam.Instr.callLocal (← ctx.offsets[index]?) (← arguments n.val) .tail) = some is := run
-      split at run'
-      · cases run'
-      rename_i zero
-      obtain ⟨index, indexAt, run'⟩ := Option.bind_eq_some_iff.mp run'
-      split at run'
-      · cases run'
-      rename_i i0
-      obtain ⟨info, infoAt, run'⟩ := Option.bind_eq_some_iff.mp run'
-      split at run'
-      · rename_i x y declared hargs
-        split at run'
-        · cases run'
-        rename_i good
-        push_neg at good
-        obtain ⟨spc, spcAt, run'⟩ := Option.bind_eq_some_iff.mp run'
-        obtain ⟨args, bounded, run'⟩ := Option.bind_eq_some_iff.mp run'
-        simp only [arguments] at bounded
-        split at bounded
-        · rename_i small
-          obtain rfl := Option.some.inj bounded
-          exact ⟨lab, spc, rfl, ⟨zero, index, info, x, y, declared, indexAt, i0, infoAt, hargs, good.1, good.2, spcAt⟩,
-            small, (Option.some.inj run').symm⟩
-        · cases bounded
-      · cases run'
-    all_goals first | cases run | simp at run
+  have body := fun (n : U64) (target : beamc_core.beam.BeamArg) (is : FullBeam.Instr) =>
+    lowered_callLocal_body (ctx := ctx) (mode := FullMachine.CallMode.tail) n target is
   rcases op with op | op
   · simp only [Frontend.lowerInstruction, op] at ref
     generalize hargs : ins.args.val = args at ref ⊢
@@ -179,6 +183,23 @@ theorem lowered_call_local {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core
       exact ⟨n, lab, spc, .inl rfl, decoded, small, rfl⟩
     · simp at ref
 
+/-- What a local non-tail call (`call` 4) lowers to: `callLocal … (.keep 0)`. -/
+theorem lowered_call_nontail {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {is : List FullBeam.Instr} (op : ins.opcode.val = 4)
+    (ref : Frontend.lowerInstruction ctx pc ins = some is) :
+    ∃ (n : U64) (lab : U32) (spc : Nat), ins.args.val = [.Unsigned n, .Label lab] ∧
+      LocalCallDecoded ctx n lab spc ∧ n.val ≤ 255 ∧
+      is = [.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0)] := by
+  simp only [Frontend.lowerInstruction, op] at ref
+  generalize hargs : ins.args.val = args at ref ⊢
+  simp only [lowerSingle] at ref
+  split at ref
+  · rename_i n target
+    obtain ⟨call, called, rfl⟩ := Option.map_eq_some_iff.mp ref
+    obtain ⟨lab, spc, rfl, decoded, small, rfl⟩ := lowered_callLocal_body n target call called
+    exact ⟨n, lab, spc, rfl, decoded, small, rfl⟩
+  · simp at ref
+
 /-- **What an F0 instruction lowers to (C3's classification).** -/
 theorem f0_lowered {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
     {l : List LiftGuard.SourceInstruction}
@@ -194,18 +215,23 @@ theorem f0_lowered {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.Be
     ((ins.opcode.val = 5 ∨ ins.opcode.val = 6) ∧ ∃ (n : U64) (lab : U32) (spc : Nat),
       (ins.args.val = [.Unsigned n, .Label lab] ∨ ∃ z, ins.args.val = [.Unsigned n, .Label lab, .Unsigned z]) ∧
       LocalCallDecoded ctx n lab spc ∧ n.val ≤ 255 ∧
-      l = [.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) .tail)]) := by
+      l = [.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) .tail)]) ∨
+    (ins.opcode.val = 4 ∧ ∃ (n : U64) (lab : U32) (spc : Nat), ins.args.val = [.Unsigned n, .Label lab] ∧
+      LocalCallDecoded ctx n lab spc ∧ n.val ≤ 255 ∧
+      l = [.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0))]) := by
   obtain ⟨is, ref, rfl⟩ := f0_lowered_reference f0.1 lowered
   have member := f0.1
   simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h | h | h
   · exact .inl ⟨by simp [h], by rw [lowered_label (.inl h) ref]; rfl⟩
   · exact .inr (.inl ⟨h, by rw [lowered_func_info h ref]; rfl⟩)
   · exact .inl ⟨by simp [h], by rw [lowered_label (.inr (.inl h)) ref]; rfl⟩
+  · obtain ⟨n, lab, spc, args, decoded, small, rfl⟩ := lowered_call_nontail h ref
+    exact .inr (.inr (.inr (.inr (.inr (.inr ⟨h, n, lab, spc, args, decoded, small, rfl⟩)))))
   · obtain ⟨n, lab, spc, args, decoded, small, rfl⟩ := lowered_call_local (.inl h) ref
-    exact .inr (.inr (.inr (.inr (.inr ⟨.inl h, n, lab, spc, args, decoded, small, rfl⟩))))
+    exact .inr (.inr (.inr (.inr (.inr (.inl ⟨.inl h, n, lab, spc, args, decoded, small, rfl⟩)))))
   · obtain ⟨n, lab, spc, args, decoded, small, rfl⟩ := lowered_call_local (.inr h) ref
-    exact .inr (.inr (.inr (.inr (.inr ⟨.inr h, n, lab, spc, args, decoded, small, rfl⟩))))
+    exact .inr (.inr (.inr (.inr (.inr (.inl ⟨.inr h, n, lab, spc, args, decoded, small, rfl⟩)))))
   · obtain ⟨args, rfl⟩ := lowered_return h ref
     exact .inr (.inr (.inl ⟨h, args, rfl⟩))
   · obtain ⟨a, b, src, dst, args, hs, hd, rfl⟩ := lowered_move h ref
