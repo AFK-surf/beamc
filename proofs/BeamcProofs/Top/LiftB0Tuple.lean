@@ -310,7 +310,7 @@ theorem put_tuple2_site {runtime : Runtime World} {folded : LiftGuard.SourceProg
     rw [appendedRow]; exact List.prefix_append _ _
   -- the source reads every element
   obtain ⟨xs, values⟩ := exec_reads fetched moves
-  obtain ⟨ready, prefixEvents, pre, done, operandsRead⟩ := LiftReadPrefix.read_prefix_list site projected unique
+  obtain ⟨ready, prefixEvents, pre, done, operandsRead, _⟩ := LiftReadPrefix.read_prefix_list site projected unique
     rowsFit read (by rw [deref_val]; exact decoded) values
     (fun a member => inRange a (by rwa [deref_val] at member)) linked litsKept rowAt later typesPrefix
   -- the appended `MakeTuple` row

@@ -4,7 +4,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftHandlerAnalysis
 import BeamcProofs.Sim.BeamToSsa.LiftBoundsFields
 import BeamcProofs.Top.LiftEdgeLabelLanding
 
-/-! The fail arm of a placed test (`TEST-ARMS-B0`), site side: the facts the shared label landing
+/-! Both arms of a placed test (`guard_arms`), and the fail arm's site side: the facts the shared label landing
 (`EDGE-LABEL-LANDING`, Front C) takes from the test's dispatch.
 
 * `target_label_edge`: `FnLift.target` (the fail label's edge `branch_on` closes the row with) names
@@ -105,7 +105,7 @@ theorem use_step_edges {self : FnLift} {args : alloc.vec.Vec beam.BeamArg} {e : 
     rfl
 
 /-- The pushed fail label survives the operand loop. -/
-private theorem pushed_label {ins : beam.BeamInstr} {e e1 : Eff} {a0 a : beam.BeamArg} {target label : U32}
+theorem pushed_label {ins : beam.BeamInstr} {e e1 : Eff} {a0 a : beam.BeamArg} {target label : U32}
     {v : alloc.vec.Vec U32}
     (a0At : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) ins.args 0#usize = ok a0)
     (targetRun : ssa.lift.label_of a0 = ok target) (push : alloc.vec.Vec.push e.edges target = ok v)
@@ -246,12 +246,218 @@ open private caughtPayload from BeamcProofs.Sim.BeamToSsa.LiftMixed
 
 variable {World : Type}
 
+/-- **Both arms of a placed test, closed** (the shared tail of every test-and-branch site). The
+dispatch at the placement read its operands up to the read point `ready` (`ReadDone`, silent target
+prefix `setup`), appended one test row `instruction` into the fresh boolean `cond` and closed the
+row with `Branch cond cont [] failure failureArgs`, `cont` a fresh empty row. The linked test row is
+the primitive `op` on `inputs`, deciding `passes` as the source step does. The pass arm enters the
+continuation row (`fresh_row`), the fail arm the fail label's block (`EDGE-LABEL-LANDING`, from the
+fail-label facts `named` … `listed`). -/
+theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
+    (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (siteOther : LiftEffectFields.handlerOpcode ins.opcode = false)
+    (siteBif : LiftBifFields.bifOpcode ins.opcode = false)
+    {skip : Usize} {after : FnLift}
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after))
+    (skipZero : skip = 0#usize)
+    (nextPc : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1))
+    (argsRead : LiftHopGeneric.EdgeArgsRead)
+    {real : LiftHopGeneric.RealLift core} (setting : LiftHopGeneric.Setting runtime core real program source)
+    (codeFits : LiftHopGeneric.F0CodeFits real)
+    -- the fail label
+    {label : U32} {failure : Nat} {dest : Usize} {failureB : ssa.BlockId}
+    {failureArgs : alloc.vec.Vec ssa.ValId}
+    (named : LiftHandlerAnalysis.LabelBlock site.state label dest)
+    (numbered : site.state.ssa_of.val[dest.val]? = some failureB)
+    (present : failureB ≠ BeamcCore.Lift.ssa.program.NONE)
+    (edgeS : FnLift.edge_args site.state site.lifted.input dest none site.bytecode = ok (.Ok failureArgs))
+    (listed : ∀ (st : FnLift) (e0 : Eff), FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
+      label ∈ e0.edges.val)
+    (failPc : site.context.pc label.val = some failure)
+    -- the read point
+    {readState : FnLift} {readRow : ssa.SsaBlock} {ready : State World} {events : Trace}
+    (setup : LiftBranchTrace.Prefix runtime program t ready events)
+    (done : LiftReadPrefix.ReadDone site readState readRow ready)
+    (readKept : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+        t.frame.regs (CoreToFullSsa.slot site.entry.params.val a))
+    (typesGrow : site.state.val_types.val.length ≤ readState.val_types.val.length)
+    -- the test row and the branch
+    {cond : ssa.ValId} (condNum : cond.val = readState.val_types.val.length)
+    {instruction : ssa.SsaInstr} {instrs : alloc.vec.Vec ssa.SsaInstr} {cont : U32}
+    (appended : instrs.val = readRow.instrs.val ++ [instruction])
+    (noEdge : ssa.verify.instr_edge instruction = ok none)
+    (closedAt : after.blocks.val[site.current.val]? = some ({ readRow with instrs := instrs, term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failureB failureArgs } : ssa.SsaBlock))
+    (contVal : cont.val = readState.blocks.val.length) (moved : after.cur = some cont)
+    {contRow : ssa.SsaBlock} (contAt : after.blocks.val[cont.val]? = some contRow)
+    (contEmpty : contRow.instrs.val = [])
+    (afterRegs : after.regs = site.state.regs) (afterHstack : after.hstack = site.state.hstack)
+    -- the linked test and the source step
+    {op : LiftSsaExt.Primitive} {inputs : List FullSsa.Operand} {terms : List FullVal} {passes : Bool}
+    (lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val instruction
+      (CoreToFullSsa.programLink core) = some body →
+      body = .primitive op inputs [CoreToFullSsa.slot site.entry.params.val cond] none)
+    (targetRead : inputs.mapM (FullSsa.Operand.read ready.frame.regs) = some terms)
+    (eval : op.eval runtime ready.currentModule ready.process terms = .values [.bool passes] ready.process [])
+    (sourceStep : LiftGuard.sourceStep runtime source s =
+      if passes then .next [] s.advance else jump runtime s failure) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  have freshRow : cont ≠ site.current := by
+    intro same
+    have := (List.getElem?_eq_some_iff.mp done.rowAt).1
+    rw [same] at contVal
+    omega
+  obtain ⟨body, yes, no, _, lowered, testAt, branchAt, rawTerm, ⟨newYes, newYesRank, yesShape⟩, newNo,
+    noRank, noEdge⟩ :=
+    LiftB0Test.guard_target site projected unique fits stopAt within dispatch moved freshRow
+      done.grows closedAt appended noEdge contAt
+  obtain rfl := lowers body lowered
+  have testReady : program.fetch ready.frame.point =
+      some (.primitive op inputs [CoreToFullSsa.slot site.entry.params.val cond] none) := by
+    rw [done.point]; exact testAt
+  have branchReady : program.fetch ready.advance.frame.point = some (.reference (.control
+      (.condBr (CoreToFullSsa.operand site.entry.params.val cond) yes no))) := by
+    show program.fetch { ready.frame.point with pc := ready.frame.point.pc + 1 } = _
+    rw [done.point]; exact branchAt
+  obtain ⟨_, readRegs, readLay, _, readHstack, _⟩ := done.frame
+  cases passes with
+  | false =>
+    -- the fail arm: the shared label landing (`EDGE-LABEL-LANDING`)
+    let dst := CoreToFullSsa.slot site.entry.params.val cond
+    let regsW := ready.frame.regs.write dst (.bool false)
+    have keptRegs : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+        regsW (CoreToFullSsa.slot site.entry.params.val a) = t.frame.regs (CoreToFullSsa.slot site.entry.params.val a) := by
+      intro a small
+      have away : dst ≠ CoreToFullSsa.slot site.entry.params.val a := by
+        intro same
+        have eq := CoreToFullSsa.slot_injective _ same
+        rw [← eq, condNum] at small
+        omega
+      show (ready.frame.regs.write dst (.bool false)) _ = _
+      unfold RegFile.write
+      rw [if_neg away, readKept a small]
+    obtain ⟨pc, destination, final, dense, writes, pcAt, destRow, reached, denseRank, finalAt, finalParams, _,
+      writesRead, landingAll, pending⟩ :=
+      LiftHopGeneric.edge_label_landing argsRead LiftHopGeneric.placementEntered setting codeFits site stopAt
+        within found siteOther siteBif named numbered present edgeS listed (k := 1) (by rw [rawTerm]; rfl)
+        regsW keptRegs
+    have newNoEq : newNo.val = dense.val := (noRank _ destRow reached).trans denseRank.symm
+    have noShape : no = ⟨CoreToFullSsa.blockPc site.fn site.base dense.val,
+        (final.params.val.zip failureArgs.val).map (fun (d, a) =>
+          (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a))⟩ := by
+      unfold CoreToFullSsa.edge at noEdge
+      obtain ⟨b, bAt, h⟩ := Option.bind_eq_some_iff.mp noEdge
+      rw [newNoEq, finalAt] at bAt
+      obtain rfl := Option.some.inj bAt
+      split at h
+      · obtain rfl := Option.some.inj h
+        rw [newNoEq]
+      · cases h
+    have readEdge : (if false then yes else no).arguments.mapM (fun (slot, operand) =>
+        (operand.read (ready.frame.regs.write dst (.bool false))).map (slot, ·)) = some writes := by
+      simp only [Bool.false_eq_true, ite_false]
+      rw [noShape]
+      rw [finalParams]
+      exact writesRead
+    have pcEq : pc = failure := Option.some.inj (pcAt.symm.trans failPc)
+    subst pcEq
+    obtain ⟨readHandlers, readCaught⟩ := done.handlersTarget
+    have start : ((ready.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v) regsW)).atPc
+        (if false then yes else no).target).frame.point =
+        ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ := by
+      simp only [Bool.false_eq_true, ite_false, State.atPc, State.withRegs]
+      rw [noShape, done.point, site.targetPc]
+    have path := landingAll _ start
+    have destination' : PendingBlockLabel core (s.atPc pc).frame
+        { ((ready.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v) regsW)).atPc
+            (if false then yes else no).target).frame with
+          point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+            (final.instrs.val.length - destination.instrs.val.length)⟩ } := by
+      have sourceEq : (s.atPc pc).frame = { s.frame with point := ⟨s.frame.point.modAtom, pc⟩ } := rfl
+      rw [sourceEq]
+      convert pending using 2
+      all_goals first | exact readHandlers | exact readCaught | rfl
+    exact LiftB0Test.guard_site site setup sourceStep testReady (.extended _ _ _ _) branchReady
+      targetRead eval readEdge path (.inr destination')
+  | true =>
+    -- the pass arm: the fresh continuation row (`fresh_row`)
+    let dst := CoreToFullSsa.slot site.entry.params.val cond
+    let u : Frame := (ready.withRegs (ready.frame.regs.write dst (.bool true))).frame
+    have afterLay : after.lay = site.state.lay := (LiftEmissionGrowth.lift_instr_grows dispatch).lay
+    have registers : LiftFrame.RegistersAgree after site.entry.params.val
+        (s.atPc (s.frame.point.pc + 1)).frame.regs u.regs := by
+      have base := done.registers
+      have below := done.below
+      unfold LiftFrame.RegistersAgree at base ⊢
+      unfold LiftReadPrefix.RegistersBelow at below
+      rw [readRegs, readLay] at base
+      rw [readRegs] at below
+      rw [afterRegs, afterLay]
+      have away : ∀ (j : Nat) (id : ssa.ValId), site.state.regs.val[j]? = some (some id) →
+          CoreToFullSsa.slot site.entry.params.val id ≠ dst := by
+        intro j id bound same
+        have equal := CoreToFullSsa.slot_injective _ same
+        have small := below j id bound
+        rw [equal, condNum] at small
+        exact Nat.lt_irrefl _ small
+      refine ⟨fun i hi id bound => ?_, fun i hi id bound => ?_⟩
+      · show s.frame.regs i = (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
+        rw [base.1 i hi id bound]
+        unfold RegFile.write
+        rw [if_neg (Ne.symm (away _ id bound))]
+      · show s.frame.regs (1024 + i) =
+          (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
+        rw [base.2 i hi id bound]
+        unfold RegFile.write
+        rw [if_neg (Ne.symm (away _ id bound))]
+    have sized : LiftFrame.RegistersSized after := by
+      have w := site.registerWidth
+      unfold LiftFrame.RegistersSized at w ⊢
+      rw [afterRegs, afterLay]
+      exact w
+    have handlers : FrameHandlersAgree site.context after (s.atPc (s.frame.point.pc + 1)).frame u := by
+      have h := site.handlers
+      obtain ⟨readHandlers, readCaught⟩ := done.handlersTarget
+      unfold FrameHandlersAgree at h ⊢
+      rw [afterHstack]
+      refine ⟨h.1, ?_, ?_⟩
+      · show ready.frame.handlers = []
+        rw [readHandlers]; exact h.2.1
+      · have h3 := h.2.2
+        simp only [caughtPayload] at h3 ⊢
+        simp only [u, State.withRegs, State.atPc, readCaught]
+        exact h3
+    obtain ⟨dense, final, count, denseRank, finalAt, path, destination⟩ :=
+      site.fresh_row projected unique fits stopAt within dispatch moved contAt contEmpty rawTerm
+        (s' := (s.atPc (s.frame.point.pc + 1)).frame) (u := u)
+        (fun next step => by rw [step, skipZero]; simpa [State.atPc] using nextPc) site.sourceMod registers sized handlers
+    have sameNumber : newYes.val = dense.val := newYesRank.trans denseRank.symm
+    have readEdge : (if true then yes else no).arguments.mapM (fun (slot, operand) =>
+        (operand.read (ready.frame.regs.write dst (.bool true))).map (slot, ·)) = some [] := by
+      rw [yesShape]; rfl
+    have landingFrame : ((ready.withRegs (([] : List (Nat × FullVal)).foldl (fun rs (slot, v) => rs.write slot v)
+        (ready.frame.regs.write dst (.bool true)))).atPc (if true then yes else no).target).frame =
+        { u with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ } := by
+      rw [yesShape, ← sameNumber]
+      have point := done.point
+      have tPoint := site.targetPc
+      simp only [State.atPc, State.withRegs, List.foldl_nil, ite_true, u]
+      rw [point, tPoint]
+    exact LiftB0Test.guard_site site setup sourceStep testReady (.extended _ _ _ _) branchReady
+      targetRead eval readEdge (by rw [landingFrame]; exact path) (.inl (by simpa using destination))
+
 /-- **L6, closed: a term comparison guard (opcodes 39–44; `is_eq_exact` is 43) at a frame placement.** The
 lifter reads both operands (`read_step`: a register emits nothing, an immediate one silent `move`),
 then emits the comparison into a fresh boolean and closes the row with `branch_on`. The source
 compares the two operands (`source_comparison_guard`), the target runs the operand prefix, the
-linked comparison row and its branch. The chosen arm's edge arguments and landing are the input
-`arms`, at the read point `ready` (as `is_map_site`'s, whose read point is `t`). -/
+linked comparison row and its branch; both arms close through `guard_arms`. -/
 theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame) {external : Exports}
@@ -300,31 +506,33 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   obtain ⟨lhsRow, lhsRowAt, lhsGrown⟩ := first.row _ site.prefixAt
   obtain ⟨rhsRow, rhsRowAt, rhsGrown⟩ := second.row _ lhsRowAt
   -- the comparison and the branch
-  obtain ⟨instrs, cont, failureB, failureArgs, appended, condNum, contVal, moved, afterTypes, afterLits, closedAt, targeted, regsKept,
-    hstackKept, layKept, contRowV, contAt, contEmpty⟩ :=
+  obtain ⟨instrs, cont, failureB, failureArgs, appended, condNum, contVal, moved, afterTypes, afterLits, closedAt,
+    targeted, regsKept, hstackKept, _, contRowV, contAt, contEmpty⟩ :=
     LiftB0Test.compare_shape fresh emit branch valuesFit rowsFit rhsActive rhsRowAt
-  have rhsLen : rhsState.blocks.val.length ≤ site.current.val → False := by
-    intro short
-    have := (List.getElem?_eq_some_iff.mp rhsRowAt).1
-    omega
-  have freshRow : cont ≠ site.current := by
-    intro same
-    rw [same] at contVal
-    exact rhsLen (by omega)
   have noEdge : ssa.verify.instr_edge compare = ok none := by
     obtain ⟨_, _, rfl, _, _⟩ := LiftCompare.comparison_emission make
     rfl
-  obtain ⟨body, yes, no, rawBody, lowered, testAt, branchAt, rawTerm, ⟨newYes, newYesRank, yesShape⟩, newNo,
-    noRank, noEdge⟩ :=
-    LiftB0Test.guard_target site projected unique fits stopAt within dispatch moved freshRow
-      (lhsGrown.trans rhsGrown) closedAt appended noEdge contAt
   -- the read side conditions, from the final state
   have rhsTypes : rhsState.val_types.val <+: after.val_types.val := by
     rw [afterTypes]; exact List.prefix_append _ _
   have rhsLits : rhsState.new_lits.val <+: site.lifted.emitted.new_lits.val := by
     rw [← afterLits]; exact litsKept
+  have final := LiftClosedRows.closed_row_final site.lifted site.emission site.active stopAt within dispatch
+    (by
+      rw [moved]; intro same
+      have := (List.getElem?_eq_some_iff.mp rhsRowAt).1
+      rw [Option.some.inj same] at contVal
+      omega)
+    (List.getElem?_eq_some_iff.mp closedAt).1 (by
+      have := fits
+      rw [BeamcProofs.Ssa.none_val] at this
+      simp [U32.max, U32.numBits] at this
+      omega)
+  have rawAt := closedAt
+  rw [← final, site.originalAt] at rawAt
   have rhsLater : rhsRow.instrs.val <+: site.original.instrs.val := by
-    rw [rawBody]; exact List.prefix_append _ _
+    rw [Option.some.inj rawAt]; show rhsRow.instrs.val <+: instrs.val
+    rw [appended]; exact List.prefix_append _ _
   have valuesBelow : ∀ st : FnLift, st.val_types.val <+: after.val_types.val →
       st.val_types.val.length < 2 ^ 32 := fun st kept => by
     have := kept.length_le
@@ -344,10 +552,45 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
     show ready.frame.regs (CoreToFullSsa.slot site.entry.params.val lhs) = some x
     rw [rightGrows.kept lhs leftGrows.named]
     exact leftRead
-  -- the linked comparison row
-  have bodyEq : body = .primitive (.comparison (CoreToFullSsa.ExtCtx.ofProgram core).names kind)
-      [CoreToFullSsa.operand site.entry.params.val lhs, CoreToFullSsa.operand site.entry.params.val rhs]
-      [CoreToFullSsa.slot site.entry.params.val cond] none := by
+  -- the fail label (`comparison_fail_edge`) against the branch the dispatch closed
+  obtain ⟨dest, failure', arguments', cond', cont', row', instrs', named, numbered, present, edgeS, listed,
+    closed'⟩ := comparison_fail_edge site fits stopAt within found opcode args labelOf dispatch
+  have sameRow := Option.some.inj (closed'.symm.trans closedAt)
+  have sameTerm := congrArg ssa.SsaBlock.term sameRow
+  simp only [ssa.SsaTerm.Branch.injEq] at sameTerm
+  obtain ⟨_, _, _, failureSame, argumentsSame⟩ := sameTerm
+  rw [failureSame] at numbered present
+  rw [argumentsSame] at edgeS
+  have equal : ins.opcode = (match kind with
+      | .Lt => 39#u16 | .Ge => 40#u16 | .Eq => 41#u16 | .Ne => 42#u16 | .EqExact => 43#u16
+      | .NeExact => 44#u16) := by
+    apply UScalar.eq_of_val_eq
+    cases kind <;> exact opcode
+  have siteOther : LiftEffectFields.handlerOpcode ins.opcode = false := by
+    rw [equal]; cases kind <;> decide
+  have siteBif : LiftBifFields.bifOpcode ins.opcode = false := by
+    rw [equal]; cases kind <;> decide
+  -- the register facts of the final state
+  obtain ⟨_, _, regsAfter, _, _, _, hstackAfter, _⟩ := LiftB0Test.branch_on_fields branch
+  have afterRegs : after.regs = site.state.regs :=
+    regsAfter.trans (regsKept.trans (second.fields.1.trans first.fields.1))
+  have afterHstack : after.hstack = site.state.hstack :=
+    hstackAfter.trans (hstackKept.trans (second.fields.2.2.2.2.1.trans first.fields.2.2.2.2.1))
+  have readKept : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      ready.frame.regs (CoreToFullSsa.slot site.entry.params.val a) =
+        t.frame.regs (CoreToFullSsa.slot site.entry.params.val a) := by
+    intro a small
+    have lhsSmall : a.val < lhsState.val_types.val.length := by
+      have := first.types.length_le; omega
+    rw [rightGrows.kept a lhsSmall, leftGrows.kept a small]
+  have typesGrow : site.state.val_types.val.length ≤ rhsState.val_types.val.length :=
+    (first.types.trans second.types).length_le
+  have lowers : ∀ body, program.lowerInstr (.ofProgram core) site.fn site.base site.entry.params.val compare
+      (CoreToFullSsa.programLink core) = some body →
+      body = .primitive (.comparison (CoreToFullSsa.ExtCtx.ofProgram core).names kind)
+        [CoreToFullSsa.operand site.entry.params.val lhs, CoreToFullSsa.operand site.entry.params.val rhs]
+        [CoreToFullSsa.slot site.entry.params.val cond] none := by
+    intro body lowered
     cases program with
     | reference old =>
       exfalso
@@ -357,16 +600,6 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
       simp only [LiftSsaExt.Program.lowerInstr] at lowered
       rw [LiftSsaExt.comparison_instruction make] at lowered
       exact (Option.some.inj lowered).symm
-  subst bodyEq
-  have testReady : program.fetch ready.frame.point = some (.primitive
-      (.comparison (CoreToFullSsa.ExtCtx.ofProgram core).names kind)
-      [CoreToFullSsa.operand site.entry.params.val lhs, CoreToFullSsa.operand site.entry.params.val rhs]
-      [CoreToFullSsa.slot site.entry.params.val cond] none) := by
-    rw [rightDone.point]; exact testAt
-  have branchReady : program.fetch ready.advance.frame.point = some (.reference (.control
-      (.condBr (CoreToFullSsa.operand site.entry.params.val cond) yes no))) := by
-    show program.fetch { ready.frame.point with pc := ready.frame.point.pc + 1 } = _
-    rw [rightDone.point]; exact branchAt
   have targetRead : [CoreToFullSsa.operand site.entry.params.val lhs,
       CoreToFullSsa.operand site.entry.params.val rhs].mapM (FullSsa.Operand.read ready.frame.regs) =
       some [x, y] := by
@@ -374,159 +607,10 @@ theorem comparison_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   have eval : (LiftSsaExt.Primitive.comparison (CoreToFullSsa.ExtCtx.ofProgram core).names kind).eval runtime
       ready.currentModule ready.process [x, y] = .values [.bool passes] ready.process [] := by
     simp [LiftSsaExt.Primitive.eval, decides]
-  have sourceStep := LiftMixed.source_comparison_guard runtime source s fetched lhsValue rhsValue decides
-  cases passes with
-  | false =>
-    -- the fail arm: the shared label landing (`EDGE-LABEL-LANDING`)
-    let dst := CoreToFullSsa.slot site.entry.params.val cond
-    let regsW := ready.frame.regs.write dst (.bool false)
-    obtain ⟨dest, failure', arguments', cond', cont', row', instrs', named, numbered, present, edgeS, listed,
-      closed'⟩ := comparison_fail_edge site fits stopAt within found opcode args labelOf dispatch
-    have sameRow := Option.some.inj (closed'.symm.trans closedAt)
-    have sameTerm := congrArg ssa.SsaBlock.term sameRow
-    simp only [ssa.SsaTerm.Branch.injEq] at sameTerm
-    obtain ⟨_, _, _, failureSame, argumentsSame⟩ := sameTerm
-    rw [failureSame] at numbered present
-    rw [argumentsSame] at edgeS
-    have equal : ins.opcode = (match kind with
-        | .Lt => 39#u16 | .Ge => 40#u16 | .Eq => 41#u16 | .Ne => 42#u16 | .EqExact => 43#u16
-        | .NeExact => 44#u16) := by
-      apply UScalar.eq_of_val_eq
-      cases kind <;> exact opcode
-    have siteOther : LiftEffectFields.handlerOpcode ins.opcode = false := by
-      rw [equal]; cases kind <;> decide
-    have siteBif : LiftBifFields.bifOpcode ins.opcode = false := by
-      rw [equal]; cases kind <;> decide
-    have keptRegs : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
-        regsW (CoreToFullSsa.slot site.entry.params.val a) = t.frame.regs (CoreToFullSsa.slot site.entry.params.val a) := by
-      intro a small
-      have lhsSmall : a.val < lhsState.val_types.val.length := by
-        have := first.types.length_le; omega
-      have away : dst ≠ CoreToFullSsa.slot site.entry.params.val a := by
-        intro same
-        have eq := CoreToFullSsa.slot_injective _ same
-        have m1 := first.types.length_le
-        have m2 := second.types.length_le
-        rw [← eq, condNum] at small
-        omega
-      show (ready.frame.regs.write dst (.bool false)) _ = _
-      unfold RegFile.write
-      rw [if_neg away, rightGrows.kept a lhsSmall, leftGrows.kept a small]
-    obtain ⟨pc, destination, final, dense, writes, pcAt, destRow, reached, denseRank, finalAt, finalParams, _,
-      writesRead, landingAll, pending⟩ :=
-      LiftHopGeneric.edge_label_landing argsRead LiftHopGeneric.placementEntered setting codeFits site stopAt within found siteOther
-        siteBif named numbered present edgeS listed (k := 1) (by rw [rawTerm]; rfl) regsW keptRegs
-    have newNoEq : newNo.val = dense.val := (noRank _ destRow reached).trans denseRank.symm
-    have noShape : no = ⟨CoreToFullSsa.blockPc site.fn site.base dense.val,
-        (final.params.val.zip failureArgs.val).map (fun (d, a) =>
-          (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a))⟩ := by
-      unfold CoreToFullSsa.edge at noEdge
-      obtain ⟨b, bAt, h⟩ := Option.bind_eq_some_iff.mp noEdge
-      rw [newNoEq, finalAt] at bAt
-      obtain rfl := Option.some.inj bAt
-      split at h
-      · obtain rfl := Option.some.inj h
-        rw [newNoEq]
-      · cases h
-    have readEdge : (if false then yes else no).arguments.mapM (fun (slot, operand) =>
-        (operand.read (ready.frame.regs.write dst (.bool false))).map (slot, ·)) = some writes := by
-      simp only [Bool.false_eq_true, ite_false]
-      rw [noShape]
-      rw [finalParams]
-      exact writesRead
-    have pcEq : pc = failure := Option.some.inj (pcAt.symm.trans failPc)
-    subst pcEq
-    obtain ⟨readHandlers, readCaught⟩ := rightDone.handlersTarget
-    have start : ((ready.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v) regsW)).atPc
-        (if false then yes else no).target).frame.point =
-        ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ := by
-      simp only [Bool.false_eq_true, ite_false, State.atPc, State.withRegs]
-      rw [noShape, rightDone.point, site.targetPc]
-    have path := landingAll _ start
-    have destination' : PendingBlockLabel core (s.atPc pc).frame
-        { ((ready.withRegs (writes.foldl (fun rs (slot, v) => rs.write slot v) regsW)).atPc
-            (if false then yes else no).target).frame with
-          point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
-            (final.instrs.val.length - destination.instrs.val.length)⟩ } := by
-      have sourceEq : (s.atPc pc).frame = { s.frame with point := ⟨s.frame.point.modAtom, pc⟩ } := rfl
-      rw [sourceEq]
-      convert pending using 2
-      all_goals first | exact readHandlers | exact readCaught | rfl
-    exact LiftB0Test.guard_site site (leftRun.append rightRun) sourceStep testReady (.extended _ _ _ _) branchReady
-      targetRead eval readEdge path (.inr destination')
-  | true =>
-    -- the pass arm: the fresh continuation row (`fresh_row`)
-    let dst := CoreToFullSsa.slot site.entry.params.val cond
-    let u : Frame := (ready.withRegs (ready.frame.regs.write dst (.bool true))).frame
-    have grown := LiftEmissionGrowth.lift_instr_grows dispatch
-    obtain ⟨_, _, regsAfter, _, _, _, hstackAfter, layAfter⟩ := LiftB0Test.branch_on_fields branch
-    have afterRegs : after.regs = site.state.regs :=
-      regsAfter.trans (regsKept.trans (second.fields.1.trans first.fields.1))
-    have afterLay : after.lay = site.state.lay := grown.lay
-    have afterHstack : after.hstack = site.state.hstack :=
-      hstackAfter.trans (hstackKept.trans (second.fields.2.2.2.2.1.trans first.fields.2.2.2.2.1))
-    obtain ⟨_, readRegs, readLay, _, _, _⟩ := rightDone.frame
-    have registers : LiftFrame.RegistersAgree after site.entry.params.val
-        (s.atPc (s.frame.point.pc + 1)).frame.regs u.regs := by
-      have base := rightDone.registers
-      have below := rightDone.below
-      unfold LiftFrame.RegistersAgree at base ⊢
-      unfold LiftReadPrefix.RegistersBelow at below
-      rw [readRegs, readLay] at base
-      rw [readRegs] at below
-      rw [afterRegs, afterLay]
-      have away : ∀ (j : Nat) (id : ssa.ValId), site.state.regs.val[j]? = some (some id) →
-          CoreToFullSsa.slot site.entry.params.val id ≠ dst := by
-        intro j id bound same
-        have equal := CoreToFullSsa.slot_injective _ same
-        have small := below j id bound
-        rw [equal, condNum] at small
-        exact Nat.lt_irrefl _ small
-      refine ⟨fun i hi id bound => ?_, fun i hi id bound => ?_⟩
-      · show s.frame.regs i = (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
-        rw [base.1 i hi id bound]
-        unfold RegFile.write
-        rw [if_neg (Ne.symm (away _ id bound))]
-      · show s.frame.regs (1024 + i) =
-          (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
-        rw [base.2 i hi id bound]
-        unfold RegFile.write
-        rw [if_neg (Ne.symm (away _ id bound))]
-    have sized : LiftFrame.RegistersSized after := by
-      have w := site.registerWidth
-      unfold LiftFrame.RegistersSized at w ⊢
-      rw [afterRegs, afterLay]
-      exact w
-    have handlers : FrameHandlersAgree site.context after (s.atPc (s.frame.point.pc + 1)).frame u := by
-      have h := site.handlers
-      obtain ⟨readHandlers, readCaught⟩ := rightDone.handlersTarget
-      unfold FrameHandlersAgree at h ⊢
-      rw [afterHstack]
-      refine ⟨h.1, ?_, ?_⟩
-      · show ready.frame.handlers = []
-        rw [readHandlers]; exact h.2.1
-      · have h3 := h.2.2
-        simp only [caughtPayload] at h3 ⊢
-        simp only [u, State.withRegs, State.atPc, readCaught]
-        exact h3
-    obtain ⟨dense, final, count, denseRank, finalAt, path, destination⟩ :=
-      site.fresh_row projected unique fits stopAt within dispatch moved contAt contEmpty rawTerm
-        (s' := (s.atPc (s.frame.point.pc + 1)).frame) (u := u)
-        (fun next step => by rw [step, skipZero]; simpa [State.atPc] using nextPc) site.sourceMod registers sized handlers
-    have sameNumber : newYes.val = dense.val := newYesRank.trans denseRank.symm
-    have readEdge : (if true then yes else no).arguments.mapM (fun (slot, operand) =>
-        (operand.read (ready.frame.regs.write dst (.bool true))).map (slot, ·)) = some [] := by
-      rw [yesShape]; rfl
-    have landingFrame : ((ready.withRegs (([] : List (Nat × FullVal)).foldl (fun rs (slot, v) => rs.write slot v)
-        (ready.frame.regs.write dst (.bool true)))).atPc (if true then yes else no).target).frame =
-        { u with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ } := by
-      rw [yesShape, ← sameNumber]
-      have point := rightDone.point
-      have tPoint := site.targetPc
-      simp only [State.atPc, State.withRegs, List.foldl_nil, ite_true, u]
-      rw [point, tPoint]
-    exact LiftB0Test.guard_site site (leftRun.append rightRun) sourceStep testReady (.extended _ _ _ _) branchReady
-      targetRead eval readEdge (by rw [landingFrame]; exact path) (.inl (by simpa using destination))
+  exact guard_arms site projected unique fits stopAt within found siteOther siteBif dispatch skipZero nextPc
+    argsRead setting codeFits named numbered present edgeS listed failPc (leftRun.append rightRun) rightDone
+    readKept typesGrow condNum appended noEdge closedAt contVal moved contAt contEmpty afterRegs afterHstack
+    lowers targetRead eval (LiftMixed.source_comparison_guard runtime source s fetched lhsValue rhsValue decides)
 
 
 end BeamcProofs.Top.LiftB0Arms

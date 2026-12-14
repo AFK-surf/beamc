@@ -1114,7 +1114,10 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
         site.lifted.input.mc site.lifted.input.lits args site.bytecode acc k = ok (.Ok vs, final) →
       ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site final rowF ready ∧
         (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) =
-          some xs := by
+          some xs ∧
+        ∀ id : ssa.ValId, id.val < st.val_types.val.length →
+          ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =
+            u.frame.regs (CoreToFullSsa.slot site.entry.params.val id) := by
   have litsFit := site.lifted.fits.2
   have typesKeptF := types_kept_of_prefix typesPrefixF
   have valuesFitF := site.lifted.values_fit typesPrefixF
@@ -1191,7 +1194,7 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
         rw [bumped] at this
         simpa using this.2.1
       have acc1Val : acc1.val = acc.val ++ [val] := push_ok _ _ _ pushed
-      obtain ⟨ready, events, runRest, doneF, readF⟩ := ih (m - 1) (by omega) st1 row1 u1 acc1 k1
+      obtain ⟨ready, events, runRest, doneF, readF, keptF⟩ := ih (m - 1) (by omega) st1 row1 u1 acc1 k1
         (by omega) (by omega) done1
         (by
           rw [acc1Val, List.map_append, List.mapM_append,
@@ -1208,7 +1211,8 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
             subst new
             exact grows1.named)
         rest
-      exact ⟨ready, events1 ++ events, run1.append runRest, doneF, readF⟩
+      exact ⟨ready, events1 ++ events, run1.append runRest, doneF, readF, fun id small =>
+        (keptF id (Nat.lt_of_lt_of_le small grows1.types.length_le)).trans (grows1.kept id small)⟩
   · rename_i over
     have over' : args.val.length ≤ k.val := by simpa using over
     have same := Result.ok_injective bodyRun
@@ -1217,7 +1221,7 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
     obtain ⟨vsEq, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     obtain rfl := Aeneas.Std.core.result.Result.Ok.inj vsEq
     obtain rfl := Option.some.inj (done.rowAt.symm.trans rowAtF)
-    refine ⟨u, [], Prefix.refl runtime program u, done, ?_⟩
+    refine ⟨u, [], Prefix.refl runtime program u, done, ?_, fun _ _ => rfl⟩
     rw [accRead, List.take_of_length_le (by omega)]
 
 
@@ -1266,7 +1270,10 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
     ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
-      (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = some xs := by
+      (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = some xs ∧
+      ∀ id : ssa.ValId, id.val < site.state.val_types.val.length →
+        ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =
+          t.frame.regs (CoreToFullSsa.slot site.entry.params.val id) := by
   have srcWidth := mapM_some_length decoded
   have xsWidth := mapM_some_length values
   have sources : ∀ (i : Nat) (arg : beam.BeamArg), args.val[i]? = some arg →

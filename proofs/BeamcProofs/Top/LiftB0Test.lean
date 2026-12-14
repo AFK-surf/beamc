@@ -282,6 +282,8 @@ theorem test_shape {state after : FnLift} {input : LiftInput} {op : ssa.PrimOp}
       cont.val = state.blocks.val.length ∧ after.cur = some cont ∧
       after.val_types.val = state.val_types.val ++ [.Bool] ∧ after.new_lits = state.new_lits ∧
       after.blocks.val[current.val]? = some ({ row with instrs := instrs, term := .Branch cond cont (alloc.vec.Vec.new ssa.ValId) failure failureArgs } : ssa.SsaBlock) ∧
+      tested.regs = state.regs ∧ tested.hstack = state.hstack ∧
+      FnLift.branch_on tested input cond label index = ok (.Ok (), after) ∧
       ∃ contRow : ssa.SsaBlock, after.blocks.val[cont.val]? = some contRow ∧ contRow.instrs.val = [] := by
   unfold FnLift.test at run
   obtain ⟨⟨cond, tested⟩, prim, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -304,8 +306,10 @@ theorem test_shape {state after : FnLift} {input : LiftInput} {op : ssa.PrimOp}
   have afterLits : after.new_lits = state.new_lits := by
     have same : tested.new_lits = state.new_lits := by rw [testedEq]
     rw [(branch_on_fields run).2.1, same]
+  have testedRegs : tested.regs = state.regs := by rw [testedEq]
+  have testedHstack : tested.hstack = state.hstack := by rw [testedEq]
   exact ⟨cond, instruction, instrs, cont, failure, failureArgs, tested, made, appended, number, targeted,
-    contVal.trans testedLen, moved, afterTypes, afterLits, closed, contRow⟩
+    contVal.trans testedLen, moved, afterTypes, afterLits, closed, testedRegs, testedHstack, run, contRow⟩
 
 /-- **A comparison** (`comparison_dispatch_parts` after the operand reads): a fresh boolean, the
 compare row appended to the active row, then `branch_on_shape`. -/
@@ -510,33 +514,6 @@ theorem read_x {state readState : FnLift} {input : LiftInput} {index : Usize} {r
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   exact ⟨rfl, LiftReadPrefix.reg_val_binding valued⟩
 
-/-- **`is_map` (156) on an X register, the dispatch.** The lifter reads the register's id and
-emits `test (TypeTest Map) [id]` against the fail label; nothing is skipped. -/
-theorem is_map_dispatch {state after : FnLift} {input : LiftInput} {index block skip : Usize}
-    {ins : beam.BeamInstr} {fail r : U32}
-    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 156#u16)
-    (args : ins.args.val = [.Label fail, .XReg r])
-    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
-    skip = 0#usize ∧ ∃ value, state.regs.val[r.val]? = some (some value) ∧
-      FnLift.test state input (.TypeTest .Map) (LiftGuard.singletonArgument value) fail index =
-        ok (.Ok (), after) := by
-  obtain ⟨skipEq, guard⟩ := unary_guard_dispatch_fields (kind := some .Map) found opcode run
-  obtain ⟨arg, value, readState, op, label, argAt, read, chosen, labelAt, tested⟩ :=
-    unary_guard_reads guard
-  have argIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.XReg r) := by
-    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
-  obtain rfl := Result.ok_injective (argAt.symm.trans argIs)
-  obtain ⟨rfl, binding⟩ := read_x read
-  have opIs : op = .TypeTest .Map := by
-    simp [guardPrimitive] at chosen
-    exact chosen.symm
-  subst opIs
-  have labelIs : label = fail := by
-    simp [Slice.index_usize, alloc.vec.Vec.deref, args, BeamcCore.Lift.ssa.lift.label_of] at labelAt
-    exact labelAt.symm
-  subst labelIs
-  exact ⟨skipEq, value, binding, tested⟩
-
 /-- The linked `is_map` test row: the `isMap` primitive on the subject, into the condition's slot. -/
 theorem is_map_body {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {cond subject : ssa.ValId}
@@ -551,84 +528,6 @@ theorem is_map_body {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base :
     (dsts.val.map (CoreToFullSsa.slot entry)) none) = _
   rw [outputs]
   rfl
-
-/-- **L5: `is_map` (156) on an X register, at a frame placement.** The source tests the register
-and the target runs the linked `isMap` row and its branch; the chosen arm's edge arguments and
-landing are the input `arms` (the pass arm enters the continuation row, the fail arm the fail
-label's block). -/
-theorem is_map_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
-    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
-    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
-    (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {fail r : U32} {failure : Nat}
-    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 156#u16)
-    (args : ins.args.val = [.Label fail, .XReg r]) (srcRange : r.val < site.state.lay.nx.val)
-    (fetched : source.fetch s.frame.point =
-      some (.reference (.exec .hasMapFields [.reg r.val] [] (some failure))))
-    {value : FullVal} (read : s.frame.regs r.val = some value)
-    (arms : ∀ (dst : Nat) (yes no : FullSsa.Edge),
-      program.fetch t.advance.frame.point =
-        some (.reference (.control (.condBr (.param (dst + 1)) yes no))) →
-      ∃ (values : List (Nat × FullVal)) (landing : Frame) (count : Nat),
-        (if isMapValue value then yes else no).arguments.mapM (fun (slot, operand) =>
-          (operand.read (t.frame.regs.write dst (.bool (isMapValue value)))).map (slot, ·)) = some values ∧
-        LandingPrefixAt program ((t.withRegs (values.foldl (fun rs (slot, v) => rs.write slot v)
-          (t.frame.regs.write dst (.bool (isMapValue value))))).atPc
-            (if isMapValue value then yes else no).target).frame landing count ∧
-        (FrameSite core (s.atPc (if isMapValue value then s.frame.point.pc + 1 else failure)).frame landing ∨
-          PendingBlockLabel core (s.atPc (if isMapValue value then s.frame.point.pc + 1 else failure)).frame
-            landing)) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
-  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
-  obtain ⟨_, id, binding, tested⟩ := is_map_dispatch found opcode args dispatch
-  obtain ⟨rowsFit, _, _, valuesFit⟩ := dispatch_bounds site fits stopAt within dispatch
-  obtain ⟨cond, instruction, instrs, cont, fb, fargs, _, made, appended, _, _, contVal, moved, _, _,
-    closedAt, _, contAt, _⟩ := test_shape tested valuesFit rowsFit site.active site.prefixAt
-  have inside : site.current.val < site.state.blocks.val.length :=
-    (List.getElem?_eq_some_iff.mp site.prefixAt).1
-  have fresh : cont ≠ site.current := by
-    intro same
-    rw [same] at contVal
-    omega
-  have noEdge : ssa.verify.instr_edge instruction = ok none := by
-    obtain ⟨_, rfl, _⟩ := LiftControl.result_primitive_spec made
-    rfl
-  obtain ⟨body, yes, no, _, lowered, testAt, branchAt, _⟩ :=
-    guard_target site projected unique fits stopAt within dispatch moved fresh (List.prefix_refl _)
-      closedAt appended noEdge contAt
-  simp only [Nat.sub_self, Nat.add_zero] at testAt branchAt
-  have bodyEq : body = .primitive .isMap [CoreToFullSsa.operand site.entry.params.val id]
-      [CoreToFullSsa.slot site.entry.params.val cond] none := by
-    cases program with
-    | reference old =>
-      exfalso
-      obtain ⟨dsts, rfl, _⟩ := LiftControl.result_primitive_spec made
-      simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
-    | extended tables code =>
-      simp only [LiftSsaExt.Program.lowerInstr] at lowered
-      rw [is_map_body made] at lowered
-      exact (Option.some.inj lowered).symm
-  subst bodyEq
-  have sourceStep := is_map_source_step runtime source s fetched (src := .reg r.val) read
-  have targetRead : [CoreToFullSsa.operand site.entry.params.val id].mapM
-      (FullSsa.Operand.read t.frame.regs) = some [value] := by
-    have agree := site.registers.1 r.val srcRange id binding
-    have : (CoreToFullSsa.operand site.entry.params.val id).read t.frame.regs = some value := by
-      show t.frame.regs (CoreToFullSsa.slot site.entry.params.val id) = some value
-      rw [← agree]
-      exact read
-    simp [this]
-  have eval : LiftSsaExt.Primitive.eval runtime t.currentModule t.process .isMap [value] =
-      .values [.bool (isMapValue value)] t.process [] := by
-    cases value <;> rfl
-  obtain ⟨values, landing, count, readEdge, path, destination⟩ :=
-    arms (CoreToFullSsa.slot site.entry.params.val cond) yes no branchAt
-  exact guard_site site (LiftBranchTrace.Prefix.refl runtime program t) sourceStep testAt
-    (.extended _ _ _ _) branchAt targetRead eval readEdge path destination
 
 /-- `ArgInRange` reads only the register layout. -/
 theorem argInRange_of_lay {st st' : FnLift} (same : st'.lay = st.lay) {arg : beam.BeamArg}
@@ -720,131 +619,5 @@ theorem map_fields_body {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {ba
   obtain ⟨dsts, rfl, outputs⟩ := LiftControl.result_primitive_spec made
   simp [LiftSsaExt.instr, LiftSsaExt.callEdge, primitiveBlock, CoreToFullSsa.instr, CoreToFullSsa.prim,
     LiftSsaExt.testPrim, LiftSsaExt.boolRep, outputs, condType, continuation_none]
-
-/-- **L7: `has_map_fields` (157) on an X register, at a frame placement.** The lifter reads the
-subject register (nothing emitted) and the key list (`read_prefix_list`: an immediate key is one
-silent `move`), then emits the raw-Boolean `hasMapFields` test and its branch. The chosen arm's
-edge arguments and landing are the input `arms`, at the read point `ready`. -/
-theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
-    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame) {external : Exports}
-    (projected : LiftSsaExt.program core external = some program)
-    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
-    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop)
-    (within : site.bytecode < stop)
-    {ins : beam.BeamInstr} {failArg keysArg : beam.BeamArg} {r : U32} {keyArgs : Slice beam.BeamArg}
-    {keySrcs : List FullBeam.Src} {m : FullVal} {keys : List FullVal} {failure : Nat}
-    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 157#u16)
-    (args : ins.args.val = [failArg, .XReg r, keysArg])
-    (listed : BeamcCore.Lift.ssa.lift.list_of keysArg = ok keyArgs)
-    (srcRange : r.val < site.state.lay.nx.val)
-    (linked : LiftReadPrefix.ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
-    (keysRange : ∀ a ∈ keyArgs.val, LiftReadPrefix.ArgInRange site.state a)
-    (keysDecoded : keyArgs.val.mapM site.context.src = some keySrcs)
-    (read : s.frame.regs r.val = some m)
-    (keyValues : keySrcs.mapM (FullBeam.Src.read s.frame.regs) = some keys)
-    (fetched : source.fetch s.frame.point =
-      some (.reference (.exec .hasMapFields (.reg r.val :: keySrcs) [] (some failure))))
-    (arms : ∀ (ready : State World) (readState : FnLift) (readRow : ssa.SsaBlock) (dst : Nat)
-        (yes no : FullSsa.Edge),
-      LiftReadPrefix.ReadDone site readState readRow ready →
-      program.fetch ready.advance.frame.point =
-        some (.reference (.control (.condBr (.param (dst + 1)) yes no))) →
-      ∃ (values : List (Nat × FullVal)) (landing : Frame) (count : Nat),
-        (if mapFieldsValue m keys then yes else no).arguments.mapM (fun (slot, operand) =>
-          (operand.read (ready.frame.regs.write dst (.bool (mapFieldsValue m keys)))).map (slot, ·)) =
-            some values ∧
-        LandingPrefixAt program ((ready.withRegs (values.foldl (fun rs (slot, v) => rs.write slot v)
-          (ready.frame.regs.write dst (.bool (mapFieldsValue m keys))))).atPc
-            (if mapFieldsValue m keys then yes else no).target).frame landing count ∧
-        (FrameSite core (s.atPc (if mapFieldsValue m keys then s.frame.point.pc + 1 else failure)).frame
-            landing ∨
-          PendingBlockLabel core (s.atPc (if mapFieldsValue m keys then s.frame.point.pc + 1 else failure)).frame
-            landing)) :
-    ∃ width, ContinuingSite runtime source program core s t width := by
-  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
-  obtain ⟨rowsFit, typesKept, litsKept, valuesFit⟩ := dispatch_bounds site fits stopAt within dispatch
-  obtain ⟨_, mapArg, mapId, mapState, keysArg', keyArgs', keyIds, keysState, operands, _, _,
-    mapAt, readMap, keysAt, listedAt, readKeys, operandsVal, _, _, tested⟩ :=
-    map_fields_dispatch found opcode dispatch
-  have mapIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.XReg r) := by
-    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
-  have keysIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 2#usize = ok keysArg := by
-    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
-  obtain rfl := Result.ok_injective (mapAt.symm.trans mapIs)
-  obtain rfl := Result.ok_injective (keysAt.symm.trans keysIs)
-  obtain rfl := Result.ok_injective (listedAt.symm.trans listed)
-  obtain ⟨rfl, binding⟩ := read_x readMap
-  -- the key reads keep the frame and only grow the active row
-  have keysLoop := readKeys
-  simp only [FnLift.read_list] at keysLoop
-  have grown := LiftReadPrefix.read_list_loop_mono _ _ _ _ _ _ _ _ _ _ site.active keysLoop
-  have keysActive : keysState.cur = some site.current := grown.fields.2.2.1.trans site.active
-  obtain ⟨keysRow, keysRowAt, keysGrown⟩ := grown.row _ site.prefixAt
-  -- the test and the branch
-  obtain ⟨cond, instruction, instrs, cont, _, _, _, made, appended, condNum, _, contVal, moved,
-    afterTypes, afterLits, closedAt, _, contAt, _⟩ := test_shape tested valuesFit rowsFit keysActive keysRowAt
-  have freshRow : cont ≠ site.current := by
-    intro same
-    rw [same] at contVal
-    have := (List.getElem?_eq_some_iff.mp keysRowAt).1
-    omega
-  have noEdge : ssa.verify.instr_edge instruction = ok none := by
-    obtain ⟨_, rfl, _⟩ := LiftControl.result_primitive_spec made
-    rfl
-  obtain ⟨body, yes, no, rawBody, lowered, testAt, branchAt, _⟩ :=
-    guard_target site projected unique fits stopAt within dispatch moved freshRow keysGrown closedAt
-      appended noEdge contAt
-  have keysTypes : keysState.val_types.val <+: site.fn.val_types.val := by
-    rw [afterTypes] at typesKept
-    exact (List.prefix_append _ _).trans typesKept
-  have condType : site.fn.val_types.val[cond.val]? = some .Bool := by
-    apply LiftMixed.types_kept_of_prefix typesKept
-    rw [afterTypes, condNum]
-    simp
-  -- the key prefix
-  obtain ⟨ready, events, keysRun, keysDone, keysRead⟩ :=
-    LiftReadPrefix.read_prefix_list site projected unique fits readKeys keysDecoded keyValues keysRange linked
-      (by rw [← afterLits]; exact litsKept) keysRowAt (by rw [rawBody]; exact List.prefix_append _ _)
-      keysTypes
-  have mapReady : (CoreToFullSsa.operand site.entry.params.val mapId).read ready.frame.regs = some m := by
-    have bound : keysState.regs.val[r.val]? = some (some mapId) := by
-      rw [keysDone.frame.2.1]; exact binding
-    have agree := keysDone.registers.1 r.val (by rw [keysDone.frame.2.2.1]; exact srcRange) mapId bound
-    show ready.frame.regs (CoreToFullSsa.slot site.entry.params.val mapId) = some m
-    rw [← agree]
-    exact read
-  -- the linked test row
-  have bodyEq : body = .primitive (.test .hasMapFields false)
-      (operands.val.map (CoreToFullSsa.operand site.entry.params.val))
-      [CoreToFullSsa.slot site.entry.params.val cond] none := by
-    cases program with
-    | reference old =>
-      exfalso
-      obtain ⟨_, rfl, _⟩ := LiftControl.result_primitive_spec made
-      simp [LiftSsaExt.Program.lowerInstr, CoreToFullSsa.instr, CoreToFullSsa.prim] at lowered
-    | extended tables code =>
-      simp only [LiftSsaExt.Program.lowerInstr] at lowered
-      rw [map_fields_body made condType] at lowered
-      exact (Option.some.inj lowered).symm
-  subst bodyEq
-  have testReady : program.fetch ready.frame.point = some (.primitive (.test .hasMapFields false)
-      (operands.val.map (CoreToFullSsa.operand site.entry.params.val))
-      [CoreToFullSsa.slot site.entry.params.val cond] none) := by
-    rw [keysDone.point]; exact testAt
-  have branchReady : program.fetch ready.advance.frame.point = some (.reference (.control
-      (.condBr (CoreToFullSsa.operand site.entry.params.val cond) yes no))) := by
-    show program.fetch { ready.frame.point with pc := ready.frame.point.pc + 1 } = _
-    rw [keysDone.point]; exact branchAt
-  have targetRead : (operands.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM
-      (FullSsa.Operand.read ready.frame.regs) = some (m :: keys) := by
-    rw [operandsVal, List.map_cons, List.mapM_cons, mapReady, keysRead]
-    rfl
-  have sourceStep := map_fields_source_step runtime source s fetched (src := .reg r.val) read keyValues
-  obtain ⟨values, landing, count, readEdge, path, destination⟩ :=
-    arms ready keysState keysRow (CoreToFullSsa.slot site.entry.params.val cond) yes no keysDone branchReady
-  exact guard_site site keysRun sourceStep testReady (.extended _ _ _ _) branchReady targetRead
-    (map_fields_eval runtime ready.currentModule ready.process m keys) readEdge path destination
 
 end BeamcProofs.Top.LiftB0Test
