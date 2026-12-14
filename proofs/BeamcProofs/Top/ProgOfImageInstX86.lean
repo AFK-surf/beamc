@@ -519,15 +519,15 @@ unless it calls `BifCmp`, `op_safepoint_need` asks a row for it. -/
 theorem safepointCall_op {W : Type} {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs} {bootRet : BitVec 64} {literals : Spec.Mem} {bifOfKey}
     {g k : Nat}
-    (h : SafepointCallAt (instX86 st img out w addrs bootRet literals bifOfKey).prog g k) :
+    (h : SafepointCallAt (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog g k) :
     ∃ (f : mach.PhysMachFunction) (op : mach.MachOp) (sp : Std.U32),
       st.mach.functions.val[g]? = some f ∧ f.ops.val[k]? = some op ∧
       encode.verify.op_safepoint op = ok sp ∧ sp ≠ core.num.U32.MAX ∧
       callSafepoint f (k + 1) = some sp ∧
-      (((instX86 st img out w addrs bootRet literals bifOfKey).tbl W).calleeAt
-          (instX86 st img out w addrs bootRet literals bifOfKey).prog g k ≠ some (.rt .BifCmp) →
+      (((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).tbl W).calleeAt
+          (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog g k ≠ some (.rt .BifCmp) →
         encode.verify.meta.op_safepoint_need op = ok (sp, true)) := by
-  have hopat : ∀ op, (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt g k = some op →
+  have hopat : ∀ op, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt g k = some op →
       ∃ f, st.mach.functions.val[g]? = some f ∧ f.ops.val[k]? = some op := by
     intro op hh
     simp only [Prog.opAt, instX86, List.getElem?_map] at hh
@@ -646,7 +646,7 @@ premises: `XEntriesDistinct` (Front B, `InstX86Layout`),
 `EncodedRowsSound` (V1b, P-B2), `WalkedRows` (V1b, `walked`); `bifOfKey` is `INST-BIFKEY`. -/
 theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.CompiledProgram}
     {w : encode.EncodeWitness} {reds addrs rets} {obj : Image} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)}
+    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hsmaps : final.stack_maps = out.stack_maps) (hatoms : final.atom_table = out.atom_table)
@@ -656,12 +656,12 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     (hxd : XEntriesDistinct out st.mach.functions.val.length)
     (hP : EncodedRowsSound) (hW : WalkedRows st.mach out rets)
     (hcsr : CsrMaskRows st.mach)
-    (hfits : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog.FrameFits
+    (hfits : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).prog.FrameFits
       Arch.x86)
     (hbif : bifOfKey = directBifKey obj) :
     ProgOfImage Arch.x86 obj literals bootRet
-      (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog
-      ((instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).tbl W) := by
+      (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).prog
+      ((instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).tbl W) := by
   obtain ⟨-, hsm, hent, hat, -, -, -, hfu, hxr, -, -, hlf⟩ := hdrv
   obtain ⟨hflen, hatab, hmod⟩ := layout_tables h
   have hrets := rets_at_call ht h hw
@@ -726,7 +726,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       rw [he'] at he''
       cases he''
       have hm := csrMask_of_row hlt hperm (hcsr g f hf)
-      have hsaved : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog.saved
+      have hsaved : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).prog.saved
           Arch.x86 g = savedCsrs Arch.x86.csrs f.saved_csr_mask.val := by
         simp [Prog.saved, instX86, hf]
       refine ⟨by rw [hm, hsaved], fun hne' => ?_⟩

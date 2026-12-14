@@ -11,6 +11,9 @@ values use IDs from this namespace. An atom ID is its index in `names`. -/
 structure Linkage where
   names : List String
   builtin : Nat → Nat → Nat → Bool
+  /-- The linked address of each data symbol (`TCB-LINK`, ISA-DATA-RELOC): the linker places
+  data symbol `S` at `dataAddr S`; `none` where unlinked. -/
+  dataAddr : String → Option (BitVec 64) := fun _ => none
 
 /-- Resolve a zero-based module-local position through the actual AtU8 table. -/
 def atomId (link : Linkage) (m : BeamModule) (i : Nat) : Option Nat :=

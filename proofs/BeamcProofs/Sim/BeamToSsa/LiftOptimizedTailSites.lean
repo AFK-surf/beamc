@@ -17,7 +17,7 @@ def atomNames : CallFixture → List String
   | .transfer => LiftOptimizedEcho.Fixture.TailCall.atoms
   | .loop => echoAtoms
 
-def link (f : CallFixture) : Frontend.Linkage := ⟨atomNames f, fun _ _ _ => false⟩
+def link (f : CallFixture) : Frontend.Linkage := ⟨atomNames f, fun _ _ _ => false, fun _ => none⟩
 
 def sourceFrame (pc : Nat) (value : FullVal) : Frame :=
   ⟨⟨31, pc⟩, fun i => [value][i]?, [], none⟩
