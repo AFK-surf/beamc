@@ -406,7 +406,8 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
         rw [equal, condNum] at small
         exact Nat.lt_irrefl _ small
       refine ⟨fun i hi id bound => ?_, fun i hi id bound => ?_,
-        fun i hi id bound => base.x_defined i hi id bound, fun i hi id bound => base.y_defined i hi id bound⟩
+        fun i hi id bound => base.x_defined i hi id bound, fun i hi id bound => base.y_defined i hi id bound,
+        fun i hi id bound => ?_, fun i hi id bound => base.f_defined i hi id bound⟩
       · show s.frame.regs i = (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
         rw [base.1 i hi id bound]
         unfold RegFile.write
@@ -414,6 +415,11 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
       · show s.frame.regs (1024 + i) =
           (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
         rw [base.2 i hi id bound]
+        unfold RegFile.write
+        rw [if_neg (Ne.symm (away _ id bound))]
+      · show s.frame.regs (2049 + i) =
+          (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
+        rw [base.f_agree i hi id bound]
         unfold RegFile.write
         rw [if_neg (Ne.symm (away _ id bound))]
     have sized : LiftFrame.RegistersSized after := by

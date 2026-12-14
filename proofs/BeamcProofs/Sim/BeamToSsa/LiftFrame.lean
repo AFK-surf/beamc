@@ -24,15 +24,25 @@ structure RegistersAgree (state : FnLift) (entry : List ssa.ValId)
   /-- A mapped Y register holds a value. -/
   y_defined : ∀ i < state.lay.ny.val, ∀ id, state.regs.val[state.lay.nx.val + i]? = some (some id) →
     (source (1024 + i)).isSome
+  /-- The F bank: the lifter places it after X and Y, the reference machine at `2049`
+  (`Frontend.floatRegister`). -/
+  f_agree : ∀ i < state.lay.nf.val, ∀ id,
+    state.regs.val[state.lay.nx.val + state.lay.ny.val + i]? = some (some id) →
+    source (2049 + i) = target (CoreToFullSsa.slot entry id)
+  /-- A mapped F register holds a value. -/
+  f_defined : ∀ i < state.lay.nf.val, ∀ id,
+    state.regs.val[state.lay.nx.val + state.lay.ny.val + i]? = some (some id) →
+    (source (2049 + i)).isSome
 
 /-- `RegistersAgree` reads only a state's register map and layout, so it moves to any state with
 the same ones (use it instead of unfolding the structure). -/
 theorem RegistersAgree.transport {a b : FnLift} {entry : List ssa.ValId} {source target : RegFile}
     (agree : RegistersAgree a entry source target)
     (regs : b.regs.val = a.regs.val) (lay : b.lay = a.lay) : RegistersAgree b entry source target := by
-  obtain ⟨xs, ys, dxs, dys⟩ := agree
+  obtain ⟨xs, ys, dxs, dys, fs, dfs⟩ := agree
   exact ⟨by rw [regs, lay]; exact xs, by rw [regs, lay]; exact ys,
-    by rw [regs, lay]; exact dxs, by rw [regs, lay]; exact dys⟩
+    by rw [regs, lay]; exact dxs, by rw [regs, lay]; exact dys,
+    by rw [regs, lay]; exact fs, by rw [regs, lay]; exact dfs⟩
 
 /-- Mapped ⇒ defined (X bank): a mapped X register holds a value, and the
 target slot of its SSA name holds the same value. -/
@@ -54,6 +64,17 @@ theorem RegistersAgree.mapped_defined_y {state : FnLift} {entry : List ssa.ValId
       target (CoreToFullSsa.slot entry id) = some value := by
   obtain ⟨value, held⟩ := Option.isSome_iff_exists.mp (agree.y_defined i inside id binding)
   exact ⟨value, held, (agree.y_agree i inside id binding).symm.trans held⟩
+
+/-- Mapped ⇒ defined (F bank): a mapped F register holds a value, and the
+target slot of its SSA name holds the same value. -/
+theorem RegistersAgree.mapped_defined_f {state : FnLift} {entry : List ssa.ValId}
+    {source target : RegFile} (agree : RegistersAgree state entry source target)
+    {i : Nat} (inside : i < state.lay.nf.val) {id : ssa.ValId}
+    (binding : state.regs.val[state.lay.nx.val + state.lay.ny.val + i]? = some (some id)) :
+    ∃ value, source (2049 + i) = some value ∧
+      target (CoreToFullSsa.slot entry id) = some value := by
+  obtain ⟨value, held⟩ := Option.isSome_iff_exists.mp (agree.f_defined i inside id binding)
+  exact ⟨value, held, (agree.f_agree i inside id binding).symm.trans held⟩
 
 theorem read_y_register (state : FnLift) (input : LiftInput) (index : Usize)
     {y slot : U32} {id : ssa.ValId}
@@ -703,7 +724,7 @@ theorem registers_agree_after_reset {state after : FnLift} {entry : List ssa.Val
     (agree : RegistersAgree state entry source target) : RegistersAgree after entry source target := by
   obtain ⟨same, _, untouched, cleared⟩ := kill_y_fields reset
   have sameLayout : after.lay = state.lay := congrArg (·.lay) same
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro i bounded id binding
     rw [sameLayout] at bounded
     exact agree.1 i bounded id ((untouched i (.inl bounded)).symm ▸ binding)
@@ -718,6 +739,12 @@ theorem registers_agree_after_reset {state after : FnLift} {entry : List ssa.Val
     rw [sameLayout] at bounded binding
     rw [cleared i bounded] at binding
     cases binding
+  · intro i bounded id binding
+    rw [sameLayout] at bounded binding
+    exact agree.f_agree i bounded id ((untouched (state.lay.nx.val + state.lay.ny.val + i) (.inr (by omega))).symm ▸ binding)
+  · intro i bounded id binding
+    rw [sameLayout] at bounded binding
+    exact agree.f_defined i bounded id ((untouched (state.lay.nx.val + state.lay.ny.val + i) (.inr (by omega))).symm ▸ binding)
 
 /-- The existing FullBEAM decoding represents frame resets as forward inert
 steps. Cleared Y names impose no register agreement after this step. -/
@@ -759,11 +786,17 @@ def Register.inRange (state : FnLift) : Register → Prop
 outside the other bank's live range. This is a property of the destination,
 even when the compiler reserves extra X slots. -/
 def Register.unaliased (state : FnLift) : Register → Prop
-  | .x index => index.val < 1024 ∨ state.lay.ny.val ≤ index.val - 1024
-  | .y index => state.lay.nx.val ≤ 1024 + index.val
+  | .x index => (index.val < 1024 ∨ state.lay.ny.val ≤ index.val - 1024) ∧ index.val < 2049
+  | .y index => state.lay.nx.val ≤ 1024 + index.val ∧ index.val < 1025
+
+/-- An unaliased destination is below the F bank's reference slots. -/
+theorem Register.unaliased_below_float {state : FnLift} {dst : Register}
+    (safe : dst.unaliased state) : dst.beamSlot < 2049 := by
+  cases dst <;> simp only [Register.unaliased, Register.beamSlot] at safe ⊢ <;> omega
 
 theorem Register.unaliased_of_x_width {state : FnLift} {dst : Register}
-    (range : dst.inRange state) (width : state.lay.nx.val ≤ 1024) : dst.unaliased state := by
+    (range : dst.inRange state) (width : state.lay.nx.val ≤ 1024)
+    (yWidth : state.lay.ny.val ≤ 1025) : dst.unaliased state := by
   cases dst <;> simp only [Register.inRange, Register.unaliased] at range ⊢ <;> omega
 
 /-- The initialized emitter has room for all three register banks and the
@@ -844,18 +877,24 @@ private theorem registers_agree_iff {state : FnLift} {entry : List ssa.ValId}
         state.regs.val[r.liftSlot state]? = some (some id) →
         source r.beamSlot = target (CoreToFullSsa.slot entry id)) ∧
       (∀ r : Register, r.inRange state → ∀ id,
-        state.regs.val[r.liftSlot state]? = some (some id) → (source r.beamSlot).isSome) := by
+        state.regs.val[r.liftSlot state]? = some (some id) → (source r.beamSlot).isSome) ∧
+      ((∀ i < state.lay.nf.val, ∀ id,
+        state.regs.val[state.lay.nx.val + state.lay.ny.val + i]? = some (some id) →
+        source (2049 + i) = target (CoreToFullSsa.slot entry id)) ∧
+      (∀ i < state.lay.nf.val, ∀ id,
+        state.regs.val[state.lay.nx.val + state.lay.ny.val + i]? = some (some id) →
+        (source (2049 + i)).isSome)) := by
   constructor
-  · rintro ⟨xs, ys, dxs, dys⟩
-    refine ⟨fun r h id read => ?_, fun r h id read => ?_⟩
+  · rintro ⟨xs, ys, dxs, dys, fs, dfs⟩
+    refine ⟨fun r h id read => ?_, fun r h id read => ?_, fs, dfs⟩
     · cases r with
       | x index => exact xs index.val h id read
       | y index => exact ys index.val h id read
     · cases r with
       | x index => exact dxs index.val h id read
       | y index => exact dys index.val h id read
-  · rintro ⟨agree, defined⟩
-    refine ⟨?_, ?_, ?_, ?_⟩
+  · rintro ⟨agree, defined, fs, dfs⟩
+    refine ⟨?_, ?_, ?_, ?_, fs, dfs⟩
     · intro i inside id read
       let index := UScalar.ofNatCore (ty := .U32) i (by
         have bound := state.lay.nx.bv.isLt
@@ -945,11 +984,12 @@ theorem frame_move_registers (source target : RegFile)
   have srcIndex := rid_slot srcMapped
   have dstIndex := rid_slot dstMapped
   have related := (registers_agree_iff.mp agree).1
-  have definedBefore := (registers_agree_iff.mp agree).2
+  have definedBefore := (registers_agree_iff.mp agree).2.1
+  have floatBefore := (registers_agree_iff.mp agree).2.2
   have dataEq : target (CoreToFullSsa.slot entry id) = some value := by
     rw [srcIndex] at binding
     exact (related src srcRange id binding).symm.trans sourceRead
-  refine ⟨?_, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
   rotate_left
   · intro register bounded valueId nextBinding
     have bad : register.inRange state := by cases register <;> exact bounded
@@ -965,6 +1005,17 @@ theorem frame_move_registers (source target : RegFile)
       have other : dst.beamSlot ≠ register.beamSlot := fun h => equal (injects.2 h.symm)
       simp only [RegFile.write, ite_eq_right other]
       exact definedBefore register bad valueId nextBinding
+  · -- The F bank: the destination is an X or Y register, below both F ranges.
+    have liftBelow : dst.liftSlot state < state.lay.nx.val + state.lay.ny.val := by
+      cases dst <;> simp only [Register.liftSlot, Register.inRange] at dstRange ⊢ <;> omega
+    have beamBelow := Register.unaliased_below_float aliasFree
+    refine ⟨fun i bounded valueId nextBinding => ?_, fun i bounded valueId nextBinding => ?_⟩ <;>
+    · change regs.val[state.lay.nx.val + state.lay.ny.val + i]? = some (some valueId) at nextBinding
+      rw [contents, dstIndex, List.getElem?_set_ne (by omega)] at nextBinding
+      simp only [RegFile.write, ite_eq_right (show dst.beamSlot ≠ 2049 + i by omega)]
+      first
+        | exact floatBefore.1 i bounded valueId nextBinding
+        | exact floatBefore.2 i bounded valueId nextBinding
   intro register bounded valueId nextBinding
   have bad : register.inRange state := by cases register <;> exact bounded
   have sameSlot : register.liftSlot { state with regs } = register.liftSlot state := by

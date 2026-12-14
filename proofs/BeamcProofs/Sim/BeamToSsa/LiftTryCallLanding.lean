@@ -150,6 +150,12 @@ def casePlacement (value : FullVal) (extra : Nat) :
         with_unfolding_all rfl
       · cases bound
       · omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
   registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
   contextOrigin := fun _ h => nomatch h
@@ -207,5 +213,11 @@ theorem handler_case (value : FullVal) (extra : Nat) :
         with_unfolding_all rfl
       · cases bound
       · omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
 
 end BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.TryCall

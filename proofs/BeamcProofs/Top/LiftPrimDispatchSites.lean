@@ -64,7 +64,7 @@ theorem registers_write_fresh {state after : FnLift} {entry : List ssa.ValId}
     RegistersAgree after entry (source.write dst.beamSlot value)
       (target.write (CoreToFullSsa.slot entry id) value) := by
   have inside : dst.liftSlot state < state.regs.val.length := sized.slot_inside dstRange
-  obtain ⟨xs, ys, dxs, dys⟩ := agree
+  obtain ⟨xs, ys, dxs, dys, fs, dfs⟩ := agree
   have related : ∀ r : Register, r.inRange state → ∀ bound,
       state.regs.val[r.liftSlot state]? = some (some bound) →
       source r.beamSlot = target (CoreToFullSsa.slot entry bound) := by
@@ -108,7 +108,10 @@ theorem registers_write_fresh {state after : FnLift} {entry : List ssa.ValId}
       rw [List.getElem?_set_ne (Ne.symm liftNe)] at binding
       simp only [RegFile.write, if_neg (Ne.symm beamNe)]
       exact definedBefore r range bound binding
-  refine ⟨?_, ?_, ?_, ?_⟩
+  have liftBelow : dst.liftSlot state < state.lay.nx.val + state.lay.ny.val := by
+    cases dst <;> simp only [Register.liftSlot, Register.inRange] at dstRange ⊢ <;> omega
+  have beamBelow := Register.unaliased_below_float aliasFree
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro i range bound binding
     let index := UScalar.ofNatCore (ty := .U32) i (by
       have bound := state.lay.nx.bv.isLt
@@ -137,6 +140,19 @@ theorem registers_write_fresh {state after : FnLift} {entry : List ssa.ValId}
       exact Nat.lt_trans range bound)
     rw [layout] at range binding
     exact defined (.y index) range bound binding
+  · intro i range bound binding
+    rw [layout] at range binding
+    rw [written, List.getElem?_set_ne (by omega)] at binding
+    have older : bound.val < id.val := Nat.lt_of_lt_of_le (below _ bound binding) fresh
+    have slotNe : CoreToFullSsa.slot entry id ≠ CoreToFullSsa.slot entry bound := fun equal =>
+      Nat.ne_of_gt older (congrArg (·.val) (CoreToFullSsa.slot_injective entry equal))
+    simp only [RegFile.write, ite_eq_right (show dst.beamSlot ≠ 2049 + i by omega), ite_eq_right slotNe]
+    exact fs i range bound binding
+  · intro i range bound binding
+    rw [layout] at range binding
+    rw [written, List.getElem?_set_ne (by omega)] at binding
+    simp only [RegFile.write, ite_eq_right (show dst.beamSlot ≠ 2049 + i by omega)]
+    exact dfs i range bound binding
 
 theorem registers_sized_write {state after : FnLift} (sized : RegistersSized state)
     (layout : after.lay = state.lay) (width : after.regs.val.length = state.regs.val.length) :

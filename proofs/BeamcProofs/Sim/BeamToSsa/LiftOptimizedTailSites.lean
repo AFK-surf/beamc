@@ -94,6 +94,12 @@ private theorem call_registers (f : CallFixture) (plan : LiftPlan) (mc : ssa.pro
   · intro i range
     change i < 0 at range
     omega
+  · intro i range
+    change i < 0 at range
+    omega
+  · intro i range
+    change i < 0 at range
+    omega
 
 /-- Both compiled callers share an entry skeleton. The bodies are paired
 at the emitted CALL_ONLY instruction and its own TailCallDirect row. -/

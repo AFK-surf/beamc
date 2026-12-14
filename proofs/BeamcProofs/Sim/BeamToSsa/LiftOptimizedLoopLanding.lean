@@ -138,6 +138,12 @@ theorem placement (plan : LiftPlan) (mc : ssa.program.ModCtx)
   · intro i range
     have : i < 0 := by cases tag <;> exact range
     omega
+  · intro i range id binding
+    have : i < 0 := by cases tag <;> exact range
+    omega
+  · intro i range id binding
+    have : i < 0 := by cases tag <;> exact range
+    omega
 
 open scoped LiftOptimizedEcho.Fixture.Evaluation in
 private theorem edge (plan : LiftPlan) (mc : ssa.program.ModCtx) (tag : Site) (dest : Usize)

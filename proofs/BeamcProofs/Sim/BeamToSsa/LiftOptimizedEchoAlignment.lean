@@ -273,6 +273,12 @@ private theorem echoRegisterAgreement (plan : LiftPlan) (mc : ssa.program.ModCtx
   · intro i range
     change i < 0 at range
     omega
+  · intro i range
+    change i < 0 at range
+    omega
+  · intro i range
+    change i < 0 at range
+    omega
 
 theorem echoBodySite (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (emptyLiterals : plan.literals.val = []) :

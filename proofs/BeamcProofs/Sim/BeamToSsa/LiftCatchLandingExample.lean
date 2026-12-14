@@ -106,6 +106,12 @@ private def placement : FramePlacement core
       change i < 1 at within
       interval_cases i
       cases bound
+    · intro i within id bound
+      change i < 0 at within
+      omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
   registerWidth := ⟨rfl, by change 4 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.cons ⟨rfl, by with_unfolding_all rfl, rfl⟩ .nil, rfl, rfl⟩
   contextOrigin := fun _ h => nomatch h

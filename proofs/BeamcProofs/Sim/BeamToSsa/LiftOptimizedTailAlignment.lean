@@ -103,6 +103,12 @@ private theorem return_registers (prep : Prepared) :
   · intro i range
     change i < 0 at range
     omega
+  · intro i range
+    change i < 0 at range
+    omega
+  · intro i range
+    change i < 0 at range
+    omega
 
 private theorem callee_label (prep : Prepared) :
     LiftMixed.PendingBlockLabel (core prep.plan.ctx.atoms.names) (sourceState 2).frame
