@@ -3122,6 +3122,7 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     (nc : NoCaughtEdge f base ins)
     (lowered : instrExt names f base entry ins link resume = some row)
     (operands : ArgsDenote ar E entry s.frame.regs (symOperands ins) syms)
+    (hm : (instrSym ar f ins syms).2.kind = .unsupported)
     (rr : RecipeR ar (recipe f ins syms) ar' r) :
     InstrSound runtime p s f base entry ar' E syms r row := by
   cases ins
@@ -3161,6 +3162,36 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           exact sound_unboxI64 runtime p s da (by simpa [arg] using dsym) (by simpa [arg] using dfl)
         · exact sound_unsupported runtime p s rr.2
       · simp [hblk, hp] at hl
+  case ConstSmall dst n =>
+    simp only [recipe, extRecipe, baseRecipe] at rr
+    split at rr
+    · exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]
+    · split at rr
+      · exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]
+      · split at rr
+        · rename_i hb
+          exfalso
+          simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hb
+          obtain ⟨ht, h01⟩ := hb
+          have hty := (hasType_iff f dst .Bool).mp ht
+          rcases h01 with h0 | h1
+          · simp [instrSym, pureDef, valType, hty, h0] at hm
+          · have h0 : n.val ≠ 0 := by omega
+            simp [instrSym, pureDef, valType, hty, h0, h1] at hm
+        · exact sound_unsupported runtime p s rr.2
+  case Send d a b c =>
+    simp only [recipe] at rr
+    obtain ⟨rfl, rfl⟩ := rr
+    exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
+  case CallBif d m fn xs exc =>
+    cases exc with
+    | none =>
+      simp only [recipe] at rr
+      obtain ⟨rfl, rfl⟩ := rr
+      exact sound_effect_barrier runtime p s (Or.inl ⟨m, fn, xs, rfl⟩) lowered operands
+    | some e =>
+      simp only [recipe, extRecipe, baseRecipe] at rr
+      exact sound_unsupported runtime p s rr.2
   case MakeTuple dst elems stackAlloc =>
     have ops : ArgsDenote ar E entry s.frame.regs elems.val syms := operands
     have hl := instr_of_instrExt nc rfl rfl lowered
@@ -3267,8 +3298,24 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           · simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
               Internal.continuation, hblk, hp, hdl, hpl] at lowered
       · exact sound_unsupported runtime p s rr.2
-    all_goals sorry
-  all_goals sorry
+    all_goals first
+      | (
+          simp only [recipe, extRecipe, baseRecipe] at rr
+          first
+          | exact sound_unsupported runtime p s rr.2
+          | ((repeat' split at rr) <;> first
+              | exact sound_unsupported runtime p s rr.2
+              | (exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]; done)))
+      | (-- Prim tests (TypeTest / TestArity / IsTaggedTuple / Cmp): after V1b's OP_BOX_BOOL
+         sorry)
+  all_goals first
+    | (
+      simp only [recipe, extRecipe, baseRecipe] at rr
+      first
+      | exact sound_unsupported runtime p s rr.2
+      | ((repeat' split at rr) <;> first
+          | exact sound_unsupported runtime p s rr.2
+          | (exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]; done)))
 
 /-- **Rule 8, instructions.** `InstrSymR` is sound against the `CoreToFullSsa` row of the same
 instruction, lowered by `instrExt` (the lowering the Route B checker relates, `CertRows.instrExt_row`). -/
@@ -3296,7 +3343,7 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
         exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
     · by_cases hm : (instrSym ar f ins syms).2.kind = .unsupported
       · -- rows the mirror does not cover: `Prim` tests / floats, tuples, cons, boxing
-        exact sound_new_rows runtime p s wf bound inArena nc lowered operands rr
+        exact sound_new_rows runtime p s wf bound inArena nc lowered operands hm rr
       · obtain ⟨np, hce, nx, nb, ns⟩ := mirror_shape hm
         rw [mirror_operands hm] at operands
         rw [recipe_base np nb ns] at rr
