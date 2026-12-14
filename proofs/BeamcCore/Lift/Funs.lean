@@ -30712,6 +30712,395 @@ def ssa.program.collect_on_load
   ssa.program.collect_on_load_loop prog mods fun_keys (alloc.vec.Vec.new
     ssa.FuncId) 0#usize
 
+/-- [beamc_core::ssa::program::find_index]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.find_index_loop.body
+  (v : Slice (Std.U64 × Std.U32)) (key : Std.U64) (lo : Std.Usize)
+  (hi : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  if lo < hi
+  then
+    let i ← hi - lo
+    let i1 ← i / 2#usize
+    let mid ← lo + i1
+    let (i2, _) ← Slice.index_usize v mid
+    if i2 < key
+    then let lo1 ← mid + 1#usize
+         ok (cont (lo1, hi))
+    else ok (cont (lo, mid))
+  else ok (done lo)
+
+/-- [beamc_core::ssa::program::find_index]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.find_index_loop
+  (v : Slice (Std.U64 × Std.U32)) (key : Std.U64) (lo : Std.Usize)
+  (hi : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (lo1, hi1) => ssa.program.find_index_loop.body v key lo1 hi1)
+    (lo, hi)
+
+/-- [beamc_core::ssa::program::find_index]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.find_index
+  (v : Slice (Std.U64 × Std.U32)) (key : Std.U64) : Result Std.Usize := do
+  let hi := Slice.len v
+  let lo ← ssa.program.find_index_loop v key 0#usize hi
+  let i := Slice.len v
+  if lo < i
+  then
+    let (i1, _) ← Slice.index_usize v lo
+    if i1 = key
+    then ok lo
+    else ok (Slice.len v)
+  else ok (Slice.len v)
+
+/-- [beamc_core::ssa::program::names_found]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.names_found
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : Slice (Std.U64 × Std.U32))
+  (want : (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) :
+  Result Bool
+  := do
+  let (mg, fg, ar, fid) := want
+  let o ← ssa.program.packed_mfa mg fg ar
+  match o with
+  | none => ok false
+  | some key =>
+    let i ← ssa.program.find_index table key
+    let i1 := Slice.len table
+    if i < i1
+    then
+      let (_, i2) ← Slice.index_usize table i
+      let i3 ← lift (UScalar.cast .Usize i2)
+      let i4 := Slice.len exports
+      if i3 < i4
+      then
+        let i5 ← lift (UScalar.cast .Usize i2)
+        let t ← Slice.index_usize exports i5
+        let (m, _, _, _) := t
+        let (_, f, _, _) := t
+        let (_, _, a, _) := t
+        let (_, _, _, id) := t
+        if m = mg
+        then
+          if f = fg
+          then if a = ar
+               then ok (id = fid)
+               else ok false
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+
+/-- [beamc_core::ssa::program::import_exported]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.import_exported
+  (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx) (mi : Std.Usize)
+  (t : Std.Usize)
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : Slice (Std.U64 × Std.U32)) :
+  Result Bool
+  := do
+  let mc ← Slice.index_usize mods mi
+  let c ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+      ssa.program.Callee) mc.imports t
+  match c with
+  | ssa.program.Callee.Direct fid =>
+    let i := alloc.vec.Vec.len prog.modules
+    if mi < i
+    then
+      let bm ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamModule) prog.modules mi
+      let i1 := alloc.vec.Vec.len bm.imports
+      if t < i1
+      then
+        let im ←
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            beam.ImportEntry) bm.imports t
+        let i2 ← lift (UScalar.cast .Usize im.mod_atom)
+        let i3 := alloc.vec.Vec.len mc.atom_map
+        if i2 < i3
+        then
+          let i4 ← lift (UScalar.cast .Usize im.fun_atom)
+          let i5 := alloc.vec.Vec.len mc.atom_map
+          if i4 < i5
+          then
+            let i6 ← lift (UScalar.cast .Usize im.mod_atom)
+            let i7 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) mc.atom_map i6
+            let i8 ← lift (UScalar.cast .Usize im.fun_atom)
+            let i9 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U32) mc.atom_map i8
+            ssa.program.names_found exports table (i7, i9, im.arity, fid)
+          else ok false
+        else ok false
+      else ok false
+    else ok false
+  | ssa.program.Callee.Bif _ _ => ok true
+  | ssa.program.Callee.Apply _ _ => ok true
+
+/-- [beamc_core::ssa::program::rows_in_table]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.rows_in_table_loop.body
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : Slice (Std.U64 × Std.U32)) (ok1 : Bool) (e : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len exports
+  if e < i
+  then
+    let t ← Slice.index_usize exports e
+    let (m, _, _, _) := t
+    let (_, f, _, _) := t
+    let (_, _, a, _) := t
+    let o ← ssa.program.packed_mfa m f a
+    let ok2 ←
+      match o with
+      | none => ok false
+      | some key =>
+        do
+        let i1 ← ssa.program.find_index table key
+        let i2 := Slice.len table
+        if i1 < i2
+        then
+          let (_, i3) ← Slice.index_usize table i1
+          let i4 ← lift (UScalar.cast .Usize i3)
+          if i4 = e
+          then ok ok1
+          else ok false
+        else ok false
+    let e1 ← e + 1#usize
+    ok (cont (ok2, e1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::rows_in_table]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.rows_in_table_loop
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : Slice (Std.U64 × Std.U32)) (ok1 : Bool) (e : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, e1) => ssa.program.rows_in_table_loop.body exports table ok2 e1)
+    (ok1, e)
+
+/-- [beamc_core::ssa::program::rows_in_table]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.rows_in_table
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : Slice (Std.U64 × Std.U32)) :
+  Result Bool
+  := do
+  ssa.program.rows_in_table_loop exports table true 0#usize
+
+/-- [beamc_core::ssa::program::export_table]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.export_table_loop.body
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : alloc.vec.Vec (Std.U64 × Std.U32)) (ok1 : Bool) (e : Std.Usize) :
+  Result (ControlFlow ((alloc.vec.Vec (Std.U64 × Std.U32)) × Bool ×
+    Std.Usize) ((alloc.vec.Vec (Std.U64 × Std.U32)) × Bool))
+  := do
+  let i := Slice.len exports
+  if e < i
+  then
+    let t ← Slice.index_usize exports e
+    let (m, _, _, _) := t
+    let (_, f, _, _) := t
+    let (_, _, a, _) := t
+    let o ← ssa.program.packed_mfa m f a
+    let (table1, ok2) ←
+      match o with
+      | none => ok (table, false)
+      | some key =>
+        do
+        let i1 ← lift (UScalar.cast .U32 e)
+        let table2 ← alloc.vec.Vec.push table (key, i1)
+        ok (table2, ok1)
+    let e1 ← e + 1#usize
+    ok (cont (table1, ok2, e1))
+  else ok (done (table, ok1))
+
+/-- [beamc_core::ssa::program::export_table]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.export_table_loop
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : alloc.vec.Vec (Std.U64 × Std.U32)) (ok1 : Bool) (e : Std.Usize) :
+  Result ((alloc.vec.Vec (Std.U64 × Std.U32)) × Bool)
+  := do
+  loop
+    (fun (table1, ok2, e1) => ssa.program.export_table_loop.body exports table1
+      ok2 e1)
+    (table, ok1, e)
+
+/-- [beamc_core::ssa::program::export_table]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.export_table
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) :
+  Result (Option (alloc.vec.Vec (Std.U64 × Std.U32)))
+  := do
+  let i := Slice.len exports
+  let i1 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+  if i > i1
+  then ok none
+  else
+    let i2 := Slice.len exports
+    let table := alloc.vec.Vec.with_capacity (Std.U64 × Std.U32) i2
+    let (table1, ok1) ←
+      ssa.program.export_table_loop exports table true 0#usize
+    if ok1
+    then
+      let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut table1)
+      let s1 ← ssa.atoms.sort_pairs s
+      let table2 := deref_mut_back s1
+      ok (some table2)
+    else ok none
+
+/-- [beamc_core::ssa::program::strictly_increasing]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.strictly_increasing_loop.body
+  (v : Slice (Std.U64 × Std.U32)) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len v
+  if k < i
+  then
+    let i1 ← k - 1#usize
+    let (i2, _) ← Slice.index_usize v i1
+    let (i3, _) ← Slice.index_usize v k
+    let ok2 ← if i2 >= i3
+                then ok false
+                else ok ok1
+    let k1 ← k + 1#usize
+    ok (cont (ok2, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::strictly_increasing]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.strictly_increasing_loop
+  (v : Slice (Std.U64 × Std.U32)) (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => ssa.program.strictly_increasing_loop.body v ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::ssa::program::strictly_increasing]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.strictly_increasing
+  (v : Slice (Std.U64 × Std.U32)) : Result Bool := do
+  ssa.program.strictly_increasing_loop v true 1#usize
+
+/-- [beamc_core::ssa::program::direct_imports_exported]: loop body 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.direct_imports_exported_loop0_loop0.body
+  (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx)
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : alloc.vec.Vec (Std.U64 × Std.U32)) (mi : Std.Usize) (ok1 : Bool)
+  (t : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let mc ← Slice.index_usize mods mi
+  let i := alloc.vec.Vec.len mc.imports
+  if t < i
+  then
+    let s := alloc.vec.Vec.deref table
+    let b ← ssa.program.import_exported prog mods mi t exports s
+    let t1 ← t + 1#usize
+    ok (cont (ok1 && b, t1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::direct_imports_exported]: loop 1:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.direct_imports_exported_loop0_loop0
+  (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx)
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : alloc.vec.Vec (Std.U64 × Std.U32)) (ok1 : Bool) (mi : Std.Usize)
+  (t : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, t1) => ssa.program.direct_imports_exported_loop0_loop0.body prog
+      mods exports table mi ok2 t1)
+    (ok1, t)
+
+/-- [beamc_core::ssa::program::direct_imports_exported]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.direct_imports_exported_loop0.body
+  (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx)
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : alloc.vec.Vec (Std.U64 × Std.U32)) (ok1 : Bool) (mi : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := Slice.len mods
+  if mi < i
+  then
+    let ok2 ←
+      ssa.program.direct_imports_exported_loop0_loop0 prog mods exports table
+        ok1 mi 0#usize
+    let mi1 ← mi + 1#usize
+    ok (cont (ok2, mi1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::direct_imports_exported]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.direct_imports_exported_loop0
+  (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx)
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId))
+  (table : alloc.vec.Vec (Std.U64 × Std.U32)) (ok1 : Bool) (mi : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, mi1) => ssa.program.direct_imports_exported_loop0.body prog mods
+      exports table ok2 mi1)
+    (ok1, mi)
+
+/-- [beamc_core::ssa::program::direct_imports_exported]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.direct_imports_exported
+  (prog : beam.BeamProgram) (mods : Slice ssa.program.ModCtx)
+  (exports : Slice (Std.U32 × Std.U32 × Std.U32 × ssa.FuncId)) :
+  Result Bool
+  := do
+  let o ← ssa.program.export_table exports
+  match o with
+  | none => ok false
+  | some t =>
+    let s := alloc.vec.Vec.deref t
+    let b ← ssa.program.strictly_increasing s
+    if b
+    then
+      let s1 := alloc.vec.Vec.deref t
+      let b1 ← ssa.program.rows_in_table exports s1
+      if b1
+      then
+        ssa.program.direct_imports_exported_loop0 prog mods exports t true
+          0#usize
+      else ok false
+    else ok false
+
 /-- [beamc_core::ssa::program::visible_exports]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -30791,19 +31180,29 @@ def ssa.program.program_tables
   let s3 := alloc.vec.Vec.deref v
   let exports ← ssa.program.visible_exports s s3
   let s4 := alloc.vec.Vec.deref ctx.mods
-  let r ← ssa.program.collect_on_load prog s4 fun_keys
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let v1 ←
-      alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone
-        ctx.atoms.names
-    let sp ←
-      ssa.program.assemble_program v1 functions exports literals val records
-    ok (core.result.Result.Ok sp)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      ssa.SsaProgram (core.convert.FromSame CompileError) residual
+  let s5 := alloc.vec.Vec.deref exports
+  let b ← ssa.program.direct_imports_exported prog s4 s5
+  if b
+  then
+    let s6 := alloc.vec.Vec.deref ctx.mods
+    let r ← ssa.program.collect_on_load prog s6 fun_keys
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let v1 ←
+        alloc.vec.CloneVec.clone alloc.string.String.Insts.CoreCloneClone
+          ctx.atoms.names
+      let sp ←
+        ssa.program.assemble_program v1 functions exports literals val records
+      ok (core.result.Result.Ok sp)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        ssa.SsaProgram (core.convert.FromSame CompileError) residual
+  else
+    let ce ←
+      ssa.program.lerr (toStr
+        "a direct import is not the program\'s export of its name")
+    ok (core.result.Result.Err ce)
 
 /-- [beamc_core::ssa::program::lift_finish]:
     Source: 'crates/beamc-core/src/ssa/program.rs'
