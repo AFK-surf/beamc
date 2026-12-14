@@ -12,9 +12,8 @@ valuation; the `walk_sound` statement should carry one.
 
 * `base_off_sound`: `base_off` is `ρ a = ρ base + k` when `ρ` respects `Add`/`Sub` of an `Imm`
   (`AddrVal`).
-* `disjoint_sound`: a `true` from `disjoint` gives modular byte-range disjointness — proved for the
-  same-base branch; the region branch (`SpEntry` vs `Ctx` bases, any offsets) is a premise
-  (`RegionApart`): the checker trusts it without an offset bound.
+* `disjoint_sound`: a `true` from `disjoint` gives modular byte-range disjointness (since #1481
+  `disjoint` answers `true` only for the same base, so no region premise is left).
 * `mem_read_sem`: with the path's memory the entry memory plus the path's writes in order
   (8-byte stores, as MachEv's `Store`), a found write gives the word read; no write found gives
   the entry memory's read (the `Load` node).
@@ -114,18 +113,8 @@ theorem base_off_sound {ar : Arena} (val : AddrVal ρ ar) {a b : Std.U32} {k : S
 def ByteApart (A : BitVec 64) (wa : Nat) (B : BitVec 64) (wb : Nat) : Prop :=
   wa ≤ (B - A).toNat ∧ wb ≤ (A - B).toNat
 
-variable (ρ) in
-/-- **The region premise** (`disjoint`'s second branch): two different region bases (`SpEntry`,
-`Ctx`) are apart at any offsets. Not derivable from the arithmetic: needs a model clause on the
-stack and context regions and an offset bound the checker does not impose. -/
-def RegionApart (ar : Arena) : Prop :=
-  ∀ (a b : Std.U32) (wa wb : Std.U8) (ba bb : Std.U32) (ka kb : Std.I64),
-    certcheck_mach.base_off ar a = ok (ba, ka) → certcheck_mach.base_off ar b = ok (bb, kb) →
-    ba ≠ bb → certcheck_mach.is_region ar ba = ok true → certcheck_mach.is_region ar bb = ok true →
-    ByteApart (ρ a) wa.val (ρ b) wb.val
-
-/-- **`disjoint` is sound** (same-base branch proved; region branch from `RegionApart`). -/
-theorem disjoint_sound {ar : Arena} (val : AddrVal ρ ar) (regions : RegionApart ρ ar)
+/-- **`disjoint` is sound** (#1481: only the same-base branch answers `true`). -/
+theorem disjoint_sound {ar : Arena} (val : AddrVal ρ ar)
     {a b : Std.U32} {wa wb : Std.U8} (h : certcheck_mach.disjoint ar a wa b wb = ok true) :
     ByteApart (ρ a) wa.val (ρ b) wb.val := by
   unfold certcheck_mach.disjoint at h
@@ -145,9 +134,7 @@ theorem disjoint_sound {ar : Arena} (val : AddrVal ρ ar) (regions : RegionApart
         let i5 ← lift (UScalar.cast .U64 wb)
         ok (d_ba >= i5)
       else ok false
-    else do
-      let b1 ← certcheck_mach.is_region ar ba
-      if b1 then certcheck_mach.is_region ar bb else ok false) = ok true := h
+    else ok false) = ok true := h
   split at h
   · rename_i hsame
     subst hsame
@@ -191,14 +178,7 @@ theorem disjoint_sound {ar : Arena} (val : AddrVal ρ ar) (regions : RegionApart
         simp [UScalar.val, IScalar.hcast_bv_eq]
       exact ⟨by rw [← dab, ← cwa]; exact hge1, by rw [← dba, ← cwb]; exact hge2⟩
     · okc h
-  · rename_i hne
-    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
-    split at h
-    · rename_i hb1t
-      have : b1 = true := by simpa using hb1t
-      subst this
-      exact regions a b wa wb ba bb ka kb hba hbb hne hb1 h
-    · okc h
+  · okc h
 
 /-! ## The path memory and the last write -/
 
@@ -239,7 +219,7 @@ theorem pair_eq_true {p q : Std.U32 × Std.I64}
 
 /-- **The meaning of `mem_read`'s scan**: on a found write, the word of the path memory at the
 read's address is the written word; with every write apart, it is the entry memory's word. -/
-theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar) (regions : RegionApart ρ ar)
+theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar) 
     {v : alloc.vec.Vec Write} {addr : Std.U32} {out : Std.U32} {dn : Bool}
     (h : certcheck_mach.mem_read_loop ar v addr 8#u8 (alloc.vec.Vec.len v) ssa_sym.sym.NONE false =
       ok (out, dn))
@@ -251,7 +231,7 @@ theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar) (regions : RegionApart �
   have apartOf : ∀ x ∈ v.val, certcheck_mach.disjoint ar x.1 x.2.1 addr 8#u8 = ok true →
       ByteApart (ρ x.1) 8 (ρ addr) 8 := by
     intro x hx hd
-    have := disjoint_sound val regions hd
+    have := disjoint_sound val hd
     rw [all8 x hx] at this
     simpa using this
   refine ⟨fun hd hne => ?_, fun hd => ?_⟩
