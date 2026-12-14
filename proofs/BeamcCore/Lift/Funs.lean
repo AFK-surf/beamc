@@ -31471,69 +31471,6 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
     else ok false
   else ok false
 
-/-- [beamc_core::ssa::program::closes_block]:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-def ssa.program.closes_block (op : Std.U16) : Result Bool := do
-  if op = 2#u16
-  then ok true
-  else if op = 19#u16
-       then ok true
-       else ok (op = 78#u16)
-
-/-- [beamc_core::ssa::program::falls_through]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-@[rust_loop_body]
-def ssa.program.falls_through_loop.body
-  (code : Slice beam.BeamInstr) (bad : Bool) (k : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  if bad
-  then ok (done bad)
-  else
-    let i ← k + 1#usize
-    let i1 := Slice.len code
-    if i < i1
-    then
-      let bi ← Slice.index_usize code i
-      let bad1 ←
-        if bi.opcode = beam.opcodes.OP_LABEL
-        then
-          do
-          let bi1 ← Slice.index_usize code k
-          let b ← ssa.program.closes_block bi1.opcode
-          if b
-          then ok bad
-          else ok true
-        else
-          if bi.opcode = beam.opcodes.OP_INT_CODE_END
-          then
-            do
-            let bi1 ← Slice.index_usize code k
-            let b ← ssa.program.closes_block bi1.opcode
-            if b
-            then ok bad
-            else ok true
-          else ok bad
-      ok (cont (bad1, i))
-    else ok (done bad)
-
-/-- [beamc_core::ssa::program::falls_through]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-@[rust_loop]
-def ssa.program.falls_through_loop
-  (code : Slice beam.BeamInstr) (bad : Bool) (k : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (bad1, k1) => ssa.program.falls_through_loop.body code bad1 k1)
-    (bad, k)
-
-/-- [beamc_core::ssa::program::falls_through]:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-@[reducible]
-def ssa.program.falls_through (code : Slice beam.BeamInstr) : Result Bool := do
-  ssa.program.falls_through_loop code false 0#usize
-
 /-- [beamc_core::ssa::program::first_wide_module]: loop body 1:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -31598,22 +31535,11 @@ def ssa.program.first_wide_module_loop0.body
     let bad3 ←
       ssa.program.first_wide_module_loop0_loop0 v bad2 i bm.code 0#usize
     let i5 := alloc.vec.Vec.len v
-    let bad4 ←
-      if bad3 = i5
-      then
-        do
-        let s := alloc.vec.Vec.deref bm.code
-        let b ← ssa.program.falls_through s
-        if b
-        then ok i
-        else ok bad3
-      else ok bad3
-    let i6 := alloc.vec.Vec.len v
-    if bad4 < i6
-    then let i7 := alloc.vec.Vec.len v
-         ok (cont (bad4, i7))
-    else let i7 ← i + 1#usize
-         ok (cont (bad4, i7))
+    if bad3 < i5
+    then let i6 := alloc.vec.Vec.len v
+         ok (cont (bad3, i6))
+    else let i6 ← i + 1#usize
+         ok (cont (bad3, i6))
   else ok (done bad)
 
 /-- [beamc_core::ssa::program::first_wide_module]: loop 0:
@@ -33881,7 +33807,7 @@ def ssa.program.check_narrow
       then
         let ce ←
           ssa.program.lerr (toStr
-            "instruction outside the certified build\'s allowlist, or a fallthrough into a label")
+            "instruction outside the certified build\'s allowlist")
         ok (core.result.Result.Err ce)
       else
         let r ← ssa.program.first_unranged_module prog

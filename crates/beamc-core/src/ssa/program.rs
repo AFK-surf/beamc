@@ -1180,31 +1180,8 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
     }
 }
 
-/// An opcode that ends a block without falling through: `func_info` (2), `return` (19) or
-/// `call_ext_only` (78).
-fn closes_block(op: u16) -> bool {
-    op == 2 || op == 19 || op == 78
-}
-
-/// `NO-FALLTHROUGH`: the instruction before every label and before `int_code_end` closes its
-/// block. A function ends at a label or at `int_code_end` (`check_function_end`), so the last
-/// instruction of every function and the one before every label inside it closes its block: the
-/// narrow fragment never falls into a label.
-fn falls_through(code: &[crate::beam::BeamInstr]) -> bool {
-    let mut bad = false;
-    let mut k = 0;
-    while !bad && k + 1 < code.len() {
-        let next = code[k + 1].opcode;
-        if (next == OP_LABEL || next == OP_INT_CODE_END) && !closes_block(code[k].opcode) {
-            bad = true;
-        }
-        k += 1;
-    }
-    bad
-}
-
-/// Index of the first module with a literal table, an instruction outside the narrow fragment or a
-/// fallthrough into a label (`len` if none).
+/// Index of the first module with a literal table or an instruction outside the narrow fragment
+/// (`len` if none).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn first_wide_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
@@ -1229,9 +1206,6 @@ fn first_wide_module(prog: &BeamProgram) -> usize {
                 bad = i;
                 j = code.len();
             }
-        }
-        if bad == prog.modules.len() && falls_through(code) {
-            bad = i;
         }
         if bad < prog.modules.len() {
             i = prog.modules.len();
@@ -1905,8 +1879,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
 /// - every module has an empty literal table, and every instruction of it is in the narrow
-///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register), and no
-///   label or `int_code_end` is reached by falling through (`NO-FALLTHROUGH`, `falls_through`);
+///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register); a
+///   fallthrough into a label is allowed (the lift hop covers it, `FALLTHROUGH-SITE-F0`);
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
@@ -1933,7 +1907,7 @@ pub fn check_narrow(
     }
     let m = first_wide_module(prog);
     if m < prog.modules.len() {
-        return Err(lerr("instruction outside the certified build's allowlist, or a fallthrough into a label"));
+        return Err(lerr("instruction outside the certified build's allowlist"));
     }
     let r = first_unranged_module(prog);
     if r < prog.modules.len() {
@@ -1994,7 +1968,9 @@ pub const NARROW_MOD_TABLES: u8 = 16;
 pub const NARROW_MOD_SCAN: u8 = 32;
 /// An instruction of the function outside the narrow fragment (`narrow_instr`).
 pub const NARROW_FN_INSTR: u8 = 1;
-/// An instruction of the function falls through into a label or `int_code_end`.
+/// Retired: `check_narrow` admits a fallthrough into a label (the lift hop covers it,
+/// `FALLTHROUGH-SITE-F0`), so `narrow_report` never sets this bit. Kept so the bit numbering and
+/// the census tools' tables stay stable.
 pub const NARROW_FN_FALLTHROUGH: u8 = 2;
 /// The range is outside `range_ok`.
 pub const NARROW_FN_RANGE: u8 = 4;
@@ -2049,12 +2025,6 @@ fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
                 }
                 if !registers_narrow(&code[k]) {
                     kb |= NARROW_FN_REGS;
-                }
-                if k + 1 < code.len() {
-                    let next = code[k + 1].opcode;
-                    if (next == OP_LABEL || next == OP_INT_CODE_END) && !closes_block(code[k].opcode) {
-                        kb |= NARROW_FN_FALLTHROUGH;
-                    }
                 }
                 if kb != 0 {
                     if r < out.len() {

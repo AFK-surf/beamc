@@ -33,7 +33,7 @@ def JumpPlacedF0 : Prop :=
     (real : RealLift core)
     (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : State World)
     (ins : beamc_core.beam.BeamInstr),
-    Setting runtime core real lifted folded → F0Only real → F0NoFallthrough real →
+    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
     (site : LiftMixed.FramePlacement core s.frame t.frame) →
     site.lifted.input.m.code.val[site.bytecode.val]? = some ins →
     ins.opcode.val ∈ [1, 3, 153] →
@@ -44,7 +44,7 @@ def JumpPlacedF0 : Prop :=
 /-- **`FamilySitesF0 .jump`.** -/
 theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : JumpPlacedF0) :
     FamilySitesF0 .jump := by
-  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ noFall _tailBif
+  intro bridge pending World runtime core _ real lifted folded entry linkedEntry setting allowed _ _tailBif codeFits
     noHandlers uncaught empty _ entryAgree s t s' events instruction reached _ fetched family agree _
   rcases placedOrLabel runtime core real lifted folded entry linkedEntry setting allowed noHandlers uncaught
       empty entryAgree s t reached agree with placedSite | label
@@ -56,7 +56,7 @@ theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : J
         ⟨_, _, _, _, _, _, _, _, hl⟩
     · obtain ⟨rfl, -⟩ := List.cons.inj hl
       obtain rfl := sourceImage_jump image
-      exact sites runtime core real lifted folded s t ins setting allowed noFall site code op fetched agree
+      exact sites runtime core real lifted folded s t ins setting allowed codeFits site code op fetched agree
     all_goals
       obtain ⟨rfl, -⟩ := List.cons.inj hl
       simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction] at image

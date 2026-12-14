@@ -556,10 +556,11 @@ mod certified_build_tests {
         }
     }
 
-    /// The narrow certified build refuses, fail-closed, a label reached by falling through
-    /// (`NO-FALLTHROUGH`): f0 with the `return` before a label replaced by an allowlisted `line`.
+    /// The narrow certified build accepts a label reached by falling through (the lift hop covers
+    /// it, `FALLTHROUGH-SITE-F0`): f0 with a fresh label inserted before a `return` whose
+    /// predecessor does not close its block.
     #[test]
-    fn certified_build_refuses_a_fallthrough_into_a_label() {
+    fn certified_build_accepts_a_fallthrough_into_a_label() {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
         let mut m = beam::decode_module(raw).expect("decodes");
         let _ = beam::take_reflection_chunks(&mut m);
@@ -567,18 +568,26 @@ mod certified_build_tests {
         let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
         ssa::program::check_narrow(&prog, &core_ssa, true).expect("f0 is narrow");
         let mut wide = prog.clone();
-        let code = &mut wide.modules[0].code;
-        let k = (1..code.len())
-            .find(|&k| code[k].opcode == beam::opcodes::OP_LABEL && code[k - 1].opcode == 19)
-            .expect("a label after a return");
-        code[k - 1] = beam::BeamInstr { opcode: beam::opcodes::OP_LINE, args: alloc::vec![beam::BeamArg::Unsigned(0)] };
-        let refused = ssa::program::check_narrow(&wide, &core_ssa, true).expect_err("refused");
-        assert!(refused.message.contains("fallthrough"), "{refused:?}");
+        let module = &mut wide.modules[0];
+        let fresh = module.label_count;
+        module.label_count += 1;
+        let k = (1..module.code.len())
+            .find(|&k| {
+                module.code[k].opcode == 19
+                    && !matches!(module.code[k - 1].opcode, 2 | 19 | 78 | beam::opcodes::OP_LABEL)
+            })
+            .expect("a return after an instruction that does not close its block");
+        module.code.insert(
+            k,
+            beam::BeamInstr { opcode: beam::opcodes::OP_LABEL, args: alloc::vec![beam::BeamArg::Unsigned(u64::from(fresh))] },
+        );
+        let wide_ssa = ssa::program::lift_program(&wide).expect("lifts");
+        ssa::program::check_narrow(&wide, &wide_ssa, true).expect("a fallthrough into a label is narrow");
     }
 
     /// `narrow_report` (reading (b2)'s attribution of `check_narrow`) is clear on f0, which
-    /// `check_narrow` accepts, and puts the fallthrough of the test above on the function it is in
-    /// (the one whose range holds the `line` before the label), not on the module.
+    /// `check_narrow` accepts, stays clear on the fallthrough of the test above (admitted), and puts
+    /// a wide register on the function holding it.
     #[test]
     fn narrow_report_attributes_check_narrow() {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
@@ -598,11 +607,7 @@ mod certified_build_tests {
         code[k - 1] = beam::BeamInstr { opcode: beam::opcodes::OP_LINE, args: alloc::vec![beam::BeamArg::Unsigned(0)] };
         let r = ssa::narrow_report(&wide, &core_ssa);
         assert_eq!(r.module, alloc::vec![0u8]);
-        let hit: alloc::vec::Vec<usize> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.0).collect();
-        assert_eq!(hit.len(), 1, "{:?}", r.functions);
-        assert!(hit[0] < k - 1, "the function holding instruction {} has its func_info before it", k - 1);
-        assert_eq!(r.functions[0].iter().find(|f| f.1 != 0).map(|f| f.1), Some(ssa::NARROW_FN_FALLTHROUGH));
-        assert!(ssa::program::check_narrow(&wide, &core_ssa, true).is_err());
+        assert!(r.functions[0].iter().all(|f| f.1 & ssa::NARROW_FN_FALLTHROUGH == 0), "{:?}", r.functions);
         // An x register at `MAX_REG` in a `move`: `registers_narrow`, on the function holding it.
         let mut regs = prog.clone();
         let code = &mut regs.modules[0].code;
