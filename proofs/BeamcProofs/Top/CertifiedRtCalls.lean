@@ -15,7 +15,7 @@ import BeamcProofs.Top.NativeFinish
 the certified validator refuses a relocation that names neither a defined symbol nor a certified
 runtime callee (E1, CERT-RT-RELOCS, `verify_certified_relocs`), refuses a defined symbol named like
 a runtime thunk (`verify_certified_noThunkNames`), and `beamrt_bif_cmp_thunk` is not the symbol of
-`Yield`, `Raise` or `ApplyMfaPacked` (`CERTIFIED_RT_THUNKS`).
+`Yield`, `Raise` or `ApplyMfaPacked` (the admitted rows of `RT_ENTRIES`).
 -/
 
 open Aeneas Aeneas.Std Result
@@ -91,21 +91,63 @@ theorem bifCmp_symbol {sp : Std.U32} {g : Std.U32} {S : String}
 
 set_option maxRecDepth 20000 in
 set_option maxHeartbeats 3000000 in
+/-- **The certified runtime callees are exactly Yield, Raise and ApplyMfaPacked** (Fable P2 on
+#1652): the admitted rows of the extracted `RT_ENTRIES`, fixed here in a hand-written statement, so
+a PR that admits another thunk changes this theorem (and so a Lean statement), not only a Rust
+bit. -/
+theorem certifiedRtName_three {nm : Str} (h : CertifiedRtName nm) :
+    ∃ nt ∈ [abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.Raise,
+        abi_names.native_thunk.NativeThunk.ApplyMfaPacked],
+      ∃ (id : Std.U32) (symbol : Str), abi_names.native_thunk.NativeThunk.func_id nt = ok id ∧
+        abi_names.native_thunk.NativeThunk.func_symbol id = ok (some symbol) ∧
+        symbol.val = nm.val := by
+  obtain ⟨a, i, e, id, symbol, ha, hnt, hadm, hid, hsym, hval⟩ := h
+  unfold mach_verify.linear.table.RT_ENTRIES at ha
+  obtain ⟨c1, -, ha1⟩ := (bind_eq_ok _ _ _).mp ha
+  clear ha
+  obtain ⟨c2, -, ha2⟩ := (bind_eq_ok _ _ _).mp ha1
+  clear ha1
+  obtain ⟨c3, -, ha3⟩ := (bind_eq_ok _ _ _).mp ha2
+  clear ha2
+  obtain ⟨c4, -, ha4⟩ := (bind_eq_ok _ _ _).mp ha3
+  clear ha3
+  obtain rfl := (Result.ok_injective ha4).symm
+  have hlt : i.val < 8 := by
+    by_contra c
+    have c' : 8 ≤ i.val := by omega
+    unfold Array.index_usize at hnt
+    simp [Array.make, List.getElem?_eq_none, c'] at hnt
+  unfold Array.index_usize at hnt
+  have casesN : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 ∨ i.val = 6 ∨ i.val = 7 := by omega
+  rcases casesN with e | e | e | e | e | e | e | e <;> simp [Array.make, e] at hnt <;> subst hnt <;>
+    simp at hadm <;> exact ⟨_, by simp, id, symbol, hid, hsym, hval⟩
+
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 3000000 in
 /-- `beamrt_bif_cmp_thunk` is no certified runtime callee's symbol. -/
 theorem bifCmp_not_certified {nm : Str} (h : nm.val = bifCmpBytes) : ¬ CertifiedRtName nm := by
-  rintro ⟨i, nt, id, symbol, hnt, hid, hsym, hval⟩
+  rintro ⟨a, i, e, id, symbol, ha, hnt, hadm, hid, hsym, hval⟩
   rw [h] at hval
-  unfold Array.index_usize encode.verify.CERTIFIED_RT_THUNKS at hnt
-  have cases3 : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 := by
+  unfold mach_verify.linear.table.RT_ENTRIES at ha
+  obtain ⟨c1, -, ha1⟩ := (bind_eq_ok _ _ _).mp ha
+  clear ha
+  obtain ⟨c2, -, ha2⟩ := (bind_eq_ok _ _ _).mp ha1
+  clear ha1
+  obtain ⟨c3, -, ha3⟩ := (bind_eq_ok _ _ _).mp ha2
+  clear ha2
+  obtain ⟨c4, -, ha4⟩ := (bind_eq_ok _ _ _).mp ha3
+  clear ha3
+  obtain rfl := (Result.ok_injective ha4).symm
+  have hlt : i.val < 8 := by
     by_contra c
-    have e : 3 ≤ i.val := by omega
-    have none3 : ([abi_names.native_thunk.NativeThunk.Yield, abi_names.native_thunk.NativeThunk.Raise,
-        abi_names.native_thunk.NativeThunk.ApplyMfaPacked] : List _)[i.val]? = none :=
-      List.getElem?_eq_none (by simp; omega)
-    simp [Array.make, none3] at hnt
-  rcases cases3 with e | e | e <;>
-  · simp [Array.make, e] at hnt
-    subst hnt
+    have c' : 8 ≤ i.val := by omega
+    unfold Array.index_usize at hnt
+    simp [Array.make, List.getElem?_eq_none, c'] at hnt
+  unfold Array.index_usize at hnt
+  have casesN : i.val = 0 ∨ i.val = 1 ∨ i.val = 2 ∨ i.val = 3 ∨ i.val = 4 ∨ i.val = 5 ∨ i.val = 6 ∨ i.val = 7 := by omega
+  rcases casesN with e | e | e | e | e | e | e | e <;> simp [Array.make, e] at hnt <;> subst hnt <;>
+    simp at hadm
+  all_goals
     unfold abi_names.native_thunk.NativeThunk.func_id at hid
     rw [thunk_first_func_id] at hid
     simp (config := { decide := true }) [abi_names.native_thunk.NativeThunk.read_discriminant,
