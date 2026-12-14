@@ -56,12 +56,6 @@ structure At (prog : MachEv.Prog) (mf : BeamcCore.Mach.mach.PhysMachFunction) (s
   pc : s.m.pc = pos.val
   running : s.outcome = .running
 
-/-- The producer's label table names `Label` ops: a found label's position holds that label. -/
-def LabelPosAgree (p : mach_verify.segprod.Prod) (mf : BeamcCore.Mach.mach.PhysMachFunction) :
-    Prop :=
-  ∀ l tp, mach_verify.segprod.label_at p l = ok tp → tp ≠ mach_verify.segprod.NOPOS →
-    mf.ops.val[tp.val]? = some (.Label l)
-
 /-- The producer's SP offset as the machine word `Pins` adds to the entry SP. -/
 def spWord (sp : Std.I64) : BitVec 64 := BitVec.ofInt 64 sp.val
 
@@ -120,47 +114,118 @@ theorem tailJmpFunc_words {p : mach_verify.segprod.Prod}
           evalW (wArena ar') E ρ (Reads.ofState s.m) (args.val[j].val + 1) args.val[j].val := by
   sorry
 
-/-- **T10 `Trap`**: the machine has no edge at a `Trap` (a fault), so the segment's `Unreachable`
-end is never reached by a run that continues. -/
-theorem trap_stuck {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {s : State W}
-    (at_ : At prog mf s pos) (op : mf.ops.val[pos.val]? = some .Trap) :
-    ∀ tr s', ¬ MachEvStep arch abi prog tbl runtime s tr s' := by
-  sorry
+/-- **T10 `Trap`**: the machine's only edge at a `Trap` is to `fault` (`MachEvStep.trap`), which
+has no edge and no end: the segment's `Unreachable` end is never followed by a run that goes on. -/
+theorem trap_faults {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {s : State W}
+    (at_ : At prog mf s pos) (op : mf.ops.val[pos.val]? = some .Trap) {tr s'}
+    (st : MachEvStep arch abi prog tbl runtime s tr s') :
+    tr = [] ∧ s'.outcome = .fault := by
+  have hop : prog.opAt s.func s.m.pc = some .Trap := by
+    simp [MachEv.Prog.opAt, at_.ops, at_.pc, op]
+  have hpc : mf.ops.val[s.m.pc]? = some .Trap := by rw [at_.pc]; exact op
+  cases st with
+  | localOp hr hf hs hk =>
+    rw [at_.ops] at hf; cases hf
+    cases hs <;> simp_all
+  | rtCall hr hc _ _ => simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | trap => exact ⟨rfl, rfl⟩
+  | _ => simp_all
 
 /-! ## T4: edges -/
 
-/-- **T4 `Jmp L` / a fall-through into `Label L`**: the machine's step goes to `L`'s position
-(`label_at`) or the next op and keeps every read (registers, memory, flags). -/
-theorem jmp_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {pos : Std.Usize} {label : Std.U32} {tp : Std.Usize} {s : State W} (at_ : At prog mf s pos)
-    (op : mf.ops.val[pos.val]? = some (.Jmp label))
-    (lp : mach_verify.segprod.label_at p label = ok tp) (lpos : LabelPosAgree p mf) {tr s'}
-    (st : MachEvStep arch abi prog tbl runtime s tr s') :
-    tr = [] ∧ s'.func = s.func ∧ s'.m.pc = tp.val ∧ Reads.ofState s'.m = Reads.ofState s.m := by
-  sorry
+theorem opAt_of {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {s : State W}
+    (at_ : At prog mf s pos) {op : beamc_core.mach.MachOp} (h : mf.ops.val[pos.val]? = some op) :
+    prog.opAt s.func s.m.pc = some op := by
+  simp [MachEv.Prog.opAt, at_.ops, at_.pc, h]
 
+theorem reads_goto (m : BeamcProofs.Sim.MState) (k : Nat) :
+    Reads.ofState (m.goto k) = Reads.ofState m := rfl
+
+theorem reads_adv (m : BeamcProofs.Sim.MState) : Reads.ofState m.adv = Reads.ofState m := rfl
+
+theorem condition_ofState (m : BeamcProofs.Sim.MState) (c : beamc_core.mach.Cond) :
+    (Reads.ofState m).condition c = m.condition c := by
+  cases c <;> rfl
+
+/-- **T4 `Jmp L`**: the machine's step goes to a `Label L` op and keeps every read. -/
+theorem jmp_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {label : Std.U32}
+    {s : State W} (at_ : At prog mf s pos) (op : mf.ops.val[pos.val]? = some (.Jmp label)) {tr s'}
+    (st : MachEvStep arch abi prog tbl runtime s tr s') :
+    tr = [] ∧ s'.func = s.func ∧ mf.ops.val[s'.m.pc]? = some (.Label label) ∧
+      Reads.ofState s'.m = Reads.ofState s.m := by
+  have hop := opAt_of at_ op
+  have hpc : mf.ops.val[s.m.pc]? = some (.Jmp label) := by rw [at_.pc]; exact op
+  cases st with
+  | localOp hr hf hs hk =>
+    rw [at_.ops] at hf; cases hf
+    cases hs <;> simp_all [LabelAt, MState.goto, Reads.ofState]
+  | rtCall hr hc _ _ => simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | _ => simp_all
+
+/-- **T4 a `Label`** (fall-through): the machine's step goes to the next op and keeps every read. -/
 theorem label_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std.Usize} {l : Std.U32}
     {s : State W} (at_ : At prog mf s pos) (op : mf.ops.val[pos.val]? = some (.Label l)) {tr s'}
     (st : MachEvStep arch abi prog tbl runtime s tr s') :
     tr = [] ∧ s'.func = s.func ∧ s'.m.pc = pos.val + 1 ∧ Reads.ofState s'.m = Reads.ofState s.m := by
-  sorry
+  have hop := opAt_of at_ op
+  have hpos := at_.pc
+  have hpc : mf.ops.val[s.m.pc]? = some (.Label l) := by rw [at_.pc]; exact op
+  cases st with
+  | localOp hr hf hs hk =>
+    rw [at_.ops] at hf; cases hf
+    cases hs <;> simp_all [MState.adv, Reads.ofState]
+  | rtCall hr hc _ _ => simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | _ => simp_all
 
 /-- **T4 `Jcc cond L`, the branch**: the producer's branch node `c = SetCC(cond, InFlags, InFlags)`
-evaluates at the reads before the op to the condition the machine takes: the step goes to `L`'s
-position when it is `1`, to the next op when it is `0`, and keeps every read. -/
-theorem jcc_step {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
-    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {cond : beamc_core.mach.Cond}
-    {label : Std.U32} {tp : Std.Usize} {c : Std.U32} {code : Std.U8} {f : Std.U32}
+evaluates at the reads before the op to the condition the machine takes: the step goes to a
+`Label L` op when it is `1`, to the next op when it is `0`, and keeps every read. -/
+theorem jcc_step {mf : BeamcCore.Mach.mach.PhysMachFunction} {ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {pos : Std.Usize} {cond : beamc_core.mach.Cond} {label : Std.U32} {c f : Std.U32} {code : Std.U8}
     (hc : ar'.nodes.val[c.val]? = some (.SetCC code f f)) (hcode : ssa_sym.sym.cond_code cond = ok code)
     (hf : (wArena ar')[f.val]? = some .InFlags)
     {s : State W} (at_ : At prog mf s pos) (op : mf.ops.val[pos.val]? = some (.Jcc cond label))
-    (lp : mach_verify.segprod.label_at p label = ok tp) (lpos : LabelPosAgree p mf)
     {E : WEnv} {ρ : Nat → BitVec 64} {tr s'} (st : MachEvStep arch abi prog tbl runtime s tr s') :
     tr = [] ∧ s'.func = s.func ∧ Reads.ofState s'.m = Reads.ofState s.m ∧
       ∃ b, (Reads.ofState s.m).condition cond = some b ∧
         evalW (wArena ar') E ρ (Reads.ofState s.m) (c.val + 1) c.val = boolWord b ∧
-        s'.m.pc = (if b then tp.val else pos.val + 1) := by
-  sorry
+        (if b then mf.ops.val[s'.m.pc]? = some (.Label label) else s'.m.pc = pos.val + 1) := by
+  have hop := opAt_of at_ op
+  have hpos := at_.pc
+  have hpc : mf.ops.val[s.m.pc]? = some (.Jcc cond label) := by rw [hpos]; exact op
+  have hcw : (wArena ar')[c.val]? = some (.SetCC code f f) := by
+    rw [BeamcProofs.CertCheck.PathValBridge.wArena_getElem?, hc]
+    simp [ofExtractedLeaf, decodeLeaf, ofExtracted]
+  have hcc : condOfCode code.val = some cond := by
+    cases cond <;> simp only [ssa_sym.sym.cond_code] at hcode <;>
+      (have e := Result.ok_injective hcode; subst e; rfl)
+  have hev : ∀ R : Reads, evalW (wArena ar') E ρ R (c.val + 1) c.val = optWord (R.condition cond) := by
+    intro R
+    simp [evalW, evalNode, hcw, hcc, isFlagsLeaf, u, hf]
+  cases st with
+  | localOp hr hf' hs hk =>
+    rw [at_.ops] at hf'; cases hf'
+    cases hs
+    case jccTaken =>
+      rename_i c' l' k h1 h2 h3
+      rw [hpc] at h1
+      simp only [Option.some.injEq, beamc_core.mach.MachOp.Jcc.injEq] at h1
+      obtain ⟨rfl, rfl⟩ := h1
+      refine ⟨rfl, rfl, rfl, true, by rw [condition_ofState]; exact h2, ?_, ?_⟩
+      · rw [hev, condition_ofState, h2]; rfl
+      · exact h3
+    case jccNot =>
+      rename_i c' l' h1 h2
+      rw [hpc] at h1
+      simp only [Option.some.injEq, beamc_core.mach.MachOp.Jcc.injEq] at h1
+      obtain ⟨rfl, rfl⟩ := h1
+      refine ⟨rfl, rfl, rfl, false, by rw [condition_ofState]; exact h2, ?_, ?_⟩
+      · rw [hev, condition_ofState, h2]; rfl
+      · show s.m.pc + 1 = pos.val + 1
+        rw [hpos]
+    all_goals simp_all
+  | rtCall hr hc _ _ => simp [MachEv.AbiTable.calleeAt, hop] at hc
+  | _ => simp_all
 
 /-! ## T13: `CallRt BifCmp` -/
 
