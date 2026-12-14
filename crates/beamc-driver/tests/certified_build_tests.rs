@@ -17,6 +17,11 @@ fn driver(refs: &[&[u8]], oracle: bool) -> Result<Vec<u8>, String> {
 /// The reference: core `compile_program_certified` on uncompressed inputs already in
 /// canonical module order (`Err`: the stage that refused the program).
 fn core(raws: &[&[u8]], oracle: bool) -> Result<Vec<u8>, String> {
+    core_program(raws, oracle).map(|p| beamc_driver::write_object(&p).unwrap()).map_err(str::to_string)
+}
+
+/// Core's certified program itself (`Err`: the stage that refused it).
+fn core_program(raws: &[&[u8]], oracle: bool) -> Result<beamc_core::encode::CompiledProgram, &'static str> {
     let w = if oracle {
         let beam = BeamProgram { modules: raws.iter().map(|r| decode_module(r).unwrap()).collect() };
         let ssa = beamc_core::ssa::lift_program(&beam).unwrap();
@@ -24,10 +29,7 @@ fn core(raws: &[&[u8]], oracle: bool) -> Result<Vec<u8>, String> {
     } else {
         ProgramWitness::default()
     };
-    match beamc_core::compile_program_certified(raws, Target::LinuxX86_64, &w) {
-        Ok(p) => Ok(beamc_driver::write_object(&p).unwrap()),
-        Err(e) => Err(e.stage.to_string()),
-    }
+    beamc_core::compile_program_certified(raws, Target::LinuxX86_64, &w).map_err(|e| e.stage)
 }
 
 /// The driver's certified build is core's: the same image when core accepts the program, and
@@ -156,7 +158,41 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     assert!(accepted > 0, "no certified build was accepted: the image comparison never ran");
     assert!(native_cached.is_err(), "--certified with a cache must fail (native)");
     assert!(whole_cached.is_err(), "--certified with a cache must fail (whole-program CAS)");
-    assert!(boot.is_err(), "--certified rejects the deferred on_load (init:boot/1) lift");
+    // The OTP boot entry (`init:boot/1`, deferred on_load) is not refused for the entry itself:
+    // it is accepted exactly when core accepts the program, and then its image is core's but
+    // for the on_load table header's `extra` word (`META-DRIVER-OTP-BOOT-MARK`); otherwise it
+    // fails at core's stage.
+    match (&boot, core_program(&refs, true)) {
+        (Ok(b), Ok(c)) => {
+            assert_eq!(b.program.text, c.text, "OTP boot entry: core's code");
+            assert_eq!(b.program.relro, c.relro, "OTP boot entry: core's relro");
+            assert_eq!(b.program.rodata.len(), c.rodata.len(), "OTP boot entry: no rodata byte appended");
+            let diff: Vec<usize> =
+                (0..c.rodata.len()).filter(|&i| b.program.rodata[i] != c.rodata[i]).collect();
+            let table = c
+                .symbols
+                .iter()
+                .find(|s| s.name == beamc_core::abi::SYM_ON_LOAD_TABLE)
+                .expect("on-load table symbol");
+            let marker = table.offset as usize
+                + std::mem::offset_of!(beamc_core::abi_names::tables::TableHeader, extra);
+            assert!(
+                !diff.is_empty() && diff.iter().all(|&i| (marker..marker + 4).contains(&i)),
+                "OTP boot entry: only the on_load header's extra word differs from core: {diff:?}"
+            );
+            assert_eq!(
+                b.program.rodata[marker..marker + 4],
+                beamc_core::abi_names::tables::ON_LOAD_OTP_BOOT_TABLE.to_le_bytes(),
+                "OTP boot entry: the on_load table is marked as the OTP boot table"
+            );
+        }
+        (Err(e), Err(stage)) => assert_eq!(e.stage, stage, "OTP boot entry fails at core's stage: {e:?}"),
+        (b, c) => panic!(
+            "OTP boot entry: driver {:?} but core {:?}",
+            b.as_ref().map(|_| "program").map_err(|e| e.stage),
+            c.as_ref().map(|_| "program")
+        ),
+    }
     assert!(wasm.is_err(), "--certified rejects Wasm targets (core has none)");
     assert!(ssa_entry.is_err(), "the SSA-level backend entry is not a certified build");
 

@@ -28,6 +28,40 @@ pub(crate) fn source_digests(
         .collect()
 }
 
+/// The certified build with the OTP boot entry: its on_load table is empty (core refuses a
+/// module with an on_load hook, `certified_no_on_load`), so only the table header's `extra` is set
+/// to `ON_LOAD_OTP_BOOT_TABLE`, in place: the runtime reads it as the OTP boot lifecycle
+/// (`beamrt::program`, `otp_boot`). No byte is appended and no symbol moves, so the image
+/// `Image.ofProgram` reads is unchanged but for that word (scoreboard ASSUMED_DRIVER
+/// `META-DRIVER-OTP-BOOT-MARK`).
+pub(crate) fn mark_otp_boot_empty(program: &mut CompiledProgram) -> Result<(), CompileError> {
+    let error = |reason| CompileError::new("otp boot", reason);
+    let table = program
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == abi::SYM_ON_LOAD_TABLE)
+        .ok_or_else(|| error("missing on-load table".into()))?;
+    let start = table.offset as usize;
+    if table.size as usize != size_of::<TableHeader>() {
+        return Err(error("the certified on-load table is not empty".into()));
+    }
+    // `Image.ofProgram` reads `.rodata` only inside the export table's range (`exportRows`,
+    // `localFunRows`): the marked word must lie outside it (fail closed).
+    let exports = program
+        .symbols
+        .iter()
+        .find(|symbol| symbol.name == abi::SYM_EXPORT_TABLE)
+        .ok_or_else(|| error("missing export table".into()))?;
+    let (lo, hi) = (exports.offset as usize, exports.offset as usize + exports.size as usize);
+    if start < hi && lo < start + size_of::<TableHeader>() {
+        return Err(error("the on-load table overlaps the export table".into()));
+    }
+    let marker = start + offset_of!(TableHeader, extra);
+    program.rodata[marker..marker + size_of::<u32>()]
+        .copy_from_slice(&ON_LOAD_OTP_BOOT_TABLE.to_le_bytes());
+    Ok(())
+}
+
 /// Bind each boot callback to the original input bytes.
 pub(crate) fn attach_source_digests(
     program: &mut CompiledProgram,
