@@ -104,7 +104,7 @@ pub enum StepKind {
     /// No observable effect: its writes are its value semantics. `fails != NONE`: the step
     /// leaves to `exit` when the failure predicate `fails` holds (a fallible arithmetic row).
     Float,
-    /// Erasable: no value semantics and no observable event after `eraseRuntimeEvents`
+    /// Erasable: no value semantics and no observable event after `eraseInternalEvents`
     /// (`Line`, an SSA `HeapCheck`, a yield / `RedsCheck` under `Side::SsaSsa`); either side
     /// may have any number.
     Stutter,

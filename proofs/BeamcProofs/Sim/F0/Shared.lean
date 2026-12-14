@@ -18,15 +18,15 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec FullMachine FullSsa
 open BeamcCore.Opt
 open MachEv MachRel
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {W : Type}
 
-/-- Charging reductions emits at most `evYield`, which `eraseRuntimeEvents` drops. -/
+/-- Charging reductions emits at most `evYield`, which `eraseInternalEvents` drops. -/
 theorem charge_spec (slice budget cost : Nat) :
-    ∃ tr reds, Spec.charge slice budget cost = (tr, reds) ∧ eraseRuntimeEvents tr = [] := by
+    ∃ tr reds, Spec.charge slice budget cost = (tr, reds) ∧ eraseInternalEvents tr = [] := by
   unfold Spec.charge
-  split <;> simp [yieldTrace, eraseRuntimeEvents]
+  split <;> simp [yieldTrace, eraseInternalEvents]
 
 /-- A state that differs from `s` only in its machine and process parts. -/
 theorem state_eta {u s : MachEv.State W} (func : u.func = s.func) (frames : u.frames = s.frames)

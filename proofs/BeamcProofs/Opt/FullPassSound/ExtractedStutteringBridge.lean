@@ -198,8 +198,8 @@ abbrev _root_.BeamcProofs.Opt.FullPassSound.ProductionOptStage.ofSinkFullTrace :
 
 /-! ## Section 2: Constructor-Dispatched `specLoopSite_progress` & `opt.spec.spec_loops` Bridge -/
 
-theorem eraseRuntimeEvents_charge_fst (slice reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge slice reds cost).1 = [] := by
+theorem eraseInternalEvents_charge_fst (slice reds cost : Nat) :
+    eraseInternalEvents (Spec.charge slice reds cost).1 = [] := by
   unfold Spec.charge
   split <;> rfl
 
@@ -208,7 +208,7 @@ theorem unrollSegment_to_fullSegment {World : Type} {runtime : Runtime World}
     (path : UnrollSimulation.Segment runtime source s costs replayed) :
     ∃ n trace,
       Segment (FullSsa.step runtime source) s n trace replayed ∧
-      eraseRuntimeEvents trace = [] ∧
+      eraseInternalEvents trace = [] ∧
       (n = 0 → costs = [] ∧ replayed = s ∧ trace = []) := by
   induction path with
   | refl state =>
@@ -220,7 +220,7 @@ theorem unrollSegment_to_fullSegment {World : Type} {runtime : Runtime World}
     obtain ⟨n, trace, seg, hobs, _⟩ := ih
     refine ⟨n + 1, (Spec.charge runtime.sliceReds _ _).1 ++ trace,
       Segment.cons first.step_eq seg, ?_, fun h => by cases h⟩
-    rw [eraseRuntimeEvents_append, eraseRuntimeEvents_charge_fst, List.nil_append, hobs]
+    rw [eraseInternalEvents_append, eraseInternalEvents_charge_fst, List.nil_append, hobs]
 
 theorem replayStep_progress {World : Type} {runtime : Runtime World}
     {source target : Program} {related : State World → State World → Prop}
@@ -232,7 +232,7 @@ theorem replayStep_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   obtain ⟨ev, hT, hobs⟩ := h.transition
   rw [hT, TracedStep.next.injEq] at targetStep
@@ -344,7 +344,7 @@ inductive SpecLoopRankedSite {World : Type} (runtime : Runtime World) (source ta
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+          eraseInternalEvents trace = eraseInternalEvents output ∧
           (n = 0 → rank t' s' < rank t s)) →
       SpecLoopRankedSite runtime source target version related rank s t
 
@@ -388,7 +388,7 @@ theorem specLoopSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | guard _ atCode read bounds joined hrank =>
@@ -415,25 +415,25 @@ theorem specLoopSite_progress {World : Type} {runtime : Runtime World}
     refine ⟨1, (Spec.charge runtime.sliceReds s.process.reds _).1, _,
       by simpa only [List.append_nil] using Segment.cons sStep (.nil _), joined, ?_,
       fun h => by omega⟩
-    rw [eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
+    rw [eraseInternalEvents_charge_fst, eraseInternalEvents_charge_fst]
   | commitPure first _ rest charged joined =>
     rw [charged.step_eq, TracedStep.next.injEq] at targetStep
     obtain ⟨rfl, rfl⟩ := targetStep
     obtain ⟨n, trace, seg, hobs, _⟩ := unrollSegment_to_fullSegment rest
     refine ⟨n + 1, [] ++ trace, _, Segment.cons first seg, joined, ?_, fun h => by omega⟩
-    rw [List.nil_append, hobs, eraseRuntimeEvents_charge_fst]
+    rw [List.nil_append, hobs, eraseInternalEvents_charge_fst]
   | commitCharge first rest charged joined =>
     rw [charged.step_eq, TracedStep.next.injEq] at targetStep
     obtain ⟨rfl, rfl⟩ := targetStep
     obtain ⟨n, trace, seg, hobs, _⟩ := unrollSegment_to_fullSegment rest
     refine ⟨n + 1, (Spec.charge runtime.sliceReds _ _).1 ++ trace, _,
       Segment.cons first.step_eq seg, joined, ?_, fun h => by omega⟩
-    rw [eraseRuntimeEvents_append, eraseRuntimeEvents_charge_fst, List.nil_append, hobs,
-      eraseRuntimeEvents_charge_fst]
+    rw [eraseInternalEvents_append, eraseInternalEvents_charge_fst, List.nil_append, hobs,
+      eraseInternalEvents_charge_fst]
   | commitEmpty charged joined hrank =>
     rw [charged.step_eq, TracedStep.next.injEq] at targetStep
     obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨0, [], s, .nil s, joined, (eraseRuntimeEvents_charge_fst _ _ _).symm, fun _ => hrank⟩
+    exact ⟨0, [], s, .nil s, joined, (eraseInternalEvents_charge_fst _ _ _).symm, fun _ => hrank⟩
   | retained _ progress =>
     exact progress targetStep
 

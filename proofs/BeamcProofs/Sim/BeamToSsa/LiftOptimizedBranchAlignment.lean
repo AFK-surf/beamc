@@ -77,11 +77,7 @@ theorem branchAlignment (plan : LiftPlan) (mc : ssa.program.ModCtx)
     (fun s t => ∃ i, 1 ≤ i ∧ i ≤ 4 ∧ s = beamState hit i ∧ t = ssaState hit (pairedIndex i) ∧
       LiftMixed.StatesAgree (core plan.ctx.atoms.names) (target plan.ctx.atoms.names) s t)
     ⟨1, by decide, by decide, rfl, rfl, branchEntryAgrees plan mc literals hit⟩
-    ?_ (by rintro _ _ ⟨_, _, _, _, _, agrees⟩; exact agrees) ?_ ?_
-  · intro s _ _ _ _ _ _ _ _ _ reached _ atCall
-    obtain ⟨i, lo, hi, rfl⟩ := reachable_index (fun i h => ⟨[], beamNext i h⟩) ⟨_, _, beamStop⟩ (by decide) reached
-    rw [sourceFetch fetched hit i hi] at atCall
-    cases hit <;> interval_cases i <;> cases atCall
+    (by rintro _ _ ⟨_, _, _, _, _, agrees⟩; exact agrees) ?_ ?_
   · rintro _ _ next events _ _ ⟨i, lo, hi, rfl, rfl, _⟩ takes
     have inside : i < 4 := by
       by_contra outside

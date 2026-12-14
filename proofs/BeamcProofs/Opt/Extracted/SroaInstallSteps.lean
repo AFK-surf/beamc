@@ -53,7 +53,7 @@ def AppliedOne.Progress (runtime : Runtime World) (source target : Program) (ran
   MatchStep (step runtime source) (out.Paired runtime source) s (step runtime target t) ∧
     ∀ {output t'}, step runtime target t = .next output t' →
       ∃ n trace s', Segment (step runtime source) s n trace s' ∧ out.Paired runtime source s' t' ∧
-        eraseRuntimeEvents trace = eraseRuntimeEvents output ∧ (n = 0 → rank t' < rank t)
+        eraseInternalEvents trace = eraseInternalEvents output ∧ (n = 0 → rank t' < rank t)
 
 /-- **One source step matches one target step in lockstep.** -/
 theorem AppliedOne.lock_progress {runtime : Runtime World} {source target : Program} (rank : State World → Nat)
@@ -126,7 +126,7 @@ theorem AppliedOne.epilogue_progress (ids : FunctionIds p) (fits : p.functions.v
   have module : t.currentModule = out.module := by simp [State.currentModule, point]
   have pc : t.frame.point.pc = out.base + stage := by simp [point]
   have stutter (t' : State World) (trace : Trace) (stepT : step runtime target t = .next trace t')
-      (erased : eraseRuntimeEvents trace = []) (paired : out.Epilogue source s t')
+      (erased : eraseInternalEvents trace = []) (paired : out.Epilogue source s t')
       (lower : out.rank t' < out.rank t) : out.Progress runtime source target out.rank s t := by
     refine ⟨?_, fun next => ?_⟩
     · rw [stepT]
@@ -139,7 +139,7 @@ theorem AppliedOne.epilogue_progress (ids : FunctionIds p) (fits : p.functions.v
       unfold FullSsa.step
       rw [module, pc, c1]
       exact gc_step runtime t _
-    refine stutter _ _ stepT (by simp [eraseRuntimeEvents]) ⟨2, values, operand, by omega, by omega, ?_,
+    refine stutter _ _ stepT (by simp [eraseInternalEvents]) ⟨2, values, operand, by omega, by omega, ?_,
       fun _ => results (by omega), fun two => by omega, sourceCode, sourceRead, stack, process, saved, savedT,
       handlers⟩ ?_
     · simp [State.advance, State.atPc, point]

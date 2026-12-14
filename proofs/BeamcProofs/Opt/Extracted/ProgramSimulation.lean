@@ -40,7 +40,7 @@ the same observable events. -/
 def PairedReachable (source target : State World → TracedStep (State World))
     (sourceEntry targetEntry s t : State World) : Prop :=
   ∃ left right, Steps source sourceEntry left s ∧ Steps target targetEntry right t ∧
-    eraseRuntimeEvents left = eraseRuntimeEvents right
+    eraseInternalEvents left = eraseInternalEvents right
 
 theorem PairedReachable.reachable {source target : State World → TracedStep (State World)}
     {sourceEntry targetEntry s t : State World}
@@ -53,11 +53,11 @@ theorem PairedReachable.extend {source target : State World → TracedStep (Stat
     {sourceEntry targetEntry s t s' t' : State World} {left right : Trace}
     (reached : PairedReachable source target sourceEntry targetEntry s t)
     (sourceStep : Steps source s left s') (targetStep : Steps target t right t')
-    (same : eraseRuntimeEvents left = eraseRuntimeEvents right) :
+    (same : eraseInternalEvents left = eraseInternalEvents right) :
     PairedReachable source target sourceEntry targetEntry s' t' := by
   obtain ⟨prefixLeft, prefixRight, runLeft, runRight, events⟩ := reached
   exact ⟨prefixLeft ++ left, prefixRight ++ right, runLeft.append sourceStep,
-    runRight.append targetStep, by simp only [eraseRuntimeEvents_append, events, same]⟩
+    runRight.append targetStep, by simp only [eraseInternalEvents_append, events, same]⟩
 
 theorem Steps.run_before {step : State World → TracedStep (State World)}
     {start finish : State World} {events : Trace} (steps : Steps step start events finish)
@@ -76,13 +76,13 @@ def MatchStep (step : State World → TracedStep (State World))
     (related : State World → State World → Prop) (source : State World) :
     TracedStep (State World) → Prop
   | .next observed target => ∃ actual next, Steps step source actual next ∧
-      eraseRuntimeEvents actual = eraseRuntimeEvents observed ∧ related next target
+      eraseInternalEvents actual = eraseInternalEvents observed ∧ related next target
   | .done observed final => ∃ before last atEnd, Steps step source before atEnd ∧
       step atEnd = .done last final ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents observed
+      eraseInternalEvents (before ++ last) = eraseInternalEvents observed
   | .blocked observed target => ∃ before last atWait suspended,
       Steps step source before atWait ∧ step atWait = .blocked last suspended ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents observed ∧
+      eraseInternalEvents (before ++ last) = eraseInternalEvents observed ∧
       related suspended target
   | .stuck => True
 
@@ -117,8 +117,8 @@ theorem observable_trace_refines_paired (runtime : Runtime World) (source target
       (reached : PairedReachable (FullSsa.step runtime source) (FullSsa.step runtime target)
         startSource startTarget s t)
       (rel : related s t) :
-      ∃ total, eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime source) total s).1 =
-        eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime target) fuel t).1 := by
+      ∃ total, eraseInternalEvents (TracedStep.run (FullSsa.step runtime source) total s).1 =
+        eraseInternalEvents (TracedStep.run (FullSsa.step runtime target) fuel t).1 := by
     induction fuel generalizing s t with
     | zero => exact ⟨0, rfl⟩
     | succ fuel ih =>
@@ -133,7 +133,7 @@ theorem observable_trace_refines_paired (runtime : Runtime World) (source target
         obtain ⟨rest, restEvents⟩ :=
           ih sourceNext targetNext (reached.extend steps targetSuffix events) next
         obtain ⟨total, run⟩ := steps.run_before rest
-        exact ⟨total, by simp only [TracedStep.run, outcome, run, eraseRuntimeEvents_append,
+        exact ⟨total, by simp only [TracedStep.run, outcome, run, eraseInternalEvents_append,
           events, restEvents]⟩
       | done observed final =>
         rw [outcome] at one
@@ -150,7 +150,7 @@ theorem observable_trace_refines_paired (runtime : Runtime World) (source target
   rintro visible ⟨trace, ⟨fuel, run⟩, projection⟩
   obtain ⟨total, same⟩ := matchRun fuel startSource startTarget
     ⟨[], [], .refl _, .refl _, rfl⟩ entry
-  exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseRuntimeEvents run).trans projection)⟩
+  exact ⟨_, ⟨total, rfl⟩, same.trans ((congrArg eraseInternalEvents run).trans projection)⟩
 
 /-- Independent reachability suffices to establish the matched-prefix
 simulation obligation. -/
@@ -353,9 +353,9 @@ theorem return_values {layout : Relocation} {s t : State World}
       · exact True.intro
 
 private theorem charge_events (slice budget cost : Nat) :
-    eraseRuntimeEvents (charge slice budget cost).1 = [] := by
+    eraseInternalEvents (charge slice budget cost).1 = [] := by
   unfold charge
-  split <;> simp [yieldTrace, eraseRuntimeEvents]
+  split <;> simp [yieldTrace, eraseInternalEvents]
 
 /-- The stack installed by a call. The caller resumes at the instruction
 after the call with the original destination convention. -/
@@ -389,7 +389,7 @@ private theorem charged_entry (runtime : Runtime World) {layout : Relocation} {s
   rw [targetRun]
   refine ⟨_, sn, by simpa only [List.append_nil] using Steps.next sourceRun (.refl sn),
     ?_, ⟨entry, saved, related.process⟩⟩
-  simp only [List.append_nil, eraseRuntimeEvents_append, sb, tb, charge_events, List.nil_append]
+  simp only [List.append_nil, eraseInternalEvents_append, sb, tb, charge_events, List.nil_append]
 
 private theorem prepend_nil (step : TracedStep α) : step.prepend [] = step := by
   cases step <;> rfl
@@ -602,7 +602,7 @@ theorem primitive_match (runtime : Runtime World) (source target : Program)
       .values results sourceProcess first)
     (targetEval : after.op.eval runtime t.currentModule t.process args =
       .values results targetProcess last)
-    (observed : eraseRuntimeEvents first = eraseRuntimeEvents last)
+    (observed : eraseInternalEvents first = eraseInternalEvents last)
     (sameProcess : SameProcess sourceProcess targetProcess)
     (advanced : layout.points s.advance.frame.point t.advance.frame.point)
     (preserved : Registers (layout.slots s.advance.frame.point t.advance.frame.point)
@@ -720,7 +720,7 @@ theorem builtin_match (runtime : Runtime World) (source target : Program)
       rw [right]
       refine ⟨(s.charge runtime 1).1 ++ event, sourceNext, ?_, ?_, ⟨?_, related.stack, ?_⟩⟩
       · simpa only [List.append_nil] using Steps.next left (.refl sourceNext)
-      · simp only [eraseRuntimeEvents_append, State.charge, charge_events, List.nil_append, event]
+      · simp only [eraseInternalEvents_append, State.charge, charge_events, List.nil_append, event]
       · exact ⟨advanced, preserved.write (layout.injective _ _) destinations value,
           related.frame.sourceHandlers, related.frame.targetHandlers,
           related.frame.sourceCaught, related.frame.targetCaught⟩
@@ -737,7 +737,7 @@ theorem builtin_match (runtime : Runtime World) (source target : Program)
       simp only [State.raise, r, TracedStep.prepend] at right
       rw [right]
       refine ⟨[], _, s, .refl s, left, ?_⟩
-      simp only [List.nil_append, eraseRuntimeEvents_append, State.charge, charge_events]
+      simp only [List.nil_append, eraseInternalEvents_append, State.charge, charge_events]
 
 /-- A failure without a local failure edge unwinds all saved continuations.
 In the translated fragment none of those frames installs exception handlers. -/
@@ -753,7 +753,7 @@ theorem primitive_raise_match (runtime : Runtime World) (source target : Program
     (sourceEval : before.op.eval runtime s.currentModule s.process args = .failed exc sp first)
     (targetEval : after.op.eval runtime t.currentModule t.process args = .failed exc tp last)
     (noSourceEdge : before.failBlock = none) (noTargetEdge : after.failBlock = none)
-    (observed : eraseRuntimeEvents first = eraseRuntimeEvents last) :
+    (observed : eraseInternalEvents first = eraseInternalEvents last) :
     MatchStep (FullSsa.step runtime source) (StateAgreement layout) s
       (FullSsa.step runtime target t) := by
   have sourceRead := (read_operands operands related.frame.regs).trans operandsRead
@@ -774,7 +774,7 @@ theorem primitive_raise_match (runtime : Runtime World) (source target : Program
       TracedStep.prepend]
   rw [right]
   refine ⟨[], first ++ [.evExit exc], s, .refl s, left, ?_⟩
-  simp only [List.nil_append, eraseRuntimeEvents_append, observed]
+  simp only [List.nil_append, eraseInternalEvents_append, observed]
 
 /-- Explicit reduction checks keep their scheduling behavior outside the
 observable trace and advance the two relocated program points. -/
@@ -865,7 +865,7 @@ private theorem edge_writes_agree {mapping : Nat → Option Nat}
     exact ih (initial.write injective slot sv)
 
 private theorem jump_frame (runtime : Runtime World) (s : State World) (pc : Nat) :
-    ∃ trace next, jump runtime s pc = .next trace next ∧ eraseRuntimeEvents trace = [] ∧
+    ∃ trace next, jump runtime s pc = .next trace next ∧ eraseInternalEvents trace = [] ∧
       next.frame = (s.atPc pc).frame ∧ next.stack = s.stack ∧ SameProcess next.process s.process := by
   unfold jump
   split
@@ -892,7 +892,7 @@ theorem primitive_guard_match (runtime : Runtime World) (source target : Program
     (sourceEval : before.op.eval runtime s.currentModule s.process args = .failed exc sp first)
     (targetEval : after.op.eval runtime t.currentModule t.process args = .failed exc tp last)
     (sourceEdge : before.failBlock = some sourcePc) (targetEdge : after.failBlock = some targetPc)
-    (events : eraseRuntimeEvents first = eraseRuntimeEvents last) (effects : SameProcess sp tp)
+    (events : eraseInternalEvents first = eraseInternalEvents last) (effects : SameProcess sp tp)
     (landed : layout.points (s.atPc sourcePc).frame.point (t.atPc targetPc).frame.point)
     (regs : Registers (layout.slots (s.atPc sourcePc).frame.point (t.atPc targetPc).frame.point)
       s.frame.regs t.frame.regs) :
@@ -918,7 +918,7 @@ theorem primitive_guard_match (runtime : Runtime World) (source target : Program
   rw [right]
   refine ⟨first ++ st, sn, by simpa only [List.append_nil] using Steps.next left (.refl sn),
     ?_, ⟨?_, ?_, sourceProc.trans (effects.trans targetProc.symm)⟩⟩
-  · simp only [eraseRuntimeEvents_append, sourceEvents, targetEvents, events]
+  · simp only [eraseInternalEvents_append, sourceEvents, targetEvents, events]
   · rw [sourceFrame, targetFrame]
     exact ⟨landed, regs, related.frame.sourceHandlers, related.frame.targetHandlers,
       related.frame.sourceCaught, related.frame.targetCaught⟩
@@ -1050,7 +1050,7 @@ inductive Site (runtime : Runtime World) (source target : Program) (layout : Rel
       after.args.mapM (Operand.read t.frame.regs) = some args →
       before.op.eval runtime s.currentModule s.process args = .values results sourceProcess first →
       after.op.eval runtime t.currentModule t.process args = .values results targetProcess last →
-      eraseRuntimeEvents first = eraseRuntimeEvents last → SameProcess sourceProcess targetProcess →
+      eraseInternalEvents first = eraseInternalEvents last → SameProcess sourceProcess targetProcess →
       layout.points s.advance.frame.point t.advance.frame.point →
       Registers (layout.slots s.advance.frame.point t.advance.frame.point) s.frame.regs t.frame.regs →
       List.Forall₂ (fun l r => layout.slots s.advance.frame.point t.advance.frame.point l = some r)
@@ -1064,7 +1064,7 @@ inductive Site (runtime : Runtime World) (source target : Program) (layout : Rel
       after.args.mapM (Operand.read t.frame.regs) = some args →
       before.op.eval runtime s.currentModule s.process args = .failed exc sp first →
       after.op.eval runtime t.currentModule t.process args = .failed exc tp last →
-      before.failBlock = none → after.failBlock = none → eraseRuntimeEvents first = eraseRuntimeEvents last →
+      before.failBlock = none → after.failBlock = none → eraseInternalEvents first = eraseInternalEvents last →
       Site runtime source target layout s t
   | guard {before after : PrimBlock} {args : List FullVal} {first last : Trace} {exc : Exception}
       {sp tp : Process World} {sourcePc targetPc : Nat} :
@@ -1074,7 +1074,7 @@ inductive Site (runtime : Runtime World) (source target : Program) (layout : Rel
       before.op.eval runtime s.currentModule s.process args = .failed exc sp first →
       after.op.eval runtime t.currentModule t.process args = .failed exc tp last →
       before.failBlock = some sourcePc → after.failBlock = some targetPc →
-      eraseRuntimeEvents first = eraseRuntimeEvents last → SameProcess sp tp →
+      eraseInternalEvents first = eraseInternalEvents last → SameProcess sp tp →
       layout.points (s.atPc sourcePc).frame.point (t.atPc targetPc).frame.point →
       Registers (layout.slots (s.atPc sourcePc).frame.point (t.atPc targetPc).frame.point)
         s.frame.regs t.frame.regs →

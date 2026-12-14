@@ -5,7 +5,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 open Aeneas Aeneas.Std beamc_core BeamcCore.Opt Result Spec FullMachine
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput lift_function)
 open BeamcProofs.Opt.Extracted
-open BeamcProofs.Opt.FullPassSound (Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (Segment eraseInternalEvents eraseInternalEvents_append)
 open ProgramSimulation (Steps)
 
 /-- Closing the active block fixes the output of that scheduled block.
@@ -954,7 +954,7 @@ theorem matched_reduction_header {runtime : Runtime World} {core : ssa.SsaProgra
   have next : LiftSsaExt.step runtime program arrived =
       .next (arrived.charge runtime cost).1 (arrived.charge runtime cost).2.advance := by
     simp only [LiftSsaExt.step_of_fetch runtime program arrived check, LiftSsaExt.exec, FullSsa.exec, FullSsa.execTerm]
-  have silent : eraseRuntimeEvents (arrived.charge runtime cost).1 = [] := by
+  have silent : eraseInternalEvents (arrived.charge runtime cost).1 = [] := by
     simp only [State.charge, Spec.charge]
     split <;> rfl
   have step : ObservedSteps core runtime source program s' arrived []

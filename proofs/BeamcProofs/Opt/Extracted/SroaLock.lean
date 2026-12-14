@@ -18,7 +18,7 @@ import BeamcProofs.Opt.Extracted.SinkLockCode
 namespace BeamcProofs.Opt.Extracted.SroaLock
 
 open BeamcProofs.Spec FullMachine FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (SameProcess)
 open BeamcProofs.Opt.Extracted.SinkLock (charge_erased unwind_handlerless jump_eq foldl_write_agree
   edge_pairs_fst same_process_reds zip_fst callBif_same)
@@ -126,19 +126,19 @@ structure Related (s t : State World) : Prop where
 /-- One step of each run: the same observable trace and related states, the
 same end, or a stuck second run. -/
 def LockStep : TracedStep (State World) → TracedStep (State World) → Prop
-  | .next a s', .next b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ Related rel inWrap wrap s' t'
-  | .done a f, .done b g => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ f = g
-  | .blocked a s', .blocked b t' => eraseRuntimeEvents a = eraseRuntimeEvents b ∧ Related rel inWrap wrap s' t'
+  | .next a s', .next b t' => eraseInternalEvents a = eraseInternalEvents b ∧ Related rel inWrap wrap s' t'
+  | .done a f, .done b g => eraseInternalEvents a = eraseInternalEvents b ∧ f = g
+  | .blocked a s', .blocked b t' => eraseInternalEvents a = eraseInternalEvents b ∧ Related rel inWrap wrap s' t'
   | _, .stuck => True
   | _, _ => False
 
 variable {rel inWrap wrap}
 
 theorem LockStep.prepend {x y : TracedStep (State World)} (lock : LockStep rel inWrap wrap x y) {a b : Trace}
-    (same : eraseRuntimeEvents a = eraseRuntimeEvents b) :
+    (same : eraseInternalEvents a = eraseInternalEvents b) :
     LockStep rel inWrap wrap (x.prepend a) (y.prepend b) := by
   cases x <;> cases y <;> simp only [LockStep, TracedStep.prepend] at lock ⊢
-  all_goals exact ⟨by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append, same, lock.1], lock.2⟩
+  all_goals exact ⟨by rw [eraseInternalEvents_append, eraseInternalEvents_append, same, lock.1], lock.2⟩
 
 theorem LockStep.stuck (x : TracedStep (State World)) : LockStep rel inWrap wrap x .stuck := by
   cases x <;> simp [LockStep]

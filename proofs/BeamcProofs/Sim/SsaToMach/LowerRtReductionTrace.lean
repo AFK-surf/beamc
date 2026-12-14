@@ -77,7 +77,7 @@ theorem normalized_after (runtime : Runtime World) (program : FullSsa.Program)
 private theorem observed_run (runtime : Runtime World) {program : FullSsa.Program}
     (fuel : Nat) (state : State World) :
     (TracedStep.run (observedStep runtime program) fuel state).1 =
-      eraseRuntimeEvents (TracedStep.run (FullSsa.step runtime program) fuel state).1 := by
+      eraseInternalEvents (TracedStep.run (FullSsa.step runtime program) fuel state).1 := by
   induction fuel generalizing state with
   | zero => rfl
   | succ fuel ih =>
@@ -85,7 +85,7 @@ private theorem observed_run (runtime : Runtime World) {program : FullSsa.Progra
     cases FullSsa.step runtime program state with
     | stuck | done | blocked => rfl
     | next trace after =>
-      simp only [observedResult, eraseRuntimeEvents_append]
+      simp only [observedResult, eraseInternalEvents_append]
       have same :
           (TracedStep.run (observedStep runtime program) fuel (withBudget after 0)).1 =
             (TracedStep.run (observedStep runtime program) fuel after).1 := by
@@ -101,9 +101,9 @@ private theorem observed_finite (runtime : Runtime World) {p q : FullSsa.Program
       (traces (observedStep runtime q) t)) :
     ObservableTraceRefines (executionTraces runtime p s) (executionTraces runtime q t) := by
   rintro visible ⟨_, ⟨n, rfl⟩, rfl⟩
-  have erase_twice (trace : Trace) : eraseRuntimeEvents (eraseRuntimeEvents trace) =
-      eraseRuntimeEvents trace := by
-    simp only [eraseRuntimeEvents, List.filter_filter, Bool.and_self]
+  have erase_twice (trace : Trace) : eraseInternalEvents (eraseInternalEvents trace) =
+      eraseInternalEvents trace := by
+    simp only [eraseInternalEvents, List.filter_filter, Bool.and_self]
   obtain ⟨_, ⟨k, rfl⟩, matchTrace⟩ := refines _ ⟨_, ⟨n, rfl⟩, by
     rw [observed_run runtime, erase_twice]⟩
   exact ⟨_, ⟨k, rfl⟩, by simpa only [observed_run runtime, erase_twice] using matchTrace⟩
@@ -117,7 +117,7 @@ theorem omitted_step (runtime : Runtime World) (program : FullSsa.Program) (stat
   | reductions cost =>
     simp only [observedStep, FullSsa.step, atPc, FullSsa.exec, FullSsa.execTerm,
       State.charge, observedResult]
-    have silent : eraseRuntimeEvents (Spec.charge runtime.sliceReds state.process.reds cost).1 = [] := by
+    have silent : eraseInternalEvents (Spec.charge runtime.sliceReds state.process.reds cost).1 = [] := by
       unfold Spec.charge
       split <;> rfl
     rw [silent]

@@ -65,8 +65,8 @@ def Match (step : State World → TracedStep (State World))
     (related : State World → State World → Prop) (s : State World) :
     TracedStep (State World) → Prop
   | .next observed t => ∃ n actual finish, Segment step s (n + 1) actual finish ∧
-      BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents actual =
-        BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents observed ∧ related finish t
+      BeamcProofs.Opt.FullPassSound.eraseInternalEvents actual =
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents observed ∧ related finish t
   | .stuck => ∃ n actual finish, Segment step s n actual finish ∧ step finish = .stuck
   | result => MatchStep step related s result
 
@@ -207,15 +207,15 @@ private theorem prepend_steps {step : State World → TracedStep (State World)}
     obtain ⟨k, initial⟩ := segment before
     exact ⟨k + n, prefixEvents ++ tr, finish,
       by simpa only [Nat.add_assoc] using initial.append run,
-      by simp only [eraseRuntimeEvents_append, same], agreement⟩
+      by simp only [eraseInternalEvents_append, same], agreement⟩
   | done events final =>
     obtain ⟨tr, last, atEnd, run, done, same⟩ := matched
     exact ⟨prefixEvents ++ tr, last, atEnd, before.append run, done,
-      by simp only [List.append_assoc, eraseRuntimeEvents_append, same]⟩
+      by simp only [List.append_assoc, eraseInternalEvents_append, same]⟩
   | blocked events suspended =>
     obtain ⟨tr, last, atEnd, waiting, run, blocked, same, agreement⟩ := matched
     exact ⟨prefixEvents ++ tr, last, atEnd, waiting, before.append run, blocked,
-      by simp only [List.append_assoc, eraseRuntimeEvents_append, same], agreement⟩
+      by simp only [List.append_assoc, eraseInternalEvents_append, same], agreement⟩
   | stuck =>
     obtain ⟨n, tr, finish, run, stuck⟩ := matched
     obtain ⟨k, initial⟩ := segment before
@@ -913,8 +913,8 @@ theorem folded_trace_refines {runtime : Runtime World} {source : LiftGuard.Sourc
   open BeamcProofs.Opt.FullPassSound in
   have matchRun (fuel : Nat) (raw folded : State World)
       (related : States source raw folded) :
-      ∃ total, eraseRuntimeEvents (TracedStep.run (LiftGuard.sourceStep runtime source) total raw).1 =
-        eraseRuntimeEvents (TracedStep.run
+      ∃ total, eraseInternalEvents (TracedStep.run (LiftGuard.sourceStep runtime source) total raw).1 =
+        eraseInternalEvents (TracedStep.run
           (LiftGuard.sourceStep runtime (foldClosureTails selected source)) fuel folded).1 := by
     induction fuel generalizing raw folded with
     | zero => exact ⟨0, rfl⟩
@@ -927,7 +927,7 @@ theorem folded_trace_refines {runtime : Runtime World} {source : LiftGuard.Sourc
         obtain ⟨_, actual, sourceNext, steps, events, next⟩ := one
         obtain ⟨rest, restEvents⟩ := ih sourceNext targetNext next
         obtain ⟨total, run⟩ := (segment_steps steps).run_before rest
-        exact ⟨total, by simp only [TracedStep.run, outcome, run, eraseRuntimeEvents_append,
+        exact ⟨total, by simp only [TracedStep.run, outcome, run, eraseInternalEvents_append,
           events, restEvents]⟩
       | done observed final =>
         rw [outcome] at one

@@ -33,7 +33,7 @@ namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim (EventPath)
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents eraseInternalEvents_append)
 
 /-! ## The backend shape: entries and progress -/
 
@@ -63,7 +63,7 @@ theorem RankedSimulationRel.path_segment {X Y : Type} {e : X → Trace → X →
     {x : X} {y : Y} {owed : Trace} (related : sim.related x y owed) {trace : Trace} {x' : X}
     (path : EventPath e x trace x') :
     ∃ k sourceTrace y' owed', Segment source y k sourceTrace y' ∧
-      eraseRuntimeEvents (owed ++ trace) = eraseRuntimeEvents (sourceTrace ++ owed') ∧
+      eraseInternalEvents (owed ++ trace) = eraseInternalEvents (sourceTrace ++ owed') ∧
       sim.related x' y' owed' := by
   induction path generalizing y owed with
   | refl => exact ⟨0, [], y, owed, .nil y, by simp, related⟩
@@ -71,7 +71,7 @@ theorem RankedSimulationRel.path_segment {X Y : Type} {e : X → Trace → X →
     obtain ⟨k, early, y₁, owed₁, segment, after, projected, _⟩ := sim.continuing related trivial first
     obtain ⟨k', late, y₂, owed₂, rest, same, final⟩ := ih after
     refine ⟨k + k', early ++ late, y₂, owed₂, segment.toSegment.append rest, ?_, final⟩
-    simp only [eraseRuntimeEvents_append, List.append_assoc] at projected same ⊢
+    simp only [eraseInternalEvents_append, List.append_assoc] at projected same ⊢
     rw [← List.append_assoc, projected, List.append_assoc, same]
 
 /-- **No dead state ahead of a hop-related state.** A middle state related by the second hop to a

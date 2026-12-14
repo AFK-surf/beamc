@@ -1650,7 +1650,7 @@ def StutteringSimulation.ofSourceReplay {sourceFn targetFn : StepFn (State World
     case next trace after =>
       obtain ⟨⟨sameTrace, sameTarget⟩, validAfter⟩ := agrees
       refine ⟨count + 1, trace, after, ?_, ⟨sameTarget, validAfter⟩,
-        congrArg eraseRuntimeEvents sameTrace.symm, by omega⟩
+        congrArg eraseInternalEvents sameTrace.symm, by omega⟩
       have retained : Segment sourceFn ready 1 trace after := by
         simpa only [List.append_nil] using Segment.cons step (.nil after)
       exact silentPath.append retained
@@ -1662,7 +1662,7 @@ def StutteringSimulation.ofSourceReplay {sourceFn targetFn : StepFn (State World
     case done trace final =>
       obtain ⟨sameTrace, sameFinal⟩ := agrees
       exact ⟨count, [], trace, ready, silentPath, by simpa only [sameFinal] using step,
-        congrArg eraseRuntimeEvents sameTrace.symm⟩
+        congrArg eraseInternalEvents sameTrace.symm⟩
   suspended := by
     rintro _ source ⟨rfl, validBefore⟩ observed targetAfter takes
     obtain ⟨count, ready, silentPath, agrees⟩ := replay source validBefore
@@ -1671,7 +1671,7 @@ def StutteringSimulation.ofSourceReplay {sourceFn targetFn : StepFn (State World
     case blocked trace after =>
       obtain ⟨⟨sameTrace, sameTarget⟩, validAfter⟩ := agrees
       exact ⟨count, [], trace, ready, after, silentPath, step, ⟨sameTarget, validAfter⟩,
-        congrArg eraseRuntimeEvents sameTrace.symm⟩
+        congrArg eraseInternalEvents sameTrace.symm⟩
 
 namespace Compaction
 

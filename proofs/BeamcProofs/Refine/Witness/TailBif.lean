@@ -15,7 +15,7 @@ namespace BeamcProofs.Refine.Witness.TailBif
 open BeamcProofs.Top
 
 open BeamcProofs.Spec
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents)
 
 /-- The BIF event and the return of a tail BIF call. -/
 def bifEv : Event := .evApply 1 1 []

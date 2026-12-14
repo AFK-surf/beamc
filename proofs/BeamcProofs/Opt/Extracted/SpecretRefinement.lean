@@ -114,7 +114,7 @@ theorem SuccessSite.matches {runtime : Runtime World} {source target : Program}
     refine ⟨events, [.evReturn (.int site.raw.toInt)], site.originalReturn, path, ?_, ?_⟩
     · rw [sourceStep]
       simp only [returnValues, sourceStack]
-    · simp only [eraseRuntimeEvents_append, hidden, List.nil_append]
+    · simp only [eraseInternalEvents_append, hidden, List.nil_append]
   | @caller srcFrame _ srcRest _ srcRegs _ sourceStack targetStack sourceWrites targetWrites next =>
     rw [targetStep]
     simp only [returnValues, targetStack, targetWrites, MatchStep]
@@ -122,7 +122,7 @@ theorem SuccessSite.matches {runtime : Runtime World} {source target : Program}
     have takes : step runtime source site.originalReturn = .next [] reached :=
       sourceStep.trans (by simp only [returnValues, sourceStack, sourceWrites, reached])
     refine ⟨events ++ [], reached, path.append (.next takes (.refl _)), ?_, next⟩
-    simpa only [List.append_nil, eraseRuntimeEvents, List.filter_nil] using hidden
+    simpa only [List.append_nil, eraseInternalEvents, List.filter_nil] using hidden
 
 /-- A reachable-site certificate identifies silent speculative execution,
 the original-entry fallback, the boxed return, and unchanged linked code. -/

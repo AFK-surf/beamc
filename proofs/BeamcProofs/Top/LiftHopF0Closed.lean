@@ -10,6 +10,7 @@ import BeamcProofs.Top.LiftHopF0Layout
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftF0Sites
+import BeamcProofs.Top.LiftApplyF0
 import BeamcProofs.Top.LiftLineSite
 import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.LiftAtomSite
@@ -162,7 +163,8 @@ theorem liftHop_f0_closed
       xArgs := xArgsBelow_of f0_plain
       localCall := localCallSiteF0_of placementInsideF0 inBlockF0 uniqueIds placementFits layoutWide entryTypesF0
         (localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
-          BootExportNarrow.labelsUniqueF0) (xArgsBelow_of f0_plain) }
+          BootExportNarrow.labelsUniqueF0) (xArgsBelow_of f0_plain)
+      applyTail := applyTailF0 uniqueIds placementFits entryTypesF0 }
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
   have families : ∀ fam, FamilySitesF0 fam := by
     intro fam

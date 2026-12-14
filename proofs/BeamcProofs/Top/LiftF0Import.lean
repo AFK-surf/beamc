@@ -137,7 +137,7 @@ theorem call_ext_only_closes_apply {state after : FnLift} {input : LiftInput} {i
   obtain ⟨c, l, mv, fv, rfl⟩ := call_target_apply state m f selected
   have inside : current.val < resolved.blocks.val.length := by
     rw [l]; exact (List.getElem?_eq_some_iff.mp rowAt).1
-  obtain ⟨after', ran, closed, outputAt⟩ :=
+  obtain ⟨after', ran, closed, outputAt, -⟩ :=
     LiftCall.external_tail_dispatch state resolved input index block found (.inr opcode)
       (by simp [operands]) (by simp [operands]) readArgs imported selected (c.trans active)
       (List.getElem?_eq_getElem inside)
@@ -189,13 +189,13 @@ theorem row_mem {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : Fram
     ∃ fn ∈ core.functions.val, site.row ∈ fn.blocks.val :=
   ⟨site.fn, site.lifted.installed, List.mem_of_getElem? site.rowAt⟩
 
-/-- **A placed `call_ext_only` of the narrow build resolves to a builtin or a function of the
-program.** With no fallback-`apply` tail call in the program, the import is `Callee::Bif`, and the
-placement's row ends with that `TailCallBif` (its arguments read at the call), or `Callee::Direct`. -/
+/-- **A placed `call_ext_only` resolves to a builtin, a function of the program or `apply`.** The
+import is `Callee::Bif`, and the placement's row ends with that `TailCallBif` (its arguments read at
+the call), `Callee::Direct`, or `Callee::Apply` (a name outside the program, an override or a
+deferred module). -/
 theorem placed_import {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    (noTailApply : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args)
     {ins : beam.BeamInstr} {n i : U64} {stop : Usize}
     (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 78#u16)
     (operands : ins.args.val = [.Unsigned n, .Unsigned i])
@@ -203,18 +203,13 @@ theorem placed_import {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (∃ ma fa ids, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Bif ma fa) ∧
       FnLift.x_args site.state site.lifted.input (UScalar.cast .U32 n) site.bytecode = ok (.Ok ids) ∧
       site.row.term = .TailCallBif ma fa ids) ∨
-    ∃ fid, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Direct fid) := by
+    (∃ fid, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Direct fid)) ∨
+    ∃ ma fa, FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Apply ma fa) := by
   obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
-  obtain ⟨fn, fnMem, rowMem⟩ := row_mem site
-  have noTail := noTailApply fn fnMem site.row rowMem
   obtain ⟨callee, _, imported, _⟩ := call_ext_only_resolves found opcode operands dispatch
   cases callee with
-  | Direct fid => exact .inr ⟨fid, imported⟩
-  | Apply m f =>
-    obtain ⟨ids, row', mv, fv, finished, closedAt⟩ :=
-      call_ext_only_closes_apply found opcode operands imported dispatch site.active site.prefixAt
-    exact absurd (row_term_of_closed site fits stopAt within dispatch finished closedAt (fun _ => rfl))
-      (noTail _ _ _)
+  | Direct fid => exact .inr (.inl ⟨fid, imported⟩)
+  | Apply m f => exact .inr (.inr ⟨m, f, imported⟩)
   | Bif ma fa =>
     obtain ⟨ids, readArgs, finished, closedAt⟩ := call_ext_only_closes found opcode operands imported
       (fun _ _ => nofun) dispatch site.active site.prefixAt
@@ -501,6 +496,68 @@ theorem bif_import_origin {m : beam.BeamModule} {mc : ssa.program.ModCtx}
     · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom, List.getElem?_eq_getElem functionTextBound,
         ← functionTextEq]
 
+/-- **An `apply` import names the module's mapped atoms.** Whichever branch of `resolve_import`
+gives `Callee::Apply` (an override, a deferred module, a name outside the program), its atoms are the
+module's `atom_map` images of the import entry's names. -/
+theorem apply_import_origin {m : beam.BeamModule} {mc : ssa.program.ModCtx}
+    {exports deferred : Slice (U64 × U32)} {index : Usize} {mg fg : U32}
+    (run : ssa.program.resolve_import m mc exports deferred index = ok (.Ok (.Apply mg fg))) :
+    ∃ imported : beam.ImportEntry, m.imports.val[index.val]? = some imported ∧
+      mc.atom_map.val[imported.mod_atom.val]? = some mg ∧
+      mc.atom_map.val[imported.fun_atom.val]? = some fg := by
+  unfold ssa.program.resolve_import at run
+  obtain ⟨imported, importedAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  simp only [lift, bind_ok] at run
+  obtain ⟨moduleAtom, moduleAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨functionAtom, functionAt, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨importBound, importEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ importedAt
+  obtain ⟨moduleBound, moduleEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ moduleAt
+  obtain ⟨functionBound, functionEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ functionAt
+  have fin : ∃ imported' : beam.ImportEntry, m.imports.val[index.val]? = some imported' ∧
+      mc.atom_map.val[imported'.mod_atom.val]? = some moduleAtom ∧
+      mc.atom_map.val[imported'.fun_atom.val]? = some functionAtom := by
+    refine ⟨imported, ?_, ?_, ?_⟩
+    · rw [List.getElem?_eq_getElem importBound, ← importEq]
+    · rw [← BeamcProofs.Ssa.cast_usize imported.mod_atom, List.getElem?_eq_getElem moduleBound, ← moduleEq]
+    · rw [← BeamcProofs.Ssa.cast_usize imported.fun_atom, List.getElem?_eq_getElem functionBound,
+        ← functionEq]
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨isBif, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases isBif
+  · simp only [Bool.false_eq_true, ite_false] at run
+    obtain ⟨b1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases b1
+    · simp only [Bool.false_eq_true, ite_false] at run
+      obtain ⟨o, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases o with
+      | some _ =>
+        simp [core.option.Option.is_some] at run
+        obtain ⟨rfl, rfl⟩ := run
+        exact fin
+      | none =>
+        simp only [core.option.Option.is_some, Bool.false_eq_true, ite_false] at run
+        obtain ⟨packed, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases packed with
+        | Err _ =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+        | Ok val =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+          obtain ⟨o1, _, run⟩ := (bind_eq_ok _ _ _).mp run
+          cases o1 with
+          | some _ => simp at run
+          | none =>
+            simp at run
+            obtain ⟨rfl, rfl⟩ := run
+            exact fin
+    · simp at run
+      obtain ⟨rfl, rfl⟩ := run
+      exact fin
+  · simp at run
+
 /-- **A deferred module is never called directly.** In the deferring mode of
 `lift_prepare_with_on_load` (`defer_on_load = true`, the `init:boot/1` entry), `deferred` lists the
 modules with an `on_load`; an import whose module is listed resolves to a BIF (BIF-first) or to
@@ -652,7 +709,7 @@ theorem importResolvesF0 : ImportResolvesF0 := by
     opcode operands stopAt within imports byte
   have opcode16 : ins.opcode = 78#u16 := UScalar.eq_of_val_eq (by simpa using opcode)
   -- the lifter: a builtin import, the row closed with its `TailCallBif`, or a direct import
-  have placedImport := placed_import site site.lifted.rows narrow.noTailApply found opcode16 operands stopAt within
+  have placedImport := placed_import site site.lifted.rows found opcode16 operands stopAt within
   -- the placement's module and context in the prepared plan
   obtain ⟨plan, info, prepared, _, atModule, atCtx, -⟩ := site.lifted.origin real.source setting.prog
   change ssa.program.lift_prepare real.beam = _ at prepared
@@ -691,7 +748,7 @@ theorem importResolvesF0 : ImportResolvesF0 := by
   -- the lifter's resolution of entry `i`
   have iInside : i.val < site.lifted.input.m.imports.val.length := (List.getElem?_eq_some_iff.mp entryAt).1
   have castEq := cast_index iInside
-  rcases placedImport with ⟨ma, fa, ids, imported, readArgs, rowTerm⟩ | ⟨fid, imported⟩
+  rcases placedImport with ⟨ma, fa, ids, imported, readArgs, rowTerm⟩ | ⟨fid, imported⟩ | ⟨ma, fa, imported⟩
   rotate_left
   · -- a function of the program: the narrow check's first-match export of the same names
     have read := import_read imported
@@ -708,7 +765,22 @@ theorem importResolvesF0 : ImportResolvesF0 := by
     obtain rfl := Option.some.inj fLinked
     rw [arityEq] at selected
     obtain ⟨spc, tpc, resolves⟩ := importResolvesExport_real uniqueIds setting narrow.exportsNotBuiltin selected
-    exact .inr ⟨fid, spc, tpc, imported, resolves⟩
+    exact .inr (.inl ⟨fid, spc, tpc, imported, resolves⟩)
+  · -- `apply`: the lifter's atoms are the linked names of the entry
+    have read := import_read imported
+    rw [castEq] at read
+    obtain ⟨tu, tuVal, resolution⟩ := resolved i.val _ read
+    obtain ⟨imp, impAt, modMapped, funMapped⟩ := apply_import_origin resolution
+    rw [tuVal, entryAt] at impAt
+    obtain rfl := Option.some.inj impAt
+    rw [← sameMap] at modMapped funMapped
+    have modLinked := real.atomMap_linked real.linkNames atModule atCtx modMapped
+    have funLinked := real.atomMap_linked real.linkNames atModule atCtx funMapped
+    rw [modNamed] at modLinked
+    rw [funNamed] at funLinked
+    obtain rfl := Option.some.inj modLinked
+    obtain rfl := Option.some.inj funLinked
+    exact .inr (.inr ⟨ma, fa, imported, rfl, rfl⟩)
   have read := import_read imported
   rw [castEq] at read
   obtain ⟨tu, tuVal, resolution⟩ := resolved i.val _ read

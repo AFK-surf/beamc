@@ -11,7 +11,7 @@ value live after the `RedsCheck` accordingly at the call (`CallSafe`), and the m
 bring the values to the next row's locations, the same as the fall-through path's.
 
 **Lemma** (`reds_cold`): from the cold label, the run reaches the `Yield` call with `CallSiteOk`;
-for every step the row allows, the call emits `[.evYield]` (erased by `eraseRuntimeEvents`) and the
+for every step the row allows, the call emits `[.evYield]` (erased by `eraseInternalEvents`) and the
 run continues to the next row's boundary, where `MachRel` holds with the source's `RedsCheck` step.
 -/
 import BeamcProofs.Sim.F0.Reds
@@ -25,7 +25,7 @@ namespace BeamcProofs.Sim.F0
 
 open beamc_core BeamcProofs.Spec FullMachine FullSsa
 open BeamcCore.Opt
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open MachEv MachRel
 
 variable {W : Type}
@@ -157,7 +157,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     (ok : RedsColdOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s.func fc
       t.frame.point.pc moves reds kc p) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
-    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseInternalEvents tr = [] ∧
       ∃ sc, Run arch abi prog tbl runtime { s with m := mc } [] sc ∧
         tbl.calleeAt prog sc.func sc.m.pc = some (.rt .Yield) ∧
         CallSiteOk arch abi prog (tbl.row (.rt .Yield)) (.rt .Yield) sc ∧

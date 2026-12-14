@@ -94,7 +94,7 @@ theorem tcoRankedSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       StateAgreement layout s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | ordinary h =>
@@ -209,7 +209,7 @@ theorem filteredEdge_one_step {World : Type} {runtime : Runtime World}
     ∃ trace s',
       FullSsa.step runtime source s = .next trace s' ∧
       StateAgreement layout s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs := by
+      eraseInternalEvents trace = eraseInternalEvents obs := by
   rcases edge with ⟨sourceCond, targetCond, sourceYes, sourceNo, targetYes, targetNo, choose,
     live, entry, params, args, mask, rust, out, arm, put, values, selected, run, arity,
     maskBits, bindings, filtered, sourceCode, targetCode, condition, taken, sameSlots,
@@ -255,7 +255,7 @@ theorem dceSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       StateAgreement layout s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       n ≥ 1 := by
   cases site with
   | aligned h =>
@@ -356,7 +356,7 @@ inductive CanonCmpsRankedSite {World : Type} (runtime : Runtime World)
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+          eraseInternalEvents trace = eraseInternalEvents obs ∧
           (n = 0 → rank t' s' < rank t s)) →
       CanonCmpsRankedSite runtime source target edit related rank s t
 
@@ -373,7 +373,7 @@ theorem canonCmpsRankedSite_progress {World : Type} {runtime : Runtime World}
     ∃ k trace s',
       Segment (FullSsa.step runtime source) s k trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (k = 0 → rank t' s' < rank t s) := by
   cases site with
   | guard site =>

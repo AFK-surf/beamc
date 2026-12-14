@@ -1,5 +1,6 @@
 import BeamcProofs.Top.LiftF0Sites
 import BeamcProofs.Top.LiftHopF0Decodes
+import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Sim.BeamToSsa.LiftStopSites
 
 /-! **`STOPS-F0` (Front C, G5).** A reachable agreeing pair of an F0 program whose source does not
@@ -240,7 +241,8 @@ theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcIn
       have targetClear : t.frame.handlers = [] := site.handlers.2.1
       rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f stop setting allowed
           tailBif found op args stopAt within imports byte with
-        ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin⟩ | ⟨callee, spc, tpc, imported, resolves⟩
+        ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin⟩ | ⟨callee, spc, tpc, imported, resolves⟩ |
+          ⟨ma, fa, imported, -, -⟩
       rotate_left
       · -- a function of the program: the source enters it, so it continues
         exfalso
@@ -257,6 +259,13 @@ theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcIn
         | blocked e s' =>
           rw [beam] at hstep
           simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep
+      · -- `apply`: the row would end in `TailCallApply`, which the narrow build has none of
+        exfalso
+        obtain ⟨_, _, _, _, finished, closedAt⟩ := LiftF0Import.call_ext_only_closes_apply found opcode16 args
+          imported dispatch site.active site.prefixAt
+        obtain ⟨fn, fnMem, rowMem⟩ := LiftF0Import.row_mem site
+        exact tailBif.noTailApply fn fnMem site.row rowMem _ _ _
+          (LiftF0Import.row_term_of_closed site fitsRows stopAt within dispatch finished closedAt (fun _ => rfl))
       have exports : (folded.tables.exports ma.val fa.val n.val = .builtin ∧
           lifted.tables.exports ma.val fa.val n.val = .builtin) ∨
           (folded.tables.exports ma.val fa.val n.val = .undefined ∧

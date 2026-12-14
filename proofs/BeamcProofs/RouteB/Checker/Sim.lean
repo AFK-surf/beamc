@@ -31,7 +31,7 @@ namespace BeamcProofs.RouteB.Checker
 open BeamcProofs.RouteB.CutRank
 
 /-- One side of a check: the src and tgt small-step semantics with trace events, and the
-erasure under which their traces must agree (`eraseRuntimeEvents`). -/
+erasure under which their traces must agree (`eraseInternalEvents`). -/
 structure Sem where
   Src : Type
   Tgt : Type
