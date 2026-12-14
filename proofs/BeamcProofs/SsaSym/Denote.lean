@@ -401,4 +401,31 @@ def denoteFailExc (ar : Arena) (E : Env) (i : Nat) : Exception :=
 def denoteAll (ar : Arena) (E : Env) (syms : List Nat) : Option (List FullVal) :=
   syms.mapM (denote ar E)
 
+/-- The shape lane of a value (B3, 12-14: SSOT for `WordRule`'s lane): raw `.bool` / `.i64` /
+`.f64` are their lanes, every other value is a term. -/
+def valLane : FullVal → BeamcCore.Opt.ssa.ValType
+  | .bool _ => .Bool
+  | .i64 _ => .I64
+  | .f64 _ => .F64
+  | _ => .Term
+
+/-- A value fits lane `t`: its shape lane is `t`, and a `Term`-lane value has the term shape at
+every depth (`FullVal.TermShape`). -/
+def LaneValue (t : BeamcCore.Opt.ssa.ValType) (x : FullVal) : Prop :=
+  valLane x = t ∧ (t = .Term → FullVal.TermShape x)
+
+/-- **`EnvTyped`**: the environment gives every SSA value a value of its declared lane, and every
+literal is a term. The walk supplies it from the register typing (K2's `RegsTyped`). -/
+def EnvTyped (f : BeamcCore.Opt.ssa.SsaFunction) (E : Env) : Prop :=
+  (∀ (v : Nat) t x, f.val_types.val[v]? = some t → E.val v = some x → LaneValue t x) ∧
+  (∀ n x, E.literal n = some x → FullVal.TermShape x)
+
+/-- **`denoteTyped`** (B3's `ValSem` field): under a typed environment, a node of lane `t`
+denotes a value of shape lane `t`. (Proof with rule 8's Draft.) -/
+theorem denoteTyped_of_envTyped {f : BeamcCore.Opt.ssa.SsaFunction} {ar : Arena} {E : Env}
+    (env : EnvTyped f E) (typed : TypedOps f ar) (wf : ar.WF) :
+    ∀ i t v, laneOf f ar i = some t → denote ar E i = some v → valLane v = t := by
+  sorry
+
+
 end BeamcProofs.SsaSym

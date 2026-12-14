@@ -2613,19 +2613,116 @@ theorem mirror_realizes {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} 
   all_goals simp [instrSym, InstrSym.other] at hk
 
 
-/-- **Rule 8, instructions.** `InstrSymR` is sound against the `CoreToFullSsa` row of the same
-instruction, lowered by `instrExt` (the lowering the Route B checker relates, `CertRows.instrExt_row`). -/
-theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World)
-    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
-    {resume : Option Edge} {ins : ssa.SsaInstr} {row : Block} {ar ar' : Arena} {E : Env} {syms : List Nat}
-    {r : InstrSym}
-    (wf : ar.WF) (bound : ar'.length < NONE) (inArena : ∀ a ∈ syms, a < ar.length)
-    (lowered : instrExt names f base entry ins link resume = some row)
-    (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) syms)
-    (literals : E.literal = link.literal)
-    (rel : InstrSymR ar f ins syms ar' r) :
-    InstrSound runtime p s f base entry ar' E syms r row := by
-  sorry
+/-- The row's failure edge, if any, does not land in a handler block (P1, 12-14): the walk
+rejects a `Fallible` row whose failure edge is a handler landing (Rust, V1b), and accepts no
+`Raising` row. Under it `instrExt` is `instr` on the rows `instr` lowers. -/
+def NoCaughtEdge (f : ssa.SsaFunction) (base : Nat) (ins : ssa.SsaInstr) : Prop :=
+  (rawFailure ins).bind (exceptionTarget f base) = none
+
+/-- The instructions `instrExt` lowers beyond `instr`. -/
+def extOnly : ssa.SsaInstr → Bool
+  | .Prim .. | .MakeCons .. | .RecvPeek .. | .RecvWait .. => true
+  | _ => false
+
+theorem instr_of_instrExt {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : Link} {resume : Option Edge} {ins : ssa.SsaInstr} {row : Block}
+    (nc : NoCaughtEdge f base ins) (hce : callEdge ins = none) (nx : extOnly ins = false)
+    (h : instrExt names f base entry ins link resume = some row) :
+    instr f base entry ins link = some row := by
+  unfold instrExt at h
+  rw [hce] at h
+  dsimp only at h
+  cases hi : instr f base entry ins link with
+  | none =>
+    rw [hi] at h
+    cases ins <;> simp [extOnly] at nx <;> simp at h
+  | some b =>
+    rw [hi] at h
+    cases b with
+    | prim body =>
+      simp only [primitiveBlock, NoCaughtEdge] at h nc
+      rw [nc] at h
+      cases body
+      simpa [lowerPrimitive] using h
+    | control t => simpa using h
+    | ext e => simpa using h
+
+theorem arg_mem {syms : List Nat} {i : Nat} (h : i < syms.length) : arg syms i ∈ syms := by
+  simp [arg, List.getElem?_eq_getElem h]
+
+
+/-- The mirror covers an instruction only if it is not a `Prim`, not a barrier, and has no
+call edge. -/
+theorem mirror_shape {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
+    (hm : (instrSym ar f ins A).2.kind ≠ .unsupported) :
+    (∀ d o a e, ins ≠ .Prim d o a e) ∧ callEdge ins = none ∧ extOnly ins = false ∧
+      (∀ d m fn xs, ins ≠ .CallBif d m fn xs none) ∧ (∀ d a b c, ins ≠ .Send d a b c) := by
+  cases ins
+  case CallDirect dsts fn cargs exc =>
+    cases exc with
+    | none => exact ⟨by simp, rfl, rfl, by simp, by simp⟩
+    | some e => simp [instrSym, InstrSym.other] at hm
+  all_goals first
+    | (simp [instrSym, InstrSym.other] at hm; done)
+    | exact ⟨by simp, rfl, rfl, by simp, by simp⟩
+
+theorem recipe_base {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
+    (np : ∀ d o a e, ins ≠ .Prim d o a e) (nb : ∀ d m fn xs, ins ≠ .CallBif d m fn xs none)
+    (ns : ∀ d a b c, ins ≠ .Send d a b c) : recipe f ins A = baseRecipe f ins A := by
+  cases ins
+  case Prim d o a e => exact absurd rfl (np d o a e)
+  case Send d a b c => exact absurd rfl (ns d a b c)
+  case CallBif d m fn xs o =>
+    cases o with
+    | none => exact absurd rfl (nb d m fn xs)
+    | some e => rfl
+  all_goals rfl
+
+theorem intern_length_le (ar : Arena) (n : Node) : (ar.intern n).1.length ≤ ar.length + 1 := by
+  unfold Arena.intern; split <;> simp
+
+theorem intern_le2 (ar : Arena) (n : Node) : (ar.intern n).1.length ≤ ar.length + 2 := by
+  have := intern_length_le ar n; omega
+
+theorem intern2_le (ar : Arena) (n m : Node) : ((ar.intern n).1.intern m).1.length ≤ ar.length + 2 := by
+  have := intern_length_le ar n; have := intern_length_le (ar.intern n).1 m; omega
+
+/-- The mirror interns at most two nodes per instruction. -/
+theorem mirror_length {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat} :
+    (instrSym ar f ins A).1.length ≤ ar.length + 2 := by
+  cases ins <;> simp only [instrSym, pureDef] <;> (repeat' split) <;>
+    first
+      | omega
+      | exact intern_le2 _ _
+      | exact intern2_le _ _ _
+      | (dsimp only; omega)
+      | (dsimp only; exact intern_le2 _ _)
+      | (dsimp only; exact intern2_le _ _ _)
+
+/-- The trees of a mirror-covered recipe are well formed: their symbols are operand symbols. -/
+theorem mirror_ok {ar : Arena} {E : Env} {entry : List ssa.ValId} {regs : RegFile}
+    {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {syms : List Nat}
+    (hm : (instrSym ar f ins syms).2.kind ≠ .unsupported)
+    (operands : ArgsDenote ar E entry regs (instrOperands ins) syms)
+    (inArena : ∀ a ∈ syms, a < ar.length) :
+    RecipeOk ar.length (baseRecipe f ins syms) := by
+  cases ins
+  all_goals first
+    | (simp [instrSym, InstrSym.other] at hm; done)
+    | (obtain ⟨sa, sb, rfl, -, -⟩ := two_syms operands
+       have ha := inArena sa (by simp)
+       have hb := inArena sb (by simp)
+       simp only [baseRecipe]
+       repeat' split
+       all_goals simp_all [RecipeOk, STree.Ok, STree.isAbsent, arg, IsLeafNode])
+    | (obtain ⟨sa, rfl, -⟩ := one_sym operands
+       have ha := inArena sa (by simp)
+       simp only [baseRecipe]
+       repeat' split
+       all_goals simp_all [RecipeOk, STree.Ok, STree.isAbsent, arg, IsLeafNode])
+    | (simp only [baseRecipe]
+       repeat' split
+       all_goals simp_all [RecipeOk, STree.Ok, STree.isAbsent, arg, IsLeafNode])
 
 /-- **Rule 6, source half: the effect rows.** `CallBif` without an exception edge lowers to a
 returning `callImport` (`.keep dst`) and `Send` to a `send` primitive with no failure exit; both
@@ -2649,5 +2746,40 @@ theorem sound_effect_barrier (runtime : Runtime World) (p : Program) (s : State 
     rw [h, Option.some.injEq] at lowered
     subst lowered
     exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+
+/-- **Rule 8, instructions.** `InstrSymR` is sound against the `CoreToFullSsa` row of the same
+instruction, lowered by `instrExt` (the lowering the Route B checker relates, `CertRows.instrExt_row`). -/
+theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {ins : ssa.SsaInstr} {row : Block} {ar ar' : Arena} {E : Env} {syms : List Nat}
+    {r : InstrSym}
+    (wf : ar.WF) (bound : ar'.length < NONE) (room : ar.length + 4 < NONE)
+    (inArena : ∀ a ∈ syms, a < ar.length)
+    (nc : NoCaughtEdge f base ins)
+    (lowered : instrExt names f base entry ins link resume = some row)
+    (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) syms)
+    (literals : E.literal = link.literal)
+    (rel : InstrSymR ar f ins syms ar' r) :
+    InstrSound runtime p s f base entry ar' E syms r row := by
+  obtain ⟨pre, k | rr⟩ := rel
+  · unfold InstrSound
+    rw [k]
+    trivial
+  · by_cases hb : (∃ d m fn xs, ins = .CallBif d m fn xs none) ∨ ∃ d a b c, ins = .Send d a b c
+    · rcases hb with ⟨d, m, fn, xs, rfl⟩ | ⟨d, a, b, c, rfl⟩
+      · obtain ⟨rfl, rfl⟩ := rr
+        exact sound_effect_barrier runtime p s (Or.inl ⟨m, fn, xs, rfl⟩) lowered operands
+      · obtain ⟨rfl, rfl⟩ := rr
+        exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
+    · by_cases hm : (instrSym ar f ins syms).2.kind = .unsupported
+      · -- rows the mirror does not cover: `Prim` tests / floats, tuples, cons, boxing
+        sorry
+      · obtain ⟨np, hce, nx, nb, ns⟩ := mirror_shape hm
+        rw [recipe_base np nb ns] at rr
+        have room' : ar.length < NONE := by omega
+        have sound := instrSym_sound runtime p s wf room' inArena
+          (instr_of_instrExt nc hce nx lowered) operands literals
+        exact instrSound_transfer runtime p s (mirror_realizes hm) rr wf
+          (mirror_ok hm operands inArena) (by have := @mirror_length ar f ins syms; omega) bound sound
 
 end BeamcProofs.SsaSym.Ext
