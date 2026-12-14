@@ -25,7 +25,7 @@ open BeamcProofs.Sim.VerifyRedsSites (siteCost costs_none_of_not_debit site_step
 call are a plain zone, and the call is no reduction site. -/
 theorem growZone_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {reds rets}
+    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)} {reds rets}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
     (hdisj : ∀ j k (hj : j < out.funcs.val.length) (hk : k < out.funcs.val.length), j ≠ k →
@@ -34,11 +34,11 @@ theorem growZone_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgr
         ¬ (out.funcs.val[k].text_offset.val ≤ x ∧
           x < out.funcs.val[k].text_offset.val + out.funcs.val[k].text_len.val)) :
     ∀ f k fr,
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.GrowStack fr) →
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.GrowStack fr) →
       X86PlainZone out.text.val out.relocs.val (siteCost reds)
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k)
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) - 5) ∧
-      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) - 5)
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k)
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1) - 5) ∧
+      siteCost reds (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1) - 5)
         = none :=
   GrowZoneX86.growZone_of_certified ht hv rfl (fun g k => instX86_opAddr_enc g k) hdisj
     (fun _ _ hc => site_step ht hv hc) (fun _ hp => costs_none_of_not_debit ht hv hp)

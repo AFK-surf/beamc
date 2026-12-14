@@ -35,12 +35,19 @@ open Classical in
 noncomputable def x86FuncAt (out : encode.CompiledProgram) (n : Nat) (w : BitVec 64) : Option Nat :=
   if h : ∃ g, g < n ∧ x86XEntryOf out g = w.toNat then some (Nat.find h) else none
 
+/-- A symbol's address on x86-64: an x-entry's or `beamc_xret`'s text offset (`x86XSymAddr`), a
+literal's linked data address (`dataAddr` of its symbol, ISA-DATA-RELOC; `0` when unlinked). -/
+noncomputable def x86SymAddrD (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (dataAddr : String → Option (BitVec 64)) : mach.SymRef → BitVec 64
+  | .Literal n => (dataAddr (Sim.symRefName prog (.Literal n))).getD 0
+  | x => BitVec.ofNat 64 (x86XSymAddr out x)
+
 /-- Function `g`'s constants on x86-64 (`X86EnvOk`'s values). -/
-def x86ConstsOf (_prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
-    (w : encode.EncodeWitness) (g : Nat) : MachConsts where
+noncomputable def x86ConstsOf (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
+    (w : encode.EncodeWitness) (dataAddr : String → Option (BitVec 64)) (g : Nat) : MachConsts where
   prims l := (((w.prims.ids.val[((w.prims.starts.val[g]?).map (·.val)).getD 0 + l.val]?).map
     (·.bv.setWidth 64)).getD 0)
-  syms x := BitVec.ofNat 64 (x86XSymAddr out x)
+  syms x := x86SymAddrD prog out dataAddr x
   div := some ⟨10, 11, true⟩
   fneg := some ⟨some 47⟩
   logicFlags := true
@@ -50,13 +57,14 @@ def x86ConstsOf (_prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
 output `out` / witness `w` / validated step addresses `addrs`. -/
 noncomputable def instX86 (st : Stages) (img : Image) (out : encode.CompiledProgram)
     (w : encode.EncodeWitness) (addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32))
-    (bootRet : BitVec 64) (literals : Spec.Mem) (bifOfKey : Nat → Option (Nat × Nat × Nat)) :
+    (bootRet : BitVec 64) (literals : Spec.Mem) (bifOfKey : Nat → Option (Nat × Nat × Nat))
+    (dataAddr : String → Option (BitVec 64)) :
     MachEvInst where
   arch := Arch.x86
   abi := Sim.F0.AbiWitness.abiReal
   prog :=
     { funcs := st.mach.functions.val.map (·.ops.val)
-      consts := x86ConstsOf st.mach out w
+      consts := x86ConstsOf st.mach out w dataAddr
       savedCsrMask := fun g => ((st.mach.functions.val[g]?).map (·.saved_csr_mask.val)).getD 0
       frameSize := fun g => ((st.mach.functions.val[g]?).map (·.frame_size.val)).getD 0
       funcAt := x86FuncAt out st.mach.functions.val.length
@@ -74,8 +82,8 @@ noncomputable def instX86 (st : Stages) (img : Image) (out : encode.CompiledProg
   exportOf := fun m f a => (img.entries m f a).map (BitVec.ofNat 64)
 
 /-- `opAddrOf` at the instance is the encoder's validated address. -/
-theorem instX86_opAddr {st img out w addrs bootRet literals bifOfKey} (g k : Nat) :
-    opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog g k =
+theorem instX86_opAddr {st img out w addrs bootRet literals bifOfKey dataAddr} (g k : Nat) :
+    opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog g k =
       (BitVec.ofNat 64 (encAddr out addrs g k)).toNat := rfl
 
 end BeamcProofs.Top

@@ -166,7 +166,7 @@ theorem reservedThunk_id {g : Std.U32} {k : ThunkKind} (h : reservedThunk g.val 
 /-- **The op facts at the instance of the run.** -/
 theorem x86OpFacts_instX86 {st : Stages} {img : Image} {out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {addrs : alloc.vec.Vec (alloc.vec.Vec Std.U32)} {bootRet : BitVec 64}
-    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {reds rets}
+    {literals : Spec.Mem} {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)} {reds rets}
     {costs : Nat → Option Nat} {mabi : Abi}
     (ht : out.target = BeamcCore.Opt.Target.LinuxX86_64)
     (h : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (reds, addrs, rets)))
@@ -186,71 +186,71 @@ theorem x86OpFacts_instX86 {st : Stages} {img : Image} {out : encode.CompiledPro
       fr.val < 2 ^ 31)
     -- the reduction-check costs and plain zones (V1b E7 costs; LV clause 5 relocations)
     (plain : ∀ f ops (m m' : MState),
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs[f]? = some ops →
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs[f]? = some ops →
       MachStep ops m m' →
       (∀ l, ops[m.pc]? ≠ some (.Label l)) → (∀ d sym, ops[m.pc]? ≠ some (.LeaSym d sym)) →
-      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f m.pc) = none →
+      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f m.pc) = none →
       X86PlainBody out.text.val out.relocs.val costs
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f m.pc)
-        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f) m.pc))
-    (redsAt : ∀ f ops k c, (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs[f]? = some ops → opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) ≠ opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k →
-      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k) = some c →
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f m.pc)
+        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f) m.pc))
+    (redsAt : ∀ f ops k c, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs[f]? = some ops → opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1) ≠ opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k →
+      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k) = some c →
       ∃ imm l, ops[k]? = some (.AluRI .Sub 14#u8 imm) ∧ ops[k + 1]? = some (.Jcc .Le l) ∧
         (∃ j, LabelAt ops l j) ∧
-        (∀ j, LabelAt ops l j → ¬ (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) ≤ opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f j ∧
-          opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f j < opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1 + 1))) ∧
-        opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k < out.text.val.length ∧
-        ∀ x : X86St, x.pc = opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k → ∃ taken t, X86Reduction out.text.val x c taken t)
-    (sitePlain : ∀ f k op, (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some op →
+        (∀ j, LabelAt ops l j → ¬ (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1) ≤ opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f j ∧
+          opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f j < opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1 + 1))) ∧
+        opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k < out.text.val.length ∧
+        ∀ x : X86St, x.pc = opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k → ∃ taken t, X86Reduction out.text.val x c taken t)
+    (sitePlain : ∀ f k op, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some op →
       SiteOp op → (∀ fr, op = .FrameEnter fr ∨ op = .FrameExit fr → fr.val ≠ 0) →
-      (∀ g n, op = .CallFunc g n → reservedThunk g.val = none ∧ g.val < (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs.length) →
-      (∀ g, op = .TailJmpFunc g → reservedThunk g.val = none ∧ g.val < (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcs.length) →
+      (∀ g n, op = .CallFunc g n → reservedThunk g.val = none ∧ g.val < (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs.length) →
+      (∀ g, op = .TailJmpFunc g → reservedThunk g.val = none ∧ g.val < (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcs.length) →
       X86PlainZone out.text.val out.relocs.val costs
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k)
-        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f) k))
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k)
+        (localEnd (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f) k))
     (costsRt : ∀ f k s n,
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.CallRt s n) →
-      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k) = none)
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.CallRt s n) →
+      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k) = none)
     (costsThunk : ∀ f k g n kk,
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.CallFunc g n) →
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.CallFunc g n) →
       reservedThunk g.val = some kk →
-      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k) = none)
+      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k) = none)
     (growZone : ∀ f k fr,
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.GrowStack fr) →
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.GrowStack fr) →
       X86PlainZone out.text.val out.relocs.val costs
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f k)
-        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) - 5) ∧
-      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog f (k + 1) - 5) = none)
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f k)
+        (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1) - 5) ∧
+      costs (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog f (k + 1) - 5) = none)
     (trapNoSite : ∀ p, X86BytesAt out.text.val p [15#u8, 11#u8] → costs p = none)
     -- moves (MOVES-ENC, V1b; MOVES-JUMP, V2), frames (FrameFits, L1), indirect registers (REGCLASS)
-    (movesEnc : MovesEnc (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog)
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog)
-    (movesJump : MovesJump (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey).prog)
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog)
+    (movesEnc : MovesEnc (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
+    (movesJump : MovesJump (opAddrOf (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog)
     (frame : ∀ f k fr,
-      ((instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.FrameEnter fr) ∨
-        (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.FrameExit fr)) →
-      FrameOk (instX86 st img out w addrs bootRet literals bifOfKey).prog
+      ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.FrameEnter fr) ∨
+        (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.FrameExit fr)) →
+      FrameOk (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog
         (fun f => (fnMask st.mach f).val) f fr)
     (regLt : ∀ f k r,
-      (∃ n, (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.CallInd r n)) ∨
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog.opAt f k = some (.TailJmpInd r) →
+      (∃ n, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.CallInd r n)) ∨
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.opAt f k = some (.TailJmpInd r) →
       r.val < 16)
     -- the stubs at the instance's `funcAt` / `xret` (K2 with V5's `Image.funcs` / `Image.xret`)
-    (funcEntry : ∀ a f, (instX86 st img out w addrs bootRet literals bifOfKey).prog.funcAt a = some f →
+    (funcEntry : ∀ a f, (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.funcAt a = some f →
       XEntryStub out.text.val out.relocs.val costs mabi
-        (instX86 st img out w addrs bootRet literals bifOfKey).prog a.toNat f)
+        (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog a.toNat f)
     (xretStub :
-      X86BytesAt out.text.val (instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat
+      X86BytesAt out.text.val (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat
         xretLoadBytes ∧
       X86BytesAt out.text.val
-        ((instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat + 4) retBytes ∧
+        ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat + 4) retBytes ∧
       X86PlainZone out.text.val out.relocs.val costs
-        (instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat
-        ((instX86 st img out w addrs bootRet literals bifOfKey).prog.xret.toNat + 5) ∧
+        (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat
+        ((instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog.xret.toNat + 5) ∧
       mabi.ctxOff (.xReg 0) = 104) :
     X86OpFacts out.text.val out.relocs.val costs mabi
-      (instX86 st img out w addrs bootRet literals bifOfKey).prog bootRet.toNat
+      (instX86 st img out w addrs bootRet literals bifOfKey dataAddr).prog bootRet.toNat
       (fun f => (fnMask st.mach f).val) reservedThunk
       x86CalleeSym (X86EnvOk st.mach out w) (x86SymLitName st.mach) (x86XSymAddr out) := by
   refine x86OpFacts_of_certified ht h rfl ?haddr ?hconsts ?hmaskP rfl ?hthNone ?hthSome
@@ -260,7 +260,9 @@ theorem x86OpFacts_instX86 {st : Stages} {img : Image} {out : encode.CompiledPro
     intro g k
     show (BitVec.ofNat 64 (encAddr out addrs g k)).toNat = encAddr out addrs g k
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
-  case hconsts => exact fun _ => ⟨rfl, rfl, fun _ _ => rfl, fun _ _ => rfl⟩
+  case hconsts =>
+    exact fun _ => ⟨rfl, rfl, fun x hx => by
+      cases x <;> first | rfl | exact absurd rfl (hx _), fun _ _ => rfl⟩
   case hmaskP =>
     intro f
     show ((st.mach.functions.val[f]?).map (·.saved_csr_mask.val)).getD 0 = (fnMask st.mach f).val

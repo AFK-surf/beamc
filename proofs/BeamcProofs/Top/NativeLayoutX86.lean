@@ -29,7 +29,7 @@ theorem x86XEntryOf_funcs {a b : encode.CompiledProgram} (h : a.funcs = b.funcs)
 theorem instX86Layout_of_finish {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {eR e1 : E}
     {st : Stages} {target : Target} {final out : encode.CompiledProgram} {w : encode.EncodeWitness}
     {sites addrs rets} {bootRet : BitVec 64} {literals : Spec.Mem}
-    {bifOfKey : Nat → Option (Nat × Nat × Nat)}
+    {bifOfKey : Nat → Option (Nat × Nat × Nat)} {dataAddr : String → Option (BitVec 64)}
     (hfin : BeamcCore.Orch.finish_checked ends eR st.mach target true = ok (.Ok final, e1))
     (hv : encode.verify.verify_encoded_layout_certified st.mach out w = ok (.Ok (sites, addrs, rets)))
     (hfun : final.funcs = out.funcs)
@@ -37,7 +37,7 @@ theorem instX86Layout_of_finish {E : Type} {ends : BeamcCore.Orch.PipelineEnds E
     (xretNotEntry : x86FuncAt out st.mach.functions.val.length (BitVec.ofNat 64 (x86XRetAddr out)) = none)
     (xretNe : BitVec.ofNat 64 (x86XRetAddr out) ≠ 0)
     -- Front B over L1 #1377
-    (frameFits : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog.FrameFits
+    (frameFits : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey dataAddr).prog.FrameFits
       Arch.x86) :
     InstX86Layout st (Image.ofProgram final) out w addrs bootRet literals bifOfKey where
   xretNotEntry := xretNotEntry
