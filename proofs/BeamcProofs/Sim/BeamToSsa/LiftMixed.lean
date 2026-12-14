@@ -3548,7 +3548,7 @@ structure DataStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgr
   readOperands : Steps (LiftSsaExt.step runtime program) t [] ready
   readyPoint : ready.frame.point = { t.frame.point with pc := t.frame.point.pc + prelude.length }
   readyStack : ready.stack = t.stack
-  readyProcess : ready.process = t.process
+  readyProcess : ready.process = { t.process with reds := ready.process.reds }
   sourceArgs : List FullBeam.Src
   sourceWrites : List Nat
   sourceFetch : source.fetch s.frame.point = some (operation.source sourceArgs sourceWrites)

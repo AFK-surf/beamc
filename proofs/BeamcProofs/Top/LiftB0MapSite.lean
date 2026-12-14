@@ -409,7 +409,7 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
     rw [site.lifted.types] at this
     have := site.lifted.fits.1
     omega
-  obtain ⟨ready0, events0, run0, done0, mapRead0, grows0⟩ := read_step (runtime := runtime) site setting.links unique fits
+  obtain ⟨ready0, run0, done0, mapRead0, grows0⟩ := read_step (runtime := runtime) site setting.links unique fits
     (ReadDone.start site) mapRead mapDecoded mapValue mapRange linked (keysMono.lits.trans litsKeptF) mapRowAt
     (keysGrows.trans laterF) (types_kept_of_prefix (keysMono.types.trans typesPrefixF)) site.lifted.fits.2
     valuesFit

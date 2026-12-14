@@ -231,7 +231,7 @@ theorem unary_guard_site {runtime : Runtime World} {source : LiftGuard.SourcePro
     rw [appended]; exact List.prefix_append _ _
   have afterBelow : after.val_types.val.length < 2 ^ 32 := valuesFit
   -- the subject read
-  obtain ⟨ready, events, readPrefix, done, subjectRead, grows⟩ :=
+  obtain ⟨ready, readPrefix, done, subjectRead, grows⟩ :=
     LiftReadPrefix.read_step site projected unique fits (LiftReadPrefix.ReadDone.start site) readRun decoded
       read range linked readLits readRowAt readLater
       (LiftMixed.types_kept_of_prefix (readTypes.trans typesKept)) site.lifted.fits.2
@@ -615,7 +615,7 @@ theorem map_fields_site {runtime : Runtime World} {source : LiftGuard.SourceProg
   have condType : site.fn.val_types.val[cond.val]? = some .Bool :=
     LiftMixed.types_kept_of_prefix typesKept cond .Bool (by rw [afterTypes, condNum]; simp)
   -- the key prefix
-  obtain ⟨ready, events, keysRun, keysDone, keysRead, keysKept⟩ :=
+  obtain ⟨ready, keysRun, keysDone, keysRead, keysKept⟩ :=
     LiftReadPrefix.read_prefix_list site projected unique fits readKeys keysDecoded keyValues keysRange linked
       (by rw [← afterLits]; exact litsKept) keysRowAt keysLater keysTypes
   have mapReady : (CoreToFullSsa.operand site.entry.params.val mapId).read ready.frame.regs = some m := by

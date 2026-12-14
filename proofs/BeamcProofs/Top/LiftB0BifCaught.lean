@@ -303,7 +303,7 @@ theorem bif_caught_site
   have litsF : ready.new_lits.val <+: site.lifted.emitted.new_lits.val := litsRA.trans litsKept
   -- the operand prefix
   dsimp only at readRun
-  obtain ⟨readyT, events, setup, doneT, targetRead, _⟩ :=
+  obtain ⟨readyT, setup, doneT, targetRead, _⟩ :=
     LiftReadPrefix.read_list_loop_prefix (runtime := runtime) site projected unique fits operandArgs sources width inRange linked
       rowAtF laterF typesF litsF _ site.state site.prefixRow t
       (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len operandArgs)) 0#usize rfl (by simp)
