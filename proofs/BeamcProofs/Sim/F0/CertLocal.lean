@@ -297,7 +297,7 @@ theorem frameOk_of {atoms : List String} {fns : List ssa.SsaFunction}
       exact ⟨e, frame_of_depth h1⟩
     · obtain ⟨e, h1, -⟩ := frameDepth_exit h hk
       exact ⟨e, frame_of_depth h1⟩
-  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at hc
+  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at hc; replace hc := hc.1
   have par := hc.1.1.1.2
   have fits := hc.1.1.2
   rcases par with p | p

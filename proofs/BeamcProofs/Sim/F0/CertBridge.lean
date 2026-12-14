@@ -1682,43 +1682,83 @@ theorem roots_after_spec {k : Usize} {o : Option Usize}
     | some mo =>
       cases mo
       case CallFunc f sp =>
-        obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
-        have hcv : c.val = sp.val := by rw [lift_ok hc]; exact U32.cast_Usize_val_eq sp
+        have hns : mach.NO_SAFEPOINT.val = 2 ^ 32 - 1 := by
+          unfold mach.NO_SAFEPOINT; first | rfl | (unfold core.num.U32.MAX; rfl) | decide
         dsimp only at h
         split at h
-        · rename_i hlt
-          have hlt' : c.val < x.mf.safepoints.val.length := by simpa [alloc.vec.Vec.len] using hlt
-          obtain ⟨c3, hc3, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e3 : c3 = c := by rw [lift_ok hc3, lift_ok hc]
-          subst e3
+        · rename_i hne
+          have hspv : sp.val ≠ 2 ^ 32 - 1 := by
+            intro e
+            have e2 : sp = mach.NO_SAFEPOINT := UScalar.eq_of_val_eq (by rw [e, hns])
+            rw [e2] at hne
+            simp at hne
+          obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hcv : c.val = sp.val := by rw [lift_ok hc]; exact U32.cast_Usize_val_eq sp
+          split at h
+          · rename_i hlt
+            have hlt' : c.val < x.mf.safepoints.val.length := by simpa [alloc.vec.Vec.len] using hlt
+            obtain ⟨c3, hc3, h⟩ := (bind_eq_ok _ _ _).mp h
+            have e3 : c3 = c := by rw [lift_ok hc3, lift_ok hc]
+            subst e3
+            have h' := (Result.ok_injective h).symm; subst h'
+            have hspv' : ¬ sp.val = 4294967295 := by simpa using hspv
+            refine ⟨by simp [hcv, hspv, hspv'], ?_⟩
+            rintro sp' ⟨⟩; exact hlt'
+          · rename_i hlt
+            have hlt' : ¬ c.val < x.mf.safepoints.val.length := by simpa [alloc.vec.Vec.len] using hlt
+            have h' := (Result.ok_injective h).symm; subst h'
+            refine ⟨?_, by simp⟩
+            have hspv' : ¬ sp.val = 4294967295 := by simpa using hspv
+            simp only [Option.bind_none, hspv, hspv', if_false]
+            rw [List.getElem?_eq_none (by rw [hlen]; omega)]
+        · rename_i heq
+          have hspv : sp.val = 2 ^ 32 - 1 := by
+            by_contra hc
+            apply heq
+            have e2 : sp ≠ mach.NO_SAFEPOINT := fun e => hc (by rw [e, hns])
+            simpa [bne_iff_ne] using e2
           have h' := (Result.ok_injective h).symm; subst h'
-          refine ⟨by simp [hcv], ?_⟩
-          rintro sp' ⟨⟩; exact hlt'
-        · rename_i hlt
-          have hlt' : ¬ c.val < x.mf.safepoints.val.length := by simpa [alloc.vec.Vec.len] using hlt
-          have h' := (Result.ok_injective h).symm; subst h'
-          refine ⟨?_, by simp⟩
-          simp only [Option.bind_none]
-          rw [List.getElem?_eq_none (by rw [hlen]; omega)]
+          have hspv' : sp.val = 4294967295 := by simpa using hspv
+          exact ⟨by simp [hspv, hspv'], by simp⟩
       case CallRt f sp =>
-        obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
-        have hcv : c.val = sp.val := by rw [lift_ok hc]; exact U32.cast_Usize_val_eq sp
+        have hns : mach.NO_SAFEPOINT.val = 2 ^ 32 - 1 := by
+          unfold mach.NO_SAFEPOINT; first | rfl | (unfold core.num.U32.MAX; rfl) | decide
         dsimp only at h
         split at h
-        · rename_i hlt
-          have hlt' : c.val < x.mf.safepoints.val.length := by simpa [alloc.vec.Vec.len] using hlt
-          obtain ⟨c3, hc3, h⟩ := (bind_eq_ok _ _ _).mp h
-          have e3 : c3 = c := by rw [lift_ok hc3, lift_ok hc]
-          subst e3
+        · rename_i hne
+          have hspv : sp.val ≠ 2 ^ 32 - 1 := by
+            intro e
+            have e2 : sp = mach.NO_SAFEPOINT := UScalar.eq_of_val_eq (by rw [e, hns])
+            rw [e2] at hne
+            simp at hne
+          obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+          have hcv : c.val = sp.val := by rw [lift_ok hc]; exact U32.cast_Usize_val_eq sp
+          split at h
+          · rename_i hlt
+            have hlt' : c.val < x.mf.safepoints.val.length := by simpa [alloc.vec.Vec.len] using hlt
+            obtain ⟨c3, hc3, h⟩ := (bind_eq_ok _ _ _).mp h
+            have e3 : c3 = c := by rw [lift_ok hc3, lift_ok hc]
+            subst e3
+            have h' := (Result.ok_injective h).symm; subst h'
+            have hspv' : ¬ sp.val = 4294967295 := by simpa using hspv
+            refine ⟨by simp [hcv, hspv, hspv'], ?_⟩
+            rintro sp' ⟨⟩; exact hlt'
+          · rename_i hlt
+            have hlt' : ¬ c.val < x.mf.safepoints.val.length := by simpa [alloc.vec.Vec.len] using hlt
+            have h' := (Result.ok_injective h).symm; subst h'
+            refine ⟨?_, by simp⟩
+            have hspv' : ¬ sp.val = 4294967295 := by simpa using hspv
+            simp only [Option.bind_none, hspv, hspv', if_false]
+            rw [List.getElem?_eq_none (by rw [hlen]; omega)]
+        · rename_i heq
+          have hspv : sp.val = 2 ^ 32 - 1 := by
+            by_contra hc
+            apply heq
+            have e2 : sp ≠ mach.NO_SAFEPOINT := fun e => hc (by rw [e, hns])
+            simpa [bne_iff_ne] using e2
           have h' := (Result.ok_injective h).symm; subst h'
-          refine ⟨by simp [hcv], ?_⟩
-          rintro sp' ⟨⟩; exact hlt'
-        · rename_i hlt
-          have hlt' : ¬ c.val < x.mf.safepoints.val.length := by simpa [alloc.vec.Vec.len] using hlt
-          have h' := (Result.ok_injective h).symm; subst h'
-          refine ⟨?_, by simp⟩
-          simp only [Option.bind_none]
-          rw [List.getElem?_eq_none (by rw [hlen]; omega)]
+          have hspv' : sp.val = 4294967295 := by simpa using hspv
+          exact ⟨by simp [hspv, hspv'], by simp⟩
       all_goals (have h' := (Result.ok_injective h).symm; subst h'; simp)
 
 theorem roots_after_ok {k : Usize} {o : Option Usize}

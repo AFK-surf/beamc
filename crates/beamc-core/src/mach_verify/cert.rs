@@ -148,6 +148,7 @@ pub fn why_text(why: u16) -> &'static str {
         67 => "entry params",
         68 => "export arity",
         69 => "literal address",
+        70 => "roots in frame",
         _ => "unknown",
     }
 }
@@ -837,7 +838,8 @@ fn rt_align(a: &ArchC) -> u32 {
 }
 
 /// `prog.stackRoots g k` (`rootsAt`): the roots of the safepoint of the call at op `k - 1`.
-/// Returns the safepoint's index.
+/// Returns the safepoint's index; none for a call that names no safepoint (`NO_SAFEPOINT`:
+/// `op_safepoint` emits no StackMap row for it).
 fn roots_after(fx: &Fx, k: usize) -> Option<usize> {
     if k == 0 {
         return None;
@@ -847,7 +849,7 @@ fn roots_after(fx: &Fx, k: usize) -> Option<usize> {
         Some(MachOp::CallRt { safepoint, .. }) => safepoint,
         _ => return None,
     };
-    if (sp as usize) < fx.mf.safepoints.len() {
+    if sp != crate::mach::NO_SAFEPOINT && (sp as usize) < fx.mf.safepoints.len() {
         Some(sp as usize)
     } else {
         None
@@ -1722,6 +1724,11 @@ pub fn check_func_cert(
         || (fx.frame == 0 && fx.mf.saved_csr_mask != 0)
     {
         return Err(CertReject { why: 65, row: 0 });
+    }
+    // `RootsInFrame`, once per function: every frame-slot root of every StackMap row lies in the
+    // slot area (the collector's walk reads them below `stackTop`, `CurRootsInStack`).
+    if !roots_in_frame(&fx) {
+        return Err(CertReject { why: 70, row: 0 });
     }
     if !entry_cert(&fx) {
         return Err(CertReject { why: 56, row: 0 });

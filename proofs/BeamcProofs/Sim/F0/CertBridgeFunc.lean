@@ -541,7 +541,8 @@ theorem checkFunc_of (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.Low
     (hfit : mach_verify.cert.frame_fits x.frame x.save = .ok true)
     (hentry : mach_verify.cert.entry_cert x = .ok true)
     (hblocks : ∀ b : Usize, b.val < x.f.blocks.val.length →
-      mach_verify.cert.check_block x prog b = .ok (.Ok ())) :
+      mach_verify.cert.check_block x prog b = .ok (.Ok ()))
+    (hrif : mach_verify.cert.roots_in_frame x = .ok true) :
     checkFunc (absFx x arch) prog.atom_table.val (prog.functions.val.map (·.ssa)) = true := by
   have hbrow : ∀ b, b < x.f.blocks.val.length → x.block_row.val[b]?.map (·.val) = some (blockPc x.f 0 b) := by
     intro b hb
@@ -583,7 +584,7 @@ theorem checkFunc_of (ar : ArchRel x.a arch) {prog : BeamcCore.Mach.lower_rt.Low
       ((absFx x arch).frame + (absFx x arch).arch.raPush) % 16 = 0) = true := decide_eq_true hpar
   have e4 : decide ((absFx x arch).frame = 0 ∨ ((absFx x arch).save ≤ (absFx x arch).frame ∧
       (absFx x arch).frame < 2 ^ 31)) = true := decide_eq_true hfit'
-  rw [e1, e2, e3, e4, hent, hall]; rfl
+  rw [e1, e2, e3, e4, hent, hall, roots_in_frame_ok (arch := arch) hrif]; rfl
 
 theorem urem16 {x z : U64} (h : x % 16#u64 = ok z) : z.val = x.val % 16 := by
   have e : x % 16#u64 = ok ⟨BitVec.umod x.bv (16#u64).bv⟩ := by
@@ -1073,6 +1074,11 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨hm, h⟩
     · simp at h
     have hcsr := csr_mask_of (frame := UScalar.cast .U64 mf.frame_size) hncsr hi15 hz (fun _ => hm)
+    obtain ⟨brif, hbrif, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i hbrift
     obtain ⟨b3, hb3, h⟩ := bind_ok_iff.mp h
     rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
     swap
@@ -1125,6 +1131,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr, by rw [← hb8t]; exact hb8, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
       (by rw [← hb3t]; exact hb3) (fun b hb => (l2.2 b (by simp) hb))
+      (by rw [← hbrift]; exact hbrif)
     left
     rw [hf0]; rfl
   · -- a function with a frame
@@ -1155,6 +1162,11 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     rw [if_neg hf0] at h
     have hcsr := csr_mask_of (frame := UScalar.cast .U64 mf.frame_size) hncsr hi15 hz (fun e => absurd e hf0)
+    obtain ⟨brif, hbrif, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i hbrift
     obtain ⟨b3, hb3, h⟩ := bind_ok_iff.mp h
     rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
     swap
@@ -1207,6 +1219,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
       by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr, by rw [← hb8t]; exact hb8, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
       (by rw [← hb3t]; exact hb3) (fun b hb => (l3.2 b (by simp) hb))
+      (by rw [← hbrift]; exact hbrif)
     right
     have hi8v := (uadd_val hi8).1
     have hi9v := urem16 hi9
@@ -1220,8 +1233,10 @@ def rootsAfterMf (csrs : List Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction) (
     Option (List FLoc) :=
   if k = 0 then none
   else match mf.ops.val[k - 1]? with
-    | some (.CallFunc _ sp) => (mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs csrs)))[sp.val]?
-    | some (.CallRt _ sp) => (mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs csrs)))[sp.val]?
+    | some (.CallFunc _ sp) => if sp.val = 2 ^ 32 - 1 then none else
+        (mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs csrs)))[sp.val]?
+    | some (.CallRt _ sp) => if sp.val = 2 ^ 32 - 1 then none else
+        (mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs csrs)))[sp.val]?
     | _ => none
 
 theorem rootsAfter_absFx {x : RFx} {arch : Arch} (k : Nat) :

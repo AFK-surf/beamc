@@ -317,12 +317,12 @@ structure Fx where
   /-- The StackMap rows, as `FLoc`s. -/
   safepoints : List (List FLoc)
 
-/-- `roots_after k`: the StackMap row of the call at op `k - 1`. -/
+/-- `roots_after k`: the StackMap row of the call at op `k - 1` (none for `NO_SAFEPOINT`). -/
 def Fx.rootsAfter (fx : Fx) (k : Nat) : Option (List FLoc) :=
   if k = 0 then none
   else match fx.ops[k - 1]? with
-    | some (.CallFunc _ sp) => fx.safepoints[sp.val]?
-    | some (.CallRt _ sp) => fx.safepoints[sp.val]?
+    | some (.CallFunc _ sp) => if sp.val = 2 ^ 32 - 1 then none else fx.safepoints[sp.val]?
+    | some (.CallRt _ sp) => if sp.val = 2 ^ 32 - 1 then none else fx.safepoints[sp.val]?
     | _ => none
 
 /-- How `Fx` sits in the Lean program: function `g` of `prog`, its certificate
@@ -1919,12 +1919,20 @@ def checkBlock (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b :
   | none => false
 
 /-- `check_func_cert`, after building `Fx` (`Fits`): the row count, the parity, the frame fits,
-the entry, every block. -/
+the entry, every block, and every StackMap root in the frame (`roots_in_frame`, once per
+function). -/
 def checkFunc (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) : Bool :=
   decide (fx.f.blocks.val ≠ []) && decide (fx.rows.length = blockPc fx.f 0 fx.f.blocks.val.length) &&
     decide (fx.frame = 0 ∨ (fx.frame + fx.arch.raPush) % 16 = 0) &&
     decide (fx.frame = 0 ∨ (fx.save ≤ fx.frame ∧ fx.frame < 2 ^ 31)) && entryCert fx &&
-    (List.range fx.f.blocks.val.length).all (checkBlock fx atoms fns)
+    (List.range fx.f.blocks.val.length).all (checkBlock fx atoms fns) &&
+    rootsInFrameB fx
+
+/-- A checked function has every StackMap root in its frame. -/
+theorem checkFunc_rootsInFrame {fx : Fx} {atoms : List String} {fns : List ssa.SsaFunction}
+    (h : checkFunc fx atoms fns = true) : rootsInFrameB fx = true := by
+  simp only [checkFunc, Bool.and_eq_true] at h
+  exact h.2
 
 /-! ### The row layout -/
 
@@ -2200,7 +2208,7 @@ theorem all_rows {atoms : List String} {fns : List ssa.SsaFunction} (fits : Fits
     (h : checkFunc fx atoms fns = true) {i : Nat} {r : RowC} (hr : fx.row i = some r) :
     ∃ b blk k, fx.f.blocks.val[b]? = some blk ∧ k ≤ blk.instrs.val.length ∧
       i = blockPc fx.f 0 b + k ∧ checkRow fx atoms fns b k i = true := by
-  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at h
+  simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at h; replace h := h.1
   obtain ⟨⟨⟨⟨⟨-, hlen⟩, -⟩, -⟩, -⟩, hall⟩ := h
   have hi : i < fx.rows.length := lt_of_get?_some hr
   rw [hlen] at hi
@@ -2229,10 +2237,10 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
         prog.frameSize g < 2 ^ 31)) := by
   intro fc
   have hpar : fx.frame = 0 ∨ (fx.frame + fx.arch.raPush) % 16 = 0 := by
-    simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at h; replace h := h.1
     exact h.1.1.1.2
   have hff : fx.frame = 0 ∨ (fx.save ≤ fx.frame ∧ fx.frame < 2 ^ 31) := by
-    simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [checkFunc, Bool.and_eq_true, decide_eq_true_eq] at h; replace h := h.1
     exact h.1.1.2
   -- an instruction or terminator at a block position: its row is checked
   have atInstr : ∀ pc ins, fc.InstrAt pc ins → ∃ b blk k, fx.f.blocks.val[b]? = some blk ∧
@@ -2240,7 +2248,7 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
       checkRow fx atoms fns b k (blockPc fx.f 0 b + k) = true := by
     intro pc ins ⟨b, blk, k, hb, hins, hpc⟩
     have hk : k ≤ blk.instrs.val.length := Nat.le_of_lt (lt_of_get?_some hins)
-    simp only [checkFunc, Bool.and_eq_true] at h
+    simp only [checkFunc, Bool.and_eq_true] at h; replace h := h.1
     refine ⟨b, blk, k, hb, hins, ?_, checked_at fits h.2 hb hk⟩
     rw [hpc]; show blockPc fx.f base b + k = _; rw [blockPc_add]; omega
   have atTerm : ∀ pc term, fc.TermAt pc term → ∃ b blk, fx.f.blocks.val[b]? = some blk ∧
@@ -2248,7 +2256,7 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
       pc = base + (blockPc fx.f 0 b + blk.instrs.val.length) ∧
       checkRow fx atoms fns b blk.instrs.val.length (blockPc fx.f 0 b + blk.instrs.val.length) = true := by
     intro pc term ⟨b, blk, hb, ht, hpc⟩
-    simp only [checkFunc, Bool.and_eq_true] at h
+    simp only [checkFunc, Bool.and_eq_true] at h; replace h := h.1
     refine ⟨b, blk, hb, ht, by simp, ?_, checked_at fits h.2 hb (le_refl _)⟩
     rw [hpc]; show blockPc fx.f base b + _ = _; rw [blockPc_add]; omega
   have noRet : ∀ pc k, fc.retOpAt pc ≠ some k := by
@@ -2411,7 +2419,7 @@ theorem checkFunc_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
   obtain ⟨bnd, noRet, usesI, usesT, flowI, flowE, noCall, locs, noAcross, par, -⟩ :=
     checkFunc_wf (modAtom := modAtom) (base := base) (entry := entry) fits h
   have hent : entryCert fx = true := by
-    simp only [checkFunc, Bool.and_eq_true] at h; exact h.1.2
+    simp only [checkFunc, Bool.and_eq_true] at h; replace h := h.1; exact h.1.2
   refine ⟨⟨placed.member, placed.placed, placed.modAtom, ?_, placed.loweredInstr, placed.loweredTerm,
       bnd, (fun pc k hk => absurd hk (noRet pc k)), usesI, usesT, flowI, flowE,
       (fun pc ins hat hc => absurd hc (by rw [noCall pc ins hat]; decide)),
@@ -2450,7 +2458,7 @@ theorem checkFunc_sound_local {W : Type} {thunkOf : Nat → Option ThunkKind}
       EntryCert fx.arch abiReal prog (abiTable (W := W) fx.arch thunkOf unpack exportOf) g
         (toFuncCert fx.f modAtom base entry fx.rows) := by
   have hent : entryCert fx = true := by
-    simp only [checkFunc, Bool.and_eq_true] at h; exact h.1.2
+    simp only [checkFunc, Bool.and_eq_true] at h; replace h := h.1; exact h.1.2
   refine ⟨fun pc k hk => ?_, entryCert_of fits hentry hent⟩
   obtain ⟨i, r, rfl, hr, -⟩ := row_of_bind (fx := fx) (base := base) hk
   obtain ⟨b, blk, k', hb, hk', rfl, hc⟩ := all_rows fits h hr

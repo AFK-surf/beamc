@@ -197,7 +197,9 @@ theorem mfIn_of_fields {csrs : List Nat} {P : BeamcProofs.Sim.MachEv.Prog} {mp :
     | none => simp [hop] at h
     | some op =>
       cases op <;> simp [hop, callSafepoint, List.getElem?_map, flocOf_eq_rootAbs] at h ⊢ <;>
-        simpa [Option.bind_eq_some_iff] using h
+        first
+          | simpa [Option.bind_eq_some_iff] using h
+          | simpa [Option.bind_eq_some_iff] using h.2
   rootsFrom := by
     intro k rs h
     rw [hroots] at h
