@@ -50,6 +50,35 @@ class ProgOf (core : ssa.SsaProgram) where
 theorem verify_none_val : ssa.verify.NONE.val = 2 ^ 32 - 1 := by
   unfold ssa.verify.NONE core.num.U32.MAX; rfl
 
+/-- Every numbered block has a recorded handler-analysis entry stack (checkable form). -/
+def enteredRows (s : FnLift) : Bool :=
+  (List.range s.ssa_of.val.length).all fun b =>
+    s.ssa_of.val[b]? == some BeamcCore.Lift.ssa.program.NONE || (s.entry_state.val[b]?.join).isSome
+
+theorem enteredRows_spec {s : FnLift} (h : enteredRows s = true) {b : Nat} {x : U32}
+    (at_ : s.ssa_of.val[b]? = some x) (ne : x ≠ BeamcCore.Lift.ssa.program.NONE) :
+    ∃ st, s.entry_state.val[b]? = some (some st) := by
+  have inside := (List.getElem?_eq_some_iff.mp at_).1
+  have held := List.all_eq_true.mp h b (List.mem_range.mpr inside)
+  simp only [at_, Bool.or_eq_true, beq_iff_eq, Option.some.injEq, ne, false_or] at held
+  cases hb : s.entry_state.val[b]? with
+  | none => simp [hb] at held
+  | some o =>
+    cases o with
+    | none => simp [hb] at held
+    | some st => exact ⟨st, rfl⟩
+
+theorem enteredRows_of {s : FnLift}
+    (h : ∀ (b : Nat) (x : U32), s.ssa_of.val[b]? = some x → x ≠ BeamcCore.Lift.ssa.program.NONE →
+      ∃ st, s.entry_state.val[b]? = some (some st)) : enteredRows s = true := by
+  refine List.all_eq_true.mpr fun b mem => ?_
+  have inside := List.mem_range.mp mem
+  obtain ⟨x, hx⟩ : ∃ x, s.ssa_of.val[b]? = some x := ⟨_, List.getElem?_eq_getElem inside⟩
+  by_cases ne : x = BeamcCore.Lift.ssa.program.NONE
+  · simp [hx, ne]
+  · obtain ⟨st, hst⟩ := h b x hx ne
+    simp [hst]
+
 /-- The compiled rows, including blocks with no emitted instructions, come
 from the original `lift_function` execution and the production compactor. -/
 structure LinkedLift (core : ssa.SsaProgram) [ProgOf core] (f : ssa.SsaFunction) where
@@ -99,6 +128,10 @@ structure LinkedLift (core : ssa.SsaProgram) [ProgOf core] (f : ssa.SsaFunction)
     (start.ssa_of.val.all fun id => id == BeamcCore.Lift.ssa.program.NONE || decide (1 ≤ id.val)) = true ∧
     ((start.blocks.val.drop 1).all fun row => row.instrs.val.isEmpty) = true := by
     first | exact ⟨rfl, by with_unfolding_all decide, by with_unfolding_all decide⟩ | with_unfolding_all decide
+  /-- Every numbered block's entry stack is recorded: `lift_all` numbers a block only when the handler
+  analysis entered it (`entry_state[b]` is some, `LiftStartParams.schedule_entered`). -/
+  startEntered : enteredRows start = true := by
+    first | rfl | with_unfolding_all decide | with_unfolding_all rfl
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/

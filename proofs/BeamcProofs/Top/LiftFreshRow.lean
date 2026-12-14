@@ -17,49 +17,25 @@ open BeamcProofs.Opt.Extracted
 
 open BeamcCore.Lift.ssa.lift (FnLift)
 
-open private filter_length_congr from BeamcProofs.Top.LiftHopF0FallthroughSite
 
-/-- **A placed row ending in `Branch` fits its two targets.** As `FramePlacement.edges_cap`: the
-compactor ran `block_succs` on the remapped copy, which lists both branch targets. -/
+/-- **A placed row ending in `Branch` fits its two targets** (`FramePlacement.term_cap`). -/
 theorem FramePlacement.branch_cap {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {cond : ssa.ValId} {yes no : U32} {yesArgs noArgs : alloc.vec.Vec ssa.ValId}
     (term : site.original.term = .Branch cond yes yesArgs no noArgs) :
     (site.original.instrs.val.filter hasEdge).length + 2 ≤ Usize.max := by
-  obtain ⟨ids, newId, moved, edges, remapped, succRun⟩ :=
-    LiftLayout.compacted_moved_succs site.lifted.rows site.lifted.compaction _ _ site.originalAt site.reachable
-  obtain ⟨_, _, instrRun, termRun⟩ := remapped
-  rw [term] at termRun
-  obtain ⟨newYes, newNo, _, _, movedTerm⟩ := LiftEdges.remap_branch termRun
-  obtain ⟨ts, tsRun, tsVal⟩ := branch_succs (cond := cond) (yes := newYes) (no := newNo)
-    (yesArgs := yesArgs) (noArgs := noArgs)
-  rw [← movedTerm] at tsRun
-  have bound := succs_bound tsRun succRun
-  rw [tsVal] at bound
-  obtain ⟨width, rows⟩ := LiftEdges.remap_instructions instrRun
-  have same : (site.original.instrs.val.filter hasEdge).length = (moved.instrs.val.filter hasEdge).length :=
-    filter_length_congr width.symm (fun k a b ha hb => by
-      obtain ⟨updated, atK, step⟩ := rows k a ha
-      rw [hb] at atK
-      obtain rfl := Option.some.inj atK
-      rcases step.1 with ⟨noEdge, same⟩ | ⟨_, _, oldEdge, newEdge, _⟩
-      · subst same; rfl
-      · rw [hasEdge_some oldEdge, hasEdge_some newEdge])
-  simp only [List.length_cons, List.length_nil] at bound
+  obtain ⟨ts, tsRun, cap⟩ := site.term_cap
+  have len : ts.val.length = 2 := by
+    rw [term_succs_eq _ _ tsRun, term]; simp [termEdges, edgeCounts, alloc.vec.Vec.new]
   omega
 
-/-- **Both targets of a placed `Branch` row are reached.** -/
+/-- **Both targets of a placed `Branch` row are reached** (`FramePlacement.term_edge_reached`). -/
 theorem FramePlacement.branch_reached {core : ssa.SsaProgram} [ProgOf core] {s t : Spec.FullMachine.Frame}
     (site : FramePlacement core s t) {cond : ssa.ValId} {yes no : U32} {yesArgs noArgs : alloc.vec.Vec ssa.ValId}
     (term : site.original.term = .Branch cond yes yesArgs no noArgs) :
     LiftReachability.Reachable site.lifted.emitted.blocks yes.val ∧
-      LiftReachability.Reachable site.lifted.emitted.blocks no.val := by
-  obtain ⟨ts, tsRun, tsVal⟩ := branch_succs (cond := cond) (yes := yes) (no := no)
-    (yesArgs := yesArgs) (noArgs := noArgs)
-  rw [← term] at tsRun
-  have cap : (site.original.instrs.val.filter hasEdge).length + ts.val.length ≤ Usize.max := by
-    rw [tsVal]; simpa using site.branch_cap term
-  exact ⟨.edge site.reachable (term_successor site.originalAt tsRun cap (k := 0) (by rw [tsVal]; rfl)),
-    .edge site.reachable (term_successor site.originalAt tsRun cap (k := 1) (by rw [tsVal]; rfl))⟩
+      LiftReachability.Reachable site.lifted.emitted.blocks no.val :=
+  ⟨site.term_edge_reached (k := 0) (args := yesArgs) (by simp [term, termEdges]),
+    site.term_edge_reached (k := 1) (args := noArgs) (by simp [term, termEdges])⟩
 
 
 /-- **A placement on a fresh row.** A placed in-block dispatch that closes its row with a `Branch`

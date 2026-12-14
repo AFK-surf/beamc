@@ -64,7 +64,8 @@ theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals
       by refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done),
       by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done),
       by first | rfl | with_unfolding_all decide,
-      by exact ⟨rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩⟩
+      by exact ⟨rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩,
+      by first | rfl | with_unfolding_all decide | with_unfolding_all rfl⟩
   have literals : plan.literals = vec [] := (alloc.vec.Vec.eq_iff _ _).mpr emptyLiterals
   refine ⟨linked, ?_, rfl, ?_⟩
   · rw [literals]
