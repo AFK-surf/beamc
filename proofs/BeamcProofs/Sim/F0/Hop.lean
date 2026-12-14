@@ -29,6 +29,8 @@ import BeamcProofs.Sim.F0.HopRows
 import BeamcProofs.Sim.F0.TailDirect
 import BeamcProofs.Sim.F0.StoreKeptRows
 import BeamcProofs.Sim.F0.FrameEnter
+import BeamcProofs.Sim.MachEvLanding
+import BeamcProofs.Sim.FullReprFacts
 
 open Aeneas Aeneas.Std
 
@@ -450,6 +452,53 @@ theorem f0_hop_live_wkT {tails : Prop}
         stop (fun r nS nE nP => flight_stuckLocal r nS nE nP) related noStep noEnd noStop⟩
   exact init_flight ok hHalt hTrace hEnter init hfc boot safe
 
+
+
+/-! ## The landing value (K2's `LandingValX86`, through the second hop) -/
+
+/-- A state that ends satisfies `LandingVal` (`Sim/MachEvLanding.lean`): the `returned` end represents its word, the
+`uncaught` end records its exception, `nonValueNormal` has class `0`. -/
+theorem landingVal_of_ends {tbl : AbiTable W} {s : MachEv.State W} {last : Trace} {final : Final}
+    (e : MachEv.Ends arch abi prog tbl s last final) : LandingVal arch abi prog s := by
+  intro w out noExit
+  cases e with
+  | pendingAtReturn _ hp => rw [hp] at noExit; cases noExit
+  | returned hout _ hr =>
+    rw [hout] at out
+    cases out
+    exact ⟨fun _ => ⟨_, hr⟩, fun hn => (FullRepr.not_theNonValue (hn ▸ hr)).elim⟩
+  | uncaught hout _ _ hexc =>
+    rw [hout] at out
+    cases out
+    exact ⟨fun hn => (hn rfl).elim, fun _ _ => ⟨_, hexc⟩⟩
+  | nonValueNormal hout _ hc =>
+    rw [hout] at out
+    cases out
+    exact ⟨fun hn => (hn rfl).elim, fun _ hne => (hne hc).elim⟩
+  | exited hout => rw [hout] at out; cases out
+
+/-- The permitted middle terminals are running states. -/
+theorem midStop_running {tbl : AbiTable W} {s : MachEv.State W}
+    (h : MidStop arch abi prog tbl s) : s.outcome = .running := by
+  rcases h with ⟨running, _⟩ | ⟨_, running, _⟩ <;> exact running
+
+/-- **Every state in flight of the live hop satisfies `LandingVal`.** A returned state takes no
+`MachEv` step and is no middle terminal (both need `running`), so by the flight's `live` clause it
+ends, and `landingVal_of_ends` applies. -/
+theorem flight_landing {tbl : AbiTable W} {runtime : Runtime W} {S : Type} {low : StepFn S}
+    {R : MachEv.State W → S → Prop} {m : MachEv.State W} {s : S} {owed : Trace}
+    (related : ∃ r, MFlight arch abi prog tbl runtime low R (MidStop arch abi prog tbl) r m s owed) :
+    LandingVal arch abi prog m := by
+  intro w out noExit
+  obtain ⟨r, h⟩ := related
+  rcases h.live' with ⟨_, _, st⟩ | ⟨_, _, en⟩ | sp
+  · have := st.running'
+    rw [out] at this
+    cases this
+  · exact landingVal_of_ends en w out noExit
+  · have := midStop_running sp
+    rw [out] at this
+    cases this
 
 /-- `f0_hop_liveT` for `HopOk` (no tail rows). -/
 theorem f0_hop_live (ok : HopOk W arch abi prog cert p code thunkOf unpack exportOf)

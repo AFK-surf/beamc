@@ -1,0 +1,120 @@
+/-
+# The narrow hop on the states reachable from boot, with the guard the first hop lands on
+
+K2's composition asks the second hop's guard of every related state (`composeAt`): the call-site
+guard, `WKAt`, the stack chain at a runtime call ahead (`ChainHereF`), and that the heap outside
+the young generation and the off-heap binaries are in memory (`OffInMem ∧ BinsInMem`, the landing's
+`InMem`). The last is a fact of the run, not of the instruction at hand: it holds along every path
+from boot (`MachEv.reach_mem`, V2) when each state writes only writable bytes (`w`,
+`narrow_stepWritesKeep`). So the hop is restricted to the states reachable from the boot state
+(`RankedSimulationRel.reachFrom`), whose related states each carry a path from boot.
+-/
+import BeamcProofs.Sim.F0.NarrowWK
+import BeamcProofs.Sim.BinsKeep
+import BeamcProofs.Refine.ReachFrom
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Sim.F0.Narrow
+
+open beamc_core BeamcProofs.Spec FullMachine FullSsa BeamcProofs.Top
+open BeamcCore.Opt
+open MachEv MachRel BeamcProofs.Sim.F0
+
+variable {W : Type}
+
+/-- **`machSim`, narrow, on the states reachable from boot**: a ranked simulation of `MachEv` into
+the resumed lowered program, related at the boot state and the initial source state with nothing
+owed, whose related states satisfy the call-site guard, `WKAt`, the stack chain at a runtime call
+ahead, and `OffInMem ∧ BinsInMem`. -/
+theorem machSim_narrow_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+    {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
+    (xretNotEntry : prog.funcAt prog.xret = none)
+    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (xretNe : prog.xret ≠ 0)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
+    (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
+    (boot : BootOk arch abi prog s0 fc process args)
+    (safe : SafeFrom (FullSsa.step runtime code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
+    ∃ hop : RankedSimulationRel
+        (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
+        (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
+        (stepEdge (resumeStep (FullSsa.step runtime code)))
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
+      hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
+      ∀ {m s owed}, hop.related m s owed →
+        MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
+          WKAt arch abi prog m ∧
+          ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
+          OffInMem prog m ∧ BinsInMem m := by
+  obtain ⟨hop, start, wk⟩ := machSim_narrow_wk (runtime := runtime) archOk abiOk real
+    xretNotEntry chk xretNe linked init hfc boot safe
+  refine ⟨hop.reachFrom s0, RankedSimulationRel.reachFrom_start start, fun related => ?_⟩
+  obtain ⟨g, w, c⟩ := wk (RankedSimulationRel.reachFrom_related related)
+  obtain ⟨k, tr, path⟩ := RankedSimulationRel.reachFrom_reach related
+  obtain ⟨⟨om, -⟩, bm, -⟩ := MachEv.reach_mem init path
+    (narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
+      linked init hfc boot safe)
+  exact ⟨g, w, c, om, bm⟩
+
+/-- **`machSim`, narrow, live, on the states reachable from boot**: the live hop (`f0_hop_liveT`,
+`TraceReprTotal`) restricted to the states reachable from the boot state. Its related states
+satisfy the call-site guard, `WKAt`, the stack chain at a runtime call ahead, `OffInMem ∧
+BinsInMem`, and are in flight on the live hop (`HopFlight` with the permitted stops `MidStop`:
+`flight_landing` gives `LandingVal` there); a related state that neither steps, nor ends, nor is
+at a permitted middle terminal is matched by a stuck lowered run. -/
+theorem machSim_narrow_live_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
+    {p : ssa.SsaProgram} {code : FullSsa.Program} {thunkOf : Nat → Option ThunkKind}
+    {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
+    {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {runtime : Runtime W}
+    (archOk : ArchOk arch) (abiOk : AbiOk abi) (real : arch = Arch.x86 ∨ arch = Arch.a64)
+    (xretNotEntry : prog.funcAt prog.xret = none)
+    (chk : Checked W arch abi prog cert p code thunkOf unpack exportOf)
+    (xretNe : prog.xret ≠ 0)
+    (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
+    (traces : TraceReprTotal abi)
+    {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
+    (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
+    (boot : BootOk arch abi prog s0 fc process args)
+    (safe : SafeFrom (FullSsa.step runtime code)
+      (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
+    ∃ hop : RankedSimulationRel
+        (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime)
+        (MachEv.Ends arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf))
+        (stepEdge (resumeStep (FullSsa.step runtime code)))
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code)))),
+      hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
+      (∀ {m s owed}, hop.related m s owed →
+        MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
+          WKAt arch abi prog m ∧
+          ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
+          OffInMem prog m ∧ BinsInMem m ∧
+          ∃ r, HopFlight arch abi prog cert (s0.m.regs arch.spReg) thunkOf unpack exportOf runtime
+            code (MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)) r m s owed) ∧
+      ∀ {m s owed}, hop.related m s owed →
+        (¬ ∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
+          runtime m trace m') →
+        (¬ ∃ last final, MachEv.Ends arch abi prog
+          (abiTable (W := W) arch thunkOf unpack exportOf) m last final) →
+        ¬ MidStop arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m →
+        ∃ n trace s', BeamcProofs.Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime code))
+          s n trace s' ∧ FullSsa.step runtime code s' = .stuck := by
+  obtain ⟨hop, start, wk, inFlight, dead⟩ :=
+    f0_hop_live_wkT (runtime := runtime)
+      (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) traces
+      (frameEnterTotal_of real chk.fits) init hfc boot safe
+  refine ⟨hop.reachFrom s0, RankedSimulationRel.reachFrom_start start, fun related => ?_,
+    fun related => dead (RankedSimulationRel.reachFrom_related related)⟩
+  obtain ⟨g, w, c⟩ := wk (RankedSimulationRel.reachFrom_related related)
+  obtain ⟨k, tr, path⟩ := RankedSimulationRel.reachFrom_reach related
+  obtain ⟨⟨om, -⟩, bm, -⟩ := MachEv.reach_mem init path
+    (narrow_stepWritesKeep (runtime := runtime) archOk abiOk real xretNotEntry chk xretNe
+      linked init hfc boot safe)
+  exact ⟨g, w, c, om, bm, inFlight (RankedSimulationRel.reachFrom_related related)⟩
+
+end BeamcProofs.Sim.F0.Narrow

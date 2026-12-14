@@ -111,7 +111,9 @@ noncomputable def stripHop {M S : Type} {midEdge : M → Trace → M → Prop}
 /-- **`BackendSim` from the two hops** (any ISA). -/
 theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop}
     (outer : FirstHopI isa reds model obj i guard)
-    (boot : ∀ call process native, model.boot obj call process native →
+    (boot : ∀ call process native, model.boot obj call process native → ∀ point,
+      call.entry lowered = some point →
+      SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
       ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0)
     (local_ : FirstLocal outer) (mach : MachSimAtBoot i guard st model.runtime lowered) :
     BackendSim isa reds model obj lowered := by
@@ -124,7 +126,7 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
       (fun h => stripEnds_endsUpTo h)
   refine ⟨?_, ?_⟩
   · intro call process native booted point entry safe
-    obtain ⟨s0, rel0, mb⟩ := boot call process native booted
+    obtain ⟨s0, rel0, mb⟩ := boot call process native booted point entry safe
     obtain ⟨hop, relH, hg, -⟩ := mach call process s0 mb point entry safe
     obtain ⟨sim, related⟩ := composeAt outerS (stripHop hop)
       (fun {m s owed} related => by obtain ⟨raw, r, -⟩ := related; exact hg r)
@@ -133,7 +135,7 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
     rw [eventFinal_strip]
     exact ⟨sim, related⟩
   · intro call process native booted point entry safe trace reached path
-    obtain ⟨s0, rel0, mb⟩ := boot call process native booted
+    obtain ⟨s0, rel0, mb⟩ := boot call process native booted point entry safe
     obtain ⟨hop, relH, hg, dead⟩ := mach call process s0 mb point entry safe
     have prog := progress_of_hops_avoid (low := stripStep (FullSsa.step model.runtime lowered))
       (fun t => model.abi.failStopAt t.cpu) (MidStop i.arch i.abi i.prog (i.tbl World))
@@ -204,16 +206,26 @@ theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
         obj.text.length →
       model.MarksRuntime x86View (RelocAtX86 obj.relocs) Arch.x86 Sim.F0.AbiWitness.abiReal
         literals obj.text.length bootRet.toNat →
-      ∃ i : MachEvInst, InstanceOf .LinuxX86_64 st img i ∧
+      ∃ i : MachEvInst, InstanceOf .LinuxX86_64 st img i ∧ i.prog.entryRet = bootRet ∧
+        ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
       ∃ outer : FirstHopI (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj i
         (guardOf i),
         (∀ call process native, model.boot obj call process native →
+          ∀ (lowered : FullSsa.Program) point,
+            Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
+              (linkExternal model.link) = some lowered →
+            call.entry lowered = some point →
+            SafeFrom (FullSsa.step model.runtime lowered) (State.initial point process call.args) →
           ∃ s0, outer.related native s0 [] ∧ MachBoot i st call process s0) ∧
         FirstLocal outer)
-    (mach : ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i →
+    (mach : ∀ i : MachEvInst, InstanceOf .LinuxX86_64 st img i → i.prog.entryRet = bootRet →
+      ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) →
       MachSimAtBoot i (guardOf i) st model.runtime parts.lowered) :
     BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered := by
-  obtain ⟨i, inst, outer, boot, local_⟩ := native env.booting env.marks
-  exact backendSim_of_hops i outer boot local_ (mach i inst)
+  obtain ⟨i, inst, ret, progOf, outer, boot, local_⟩ := native env.booting env.marks
+  exact backendSim_of_hops i outer
+    (fun call process native booted point entry safe =>
+      boot call process native booted parts.lowered point parts.lowLinks entry safe)
+    local_ (mach i inst ret progOf)
 
 end BeamcProofs.Top.ComposeX86

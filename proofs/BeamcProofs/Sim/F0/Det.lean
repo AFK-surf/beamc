@@ -100,7 +100,7 @@ def ChainHereF (arch : Arch) (prog : Prog) (tbl : AbiTable W) (s : MachEv.State 
   arch = Arch.x86 → ∀ ops, prog.funcs[s.func]? = some ops → ∀ c,
     tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c → c ≠ .grow →
       ∃ E : Nat, s.frames = [] ∧ s.m.mem.read64 (BitVec.ofNat 64 E) = prog.entryRet ∧
-        (s.m.regs arch.spReg).toNat + prog.frameSize s.func = E
+        (s.m.regs arch.spReg).toNat + prog.frameSize s.func = E ∧ E + 8 ≤ s.stackTop.toNat
 
 /-- `ChainHereF` at an op that is neither a `Label` nor a runtime call: nothing to show. -/
 theorem chainHereF_of_op {arch : Arch} {prog : Prog} {tbl : AbiTable W} {s : MachEv.State W}
@@ -121,8 +121,8 @@ theorem chainHereF_label {arch : Arch} {prog : Prog} {tbl : AbiTable W} {s : Mac
   rw [hops] at hops'; cases hops'
   have e : nextNonLabel ops (s.m.adv.pc) = nextNonLabel ops s.m.pc := by
     simpa [MState.adv] using nextNonLabel_label hl
-  obtain ⟨E, fr, slot, sp⟩ := h ra ops hops c (by rw [e]; exact hc) ng
-  exact ⟨E, fr, by simpa [MState.adv] using slot, by simpa [MState.adv] using sp⟩
+  obtain ⟨E, fr, slot, sp, top⟩ := h ra ops hops c (by rw [e]; exact hc) ng
+  exact ⟨E, fr, by simpa [MState.adv] using slot, by simpa [MState.adv] using sp, top⟩
 
 /-- Each label of a function is placed once. -/
 def LabelsUnique (ops : List mach.MachOp) : Prop :=

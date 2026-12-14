@@ -196,7 +196,7 @@ def NativeMachEvConclX86In {World : Type} (code : List Std.U8) (relocs : List Re
     (model : NativeModel X86St World) (target : BeamcCore.Opt.Target) (st : Stages)
     (img obj : Image) (bootRet : BitVec 64) (literals : Mem) : Prop :=
   ∃ (i : MachEvInst), InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
-    i.prog.literals = literals ∧
+    i.prog.literals = literals ∧ ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
   ∃ outer : NativeHop (x86LTSR code relocs) (x86RedsBackend code) model obj i,
     (∀ call process native, model.boot obj call process native →
       ∀ (lowered : FullSsa.Program) point,
@@ -229,7 +229,7 @@ theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
       literals) :
     NativeMachEvConcl (x86LTSR (code ++ pad) (relocs ++ extra)) (x86RedsBackend (code ++ pad))
       model target st img obj bootRet literals := by
-  obtain ⟨i, hinst, hret, hlit, outer, hboot, hprog, good⟩ := h
+  obtain ⟨i, hinst, hret, hlit, hpo, outer, hboot, hprog, good⟩ := h
   have edges : ∀ {t : EventState X86St World}, Good code (code ++ pad).length obj.redsSites t →
       ∀ {o t'}, NativeEdge (x86LTSR (code ++ pad) (relocs ++ extra)) (x86RedsBackend (code ++ pad))
         model obj t o t' ↔ NativeEdge (x86LTSR code relocs) (x86RedsBackend code) model obj t o t' :=
@@ -238,7 +238,7 @@ theorem nativeMachEvConcl_prefix {World : Type} {code pad : List Std.U8}
       model obj i :=
     { outer with
       continuing := fun {_ _ _} r g {_ _} e => outer.continuing r g ((edges (good r g)).mp e) }
-  refine ⟨i, hinst, hret, hlit, outer', hboot, ?_⟩
+  refine ⟨i, hinst, hret, hlit, hpo, outer', hboot, ?_⟩
   intro t m owed r g nofault progress
   rcases hprog r g nofault progress with ⟨events, t', e⟩ | fin | stop
   · exact Or.inl ⟨events, t', (edges (good r g)).mpr e⟩

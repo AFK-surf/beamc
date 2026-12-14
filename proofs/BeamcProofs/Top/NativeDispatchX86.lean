@@ -294,7 +294,7 @@ theorem x86Other {inv : State W → Prop} {mask : Nat → Nat}
       rcases calleeAt_cases hcc with ⟨s, n, hop, -⟩ | ⟨fr, hop, -⟩ | ⟨g, n, k, hop, -, -⟩ <;>
       · obtain ⟨ops, hf, hop', -⟩ := Prog.opAt_lt hop
         have hn := nextNonLabel_of_not_label hop' (fun l h => by cases h)
-        have := ch ops hf c (by rw [hn]; exact hcc) hcol
+        have := ch running ops hf c (by rw [hn]; exact hcc) hcol
         rwa [hn] at this
     obtain ⟨x, world⟩ := t
     simp only at hw rel

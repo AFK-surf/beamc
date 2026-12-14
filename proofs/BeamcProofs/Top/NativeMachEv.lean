@@ -79,6 +79,9 @@ def NativeMachEvConcl {World : Type} (isa : Spec.Mach.LTS) (reds : RedsBackend i
     (img obj : Image) (bootRet : BitVec 64) (literals : Mem) : Prop :=
   ∃ (i : MachEvInst), InstanceOf target st img i ∧ i.prog.entryRet = bootRet ∧
     i.prog.literals = literals ∧
+    -- the instance is a program the object describes (`ProgOfImage`: its return points' rows are
+    -- the object's, what the second hop's collector walk `GuardLC` reads)
+    ProgOfImage i.arch obj literals bootRet i.prog (i.tbl World) ∧
   ∃ outer : NativeHop isa reds model obj i,
     -- boot
     (∀ call process native, model.boot obj call process native →

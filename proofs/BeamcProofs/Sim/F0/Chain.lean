@@ -14,7 +14,7 @@ up (`SpLink`).
 This file has the parts outside the flight:
 * `chainAt_init` / `chainAt_rowRestart`: a boot state and a restarted state, `E := SP`;
 * `chainAt_rowNext`: a runtime row that resumes at the next op keeps the slot `E` (not written by
-  the row, `AbiTable.WellFormed`; not a relocated root, `RootsInFrame`; not a `ctx` word,
+  the row, `AbiTable.WellFormed`; not a relocated root, `ChainRootsInFrame`; not a `ctx` word,
   `Separated`), SP, the function and the frames;
 * `gcChain_of_chainAt` / `chainHere_of_chainAt`: K2's collector walk (`GcChain`, `ChainHere`) at a
   collecting runtime call, given that the object's rows agree with the program at the walked
@@ -96,7 +96,7 @@ theorem chainHere_of_chainAt {arch : Arch} {prog : Prog} {tbl : AbiTable W}
     (h : ChainAt arch prog tbl u)
     (cur : ∀ ops, prog.funcs[u.func]? = some ops → CurRootsInStack arch prog (nextNonLabel ops u.m.pc) u) :
     ChainHere arch prog tbl rows u := by
-  intro ops atFunc c call collects
+  intro _ ops atFunc c call collects
   obtain ⟨notGrow, notCmp⟩ := collecting_callee collects growNoCollect bifCmpNoCollect
   obtain ⟨E, frames, slot, _, linked⟩ := h
   obtain ⟨isSome, safe⟩ := collectsAt ops atFunc c call collects
@@ -105,26 +105,34 @@ theorem chainHere_of_chainAt {arch : Arch} {prog : Prog} {tbl : AbiTable W}
     (by rw [call]; exact fun e => notCmp (Option.some.inj e)) roots, .of_nil frames, cur ops atFunc⟩
 
 /-- **K2's `ChainHere` from P1's in-flight `ChainHereF`** (`Sim/F0/Det.lean`, stated inline here):
-at a runtime call ahead other than `grow`, the frame link holds. -/
+at a runtime call ahead other than `grow`, the frame link holds, its word `E` in the stack; with
+the StackMap slots inside the frame (`inFrame`, from the certificate's `ChainRootsInFrame`) the current
+frame's roots lie below `stackTop` (`CurRootsInStack`). -/
 theorem chainHere_of_chainHereF {arch : Arch} {prog : Prog} {tbl : AbiTable W}
     {rows : Nat → Option (Nat × List FLoc)} {u : MachEv.State W}
     (agree : RowsAgree prog tbl rows) (entryNoRow : rows prog.entryRet.toNat = none)
     (growNoCollect : (tbl.row .grow).collects = false)
-    (bifCmpNoCollect : (tbl.row (.rt .BifCmp)).collects = false)
-    (collectsAt : CollectsAt prog tbl u)
+    (noCmp : ∀ g k, tbl.calleeAt prog g k ≠ some (.rt .BifCmp))
+    (collectsAt : u.outcome = .running → CollectsAt prog tbl u)
     (hereF : ∀ ops, prog.funcs[u.func]? = some ops → ∀ c,
       tbl.calleeAt prog u.func (nextNonLabel ops u.m.pc) = some c → c ≠ .grow →
       ∃ E, u.frames = [] ∧ u.m.mem.read64 (BitVec.ofNat 64 E) = prog.entryRet ∧
-        (u.m.regs arch.spReg).toNat + prog.frameSize u.func = E)
-    (cur : ∀ ops, prog.funcs[u.func]? = some ops → CurRootsInStack arch prog (nextNonLabel ops u.m.pc) u) :
+        (u.m.regs arch.spReg).toNat + prog.frameSize u.func = E ∧ E + 8 ≤ u.stackTop.toNat)
+    (inFrame : ∀ p rs, prog.stackRoots u.func p = some rs → ∀ off, FLoc.slot off ∈ rs →
+      off + 8 ≤ prog.frameSize u.func) :
     ChainHere arch prog tbl rows u := by
-  intro ops atFunc c call collects
-  obtain ⟨notGrow, notCmp⟩ := collecting_callee collects growNoCollect bifCmpNoCollect
-  obtain ⟨E, frames, slot, linked⟩ := hereF ops atFunc c call notGrow
-  obtain ⟨isSome, safe⟩ := collectsAt ops atFunc c call collects
+  intro running ops atFunc c call collects
+  have notGrow : c ≠ .grow := by rintro rfl; rw [growNoCollect] at collects; cases collects
+  obtain ⟨E, frames, slot, linked, top⟩ := hereF ops atFunc c call notGrow
+  obtain ⟨isSome, safe⟩ := collectsAt running ops atFunc c call collects
   obtain ⟨l', roots⟩ := Option.isSome_iff_exists.mp isSome
-  exact ⟨gcChain_of_link agree entryNoRow frames slot linked safe
-    (by rw [call]; exact fun e => notCmp (Option.some.inj e)) roots, .of_nil frames, cur ops atFunc⟩
+  refine ⟨gcChain_of_link agree entryNoRow frames slot linked safe (noCmp _ _) roots,
+    .of_nil frames, ?_⟩
+  -- the current frame's slots lie in the frame, below the link word `E`, below `stackTop`
+  intro off hoff
+  rw [roots, Option.getD_some] at hoff
+  have := inFrame _ _ roots off hoff
+  omega
 
 /-- **The boot state**: `E` is the boot SP, whose slot holds `entryRet` (`Init`). At a runtime
 call at op 0 other than `grow` the function has no frame (`CallSiteOk`: not yet entered). -/
@@ -162,7 +170,7 @@ theorem chainAt_rowRestart {abi : Abi} {prog : Prog} {runtime : Runtime W}
 below the frame size (the collector scans `[SP, SP + frameSize)`; the return address slot above is
 no root). A fact of the certified program's stack maps: `mach_verify`'s safepoint check keeps every
 slot root inside the frame. -/
-def RootsInFrame (prog : Prog) : Prop :=
+def ChainRootsInFrame (prog : Prog) : Prop :=
   ∀ f k roots off, prog.stackRoots f k = some roots → FLoc.slot off ∈ roots →
     off + 8 ≤ prog.frameSize f
 
@@ -179,7 +187,7 @@ theorem not_written {arch : Arch} {prog : Prog} {tbl : AbiTable W} (wf : AbiTabl
 /-- The slot `E` above a set-up frame (or at SP with an empty frame) is no root of a call returning to
 op `k`: the current row's slot roots lie below the frame size, there are no caller frames, and the
 `ctx` words lie outside the stack. -/
-theorem not_root {abi : Abi} {prog : Prog} (roots : RootsInFrame prog) {s : MachEv.State W}
+theorem chain_not_root {abi : Abi} {prog : Prog} (roots : ChainRootsInFrame prog) {s : MachEv.State W}
     (frames : s.frames = []) (sep : Separated Arch.x86 abi s) {E k liveX : Nat}
     (linked : (s.m.regs Arch.x86.spReg).toNat + prog.frameSize s.func = E)
     (lo : s.stackLo.toNat ≤ (s.m.regs Arch.x86.spReg).toNat) (top : E + 8 ≤ s.stackTop.toNat) :
@@ -251,7 +259,7 @@ theorem chainAt_rowNext_core {abi : Abi} {prog : Prog} {runtime : Runtime W}
 next op is the caller's (`nextLink`). -/
 theorem chainAt_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
     {signals : W → List FullVal → Option FullVal → W → Prop} {tbl : AbiTable W}
-    (wf : AbiTable.WellFormed Arch.x86 prog tbl) (roots : RootsInFrame prog)
+    (wf : AbiTable.WellFormed Arch.x86 prog tbl) (roots : ChainRootsInFrame prog)
     {s s' : MachEv.State W} {tr : Trace} {c : Callee} {E : Nat}
     (call : tbl.calleeAt prog s.func s.m.pc = some c)
     (sat : RowSat Arch.x86 abi prog runtime signals (tbl.row c) s tr s') (next : (tbl.row c).resumes = .next)
@@ -266,7 +274,7 @@ theorem chainAt_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
     ChainAt Arch.x86 prog tbl s' := by
   obtain ⟨framesEq, slotEq, func, sp⟩ :=
     chainAt_rowNext_core sat next frames slot ⟨by omega, top⟩ aligned
-      (not_written wf call rfl linked) (fun _ h => not_root roots frames sep linked lo top (machRoots_sub h))
+      (not_written wf call rfl linked) (fun _ h => chain_not_root roots frames sep linked lo top (machRoots_sub h))
   refine ⟨E, framesEq, slotEq, .inl ?_, nextLink⟩
   rw [sp, func]
   exact linked
@@ -459,7 +467,7 @@ theorem chainF_back_same {arch : Arch} {prog : Prog} {s s' : MachEv.State W}
 with the frame set up (or frameless), to an op that does not end the activation. -/
 theorem chainF_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
     {signals : W → List FullVal → Option FullVal → W → Prop} {tbl : AbiTable W}
-    (wf : AbiTable.WellFormed Arch.x86 prog tbl) (roots : RootsInFrame prog)
+    (wf : AbiTable.WellFormed Arch.x86 prog tbl) (roots : ChainRootsInFrame prog)
     {s s' : MachEv.State W} {tr : Trace} {c : Callee}
     (call : tbl.calleeAt prog s.func s.m.pc = some c)
     (sat : RowSat Arch.x86 abi prog runtime signals (tbl.row c) s tr s') (next : (tbl.row c).resumes = .next)
@@ -487,7 +495,7 @@ theorem chainF_rowNext {abi : Abi} {prog : Prog} {runtime : Runtime W}
   obtain ⟨⟨top8, aligned⟩⟩ := (⟨top E spAt⟩ : Nonempty _)
   obtain ⟨framesEq, slotEq, func, sp⟩ :=
     chainAt_rowNext_core sat next frames slot ⟨by omega, top8⟩ aligned
-      (not_written wf call rfl linked) (fun _ h => not_root roots frames sep linked lo top8 (machRoots_sub h))
+      (not_written wf call rfl linked) (fun _ h => chain_not_root roots frames sep linked lo top8 (machRoots_sub h))
   have resumed := sat.1
   rw [next] at resumed
   obtain ⟨-, -, -, enteredEq, -⟩ := resumed

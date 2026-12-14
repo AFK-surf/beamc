@@ -438,12 +438,9 @@ already counts; the owner and the date are in `workflow-a.md` and the row in `Ge
 assumed anywhere but as this structure, an explicit premise of `endToEnd_of_obligations` and
 `certifiedObligations_of_obligations`.
 
-**Not inhabitable today (R10).** Until the fields below change shape, `GeneralObligations` cannot be
-proved, so `endToEnd_of_obligations` / `certifiedObligations_of_obligations` are the composition
-only, not progress on the headline:
-* `literalsTotal` (`DECODE-LIT-TOTAL`, E1): false for a general program until the decoder fails
-  closed on a missing atom, a native record with flags > 1 and a map with unequal key / value counts;
-Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
+Every field has its `<field>_all` (`literalsTotal_all`, `inFragment_all`, `imageAtoms_all`,
+`bootExported_all`, `exportsEntered_all`, `compose_all`), so `GeneralObligations` is inhabited
+(`endToEnd_all`, V5). Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
 structure GeneralObligations : Prop where
   /-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
   missing atom, a native record with flags > 1 and a map with unequal key / value counts
