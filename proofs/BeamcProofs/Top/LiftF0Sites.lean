@@ -194,7 +194,7 @@ theorem f0_arith_lowered {ctx : Frontend.Context} {pc : Nat}
     ins.opcode.val = 64 ∧ rest = [] ∧ ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
       Frontend.register b = some dst ∧ first = .reference (.exec .move [src] [dst]) := by
   rcases LiftHopGeneric.f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ | ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ |
-      ⟨_, n, i, m, f, _, _, _, shape⟩ <;>
+      ⟨_, n, i, m, f, _, _, _, shape⟩ | ⟨_, n, lab, spc, _, _, _, shape⟩ <;>
     obtain ⟨rfl, rfl⟩ := List.cons.inj shape <;>
     simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
   exact ⟨op, rfl, a, b, src, dst, args, srcOk, dstOk, rfl⟩
@@ -311,6 +311,34 @@ def CalleeEntryF0 : Prop :=
         CalleeEntry core lifted ⟨⟨m, sourcePc⟩, fun i => values[i]?, [], none⟩
           ⟨⟨m, targetPc⟩, fun i => values[i]?, [], none⟩
 
+/-- **Named input (`X-ARGS-BELOW`, C2; proved by `LiftHopF0Layout.xArgsBelow_of`):** the X registers a
+placement's dispatch collects (`x_args`, at most 255) lie inside the X bank. -/
+def XArgsBelow : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
+    (site : FramePlacement core s t) (n : U64) (ids : alloc.vec.Vec ssa.ValId),
+    Setting runtime core real lifted folded → F0Only real →
+    FnLift.x_args site.state site.lifted.input (UScalar.cast .U32 n) site.bytecode = ok (.Ok ids) →
+    n.val ≤ 255 → n.val ≤ site.state.lay.nx.val
+
+/-- **Named input (`LOCAL-ENTRY-F0`, C2; proved by `LiftCalleeEntry.localCalleeEntryF0`):** the
+function a placed local call's label enters (`local_callee`) is linked as a boxed function of the
+caller's module, and entering the source's decoded entry PC with as many values as the call's arity
+is a callee entry of its linked entry. -/
+def LocalCalleeEntryF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram) (s t : Frame)
+    (site : FramePlacement core s t) (lab : U32) (callee : ssa.FuncId) (n : U64) (spc : Nat),
+    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
+    FnLift.local_callee site.state site.lifted.input lab site.bytecode = ok (.Ok callee) →
+    LiftHopGeneric.LocalCallDecoded site.context n lab spc → n.val ≤ 255 →
+    ∃ (g : ssa.SsaFunction) (tpc : Nat),
+      (CoreToFullSsa.programLink core).callee callee = some (g, tpc) ∧ g.mod_atom.val = site.fn.mod_atom.val ∧
+      g.conv = .Boxed ∧ g.param_types.val.length = n.val ∧
+      ∀ values : List FullVal, values.length = n.val →
+        CalleeEntry core lifted ⟨⟨site.fn.mod_atom.val, spc⟩, fun i => values[i]?, [], none⟩
+          ⟨⟨site.fn.mod_atom.val, tpc⟩, fun i => values[i]?, [], none⟩
+
 /-- **`placement_inside` on F0 (Front C, G3b).** `PlacementInsideAll` for a program whose labels
 follow a `func_info`, `return` or `call_ext_only` (`F0NoFallthrough`). -/
 def PlacementInsideF0 : Prop :=
@@ -350,6 +378,8 @@ structure F0Inputs : Prop where
   arity : CallArityBelow
   importResolves : ImportResolvesF0
   calleeEntry : CalleeEntryF0
+  localEntry : LocalCalleeEntryF0
+  xArgs : XArgsBelow
 
 /-- **The narrow `move` site from an X register.** At a placement whose source instruction is an
 `arith`-family instruction of an F0 program, when the `move` reads an X register. -/
@@ -631,10 +661,10 @@ private theorem image_family {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.
     {i : FullBeam.Instr} {instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point (.reference i) instruction)
     (shape : (∃ pc, i = .jump pc) ∨ i = .raise .error (.lit (.atom atomFunctionClause)) (.lit .nil) ∨
-      i = .ret (.reg 0) ∨ ∃ m f args, i = .callExt m f args .tail) :
+      i = .ret (.reg 0) ∨ (∃ m f args, i = .callExt m f args .tail) ∨ ∃ pc args, i = .callLocal pc args .tail) :
     instrFamily instruction ≠ .arith := by
   rw [image]
-  rcases shape with ⟨pc, rfl⟩ | rfl | rfl | ⟨m, f, args, rfl⟩ <;>
+  rcases shape with ⟨pc, rfl⟩ | rfl | rfl | ⟨m, f, args, rfl⟩ | ⟨pc, args, rfl⟩ <;>
     simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
       LiftSourceNames.resolveRecords, instrFamily]
 
@@ -651,7 +681,11 @@ theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0P
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ |
-        ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ | ⟨_, n, i, m, f, _, _, _, shape⟩
+        ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ | ⟨_, n, i, m, f, _, _, _, shape⟩ |
+        ⟨_, n, lab, spc, _, _, _, shape⟩
+    rotate_right
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_family image (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_family image (.inl ⟨_, rfl⟩))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
@@ -669,7 +703,7 @@ theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0P
       · exact move_literal_f0 inputs consts setting allowed noFall site fetched family moves found op args f0src
           (fun r same => register ⟨r, same⟩) srcOk dstOk lowered isMove
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
-      exact absurd family (image_family image (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
+      exact absurd family (image_family image (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩)))))
   · have jumpFamily := pendingBlockLabel_familyF0 pending setting allowed label fetched
     rw [family] at jumpFamily
     cases jumpFamily
@@ -1073,6 +1107,143 @@ theorem call_ext_f0 (inputs : F0Inputs)
     sameModule invoked⟩
 
 open BeamcProofs.Top.LiftHopGeneric in
+/-- The source image of a local call is the call itself. -/
+theorem image_callLocal {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
+    {pc : Nat} {args : List FullBeam.Src} {mode : CallMode} {instruction : LiftGuard.SourceInstruction}
+    (image : SourceImage real point (.reference (.callLocal pc args mode)) instruction) :
+    instruction = .reference (.callLocal pc args mode) := by
+  rw [image]
+  simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction, LiftSourceNames.resolveRecords]
+
+/-- **A local tail call (`call_last` 5 / `call_only` 6) dispatch closes the row** with a direct tail
+call to the function its label enters, over the arguments `x_args` read. -/
+theorem local_tail_closes {state after : FnLift} {input : LiftInput} {index block skip : Usize}
+    {ins : beam.BeamInstr} {n : U64} {lab current : U32} {row : ssa.SsaBlock}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 5#u16 ∨ ins.opcode = 6#u16)
+    (arg0 : ins.args.val[0]? = some (.Unsigned n)) (arg1 : ins.args.val[1]? = some (.Label lab))
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after))
+    (active : state.cur = some current) (rowAt : state.blocks.val[current.val]? = some row) :
+    ∃ callee ids, FnLift.local_callee state input lab index = ok (.Ok callee) ∧
+      FnLift.x_args state input (UScalar.cast .U32 n) index = ok (.Ok ids) ∧ after.cur = none ∧
+      after.blocks.val[current.val]? = some { row with term := .TailCallDirect callee ids } := by
+  have indexed : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamInstr)
+      input.m.code index = ok ins := by
+    simp [alloc.vec.Vec.index_slice_index, alloc.vec.Vec.index_usize, found]
+  have readArity : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok (.Unsigned n) := by
+    simp [Slice.index_usize, arg0]
+  have readLabel : Slice.index_usize (alloc.vec.Vec.deref ins.args) 1#usize = ok (.Label lab) := by
+    simp [Slice.index_usize, arg1]
+  obtain ⟨callee, ids, resolved, collected⟩ : ∃ callee ids,
+      FnLift.local_callee state input lab index = ok (.Ok callee) ∧
+      FnLift.x_args state input (UScalar.cast .U32 n) index = ok (.Ok ids) := by
+    unfold FnLift.lift_instr at run
+    rw [indexed, bind_ok] at run
+    rcases opcode with op | op <;> rw [op] at run <;>
+    · change (do
+        let (r, next) ← FnLift.lift_named_call state input (alloc.vec.Vec.deref ins.args) _ index
+        let flow ← core.result.Result.Insts.CoreOpsTry.branch r
+        match flow with
+        | .Continue _ => ok (core.result.Result.Ok 0#usize, next)
+        | .Break residual =>
+          let err ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            Usize (core.convert.FromSame _) residual
+          ok (err, next)) = _ at run
+      obtain ⟨⟨r, next⟩, named, run⟩ := (bind_eq_ok _ _ _).mp run
+      unfold FnLift.lift_named_call at named
+      simp only [readArity, readLabel, BeamcCore.Lift.ssa.lift.uval, BeamcCore.Lift.ssa.lift.label_of,
+        bind_ok, lift] at named
+      obtain ⟨rc, resolvedRun, named⟩ := (bind_eq_ok _ _ _).mp named
+      cases rc with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at named
+        obtain ⟨rfl, rfl⟩ := named
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok callee =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at named
+        obtain ⟨rx, xRun, named⟩ := (bind_eq_ok _ _ _).mp named
+        cases rx with
+        | Err err =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at named
+          obtain ⟨rfl, rfl⟩ := named
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+        | Ok ids => exact ⟨callee, ids, resolvedRun, xRun⟩
+  have inside := (List.getElem?_eq_some_iff.mp rowAt).1
+  obtain ⟨after', output, ran, closed, outAt, _, outRow⟩ := LiftRegisters.local_tail_dispatch state input index
+    block found opcode arg0 rfl arg1 active inside resolved collected
+  obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective (run.symm.trans ran))
+  refine ⟨callee, ids, resolved, collected, closed, ?_⟩
+  rw [outAt, outRow row rowAt]
+
+/-- **The F0 site of a local tail call (`call_last` 5 / `call_only` 6).** The source enters the
+function its label names (`callLocal` of the decoded entry PC); the lifter closed the placed row
+with a direct tail call to the function `local_callee` resolves, linked as `callDirect` of its
+entry (same module); entering it is a callee entry (`LOCAL-ENTRY-F0`). -/
+theorem local_tail_f0 (inputs : F0Inputs)
+    {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core}
+    {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram} {s t s' : State World}
+    {events : Trace} (setting : Setting runtime core real lifted folded) (allowed : F0Only real)
+    (noFall : F0NoFallthrough real) (codeFits : F0CodeFits real) (site : FramePlacement core s.frame t.frame)
+    {ins : beam.BeamInstr} {n : U64} {lab : U32} {spc : Nat}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins)
+    (opcode : ins.opcode.val = 5 ∨ ins.opcode.val = 6)
+    (operands : ins.args.val = [.Unsigned n, .Label lab] ∨ ∃ z, ins.args.val = [.Unsigned n, .Label lab, .Unsigned z])
+    (decoded : LiftHopGeneric.LocalCallDecoded site.context n lab spc) (byte : n.val ≤ 255)
+    (fetched : folded.fetch s.frame.point =
+      some (.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) .tail)))
+    (step : LiftGuard.sourceStep runtime folded s = .next events s') :
+    ∃ width, ContinuingSite runtime folded lifted core s t width := by
+  have opcode16 : ins.opcode = 5#u16 ∨ ins.opcode = 6#u16 := by
+    rcases opcode with h | h
+    · exact .inl (UScalar.eq_of_val_eq (by simpa using h))
+    · exact .inr (UScalar.eq_of_val_eq (by simpa using h))
+  obtain ⟨stop, stopAt, within⟩ := inputs.inside runtime core real lifted folded s t _ setting noFall site
+    fetched (by simp [instrFamily])
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  have arg0 : ins.args.val[0]? = some (.Unsigned n) := by
+    rcases operands with h | ⟨z, h⟩ <;> simp [h]
+  have arg1 : ins.args.val[1]? = some (.Label lab) := by
+    rcases operands with h | ⟨z, h⟩ <;> simp [h]
+  obtain ⟨callee, ids, resolved, collected, finished, closedAt⟩ :=
+    local_tail_closes found opcode16 arg0 arg1 dispatch site.active site.prefixAt
+  have projected := setting.links
+  have unique := inputs.uniqueIds core real
+  have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
+  obtain ⟨tail, lowered, targetAt⟩ :=
+    closed_target site projected unique fitsRows stopAt within dispatch finished closedAt (fun _ => rfl)
+  simp only [LiftSsaExt.termBlock, LiftSsaExt.term, Option.map_eq_some_iff] at lowered
+  obtain ⟨ft, lowerTerm, rfl⟩ := lowered
+  obtain ⟨g, tpc, calleeAt, gMod, boxed, _, entered⟩ := inputs.localEntry runtime core real lifted folded
+    s.frame t.frame site lab callee n spc setting allowed codeFits resolved decoded byte
+  obtain ⟨values, sourceRead⟩ : ∃ values,
+      ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values := by
+    have continues := step
+    rw [LiftGuard.source_fetch_reference runtime folded s fetched] at continues
+    cases read : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) with
+    | none => simp [FullBeam.exec, read] at continues
+    | some values => exact ⟨values, rfl⟩
+  have width : values.length = n.val := by
+    rw [mapM_some_length sourceRead]
+    simp
+  have arity := inputs.xArgs runtime core real lifted folded s.frame t.frame site n ids setting allowed collected byte
+  have targetRead := (LiftReachableFrames.collected_reads (LiftReachableFrames.collected_args collected)
+    site.registers byte arity).trans sourceRead
+  rcases term_tailCallDirect_boxed calleeAt boxed lowerTerm with ⟨_, rfl⟩ | ⟨other, _⟩
+  · have sMod : s.currentModule = site.fn.mod_atom.val := site.sourceMod.trans site.functionMod
+    have tMod : t.currentModule = site.fn.mod_atom.val := by
+      change t.frame.point.modAtom = _
+      rw [site.targetPc]
+    have entry : CalleeEntry core lifted ⟨⟨s.currentModule, spc⟩, fun i => values[i]?, [], none⟩
+        ⟨⟨t.currentModule, tpc⟩, fun i => values[i]?, [], none⟩ := by
+      rw [sMod, tMod]; exact entered values width
+    exact ⟨none, .placed site (.call .direct (sourcePc := spc) (targetPc := tpc) fetched targetAt
+      sourceRead targetRead trivial .tail entry)⟩
+  · exact absurd gMod other
+
+open BeamcProofs.Top.LiftHopGeneric in
 /-- The source image of an imported tail call is the call itself. -/
 theorem image_callExt {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {point : Point}
     {m f : Nat} {args : List FullBeam.Src} {instruction : LiftGuard.SourceInstruction}
@@ -1108,7 +1279,12 @@ theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySi
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨op, _, shape⟩ |
-        ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩
+        ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩ |
+        ⟨op, n, lab, spc, args, decoded, byte, shape⟩
+    rotate_right
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      rw [image_callLocal image] at fetched
+      exact local_tail_f0 inputs setting allowed noFall tailBif.codeFits site found op args decoded byte fetched step
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_not_call image (.inl ⟨_, rfl⟩))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape

@@ -27,6 +27,7 @@ import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Top.NarrowFacts
 import BeamcProofs.Top.ExportOrigin
 import BeamcProofs.Top.LiftCalleeEntry
+import BeamcProofs.Top.LiftLocalEntry
 import BeamcProofs.Top.DirectImports
 import BeamcProofs.Top.LiftDirectTails
 
@@ -154,7 +155,10 @@ theorem liftHop_f0_closed
       calleeEntry := fun _ _ _ real _ _ setting allowed narrowTail _ _ _ _ _ _ resolves values width =>
         calleeEntry_f0 (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
           (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds setting allowed
-          narrowTail.codeFits resolves values width }
+          narrowTail.codeFits resolves values width
+      localEntry := localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
+        BootExportNarrow.labelsUniqueF0
+      xArgs := xArgsBelow_of f0_plain }
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
   have families : ∀ fam, FamilySitesF0 fam := by
     intro fam

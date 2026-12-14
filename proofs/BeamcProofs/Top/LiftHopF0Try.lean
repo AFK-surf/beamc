@@ -26,7 +26,7 @@ theorem try_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) : FamilySit
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
     rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-        ⟨_, _, _, _, _, _, _, _, hl⟩
+        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩
     all_goals
       obtain ⟨rfl, -⟩ := List.cons.inj hl
       simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,

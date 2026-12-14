@@ -98,7 +98,24 @@ theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcIn
       placementDecodesF0 runtime core real lifted folded s t instruction setting allowed site fetchedAt
     have f0 := f0Placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨op, shape⟩ | ⟨op, _, shape⟩ |
-        ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩
+        ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩ |
+        ⟨op, n, lab, spc, args, decoded, byte, shape⟩
+    rotate_right
+    · -- call_last / call_only: the source enters the callee or is stuck
+      obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      rw [image_callLocal image] at fetchedAt
+      exfalso
+      cases hstep : LiftGuard.sourceStep runtime folded s with
+      | next e s' => exact noNext e s' hstep
+      | stuck => exact notStuck hstep
+      | done e fin =>
+        rw [LiftGuard.source_fetch_reference runtime folded s fetchedAt] at hstep
+        simp only [FullBeam.exec] at hstep
+        split at hstep <;> simp [FullMachine.callLocal, FullMachine.enterCall, TracedStep.prepend] at hstep
+      | blocked e s' =>
+        rw [LiftGuard.source_fetch_reference runtime folded s fetchedAt] at hstep
+        simp only [FullBeam.exec] at hstep
+        split at hstep <;> simp [FullMachine.callLocal, FullMachine.enterCall, TracedStep.prepend] at hstep
     · -- label / int_code_end / line: a jump continues
       obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_self (.inl ⟨_, rfl⟩) image] at fetchedAt

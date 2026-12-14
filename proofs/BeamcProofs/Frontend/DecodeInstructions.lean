@@ -853,4 +853,21 @@ theorem lower_call_ext_only_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) 
     (lowerInstruction ctx pc ins).isSome := by
   simp [lowerInstruction, op, args, lowerSingle, callExt, imported, arguments, small]
 
+/-- A local tail call (`call_last` 5, `call_only` 6) lowers when its label resolves to the
+position after a `func_info` of its arity. -/
+theorem lower_call_local_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (n : U64) (lab : U32)
+    (shape : ins.opcode.val = 5 ∧ (∃ z, ins.args.val = [.Unsigned n, .Label lab, .Unsigned z]) ∨
+      ins.opcode.val = 6 ∧ ins.args.val = [.Unsigned n, .Label lab])
+    {index : Nat} {info : BeamInstr} {x y : U32} {declared : U64}
+    (nz : lab.val ≠ 0) (tgt : target ctx.module lab.val = some index) (inz : index ≠ 0)
+    (infoAt : ctx.module.code.val[index - 1]? = some info)
+    (iargs : info.args.val = [.Atom x, .Atom y, .Unsigned declared]) (iop : info.opcode.val = 2)
+    (decl : declared.val = n.val) (off : index < ctx.offsets.size) (small : n.val ≤ 255) :
+    (lowerInstruction ctx pc ins).isSome := by
+  have body : (callLocal ctx n (.Label lab) .tail).isSome := by
+    simp [callLocal, nz, tgt, inz, infoAt, iargs, iop, decl, off, arguments, small]
+  rcases shape with ⟨op, z, args⟩ | ⟨op, args⟩
+  · simpa [lowerInstruction, op, args, lowerSingle] using body
+  · simpa [lowerInstruction, op, args, lowerSingle] using body
+
 end BeamcProofs.Frontend

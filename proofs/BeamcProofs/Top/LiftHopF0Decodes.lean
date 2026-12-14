@@ -81,7 +81,7 @@ theorem lower_single_f0 {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.be
     {l : List LiftGuard.SourceInstruction} (f0 : LiftF0Rows.F0Instr ins)
     (lowered : LiftGuard.lowerSource ctx pc ins = some l) : ∃ x, l = [x] := by
   rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩ <;> exact ⟨_, hl⟩
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ <;> exact ⟨_, hl⟩
 
 /-- An F0 instruction is one PC wide. -/
 theorem width_f0 {m : beamc_core.beam.BeamModule} {ins : beamc_core.beam.BeamInstr}
@@ -172,6 +172,7 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
     (∀ ins ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr ins) ∧
     site.context.module = site.lifted.input.m ∧
     site.context.offsets = Frontend.instructionOffsets site.lifted.input.m ∧
+    site.context.modAtom = site.lifted.input.mc.mod_atom.val ∧
     ∃ pieces, LiftGuard.sourcePieces site.context = some pieces ∧
       ∀ pc, folded.fetch ⟨site.context.modAtom, pc⟩ = (pieces.flatten[pc]?).map (fun p =>
         LiftIndirect.foldInstruction real.canonical real.tailSites ⟨site.context.modAtom, pc⟩
@@ -227,7 +228,7 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
       exact (Option.some.inj ha').symm
     obtain ⟨pieces, piecesRun, fetchEq⟩ := projectSource_fetch_eq srcProjected ctxRun
     refine ⟨allowed _ (List.mem_of_getElem? atM), moduleContext_module ctxRun, moduleContext_offsets ctxRun,
-      pieces, piecesRun, fun pc => ?_⟩
+      ctxAtom, pieces, piecesRun, fun pc => ?_⟩
     rw [setting.fold, RealLift.folded, folded_fetch_eq, RealLift.canonical, LiftSourceNames.canonical_fetch,
       ctxAtom, rawFetch, ← ctxAtom, fetchEq]
     cases pieces.flatten[pc]? <;> rfl
@@ -236,7 +237,7 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
 /-- **`PLACEMENT-DECODES` on F0 programs.** -/
 theorem placementDecodesF0 : PlacementDecodesF0 := by
   intro World runtime core _ real lifted folded s t instruction setting allowed site fetched
-  obtain ⟨allF0, ctxModule, offsetsEq, pieces, piecesRun, fetchEq⟩ := placement_module_source setting allowed site
+  obtain ⟨allF0, ctxModule, offsetsEq, -, pieces, piecesRun, fetchEq⟩ := placement_module_source setting allowed site
   have point : s.frame.point = ⟨site.context.modAtom, s.frame.point.pc⟩ := by
     cases hp : s.frame.point with
     | mk ma pc =>
@@ -301,7 +302,7 @@ the label's lowering, the jump to the next row. -/
 theorem pendingDecodesF0 : PendingDecodesF0 := by
   intro World runtime core _ real lifted folded s t setting allowed label
   obtain ⟨site, index, instr, _, _, offAt, atIns, opcode⟩ := label
-  obtain ⟨allF0, ctxModule, offsetsEq, pieces, piecesRun, fetchEq⟩ := placement_module_source setting allowed site
+  obtain ⟨allF0, ctxModule, offsetsEq, -, pieces, piecesRun, fetchEq⟩ := placement_module_source setting allowed site
   have modAtom : s.frame.point.modAtom = site.context.modAtom := site.sourceMod
   have offsetsAt : ∀ j, j ≤ site.lifted.input.m.code.val.length → site.context.offsets[j]? = some j := by
     intro j hj
@@ -333,7 +334,7 @@ theorem pendingDecodesF0 : PendingDecodesF0 := by
   have opcodeVal : instr.opcode.val = 1 := by rw [opcode]; rfl
   have rowEq : row = [.reference (.jump (index.val + 1))] := by
     rcases f0_lowered (allF0 instr (List.mem_of_getElem? atIns)) low with ⟨_, hl⟩ | ⟨h, _⟩ | ⟨h, _⟩ |
-        ⟨h, _⟩ | ⟨h, _⟩
+        ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩
     · exact hl
     all_goals omega
   have point : s.frame.point = ⟨site.context.modAtom, index.val⟩ := by

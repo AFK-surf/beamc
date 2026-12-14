@@ -228,12 +228,13 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     (∃ cls reason trace, instruction = .reference (.raise cls reason trace)) ∨
     (∃ arg, instruction = .reference (.ret arg)) ∨
     (∃ op args dsts fail, instruction = .reference (.exec op args dsts fail)) ∨
-    (∃ m f args, instruction = .reference (.callExt m f args .tail)) := by
+    (∃ m f args, instruction = .reference (.callExt m f args .tail)) ∨
+    (∃ target args, instruction = .reference (.callLocal target args .tail)) := by
   obtain ⟨m, inModules, ins, member, ctx, pc, pieces, piece, lowered, inside, image⟩ :=
     folded_fetch_piece setting fetched
   have f0 := allowed m inModules ins member
   rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩
   all_goals
     subst hl
     rw [List.mem_singleton] at inside
@@ -246,7 +247,8 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
   · exact .inr (.inl ⟨_, _, _, rfl⟩)
   · exact .inr (.inr (.inl ⟨_, rfl⟩))
   · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
-  · exact .inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))
+  · exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩))))
+  · exact .inr (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩))))
 
 /-! ### No F0 shape suspends -/
 
@@ -338,7 +340,7 @@ theorem neverBlocksF0 : NeverBlocksF0 := by
       rw [blocked] at quiet
       cases quiet
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩
+        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, rfl⟩
     · exact never _ rfl (jump_suspends _ _ _)
     · refine never _ rfl ?_
       simp only [FullBeam.exec]
@@ -365,6 +367,13 @@ theorem neverBlocksF0 : NeverBlocksF0 := by
       simp only [FullBeam.exec]
       split
       · exact callExt_suspends _ _ _ _ _ _ _
+      · rfl
+    · refine never _ rfl ?_
+      simp only [FullBeam.exec]
+      split
+      · unfold FullMachine.callLocal
+        rw [suspends_prepend]
+        rfl
       · rfl
 
 
@@ -396,7 +405,7 @@ theorem lowerSource_width_f0 {ctx : Frontend.Context} {pc : Nat} {ins : beamc_co
     split <;> omega
   rw [w]
   rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩
   all_goals
     subst hl
     rfl
@@ -640,6 +649,36 @@ theorem callExt_unhandled {World : Type} {runtime : Runtime World} {exports : Fu
     · exact (raise_unhandled after _ h).elim
   · exact (raise_unhandled nextClear _ h).elim
 
+/-- A local call keeps the state unhandled: the callee frame has no handler, and a kept caller is
+saved with its handler-free frame and no exception edge. -/
+theorem callLocal_unhandled {World : Type} {runtime : Runtime World}
+    {s t : State World} {pc : Nat} {values : List FullVal} {mode : FullMachine.CallMode} {tr : Trace}
+    (clear : Unhandled s) (h : FullMachine.callLocal runtime s pc values mode = .next tr t) : Unhandled t := by
+  unfold FullMachine.callLocal at h
+  generalize hc : s.charge runtime 1 = charged at h
+  obtain ⟨tr0, next⟩ := charged
+  simp only at h
+  have nextClear : Unhandled next := by
+    simp only [State.charge, Prod.mk.injEq] at hc
+    obtain ⟨-, rfl⟩ := hc
+    exact clear.of_same rfl rfl
+  obtain ⟨tr1, h⟩ := prepend_next h
+  simp only [FullMachine.enterCall, TracedStep.next.injEq] at h
+  obtain ⟨-, rfl⟩ := h
+  refine ⟨rfl, ?_⟩
+  cases mode with
+  | tail => exact nextClear.stack
+  | keep dst =>
+    intro c member
+    rcases List.mem_cons.mp member with rfl | rest
+    · exact ⟨rfl, nextClear.handlers⟩
+    · exact nextClear.stack c rest
+  | keepMany dsts =>
+    intro c member
+    rcases List.mem_cons.mp member with rfl | rest
+    · exact ⟨rfl, nextClear.handlers⟩
+    · exact nextClear.stack c rest
+
 theorem sourceStep_of_none {World : Type} {runtime : Runtime World} {folded : LiftGuard.SourceProgram}
     {s : State World} (fetched : folded.fetch s.frame.point = none) :
     LiftGuard.sourceStep runtime folded s = .stuck := by
@@ -663,7 +702,7 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
     cases stepped
   | some instruction =>
     rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩
+        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, rfl⟩
     all_goals rw [LiftGuard.source_fetch_reference runtime folded s fetched] at stepped
     · exact jump_unhandled clear stepped
     · simp only [FullBeam.exec] at stepped
@@ -693,6 +732,10 @@ theorem step_unhandled {World : Type} {runtime : Runtime World} {core : BeamcCor
     · simp only [FullBeam.exec] at stepped
       split at stepped
       · exact callExt_unhandled clear stepped
+      · cases stepped
+    · simp only [FullBeam.exec] at stepped
+      split at stepped
+      · exact callLocal_unhandled clear stepped
       · cases stepped
 
 /-- **F0-UNHANDLED (Front C).** From an entry with no handler and an empty stack, every state an F0
