@@ -189,19 +189,19 @@ def withBudget (state : State World) (budget : Nat) : State World :=
 /-- Remove scheduler bookkeeping while retaining all observable outcomes
 and every non-budget component of the successor state. -/
 def observedResult : TracedStep (State World) → TracedStep (State World)
-  | .next trace next => .next (eraseRuntimeEvents trace) (withBudget next 0)
-  | .done trace outcome => .done (eraseRuntimeEvents trace) outcome
-  | .blocked trace state => .blocked (eraseRuntimeEvents trace) (withBudget state 0)
+  | .next trace next => .next (eraseInternalEvents trace) (withBudget next 0)
+  | .done trace outcome => .done (eraseInternalEvents trace) outcome
+  | .blocked trace state => .blocked (eraseInternalEvents trace) (withBudget state 0)
   | .stuck => .stuck
 
 private theorem observed_prepend (trace : Trace) (step : TracedStep (State World)) :
-    observedResult (step.prepend trace) = (observedResult step).prepend (eraseRuntimeEvents trace) := by
-  cases step <;> simp [observedResult, TracedStep.prepend, eraseRuntimeEvents_append]
+    observedResult (step.prepend trace) = (observedResult step).prepend (eraseInternalEvents trace) := by
+  cases step <;> simp [observedResult, TracedStep.prepend, eraseInternalEvents_append]
 
 private theorem erase_charge (slice reds cost : Nat) :
-    eraseRuntimeEvents (Spec.charge slice reds cost).1 = [] := by
+    eraseInternalEvents (Spec.charge slice reds cost).1 = [] := by
   unfold Spec.charge
-  split <;> simp [yieldTrace, eraseRuntimeEvents]
+  split <;> simp [yieldTrace, eraseInternalEvents]
 
 private theorem charged_jump (runtime : Runtime World) (state : State World) (target : Nat) :
     observedResult (jump runtime state target) = .next [] (withBudget (state.atPc target) 0) := by
@@ -265,10 +265,10 @@ theorem execPrim_budget (runtime : Runtime World) (s : State World) (budget : Na
       cases body.failBlock with
       | none =>
         exact congrArg (fun result : TracedStep (State World) =>
-          result.prepend (eraseRuntimeEvents trace)) (raise_budget { s with process := process } budget exception)
+          result.prepend (eraseInternalEvents trace)) (raise_budget { s with process := process } budget exception)
       | some target =>
         exact congrArg (fun result : TracedStep (State World) =>
-          result.prepend (eraseRuntimeEvents trace)) (jump_budget runtime { s with process := process } budget target)
+          result.prepend (eraseInternalEvents trace)) (jump_budget runtime { s with process := process } budget target)
 
 
 local elab "machineHelper%" helper:ident : term => do
@@ -330,7 +330,7 @@ private theorem observe_charge (runtime : Runtime World) (s : State World) (cost
       observedResult (perform s) := by
   rw [observed_prepend]
   change (observedResult (perform (withBudget s (Spec.charge runtime.sliceReds s.process.reds cost).2))).prepend
-    (eraseRuntimeEvents (Spec.charge runtime.sliceReds s.process.reds cost).1) = _
+    (eraseInternalEvents (Spec.charge runtime.sliceReds s.process.reds cost).1) = _
   rw [erase_charge, same]
   cases observedResult (perform s) <;> simp [TracedStep.prepend]
 

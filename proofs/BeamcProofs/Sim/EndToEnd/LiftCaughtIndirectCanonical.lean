@@ -10,7 +10,7 @@ open Spec FullMachine
 open Spec.Mach (LTS)
 open BeamToSsa
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 /-- A protected call's exception path through CATCH fixes the selected
 native final result and produces the corresponding canonical source run. -/
@@ -45,7 +45,7 @@ theorem SelectedLiftRefinement.canonicalExtended_catch_jump {World : Type} {isa 
     actual = expected ∧
       ∃ fuel events, TracedStep.run (LiftGuard.sourceStep runtime (LiftSourceNames.canonicalModules names raw))
         fuel sourceStart = (events, some (.inl expected)) ∧
-        eraseRuntimeEvents events = eraseRuntimeEvents (prefixTrace ++ jumpTrace ++ liftEvents) := by
+        eraseInternalEvents events = eraseInternalEvents (prefixTrace ++ jumpTrace ++ liftEvents) := by
   obtain ⟨_, run⟩ := LiftSsaExt.caught_catch_jump_terminal runtime lifted reached atLanding saved kind written
     atJump jumped ran
   exact verified.canonicalExtended_terminal projected agreement coverage run completed

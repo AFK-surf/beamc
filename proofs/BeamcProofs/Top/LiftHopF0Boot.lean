@@ -12,7 +12,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftReverse
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps Reachable)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open LiftMixed
 
 variable {World : Type}
@@ -20,20 +20,20 @@ variable {World : Type}
 /-- A stop site behind a quiet target prefix. -/
 theorem StopSite.behindPrefix {runtime : Runtime World} {target : LiftSsaExt.Program} {booted landed : State World}
     {prefixEvents : Trace} (prefixSteps : Steps (LiftSsaExt.step runtime target) booted prefixEvents landed)
-    (quiet : eraseRuntimeEvents prefixEvents = []) {outcome : TracedStep (State World)}
+    (quiet : eraseInternalEvents prefixEvents = []) {outcome : TracedStep (State World)}
     (stop : StopSite runtime target landed outcome) : StopSite runtime target booted outcome := by
   cases stop with
   | stuck prelude silent stops =>
-    exact .stuck (prefixSteps.append prelude) (by rw [eraseRuntimeEvents_append, quiet, silent]; rfl) stops
+    exact .stuck (prefixSteps.append prelude) (by rw [eraseInternalEvents_append, quiet, silent]; rfl) stops
   | done prelude silent last same =>
-    exact .done (prefixSteps.append prelude) (by rw [eraseRuntimeEvents_append, quiet, silent]; rfl) last same
+    exact .done (prefixSteps.append prelude) (by rw [eraseInternalEvents_append, quiet, silent]; rfl) last same
   | blocked prelude silent last same =>
-    exact .blocked (prefixSteps.append prelude) (by rw [eraseRuntimeEvents_append, quiet, silent]; rfl) last same
+    exact .blocked (prefixSteps.append prelude) (by rw [eraseInternalEvents_append, quiet, silent]; rfl) last same
 
 /-- A local span behind a quiet target prefix. -/
 theorem LocalSpan.behindPrefix {source : LiftGuard.SourceProgram} {targetStep : State World → TracedStep (State World)}
     {s next booted landed finish : State World} {prefixEvents events : Trace}
-    (prefixSteps : Steps targetStep booted prefixEvents landed) (quiet : eraseRuntimeEvents prefixEvents = [])
+    (prefixSteps : Steps targetStep booted prefixEvents landed) (quiet : eraseInternalEvents prefixEvents = [])
     (span : LocalSpan source targetStep s next landed events finish) :
     LocalSpan source targetStep s next booted (prefixEvents ++ events) finish := by
   cases span with
@@ -41,7 +41,7 @@ theorem LocalSpan.behindPrefix {source : LiftGuard.SourceProgram} {targetStep : 
     cases prefixSteps with
     | refl => exact .erased advance
     | next first rest =>
-      rw [eraseRuntimeEvents_append] at quiet
+      rw [eraseInternalEvents_append] at quiet
       exact .emitted (by simpa only [List.append_nil] using
         EmissionSpan.emit first rest (List.append_eq_nil_iff.mp quiet).2)
   | emitted emission => exact .emitted (.before prefixSteps quiet emission)
@@ -51,12 +51,11 @@ def CoupledCoverage.behindPrefix {core : BeamcCore.Opt.ssa.SsaProgram} [ProgOf c
     {source : LiftGuard.SourceProgram} {target : LiftSsaExt.Program} {start booted landed : State World}
     (landedCoverage : CoupledCoverage core runtime source target start landed)
     {prefixEvents : Trace} (prefixSteps : Steps (LiftSsaExt.step runtime target) booted prefixEvents landed)
-    (quiet : eraseRuntimeEvents prefixEvents = []) :
+    (quiet : eraseInternalEvents prefixEvents = []) :
     CoupledCoverage core runtime source target start booted where
   related s t := (landedCoverage.related s t ∧ Reachable (LiftSsaExt.step runtime target) landed t) ∨
     (s = start ∧ t = booted)
   initial := .inr ⟨rfl, rfl⟩
-  fallbackFree := landedCoverage.fallbackFree
   continuing := by
     intro s t s' events reached _ related moves
     rcases related with ⟨related, fromLanded⟩ | ⟨rfl, rfl⟩

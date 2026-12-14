@@ -533,7 +533,7 @@ theorem semantic_refinement (runtime : Runtime World)
     ∀ (fuel : Nat) (trace : Trace) (final : Final),
       TracedStep.run (step runtime after) fuel t₀ = (trace, some (.inl final)) →
       ∃ sourceFuel events, TracedStep.run (step runtime before) sourceFuel s₀ =
-        (events, some (.inl final)) ∧ eraseRuntimeEvents events = eraseRuntimeEvents trace := by
+        (events, some (.inl final)) ∧ eraseInternalEvents events = eraseInternalEvents trace := by
   rcases production_layout run with same | changed
   · obtain ⟨programEq, stateEq⟩ := identity same
     rw [programEq, stateEq]

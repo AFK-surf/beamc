@@ -79,7 +79,7 @@ inductive BsmRankedSite {World : Type} (runtime : Runtime World) (source target 
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+          eraseInternalEvents trace = eraseInternalEvents output ∧
           (n = 0 → rank t' s' < rank t s)) →
       BsmRankedSite runtime source target edit related rank s t
 
@@ -109,7 +109,7 @@ theorem bsmSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | inserted row read started joined hrank =>
@@ -131,8 +131,8 @@ theorem bsmSite_progress {World : Type} {runtime : Runtime World}
         (Bsm.startFailureState runtime atHeader old.failPC) :=
       Segment.cons hLate.step_eq (.nil _)
     refine ⟨n + 1, _, _, Segment.append preSeg lateSeg, joined, ?_, fun h => by omega⟩
-    rw [List.append_nil, eraseRuntimeEvents_append, UnrollSimulation.erase_charges,
-      eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst, List.nil_append]
+    rw [List.append_nil, eraseInternalEvents_append, UnrollSimulation.erase_charges,
+      eraseInternalEvents_charge_fst, eraseInternalEvents_charge_fst, List.nil_append]
   | removed row read started matched =>
     have hS := Bsm.start_success (runtime := runtime) row.code read started
     rw [targetStep] at matched
@@ -301,7 +301,7 @@ inductive DualAbiRankedSite {World : Type} (runtime : Runtime World) (source tar
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+          eraseInternalEvents trace = eraseInternalEvents output ∧
           (n = 0 → rank t' s' < rank t s)) →
       DualAbiRankedSite runtime source target related rank s t
 
@@ -325,7 +325,7 @@ theorem dualAbiSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | workerCall c =>
@@ -336,7 +336,7 @@ theorem dualAbiSite_progress {World : Type} {runtime : Runtime World}
     refine ⟨1, (Spec.charge runtime.sliceReds s.process.reds 1).1, _,
       by simpa only [List.append_nil] using Segment.cons hS (.nil _), c.continuations, ?_,
       fun h => by omega⟩
-    rw [eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
+    rw [eraseInternalEvents_charge_fst, eraseInternalEvents_charge_fst]
   | workerReturn r =>
     have hS := (control_return_step runtime source s r.sourceCode r.sourceRead r.sourceStack r.sourceWrite).step_eq
     have hT := (control_return_step runtime target t r.workerCode r.workerRead r.workerStack r.workerWrite).step_eq
@@ -345,7 +345,7 @@ theorem dualAbiSite_progress {World : Type} {runtime : Runtime World}
     refine ⟨1, (Spec.charge runtime.sliceReds s.process.reds 0).1, _,
       by simpa only [List.append_nil] using Segment.cons hS (.nil _), r.continuations, ?_,
       fun h => by omega⟩
-    rw [eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
+    rw [eraseInternalEvents_charge_fst, eraseInternalEvents_charge_fst]
   | wrapper hstep joined hrank =>
     exact replayStep_progress hstep joined hrank targetStep
   | retained _ progress =>
@@ -564,7 +564,7 @@ inductive UnboxRankedSite {World : Type} (runtime : Runtime World) (source targe
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+          eraseInternalEvents trace = eraseInternalEvents output ∧
           (n = 0 → rank t' s' < rank t s)) →
       UnboxRankedSite runtime source target edit related rank s t
 
@@ -594,7 +594,7 @@ theorem unboxSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | box placed dst arg read joined hrank =>
@@ -621,7 +621,7 @@ theorem unboxSite_progress {World : Type} {runtime : Runtime World}
         (if (if e.choose then e.sourceYes else e.sourceNo).target ≤ s.frame.point.pc then 1 else 0)).1 ++ [],
       Unbox.edgeState runtime s (if e.choose then e.sourceYes else e.sourceNo) e.sourceBindings,
       Segment.cons hS (.nil _), e.continuation, ?_, fun h => by omega⟩
-    rw [List.append_nil, eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
+    rw [List.append_nil, eraseInternalEvents_charge_fst, eraseInternalEvents_charge_fst]
   | retained _ progress =>
     exact progress targetStep
 
@@ -760,7 +760,7 @@ inductive SroaRankedSite {World : Type} (runtime : Runtime World) (source target
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+          eraseInternalEvents trace = eraseInternalEvents output ∧
           (n = 0 → rank t' s' < rank t s)) →
       SroaRankedSite runtime source target out related rank s t
 
@@ -790,7 +790,7 @@ private theorem sroa_multiReturn_progress {World : Type} {runtime : Runtime Worl
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   have hS := (control_return_step runtime source s site.sourceCode site.values.sourceRead
     site.values.sourceStack site.values.originalReturn).step_eq
@@ -801,7 +801,7 @@ private theorem sroa_multiReturn_progress {World : Type} {runtime : Runtime Worl
   refine ⟨1, (Spec.charge runtime.sliceReds s.process.reds 0).1, _,
     by simpa only [List.append_nil] using Segment.cons hS (.nil _), site.values.joined, ?_,
     fun h => by omega⟩
-  rw [eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
+  rw [eraseInternalEvents_charge_fst, eraseInternalEvents_charge_fst]
 
 /-- Project an `Sroa.InstalledReturnSite` to an `Sroa.MultiReturnSite` without
 modifying `SroaRefinement.lean` (which is a transitive dependency of legacy `*Cbv`). -/
@@ -862,7 +862,7 @@ theorem sroaSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | projection site =>

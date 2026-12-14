@@ -15,7 +15,7 @@ namespace BeamcProofs.Sim.SsaToMach.LowerRtSplitWide.Step
 
 open Aeneas Aeneas.Std BeamcCore.Opt
 open BeamcProofs.Spec BeamcProofs.Spec.FullMachine BeamcProofs.Spec.FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append ProgramReachable
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append ProgramReachable
   Segment StutteringSimulation)
 open BeamcProofs.Opt.FullPassSound.Gvn (NoReferenceHandlers)
 open BeamcProofs.Sim.SsaToMach.StackMapCheck.LiveStep
@@ -81,7 +81,7 @@ theorem place_self (s : State World) : place s s.frame.point.pc s.frame.regs s.p
 theorem place_place (s : State World) (pc pc' : Nat) (regs regs' : RegFile) (p p' : Process World) :
     place (place s pc regs p) pc' regs' p' = place s pc' regs' p' := rfl
 
-theorem erase_gc : eraseRuntimeEvents [Event.evGcSafepoint 0] = [] := rfl
+theorem erase_gc : eraseInternalEvents [Event.evGcSafepoint 0] = [] := rfl
 
 /-- A primitive row at a placed state. -/
 theorem step_place (runtime : Runtime World) {P : FullSsa.Program} (s : State World) (pc : Nat)
@@ -124,7 +124,7 @@ variable {runtime : Runtime World} {core : ssa.SsaProgram} {T U : FullSsa.Progra
 /-- `U` runs its padding rows from chain row `i` up to the wide row `w`. -/
 theorem padding_segment (code : SplitCode runtime core T U chains) {c : ChainSite} (hc : chains c)
     (s : State World) (hs : s.frame.point.modAtom = c.m) (regs : RegFile) (p : Process World) :
-    ∀ d i, i + d = c.w → ∃ tr, eraseRuntimeEvents tr = [] ∧
+    ∀ d i, i + d = c.w → ∃ tr, eraseInternalEvents tr = [] ∧
       Segment (FullSsa.step runtime U) (place s (c.a + i) regs p) d tr (place s (c.a + c.w) regs p)
   | 0, i, h => ⟨[], rfl, by rw [← h, Nat.add_zero]; exact .nil _⟩
   | d + 1, i, h => by
@@ -137,7 +137,7 @@ theorem padding_segment (code : SplitCode runtime core T U chains) {c : ChainSit
       rw [step_place runtime s _ regs p row, hc0_step]
       rfl
     obtain ⟨tr, erased, seg⟩ := padding_segment code hc s hs regs p d (i + 1) (by omega)
-    exact ⟨[.evGcSafepoint 0] ++ tr, by rw [eraseRuntimeEvents_append, erased]; rfl, .cons step seg⟩
+    exact ⟨[.evGcSafepoint 0] ++ tr, by rw [eraseInternalEvents_append, erased]; rfl, .cons step seg⟩
 
 /-- Inside chain `c` at row `i`, anchored at `t0` / `u0` on the chain's first row. -/
 structure Inside (runtime : Runtime World) (c : ChainSite) (i : Nat) (t0 u0 t u : State World) :
@@ -163,13 +163,13 @@ def Related (runtime : Runtime World) (core : ssa.SsaProgram) (U : FullSsa.Progr
 def Match (runtime : Runtime World) (core : ssa.SsaProgram) (U : FullSsa.Program)
     (chains : ChainSite → Prop) (u : State World) : TracedStep (State World) → Prop
   | .next tr t' => ∃ k trU u', 0 < k ∧ Segment (FullSsa.step runtime U) u k trU u' ∧
-      Related runtime core U chains t' u' ∧ eraseRuntimeEvents trU = eraseRuntimeEvents tr
+      Related runtime core U chains t' u' ∧ eraseInternalEvents trU = eraseInternalEvents tr
   | .done tr final => ∃ k before last u', Segment (FullSsa.step runtime U) u k before u' ∧
       FullSsa.step runtime U u' = .done last final ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents tr
+      eraseInternalEvents (before ++ last) = eraseInternalEvents tr
   | .blocked tr t' => ∃ k before last u' u'', Segment (FullSsa.step runtime U) u k before u' ∧
       FullSsa.step runtime U u' = .blocked last u'' ∧ Related runtime core U chains t' u'' ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents tr
+      eraseInternalEvents (before ++ last) = eraseInternalEvents tr
   | .stuck => ∃ k tr u', Segment (FullSsa.step runtime U) u k tr u' ∧ FullSsa.step runtime U u' = .stuck
 
 /-- A jump depends on the code point only through the backward test. -/
@@ -250,12 +250,12 @@ theorem chain_match (code : SplitCode runtime core T U chains) {external : Expor
   cases hstep : primStep runtime c.m c.rows[i] Ri Pi with
   | ok R' P' tr =>
     have hproc : u0.process = t0.process := sim0.process
-    have trT : eraseRuntimeEvents tr = [] := con.rowTrace i lt Ri Pi R' P' tr hstep
+    have trT : eraseInternalEvents tr = [] := con.rowTrace i lt Ri Pi R' P' tr hstep
     have pre' := pre.succ lt hstep
     have wideRow : c.uRow c.w = c.wide := by simp [ChainSite.uRow]
     obtain ⟨trU, RU, PU, hu, eraseU, shapeB, shapeA⟩ : ∃ trU RU PU,
         FullSsa.step runtime U u = .next trU (place u0 (c.a + i + 1) RU PU) ∧
-        eraseRuntimeEvents trU = [] ∧ (i + 1 ≤ c.w → RU = u0.frame.regs ∧ PU = u0.process) ∧
+        eraseInternalEvents trU = [] ∧ (i + 1 ≤ c.w → RU = u0.frame.regs ∧ PU = u0.process) ∧
         (c.w < i + 1 → ∃ tr', primStep runtime c.m c.wide u0.frame.regs u0.process = .ok RU PU tr') := by
       rcases Nat.lt_trichotomy i c.w with before | same | after
       · have pad : c.uRow i = hc0 := by simp [ChainSite.uRow]; omega
@@ -345,7 +345,7 @@ theorem chain_match (code : SplitCode runtime core T U chains) {external : Expor
       rw [raise_done (quiet_place qt0 _ _ _)]
       simp only [TracedStep.prepend] at uW ⊢
       exact ⟨c.w - i, trPad, _, _, pad, uW, by
-        rw [eraseRuntimeEvents_append, erasedPad, List.nil_append]⟩
+        rw [eraseInternalEvents_append, erasedPad, List.nil_append]⟩
     | some tg =>
       rw [hfb] at uW
       dsimp only at uW ⊢
@@ -379,7 +379,7 @@ theorem chain_match (code : SplitCode runtime core T U chains) {external : Expor
         · intro c' hc' hint
           rw [← hrel.sim.point, jump_point hjU, place_point, u0At] at hint
           exact code.failOk c tg hc hfb c' hc' hint
-        · rw [List.append_nil, eraseRuntimeEvents_append, erasedPad, List.nil_append]
+        · rw [List.append_nil, eraseInternalEvents_append, erasedPad, List.nil_append]
   | stuck =>
     dsimp only
     have le : i ≤ c.w := by

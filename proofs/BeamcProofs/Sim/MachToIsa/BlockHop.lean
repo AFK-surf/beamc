@@ -13,7 +13,7 @@ import BeamcProofs.Refine.Resumable
 namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {T M : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
   {halt : T → Prop}
@@ -37,9 +37,9 @@ structure BlockExit (edge : T → Trace → T → Prop) (ends : T → Trace → 
     (halt : T → Prop) (midEdge : M → Trace → M → Prop) (midEnds : M → Trace → Final → Prop)
     (stuck : T → M → Prop) (Block : T → M → Trace → Prop) (m : M) (owed : Trace) (u : T) : Prop where
   step : ∀ {out v}, edge u out v → ∃ k trace m' owed', 0 < k ∧ RelSeg midEdge m k trace m' ∧
-    Block v m' owed' ∧ eraseRuntimeEvents (owed ++ out) = eraseRuntimeEvents (trace ++ owed')
+    Block v m' owed' ∧ eraseInternalEvents (owed ++ out) = eraseInternalEvents (trace ++ owed')
   finish : ∀ {out final}, ends u out final → ∃ k before m' last, RelSeg midEdge m k before m' ∧
-    midEnds m' last final ∧ eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ out)
+    midEnds m' last final ∧ eraseInternalEvents (before ++ last) = eraseInternalEvents (owed ++ out)
   live : ((∃ out v, edge u out v) ∨ (∃ out final, ends u out final) ∨ halt u) ∨
     ∃ k pre m', RelSeg midEdge m k pre m' ∧ stuck u m'
 
@@ -58,17 +58,17 @@ instruction of its own (an op with no bytes, such as a label) is merged into the
 way. -/
 theorem BlockExit.prefix {Block : T → M → Trace → Prop} {m m' : M} {k₀ : Nat} {pre : Trace}
     {u : T} (path : RelSeg midEdge m k₀ pre m')
-    (erased : BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents pre = [])
+    (erased : BeamcProofs.Opt.FullPassSound.eraseInternalEvents pre = [])
     (exit : BlockExit edge ends halt midEdge midEnds stuck Block m' [] u) :
     BlockExit edge ends halt midEdge midEnds stuck Block m [] u := by
   refine ⟨fun {out v} stepped => ?_, fun {out final} ended => ?_, ?_⟩
   · obtain ⟨k, trace, m'', owed', pos, rest, block, same⟩ := exit.step stepped
     refine ⟨k₀ + k, pre ++ trace, m'', owed', by omega, path.append rest, block, ?_⟩
-    rw [same, List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append pre,
+    rw [same, List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append pre,
       erased, List.nil_append]
   · obtain ⟨k, before, m'', last, rest, ends', same⟩ := exit.finish ended
     refine ⟨k₀ + k, pre ++ before, m'', last, path.append rest, ends', ?_⟩
-    rw [List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append pre, erased,
+    rw [List.append_assoc, BeamcProofs.Opt.FullPassSound.eraseInternalEvents_append pre, erased,
       List.nil_append, same]
   · rcases exit.live with live | ⟨k, tr, m'', rest, hs⟩
     · exact .inl live

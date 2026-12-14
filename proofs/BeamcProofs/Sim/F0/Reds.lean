@@ -7,7 +7,7 @@ meet(fall-through, cold)` (`table.rs`).
 
 The lowered row of `RedsCheck cost` is `checkReductions cost`: the source charges its abstract
 reduction counter and goes to the next row; its only possible event is `evYield`, which
-`eraseRuntimeEvents` drops. `MachRel` does not relate the machine's REDS register to the source
+`eraseInternalEvents` drops. `MachRel` does not relate the machine's REDS register to the source
 counter, so both machine paths are matched by the same source step.
 
 * `reds_elided`: the optional group is absent (`ElidableEntryReds`): the moves only.
@@ -27,7 +27,7 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec FullMachine FullSsa
 open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open MachEv MachRel
 
 variable {W : Type}
@@ -37,7 +37,7 @@ reduction counter, no language-level events. -/
 theorem step_reds (runtime : Runtime W) (code : Program) (t : FullMachine.State W) {cost : Nat}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
       some (.control (.checkReductions cost))) :
-    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseInternalEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 } ∧
       t'.frame.regs = t.frame.regs ∧ t'.frame.handlers = t.frame.handlers ∧
       t'.frame.caught = t.frame.caught ∧ t'.stack = t.stack ∧
@@ -99,7 +99,7 @@ theorem reds_next {runtime : Runtime W} (code : Program)
     (regs' : ∀ r, ¬ avoid r → m'.regs r = m1.regs r) (pinnedNot : ∀ r ∈ pinned arch, ¬ avoid r)
     (mem' : m'.mem = m1.mem) (env' : m'.env = m1.env)
     (op' : fc.opAt (t.frame.point.pc + 1) = some m'.pc) :
-    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseInternalEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 } ∧
       MachRel arch abi prog cert bootSp { s with m := m' } t' := by
   obtain ⟨tr, t', step, htr, hpoint, hregs, hhand, hcaught, hstack, hworld, hmail⟩ :=
@@ -144,7 +144,7 @@ theorem reds_elided (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     (elided : fc.opAt (t.frame.point.pc + 1) = some (k + moves.length) ∧
       MovesLocs arch abi prog s.func fc t.frame.point.pc (t.frame.point.pc + 1) moves
         (fun _ => False)) :
-    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseInternalEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 } ∧
       ∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert bootSp s' t' := by
   obtain ⟨fc', hfc', -, hop, -, -, -⟩ := rel.here
@@ -191,7 +191,7 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
       fc.opAt (t.frame.point.pc + 1) = some (k + moves.length + 3) ∧
       MovesLocs arch abi prog s.func fc t.frame.point.pc (t.frame.point.pc + 1) moves
         (fun r => r = reds.val)) :
-    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseRuntimeEvents tr = [] ∧
+    ∃ tr t', FullSsa.step runtime code t = .next tr t' ∧ eraseInternalEvents tr = [] ∧
       t'.frame.point = { t.frame.point with pc := t.frame.point.pc + 1 } ∧
       ((∃ s', Run arch abi prog tbl runtime s [] s' ∧ MachRel arch abi prog cert bootSp s' t') ∨
        (∃ mc, Run arch abi prog tbl runtime s [] { s with m := mc } ∧ mc.pc = kc ∧

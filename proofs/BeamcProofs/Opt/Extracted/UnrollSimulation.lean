@@ -213,20 +213,20 @@ theorem production_group_cost {before after : ssa.SsaFunction} {c : opt.spec.Cou
   simpa only [show (4#u32).val = 4 from rfl, Nat.mul_comm] using exactCost
 
 theorem erase_charges (slice budget : Nat) (costs : List Nat) :
-    eraseRuntimeEvents (LiftCfgSimulation.chargePath slice budget costs).1 = [] := by
+    eraseInternalEvents (LiftCfgSimulation.chargePath slice budget costs).1 = [] := by
   induction costs generalizing budget with
   | nil => rfl
   | cons cost rest ih =>
-    simp only [LiftCfgSimulation.chargePath, eraseRuntimeEvents_append, ih, List.append_nil]
+    simp only [LiftCfgSimulation.chargePath, eraseInternalEvents_append, ih, List.append_nil]
     unfold BeamcProofs.Spec.charge
-    split <;> simp [yieldTrace, eraseRuntimeEvents]
+    split <;> simp [yieldTrace, eraseInternalEvents]
 
 /-- Exact scheduler bookkeeping for a successful group. Its language
 trace is the same whether or not the two schedules yield at the same
 positions. -/
 theorem group_schedule (slice sourceBudget targetBudget cost : Nat) (outwardBack : Bool) :
-    eraseRuntimeEvents (LiftCfgSimulation.chargePath slice sourceBudget (sourceCosts cost outwardBack)).1 =
-      eraseRuntimeEvents (LiftCfgSimulation.chargePath slice targetBudget (groupCosts cost)).1 := by
+    eraseInternalEvents (LiftCfgSimulation.chargePath slice sourceBudget (sourceCosts cost outwardBack)).1 =
+      eraseInternalEvents (LiftCfgSimulation.chargePath slice targetBudget (groupCosts cost)).1 := by
   rw [erase_charges, erase_charges]
 
 variable {World : Type}
@@ -451,7 +451,7 @@ theorem IntegerSite.match {runtime : Runtime World} {source target : Program}
   | check check next =>
     rw [(check.transition runtime).step_eq]
     refine ⟨[], s, .refl _, ?_, next⟩
-    simpa only [LiftCfgSimulation.chargePath, eraseRuntimeEvents, List.filter_nil, List.append_nil] using
+    simpa only [LiftCfgSimulation.chargePath, eraseInternalEvents, List.filter_nil, List.append_nil] using
       (erase_charges runtime.sliceReds t.process.reds [group.groupCost.val]).symm
   | backEdge edge path reached => exact path.match_boundary (edge.transition runtime) reached
   | remainder edge reached => exact (Segment.refl s).match_boundary edge reached
@@ -462,8 +462,8 @@ theorem IntegerSite.match {runtime : Runtime World} {source target : Program}
     · rename_i backward
       simp only [backward, ↓reduceIte] at reached
       refine ⟨[], s, .refl _, ?_, reached⟩
-      change [] = eraseRuntimeEvents (BeamcProofs.Spec.charge runtime.sliceReds t.process.reds 1).1
-      simpa only [LiftCfgSimulation.chargePath, eraseRuntimeEvents, List.filter_nil, List.append_nil] using
+      change [] = eraseInternalEvents (BeamcProofs.Spec.charge runtime.sliceReds t.process.reds 1).1
+      simpa only [LiftCfgSimulation.chargePath, eraseInternalEvents, List.filter_nil, List.append_nil] using
         (erase_charges runtime.sliceReds t.process.reds [1]).symm
     · rename_i outward
       simp only [outward, ↓reduceIte] at reached

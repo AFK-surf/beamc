@@ -56,7 +56,7 @@ open beamc_core BeamcProofs.Spec FullMachine FullSsa BeamcProofs.Top
 open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot instrExt termBlockExt termExt term edge
   exceptionClass blockPc callEdge instr)
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents eraseInternalEvents_append)
 open MachEv MachRel
 
 variable {W : Type}
@@ -434,7 +434,7 @@ instance follows (of smaller rank). -/
 theorem flight_next (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (ih : IH arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop s t rank)
     {tr : Trace} {t' : FullMachine.State W}
-    (step : FullSsa.step runtime code t = .next tr t') (htr : eraseRuntimeEvents tr = [])
+    (step : FullSsa.step runtime code t = .next tr t') (htr : eraseInternalEvents tr = [])
     (stk' : t'.stack = []) {s' : MachEv.State W}
     (run : Run arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime s [] s')
     (rel' : MachRel arch abi prog cert bootSp s' t')
@@ -510,7 +510,7 @@ theorem reds_stack {cost : Nat} (stk : t.stack = [])
 theorem realized_yield (t : FullMachine.State W) :
     Realized (stepEdge (resumeStep (FullSsa.step runtime code)))
       (stepEnds (resumeStep (FullSsa.step runtime code))) t [.evYield] :=
-  ⟨0, [], t, .nil t, .inl (by simp [eraseRuntimeEvents])⟩
+  ⟨0, [], t, .nil t, .inl (by simp [eraseInternalEvents])⟩
 
 /-- **`reds_check`.** -/
 theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)
@@ -725,8 +725,8 @@ theorem tail_raised_ends (noClassZero : abi.excClassOf 0 = none)
     exact ⟨rfl, rfl⟩
 
 theorem erase_pair (a b : Event) :
-    eraseRuntimeEvents [a, b] = eraseRuntimeEvents [a] ++ eraseRuntimeEvents [b] :=
-  eraseRuntimeEvents_append [a] [b]
+    eraseInternalEvents [a, b] = eraseInternalEvents [a] ++ eraseInternalEvents [b] :=
+  eraseInternalEvents_append [a] [b]
 
 /-- A state with no pending exit that ends has stopped running. -/
 theorem stopped_of_ends {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
@@ -751,18 +751,18 @@ theorem returned_ends {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
   | returned ho hp hrepr => exact ends_returned_unique functional notNonValue ho hp hrepr other
 
 /-- The BIF event owed after the call is emitted by the source's final step. -/
-theorem owed_prefix {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (owed : Trace) (ret : Event) :
-    eraseRuntimeEvents ([] ++ owed) <+: eraseRuntimeEvents ([] ++ (trc ++ owed ++ [ret])) := by
-  simp only [List.nil_append, eraseRuntimeEvents_append, htrc]
+theorem owed_prefix {trc : Trace} (htrc : eraseInternalEvents trc = []) (owed : Trace) (ret : Event) :
+    eraseInternalEvents ([] ++ owed) <+: eraseInternalEvents ([] ++ (trc ++ owed ++ [ret])) := by
+  simp only [List.nil_append, eraseInternalEvents_append, htrc]
   exact List.prefix_append _ _
 
-theorem owed_ends {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (owed : Trace) (ret : Event) :
-    eraseRuntimeEvents ([] ++ (trc ++ owed ++ [ret])) = eraseRuntimeEvents (([] ++ owed) ++ [ret]) := by
-  simp only [List.nil_append, eraseRuntimeEvents_append, htrc]
+theorem owed_ends {trc : Trace} (htrc : eraseInternalEvents trc = []) (owed : Trace) (ret : Event) :
+    eraseInternalEvents ([] ++ (trc ++ owed ++ [ret])) = eraseInternalEvents (([] ++ owed) ++ [ret]) := by
+  simp only [List.nil_append, eraseInternalEvents_append, htrc]
 
-theorem owed_ends' {trc : Trace} (htrc : eraseRuntimeEvents trc = []) (owed rest : Trace) :
-    eraseRuntimeEvents ([] ++ (trc ++ owed ++ rest)) = eraseRuntimeEvents (([] ++ owed) ++ rest) := by
-  simp only [List.nil_append, eraseRuntimeEvents_append, htrc]
+theorem owed_ends' {trc : Trace} (htrc : eraseInternalEvents trc = []) (owed rest : Trace) :
+    eraseInternalEvents ([] ++ (trc ++ owed ++ rest)) = eraseInternalEvents (([] ++ owed) ++ rest) := by
+  simp only [List.nil_append, eraseInternalEvents_append, htrc]
 
 /-- **`tail_mfa`.** -/
 theorem flight_tail (ok : HopCore W arch abi prog cert p code thunkOf unpack exportOf)

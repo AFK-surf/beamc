@@ -41,7 +41,7 @@ theorem retained_done (runtime : Runtime World) (env : UnboxEnv edit hpwf hsrc h
     {s t : State World} {trS trT : Trace} {final : Final}
     (hS : FullSsa.step runtime source s = .done trS final)
     (hT : FullSsa.step runtime target t = .done trT final)
-    (hobs : eraseRuntimeEvents trS = eraseRuntimeEvents trT) :
+    (hobs : eraseInternalEvents trS = eraseInternalEvents trT) :
     UnboxRankedSite runtime source target edit (UnboxRel env) (unboxRank env) s t := by
   refine .retained ?_ ?_
   · rw [hT]
@@ -52,7 +52,7 @@ theorem retained_step_one (runtime : Runtime World) (env : UnboxEnv edit hpwf hs
     {s t s' t' : State World} {trS trT : Trace}
     (hS : FullSsa.step runtime source s = .next trS s')
     (hT : FullSsa.step runtime target t = .next trT t')
-    (hobs : eraseRuntimeEvents trS = eraseRuntimeEvents trT)
+    (hobs : eraseInternalEvents trS = eraseInternalEvents trT)
     (hrel : UnboxRel env s' t') :
     UnboxRankedSite runtime source target edit (UnboxRel env) (unboxRank env) s t := by
   refine .retained ?_ ?_

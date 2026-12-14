@@ -35,21 +35,21 @@ inductive RoundStep (insertion : LinkedInsertion linked) (runtime : Runtime Worl
   | done {oldTrace newTrace : Trace} {last : Final} :
       FullSsa.step runtime source old = .done oldTrace last →
       FullSsa.step runtime target new = .done newTrace last →
-      eraseRuntimeEvents oldTrace = eraseRuntimeEvents newTrace →
+      eraseInternalEvents oldTrace = eraseInternalEvents newTrace →
       RoundStep insertion runtime old new
   | next {oldTrace newTrace rest : Trace} {oldAfter middle newAfter : State World} {n : Nat} :
       FullSsa.step runtime source old = .next oldTrace oldAfter →
       FullSsa.step runtime target new = .next newTrace middle →
-      eraseRuntimeEvents oldTrace = eraseRuntimeEvents newTrace →
+      eraseInternalEvents oldTrace = eraseInternalEvents newTrace →
       Segment (FullSsa.step runtime target) middle n rest newAfter →
       n ≤ insertion.bodies.length + 1 →
-      eraseRuntimeEvents rest = [] →
+      eraseInternalEvents rest = [] →
       PairedRound insertion runtime oldAfter (withBudget newAfter oldAfter.process.reds) →
       RoundStep insertion runtime old new
   | blocked {oldTrace newTrace : Trace} {oldAfter newAfter : State World} :
       FullSsa.step runtime source old = .blocked oldTrace oldAfter →
       FullSsa.step runtime target new = .blocked newTrace newAfter →
-      eraseRuntimeEvents oldTrace = eraseRuntimeEvents newTrace →
+      eraseInternalEvents oldTrace = eraseInternalEvents newTrace →
       PairedRound insertion runtime oldAfter (withBudget newAfter oldAfter.process.reds) →
       RoundStep insertion runtime old new
 

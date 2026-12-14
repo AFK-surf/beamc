@@ -16,8 +16,8 @@ import BeamcProofs.Opt.FullPassSound.Stuttering
 namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.Opt.FullPassSound (StepFn StutteringSimulation Segment eraseRuntimeEvents
-  eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn StutteringSimulation Segment eraseInternalEvents
+  eraseInternalEvents_append)
 
 /-! ## Scheduler resumption -/
 
@@ -126,10 +126,10 @@ structure RankedSimulation {T S : Type} (edge : T → Trace → T → Prop)
   rank : T → S → Rank
   continuing : ∀ {t s}, related t s → ∀ {output t'}, edge t output t' →
     ∃ k trace s', Segment source s k trace s' ∧ related t' s' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧ (k = 0 → lt (rank t' s') (rank t s))
+      eraseInternalEvents trace = eraseInternalEvents output ∧ (k = 0 → lt (rank t' s') (rank t s))
   finished : ∀ {t s}, related t s → ∀ {output final}, ends t output final →
     ∃ k before last s', Segment source s k before s' ∧ source s' = .done last final ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents output
+      eraseInternalEvents (before ++ last) = eraseInternalEvents output
 
 /-- A well-founded relation has a minimal element in every inhabited predicate. -/
 theorem exists_minimal {α : Type} {lt : α → α → Prop} (wf : WellFounded lt) {holds : α → Prop}
@@ -200,8 +200,8 @@ prefix of its events, or ends with it emitted. -/
 def Realized {M : Type} (edge : M → Trace → M → Prop) (ends : M → Trace → Final → Prop) (m : M)
     (owed : Trace) : Prop :=
   ∃ k trace m', RelSeg edge m k trace m' ∧
-    (eraseRuntimeEvents owed <+: eraseRuntimeEvents trace ∨
-      ∃ last final, ends m' last final ∧ eraseRuntimeEvents owed <+: eraseRuntimeEvents (trace ++ last))
+    (eraseInternalEvents owed <+: eraseInternalEvents trace ∨
+      ∃ last final, ends m' last final ∧ eraseInternalEvents owed <+: eraseInternalEvents (trace ++ last))
 
 /-- **A ranked simulation whose source is a relation.** Every target step from a related state is
 matched by a counted path of middle steps, the rank dropping when the middle does not move; every
@@ -232,11 +232,11 @@ structure RankedSimulationRel {T M : Type} (edge : T → Trace → T → Prop)
   rank : T → M → Trace → Rank
   continuing : ∀ {t m owed}, related t m owed → guard m → ∀ {output t'}, edge t output t' →
     ∃ k trace m' owed', RelSeg midEdge m k trace m' ∧ related t' m' owed' ∧
-      eraseRuntimeEvents (owed ++ output) = eraseRuntimeEvents (trace ++ owed') ∧
+      eraseInternalEvents (owed ++ output) = eraseInternalEvents (trace ++ owed') ∧
       (k = 0 → lt (rank t' m' owed') (rank t m owed))
   finished : ∀ {t m owed}, related t m owed → guard m → ∀ {output final}, ends t output final →
     ∃ k before m' last, RelSeg midEdge m k before m' ∧ midEnds m' last final ∧
-      eraseRuntimeEvents (before ++ last) = eraseRuntimeEvents (owed ++ output)
+      eraseInternalEvents (before ++ last) = eraseInternalEvents (owed ++ output)
   realize : ∀ {t m owed}, related t m owed → guard m → owed ≠ [] → Realized midEdge midEnds m owed
 
 theorem RankedSimulationRel.realized {T M : Type} {edge : T → Trace → T → Prop}
@@ -246,7 +246,7 @@ theorem RankedSimulationRel.realized {T M : Type} {edge : T → Trace → T → 
     (related : sim.related t m owed) (guarded : guard m) : Realized midEdge midEnds m owed := by
   by_cases empty : owed = []
   · subst empty
-    exact ⟨0, [], m, .nil m, .inl (by simp [eraseRuntimeEvents])⟩
+    exact ⟨0, [], m, .nil m, .inl (by simp [eraseInternalEvents])⟩
   · exact sim.realize related guarded empty
 
 private theorem prefix_cat {a b c : Trace} (lower : b <+: c) : a ++ b <+: a ++ c :=
@@ -264,7 +264,7 @@ theorem RankedSimulationRel.replay (hop : RankedSimulationRel midEdge midEnds sr
     {m m' : M} {x : X} {owed : Trace} {steps : Nat} {trace : Trace}
     (path : RelSeg midEdge m steps trace m') (related : hop.related m x owed) :
     ∃ n sourceTrace x' owed', RelSeg srcEdge x n sourceTrace x' ∧ hop.related m' x' owed' ∧
-      eraseRuntimeEvents (owed ++ trace) = eraseRuntimeEvents (sourceTrace ++ owed') ∧
+      eraseInternalEvents (owed ++ trace) = eraseInternalEvents (sourceTrace ++ owed') ∧
       (n = 0 → hop.rank m' x' owed' = hop.rank m x owed ∨
         hop.lt (hop.rank m' x' owed') (hop.rank m x owed)) ∧
       (n = 0 → 0 < steps → hop.lt (hop.rank m' x' owed') (hop.rank m x owed)) := by
@@ -274,9 +274,9 @@ theorem RankedSimulationRel.replay (hop : RankedSimulationRel midEdge midEnds sr
     obtain ⟨n, early, after, owedMid, beforeSegment, next, earlyEvents, decreases⟩ :=
       hop.continuing related trivial first
     obtain ⟨k, late, finish, owedEnd, suffix, final, lateEvents, weak, _⟩ := ih next
-    have projection : eraseRuntimeEvents (owed ++ (head ++ tail)) =
-        eraseRuntimeEvents ((early ++ late) ++ owedEnd) := by
-      simp only [eraseRuntimeEvents_append, List.append_assoc] at earlyEvents lateEvents ⊢
+    have projection : eraseInternalEvents (owed ++ (head ++ tail)) =
+        eraseInternalEvents ((early ++ late) ++ owedEnd) := by
+      simp only [eraseInternalEvents_append, List.append_assoc] at earlyEvents lateEvents ⊢
       rw [← List.append_assoc, earlyEvents, List.append_assoc, lateEvents]
     have rankDrops (zero : n + k = 0) :
         hop.lt (hop.rank stop finish owedEnd) (hop.rank start x owed) := by
@@ -412,7 +412,7 @@ noncomputable def RankedSimulationRel.compose (anchor : M)
       ⟨lastAfter, firstAfter, rfl⟩
     refine ⟨k, trace, x', hopLag' ++ lag', replayed, ⟨_, between⟩, ?_, ?_⟩
     · subst split
-      simp only [eraseRuntimeEvents_append, List.append_assoc] at observed projected ⊢
+      simp only [eraseInternalEvents_append, List.append_assoc] at observed projected ⊢
       rw [observed, ← List.append_assoc, projected, List.append_assoc]
     intro zero
     have dropped : RankedSimulationRel.lexLt hop outer
@@ -443,7 +443,7 @@ noncomputable def RankedSimulationRel.compose (anchor : M)
       hop.finished firstAfter trivial middleDone
     refine ⟨k + k', trace ++ suffix, x'', last, replayed.append replayLast, finish, ?_⟩
     subst split
-    simp only [eraseRuntimeEvents_append, List.append_assoc] at observation projected observed ⊢
+    simp only [eraseInternalEvents_append, List.append_assoc] at observation projected observed ⊢
     rw [observed, ← List.append_assoc, ← projected, List.append_assoc, observation]
   realize := by
     intro n x owed related _ nonempty
@@ -451,30 +451,30 @@ noncomputable def RankedSimulationRel.compose (anchor : M)
     subst split
     obtain ⟨j, middleTrace, m', path, outcome⟩ := outer.realized lastAt (hopGuard firstAt)
     obtain ⟨k, trace, x', hopLag', replayed, firstAfter, projected, _, _⟩ := hop.replay path firstAt
-    simp only [eraseRuntimeEvents_append] at projected
+    simp only [eraseInternalEvents_append] at projected
     rcases outcome with covered | ⟨middleLast, final, middleDone, covered⟩
     · -- The middle emits the outer lag; the source then owes `hopLag'`, which it emits next.
-      have ahead : eraseRuntimeEvents (hopLag ++ lag) <+:
-          eraseRuntimeEvents trace ++ eraseRuntimeEvents hopLag' := by
-        rw [eraseRuntimeEvents_append, ← projected]
+      have ahead : eraseInternalEvents (hopLag ++ lag) <+:
+          eraseInternalEvents trace ++ eraseInternalEvents hopLag' := by
+        rw [eraseInternalEvents_append, ← projected]
         exact prefix_cat covered
       obtain ⟨k', rest, x'', more, outcome'⟩ := hop.realized firstAfter trivial
       rcases outcome' with covered' | ⟨last, final', done, covered'⟩
       · refine ⟨k + k', trace ++ rest, x'', replayed.append more, .inl ?_⟩
-        rw [eraseRuntimeEvents_append trace rest]
+        rw [eraseInternalEvents_append trace rest]
         exact ahead.trans (prefix_cat covered')
       · refine ⟨k + k', trace ++ rest, x'', replayed.append more, .inr ⟨last, final', done, ?_⟩⟩
-        rw [List.append_assoc, eraseRuntimeEvents_append trace (rest ++ last)]
+        rw [List.append_assoc, eraseInternalEvents_append trace (rest ++ last)]
         exact ahead.trans (prefix_cat covered')
     · -- The middle ends having emitted the outer lag; the source ends with it too.
       obtain ⟨k', suffix, x'', last, replayLast, finish, observed⟩ :=
         hop.finished firstAfter trivial middleDone
       refine ⟨k + k', trace ++ suffix, x'', replayed.append replayLast, .inr ⟨last, final, finish, ?_⟩⟩
-      have ahead : eraseRuntimeEvents (hopLag ++ lag) <+:
-          eraseRuntimeEvents hopLag ++ eraseRuntimeEvents (middleTrace ++ middleLast) := by
-        rw [eraseRuntimeEvents_append]
+      have ahead : eraseInternalEvents (hopLag ++ lag) <+:
+          eraseInternalEvents hopLag ++ eraseInternalEvents (middleTrace ++ middleLast) := by
+        rw [eraseInternalEvents_append]
         exact prefix_cat covered
-      simp only [eraseRuntimeEvents_append, List.append_assoc] at observed ahead ⊢
+      simp only [eraseInternalEvents_append, List.append_assoc] at observed ahead ⊢
       rw [observed, ← List.append_assoc, ← projected, List.append_assoc]
       exact ahead
 
@@ -533,7 +533,7 @@ private theorem replay {M S : Type} {middle : StepFn M} {source : StepFn S}
     {steps : Nat} {trace : Trace} (segment : Segment middle m steps trace m')
     (related : hop.related m s) :
     ∃ n sourceTrace s', Segment source s n sourceTrace s' ∧
-      hop.related m' s' ∧ eraseRuntimeEvents sourceTrace = eraseRuntimeEvents trace := by
+      hop.related m' s' ∧ eraseInternalEvents sourceTrace = eraseInternalEvents trace := by
   obtain ⟨n, sourceTrace, s', owed', path, ⟨rfl, after⟩, projected, _, _⟩ :=
     hop.toRel.replay segment.toRelSeg ⟨rfl, related⟩
   exact ⟨n, sourceTrace, s', path.toSegment, after, by simpa using projected.symm⟩

@@ -12,7 +12,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftOptimizedLoop
 open Spec FullMachine LiftGuard LiftReverse LiftMixed
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Reachable Steps)
-open BeamcProofs.Opt.FullPassSound (Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (Segment eraseInternalEvents eraseInternalEvents_append)
 open Aeneas Aeneas.Std beamc_core BeamcCore.Opt
 open BeamcCore.Lift.ssa.program
 open LiftOptimizedEcho.Fixture
@@ -25,7 +25,7 @@ variable {World : Type}
 
 private theorem jumpRun (runtime : Runtime World) (state : State World) (pc : Nat) :
     ∃ trace next, FullMachine.jump runtime state pc = .next trace next ∧
-      eraseRuntimeEvents trace = [] ∧ next.frame = (state.atPc pc).frame ∧
+      eraseInternalEvents trace = [] ∧ next.frame = (state.atPc pc).frame ∧
       next.stack = state.stack ∧ next.process = { state.process with reds := next.process.reds } := by
   unfold FullMachine.jump
   split
@@ -38,7 +38,7 @@ theorem sourceStepAt {source : SourceProgram} (rows : LoopRows source) (runtime 
     {args : List FullVal} {s : State World} {pc : Nat} (at_ : s.frame = frameAt args pc)
     (lower : 2 ≤ pc) (upper : pc ≤ 6) :
     ∃ trace next, sourceStep runtime source s = .next trace next ∧
-      eraseRuntimeEvents trace = [] ∧ next.frame = frameAt args (sourceNext pc) ∧
+      eraseInternalEvents trace = [] ∧ next.frame = frameAt args (sourceNext pc) ∧
       next.stack = s.stack ∧ next.process = { s.process with reds := next.process.reds } := by
   have fetched : source.fetch s.frame.point = some (.reference (.jump (sourceNext pc))) := by
     rw [at_]
@@ -107,15 +107,8 @@ theorem coverage (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan.li
     Nonempty (CoupledCoverage (core plan.ctx.atoms.names) runtime source (target plan.ctx.atoms.names) s t) := by
   let program := target plan.ctx.atoms.names
   refine ⟨CoupledCoverage.ofContinuingSites (Paired (core plan.ctx.atoms.names) program args)
-    ⟨0, by decide, sAt, tAt, sStack, tStack, agrees⟩ ?_ (fun _ _ ⟨_, _, _, _, _, _, agreement⟩ => agreement)
+    ⟨0, by decide, sAt, tAt, sStack, tStack, agrees⟩ (fun _ _ ⟨_, _, _, _, _, _, agreement⟩ => agreement)
     ?_ ?_⟩
-  · intro u _ v _ m f callArgs mode modOperand funOperand operands targetMode reached _ _ fetched
-    obtain ⟨_, steps⟩ := reached
-    obtain ⟨pc, lower, upper, at_⟩ := reachable_at rows runtime steps ⟨3, by decide, by decide, sAt⟩
-    rw [at_] at fetched
-    change source.fetch ⟨31, pc⟩ = _ at fetched
-    rw [rows pc (by omega) upper] at fetched
-    cases fetched
   · rintro ⟨sf, ss, sp⟩ ⟨tf, ts, tp⟩ s' events _ _ ⟨i, inside, sFrame, tFrame, sS, tS, agreement⟩ step
     dsimp only at sFrame tFrame sS tS
     subst sFrame tFrame sS tS

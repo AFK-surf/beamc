@@ -364,13 +364,4 @@ theorem canonical_local_call {World} {runtime : Runtime World} {source : SourceP
   have mapped := canonical_fun_at (source := source) forward unambiguous atEntry
   exact ⟨by simp [callFun, atEntry, signature], by simp [callFun, mapped, signature]⟩
 
-/-- The current observation erases internal runtime events while retaining
-closure identities. A nontrivial name change therefore needs a trace
-relation with a name translation. -/
-theorem closure_calls_observably_distinct {m index id arity : Nat} {args : List FullVal}
-    (renamed : index ≠ id) :
-    BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents [.evFunCall (.local m index arity) args] ≠
-      BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents [.evFunCall (.local m id arity) args] := by
-  simpa [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents] using renamed
-
 end BeamcProofs.Sim.BeamToSsa.LiftSourceNames
