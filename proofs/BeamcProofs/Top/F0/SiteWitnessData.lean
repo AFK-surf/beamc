@@ -16,6 +16,8 @@ import BeamcProofs.Sim.MachToIsa.F0SiteWitness
 
 namespace BeamcProofs.Top.F0.SiteWitnessData
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Sim BeamcProofs.Sim.F0SiteWitness
 open BeamcProofs.Top.F0.CompiledData BeamcProofs.Top.F0.RunData
 
@@ -91,7 +93,7 @@ def immF0 (f k : Nat) : BitVec 64 := ((opF0 f k).bind movRIImm).getD 0
 
 theorem X86CallImmAt.run {f k site stub : Nat} (c : X86CallImmAt f k site stub) {s : X86St}
     (hpc : s.pc = site) :
-    ∃ t, Spec.Mach.Star (x86LTSR textF0 relocsTF0) s [] t ∧ t.pc = externPc (stub + 10 + 1) ∧
+    ∃ t, Spec.Mach.Star (x86LTSR textF0 relocsTF0 dataAddr) s [] t ∧ t.pc = externPc (stub + 10 + 1) ∧
       t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 6 (immF0 f k) ∧
       t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) ∧ t.flags = s.flags := by
   subst hpc
@@ -136,7 +138,7 @@ structure X86YieldAt (f k site stub : Nat) (sps : List X86Spill) : Prop where
 
 theorem X86YieldAt.run {f k site stub : Nat} {sps : List X86Spill} (c : X86YieldAt f k site stub sps)
     {s : X86St} (hpc : s.pc = site) :
-    ∃ t, Spec.Mach.Star (x86LTSR textF0 relocsTF0) s [] t ∧
+    ∃ t, Spec.Mach.Star (x86LTSR textF0 relocsTF0 dataAddr) s [] t ∧
       t.pc = externPc (stub + (spillBytes sps).length + 3 + 1) ∧
       t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 7 (s.r 15) ∧
       t.mem = spillMem (Function.update s.r 4 (s.r 4 - 8))

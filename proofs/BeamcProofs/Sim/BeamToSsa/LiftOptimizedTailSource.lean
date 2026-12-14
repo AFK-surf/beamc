@@ -14,7 +14,7 @@ open LiftGuard LiftOptimized LiftReverse
 open LiftOptimizedEcho.Fixture (vec)
 open LiftOptimizedEcho.Fixture.TailCall
 
-def link : Frontend.Linkage := ⟨atoms, fun _ _ _ => false⟩
+def link : Frontend.Linkage := ⟨atoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 def runtime : Runtime Unit where
   atoms := ⟨25, 34⟩
   tryClauseAtom := 0

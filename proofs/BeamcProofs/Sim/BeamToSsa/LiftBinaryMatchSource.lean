@@ -10,7 +10,7 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 8192
 set_option cbv.maxSteps 600000
 
-def linkage : Frontend.Linkage := ⟨atoms.val, ClosureCall.linkage.builtin⟩
+def linkage : Frontend.Linkage := ⟨atoms.val, ClosureCall.linkage.builtin, fun _ => none, fun _ => 0⟩
 
 private theorem source_some (table : ssa.atoms.AtomTable) :
     (LiftSourceNames.projectModules linkage (planFromAtoms table) ClosureCall.literals).isSome = true := by

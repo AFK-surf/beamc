@@ -22,7 +22,7 @@ def runtime : Runtime Unit where
 
 private def process : Process Unit := ⟨⟨0, 0, 1, 0⟩, 10, #[], {}, ()⟩
 
-def linkage : Frontend.Linkage := ⟨TailCall.atoms, fun _ _ _ => false⟩
+def linkage : Frontend.Linkage := ⟨TailCall.atoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 def external : Exports := fun _ _ _ => .undefined
 def literals : Nat → List (Option FullVal) := fun _ => []
 

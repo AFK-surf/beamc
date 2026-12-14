@@ -21,7 +21,7 @@ open LiftOptimizedBranchNative (argument answer)
 /-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
 local instance progOfLiftOptimizedBranchLanding (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
 
-def link : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false⟩
+def link : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 def external : Exports := fun _ _ _ => .undefined
 def runtime : Runtime Unit where
   atoms := ⟨25, 33⟩
