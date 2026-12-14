@@ -9,7 +9,7 @@ import BeamcProofs.Opt.FullPassSound.Gvn.ReferencePreemption
 namespace BeamcProofs.Opt.Extracted.SinkLock
 
 open BeamcProofs.Spec FullMachine FullSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Opt.Extracted.ProgramSimulation (SameProcess)
 open BeamcProofs.Opt.FullPassSound (Gvn.ReferenceBlock)
 

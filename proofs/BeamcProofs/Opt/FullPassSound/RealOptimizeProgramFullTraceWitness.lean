@@ -536,7 +536,7 @@ private theorem eq_step_progress {World : Type} (runtime : Runtime World) (prog 
     ∃ n trace s',
       Segment (FullSsa.step runtime prog) s n trace s' ∧
       s' = t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → (0 : Nat) < 0) :=
   ⟨1, output ++ [], t', Segment.cons hstep (.nil t'), rfl, by rw [List.append_nil],
     fun h => by omega⟩

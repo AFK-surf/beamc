@@ -152,12 +152,12 @@ theorem match_moved_failure {runtime : Runtime World} {source target : Program}
   have sourceRun := prefixRun.execution.1.append (Steps.next late.step_eq (.refl _))
   rw [early.step_eq]
   refine ⟨_, _, sourceRun, ?_, joined⟩
-  rw [eraseRuntimeEvents_append, erase_charges]
+  rw [eraseInternalEvents_append, erase_charges]
   have lateHidden := erase_charges runtime.sliceReds header.process.reds
     [if sFault ≤ header.frame.point.pc then 1 else 0]
   have earlyHidden := erase_charges runtime.sliceReds t.process.reds
     [if tFault ≤ t.frame.point.pc then 1 else 0]
-  simpa only [LiftCfgSimulation.chargePath, List.append_nil, List.nil_append, eraseRuntimeEvents,
+  simpa only [LiftCfgSimulation.chargePath, List.append_nil, List.nil_append, eraseInternalEvents,
     List.filter_nil] using lateHidden.trans earlyHidden.symm
 
 end BeamcProofs.Opt.Extracted.Bsm

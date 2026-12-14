@@ -20,11 +20,11 @@ private theorem terminal_append (left right : Trace) :
   simp [terminalEvents]
 
 private theorem terminal_erase (trace : Trace) :
-    terminalEvents (eraseRuntimeEvents trace) = terminalEvents trace := by
+    terminalEvents (eraseInternalEvents trace) = terminalEvents trace := by
   induction trace with
   | nil => rfl
   | cons event rest ih =>
-    cases event <;> simp [eraseRuntimeEvents, terminalEvents] at ih ⊢ <;> rw [ih]
+    cases event <;> simp [eraseInternalEvents, terminalEvents] at ih ⊢ <;> rw [ih]
 
 private theorem bif_trace_terminal {t : Trace}
     (h : ∀ e ∈ t, ∃ c m f a o, e = Event.evBif c m f a o) : terminalEvents t = [] := by
@@ -472,7 +472,7 @@ theorem match_terminal {S T : Type} {sourceStep : S → TracedStep S} {targetSte
     {source : S} {target : T} {sourceFuel targetFuel : Nat} {sourceTrace targetTrace : Trace} {final : Final}
     (before : (TracedStep.run sourceStep sourceFuel source).1 = sourceTrace)
     (after : TracedStep.run targetStep targetFuel target = (targetTrace, some (.inl final)))
-    (visible : eraseRuntimeEvents sourceTrace = eraseRuntimeEvents targetTrace) :
+    (visible : eraseInternalEvents sourceTrace = eraseInternalEvents targetTrace) :
     TracedStep.run sourceStep sourceFuel source = (sourceTrace, some (.inl final)) := by
   have targetFinal := run_terminal targetMarks targetFuel target
   rw [after] at targetFinal
@@ -503,7 +503,7 @@ theorem forward_refines_of_observable {World : Type} {runtime : Runtime World}
   refine ⟨finite, ?_⟩
   intro fuel trace final returned
   obtain ⟨events, ⟨steps, sourceTrace⟩, agrees⟩ :=
-    finite (eraseRuntimeEvents trace) ⟨trace, ⟨fuel, congrArg Prod.fst returned⟩, rfl⟩
+    finite (eraseInternalEvents trace) ⟨trace, ⟨fuel, congrArg Prod.fst returned⟩, rfl⟩
   exact ⟨steps, events,
     match_terminal (ssa_step_terminal runtime source) (ssa_step_terminal runtime target)
       sourceTrace returned agrees, agrees⟩

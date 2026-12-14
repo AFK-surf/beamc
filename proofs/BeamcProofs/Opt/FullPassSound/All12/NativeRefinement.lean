@@ -116,14 +116,14 @@ private theorem selected_infinite_run
     simp only [advance, events, takes, observed, true_and]
   refine ⟨states, events, ⟨rfl, fun n => (matchesStep n).1⟩, ?_⟩
   have prefixAgreement (n : Nat) :
-      eraseRuntimeEvents (accumulated events n) = eraseRuntimeEvents (accumulated nativeEvents n) := by
+      eraseInternalEvents (accumulated events n) = eraseInternalEvents (accumulated nativeEvents n) := by
     induction n with
     | zero => rfl
     | succ n ih =>
-      have agrees : eraseRuntimeEvents (events n) = eraseRuntimeEvents (nativeEvents n) := by
-        rw [← eraseRuntimeEvents_eraseYields (events n), ← eraseRuntimeEvents_eraseYields (nativeEvents n),
+      have agrees : eraseInternalEvents (events n) = eraseInternalEvents (nativeEvents n) := by
+        rw [← eraseInternalEvents_eraseYields (events n), ← eraseInternalEvents_eraseYields (nativeEvents n),
           (matchesStep n).2]
-      simp only [accumulated, eraseRuntimeEvents_append, ih, agrees]
+      simp only [accumulated, eraseInternalEvents_append, ih, agrees]
   intro visible
   constructor
   · rintro ⟨n, suffix, prefixEq⟩

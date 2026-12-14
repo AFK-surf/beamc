@@ -109,7 +109,7 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 
 `endToEnd_all : Stmt.endToEnd` (`Top/Closure.lean`) says: for every input on which the production
 driver in `--certified` mode returns an object, every run of that object on x86-64 (under the
-runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces.
+runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces. The observation is world interactions and results only: `eraseInternalEvents` drops scheduler yields, GC checks and the call-path markers of dynamic calls (`evApply`, `evFunCall`), so how a call through `apply` or a fun resolves and enters its callee is not compared, its callee's effects are (item 10).
 
 **Headline reading (a)**, the form every report of the theorem uses (`scripts/headline/proved.py`,
 `reading_a` in proved.json, one line in `reading_a.text`, e.g.
@@ -230,7 +230,14 @@ Reservations, each with its row:
    gate there is no `CertifiedRun` on a real object until `ran` / `compiled` / `agrees` are all
    landed, so no `*All` row counts as closed: `endToEnd_all` is a theorem, but its real-object
    witness is not closed until `compiled` lands.
-10. **Observation up to stack traces** (SCOPE-STACKTRACE).
+10. **Observation up to stack traces** (SCOPE-STACKTRACE). **And up to the call-path markers of dynamic
+    calls:** `eraseInternalEvents` erases `evApply` and `evFunCall` as well as scheduler yields and
+    GC checks (V5's APPLY-CALLEE-AGREE v3 §7, 12-14: only world interactions and results are
+    observed). Plainly: **the headline no longer compares which function a dynamic call (through
+    `apply` or a fun) enters, nor with which arguments; it compares only the callee's effects** (its
+    world interactions and its result, event for event). In particular an infinite loop made only of dynamic calls
+    (no BIF, send, receive, exit or return on the way) is a silent divergence, matched like any
+    other loop that emits nothing visible.
 11. **Whole-chain witness on a real object** (`compose_all` / `MachSimAtBoot` / `GuardLC`
     instantiated on objF0, R10), owner G4-try, in two parts: (i) inhabiting `compose_all`'s
     second-hop premises on objF0 without a premise and without `CertifiedRun`

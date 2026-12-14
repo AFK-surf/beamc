@@ -65,7 +65,7 @@ inductive SroaPhisRankedSite {World : Type} (runtime : Runtime World) (source ta
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+          eraseInternalEvents trace = eraseInternalEvents output ∧
           (n = 0 → rank t' s' < rank t s)) →
       SroaPhisRankedSite runtime source target edit related rank s t
 
@@ -92,7 +92,7 @@ theorem sroaPhisSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | edge e =>
@@ -121,7 +121,7 @@ theorem sroaPhisSite_progress {World : Type} {runtime : Runtime World}
         (if (if e.choose then e.sourceYes else e.sourceNo).target ≤ s.frame.point.pc then 1 else 0)).1 ++ [],
       Unbox.edgeState runtime s (if e.choose then e.sourceYes else e.sourceNo) e.sourceBindings,
       Segment.cons hS (.nil _), hlanded, ?_, fun h => by omega⟩
-    rw [List.append_nil, eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
+    rw [List.append_nil, eraseInternalEvents_charge_fst, eraseInternalEvents_charge_fst]
   | projection r =>
     have code : CoreToFullSsa.codeAt source s =
         some (.prim ⟨.tupleGet r.index.val, [CoreToFullSsa.operand r.placement.entry edit.tuple],
@@ -309,7 +309,7 @@ inductive UnboxScalarRankedIntegerSite {World : Type} (runtime : Runtime World)
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+          eraseInternalEvents trace = eraseInternalEvents output ∧
           (n = 0 → rank t' s' < rank t s)) →
       UnboxScalarRankedIntegerSite runtime source target edit related rank s t
 
@@ -341,7 +341,7 @@ theorem unboxScalarIntegerSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | rawConstant placed typed joined hrank =>
@@ -393,7 +393,7 @@ theorem unboxScalarIntegerSite_progress {World : Type} {runtime : Runtime World}
         (if (if e.choose then e.sourceYes else e.sourceNo).target ≤ s.frame.point.pc then 1 else 0)).1 ++ [],
       Unbox.edgeState runtime s (if e.choose then e.sourceYes else e.sourceNo) e.sourceBindings,
       Segment.cons hS (.nil _), e.continuation, ?_, fun h => by omega⟩
-    rw [List.append_nil, eraseRuntimeEvents_charge_fst, eraseRuntimeEvents_charge_fst]
+    rw [List.append_nil, eraseInternalEvents_charge_fst, eraseInternalEvents_charge_fst]
   | retained _ progress =>
     exact progress targetStep
 
@@ -689,7 +689,7 @@ inductive UnrollRankedSite {World : Type} (runtime : Runtime World) (source targ
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+          eraseInternalEvents trace = eraseInternalEvents output ∧
           (n = 0 → rank t' s' < rank t s)) →
       UnrollRankedSite runtime source target group related rank s t
   | pureCopy {op operands dst fail args result} :
@@ -753,7 +753,7 @@ theorem unrollSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output ∧
+      eraseInternalEvents trace = eraseInternalEvents output ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | retained _ progress =>
@@ -766,18 +766,18 @@ theorem unrollSite_progress {World : Type} {runtime : Runtime World}
   | check ch joined hrank =>
     rw [(ch.transition runtime).step_eq, TracedStep.next.injEq] at targetStep
     obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨0, [], s, .nil s, joined, (eraseRuntimeEvents_charge_fst _ _ _).symm, fun _ => hrank⟩
+    exact ⟨0, [], s, .nil s, joined, (eraseInternalEvents_charge_fst _ _ _).symm, fun _ => hrank⟩
   | @backEdge sf outwardBack edge path joined =>
     rw [(edge.transition runtime).step_eq, TracedStep.next.injEq] at targetStep
     obtain ⟨rfl, rfl⟩ := targetStep
     obtain ⟨n, trace, seg, hobs, hzero⟩ := unrollSegment_to_fullSegment path
     refine ⟨n, trace, sf, seg, joined, ?_, fun h0 => ?_⟩
-    · rw [hobs, eraseRuntimeEvents_charge_fst]
+    · rw [hobs, eraseInternalEvents_charge_fst]
     · exact (sourceCosts_ne_nil c.cost.val outwardBack (hzero h0).1).elim
   | remainder edge joined hrank =>
     rw [edge.step_eq, TracedStep.next.injEq] at targetStep
     obtain ⟨rfl, rfl⟩ := targetStep
-    exact ⟨0, [], s, .nil s, joined, (eraseRuntimeEvents_charge_fst _ _ _).symm, fun _ => hrank⟩
+    exact ⟨0, [], s, .nil s, joined, (eraseInternalEvents_charge_fst _ _ _).symm, fun _ => hrank⟩
   | @rollback _ _ _ _ _ _ _ destination _ _ _ _ _ placed read failed joined hrank =>
     have hT := UnrollSimulation.deopt_jump runtime target t placed read failed
     rw [hT] at targetStep
@@ -787,7 +787,7 @@ theorem unrollSite_progress {World : Type} {runtime : Runtime World}
       rw [TracedStep.next.injEq] at targetStep
       obtain ⟨rfl, rfl⟩ := targetStep
       simp only [backward, ↓reduceIte] at joined hrank
-      exact ⟨0, [], s, .nil s, joined, (eraseRuntimeEvents_charge_fst _ _ _).symm, fun _ => hrank⟩
+      exact ⟨0, [], s, .nil s, joined, (eraseInternalEvents_charge_fst _ _ _).symm, fun _ => hrank⟩
     · rename_i outward
       rw [TracedStep.next.injEq] at targetStep
       obtain ⟨rfl, rfl⟩ := targetStep

@@ -15,7 +15,7 @@ This file is the generic part, over any semantics:
 
 * `Event.strip` / `Final.strip` / `TracedStep.strip`, and `stripStep step`, the step function that
   emits the same steps with every exit's stack trace dropped. `Event.strip` touches only `evExit`,
-  so it commutes with `eraseRuntimeEvents` (`eraseRuntimeEvents_map_strip`).
+  so it commutes with `eraseInternalEvents` (`eraseInternalEvents_map_strip`).
 * `stripEdge` / `stripEnds`: a relation's steps and ends with their events (and final) stripped.
   They keep the real step as a witness (`∃ o', edge t o' t' ∧ o = o'.map Event.strip`), so a next
   hop stated on the exact relation still applies to it.
@@ -30,7 +30,7 @@ import BeamcProofs.Refine.Resumable
 namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents eraseInternalEvents_append)
 
 /-! ## Dropping stack traces -/
 
@@ -75,22 +75,22 @@ theorem _root_.BeamcProofs.Spec.Final.strip_exited_ne_of_reason {e e' : Exceptio
   exact Exception.strip_ne_of_reason h (Final.exited.inj same)
 
 /-- Dropping stack traces commutes with erasing runtime events: `strip` touches only `evExit`. -/
-theorem eraseRuntimeEvents_map_strip (trace : Trace) :
-    eraseRuntimeEvents (trace.map Event.strip) = (eraseRuntimeEvents trace).map Event.strip := by
+theorem eraseInternalEvents_map_strip (trace : Trace) :
+    eraseInternalEvents (trace.map Event.strip) = (eraseInternalEvents trace).map Event.strip := by
   induction trace with
   | nil => rfl
   | cons event rest ih =>
-    cases event <;> simp [eraseRuntimeEvents, Event.strip] at ih ⊢ <;> exact ih
+    cases event <;> simp [eraseInternalEvents, Event.strip] at ih ⊢ <;> exact ih
 
 /-- Equal erased traces stay equal once stripped. -/
-theorem erase_strip_congr {a b : Trace} (h : eraseRuntimeEvents a = eraseRuntimeEvents b) :
-    eraseRuntimeEvents (a.map Event.strip) = eraseRuntimeEvents (b.map Event.strip) := by
-  rw [eraseRuntimeEvents_map_strip, eraseRuntimeEvents_map_strip, h]
+theorem erase_strip_congr {a b : Trace} (h : eraseInternalEvents a = eraseInternalEvents b) :
+    eraseInternalEvents (a.map Event.strip) = eraseInternalEvents (b.map Event.strip) := by
+  rw [eraseInternalEvents_map_strip, eraseInternalEvents_map_strip, h]
 
 /-- An erased prefix stays a prefix once stripped. -/
-theorem erase_strip_prefix {a b : Trace} (h : eraseRuntimeEvents a <+: eraseRuntimeEvents b) :
-    eraseRuntimeEvents (a.map Event.strip) <+: eraseRuntimeEvents (b.map Event.strip) := by
-  rw [eraseRuntimeEvents_map_strip, eraseRuntimeEvents_map_strip]
+theorem erase_strip_prefix {a b : Trace} (h : eraseInternalEvents a <+: eraseInternalEvents b) :
+    eraseInternalEvents (a.map Event.strip) <+: eraseInternalEvents (b.map Event.strip) := by
+  rw [eraseInternalEvents_map_strip, eraseInternalEvents_map_strip]
   exact h.map _
 
 /-! ## Step functions -/

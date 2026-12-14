@@ -72,7 +72,7 @@ then builds the original tuple from the worker's returned fields. -/
 theorem wrapper_heap_check (runtime : Runtime World) (state : State World) (words : Nat) :
     execPrim runtime state ⟨.gcSafepoint words, [], [], none⟩ =
       .next [.evGcSafepoint words] state.advance ∧
-    eraseRuntimeEvents [.evGcSafepoint words] = [] :=
+    eraseInternalEvents [.evGcSafepoint words] = [] :=
   ⟨rfl, rfl⟩
 
 /-- Keep the original boxed function entry and rebuild its tuple after
@@ -126,7 +126,7 @@ private def runExport (runtime : Runtime World) (program : Program) (function fu
   | none => []
   | some entry =>
     let initial := State.initial entry { process with reds := 1 } []
-    eraseRuntimeEvents (TracedStep.run (step runtime program) fuel initial).1
+    eraseInternalEvents (TracedStep.run (step runtime program) fuel initial).1
 
 /-- GVN merges the constants in the returned tuple. SROA returns both fields
 through a worker and reconstructs the tuple at the boxed entry after a heap check. -/

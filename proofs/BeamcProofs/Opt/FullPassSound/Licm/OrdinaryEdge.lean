@@ -17,7 +17,7 @@ theorem actual_next_of_sample {core : ssa.SsaProgram}
     (sample : FullSsa.step runtime target (withBudget new old.process.reds) = .next trace sampleAfter) :
     ∃ actualTrace actual,
       FullSsa.step runtime target new = .next actualTrace actual ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents actualTrace ∧
+      eraseInternalEvents trace = eraseInternalEvents actualTrace ∧
       withBudget actual 0 = withBudget sampleAfter 0 := by
   have normalized := observed_step_budget lowered runtime new old.process.reds
   unfold observedStep at normalized
@@ -33,7 +33,7 @@ theorem RoundStep.ordinary_next {insertion : LinkedInsertion linked}
     {old new oldAfter sampleAfter : State World} {sourceTrace targetTrace : Trace}
     (sourceStep : FullSsa.step runtime source old = .next sourceTrace oldAfter)
     (sample : FullSsa.step runtime target (withBudget new old.process.reds) = .next targetTrace sampleAfter)
-    (visible : eraseRuntimeEvents sourceTrace = eraseRuntimeEvents targetTrace)
+    (visible : eraseInternalEvents sourceTrace = eraseInternalEvents targetTrace)
     (pair : PairedRound insertion runtime oldAfter (withBudget sampleAfter oldAfter.process.reds)) :
     RoundStep insertion runtime old new := by
   obtain ⟨actualTrace, actual, step, sameTrace, sameControl⟩ := actual_next_of_sample linked.lowerTarget sample
@@ -120,7 +120,7 @@ theorem RoundActivation.take_ordinary_edge {insertion : LinkedInsertion linked}
     have targetWrite := RegisterEffect.writeMany writtenTarget
     rw [← srcRegs] at sourceWrite
     rw [← tgtRegs] at targetWrite
-    apply RoundStep.ordinary_next oldStep sampled (by simp [eraseRuntimeEvents_append, quiet, quietTarget])
+    apply RoundStep.ordinary_next oldStep sampled (by simp [eraseInternalEvents_append, quiet, quietTarget])
     apply active.advance_local conditions.checked conditions.instructionsFit same facts callers empty takes newStack
       sourceWrite targetWrite afterAgreement
     simpa only [destPc] using coordinates

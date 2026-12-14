@@ -30,10 +30,10 @@ theorem observed_step_budget {core : ssa.SsaProgram} {externals : Exports}
     | control term => exact execTerm_budget runtime program state budget term supported
 
 private theorem erase_twice (trace : Trace) :
-    eraseRuntimeEvents (eraseRuntimeEvents trace) = eraseRuntimeEvents trace := by
+    eraseInternalEvents (eraseInternalEvents trace) = eraseInternalEvents trace := by
   induction trace with
   | nil => rfl
-  | cons event rest ih => cases event <;> simp_all [eraseRuntimeEvents]
+  | cons event rest ih => cases event <;> simp_all [eraseInternalEvents]
 
 /-- An actual reference transition has the same visible result as the
 normalized machine and reaches the normalization of its real successor. -/
@@ -47,28 +47,28 @@ def observe_actual {core : ssa.SsaProgram} {external : Exports} {program : Progr
     intro actual abstract related trace following step
     subst abstract
     have projected : observedStep runtime program (withBudget actual 0) =
-        .next (eraseRuntimeEvents trace) (withBudget following 0) := by
+        .next (eraseInternalEvents trace) (withBudget following 0) := by
       rw [observed_step_budget lowered]
       simp only [observedStep, step, observedResult]
-    refine ⟨1, eraseRuntimeEvents trace, withBudget following 0, ?_,
+    refine ⟨1, eraseInternalEvents trace, withBudget following 0, ?_,
       rfl, erase_twice _, by simp⟩
     simpa only [List.append_nil] using Segment.cons projected (Segment.nil _)
   finished := by
     intro actual abstract related trace result step
     subst abstract
     have projected : observedStep runtime program (withBudget actual 0) =
-        .done (eraseRuntimeEvents trace) result := by
+        .done (eraseInternalEvents trace) result := by
       rw [observed_step_budget lowered]
       simp only [observedStep, step, observedResult]
-    exact ⟨0, [], eraseRuntimeEvents trace, _, .nil _, projected, by simp only [List.nil_append, erase_twice]⟩
+    exact ⟨0, [], eraseInternalEvents trace, _, .nil _, projected, by simp only [List.nil_append, erase_twice]⟩
   suspended := by
     intro actual abstract related trace following step
     subst abstract
     have projected : observedStep runtime program (withBudget actual 0) =
-        .blocked (eraseRuntimeEvents trace) (withBudget following 0) := by
+        .blocked (eraseInternalEvents trace) (withBudget following 0) := by
       rw [observed_step_budget lowered]
       simp only [observedStep, step, observedResult]
-    exact ⟨0, [], eraseRuntimeEvents trace, _, _, .nil _, projected, rfl,
+    exact ⟨0, [], eraseInternalEvents trace, _, _, .nil _, projected, rfl,
       by simp only [List.nil_append, erase_twice]⟩
 
 /-- Conversely, each normalized transition is realized by the full reference
@@ -147,16 +147,16 @@ theorem observe_segment {core : ssa.SsaProgram} {external : Exports}
     {program : Program} {runtime : Runtime World} {before after : State World} {n : Nat} {trace : Trace}
     (lowered : Extracted.CoreToFullSsa.program core external = some program)
     (runs : Segment (FullSsa.step runtime program) before n trace after) :
-    Segment (observedStep runtime program) (withBudget before 0) n (eraseRuntimeEvents trace)
+    Segment (observedStep runtime program) (withBudget before 0) n (eraseInternalEvents trace)
       (withBudget after 0) := by
   induction runs with
   | nil => exact .nil _
   | @cons before trace next n tail after ran rest ih =>
     have projected : observedStep runtime program (withBudget before 0) =
-        .next (eraseRuntimeEvents trace) (withBudget next 0) := by
+        .next (eraseInternalEvents trace) (withBudget next 0) := by
       rw [observed_step_budget lowered]
       simp only [observedStep, ran, observedResult]
-    rw [eraseRuntimeEvents_append]
+    rw [eraseInternalEvents_append]
     exact .cons projected ih
 
 end BeamcProofs.Opt.FullPassSound.Licm

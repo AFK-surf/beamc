@@ -102,7 +102,7 @@ theorem mergeBlocksSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       StateAgreement layout s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (n = 0 → (0 : Nat) < 0) := by
   induction site with
   | unchanged h =>
@@ -116,7 +116,7 @@ theorem mergeBlocksSite_progress {World : Type} {runtime : Runtime World}
     obtain ⟨n, trace, s', seg, hrel, herase, _⟩ := ih relatedAtEdge targetStep
     refine ⟨n + 1, (edge.transfer runtime).1 ++ trace, s',
       Segment.cons executed seg, hrel, ?_, fun h0 => by omega⟩
-    rw [eraseRuntimeEvents_append]
+    rw [eraseInternalEvents_append]
     dsimp only [MergeBlocks.RemovedEdge.transfer]
     rw [hidden, List.nil_append, herase]
 
@@ -267,7 +267,7 @@ inductive RematConstsRankedSite {World : Type} (runtime : Runtime World)
         ∃ n trace s',
           Segment (FullSsa.step runtime source) s n trace s' ∧
           related s' t' ∧
-          eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+          eraseInternalEvents trace = eraseInternalEvents obs ∧
           (n = 0 → rank t' s' < rank t s)) →
       RematConstsRankedSite runtime source target related rank s t
   | rematerialized (site : RematConsts.CopySite target s t related) :
@@ -293,7 +293,7 @@ theorem rematConstsRankedSite_progress {World : Type} {runtime : Runtime World}
     ∃ n trace s',
       Segment (FullSsa.step runtime source) s n trace s' ∧
       related s' t' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents obs ∧
+      eraseInternalEvents trace = eraseInternalEvents obs ∧
       (n = 0 → rank t' s' < rank t s) := by
   cases site with
   | retained _ progress => exact progress targetStep

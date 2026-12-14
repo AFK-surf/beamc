@@ -12,7 +12,7 @@ import BeamcProofs.Refine.Resumable
 namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 
 variable {T M : Type} {edge : T → Trace → T → Prop} {ends : T → Trace → Final → Prop}
   {midEdge : M → Trace → M → Prop} {midEnds : M → Trace → Final → Prop} {guard : M → Prop}

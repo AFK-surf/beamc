@@ -186,7 +186,7 @@ theorem tco_ext_step {World : Type} (runtime : Runtime World)
                   unfold FullSsa.step; rw [hstepAtT]; simp [exec, execPrim, hread, hev, hfbT]
                 rw [jump_eq_charge, TracedStep.prepend] at hS hT
                 exact TcoStepResult.of_lockstep_next hS hT
-                  (by rw [eraseRuntimeEvents_append, eraseRuntimeEvents_append,
+                  (by rw [eraseInternalEvents_append, eraseInternalEvents_append,
                         charge_erase_eq, charge_erase_eq])
                   ⟨.ext (by simpa [State.atPc] using hmod) hokFb hpcFb hregs hhS hhT hcS hcT,
                     hstack, by rfl⟩

@@ -29,7 +29,7 @@ namespace BeamcProofs.Sim.F0
 
 open beamc_core BeamcProofs.Spec FullMachine FullSsa BeamcProofs.Top
 open BeamcCore.Opt
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot)
 open MachEv MachRel
 
@@ -157,7 +157,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
     {t : FullMachine.State W} {trc : Trace}
     (step : FullSsa.step runtime code t =
       .next trc (State.initial ⟨fc.modAtom, fc.base⟩ process args))
-    (htr : eraseRuntimeEvents trc = [])
+    (htr : eraseInternalEvents trc = [])
     (safe0 : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code) t [] u0 ∨
