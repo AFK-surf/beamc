@@ -106,7 +106,7 @@ theorem make_fun3_parts {state after : FnLift} {input : LiftInput} {args : Slice
   | Err e =>
     close_err run
   | Ok callee =>
-    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨envArg, henv, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨elems, helems, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨rr, readState⟩, hread, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -114,7 +114,7 @@ theorem make_fun3_parts {state after : FnLift} {input : LiftInput} {args : Slice
     | Err e =>
       close_err run
     | Ok vs =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨n32, hn32, run⟩ := (bind_eq_ok _ _ _).mp run
       split at run
       · obtain ⟨_, -, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -190,26 +190,26 @@ theorem apply_parts {state after : FnLift} {input : LiftInput} {args : Slice bea
   | Err e =>
     close_err run
   | Ok vals =>
-    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨rm, hm, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rm with
     | Err e =>
       close_err run
     | Ok modV =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨n1, hn1, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨rf, hf, run⟩ := (bind_eq_ok _ _ _).mp run
       cases rf with
       | Err e =>
         close_err run
       | Ok funV =>
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+        try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
         obtain ⟨⟨re, exceptional⟩, he, run⟩ := (bind_eq_ok _ _ _).mp run
         cases re with
         | Err e =>
           close_err run
         | Ok handler =>
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+          try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
           obtain ⟨⟨d, allocated⟩, hnew, run⟩ := (bind_eq_ok _ _ _).mp run
           obtain ⟨emitted, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
           obtain ⟨clobbered, hclob, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -245,20 +245,20 @@ theorem apply_last_parts {state after : FnLift} {input : LiftInput} {args : Slic
   | Err e =>
     close_err run
   | Ok vals =>
-    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨rm, hm, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rm with
     | Err e =>
       close_err run
     | Ok modV =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨n1, hn1, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨rf, hf, run⟩ := (bind_eq_ok _ _ _).mp run
       cases rf with
       | Err e =>
         close_err run
       | Ok funV =>
-        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+        try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
         obtain ⟨term, hterm, run⟩ := (bind_eq_ok _ _ _).mp run
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
         exact ⟨arityArg, i, n, n1, vals, modV, funV, harg, hi, hn', hx, hm, hn1, hf, hterm⟩
@@ -308,8 +308,8 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
     by_contra c
     push_neg at c
     obtain ⟨c1, c2⟩ := c
-    have : (match op with | 75#uscalar => ok () | 178#uscalar => ok () | _ => fail panic :
-        Result Unit) = fail panic := by split <;> simp_all
+    have : (match op with | 75#uscalar => ok () | 178#uscalar => ok () | _ => fail Error.panic :
+        Result Unit) = fail Error.panic := by split <;> simp_all
     rw [this] at run
     cases run
   -- the tail of either branch, once the closure and `ready` are fixed
@@ -357,7 +357,7 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
       close_err h
     | Ok vals =>
       refine ⟨vals, hx, ?_⟩
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+      try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
       obtain ⟨tail, htail, h⟩ := (bind_eq_ok _ _ _).mp h
       refine ⟨tail, htail, ?_⟩
       split at h
@@ -365,14 +365,14 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
         simp only [lift, alloc.vec.Vec.deref_mut, bind_ok] at h
         obtain ⟨⟨blocks, cur⟩, hfin, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨hs, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact .inl ⟨hpos, (Result.Ok.inj hs).symm, blocks, cur, hfin, rfl⟩
+        exact .inl ⟨hpos, (core.result.Result.Ok.inj hs).symm, blocks, cur, hfin, rfl⟩
       · rename_i hpos
         obtain ⟨⟨re, exceptional⟩, he, h⟩ := (bind_eq_ok _ _ _).mp h
         cases re with
         | Err e =>
           close_err h
         | Ok handler =>
-          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+          try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
           obtain ⟨⟨d, allocated⟩, hnew, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨row, hrow, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨emitted, hemit, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -380,35 +380,37 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
           obtain ⟨⟨_, put⟩, stored, h⟩ := (bind_eq_ok _ _ _).mp h
           obtain ⟨width, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ stored
           obtain ⟨hs, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact .inr ⟨hpos, (Result.Ok.inj hs).symm, handler, exceptional, allocated, emitted,
+          exact .inr ⟨hpos, (core.result.Result.Ok.inj hs).symm, handler, exceptional, allocated, emitted,
             clobbered, d, row, he, hnew, hrow, hemit, hclob, width, rfl⟩
   rcases hop with rfl | rfl
   · simp only [bind_ok, beam.opcodes.OP_CALL_FUN, ite_true] at run
     obtain ⟨arityArg, harg, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨i, hi, run⟩ := (bind_eq_ok _ _ _).mp run
-    simp only [lift, bind_ok] at run
+    obtain ⟨n, hn, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hn' : UScalar.cast .U32 i = n := by simpa [lift] using hn
     obtain ⟨rc, hc, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rc with
     | Err e =>
       close_err run
     | Ok closure =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨vals, hx, call⟩ := finish state closure _ run
-      exact ⟨arityArg, i, _, closure, state, vals, .inl ⟨rfl, harg, hc, rfl⟩, hi, rfl, hx, call⟩
+      exact ⟨arityArg, i, n, closure, state, vals, .inl ⟨rfl, harg, hc, rfl⟩, hi, hn', hx, call⟩
   · simp only [bind_ok, beam.opcodes.OP_CALL_FUN,
       ite_eq_right (by decide : (178#u16) ≠ 75#u16), if_neg (by decide : (178#u16) ≠ 75#u16)] at run
     obtain ⟨arityArg, harg, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨i, hi, run⟩ := (bind_eq_ok _ _ _).mp run
-    simp only [lift, bind_ok] at run
+    obtain ⟨n, hn, run⟩ := (bind_eq_ok _ _ _).mp run
+    have hn' : UScalar.cast .U32 i = n := by simpa [lift] using hn
     obtain ⟨closureArg, hca, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨rc, ready⟩, hc, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rc with
     | Err e =>
       close_err run
     | Ok closure =>
-      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      try simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨vals, hx, call⟩ := finish ready closure _ run
-      exact ⟨arityArg, i, _, closure, ready, vals, .inr ⟨rfl, harg, closureArg, hca, hc⟩, hi, rfl,
+      exact ⟨arityArg, i, n, closure, ready, vals, .inr ⟨rfl, harg, closureArg, hca, hc⟩, hi, hn',
         hx, call⟩
 
 end BeamcProofs.Top.LiftB0Funs
