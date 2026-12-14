@@ -126,11 +126,13 @@ closure (today 88 modules / 8,285 functions; the denominator follows the closure
 for the train), three parts, reported by SF for every train:
 - **(b1) Binary.** Does the whole-program certified build produce a binary (`yes` / `no`)? If
   yes: does it run to completion, and is its stdout byte-equal to `erl`'s (`yes` / `no`)?
-- **(b2) Per-function acceptance** `N / denominator`: a function counts as accepted when every
-  per-function stage accepts it: the lift fragment, `check_narrow`, the cut / linear checks, cert,
-  and each relocation symbol of its own code lies inside the modelled runtime rows. Whole-program
-  refusals (a reason that refuses the program as a whole, not one function) are listed separately
-  as "whole-program refusal reasons" and do not zero the other functions' count.
+- **(b2) Per-function acceptance** `N / denominator` (`beamc-bench` `b2-census`, #1601): the
+  functions (no `module_info`) the certified build refuses neither for themselves (lift fragment,
+  the function part of `check_narrow`, certified `lower_rt`, the linear / cert check, own
+  relocation symbols outside the modelled runtime rows) nor for their module (`check_fragment`,
+  on_load, literal table, `erlang` module / override export, tables). Reported beside it:
+  `fn_only`, the functions with no refusal of their own. Module-level and whole-program refusal
+  reasons are listed apart; they never zero the other modules' functions.
 - **(b3) First stop.** Running the binary of (b1): how many distinct functions ran before the
   first stop, and the MFA it stopped at (a gate fail-stop, `R-RT-BIF-GATE`, or a fault). While
   (b1) is `no`, it is simulated on the production build of the same closure with the certified
@@ -162,9 +164,11 @@ Reservations, each with its row:
 4. **`FixedModel` only for `--certified`.** The driver model is the certified orchestration
    (`META-DRIVER`); other driver modes are not covered.
 5. **Boot scope.** Processes start at an export with at most 255 immediate arguments and an empty
-   mailbox (SCOPE BOOT-ARGS, `ExportBoot.entered_args`); OTP's standard start through
-   `init:boot/1` is refused by `--certified` today (the driver refuses the deferred on_load
-   mode), so "hello started the OTP way" is not covered. `ExportBoot.entered` (META-LOAD) is the
+   mailbox (SCOPE BOOT-ARGS, `ExportBoot.entered_args`); `--certified` accepts OTP's
+   standard start (#1547); the runtime enters the compiled `erl_init:start/2` with `init` and the
+   argv, a list of binaries (#1555), which `BootArgs` does not cover yet (FULLREPR-NESTED-BIN is on
+   main; the `BootArgs` widening is #1562, and argv waits for it), so "hello started the OTP way" is
+   not covered today. `ExportBoot.entered` (META-LOAD) is the
    state at every entry beamrt makes into compiled code through `call_xentry` (callers
    `apply_entry`, `boot_entry`, `stdio::user_entry`); a dynamic call inside compiled code does not
    go through it. A run ends when compiled code returns to the runtime, which is not a process
@@ -224,11 +228,22 @@ Reservations, each with its row:
     second-hop premises on objF0 without a premise and without `CertifiedRun`
     (`compose_inhabited_f0`, #1554, in review); (ii) `GuardLC` over every related state of the
     hop, in progress (due 12-14 15:30 UTC). This item is removed when both are on main.
-12. **Acceptance today** (measured, not part of the theorem): hello started the OTP way, its boot
-    closure of 82 modules / 8,004 functions, whole-program certified build: **1 function / 1
-    module accepted** (P2 census v2, main `4ba838fb`); per-module reading 5 / 1,321 modules, programs
-    2 / 4 (gate `beamc/headline` at `ad683eb0`; per-module counts a single-module world, see the
-    lead's 12-14 ruling: the unit of widening is the whole closed program).
+12. **Acceptance today** (measured, not part of the theorem; reading (b) on hello's OTP boot
+    closure, 88 modules / 8,285 functions: the 82 of hello plus `erl_init`, `zlib`, `erl_tracer`,
+    `prim_buffer`, `prim_socket`, `prim_net`):
+    - **(b1)** no: the whole-program certified build refuses (`ssa_lift`: an instruction outside
+      the allowlist, or a fallthrough into a label);
+    - **(b2)** **1 / 8,285** (`hello:main/0`), `fn_only` 51; module-level refusals in 85 of 88
+      modules (literal table 85, on_load, tables, `erlang` module 1) (`b2-census`, #1601, at main
+      `ee7ed785`);
+    - **(b3)** simulated (production build of the same closure, the gate's admitted list as on
+      main, SF, at #1555 head `0e0dcec4`): stops after 2 functions (`erl_init:start/2`,
+      `zlib:on_load/0`), at `zlib:on_load/0`'s call of `erlang:load_nif/2` (not on the admitted
+      list).
+
+    The per-module reading (5 / 1,321 modules, programs 2 / 4, gate `beamc/headline` at
+    `ad683eb0`) counts a single-module world and is kept as an appendix only (lead's 12-14
+    ruling: the unit of widening is the whole closed program).
 
 ## Certified build constraints
 
