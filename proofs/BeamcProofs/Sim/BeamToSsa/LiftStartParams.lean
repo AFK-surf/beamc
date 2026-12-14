@@ -518,16 +518,15 @@ theorem schedule_numbers {before scheduled : FnLift} {nb : Usize} {total : U32} 
   · obtain rfl := Result.ok_injective stepped
     exact fit
 
-open LiftMixed (NumbersFitIn) in
 /-- Before the block schedule every block number is unset. -/
-theorem entry_numbers {state initialized params before : FnLift} {entry : U32} {args : alloc.vec.Vec ssa.ValId}
+theorem entry_unset {state initialized params before : FnLift} {entry : U32} {args : alloc.vec.Vec ssa.ValId}
     {nb : Usize}
     (allocated : LiftLiteral.allocateEntryBlock state = ok (entry, initialized))
     (arguments : FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
       (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args))
     (installed : LiftLiteral.installEntryParams params entry args nb = ok before)
     (empty : state.ssa_of.val = []) :
-    NumbersFitIn before.blocks.val before.ssa_of.val := by
+    ∀ id ∈ before.ssa_of.val, id = BeamcCore.Lift.ssa.program.NONE := by
   have first : initialized.ssa_of = state.ssa_of := by
     unfold LiftLiteral.allocateEntryBlock at allocated
     obtain ⟨_, _, allocated⟩ := (bind_eq_ok _ _ _).mp allocated
@@ -580,6 +579,19 @@ theorem entry_numbers {state initialized params before : FnLift} {entry : U32} {
       simp only [alloc.vec.Vec.from_val, start, List.resize, List.take_nil, List.nil_append, List.length_nil,
         Nat.sub_zero, ge_iff_le, Nat.zero_le, ite_true, List.mem_replicate] at member
       exact member.2.trans same
+  exact unset
+
+open LiftMixed (NumbersFitIn) in
+/-- Before the block schedule every block number is unset. -/
+theorem entry_numbers {state initialized params before : FnLift} {entry : U32} {args : alloc.vec.Vec ssa.ValId}
+    {nb : Usize}
+    (allocated : LiftLiteral.allocateEntryBlock state = ok (entry, initialized))
+    (arguments : FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+      (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args))
+    (installed : LiftLiteral.installEntryParams params entry args nb = ok before)
+    (empty : state.ssa_of.val = []) :
+    NumbersFitIn before.blocks.val before.ssa_of.val := by
+  have unset := entry_unset allocated arguments installed empty
   intro _
   refine ⟨fun id member present => (present (unset id member)).elim, fun i inside j _ _ present => ?_⟩
   exact (present (by rw [List.getElem?_eq_getElem inside, unset _ (List.getElem_mem inside)])).elim
@@ -645,6 +657,115 @@ theorem entry_jump {input : LiftInput} {entry : U32} {args : alloc.vec.Vec ssa.V
   obtain rfl := Result.ok_injective finished
   have grown := LiftEmissionGrowth.Finish.terminate_block _ _ _ _ ended
   exact entered.grow grown.1 (le_refl _)
+
+/-- Allocating the live-in parameters keeps the handler-analysis entry stacks. -/
+theorem live_entries {state after : FnLift} {total : U32} {b : Usize}
+    {pr pr' : alloc.vec.Vec U32} {ps ps' : alloc.vec.Vec ssa.ValId} {r : U32}
+    (run : FnLift.lift_all_loop1_loop0 state total b pr ps r = ok (after, pr', ps')) :
+    after.entry_state = state.entry_state := by
+  unfold FnLift.lift_all_loop1_loop0 at run
+  refine post_loop
+    (body := fun cursor => FnLift.lift_all_loop1_loop0.body total b cursor.1 cursor.2.1 cursor.2.2.1 cursor.2.2.2)
+    (invariant := fun (cursor : FnLift × alloc.vec.Vec U32 × alloc.vec.Vec ssa.ValId × U32) =>
+      cursor.1.entry_state = state.entry_state)
+    (property := fun out => out.1.entry_state = state.entry_state)
+    rfl ?_ _ run
+  rintro ⟨current, regs, names, register⟩ entries step stepped
+  dsimp only at stepped entries
+  unfold FnLift.lift_all_loop1_loop0.body at stepped
+  split at stepped
+  · obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨bit, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨next, nextRegs, nextNames⟩, chosen, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain rfl := Result.ok_injective stepped
+    split at chosen
+    · obtain ⟨_, _, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨_, _, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨_, _, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨⟨id, allocated⟩, fresh, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨_, _, chosen⟩ := (bind_eq_ok _ _ _).mp chosen
+      obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective chosen) |>.imp_right Prod.mk.inj
+      obtain ⟨shape, _, _⟩ := new_val_shape fresh
+      show allocated.entry_state = _
+      rw [shape]; exact entries
+    · obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective chosen) |>.imp_right Prod.mk.inj
+      exact entries
+  · obtain rfl := Result.ok_injective stepped
+    exact entries
+
+/-- Every numbered block has a recorded entry stack (`numbers[b] ≠ NONE → entries[b] = some (some _)`). -/
+def EnteredIn (numbers : List U32) (entries : List (Option (alloc.vec.Vec (U32 × U32 × Bool)))) : Prop :=
+  ∀ (b : Nat) (x : U32), numbers[b]? = some x → x ≠ BeamcCore.Lift.ssa.program.NONE →
+    ∃ st, entries[b]? = some (some st)
+
+/-- **The block schedule numbers only entered blocks.** `lift_all` gives block `b` a row (and a number)
+only when the handler analysis recorded an entry stack for it (`entry_state[b].is_some`); the others
+keep `NONE` and are skipped by the emission loop (`FunctionEmissionSteps.skip`). -/
+theorem schedule_entered {before scheduled : FnLift} {nb : Usize} {total : U32} {b : Usize}
+    (held : EnteredIn before.ssa_of.val before.entry_state.val)
+    (run : LiftLiteral.entrySchedule before nb total b = ok (LiftLiteral.entryScheduleFields scheduled)) :
+    EnteredIn scheduled.ssa_of.val scheduled.entry_state.val := by
+  change loop (LiftLiteral.entryScheduleBody nb total) (LiftLiteral.entryScheduleCursor before b) = _ at run
+  refine post_loop (body := LiftLiteral.entryScheduleBody nb total)
+    (invariant := fun c => EnteredIn c.2.2.2.2.2.2.2.2.2.2.2.2.1.val c.2.2.2.2.2.2.2.2.1.val)
+    (property := fun c => EnteredIn c.2.2.2.2.2.2.2.2.2.2.2.2.1.val c.2.2.2.2.2.2.2.2.1.val)
+    (start := LiftLiteral.entryScheduleCursor before b) (by exact held) ?_ _ run
+  rintro ⟨v, i, fi, l, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, o, v12, index⟩ entered step stepped
+  change EnteredIn v9.val v5.val at entered
+  dsimp only [LiftLiteral.entryScheduleBody] at stepped
+  unfold FnLift.lift_all_loop1.body at stepped
+  split at stepped
+  · obtain ⟨slot, slotAt, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    by_cases reachable : core.option.Option.is_some slot = true
+    · simp only [ite_eq_left reachable, lift, bind_ok] at stepped
+      obtain ⟨⟨id, made⟩, newBlock, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨_, numbered⟩, opening, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨live, regs, params⟩, allocated, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨⟨row, put⟩, opened, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      obtain ⟨liveNumbers, _⟩ := live_numbers allocated
+      have liveEntries := live_entries allocated
+      obtain ⟨_, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ opening
+      unfold FnLift.new_block at newBlock
+      simp only [lift, bind_ok] at newBlock
+      obtain ⟨blocks, pushed, newBlock⟩ := (bind_eq_ok _ _ _).mp newBlock
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective newBlock)
+      clear stepped
+      simp only at liveNumbers liveEntries
+      change EnteredIn live.ssa_of.val live.entry_state.val
+      rw [liveNumbers, liveEntries, alloc.vec.Vec.set_val_eq]
+      obtain ⟨slotIn, slotEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ slotAt
+      intro b' x found present
+      rw [List.getElem?_set] at found
+      split at found
+      · rename_i same
+        have bEq : b' = index.val := by omega
+        subst bEq
+        have entryAt : v5.val[index.val]? = some slot := by rw [slotEq]; exact List.getElem?_eq_getElem slotIn
+        cases slot with
+        | none => simp [core.option.Option.is_some] at reachable
+        | some st => exact ⟨st, entryAt⟩
+      · exact entered b' x found present
+    · simp only [ite_eq_right reachable] at stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      exact entered
+  · obtain rfl := Result.ok_injective stepped
+    exact entered
+
+/-- The entry jump keeps the handler-analysis entry stacks. -/
+theorem entry_jump_entries {input : LiftInput} {entry : U32} {args : alloc.vec.Vec ssa.ValId}
+    {scheduled start : FnLift} (jump : LiftLiteral.EntryJump input entry args scheduled start) :
+    start.entry_state = scheduled.entry_state := by
+  obtain ⟨blocks, regs, cur, _, _, _, _, _, _, finished⟩ := jump
+  simp only [FnLift.terminate, lift, bind_ok] at finished
+  obtain ⟨⟨rows, current⟩, _, finished⟩ := (bind_eq_ok _ _ _).mp finished
+  obtain rfl := Result.ok_injective finished
+  rfl
 
 /-- The synthetic entry block, its formal parameters and their installation
 keep the block parameter registers. -/

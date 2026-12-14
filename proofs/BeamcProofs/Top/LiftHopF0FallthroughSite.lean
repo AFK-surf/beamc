@@ -11,7 +11,7 @@ the target runs the block's terminator `Jump next edge_args` (`FramePlacement.st
 `stop_fetch`), then the compacted destination row's header (at most one `RedsCheck`), and both
 stand at the first instruction of the next block, a frame placement
 (`LiftEdgeLandings.fallthrough_label_production`). The edge arguments reading in the target frame is
-the named sub-input `FALLTHROUGH-ARGS-READ` (owner G4-bsmatch, `RegistersAgree`). -/
+the named sub-input `EDGE-ARGS-READ` (owner G4-bsmatch, `RegistersAgree`). -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftMixed
 
@@ -312,6 +312,269 @@ theorem jump_successor {blocks : alloc.vec.Vec ssa.SsaBlock} {i : Nat} {b : ssa.
   obtain ⟨ts, tsRun, tsVal⟩ := jump_succs (id := id) (args := args)
   rw [← term] at tsRun
   exact term_successor at_ tsRun (by rw [tsVal]; simpa using cap) (k := 0) (by rw [tsVal]; rfl)
+
+/-! ### Terminator edges -/
+
+
+/-- The edges a terminator names, with their arguments, in `term_succs` order. -/
+def termEdges : ssa.SsaTerm → List (ssa.BlockId × alloc.vec.Vec ssa.ValId)
+  | .Jump id args => [(id, args)]
+  | .Branch _ yes yesArgs no noArgs => [(yes, yesArgs), (no, noArgs)]
+  | .Switch _ _ cases default args => cases.val.map (fun c => (c.target, c.args)) ++ [(default, args)]
+  | _ => []
+
+/-- The verifier's view of edges: target and argument count. -/
+def edgeCounts (edges : List (ssa.BlockId × alloc.vec.Vec ssa.ValId)) : List (ssa.BlockId × Usize) :=
+  edges.map fun e => (e.1, alloc.vec.Vec.len e.2)
+
+theorem term_succs_loop_eq (cases : alloc.vec.Vec ssa.SwitchCase) (out : alloc.vec.Vec (ssa.BlockId × Usize))
+    {res : alloc.vec.Vec (ssa.BlockId × Usize)} (run : ssa.verify.term_succs_loop cases out 0#usize = ok res) :
+    res.val = out.val ++ cases.val.map (fun c => (c.target, alloc.vec.Vec.len c.args)) := by
+  unfold ssa.verify.term_succs_loop at run
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun st : alloc.vec.Vec (ssa.BlockId × Usize) × Usize => st.2.val ≤ cases.val.length ∧
+      st.1.val = out.val ++ (cases.val.take st.2.val).map (fun c => (c.target, alloc.vec.Vec.len c.args)))
+    (fun r => r.val = out.val ++ cases.val.map (fun c => (c.target, alloc.vec.Vec.len c.args)))
+    ?_ ?_ _ _ ⟨by simp, by simp⟩ run
+  · rintro ⟨cur, k⟩ next ⟨le, held⟩ step
+    simp only [ssa.verify.term_succs_loop.body] at step
+    split at step
+    · rename_i lt
+      have ltv : k.val < cases.val.length := lt
+      obtain ⟨sc, scAt, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨inside, scEq⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ scAt
+      obtain ⟨cur', curRun, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨k', kRun, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+      have kv := BeamcProofs.Ssa.add1_ok _ _ kRun
+      refine ⟨by simp only; omega, ?_⟩
+      simp only at held ⊢
+      rw [BeamcProofs.Ssa.push_ok _ _ _ curRun, held, kv, List.take_succ, List.getElem?_eq_getElem ltv]
+      subst scEq
+      simp only [Option.toList_some, List.map_append, List.map_cons, List.map_nil, List.append_assoc]
+    · cases Result.ok_injective step
+  · rintro ⟨cur, k⟩ r ⟨le, held⟩ step
+    simp only [ssa.verify.term_succs_loop.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rename_i nlt
+      obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      have notLt : ¬ k.val < cases.val.length := nlt
+      simp only at le
+      have kEq : k.val = cases.val.length := by omega
+      simp only at held ⊢
+      rw [held, kEq, List.take_length]
+
+/-- `term_succs` appends the terminator's edges with their argument counts. -/
+theorem term_succs_eq (term : ssa.SsaTerm) (out : alloc.vec.Vec (ssa.BlockId × Usize))
+    {ts : alloc.vec.Vec (ssa.BlockId × Usize)} (run : ssa.verify.term_succs term out = ok ts) :
+    ts.val = out.val ++ edgeCounts (termEdges term) := by
+  cases term <;> simp only [ssa.verify.term_succs] at run
+  all_goals first
+    | (obtain rfl := Result.ok_injective run; simp [termEdges, edgeCounts]; done)
+    | (rw [BeamcProofs.Ssa.push_ok _ _ _ run]; simp [termEdges, edgeCounts]; done)
+    | (obtain ⟨o1, r1, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+       first
+        | (rw [BeamcProofs.Ssa.push_ok _ _ _ run, BeamcProofs.Ssa.push_ok _ _ _ r1]
+           simp [termEdges, edgeCounts]; done)
+        | (rw [BeamcProofs.Ssa.push_ok _ _ _ run, term_succs_loop_eq _ _ r1]
+           simp [termEdges, edgeCounts, Function.comp_def]; done))
+
+theorem term_succs_loop_ok (cases : alloc.vec.Vec ssa.SwitchCase) :
+    ∀ (n : Nat) (out : alloc.vec.Vec (ssa.BlockId × Usize)) (k : Usize), cases.val.length - k.val ≤ n →
+      out.val.length + (cases.val.length - k.val) ≤ Usize.max →
+      ∃ res, ssa.verify.term_succs_loop cases out k = ok res := by
+  intro n
+  induction n with
+  | zero =>
+    intro out k hn _
+    unfold ssa.verify.term_succs_loop; rw [loop]
+    have hnotLt : ¬ k < alloc.vec.Vec.len cases := by intro h; have : k.val < cases.val.length := h; omega
+    exact ⟨out, by simp [ssa.verify.term_succs_loop.body, hnotLt]⟩
+  | succ n ih =>
+    intro out k hn hcap
+    by_cases hlt : k < alloc.vec.Vec.len cases
+    · have hkLt : k.val < cases.val.length := hlt
+      have hidx := vidx_slice_ok cases k hkLt
+      obtain ⟨out1, hout1, hval⟩ := push_ok' out
+        ((cases.val[k.val]'hkLt).target, alloc.vec.Vec.len (cases.val[k.val]'hkLt).args) (by omega)
+      have hk1 : k.val + 1 ≤ Usize.max := by have := cases.property; omega
+      obtain ⟨k2, hk2, hk2Val⟩ := usize_succ_ok k hk1
+      have len1 : out1.val.length = out.val.length + 1 := by rw [hval]; simp
+      obtain ⟨res, hres⟩ := ih out1 k2 (by omega) (by omega)
+      refine ⟨res, ?_⟩
+      unfold ssa.verify.term_succs_loop; rw [loop]
+      simp only [ssa.verify.term_succs_loop.body, hlt, ↓reduceIte]
+      rw [hidx, bind_ok, hout1, bind_ok, hk2, bind_ok, bind_ok]
+      exact hres
+    · unfold ssa.verify.term_succs_loop; rw [loop]
+      exact ⟨out, by simp [ssa.verify.term_succs_loop.body, hlt]⟩
+
+/-- `term_succs` succeeds when the edges fit. -/
+theorem term_succs_ok (term : ssa.SsaTerm) (out : alloc.vec.Vec (ssa.BlockId × Usize))
+    (fits : out.val.length + (termEdges term).length ≤ Usize.max) :
+    ∃ ts, ssa.verify.term_succs term out = ok ts := by
+  cases term with
+  | Jump id args =>
+    simp only [termEdges, List.length_singleton] at fits
+    obtain ⟨v, hv, _⟩ := push_ok' out (id, alloc.vec.Vec.len args) (by omega)
+    exact ⟨v, by simp only [ssa.verify.term_succs]; exact hv⟩
+  | Branch c y ya n na =>
+    simp only [termEdges, List.length_cons, List.length_nil] at fits
+    obtain ⟨v1, h1, e1⟩ := push_ok' out (y, alloc.vec.Vec.len ya) (by omega)
+    obtain ⟨v2, h2, _⟩ := push_ok' v1 (n, alloc.vec.Vec.len na) (by rw [e1]; simp; omega)
+    exact ⟨v2, by simp only [ssa.verify.term_succs]; rw [h1, bind_ok]; exact h2⟩
+  | Switch v kd cs d da =>
+    simp only [termEdges, List.length_append, List.length_map, List.length_singleton] at fits
+    obtain ⟨r, hr⟩ := term_succs_loop_ok cs _ out 0#usize (le_refl _) (by simp; omega)
+    have hrv := term_succs_loop_eq _ _ hr
+    obtain ⟨v2, h2, _⟩ := push_ok' r (d, alloc.vec.Vec.len da) (by rw [hrv]; simp; omega)
+    exact ⟨v2, by simp only [ssa.verify.term_succs]; rw [hr, bind_ok]; exact h2⟩
+  | Return _ => exact ⟨out, rfl⟩
+  | TailCallDirect _ _ => exact ⟨out, rfl⟩
+  | Raise _ _ => exact ⟨out, rfl⟩
+  | Unreachable => exact ⟨out, rfl⟩
+  | TailCallApply _ _ _ => exact ⟨out, rfl⟩
+  | TailCallFun _ _ => exact ⟨out, rfl⟩
+  | TailCallBif _ _ _ => exact ⟨out, rfl⟩
+
+/-- The compactor's terminator rewrite keeps the edges, renumbering each target. -/
+theorem remap_term_edges {ids : Slice U32} {term term' : ssa.SsaTerm}
+    (run : ssa.verify.remap_term term ids = ok term') :
+    (termEdges term').length = (termEdges term).length ∧
+      ∀ (k : Nat) (e : ssa.BlockId × alloc.vec.Vec ssa.ValId), (termEdges term)[k]? = some e →
+        ∃ new, ids.val[e.1.val]? = some new ∧ (termEdges term')[k]? = some (new, e.2) := by
+  cases term with
+  | Jump old args =>
+    obtain ⟨new, at_, rfl⟩ := LiftEdges.remap_jump run
+    refine ⟨rfl, fun k e found => ?_⟩
+    match k, found with
+    | 0, found =>
+      simp only [termEdges, List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      exact ⟨new, at_, rfl⟩
+    | k + 1, found => simp [termEdges] at found
+  | Branch c y ya n na =>
+    obtain ⟨ny, nn, ay, an, rfl⟩ := LiftEdges.remap_branch run
+    refine ⟨rfl, fun k e found => ?_⟩
+    match k, found with
+    | 0, found =>
+      simp only [termEdges, List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      exact ⟨ny, ay, rfl⟩
+    | 1, found =>
+      simp only [termEdges, List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      exact ⟨nn, an, rfl⟩
+    | k + 2, found => simp [termEdges] at found
+  | Switch v kd cs d args =>
+    obtain ⟨updated, nd, rfl, dAt, len, each⟩ := LiftEdges.remap_switch run
+    refine ⟨by simp [termEdges, len], fun k e found => ?_⟩
+    simp only [termEdges] at found ⊢
+    rcases Nat.lt_or_ge k cs.val.length with lt | ge
+    · rw [List.getElem?_append_left (by simpa using lt), List.getElem?_map] at found
+      obtain ⟨orig, origAt⟩ : ∃ o, cs.val[k]? = some o := ⟨_, List.getElem?_eq_getElem lt⟩
+      rw [origAt] at found
+      simp only [Option.map_some, Option.some.injEq] at found
+      subst found
+      obtain ⟨rw', rwAt, shape, idAt⟩ := each k orig origAt
+      have argsEq : rw'.args = orig.args := by rw [shape]
+      refine ⟨rw'.target, idAt, ?_⟩
+      rw [List.getElem?_append_left (by simp [len]; exact lt), List.getElem?_map, rwAt]
+      simp [argsEq]
+    · have bound : k < cs.val.length + 1 := by
+        have := (List.getElem?_eq_some_iff.mp found).1
+        simpa using this
+      have kEq : k = cs.val.length := by omega
+      subst kEq
+      rw [List.getElem?_append_right (by simp)] at found
+      simp only [List.length_map, Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at found
+      subst found
+      refine ⟨nd, dAt, ?_⟩
+      rw [List.getElem?_append_right (by simp [len])]
+      simp [len]
+  | Return _ => obtain rfl := (Result.ok_injective run).symm; exact ⟨rfl, fun k e found => by simp [termEdges] at found⟩
+  | TailCallDirect _ _ => obtain rfl := (Result.ok_injective run).symm; exact ⟨rfl, fun k e found => by simp [termEdges] at found⟩
+  | Raise _ _ => obtain rfl := (Result.ok_injective run).symm; exact ⟨rfl, fun k e found => by simp [termEdges] at found⟩
+  | Unreachable => obtain rfl := (Result.ok_injective run).symm; exact ⟨rfl, fun k e found => by simp [termEdges] at found⟩
+  | TailCallApply _ _ _ => obtain rfl := (Result.ok_injective run).symm; exact ⟨rfl, fun k e found => by simp [termEdges] at found⟩
+  | TailCallFun _ _ => obtain rfl := (Result.ok_injective run).symm; exact ⟨rfl, fun k e found => by simp [termEdges] at found⟩
+  | TailCallBif _ _ _ => obtain rfl := (Result.ok_injective run).symm; exact ⟨rfl, fun k e found => by simp [termEdges] at found⟩
+
+/-- A translated edge's target row takes as many parameters as the edge passes. -/
+theorem edge_arity {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {target : ssa.BlockId}
+    {args : List ssa.ValId} {x : Spec.FullSsa.Edge} (h : CoreToFullSsa.edge f base entry target args = some x) :
+    ∃ row, f.blocks.val[target.val]? = some row ∧ row.params.val.length = args.length := by
+  unfold CoreToFullSsa.edge at h
+  cases hb : f.blocks.val[target.val]? with
+  | none => simp [hb] at h
+  | some row =>
+    by_cases len : row.params.val.length = args.length
+    · exact ⟨row, rfl, len⟩
+    · simp [hb, len] at h
+
+private theorem mapM_some_mem {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ∀ x ∈ xs, ∃ y, f x = some y
+  | [], _, _, x, mem => by cases mem
+  | a :: tl, ys, h, x, mem => by
+    cases ha : f a with
+    | none => simp [List.mapM_cons, ha] at h
+    | some b =>
+      cases hs : tl.mapM f with
+      | none => simp [List.mapM_cons, ha, hs] at h
+      | some rest =>
+        rcases List.mem_cons.mp mem with rfl | later
+        · exact ⟨b, ha⟩
+        · exact mapM_some_mem hs x later
+
+/-- **A translated terminator's edges have the target arity.** -/
+theorem termBlock_edges {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {term : ssa.SsaTerm}
+    {link : CoreToFullSsa.Link} {block : LiftSsaExt.Block}
+    (run : LiftSsaExt.termBlock f base entry term link = some block) :
+    ∀ e ∈ termEdges term, ∃ row, f.blocks.val[e.1.val]? = some row ∧ row.params.val.length = e.2.val.length := by
+  intro e mem
+  cases term with
+  | Jump dst args =>
+    simp only [termEdges, List.mem_singleton] at mem
+    subst mem
+    cases hd : CoreToFullSsa.edge f base entry dst args.val with
+    | none => simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, hd] at run
+    | some _ => exact edge_arity hd
+  | Branch c y ya n na =>
+    simp only [termEdges, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with rfl | rfl
+    · cases h1 : CoreToFullSsa.edge f base entry y ya.val with
+      | none => simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, h1] at run
+      | some _ => exact edge_arity h1
+    · cases h2 : CoreToFullSsa.edge f base entry n na.val with
+      | none =>
+        cases h1 : CoreToFullSsa.edge f base entry y ya.val <;>
+          simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, h1, h2] at run
+      | some _ => exact edge_arity h2
+  | Switch v kd cs d da =>
+    simp only [termEdges, List.mem_append, List.mem_map, List.mem_singleton] at mem
+    cases hm : cs.val.mapM (fun c =>
+        (CoreToFullSsa.edge f base entry c.target c.args.val).map (LiftSsaExt.switchKey c.key, ·)) with
+    | none => simp [LiftSsaExt.termBlock, hm] at run
+    | some lowered =>
+      rcases mem with ⟨c, cMem, rfl⟩ | rfl
+      · obtain ⟨y, hy⟩ := mapM_some_mem hm c cMem
+        cases he : CoreToFullSsa.edge f base entry c.target c.args.val with
+        | none => simp [he] at hy
+        | some _ => exact edge_arity he
+      · cases hd : CoreToFullSsa.edge f base entry d da.val with
+        | none => simp [LiftSsaExt.termBlock, hm, hd] at run
+        | some _ => exact edge_arity hd
+  | Return _ => simp [termEdges] at mem
+  | TailCallDirect _ _ => simp [termEdges] at mem
+  | Raise _ _ => simp [termEdges] at mem
+  | Unreachable => simp [termEdges] at mem
+  | TailCallApply _ _ _ => simp [termEdges] at mem
+  | TailCallFun _ _ => simp [termEdges] at mem
+  | TailCallBif _ _ _ => simp [termEdges] at mem
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
 
@@ -637,11 +900,74 @@ theorem FramePlacement.jump_target_reached {core : ssa.SsaProgram} [ProgOf core]
   have below := range id (List.mem_of_getElem? startAt) named
   exact ⟨_, List.getElem?_eq_getElem (by omega), reached⟩
 
-/-- **The next block at its start.** The block `dest` after the placed one is emitted on the
-schedule; at its first body cursor (one past its label) its row `id` is still empty. -/
+/-- **A placed row's edges fit its verifier successor list** (any terminator). The compactor ran
+`block_succs` on the row's remapped copy, which has the same edged instructions and as many
+terminator edges. -/
+theorem FramePlacement.term_cap {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) :
+    ∃ ts, ssa.verify.term_succs site.original.term (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts ∧
+      (site.original.instrs.val.filter hasEdge).length + ts.val.length ≤ Usize.max := by
+  obtain ⟨ids, newId, moved, edges, remapped, succRun⟩ :=
+    LiftLayout.compacted_moved_succs site.lifted.rows site.lifted.compaction _ _ site.originalAt site.reachable
+  obtain ⟨_, _, instrRun, termRun⟩ := remapped
+  have movedTs : ∃ ts', ssa.verify.term_succs moved.term (alloc.vec.Vec.new (ssa.BlockId × Usize)) = ok ts' := by
+    have run := succRun
+    unfold ssa.verify.block_succs at run
+    obtain ⟨⟨st, out⟩, scan, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨ts', tsRun', _⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
+    obtain ⟨out', scan', _⟩ := verify_succs_scan_ok moved _ (alloc.vec.Vec.new U32) 0#usize (le_refl _)
+      (by
+        have := moved.instrs.property
+        have := List.length_filter_le hasEdge moved.instrs.val
+        simp only [show (alloc.vec.Vec.new U32).val = [] from rfl, show (0#usize).val = 0 from rfl,
+          List.drop_zero, List.length_nil, Nat.zero_add]
+        omega)
+    rw [scan'] at scan
+    obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective scan)
+    exact ⟨ts', tsRun'⟩
+  obtain ⟨ts', tsRun'⟩ := movedTs
+  have bound := succs_bound tsRun' succRun
+  have e2 := term_succs_eq _ _ tsRun'
+  have same := (remap_term_edges termRun).1
+  have counts : ts'.val.length = (termEdges site.original.term).length := by
+    rw [e2]; simp [edgeCounts, same, alloc.vec.Vec.new]
+  obtain ⟨width, rows⟩ := LiftEdges.remap_instructions instrRun
+  have sameF : (site.original.instrs.val.filter hasEdge).length = (moved.instrs.val.filter hasEdge).length :=
+    filter_length_congr width.symm (fun k a b ha hb => by
+      obtain ⟨updated, atK, step⟩ := rows k a ha
+      rw [hb] at atK
+      obtain rfl := Option.some.inj atK
+      rcases step.1 with ⟨noEdge, same⟩ | ⟨_, _, oldEdge, newEdge, _⟩
+      · subst same; rfl
+      · rw [hasEdge_some oldEdge, hasEdge_some newEdge])
+  have fitsOrig : (alloc.vec.Vec.new (ssa.BlockId × Usize)).val.length + (termEdges site.original.term).length ≤
+      Usize.max := by
+    simp only [show (alloc.vec.Vec.new (ssa.BlockId × Usize)).val = [] from rfl, List.length_nil, Nat.zero_add]
+    omega
+  obtain ⟨ts, tsRun⟩ := term_succs_ok site.original.term _ fitsOrig
+  have e1 := term_succs_eq _ _ tsRun
+  refine ⟨ts, tsRun, ?_⟩
+  have : ts.val.length = (termEdges site.original.term).length := by
+    rw [e1]; simp [edgeCounts, alloc.vec.Vec.new]
+  omega
+
+/-- **Every edge target of a placed row is reached.** -/
+theorem FramePlacement.term_edge_reached {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) {k : Nat} {id : U32} {args : alloc.vec.Vec ssa.ValId}
+    (edgeAt : (termEdges site.original.term)[k]? = some (id, args)) :
+    LiftReachability.Reachable site.lifted.emitted.blocks id.val := by
+  obtain ⟨ts, tsRun, cap⟩ := site.term_cap
+  have e := term_succs_eq _ _ tsRun
+  have target : ts.val[k]? = some (id, alloc.vec.Vec.len args) := by
+    rw [e]; simp [edgeCounts, alloc.vec.Vec.new, edgeAt]
+  exact .edge site.reachable (term_successor site.originalAt tsRun cap target)
+
+/-- **A numbered block at its start.** Any numbered block `dest` of the placement's function is emitted
+on the schedule; at its first body cursor (one past its label) its row `id` is still empty, with the
+parameters the emitted row ends with. -/
 theorem FramePlacement.next_block_start {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {dest : Usize} {id : U32}
-    (destV : dest.val = site.block.val + 1) (room : dest.val < site.state.bstart.val.length)
+    (room : dest.val < site.state.bstart.val.length)
     (idAt : site.state.ssa_of.val[dest.val]? = some id) (named : id ≠ BeamcCore.Lift.ssa.program.NONE)
     {destination : ssa.SsaBlock} (destRow : site.lifted.emitted.blocks.val[id.val]? = some destination) :
     ∃ (destState : FnLift) (label index : Usize) (before : ssa.SsaBlock),
@@ -838,20 +1164,18 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted
 
-/-- **Named sub-input `FALLTHROUGH-ARGS-READ` (owner G4-bsmatch, `RegistersAgree`: mapped ⇒ defined).**
-At a placement on its block end, every argument `edge_args` passes to the next block reads in the
-target frame. -/
-def FallthroughArgsRead : Prop :=
+/-- **Named sub-input `EDGE-ARGS-READ` (owner G4-bsmatch, `RegistersAgree.mapped_defined_x/_y`).**
+Every argument `edge_args` computes at a placement reads in the target frame. -/
+def EdgeArgsRead : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] {s t : Frame}
-    (site : LiftMixed.FramePlacement core s t) {stop dest : Usize}
+    (site : LiftMixed.FramePlacement core s t) {dest index : Usize}
     {arguments : alloc.vec.Vec BeamcCore.Opt.ssa.ValId},
-    site.state.bend.val[site.block.val]? = some stop → site.bytecode.val = stop.val →
-    BeamcCore.Lift.ssa.lift.FnLift.edge_args site.state site.lifted.input dest none stop =
+    BeamcCore.Lift.ssa.lift.FnLift.edge_args site.state site.lifted.input dest none index =
       ok (.Ok arguments) →
     ∀ a ∈ arguments.val, ((CoreToFullSsa.operand site.entry.params.val a).read t.regs).isSome
 
-/-- **Named sub-input `PLACEMENT-ENTERED` (to be discharged: an emitted, reachable block was entered
-by the handler analysis).** A placement's block has a recorded entry stack. -/
+/-- **Named sub-input `PLACEMENT-ENTERED` (Front C; to be discharged: an emitted block was entered by
+the handler analysis).** A placement's block has a recorded entry stack. -/
 def PlacementEntered : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core] {s t : Frame}
     (site : LiftMixed.FramePlacement core s t),
@@ -873,94 +1197,5 @@ theorem mapM_read_some {t : Frame} (entry : List BeamcCore.Opt.ssa.ValId)
       obtain ⟨rest, restOk⟩ := ih tl (fun x mem => reads x (List.mem_cons_of_mem _ mem))
       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (reads a List.mem_cons_self)
       exact ⟨(CoreToFullSsa.slot entry d, v) :: rest, by simp [List.mapM_cons, hv, restOk]⟩
-
-/-- **`FALLTHROUGH-SITE-F0`.** -/
-theorem fallthroughSiteF0 (argsRead : FallthroughArgsRead) (enteredAll : PlacementEntered) :
-    FallthroughSiteF0 := by
-  intro World runtime core _ real lifted folded s t ins stop setting allowed codeFits site code op stopAt atEnd
-    fetched agree
-  have rows := site.lifted.rows
-  have rows32 : site.lifted.emitted.blocks.val.length < 2 ^ 32 := by
-    have : ssa.verify.NONE.val < 2 ^ 32 := by with_unfolding_all decide
-    omega
-  have atEndU : site.bytecode = stop := UScalar.eq_of_val_eq atEnd
-  obtain ⟨dest, id, arguments, destV, room, idAt, named, edge, shape⟩ :=
-    site.stop_edge stopAt atEndU rows32
-  obtain ⟨destination, destRow, destReached⟩ := site.jump_target_reached shape idAt named
-  have member := site.lifted.installed
-  have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
-  have located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base :=
-    LiftSsaExt.module_function_at_of_callee unique site.linked
-  obtain ⟨dest', finalDest, moved, header, rankEq, finalDestRow, params, finalInstrs, movedLen, arity,
-    targetAt⟩ := site.stop_fetch_landing setting.links located rows shape destRow destReached
-  obtain ⟨destState, label, index, before, destEmission, indexEq, labelAt, startsEq, numbered, fresh, empty,
-    destSized, beforeParams⟩ := site.next_block_start destV room idAt named destRow
-  have roomBlock : site.block.val + 1 < site.state.bstart.val.length := by omega
-  have labelStop : label = stop := by
-    have next := site.next_start stopAt roomBlock
-    rw [startsEq, destV] at labelAt
-    exact Option.some.inj (labelAt.symm.trans next)
-  rw [labelStop] at labelAt indexEq
-  have distinctParams : before.params.val.Nodup := by
-    rw [beforeParams]
-    refine entryLift_paramsDistinct site.lifted ?_ id.val destination destRow
-    have := site.lifted.fits.1
-    simp [U32.max, U32.numBits]
-    omega
-  -- the source side: F0 offsets are the identity
-  have moduleMem := placement_module_mem setting site
-  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr ins := allowed _ moduleMem
-  obtain ⟨i, modAt, ctxRun⟩ := site.contextOrigin _ setting.prog
-  have offsets := moduleContext_offsets ctxRun
-  have inside : site.bytecode.val < site.lifted.input.m.code.val.length :=
-    (List.getElem?_eq_some_iff.mp code).1
-  have pcEq : s.frame.point.pc = site.bytecode.val := by
-    have pc := site.sourcePc
-    rw [offsets, f0_offsets codeF0 (by omega)] at pc
-    exact (Option.some.inj pc).symm
-  have labelPc : site.context.offsets[stop.val]? = some s.frame.point.pc := by
-    rw [← atEnd]; exact site.sourcePc
-  have nextPc : site.context.offsets[stop.val + 1]? = some (s.frame.point.pc + 1) := by
-    rw [offsets, f0_offsets codeF0 (by omega), pcEq, atEnd]
-  have labelCode : site.lifted.input.m.code.val[stop.val]? = some ins := by rw [← atEnd]; exact code
-  have labelOp : ins.opcode = 1#u16 := UScalar.eq_of_val_eq (by rw [op]; rfl)
-  -- the edge reads
-  obtain ⟨writes, readOk⟩ := mapM_read_some (t := t.frame) site.entry.params.val destination.params.val
-    arguments.val (argsRead core site stopAt atEnd edge)
-  -- the landing frame
-  let tLanding : Frame :=
-    { t.frame with
-      point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dest'.val +
-        (finalDest.instrs.val.length - destination.instrs.val.length)⟩
-      regs := writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs }
-  obtain ⟨st0, entered⟩ := enteredAll core site
-  have pending : LiftMixed.PendingBlockLabel core s.frame tLanding :=
-    LiftEdgeLandings.fallthrough_label_production site (dest := dest) (index := stop) (bytecode := index)
-      (label := stop) (id := id) (destState := destState) (before := before) (original := destination)
-      (instruction := ins) (writes := writes) (sLabel := s.frame) (tLanding := tLanding) (st0 := st0)
-      (stop := stop) rows edge destEmission labelAt indexEq numbered fresh empty destRow destReached
-      (site.bstart_width (codeFits _ moduleMem)) entered stopAt atEnd destV roomBlock destSized distinctParams
-      (by rw [beforeParams]; exact arity) (by rw [beforeParams]; exact readOk) labelPc nextPc labelCode labelOp
-      rfl rfl
-      (by
-        intro dense final rank finalAt
-        have denseEq : dense = dest' := UScalar.eq_of_val_eq (by rw [rank, rankEq])
-        subst denseEq
-        rw [finalDestRow] at finalAt
-        obtain rfl := Option.some.inj finalAt
-        rfl)
-      rfl rfl
-  obtain ⟨site', _⟩ := pending
-  have startAt : (((t.withRegs (writes.foldl (fun rs (slot, value) => rs.write slot value) t.frame.regs)).atPc
-      (CoreToFullSsa.blockPc site.fn site.base dest'.val)).frame).point =
-        ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dest'.val⟩ := by
-    simp only [State.atPc, State.withRegs]
-    rw [site.targetPc]
-  have path := LiftMixed.header_landing setting.links member located finalDestRow finalInstrs movedLen _ startAt
-  refine ⟨some ((finalDest.instrs.val.length - destination.instrs.val.length) + 1), .placed site
-    (.jumpToLabel (count := finalDest.instrs.val.length - destination.instrs.val.length) fetched targetAt readOk ?_
-      (Or.inl ⟨site'⟩))⟩
-  convert path using 2
-  all_goals simp only [State.atPc, State.withRegs, tLanding]
 
 end BeamcProofs.Top.LiftHopGeneric

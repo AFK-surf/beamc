@@ -113,6 +113,15 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
     · obtain ⟨r, atR⟩ := List.mem_iff_getElem?.mp mem
       rw [List.getElem?_drop] at atR
       simp [blankRows (1 + r) row (by omega) atR]
+  have startEntered : LiftMixed.enteredRows start = true := by
+    refine LiftMixed.enteredRows_of fun b x found present => ?_
+    have unset := LiftStartParams.entry_unset allocated arguments installedParams
+      (LiftStartParams.prepared_numbers prepared')
+    have scheduledEntered := LiftStartParams.schedule_entered
+      (fun b x found present => (present (unset x (List.mem_of_getElem? found))).elim) planned
+    rw [(LiftStartParams.entry_jump_numbers jump).1] at found
+    rw [LiftStartParams.entry_jump_entries jump]
+    exact scheduledEntered b x found present
   subst context
   exact ⟨⟨⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, lits⟩,
     ready, emitted, installed, ⟨info, prepared'⟩, all, compact, start, effects,
@@ -120,7 +129,7 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
       exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩,
-    ⟨values, by omega⟩, rows, rfl, startFresh⟩,
+    ⟨values, by omega⟩, rows, rfl, startFresh, startEntered⟩,
     entry, initialized, params, args, before, scheduled, total, allocated, arguments, installedParams, planned, jump,
     rfl, info, by rw [sameId]; exact infoAt, readyFi, moduleAt⟩
 
