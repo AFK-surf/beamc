@@ -234,6 +234,21 @@ theorem label_post {l} (hop : ops[m.pc]? = some (.Label l)) (st : MachStep ops m
     m' = m.adv := by
   cases st <;> simp_all
 
+
+theorem loadIdx_post {d b i size} (hop : ops[m.pc]? = some (.LoadIdx d b i size))
+    (st : MachStep ops m m') :
+    m' = (m.set d.val (m.mem.readSized (m.regs b.val + m.regs i.val) size.val)).adv := by
+  cases st <;> simp_all
+
+theorem jmp_post {l} (hop : ops[m.pc]? = some (.Jmp l)) (st : MachStep ops m m') :
+    ∃ k, LabelAt ops l k ∧ m' = m.goto k := by
+  cases st <;> simp_all <;> exact ⟨_, ‹_›, rfl⟩
+
+theorem jcc_post {c l} (hop : ops[m.pc]? = some (.Jcc c l)) (st : MachStep ops m m') :
+    (m.condition c = some true ∧ ∃ k, LabelAt ops l k ∧ m' = m.goto k) ∨
+      (m.condition c = some false ∧ m' = m.adv) := by
+  cases st <;> simp_all <;> exact ⟨_, ‹_›, rfl⟩
+
 end
 
 /-! ## Per op: the `StepEffect` of the producer's writes
@@ -423,6 +438,35 @@ theorem label_effect {l} (hop : ops[m.pc]? = some (.Label l)) (st : MachStep ops
     StepEffect A E (Reads.ofState m) (Reads.ofState m') [] ∧ m'.pc = m.pc + 1 := by
   obtain rfl := label_post hop st
   exact ⟨StepEffect.none rfl rfl rfl, rfl⟩
+
+
+/-- `LoadIdx d b i size`: `[Reg d := x]`, `x = in_mem(Add(b, i), size)` denoting the zero-extended
+`size`-byte read at `b + i` (V1b `b97c6eb1`). -/
+theorem loadIdx_effect {d b i size} (hop : ops[m.pc]? = some (.LoadIdx d b i size))
+    (st : MachStep ops m m') {r x : U32} (hr : r.val = d.val)
+    (hx : Writes A E (Reads.ofState m) x (m.mem.readSized (m.regs b.val + m.regs i.val) size.val)) :
+    StepEffect A E (Reads.ofState m) (Reads.ofState m') [⟨.Reg r, x⟩] ∧ m'.pc = m.pc + 1 := by
+  obtain rfl := loadIdx_post hop st
+  exact ⟨StepEffect.reg hx (by simp [MState.adv, MState.set, hr]) rfl rfl, rfl⟩
+
+/-- `Jmp l` (to a non-cut label): no step; the machine is at `l`. -/
+theorem jmp_effect {l} (hop : ops[m.pc]? = some (.Jmp l)) (st : MachStep ops m m') :
+    StepEffect A E (Reads.ofState m) (Reads.ofState m') [] ∧ LabelAt ops l m'.pc := by
+  obtain ⟨k, hk, rfl⟩ := jmp_post hop st
+  exact ⟨StepEffect.none rfl rfl rfl, hk⟩
+
+/-- **`Jcc c l`**: a `Branch` on `cond = SetCC(c, InFlags, InFlags)`; no write. The branch the
+machine takes is the one `cond`'s word selects: `cond` denotes `boolWord b` for the condition `b`
+of the flags before the step, `then` (`l`) when `b`, `else` (the next op) otherwise. -/
+theorem jcc_effect {c l} (hop : ops[m.pc]? = some (.Jcc c l)) (st : MachStep ops m m') :
+    StepEffect A E (Reads.ofState m) (Reads.ofState m') [] ∧
+      ∃ b, (Reads.ofState m).condition c = some b ∧
+        (b = true → LabelAt ops l m'.pc) ∧ (b = false → m'.pc = m.pc + 1) := by
+  rcases jcc_post hop st with ⟨hc, k, hk, rfl⟩ | ⟨hc, rfl⟩
+  · exact ⟨StepEffect.none rfl rfl rfl, true, by rw [ofState_condition, hc],
+      fun _ => hk, fun h => absurd h (by decide)⟩
+  · exact ⟨StepEffect.none rfl rfl rfl, false, by rw [ofState_condition, hc],
+      fun h => absurd h (by decide), fun _ => rfl⟩
 
 end
 
