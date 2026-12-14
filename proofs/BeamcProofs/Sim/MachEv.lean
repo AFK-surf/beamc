@@ -199,6 +199,10 @@ structure Prog where
   /-- The number of BEAM parameters of each function (`PhysMachFunction.nparams`): how many
   `ctx` x registers its x-entry stub loads (`XEntryPost`, MACHEV-XENTRY-ARGS). -/
   nparams : Nat → Nat
+  /-- The FunT index of a lambda function (`beamrt::program::local_fun`'s `new_index` for its
+  x-entry; the lift's `funIndexOf`): the identity `beamrt_make_fun` gives its closures. `none`
+  (the default, no closure) leaves `RowSem.makeFun` / `applyFun` with no behaviour. -/
+  funIndexAt : Nat → Option Nat := fun _ => none
 
 def Prog.opAt (p : Prog) (f pc : Nat) : Option mach.MachOp :=
   p.funcs[f]? >>= fun ops => ops[pc]?
@@ -639,6 +643,18 @@ inductive RowSem where
   /-- `GrowStack frame` (R-GROW): lower `stack_limit` by at least `frame` rounded up to 16
   (`exports.rs:889-913`), never below the guard above `stackLo`. -/
   | grow
+  /-- `CallRt MakeFun` (R-RT-MakeFun, `beamrt_make_fun(ctx, xentry, user_arity, nfree)`,
+  `exports.rs` `make_fun_impl`): a fresh closure over `x_regs[0..nfree)` of the lambda whose
+  x-entry is argument 1, returned in the return register. It never raises (`mach.rs`
+  `sel_make_fun`); its identity is the FunT index (`Prog.funIndexAt`), as `fun_entry` interns it
+  from `program::local_fun`. No event. -/
+  | makeFun
+  /-- `CallRt ApplyFun` (R-RT-ApplyFun, `beamrt_apply_fun(ctx, Fun, Arity)`, `exports.rs`
+  `resolve_fun_impl` / `resolve_local_fun`): a local closure of that arity returns its x-entry
+  with its captures loaded into `x_regs[Arity..]` and the arguments kept; a wrong arity is
+  `badarity`, a non-closure `badfun` (return `0`, exception pending). An exported fun
+  (`HDR_EXPORT`) has no behaviour yet (no `FullRepr` for it). No event (`evFunCall` erased). -/
+  | applyFun
   | unmodeled
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
@@ -738,6 +754,37 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
         (ctxWord abi s .stackLimit).toNat ∧
       s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
+  | .makeFun, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧
+    ∃ f index caps,
+      prog.funcAt (arch.arg s.m 1) = some f ∧ prog.funIndexAt f = some index ∧
+      (arch.arg s.m 3).toNat = caps.length ∧ caps.length ≤ abi.xRegs ∧
+      ArgsRepr (heapView arch prog s) ((List.range caps.length).map (fun i => ctxWord abi s (.xReg i)))
+        caps ∧
+      FullRepr (heapView arch prog s') (s'.m.regs arch.retReg)
+        (.fn (.local (prog.modAtom f) index (arch.arg s.m 2).toNat) caps)
+  | .applyFun, s, tr, w₁, s' =>
+    ∃ fv vals,
+      FullRepr (heapView arch prog s) (arch.arg s.m 1) fv ∧
+      (arch.arg s.m 2).toNat = vals.length ∧ vals.length ≤ abi.xRegs ∧
+      ArgsRepr (heapView arch prog s) ((List.range vals.length).map (fun i => ctxWord abi s (.xReg i)))
+        vals ∧
+      match fv with
+      | .fn (.local m index arity) caps =>
+        if arity = vals.length then
+          tr = [] ∧ w₁ = s.proc.world ∧ vals.length + caps.length ≤ abi.xRegs ∧
+          ∃ f, prog.modAtom f = m ∧ prog.funIndexAt f = some index ∧
+            prog.funcAt (s'.m.regs arch.retReg) = some f ∧
+            ArgsRepr (heapView arch prog s')
+              ((List.range (vals.length + caps.length)).map (fun i => ctxWord abi s' (.xReg i)))
+              (vals ++ caps)
+        else
+          s'.m.regs arch.retReg = 0 ∧
+          ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadarity,
+            .tuple [fv, vals.foldr FullVal.cons .nil]], .nil⟩
+      | .fn _ _ => False
+      | _ => s'.m.regs arch.retReg = 0 ∧
+          ExcOf arch abi prog s' ⟨.error, .tuple [.atom atomBadfun, fv], .nil⟩
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -916,7 +963,9 @@ written). `xArgs` gives the x-register file size for the root count of the resol
 | `CallRt Raise` | R-RT-OSBODY, raise | no | no |
 | `CallFunc CallBifDirect` | R-RT-CallBifDirect | yes (`resolve_mfa_impl`) | yes (`:1384`) |
 | `CallFunc ApplyMfaPacked` | R-RT-XENTRY / ApplyMfa | yes (`collect_at_call`) | yes (`:1384`) |
-| `GrowStack` | R-GROW | no | yes (pending exit; `system_limit` is a `Halts`) | -/
+| `GrowStack` | R-GROW | no | yes (pending exit; `system_limit` is a `Halts`) |
+| `CallRt MakeFun` | R-RT-MakeFun | yes | yes |
+| `CallRt ApplyFun` | R-RT-ApplyFun | yes | yes | -/
 def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     (unpack : BitVec 64 → Option (Nat × Nat × Nat))
     (exportOf : Nat → Nat → Nat → Option (BitVec 64)) : AbiTable W where
@@ -934,6 +983,14 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     | .thunk .applyMfaPacked =>
       osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0)
         (.applyMfa unpack exportOf)
+    -- R-RT-MakeFun: collects (`make_fun_from_x` allocates), may exit; the captures are consumed
+    -- (`liveX = 0`, the closure is the result).
+    | .rt .MakeFun => osBodyRow true true [] (fun _ => 0) .makeFun
+    -- R-RT-ApplyFun: a resolver (`blocking_thunk!`): collects (`badarity` builds its tuple), may
+    -- exit, writes the exception on a fault; the arguments stay live for the x-entry that follows
+    -- (`RowSem.applyFun` keeps them itself, as `applyMfa`'s export branch).
+    | .rt .ApplyFun =>
+      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .applyFun
     | .grow =>
       { regsKept := arch.growKeeps, collects := false,
         ctxWrites := fun f => decide (f = .stackLimit ∨ f = .savedSp),

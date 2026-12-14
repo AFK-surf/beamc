@@ -106,6 +106,7 @@ theorem fullRepr_tag {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr 
   | @subBinary p q size off root s al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
   | @cons p hw tw hv tv al lt => rw [ptr_mod4 (k := 1) al lt (by decide)]; rfl
   | @tuple p es al lt => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
+  | closure al lt .. => rw [ptr_mod4 (k := 2) al lt (by decide)]; rfl
 
 /-- **TAG-EXACT.** Two representations of exactly equal (`=:=`) values have the same primary
 tag. -/
@@ -167,6 +168,9 @@ theorem FullRepr.exactEq_self {h : HeapView} :
     rw [FullVal.exactEq.eq_def]; simp [FullRepr.exactEq_self rh, FullRepr.exactEq_self rt]
   | _, _, .tuple _ _ _ _ es => by
     rw [FullVal.exactEq.eq_def]; simp only; exact FullReprElems.exactEqList_self es
+  | _, _, .closure _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ cs => by
+    rw [FullVal.exactEq.eq_def]; simp only [beq_self_eq_true, Bool.true_and]
+    exact FullReprElems.exactEqList_self cs
 
 theorem FullReprElems.exactEqList_self {h : HeapView} :
     ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullVal.exactEqList es es = true
