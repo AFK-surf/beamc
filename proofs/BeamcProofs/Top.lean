@@ -9,7 +9,8 @@ may do, as long as the source program has defined behavior.
 
 In one sentence: a native execution either refines the source program, or, after some prefix of
 the events it has emitted (each also a source event), the whole instance ends because the runtime
-ran out of resources or found one of its invariants violated (fail-stop, `EventABI.failStopAt`).
+ran out of resources or found one of its invariants violated, or the program called `erlang:halt/2`
+(fail-stop, `EventABI.failStopAt`).
 
 **Scope.** The conclusion covers one process over its **whole life**, across every blocking
 `receive` and wake-up: the source is observed through `resumeStep` (`Top/Resumable.lean`), in

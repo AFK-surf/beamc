@@ -10529,7 +10529,12 @@ def mach_verify.linear.table.f0_builtin
       let i2 ← beam.keys.cmp_bytes s2 s4
       if i2 = 0#i32
       then ok (arity = 1#usize)
-      else ok false
+      else
+        let s5 ← core.str.Str.as_bytes (toStr "halt")
+        let i3 ← beam.keys.cmp_bytes s2 s5
+        if i3 = 0#i32
+        then ok (arity = 2#usize)
+        else ok false
   else ok false
 
 /-- [beamc_core::mach_verify::linear::matcher::packed_mfa]:

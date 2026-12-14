@@ -20,6 +20,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
 import BeamcProofs.Sim.BeamToSsa.LiftProgram
 import BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif
 import BeamcProofs.Sim.BeamToSsa.LiftDisplayBif
+import BeamcProofs.Sim.BeamToSsa.LiftHaltBif
 
 open Aeneas Aeneas.Std
 
@@ -90,6 +91,17 @@ private theorem deref_display :
     first | rfl | decide +kernel
   unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
   rw [dif_pos (by rw [← l1]; exact (toStr "display").property)]
+  congr 1
+  apply Slice.ext
+  rw [Slice.from_val]
+  exact l1.symm
+
+private theorem deref_halt :
+    alloc.string.String.Insts.CoreOpsDerefDerefStr.deref "halt" = .ok (toStr "halt") := by
+  have l1 : (toStr "halt").val = beamc_core.utf8Bytes "halt" := by
+    first | rfl | decide +kernel
+  unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
+  rw [dif_pos (by rw [← l1]; exact (toStr "halt").property)]
   congr 1
   apply Slice.ext
   rw [Slice.from_val]
@@ -176,7 +188,7 @@ theorem hexp_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target
         (alloc.vec.Vec.deref (lowOf st).atom_table).val[f]? = some s := by
     intro s hm hf ne
     rw [names]; exact ⟨getElem?_of_getD hm (by decide), getElem?_of_getD hf ne⟩
-  rcases hb' with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩
+  rcases hb' with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩
   · obtain ⟨nm, nf⟩ := at_ hm hf (by decide)
     exact builtin_of_resolves compiled cert built table nm nf deref_gmi (ua := 1#u32) rfl
       BeamcProofs.Sim.BeamToSsa.LiftGetModuleInfoBif.get_module_info1_resolves (by decide)
@@ -186,5 +198,8 @@ theorem hexp_of_compileSpec {mode : Std.U64} {raw : List (Slice Std.U8)} {target
   · obtain ⟨nm, nf⟩ := at_ hm hf (by decide)
     exact builtin_of_resolves compiled cert built table nm nf deref_display (ua := 1#u32) rfl
       BeamcProofs.Sim.BeamToSsa.LiftDisplayBif.display1_resolves (by decide)
+  · obtain ⟨nm, nf⟩ := at_ hm hf (by decide)
+    exact builtin_of_resolves compiled cert built table nm nf deref_halt (ua := 2#u32) rfl
+      BeamcProofs.Sim.BeamToSsa.LiftHaltBif.halt2_resolves (by decide)
 
 end BeamcProofs.Top.General

@@ -1,0 +1,98 @@
+import BeamcCore.Lift.Funs
+import BeamcProofs.Sim.BeamToSsa.LiftFixtureData
+
+/-!
+# `erlang:halt/2` is an OTP BIF (the compiler's table)
+
+The F0 builtin `erlang:halt/2` (`Spec/F0Builtins.lean`, class c8-terminal) resolves BIF first: the
+extracted `is_otp_bif` accepts it, so an `erlang` module in the program never exports it
+(`LiftVisibleExports.exportId_none_of_shadowed`). The computation follows the binary search over
+`BIF_ROWS` (rows 279, 139, 209, 174, 157, 166, 170, 168, 167), as `LiftDisplayBif` does for
+`display/1`. (`halt/0,1` are Erlang functions of the `erlang` module, not BIFs.)
+-/
+
+namespace BeamcProofs.Sim.BeamToSsa.LiftHaltBif
+
+open Aeneas Aeneas.Std Result BeamcCore.Lift
+open scoped BeamcProofs.Sim.BeamToSsa.LiftOptimizedEcho.Fixture.Evaluation
+
+set_option Elab.async false
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 8192
+set_option cbv.maxSteps 1200000
+
+section
+
+local macro "bif_row" : tactic =>
+  `(tactic| (simp only [Array.index_usize, Array.getElem?_Usize_eq, ssa.bifs.BIF_ROWS,
+    Array.make_val]; with_unfolding_all rfl))
+
+private theorem bifRow279 :
+    ssa.bifs.BIF_ROWS.index_usize 279#usize = ok ⟨toStr "erlang", toStr "seq_trace_print", 2#u8⟩ := by
+  bif_row
+
+private theorem bifRow139 :
+    ssa.bifs.BIF_ROWS.index_usize 139#usize = ok ⟨toStr "erlang", toStr "error", 2#u8⟩ := by
+  bif_row
+
+private theorem bifRow209 :
+    ssa.bifs.BIF_ROWS.index_usize 209#usize = ok ⟨toStr "erlang", toStr "list_to_pid", 1#u8⟩ := by
+  bif_row
+
+private theorem bifRow174 :
+    ssa.bifs.BIF_ROWS.index_usize 174#usize = ok ⟨toStr "erlang", toStr "integer_to_list", 1#u8⟩ := by
+  bif_row
+
+private theorem bifRow157 :
+    ssa.bifs.BIF_ROWS.index_usize 157#usize = ok ⟨toStr "erlang", toStr "fun_info_mfa", 1#u8⟩ := by
+  bif_row
+
+private theorem bifRow166 :
+    ssa.bifs.BIF_ROWS.index_usize 166#usize = ok ⟨toStr "erlang", toStr "group_leader", 0#u8⟩ := by
+  bif_row
+
+private theorem bifRow170 :
+    ssa.bifs.BIF_ROWS.index_usize 170#usize = ok ⟨toStr "erlang", toStr "hibernate", 3#u8⟩ := by
+  bif_row
+
+private theorem bifRow168 :
+    ssa.bifs.BIF_ROWS.index_usize 168#usize = ok ⟨toStr "erlang", toStr "has_prepared_code_on_load", 1#u8⟩ := by
+  bif_row
+
+private theorem bifRow167 :
+    ssa.bifs.BIF_ROWS.index_usize 167#usize = ok ⟨toStr "erlang", toStr "halt", 2#u8⟩ := by
+  bif_row
+
+attribute [local cbv_opaque] Array.index_usize ssa.bifs.BIF_ROWS
+
+open Lean Meta in
+local cbv_simproc ↓ useBifRow (Array.index_usize ssa.bifs.BIF_ROWS _) := fun call => do
+  for rowTheorem in #[``bifRow279, ``bifRow139, ``bifRow209, ``bifRow174, ``bifRow157, ``bifRow166, ``bifRow170, ``bifRow168, ``bifRow167] do
+    let proof := mkConst rowTheorem
+    let some (_, input, output) := (← inferType proof).eq? | continue
+    if ← withTransparency .all (isDefEq call input) then
+      return .step output proof
+  return .rfl
+
+private theorem loop2 :
+    ssa.bifs.is_otp_bif_loop (toStr "erlang") (toStr "halt") 2#u32 0#usize
+      ssa.bifs.BIF_COUNT = ok true := by
+  rcases System.Platform.numBits_eq with bits | bits
+  all_goals conv_lhs => cbv
+
+end
+
+/-- `erlang:halt/2` is an OTP BIF. -/
+theorem halt2 :
+    ssa.bifs.is_otp_bif (toStr "erlang") (toStr "halt") 2#u32 = ok true := by
+  rw [ssa.bifs.is_otp_bif]
+  exact loop2
+
+/-- `erlang:halt/2` resolves BIF first (`resolves_to_bif`). -/
+theorem halt2_resolves :
+    ssa.bifs.resolves_to_bif (toStr "erlang") (toStr "halt") 2#u32 = ok true := by
+  unfold ssa.bifs.resolves_to_bif
+  rw [halt2, bind_ok]
+  rfl
+
+end BeamcProofs.Sim.BeamToSsa.LiftHaltBif

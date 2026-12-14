@@ -38,6 +38,7 @@ pub const F0_BUILTINS: &[(&str, &str, usize)] = &[
     ("erlang", "get_module_info", 1),
     ("erlang", "get_module_info", 2),
     ("erlang", "display", 1),
+    ("erlang", "halt", 2),
 ];
 
 /// `module:function/arity` is an F0 builtin.
@@ -47,9 +48,10 @@ pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
     if crate::beam::keys::cmp_bytes(module.as_bytes(), "erlang".as_bytes()) == 0 {
         if crate::beam::keys::cmp_bytes(function.as_bytes(), "get_module_info".as_bytes()) == 0 {
             arity == 1 || arity == 2
+        } else if crate::beam::keys::cmp_bytes(function.as_bytes(), "display".as_bytes()) == 0 {
+            arity == 1
         } else {
-            crate::beam::keys::cmp_bytes(function.as_bytes(), "display".as_bytes()) == 0
-                && arity == 1
+            crate::beam::keys::cmp_bytes(function.as_bytes(), "halt".as_bytes()) == 0 && arity == 2
         }
     } else {
         false

@@ -643,11 +643,29 @@ fn f0_builtin_matches_the_list() {
         ("erlang", "displa", 1),
         ("erlang", "display_string", 1),
         ("io", "display", 1),
+        ("erlang", "halt", 0),
+        ("erlang", "halt", 1),
+        ("erlang", "halt", 3),
+        ("erlang", "hal", 2),
+        ("erlang", "halts", 2),
+        ("init", "halt", 2),
     ];
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(F0_BUILTINS.len(), 3);
+    assert_eq!(F0_BUILTINS.len(), 4);
+}
+
+/// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
+/// runtime registers but OTP implements in Erlang (`erlang:halt/0,1`) must not be admitted, or the
+/// builtin-first resolution of `ApplyMfaPacked` would disagree with OTP.
+#[test]
+fn f0_builtins_are_otp_bifs() {
+    for &(m, f, a) in super::table::F0_BUILTINS {
+        assert!(crate::ssa::bifs::is_otp_bif(m, f, a as u32), "{m}:{f}/{a} is not an OTP 29 BIF");
+    }
+    assert!(!crate::ssa::bifs::is_otp_bif("erlang", "halt", 0));
+    assert!(!crate::ssa::bifs::is_otp_bif("erlang", "halt", 1));
 }
 
 #[test]
