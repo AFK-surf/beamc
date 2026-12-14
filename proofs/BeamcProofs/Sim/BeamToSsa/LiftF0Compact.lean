@@ -14,23 +14,27 @@ open BeamcProofs.Opt.Extracted.LiftNumbering (reachableRank compactId rank_origi
 open BeamcProofs.Opt.Extracted.LiftReachability (Reachable Successor)
 open BeamcProofs.Opt.Extracted.LiftLayout (RemappedBlock compact_and_mark_loop_layout)
 
+variable {direct : ssa.FuncId → Nat → Prop}
+
 /-- The rows the lifter emits for the F0 fragment. -/
 def F0Emit : ssa.SsaInstr → Prop
   | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ => True
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment. A jump never enters
-the block `avoid`, and only that block raises. -/
-def F0TermOk (avoid here : Nat) : ssa.SsaTerm → Prop
-  | .Return _ | .TailCallDirect _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
+the block `avoid`, only that block raises, and a direct tail call meets `direct` (callee,
+argument count); a caller that needs nothing of direct tail calls takes `fun _ _ => True`. -/
+def F0TermOk (direct : ssa.FuncId → Nat → Prop) (avoid here : Nat) : ssa.SsaTerm → Prop
+  | .TailCallDirect c args => direct c args.val.length
+  | .Return _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
   | .Jump target _ => target.val ≠ avoid
   | .Raise _ _ => here = avoid
   | _ => False
 
 /-- Every row of the lifter's output before compaction has the F0 shape. -/
-def RowsOk (avoid : Nat) (blocks : List ssa.SsaBlock) : Prop :=
+def RowsOk (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (blocks : List ssa.SsaBlock) : Prop :=
   ∀ (k : Nat) (blk : ssa.SsaBlock), blocks[k]? = some blk →
-    (∀ ins ∈ blk.instrs.val, F0Emit ins) ∧ F0TermOk avoid k blk.term
+    (∀ ins ∈ blk.instrs.val, F0Emit ins) ∧ F0TermOk direct avoid k blk.term
 
 theorem instr_edge_f0 {ins : ssa.SsaInstr} (shape : F0Emit ins) : ssa.verify.instr_edge ins = ok none := by
   cases ins <;> simp_all [F0Emit, ssa.verify.instr_edge]
@@ -108,7 +112,7 @@ private theorem succs_copy {ts : alloc.vec.Vec (ssa.BlockId × Usize)} {out resu
       exact held
 
 /-- A block of F0 rows has no successor `avoid`. -/
-theorem succ_avoid {avoid : Nat} {blocks : alloc.vec.Vec ssa.SsaBlock} (rows : RowsOk avoid blocks.val)
+theorem succ_avoid {avoid : Nat} {blocks : alloc.vec.Vec ssa.SsaBlock} (rows : RowsOk direct avoid blocks.val)
     {origin target : Nat} (edge : Successor blocks origin target) : target ≠ avoid := by
   obtain ⟨blk, edges, id, atOrigin, succs, member, rfl⟩ := edge
   obtain ⟨instrs, term⟩ := rows origin blk atOrigin
@@ -131,7 +135,7 @@ theorem succ_avoid {avoid : Nat} {blocks : alloc.vec.Vec ssa.SsaBlock} (rows : R
          exact term hit)
 
 /-- Reachability from the entry never enters a block without predecessors. -/
-theorem reachable_avoid {avoid : Nat} {blocks : alloc.vec.Vec ssa.SsaBlock} (rows : RowsOk avoid blocks.val)
+theorem reachable_avoid {avoid : Nat} {blocks : alloc.vec.Vec ssa.SsaBlock} (rows : RowsOk direct avoid blocks.val)
     (entry : avoid ≠ 0) {i : Nat} (reached : Reachable blocks i) : i ≠ avoid := by
   induction reached with
   | entry => exact entry.symm
@@ -169,19 +173,20 @@ private theorem remap_instrs_f0 {map : alloc.vec.Vec U32} {instrs result : alloc
       exact same
 
 /-- The terminators left after compaction: everything `F0TermOk` allows but `Raise`. -/
-def F0TermOut : ssa.SsaTerm → Prop
-  | .Return _ | .Jump _ _ | .TailCallDirect _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
+def F0TermOut (direct : ssa.FuncId → Nat → Prop) : ssa.SsaTerm → Prop
+  | .TailCallDirect c args => direct c args.val.length
+  | .Return _ | .Jump _ _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
   | _ => False
 
-theorem F0TermOut.not_raise {t : ssa.SsaTerm} (out : F0TermOut t) (cls : U64) (reason : ssa.ValId) :
+theorem F0TermOut.not_raise {t : ssa.SsaTerm} (out : F0TermOut direct t) (cls : U64) (reason : ssa.ValId) :
     t ≠ .Raise cls reason := by
   rintro rfl
   exact out
 
 /-- Remapping keeps the terminator's kind, so a non-raising F0 terminator stays one. -/
 theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U32}
-    (run : ssa.verify.remap_term t map = ok moved) (allowed : F0TermOk avoid here t) (away : here ≠ avoid) :
-    F0TermOut moved := by
+    (run : ssa.verify.remap_term t map = ok moved) (allowed : F0TermOk direct avoid here t) (away : here ≠ avoid) :
+    F0TermOut direct moved := by
   cases t with
   | Return _ =>
     simp only [ssa.verify.remap_term] at run
@@ -196,7 +201,7 @@ theorem remap_term_out {avoid here : Nat} {t moved : ssa.SsaTerm} {map : Slice U
   | TailCallDirect _ _ =>
     simp only [ssa.verify.remap_term] at run
     obtain rfl := Result.ok_injective run
-    trivial
+    exact allowed
   | Raise _ _ => exact absurd allowed away
   | Unreachable =>
     simp only [ssa.verify.remap_term] at run
@@ -231,8 +236,8 @@ F0 rows, and leaves only non-raising F0 terminators. -/
 theorem compacted_f0 {avoid : Nat} {source output : alloc.vec.Vec ssa.SsaBlock}
     (fits : source.val.length < ssa.verify.NONE.val)
     (run : ssa.verify.compact_and_mark_loops_core source = ok (.Ok output))
-    (rows : RowsOk avoid source.val) (entry : avoid ≠ 0) :
-    ∀ final ∈ output.val, (∀ ins ∈ final.instrs.val, F0Emit ins) ∧ F0TermOut final.term := by
+    (rows : RowsOk direct avoid source.val) (entry : avoid ≠ 0) :
+    ∀ final ∈ output.val, (∀ ins ∈ final.instrs.val, F0Emit ins) ∧ F0TermOut direct final.term := by
   obtain ⟨visited, ids, count, beforeHeaders, headers, size, _, correct, number, layout, _, marks⟩ :=
     compact_and_mark_loop_layout fits run
   intro final member

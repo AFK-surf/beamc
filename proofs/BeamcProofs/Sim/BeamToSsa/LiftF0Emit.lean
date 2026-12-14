@@ -71,10 +71,28 @@ theorem F0Instr.arity {ins : beam.BeamInstr} (h : F0Instr ins) :
     ins.opcode = 78#u16 → ∀ n i, ins.args.val = [.Unsigned n, .Unsigned i] → n.val ≤ 255 :=
   h.2.2.2.2
 
+/-- What the module's `call_ext_only` sites tell of the direct callees they reach: the tail call
+the lifter builds from a site's operands (`lift_named_call`, opcode 78: count `uval a₀` cast to
+`u32`, callee `mc.imports[uval a₁]`, arguments `x_args`) meets `direct`. Any input meets it for
+`fun _ _ => True`. -/
+def CallsDirect (direct : ssa.FuncId → Nat → Prop) (input : LiftInput) : Prop :=
+  ∀ ins ∈ input.m.code.val, ins.opcode = 78#u16 →
+    ∀ (a0 a1 : beam.BeamArg) (n k : U64) (c : ssa.FuncId) (st : FnLift) (idx : Usize)
+      (args : alloc.vec.Vec ssa.ValId),
+      ins.args.val[0]? = some a0 → ssa.lift.uval a0 = ok n →
+      ins.args.val[1]? = some a1 → ssa.lift.uval a1 = ok k →
+      input.mc.imports.val[(UScalar.cast .Usize k).val]? = some (.Direct c) →
+      FnLift.x_args st input (UScalar.cast .U32 n) idx = ok (.Ok args) → direct c args.val.length
+
+theorem callsDirect_true (input : LiftInput) : CallsDirect (fun _ _ => True) input :=
+  by unfold CallsDirect; intros; trivial
+
 /-! ## The emitter state -/
 
+variable {direct : ssa.FuncId → Nat → Prop}
+
 /-- Every row is an F0 row, the row count is `rows`. -/
-def Good (avoid rows : Nat) (s : FnLift) : Prop := RowsOk avoid s.blocks.val ∧ s.blocks.val.length = rows
+def Good (direct : ssa.FuncId → Nat → Prop) (avoid rows : Nat) (s : FnLift) : Prop := RowsOk direct avoid s.blocks.val ∧ s.blocks.val.length = rows
 
 /-- The block numbering and boundaries. -/
 def Frame (s t : FnLift) : Prop :=
@@ -87,18 +105,18 @@ theorem Frame.trans {s t u : FnLift} (first : Frame s t) (second : Frame t u) : 
     second.2.2.2.1.trans first.2.2.2.1, second.2.2.2.2.trans first.2.2.2.2⟩
 
 /-- A step that keeps the rows good, the frame and the cursor. -/
-def Steps (avoid rows : Nat) (s t : FnLift) : Prop := Good avoid rows t ∧ Frame s t ∧ t.cur = s.cur
+def Steps (direct : ssa.FuncId → Nat → Prop) (avoid rows : Nat) (s t : FnLift) : Prop := Good direct avoid rows t ∧ Frame s t ∧ t.cur = s.cur
 
-theorem Steps.refl {avoid rows : Nat} {s : FnLift} (good : Good avoid rows s) : Steps avoid rows s s :=
+theorem Steps.refl {avoid rows : Nat} {s : FnLift} (good : Good direct avoid rows s) : Steps direct avoid rows s s :=
   ⟨good, Frame.refl s, rfl⟩
 
-theorem Steps.trans {avoid rows : Nat} {s t u : FnLift} (first : Steps avoid rows s t)
-    (second : Steps avoid rows t u) : Steps avoid rows s u :=
+theorem Steps.trans {avoid rows : Nat} {s t u : FnLift} (first : Steps direct avoid rows s t)
+    (second : Steps direct avoid rows t u) : Steps direct avoid rows s u :=
   ⟨second.1, first.2.1.trans second.2.1, second.2.2.trans first.2.2⟩
 
 theorem rows_set_instrs {avoid : Nat} {l : List ssa.SsaBlock} {i : Nat} {row next : ssa.SsaBlock}
-    (rows : RowsOk avoid l) (found : l[i]? = some row) (instrs : ∀ ins ∈ next.instrs.val, F0Emit ins)
-    (term : next.term = row.term) : RowsOk avoid (l.set i next) := by
+    (rows : RowsOk direct avoid l) (found : l[i]? = some row) (instrs : ∀ ins ∈ next.instrs.val, F0Emit ins)
+    (term : next.term = row.term) : RowsOk direct avoid (l.set i next) := by
   intro k blk atK
   by_cases same : k = i
   · subst same
@@ -110,8 +128,8 @@ theorem rows_set_instrs {avoid : Nat} {l : List ssa.SsaBlock} {i : Nat} {row nex
     exact rows k blk atK
 
 theorem rows_set_term {avoid : Nat} {l : List ssa.SsaBlock} {i : Nat} {row : ssa.SsaBlock} {t : ssa.SsaTerm}
-    (rows : RowsOk avoid l) (found : l[i]? = some row) (allowed : F0TermOk avoid i t) :
-    RowsOk avoid (l.set i { row with term := t }) := by
+    (rows : RowsOk direct avoid l) (found : l[i]? = some row) (allowed : F0TermOk direct avoid i t) :
+    RowsOk direct avoid (l.set i { row with term := t }) := by
   intro k blk atK
   by_cases same : k = i
   · subst same
@@ -125,7 +143,7 @@ theorem rows_set_term {avoid : Nat} {l : List ssa.SsaBlock} {i : Nat} {row : ssa
 /-! ## Emitters -/
 
 theorem emit_f0 {avoid rows : Nat} (s : FnLift) (ins : ssa.SsaInstr) (shape : F0Emit ins)
-    (good : Good avoid rows s) : Post (FnLift.emit s ins) (fun out => Steps avoid rows s out) := by
+    (good : Good direct avoid rows s) : Post (FnLift.emit s ins) (fun out => Steps direct avoid rows s out) := by
   intro out run
   unfold FnLift.emit at run
   split at run
@@ -137,7 +155,7 @@ theorem emit_f0 {avoid rows : Nat} (s : FnLift) (ins : ssa.SsaInstr) (shape : F0
     obtain ⟨v, pushed, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain rfl := Result.ok_injective run
     refine ⟨⟨?_, ?_⟩, Frame.refl _ |>.trans ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
-    · change RowsOk avoid (s.blocks.set _ _).val
+    · change RowsOk direct avoid (s.blocks.set _ _).val
       rw [alloc.vec.Vec.set_val_eq]
       refine rows_set_instrs good.1 (List.getElem?_eq_getElem inside) ?_ rfl
       intro x member
@@ -160,8 +178,8 @@ theorem new_val_shape (s : FnLift) (t : ssa.ValType) :
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   rfl
 
-theorem new_val_steps {avoid rows : Nat} (s : FnLift) (t : ssa.ValType) (good : Good avoid rows s) :
-    Post (FnLift.new_val s t) (fun out => Steps avoid rows s out.2) := by
+theorem new_val_steps {avoid rows : Nat} (s : FnLift) (t : ssa.ValType) (good : Good direct avoid rows s) :
+    Post (FnLift.new_val s t) (fun out => Steps direct avoid rows s out.2) := by
   intro out run
   rw [new_val_shape s t out run]
   exact ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
@@ -172,7 +190,7 @@ def F0Const : ssa.lift.TermConstant → Prop
   | _ => True
 
 theorem emit_constant_f0 {avoid rows : Nat} (s : FnLift) (c : ssa.lift.TermConstant) (shape : F0Const c)
-    (good : Good avoid rows s) : Post (FnLift.emit_constant s c) (fun out => Steps avoid rows s out.2) := by
+    (good : Good direct avoid rows s) : Post (FnLift.emit_constant s c) (fun out => Steps direct avoid rows s out.2) := by
   rintro ⟨d, after⟩ run
   unfold FnLift.emit_constant at run
   obtain ⟨⟨d', s1⟩, valRun, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -185,21 +203,21 @@ theorem emit_constant_f0 {avoid rows : Nat} (s : FnLift) (c : ssa.lift.TermConst
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   exact first.trans (emit_f0 s1 si row first.1 _ emitRun)
 
-theorem const_atom_g_f0 {avoid rows : Nat} (s : FnLift) (g : U32) (good : Good avoid rows s) :
-    Post (FnLift.const_atom_g s g) (fun out => Steps avoid rows s out.2) := by
+theorem const_atom_g_f0 {avoid rows : Nat} (s : FnLift) (g : U32) (good : Good direct avoid rows s) :
+    Post (FnLift.const_atom_g s g) (fun out => Steps direct avoid rows s out.2) := by
   unfold FnLift.const_atom_g
   exact emit_constant_f0 s (.Atom g) (by simp [F0Const]) good
 
 theorem const_small_f0 {avoid rows : Nat} (s : FnLift) (v : I64) (fits : ssa.program.small_fits v = ok true)
-    (good : Good avoid rows s) : Post (FnLift.const_small s v) (fun out => Steps avoid rows s out.2) := by
+    (good : Good direct avoid rows s) : Post (FnLift.const_small s v) (fun out => Steps direct avoid rows s out.2) := by
   intro out run
   unfold FnLift.const_small at run
   rw [fits, bind_ok] at run
   exact emit_constant_f0 s (.Small v) (by simp [F0Const]) good _ run
 
 theorem read_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : beam.BeamArg) (at' : Usize)
-    (src : F0Src a) (good : Good avoid rows s) :
-    Post (FnLift.read s input a at') (fun out => Steps avoid rows s out.2) := by
+    (src : F0Src a) (good : Good direct avoid rows s) :
+    Post (FnLift.read s input a at') (fun out => Steps direct avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.read at run
   cases a <;> simp only [F0Src] at src
@@ -227,8 +245,8 @@ theorem read_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : beam.Be
     exact emit_constant_f0 s .Nil (by simp [F0Const]) good _ nilRun
 
 theorem write_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : beam.BeamArg) (v : ssa.ValId)
-    (at' : Usize) (good : Good avoid rows s) :
-    Post (FnLift.write s input a v at') (fun out => Steps avoid rows s out.2) := by
+    (at' : Usize) (good : Good direct avoid rows s) :
+    Post (FnLift.write s input a v at') (fun out => Steps direct avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.write at run
   obtain ⟨o, _, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -243,8 +261,8 @@ theorem write_steps {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : bea
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     exact ⟨good, ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl⟩
 
-theorem call_target_f0 {avoid rows : Nat} (s : FnLift) (c : ssa.program.Callee) (good : Good avoid rows s) :
-    Post (FnLift.call_target s c) (fun out => Steps avoid rows s out.2 ∧ ∀ f, out.1 ≠ .Closure f) := by
+theorem call_target_f0 {avoid rows : Nat} (s : FnLift) (c : ssa.program.Callee) (good : Good direct avoid rows s) :
+    Post (FnLift.call_target s c) (fun out => Steps direct avoid rows s out.2 ∧ ∀ f, out.1 ≠ .Closure f) := by
   intro out run
   unfold FnLift.call_target at run
   cases c with
@@ -265,9 +283,9 @@ theorem call_target_f0 {avoid rows : Nat} (s : FnLift) (c : ssa.program.Callee) 
 /-! ## Terminators -/
 
 theorem terminate_f0 {avoid : Nat} (blocks : Slice ssa.SsaBlock) (cur : Option U32) (t : ssa.SsaTerm)
-    (rows : RowsOk avoid blocks.val) (allowed : ∀ c, cur = some c → F0TermOk avoid c.val t) :
+    (rows : RowsOk direct avoid blocks.val) (allowed : ∀ c, cur = some c → F0TermOk direct avoid c.val t) :
     Post (ssa.lift.terminate_block blocks cur t)
-      (fun out => RowsOk avoid out.1.val ∧ out.1.val.length = blocks.val.length ∧ out.2 = none) := by
+      (fun out => RowsOk direct avoid out.1.val ∧ out.1.val.length = blocks.val.length ∧ out.2 = none) := by
   rintro ⟨out, o⟩ run
   cases cur with
   | none =>
@@ -291,9 +309,9 @@ theorem terminate_f0 {avoid : Nat} (blocks : Slice ssa.SsaBlock) (cur : Option U
 
 /-- Closing the open row with an allowed terminator keeps the rows good and the frame. -/
 theorem close_steps {avoid rows : Nat} {s : FnLift} {s1 : Slice ssa.SsaBlock} {o : Option U32}
-    (good : Good avoid rows s) (t : ssa.SsaTerm) (allowed : ∀ c, s.cur = some c → F0TermOk avoid c.val t)
+    (good : Good direct avoid rows s) (t : ssa.SsaTerm) (allowed : ∀ c, s.cur = some c → F0TermOk direct avoid c.val t)
     (run : ssa.lift.terminate_block (alloc.vec.Vec.deref_mut s.blocks).1 s.cur t = ok (s1, o)) :
-    Good avoid rows { s with blocks := (alloc.vec.Vec.deref_mut s.blocks).2 s1, cur := o } ∧ o = none := by
+    Good direct avoid rows { s with blocks := (alloc.vec.Vec.deref_mut s.blocks).2 s1, cur := o } ∧ o = none := by
   obtain ⟨rowsOk, len, closed⟩ := terminate_f0 _ _ t good.1 allowed _ run
   refine ⟨⟨rowsOk, ?_⟩, closed⟩
   change s1.val.length = rows
@@ -314,8 +332,8 @@ scoped macro "forward_state" : tactic => `(tactic| (
   all_goals obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)))
 
 theorem lift_metadata_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
-    (op : U16) (idx : Usize) (opIs : op = 1#u16 ∨ op = 153#u16) (good : Good avoid rows s) :
-    Post (FnLift.lift_metadata s input a op idx) (fun out => Steps avoid rows s out.2) := by
+    (op : U16) (idx : Usize) (opIs : op = 1#u16 ∨ op = 153#u16) (good : Good direct avoid rows s) :
+    Post (FnLift.lift_metadata s input a op idx) (fun out => Steps direct avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_metadata at run
   rcases opIs with rfl | rfl
@@ -343,30 +361,35 @@ theorem lift_metadata_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a 
 
 /-- What an instruction step leaves: good rows, the frame, and a cursor that
 stays or is closed. -/
-def Lifted (avoid rows : Nat) (s t : FnLift) : Prop :=
-  Good avoid rows t ∧ Frame s t ∧ (t.cur = none ∨ t.cur = s.cur)
+def Lifted (direct : ssa.FuncId → Nat → Prop) (avoid rows : Nat) (s t : FnLift) : Prop :=
+  Good direct avoid rows t ∧ Frame s t ∧ (t.cur = none ∨ t.cur = s.cur)
 
-theorem Steps.lifted {avoid rows : Nat} {s t : FnLift} (step : Steps avoid rows s t) : Lifted avoid rows s t :=
+theorem Steps.lifted {avoid rows : Nat} {s t : FnLift} (step : Steps direct avoid rows s t) : Lifted direct avoid rows s t :=
   ⟨step.1, step.2.1, .inr step.2.2⟩
 
 theorem lift_named_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (a : Slice beam.BeamArg)
-    (idx : Usize) (good : Good avoid rows s) :
-    Post (FnLift.lift_named_call s input a 78#u16 idx) (fun out => Lifted avoid rows s out.2) := by
+    (idx : Usize) (good : Good direct avoid rows s)
+    (calls : ∀ (a0 a1 : beam.BeamArg) (n k : U64) (c : ssa.FuncId) (st : FnLift) (j : Usize)
+      (args : alloc.vec.Vec ssa.ValId),
+      a.val[0]? = some a0 → ssa.lift.uval a0 = ok n → a.val[1]? = some a1 → ssa.lift.uval a1 = ok k →
+      input.mc.imports.val[(UScalar.cast .Usize k).val]? = some (.Direct c) →
+      FnLift.x_args st input (UScalar.cast .U32 n) j = ok (.Ok args) → direct c args.val.length) :
+    Post (FnLift.lift_named_call s input a 78#u16 idx) (fun out => Lifted direct avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_named_call at run
   reduce_at run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-  obtain ⟨r, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨a0, a0Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨n, nRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨n32, n32Run, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨r, xRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
   cases r with
   | Ok args =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
     obtain rfl := Result.ok_injective cfRun
     reduce_at run
-    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
-    obtain ⟨c, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨a1, a1Run, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨c, cRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨target, s1⟩, targetRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨step, notClosure⟩ := call_target_f0 s c good _ targetRun
     simp only [lift, bind_ok] at run
@@ -374,10 +397,41 @@ theorem lift_named_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (
     obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
     unfold ssa.lift.finish_tail_call at finRun
     obtain ⟨term, termRun, finRun⟩ := (bind_eq_ok _ _ _).mp finRun
-    have allowed : ∀ c, s1.cur = some c → F0TermOk avoid c.val term := by
-      intro c _
+    have allowed : ∀ cur, s1.cur = some cur → F0TermOk direct avoid cur.val term := by
+      intro cur _
       cases target with
-      | Direct _ => obtain rfl := Result.ok_injective termRun; trivial
+      | Direct fid =>
+        obtain rfl := Result.ok_injective termRun
+        have callee : c = .Direct fid := by
+          cases c with
+          | Direct g =>
+            simp only [FnLift.call_target] at targetRun
+            have e := (Prod.mk.inj (Result.ok_injective targetRun)).1
+            cases e; rfl
+          | Bif _ _ =>
+            simp only [FnLift.call_target] at targetRun
+            cases (Prod.mk.inj (Result.ok_injective targetRun)).1
+          | Apply _ _ =>
+            simp only [FnLift.call_target] at targetRun
+            obtain ⟨⟨_, _⟩, _, targetRun⟩ := (bind_eq_ok _ _ _).mp targetRun
+            obtain ⟨⟨_, _⟩, _, targetRun⟩ := (bind_eq_ok _ _ _).mp targetRun
+            cases (Prod.mk.inj (Result.ok_injective targetRun)).1
+        subst callee
+        unfold FnLift.import at cRun
+        obtain ⟨k, kRun, cRun⟩ := (bind_eq_ok _ _ _).mp cRun
+        obtain ⟨k', k'Run, cRun⟩ := (bind_eq_ok _ _ _).mp cRun
+        obtain rfl : UScalar.cast .Usize k = k' := Result.ok_injective k'Run
+        obtain ⟨inside, found⟩ := vidx_ok _ _ _ cRun
+        obtain rfl : UScalar.cast .U32 n = n32 := Result.ok_injective n32Run
+        have at0 : a.val[0]? = some a0 := by
+          obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ a0Run
+          rw [e]; simp
+        have at1 : a.val[1]? = some a1 := by
+          obtain ⟨hi, e⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ a1Run
+          rw [e]; simp
+        have imported : input.mc.imports.val[(UScalar.cast .Usize k).val]? = some (.Direct fid) := by
+          rw [found]; exact List.getElem?_eq_getElem inside
+        exact calls a0 a1 n k fid s idx args at0 nRun at1 kRun imported xRun
       | Import _ _ => obtain rfl := Result.ok_injective termRun; trivial
       | Apply _ _ => obtain rfl := Result.ok_injective termRun; trivial
       | Closure f => exact absurd rfl (notClosure f)
@@ -407,10 +461,11 @@ theorem opcode_cases {ins : beam.BeamInstr} (member : ins.opcode.val ∈ F0Opcod
 /-- One F0 instruction keeps the rows good and the frame. Only `func_info`
 raises, and only where the caller allows it. -/
 theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b : Usize)
-    (code : ∀ ins ∈ input.m.code.val, F0Instr ins) (good : Good avoid rows s)
+    (code : ∀ ins ∈ input.m.code.val, F0Instr ins) (calls : CallsDirect direct input)
+    (good : Good direct avoid rows s)
     (raiseAt : ∀ ins, input.m.code.val[idx.val]? = some ins → ins.opcode = 2#u16 →
       ∀ c, s.cur = some c → c.val = avoid) :
-    Post (FnLift.lift_instr s input idx b) (fun out => Lifted avoid rows s out.2) := by
+    Post (FnLift.lift_instr s input idx b) (fun out => Lifted direct avoid rows s out.2) := by
   rintro ⟨res, after⟩ run
   unfold FnLift.lift_instr at run
   obtain ⟨ins, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -512,7 +567,11 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
     rw [h] at run
     reduce_at run
     obtain ⟨⟨r, s1⟩, callRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    have step := lift_named_call_f0 s input _ idx good _ callRun
+    have insMem : ins ∈ input.m.code.val := insEq ▸ List.getElem_mem inside
+    have step := lift_named_call_f0 s input _ idx good
+      (fun a0 a1 n k c st j args at0 n0 at1 k1 imp xs => calls ins insMem h a0 a1 n k c st j args
+        (by simpa only [BeamcProofs.Ssa.deref_val] using at0) n0
+        (by simpa only [BeamcProofs.Ssa.deref_val] using at1) k1 imp xs) _ callRun
     forward_state <;> exact step
   · -- line
     rw [h] at run
