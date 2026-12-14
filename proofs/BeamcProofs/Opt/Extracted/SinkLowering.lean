@@ -150,7 +150,7 @@ theorem sweep_link_relocation (sourceAt : input.functions.val[fi.val]? = some g)
       (CoreToFullSsa.programLink (sweptProgram input fi g')) := by
   let run := sweepReplacement sourceAt sweep
   have relocates := sweep_relocates sourceAt sweep
-  refine ⟨run.header.modAtom, run.linked_callee relocates, run.linked_export_ids, ?_, run.linked_literals⟩
+  refine ⟨run.header.modAtom, run.linked_callee relocates, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   rw [sweep_closures sourceAt sweep lowered]
   exact PcLayout.closure_signatures _ _
 

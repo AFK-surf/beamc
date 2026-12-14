@@ -483,16 +483,18 @@ def Program.fetch (program : Program) (point : Point) : Option Block :=
 def Program.tables : Program → FullSsa.Program
   | .reference code | .extended code _ => code
 
-private def moduleCode (core : ssa.SsaProgram) (m : Nat) : Option (Nat × Array Block) := do
-  let link := CoreToFullSsa.programLink core
+private def moduleCode (core : ssa.SsaProgram) (m : Nat)
+    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option (Nat × Array Block) := do
+  let link := CoreToFullSsa.programLink core funIndex
   let code ← ((coreLowering% moduleLayout) core m).mapM fun (f, base) =>
     function (.ofProgram core) f base link
   return (m, code.foldl (· ++ ·) #[])
 
-private def extendedProgram (core : ssa.SsaProgram) (external : Exports) : Option Program := do
+private def extendedProgram (core : ssa.SsaProgram) (external : Exports)
+    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option Program := do
   let modules := (core.functions.val.map (·.mod_atom.val)).eraseDups
-  let link := CoreToFullSsa.programLink core
-  let rows ← modules.mapM (moduleCode core)
+  let link := CoreToFullSsa.programLink core funIndex
+  let rows ← modules.mapM (fun m => moduleCode core m funIndex)
   let tables : FullSsa.Program := {
     blocks := fun _ => #[]
     atomTable := core.atom_table.val
@@ -506,10 +508,11 @@ private def extendedProgram (core : ssa.SsaProgram) (external : Exports) : Optio
   }
   return .extended tables (fun m => (rows.lookup m).getD #[])
 
-def program (core : ssa.SsaProgram) (external : Exports) : Option Program :=
-  match CoreToFullSsa.program core external with
+def program (core : ssa.SsaProgram) (external : Exports)
+    (funIndex : Option CoreToFullSsa.FunIndexTable := none) : Option Program :=
+  match CoreToFullSsa.program core external funIndex with
   | some old => some (.reference old)
-  | none => extendedProgram core external
+  | none => extendedProgram core external funIndex
 
 theorem program_reference {core : ssa.SsaProgram} {external : Exports} {old : FullSsa.Program}
     (existing : CoreToFullSsa.program core external = some old) :

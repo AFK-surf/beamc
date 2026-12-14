@@ -453,7 +453,7 @@ theorem forward_link_relocation (sourceAt : input.functions.val[fi.val]? = some 
       f (forwardFunction drop fs)
       (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink (forwardProgram input fi drop fs)) := by
   let edit := forwardEdit (drop := drop) sourceAt sameHeader rewritten
-  refine ⟨edit.header.modAtom, edit.linked_callee, edit.linked_export_ids, ?_, edit.linked_literals⟩
+  refine ⟨edit.header.modAtom, edit.linked_callee, edit.linked_export_ids, ?_, edit.linked_literals, rfl⟩
   rw [forward_closures]
   exact edit.pcLayout.closure_signatures _
 

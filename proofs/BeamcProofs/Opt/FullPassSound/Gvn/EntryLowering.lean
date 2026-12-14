@@ -100,53 +100,8 @@ theorem closure_at_base (lowered : Extracted.CoreToFullSsa.program core external
     {entry : LocalFunEntry} (found : (Extracted.CoreToFullSsa.programLink core).funs m index = some entry)
     (at_ : entry.pc = base) :
     entry.signature.arity + entry.signature.captures = f.param_types.val.length := by
-  let captures := captureCounts core
-  let resolve (g : ssa.SsaFunction) : Option LocalFunEntry := do
-    if g.id.val ≠ index ∨ g.mod_atom.val ≠ m then none else
-      let n ← captures.lookup index
-      if n > g.param_types.val.length then none else
-        match g.conv with
-        | .UnboxedWorker => none
-        | .Boxed => do
-          let pc ← findEntry (moduleLayout core m) g.id
-          some ⟨pc, ⟨g.param_types.val.length - n, n⟩⟩
-  change (do let g ← core.functions.val[index]?; resolve g : Option LocalFunEntry) = some entry at found
-  cases row : core.functions.val[index]? with
-  | none => rw [row] at found; cases found
-  | some g =>
-    rw [row] at found
-    change resolve g = some entry at found
-    unfold resolve at found
-    split at found
-    · cases found
-    · rename_i named
-      have sameId : g.id.val = index := by
-        by_contra differs
-        exact named (.inl differs)
-      cases number : captures.lookup index with
-      | none => rw [number] at found; cases found
-      | some count =>
-        rw [number] at found
-        change (if count > g.param_types.val.length then none else _) = some entry at found
-        split at found
-        · cases found
-        · rename_i fits
-          cases conv : g.conv with
-          | UnboxedWorker => rw [conv] at found; cases found
-          | Boxed =>
-            rw [conv] at found
-            cases address : findEntry (moduleLayout core m) g.id with
-            | none => rw [address] at found; cases found
-            | some pc =>
-              rw [address] at found
-              have same : (⟨pc, ⟨g.param_types.val.length - count, count⟩⟩ : LocalFunEntry) = entry :=
-                Option.some.inj found
-              subst same
-              dsimp only at at_ ⊢
-              subst at_
-              have rowId : core.functions.val[g.id.val]? = some g := by rw [sameId]; exact row
-              cases resolved_at_base lowered ids located rowId address
-              omega
+  -- Without the FunT index table the reference closure table is empty (fail-closed, `FUNINDEX-TOP`).
+  cases (show (none : Option LocalFunEntry) = some entry from found)
 
 end Resolution
 

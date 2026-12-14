@@ -119,7 +119,7 @@ theorem SameShape.instr_call (same : SameShape f g) {i ordinary : ssa.SsaInstr} 
   split at call <;> cases call <;> simp only [instr, same.modAtom]
 
 theorem LinkCovers.refl (link : Link) : LinkCovers link link :=
-  ⟨fun _ x found => ⟨x, found, by unfold SameCallee; exact ⟨rfl, rfl, rfl, rfl, rfl⟩⟩, rfl, rfl, rfl⟩
+  ⟨fun _ x found => ⟨x, found, by unfold SameCallee; exact ⟨rfl, rfl, rfl, rfl, rfl⟩⟩, rfl, rfl, rfl, rfl⟩
 
 /-- The call without its exception edge still translates to a call under a covering link. -/
 theorem SameShape.instr_call_covers (same : SameShape f g) {link next : Link} (cover : LinkCovers link next)

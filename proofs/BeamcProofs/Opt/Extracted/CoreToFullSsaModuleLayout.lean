@@ -513,30 +513,7 @@ protected theorem program_makeFun_consistent {p : ssa.SsaProgram} {external : Ex
     obtain ⟨⟨callee, pc⟩, _, fnEntry, hfnEntry, hif⟩ := hins
     split at hif
     · rename_i hlen
-      simp only [programLink, closureEntries, Bind.bind, Option.bind] at hfnEntry
-      cases hpf : p.functions.val[id.val]? with
-      | none => simp [hpf] at hfnEntry
-      | some cf =>
-        simp only [hpf] at hfnEntry
-        split at hfnEntry
-        · cases hfnEntry
-        · cases hlk : (captureCounts p).lookup id.val with
-          | none => simp [hlk] at hfnEntry
-          | some n =>
-            simp only [hlk] at hfnEntry
-            split at hfnEntry
-            · cases hfnEntry
-            · cases hc : cf.conv with
-              | UnboxedWorker => simp [hc] at hfnEntry
-              | Boxed =>
-                simp only [hc] at hfnEntry
-                cases hfe : findEntry (moduleLayout p callee.mod_atom.val) cf.id with
-                | none => simp [hfe] at hfnEntry
-                | some _ =>
-                  simp only [hfe, Option.pure_def, Option.some.injEq] at hfnEntry
-                  subst fnEntry
-                  change n = free.val.length at hlen
-                  rw [← hlen]
+      simp [programLink, closureEntries] at hfnEntry
     · cases hif
   have h1 := hcap hf1 hb1 hi1
   have h2 := hcap hf2 hb2 hi2

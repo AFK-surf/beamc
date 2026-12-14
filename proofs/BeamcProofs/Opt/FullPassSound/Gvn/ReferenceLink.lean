@@ -1142,43 +1142,7 @@ placed function entry, with its logical identity remaining module-local. -/
 theorem linked_reference_closure_location {core : ssa.SsaProgram} {m id : Nat}
     {entry : LocalFunEntry} (found : (CoreToFullSsa.programLink core).funs m id = some entry) :
     ∃ f, (f, entry.pc) ∈ moduleLayout core m := by
-  let captures := (coreLowering% captureCounts) core
-  let resolve (f : ssa.SsaFunction) : Option LocalFunEntry := do
-    if f.id.val ≠ id ∨ f.mod_atom.val ≠ m then none else
-      let n ← captures.lookup id
-      if n > f.param_types.val.length then none else
-        match f.conv with
-        | .UnboxedWorker => none
-        | .Boxed => do
-          let pc ← findEntry (moduleLayout core m) f.id
-          some ⟨pc, ⟨f.param_types.val.length - n, n⟩⟩
-  change (do let f ← core.functions.val[id]?; resolve f : Option LocalFunEntry) = some entry at found
-  cases row : core.functions.val[id]? with
-  | none => rw [row] at found; cases found
-  | some f =>
-    rw [row] at found
-    change resolve f = some entry at found
-    unfold resolve at found
-    split at found
-    · cases found
-    · cases number : captures.lookup id with
-      | none => rw [number] at found; cases found
-      | some count =>
-        rw [number] at found
-        change (if count > f.param_types.val.length then none else _) = some entry at found
-        split at found
-        · cases found
-        · cases conv : f.conv with
-          | UnboxedWorker => rw [conv] at found; cases found
-          | Boxed =>
-            rw [conv] at found
-            cases address : findEntry (moduleLayout core m) f.id with
-            | none => rw [address] at found; cases found
-            | some pc =>
-              rw [address] at found
-              have same : (⟨pc, ⟨f.param_types.val.length - count, count⟩⟩ : LocalFunEntry) = entry :=
-                Option.some.inj found
-              cases same
-              exact find_entry_location address
+  -- Without the FunT index table the reference closure table is empty (fail-closed, `FUNINDEX-TOP`).
+  cases (show (none : Option LocalFunEntry) = some entry from found)
 
 end BeamcProofs.Opt.FullPassSound.Gvn

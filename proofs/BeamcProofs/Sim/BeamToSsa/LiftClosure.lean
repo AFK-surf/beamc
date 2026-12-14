@@ -17,7 +17,7 @@ theorem production_captured_closure_returns :
       lift_prepare beamProgram = ok (.Ok (planFromAtoms table)) ∧
       lift_program beamProgram = ok (.Ok compiledProgram) ∧
       LiftSourceNames.projectModules linkage (planFromAtoms table) literals = some (decoded table) ∧
-      LiftSsaExt.program compiledProgram external = some target ∧
+      LiftSsaExt.program compiledProgram external funIndex = some target ∧
       (decoded table).2 31 = [(0, 1)] ∧
       (source table).tables.exports 31 32 1 = .function 2 ∧
       target.tables.exports 31 32 1 = .function 0 ∧

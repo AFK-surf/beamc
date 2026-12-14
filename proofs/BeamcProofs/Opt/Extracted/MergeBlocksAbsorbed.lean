@@ -487,7 +487,7 @@ theorem absorbed_link_relocation (sourceAt : input.functions.val[fi.val]? = some
       f (absorbedFunction chains fs)
       (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink (absorbedProgram input fi chains fs)) := by
   let edit := absorbedEdit (chains := chains) sourceAt sameHeader rewritten
-  refine ⟨edit.header.modAtom, edit.linked_callee, edit.linked_export_ids, ?_, edit.linked_literals⟩
+  refine ⟨edit.header.modAtom, edit.linked_callee, edit.linked_export_ids, ?_, edit.linked_literals, rfl⟩
   rw [absorbed_closures]
   exact edit.pcLayout.closure_signatures _
 

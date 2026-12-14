@@ -60,7 +60,7 @@ theorem DceExecution.linkRelocation {input optimized : ssa.SsaProgram} {index : 
     ReferenceLinkRelocation run.edit.pcLayout run.original run.updated
       (Extracted.CoreToFullSsa.programLink input) (Extracted.CoreToFullSsa.programLink optimized) := by
   refine ⟨run.edit.header.modAtom, run.edit.linked_callee, run.edit.linked_export_ids, ?_,
-    run.edit.linked_literals⟩
+    run.edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   · rw [run.linked_closures preserves]
     exact run.edit.pcLayout.closure_signatures _
 

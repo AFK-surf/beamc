@@ -111,29 +111,8 @@ theorem calleeEntry_point {input : ssa.SsaProgram} {m t : Nat}
 
 theorem funs_point {input : ssa.SsaProgram} {m index : Nat} {e : LocalFunEntry}
     (h : (programLink input).funs m index = some e) : EntryPoint input ⟨m, e.pc⟩ := by
-  change (do
-    let f ← input.functions.val[index]?
-    if f.id.val ≠ index ∨ f.mod_atom.val ≠ m then none else
-    let n ← (captureCounts input).lookup index
-    if n > f.param_types.val.length then none else
-    match f.conv with
-    | .UnboxedWorker => none
-    | .Boxed => do
-      let pc ← findEntry (moduleLayout input m) f.id
-      return (⟨pc, ⟨f.param_types.val.length - n, n⟩⟩ : LocalFunEntry)) = some e at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨f, -, h⟩ := h
-  split at h
-  · cases h
-  · obtain ⟨n, -, h⟩ := Option.bind_eq_some_iff.mp h
-    split at h
-    · cases h
-    · split at h
-      · cases h
-      · obtain ⟨pc, hpc, h⟩ := Option.bind_eq_some_iff.mp h
-        simp only [Option.pure_def, Option.some.injEq] at h
-        subst h
-        exact .inl (findEntry_mem hpc)
+  -- Without the FunT index table the reference closure table is empty (fail-closed, `FUNINDEX-TOP`).
+  cases (show (none : Option LocalFunEntry) = some e from h)
 
 /-- **The entries of a lowered program are entry points**, given that external exports name only
 modules with no function of the program. -/

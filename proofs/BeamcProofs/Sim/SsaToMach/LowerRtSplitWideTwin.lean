@@ -132,18 +132,15 @@ theorem TwinProgs.link {g u : ssa.SsaFunction} {pg pu : ssa.SsaProgram} (t : Twi
   exportId := by
     funext m n a
     simp only [programLink, exportId, t.exports]
+  -- `programLink`'s default has no FunT index table, so both closure tables are empty
+  -- (fail-closed, `FUNINDEX-TOP`).
   funs := by
     funext m index
-    simp only [programLink, closureEntries, t.captures]
-    rcases t.get index with e | ⟨eg, eu⟩
-    · rw [e]
-      first | rfl | (simp only [Option.bind_eq_bind, t.findEntry_eq]; done) | simp [t.findEntry_eq]
-    · rw [eg, eu]
-      simp only [Option.bind_eq_bind, Option.bind_some, t.fns.id, t.fns.mod, t.fns.params, t.fns.conv,
-        t.findEntry_eq]
+    first | rfl | simp [programLink, closureEntries]
   literal := by
     funext id
     simp only [programLink, literalTable_congr t.literals t.records]
+  funIndex := rfl
   none_iff := by
     intro id
     simp only [programLink]
