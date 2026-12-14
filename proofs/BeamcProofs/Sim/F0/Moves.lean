@@ -879,7 +879,8 @@ theorem untouched_of_stack {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.S
 
 /-- **The stack chain at a boundary, kept by the moves after it** (x86-64, no caller frame): with
 `E` the boot SP, the word at `E` holds the boot return address (`MachRel.ras` at depth 0), SP plus
-the frame is `E` (`MachRel.sp` / `entered`), and a machine state that keeps the pinned registers
+the frame is `E` (`MachRel.sp` / `entered`), `E` is a word of the stack (`MachRel.EntryOk`), and a
+machine state that keeps the pinned registers
 and every untouched word keeps both. -/
 theorem chainHereF_of_rel {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.Cert}
     {tbl : AbiTable W} {bootSp : BitVec 64} {s : MachEv.State W} {t : FullMachine.State W}
@@ -917,7 +918,7 @@ theorem chainHereF_of_rel {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRe
   have spP : Arch.x86.spReg ∈ pinned Arch.x86 := by simp [pinned]
   have env := machRel_moveEnv rel
   have kept := unt bootSp (untouched_of_stack env (by omega) (by simpa [Arch.x86] using hi8))
-  refine ⟨bootSp.toNat, frames, ?_, ?_⟩
+  refine ⟨bootSp.toNat, frames, ?_, ?_, by simpa [Arch.x86] using hi8⟩
   · show m'.mem.read64 _ = _
     rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, kept]
     simpa using ra

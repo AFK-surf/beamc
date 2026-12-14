@@ -1,0 +1,121 @@
+import BeamcProofs.Sim.F0.NarrowGLC
+import BeamcProofs.Top.MachSimNarrow
+import BeamcProofs.Top.MachSimBoot
+
+/-!
+# The second hop's guard in K2's instance: `GuardLC` over the object's rows (G4-try)
+
+`machSim_live_glc`: in an instance of a certified x86-64 run that is a program the object
+describes (`ProgOfImage`, which `NativeMachEvConcl` gives with the instance), the narrow live hop
+from every boot state of a certified function, whose related states satisfy K2's first-hop guard
+`GuardLC i.arch i.abi i.prog (i.tbl W) (objRows i.arch obj)`. It has the shape of LV's `live`
+(`machSimAtBoot_of_live`), with the object-level facts outside:
+
+* `RowsAgree` from `ProgOfImage` (`rowsAgree_of_progOfImage`: `walked`, `stackRoots`, `frameSize`);
+* `entryNoRow`: the boot landing has no row (V5's `stackMapOf_in_text`, `text.length < bootRet`);
+* named premises until their rules land: `noCmp` (E1, CERT-RT-RELOCS: no call site calls
+  `CallRt BifCmp`), `inFrame` (V2 #1521, `FuncChecked.rootsInFrame` over `progChecked_of_run`),
+  `safepointOf` (a call with stack roots has a safepoint: `machStackRoots`).
+-/
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Top.General
+
+open BeamcCore.Opt BeamcCore.Mach
+open BeamcProofs.Spec FullMachine FullSsa
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachRel
+open BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.Narrow
+open BeamcProofs.Top
+
+/-- **The object's rows agree with a program it describes** at the return points the collector
+walks (`ProgOfImage`'s `walked`, `stackRoots`, `frameSize`). -/
+theorem rowsAgree_of_progOfImage {W : Type} {arch : Arch} {obj : Image} {literals : Mem}
+    {bootRet : BitVec 64} {prog : Prog} {tbl : AbiTable W}
+    (h : ProgOfImage arch obj literals bootRet prog tbl) : RowsAgree prog tbl (objRows arch obj) := by
+  intro g k l' safe notCmp roots
+  obtain ⟨e, he⟩ := Option.ne_none_iff_exists'.mp (h.walked g k safe notCmp)
+  obtain ⟨l, hl, perm⟩ := h.stackRoots g k e safe he
+  rw [roots] at hl
+  cases hl
+  refine ⟨stackMapRoots arch e, ?_, perm⟩
+  show (obj.stackMap (prog.retAddr g (k + 1)).toNat).map _ = _
+  rw [he, ← h.frameSize g k e safe he]
+  rfl
+
+/-- **The second hop with K2's first-hop guard** (x86-64), in LV's `live` shape: for every
+certificate the narrow check accepts and every boot state of a certified function, the live hop
+whose related states satisfy `GuardLC` over the object's rows. -/
+theorem machSim_live_glc {W : Type} {st : Stages} {img obj : Image} {literals : Mem}
+    {bootRet : BitVec 64} {i : MachEvInst} {runtime : Runtime W} {lowered : FullSsa.Program}
+    (inst : InstanceOf .LinuxX86_64 st img i)
+    (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
+    (entryRet : i.prog.entryRet = bootRet)
+    (entryNoRow : objRows i.arch obj bootRet.toNat = none)
+    (linked : ∃ e, Opt.Extracted.CoreToFullSsa.programExt (lowOf st) e = some lowered)
+    (noCmp : ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp))
+    (inFrame : ∀ g, RootsInFrame i.arch i.prog g)
+    (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
+      (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k) :
+    ∀ cert, Checked W i.arch i.abi i.prog cert (lowOf st) lowered i.thunkOf i.unpack i.exportOf →
+    ∀ (s0 : MachEv.State W) f fc (process : Process W) args,
+      Init i.arch i.abi i.prog f s0 → cert.funcs s0.func = some fc →
+      BootOk i.arch i.abi i.prog s0 fc process args →
+      SafeFrom (FullSsa.step runtime lowered) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
+      ∃ hop : RankedSimulationRel
+          (MachEvStep i.arch i.abi i.prog (i.tbl W) runtime)
+          (MachEv.Ends i.arch i.abi i.prog (i.tbl W))
+          (stepEdge (resumeStep (FullSsa.step runtime lowered)))
+          (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime lowered)))),
+        hop.related s0 (State.initial ⟨fc.modAtom, fc.base⟩ process args) [] ∧
+        (∀ {m s owed}, hop.related m s owed →
+          GuardLC i.arch i.abi i.prog (i.tbl W) (objRows i.arch obj) m) ∧
+        ∀ {m s owed}, hop.related m s owed →
+          (¬ ∃ trace m', MachEvStep i.arch i.abi i.prog (i.tbl W) runtime m trace m') →
+          (¬ ∃ last final, MachEv.Ends i.arch i.abi i.prog (i.tbl W) m last final) →
+          ¬ MidStop i.arch i.abi i.prog (i.tbl W) m →
+          ∃ n trace s', Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime lowered))
+            s n trace s' ∧ FullSsa.step runtime lowered s' = .stuck := by
+  intro cert chk s0 f fc process args init hfc boot safe
+  have agree := rowsAgree_of_progOfImage pio
+  have noRow : objRows i.arch obj i.prog.entryRet.toNat = none := by rw [entryRet]; exact entryNoRow
+  have traces : TraceReprTotal AbiWitness.abiReal := fun _ _ _ => ⟨.nil, rfl⟩
+  have xne := inst.xretNotEntry
+  have xn0 := inst.xretNe
+  have harch : i.arch = Arch.x86 := inst.arch
+  have habi : i.abi = AbiWitness.abiReal := inst.abi
+  clear pio entryRet entryNoRow
+  rcases i with ⟨arch, abi⟩
+  simp only at harch habi
+  subst harch habi
+  exact machSim_narrow_live_glc (archOk_of (.inl rfl)) AbiWitness.abiOk_real xne chk
+    xn0 linked traces agree noRow noCmp inFrame safepointOf init hfc boot safe
+
+
+/-- **`MachSimAtBoot` with K2's first-hop guard** (x86-64): `compose_x86_first`'s `mach` for an
+instance the object describes, from LV's boot bridge (`machBoot_wiring`, `machSimAtBoot_of_live`)
+and `machSim_live_glc`. -/
+theorem machSimAtBoot_glc {W : Type} {prod : Production} {raw : List (Slice Std.U8)}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img obj : Image}
+    {i : MachEvInst} {link : Frontend.Linkage} {lowered : FullSsa.Program} {runtime : Runtime W}
+    {literals : Mem} {bootRet : BitVec 64}
+    (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
+    (inst : InstanceOf .LinuxX86_64 st img i)
+    (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) = some lowered)
+    (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val)
+    (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
+    (entryRet : i.prog.entryRet = bootRet)
+    (entryNoRow : objRows i.arch obj bootRet.toNat = none)
+    (noCmp : ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp))
+    (inFrame : ∀ g, RootsInFrame i.arch i.prog g)
+    (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
+      (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k) :
+    ComposeX86.MachSimAtBoot i (GuardLC i.arch i.abi i.prog (i.tbl W) (objRows i.arch obj)) st
+      runtime lowered := by
+  obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table
+  refine machSimAtBoot_of_live wiring ?_
+  intro s0 f init fc hfc process args boot safe
+  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ noCmp inFrame safepointOf cert chk
+    s0 f fc process args init hfc boot safe
+
+end BeamcProofs.Top.General
