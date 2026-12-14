@@ -32,29 +32,52 @@
 use crate::mach::{Cond, RtSym};
 use alloc::string::String;
 
-/// The builtins F0 programs may call (lead ruling: a whitelist). Mirrors
-/// `proofs/BeamcProofs/Spec/F0Builtins.lean` (`f0Builtins`); a unit test compares them.
-pub const F0_BUILTINS: &[(&str, &str, usize)] = &[
-    ("erlang", "get_module_info", 1),
-    ("erlang", "get_module_info", 2),
-    ("erlang", "display", 1),
-    ("erlang", "halt", 2),
+/// One admitted builtin (`module:function/arity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Admitted {
+    pub module: &'static str,
+    pub function: &'static str,
+    pub arity: usize,
+}
+
+/// Number of admitted builtins.
+pub const ADMITTED_COUNT: usize = 4;
+
+/// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
+/// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
+/// and, row for row, `proofs/BeamcProofs/Spec/F0Builtins.lean`'s `f0Builtins` (unit test
+/// `f0_builtins_match_the_lean_spec`). Every row is an OTP 29 BIF (`f0_builtins_are_otp_bifs`).
+/// Adding a builtin is adding a row here and in `f0Builtins`, with its model row.
+pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
+    Admitted { module: "erlang", function: "get_module_info", arity: 1 },
+    Admitted { module: "erlang", function: "get_module_info", arity: 2 },
+    Admitted { module: "erlang", function: "display", arity: 1 },
+    Admitted { module: "erlang", function: "halt", arity: 2 },
 ];
 
-/// `module:function/arity` is an F0 builtin.
+/// Does row `e` name `module:function/arity`?
+fn admitted_row(e: Admitted, module: &str, function: &str, arity: usize) -> bool {
+    e.arity == arity
+        && crate::beam::keys::cmp_bytes(e.module.as_bytes(), module.as_bytes()) == 0
+        && crate::beam::keys::cmp_bytes(e.function.as_bytes(), function.as_bytes()) == 0
+}
+
+/// Does row `index` of `ADMITTED` name `module:function/arity`?
+fn admitted_at(index: usize, module: &str, function: &str, arity: usize) -> bool {
+    admitted_row(ADMITTED[index], module, function, arity)
+}
+
+/// `module:function/arity` is an admitted builtin: a scan of `ADMITTED`.
 pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
-    // Written out entry by entry (`F0_BUILTINS` is a slice of `&str` tuples, which Aeneas does
-    // not translate); `f0_builtin_matches_the_list` checks that it agrees with `F0_BUILTINS`.
-    if crate::beam::keys::cmp_bytes(module.as_bytes(), "erlang".as_bytes()) == 0 {
-        if crate::beam::keys::cmp_bytes(function.as_bytes(), "get_module_info".as_bytes()) == 0 {
-            arity == 1 || arity == 2
-        } else if crate::beam::keys::cmp_bytes(function.as_bytes(), "display".as_bytes()) == 0 {
-            arity == 1
-        } else {
-            crate::beam::keys::cmp_bytes(function.as_bytes(), "halt".as_bytes()) == 0 && arity == 2
+    let mut i = 0;
+    loop {
+        if i >= ADMITTED_COUNT {
+            break false;
         }
-    } else {
-        false
+        if admitted_at(i, module, function, arity) {
+            break true;
+        }
+        i += 1;
     }
 }
 
