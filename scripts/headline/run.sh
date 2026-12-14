@@ -5,7 +5,10 @@
 # usage: <beamc checkout>/scripts/headline/run.sh [out-dir]
 #   measures the checkout the script sits in (out-dir defaults to <checkout>/target/headline)
 # env:   OTP=<OTP install root holding lib/*/ebin/*.beam> (default ~/.cache/shelf/otp-29.1.2/erlang)
-#        BEAMC_SHA=<commit> when the checkout is not a git work tree (a synced copy)
+#        HEADLINE_SHA=<commit>, HEADLINE_TREE=<tree> when the checkout is not a git work tree (a
+#        synced copy). Their old names BEAMC_SHA and BEAMC_TREE are still read, and are then removed
+#        from the environment: `beamc --certified` refuses to run with any BEAMC_ variable it does not
+#        accept set (CERTIFIED-CLOSED-INPUTS), so nothing this script starts sees them
 #        HEADLINE_PROOFS=1 also builds the proofs and checks the theorems (proved.py); otherwise
 #        every theorem counts as unproved and the headline is 0
 # out:   <out-dir>/headline.json   the measurement (see combine.py)
@@ -45,8 +48,11 @@ otp=$(cat "$OTP"/releases/*/OTP_VERSION 2>/dev/null | head -1 || true)
 corpus=$(for b in "${beams[@]}"; do printf '%s  %s\n' "$(sha256sum < "$b" | cut -d' ' -f1)" "${b#"$OTP"/}"; done | sha256sum | cut -d' ' -f1)
 
 cd "$root"
-if [ -n "${BEAMC_SHA:-}" ]; then
-  sha=$BEAMC_SHA
+HEADLINE_SHA=${HEADLINE_SHA:-${BEAMC_SHA:-}}
+export HEADLINE_TREE=${HEADLINE_TREE:-${BEAMC_TREE:-}}
+unset BEAMC_SHA BEAMC_TREE
+if [ -n "$HEADLINE_SHA" ]; then
+  sha=$HEADLINE_SHA
 else
   sha=$(git rev-parse HEAD)
   [ -z "$(git status --porcelain --untracked-files=no | head -1)" ] || sha="$sha-dirty"
