@@ -1,10 +1,11 @@
 /-
 # The x-entry stub's argument registers (MACHEV-XENTRY-ARGS)
 
-`MachEv.XEntryPost` loads the first `nparams` BEAM arguments into `Arch.cArgs`. This file ties
-`cArgs` to the Rust tables the stub is emitted from (`mach::X86_ARGS` / `A64_ARGS`,
-`crates/beamc-core/src/mach.rs`, extracted in `BeamcCore/Abi/Funs.lean`), and shows the post-state
-exists whenever `nparams ≤ cArgs.length` (the registers are distinct).
+`MachEv.XEntryPost` loads the first `nparams` BEAM arguments into `Arch.cArgs` and shifts the rest
+down the `ctx` x registers. This file ties `cArgs` to the Rust tables the stub is emitted from
+(`mach::X86_ARGS` / `A64_ARGS`, `crates/beamc-core/src/mach.rs`, extracted in
+`BeamcCore/Abi/Funs.lean`), and shows the post-state exists whenever `nparams ≤ cArgs.length` (the
+registers are distinct; nothing to shift).
 -/
 import BeamcProofs.Sim.MachEv
 import BeamcCore.Abi.Funs
@@ -31,11 +32,18 @@ def xentryState (arch : Arch) (xWords : Nat → BitVec 64) (n : Nat) (m : MState
   { m with regs := fun r =>
       if r ∈ arch.cArgs.take n then xWords ((arch.cArgs.take n).idxOf r) else m.regs r }
 
+/-- With every parameter in an argument register, the stub shifts nothing. -/
+theorem xentryMem_of_le {arch : Arch} {abi : Abi} {ctxA : BitVec 64} {xWords : Nat → BitVec 64}
+    {n : Nat} (hn : n ≤ arch.cArgs.length) (mem : Memory) :
+    xentryMem arch abi ctxA xWords n mem = mem := by
+  simp [xentryMem, Nat.sub_eq_zero_of_le hn]
+
 /-- **The x-entry post-state exists** when the function's parameters fit the argument registers. -/
-theorem xentryPost_exists (arch : Arch) (nodup : arch.cArgs.Nodup) (xWords : Nat → BitVec 64)
-    {n : Nat} (hn : n ≤ arch.cArgs.length) (m : MState) :
-    XEntryPost arch xWords n m (xentryState arch xWords n m) := by
-  refine ⟨hn, ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
+theorem xentryPost_exists (arch : Arch) (abi : Abi) (ctxA : BitVec 64) (nodup : arch.cArgs.Nodup)
+    (xWords : Nat → BitVec 64) {n : Nat} (hn : n ≤ arch.cArgs.length)
+    (hx : n ≤ abi.xRegs) (m : MState) :
+    XEntryPost arch abi ctxA xWords n m (xentryState arch xWords n m) := by
+  refine ⟨hx, ?_, ?_, rfl, (xentryMem_of_le hn m.mem).symm, rfl, rfl, rfl, rfl⟩
   · intro i r hi hr
     have hnd : (arch.cArgs.take n).Nodup := nodup.sublist (List.take_sublist _ _)
     have hlt : i < (arch.cArgs.take n).length := by
@@ -47,7 +55,7 @@ theorem xentryPost_exists (arch : Arch) (nodup : arch.cArgs.Nodup) (xWords : Nat
     have hmem : r ∈ arch.cArgs.take n := he ▸ List.getElem_mem hlt
     show (if r ∈ arch.cArgs.take n then xWords ((arch.cArgs.take n).idxOf r) else m.regs r) = _
     rw [if_pos hmem, ← he, List.Nodup.idxOf_getElem hnd]
-  · intro r hr
+  · intro r hr _
     show (if r ∈ arch.cArgs.take n then xWords ((arch.cArgs.take n).idxOf r) else m.regs r) = _
     rw [if_neg hr]
 
