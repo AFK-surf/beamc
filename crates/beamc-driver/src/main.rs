@@ -456,9 +456,6 @@ fn main() {
         if target != BuildTarget::LinuxX86_64 {
             fail(format!("--certified: the certified build accepts only linux-x86_64, not {target}"));
         }
-        if defer_on_load {
-            fail("--certified does not support the init:boot/1 entry yet (deferred on_load lift)");
-        }
         // The certified build always runs the linear checker in strict mode (core
         // `compile_program_with`, `mach_verify::linear::check_program_strict`), so
         // `BEAMC_LINEAR_CHECK` is redundant there and any value is accepted. The gate report

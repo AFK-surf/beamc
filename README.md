@@ -218,8 +218,6 @@ this.
   that `--cache-dir` opens; there is no implicit cache directory.
 - **Wasm targets.** Core has no Wasm target. OpenBSD targets are accepted: they use core's
   Linux code generation.
-- **The `init:boot/1` entry.** It needs the deferred on_load lift, which
-  `compile_program_with` does not have yet.
 - **Modules with an `-on_load` hook**, with either entry ("the certified build refuses a
   module with an on_load hook"). Outside the OTP boot the runtime runs the hook before the
   program's entry, and the hook is not an image entry, so that code is outside the theorems;

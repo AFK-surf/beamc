@@ -624,8 +624,9 @@ impl<T> Drop for JoinOnDrop<T> {
 /// The driver only inflates gzip inputs, puts the modules in [`canonical_module_order`] and
 /// computes the oracle witness, which core validates (untrusted, as everywhere). None of the
 /// driver's own parallel pipeline runs: no function masks (tree-shake keeps whole modules), no
-/// dead-function or literal pruning, no caches. Not supported yet, so an error: the
-/// `init:boot/1` entry (deferred on_load lift is not in `compile_program_with`).
+/// dead-function or literal pruning, no caches. With the OTP boot entry (`defer_on_load`), core
+/// has refused every on_load module (`certified_no_on_load`), so the on_load table is empty and
+/// the driver only marks it as the OTP boot table (`otp_boot::mark_otp_boot_empty`).
 fn compile_certified(
     raw: &[&[u8]],
     target: Target,
@@ -634,14 +635,6 @@ fn compile_certified(
     predecoded: Option<Vec<BeamModule>>,
     t: &mut Timings,
 ) -> Result<BuildOutput, CompileError> {
-    if defer_on_load {
-        return Err(CompileError::new(
-            "certified",
-            "--certified does not support the init:boot/1 entry yet: core compile_program_with \
-             has no deferred on_load lift"
-                .into(),
-        ));
-    }
     let canonical = CanonicalInputs::new(raw, None, predecoded)?;
     let inflated = canonical
         .raw
@@ -659,8 +652,11 @@ fn compile_certified(
         ProgramWitness::default()
     };
     t.mark("certified.witness");
-    let program = beamc_core::compile_program_certified(&inputs, target, &witness)?;
+    let mut program = beamc_core::compile_program_certified(&inputs, target, &witness)?;
     t.mark("certified.compile_program");
+    if defer_on_load {
+        otp_boot::mark_otp_boot_empty(&mut program)?;
+    }
     Ok(BuildOutput {
         program,
         irc_hits: 0,
