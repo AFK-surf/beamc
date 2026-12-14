@@ -456,6 +456,13 @@ fn main() {
         if target != BuildTarget::LinuxX86_64 {
             fail(format!("--certified: the certified build accepts only linux-x86_64, not {target}"));
         }
+        // Native code linked in (`--link-extra` objects, archives, static NIF libraries) is
+        // outside the top theorems and could call into the runtime (`beamrt_register_export`
+        // is a C symbol): refuse it (SCOPE_REJECT `CERTIFIED-NO-NATIVE-INPUTS`). The runtime
+        // archive (`--runtime`) is the trusted runtime, not an extra input.
+        if !extra.is_empty() {
+            fail("--certified links no native code besides the runtime: drop --link-extra (CERTIFIED-NO-NATIVE-INPUTS)");
+        }
         // The certified build always runs the linear checker in strict mode (core
         // `compile_program_with`, `mach_verify::linear::check_program_strict`), so
         // `BEAMC_LINEAR_CHECK` is redundant there and any value is accepted. The gate report

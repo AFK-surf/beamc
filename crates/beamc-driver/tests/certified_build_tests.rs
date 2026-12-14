@@ -210,6 +210,22 @@ fn certified_build_is_core_compile_program_certified_and_uses_no_cache() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("--cache-dir"));
     assert!(!dir.exists(), "no cache directory is created");
 
+    // The CLI refuses native code linked in (`--link-extra`) before compiling or linking, even a
+    // file that does not exist (CERTIFIED-NO-NATIVE-INPUTS).
+    let nif = dir.with_extension("nif.a");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_beamc"))
+        .env_remove("BEAMC_LINEAR_CHECK")
+        .args(["--certified", "--target", "linux-x86_64", "--link-extra"])
+        .arg(&nif)
+        .arg("-o")
+        .arg(dir.with_extension("native.o"))
+        .arg(root.join("f0/f0.beam"))
+        .output()
+        .expect("run beamc");
+    assert!(!out.status.success(), "beamc --certified --link-extra must fail");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("CERTIFIED-NO-NATIVE-INPUTS"));
+    assert!(!dir.with_extension("native.o").exists(), "no object is written");
+
     // The CLI object is core's image too (oracle on, as by default). The target is explicit:
     // `core()` builds for Linux x86-64, and the CLI defaults to the host's target.
     let out_dir = std::env::temp_dir().join(format!("beamc-certified-cli-{}", std::process::id()));
