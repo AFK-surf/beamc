@@ -522,17 +522,16 @@ fn main() {
         }
         // The applications' `.app` files, the --embed directories and the --keep-boot
         // scripts are the executable's own release tree.
-        let (apps, files) =
-            bundle_tree(&app_files, &embeds, &keep_boots).unwrap_or_else(|e| fail(e));
-        bundle.apps.extend(apps);
-        bundle.files = files;
+        let tree = bundle_tree(&app_files, &embeds, &keep_boots).unwrap_or_else(|e| fail(e));
         if defer_on_load {
             // OTP's loader runs the on-load callbacks: it looks for the modules' object
             // files, and finds in the tree what stands for them.
             bundle.files.extend(
-                on_load_objects(&inputs, &slices, &app_files).unwrap_or_else(|e| fail(e)),
+                on_load_objects(&inputs, &slices, &app_files, &tree).unwrap_or_else(|e| fail(e)),
             );
         }
+        bundle.apps.extend(tree.apps);
+        bundle.files.extend(tree.files);
         bundle.boot_args = boot_args;
         bundle.normalize().unwrap_or_else(|e| fail(e));
         if !bundle.is_empty() {

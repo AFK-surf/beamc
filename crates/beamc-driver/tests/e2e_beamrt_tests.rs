@@ -1913,15 +1913,19 @@ fn bundle_tree_is_laid_out_as_an_otp_release() {
     std::fs::write(priv_dir.join("index.html"), b"<html>").unwrap();
     let boot = dir.join("start_clean.boot");
     let second = dir.join("start.boot");
-    std::fs::write(&boot, b"clean").unwrap();
-    std::fs::write(&second, b"start").unwrap();
+    std::fs::write(&boot, boot_script("clean", &[])).unwrap();
+    std::fs::write(&second, boot_script("start", &[])).unwrap();
 
     let app_files = [kernel.clone(), web, dashed, ("flat".to_string(), flat), other, kernel];
     let embeds = [
         ("kernel".to_string(), priv_dir.clone()),
         ("unknown".to_string(), priv_dir.clone()),
     ];
-    let (apps, files) = bundle_tree(&app_files, &embeds, std::slice::from_ref(&boot)).unwrap();
+    let tree = bundle_tree(&app_files, &embeds, std::slice::from_ref(&boot)).unwrap();
+    assert_eq!(tree.lib_dir("kernel"), Some("kernel-11.0.4"));
+    assert_eq!(tree.lib_dir("flat"), Some("flat"));
+    assert_eq!(tree.lib_dir("unknown"), None);
+    let (apps, files) = (tree.apps, tree.files);
     assert_eq!(apps, ["kernel", "web", "my-app", "flat", "misplaced", "kernel", "unknown"]);
     let mut bundle = Bundle { apps, files, ..Bundle::default() };
     bundle.normalize().unwrap();
@@ -1946,18 +1950,19 @@ fn bundle_tree_is_laid_out_as_an_otp_release() {
     let boot_file = |path: &str| {
         bundle.files.iter().find(|f| f.path == path).map(|f| f.data.as_slice())
     };
-    assert_eq!(boot_file("bin/start.boot"), Some(&b"clean"[..]));
+    assert_eq!(boot_file("bin/start.boot"), Some(&boot_script("clean", &[])[..]));
 
     // A script named start.boot is the default itself, wherever it comes in the list.
     for order in [[second.clone(), boot.clone()], [boot.clone(), second.clone()]] {
-        let (_, files) = bundle_tree(&[], &[], &order).unwrap();
+        let files = bundle_tree(&[], &[], &order).unwrap().files;
         let mut both = Bundle { files, ..Bundle::default() };
         both.normalize().unwrap();
         let listed: Vec<(&str, &[u8])> =
             both.files.iter().map(|f| (f.path.as_str(), f.data.as_slice())).collect();
+        let (start, clean) = (boot_script("start", &[]), boot_script("clean", &[]));
         assert_eq!(
             listed,
-            [("bin/start.boot", &b"start"[..]), ("bin/start_clean.boot", b"clean")],
+            [("bin/start.boot", &start[..]), ("bin/start_clean.boot", &clean[..])],
             "{order:?}"
         );
     }
@@ -1966,7 +1971,7 @@ fn bundle_tree_is_laid_out_as_an_otp_release() {
     let other_dir = dir.join("other");
     std::fs::create_dir_all(&other_dir).unwrap();
     let same_name = other_dir.join("start_clean.boot");
-    std::fs::write(&same_name, b"other").unwrap();
+    std::fs::write(&same_name, boot_script("other", &[])).unwrap();
     let error = bundle_tree(&[], &[], &[boot.clone(), same_name]).unwrap_err();
     assert!(
         error.starts_with("--keep-boot: two scripts named start_clean.boot"),
@@ -1980,12 +1985,127 @@ fn bundle_tree_is_laid_out_as_an_otp_release() {
     assert!(found[0].1.ends_with("lib/kernel-11.0.4/ebin/kernel.app"));
 }
 
+/// `{script, {Name, "1"}, Instructions}` in ETF, as `systools` writes a `.boot` file.
+/// Each `(app, vsn, path)` adds `{path, [Path]}` (when given) and
+/// `{apply, {application, load, [{application, App, [{vsn, Vsn}]}]}}`.
+fn boot_script(name: &str, apps: &[(&str, &str, Option<&str>)]) -> Vec<u8> {
+    fn atom(out: &mut Vec<u8>, name: &str) {
+        out.extend([119, name.len() as u8]);
+        out.extend(name.as_bytes());
+    }
+    fn string(out: &mut Vec<u8>, text: &str) {
+        out.push(107);
+        out.extend((text.len() as u16).to_be_bytes());
+        out.extend(text.as_bytes());
+    }
+    let mut instructions = 0u32;
+    let mut body = Vec::new();
+    for (app, vsn, path) in apps {
+        if let Some(path) = path {
+            body.extend([104, 2]);
+            atom(&mut body, "path");
+            body.push(108);
+            body.extend(1u32.to_be_bytes());
+            string(&mut body, path);
+            body.push(106);
+            instructions += 1;
+        }
+        body.extend([104, 2]);
+        atom(&mut body, "apply");
+        body.extend([104, 3]);
+        atom(&mut body, "application");
+        atom(&mut body, "load");
+        body.push(108);
+        body.extend(1u32.to_be_bytes());
+        body.extend([104, 3]);
+        atom(&mut body, "application");
+        atom(&mut body, app);
+        body.push(108);
+        body.extend(1u32.to_be_bytes());
+        body.extend([104, 2]);
+        atom(&mut body, "vsn");
+        string(&mut body, vsn);
+        body.extend([106, 106]);
+        instructions += 1;
+    }
+    let mut out = vec![131, 104, 3];
+    atom(&mut out, "script");
+    out.extend([104, 2]);
+    string(&mut out, name);
+    string(&mut out, "1");
+    if instructions == 0 {
+        out.push(106);
+    } else {
+        out.push(108);
+        out.extend(instructions.to_be_bytes());
+        out.extend(body);
+        out.push(106);
+    }
+    out
+}
+
+/// An application a boot script loads is in the tree even with no `.app` file beside the
+/// inputs: its `.app` is the specification the script carries, in the directory its
+/// `{path, ...}` names. A path no application of the executable is in fails the build.
+#[test]
+fn bundle_tree_carries_the_applications_a_boot_script_loads() {
+    use beamc_driver::bundle_tree;
+
+    let dir = TempDir::new("bundle-boot-apps");
+    // A `.app` beside the inputs, in a directory without the version: the script's layout wins.
+    let flat = dir.join("given.app");
+    std::fs::write(&flat, "{application, given, [{vsn, \"from file\"}]}.\n").unwrap();
+    let boot = dir.join("start_clean.boot");
+    std::fs::write(
+        &boot,
+        boot_script(
+            "clean",
+            &[
+                ("given", "2.0", Some("$ROOT/lib/given-2.0/ebin")),
+                ("synth", "1.2", Some("$ROOT/lib/synth-1.2/ebin")),
+            ],
+        ),
+    )
+    .unwrap();
+    let bundle =
+        bundle_tree(&[("given".to_string(), flat)], &[], std::slice::from_ref(&boot)).unwrap();
+    assert_eq!(bundle.apps, ["given", "synth"]);
+    assert_eq!(
+        bundle.lib_dirs,
+        [("given".to_string(), "given-2.0".to_string()), ("synth".to_string(), "synth-1.2".to_string())]
+    );
+    let tree: Vec<(&str, &str)> = bundle
+        .files
+        .iter()
+        .filter(|f| f.path.starts_with("lib/"))
+        .map(|f| (f.path.as_str(), std::str::from_utf8(&f.data).unwrap()))
+        .collect();
+    assert_eq!(
+        tree,
+        [
+            ("lib/given-2.0/ebin/given.app", "{application, given, [{vsn, \"from file\"}]}.\n"),
+            ("lib/synth-1.2/ebin/synth.app", "{application,synth,[{vsn,\"1.2\"}]}.\n"),
+        ]
+    );
+
+    // A path that names no application the executable carries.
+    let stray = dir.join("stray.boot");
+    std::fs::write(&stray, boot_script("stray", &[("synth", "1.2", Some("$ROOT/lib/other-9/ebin"))]))
+        .unwrap();
+    let error = bundle_tree(&[], &[], &[stray]).unwrap_err();
+    assert!(error.contains("names $ROOT/lib/other-9/ebin"), "{error}");
+    // Not a boot script at all.
+    let junk = dir.join("junk.boot");
+    std::fs::write(&junk, b"clean").unwrap();
+    assert!(bundle_tree(&[], &[], &[junk]).unwrap_err().starts_with("--keep-boot "));
+}
+
 /// For OTP's loader, the tree holds the digest of an on-load module's object file where
 /// the object file would be.
 #[test]
 fn on_load_modules_have_their_object_digest_in_the_tree() {
     use beamc_driver::cas::Sha256;
-    use beamc_driver::{on_load_objects, sibling_app_files};
+    use beamc_driver::{bundle_tree, on_load_objects, sibling_app_files, BundleTree};
 
     let with_on_load = e2e_fixture("static_nif_app/ebin/beamc_bundle_nif.beam");
     let without = e2e_fixture("static_nif_app/otp/filename.beam");
@@ -1999,13 +2119,28 @@ fn on_load_modules_have_their_object_digest_in_the_tree() {
     let app_files = sibling_app_files(&inputs);
     assert_eq!(app_files.len(), 1);
 
-    let files = on_load_objects(&inputs, &slices, &app_files).unwrap();
+    let tree = bundle_tree(&app_files, &[], &[]).unwrap();
+    let files = on_load_objects(&inputs, &slices, &app_files, &tree).unwrap();
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "lib/beamc_bundle_app/ebin/beamc_bundle_nif.beam");
     assert_eq!(files[0].data, Sha256::digest(&raw[0]));
     assert_eq!(files[0].data.len(), 32);
     // No application, no place in the tree.
-    assert!(on_load_objects(&inputs, &slices, &[]).unwrap().is_empty());
+    assert!(on_load_objects(&inputs, &slices, &[], &BundleTree::default()).unwrap().is_empty());
+
+    // A boot script names the application's directory with its version: the module's
+    // stand-in is in that directory, beside the application's `.app` file.
+    let boot = dir.join("start.boot");
+    std::fs::write(
+        &boot,
+        boot_script("start", &[("beamc_bundle_app", "0.1", Some("$ROOT/lib/beamc_bundle_app-0.1/ebin"))]),
+    )
+    .unwrap();
+    let tree = bundle_tree(&app_files, &[], std::slice::from_ref(&boot)).unwrap();
+    let files = on_load_objects(&inputs, &slices, &app_files, &tree).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].path, "lib/beamc_bundle_app-0.1/ebin/beamc_bundle_nif.beam");
+    assert!(tree.files.iter().any(|f| f.path == "lib/beamc_bundle_app-0.1/ebin/beamc_bundle_app.app"));
 }
 
 #[test]

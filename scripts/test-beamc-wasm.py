@@ -228,6 +228,7 @@ SKIPS = {
         "e2e_inet_gethost_of_the_release_tree_is_served_by_the_runtime": "OS resolver port and release tree",
         "embed_collects_regular_files_and_refuses_what_leaves_the_directory": "host bundle builder API, no executable",
         "bundle_tree_is_laid_out_as_an_otp_release": "native bundle builder API, no executable",
+        "bundle_tree_carries_the_applications_a_boot_script_loads": "native bundle builder API, no executable",
         "on_load_modules_have_their_object_digest_in_the_tree": "host object digest inspection, no executable",
         "only_applications_with_a_module_among_the_inputs_are_compiled_in": "host release builder API, no executable",
         "bundle_descriptor_lists_static_nifs_and_apps_on_every_target": "native object and static NIF inspection",

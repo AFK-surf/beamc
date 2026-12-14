@@ -17,6 +17,7 @@ mod obj_stackmap;
 mod obj_startup;
 pub mod obj_macho;
 mod otp_boot;
+pub mod boot_apps;
 pub mod pipeline;
 pub mod treeshake;
 pub mod v3_cache;
@@ -2945,39 +2946,25 @@ fn bundle_app_dir(app: &str, app_file: &std::path::Path) -> String {
 /// release on disk:
 ///
 /// * `lib/<app>[-<vsn>]/ebin/<app>.app` for each application compiled in (`app_files`),
+///   and for each application a `--keep-boot` script loads: the `.app` file beside the
+///   inputs when there is one, else the specification the script carries;
 /// * `lib/<app>[-<vsn>]/priv/...` for each `--embed <app>/priv=<dir>` (`embeds`),
 /// * `bin/<name>.boot` for each `--keep-boot` script (`boots`); the first is also
 ///   `bin/start.boot`, the script `init` boots when none is named.
 ///
-/// Returns the applications named and the files (not yet sorted).
+/// The tree is then an OTP root for every script: each `$ROOT/lib/<dir>/ebin` a script's
+/// `{path, ...}` names is there, or the build fails.
+///
+/// Returns the applications named, the files (not yet sorted) and each application's
+/// directory under `lib/` (the one place that decides it, see [`on_load_objects`]).
 pub fn bundle_tree(
     app_files: &[(String, std::path::PathBuf)],
     embeds: &[(String, std::path::PathBuf)],
     boots: &[std::path::PathBuf],
-) -> Result<(Vec<String>, Vec<EmbeddedFile>), String> {
+) -> Result<BundleTree, String> {
     let read = |path: &std::path::Path| {
         std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))
     };
-    let mut apps = Vec::new();
-    let mut files = Vec::new();
-    let mut dirs: FastMap<&str, String> = FastMap::default();
-    for (app, file) in app_files {
-        if dirs.contains_key(app.as_str()) {
-            continue;
-        }
-        let dir = bundle_app_dir(app, file);
-        files.push(EmbeddedFile {
-            path: format!("lib/{dir}/ebin/{app}.app"),
-            data: read(file)?,
-        });
-        dirs.insert(app, dir);
-        apps.push(app.clone());
-    }
-    for (app, dir) in embeds {
-        let lib_dir = dirs.get(app.as_str()).map_or(app.as_str(), String::as_str);
-        files.extend(embed_priv(app, lib_dir, dir)?);
-        apps.push(app.clone());
-    }
     let mut boot_names: Vec<&str> = Vec::new();
     for boot in boots {
         let name = boot
@@ -2992,13 +2979,71 @@ pub fn bundle_tree(
         }
         boot_names.push(name);
     }
+    let mut scripts = Vec::with_capacity(boots.len());
+    for boot in boots {
+        let data = read(boot)?;
+        let script = boot_apps::boot_script(&data)
+            .map_err(|e| format!("--keep-boot {}: {e}", boot.display()))?;
+        scripts.push((data, script));
+    }
+    let boot_app = |app: &str| {
+        scripts
+            .iter()
+            .find_map(|(_, script)| script.apps.iter().find(|boot_app| boot_app.name == app))
+    };
+    let mut apps = Vec::new();
+    let mut files = Vec::new();
+    let mut dirs: FastMap<&str, String> = FastMap::default();
+    for (app, file) in app_files {
+        if dirs.contains_key(app.as_str()) {
+            continue;
+        }
+        // A script's own layout wins: its `{path, ...}` names `<app>-<vsn>`.
+        let dir = boot_app(app).map_or_else(|| bundle_app_dir(app, file), |boot| boot.lib_dir());
+        files.push(EmbeddedFile {
+            path: format!("lib/{dir}/ebin/{app}.app"),
+            data: read(file)?,
+        });
+        dirs.insert(app, dir);
+        apps.push(app.clone());
+    }
+    for (_, script) in &scripts {
+        for boot in &script.apps {
+            if dirs.contains_key(boot.name.as_str()) {
+                continue;
+            }
+            let dir = boot.lib_dir();
+            files.push(EmbeddedFile {
+                path: format!("lib/{dir}/ebin/{}.app", boot.name),
+                data: boot.app_file.clone().into_bytes(),
+            });
+            dirs.insert(&boot.name, dir);
+            apps.push(boot.name.clone());
+        }
+    }
+    for ((_, script), boot) in scripts.iter().zip(boots) {
+        if let Some(missing) = script.lib_dirs.iter().find(|dir| !dirs.values().any(|d| d == *dir)) {
+            return Err(format!(
+                "--keep-boot {}: the script's code path names $ROOT/lib/{missing}/ebin, but no \
+                 application of the executable is there (give its .app file beside its modules)",
+                boot.display()
+            ));
+        }
+    }
+    for (app, dir) in embeds {
+        let lib_dir = dirs.get(app.as_str()).map_or(app.as_str(), String::as_str);
+        files.extend(embed_priv(app, lib_dir, dir)?);
+        apps.push(app.clone());
+    }
     // A script named start.boot is the default wherever it comes; else the first is.
     let default = boot_names
         .iter()
         .position(|name| *name == "start.boot")
         .unwrap_or(0);
-    for (index, (boot, name)) in boots.iter().zip(&boot_names).enumerate() {
-        let data = read(boot)?;
+    let mut lib_dirs: Vec<(String, String)> =
+        dirs.into_iter().map(|(app, dir)| (app.to_owned(), dir)).collect();
+    lib_dirs.sort_unstable();
+    for (index, ((data, _), name)) in scripts.into_iter().zip(&boot_names).enumerate() {
         if index == default && *name != "start.boot" {
             files.push(EmbeddedFile {
                 path: "bin/start.boot".into(),
@@ -3010,7 +3055,28 @@ pub fn bundle_tree(
             data,
         });
     }
-    Ok((apps, files))
+    Ok(BundleTree { apps, files, lib_dirs })
+}
+
+/// What [`bundle_tree`] lays out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BundleTree {
+    /// The applications named, in input order (with repeats).
+    pub apps: Vec<String>,
+    /// Its files, not yet sorted.
+    pub files: Vec<EmbeddedFile>,
+    /// Each application's directory under `lib/`, sorted by application.
+    pub lib_dirs: Vec<(String, String)>,
+}
+
+impl BundleTree {
+    /// The directory under `lib/` of `app`, if the tree has one.
+    pub fn lib_dir(&self, app: &str) -> Option<&str> {
+        self.lib_dirs
+            .binary_search_by(|(name, _)| name.as_str().cmp(app))
+            .ok()
+            .map(|i| self.lib_dirs[i].1.as_str())
+    }
 }
 
 /// `--embed <app>/priv=<dir>`: the application and the directory whose files become its
@@ -3043,6 +3109,7 @@ pub fn on_load_objects(
     inputs: &[std::path::PathBuf],
     raw: &[&[u8]],
     app_files: &[(String, std::path::PathBuf)],
+    tree: &BundleTree,
 ) -> Result<Vec<EmbeddedFile>, String> {
     let found = crate::pipeline::par_map(raw, |_, bytes| -> Result<_, CompileError> {
         let bytes = beam_bytes(bytes)?;
@@ -3062,8 +3129,12 @@ pub fn on_load_objects(
             .iter()
             .find(|(_, app_file)| app_file.parent() == input.parent());
         if let Some((app, app_file)) = app {
+            // The application's directory in the tree, where its `.app` file is.
+            let dir = tree
+                .lib_dir(app)
+                .map_or_else(|| bundle_app_dir(app, app_file), str::to_owned);
             files.push(EmbeddedFile {
-                path: format!("lib/{}/ebin/{module}.beam", bundle_app_dir(app, app_file)),
+                path: format!("lib/{dir}/ebin/{module}.beam"),
                 data: digest.to_vec(),
             });
         }

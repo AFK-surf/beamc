@@ -2030,13 +2030,22 @@ fn collect_etf_atoms(nodes: &[EtfNode], out: &mut HashSet<String>) {
 /// Decode an OTP `.boot` ETF binary (supporting both uncompressed `131 <tag>...` and
 /// zlib-compressed `131 80 <u32_be size> <zlib>` formats) and collect all atom strings.
 pub fn extract_boot_atoms(raw: &[u8]) -> Result<HashSet<String>, CompileError> {
+    let decoded = decode_boot(raw)?;
+    let mut atoms = HashSet::new();
+    collect_etf_atoms(&decoded.nodes, &mut atoms);
+    Ok(atoms)
+}
+
+/// Decode an OTP `.boot` ETF binary, uncompressed (`131 <tag>...`) or zlib-compressed
+/// (`131 80 <u32_be size> <zlib>`).
+pub fn decode_boot(raw: &[u8]) -> Result<EtfTerm, CompileError> {
     let err = |msg: String| CompileError::new("treeshake", msg);
     if raw.len() < 2 || raw[0] != 131 {
         return Err(err(
             "invalid .boot file: missing ETF version byte 131".into(),
         ));
     }
-    let decoded = if raw[1] == 80 {
+    if raw[1] == 80 {
         if raw.len() < 6 {
             return Err(err(
                 "invalid .boot file: truncated compressed ETF header".into(),
@@ -2055,13 +2064,10 @@ pub fn extract_boot_atoms(raw: &[u8]) -> Result<HashSet<String>, CompileError> {
                 expected_len
             )));
         }
-        decode_etf(&inflated)?
+        decode_etf(&inflated)
     } else {
-        decode_etf(raw)?
-    };
-    let mut atoms = HashSet::new();
-    collect_etf_atoms(&decoded.nodes, &mut atoms);
-    Ok(atoms)
+        decode_etf(raw)
+    }
 }
 
 /// Match a module name against a `--keep-module` pattern (exact name or trailing `*` prefix).
