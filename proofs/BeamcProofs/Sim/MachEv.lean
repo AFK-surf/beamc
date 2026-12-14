@@ -529,10 +529,13 @@ def saveSlot (arch : Arch) (prog : Prog) (g : Nat) (bodySp : BitVec 64) (r : Nat
 
 /-- The frames younger than caller frame `j` (`s.frames` is innermost first), from the one just
 inside it to the current activation: each function with its body SP (a suspended frame's body SP
-is its recorded SP plus the pushed return address; the current one's is the SP register). -/
+is its recorded SP plus the pushed return address; the current one's is the SP register). The
+current activation counts only once its frame is up (`entered`: its save area exists; the
+certificate keeps every safepoint of a function that saves CSRs inside its frame, D's P1 on
+#1560); every suspended frame called out from inside its frame. -/
 def youngerFrames (arch : Arch) (s : State W) (j : Nat) : List (Nat × BitVec 64) :=
   ((s.frames.take j).reverse.map fun fr => (fr.func, fr.sp + BitVec.ofNat 64 arch.raPush)) ++
-    [(s.func, s.m.regs arch.spReg)]
+    (if s.entered then [(s.func, s.m.regs arch.spReg)] else [])
 
 /-- **Where a root of caller frame `j` lives** (body SP `base`): a slot at `base` plus its offset;
 a CSR `r` in the save slot of the first younger frame, from the one just inside `j` inward to the
