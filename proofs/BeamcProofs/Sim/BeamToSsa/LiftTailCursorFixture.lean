@@ -66,7 +66,9 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
       slotsDistinct _ rfl twoRowsDistinct, rfl,
       by dsimp only [LiftMixed.NumbersFit, scheduled, echoScheduled]; with_unfolding_all decide,
       emitted_types f plan mc, (fun _ h => nomatch h), emitted_fits f plan mc,
-      emitted_rows f plan mc⟩
+      emitted_rows f plan mc,
+      by first | rfl | with_unfolding_all decide,
+      by exact ⟨rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩⟩
   have same : l.mc = mc := by
     change { mc with label_func := f.labelMap } = mc
     rw [← labels]

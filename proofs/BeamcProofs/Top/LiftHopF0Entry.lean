@@ -61,6 +61,70 @@ theorem LinkedLift.emits_block {core : ssa.SsaProgram} [ProgOf core] {f : ssa.Ss
   exact ⟨blockIn, start, blockOut, next, pre, started,
     ⟨next, blockIn, blockOut, start, finish, pre, run, nextEq, post, started, .refl, steps, last⟩, run, nextEq, post⟩
 
+/-- `linked_lift` that also keeps the schedule start's synthetic entry. -/
+theorem linked_lift_entry {core : ssa.SsaProgram}
+    [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction}
+    {ctx : BeamcCore.Lift.ssa.program.ProgCtx}
+    {lits : Slice ssa.LitNode} {id : ssa.FuncId} {locals : alloc.vec.Vec ssa.LitNode}
+    {src : BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgSource} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    (progNamed : BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf.prog core = some src)
+    (prepared : BeamcCore.Lift.ssa.program.lift_prepare src.beam = ok (.Ok plan))
+    (context : ctx = plan.ctx)
+    (run : BeamcCore.Lift.ssa.lift.lift_function src.beam ctx lits id = ok (.Ok (f, locals)))
+    (installed : f ∈ core.functions.val) :
+    ∃ lifted : LiftMixed.LinkedLift core f, ∃ (entry : U32) (initialized params : FnLift)
+      (args : alloc.vec.Vec ssa.ValId) (before scheduled : FnLift) (total : U32),
+      LiftLiteral.allocateEntryBlock lifted.ready = ok (entry, initialized) ∧
+      FnLift.lift_all_loop0 initialized (alloc.vec.Vec.with_capacity ssa.ValId
+        (UScalar.cast .Usize initialized.fi.arity)) 0#u32 = ok (LiftLiteral.entryParameters params args) ∧
+      LiftLiteral.installEntryParams params entry args (alloc.vec.Vec.len lifted.ready.bstart) = ok before ∧
+      LiftLiteral.entrySchedule before (alloc.vec.Vec.len lifted.ready.bstart) total 0#usize =
+        ok (LiftLiteral.entryScheduleFields scheduled) ∧
+      LiftLiteral.EntryJump lifted.input entry args scheduled lifted.start ∧
+      lifted.stop = alloc.vec.Vec.len lifted.ready.bstart ∧
+      ∃ info, plan.ctx.funcs.val[f.id.val]? = some info ∧ lifted.ready.fi = info ∧
+        src.beam.modules.val[info.module.val]? = some lifted.input.m := by
+  obtain ⟨info, m, mc, infoAt, moduleAt, contextAt, sameId, _, _, _, _, _, _, ready, emitted, prepared', all, compact, types, _⟩ :=
+    LiftFunction.lift_function_emission run
+  obtain ⟨values, rows, literals⟩ :=
+    LiftFunction.lengths_fit_of_lift_function run infoAt moduleAt contextAt prepared' all
+  obtain ⟨_, _, _, _, _, _, _, _, _, readyFi, _⟩ := LiftF0Split.prepared_frame prepared'
+  obtain ⟨start, named, slots, effects, tables, schedule, numbers, entry, initialized, params, args, before,
+    scheduled, total, allocated, arguments, installedParams, planned, jump⟩ :=
+    LiftStartParams.lift_all_start_entry all (LiftStartParams.prepared_named prepared')
+      (LiftStartParams.prepared_slots prepared') (LiftStartParams.prepared_numbers prepared')
+  obtain ⟨_, _, _, _, blocksEmpty, numbersEmpty, _, _, _, _, _⟩ := LiftF0Split.prepared_frame prepared'
+  obtain ⟨_, startCur, freshIds, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, blankRows, _⟩ :=
+    LiftF0Rows.entry_row_start blocksEmpty numbersEmpty allocated arguments installedParams planned jump
+  have startSmall : start.blocks.val.length < 2 ^ 32 := by
+    have grown := (LiftEmissionGrowth.function_steps_grow schedule).2.2.length_le
+    have noneVal : ssa.verify.NONE.val = 2 ^ 32 - 1 := by
+      rw [BeamcProofs.Ssa.none_val]; simp [U32.max, U32.numBits]
+    simp only at grown
+    omega
+  have startFresh : start.cur = none ∧
+      (start.ssa_of.val.all fun id => id == BeamcCore.Lift.ssa.program.NONE || decide (1 ≤ id.val)) = true ∧
+      ((start.blocks.val.drop 1).all fun row => row.instrs.val.isEmpty) = true := by
+    refine ⟨startCur, List.all_eq_true.mpr fun id mem => ?_, List.all_eq_true.mpr fun row mem => ?_⟩
+    · obtain ⟨b, atB⟩ := List.mem_iff_getElem?.mp mem
+      by_cases none : id = BeamcCore.Lift.ssa.program.NONE
+      · simp [none]
+      · simp [freshIds startSmall b id atB none]
+    · obtain ⟨r, atR⟩ := List.mem_iff_getElem?.mp mem
+      rw [List.getElem?_drop] at atR
+      simp [blankRows (1 + r) row (by omega) atR]
+  subst context
+  exact ⟨⟨⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, lits⟩,
+    ready, emitted, installed, ⟨info, prepared'⟩, all, compact, start, effects,
+    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
+    fun prog' named' => by
+      obtain rfl := Option.some.inj (named'.symm.trans progNamed)
+      exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩,
+    ⟨values, by omega⟩, rows, rfl, startFresh⟩,
+    entry, initialized, params, args, before, scheduled, total, allocated, arguments, installedParams, planned, jump,
+    rfl, info, by rw [sameId]; exact infoAt, readyFi, moduleAt⟩
+
+
 /-- **A function of a real lifter output has a linked lift.** -/
 theorem real_linked_lift {World : Type} {runtime : BeamcProofs.Spec.Runtime World} {core : ssa.SsaProgram}
     [ProgOf core] {real : BeamcProofs.Top.LiftHopGeneric.RealLift core} {lifted : LiftSsaExt.Program}

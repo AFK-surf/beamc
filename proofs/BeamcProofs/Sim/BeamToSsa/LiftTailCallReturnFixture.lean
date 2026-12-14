@@ -48,7 +48,9 @@ theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
       by dsimp only [LiftMixed.NumbersFit, calleeScheduled]; with_unfolding_all decide,
       by first | rfl | with_unfolding_all decide, (fun _ h => nomatch h),
       by refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done),
-      by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done)⟩
+      by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done),
+      by first | rfl | with_unfolding_all decide,
+      by exact ⟨rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩⟩
   exact ⟨linked, rfl, rfl, 2#usize, calleeAfterInfo l, calleeEmitted plan mc,
     (returnCursor plan mc, 7#usize), (calleeEmitted plan mc, 8#usize), schedule, last, rfl, .refl,
     calleeStarted plan mc, .refl, calleeReturnSteps plan mc, calleeReturnDone plan mc⟩
