@@ -672,7 +672,11 @@ pub fn register_name(name: Eterm, who: Eterm) -> bool {
     true
 }
 
+/// Removes the registration of `name`; false if `name` is not an atom or not registered.
 pub fn unregister_name(name: Eterm) -> bool {
+    if !name.is_atom() {
+        return false;
+    }
     let who = runtime()
         .names
         .lock()
@@ -696,7 +700,12 @@ pub fn unregister_name_of(name: Eterm, who: Eterm) -> bool {
     false
 }
 
+/// The process or port registered as `name`; `None` if `name` is not an atom (the registry is
+/// keyed by atom index, so another term must not be looked up by its bits) or not registered.
 pub fn whereis(name: Eterm) -> Option<Eterm> {
+    if !name.is_atom() {
+        return None;
+    }
     runtime()
         .names
         .lock()

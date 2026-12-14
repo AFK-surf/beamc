@@ -2756,7 +2756,13 @@ fn b_unregister(_: &mut Process, a: &[Eterm]) -> BifResult {
         Err(Exc::badarg())
     }
 }
+/// `erlang:whereis/1`: `badarg` for a name that is not an atom, as in OTP 29 (`whereis_1`,
+/// `erts/emulator/beam/register.c`). The registry is keyed by atom index, so another term must
+/// not be looked up by its bits.
 fn b_whereis(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_atom() {
+        return Err(Exc::badarg());
+    }
     Ok(scheduler::whereis(a[0]).unwrap_or(Eterm::UNDEFINED))
 }
 fn b_registered(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -5040,6 +5046,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn whereis_and_unregister_of_a_non_atom_are_badarg() {
+        let guard = crate::scheduler::TestProcGuard::register(990_903);
+        let p = unsafe { guard.cell.proc_mut() };
+        let name = crate::atom::atom("rc_whereis_badarg_probe");
+        // A small integer whose bits read as the registered atom's index (`atom_id`).
+        let alias = Eterm::small(i64::from(name.atom_id()) << (abi::IMMED2_SHIFT - abi::SMALL_SHIFT));
+        assert_eq!(alias.atom_id(), name.atom_id());
+        assert_eq!(b_register(p, &[name, p.pid()]), Ok(Eterm::TRUE));
+        assert_eq!(b_whereis(p, &[name]), Ok(p.pid()));
+        for term in [alias, Eterm::small(0), Eterm::NIL, p.pid()] {
+            assert_eq!(b_whereis(p, &[term]), Err(Exc::badarg()), "{term:?}");
+            // The NIF API (`enif_whereis_pid` / `enif_whereis_port`) asks the registry directly.
+            assert_eq!(scheduler::whereis(term), None, "{term:?}");
+            assert_eq!(b_unregister(p, &[term]), Err(Exc::badarg()), "{term:?}");
+        }
+        assert_eq!(b_whereis(p, &[name]), Ok(p.pid()), "a non-atom unregistered nothing");
+        assert_eq!(b_unregister(p, &[name]), Ok(Eterm::TRUE));
     }
 
     #[test]
