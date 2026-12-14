@@ -1109,10 +1109,10 @@ fn assemble_program(
 // ---- The narrow certified build (fail-closed allowlist) ----
 
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
-/// `func_info` 2, `int_code_end` 3, `return` 19, `move` 64, `call_ext_only` 78, `line` 153
-/// (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
+/// `func_info` 2, `int_code_end` 3, `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78,
+/// `line` 153 (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
 /// lift hop is proved.
-pub const CERTIFIED_OPCODES: [u16; 7] = [1, 2, 3, 19, 64, 78, 153];
+pub const CERTIFIED_OPCODES: [u16; 8] = [1, 2, 3, 16, 19, 64, 78, 153];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;

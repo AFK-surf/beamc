@@ -24,7 +24,7 @@ open private smallValue valueType placeFunctions moduleLayout moduleCode directC
 names a function of the link whose closure entry captures exactly the free values given. -/
 def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .ConstSmall dst _ => f.val_types.val[dst.val]? = some .Term
-  | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ => True
+  | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
   | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
   | .MakeFun _ id free => ∃ callee pc fnEntry, link.callee id = some (callee, pc) ∧
       link.funs callee.mod_atom.val id.val = some fnEntry ∧

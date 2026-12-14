@@ -28,8 +28,8 @@ scoped elab "reduce_at " h:ident : tactic => withMainContext do
 /-! ## The fragment -/
 
 /-- BEAM opcodes of the F0 fragment: `label` 1, `func_info` 2, `int_code_end` 3,
-`return` 19, `move` 64, `call_ext_only` 78, `line` 153. -/
-def F0Opcodes : List Nat := [1, 2, 3, 19, 64, 78, 153]
+`return` 19, `move` 64, `call_ext_only` 78, `line` 153, `test_heap` 16. -/
+def F0Opcodes : List Nat := [1, 2, 3, 19, 64, 78, 153, 16]
 
 /-- The sources an F0 `move` reads: an x register, an atom, `[]`, or a small integer. -/
 def F0Src : beam.BeamArg → Prop
@@ -447,16 +447,17 @@ theorem lift_named_call_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (
 
 theorem opcode_cases {ins : beam.BeamInstr} (member : ins.opcode.val ∈ F0Opcodes) :
     ins.opcode = 1#u16 ∨ ins.opcode = 2#u16 ∨ ins.opcode = 3#u16 ∨ ins.opcode = 19#u16 ∨
-      ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 := by
+      ins.opcode = 64#u16 ∨ ins.opcode = 78#u16 ∨ ins.opcode = 153#u16 ∨ ins.opcode = 16#u16 := by
   simp only [F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h
+  rcases member with h | h | h | h | h | h | h | h
   · exact .inl (UScalar.eq_of_val_eq (by simp [h]))
   · exact .inr (.inl (UScalar.eq_of_val_eq (by simp [h])))
   · exact .inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))
   · exact .inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))
   · exact .inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))
   · exact .inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h])))))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h])))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl (UScalar.eq_of_val_eq (by simp [h]))))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (UScalar.eq_of_val_eq (by simp [h]))))))))
 
 /-- One F0 instruction keeps the rows good and the frame. Only `func_info`
 raises, and only where the caller allows it. -/
@@ -473,7 +474,7 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
   have atIdx : input.m.code.val[idx.val]? = some ins := by
     rw [insEq]; exact List.getElem?_eq_getElem inside
   obtain ⟨member, moveSrc, -, -, -⟩ := code ins (insEq ▸ List.getElem_mem inside)
-  rcases opcode_cases member with h | h | h | h | h | h | h
+  rcases opcode_cases member with h | h | h | h | h | h | h | h
   · -- label
     rw [h] at run
     reduce_at run
@@ -579,5 +580,31 @@ theorem lift_instr_f0 {avoid rows : Nat} (s : FnLift) (input : LiftInput) (idx b
     obtain ⟨⟨r, s1⟩, metaRun, run⟩ := (bind_eq_ok _ _ _).mp run
     have step := lift_metadata_f0 s input _ _ idx (.inr rfl) good _ metaRun
     forward_state <;> exact step.lifted
+  · -- test_heap: `lift_stack` emits one `HeapCheck`
+    rw [h] at run
+    reduce_at run
+    obtain ⟨⟨r, s1⟩, stackRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    have step : Steps direct avoid rows s s1 := by
+      unfold FnLift.lift_stack at stackRun
+      obtain ⟨_, _, stackRun⟩ := (bind_eq_ok _ _ _).mp stackRun
+      obtain ⟨_, _, stackRun⟩ := (bind_eq_ok _ _ _).mp stackRun
+      obtain ⟨s2, emitRun, stackRun⟩ := (bind_eq_ok _ _ _).mp stackRun
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective stackRun)
+      exact emit_f0 s _ (by simp [F0Emit]) good _ emitRun
+    obtain ⟨cf, cfRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r with
+    | Ok val =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact step.lifted
+    | Err _ =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch] at cfRun
+      obtain rfl := Result.ok_injective cfRun
+      reduce_at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      exact step.lifted
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

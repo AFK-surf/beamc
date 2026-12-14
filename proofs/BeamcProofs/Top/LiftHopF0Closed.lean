@@ -12,6 +12,7 @@ import BeamcProofs.Top.LiftHopF0Layout
 import BeamcProofs.Top.LiftHopF0PlacedOrLabel
 import BeamcProofs.Top.LiftHopF0FuncInfo
 import BeamcProofs.Top.LiftF0Sites
+import BeamcProofs.Top.LiftF0Frame
 import BeamcProofs.Top.LiftLineSite
 import BeamcProofs.Top.LiftAtomMap
 import BeamcProofs.Top.LiftAtomSite
@@ -157,7 +158,9 @@ theorem liftHop_f0_closed
     case arith => exact LiftF0Sites.arith_f0 inputs constInputs f0PlacedOrLabel
     case call => exact LiftF0Sites.call_f0 inputs f0PlacedOrLabel
     case «try» => exact try_f0 f0PlacedOrLabel f0Placed
-    all_goals exact vacuous_f0 f0PlacedOrLabel f0Placed (by decide) (by decide) (by decide) (by decide)
+    case frame => exact LiftF0Sites.frame_f0 inputs f0PlacedOrLabel
+    all_goals
+      exact vacuous_f0 f0PlacedOrLabel f0Placed (by decide) (by decide) (by decide) (by decide) (by decide)
   have entries : EntryAgreeF0 := entryAgreeF0_of (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries

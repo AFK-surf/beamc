@@ -194,7 +194,7 @@ theorem f0_arith_lowered {ctx : Frontend.Context} {pc : Nat}
     ins.opcode.val = 64 ∧ rest = [] ∧ ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
       Frontend.register b = some dst ∧ first = .reference (.exec .move [src] [dst]) := by
   rcases LiftHopGeneric.f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ | ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ |
-      ⟨_, n, i, m, f, _, _, _, shape⟩ <;>
+      ⟨_, n, i, m, f, _, _, _, shape⟩ | ⟨_, _, _, _, _, _, shape⟩ <;>
     obtain ⟨rfl, rfl⟩ := List.cons.inj shape <;>
     simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
   exact ⟨op, rfl, a, b, src, dst, args, srcOk, dstOk, rfl⟩
@@ -649,7 +649,12 @@ theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0P
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ |
-        ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ | ⟨_, n, i, m, f, _, _, _, shape⟩
+        ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ | ⟨_, n, i, m, f, _, _, _, shape⟩ |
+        ⟨_, _, _, _, _, _, shape⟩
+    rotate_left 5
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      rw [LiftHopGeneric.image_gcSafepoint image] at family
+      simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_family image (.inl ⟨_, rfl⟩))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
@@ -1104,7 +1109,12 @@ theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySi
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨op, _, shape⟩ |
-        ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩
+        ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩ |
+        ⟨_, _, _, _, _, _, shape⟩
+    rotate_left 5
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      rw [LiftHopGeneric.image_gcSafepoint image] at family
+      simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_not_call image (.inl ⟨_, rfl⟩))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape

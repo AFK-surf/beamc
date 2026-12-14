@@ -622,6 +622,54 @@ mod certified_build_tests {
         assert!(hit[0] & ssa::NARROW_FN_REGS != 0, "{:?}", r.functions);
     }
 
+    /// The certified build compiles a `test_heap`: `check_narrow` admits it (the lift hop covers
+    /// it, `LiftF0Frame.frame_f0`), certified lowering drops the `HeapCheck` no allocation follows
+    /// (`rebuild_heap_checks`), and the later certified stages (recheck, selection, the strict
+    /// linear checker, the certified encoding check) accept the rest. Each stage runs here as
+    /// `compile_program_with` runs it after decoding.
+    #[test]
+    fn certified_build_compiles_test_heap() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let k = (1..m.code.len())
+            .find(|&k| m.code[k].opcode == 19 && m.code[k - 1].opcode != beam::opcodes::OP_LABEL)
+            .expect("a return inside a block");
+        m.code.insert(
+            k,
+            beam::BeamInstr {
+                opcode: beam::opcodes::OP_TEST_HEAP,
+                args: alloc::vec![beam::BeamArg::Unsigned(2), beam::BeamArg::Unsigned(1)],
+            },
+        );
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let mode = build_mode::CERTIFIED_BUILD;
+        let target = Target::LinuxX86_64;
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        ssa::program::check_narrow(&prog, &core_ssa, true).expect("test_heap is narrow");
+        let downstream = (|| -> Result<(), CompileError> {
+            opt::wf::check_program(&core_ssa)?;
+            let low = lower_rt::lower_program_mode(&core_ssa, target, mode)?;
+            let lifted_hc = core_ssa.functions.iter().flat_map(|f| f.blocks.iter()).flat_map(|b| b.instrs.iter())
+                .filter(|i| matches!(i, ssa::SsaInstr::HeapCheck { .. })).count();
+            let lowered_hc = low.functions.iter().flat_map(|f| f.ssa.blocks.iter()).flat_map(|b| b.instrs.iter())
+                .filter(|i| matches!(i, ssa::SsaInstr::HeapCheck { .. })).count();
+            // No allocation follows it, so `rebuild_heap_checks` (lowHop, L3) drops the check:
+            // selection and the strict linear checker never see a `HeapCheck` on the narrow
+            // fragment, which has no allocating opcode yet.
+            assert_eq!((lifted_hc, lowered_hc), (1, 0));
+            recheck_lowered(&low)?;
+            let w = witness::ProgramWitness::default();
+            let mach_prog = mach::select_and_validate_mode(&low, target, &w.regalloc, &[], true)?;
+            let mc = mach::compute_match_ctx_params_with_external(&low, &[]);
+            mach_verify::linear::check_program_strict(&low, target, &mach_prog, &mc)?;
+            let mut ends = ProductionEnds { reflection: Vec::new(), plain: true };
+            finish_checked(&mut ends, &mach_prog, target, true)?;
+            Ok(())
+        })();
+        downstream.expect("the certified build compiles test_heap");
+    }
+
     /// The F0 sample, decoded and stripped as `compile_program_with` sees it.
     fn f0_module() -> beam::BeamModule {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
