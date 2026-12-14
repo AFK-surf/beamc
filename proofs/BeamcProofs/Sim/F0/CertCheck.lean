@@ -2108,6 +2108,7 @@ def checkRow (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b k i
           | none => false) &&
           (match ins with
             | ssa.SsaInstr.RedsCheck _ => redsRow fx i
+            | ssa.SsaInstr.HeapCheck _ => heapRow fx i
             | _ => silentRow fx i ins)
       | none =>
         usesTermOk fx i blk.term &&
@@ -2270,6 +2271,11 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
         intro he
         rw [show base + i + 1 = base + (i + 1) by omega, rankFn_at, rankFn_at]
         exact rank he
+      · rename_i words
+        obtain ⟨moves, hok, cold, -⟩ := heapRowOk_of (W := W) (thunkOf := thunkOf) (unpack := unpack)
+          (exportOf := exportOf) (modAtom := modAtom) (base := base) (entry := entry) fits hk0 h
+        exact .inl (.inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨words, fx.ops, moves, fx.opAtR i,
+          instrAt, hok, cold⟩)))))))
       · obtain ⟨sok, rank, typed⟩ := silentRowOk_of (modAtom := modAtom) (base := base) (entry := entry) h
         have rank' : rankFn fx base (base + i + 1) < rankFn fx base (base + i) := by
           rw [show base + i + 1 = base + (i + 1) by omega, rankFn_at, rankFn_at]; exact rank
@@ -2330,8 +2336,8 @@ theorem checkRow_sound {W : Type} {thunkOf : Nat → Option ThunkKind}
       · rename_i m f args ht
         obtain ⟨tok, fb⟩ := tailMfaRowOk_of (W := W) (exportOf := exportOf) (modAtom := modAtom)
           (base := base) (entry := entry) fits pf hk0 h
-        exact .inl (.inr (.inr (.inr (.inr (.inr (.inr ⟨m, f, args, termAt _ ht, tok, fb,
-          hexp _ _ _ fb⟩))))))
+        exact .inl (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨m, f, args, termAt _ ht, tok, fb,
+          hexp _ _ _ fb⟩)))))))
       · rename_i callee args ht
         exact .inr ⟨callee, args, termAt _ ht, fun fc' hfn hent =>
           tailDirectRowOk_of (modAtom := modAtom) (base := base) (entry := entry) fits ff hk0 hfn hent h⟩
@@ -2368,7 +2374,8 @@ theorem checkRow_instr {atoms : List String} {fns : List ssa.SsaFunction} {b k i
     {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} (hb : fx.f.blocks.val[b]? = some blk)
     (hins : blk.instrs.val[k]? = some ins) (h : checkRow fx atoms fns b k i = true) :
     (∃ r2, fx.row (i + 1) = some r2 ∧ flowInstrOk fx i ins r2 = true) ∧
-      ((∃ c, ins = .RedsCheck c) ∨ (isLine ins || (constDst ins).isSome) = true) := by
+      ((∃ c, ins = .RedsCheck c) ∨ (∃ w, ins = .HeapCheck w) ∨
+        (isLine ins || (constDst ins).isSome) = true) := by
   cases hr : fx.row i with
   | none => simp [checkRow, hb, hr] at h
   | some r =>
@@ -2380,7 +2387,8 @@ theorem checkRow_instr {atoms : List String} {fns : List ssa.SsaFunction} {b k i
       · cases h2
     · split at h3
       · rename_i c; exact .inl ⟨c, rfl⟩
-      · simp only [silentRow, Bool.and_eq_true] at h3; exact .inr h3.1.1.1.1
+      · rename_i w; exact .inr (.inl ⟨w, rfl⟩)
+      · simp only [silentRow, Bool.and_eq_true] at h3; exact .inr (.inr h3.1.1.1.1)
 
 /-- The terminators `check_row` accepts. -/
 def termAccepted : ssa.SsaTerm → Bool
@@ -2502,7 +2510,8 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
   · intro pc ins hat id hid
     obtain ⟨b, blk, k, hb, hins, -, hc⟩ := atInstr pc ins hat
     obtain ⟨-, hform⟩ := checkRow_instr hb hins hc
-    rcases hform with ⟨c, rfl⟩ | hf
+    rcases hform with ⟨c, rfl⟩ | ⟨w, rfl⟩ | hf
+    · simp [instrOperands] at hid
     · simp [instrOperands] at hid
     · rcases silent_forms hf with ⟨n, rfl⟩ | ⟨d, n, rfl⟩ | ⟨d, a, rfl⟩ | ⟨d, rfl⟩ <;>
         simp [instrOperands] at hid
@@ -2569,7 +2578,8 @@ theorem checkFunc_wf {atoms : List String} {fns : List ssa.SsaFunction} (fits : 
   · intro pc ins hat
     obtain ⟨b, blk, k, hb, hins, -, hc⟩ := atInstr pc ins hat
     obtain ⟨-, hform⟩ := checkRow_instr hb hins hc
-    rcases hform with ⟨c, rfl⟩ | hf
+    rcases hform with ⟨c, rfl⟩ | ⟨w, rfl⟩ | hf
+    · rfl
     · rfl
     · rcases silent_forms hf with ⟨n, rfl⟩ | ⟨d, n, rfl⟩ | ⟨d, a, rfl⟩ | ⟨d, rfl⟩ <;> rfl
   · intro pc id l hl

@@ -47,6 +47,8 @@ import BeamcProofs.Sim.F0.TailMfa
 import BeamcProofs.Sim.F0.CertWF
 import BeamcProofs.Sim.F0.Entry
 import BeamcProofs.Sim.F0.EntryProbe
+import BeamcProofs.Sim.F0.Heap
+import BeamcProofs.Sim.F0.ColdCollect
 
 open Aeneas Aeneas.Std
 
@@ -103,7 +105,16 @@ def RowCert (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)
   (∃ m f args, fc.TermAt pc (.TailCallBif m f args) ∧
     TailMfaRowOk arch abi prog tbl g fc pc m.val f.val args.val unpack ∧
     F0Builtin (prog.atomName m.val) (prog.atomName f.val) args.val.length ∧
-    code.exports m.val f.val args.val.length = .builtin)
+    code.exports m.val f.val args.val.length = .builtin) ∨
+  -- `heap_check`
+  (∃ words ops moves k, fc.InstrAt pc (.HeapCheck words) ∧
+    HeapRowOk arch abi prog g fc pc ops moves k ∧
+    (∀ (s0 s1 heap ctx : Std.U8) (off loff : Std.I32) (cold : Std.U32) (kc : Nat),
+      ops[k + moves.length]? = some (.Lea s0 heap off) →
+      ops[k + moves.length + 1]? = some (.Load s1 ctx loff) →
+      ops[k + moves.length + 3]? = some (.Jcc .Ugt cold) → LabelAt ops cold kc →
+      ColdOk arch abi prog tbl .GcAlloc g fc pc moves (fun r => r = s0.val ∨ r = s1.val) kc
+        (k + moves.length + 4)))
 
 /-- **Every certified boundary is an F0 row** (`RowCert`), with a rank per function. -/
 def F0Rows (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W)

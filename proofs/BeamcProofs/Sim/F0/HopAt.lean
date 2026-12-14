@@ -53,14 +53,15 @@ theorem rowCert_congr
     {fc : FuncCert} {rank : Nat → Nat} {pc : Nat}
     (h : RowCert arch abi prog tbl unpack code g fc rank pc) :
     RowCert arch abi prog tbl unpack code' g fc rank pc := by
-  rcases h with h | h | h | h | h | h | ⟨m, f, args, t, r, b, e⟩
+  rcases h with h | h | h | h | h | h | ⟨m, f, args, t, r, b, e⟩ | h
   · exact .inl h
   · exact .inr (.inl h)
   · exact .inr (.inr (.inl h))
   · exact .inr (.inr (.inr (.inl h)))
   · exact .inr (.inr (.inr (.inr (.inl h))))
   · exact .inr (.inr (.inr (.inr (.inr (.inl h)))))
-  · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨m, f, args, t, r, b, he _ _ _ e⟩)))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨m, f, args, t, r, b, he _ _ _ e⟩))))))
+  · exact .inr (.inr (.inr (.inr (.inr (.inr (.inr h))))))
 
 theorem f0Rows_congr
     (he : ∀ m f n, code.exports m f n = .builtin → code'.exports m f n = .builtin)

@@ -140,6 +140,7 @@ theorem check_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
     rw [hflow, Bool.true_and]
     cases ins <;> first
       | exact reds_row_ok ar asc hsmall h
+      | exact heap_row_ok ar asc hsmall h
       | exact silent_row_ok asc h
   · -- the terminator
     rename_i hk

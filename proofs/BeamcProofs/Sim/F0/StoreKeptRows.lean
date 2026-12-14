@@ -176,7 +176,8 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram} {code : Full
     ⟨target, args, b, empty, tat, hb, jok, nodup, typedEdge, rk⟩ |
     ⟨vs, v, tat, hv, rok⟩ |
     ⟨tag, reason, cls0, tat, hc0, rok⟩ |
-    ⟨m, f, args, tat, rok, f0, builtin⟩) |
+    ⟨m, f, args, tat, rok, f0, builtin⟩ |
+    ⟨words, ops', moves, k', iat, hok, coldOk⟩) |
     ⟨htails, callee, id, args, fc', hfc', tat, hl, boxed, rok⟩
   · exact same sok.empty rk
   · exact same sok.empty rk
@@ -234,6 +235,13 @@ theorem hopR_kept {tails : Prop} {cert : Cert} {p : ssa.SsaProgram} {code : Full
     obtain rfl : k = k' := (Option.some.inj (hk'.symm.trans hk)).symm
     refine boundaryOp_moves laid movesOk (fun ne => ⟨.CallFunc thunk sym, ?_, .inl ?_⟩)
     · subst ne; simpa using hcall
+    · simp [PlainOp]
+  · -- `heap_check`
+    obtain rfl := funcs hok.funcs
+    obtain rfl : k = k' := (Option.some.inj (hok.start.symm.trans hk)).symm
+    obtain ⟨s0, -, heap, -, off, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hlea, -⟩ := hok.shape
+    refine boundaryOp_moves hok.laid hok.movesOk (fun ne => ⟨.Lea s0 heap off, ?_, .inl ?_⟩)
+    · subst ne; simpa using hlea
     · simp [PlainOp]
   · -- `tail_direct`
     obtain ⟨ops', k', moves, kTail, f, hops', hk', laid, movesOk, exit, htail, -⟩ := rok.ops

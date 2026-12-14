@@ -947,8 +947,8 @@ theorem rowsS : F0Rows Arch.a64 abiS (progS er) (tblS W) unpackS codeS certS := 
           jumpB, List.nodup_nil, List.Forall₂.nil, fun _ => by er_decide⟩)))
       · exact .inr (.inl ⟨1#u32, .ConstAtom 1#u32 31#u32, sigsS, .inr (.inl ⟨31#u32, rfl⟩), rfl,
           instrB6, silentB, by er_decide⟩)
-      · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termB7, tailB, by er_decide,
-          rfl⟩)))))
+      · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨25#u32, 34#u32, _, termB7, tailB, by er_decide,
+          rfl⟩))))))
   · simp only [fcC] at hk
     split_ifs at hk with h8 h9
     · subst h8
@@ -960,8 +960,8 @@ theorem rowsS : F0Rows Arch.a64 abiS (progS er) (tblS W) unpackS codeS certS := 
           List.Forall₂.cons ⟨.Term, rfl, rfl⟩ List.Forall₂.nil, fun _ => by er_decide⟩)))
       · exact .inr (.inl ⟨3#u32, .ConstAtom 3#u32 31#u32, sigsS, .inr (.inl ⟨31#u32, rfl⟩), rfl,
           instrC10, silentC, by er_decide⟩)
-      · exact .inr (.inr (.inr (.inr (.inr (.inr ⟨25#u32, 34#u32, _, termC11, tailC, by er_decide,
-          rfl⟩)))))
+      · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨25#u32, 34#u32, _, termC11, tailC, by er_decide,
+          rfl⟩))))))
 
 /-! ## The entries -/
 
