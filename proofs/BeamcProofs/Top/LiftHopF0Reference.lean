@@ -59,14 +59,14 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
     cases Result.ok_injective verified
 
 /-- A verified function whose rows are F0 output rows is accepted by the reference translation. -/
-theorem refFunction_of_rows {f : BeamcCore.Opt.ssa.SsaFunction}
+theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
     (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit ins) ∧
       LiftF0Compact.F0TermOut b.term)
     (noDirect : ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args)
     (typed : ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term) :
-    CoreToFullSsa.RefFunction f := by
+    CoreToFullSsa.RefFunction link f := by
   obtain ⟨⟨nonempty, _⟩, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f verified
   refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, ?_⟩⟩
   · intro ins inside

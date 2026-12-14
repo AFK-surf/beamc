@@ -5,8 +5,10 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsa
 **The reference translation on F0 rows** (C3, `REFERENCE-F0`). A program whose functions are
 nonempty and whose rows are the ones the lifter emits for the F0 fragment after compaction
 (constants typed `Term`, `line`, reduction checks; `Return`, an arity-correct `Jump`, a builtin
-or `apply` tail call, `Unreachable`) is in the domain of `CoreToFullSsa.program`, for any
-`external`. No row needs the program link: a direct tail call is excluded.
+or `apply` tail call, `Unreachable`), and the closure rows of the funs/apply package (`MakeFun`,
+a non-raising `CallFun` / `CallApply`, `TailCallFun`), is in the domain of `CoreToFullSsa.program`, for any
+`external`. Only `MakeFun` reads the program link (its callee's entry and capture count, the
+`RefInstr` condition); a direct tail call is excluded.
 -/
 
 namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -16,25 +18,30 @@ open BeamcCore.Opt
 open Spec FullMachine FullSsa
 open private smallValue valueType placeFunctions moduleLayout moduleCode from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
-/-- An instruction the reference translation accepts without the link. -/
-def RefInstr (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+/-- An instruction the reference translation accepts under the link `link`. A closure creation
+names a function of the link whose closure entry captures exactly the free values given. -/
+def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
   | .ConstSmall dst _ => f.val_types.val[dst.val]? = some .Term
   | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ => True
+  | .CallFun _ _ _ none | .CallApply _ _ _ _ none => True
+  | .MakeFun _ id free => ∃ callee pc fnEntry, link.callee id = some (callee, pc) ∧
+      link.funs callee.mod_atom.val id.val = some fnEntry ∧
+      fnEntry.signature.captures = free.val.length
   | _ => False
 
 /-- A terminator the reference translation accepts without the link. -/
 def RefTerm (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
-  | .Return _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .Unreachable => True
+  | .Return _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
   | .Jump t args => ∃ b, f.blocks.val[t.val]? = some b ∧ b.params.val.length = args.val.length
   | _ => False
 
 /-- A block of an F0 function the reference translation accepts. -/
-def RefBlock (f : ssa.SsaFunction) (b : ssa.SsaBlock) : Prop :=
-  (∀ ins ∈ b.instrs.val, RefInstr f ins) ∧ RefTerm f b.term
+def RefBlock (link : Link) (f : ssa.SsaFunction) (b : ssa.SsaBlock) : Prop :=
+  (∀ ins ∈ b.instrs.val, RefInstr link f ins) ∧ RefTerm f b.term
 
 /-- A function the reference translation accepts. -/
-def RefFunction (f : ssa.SsaFunction) : Prop :=
-  f.blocks.val ≠ [] ∧ ∀ b ∈ f.blocks.val, RefBlock f b
+def RefFunction (link : Link) (f : ssa.SsaFunction) : Prop :=
+  f.blocks.val ≠ [] ∧ ∀ b ∈ f.blocks.val, RefBlock link f b
 
 theorem mapM_isSome {α β : Type} {g : α → Option β} :
     ∀ {xs : List α}, (∀ x ∈ xs, (g x).isSome) → ∃ ys, xs.mapM g = some ys
@@ -45,10 +52,21 @@ theorem mapM_isSome {α β : Type} {g : α → Option β} :
     exact ⟨y :: ys, by simp [List.mapM_cons, hy, hys]⟩
 
 theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
-    {ins : ssa.SsaInstr} (ok : RefInstr f ins) : (instr f base entry ins link).isSome := by
+    {ins : ssa.SsaInstr} (ok : RefInstr link f ins) : (instr f base entry ins link).isSome := by
   cases ins <;> simp only [RefInstr] at ok
   case ConstSmall dst n =>
     simp [instr, smallValue, valueType, ok]
+  case CallFun dst fn args fail =>
+    cases fail with
+    | none => simp [instr]
+    | some _ => simp [RefInstr] at ok
+  case CallApply dst m fn args fail =>
+    cases fail with
+    | none => simp [instr]
+    | some _ => simp [RefInstr] at ok
+  case MakeFun dst id free =>
+    obtain ⟨callee, pc, fnEntry, calleeAt, funsAt, captures⟩ := ok
+    simp [instr, calleeAt, funsAt, captures]
   all_goals simp [instr]
 
 theorem term_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
@@ -61,7 +79,7 @@ theorem term_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
   all_goals simp [term]
 
 theorem block_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {localEntry : ssa.FuncId → Option Nat} {link : Link} {b : ssa.SsaBlock} (ok : RefBlock f b) :
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {b : ssa.SsaBlock} (ok : RefBlock link f b) :
     (block f base entry localEntry b link).isSome := by
   obtain ⟨body, bodyRun⟩ := mapM_isSome (g := fun i => instr f base entry i link)
     (fun i member => instr_isSome (ok.1 i member))
@@ -70,7 +88,7 @@ theorem block_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
   simp [block, bodyRun, lastRun]
 
 theorem function_isSome {f : ssa.SsaFunction} {base : Nat} {localEntry : ssa.FuncId → Option Nat}
-    {link : Link} (ok : RefFunction f) : (function f base localEntry link).isSome := by
+    {link : Link} (ok : RefFunction link f) : (function f base localEntry link).isSome := by
   obtain ⟨nonempty, rows⟩ := ok
   cases hentry : f.blocks.val with
   | nil => exact absurd hentry nonempty
@@ -99,7 +117,7 @@ theorem placeFunctions_mem {fs : List ssa.SsaFunction} :
 /-- **`REFERENCE-F0`, the translation part.** A program all of whose functions the reference
 translation accepts row by row is in the domain of `CoreToFullSsa.program`, whatever `external`. -/
 theorem program_isSome {p : ssa.SsaProgram} (external : Exports)
-    (ok : ∀ f ∈ p.functions.val, RefFunction f) : (program p external).isSome := by
+    (ok : ∀ f ∈ p.functions.val, RefFunction (programLink p) f) : (program p external).isSome := by
   have modules : ∀ m ∈ (p.functions.val.map (·.mod_atom.val)).eraseDups,
       (moduleCode p (programLink p) m).isSome := by
     intro m _
@@ -115,7 +133,7 @@ theorem program_isSome {p : ssa.SsaProgram} (external : Exports)
   simp [program, run]
 
 theorem program_some {p : ssa.SsaProgram} (external : Exports)
-    (ok : ∀ f ∈ p.functions.val, RefFunction f) : ∃ std, program p external = some std :=
+    (ok : ∀ f ∈ p.functions.val, RefFunction (programLink p) f) : ∃ std, program p external = some std :=
   Option.isSome_iff_exists.mp (program_isSome external ok)
 
 end BeamcProofs.Opt.Extracted.CoreToFullSsa
