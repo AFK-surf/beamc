@@ -625,6 +625,82 @@ theorem envDenote_skip {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry :
   · rw [dests] at mem; simp at mem
   · exact e3 blk' ins' w n mb mi hr back
 
+/-! ## Marker rows: one step, erased trace `[]` -/
+
+/-- What a marker row does: one step to the next row, registers and module kept, trace erasing
+to `[]` (LV 12-14 21:07: only `evYield` / `evGcSafepoint`). -/
+def MarkerStep (runtime : Runtime World) (p : Program) (s : State World) (row : Block) : Prop :=
+  ∃ tr s', exec runtime p s row = .next tr s' ∧ eraseRuntimeEvents tr = [] ∧
+    s'.frame.regs = s.frame.regs ∧ s'.frame.point.pc = s.frame.point.pc + 1 ∧
+    s'.currentModule = s.currentModule
+
+theorem charge_erase (runtime : Runtime World) (s : State World) (c : Nat) :
+    eraseRuntimeEvents (s.charge runtime c).1 = [] := by
+  unfold State.charge Spec.charge
+  dsimp only
+  split <;> rfl
+
+theorem marker_line (runtime : Runtime World) (p : Program) (s : State World) :
+    MarkerStep runtime p s (.prim ⟨.discard, [.constant .nil], [], none⟩) :=
+  ⟨_, _, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem marker_heap (runtime : Runtime World) (p : Program) (s : State World) (w : Nat) :
+    MarkerStep runtime p s (.prim ⟨.gcSafepoint w, [], [], none⟩) :=
+  ⟨_, _, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem marker_reds (runtime : Runtime World) (p : Program) (s : State World) (c : Nat) :
+    MarkerStep runtime p s (.control (.checkReductions c)) :=
+  ⟨_, _, rfl, charge_erase runtime s c, rfl, rfl, rfl⟩
+
+/-- The marker instructions' rows (`instrExt`). -/
+theorem marker_rows (runtime : Runtime World) (p : Program) (s : State World) {names : ExtCtx}
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link} {resume : Option Edge}
+    {ins : ssa.SsaInstr} {row : Block}
+    (hm : (∃ l, ins = .Line l) ∨ (∃ w, ins = .HeapCheck w) ∨ (∃ c, ins = .RedsCheck c))
+    (lowered : instrExt names f base entry ins link resume = some row) :
+    MarkerStep runtime p s row := by
+  rcases hm with ⟨l, rfl⟩ | ⟨w, rfl⟩ | ⟨c, rfl⟩
+  · have e : instrExt names f base entry (.Line l) link resume =
+        some (.prim ⟨.discard, [.constant .nil], [], none⟩) := rfl
+    rw [e, Option.some.injEq] at lowered; subst lowered; exact marker_line runtime p s
+  · have e : instrExt names f base entry (.HeapCheck w) link resume =
+        some (.prim ⟨.gcSafepoint w.val, [], [], none⟩) := rfl
+    rw [e, Option.some.injEq] at lowered; subst lowered; exact marker_heap runtime p s _
+  · have e : instrExt names f base entry (.RedsCheck c) link resume =
+        some (.control (.checkReductions c.val)) := rfl
+    rw [e, Option.some.injEq] at lowered; subst lowered; exact marker_reds runtime p s _
+
+/-! ## Defining rows: one step -/
+
+theorem pure_step (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar : Arena} {E : Env}
+    {syms : List Nat} {dst : ssa.ValId} {i : Nat} {v : FullVal} {row : Block}
+    (sound : InstrSound runtime p s f base entry ar E syms ⟨.pure, [(dst, i)], NONE, none⟩ row)
+    (hd : denote ar E i = some v) :
+    exec runtime p s row = .next [] (s.advance.withRegs (s.frame.regs.write (slot entry dst) v)) := by
+  unfold InstrSound at sound
+  simpa [hd] using sound
+
+theorem fallible_step (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar : Arena} {E : Env}
+    {syms : List Nat} {dst : ssa.ValId} {i j : Nat} {e : Option ssa.BlockId} {v : FullVal} {row : Block}
+    (sound : InstrSound runtime p s f base entry ar E syms ⟨.fallible, [(dst, i)], j, e⟩ row)
+    (hf : denoteFails ar E j = some false) (hd : denote ar E i = some v) :
+    exec runtime p s row = .next [] (s.advance.withRegs (s.frame.regs.write (slot entry dst) v)) := by
+  unfold InstrSound at sound
+  obtain ⟨_, _, h⟩ := sound
+  simpa [hf, hd] using h
+
+theorem step_at {runtime : Runtime World} {code : Program} {s : State World} {row : Block}
+    (h : (code.blocks s.currentModule)[s.frame.point.pc]? = some row) :
+    FullSsa.step runtime code s = exec runtime code s row := by
+  simp [FullSsa.step, h]
+
+theorem advance_withRegs_pc (s : State World) (regs : RegFile) :
+    (s.advance.withRegs regs).frame.point.pc = s.frame.point.pc + 1 ∧
+      (s.advance.withRegs regs).currentModule = s.currentModule ∧
+      (s.advance.withRegs regs).frame.regs = regs := ⟨rfl, rfl, rfl⟩
+
 /-- **Rule 8, pure segments.** -/
 theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
