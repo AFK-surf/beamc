@@ -1233,8 +1233,10 @@ def rootsAfterMf (csrs : List Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction) (
     Option (List FLoc) :=
   if k = 0 then none
   else match mf.ops.val[k - 1]? with
-    | some (.CallFunc _ sp) => (mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs csrs)))[sp.val]?
-    | some (.CallRt _ sp) => (mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs csrs)))[sp.val]?
+    | some (.CallFunc _ sp) => if sp.val = 2 ^ 32 - 1 then none else
+        (mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs csrs)))[sp.val]?
+    | some (.CallRt _ sp) => if sp.val = 2 ^ 32 - 1 then none else
+        (mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs csrs)))[sp.val]?
     | _ => none
 
 theorem rootsAfter_absFx {x : RFx} {arch : Arch} (k : Nat) :

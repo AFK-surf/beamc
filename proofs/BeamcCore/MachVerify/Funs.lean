@@ -4875,18 +4875,24 @@ def mach_verify.cert.roots_after
       | beamc_core.mach.MachOp.Jcc _ _ => ok none
       | beamc_core.mach.MachOp.DivRem _ => ok none
       | beamc_core.mach.MachOp.CallFunc _ safepoint =>
-        let i1 ← lift (UScalar.cast .Usize safepoint)
-        let i2 := alloc.vec.Vec.len fx.mf.safepoints
-        if i1 < i2
-        then let i3 ← lift (UScalar.cast .Usize safepoint)
-             ok (some i3)
+        if safepoint != mach.NO_SAFEPOINT
+        then
+          let i1 ← lift (UScalar.cast .Usize safepoint)
+          let i2 := alloc.vec.Vec.len fx.mf.safepoints
+          if i1 < i2
+          then let i3 ← lift (UScalar.cast .Usize safepoint)
+               ok (some i3)
+          else ok none
         else ok none
       | beamc_core.mach.MachOp.CallRt _ safepoint =>
-        let i1 ← lift (UScalar.cast .Usize safepoint)
-        let i2 := alloc.vec.Vec.len fx.mf.safepoints
-        if i1 < i2
-        then let i3 ← lift (UScalar.cast .Usize safepoint)
-             ok (some i3)
+        if safepoint != mach.NO_SAFEPOINT
+        then
+          let i1 ← lift (UScalar.cast .Usize safepoint)
+          let i2 := alloc.vec.Vec.len fx.mf.safepoints
+          if i1 < i2
+          then let i3 ← lift (UScalar.cast .Usize safepoint)
+               ok (some i3)
+          else ok none
         else ok none
       | beamc_core.mach.MachOp.TailJmpFunc _ => ok none
       | beamc_core.mach.MachOp.GrowStack _ => ok none

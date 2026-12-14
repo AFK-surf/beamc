@@ -317,12 +317,12 @@ structure Fx where
   /-- The StackMap rows, as `FLoc`s. -/
   safepoints : List (List FLoc)
 
-/-- `roots_after k`: the StackMap row of the call at op `k - 1`. -/
+/-- `roots_after k`: the StackMap row of the call at op `k - 1` (none for `NO_SAFEPOINT`). -/
 def Fx.rootsAfter (fx : Fx) (k : Nat) : Option (List FLoc) :=
   if k = 0 then none
   else match fx.ops[k - 1]? with
-    | some (.CallFunc _ sp) => fx.safepoints[sp.val]?
-    | some (.CallRt _ sp) => fx.safepoints[sp.val]?
+    | some (.CallFunc _ sp) => if sp.val = 2 ^ 32 - 1 then none else fx.safepoints[sp.val]?
+    | some (.CallRt _ sp) => if sp.val = 2 ^ 32 - 1 then none else fx.safepoints[sp.val]?
     | _ => none
 
 /-- How `Fx` sits in the Lean program: function `g` of `prog`, its certificate

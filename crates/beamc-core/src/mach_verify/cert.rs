@@ -838,7 +838,8 @@ fn rt_align(a: &ArchC) -> u32 {
 }
 
 /// `prog.stackRoots g k` (`rootsAt`): the roots of the safepoint of the call at op `k - 1`.
-/// Returns the safepoint's index.
+/// Returns the safepoint's index; none for a call that names no safepoint (`NO_SAFEPOINT`:
+/// `op_safepoint` emits no StackMap row for it).
 fn roots_after(fx: &Fx, k: usize) -> Option<usize> {
     if k == 0 {
         return None;
@@ -848,7 +849,7 @@ fn roots_after(fx: &Fx, k: usize) -> Option<usize> {
         Some(MachOp::CallRt { safepoint, .. }) => safepoint,
         _ => return None,
     };
-    if (sp as usize) < fx.mf.safepoints.len() {
+    if sp != crate::mach::NO_SAFEPOINT && (sp as usize) < fx.mf.safepoints.len() {
         Some(sp as usize)
     } else {
         None
