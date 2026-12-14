@@ -42,23 +42,42 @@ def F0NoFallthrough {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
     LiftF0Split.opAt m.code (k + 1) = some beamc_core.beam.opcodes.OP_LABEL →
     ∃ ins, m.code.val[k]? = some ins ∧ (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16)
 
-/-- **Tail calls go to BIFs (E1 #1368 `CompileSpec.tailBifOnly` / `CompileSpec.noApplyBif`, with
-the runtime's BIF table `R-RT-BIFTABLE`).** No block ends in a direct or a fallback-`apply` tail
-call, no BIF tail call names `erlang:apply/2,3`, and the runtime registers every name the
-compiler resolves BIF first. -/
-structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop where
-  table : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table)
-  tailBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val,
-    (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args
-  noApplyBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
-    ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
-       (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
-       (args.val.length = 2 ∨ args.val.length = 3))
-
 /-- **Code fits `u32` (E1 #1368, fail-closed).** Every module of the real program has at most
 `u32::MAX` instructions, so the lifter's `u32` block and label numbers do not wrap. -/
 def F0CodeFits {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
   ∀ m ∈ real.beam.modules.val, m.code.val.length ≤ U32.max
+
+/-- **Direct imports are the link's exports (E1, `program_tables`' fail-closed
+`direct_imports_exported`).** Every import the lifter resolves to a function of the program
+(`Callee::Direct fid`) names, through its module's atom map, an export the link's first-match
+`exportId` resolves to that same function. -/
+def DirectImportsExported {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
+  ∀ (k : Nat) (m : beamc_core.beam.BeamModule) (mc : BeamcCore.Opt.ssa.program.ModCtx),
+    real.beam.modules.val[k]? = some m → real.plan.ctx.mods.val[k]? = some mc →
+    ∀ (t : Nat) (fid : BeamcCore.Opt.ssa.FuncId), mc.imports.val[t]? = some (.Direct fid) →
+      ∃ (e : beamc_core.beam.ImportEntry) (mg fg : U32), m.imports.val[t]? = some e ∧
+        mc.atom_map.val[e.mod_atom.val]? = some mg ∧ mc.atom_map.val[e.fun_atom.val]? = some fg ∧
+        (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).exportId mg.val fg.val e.arity.val =
+          some fid
+
+/-- **The narrow build's tail calls (E1 #1368 `CompileSpec.noApplyBif`, the narrow check's
+`noTailApply` and `direct_imports_exported`, with the runtime's BIF table `R-RT-BIFTABLE`).** No
+block ends in a fallback-`apply` tail call, no BIF tail call names `erlang:apply/2,3`, the runtime
+registers every name the compiler resolves BIF first and no name the program exports, and a direct
+import is the link's export. In-program direct tail calls, across modules too, are kept. -/
+structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop where
+  table : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table)
+  noTailApply : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args
+  noApplyBif : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ m fn args, b.term = .TailCallBif m fn args →
+    ¬ ((alloc.vec.Vec.deref core.atom_table).val[m.val]? = some "erlang" ∧
+       (alloc.vec.Vec.deref core.atom_table).val[fn.val]? = some "apply" ∧
+       (args.val.length = 2 ∨ args.val.length = 3))
+  directExported : DirectImportsExported real
+  exportsNotBuiltin : ∀ m n a id,
+    (BeamcProofs.Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id →
+      real.link.builtin m n a = false
+  /-- The callee of a direct tail call enters a function whose code fits `u32` (`F0CodeFits`). -/
+  codeFits : F0CodeFits real
 
 /-- **`F0Only` at a placement (G3b, Front C).** Under the allowlist, the bytecode instruction at
 any frame placement of the real program is in the F0 fragment (the placement's module is one of
