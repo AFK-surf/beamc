@@ -544,6 +544,13 @@ def abi_names.native_thunk.thunk_symbol
 def abi_names.tables.PROGRAM_DESC_FLAG_BUNDLE : Result Std.U64 :=
   1#u64 <<< 51#i32
 
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_CERTIFIED]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_FLAG_CERTIFIED : Result Std.U64 :=
+  1#u64 <<< 52#i32
+
 /-- [beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES]
     Source: 'crates/beamc-core/src/abi_names.rs'
     Visibility: public -/
@@ -558,7 +565,9 @@ def abi_names.PROGRAM_DESC_FLAG_BIF_FAMILIES : Result Std.U64 :=
 def abi_names.tables.PROGRAM_DESC_FLAG_MASK : Result Std.U64 := do
   let i ← abi_names.PROGRAM_DESC_FLAG_BIF_FAMILIES
   let i1 ← abi_names.tables.PROGRAM_DESC_FLAG_BUNDLE
-  ok (i ||| i1)
+  let i2 ← lift (i ||| i1)
+  let i3 ← abi_names.tables.PROGRAM_DESC_FLAG_CERTIFIED
+  ok (i2 ||| i3)
 
 /-- [beamc_core::abi_names::tables::STACK_MAP_PAGE_SHIFT]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'
