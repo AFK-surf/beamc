@@ -90,6 +90,23 @@ theorem rebuild_state {ar ar' : Arena} {st st' : MState} {memo : Slice (U32 × U
         obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨_, _, -, h⟩ := bind2 h
         stok h
+    case Opaque o a b =>
+      -- a segment term comparison is re-keyed (or `NONE`); the state is unchanged either way
+      try dsimp only at h
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · stok h
+        split at h
+        · stok h
+        iterate 8 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, _, -, h⟩ := bind2 h
+        stok h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, _, -, h⟩ := bind2 h
+        stok h
     all_goals (try dsimp only at h)
     all_goals first
       | stok h
