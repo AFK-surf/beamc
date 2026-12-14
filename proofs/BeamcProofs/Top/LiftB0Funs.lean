@@ -26,6 +26,19 @@ open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 
+/-- Close a branch where an extracted step returned `Err`: the dispatch then returns an `Err`, not
+the `Ok` the hypothesis `h` says. -/
+syntax "close_err " ident : tactic
+macro_rules
+  | `(tactic| close_err $h:ident) => `(tactic| first
+    | (simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at $h:ident; done)
+    | (simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at $h:ident
+       simp at $h:ident)
+    | (obtain ⟨_, -, h'⟩ := (bind_eq_ok _ _ _).mp $h:ident
+       simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h'))
+
 /-- **The `lift_apply_or_make_fun` opcodes' dispatch**: a successful `lift_instr` at an `apply`,
 `apply_last` or `make_fun3` is a successful `lift_apply_or_make_fun`, no bytecode skipped. -/
 theorem apply_or_make_fun_dispatch {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
@@ -47,15 +60,14 @@ theorem apply_or_make_fun_dispatch {state after : FnLift} {input : LiftInput} {i
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r1 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Std.Usize (core.convert.FromSame CompileError) residual
+            Std.Usize (core.convert.FromSame _) residual
         ok (r1, self1)) = ok (.Ok skip, after) := by
     rw [FnLift.lift_instr, indexed, bind_ok] at run
     rcases opcode with h | h | h <;> rw [h] at run ⊢ <;> exact run
   obtain ⟨⟨r, mid⟩, call, rest⟩ := (bind_eq_ok _ _ _).mp common
   cases r with
   | Err err =>
-    simp [core.result.Result.Insts.CoreOpsTry.branch,
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at rest
+    close_err rest
   | Ok u =>
     cases u
     simp [core.result.Result.Insts.CoreOpsTry.branch] at rest
@@ -92,8 +104,7 @@ theorem make_fun3_parts {state after : FnLift} {input : LiftInput} {args : Slice
   obtain ⟨rc, hrc, run⟩ := (bind_eq_ok _ _ _).mp run
   cases rc with
   | Err e =>
-    simp [core.result.Result.Insts.CoreOpsTry.branch,
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    close_err run
   | Ok callee =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨envArg, henv, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -101,8 +112,7 @@ theorem make_fun3_parts {state after : FnLift} {input : LiftInput} {args : Slice
     obtain ⟨⟨rr, readState⟩, hread, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rr with
     | Err e =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      close_err run
     | Ok vs =>
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨n32, hn32, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -117,8 +127,7 @@ theorem make_fun3_parts {state after : FnLift} {input : LiftInput} {args : Slice
         obtain ⟨⟨rw, wrote⟩, hwrite, run⟩ := (bind_eq_ok _ _ _).mp run
         cases rw with
         | Err e =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+          close_err run
         | Ok u =>
           cases u
           simp [core.result.Result.Insts.CoreOpsTry.branch] at run
@@ -179,30 +188,26 @@ theorem apply_parts {state after : FnLift} {input : LiftInput} {args : Slice bea
   obtain ⟨rx, hx, run⟩ := (bind_eq_ok _ _ _).mp run
   cases rx with
   | Err e =>
-    simp [core.result.Result.Insts.CoreOpsTry.branch,
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    close_err run
   | Ok vals =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨rm, hm, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rm with
     | Err e =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      close_err run
     | Ok modV =>
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨n1, hn1, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨rf, hf, run⟩ := (bind_eq_ok _ _ _).mp run
       cases rf with
       | Err e =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+        close_err run
       | Ok funV =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
         obtain ⟨⟨re, exceptional⟩, he, run⟩ := (bind_eq_ok _ _ _).mp run
         cases re with
         | Err e =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+          close_err run
         | Ok handler =>
           simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
           obtain ⟨⟨d, allocated⟩, hnew, run⟩ := (bind_eq_ok _ _ _).mp run
@@ -238,27 +243,24 @@ theorem apply_last_parts {state after : FnLift} {input : LiftInput} {args : Slic
   obtain ⟨rx, hx, run⟩ := (bind_eq_ok _ _ _).mp run
   cases rx with
   | Err e =>
-    simp [core.result.Result.Insts.CoreOpsTry.branch,
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    close_err run
   | Ok vals =>
     simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
     obtain ⟨rm, hm, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rm with
     | Err e =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      close_err run
     | Ok modV =>
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨n1, hn1, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨rf, hf, run⟩ := (bind_eq_ok _ _ _).mp run
       cases rf with
       | Err e =>
-        simp [core.result.Result.Insts.CoreOpsTry.branch,
-          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+        close_err run
       | Ok funV =>
         simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
         obtain ⟨term, hterm, run⟩ := (bind_eq_ok _ _ _).mp run
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
         exact ⟨arityArg, i, n, n1, vals, modV, funV, harg, hi, hn', hx, hm, hn1, hf, hterm⟩
 
 
@@ -340,11 +342,11 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
               ok (core.result.Result.Ok 0#usize, { self4 with regs := v })
             | core.ops.control_flow.ControlFlow.Break residual =>
               let r3 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                Std.Usize (core.convert.FromSame CompileError) residual
+                Std.Usize (core.convert.FromSame _) residual
               ok (r3, self1)
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r2 ← core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            Std.Usize (core.convert.FromSame CompileError) residual
+            Std.Usize (core.convert.FromSame _) residual
           ok (r2, ready)) = ok (.Ok skip, after) →
       ∃ vals, FnLift.x_args ready input n index = ok (.Ok vals) ∧
         ClosureCallTail ready after input index block skip closure vals := by
@@ -352,8 +354,7 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
     obtain ⟨rx, hx, h⟩ := (bind_eq_ok _ _ _).mp h
     cases rx with
     | Err e =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+      close_err h
     | Ok vals =>
       refine ⟨vals, hx, ?_⟩
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
@@ -369,8 +370,7 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
         obtain ⟨⟨re, exceptional⟩, he, h⟩ := (bind_eq_ok _ _ _).mp h
         cases re with
         | Err e =>
-          simp [core.result.Result.Insts.CoreOpsTry.branch,
-            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at h
+          close_err h
         | Ok handler =>
           simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
           obtain ⟨⟨d, allocated⟩, hnew, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -390,8 +390,7 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
     obtain ⟨rc, hc, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rc with
     | Err e =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      close_err run
     | Ok closure =>
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨vals, hx, call⟩ := finish state closure _ run
@@ -405,8 +404,7 @@ theorem fun_call_parts {state after : FnLift} {input : LiftInput} {args : Slice 
     obtain ⟨⟨rc, ready⟩, hc, run⟩ := (bind_eq_ok _ _ _).mp run
     cases rc with
     | Err e =>
-      simp [core.result.Result.Insts.CoreOpsTry.branch,
-        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      close_err run
     | Ok closure =>
       simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
       obtain ⟨vals, hx, call⟩ := finish ready closure _ run
