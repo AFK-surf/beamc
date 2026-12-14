@@ -141,10 +141,9 @@ Reservations, each with its row:
    `apply_entry`, `boot_entry`, `stdio::user_entry`); a dynamic call inside compiled code does not
    go through it. A run ends when compiled code returns to the runtime, which is not a process
    exit: the same process can be entered again (a restart after `hibernate/3`, `stdio::user_entry`,
-   the boot segments below), each entry its own `entered` state. **Modules with an `-on_load` hook are not refused by the certified build today**
-   (ONLOAD-HOOK-ACCEPTED): outside the OTP boot beamrt runs the hook before the program entry at an
-   entry that need not be exported, so the theorem does not hold for such an image; this sentence is
-   removed when the refusal lands.
+   the boot segments below), each entry its own `entered` state. The certified build refuses every module with an
+   `-on_load` hook (SCOPE_REJECT CERTIFIED-NO-ON-LOAD, #1546), so no `-on_load` hook runs; the exported
+   `on_load/0` calls of the boot segments are entries like any other.
 6. **Per process.** The theorem is about one process at a time: each process's native run refines
    its source run under the same runtime answers. Assumed of the runtime (TCB), not proved:
    interleaving, message delivery, scheduling, and the isolation of processes. Not in the
