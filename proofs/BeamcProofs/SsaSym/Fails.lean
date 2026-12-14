@@ -81,8 +81,10 @@ theorem failsOpX_false_iff_isSome (names : List String) (o : Nat) (a : FullVal) 
   unfold failsOpX evalOpX
   split
   · exact failsOp_false_iff_isSome o a b
-  · unfold extFails extEval
-    split <;> simp_all <;> (try split) <;> simp_all <;> (try split) <;> simp_all
+  · unfold extFails
+    cases extEval names o a b with
+    | some v => simp
+    | none => split <;> simp
 
 /-- On the arena: `Fails(o, a, b)` is false exactly when `Op(o, a, b)` has a value. -/
 theorem denoteFails_false_iff {ar : Arena} (E : Env) (wf : ar.WF) {i j o a b : Nat}

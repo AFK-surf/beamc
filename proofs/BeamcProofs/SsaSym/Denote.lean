@@ -252,12 +252,9 @@ def extEval (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) :
 /-- Failure of an operation outside the mirror's codes: `UNBOX_I64` and `FLOAT_UNBOX` fail off
 their domain; every other code is total where it has a value. -/
 def extFails (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
-  match o, a, b with
-  | 18, .int v, none => some (!decide (fixMin ≤ v ∧ v ≤ fixMax))
-  | 18, _, none => some true
-  | 23, .floatBits _, none => some false
-  | 23, _, none => some true
-  | _, _, _ => (extEval names o a b).map fun _ => false
+  match extEval names o a b with
+  | some _ => some false
+  | none => if (o = 18 ∨ o = 23) ∧ b = none then some true else none
 
 /-- `evalOp` on the mirror's codes, `extEval` on the others. -/
 def evalOpX (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=
