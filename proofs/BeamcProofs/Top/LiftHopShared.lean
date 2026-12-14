@@ -151,9 +151,10 @@ def PlacementFits : Prop :=
     (site : LiftMixed.FramePlacement core s t) →
     site.lifted.emitted.blocks.val.length < BeamcCore.Opt.ssa.verify.NONE.val
 
-/-- **The caught-edge handler kind at a placed dispatch (G4-try).** Every instruction the dispatch
-emits with an exception edge lands, after compaction, on a handler of the active source handler's
-kind. -/
+/-- **The caught-edge handler kind at a placed dispatch (G4-try; proof owner Front C,
+switch-gate row PLACEMENT-CAUGHT-KIND).** Every instruction the dispatch emits with an exception
+edge lands, after compaction, on a parameterless block that is a handler of the active source
+handler's kind. -/
 def CaughtKindAt {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame} (site : LiftMixed.FramePlacement core s t)
     (after : BeamcCore.Lift.ssa.lift.FnLift) : Prop :=
   ∀ (handler : Handler) (outer : List Handler), s.handlers = handler :: outer →
@@ -162,7 +163,9 @@ def CaughtKindAt {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {
       site.row.instrs.val[site.offset + k]? = some (.Prim dsts op args (some edge)) →
       (∃ r, after.blocks.val[site.current.val]? = some r ∧
         site.prefixRow.instrs.val.length + k < r.instrs.val.length) →
-      ∃ target, LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind
+      ∃ (target : LiftSsaExt.ExceptionTarget) (landing : BeamcCore.Opt.ssa.SsaBlock),
+        site.fn.blocks.val[edge.val]? = some landing ∧ landing.params.val = [] ∧
+        LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind
 
 /-- **`FramePlacement.caughtKind` (G4-try).** An exception edge a placed dispatch emits lands on a
 handler of the active source handler's kind. -/
