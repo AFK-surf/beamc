@@ -242,7 +242,7 @@ theorem disjoint_in_sound {ar : Arena} {st : certcheck_mach.MState} (val : AddrV
     by_cases h2 : rb = certcheck_mach.RG_NONE
     · simp [h1, h2] at h
     simp [h1, h2] at h
-    exact reg a b wa wb ra rb hra hrb h1 h2 h
+    exact reg a b wa wb ra rb hra hrb h1 h2 (fun e => h (by rw [e]))
   · exact disjoint_sound val hb1
 
 /-- **The meaning of `mem_read`'s scan**: on a found write, the word of the path memory at the

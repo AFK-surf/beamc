@@ -2797,8 +2797,14 @@ theorem region_of_eq (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : certcheck_mach
       let (b, k) ← certcheck_mach.base_off ar addr
       let n ← ssa_sym.sym.Arena.get ar b
       regionAt n b k width st) := by
-  unfold certcheck_mach.region_of regionAt
+  unfold certcheck_mach.region_of
+  refine congrArg (fun (f : Std.U32 × Std.I64 → Result Std.U8) =>
+    Bind.bind (certcheck_mach.base_off ar addr) f) (funext fun p => ?_)
+  rcases p with ⟨b, k⟩
   simp only [lift, bind_ok]
+  refine congrArg (fun (f : BeamcCore.Opt.ssa_sym.sym.Node → Result Std.U8) =>
+    Bind.bind (ssa_sym.sym.Arena.get ar b) f) (funext fun n => ?_)
+  cases n <;> first | rfl | simp only [regionAt, lift, bind_ok]
 
 /-- `regionAt` at a base that is neither `SpEntry` nor `Ctx` (the extracted branch, verbatim). -/
 def regionOther (b : Std.U32) (k : Std.I64) (width : Std.U8) (st : certcheck_mach.MState) :
@@ -2943,32 +2949,36 @@ theorem contains_mem {xs : Slice Std.U32} {x : Std.U32}
     (fun p => p.2 = true → x ∈ xs.val) (fun b => b = true → x ∈ xs.val)
     (by
       rintro ⟨i, f⟩ ⟨i', f'⟩ inv step
-      unfold certcheck_mach.contains_loop.body at step
-      split at step
-      · split at step
-        · cases step
-        · obtain ⟨y, hy, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      simp only [certcheck_mach.contains_loop.body] at step
+      by_cases hi : i < Slice.len xs
+      · cases f
+        · simp only [hi, Bool.false_eq_true, ↓reduceIte] at step
+          obtain ⟨y, hy, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           obtain ⟨j, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
           have e := Result.ok_injective step
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
           obtain ⟨-, rfl⟩ := e
+          obtain ⟨_, hyv⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hy
           intro hf
           have hyx : y = x := by simpa using hf
-          obtain ⟨-, rfl⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ hy
-          rw [← hyx]; exact List.getElem_mem _
-      · cases step)
+          rw [← hyx, hyv]; exact List.getElem_mem _
+        · simp only [hi, ↓reduceIte] at step; exact absurd (Result.ok_injective step) (by simp)
+      · simp only [hi, ↓reduceIte] at step; exact absurd (Result.ok_injective step) (by simp))
     (by
       rintro ⟨i, f⟩ b inv step
-      unfold certcheck_mach.contains_loop.body at step
-      split at step
-      · split at step
-        · have e := Result.ok_injective step
+      simp only [certcheck_mach.contains_loop.body] at step
+      by_cases hi : i < Slice.len xs
+      · cases f
+        · simp only [hi, Bool.false_eq_true, ↓reduceIte] at step
+          obtain ⟨y, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          obtain ⟨j, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+          exact absurd (Result.ok_injective step) (by simp)
+        · simp only [hi, ↓reduceIte] at step
+          have e := Result.ok_injective step
           simp only [ControlFlow.done.injEq] at e
           subst e; exact inv
-        · obtain ⟨y, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          obtain ⟨j, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-          cases step
-      · have e := Result.ok_injective step
+      · simp only [hi, ↓reduceIte] at step
+        have e := Result.ok_injective step
         simp only [ControlFlow.done.injEq] at e
         subst e; exact inv)
   exact post _ _ (fun h => by cases h) h rfl
@@ -3020,7 +3030,8 @@ theorem regionApart_of {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv}
   have w2 := baseWord_eq pv (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (get_ok hn2))
   have := h n1 n2 b1 b2 k1 k2 wa wc ra rc ha hc h1 h2 h3
   rw [w1, w2] at this
-  simp only at e1 e2
+  beta_reduce
+  try simp only at e1 e2
   rw [e1, e2]
   exact this
 
@@ -3031,6 +3042,10 @@ def RegionSame (st st' : certcheck_mach.MState) : Prop :=
 
 theorem RegionSame.refl (st : certcheck_mach.MState) : RegionSame st st :=
   ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem RegionSame.symm {a b : certcheck_mach.MState} (h : RegionSame a b) : RegionSame b a := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7⟩ := h
+  exact ⟨a1.symm, a2.symm, a3.symm, a4.symm, a5.symm, a6.symm, a7.symm⟩
 
 theorem RegionSame.trans {a b c : certcheck_mach.MState} (h1 : RegionSame a b)
     (h2 : RegionSame b c) : RegionSame a c := by

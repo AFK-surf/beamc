@@ -110,6 +110,7 @@ theorem Coh.back {R : Reads} {a b : Arena × MState} (hs : Step a b) {E : WEnv}
     · have := hs.1.2 ho; rw [h.noOvf] at this; cases this
   small := le_trans (hs.1.1.length_le) h.small
   mem8 := by rw [← hs.2.2.2.1]; exact h.mem8
+  region := h.region.mono rfl rfl (fun _ _ => rfl) hs.2.2.2.2.2.symm
 
 /-- What a result means for a segment node: the flags leaf resolves to the flags node whose `φ`
 is the machine's flag state; any other node to a node whose word is the segment node's word at

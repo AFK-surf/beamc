@@ -575,13 +575,29 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
       have g := intern_grows hint
       exact ⟨step_of_grows g, fun _ _ _ => outside_good hlt g.1 hw rfl⟩
     case Opaque o a b =>
+      -- A segment's term comparison is re-keyed by the current epoch and write count (or `NONE`
+      -- once out of keys); any other opaque node is re-interned. Neither is a machine node.
       try dsimp only at h
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
-      okv h
-      have g := intern_grows hint
-      exact ⟨step_of_grows g, fun _ _ _ => outside_good hlt g.1 hw rfl⟩
+      split at h
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · okv h
+          exact ⟨step_refl _, fun hr _ _ => absurd rfl hr⟩
+        split at h
+        · okv h
+          exact ⟨step_refl _, fun hr _ _ => absurd rfl hr⟩
+        iterate 8 obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+        okv h
+        have g := intern_grows hint
+        exact ⟨step_of_grows g, fun _ _ _ => outside_good hlt g.1 hw rfl⟩
+      · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨x1, ar1⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+        okv h
+        have g := intern_grows hint
+        exact ⟨step_of_grows g, fun _ _ _ => outside_good hlt g.1 hw rfl⟩
     case SetCC c a b =>
       try dsimp only at h
       obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
