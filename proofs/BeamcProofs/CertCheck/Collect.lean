@@ -181,4 +181,45 @@ theorem stable_eval {A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : Na
         · rw [if_neg h6]; exact hfv x hlen
   all_goals exact hfv x hlen
 
+/-- Writing a word that is already there changes nothing. -/
+theorem write64_read64_self (m : BeamcProofs.Sim.Memory) (p : BitVec 64) :
+    m.write64 p (m.read64 p) = m := by
+  unfold BeamcProofs.Sim.Memory.write64
+  have step : ∀ i ∈ List.range 8,
+      Function.update m (p + BitVec.ofNat 64 i) ((m.read64 p).extractLsb' (8 * i) 8) = m := by
+    intro i hi
+    rw [List.mem_range] at hi
+    apply Function.update_eq_self_iff.mpr
+    unfold BeamcProofs.Sim.Memory.read64
+    generalize hb0 : m p = b0
+    generalize hb1 : m (p + 1) = b1
+    generalize hb2 : m (p + 2) = b2
+    generalize hb3 : m (p + 3) = b3
+    generalize hb4 : m (p + 4) = b4
+    generalize hb5 : m (p + 5) = b5
+    generalize hb6 : m (p + 6) = b6
+    generalize hb7 : m (p + 7) = b7
+    interval_cases i
+    · rw [show p + BitVec.ofNat 64 0 = p by simp, hb0]; bv_decide
+    · rw [show BitVec.ofNat 64 1 = 1 by rfl, hb1]; bv_decide
+    · rw [show BitVec.ofNat 64 2 = 2 by rfl, hb2]; bv_decide
+    · rw [show BitVec.ofNat 64 3 = 3 by rfl, hb3]; bv_decide
+    · rw [show BitVec.ofNat 64 4 = 4 by rfl, hb4]; bv_decide
+    · rw [show BitVec.ofNat 64 5 = 5 by rfl, hb5]; bv_decide
+    · rw [show BitVec.ofNat 64 6 = 6 by rfl, hb6]; bv_decide
+    · rw [show BitVec.ofNat 64 7 = 7 by rfl, hb7]; bv_decide
+  have gen : ∀ l : List Nat, (∀ i ∈ l,
+      Function.update m (p + BitVec.ofNat 64 i) ((m.read64 p).extractLsb' (8 * i) 8) = m) →
+      l.foldl (fun bytes i =>
+        Function.update bytes (p + BitVec.ofNat 64 i) ((m.read64 p).extractLsb' (8 * i) 8)) m = m := by
+    intro l
+    induction l with
+    | nil => intro _; rfl
+    | cons i l ih =>
+      intro h
+      simp only [List.foldl_cons]
+      rw [h i (by simp)]
+      exact ih (fun j hj => h j (by simp [hj]))
+  exact gen _ step
+
 end BeamcProofs.CertCheck.Collect
