@@ -351,6 +351,18 @@ theorem lengths_fit_of_lift_function {prog : BeamcCore.Lift.beam.BeamProgram} {c
   rw [none]
   simpa only [Slice.len_val, Slice.length] using lengths_of_ids_fit fits
 
+/-- A successful production lift checked that the literal pool it ran against fits `u32`
+(`ids_fit_u32`). -/
+theorem pool_fits_of_lift_function {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext}
+    {lits : Slice ssa.LitNode} {id : ssa.FuncId} {f : ssa.SsaFunction}
+    {newLits : alloc.vec.Vec ssa.LitNode}
+    (run : lift_function prog ctx lits id = ok (.Ok (f, newLits))) :
+    lits.val.length < 2 ^ 32 := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, fits⟩ := lift_function_fits run
+  have bound := (lengths_of_ids_fit fits).2.2
+  simp only [Slice.len_val, Slice.length] at bound
+  omega
+
 /-- A successful production lift uses its selected function and module rows.
 It builds the boxed calling convention and one term parameter per argument. -/
 theorem lift_function_metadata {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : ProgramContext}

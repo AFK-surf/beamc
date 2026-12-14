@@ -504,6 +504,77 @@ private theorem append_nodes_contents {pool nodes out : Literals}
   rw [same] at run
   exact LiftAssembly.append_literals run
 
+/-- The production function loop only appends to the literal pool. Every function it lifts ran
+against a pool extending the starting one and checked that pool fits `u32`, so once there is a
+function the starting pool fits `u32`. -/
+theorem lift_program_functions_pool {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {literals pool : Literals} {functions : Functions}
+    (run : lift_program_functions prog ctx literals = ok (.Ok functions, pool)) :
+    literals.val <+: pool.val ∧ (ctx.funcs.val ≠ [] → literals.val.length < 2 ^ 32) := by
+  let n := alloc.vec.Vec.len ctx.funcs
+  let stateType := Literals × Functions × Usize
+  let inv (s : stateType) := s.2.2.val ≤ n.val ∧ literals.val <+: s.1.val ∧
+    (0 < s.2.2.val → literals.val.length < 2 ^ 32)
+  let post (out : core.result.Result Functions CompileError × Literals) :=
+    match out.1 with
+    | .Err _ => True
+    | .Ok _ => literals.val <+: out.2.val ∧ (0 < n.val → literals.val.length < 2 ^ 32)
+  unfold lift_program_functions lift_program_functions_loop at run
+  have done := loop_ind _ (fun s : stateType => n.val - s.2.2.val) inv post ?_ _ _ ?_ run
+  · refine ⟨done.1, fun nonempty => done.2 ?_⟩
+    have pos : 0 < ctx.funcs.val.length := List.length_pos_iff.mpr nonempty
+    have h : (alloc.vec.Vec.len ctx.funcs).val = ctx.funcs.val.length := by simp
+    exact h ▸ pos
+  · rintro ⟨pool, fs, index⟩ ⟨within, grown, fits⟩
+    change index.val ≤ n.val at within
+    constructor
+    · intro output step
+      simp only [lift_program_functions_loop.body, lift, bind_ok] at step
+      split at step
+      · rename_i atEnd
+        simp at step
+        subst output
+        refine ⟨grown, fun positive => fits ?_⟩
+        have := congrArg UScalar.val atEnd
+        rw [this]
+        exact positive
+      · obtain ⟨⟨result, _, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases result with
+        | Ok _ => simp [bind_eq_ok] at step
+        | Err _ =>
+          simp at step
+          subst output
+          exact True.intro
+    · intro next step
+      simp only [lift_program_functions_loop.body, lift, bind_ok] at step
+      split at step
+      · simp at step
+      · rename_i notEnd
+        obtain ⟨⟨result, nextPool, after⟩, appended, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases result with
+        | Err _ => simp at step
+        | Ok checked =>
+          cases checked
+          obtain ⟨successor, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+          simp at step
+          subst next
+          have advance := add1_ok _ _ advanced
+          have notLast : index.val ≠ n.val := fun e => notEnd (UScalar.eq_of_val_eq e)
+          obtain ⟨_, newLits, lifted, _, _, copied⟩ := append_lifted_function_rows appended
+          have poolFits := BeamcProofs.Sim.BeamToSsa.LiftFunction.pool_fits_of_lift_function lifted
+          simp only [BeamcProofs.Ssa.deref_val] at poolFits
+          have contents := append_nodes_contents copied
+          refine ⟨⟨?_, ?_, fun _ => ?_⟩, ?_⟩
+          · change successor.val ≤ n.val
+            omega
+          · change literals.val <+: nextPool.val
+            rw [contents]
+            exact grown.trans (List.prefix_append _ _)
+          · exact lt_of_le_of_lt grown.length_le poolFits
+          · change n.val - successor.val < n.val - index.val
+            omega
+  · exact ⟨by simp, List.prefix_refl _, fun h => by simp at h⟩
+
 /-- Both production entry points use the same atom, export, record, and
 on-load tables when they use the same preparation. -/
 theorem sequential_parallel_tables {prog : BeamcCore.Lift.beam.BeamProgram} {plan : Plan}
