@@ -16,9 +16,11 @@ from every boot state of a certified function, whose related states satisfy K2's
 
 * `RowsAgree` from `ProgOfImage` (`rowsAgree_of_progOfImage`: `walked`, `stackRoots`, `frameSize`);
 * `entryNoRow`: the boot landing has no row (V5's `stackMapOf_in_text`, `text.length < bootRet`);
+* `inFrame` (`inFrame_of_run`: V2's function-level `roots_in_frame`, #1521);
+* `entryNoRow` (`entryNoRow_of_run`);
 * named premises until their rules land: `noCmp` (E1, CERT-RT-RELOCS: no call site calls
-  `CallRt BifCmp`), `inFrame` (V2 #1521, `FuncChecked.rootsInFrame` over `progChecked_of_run`),
-  `safepointOf` (a call with stack roots has a safepoint: `machStackRoots`).
+  `CallRt BifCmp`), `safepointOf` (a call with stack roots has a safepoint: `machStackRoots`
+  skipping `NO_SAFEPOINT`, K2).
 -/
 
 open Aeneas Aeneas.Std
@@ -79,6 +81,40 @@ theorem entryNoRow_of_run {prod : Production} {raw : List (Slice Std.U8)} {targe
       simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, htext]
     rw [hpad, List.length_append] at lt
     omega
+
+/-- **The StackMap slots of every function lie in its frame** (`RootsInFrame`), for an instance
+of a certified run: V2's function-level `roots_in_frame` (`FuncChecked.rootsInFrame`) over the
+run's `ProgChecked` for the selected functions; past them a function has no stack roots. -/
+theorem inFrame_of_run {prod : Production} {raw : List (Slice Std.U8)}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
+    {i : MachEvInst} {link : Frontend.Linkage} {lowered : FullSsa.Program}
+    (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
+    (inst : InstanceOf .LinuxX86_64 st img i)
+    (built : Opt.Extracted.CoreToFullSsa.programExt (lowOf st) (linkExternal link) = some lowered)
+    (table : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link st.core.atom_table.val) :
+    ∀ g, RootsInFrame i.arch i.prog g := by
+  obtain ⟨_, _, _, cs, _, _⟩ := run
+  have cert := certified_certifiedMode
+  have vals := inst.vals
+  have atoms := atomsEq_of_compileSpec cs cert
+  have table' : BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN link
+      (alloc.vec.Vec.deref (lowOf st).atom_table).val := by
+    have e0 : (alloc.vec.Vec.deref (lowOf st).atom_table).val = st.optimized.atom_table.val := by
+      simp [alloc.vec.Vec.deref, lowOf, loweredProgram]
+    rw [e0, atoms.2.2]
+    exact table
+  have pc := progChecked_of_compileSpec cs cert vals built table'
+  rw [← inst.arch] at pc
+  intro g
+  by_cases hg : g < i.prog.funcs.length
+  · obtain ⟨fc, hfc⟩ := pc.total g hg
+    exact (pc.funcs g fc hfc).rootsInFrame
+  · intro p rs hp
+    rw [inst.stackRoots] at hp
+    have : st.mach.functions.val[g]? = none := by
+      rw [inst.funcs, List.length_map] at hg
+      exact List.getElem?_eq_none (by omega)
+    simp [machStackRoots, this] at hp
 
 /-- **The second hop with K2's first-hop guard** (x86-64), in LV's `live` shape: for every
 certificate the narrow check accepts and every boot state of a certified function, the live hop
@@ -144,7 +180,6 @@ theorem machSimAtBoot_glc {W : Type} {prod : Production} {raw : List (Slice Std.
     (entryRet : i.prog.entryRet = bootRet)
     (entryNoRow : objRows i.arch obj bootRet.toNat = none)
     (noCmp : ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp))
-    (inFrame : ∀ g, RootsInFrame i.arch i.prog g)
     (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
       (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k) :
     ComposeX86.MachSimAtBoot i (GuardLC i.arch i.abi i.prog (i.tbl W) (objRows i.arch obj)) st
@@ -152,7 +187,8 @@ theorem machSimAtBoot_glc {W : Type} {prod : Production} {raw : List (Slice Std.
   obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table
   refine machSimAtBoot_of_live wiring ?_
   intro s0 f init fc hfc process args boot safe
-  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ noCmp inFrame safepointOf cert chk
+  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ noCmp
+    (inFrame_of_run run inst built table) safepointOf cert chk
     s0 f fc process args init hfc boot safe
 
 end BeamcProofs.Top.General
