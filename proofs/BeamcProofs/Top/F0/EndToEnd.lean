@@ -117,30 +117,6 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
       ∃ s, call.ValidFor (LinkAny.f0InputAt model.link) ∧ call.entry (LinkAny.f0InputAt model.link) = some s ∧
         linkedStart call process = State.initial s process call.args)
     -- CLOSED: lowHop LowHopWitness.f0_lowHop
-    (fns : ssa.SsaFunction → Option SsaToMach.FunctionMaps)
-    (spAt : FullMachine.State World → Nat → Option (ssa.SsaFunction × Nat))
-    (place : FullMachine.State World → Nat → Nat → Option Spec.Mach.Loc)
-    (frameRA : FullMachine.State World → Nat → Option Nat)
-    (frames : FullMachine.State World → List beamc_core.abi.StackMapEntry)
-    (retAddr : ssa.SsaFunction → Nat → Option Nat)
-    (retained : ssa.SsaFunction → Nat → Bool)
-    (fnsPipeline : ∀ f fm, fns f = some fm → ∃ i : Nat, ∃ g : mach.PhysMachFunction,
-      stF0.low.functions.val[i]? = some fm.low ∧ fm.low.ssa = f ∧ stF0.mach.functions.val[i]? = some g ∧
-      fm.maps = g.safepoints ∧ fm.frame = g.frame_size)
-    (selectionRoots : ∀ s, ProgramReachable model.runtime (LinkAny.f0LoweredAt model.link) s →
-      SsaToMach.SelectionRootsSound (loweredProgram stF0.optimized stF0.low) s fns (spAt s) (place s))
-    (encodedRows : ∀ f fm, fns f = some fm →
-      SsaToMach.P_B2 img.stackMap (retAddr f) (retained f) fm.maps.val fm.frame.val)
-    (frameReturns : ∀ s, ProgramReachable model.runtime (LinkAny.f0LoweredAt model.link) s → ∀ d f i, spAt s d = some (f, i) →
-      retained f i = true ∧ ∃ pc, frameRA s d = some pc ∧ retAddr f i = some pc)
-    (collectorReads : ∀ s, ProgramReachable model.runtime (LinkAny.f0LoweredAt model.link) s → ∀ d pc, frameRA s d = some pc →
-      (frames s)[d]? = img.stackMap pc)
-    (opAddr : Nat → Nat → Nat)
-    (encodedOps : ∀ i f k op, stF0.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
-      EffectOp op → x86Block img.text (opAddr i k) op)
-    (redsSites : ∀ call process native, model.boot obj call process native →
-      ∀ trace reached, EventPath (NativeEdge (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj) native trace reached →
-        ∀ c, obj.redsSites ((x86RedsBackend obj.text).pc reached.cpu) = some c → ∃ taken t, (x86RedsBackend obj.text).check reached.cpu c taken t)
     -- SPLIT: compose f0_backend_simulates f0_backend_progress
     -- BACKEND-COMPOSE on F0 (`Top/F0/Compose.lean`): the `MachEv` program and certificate of the
     -- run (witness), the second hop's premises (V2, `Sim/F0/Hop.lean`) and the first hop
@@ -148,7 +124,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- `FirstHopLocal`; F0-BOOT's lowered side is proved, `BootEntry.bootStart_of_native_at`).
     -- `compose`'s antecedents are not passed on, on purpose: here they are in the scope of every
     -- one of these parameters, given by the same caller (`DriverAgrees obj img` is `trace.agrees`,
-    -- `model.Coherent` is `coherent`, `GcCovered` is proved: `BackendParts.gcCovered`).
+    -- `model.Coherent` is `coherent`).
     -- CLOSED: compose.abi Sim.F0.WitnessStF0.abiS
     -- CLOSED: compose.prog Sim.F0.WitnessStF0.progS
     -- CLOSED: compose.cert Sim.F0.WitnessStF0.certS
@@ -179,22 +155,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
         (linkExternal model.link) :=
       { lowered := LinkAny.f0LoweredAt model.link
         lowLinks := LinkAny.f0_lowLinks_at model.link
-        lowHop := LowHopWitness.f0_lowHop model trace
-        fns := fns
-        spAt := spAt
-        place := place
-        frameRA := frameRA
-        frames := frames
-        retAddr := retAddr
-        retained := retained
-        fnsPipeline := fnsPipeline
-        selectionRoots := selectionRoots
-        encodedRows := encodedRows
-        frameReturns := frameReturns
-        collectorReads := collectorReads
-        opAddr := opAddr
-        encodedOps := encodedOps
-        redsSites := redsSites }
+        lowHop := LowHopWitness.f0_lowHop model trace }
     { literalsTotal := LiteralsWitness.f0_literalsTotal model.link
       sourceProjects := SourceWitness.f0_sourceProjects linkTable trace.prepared
       bootExported := bootExported
@@ -209,7 +170,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
       entries := entries
       optimizer := fun h => (by simp [certified_certifiedMode] at h)
       backend := parts
-      compose := fun _ _ _ =>
+      compose := fun _ _ =>
         { simulates := fun call process native boot point entry safe => by
             obtain ⟨sim, related⟩ := f0_backend_simulates (cert := Sim.F0.WitnessStF0.certS)
               (Sim.F0.HopAt.hopOkS_at model.link linkBuiltins Sim.F0.f0_hv Sim.F0.f0_functional Sim.F0.f0_notNonValue)

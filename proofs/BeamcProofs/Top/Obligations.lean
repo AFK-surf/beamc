@@ -76,10 +76,13 @@ theorem effOp_of_not_effectOp {op : beamc_core.mach.MachOp} (h : ¬ EffectOp op)
   funext m
   cases op <;> first | rfl | exact absurd trivial h | exact absurd trivial h'
 
-/-- The pieces of the SSA → Mach → bytes hop that can be stated today on the extracted
-`lower_rt` / `mach` outputs and the encoder's image. `block code pc op` says the bytes at `pc`
-implement the straight-line effect of `op` (`BlockX86` / `BlockA64` of `effOp op`); its
-coverage grows with the per-op ISA lemmas, not with a fragment predicate. -/
+/-- The `lower_rt` piece of the SSA → Mach → bytes hop: the lowered program in `FullSsa` and its
+refinement of the optimizer output. The selection / GC / encoding correctness of the certified
+(narrow) build is carried by the two hops `BackendSim` composes (`nativeMachEv_all`, from the
+certified run, and `machSim_run`), so no per-field selection, GC or encoding obligation is stated
+here (lead's ruling 12-14 00:32, R11: nothing the production route does not use; a widening that
+needs them states them with its own theorem). `block` is kept as the parameter `OpenObligations`
+and the stage interfaces carry. -/
 structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
     (model : NativeModel isa.St World) (block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop)
     (st : Stages) (img obj : Image) (external : Exports) : Type where
@@ -96,88 +99,6 @@ structure BackendParts (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   rewrite family, composed by `ResumableHop.trans`); blocked by D1 (Front C: `CoreToFullSsa`
   coverage). Consumed by proof (`OpenObligations.chain`). -/
   lowHop : StageResumable model.runtime external st.optimized (loweredProgram st.optimized st.low)
-  -- GC (`Sim/SsaToMach/GCBridge.lean`, README "GC bridge premises"). The selection-side premises
-  -- `P-B`, `P-B-SIM`, `P-RA-ROOTS`, `P-RA-LIVE`, `P-RA-CSR` are V2's single interface
-  -- `SelectionRootsSound`; `covers_full_of_selection` turns it, `P-B2`, `P-RA-FRAME` and
-  -- `P-RGC1` into `CoversFull` (proved: `BackendParts.gcCovered`).
-  /-- [W] The per-function stack-map data the selector produced (`FunctionMaps`). -/
-  fns : ssa.SsaFunction → Option SsaToMach.FunctionMaps
-  /-- [W] At a `FullSsa` state, the function and safepoint index of each stopped frame. -/
-  spAt : FullMachine.State World → Nat → Option (ssa.SsaFunction × Nat)
-  /-- [W] At a `FullSsa` state, the machine location of each frame's SSA slot. -/
-  place : FullMachine.State World → Nat → Nat → Option Spec.Mach.Loc
-  /-- [W] At a `FullSsa` state, the physical return address of each stopped frame. -/
-  frameRA : FullMachine.State World → Nat → Option Nat
-  /-- [W] At a `FullSsa` state, the stack-map row the collector reads for each frame. -/
-  frames : FullMachine.State World → List beamc_core.abi.StackMapEntry
-  /-- [W] Return address of safepoint `j` of a function in the image, if it has a call. -/
-  retAddr : ssa.SsaFunction → Nat → Option Nat
-  /-- [W] Whether safepoint `j` of a function kept its stack-map row (`omit_safepoints`). -/
-  retained : ssa.SsaFunction → Nat → Bool
-  /-- [G] `P-FNS` (V2 with C2): the stack-map data is the pipeline's own — each `FunctionMaps`
-  is a lowered function of `lower_program` (`P-LOWSEM`'s "the executed function is `low.ssa`")
-  and the safepoint rows and frame size of the function `select_and_validate_with_external`
-  produced from it. -/
-  fnsPipeline : ∀ f fm, fns f = some fm → ∃ i : Nat, ∃ g : mach.PhysMachFunction, st.low.functions.val[i]? = some fm.low ∧
-    fm.low.ssa = f ∧ st.mach.functions.val[i]? = some g ∧ fm.maps = g.safepoints ∧
-    fm.frame = g.frame_size
-  /-- [G] `SELECTION-ROOTS` (V2 `verify_selection`, `SelectionRootsSound`; it subsumes `P-B`,
-  `P-B-SIM`, `P-RA-ROOTS`, `P-RA-LIVE` (location part) and `P-RA-CSR`): at every reachable state of
-  the lowered program, each stopped frame is at a selected safepoint whose final row lists every
-  live tagged value at its frame location. -/
-  selectionRoots : ∀ s, ProgramReachable model.runtime lowered s →
-    SsaToMach.SelectionRootsSound (loweredProgram st.optimized st.low) s fns (spAt s) (place s)
-  /-- [G] `P-B2` (B2 `verify_encoded`: Rust V1.7a, Lean V1.9): the image's stack-map table holds
-  the selected rows at the return addresses. -/
-  encodedRows : ∀ f fm, fns f = some fm →
-    SsaToMach.P_B2 img.stackMap (retAddr f) (retained f) fm.maps.val fm.frame.val
-  /-- [G] `P-RA-FRAME` (V2 selection simulation, retained-ness with B2's table): a stopped frame's
-  return address is its safepoint's, and that safepoint is retained. -/
-  frameReturns : ∀ s, ProgramReachable model.runtime lowered s → ∀ d f i, spAt s d = some (f, i) →
-    retained f i = true ∧ ∃ pc, frameRA s d = some pc ∧ retAddr f i = some pc
-  /-- [G] `P-RGC1` (trusted runtime, `R-GC-1`, `walk_frame_views` `crates/beamrt/src/gc.rs`): the
-  collector reads each frame's row at that frame's return address. Stated over the witness
-  `frames`, so on its own it is easy to meet; tying `frames` to what the collector reads off a
-  native state is part of `BACKEND-COMPOSE` until V2's `R-RT-*` contract moves it into
-  `NativeModel`. -/
-  collectorReads : ∀ s, ProgramReachable model.runtime lowered s → ∀ d pc, frameRA s d = some pc →
-    (frames s)[d]? = img.stackMap pc
-  /-- [W] Address in the image of op `k` of function `i`. -/
-  opAddr : Nat → Nat → Nat
-  /-- [G] `ENCODE` (B2 `verify_encoded` Lean soundness V1.9, opaque-instruction count to 0; the
-  per-op ISA lemmas of Front B V1.x): the bytes at the address of every effect op (`EffectOp`)
-  the selector produced implement it. No fragment predicate: an op whose `block` lemma does not
-  exist yet keeps this open. Control, call, runtime and frame ops are part of `MachEv` (G1)
-  inside `BACKEND-COMPOSE`; env-reading data ops (`EnvEffectOp`) are counted apart. -/
-  encodedOps : ∀ i f k op, st.mach.functions.val[i]? = some f → f.ops.val[k]? = some op →
-    EffectOp op → block img.text (opAddr i k) op
-  /-- [G] `REDS-SITE` (Front B / B2): every reduction-check site recorded in the image decodes as
-  the check sequence at every native state reachable from a booted state, so the event semantics
-  never blocks there. Consumed only through `BACKEND-COMPOSE` (its `progress` deliverable): the
-  native semantics takes `redsSites` as given, and a wrong site would block the model instead of
-  the machine. -/
-  redsSites : ∀ call process native, model.boot obj call process native →
-    ∀ trace reached, EventPath (NativeEdge isa reds model obj) native trace reached →
-      ∀ c, obj.redsSites (reds.pc reached.cpu) = some c → ∃ taken t, reds.check reached.cpu c taken t
-
-/-- What the GC premises give: at every reachable state of the lowered program, the rows the
-collector reads cover every live tagged root (`CoversFull`), so a copying collection preserves
-the program's values (`gc_preserves_full`). -/
-def BackendParts.GcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
-    {model : NativeModel isa.St World}
-    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
-    {external : Exports}
-    (parts : BackendParts isa reds model block st img obj external) : Prop :=
-  ∀ s, ProgramReachable model.runtime parts.lowered s →
-    SsaToMach.CoversFull (loweredProgram st.optimized st.low) s (parts.place s) (parts.frames s)
-
-theorem BackendParts.gcCovered {isa : Spec.Mach.LTS} {reds : RedsBackend isa.St}
-    {model : NativeModel isa.St World}
-    {block : List Std.U8 → Nat → beamc_core.mach.MachOp → Prop} {st : Stages} {img obj : Image}
-    {external : Exports}
-    (parts : BackendParts isa reds model block st img obj external) : parts.GcCovered :=
-  fun s reachable => SsaToMach.covers_full_of_selection (parts.selectionRoots s reachable)
-    parts.encodedRows (parts.frameReturns s reachable) (parts.collectorReads s reachable)
 
 /-- **P-OBJ / driver**: the sections the production driver writes, as loaded, agree with the image
 `compile_program` returns, which the encoder obligations are about. The production `beamc-driver` does not call
@@ -390,8 +311,8 @@ structure OpenObligations (isa : Spec.Mach.LTS) (reds : RedsBackend isa.St)
   (operands of a safepoint call are not roots), the Mach event semantics `MachEv` (G1) with the
   ISA meaning of control, call and runtime ops, relating the witnesses `spAt` / `place` / `frames`
   to native states, and the use of `gc_preserves_full` (C2) with the coverage it is handed
-  (`GcCovered`, proved from the GC fields by `covers_full_of_selection`). -/
-  compose : backend.GcCovered → DriverAgrees obj img → model.Coherent →
+  -/
+  compose : DriverAgrees obj img → model.Coherent →
     BackendSim isa reds model obj backend.lowered
 
 /-- The stages chain into one resumable refinement of the optimizer's input by its output. -/

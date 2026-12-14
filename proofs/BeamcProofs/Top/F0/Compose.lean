@@ -26,12 +26,11 @@ middle terminals without a final are `MachEv.Halts` (mapped to `failStopAt` by `
 (`f0_stackExit_absent`, from `prog.funcs = f0Funcs`). So `local_` needs no `StackExit` case and
 the top level no `StackExit` slot on F0.
 
-**`compose`'s antecedents.** `OpenObligations.compose` takes `GcCovered`, `DriverAgrees obj img` and
-`model.Coherent`; `f0_end_to_end` builds it as `fun _ _ _ => …` and hands them to none of the
-premises here. That is on purpose and loses nothing: in `f0_end_to_end` all three are in the scope of
+**`compose`'s antecedents.** `OpenObligations.compose` takes `DriverAgrees obj img` and
+`model.Coherent`; `f0_end_to_end` builds it as `fun _ _ => …` and hands them to none of the
+premises here. That is on purpose and loses nothing: in `f0_end_to_end` both are in the scope of
 the first hop's parameters, given by the caller who supplies them (`DriverAgrees obj img` is
-`trace.agrees`, `RunTrace.agrees`; `model.Coherent` is the theorem's `coherent`; `GcCovered` is
-proved, `BackendParts.gcCovered`). The first hop on x86-64 uses the first two (the prefix
+`trace.agrees`, `RunTrace.agrees`; `model.Coherent` is the theorem's `coherent`). The first hop on x86-64 uses the first two (the prefix
 `obj.text = img.text ++ pad` with the image's relocations, and `Coherent` for `evApply`); the
 second hop (`HopOk`, `TraceReprTotal`) is about `prog` / `cert` only and
 uses none of them. The generic `compose` takes them because the generic theorem has no `trace`.

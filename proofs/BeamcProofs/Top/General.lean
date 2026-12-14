@@ -18,11 +18,9 @@ Until then those constants are missing and the rows count as unproved (`scripts/
 fail-closed). The fields are the general forms of the `OpenObligations` / `BackendParts` rows the
 scoreboard already counts (`top-obligations.sh`), so this file adds no OPEN row.
 
-Two fields cannot be stated for a general program in today's shape and need their definition
-changed first (marked **SHAPE**): `encodedOps` (per op, the encoder emits fused steps:
-`ENCODE-FUSED-SHAPE`) and `redsSites` (`obj.redsSites` is not produced by the compiler:
-`REDS-SITES-SOURCE`). They are inside `backendParts`, stated in today's shape so the skeleton
-composes; it is false or unprovable as stated until the definition changes.
+`BackendParts` is the `lower_rt` piece only (lowered program, `lowLinks`, `lowHop`): the selection,
+GC and encoding correctness of the certified build is carried by the hops `compose` composes
+(`nativeMachEv_all`, `machSim_run`), lead's ruling 12-14 00:32.
 -/
 import BeamcProofs.Top.LowHop
 import BeamcProofs.Top.Narrow
@@ -390,7 +388,9 @@ def Stmt.backendPartsAt (target : Target) (isaOf : Image → Spec.Mach.LTS)
     (witness : BeamcCore.Opt.witness.ProgramWitness) (st : Stages) (img obj : Image)
     (model : NativeModel (isaOf obj).St World),
     ∀ (run : CertifiedRun prod raw target witness st img)
-    (agrees : DriverAgrees obj img) {lowered : FullSsa.Program}
+    (agrees : DriverAgrees obj img) {input : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input)
+    {lowered : FullSsa.Program}
     (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
       (linkExternal model.link) = some lowered),
     ∃ parts : BackendParts (isaOf obj) (redsOf obj) model block st img obj (linkExternal model.link),
@@ -414,7 +414,7 @@ def Stmt.compose : Prop :=
     (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)),
     LoadsImageX86 model funs bootRet literals →
-    parts.GcCovered → DriverAgrees obj img → model.Coherent →
+    DriverAgrees obj img → model.Coherent →
       BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered
 
 /-- `CERT-X86-ONLY`: the certified orchestration refuses every target but linux-x86_64
@@ -443,9 +443,6 @@ proved, so `endToEnd_of_obligations` / `certifiedObligations_of_obligations` are
 only, not progress on the headline:
 * `literalsTotal` (`DECODE-LIT-TOTAL`, E1): false for a general program until the decoder fails
   closed on a missing atom, a native record with flags > 1 and a map with unequal key / value counts;
-* `backendParts`: its `encodedOps` (`ENCODE-FUSED-SHAPE`, V1b, restated per `StepEncoded`, #1242)
-  and `redsSites` (`REDS-SITES-SOURCE`, A shape / E landing: `obj.redsSites` is not compared with
-  `img` by `DriverAgrees`) are false or unprovable as stated;
 Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
 structure GeneralObligations : Prop where
   /-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
@@ -460,9 +457,6 @@ structure GeneralObligations : Prop where
   bootExported : Stmt.bootExported
   /-- `BOOT-ENTRY` (E1 with E: the encoder's export table is complete). -/
   exportsEntered : Stmt.exportsEntered
-  /-- The `[G]` group of `BackendParts` (B: `selectionRoots`, `frameReturns`; E: `encodedRows`,
-  `encodedOps` **SHAPE**, `redsSites` **SHAPE**; A: `collectorReads`). -/
-  backendParts : Stmt.backendParts
   /-- `BACKEND-COMPOSE` (B, V2 with P1, B3, P2, RC). -/
   compose : Stmt.compose
 
@@ -813,6 +807,14 @@ theorem lowHop_all : Stmt.lowHop := by
   unfold linkExternal at found
   split at found <;> cases found
 
+/-- **The backend piece for every certified run** (`Stmt.backendParts`): the lowered program, its
+`programExt` translation and `lower_rt`'s resumable refinement (`lowHop_all`). -/
+theorem backendParts_all : Stmt.backendParts := by
+  intro World prod raw witness st img obj model run _agrees input inLinks lowered lowLinks
+  refine ⟨
+    { lowered := lowered
+      lowLinks := lowLinks
+      lowHop := lowHop_all World _ model prod raw _ witness st img run inLinks }, rfl⟩
 
 /-- `P-LOWSEM-LINK` (D, C2: `lowHop_generic`, #1223 v3, general: premises the run, the input in
 `programExt`'s domain and `linkExternal_outside`). -/
@@ -829,25 +831,17 @@ theorem lowHop_general (_G : GeneralObligations) (run : CertifiedRun prod raw ta
       (loweredProgram st.optimized st.low) :=
   lowHop_all World isa model prod raw target witness st img run inLinks
 
-/-- The GC and encoding witnesses and their `[G]` fields, from `st.low`, `st.mach` and `img`
-(A builds the witnesses; B: `selectionRoots`, `frameReturns`; E: `encodedRows`, `encodedOps`,
-`redsSites`). One lemma per `[G]` field once the witnesses are defined; until then one
-existential over the whole group, so the interface is fixed without fixing the witnesses' shape:
-* `selectionRoots` (B, V2 `verify_selection`);
-* `encodedRows` (E, V1b `verify_encoded` V1.9);
-* `frameReturns` (B, V2 selection simulation);
-* `collectorReads` (A: `frames` is defined as the rows the collector reads, so this holds by
-  construction and R-GC-1 moves into `compose`);
-* `encodedOps` (E; **SHAPE**: restate per encoder step, `ENCODE-FUSED-SHAPE`);
-* `redsSites` (E; **SHAPE**: `obj.redsSites` must come from `img`, `REDS-SITES-SOURCE`). -/
-theorem backendParts_general (G : GeneralObligations) {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+/-- The backend piece of a certified run (`backendParts_all`). -/
+theorem backendParts_general {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
     (run : CertifiedRun prod raw .LinuxX86_64 witness st img)
-    (agrees : DriverAgrees obj img) {lowered : FullSsa.Program}
+    (agrees : DriverAgrees obj img) {input : FullSsa.Program}
+    (inLinks : CoreToFullSsa.programExt st.core (linkExternal model.link) = some input)
+    {lowered : FullSsa.Program}
     (lowLinks : CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
       (linkExternal model.link) = some lowered) :
     ∃ parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link), parts.lowered = lowered :=
-  G.backendParts World prod raw witness st img obj model run agrees lowLinks
+  backendParts_all World prod raw witness st img obj model run agrees inLinks lowLinks
 
 /-- `BACKEND-COMPOSE` (B, V2 with P1, B3, P2, RC): the backend composes into a native simulation. -/
 theorem compose_general (G : GeneralObligations) {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
@@ -855,7 +849,7 @@ theorem compose_general (G : GeneralObligations) {model : NativeModel (x86LTSR o
     (parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block st img obj
       (linkExternal model.link)) {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     (env : LoadsImageX86 model funs bootRet literals) :
-    parts.GcCovered → DriverAgrees obj img → model.Coherent →
+    DriverAgrees obj img → model.Coherent →
       BackendSim (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj parts.lowered :=
   G.compose World prod raw witness st img obj model funs bootRet literals run parts env
 
@@ -928,7 +922,7 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
   obtain ⟨input, inputLinks⟩ := inputLinks_general (model := model) G run
   obtain ⟨lowered, lowLinks⟩ := lowLinks_general (model := model) G run inputLinks
   obtain ⟨linkedStart, entries⟩ := entries_general run agrees ⟨_, _, _, _, env.booting⟩ inputLinks
-  obtain ⟨parts, rfl⟩ := backendParts_general G run agrees lowLinks
+  obtain ⟨parts, rfl⟩ := backendParts_general run agrees inputLinks lowLinks
   exact ⟨{
     literalsTotal := literalsTotal_general G run names
     sourceProjects := sourceProjects_general G run names

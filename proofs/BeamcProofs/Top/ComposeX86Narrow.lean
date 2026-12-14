@@ -182,7 +182,7 @@ theorem backendSim_of_hops (i : MachEvInst) {guard : MachEv.State World → Prop
 
 /-- **`BACKEND-COMPOSE` on linux-x86_64, narrow**: `Stmt.composeAt .LinuxX86_64`'s conclusion
 for one run, from K2's first hop (`native`) and V2's narrow `machSim` at the boot split point
-(`mach`). `run`, `parts`, `env`, `GcCovered`, `DriverAgrees` and `Coherent` are `Stmt.compose`'s
+(`mach`). `run`, `parts`, `env`, `DriverAgrees` and `Coherent` are `Stmt.compose`'s
 antecedents; K2's `Stmt.nativeMachEv` at x86-64, applied to `run`, `DriverAgrees` and `Coherent`,
 is `native`, whose `BootsAtExports` / `MarksRuntime` come from `env`. `guardOf i` is the guard the
 first hop asks and the second hop gives, K2's `GuardLC i.arch i.abi i.prog (i.tbl W) (objRows
@@ -197,7 +197,7 @@ theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
     {funs : FunSignatures} {bootRet : BitVec 64} {literals : Mem}
     (guardOf : MachEvInst → MachEv.State World → Prop)
     (env : LoadsImageX86 model funs bootRet literals)
-    (_gc : parts.GcCovered) (_agrees : DriverAgrees obj img) (_coherent : model.Coherent)
+    (_agrees : DriverAgrees obj img) (_coherent : model.Coherent)
     (native : model.BootsAtExports (x86RedsBackend obj.text).pc x86BootRet funs bootRet
         (fun _ args process s =>
           BootEntered.BootEnteredX86 Sim.F0.AbiWitness.abiReal literals args process s)
