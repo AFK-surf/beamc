@@ -164,9 +164,23 @@ pub(crate) extern "C" fn call_direct(
     let (module, id) = beamc_core::abi_names::direct_bif::split_key(key);
     let slot = &crate::bif::DIRECT_BIFS[id];
     if slot.family {
+        // Resolved through the BIF index, gated there in a certified image.
         return call_family_direct(ctx, module, id, slot, [arg0, arg1, arg2]);
     }
+    if crate::certified::enabled() {
+        gate_direct(slot);
+    }
     dispatch_direct(ctx, module, slot, [arg0, arg1, arg2])
+}
+
+/// A core direct-call slot runs its own entry, not the index's: in a certified image it is
+/// checked here, by its MFA against the admitted list (R-RT-BIF-GATE).
+#[cold]
+#[inline(never)]
+pub(crate) fn gate_direct(slot: &crate::bif::BifEntry) {
+    if !crate::certified::admitted(slot.module, slot.name, slot.arity.into()) {
+        crate::fatal::gated("builtin", slot.module, slot.name, Some(slot.arity.into()));
+    }
 }
 
 /// A family slot resolves through the registry. Keeping this off the hot path

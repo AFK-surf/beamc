@@ -183,6 +183,19 @@ As in OTP 29.1.2, under `--keep-boot` (checked against OTP by `scripts/test-beam
 
 **Known difference.** The frames of a stub's `not_loaded` error carry no `file`. Its top frame is OTP's `{erlang,nif_error,[not_loaded],[{error_info,#{module => erl_erts_errors}}]}`, as for every failing BIF (see "BIF errors and `erlang:is_builtin/3`"). This is one of the stack trace formatting differences counted under "Remaining failures".
 
+## Calls to a function that does not exist
+
+In OTP, a call to a function that is not loaded goes to the process's error handler, `ErrorHandler:undefined_function(M, F, Args)` (`process_flag(error_handler, ErrorHandler)`, default `error_handler`). The default handler then tries `M:'$handle_undefined_function'(F, Args)` if `M` exports it, and otherwise raises `undef`. beamrt raises `error:undef` at once and calls neither (`exports.rs`, `resolve_call`: `CallResolution::Missing`). It calls the error handler only for a module that exists but whose on-load function has not finished (`resolve_unloaded_export`), as ERTS does. No code is loaded at run time, so a handler cannot load the missing function.
+
+OTP 29.1.2 against beamc on the same program. `eh_dyn` exports `'$handle_undefined_function'/2`, which returns `{handled_by_module, F, Args}`; `eh_probe:undefined_function/3` returns `{handled_by_custom, M, F, A}`; the calls run inside `catch`:
+
+| call | OTP 29.1.2 | beamc |
+|---|---|---|
+| `eh_dyn:missing(1)`, default handler | `{handled_by_module,missing,[1]}` | `{'EXIT',{undef,[{eh_dyn,missing,[1],[]},...]}}` |
+| `no_such_module:nofun(2)`, `process_flag(error_handler, eh_probe)` | `{handled_by_custom,no_such_module,nofun,[2]}` | `{'EXIT',{undef,[{no_such_module,nofun,[2],[]},...]}}` |
+| `eh_dyn:missing(3)`, same handler | `{handled_by_custom,eh_dyn,missing,[3]}` | `{'EXIT',{undef,[{eh_dyn,missing,[3],[]},...]}}` |
+| `no_such_module:nofun(4)`, default handler again | `{'EXIT',{undef,[{no_such_module,nofun,[4],[]},...]}}` | the same |
+
 ## BIF errors and `erlang:is_builtin/3`
 
 - **The failing BIF's own frame.** A BIF called through the runtime that fails puts its own frame `{M, F, Args, Info}` on top of the stack trace, as OTP 29.1.2's `save_stacktrace` does (`erts/emulator/beam/beam_common.c`). Only that frame is built when the BIF fails; the rest of the trace stays as raw return addresses until the program reads the stack trace (`try ... catch error:badarg -> ...` in a loop builds nothing more). `Info` is `[{error_info, #{module => Mod}}]`, where `Mod` is the module OTP names for that BIF module: `erl_erts_errors` for `atomics`, `counters`, `erlang`, `erts_internal` and `persistent_term`; `erl_kernel_errors` for `code` and `os`; `erl_stdlib_errors` for `binary`, `ets`, `lists`, `maps`, `math`, `re` and `unicode`. For any other module `Info` is `[]`.

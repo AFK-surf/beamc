@@ -1642,6 +1642,11 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             continue;
         }
         if crate::on_load::enabled() {
+            // Answered here, not by the BIF index: a certified image gates them here
+            // (R-RT-BIF-GATE; they leave the gate with `load_nif`, N-CLOSED).
+            if crate::certified::enabled() {
+                crate::certified::gate_on_load_control(m, f, arity);
+            }
             if m == crate::atom!("erlang")
                 && f == crate::atom!("call_on_load_function")
                 && arity == 1
