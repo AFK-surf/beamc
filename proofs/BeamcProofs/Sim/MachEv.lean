@@ -1728,7 +1728,9 @@ def MachEv.Halts {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : Mach
 `CallSiteOk`, when the stack cannot grow by `frame` within the reservation, the process exits with
 `system_limit` (`evExit abi.growExit`) and the instance continues. The source language has no stack
 limit, so this terminal has no `FullSsa` counterpart: the top-level conclusion lists it explicitly
-(V5), scoped to `GrowStack` sites whose reservation is exhausted. Not an `Ends`, not a `Halts`. -/
+(V5), scoped to `GrowStack` sites whose reservation is exhausted. Not an `Ends`, not a `Halts`.
+`trace` describes the exit; the native side emits no event at `EventABI.stackExitAt`, and the
+trace takes no part in the `prefixes` comparison (the source has no such event). -/
 def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable W) (s : MachEv.State W) (trace : Trace) : Prop :=
   s.outcome = .running ∧ tbl.calleeAt prog s.func s.m.pc = some .grow ∧

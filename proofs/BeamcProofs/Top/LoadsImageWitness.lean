@@ -694,7 +694,7 @@ noncomputable def modelF0 : NativeModel X86St Unit := ⟨abiF0, runtimeF0, linkF
 theorem marks_f0 :
     modelF0.MarksRuntime x86View (RelocAtX86 objF0.relocs) .x86 abiReal noLiterals
       objF0.text.length bootRetBV.toNat :=
-  ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0⟩
+  ⟨codeQuiet_f0, returnLanding_f0, failStopScope_f0, fun _ h => False.elim h⟩
 
 /-- The object's text ends below the external addresses. -/
 theorem text_le_extern : objF0.text.length ≤ 2 ^ 64 := by
