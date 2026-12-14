@@ -121,6 +121,7 @@ inductive mach_verify.linear.matcher.Flags where
 | Reds : mach_verify.linear.matcher.Flags
 | Probe : mach_verify.linear.matcher.Flags
 | CretZero : mach_verify.linear.matcher.Flags
+| Heap : mach_verify.linear.matcher.Flags
 
 /-- [beamc_core::mach_verify::linear::matcher::AState]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -159,6 +160,8 @@ inductive mach_verify.linear.table.Form where
 | ColdYield : mach_verify.linear.table.Form
 | ColdPropagate : mach_verify.linear.table.Form
 | TailDirect : mach_verify.linear.table.Form
+| HeapCheck : mach_verify.linear.table.Form
+| ColdGcAlloc : mach_verify.linear.table.Form
 
 /-- [beamc_core::mach_verify::linear::matcher::Site]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
@@ -211,7 +214,7 @@ structure mach_verify.linear.matcher.Mx where
   steps : Std.U64
   budget : Std.U64
   templates : Std.U64
-  uses : Array Std.U32 13#usize
+  uses : Array Std.U32 15#usize
   absent : Array Std.U32 2#usize
   scratch : alloc.vec.Vec Bool
   seen : alloc.vec.Vec Bool
@@ -245,6 +248,7 @@ inductive mach_verify.linear.table.Cold where
 | Grow : mach_verify.linear.table.Cold
 | Yield : mach_verify.linear.table.Cold
 | Propagate : mach_verify.linear.table.Cold
+| GcAlloc : mach_verify.linear.table.Cold
 
 /-- [beamc_core::mach_verify::linear::table::Sync]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -255,6 +259,7 @@ inductive mach_verify.linear.table.Sync where
 | Raise : mach_verify.linear.table.Sync
 | BifDirect : mach_verify.linear.table.Sync
 | Mfa : mach_verify.linear.table.Sync
+| GcAlloc : mach_verify.linear.table.Sync
 
 /-- [beamc_core::mach_verify::linear::table::Thunk]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
@@ -273,6 +278,9 @@ inductive mach_verify.linear.table.Pat where
 | ProbeLea : mach_verify.linear.table.Pat
 | ProbeLimit : mach_verify.linear.table.Pat
 | ProbeCmp : mach_verify.linear.table.Pat
+| HeapLea : mach_verify.linear.table.Pat
+| HeapLimit : mach_verify.linear.table.Pat
+| HeapCmp : mach_verify.linear.table.Pat
 | JccCold :
   beamc_core.mach.Cond →
   mach_verify.linear.table.Cold →
@@ -338,7 +346,7 @@ structure mach_verify.linear.table.Template where
 structure mach_verify.linear.LinearStats where
   steps : Std.U64
   templates : Std.U64
-  uses : Array Std.U32 13#usize
+  uses : Array Std.U32 15#usize
   absent : Array Std.U32 2#usize
 
 /-- [beamc_core::mach_verify::linear::LinearVerdict]
