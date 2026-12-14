@@ -74,7 +74,7 @@ theorem thunk_symbol_of_symOfId {g : Std.U32} {S : String} (h : symOfId g = S) (
   · exact absurd h.symm ne
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- The native thunks' symbols: only `ApplyMfaPacked`'s is `applySym`. -/
 theorem thunk_thunk_symbol (k : ThunkKind)
     (h : abi_names.native_thunk.thunk_symbol (thunkIdOf k) = ok (some applySym)) :
@@ -103,7 +103,7 @@ theorem rtIdOf_eq {s : beamc_core.mach.RtSym} {nt : abi_names.native_thunk.Nativ
   exact Result.ok_injective (e2.symm.trans h2)
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 /-- Only `ApplyMfaPacked`'s id names `applySym`. -/
 theorem nt_of_applySym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
     (h1 : abi_names.native_thunk.NativeThunk.func_id nt = ok g)
@@ -126,7 +126,7 @@ theorem nt_of_applySym (nt : abi_names.native_thunk.NativeThunk) {g : Std.U32}
        alloc.string.String.Insts.CoreConvertFromShared0Str.from, applySym, strText_toStr] at h2)
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 theorem thunk_symbol_zero : abi_names.native_thunk.thunk_symbol 0#u32 = ok none := by
   unfold abi_names.native_thunk.thunk_symbol abi_names.native_thunk.NativeThunk.func_symbol
   rw [thunk_first_func_id]
@@ -140,7 +140,7 @@ theorem symOfId_zero_ne : symOfId 0#u32 ≠ applySym := by
   exact absurd (Result.ok_injective this) (by simp)
 
 set_option maxRecDepth 20000 in
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **The callee of a relocation to `applySym` is `ApplyMfaPacked`.** -/
 theorem x86CalleeSym_apply_inj (c : Callee) (h : x86CalleeSym c = applySym) :
     c = .thunk .applyMfaPacked := by
