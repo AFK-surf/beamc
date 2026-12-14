@@ -912,8 +912,12 @@ theorem sound_callDirect {dsts id args exc}
     · unfold InstrSound
       dsimp only
       obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp lowered
-      refine ⟨t, args.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry), rfl,
-        ?_, mapM_read_of_argsDenote operands⟩
+      refine ⟨args.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry), ?_,
+        mapM_read_of_argsDenote operands⟩
+      suffices hc : callArgs t = some (args.val.map
+          (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry),
+          .keepMany ((dsts.val.map fun d => (d, NONE)).map (fun d => slot entry d.1))) by
+        simp only [effectArgs, hc]
       have shape := BeamcProofs.Opt.Extracted.CoreToFullSsa.directCall_relocate_entry_info
         (Rel := fun _ _ _ _ => True) ht ht
         (fun cid fS pcS h => ⟨fS, pcS, h, rfl, rfl, rfl, rfl, rfl, fun _ => trivial⟩)
