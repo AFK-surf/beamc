@@ -31383,11 +31383,12 @@ def encode.verify.defined_symbol
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[global_simps, irreducible]
 def encode.verify.CERTIFIED_RT_THUNKS
-  : Array abi_names.native_thunk.NativeThunk 3#usize :=
-  Array.make 3#usize [
+  : Array abi_names.native_thunk.NativeThunk 4#usize :=
+  Array.make 4#usize [
     abi_names.native_thunk.NativeThunk.Yield,
     abi_names.native_thunk.NativeThunk.Raise,
-    abi_names.native_thunk.NativeThunk.ApplyMfaPacked
+    abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
+    abi_names.native_thunk.NativeThunk.CallBifDirect
     ]
 
 /-- [beamc_core::encode::verify::certified_rt_symbol]: loop body 0:
