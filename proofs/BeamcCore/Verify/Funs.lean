@@ -31236,6 +31236,88 @@ def encode.verify.exports_certified
   encode.verify.exports_certified_loop1 prog.functions prog.exports nf ok1 n
     0#usize
 
+/-- [beamc_core::encode::verify::thunk_name]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.thunk_name_loop.body
+  («name» : Str) (found : Bool) (id : Std.U32) (more : Bool) :
+  Result (ControlFlow (Bool × Std.U32 × Bool) Bool)
+  := do
+  if more
+  then
+    let o ← abi_names.native_thunk.NativeThunk.func_symbol id
+    let found1 ←
+      match o with
+      | none => ok found
+      | some symbol =>
+        do
+        let b ← Str.Insts.CoreCmpPartialEqStr.eq symbol «name»
+        ok (found || b)
+    if id = core.num.U32.MAX
+    then ok (cont (found1, id, false))
+    else let id1 ← id + 1#u32
+         ok (cont (found1, id1, more))
+  else ok (done found)
+
+/-- [beamc_core::encode::verify::thunk_name]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.thunk_name_loop
+  («name» : Str) (found : Bool) (id : Std.U32) (more : Bool) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, id1, more1) => encode.verify.thunk_name_loop.body «name»
+      found1 id1 more1)
+    (found, id, more)
+
+/-- [beamc_core::encode::verify::thunk_name]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+def encode.verify.thunk_name («name» : Str) : Result Bool := do
+  let id ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
+  encode.verify.thunk_name_loop «name» false id true
+
+/-- [beamc_core::encode::verify::defines_thunk_name]: loop body 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop_body]
+def encode.verify.defines_thunk_name_loop.body
+  (out : encode.CompiledProgram) (found : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len out.symbols
+  if i < i1
+  then
+    let ds ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        encode.DefinedSymbol) out.symbols i
+    let s ← alloc.string.String.as_str ds.name
+    let b ← encode.verify.thunk_name s
+    let found1 ← if b
+                   then ok true
+                   else ok found
+    let i2 ← i + 1#usize
+    ok (cont (found1, i2))
+  else ok (done found)
+
+/-- [beamc_core::encode::verify::defines_thunk_name]: loop 0:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[rust_loop]
+def encode.verify.defines_thunk_name_loop
+  (out : encode.CompiledProgram) (found : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (found1, i1) => encode.verify.defines_thunk_name_loop.body out found1
+      i1)
+    (found, i)
+
+/-- [beamc_core::encode::verify::defines_thunk_name]:
+    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+@[reducible]
+def encode.verify.defines_thunk_name
+  (out : encode.CompiledProgram) : Result Bool := do
+  encode.verify.defines_thunk_name_loop out false 0#usize
+
 /-- [beamc_core::encode::verify::defined_symbol]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
 @[rust_loop_body]
@@ -31387,7 +31469,8 @@ def encode.verify.runtime_relocs_modeled
   let b ← encode.verify.relocs_modeled out s
   let s1 := alloc.vec.Vec.deref out.relro_relocs
   let b1 ← encode.verify.relocs_modeled out s1
-  ok (b && b1)
+  let b2 ← encode.verify.defines_thunk_name out
+  ok ((b && b1) && (¬ b2))
 
 /-- [beamc_core::encode::verify::verify_encoded_layout_certified]: loop body 1:
     Source: 'crates/beamc-core/src/encode/verify.rs'

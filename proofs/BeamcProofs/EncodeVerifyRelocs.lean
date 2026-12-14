@@ -45,6 +45,12 @@ private theorem add1_ok (k k1 : Std.Usize) (h : k + 1#usize = ok k1) : k1.val = 
   have := UScalar.add_equiv k 1#usize
   rw [h] at this; simp at this; simpa using this.2.1
 
+private theorem u32_max_val : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
+
+private theorem add1_u32 (k k1 : Std.U32) (h : k + 1#u32 = ok k1) : k1.val = k.val + 1 := by
+  have := UScalar.add_equiv k 1#u32
+  rw [h] at this; simp at this; simpa using this.2.1
+
 /-- `nm` is the symbol of a certified runtime callee: the encoder's symbol
 (`NativeThunk::func_symbol` of its reserved id) of one of `CERTIFIED_RT_THUNKS`. -/
 def CertifiedRtName (nm : Str) : Prop :=
@@ -269,13 +275,212 @@ theorem relocs_modeled_true (out : encode.CompiledProgram) (relocs : Slice encod
       · rw [← hrv]; exact here
     · cases Result.ok_injective hx
 
-/-- **CERT-RT-RELOCS at the validator**: when the certified build's validator accepts `out`, every
-`.text` and `.data.rel.ro` relocation of `out` names a symbol `out` defines or a certified runtime
-callee. -/
-theorem verify_certified_relocs (prog : BeamcCore.Mach.mach.PhysMachProgram)
+/-- No symbol `out` defines carries a native thunk's name (`func_symbol` of any id). -/
+def NoThunkNames (out : encode.CompiledProgram) : Prop :=
+  ∀ s ∈ out.symbols.val, ∀ n : Str, alloc.string.String.as_str s.name = ok n →
+    ∀ (id : Std.U32) (S : Str), abi_names.native_thunk.NativeThunk.func_symbol id = ok (some S) →
+      S.val ≠ n.val
+
+private theorem str_eq_false {x y : Str} (h : Str.Insts.CoreCmpPartialEqStr.eq x y = ok false) :
+    x.val ≠ y.val := by
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, ok.injEq, beq_eq_false_iff_ne] at h
+  exact h
+
+/-- Below the reserved ids `func_symbol` names nothing. -/
+private theorem func_symbol_below {first id : Std.U32}
+    (hfirst : abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID = ok first) (lt : id.val < first.val) :
+    abi_names.native_thunk.NativeThunk.func_symbol id = ok none := by
+  unfold abi_names.native_thunk.NativeThunk.func_symbol
+  rw [hfirst, bind_ok, if_pos (by scalar_tac)]
+
+/-- `thunk_name` returning `false`: `nm` is no native thunk's name. -/
+theorem thunk_name_false (nm : Str) (h : encode.verify.thunk_name nm = ok false) :
+    ∀ (id : Std.U32) (S : Str), abi_names.native_thunk.NativeThunk.func_symbol id = ok (some S) →
+      S.val ≠ nm.val := by
+  unfold encode.verify.thunk_name at h
+  obtain ⟨first, hfirst, h⟩ := (bind_eq_ok _ _ _).mp h
+  unfold encode.verify.thunk_name_loop at h
+  have hmax : core.num.U32.MAX.val = U32.max := by
+    simp [core.num.U32.MAX, U32.max, U32.rMax, U32.numBits]
+  have key := loop_ind _
+    (fun (z : Bool × Std.U32 × Bool) => if z.2.2 then U32.max + 1 - z.2.1.val else 0)
+    (fun z => z.1 = false → first.val ≤ z.2.1.val ∧ ∀ j : Std.U32, first.val ≤ j.val →
+      (z.2.2 = true → j.val < z.2.1.val) → ∀ S, abi_names.native_thunk.NativeThunk.func_symbol j = ok (some S) →
+        S.val ≠ nm.val)
+    (fun y => y = false → ∀ j : Std.U32, first.val ≤ j.val →
+      ∀ S, abi_names.native_thunk.NativeThunk.func_symbol j = ok (some S) → S.val ≠ nm.val) ?_
+    (false, first, true) false
+    (fun _ => ⟨le_refl _, fun j hj hlt => absurd (hlt rfl) (by dsimp only; omega)⟩) h rfl
+  · intro id S hS
+    by_cases lt : id.val < first.val
+    · rw [func_symbol_below hfirst lt] at hS; simp at hS
+    · exact key id (by omega) S hS
+  rintro ⟨found, id, more⟩ hinv
+  dsimp only at hinv
+  simp only [encode.verify.thunk_name_loop.body]
+  try dsimp only
+  constructor
+  · intro y hy hyf
+    cases more
+    · simp only [Bool.false_eq_true, ↓reduceIte, ok.injEq, done.injEq] at hy
+      subst hy
+      obtain ⟨_, inv⟩ := hinv hyf
+      exact fun j hj => inv j hj (fun h => by cases h)
+    · simp only [↓reduceIte] at hy
+      obtain ⟨_, _, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, _, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      split at hy
+      · cases Result.ok_injective hy
+      · obtain ⟨_, _, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        cases Result.ok_injective hy
+  · intro x' hx
+    cases more
+    · simp only [Bool.false_eq_true, ↓reduceIte] at hx
+      cases Result.ok_injective hx
+    simp only [↓reduceIte] at hx
+    obtain ⟨o, ho, hx⟩ := (bind_eq_ok _ _ _).mp hx
+    obtain ⟨found1, hf1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+    -- the current id is checked when `found1` stays false
+    have here : found1 = false → found = false ∧ ∀ S, o = some S → S.val ≠ nm.val := by
+      intro h1
+      cases o with
+      | none =>
+        try dsimp only at hf1
+        have e := Result.ok_injective hf1
+        subst e
+        exact ⟨h1, fun S hS => by simp at hS⟩
+      | some sym =>
+        try dsimp only at hf1
+        obtain ⟨b, hb, hf1⟩ := (bind_eq_ok _ _ _).mp hf1
+        have e := Result.ok_injective hf1
+        subst e
+        simp only [Bool.or_eq_false_iff] at h1
+        obtain ⟨rfl, rfl⟩ := h1
+        refine ⟨rfl, fun S hS => ?_⟩
+        obtain rfl := Option.some.inj hS
+        exact str_eq_false hb
+    have bound : id.val ≤ U32.max := by
+      have h := id.hmax
+      change id.val < 2 ^ 32 at h
+      rw [u32_max_val]
+      omega
+    split at hx
+    · rename_i heq
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      refine ⟨fun h1 => ?_, by first | (simp; done) | (simp; exact bound) | (simp; omega)⟩
+      obtain ⟨hf, cur⟩ := here h1
+      obtain ⟨hle, inv⟩ := hinv hf
+      have idmax : id.val = U32.max := by rw [heq]; exact hmax
+      refine ⟨hle, fun j hj _ S hS => ?_⟩
+      by_cases hlt : j.val < id.val
+      · exact inv j hj (fun _ => hlt) S hS
+      · have jb : j.val ≤ U32.max := by
+          have h := j.hmax
+          change j.val < 2 ^ 32 at h
+          rw [u32_max_val]
+          omega
+        have je : j = id := UScalar.eq_of_val_eq (by omega)
+        subst je
+        rw [ho] at hS
+        exact cur S (Result.ok_injective hS)
+    · rename_i hne
+      obtain ⟨id1, hid1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hid1v := add1_u32 _ _ hid1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      have idlt : id.val < U32.max := by
+        have : id.val ≠ core.num.U32.MAX.val := fun e => hne (UScalar.eq_of_val_eq e)
+        omega
+      refine ⟨fun h1 => ?_, by simp; omega⟩
+      obtain ⟨hf, cur⟩ := here h1
+      obtain ⟨hle, inv⟩ := hinv hf
+      refine ⟨by dsimp only; omega, fun j hj hlt S hS => ?_⟩
+      have hlt' := hlt rfl
+      dsimp only at hlt'
+      by_cases hj' : j.val < id.val
+      · exact inv j hj (fun _ => hj') S hS
+      · have je : j = id := UScalar.eq_of_val_eq (by omega)
+        subst je
+        rw [ho] at hS
+        exact cur S (Result.ok_injective hS)
+
+/-- `defines_thunk_name` returning `false`: `NoThunkNames out`. -/
+theorem defines_thunk_name_false (out : encode.CompiledProgram)
+    (h : encode.verify.defines_thunk_name out = ok false) : NoThunkNames out := by
+  unfold encode.verify.defines_thunk_name encode.verify.defines_thunk_name_loop at h
+  have key := loop_ind _ (fun (z : Bool × Std.Usize) => out.symbols.val.length - z.2.val)
+    (fun z => z.1 = false → ∀ k (hk : k < z.2.val) (hkl : k < out.symbols.val.length),
+      ∀ n : Str, alloc.string.String.as_str (out.symbols.val[k]'hkl).name = ok n → encode.verify.thunk_name n = ok false)
+    (fun y => y = false → ∀ k (hkl : k < out.symbols.val.length),
+      ∀ n : Str, alloc.string.String.as_str (out.symbols.val[k]'hkl).name = ok n → encode.verify.thunk_name n = ok false) ?_
+    (false, 0#usize) false (fun _ k hk => absurd hk (by simp)) h rfl
+  · intro s hs n hn id S hS
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hs
+    exact thunk_name_false n (key k hk n hn) id S hS
+  rintro ⟨found, i⟩ hinv
+  dsimp only at hinv
+  simp only [encode.verify.defines_thunk_name_loop.body]
+  try dsimp only
+  have hlen : (alloc.vec.Vec.len out.symbols).val = out.symbols.val.length := by simp [alloc.vec.Vec.len]
+  constructor
+  · intro y hy hyf
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · rename_i hge
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      have hk : out.symbols.val.length ≤ i.val := by
+        have : ¬ i.val < (alloc.vec.Vec.len out.symbols).val := hge
+        omega
+      exact fun k hkl => hinv hyf k (by omega) hkl
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      have hil : i.val < out.symbols.val.length := by rw [← hlen]; exact hlt
+      obtain ⟨ds, hds, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨sn, hsn, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨found1, hf1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hi2v := add1_ok _ _ hi2
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      refine ⟨fun hf => ?_, by simp only; omega⟩
+      have hdsv : ds = out.symbols.val[i.val] := by
+        rw [alloc.vec.Vec.index_slice_index] at hds
+        unfold alloc.vec.Vec.index_usize at hds
+        have e : out.symbols[i.val]? = out.symbols.val[i.val]? := rfl
+        rw [e, List.getElem?_eq_getElem hil] at hds
+        exact (Result.ok_injective hds).symm
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte, ok.injEq] at hf1
+        subst hf1
+        intro k hk hkl n hn
+        rw [hi2v] at hk
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hk with hk | rfl
+        · exact hinv hf k hk hkl n hn
+        · rw [← hdsv, hsn] at hn
+          obtain rfl := Result.ok_injective hn
+          exact hb
+      · simp only [↓reduceIte, ok.injEq] at hf1
+        subst hf1; cases hf
+    · cases Result.ok_injective hx
+
+/-- The certified validator accepting: `runtime_relocs_modeled out` held. -/
+theorem verify_certified_runtime (prog : BeamcCore.Mach.mach.PhysMachProgram)
     (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
     (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
-    ∀ r ∈ out.relocs.val ++ out.relro_relocs.val, RelocModeled out r := by
+    encode.verify.runtime_relocs_modeled out = ok true := by
   unfold encode.verify.verify_encoded_layout_certified at h
   obtain ⟨⟨v0, pt, b⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases b
@@ -302,17 +507,40 @@ theorem verify_certified_relocs (prog : BeamcCore.Mach.mach.PhysMachProgram)
   · exfalso
     obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
     cases Result.ok_injective h
-  unfold encode.verify.runtime_relocs_modeled at hrb
-  obtain ⟨b1, hb1, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
-  obtain ⟨b2, hb2, hrb⟩ := (bind_eq_ok _ _ _).mp hrb
-  have hand := Result.ok_injective hrb
-  simp only [Bool.and_eq_true] at hand
-  obtain ⟨rfl, rfl⟩ := hand
+  exact hrb
+
+/-- `runtime_relocs_modeled` returning `true`, unpacked. -/
+theorem runtime_relocs_modeled_true (out : encode.CompiledProgram)
+    (h : encode.verify.runtime_relocs_modeled out = ok true) :
+    (∀ r ∈ out.relocs.val ++ out.relro_relocs.val, RelocModeled out r) ∧ NoThunkNames out := by
+  unfold encode.verify.runtime_relocs_modeled at h
+  obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hand := Result.ok_injective h
+  cases b1 <;> cases b2 <;> cases b3 <;> (try simp at hand)
   have h1 := relocs_modeled_true out _ hb1
   have h2 := relocs_modeled_true out _ hb2
-  intro r hr
+  refine ⟨fun r hr => ?_, defines_thunk_name_false out hb3⟩
   rcases List.mem_append.mp hr with hr | hr
   · exact h1 r (by rw [deref_val]; exact hr)
   · exact h2 r (by rw [deref_val]; exact hr)
+
+/-- **CERT-RT-RELOCS at the validator**: when the certified build's validator accepts `out`, every
+`.text` and `.data.rel.ro` relocation of `out` names a symbol `out` defines or a certified runtime
+callee. -/
+theorem verify_certified_relocs (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) :
+    ∀ r ∈ out.relocs.val ++ out.relro_relocs.val, RelocModeled out r :=
+  (runtime_relocs_modeled_true out (verify_certified_runtime prog out w x h)).1
+
+/-- **No thunk-named program symbol at the validator** (G4-try's `certified_rtCalls`): when the
+certified validator accepts `out`, no symbol `out` defines carries a native thunk's name, so a
+relocation against a thunk's name is never a `DefinedName`. -/
+theorem verify_certified_noThunkNames (prog : BeamcCore.Mach.mach.PhysMachProgram)
+    (out : encode.CompiledProgram) (w : encode.EncodeWitness) (x)
+    (h : encode.verify.verify_encoded_layout_certified prog out w = ok (.Ok x)) : NoThunkNames out :=
+  (runtime_relocs_modeled_true out (verify_certified_runtime prog out w x h)).2
 
 end BeamcProofs.EncodeVerify.Relocs

@@ -450,6 +450,12 @@ mod certified_build_tests {
         let mut text = out.clone();
         text.relocs.push(extra(&own));
         assert!(encode::verify::runtime_relocs_modeled(&text));
+        // A program symbol named like a native thunk (certified or not) is refused.
+        for thunk in ["beamrt_yield_thunk", "beamrt_gc_alloc_thunk", "beamrt_flatmap_get1_thunk"] {
+            let mut named = out.clone();
+            named.symbols[0].name = String::from(thunk);
+            assert!(!encode::verify::runtime_relocs_modeled(&named), "{thunk} defined");
+        }
     }
 
     /// Ends that keep the selected machine program and stop before encoding.
