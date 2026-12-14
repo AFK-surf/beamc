@@ -519,17 +519,43 @@ def FLoc.at (sp : BitVec 64) : FLoc → Loc
   | .reg r => .reg r
   | .slot off => .slot (sp + BitVec.ofNat 64 off)
 
+/-- The save slot of CSR `r` in the frame of function `g` whose body SP (after `FrameEnter`) is
+`bodySp`: where `FrameEnterPost` stores it (`csrSaveSlotOffset` over `Prog.saved`); none when `g`
+does not save `r`. -/
+def saveSlot (arch : Arch) (prog : Prog) (g : Nat) (bodySp : BitVec 64) (r : Nat) :
+    Option (BitVec 64) :=
+  ((prog.saved arch g).idxOf? r).map fun k =>
+    bodySp + BitVec.ofNat 64 (arch.csrSaveSlotOffset (prog.frameSize g) (prog.saved arch g).length k)
+
+/-- The frames younger than caller frame `j` (`s.frames` is innermost first), from the one just
+inside it to the current activation: each function with its body SP (a suspended frame's body SP
+is its recorded SP plus the pushed return address; the current one's is the SP register). -/
+def youngerFrames (arch : Arch) (s : State W) (j : Nat) : List (Nat × BitVec 64) :=
+  ((s.frames.take j).reverse.map fun fr => (fr.func, fr.sp + BitVec.ofNat 64 arch.raPush)) ++
+    [(s.func, s.m.regs arch.spReg)]
+
+/-- **Where a root of caller frame `j` lives** (body SP `base`): a slot at `base` plus its offset;
+a CSR `r` in the save slot of the first younger frame, from the one just inside `j` inward to the
+current activation, that saved `r` (that frame's `FrameEnter` stored the caller's value there and
+its `FrameExit` restores it), else in the register (no younger frame saved it). -/
+def frameLoc (arch : Arch) (prog : Prog) (s : State W) (j : Nat) (base : BitVec 64) : FLoc → Loc
+  | .slot off => .slot (base + BitVec.ofNat 64 off)
+  | .reg r =>
+    match (youngerFrames arch s j).findSome? (fun gb => saveSlot arch prog gb.1 gb.2 r) with
+    | some a => .slot a
+    | none => .reg r
+
 /-- The machine-located roots at a call returning to op `k` of the current function: its StackMap
-row (on the current SP; its `PhysReg` entries are the CSR roots), each caller's row (on the
-caller's SP, the frame's SP plus the pushed return address), the root `ctx` fields and the live x
-registers. Known gap for F1 (no caller frames in F0): a caller's `PhysReg` CSR root lives in the
-save slot of the outermost younger frame that saved it, not in the register. -/
+row (on the current SP; its `PhysReg` entries are the CSR roots, in the registers), each caller's
+row (on the caller's body SP, the frame's SP plus the pushed return address; a caller's `PhysReg`
+CSR root in the save slot of the first younger frame that saved it, `frameLoc`), the root `ctx`
+fields and the live x registers. -/
 def machRoots (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (k liveX : Nat)
     (written : CtxField → Bool := fun _ => false) : List Loc :=
   ((prog.stackRoots s.func k).getD []).map (FLoc.at (s.m.regs arch.spReg)) ++
-  s.frames.flatMap (fun fr =>
+  s.frames.zipIdx.flatMap (fun ⟨fr, j⟩ =>
     ((prog.stackRoots fr.func fr.retOp).getD []).map
-      (FLoc.at (fr.sp + BitVec.ofNat 64 arch.raPush))) ++
+      (frameLoc arch prog s j (fr.sp + BitVec.ofNat 64 arch.raPush))) ++
   ([CtxField.excReason, CtxField.excTrace].filter (fun f => !written f)).map
     (fun f => Loc.slot (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))) ++
   ((List.range (min liveX abi.xRegs)).filter (fun i => !written (.xReg i))).map
