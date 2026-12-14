@@ -97,7 +97,7 @@ theorem fallbackFreeF0 {World : Type} {runtime : Runtime World} {core : BeamcCor
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (noApply : F0NoApply real) (entry : State World) :
     LiftReverse.FallbackFree core runtime folded lifted entry := by
-  intro _ t _ _ _ _ modOperand funOperand operands targetMode _ _ _
+  intro _ _ t _ _ _ _ _ modOperand funOperand operands targetMode _ _ _ _
   exact noApply lifted setting.links t.frame.point modOperand funOperand operands targetMode
 
 /-- G6 (Front C): an F0 source never suspends (no receive). -/
