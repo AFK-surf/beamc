@@ -121,11 +121,23 @@ runtime model `LoadsImage`) refines the BEAM program the modules denote, for eve
 `inFragment_all`, `imageAtoms_all`, `bootExported_all`, `exportsEntered_all`, `compose_all`; a
 row missing from `General.stages.tsv` counts as not proved).
 
-**Headline reading (b)**, measured and never part of the theorem (item 12): of hello's boot
-closure (82 modules / 8,004 functions), how many functions the whole-program certified build
-accepts (`N/8,004`), and whether the certified binary runs to completion with stdout byte-equal
-to `erl`'s (`yes` / `no` / `not built`). The per-module count (N/1,321) is a single-module-world
-number, kept in item 12 as an appendix only.
+**Headline reading (b)**, measured and never part of the theorem (item 12), on hello's boot
+closure (today 88 modules / 8,285 functions; the denominator follows the closure SF / P2 report
+for the train), three parts, reported by SF for every train:
+- **(b1) Binary.** Does the whole-program certified build produce a binary (`yes` / `no`)? If
+  yes: does it run to completion, and is its stdout byte-equal to `erl`'s (`yes` / `no`)?
+- **(b2) Per-function acceptance** `N / denominator`: a function counts as accepted when every
+  per-function stage accepts it: the lift fragment, `check_narrow`, the cut / linear checks, cert,
+  and each relocation symbol of its own code lies inside the modelled runtime rows. Whole-program
+  refusals (a reason that refuses the program as a whole, not one function) are listed separately
+  as "whole-program refusal reasons" and do not zero the other functions' count.
+- **(b3) First stop.** Running the binary of (b1): how many distinct functions ran before the
+  first stop, and the MFA it stopped at (a gate fail-stop, `R-RT-BIF-GATE`, or a fault). While
+  (b1) is `no`, it is simulated on the production build of the same closure with the certified
+  gate flag set, and reported as simulated.
+
+The per-module count (N/1,321) is a single-module-world number, kept in item 12 as an appendix
+only.
 
 **Premises that stay in the statement** (proved means: under exactly these, for every input):
 - `FixedModel prod .LinuxX86_64`: the driver is the certified orchestration (`--certified`), as loaded (META-DRIVER).
