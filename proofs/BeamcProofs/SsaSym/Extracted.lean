@@ -1,6 +1,9 @@
 import BeamcProofs.SsaSym.Sound
+import BeamcProofs.SsaSym.Intern
+import BeamcProofs.SsaSym.Arena
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 import BeamcCore.CertCheck.Funs
+import BeamcProofs.CertCheck.LoopSamples
 
 /-!
 # `ssa_sym` on the extracted definitions (CUT-SWITCH rule 8, P2)
@@ -72,19 +75,86 @@ def absInstrSym (r : ssa_sym.ssa.InstrSym) : InstrSym :=
 
 /-- What one intern call guarantees: the arena only grows, and the returned index holds the node. -/
 structure InternR (ar : Arena) (n : Node) (ar' : Arena) (i : Nat) : Prop where
-  pre : ar <+: ar'
+  shape : ar' = ar ∨ ar' = ar ++ [n]
   get : ar'[i]? = some n
+
+theorem InternR.pre {ar ar' : Arena} {n : Node} {i : Nat} (h : InternR ar n ar' i) : ar <+: ar' := by
+  rcases h.shape with rfl | rfl
+  · exact List.prefix_refl _
+  · exact List.prefix_append _ _
+
+theorem absArena_get (ar : ssa_sym.sym.Arena) (i : Nat) :
+    (absArena ar)[i]? = (ar.nodes.val[i]?).map absNode := by
+  simp [absArena]
+
+/-- `grow` rebuilds the table only. -/
+theorem grow_nodes {ar ar' : ssa_sym.sym.Arena}
+    (h : BeamcCore.CertCheck.ssa_sym.sym.Arena.grow ar = ok ar') :
+    ar'.nodes = ar.nodes ∧ ar'.overflow = ar.overflow := by
+  unfold BeamcCore.CertCheck.ssa_sym.sym.Arena.grow at h
+  peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+  rw [← Result.ok_injective h]
+  exact ⟨rfl, rfl⟩
 
 /-- **Intern spec** of the extracted `Arena::intern` (no overflow). -/
 theorem intern_spec {ar ar' : ssa_sym.sym.Arena} {n : ssa_sym.sym.Node} {i : U32}
-    (h : BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar n = ok (i, ar')) (nov : ar'.overflow = false) :
+    (h : BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar n = ok (i, ar')) (nov : ar'.overflow = false)
+    (bound : (absArena ar').length < NONE) :
     InternR (absArena ar) (absNode n) (absArena ar') i.val := by
-  sorry
-
-/-- Overflow is sticky: an arena that has overflowed stays so. -/
-theorem intern_overflow_mono {ar ar' : ssa_sym.sym.Arena} {n : ssa_sym.sym.Node} {i : U32}
-    (h : BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar n = ok (i, ar')) (ov : ar.overflow = true) : ar'.overflow = true := by
-  sorry
+  unfold BeamcCore.CertCheck.ssa_sym.sym.Arena.intern at h
+  dsimp only at h
+  peel_bind h
+  obtain ⟨self1, hself, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have same : self1.nodes = ar.nodes ∧ self1.overflow = ar.overflow := by
+    split at hself
+    · exact grow_nodes hself
+    · rw [← Result.ok_injective hself]; exact ⟨rfl, rfl⟩
+  peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+  peel_bind h as ⟨slot1, found⟩ with hloop
+  have probe := BeamcProofs.CertCheck.Samples.intern_probe hloop
+  change (if (found != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true then ok (found, self1) else _) =
+    ok (i, ar') at h
+  split at h
+  · rename_i hfound
+    ok_inj h
+    obtain ⟨rfl, rfl⟩ := h
+    have hget : self1.nodes.val[found.val]? = some n := by
+      rcases probe with e | e
+      · exact absurd e (by simpa using hfound)
+      · exact e
+    refine ⟨Or.inl (by simp [absArena, same.1]), ?_⟩
+    rw [absArena_get, hget]; rfl
+  · peel_bind h
+    split at h
+    · ok_inj h; obtain ⟨-, rfl⟩ := h; simp at nov
+    · peel_bind h as id with hid
+      peel_bind h as v with hpush
+      peel_bind h as ⟨_, back⟩ with hmut
+      change ok (id, ssa_sym.sym.Arena.mk v (back id) self1.fresh self1.overflow) = ok (i, ar') at h
+      ok_inj h
+      obtain ⟨hi, har⟩ := h
+      subst hi har
+      have hv : v.val = self1.nodes.val ++ [n] := by
+        unfold alloc.vec.Vec.push at hpush
+        try dsimp only at hpush
+        split at hpush
+        · rw [← Result.ok_injective hpush]; simp
+        · simp at hpush
+      have hb : self1.nodes.val.length + 1 < 4294967296 := by
+        have := bound
+        simp [absArena, hv, NONE] at this
+        omega
+      have hidv : id.val = self1.nodes.val.length := by
+        have e := Result.ok_injective
+          (show lift (UScalar.cast .U32 (alloc.vec.Vec.len self1.nodes)) = ok id from hid)
+        rw [← e, UScalar.cast_val_eq]
+        simp only [alloc.vec.Vec.len_val]
+        exact Nat.mod_eq_of_lt (by
+          have e : (2:Nat) ^ UScalarTy.U32.numBits = 4294967296 := by decide
+          have e2 : self1.nodes.length = self1.nodes.val.length := rfl
+          rw [e, e2]; omega)
+      refine ⟨Or.inr (by simp [absArena, hv, same.1]), ?_⟩
+      simp [absArena, hv, hidv]
 
 /-! ## Recipes -/
 
@@ -245,7 +315,31 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
 
 /-! ## Step 2: realized trees denote their evaluation -/
 
-/-- The value of a tree whose symbols denote under `E` in `ar` (`none` where `denote` is). -/
+def STree.isAbsent : STree → Bool
+  | .absent => true
+  | _ => false
+
+/-- A node `instr_sym` interns as a leaf: no operands. -/
+def IsLeafNode : Node → Prop
+  | .op .. | .fails .. => False
+  | _ => True
+
+/-- The tree's symbols lie in the first `k` arena entries, leaves have no operands, and every
+operation has a first operand. -/
+def STree.Ok (k : Nat) : STree → Prop
+  | .sym i => i < k
+  | .absent => True
+  | .leaf n => IsLeafNode n
+  | .op _ a b | .fails _ a b => a.isAbsent = false ∧ a.Ok k ∧ b.Ok k
+
+theorem STree.Ok.mono {k k' : Nat} (le : k ≤ k') : ∀ {t : STree}, t.Ok k → t.Ok k'
+  | .sym _, h => Nat.lt_of_lt_of_le h le
+  | .absent, _ => trivial
+  | .leaf _, h => h
+  | .op _ _ _, ⟨h₀, h₁, h₂⟩ => ⟨h₀, h₁.mono le, h₂.mono le⟩
+  | .fails _ _ _, ⟨h₀, h₁, h₂⟩ => ⟨h₀, h₁.mono le, h₂.mono le⟩
+
+/-- The value of a tree over the symbols of `ar` (`denote`'s shape for `Op`). -/
 def STree.eval (ar : Arena) (E : Env) : STree → Option FullVal
   | .sym i => denote ar E i
   | .absent => none
@@ -254,15 +348,188 @@ def STree.eval (ar : Arena) (E : Env) : STree → Option FullVal
     match a.eval ar E with
     | none => none
     | some va =>
-      match b with
-      | .absent => evalOp o va none
-      | b => (b.eval ar E).bind fun vb => evalOp o va (some vb)
+      if b.isAbsent then evalOp o va none
+      else match b.eval ar E with
+        | none => none
+        | some vb => evalOp o va (some vb)
   | .fails .. => none
 
+/-- `denoteFails` of a `fails` tree. -/
+def STree.evalFails (ar : Arena) (E : Env) : STree → Option Bool
+  | .fails o a b =>
+    match a.eval ar E with
+    | none => none
+    | some va =>
+      if b.isAbsent then failsOp o va none
+      else match b.eval ar E with
+        | none => none
+        | some vb => failsOp o va (some vb)
+  | _ => none
+
+/-- `denoteFailExc` of a `fails` tree. -/
+def STree.evalFailExc (ar : Arena) (E : Env) : STree → Exception
+  | .fails o a b =>
+    match a.eval ar E with
+    | none => badarithExc
+    | some va =>
+      if b.isAbsent then failExc o va none
+      else match b.eval ar E with
+        | none => badarithExc
+        | some vb => failExc o va (some vb)
+  | _ => badarithExc
+
+theorem eval_prefix {ar ar₁ : Arena} (E : Env) (pre : ar <+: ar₁) :
+    ∀ {t : STree}, t.Ok ar.length → t.eval ar₁ E = t.eval ar E
+  | .sym i, h => denote_prefix E pre i h
+  | .absent, _ => rfl
+  | .leaf _, _ => rfl
+  | .op o a b, ⟨_, ha, hb⟩ => by
+    simp only [STree.eval, eval_prefix E pre ha, eval_prefix E pre hb]
+  | .fails .., _ => rfl
+
+theorem wf_append {ar : Arena} {n : Node} (wf : ar.WF) (below : n.Below ar.length) :
+    (ar ++ [n]).WF := by
+  intro j o a b node
+  by_cases inside : j < ar.length
+  · simp only [List.getElem?_append_left inside] at node
+    exact wf j o a b node
+  · have hj : j = ar.length := by
+      rcases node with node | node <;>
+      · have := (List.getElem?_eq_some_iff.mp node).1
+        simp at this
+        omega
+    subst hj
+    simp only [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,
+      List.getElem?_cons_zero, Option.some.injEq] at node
+    rcases node with rfl | rfl <;> exact below
+
+theorem InternR.wf {ar ar' : Arena} {n : Node} {i : Nat} (h : InternR ar n ar' i) (wf : ar.WF)
+    (below : n.Below ar.length) : ar'.WF := by
+  rcases h.shape with rfl | rfl
+  · exact wf
+  · exact wf_append wf below
+
+/-- What realizing a tree keeps: the arena grows and stays well formed; an absent tree is
+`NONE`, any other tree an index of the result. -/
+theorem realized_basic {ar ar' : Arena} {t : STree} {i : Nat} (h : Realized ar t ar' i) :
+    ar.WF → t.Ok ar.length →
+      ar <+: ar' ∧ ar'.WF ∧ (t.isAbsent = true → i = NONE) ∧ (t.isAbsent = false → i < ar'.length) := by
+  induction h with
+  | sym => intro wf ok; exact ⟨List.prefix_refl _, wf, by simp [STree.isAbsent], fun _ => ok⟩
+  | absent => intro wf _; exact ⟨List.prefix_refl _, wf, fun _ => rfl, by simp [STree.isAbsent]⟩
+  | leaf r =>
+    intro wf ok
+    refine ⟨r.pre, r.wf wf (by revert ok; rename_i n _ _; cases n <;> simp [STree.Ok, IsLeafNode, Node.Below]),
+      by simp [STree.isAbsent], fun _ => (List.getElem?_eq_some_iff.mp r.get).1⟩
+  | @op _ a b o _ _ _ _ _ _ _ _ r iha ihb =>
+    intro wf ⟨a0, oka, okb⟩
+    obtain ⟨p1, wf1, -, ia⟩ := iha wf oka
+    obtain ⟨p2, wf2, ibn, ib⟩ := ihb wf1 (okb.mono p1.length_le)
+    have hia := ia a0
+    refine ⟨p1.trans (p2.trans r.pre), r.wf wf2 ⟨by have := p2.length_le; omega, ?_⟩,
+      by simp [STree.isAbsent], fun _ => (List.getElem?_eq_some_iff.mp r.get).1⟩
+    cases hb : b.isAbsent
+    · exact Or.inr (ib hb)
+    · exact Or.inl (ibn hb)
+  | @fails _ a b o _ _ _ _ _ _ _ _ r iha ihb =>
+    intro wf ⟨a0, oka, okb⟩
+    obtain ⟨p1, wf1, -, ia⟩ := iha wf oka
+    obtain ⟨p2, wf2, ibn, ib⟩ := ihb wf1 (okb.mono p1.length_le)
+    have hia := ia a0
+    refine ⟨p1.trans (p2.trans r.pre), r.wf wf2 ⟨by have := p2.length_le; omega, ?_⟩,
+      by simp [STree.isAbsent], fun _ => (List.getElem?_eq_some_iff.mp r.get).1⟩
+    cases hb : b.isAbsent
+    · exact Or.inr (ib hb)
+    · exact Or.inl (ibn hb)
+
+theorem denote_leaf {ar : Arena} {i : Nat} {n : Node} (E : Env) (leaf : IsLeafNode n)
+    (get : ar[i]? = some n) : denote ar E i = denote [n] E 0 := by
+  rw [denote.eq_def ar E i, denote.eq_def [n] E 0, get]
+  cases n <;> simp_all [IsLeafNode]
+
+/-- **Step 2.** A realized tree denotes its value. -/
 theorem realized_denote {ar ar' : Arena} {t : STree} {i : Nat} (E : Env)
-    (wf : ar.WF) (bound : ar'.length < NONE) (h : Realized ar t ar' i) :
+    (h : Realized ar t ar' i) (wf : ar.WF) (ok : t.Ok ar.length) (bound : ar'.length < NONE) :
     denote ar' E i = t.eval ar E := by
-  sorry
+  induction h with
+  | sym => rfl
+  | absent =>
+    rename_i ar₀
+    rw [denote.eq_def]
+    have : ar₀[NONE]? = none := List.getElem?_eq_none (by omega)
+    rw [this]; rfl
+  | leaf r => exact denote_leaf E ok r.get
+  | @op _ a b o _ ixa _ ixb _ _ ra rb r iha ihb =>
+    obtain ⟨a0, oka, okb⟩ := ok
+    obtain ⟨p1, wf1, -, ia⟩ := realized_basic ra wf oka
+    obtain ⟨p2, wf2, ibn, ib⟩ := realized_basic rb wf1 (okb.mono p1.length_le)
+    have hia := ia a0
+    have wf' := r.wf wf2 ⟨by have := p2.length_le; omega, by
+      cases hb : b.isAbsent
+      · exact Or.inr (ib hb)
+      · exact Or.inl (ibn hb)⟩
+    have l2 := r.pre.length_le
+    have l1 := p2.length_le
+    have ha := iha wf oka (by omega)
+    have hb := ihb wf1 (okb.mono p1.length_le) (by omega)
+    rw [denote_op E wf' r.get, denote_prefix E r.pre _ (by omega), denote_prefix E p2 _ hia, ha]
+    simp only [STree.eval]
+    cases a_eval : STree.eval _ E _ with
+    | none => rfl
+    | some va =>
+      dsimp only
+      cases hab : b.isAbsent
+      · have ibl := ib hab
+        have hne : ixb ≠ NONE := by unfold NONE at *; omega
+        rw [denote_prefix E r.pre _ ibl, hb, eval_prefix E p1 okb]
+        try simp only [hne, hab, if_false, Bool.false_eq_true, ite_false]
+        first
+          | rfl
+          | (cases STree.eval _ E b <;> rfl)
+          | exact ⟨by cases STree.eval _ E b <;> rfl, by cases STree.eval _ E b <;> rfl⟩
+          | (constructor <;> (cases STree.eval _ E b <;> rfl))
+      · simp [ibn hab, hab]
+  | fails _ _ r =>
+    rw [denote.eq_def, r.get]
+    rfl
+
+theorem realized_fails {ar ar' : Arena} {o : Nat} {a b : STree} {i : Nat} (E : Env)
+    (h : Realized ar (.fails o a b) ar' i) (wf : ar.WF) (ok : (STree.fails o a b).Ok ar.length)
+    (bound : ar'.length < NONE) :
+    denoteFails ar' E i = (STree.fails o a b).evalFails ar E ∧
+      denoteFailExc ar' E i = (STree.fails o a b).evalFailExc ar E := by
+  cases h with
+  | @fails _ _ _ _ _ ixa _ ixb _ _ ra rb r =>
+    obtain ⟨a0, oka, okb⟩ := ok
+    obtain ⟨p1, wf1, -, ia⟩ := realized_basic ra wf oka
+    obtain ⟨p2, wf2, ibn, ib⟩ := realized_basic rb wf1 (okb.mono p1.length_le)
+    have hia := ia a0
+    have wf' := r.wf wf2 ⟨by have := p2.length_le; omega, by
+      cases hb : b.isAbsent
+      · exact Or.inr (ib hb)
+      · exact Or.inl (ibn hb)⟩
+    have l2 := r.pre.length_le
+    have l1 := p2.length_le
+    have ha := realized_denote E ra wf oka (by omega)
+    have hb := realized_denote E rb wf1 (okb.mono p1.length_le) (by omega)
+    rw [denoteFails_fails E wf' r.get, denoteFailExc_fails E wf' r.get,
+      denote_prefix E r.pre _ (by omega), denote_prefix E p2 _ hia, ha]
+    simp only [STree.evalFails, STree.evalFailExc]
+    cases a_eval : STree.eval _ E _ with
+    | none => exact ⟨rfl, rfl⟩
+    | some va =>
+      dsimp only
+      cases hab : b.isAbsent
+      · have ibl := ib hab
+        have hne : ixb ≠ NONE := by unfold NONE at *; omega
+        rw [denote_prefix E r.pre _ ibl, hb, eval_prefix E p1 okb]
+        try simp only [hne, hab, if_false, Bool.false_eq_true, ite_false]
+        first
+          | rfl
+          | (cases STree.eval _ E b <;> rfl)
+          | exact ⟨by cases STree.eval _ E b <;> rfl, by cases STree.eval _ E b <;> rfl⟩
+          | (constructor <;> (cases STree.eval _ E b <;> rfl))
+      · simp [ibn hab, hab]
 
 /-! ## Step 3: soundness -/
 
