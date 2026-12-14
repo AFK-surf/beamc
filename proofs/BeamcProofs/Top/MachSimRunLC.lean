@@ -4,6 +4,7 @@ import BeamcProofs.Top.MachSimBoot
 import BeamcProofs.Top.NativeFinish
 import BeamcProofs.Top.CertifiedSame
 import BeamcProofs.EncodeVerifyRows
+import BeamcProofs.Top.CertifiedRtCalls
 
 /-!
 # The second hop's guard in K2's instance: `GuardLC` over the object's rows (G4-try)
@@ -18,8 +19,8 @@ from every boot state of a certified function, whose related states satisfy K2's
 * `entryNoRow`: the boot landing has no row (V5's `stackMapOf_in_text`, `text.length < bootRet`);
 * `inFrame` (`inFrame_of_run`: V2's function-level `roots_in_frame`, #1521);
 * `entryNoRow` (`entryNoRow_of_run`);
-* named premises until their rules land: `noCmp` (E1, CERT-RT-RELOCS: no call site calls
-  `CallRt BifCmp`), `safepointOf` (a call with stack roots has a safepoint: `machStackRoots`
+* `noCmp` (`certified_noCmp`: E1's CERT-RT-RELOCS and no defined thunk names, #1500/#1519/#1528);
+* named premise until its rule lands: `safepointOf` (a call with stack roots has a safepoint: `machStackRoots`
   skipping `NO_SAFEPOINT`, K2).
 -/
 
@@ -179,7 +180,6 @@ theorem machSimAtBoot_glc {W : Type} {prod : Production} {raw : List (Slice Std.
     (pio : ProgOfImage i.arch obj literals bootRet i.prog (i.tbl W))
     (entryRet : i.prog.entryRet = bootRet)
     (entryNoRow : objRows i.arch obj bootRet.toNat = none)
-    (noCmp : ∀ g k, (i.tbl W).calleeAt i.prog g k ≠ some (.rt .BifCmp))
     (safepointOf : ∀ g k, (i.prog.stackRoots g (k + 1)).isSome →
       (∃ c, (i.tbl W).calleeAt i.prog g k = some c) → SafepointCallAt i.prog g k) :
     ComposeX86.MachSimAtBoot i (GuardLC i.arch i.abi i.prog (i.tbl W) (objRows i.arch obj)) st
@@ -187,7 +187,7 @@ theorem machSimAtBoot_glc {W : Type} {prod : Production} {raw : List (Slice Std.
   obtain ⟨cert, chk, wiring⟩ := machBoot_wiring (W := W) run inst built table
   refine machSimAtBoot_of_live wiring ?_
   intro s0 f init fc hfc process args boot safe
-  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ noCmp
+  exact machSim_live_glc inst pio entryRet entryNoRow ⟨_, built⟩ (certified_noCmp run inst)
     (inFrame_of_run run inst built table) safepointOf cert chk
     s0 f fc process args init hfc boot safe
 
