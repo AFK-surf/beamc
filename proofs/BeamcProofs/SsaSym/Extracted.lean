@@ -2863,6 +2863,255 @@ theorem sound_unboxI64 (runtime : Runtime World) (p : Program) (s : State World)
       · simp [operand, Operand.read, hx, pureEval, hr]
     all_goals simp [operand, Operand.read, hx, pureEval]
 
+/-- The operands `ssa_sym` reads, in `verify::instr_uses` order: `instrOperands` plus the ones
+`CoreToFullSsa.instrOperands` leaves out (`MakeCons`'s head and tail, a `RecvWait` timeout). -/
+def symOperands : ssa.SsaInstr → List ssa.ValId
+  | .MakeCons _ head tail => [head, tail]
+  | .RecvWait (some t) _ => [t]
+  | i => instrOperands i
+
+/-- On the instructions the mirror covers, `symOperands` is `instrOperands`. -/
+theorem mirror_operands {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {A : List Nat}
+    (hm : (instrSym ar f ins A).2.kind ≠ .unsupported) : symOperands ins = instrOperands ins := by
+  cases ins
+  case MakeCons => simp [instrSym, InstrSym.other] at hm
+  case RecvWait t e =>
+    cases t with
+    | none => rfl
+    | some t => simp [instrSym, InstrSym.other] at hm
+  all_goals rfl
+
+theorem evalOpX_15 (names : List String) (a b : FullVal) :
+    evalOpX names 15 a (some b) = some (.cons a b) := by
+  cases a <;> rfl
+
+theorem evalOpX_22 (names : List String) (a : FullVal) :
+    evalOpX names 22 a none = (match a with | .f64 v => some (.floatBits v) | _ => none) := by
+  cases a <;> rfl
+
+theorem evalOpX_23 (names : List String) (a : FullVal) :
+    evalOpX names 23 a none = (match a with | .floatBits v => some (.f64 v) | _ => none) := by
+  cases a <;> rfl
+
+theorem failsOpX_23 (names : List String) (a : FullVal) :
+    failsOpX names 23 a none = (match a with | .floatBits _ => some false | _ => some true) := by
+  cases a <;> rfl
+
+/-- `MakeCons`: `Op(OP_MAKE_CONS, a, b)` against the extended `makeCons` row. -/
+theorem sound_makeCons (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i sa sb : Nat} {dst hd tl : ssa.ValId}
+    (da : denote ar E sa = s.frame.regs (slot entry hd))
+    (db : denote ar E sb = s.frame.regs (slot entry tl))
+    (dsym : denote ar' E i = (STree.op 15 (.sym sa) (.sym sb)).eval ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.ext (.primitive .makeCons [operand entry hd, operand entry tl] [slot entry dst] none)) := by
+  unfold InstrSound
+  dsimp only
+  rw [dsym]
+  simp only [STree.eval, STree.isAbsent, da, db, Bool.false_eq_true, if_false]
+  cases hx : s.frame.regs (slot entry hd) <;> cases hy : s.frame.regs (slot entry tl)
+  all_goals simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, hy, ExtPrim.eval,
+    bindResults, evalOpX_15]
+  all_goals rfl
+
+/-- `FloatBox`: `Op(OP_FLOAT_BOX, a)` against `floatBox`. -/
+theorem sound_floatBox (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i sa : Nat} {dst src : ssa.ValId}
+    (da : denote ar E sa = s.frame.regs (slot entry src))
+    (dsym : denote ar' E i = (STree.op 22 (.sym sa) .absent).eval ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.prim ⟨.floatBox, [operand entry src], [slot entry dst], none⟩) := by
+  unfold InstrSound
+  dsimp only
+  rw [exec, execPrim_of_eval runtime s _ (extPureEval .floatBox)
+    (fun args => eval_floatBox runtime s.currentModule s.process args) rfl, dsym]
+  simp only [STree.eval, STree.isAbsent, if_true, da]
+  cases hx : s.frame.regs (slot entry src) with
+  | none => simp [operand, Operand.read, hx]
+  | some va =>
+    simp only [evalOpX_22]
+    cases va <;> simp [operand, Operand.read, hx, extPureEval]
+
+/-- `FloatUnbox`: `Op(OP_FLOAT_UNBOX, a)` / `Fails(OP_FLOAT_UNBOX, a)` against `floatUnbox`. -/
+theorem sound_floatUnbox (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i j sa : Nat} {dst src : ssa.ValId} {e : ssa.BlockId}
+    (da : denote ar E sa = s.frame.regs (slot entry src))
+    (dsym : denote ar' E i = (STree.op 23 (.sym sa) .absent).eval ar E)
+    (dfl : denoteFails ar' E j = (STree.fails 23 (.sym sa) .absent).evalFails ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.fallible, [(dst, i)], j, some e⟩
+      (.prim ⟨.floatUnbox, [operand entry src], [slot entry dst], some (blockPc f base e.val)⟩) := by
+  unfold InstrSound
+  dsimp only
+  refine ⟨e, rfl, ?_⟩
+  rw [exec, execPrim_of_eval runtime s _ (extPureEval .floatUnbox)
+    (fun args => eval_floatUnbox runtime s.currentModule s.process args) rfl, dsym, dfl]
+  simp only [STree.eval, STree.evalFails, STree.isAbsent, if_true, da]
+  cases hx : s.frame.regs (slot entry src) with
+  | none => simp [operand, Operand.read, hx]
+  | some va =>
+    simp only [evalOpX_23, failsOpX_23]
+    cases va <;> simp [operand, Operand.read, hx, extPureEval]
+
+/-! #### `MakeTuple` -/
+
+/-- The `OP_LIST` chain's value: a proper list of the element values. -/
+def listOfVals : List FullVal → FullVal
+  | [] => .nil
+  | v :: vs => .cons v (listOfVals vs)
+
+theorem listVals_listOfVals : ∀ vs : List FullVal, listVals (listOfVals vs) = some vs
+  | [] => rfl
+  | v :: vs => by simp [listOfVals, listVals, listVals_listOfVals vs]
+
+theorem evalOpX_16_none (names : List String) (a : FullVal) :
+    evalOpX names 16 a none = some (.cons a .nil) := by
+  cases a <;> rfl
+
+theorem evalOpX_16_some (names : List String) (a b : FullVal) :
+    evalOpX names 16 a (some b) = some (.cons a b) := by
+  cases a <;> rfl
+
+theorem evalOpX_14_none (names : List String) (n : Int) :
+    evalOpX names 14 (.int n) none = if n = 0 then some (.tuple []) else none := rfl
+
+theorem evalOpX_14_some (names : List String) (n : Int) (l : FullVal) :
+    evalOpX names 14 (.int n) (some l) =
+      (listVals l).bind fun xs => if (xs.length : Int) = n then some (.tuple xs) else none := by
+  cases l <;> rfl
+
+theorem denote_int_leaf (E : Env) (n : Int) : denote [Node.int n] E 0 = some (.int n) := by
+  rw [denote.eq_def]
+  rfl
+
+theorem denoteAll_length {ar : Arena} {E : Env} :
+    ∀ {xs : List Nat} {vs : List FullVal}, denoteAll ar E xs = some vs → vs.length = xs.length
+  | [], vs, h => by simp [denoteAll] at h; subst h; rfl
+  | x :: xs, vs, h => by
+    simp only [denoteAll, List.mapM_cons] at h
+    cases hx : denote ar E x <;> simp only [hx, Option.bind_eq_bind, Option.bind_none,
+      Option.bind_some, reduceCtorEq] at h
+    · cases hr : xs.mapM (denote ar E) <;> simp only [hr, Option.bind_none, Option.bind_some,
+        Option.pure_def, Option.some.injEq, reduceCtorEq] at h
+      subst h
+      simp [denoteAll_length (xs := xs) (show denoteAll ar E xs = _ from hr)]
+
+theorem listTree_isAbsent : ∀ {xs : List Nat}, xs ≠ [] → (listTree xs).isAbsent = false
+  | _ :: _, _ => rfl
+
+theorem listTree_ok {k : Nat} : ∀ {xs : List Nat}, (∀ a ∈ xs, a < k) → (listTree xs).Ok k
+  | [], _ => trivial
+  | x :: xs, h => ⟨rfl, h x (by simp), listTree_ok (fun a ha => h a (by simp [ha]))⟩
+
+theorem STree.eval_op (ar : Arena) (E : Env) (o : Nat) (a b : STree) :
+    (STree.op o a b).eval ar E =
+      match a.eval ar E with
+      | none => none
+      | some va =>
+        if b.isAbsent then evalOpX E.names o va none
+        else match b.eval ar E with
+          | none => none
+          | some vb => evalOpX E.names o va (some vb) := rfl
+
+theorem STree.eval_sym (ar : Arena) (E : Env) (i : Nat) : (STree.sym i).eval ar E = denote ar E i := rfl
+
+/-- The `OP_LIST` chain of a non-empty element list evaluates to the list of the elements. -/
+theorem listTree_eval (ar : Arena) (E : Env) :
+    ∀ {xs : List Nat}, xs ≠ [] → (listTree xs).eval ar E = (denoteAll ar E xs).map listOfVals
+  | [x], _ => by
+    cases hx : denote ar E x <;>
+      simp [listTree, STree.eval, STree.isAbsent, denoteAll, hx, evalOpX_16_none, listOfVals]
+  | x :: y :: ys, _ => by
+    have ih := listTree_eval ar E (xs := y :: ys) (by simp)
+    have na := listTree_isAbsent (xs := y :: ys) (by simp)
+    have e : listTree (x :: y :: ys) = .op 16 (.sym x) (listTree (y :: ys)) := rfl
+    rw [e, STree.eval_op, na, ih]
+    simp only [Bool.false_eq_true, if_false, STree.eval_sym]
+    simp only [denoteAll]
+    cases hx : denote ar E x <;> cases hr : (y :: ys).mapM (denote ar E) <;>
+      simp [hx, hr, evalOpX_16_some, listOfVals]
+
+/-- The two ways an `Op` tree is realized (`op`, `opSwap`). -/
+theorem realized_op_inv {ar ar' : Arena} {o : Nat} {a b : STree} {i : Nat}
+    (R : Realized ar (.op o a b) ar' i) :
+    ∃ ia ib arA arB, ((Realized ar a arA ia ∧ Realized arA b arB ib) ∨
+      (Realized ar b arA ib ∧ Realized arA a arB ia)) ∧ InternR arB (.op o ia ib) ar' i := by
+  cases R with
+  | op ra rb r => exact ⟨_, _, _, _, Or.inl ⟨ra, rb⟩, r⟩
+  | opSwap rb ra r => exact ⟨_, _, _, _, Or.inr ⟨rb, ra⟩, r⟩
+
+/-- A realized `OP_LIST` chain has at most as many elements as its head index plus one: each
+link's tail lies strictly below it (`WF`). -/
+theorem realized_listTree_len : ∀ {xs : List Nat} {ar ar' : Arena} {i : Nat},
+    Realized ar (listTree xs) ar' i → ar.WF → (listTree xs).Ok ar.length → xs ≠ [] →
+      ar'.length < NONE → xs.length ≤ i + 1 ∧ i < ar'.length
+  | [], _, _, _, _, _, _, ne, _ => absurd rfl ne
+  | x :: xs, ar, ar', i, R, wf, ok, _, bd => by
+    obtain ⟨-, wf', -, inside⟩ := realized_basic R wf ok
+    have hi := inside rfl
+    refine ⟨?_, hi⟩
+    cases xs with
+    | nil => simp
+    | cons y ys =>
+      have tailNe : (y :: ys) ≠ [] := by simp
+      obtain ⟨-, oks, okt⟩ := ok
+      simp only [listTree] at R
+      obtain ⟨ia, ib, arA, arB, parts, r⟩ := realized_op_inv R
+      have get : ar'[i]? = some (.op 16 ia ib) := r.get
+      have below := (wf' i 16 ia ib (Or.inl get)).2
+      have hr := r.pre.length_le
+      rcases parts with ⟨ra, rb⟩ | ⟨rb, ra⟩
+      · obtain ⟨p1, wf1, -, -⟩ := realized_basic ra wf oks
+        obtain ⟨len, ibl⟩ := realized_listTree_len rb wf1 (okt.mono p1.length_le) tailNe (by omega)
+        have nb : ib ≠ NONE := by unfold NONE at *; omega
+        simp only [List.length_cons] at len ⊢
+        omega
+      · have p2 := (realized_prefix ra).length_le
+        obtain ⟨len, ibl⟩ := realized_listTree_len rb wf okt tailNe (by omega)
+        have nb : ib ≠ NONE := by unfold NONE at *; omega
+        simp only [List.length_cons] at len ⊢
+        omega
+
+theorem hcast_usize {x : Usize} (h : x.val < 2 ^ 63) : (UScalar.hcast .I64 x).val = (x.val : Int) := by
+  rw [UScalar.hcast_val_eq]
+  simp only [IScalarTy.I64_numBits_eq]
+  have h0 : (0:Int) ≤ ((x.val : Nat) : Int) := by omega
+  unfold Int.bmod
+  rw [Int.emod_eq_of_lt h0 (by omega)]
+  dsimp only
+  rw [if_pos (by omega)]
+
+/-- `MakeTuple`: `Op(OP_MAKE_TUPLE, Int n, OP_LIST chain)` against `makeTuple`. -/
+theorem sound_makeTuple (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar ar' : Arena} {E : Env}
+    {syms : List Nat} {i : Nat} {n : Int} {dst : ssa.ValId} {elems : List ssa.ValId}
+    (reads : (elems.map (operand entry)).mapM (Operand.read s.frame.regs) = denoteAll ar E syms)
+    (len : (syms.length : Int) = n)
+    (dsym : denote ar' E i = (STree.op 14 (.leaf (.int n)) (listTree syms)).eval ar E) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.prim ⟨.makeTuple, elems.map (operand entry), [slot entry dst], none⟩) := by
+  unfold InstrSound
+  dsimp only
+  rw [exec, execPrim_of_eval runtime s _ (extPureEval .makeTuple)
+    (fun args => eval_makeTuple runtime s.currentModule s.process args) rfl, dsym]
+  dsimp only
+  rw [reads]
+  simp only [STree.eval, denote_int_leaf]
+  by_cases hs : syms = []
+  · subst hs
+    simp only [List.length_nil, Nat.cast_zero] at len
+    subst len
+    simp [listTree, STree.isAbsent, evalOpX_14_none, denoteAll, extPureEval]
+  · rw [listTree_isAbsent hs, listTree_eval ar E hs]
+    simp only [Bool.false_eq_true, if_false]
+    cases hd : denoteAll ar E syms with
+    | none => rfl
+    | some vs =>
+      have hl := denoteAll_length hd
+      simp [evalOpX_14_some, listVals_listOfVals, hl, len, extPureEval]
+
 /-- The rows `instrSym` (the mirror) leaves unsupported, against `instrExt`. -/
 theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
@@ -2872,7 +3121,7 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     (inArena : ∀ a ∈ syms, a < ar.length)
     (nc : NoCaughtEdge f base ins)
     (lowered : instrExt names f base entry ins link resume = some row)
-    (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) syms)
+    (operands : ArgsDenote ar E entry s.frame.regs (symOperands ins) syms)
     (rr : RecipeR ar (recipe f ins syms) ar' r) :
     InstrSound runtime p s f base entry ar' E syms r row := by
   cases ins
@@ -2912,6 +3161,113 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           exact sound_unboxI64 runtime p s da (by simpa [arg] using dsym) (by simpa [arg] using dfl)
         · exact sound_unsupported runtime p s rr.2
       · simp [hblk, hp] at hl
+  case MakeTuple dst elems stackAlloc =>
+    have ops : ArgsDenote ar E entry s.frame.regs elems.val syms := operands
+    have hl := instr_of_instrExt nc rfl rfl lowered
+    have hrow : instr f base entry (.MakeTuple dst elems stackAlloc) link =
+        some (.prim ⟨.makeTuple, elems.val.map (operand entry), [slot entry dst], none⟩) := rfl
+    rw [hrow, Option.some.injEq] at hl
+    subst hl
+    simp only [recipe, extRecipe, baseRecipe] at rr
+    split at rr
+    · obtain ⟨i, R, rfl⟩ := rr
+      have lenEq : syms.length = elems.val.length := ops.length_eq.symm
+      have okl : (listTree syms).Ok ar.length := listTree_ok inArena
+      have ok : (STree.op 14 (.leaf (.int (UScalar.hcast .I64 (alloc.vec.Vec.len elems)).val))
+          (listTree syms)).Ok ar.length := ⟨rfl, trivial, okl⟩
+      -- the element count fits: the chain's links are distinct arena entries
+      have small : syms.length < 2 ^ 63 := by
+        by_cases hs : syms = []
+        · simp [hs]
+        · have lt : syms.length ≤ ar'.length := by
+            obtain ⟨ia, ib, arA, arB, parts, r⟩ := realized_op_inv R
+            have := r.pre.length_le
+            rcases parts with ⟨ra, rb⟩ | ⟨rb, ra⟩
+            · obtain ⟨p1, wf1, -, -⟩ := realized_basic ra wf trivial
+              have := (realized_prefix rb).length_le
+              obtain ⟨l1, l2⟩ := realized_listTree_len rb wf1 (okl.mono p1.length_le) hs (by omega)
+              omega
+            · have := (realized_prefix ra).length_le
+              obtain ⟨l1, l2⟩ := realized_listTree_len rb wf okl hs (by omega)
+              omega
+          unfold NONE at bound
+          omega
+      have hn : (UScalar.hcast .I64 (alloc.vec.Vec.len elems)).val = (syms.length : Int) := by
+        rw [hcast_usize (by simp [alloc.vec.Vec.len_val]; omega)]
+        simp [alloc.vec.Vec.len_val, lenEq]
+      have dsym := realized_denote_after E R (List.prefix_refl _) wf ok rfl bound
+      exact sound_makeTuple runtime p s (mapM_read_of_argsDenote ops) hn.symm dsym
+    · exact sound_unsupported runtime p s rr.2
+  case MakeCons dst hd tl =>
+    have ops : ArgsDenote ar E entry s.frame.regs [hd, tl] syms := operands
+    obtain ⟨sa, sb, rfl, da, db⟩ := two_syms ops
+    have hl : instrExt names f base entry (.MakeCons dst hd tl) link resume =
+        some (.ext (.primitive .makeCons [operand entry hd, operand entry tl] [slot entry dst] none)) := by
+      simp [instrExt, callEdge, instr]
+    rw [hl, Option.some.injEq] at lowered
+    subst lowered
+    simp only [recipe, extRecipe, baseRecipe] at rr
+    obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E rr wf
+      ⟨⟨rfl, inArena sa (by simp), inArena sb (by simp)⟩, rfl⟩ bound
+    exact sound_makeCons runtime p s da db (by simpa [arg] using dsym)
+  case Prim dsts op pargs fl =>
+    obtain ⟨dl, hdl⟩ : ∃ l, dsts.val = l := ⟨_, rfl⟩
+    obtain ⟨pl, hpl⟩ : ∃ l, pargs.val = l := ⟨_, rfl⟩
+    have ops : ArgsDenote ar E entry s.frame.regs pl syms := by rw [← hpl]; exact operands
+    cases op
+    case FloatBox =>
+      simp only [recipe, extRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      split at rr
+      · obtain ⟨sa, rfl, da⟩ := one_sym ops
+        have hl : instrExt names f base entry (.Prim dsts .FloatBox pargs none) link
+            resume = some (.prim ⟨.floatBox, [operand entry q], [slot entry dst], none⟩) := by
+          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+            Internal.continuation, primitiveBlock, lowerPrimitive, hdl, hpl]
+          all_goals (try (split <;> simp_all [rawFailure]))
+        rw [hl, Option.some.injEq] at lowered
+        subst lowered
+        obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E rr wf
+          ⟨⟨rfl, inArena sa (by simp), trivial⟩, rfl⟩ bound
+        exact sound_floatBox runtime p s da (by simpa [arg] using dsym)
+      · exact sound_unsupported runtime p s rr.2
+    case FloatUnbox =>
+      simp only [recipe, extRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      rename_i e
+      split at rr
+      · obtain ⟨sa, rfl, da⟩ := one_sym ops
+        have ord : exceptionTarget f base e = none := nc
+        cases hblk : f.blocks.val[e.val]? with
+        | none =>
+          simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+            Internal.continuation, hblk, hdl, hpl] at lowered
+        | some blk =>
+          by_cases hp : blk.params.val = []
+          · have hl : instrExt names f base entry (.Prim dsts .FloatUnbox pargs (some e))
+                link resume = some (.prim ⟨.floatUnbox, [operand entry q], [slot entry dst],
+                  some (blockPc f base e.val)⟩) := by
+              have ordH : handlerAt f e = none := by
+                unfold exceptionTarget at ord
+                cases hh : handlerAt f e <;> simp_all
+              simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+                Internal.continuation, hblk, hp, primitiveBlock, lowerPrimitive, ord, hdl, hpl]
+              all_goals (try (split <;> simp_all [exceptionTarget, rawFailure]))
+            rw [hl, Option.some.injEq] at lowered
+            subst lowered
+            have sa_lt := inArena sa (by simp)
+            obtain ⟨i, j, rfl, dsym, dfl⟩ := recipe_fallible_denote E rr wf
+              ⟨⟨rfl, sa_lt, trivial⟩, rfl, _, _, _, rfl, ⟨rfl, sa_lt, trivial⟩⟩ bound
+            exact sound_floatUnbox runtime p s da (by simpa [arg] using dsym)
+              (by simpa [arg] using dfl)
+          · simp [instrExt, callEdge, instr, prim, primExt, primitiveWithOperands,
+              Internal.continuation, hblk, hp, hdl, hpl] at lowered
+      · exact sound_unsupported runtime p s rr.2
+    all_goals sorry
   all_goals sorry
 
 /-- **Rule 8, instructions.** `InstrSymR` is sound against the `CoreToFullSsa` row of the same
@@ -2924,7 +3280,7 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
     (inArena : ∀ a ∈ syms, a < ar.length)
     (nc : NoCaughtEdge f base ins)
     (lowered : instrExt names f base entry ins link resume = some row)
-    (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) syms)
+    (operands : ArgsDenote ar E entry s.frame.regs (symOperands ins) syms)
     (literals : E.literal = link.literal)
     (rel : InstrSymR ar f ins syms ar' r) :
     InstrSound runtime p s f base entry ar' E syms r row := by
@@ -2942,6 +3298,7 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
       · -- rows the mirror does not cover: `Prim` tests / floats, tuples, cons, boxing
         exact sound_new_rows runtime p s wf bound inArena nc lowered operands rr
       · obtain ⟨np, hce, nx, nb, ns⟩ := mirror_shape hm
+        rw [mirror_operands hm] at operands
         rw [recipe_base np nb ns] at rr
         have room' : ar.length < NONE := by omega
         have sound := instrSym_sound runtime p s wf room' inArena
