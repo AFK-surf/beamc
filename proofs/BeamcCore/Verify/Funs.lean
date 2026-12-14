@@ -31461,16 +31461,126 @@ def encode.verify.defined_symbol
   (out : encode.CompiledProgram) («name» : Str) : Result Bool := do
   encode.verify.defined_symbol_loop out «name» false 0#usize
 
-/-- [beamc_core::encode::verify::CERTIFIED_RT_THUNKS]
-    Source: 'crates/beamc-core/src/encode/verify.rs' -/
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_TRACE]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
 @[global_simps, irreducible]
-def encode.verify.CERTIFIED_RT_THUNKS
-  : Array abi_names.native_thunk.NativeThunk 3#usize :=
-  Array.make 3#usize [
-    abi_names.native_thunk.NativeThunk.Yield,
-    abi_names.native_thunk.NativeThunk.Raise,
-    abi_names.native_thunk.NativeThunk.ApplyMfaPacked
-    ]
+def mach_verify.linear.table.CTX_EXC_TRACE : Result Std.U16 := 1#u16 <<< 8#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_REASON]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_REASON : Result Std.U16 := 1#u16 <<< 7#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC_CLASS]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC_CLASS : Result Std.U16 := 1#u16 <<< 6#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_EXC]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_EXC : Result Std.U16 := do
+  let i ← mach_verify.linear.table.CTX_EXC_CLASS
+  let i1 ← mach_verify.linear.table.CTX_EXC_REASON
+  let i2 ← lift (i ||| i1)
+  let i3 ← mach_verify.linear.table.CTX_EXC_TRACE
+  ok (i2 ||| i3)
+
+/-- [beamc_core::mach_verify::linear::table::CTX_STACK_LIMIT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_STACK_LIMIT : Result Std.U16 :=
+  1#u16 <<< 4#i32
+
+/-- [beamc_core::mach_verify::linear::table::CTX_SAVED_SP]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.CTX_SAVED_SP : Result Std.U16 := 1#u16 <<< 1#i32
+
+/-- [beamc_core::mach_verify::linear::table::FP_WORLD]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.FP_WORLD : Std.U8 := 1#u8
+
+/-- [beamc_core::mach_verify::linear::table::RT_ENTRIES]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.RT_ENTRIES
+  : Result (Array mach_verify.linear.table.RtEntry 6#usize) := do
+  let i ← mach_verify.linear.table.CTX_EXC
+  let i1 ← mach_verify.linear.table.CTX_STACK_LIMIT
+  let i2 ← mach_verify.linear.table.CTX_SAVED_SP
+  let i3 ← lift (i1 ||| i2)
+  ok
+    (Array.make 6#usize [
+      {
+        key := abi_names.native_thunk.NativeThunk.Yield,
+        kind := mach_verify.linear.table.RtKind.RtYield,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := true,
+        may_exit := true,
+        admitted := true
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.GcAlloc,
+        kind := mach_verify.linear.table.RtKind.RtGcAlloc,
+        footprint := 0#u8,
+        collects := true,
+        ctx_writes := 0#u16,
+        suspends := false,
+        may_exit := true,
+        admitted := false
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.Raise,
+        kind := mach_verify.linear.table.RtKind.RtRaise,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := false,
+        admitted := true
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.CallBifDirect,
+        kind := mach_verify.linear.table.RtKind.OracleValue,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := false
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.ApplyMfaPacked,
+        kind := mach_verify.linear.table.RtKind.OracleXRet,
+        footprint := mach_verify.linear.table.FP_WORLD,
+        collects := true,
+        ctx_writes := i,
+        suspends := false,
+        may_exit := true,
+        admitted := true
+      },
+      {
+        key := abi_names.native_thunk.NativeThunk.GrowStack,
+        kind := mach_verify.linear.table.RtKind.RtGrow,
+        footprint := 0#u8,
+        collects := false,
+        ctx_writes := i3,
+        suspends := false,
+        may_exit := true,
+        admitted := false
+      }
+      ])
 
 /-- [beamc_core::encode::verify::certified_rt_symbol]: loop body 0:
     Source: 'crates/beamc-core/src/encode/verify.rs' -/
@@ -31479,22 +31589,26 @@ def encode.verify.certified_rt_symbol_loop.body
   («name» : Str) (found : Bool) (i : Std.Usize) :
   Result (ControlFlow (Bool × Std.Usize) Bool)
   := do
-  let s ← lift (Array.to_slice encode.verify.CERTIFIED_RT_THUNKS)
+  let a ← mach_verify.linear.table.RT_ENTRIES
+  let s ← lift (Array.to_slice a)
   let i1 := Slice.len s
   if i < i1
   then
-    let nt ← Array.index_usize encode.verify.CERTIFIED_RT_THUNKS i
-    let i2 ← abi_names.native_thunk.NativeThunk.func_id nt
-    let o ← abi_names.native_thunk.NativeThunk.func_symbol i2
+    let e ← Array.index_usize a i
     let found1 ←
-      match o with
-      | none => ok found
-      | some symbol =>
+      if e.admitted
+      then
         do
-        let b ← Str.Insts.CoreCmpPartialEqStr.eq symbol «name»
-        ok (found || b)
-    let i3 ← i + 1#usize
-    ok (cont (found1, i3))
+        let i2 ← abi_names.native_thunk.NativeThunk.func_id e.key
+        let o ← abi_names.native_thunk.NativeThunk.func_symbol i2
+        match o with
+        | none => ok found
+        | some symbol =>
+          let b ← Str.Insts.CoreCmpPartialEqStr.eq symbol «name»
+          ok (found || b)
+      else ok found
+    let i2 ← i + 1#usize
+    ok (cont (found1, i2))
   else ok (done found)
 
 /-- [beamc_core::encode::verify::certified_rt_symbol]: loop 0:

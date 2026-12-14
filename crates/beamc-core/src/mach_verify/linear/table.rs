@@ -29,6 +29,7 @@
 //! every op consumed, machine safepoint indices a strictly increasing map onto LowerRt
 //! entries.
 
+use crate::abi_names::native_thunk::NativeThunk;
 use crate::mach::{Cond, RtSym};
 use alloc::string::String;
 
@@ -81,6 +82,98 @@ pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
         i += 1;
     }
 }
+
+/// The runtime-entry table (`rt-row-family` v2.1, R2): one row per runtime entry the machine
+/// model gives a row, keyed by `NativeThunk`. `MachEv.entryOf` (`proofs/BeamcProofs/Sim/MachEv.lean`)
+/// is its mirror, checked by a test that parses the Lean text (`rt_entries_match_the_lean_table`;
+/// R2b replaces it by a kernel lemma over the extracted table), and
+/// the certified build's runtime callees (`encode::verify::certified_rt_symbol`) are read off the
+/// `admitted` column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RtKind {
+    /// A BIF through `CallBifDirect`: the oracle's `bifStep`, the result in `retReg` or an exception.
+    OracleValue,
+    /// A BIF or an export through `ApplyMfaPacked`: `bifStep` with the result in `x0` and `xret`
+    /// returned, or `0` with an exception; else the export's x-entry.
+    OracleXRet,
+    /// The Lean specification's value (`Prim.eval`, `FullPrim` arithmetic).
+    SpecValue,
+    /// The Lean specification's boolean (branch-only `Prim`).
+    SpecBool,
+    /// The term order's sign (`BifCmp`).
+    SpecSign,
+    /// `ApplyMfa` / `ApplyFun` / `MakeFun`: APPLY-CALLEE-AGREE's clause.
+    Resolver,
+    RtYield,
+    RtRaise,
+    RtGcAlloc,
+    RtGrow,
+}
+
+impl RtKind {
+    /// The `Spec*` kinds.
+    pub fn is_spec(self) -> bool {
+        matches!(self, RtKind::SpecValue | RtKind::SpecBool | RtKind::SpecSign)
+    }
+}
+
+/// Source-level footprint bits (a mask over three independent parts, v2.1 P2-1).
+pub const FP_WORLD: u8 = 1;
+pub const FP_PROC_LOCAL: u8 = 2;
+pub const FP_MAILBOX: u8 = 4;
+/// The footprint the certified build admits today (v2.1 P1-1: Oracle rows do not constrain the
+/// world the oracle returns).
+pub const CERTIFIED_FOOTPRINT: u8 = FP_WORLD;
+
+/// `ProcessCtx` fields an entry may write besides OSBODY's common ones (`MachEv.CtxField`).
+pub const CTX_SAVED_SP: u16 = 1 << 1;
+pub const CTX_HEAP_LIMIT: u16 = 1 << 3;
+pub const CTX_STACK_LIMIT: u16 = 1 << 4;
+pub const CTX_EXC_CLASS: u16 = 1 << 6;
+pub const CTX_EXC_REASON: u16 = 1 << 7;
+pub const CTX_EXC_TRACE: u16 = 1 << 8;
+/// The exception fields.
+pub const CTX_EXC: u16 = CTX_EXC_CLASS | CTX_EXC_REASON | CTX_EXC_TRACE;
+
+/// One runtime entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RtEntry {
+    pub(crate) key: NativeThunk,
+    pub(crate) kind: RtKind,
+    /// Source-level footprint mask (`FP_*`).
+    pub(crate) footprint: u8,
+    /// The entry may collect.
+    pub(crate) collects: bool,
+    /// `CTX_*` mask of the fields the entry writes besides OSBODY's common ones.
+    pub(crate) ctx_writes: u16,
+    /// The entry may switch the process out (EXC_TRAP / EXC_WAIT / EXC_HIBERNATE, a yield).
+    pub(crate) suspends: bool,
+    /// A pending exit may leave through `exit_helper` on return.
+    pub(crate) may_exit: bool,
+    /// The certified build may call it (`encode::verify::certified_rt_symbol`). A row can exist
+    /// in the model before it is admitted: `CallBifDirect` (`tail_bif_direct` calls it but has no
+    /// Lean row lemma, `CALLBIFDIRECT-NOT-ADMITTED`),
+    /// `GcAlloc` (`GCALLOC-NOT-INSTANTIATED`), `GrowStack` (`CERTIFIED-NO-GROW` until `STACK-EXIT`).
+    pub(crate) admitted: bool,
+}
+
+/// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW). Every other thunk has no row (`unmodeledRow`).
+pub(crate) const RT_ENTRIES: [RtEntry; 6] = [
+    RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
+        ctx_writes: 0, suspends: true, may_exit: true, admitted: true },
+    RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
+        ctx_writes: 0, suspends: false, may_exit: true, admitted: false },
+    RtEntry { key: NativeThunk::Raise, kind: RtKind::RtRaise, footprint: 0, collects: false,
+        ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true },
+    RtEntry { key: NativeThunk::CallBifDirect, kind: RtKind::OracleValue, footprint: FP_WORLD,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false },
+    RtEntry { key: NativeThunk::ApplyMfaPacked, kind: RtKind::OracleXRet, footprint: FP_WORLD,
+        collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: true },
+    RtEntry { key: NativeThunk::GrowStack, kind: RtKind::RtGrow, footprint: 0, collects: false,
+        ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: true,
+        admitted: false },
+];
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a
 /// form branches to).

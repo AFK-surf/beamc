@@ -990,7 +990,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW. Every other callee has no entry (`unmodele
 | `CallRt Raise` | rtRaise | no | no | no |
 | `CallFunc CallBifDirect` | oracleValue | yes (`resolve_mfa_impl`) | no | yes (`:1384`) |
 | `CallFunc ApplyMfaPacked` | oracleXRet | yes (`collect_at_call`) | no | yes (`:1384`) |
-| `GrowStack` | rtGrow | no | no | yes (pending exit; `system_limit` is a `Halts`) | -/
+| `GrowStack` | rtGrow | no | no | yes (pending exit; `system_limit` is `StackExit`: the process ends, the instance continues) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true⟩
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true⟩
