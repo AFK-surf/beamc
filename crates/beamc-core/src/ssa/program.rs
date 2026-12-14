@@ -1554,14 +1554,31 @@ fn labels_not_try(landing: &[bool], ins: &crate::beam::BeamInstr) -> bool {
     ok
 }
 
-/// No instruction of `m` other than `try` and `jump` names a try landing (`LABEL-NOT-TRY`), and
-/// every `try_case` opens a landing (`TRY-CASE-AT-LANDING`).
+/// A `try` names only try landings (`TRY-LABEL-CASE`): its handler label's first instruction,
+/// skipping source markers, is `try_case`. A label number past the table is refused.
+fn try_label_case(landing: &[bool], ins: &crate::beam::BeamInstr) -> bool {
+    let mut ok = true;
+    if ins.opcode == OP_TRY {
+        let mut k = 0;
+        while k < ins.args.len() {
+            if let BeamArg::Label(l) = &ins.args[k] {
+                ok &= (*l as usize) < landing.len() && landing[*l as usize];
+            }
+            k += 1;
+        }
+    }
+    ok
+}
+
+/// No instruction of `m` other than `try` and `jump` names a try landing (`LABEL-NOT-TRY`), every
+/// `try` names one (`TRY-LABEL-CASE`), and every `try_case` opens a landing (`TRY-CASE-AT-LANDING`).
 fn module_labels_not_try(m: &BeamModule) -> bool {
     let landing = try_landings(m);
     let mut ok = true;
     let mut j = 0;
     while j < m.code.len() {
         ok &= labels_not_try(&landing, &m.code[j]);
+        ok &= try_label_case(&landing, &m.code[j]);
         ok &= try_case_at_landing(&m.code, j);
         j += 1;
     }
@@ -2156,5 +2173,10 @@ mod register_window_tests {
         assert!(!opens_try_landing(&buried, 0));
         assert!(!try_case_at_landing(&buried, 2));
         assert!(!try_case_at_landing(&buried[2..], 0));
+        assert!(try_label_case(&landing, &try_ins));
+        let try_elsewhere = BeamInstr { opcode: OP_TRY, args: alloc::vec![BeamArg::YReg(0), BeamArg::Label(1)] };
+        assert!(!try_label_case(&landing, &try_elsewhere));
+        let try_past = BeamInstr { opcode: OP_TRY, args: alloc::vec![BeamArg::YReg(0), BeamArg::Label(9)] };
+        assert!(!try_label_case(&landing, &try_past));
     }
 }

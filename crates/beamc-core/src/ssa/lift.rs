@@ -1663,7 +1663,11 @@ impl FnLift {
                 st[k].0 -= e.trim;
                 k += 1;
             }
-            return k == st.len();
+            // `TRIM-HANDLER-FREE`: a `trim` inside a `try` / `catch` is refused. It would shift the
+            // handler's slot, but the landing has one entry stack for raises from before and after
+            // the trim. (The shift above is then a no-op; it stays so the extracted loops keep their
+            // numbering.)
+            return k == st.len() && st.is_empty();
         }
         true
     }
@@ -4360,5 +4364,27 @@ impl FnLift {
             flags,
             bytes,
         })
+    }
+}
+
+#[cfg(test)]
+mod trim_handler_tests {
+    use super::*;
+
+    /// `TRIM-HANDLER-FREE`: a `trim` while a `try` / `catch` handler is active is refused; a `trim`
+    /// with no handler active is accepted.
+    #[test]
+    fn trim_inside_a_try_is_refused() {
+        let mut trim = Eff::new();
+        trim.trim = 1;
+        let mut empty: HStack = Vec::new();
+        assert!(FnLift::apply_stack(&mut empty, &trim));
+        let mut active: HStack = alloc::vec![(3, 7, false)];
+        assert!(!FnLift::apply_stack(&mut active, &trim));
+        let mut push = Eff::new();
+        push.push = Some((3, 7, false));
+        let mut st: HStack = Vec::new();
+        assert!(FnLift::apply_stack(&mut st, &push));
+        assert!(!FnLift::apply_stack(&mut st, &trim));
     }
 }

@@ -1094,6 +1094,7 @@ private theorem module_labels_not_try_true {m : beamc_core.beam.BeamModule}
     (h : BeamcCore.Lift.ssa.program.module_labels_not_try m = ok true) :
     ∃ landing, BeamcCore.Lift.ssa.program.try_landings m = ok landing ∧
       (∀ ins ∈ m.code.val, BeamcCore.Lift.ssa.program.labels_not_try (alloc.vec.Vec.deref landing) ins = ok true) ∧
+      (∀ ins ∈ m.code.val, BeamcCore.Lift.ssa.program.try_label_case (alloc.vec.Vec.deref landing) ins = ok true) ∧
       ∀ jU : Usize, jU.val < m.code.val.length →
         BeamcCore.Lift.ssa.program.try_case_at_landing (alloc.vec.Vec.deref m.code) jU = ok true := by
   unfold BeamcCore.Lift.ssa.program.module_labels_not_try at h
@@ -1102,11 +1103,14 @@ private theorem module_labels_not_try_true {m : beamc_core.beam.BeamModule}
   unfold BeamcCore.Lift.ssa.program.module_labels_not_try_loop at h
   refine loop_ind _ (fun (z : Bool × Usize) => m.code.val.length - z.2.val)
     (fun z => z.1 = true → (∀ j (hz : j < z.2.val) (hl : j < m.code.val.length),
-      BeamcCore.Lift.ssa.program.labels_not_try (alloc.vec.Vec.deref landing) (m.code.val[j]'hl) = ok true) ∧
+      BeamcCore.Lift.ssa.program.labels_not_try (alloc.vec.Vec.deref landing) (m.code.val[j]'hl) = ok true ∧
+      BeamcCore.Lift.ssa.program.try_label_case (alloc.vec.Vec.deref landing) (m.code.val[j]'hl) = ok true) ∧
       ∀ jU : Usize, jU.val < z.2.val →
         BeamcCore.Lift.ssa.program.try_case_at_landing (alloc.vec.Vec.deref m.code) jU = ok true)
     (fun y => y = true → (∀ ins ∈ m.code.val,
       BeamcCore.Lift.ssa.program.labels_not_try (alloc.vec.Vec.deref landing) ins = ok true) ∧
+      (∀ ins ∈ m.code.val,
+      BeamcCore.Lift.ssa.program.try_label_case (alloc.vec.Vec.deref landing) ins = ok true) ∧
       ∀ jU : Usize, jU.val < m.code.val.length →
         BeamcCore.Lift.ssa.program.try_case_at_landing (alloc.vec.Vec.deref m.code) jU = ok true) ?_
     (true, 0#usize) true (fun _ => ⟨fun j hz => absurd hz (by simp), fun jU hz => absurd hz (by simp)⟩) h rfl
@@ -1121,6 +1125,7 @@ private theorem module_labels_not_try_true {m : beamc_core.beam.BeamModule}
       obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
       obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
       obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
       cases Result.ok_injective hy
     · rename_i hge
       rw [vec_lt] at hge
@@ -1128,9 +1133,11 @@ private theorem module_labels_not_try_true {m : beamc_core.beam.BeamModule}
       simp only [done.injEq] at hy'
       subst hy'
       obtain ⟨labs, cases⟩ := hinv hyt
-      refine ⟨fun ins hins => ?_, fun jU hj => cases jU (by omega)⟩
-      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hins
-      exact labs j (by omega) hj
+      refine ⟨fun ins hins => ?_, fun ins hins => ?_, fun jU hj => cases jU (by omega)⟩
+      · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hins
+        exact (labs j (by omega) hj).1
+      · obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hins
+        exact (labs j (by omega) hj).2
   · intro x' hx
     split at hx
     · rename_i hlt
@@ -1138,6 +1145,7 @@ private theorem module_labels_not_try_true {m : beamc_core.beam.BeamModule}
       obtain ⟨bi, hbi, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨b1, hb1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨b2, hb2, hx⟩ := (bind_eq_ok _ _ _).mp hx
       obtain ⟨k1, hk1, hx⟩ := (bind_eq_ok _ _ _).mp hx
       have hk1v := add1_ok _ _ hk1
       have hx' := Result.ok_injective hx
@@ -1146,28 +1154,418 @@ private theorem module_labels_not_try_true {m : beamc_core.beam.BeamModule}
       refine ⟨fun hok => ?_, by dsimp only; omega⟩
       dsimp only at hok
       simp only [Bool.and_eq_true] at hok
-      obtain ⟨labs, cases⟩ := hinv hok.1.1
+      obtain ⟨labs, cases⟩ := hinv hok.1.1.1
       obtain ⟨_, hbiv⟩ := vec_index_ok hbi
       refine ⟨fun j hz hl => ?_, fun jU hz => ?_⟩
       · rcases Nat.lt_succ_iff_lt_or_eq.mp (hk1v ▸ hz) with hz | rfl
         · exact labs j hz hl
         · rw [← hbiv]
-          rw [hok.1.2] at hb
-          exact hb
+          rw [hok.1.1.2] at hb
+          rw [hok.1.2] at hb1
+          exact ⟨hb, hb1⟩
       · rcases Nat.lt_succ_iff_lt_or_eq.mp (hk1v ▸ hz) with hz | e
         · exact cases jU hz
         · have : jU = k := UScalar.eq_of_val_eq e
           subst this
-          rw [hok.2] at hb1
-          exact hb1
+          rw [hok.2] at hb2
+          exact hb2
     · cases Result.ok_injective hx
+
+/-! ### `TRY-LABEL-CASE` -/
+
+/-- **`TRY-LABEL-CASE`**: every label a `try` names opens a try landing. -/
+def TryLabelCase (beam : BeamcCore.Lift.beam.BeamProgram) : Prop :=
+  ∀ m ∈ beam.modules.val, ∀ ins ∈ m.code.val, ins.opcode = beamc_core.beam.opcodes.OP_TRY →
+    ∀ L : U32, .Label L ∈ ins.args.val → TryLanding m L.val
+
+/-- `label_number` naming a label: a `label` instruction with that one unsigned operand. -/
+private theorem label_number_some {lab : beamc_core.beam.BeamInstr} {w : U64}
+    (h : BeamcCore.Lift.ssa.program.label_number lab = ok (some w)) :
+    lab.opcode = beamc_core.beam.opcodes.OP_LABEL ∧ lab.args.val = [.Unsigned w] := by
+  unfold BeamcCore.Lift.ssa.program.label_number at h
+  split at h
+  · rename_i op
+    try dsimp only at h
+    split at h
+    · rename_i len1
+      obtain ⟨ba, hba, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨hlt, hbav⟩ := vec_index_ok hba
+      have l1 : lab.args.val.length = 1 := by
+        have := congrArg UScalar.val len1
+        simpa [alloc.vec.Vec.len] using this
+      cases ba
+      case Unsigned l =>
+        simp only [ok.injEq, Option.some.injEq] at h
+        subst h
+        refine ⟨op, ?_⟩
+        have h0 : lab.args.val[0]? = some (.Unsigned l) := by
+          have := List.getElem?_eq_getElem hlt
+          rw [← hbav] at this
+          exact this
+        cases hl : lab.args.val with
+        | nil => simp [hl] at l1
+        | cons x xs =>
+          cases xs with
+          | nil =>
+            rw [hl] at h0
+            simp at h0
+            rw [h0]
+          | cons y ys => simp [hl] at l1
+      all_goals simp at h
+    · cases Result.ok_injective h
+  · cases Result.ok_injective h
+
+/-- The skip loop of `opens_try_landing` passes over source markers only. -/
+private theorem skip_sound {code : Slice beamc_core.beam.BeamInstr} (z r : Usize)
+    (h : BeamcCore.Lift.ssa.program.opens_try_landing_loop code z = ok r) :
+    z.val ≤ r.val ∧ ∀ i (hi : i < code.val.length), z.val ≤ i → i < r.val →
+      SourceMarker (code.val[i]'hi).opcode := by
+  unfold BeamcCore.Lift.ssa.program.opens_try_landing_loop at h
+  refine loop_ind _ (fun j : Usize => code.val.length - j.val)
+    (fun j => z.val ≤ j.val ∧ ∀ i (hi : i < code.val.length), z.val ≤ i → i < j.val →
+      SourceMarker (code.val[i]'hi).opcode)
+    (fun r => z.val ≤ r.val ∧ ∀ i (hi : i < code.val.length), z.val ≤ i → i < r.val →
+      SourceMarker (code.val[i]'hi).opcode) ?_ z r ⟨le_refl _, fun i _ l1 l2 => absurd l2 (by omega)⟩ h
+  rintro j ⟨zj, marks⟩
+  simp only [BeamcCore.Lift.ssa.program.opens_try_landing_loop.body]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        cases Result.ok_injective hy
+      · have hy' := Result.ok_injective hy
+        simp only [done.injEq] at hy'
+        subst hy'
+        exact ⟨zj, marks⟩
+    · have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      exact ⟨zj, marks⟩
+  · intro x' hx
+    split at hx
+    · obtain ⟨bi, hbi, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨hjl, hbiv⟩ := BeamcProofs.Lift.AtomTable.slice_index_ok hbi
+      obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      rw [source_marker_eq] at hb
+      split at hx
+      · rename_i bt
+        obtain ⟨j1, hj1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hj1v := add1_ok _ _ hj1
+        have hx' := Result.ok_injective hx
+        simp only [cont.injEq] at hx'
+        subst hx'
+        have mk : SourceMarker bi.opcode := by
+          cases Result.ok_injective hb
+          simpa using bt
+        refine ⟨⟨by omega, fun i hi l1 l2 => ?_⟩, by omega⟩
+        rcases Nat.lt_or_ge i j.val with lt | ge
+        · exact marks i hi l1 lt
+        · have e : i = j.val := by omega
+          subst e
+          rw [← hbiv]
+          exact mk
+      · cases Result.ok_injective hx
+    · cases Result.ok_injective hx
+
+/-- `opens_try_landing` answering `true`: past source markers after the label, `try_case`. -/
+private theorem opens_sound {code : Slice beamc_core.beam.BeamInstr} {kU : Usize}
+    (h : BeamcCore.Lift.ssa.program.opens_try_landing code kU = ok true) :
+    ∃ (j : Nat) (tc : beamc_core.beam.BeamInstr), kU.val < j ∧
+      (∀ i (hi : i < code.val.length), kU.val < i → i < j → SourceMarker (code.val[i]'hi).opcode) ∧
+      code.val[j]? = some tc ∧ tc.opcode = beamc_core.beam.opcodes.OP_TRY_CASE := by
+  unfold BeamcCore.Lift.ssa.program.opens_try_landing at h
+  obtain ⟨k1, hk1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hk1v := add1_ok _ _ hk1
+  obtain ⟨j1, hj1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨le, marks⟩ := skip_sound k1 j1 hj1
+  try dsimp only at h
+  split at h
+  · obtain ⟨bi, hbi, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨hjl, hbiv⟩ := BeamcProofs.Lift.AtomTable.slice_index_ok hbi
+    have e := Result.ok_injective h
+    simp only [decide_eq_true_eq] at e
+    refine ⟨j1.val, bi, by omega, fun i hi l1 l2 => marks i hi (by omega) l2, ?_, e⟩
+    rw [hbiv]
+    exact List.getElem?_eq_getElem hjl
+  · cases Result.ok_injective h
+
+private theorem resize_false {n : Usize} {v : alloc.vec.Vec Bool}
+    (ran : alloc.vec.Vec.resize core.clone.CloneBool (alloc.vec.Vec.new Bool) n false = ok v) :
+    ∀ (i : Nat) (hi : i < v.val.length), v.val[i]'hi = false := by
+  have spec := alloc.vec.Vec.resize_spec core.clone.CloneBool (alloc.vec.Vec.new Bool) n false rfl
+  rw [ran] at spec
+  have content : v.val = List.replicate n.val false := by
+    simpa [List.resize] using (WP.spec_ok v).mp spec
+  intro i hi
+  have hi' : i < n.val := by simpa [content] using hi
+  have e : v.val[i]? = some false := by simp [content, hi']
+  rw [List.getElem?_eq_getElem hi] at e
+  exact Option.some.inj e
+
+/-- Every label `try_landings` marks has a `label` instruction opening a try landing. -/
+private theorem try_landings_sound {m : beamc_core.beam.BeamModule} {landing : alloc.vec.Vec Bool}
+    (h : BeamcCore.Lift.ssa.program.try_landings m = ok landing) :
+    ∀ (l : Nat) (hl : l < landing.val.length), landing.val[l]'hl = true →
+      ∃ (k : Nat) (hk : k < m.code.val.length) (kU : Usize) (w : U64), kU.val = k ∧
+        BeamcCore.Lift.ssa.program.label_number (m.code.val[k]'hk) = ok (some w) ∧ w.val = l ∧
+        BeamcCore.Lift.ssa.program.opens_try_landing (alloc.vec.Vec.deref m.code) kU = ok true := by
+  unfold BeamcCore.Lift.ssa.program.try_landings at h
+  obtain ⟨⟨v, top⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  have hv : v = m.code := by
+    unfold BeamcCore.Lift.ssa.program.try_landings_loop0 at h0
+    have := loop_ind _ (fun (z : U64 × Usize) => m.code.val.length - z.2.val) (fun _ => True)
+      (fun (y : alloc.vec.Vec beamc_core.beam.BeamInstr × U64) => y.1 = m.code) ?_ (0#u64, 0#usize) (v, top)
+      trivial h0
+    · exact this
+    rintro ⟨t, i⟩ _
+    simp only [BeamcCore.Lift.ssa.program.try_landings_loop0.body]
+    constructor
+    · intro y hy
+      split at hy
+      · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+        cases Result.ok_injective hy
+      · have hy' := Result.ok_injective hy
+        simp only [done.injEq] at hy'
+        subst hy'; rfl
+    · intro x' hx
+      split at hx
+      · rename_i hlt
+        rw [vec_lt] at hlt
+        obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨_, -, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        obtain ⟨i2, hi2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have iv := add1_ok _ _ hi2
+        have hx' := Result.ok_injective hx
+        simp only [cont.injEq] at hx'
+        subst hx'
+        exact ⟨trivial, by dsimp only; omega⟩
+      · cases Result.ok_injective hx
+  subst hv
+  obtain ⟨start, hstart, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨landing0, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have zero : ∀ (i : Nat) (hi : i < landing0.val.length), landing0.val[i]'hi = false := by
+    split at h1
+    · obtain ⟨n, -, h1⟩ := (bind_eq_ok _ _ _).mp h1
+      exact resize_false h1
+    · cases Result.ok_injective h1
+      intro i hi
+      simp [alloc.vec.Vec.new] at hi
+  unfold BeamcCore.Lift.ssa.program.try_landings_loop1 at h
+  refine loop_ind _ (fun (z : alloc.vec.Vec Bool × Usize) => m.code.val.length - z.2.val)
+    (fun z => ∀ (l : Nat) (hl : l < z.1.val.length), z.1.val[l]'hl = true →
+      ∃ (k : Nat) (hk : k < m.code.val.length) (kU : Usize) (w : U64), kU.val = k ∧
+        BeamcCore.Lift.ssa.program.label_number (m.code.val[k]'hk) = ok (some w) ∧ w.val = l ∧
+        BeamcCore.Lift.ssa.program.opens_try_landing (alloc.vec.Vec.deref m.code) kU = ok true)
+    (fun (y : alloc.vec.Vec Bool) => ∀ (l : Nat) (hl : l < y.val.length), y.val[l]'hl = true →
+      ∃ (k : Nat) (hk : k < m.code.val.length) (kU : Usize) (w : U64), kU.val = k ∧
+        BeamcCore.Lift.ssa.program.label_number (m.code.val[k]'hk) = ok (some w) ∧ w.val = l ∧
+        BeamcCore.Lift.ssa.program.opens_try_landing (alloc.vec.Vec.deref m.code) kU = ok true) ?_
+    (landing0, 0#usize) landing (fun l hl e => by
+      try dsimp only at hl e
+      rw [zero l hl] at e; cases e) h
+  rintro ⟨cur, k⟩ hinv
+  dsimp only at hinv
+  simp only [BeamcCore.Lift.ssa.program.try_landings_loop1.body]
+  constructor
+  · intro y hy
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      exact hinv
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      rw [vec_lt] at hlt
+      obtain ⟨bi, hbi, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, hbiv⟩ := vec_index_ok hbi
+      obtain ⟨o, ho, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨cur1, hcur1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨k1, hk1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hk1v := add1_ok _ _ hk1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      refine ⟨?_, by dsimp only; omega⟩
+      dsimp only
+      cases o with
+      | none =>
+        cases Result.ok_injective hcur1
+        exact hinv
+      | some l0 =>
+        obtain ⟨i2, hi2, hcur1⟩ := (bind_eq_ok _ _ _).mp hcur1
+        simp only [lift] at hi2
+        cases Result.ok_injective hi2
+        split at hcur1
+        · rename_i lt0
+          have lt0v : l0.val < cur.val.length := by
+            have : l0.val < (UScalar.cast .U64 (alloc.vec.Vec.len cur)).val := lt0
+            rwa [cast_len_val] at this
+          obtain ⟨b, hb, hcur1⟩ := (bind_eq_ok _ _ _).mp hcur1
+          cases b
+          · simp only [Bool.false_eq_true, ↓reduceIte] at hcur1
+            cases Result.ok_injective hcur1
+            exact hinv
+          · simp only [↓reduceIte] at hcur1
+            obtain ⟨i3, hi3, hcur1⟩ := (bind_eq_ok _ _ _).mp hcur1
+            simp only [lift] at hi3
+            cases Result.ok_injective hi3
+            obtain ⟨⟨_, back⟩, hmut, hcur1⟩ := (bind_eq_ok _ _ _).mp hcur1
+            try dsimp only at hcur1
+            cases Result.ok_injective hcur1
+            obtain ⟨_, hset⟩ := BeamcProofs.Lift.AtomTable.vec_index_mut_ok hmut
+            have castv : (UScalar.cast .Usize l0).val = l0.val := by
+              rw [UScalar.cast_val_eq]; apply Nat.mod_eq_of_lt
+              have := cur.property; scalar_tac
+            have hs := hset true
+            simp only at hs
+            rw [castv] at hs
+            have lenEq : (back true).val.length = cur.val.length := by rw [hs]; simp
+            intro n hn hnt
+            by_cases e : n = l0.val
+            · subst e
+              refine ⟨k.val, hlt, k, l0, rfl, ?_, rfl, hb⟩
+              rw [← hbiv]
+              exact ho
+            · have hn' : n < cur.val.length := by omega
+              apply hinv n hn'
+              have same : (back true).val[n]'hn = cur.val[n]'hn' := by
+                simp only [hs, List.getElem_set]
+                simp [show l0.val ≠ n from fun h => e h.symm]
+              rwa [same] at hnt
+        · cases Result.ok_injective hcur1
+          exact hinv
+    · cases Result.ok_injective hx
+
+/-- `try_label_case` answering `true` on a `try`: every label it names is marked. -/
+private theorem try_label_case_true {landing : Slice Bool} {ins : beamc_core.beam.BeamInstr}
+    (h : BeamcCore.Lift.ssa.program.try_label_case landing ins = ok true)
+    (op : ins.opcode = beamc_core.beam.opcodes.OP_TRY) :
+    ∀ L : U32, .Label L ∈ ins.args.val → ∃ hl : L.val < landing.val.length, landing.val[L.val]'hl = true := by
+  unfold BeamcCore.Lift.ssa.program.try_label_case at h
+  rw [if_pos op] at h
+  unfold BeamcCore.Lift.ssa.program.try_label_case_loop at h
+  have key := loop_ind _ (fun (z : Bool × Usize) => ins.args.val.length - z.2.val)
+    (fun z => z.1 = true → ∀ j (hz : j < z.2.val) (hl : j < ins.args.val.length) (L : U32),
+      ins.args.val[j]'hl = .Label L → ∃ hL : L.val < landing.val.length, landing.val[L.val]'hL = true)
+    (fun y => y = true → ∀ j (hl : j < ins.args.val.length) (L : U32),
+      ins.args.val[j]'hl = .Label L → ∃ hL : L.val < landing.val.length, landing.val[L.val]'hL = true) ?_
+    (true, 0#usize) true (fun _ j hz => absurd hz (by simp)) h rfl
+  · intro L mem
+    obtain ⟨j, hj, e⟩ := List.getElem_of_mem mem
+    exact key j hj L e
+  rintro ⟨okc, k⟩ hinv
+  dsimp only at hinv
+  dsimp only
+  simp only [BeamcCore.Lift.ssa.program.try_label_case_loop.body]
+  constructor
+  · intro y hy hyt
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · rename_i hge
+      rw [vec_lt] at hge
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      intro j hl L e
+      exact hinv hyt j (by omega) hl L e
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      rw [vec_lt] at hlt
+      obtain ⟨ba, hba, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨_, hbav⟩ := vec_index_ok hba
+      obtain ⟨ok2, hok2, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨k1, hk1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hk1v := add1_ok _ _ hk1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      have step : ok2 = true → okc = true ∧ ∀ L : U32, ba = .Label L →
+          ∃ hL : L.val < landing.val.length, landing.val[L.val]'hL = true := by
+        intro h2
+        cases ba
+        case Label l =>
+          dsimp only at hok2
+          obtain ⟨i1, hi1, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+          simp only [lift] at hi1
+          cases Result.ok_injective hi1
+          obtain ⟨b, hb, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+          have e := Result.ok_injective hok2
+          rw [← e] at h2
+          simp only [Bool.and_eq_true] at h2
+          refine ⟨h2.1, fun L eL => ?_⟩
+          cases eL
+          have castv : (UScalar.cast .Usize l).val = l.val := by
+            rw [UScalar.cast_val_eq]; apply Nat.mod_eq_of_lt; scalar_tac
+          try dsimp only at hb
+          split at hb
+          · rename_i lt
+            rw [slice_lt, castv] at lt
+            obtain ⟨i3, hi3, hb⟩ := (bind_eq_ok _ _ _).mp hb
+            simp only [lift] at hi3
+            cases Result.ok_injective hi3
+            obtain ⟨_, hbv⟩ := BeamcProofs.Lift.AtomTable.slice_index_ok hb
+            simp only [castv] at hbv
+            refine ⟨lt, ?_⟩
+            rw [← hbv]
+            exact h2.2
+          · cases Result.ok_injective hb
+            simp at h2
+        all_goals
+          dsimp only at hok2
+          have e := Result.ok_injective hok2
+          subst e
+          exact ⟨h2, fun L e => by cases e⟩
+      refine ⟨fun hok j hz hl L e => ?_, by dsimp only; omega⟩
+      dsimp only at hok hz
+      obtain ⟨h0, lab⟩ := step hok
+      rcases Nat.lt_succ_iff_lt_or_eq.mp (hk1v ▸ hz) with hz | rfl
+      · exact hinv h0 j hz hl L e
+      · rw [← hbav] at e
+        exact lab L e
+    · cases Result.ok_injective hx
+
+/-- **`TRY-LABEL-CASE` from the certified build** (`check_narrow`, `module_labels_not_try`). -/
+theorem tryLabelCase_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
+    (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    TryLabelCase prog := by
+  intro m hm ins hins op L mem
+  obtain ⟨landing, hland, -, tryCases, -⟩ := module_labels_not_try_true (modules_labels_of_narrow h m hm).2
+  obtain ⟨hl, marked⟩ := try_label_case_true (tryCases ins hins) op L mem
+  have hl' : L.val < landing.val.length := by simpa [BeamcProofs.Ssa.deref_val] using hl
+  have marked' : landing.val[L.val]'hl' = true := by simpa [BeamcProofs.Ssa.deref_val] using marked
+  obtain ⟨k, hk, kU, w, hkU, lab, wL, opens⟩ := try_landings_sound hland L.val hl' marked'
+  obtain ⟨labOp, labArgs⟩ := label_number_some lab
+  obtain ⟨j, tc, kj, marks, atJ, tcOp⟩ := opens_sound opens
+  refine ⟨k, j, _, tc, w, List.getElem?_eq_getElem hk, labOp, labArgs, wL, by omega, ?_, ?_, tcOp⟩
+  · intro i hi l1 l2
+    have := marks i (by simpa [BeamcProofs.Ssa.deref_val] using hi) (by omega) l2
+    simpa [BeamcProofs.Ssa.deref_val] using this
+  · simpa [BeamcProofs.Ssa.deref_val] using atJ
 
 /-- **`LABEL-NOT-TRY` from the certified build** (`check_narrow`, `module_labels_not_try`). -/
 theorem labelNotTry_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     LabelNotTry prog := by
   intro m hm ins hins notTry notJump L hL landingOf
-  obtain ⟨landing, hland, allIns, -⟩ := module_labels_not_try_true (modules_labels_of_narrow h m hm).2
+  obtain ⟨landing, hland, allIns, -, -⟩ := module_labels_not_try_true (modules_labels_of_narrow h m hm).2
   have pass := labels_not_try_true (allIns ins hins) notTry notJump L hL
   obtain ⟨hl, unmarked⟩ := label_not_landing_label pass
   obtain ⟨k, j, lab, tc, w, atK, labOp, labArgs, wL, kj, lines, atJ, tcOp⟩ := landingOf
@@ -1191,7 +1589,7 @@ theorem tryCaseAtLanding_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {cor
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     TryCaseAtLanding prog := by
   intro m hm j tc atJ op
-  obtain ⟨landing, -, -, atLanding⟩ := module_labels_not_try_true (modules_labels_of_narrow h m hm).2
+  obtain ⟨landing, -, -, -, atLanding⟩ := module_labels_not_try_true (modules_labels_of_narrow h m hm).2
   have hj : j < m.code.val.length := (List.getElem?_eq_some_iff.mp atJ).1
   obtain ⟨jU, hjU⟩ : ∃ jU : Usize, jU.val = j := ⟨⟨BitVec.ofNat _ j⟩, by
     simp only [UScalar.val]; rw [BitVec.toNat_ofNat]; apply Nat.mod_eq_of_lt
