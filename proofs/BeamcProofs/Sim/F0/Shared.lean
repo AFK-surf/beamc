@@ -89,8 +89,8 @@ theorem not_root {lim : Nat} (env : MoveEnv arch abi prog s lim) (roots : RootsI
   have room := env.room
   have lo := env.lo
   intro mem
-  simp only [machRoots, top, List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map]
-    at mem
+  simp only [machRoots, top, List.zipIdx_nil, List.flatMap_nil, List.append_nil, List.mem_append,
+    List.mem_map] at mem
   have ctxOut : ∀ f, CtxReal abi f → ¬ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f) = a) := by
     intro f hf e
     obtain ⟨_, _, outside⟩ := env.ctxw f hf
