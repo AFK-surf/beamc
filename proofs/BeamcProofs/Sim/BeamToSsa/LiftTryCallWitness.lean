@@ -37,7 +37,7 @@ structure ProductionUnwind : Prop where
   landing : ∀ stage : Stage,
     stage.code.fetch ⟨31, stage.landingPc⟩ = some (.landing .tryHandler [7, 8, 9])
   unwinds : ∀ (stage : Stage) (value : FullVal) (extra : Nat),
-    LiftMixed.StatesAgree stage.core stage.code (beamCaught value extra) (ssaCaught stage value extra) ∧
+    LiftMixed.PendingCaught (beamCaught value extra).frame (ssaCaught stage value extra).frame ∧
     (beamCaught value extra).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value
   returns : ∀ (stage : Stage) (value : FullVal) (extra : Nat),

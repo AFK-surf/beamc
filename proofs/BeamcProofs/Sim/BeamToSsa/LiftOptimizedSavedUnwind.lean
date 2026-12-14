@@ -24,7 +24,7 @@ theorem paired_unwind_prefix {left right : Frame} {leftProcess rightProcess : Pr
     let t : State World := ⟨LiftSsaExt.handlerLanding rightCaller.frame ssa [] exc, rightRest, rightProcess⟩
     unwind leftProcess exc left (leftSkip ++ leftCaller :: leftRest) = .next [] s ∧
     unwind rightProcess exc right (rightSkip ++ rightCaller :: rightRest) = .next [] t ∧
-    PendingLanding s.frame t.frame ∧ List.Forall₂ Agree s.stack t.stack := by
+    PendingCaught s.frame t.frame ∧ List.Forall₂ Agree s.stack t.stack := by
   have cleared : (∀ caller ∈ leftSkip, caller.frame.handlers = []) ∧
       (∀ caller ∈ rightSkip, caller.frame.handlers = []) := by
     clear skippedPlain
@@ -49,7 +49,7 @@ structure UnwindLanding (Agree : Continuation → Continuation → Prop) (left r
   silent : trace = []
   sourceProcess : arrived.process = leftProcess
   targetProcess : targetArrival.process = rightProcess
-  pending : PendingLanding arrived.frame targetArrival.frame
+  pending : PendingCaught arrived.frame targetArrival.frame
   skipped : List.Forall₂ (fun s t : Continuation => s.frame.handlers = [] ∧ t.frame.handlers = [])
     (left.take index) (right.take index)
   suffix : List.Forall₂ Agree arrived.stack targetArrival.stack
