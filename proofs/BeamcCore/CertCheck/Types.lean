@@ -441,7 +441,7 @@ structure certcheck_mach.path_check.P where
   env : alloc.vec.Vec Std.U32
   readable : alloc.vec.Vec Bool
   lits : certcheck_word.Lits
-  lit_at : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)
+  lit_at : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32)
   bars : alloc.vec.Vec certcheck_mach.path_check.Bar
   next_bar : Std.Usize
   next_pair : Std.Usize

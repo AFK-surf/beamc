@@ -59,6 +59,10 @@ pub const W_HDR_ARITY: u16 = 26;
 /// tests and the boxed header subtags of the type. (Replaces the earlier `W_TAG_BITS` (9) and
 /// `W_HDR_SUBTAG` (25), which are retired: a decision naming them is refused.)
 pub const W_TYPE_SET: u16 = 27;
+/// A term comparison `Cmp(c)(a, b)` decided on `beamrt_bif_cmp`'s result: the literal is the
+/// sign test of `TermCmp(exact, wa, wb, e)` against 0 (`<`: `Lt`; `>=`: not `Lt`; `==` / `=:=`:
+/// `Eq`; `/=` / `=/=`: not `Eq`), `exact` set for `=:=` / `=/=` (R-RT-BifCmp).
+pub const W_TERM_CMP: u16 = 28;
 
 /// Bound on the nodes one expansion visits.
 const MAX_EXPAND: usize = 4096;

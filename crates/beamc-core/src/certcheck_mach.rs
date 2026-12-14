@@ -38,7 +38,9 @@
     clippy::collapsible_else_if,
     clippy::collapsible_if,
     clippy::new_without_default,
-    clippy::ptr_arg
+    clippy::ptr_arg,
+    clippy::manual_map,
+    clippy::needless_bool
 )]
 
 use crate::mach::AluOp;
@@ -76,6 +78,62 @@ pub fn in_flags() -> Node {
 
 pub fn in_mem(addr: u32, w: u8) -> Node {
     Node::Opaque(OPQ_IN_MEM + w as u32, addr, NONE)
+}
+
+/// **Term comparison** (`beamrt_bif_cmp`, R-RT-BifCmp: the sign of its result is the term order
+/// of its two operands, `exact` the `=:=` order; it neither collects garbage nor writes the heap).
+/// A segment writes the result as `Opaque(OPQ_TERM_CMP_SEG + exact, a, b)` (`exact` 0 or 1;
+/// `a`, `b` machine trees), only as the direct value of a register write of a `Float` step. The
+/// walk resolves it to `Opaque(OPQ_TERM_CMP + 2 * (e * TERM_CMP_WRITES + n) + exact, a', b')`:
+/// `TermCmp(exact, a, b, e, n)`, the comparison in the current memory, i.e. the entry memory of
+/// epoch `e` with the first `n` writes of the epoch's write list applied
+/// (`applyWrites (memAt e) (st.mem.take n)`; the list is in program order and only appended to).
+/// No epoch boundary: nothing is collected or written, so every other read keeps its epoch.
+/// `e >= TERM_CMP_EPOCHS` or `n >= TERM_CMP_WRITES` fails closed.
+pub const OPQ_TERM_CMP_SEG: u32 = 0x7C00_0000;
+pub const OPQ_TERM_CMP: u32 = 0x7D00_0000;
+pub const TERM_CMP_EPOCHS: u32 = 0x200;
+pub const TERM_CMP_WRITES: u32 = 0x1_0000;
+// The term-comparison codes are apart from every other `Opaque` code: the read leaves, the
+// checker's own, and the producer's float / rotate codes (`0x0E00_0000 ..= 0x0E00_FFFF`).
+const _: () = assert!(OPQ_TERM_CMP_SEG + 2 <= OPQ_TERM_CMP);
+const _: () = assert!(OPQ_TERM_CMP_SEG > OPQ_IN_REG + IN_REG_LIMIT);
+const _: () = assert!(OPQ_TERM_CMP_SEG > OPQ_IN_MEM + 256 && OPQ_TERM_CMP_SEG > OPQ_LOAD_NARROW + 256);
+const _: () = assert!(OPQ_TERM_CMP_SEG > OPQ_FLAGS_COND && OPQ_TERM_CMP_SEG > OPQ_IN_FLAGS && OPQ_TERM_CMP_SEG > 0x0E01_0000);
+const _: () = assert!((OPQ_TERM_CMP as u64) + 2 * (TERM_CMP_EPOCHS as u64) * (TERM_CMP_WRITES as u64) <= u32::MAX as u64);
+
+pub fn term_cmp_seg(exact: u32, a: u32, b: u32) -> Node {
+    Node::Opaque(OPQ_TERM_CMP_SEG + (exact & 1), a, b)
+}
+
+/// `exact` of a segment's term comparison `n`, if it is one.
+pub fn term_cmp_seg_of(n: Node) -> Option<u32> {
+    match n {
+        Node::Opaque(k, _, _) => {
+            if k == OPQ_TERM_CMP_SEG || k == OPQ_TERM_CMP_SEG + 1 {
+                Some(k - OPQ_TERM_CMP_SEG)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `(exact, a, b, epoch, writes)` of a resolved term comparison `n`, if it is one.
+pub fn term_cmp_of(n: Node) -> Option<(u32, u32, u32, u32, u32)> {
+    match n {
+        Node::Opaque(k, a, b) => {
+            if k >= OPQ_TERM_CMP && k - OPQ_TERM_CMP < 2 * TERM_CMP_EPOCHS * TERM_CMP_WRITES {
+                let x = k - OPQ_TERM_CMP;
+                let y = x / 2;
+                Some((x % 2, a, b, y / TERM_CMP_WRITES, y % TERM_CMP_WRITES))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// A read leaf, decoded (`in_reg` / `in_flags` / `in_mem`).
@@ -583,7 +641,20 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
         Node::Mul(a, b) => ar.alu(AluOp::Mul, m(memo, a), m(memo, b)),
         Node::Shift(s, a, k) => ar.intern(Node::Shift(s, m(memo, a), k)),
         Node::Load(a, e) => ar.intern(Node::Load(m(memo, a), e)),
-        Node::Opaque(o, a, b) => ar.intern(Node::Opaque(o, m(memo, a), m(memo, b))),
+        Node::Opaque(o, a, b) => {
+            if term_cmp_seg_of(n).is_some() {
+                // The current memory: this epoch's entry memory and its writes so far.
+                let n = st.mem.len() as u32;
+                if st.epoch >= TERM_CMP_EPOCHS || n >= TERM_CMP_WRITES {
+                    NONE
+                } else {
+                    let k = OPQ_TERM_CMP + 2 * (st.epoch * TERM_CMP_WRITES + n) + (o - OPQ_TERM_CMP_SEG);
+                    ar.intern(Node::Opaque(k, m(memo, a), m(memo, b)))
+                }
+            } else {
+                ar.intern(Node::Opaque(o, m(memo, a), m(memo, b)))
+            }
+        }
         _ => x,
     }
 }
@@ -1071,6 +1142,160 @@ mod tests {
     fn r2(ar: &mut Arena) -> u32 {
         ar.intern(in_reg(2))
     }
+    /// A term comparison reads the current memory: the result is `TermCmp(exact, a, b, e, n)`
+    /// with `n` the writes of the epoch so far; no epoch boundary, so reads before and after it
+    /// keep their epoch, and the branch takes the sign test of exactly that node.
+    #[test]
+    fn term_cmp_reads_the_current_memory() {
+        use crate::opt_verify::seg::check_segment;
+        use crate::ssa_sym::sym::cond_code;
+        let mut ar = Arena::new();
+        let r1 = ar.intern(in_reg(1));
+        let r2n = ar.intern(in_reg(2));
+        let sp = ar.intern(Node::SpEntry);
+        let k = ar.imm((-8i64) as u64);
+        let slot = ar.add(sp, k, false);
+        let tc = ar.intern(term_cmp_seg(0, r1, r2n));
+        let r0 = ar.intern(in_reg(0));
+        let z = ar.imm(0);
+        let cmp = ar.intern(Node::Sub(r0, z));
+        let fl = ar.intern(in_flags());
+        let lt = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Lt), fl, fl));
+        let rd = ar.intern(in_mem(slot, 8));
+        let s = Segment {
+            steps: alloc::vec![
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: slot, width: 8 }, val: r1 }], 1),
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(0), val: tc }, Write { loc: Loc::Reg(3), val: NONE }], 2),
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }, Write { loc: Loc::Reg(5), val: rd }], 3),
+                step(StepKind::Branch { cond: lt, then_step: 4, else_step: 5 }, alloc::vec![], NONE),
+                step(StepKind::End, alloc::vec![], NONE),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(4, SegEnd::Unreachable), (5, SegEnd::Unreachable)],
+        };
+        assert!(check_segment(&ar, &s));
+        let a = ar.val(10);
+        let b = ar.val(11);
+        let mut st = MState::new();
+        reg_set(&mut st, 1, a);
+        reg_set(&mut st, 2, b);
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let ev = next_event(&mut ar, &s, &mut st, &[0], &mut cur);
+        assert_eq!(st.epoch, 0);
+        // One write (the slot) before the comparison: `n = 1`.
+        let t = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2, a, b));
+        assert_eq!(term_cmp_of(ar.get(t)), Some((0, a, b, 0, 1)));
+        assert_eq!(reg_get(&mut ar, &mut st, 0), t);
+        // The slot written before the comparison keeps its value.
+        assert_eq!(reg_get(&mut ar, &mut st, 5), a);
+        // A slot never written: the epoch's entry memory, the same node as before the call.
+        let k16 = ar.imm((-16i64) as u64);
+        let other = ar.add(sp, k16, false);
+        let ld = ar.intern(Node::Load(other, 0));
+        assert_eq!(mem_read(&mut ar, &st, other, 8), ld);
+        // A later write to the slot: the read takes the new value (the list is appended to).
+        let slot2 = ar.add(sp, k, false);
+        let ws = alloc::vec![Write { loc: Loc::Mem { addr: slot2, width: 8 }, val: r2n }];
+        assert!(apply_writes(&mut ar, &mut st, &ws));
+        assert_eq!(mem_read(&mut ar, &st, slot2, 8), b);
+        let want = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Lt), t, z));
+        assert_eq!(ev, Ev::Branch { step: 3, cond: want, taken: true });
+        // The segment form anywhere but a register write's value is not a machine tree.
+        let one = ar.imm(1);
+        let nested = ar.intern(Node::Add(tc, one));
+        let bad = Segment {
+            steps: alloc::vec![
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(0), val: nested }], 1),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Unreachable)],
+        };
+        assert!(!check_segment(&ar, &bad));
+        let in_flags_w = Segment {
+            steps: alloc::vec![
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: tc }], 1),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Unreachable)],
+        };
+        assert!(!check_segment(&ar, &in_flags_w));
+        // The resolved form is the checker's own: never a machine tree.
+        let resolved = Segment {
+            steps: alloc::vec![
+                step(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(0), val: t }], 1),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Unreachable)],
+        };
+        assert!(!check_segment(&ar, &resolved));
+    }
+
+    #[test]
+    fn term_eq_fast_paths() {
+        use crate::ssa_sym::ssa::OP_CMP;
+        use crate::ssa_sym::sym::cond_code;
+        let mut ar = Arena::new();
+        let v = ar.val(2);
+        let l = ar.intern(Node::Literal(7));
+        let eq = cond_code(crate::mach::Cond::Eq);
+        // Equal words: `=:=` and `==` hold; a literal that they differ decides nothing.
+        let same = ar.intern(Node::SetCC(eq, v, l));
+        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, same, true, true));
+        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 2, v, l, same, true, true));
+        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 1, v, l, same, true, false));
+        assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, same, false, false));
+        // Different primary tags: `=:=` false, but not `==` (a small and a float can be `==`).
+        let three = ar.imm(3);
+        let zero = ar.imm(0);
+        let x = ar.alu(AluOp::Xor, l, v);
+        let t = ar.alu(AluOp::And, three, x);
+        let ne = cond_code(crate::mach::Cond::Ne);
+        let tags_ne = ar.intern(Node::SetCC(ne, t, zero));
+        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, tags_ne, true, false));
+        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 1, v, l, tags_ne, true, true));
+        assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP + 2, v, l, tags_ne, true, false));
+        // An immediate is not a literal-pool term (for `=:=`); against another value, no.
+        let ta = ar.alu(AluOp::And, v, three);
+        let imm = ar.intern(Node::SetCC(eq, ta, three));
+        assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, imm, true, false));
+        let w = ar.val(3);
+        assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, w, imm, true, false));
+    }
+
+    #[test]
+    fn term_cmp_rule_takes_the_sign_test() {
+        use crate::ssa_sym::ssa::OP_CMP;
+        use crate::ssa_sym::sym::cond_code;
+        let mut ar = Arena::new();
+        let a = ar.val(1);
+        let b = ar.val(2);
+        let z = ar.imm(0);
+        let t0 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * 3, a, b));
+        let t1 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * 3 + 1, a, b));
+        let lt = cond_code(crate::mach::Cond::Lt);
+        let eq = cond_code(crate::mach::Cond::Eq);
+        let l_lt = ar.intern(Node::SetCC(lt, t0, z));
+        let l_eq0 = ar.intern(Node::SetCC(eq, t0, z));
+        let l_eq1 = ar.intern(Node::SetCC(eq, t1, z));
+        // `<` holds when the literal holds; `>=` when it does not.
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false));
+        // Operands in order only.
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true));
+        // `==` needs the non-exact comparison, `=:=` the exact one.
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false));
+        // The sign test against 0 only; another kind of node, no.
+        let one = ar.imm(1);
+        let l_one = ar.intern(Node::SetCC(lt, t0, one));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true));
+        let l_word = ar.intern(Node::SetCC(lt, a, b));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true));
+    }
+
 
     #[test]
     fn disjoint_is_modular() {
@@ -1424,7 +1649,7 @@ pub use path_check::{barrier_key, bif_first, check_mach, check_mach_listed, inst
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_ORDER, W_TYPE_SET};
+    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -1619,7 +1844,7 @@ mod path_check {
         env: Vec<u32>,
         readable: Vec<bool>,
         lits: Lits,
-        lit_at: Vec<(u32, u32, bool)>,
+        lit_at: Vec<(u32, u32, bool, u32)>,
         bars: Vec<Bar>,
         next_bar: usize,
         next_pair: usize,
@@ -2261,12 +2486,12 @@ mod path_check {
             Ev::Bad(x) => (x, None),
             Ev::Branch { step, cond, taken } => {
                 ps.lits.push(cond, taken);
-                ps.lit_at.push((step, cond, taken));
+                ps.lit_at.push((step, cond, taken, st.epoch));
                 (VALID, None)
             }
             Ev::Fails { step, fails, failed } => {
                 ps.lits.push(fails, failed);
-                ps.lit_at.push((step, fails, failed));
+                ps.lit_at.push((step, fails, failed, st.epoch));
                 // A failure exit of a tgt float step leaves the segment: v0 does not relate it
                 // (uncovered).
                 if failed {
@@ -2404,11 +2629,19 @@ mod path_check {
 
     /// The tgt literal recorded at segment step `step`.
     fn lit_of(ps: &P, step: u32) -> Option<(u32, bool)> {
+        match lit_ep_of(ps, step) {
+            Some((n, pol, _)) => Some((n, pol)),
+            None => None,
+        }
+    }
+
+    /// The tgt literal recorded at segment step `step`, with the epoch it was taken in.
+    fn lit_ep_of(ps: &P, step: u32) -> Option<(u32, bool, u32)> {
         let mut out = None;
         let mut i = 0;
         while i < ps.lit_at.len() {
             if ps.lit_at[i].0 == step {
-                out = Some((ps.lit_at[i].1, ps.lit_at[i].2));
+                out = Some((ps.lit_at[i].1, ps.lit_at[i].2, ps.lit_at[i].3));
             }
             i += 1;
         }
@@ -2453,7 +2686,7 @@ mod path_check {
                 _ => false,
             },
             Decision::FromTgtWord { step, rule, first, count } => {
-                let (lit, pol) = match lit_of(ps, step) {
+                let (lit, pol, ep) = match lit_ep_of(ps, step) {
                     Some(x) => x,
                     None => return false,
                 };
@@ -2461,7 +2694,7 @@ mod path_check {
                     Some(l) => l,
                     None => return false,
                 };
-                word_rule(ar, ps, &pre, rule, cond, holds, lit, pol, work)
+                word_rule(ar, ps, &pre, rule, cond, holds, lit, pol, ep, work)
             }
             _ => false,
         }
@@ -2487,6 +2720,90 @@ mod path_check {
             i += 1;
         }
         out
+    }
+
+    /// `W_TERM_ORDER`: term `<` of two smalls is the signed word order (`<` code 4, `>=` code 5).
+    fn term_order_rule(ar: &mut Arena, pre: &Lits, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
+        let lt = op == OP_CMP + 4;
+        let ge = op == OP_CMP + 5;
+        (lt || ge)
+            && wb != NONE
+            && is_small(ar, pre, wa)
+            && is_small(ar, pre, wb)
+            && lit_says(ar, lit, pol, cond_code(Cond::Lt), wa, wb, if lt { holds } else { !holds })
+    }
+
+    /// `W_EXACT_EQ_IMM`: `=:=` / `=/=` against an immediate constant word is word equality.
+    fn exact_eq_imm_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
+        let eq = op == OP_CMP;
+        let ne = op == OP_CMP + 1;
+        let imm = ar.imm_of(wa).is_some() || (wb != NONE && ar.imm_of(wb).is_some());
+        (eq || ne) && imm && lit_says(ar, lit, pol, cond_code(Cond::Eq), wa, wb, if eq { holds } else { !holds })
+    }
+
+    /// The inline equality fast paths of a term comparison (`mach::equality_tests`):
+    /// * equal words are equal terms (`==` / `=:=` hold), from a literal that the words are equal;
+    /// * for `=:=`, different primary tags (`(wa ^ wb) & 3 != 0`) are different terms;
+    /// * for `=:=`, an immediate word (`w & 3 == 3`) is not a literal-pool term (`Literal(n)`, a
+    ///   tagged pointer, never an immediate).
+    pub(super) fn term_eq_fast_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
+        if op < OP_CMP || op > OP_CMP + 3 || wb == NONE {
+            return false;
+        }
+        let c = op - OP_CMP;
+        // Literal `true` / `false` (not `c == 0 || c == 2`): the extraction keeps them `Bool`.
+        let eq_op = if c == 0 || c == 2 { true } else { false };
+        let exact = if c <= 1 { true } else { false };
+        // The decision says the terms are equal iff `equal`.
+        let equal = if eq_op == holds { true } else { false };
+        let eq = cond_code(Cond::Eq);
+        if equal {
+            lit_says(ar, lit, pol, eq, wa, wb, true) || lit_says(ar, lit, pol, eq, wb, wa, true)
+        } else if exact {
+            let three = ar.imm(3);
+            let zero = ar.imm(0);
+            let x = ar.alu(AluOp::Xor, wa, wb);
+            let tags = ar.alu(AluOp::And, x, three);
+            let ta = ar.alu(AluOp::And, wa, three);
+            let tb = ar.alu(AluOp::And, wb, three);
+            let lit_a = matches!(ar.get(wa), Node::Literal(_));
+            let lit_b = matches!(ar.get(wb), Node::Literal(_));
+            lit_says(ar, lit, pol, eq, tags, zero, false)
+                || (lit_b && lit_says(ar, lit, pol, eq, ta, three, true))
+                || (lit_a && lit_says(ar, lit, pol, eq, tb, three, true))
+        } else {
+            false
+        }
+    }
+
+    /// `W_TERM_CMP`: src decision `Cmp(OP_CMP + c)(a, b)` (words `wa`, `wb`) by literal `lit`,
+    /// the sign test of a resolved term comparison `TermCmp(exact, wa, wb, e)` against 0.
+    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
+        if op < OP_CMP || op > OP_CMP + 5 || wb == NONE {
+            return false;
+        }
+        let c = op - OP_CMP;
+        let exact: u32 = if c <= 1 { 1 } else { 0 };
+        let (t, z) = match ar.get(lit) {
+            Node::SetCC(_, p, q) => (p, q),
+            _ => return false,
+        };
+        let shape = match term_cmp_of(ar.get(t)) {
+            Some((x, a, b, _, _)) => x == exact && a == wa && b == wb,
+            None => false,
+        };
+        if !shape || ar.imm_of(z) != Some(0) {
+            return false;
+        }
+        if c == 4 {
+            lit_says(ar, lit, pol, cond_code(Cond::Lt), t, z, holds)
+        } else if c == 5 {
+            lit_says(ar, lit, pol, cond_code(Cond::Lt), t, z, !holds)
+        } else if c == 0 || c == 2 {
+            lit_says(ar, lit, pol, cond_code(Cond::Eq), t, z, holds)
+        } else {
+            lit_says(ar, lit, pol, cond_code(Cond::Eq), t, z, !holds)
+        }
     }
 
     /// `lit` with polarity `pol` says `SetCC(c, a, b)` is `holds`: equal node and polarity, or
@@ -2773,14 +3090,16 @@ mod path_check {
     }
 
     /// Word rules for decisions (`W_*`): build the rule's tgt shape from `cond`'s operands.
-    fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, work: &mut u64) -> bool {
+    /// The operands' words are expanded in the literal's epoch `ep` (the target memory the literal
+    /// was taken in: the decision is about the words of that moment).
+    fn word_rule(ar: &mut Arena, ps: &P, pre: &Lits, rule: u16, cond: u32, holds: bool, lit: u32, pol: bool, ep: u32, work: &mut u64) -> bool {
         let (op, a, b) = match ar.get(cond) {
             Node::Op(op, a, b) => (op, a, b),
             Node::Fails(op, a, b) => (op | 0x8000, a, b),
             _ => return false,
         };
-        let wa = wexpand(ar, &ps.lits, a, ps.epoch, work);
-        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, b, ps.epoch, work) };
+        let wa = wexpand(ar, &ps.lits, a, ep, work);
+        let wb = if b == NONE { NONE } else { wexpand(ar, &ps.lits, b, ep, work) };
         if wa == NONE || (b != NONE && wb == NONE) {
             return false;
         }
@@ -2794,19 +3113,17 @@ mod path_check {
                 false
             }
         } else if rule == W_TERM_ORDER {
-            // Term `<` of two smalls is the signed word order (`<` code 4, `>=` code 5).
-            let lt = op == OP_CMP + 4;
-            let ge = op == OP_CMP + 5;
-            (lt || ge)
-                && is_small(ar, pre, wa)
-                && is_small(ar, pre, wb)
-                && lit_says(ar, lit, pol, cond_code(Cond::Lt), wa, wb, if lt { holds } else { !holds })
+            term_order_rule(ar, pre, op, wa, wb, lit, pol, holds)
+        } else if rule == W_TERM_CMP {
+            // The comparison's runtime path, or one of its inline fast paths (two smalls: the
+            // word order; an immediate operand of `=:=`: word equality): one decision, whichever
+            // path the target took.
+            term_cmp_rule(ar, op, wa, wb, lit, pol, holds)
+                || term_order_rule(ar, pre, op, wa, wb, lit, pol, holds)
+                || exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
+                || term_eq_fast_rule(ar, op, wa, wb, lit, pol, holds)
         } else if rule == W_EXACT_EQ_IMM {
-            // `=:=` / `=/=` against an immediate constant word: word equality.
-            let eq = op == OP_CMP;
-            let ne = op == OP_CMP + 1;
-            let imm = ar.imm_of(wa).is_some() || ar.imm_of(wb).is_some();
-            (eq || ne) && imm && lit_says(ar, lit, pol, cond_code(Cond::Eq), wa, wb, if eq { holds } else { !holds })
+            exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
         } else if rule == crate::certcheck_word::W_TERM_ADD && !holds {
             // `Fails(ADD_TERM / SUB_TERM, a, b)` is false: both small, no overflow.
             let is_add = op == (OP_ADD_TERM | 0x8000);
@@ -3582,6 +3899,70 @@ mod path_check {
             let mut ar2 = Arena::new();
             let bad = max_seg(&mut ar2, true);
             assert_eq!(check_mach(&mut ar2, &f, &[bad], &max_cert(W_I64_CMP), &abi()), CC_END);
+        }
+
+        /// A decision on a tuple field read before a GC: the field word is the literal's epoch's
+        /// memory (`Load(t + 6, 0)`), not the path's last epoch's (the GC started epoch 1).
+        #[test]
+        fn decision_before_a_gc_takes_its_own_epoch() {
+            let atom = crate::abi::encode_atom(3);
+            let b0 = SsaBlock {
+                id: BlockId(0),
+                params: alloc::vec![ValId(0)],
+                instrs: alloc::vec![
+                    SsaInstr::TupleGet { dst: ValId(1), tuple: ValId(0), idx: 0 },
+                    SsaInstr::ConstAtom { dst: ValId(2), atom_id: 3 },
+                    SsaInstr::Prim { dsts: alloc::vec![ValId(3)], op: crate::ssa::PrimOp::Cmp(crate::ssa::CmpOp::EqExact), args: alloc::vec![ValId(1), ValId(2)], fail: None },
+                ],
+                term: SsaTerm::Branch { cond: ValId(3), then_bb: BlockId(1), then_args: Vec::new(), else_bb: BlockId(2), else_args: Vec::new() },
+            };
+            let b1 = SsaBlock { id: BlockId(1), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let f = func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Bool]);
+            let seg = |ar: &mut Arena, gc: bool| {
+                let r0 = ar.intern(in_reg(0));
+                let k6 = ar.imm(6);
+                let fa = ar.add(r0, k6, false);
+                let fw = ar.intern(in_mem(fa, 8));
+                let ka = ar.imm(atom);
+                let cmp = ar.intern(Node::Sub(fw, ka));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                let g = |next: u32| st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0)], kept: Vec::new(), room: 0 }, Vec::new(), next);
+                let tail = |next: u32| if gc { g(next) } else { st(StepKind::Stutter, Vec::new(), next) };
+                Segment {
+                    steps: alloc::vec![
+                        st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
+                        st(StepKind::Branch { cond: eq, then_step: 2, else_step: 4 }, Vec::new(), NONE),
+                        tail(3),
+                        st(StepKind::End, Vec::new(), NONE),
+                        tail(5),
+                        st(StepKind::End, Vec::new(), NONE),
+                    ],
+                    ends: alloc::vec![(3, SegEnd::Return { vals: alloc::vec![r0] }), (5, SegEnd::Return { vals: alloc::vec![r0] })],
+                }
+            };
+            let d = Decision::FromTgtWord { step: 1, rule: W_EXACT_EQ_IMM, first: 0, count: 0 };
+            let path = |arm: u32, tb: u32| PathCert { g_blocks: alloc::vec![0], g_arms: alloc::vec![arm], f_blocks: alloc::vec![0, tb], f_arms: alloc::vec![arm, 0], end: PathEnd::Exit };
+            let term = LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(0) };
+            let cert = Cert {
+                cut: CutCert {
+                    cuts: alloc::vec![(0, 0)],
+                    paths: alloc::vec![path(0, 1), path(1, 2)],
+                    inv: alloc::vec![CutInv { eqs: Vec::new(), facts: Vec::new() }],
+                    pure: Vec::new(),
+                },
+                contracts: alloc::vec![contract(alloc::vec![(MachLoc::Reg(0), term)])],
+                paths: alloc::vec![px(alloc::vec![d]), px(alloc::vec![d])],
+                cut_rank: alloc::vec![0],
+            };
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let mut ar = Arena::new();
+            let plain = seg(&mut ar, false);
+            assert_eq!(check_mach(&mut ar, &f, &[plain], &cert, &one), VALID);
+            let mut ar2 = Arena::new();
+            let with_gc = seg(&mut ar2, true);
+            assert_eq!(check_mach(&mut ar2, &f, &[with_gc], &cert, &one), VALID);
         }
 
         #[test]

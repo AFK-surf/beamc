@@ -39,7 +39,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::abi::{GcLocKind, CTX_OFF_X_REGS, CTX_X_REG_COUNT, TERM_THE_NON_VALUE};
-use crate::certcheck_mach::{in_flags, in_mem, in_reg};
+use crate::certcheck_mach::{in_flags, in_mem, in_reg, term_cmp_seg};
 use crate::mach::{reg_info, AluOp, Cond, MachOp, PhysMachFunction, RegInfo, RtSym, SymRef, X86_CSR};
 use crate::opt_verify::seg::{Callee, Loc, SegEnd, Segment, StepKind, SymStep, Write, NONE};
 use crate::ssa_sym::sym::{cond_code, Arena, Node};
@@ -80,6 +80,7 @@ pub const ERR_CALLIND_UNRESOLVED: u16 = 17;
 pub const ERR_NATIVE_THUNK: u16 = 18;
 pub const ERR_CALLRT: u16 = 19;
 pub const ERR_OP: u16 = 20;
+pub const ERR_BIFCMP_EXACT: u16 = 21;
 
 /// A short name of refusal `c` (census tables).
 pub fn err_name(c: u16) -> &'static str {
@@ -103,6 +104,7 @@ pub fn err_name(c: u16) -> &'static str {
         ERR_CALLIND_UNRESOLVED => "callind-unresolved",
         ERR_NATIVE_THUNK => "native-thunk",
         ERR_CALLRT => "op:CallRt",
+        ERR_BIFCMP_EXACT => "bifcmp-exact-not-constant",
         _ => "op",
     }
 }
@@ -1360,6 +1362,23 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let ws = call_clobbers(p, ar, &[cret]);
             Ok(Op::Step(StepKind::Barrier { op: B_SEND, imm: Vec::new(), args: two(pid, msg) }, ws))
         }
+        // T13: `beamrt_bif_cmp(ctx, a, b, exact)`: `cret`'s sign is the term order of `a` and
+        // `b` (`exact`: `=:=`); no collection, no heap write (R-RT-BifCmp). One `Float` step:
+        // `cret` the comparison (the checker starts its memory-keeping epoch), the other
+        // caller-saved registers and the flags clobbered.
+        MachOp::CallRt { sym: RtSym::BifCmp, .. } => {
+            let exact = match const_before(mf, pos, p.ri.args[3]) {
+                Some(0) => 0,
+                Some(1) => 1,
+                _ => return Err(ERR_BIFCMP_EXACT),
+            };
+            let a = reg(p, ar, p.ri.args[1], s);
+            let b = reg(p, ar, p.ri.args[2], s);
+            let cret = p.ri.cret as u32;
+            let mut ws = call_clobbers(p, ar, &[cret]);
+            ws[0].val = ar.intern(term_cmp_seg(exact, a, b));
+            Ok(Op::Step(StepKind::Float, ws))
+        }
         MachOp::CallRt { .. } => Err(ERR_CALLRT),
         _ => Err(ERR_OP),
     }
@@ -1594,6 +1613,61 @@ mod tests {
         ];
         ops.extend(prop);
         mf(ops, 16, 1, Vec::new())
+    }
+
+    /// `cmp; jl L1; L2: mov rax, rdi; ret; L1: <args>; call beamrt_bif_cmp; cmp rax, 0; setcc; jmp L2`.
+    fn bif_cmp_fn(exact: Option<u64>) -> PhysMachFunction {
+        let ri = reg_info(Target::LinuxX86_64);
+        let mut ops = alloc::vec![
+            MachOp::CmpRR { a: 7, b: 6 },
+            MachOp::Jcc { cond: Cond::Lt, label: 1 },
+            MachOp::Label(2),
+            MachOp::MovRR { dst: 0, src: 7 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::MovRR { dst: ri.args[1], src: 7 },
+            MachOp::MovRR { dst: ri.args[2], src: 6 },
+        ];
+        if let Some(x) = exact {
+            ops.push(MachOp::MovRI { dst: ri.args[3], imm: x });
+        }
+        ops.push(MachOp::CallRt { sym: RtSym::BifCmp, safepoint: 0 });
+        ops.push(MachOp::CmpRI { a: 0, imm: 0 });
+        ops.push(MachOp::SetCC { cond: Cond::Lt, dst: 10 });
+        ops.push(MachOp::Jmp { label: 2 });
+        mf(ops, 0, 1, Vec::new())
+    }
+
+    #[test]
+    fn bif_cmp_is_one_float_step_with_the_comparison() {
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &bif_cmp_fn(Some(1)), Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+        let seg = &out.segs[0];
+        // The call's step: `cret` the exact comparison of the two argument registers, flags and
+        // the other caller-saved registers clobbered.
+        let ri = reg_info(Target::LinuxX86_64);
+        let mut found = false;
+        for st in &seg.steps {
+            for w in &st.writes {
+                if w.loc == Loc::Reg(0) && w.val != NONE {
+                    if let Node::Opaque(k, a, b) = ar.get(w.val) {
+                        if k == crate::certcheck_mach::OPQ_TERM_CMP_SEG + 1 {
+                            assert_eq!(st.kind, StepKind::Float);
+                            assert!(st.writes.contains(&flags_none()));
+                            // The C argument registers at the call (the walk resolves them).
+                            assert_eq!(ar.get(a), crate::certcheck_mach::in_reg(ri.args[1] as u32));
+                            assert_eq!(ar.get(b), crate::certcheck_mach::in_reg(ri.args[2] as u32));
+                            found = true;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found);
+        assert!(crate::opt_verify::seg::check_segment(&ar, seg));
+        // `exact` not a known constant: refused.
+        assert_eq!(run(&bif_cmp_fn(None)).err(), Some(ERR_BIFCMP_EXACT));
+        assert_eq!(run(&bif_cmp_fn(Some(2))).err(), Some(ERR_BIFCMP_EXACT));
     }
 
     #[test]

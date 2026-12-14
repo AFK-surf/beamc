@@ -57,7 +57,7 @@
 //!
 //! DRAFT for the format freeze (2026-12-11 20:00 UTC): types only, no engine yet.
 
-#![allow(clippy::slow_vector_initialization)]
+#![allow(clippy::slow_vector_initialization, clippy::needless_bool)]
 
 use crate::ssa_sym::sym::{Arena, Node};
 use alloc::vec::Vec;
@@ -365,7 +365,8 @@ fn step_tree_ok(ar: &Arena, st: &SymStep) -> bool {
         // A flags write may keep the flags (`InFlags`, `subst_flags`); its other shapes are
         // `flags_shape_ok`'s.
         let keep = st.writes[w].loc == Loc::Flags && is_in_flags(ar, st.writes[w].val);
-        ok = (keep || mach_tree_ok(ar, st.writes[w].val)) && loc_tree_ok(ar, &st.writes[w].loc);
+        let cmp = term_cmp_write_ok(ar, st, &st.writes[w]);
+        ok = (keep || cmp || mach_tree_ok(ar, st.writes[w].val)) && loc_tree_ok(ar, &st.writes[w].loc);
         w += 1;
     }
     if ok {
@@ -386,6 +387,22 @@ fn step_tree_ok(ar: &Arena, st: &SymStep) -> bool {
         };
     }
     ok
+}
+
+/// A term comparison (`certcheck_mach::OPQ_TERM_CMP_SEG`): only as the value of a register
+/// write of a `Float` step with no failure condition, its operands machine trees.
+fn term_cmp_write_ok(ar: &Arena, st: &SymStep, w: &Write) -> bool {
+    if w.val == NONE || !ar.has(w.val) || st.kind != StepKind::Float || st.fails != NONE {
+        return false;
+    }
+    let reg = matches!(w.loc, Loc::Reg(_));
+    match ar.get(w.val) {
+        Node::Opaque(k, a, b) => {
+            let seg = if k == crate::certcheck_mach::OPQ_TERM_CMP_SEG || k == crate::certcheck_mach::OPQ_TERM_CMP_SEG + 1 { true } else { false };
+            reg && seg && a != NONE && b != NONE && mach_tree_ok(ar, a) && mach_tree_ok(ar, b)
+        }
+        _ => false,
+    }
 }
 
 fn loc_tree_ok(ar: &Arena, l: &Loc) -> bool {

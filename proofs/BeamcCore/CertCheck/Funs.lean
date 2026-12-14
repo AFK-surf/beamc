@@ -18338,6 +18338,142 @@ def certcheck_mach.in_mem
   let i1 ← certcheck_mach.OPQ_IN_MEM + i
   ok (BeamcCore.Opt.ssa_sym.sym.Node.Opaque i1 addr ssa_sym.sym.NONE)
 
+/-- [beamc_core::certcheck_mach::OPQ_TERM_CMP_SEG]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.OPQ_TERM_CMP_SEG : Std.U32 := 2080374784#u32
+
+/-- [beamc_core::certcheck_mach::OPQ_TERM_CMP]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.OPQ_TERM_CMP : Std.U32 := 2097152000#u32
+
+/-- [beamc_core::certcheck_mach::TERM_CMP_EPOCHS]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.TERM_CMP_EPOCHS : Std.U32 := 512#u32
+
+/-- [beamc_core::certcheck_mach::TERM_CMP_WRITES]
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def certcheck_mach.TERM_CMP_WRITES : Std.U32 := 65536#u32
+
+/-- [beamc_core::certcheck_mach::term_cmp_seg]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.term_cmp_seg
+  (exact : Std.U32) (a : Std.U32) (b : Std.U32) : Result BeamcCore.Opt.ssa_sym.sym.Node := do
+  let i ← lift (exact &&& 1#u32)
+  let i1 ← certcheck_mach.OPQ_TERM_CMP_SEG + i
+  ok (BeamcCore.Opt.ssa_sym.sym.Node.Opaque i1 a b)
+
+/-- [beamc_core::certcheck_mach::term_cmp_seg_of]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.term_cmp_seg_of
+  (n : BeamcCore.Opt.ssa_sym.sym.Node) : Result (Option Std.U32) := do
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque k _ _ =>
+    if k = certcheck_mach.OPQ_TERM_CMP_SEG
+    then let i ← k - certcheck_mach.OPQ_TERM_CMP_SEG
+         ok (some i)
+    else
+      let i ← certcheck_mach.OPQ_TERM_CMP_SEG + 1#u32
+      if k = i
+      then let i1 ← k - certcheck_mach.OPQ_TERM_CMP_SEG
+           ok (some i1)
+      else ok none
+
+/-- [beamc_core::certcheck_mach::term_cmp_of]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs'
+    Visibility: public -/
+def certcheck_mach.term_cmp_of
+  (n : BeamcCore.Opt.ssa_sym.sym.Node) :
+  Result (Option (Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32))
+  := do
+  match n with
+  | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok none
+  | BeamcCore.Opt.ssa_sym.sym.Node.Opaque k a b =>
+    if k >= certcheck_mach.OPQ_TERM_CMP
+    then
+      let i ← k - certcheck_mach.OPQ_TERM_CMP
+      let i1 ← 2#u32 * certcheck_mach.TERM_CMP_EPOCHS
+      let i2 ← i1 * certcheck_mach.TERM_CMP_WRITES
+      if i < i2
+      then
+        let y ← i / 2#u32
+        let i3 ← i % 2#u32
+        let i4 ← y / certcheck_mach.TERM_CMP_WRITES
+        let i5 ← y % certcheck_mach.TERM_CMP_WRITES
+        ok (some (i3, a, b, i4, i5))
+      else ok none
+    else ok none
+
 /-- [beamc_core::certcheck_mach::leaf]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs'
     Visibility: public -/
@@ -23205,11 +23341,35 @@ def certcheck_mach.rebuild
     | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (x, ar, st)
     | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (x, ar, st)
     | BeamcCore.Opt.ssa_sym.sym.Node.Opaque o1 a b =>
-      let i ← certcheck_mach.m memo a
-      let i1 ← certcheck_mach.m memo b
-      let (x1, ar1) ←
-        ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.Opaque o1 i i1)
-      ok (x1, ar1, st)
+      let o2 ← certcheck_mach.term_cmp_seg_of n
+      let b1 := core.option.Option.is_some o2
+      if b1
+      then
+        let i := alloc.vec.Vec.len st.mem
+        let n1 ← lift (UScalar.cast .U32 i)
+        if st.epoch >= certcheck_mach.TERM_CMP_EPOCHS
+        then ok (ssa_sym.sym.NONE, ar, st)
+        else
+          if n1 >= certcheck_mach.TERM_CMP_WRITES
+          then ok (ssa_sym.sym.NONE, ar, st)
+          else
+            let i1 ← st.epoch * certcheck_mach.TERM_CMP_WRITES
+            let i2 ← i1 + n1
+            let i3 ← 2#u32 * i2
+            let i4 ← certcheck_mach.OPQ_TERM_CMP + i3
+            let i5 ← o1 - certcheck_mach.OPQ_TERM_CMP_SEG
+            let k ← i4 + i5
+            let i6 ← certcheck_mach.m memo a
+            let i7 ← certcheck_mach.m memo b
+            let (x1, ar1) ←
+              ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.Opaque k i6 i7)
+            ok (x1, ar1, st)
+      else
+        let i ← certcheck_mach.m memo a
+        let i1 ← certcheck_mach.m memo b
+        let (x1, ar1) ←
+          ssa_sym.sym.Arena.intern ar (BeamcCore.Opt.ssa_sym.sym.Node.Opaque o1 i i1)
+        ok (x1, ar1, st)
   | some l =>
     match l with
     | certcheck_mach.Leaf.Reg r => certcheck_mach.reg_get ar st r
@@ -26880,122 +27040,6 @@ def opt_verify.seg.loc_tree_ok
   | opt_verify.seg.Loc.Mem addr _ => opt_verify.seg.mach_tree_ok ar addr
   | opt_verify.seg.Loc.Flags => ok true
 
-/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop body 0:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop_body]
-def opt_verify.seg.step_tree_ok_loop0.body
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : alloc.vec.Vec opt_verify.seg.Write)
-  (ok1 : Bool) (w : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i := alloc.vec.Vec.len v
-  if w < i
-  then
-    if ok1
-    then
-      let w1 ←
-        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-          opt_verify.seg.Write) v w
-      let b ←
-        opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq w1.loc
-          opt_verify.seg.Loc.Flags
-      let keep ← if b
-                   then opt_verify.seg.is_in_flags ar w1.val
-                   else ok false
-      let ok2 ←
-        if keep
-        then opt_verify.seg.loc_tree_ok ar w1.loc
-        else
-          do
-          let b1 ← opt_verify.seg.mach_tree_ok ar w1.val
-          if b1
-          then opt_verify.seg.loc_tree_ok ar w1.loc
-          else ok false
-      let w2 ← w + 1#usize
-      ok (cont (ok2, w2))
-    else ok (done ok1)
-  else ok (done ok1)
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop 0:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop]
-def opt_verify.seg.step_tree_ok_loop0
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : alloc.vec.Vec opt_verify.seg.Write)
-  (ok1 : Bool) (w : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (ok2, w1) => opt_verify.seg.step_tree_ok_loop0.body ar v ok2 w1)
-    (ok1, w)
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop body 1:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop_body]
-def opt_verify.seg.step_tree_ok_loop1.body
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (roots : alloc.vec.Vec opt_verify.seg.Loc)
-  (kept : alloc.vec.Vec opt_verify.seg.Loc) (g : Bool) (i : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  let i1 := alloc.vec.Vec.len roots
-  let i2 := alloc.vec.Vec.len kept
-  let i3 ← i1 + i2
-  if i < i3
-  then
-    if g
-    then
-      let i4 := alloc.vec.Vec.len roots
-      let l ←
-        if i < i4
-        then
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            opt_verify.seg.Loc) roots i
-        else
-          do
-          let i5 := alloc.vec.Vec.len roots
-          let i6 ← i - i5
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            opt_verify.seg.Loc) kept i6
-      let g1 ← opt_verify.seg.loc_tree_ok ar l
-      let i5 ← i + 1#usize
-      ok (cont (g1, i5))
-    else ok (done g)
-  else ok (done g)
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop 1:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-@[rust_loop]
-def opt_verify.seg.step_tree_ok_loop1
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (roots : alloc.vec.Vec opt_verify.seg.Loc)
-  (kept : alloc.vec.Vec opt_verify.seg.Loc) (g : Bool) (i : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (g1, i1) => opt_verify.seg.step_tree_ok_loop1.body ar roots kept g1
-      i1)
-    (g, i)
-
-/-- [beamc_core::opt_verify::seg::step_tree_ok]:
-    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
-def opt_verify.seg.step_tree_ok
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep) : Result Bool := do
-  let ok1 ← opt_verify.seg.mach_tree_ok ar st.fails
-  let ok2 ← opt_verify.seg.step_tree_ok_loop0 ar st.writes ok1 0#usize
-  if ok2
-  then
-    match st.kind with
-    | opt_verify.seg.StepKind.Float => ok true
-    | opt_verify.seg.StepKind.Stutter => ok true
-    | opt_verify.seg.StepKind.Barrier _ _ args =>
-      let s := alloc.vec.Vec.deref args
-      opt_verify.seg.all_trees ar s
-    | opt_verify.seg.StepKind.Gc _ roots kept _ =>
-      opt_verify.seg.step_tree_ok_loop1 ar roots kept true 0#usize
-    | opt_verify.seg.StepKind.Branch cond _ _ =>
-      opt_verify.seg.mach_tree_ok ar cond
-    | opt_verify.seg.StepKind.Join => ok true
-    | opt_verify.seg.StepKind.End => ok true
-  else ok ok2
-
 /-- [beamc_core::opt_verify::seg::{impl core::cmp::PartialEq<beamc_core::opt_verify::seg::StepKind> for beamc_core::opt_verify::seg::StepKind}::eq]:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
     Visibility: public -/
@@ -27086,6 +27130,222 @@ impl_def opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind :
   ne := core.cmp.PartialEq.ne.trait_default
     opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind
 }
+
+/-- [beamc_core::opt_verify::seg::term_cmp_write_ok]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+def opt_verify.seg.term_cmp_write_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep)
+  (w : opt_verify.seg.Write) :
+  Result Bool
+  := do
+  if w.val = opt_verify.seg.NONE
+  then ok false
+  else
+    let b ← ssa_sym.sym.Arena.has ar w.val
+    if b
+    then
+      let b1 ←
+        core.cmp.PartialEq.ne.trait_default
+          opt_verify.seg.StepKind.Insts.CoreCmpPartialEqStepKind st.kind
+          opt_verify.seg.StepKind.Float
+      if b1
+      then ok false
+      else
+        if st.fails != opt_verify.seg.NONE
+        then ok false
+        else
+          let reg ←
+            match w.loc with
+            | opt_verify.seg.Loc.Reg _ => ok true
+            | opt_verify.seg.Loc.Mem _ _ => ok false
+            | opt_verify.seg.Loc.Flags => ok false
+          let n ← ssa_sym.sym.Arena.get ar w.val
+          match n with
+          | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+          | BeamcCore.Opt.ssa_sym.sym.Node.Opaque k a b2 =>
+            let seg ←
+              if k = certcheck_mach.OPQ_TERM_CMP_SEG
+              then ok true
+              else
+                do
+                let i ← certcheck_mach.OPQ_TERM_CMP_SEG + 1#u32
+                if k = i
+                then ok true
+                else ok false
+            if reg
+            then
+              if seg
+              then
+                if a != opt_verify.seg.NONE
+                then
+                  if b2 != opt_verify.seg.NONE
+                  then
+                    let b3 ← opt_verify.seg.mach_tree_ok ar a
+                    if b3
+                    then opt_verify.seg.mach_tree_ok ar b2
+                    else ok false
+                  else ok false
+                else ok false
+              else ok false
+            else ok false
+    else ok false
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop body 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop_body]
+def opt_verify.seg.step_tree_ok_loop0.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
+  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i3 := alloc.vec.Vec.len v
+  if w < i3
+  then
+    if ok1
+    then
+      let w1 ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          opt_verify.seg.Write) v w
+      let b ←
+        opt_verify.seg.Loc.Insts.CoreCmpPartialEqLoc.eq w1.loc
+          opt_verify.seg.Loc.Flags
+      let keep ← if b
+                   then opt_verify.seg.is_in_flags ar w1.val
+                   else ok false
+      let cmp ←
+        opt_verify.seg.term_cmp_write_ok ar
+          { kind := sk, writes := v, fails := i, exit := i1, next := i2 } w1
+      let ok2 ←
+        if keep
+        then opt_verify.seg.loc_tree_ok ar w1.loc
+        else
+          if cmp
+          then opt_verify.seg.loc_tree_ok ar w1.loc
+          else
+            do
+            let b1 ← opt_verify.seg.mach_tree_ok ar w1.val
+            if b1
+            then opt_verify.seg.loc_tree_ok ar w1.loc
+            else ok false
+      let w2 ← w + 1#usize
+      ok (cont (ok2, w2))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop 0:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop]
+def opt_verify.seg.step_tree_ok_loop0
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (sk : opt_verify.seg.StepKind)
+  (v : alloc.vec.Vec opt_verify.seg.Write) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U32) (ok1 : Bool) (w : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, w1) => opt_verify.seg.step_tree_ok_loop0.body ar sk v i i1 i2
+      ok2 w1)
+    (ok1, w)
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop body 1:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop_body]
+def opt_verify.seg.step_tree_ok_loop1.body
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (roots : alloc.vec.Vec opt_verify.seg.Loc)
+  (kept : alloc.vec.Vec opt_verify.seg.Loc) (g : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len roots
+  let i2 := alloc.vec.Vec.len kept
+  let i3 ← i1 + i2
+  if i < i3
+  then
+    if g
+    then
+      let i4 := alloc.vec.Vec.len roots
+      let l ←
+        if i < i4
+        then
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            opt_verify.seg.Loc) roots i
+        else
+          do
+          let i5 := alloc.vec.Vec.len roots
+          let i6 ← i - i5
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+            opt_verify.seg.Loc) kept i6
+      let g1 ← opt_verify.seg.loc_tree_ok ar l
+      let i5 ← i + 1#usize
+      ok (cont (g1, i5))
+    else ok (done g)
+  else ok (done g)
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]: loop 1:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+@[rust_loop]
+def opt_verify.seg.step_tree_ok_loop1
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (roots : alloc.vec.Vec opt_verify.seg.Loc)
+  (kept : alloc.vec.Vec opt_verify.seg.Loc) (g : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (g1, i1) => opt_verify.seg.step_tree_ok_loop1.body ar roots kept g1
+      i1)
+    (g, i)
+
+/-- [beamc_core::opt_verify::seg::step_tree_ok]:
+    Source: 'crates/beamc-core/src/opt_verify/seg.rs' -/
+def opt_verify.seg.step_tree_ok
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (st : opt_verify.seg.SymStep) : Result Bool := do
+  let ok1 ← opt_verify.seg.mach_tree_ok ar st.fails
+  let ok2 ←
+    opt_verify.seg.step_tree_ok_loop0 ar st.kind st.writes st.fails st.exit
+      st.next ok1 0#usize
+  if ok2
+  then
+    match st.kind with
+    | opt_verify.seg.StepKind.Float => ok true
+    | opt_verify.seg.StepKind.Stutter => ok true
+    | opt_verify.seg.StepKind.Barrier _ _ args =>
+      let s := alloc.vec.Vec.deref args
+      opt_verify.seg.all_trees ar s
+    | opt_verify.seg.StepKind.Gc _ roots kept _ =>
+      opt_verify.seg.step_tree_ok_loop1 ar roots kept true 0#usize
+    | opt_verify.seg.StepKind.Branch cond _ _ =>
+      opt_verify.seg.mach_tree_ok ar cond
+    | opt_verify.seg.StepKind.Join => ok true
+    | opt_verify.seg.StepKind.End => ok true
+  else ok ok2
 
 /-- [beamc_core::opt_verify::seg::check_segment]: loop body 0:
     Source: 'crates/beamc-core/src/opt_verify/seg.rs'
@@ -28623,7 +28883,8 @@ def certcheck_mach.path_check.MAX_ALLOC_FIELDS : Std.Usize := 256#usize
 @[rust_loop_body]
 def certcheck_mach.path_check.alloc_word_loop0.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Bool)
-  (l : certcheck_word.Lits) (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
+  (l : certcheck_word.Lits)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
   (v3 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i : Std.Usize)
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -28705,7 +28966,7 @@ def certcheck_mach.path_check.alloc_word_loop0.body
 def certcheck_mach.path_check.alloc_word_loop0
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : alloc.vec.Vec Std.U32)
   (v1 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
   (v3 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i : Std.Usize)
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -28725,7 +28986,8 @@ def certcheck_mach.path_check.alloc_word_loop0
 @[rust_loop_body]
 def certcheck_mach.path_check.alloc_word_loop1.body
   (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Bool)
-  (l : certcheck_word.Lits) (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
+  (l : certcheck_word.Lits)
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
   (v3 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i : Std.Usize)
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -28807,7 +29069,7 @@ def certcheck_mach.path_check.alloc_word_loop1.body
 def certcheck_mach.path_check.alloc_word_loop1
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (v : alloc.vec.Vec Std.U32)
   (v1 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
   (v3 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i : Std.Usize)
   (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.U32) (i4 : Std.U32)
   (v4 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -29411,6 +29673,11 @@ def certcheck_word.Lits.push
   := do
   let v ← alloc.vec.Vec.push self.v (n, pol)
   ok { v }
+
+/-- [beamc_core::certcheck_word::W_TERM_CMP]
+    Source: 'crates/beamc-core/src/certcheck_word.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def certcheck_word.W_TERM_CMP : Std.U16 := 28#u16
 
 /-- [beamc_core::certcheck_word::W_TYPE_SET]
     Source: 'crates/beamc-core/src/certcheck_word.rs'
@@ -30718,6 +30985,344 @@ def certcheck_mach.path_check.hdr_arity_rule
           | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok (false, ar4)
         else ok (false, ar4)
 
+/-- [beamc_core::certcheck_mach::path_check::term_cmp_rule]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.term_cmp_rule
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (op : Std.U16) (wa : Std.U32) (wb : Std.U32)
+  (lit : Std.U32) (pol : Bool) (holds : Bool) :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  if op < ssa_sym.ssa.OP_CMP
+  then ok (false, ar)
+  else
+    let i ← ssa_sym.ssa.OP_CMP + 5#u16
+    if op > i
+    then ok (false, ar)
+    else
+      if wb = ssa_sym.sym.NONE
+      then ok (false, ar)
+      else
+        let c ← op - ssa_sym.ssa.OP_CMP
+        let exact ← if c <= 1#u16
+                      then ok 1#u32
+                      else ok 0#u32
+        let n ← ssa_sym.sym.Arena.get ar lit
+        match n with
+        | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ p q =>
+          let n1 ← ssa_sym.sym.Arena.get ar p
+          let o ← certcheck_mach.term_cmp_of n1
+          let shape ←
+            match o with
+            | none => ok false
+            | some t =>
+              let (x, a, b, _, _) := t
+              if x = exact
+              then if a = wa
+                   then ok (b = wb)
+                   else ok false
+              else ok false
+          if shape
+          then
+            let o1 ← ssa_sym.sym.Arena.imm_of ar q
+            let b ←
+              core.cmp.PartialEq.ne.trait_default
+                (core.option.Option.Insts.CoreCmpPartialEqOption
+                core.cmp.PartialEqU64) o1 (some 0#u64)
+            if b
+            then ok (false, ar)
+            else
+              if c = 4#u16
+              then
+                let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
+                certcheck_mach.path_check.lit_says ar lit pol i1 p q holds
+              else
+                if c = 5#u16
+                then
+                  let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
+                  certcheck_mach.path_check.lit_says ar lit pol i1 p q (¬
+                    holds)
+                else
+                  if c = 0#u16
+                  then
+                    let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+                    certcheck_mach.path_check.lit_says ar lit pol i1 p q holds
+                  else
+                    if c = 2#u16
+                    then
+                      let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+                      certcheck_mach.path_check.lit_says ar lit pol i1 p q
+                        holds
+                    else
+                      let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+                      certcheck_mach.path_check.lit_says ar lit pol i1 p q (¬
+                        holds)
+          else ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (false, ar)
+        | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok (false, ar)
+
+/-- [beamc_core::certcheck_mach::path_check::term_eq_fast_rule]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.term_eq_fast_rule
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (op : Std.U16) (wa : Std.U32) (wb : Std.U32)
+  (lit : Std.U32) (pol : Bool) (holds : Bool) :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  if op < ssa_sym.ssa.OP_CMP
+  then ok (false, ar)
+  else
+    let i ← ssa_sym.ssa.OP_CMP + 3#u16
+    if op > i
+    then ok (false, ar)
+    else
+      if wb = ssa_sym.sym.NONE
+      then ok (false, ar)
+      else
+        let c ← op - ssa_sym.ssa.OP_CMP
+        let eq_op ←
+          if c = 0#u16
+          then ok true
+          else if c = 2#u16
+               then ok true
+               else ok false
+        let exact ← if c <= 1#u16
+                      then ok true
+                      else ok false
+        let equal ← if eq_op = holds
+                      then ok true
+                      else ok false
+        let eq ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+        if equal
+        then
+          let (b, ar1) ←
+            certcheck_mach.path_check.lit_says ar lit pol eq wa wb true
+          if b
+          then ok (true, ar1)
+          else certcheck_mach.path_check.lit_says ar1 lit pol eq wb wa true
+        else
+          if exact
+          then
+            let (three, ar1) ← ssa_sym.sym.Arena.imm ar 3#u64
+            let (zero, ar2) ← ssa_sym.sym.Arena.imm ar1 0#u64
+            let (x, ar3) ← ssa_sym.sym.Arena.alu ar2 beamc_core.mach.AluOp.Xor wa wb
+            let (tags, ar4) ←
+              ssa_sym.sym.Arena.alu ar3 beamc_core.mach.AluOp.And x three
+            let (ta, ar5) ← ssa_sym.sym.Arena.alu ar4 beamc_core.mach.AluOp.And wa three
+            let (tb, ar6) ← ssa_sym.sym.Arena.alu ar5 beamc_core.mach.AluOp.And wb three
+            let n ← ssa_sym.sym.Arena.get ar6 wa
+            let lit_a ←
+              match n with
+              | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok true
+              | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+            let n1 ← ssa_sym.sym.Arena.get ar6 wb
+            let lit_b ←
+              match n1 with
+              | BeamcCore.Opt.ssa_sym.sym.Node.Val _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Int _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.AtomC _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.NilC => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.FloatC _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.LitC _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.I64C _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Op _ _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Ctx => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Csr _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.CallRet _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.CallExc _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Add _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Sub _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.And _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Or _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Xor _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Mul _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Shift _ _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Load _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.SetCC _ _ _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok true
+              | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok false
+              | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok false
+            let (b, ar7) ←
+              certcheck_mach.path_check.lit_says ar6 lit pol eq tags zero false
+            if b
+            then ok (true, ar7)
+            else
+              if lit_b
+              then
+                let (b1, ar8) ←
+                  certcheck_mach.path_check.lit_says ar7 lit pol eq ta three
+                    true
+                if b1
+                then ok (true, ar8)
+                else
+                  if lit_a
+                  then
+                    certcheck_mach.path_check.lit_says ar8 lit pol eq tb three
+                      true
+                  else ok (false, ar8)
+              else
+                if lit_a
+                then
+                  certcheck_mach.path_check.lit_says ar7 lit pol eq tb three
+                    true
+                else ok (false, ar7)
+          else ok (false, ar)
+
+/-- [beamc_core::certcheck_mach::path_check::exact_eq_imm_rule]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.exact_eq_imm_rule
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (op : Std.U16) (wa : Std.U32) (wb : Std.U32)
+  (lit : Std.U32) (pol : Bool) (holds : Bool) :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  let i ← ssa_sym.ssa.OP_CMP + 1#u16
+  let o ← ssa_sym.sym.Arena.imm_of ar wa
+  let b := core.option.Option.is_some o
+  let imm ←
+    if b
+    then ok true
+    else
+      if wb != ssa_sym.sym.NONE
+      then
+        do
+        let o1 ← ssa_sym.sym.Arena.imm_of ar wb
+        ok (core.option.Option.is_some o1)
+      else ok false
+  if op = ssa_sym.ssa.OP_CMP
+  then
+    if imm
+    then
+      let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+      if op = ssa_sym.ssa.OP_CMP
+      then certcheck_mach.path_check.lit_says ar lit pol i1 wa wb holds
+      else certcheck_mach.path_check.lit_says ar lit pol i1 wa wb (¬ holds)
+    else ok (false, ar)
+  else
+    if op = i
+    then
+      if imm
+      then
+        let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+        if op = ssa_sym.ssa.OP_CMP
+        then certcheck_mach.path_check.lit_says ar lit pol i1 wa wb holds
+        else certcheck_mach.path_check.lit_says ar lit pol i1 wa wb (¬ holds)
+      else ok (false, ar)
+    else ok (false, ar)
+
+/-- [beamc_core::certcheck_mach::path_check::term_order_rule]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+def certcheck_mach.path_check.term_order_rule
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (pre : certcheck_word.Lits) (op : Std.U16)
+  (wa : Std.U32) (wb : Std.U32) (lit : Std.U32) (pol : Bool) (holds : Bool) :
+  Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)
+  := do
+  let i ← ssa_sym.ssa.OP_CMP + 4#u16
+  let i1 ← ssa_sym.ssa.OP_CMP + 5#u16
+  if op = i
+  then
+    if wb != ssa_sym.sym.NONE
+    then
+      let (b, ar1) ← certcheck_word.is_small ar pre wa
+      if b
+      then
+        let (b1, ar2) ← certcheck_word.is_small ar1 pre wb
+        if b1
+        then
+          let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
+          if op = i
+          then certcheck_mach.path_check.lit_says ar2 lit pol i2 wa wb holds
+          else
+            certcheck_mach.path_check.lit_says ar2 lit pol i2 wa wb (¬ holds)
+        else ok (false, ar2)
+      else ok (false, ar1)
+    else ok (false, ar)
+  else
+    if op = i1
+    then
+      if wb != ssa_sym.sym.NONE
+      then
+        let (b, ar1) ← certcheck_word.is_small ar pre wa
+        if b
+        then
+          let (b1, ar2) ← certcheck_word.is_small ar1 pre wb
+          if b1
+          then
+            let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
+            if op = i
+            then certcheck_mach.path_check.lit_says ar2 lit pol i2 wa wb holds
+            else
+              certcheck_mach.path_check.lit_says ar2 lit pol i2 wa wb (¬
+                holds)
+          else ok (false, ar2)
+        else ok (false, ar1)
+      else ok (false, ar)
+    else ok (false, ar)
+
 /-- [beamc_core::certcheck_mach::path_check::word_rule]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -30963,7 +31568,7 @@ def certcheck_mach.path_check.word_rule_loop7
 def certcheck_mach.path_check.word_rule
   (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (ps : certcheck_mach.path_check.P)
   (pre : certcheck_word.Lits) (rule : Std.U16) (cond : Std.U32) (holds : Bool)
-  (lit : Std.U32) (pol : Bool) (work : Std.U64) :
+  (lit : Std.U32) (pol : Bool) (ep : Std.U32) (work : Std.U64) :
   Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)
   := do
   let n ← ssa_sym.sym.Arena.get ar cond
@@ -30978,14 +31583,13 @@ def certcheck_mach.path_check.word_rule
   | BeamcCore.Opt.ssa_sym.sym.Node.BoolC _ => ok (false, ar, work)
   | BeamcCore.Opt.ssa_sym.sym.Node.F64C _ => ok (false, ar, work)
   | BeamcCore.Opt.ssa_sym.sym.Node.Op op a b =>
-    let (wa, ar1, work1) ← certcheck_word.wexpand ar ps.lits a ps.epoch work
+    let (wa, ar1, work1) ← certcheck_word.wexpand ar ps.lits a ep work
     let (ar2, work2, wb) ←
       if b = ssa_sym.sym.NONE
       then ok (ar1, work1, ssa_sym.sym.NONE)
       else
         do
-        let (wb1, ar3, work3) ←
-          certcheck_word.wexpand ar1 ps.lits b ps.epoch work1
+        let (wb1, ar3, work3) ← certcheck_word.wexpand ar1 ps.lits b ep work1
         ok (ar3, work3, wb1)
     if wa = ssa_sym.sym.NONE
     then ok (false, ar2, work2)
@@ -31014,103 +31618,578 @@ def certcheck_mach.path_check.word_rule
           else
             if rule = certcheck_word.W_TERM_ORDER
             then
-              let i ← ssa_sym.ssa.OP_CMP + 4#u16
-              let i1 ← ssa_sym.ssa.OP_CMP + 5#u16
-              if op = i
+              let (b1, ar3) ←
+                certcheck_mach.path_check.term_order_rule ar2 pre op wa wb lit
+                  pol holds
+              ok (b1, ar3, work2)
+            else
+              if rule = certcheck_word.W_TERM_CMP
               then
-                let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                let (b1, ar3) ←
+                  certcheck_mach.path_check.term_cmp_rule ar2 op wa wb lit pol
+                    holds
                 if b1
-                then
-                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                then ok (true, ar3, work2)
+                else
+                  let (b2, ar4) ←
+                    certcheck_mach.path_check.term_order_rule ar3 pre op wa wb
+                      lit pol holds
                   if b2
-                  then
-                    let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
-                    if op = i
-                    then
-                      let (b3, ar5) ←
-                        certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                          holds
-                      ok (b3, ar5, work2)
+                  then ok (true, ar4, work2)
+                  else
+                    let (b3, ar5) ←
+                      certcheck_mach.path_check.exact_eq_imm_rule ar4 op wa wb
+                        lit pol holds
+                    if b3
+                    then ok (true, ar5, work2)
                     else
-                      let (b3, ar5) ←
-                        certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                          (¬ holds)
-                      ok (b3, ar5, work2)
-                  else ok (false, ar4, work2)
-                else ok (false, ar3, work2)
+                      let (b4, ar6) ←
+                        certcheck_mach.path_check.term_eq_fast_rule ar5 op wa
+                          wb lit pol holds
+                      ok (b4, ar6, work2)
               else
-                if op = i1
+                if rule = certcheck_word.W_EXACT_EQ_IMM
                 then
-                  let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                  if b1
+                  let (b1, ar3) ←
+                    certcheck_mach.path_check.exact_eq_imm_rule ar2 op wa wb
+                      lit pol holds
+                  ok (b1, ar3, work2)
+                else
+                  if rule = certcheck_word.W_TERM_ADD
                   then
-                    let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                    if b2
+                    if holds
                     then
-                      let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
+                      if rule = certcheck_word.W_HDR_ARITY
+                      then
+                        let (b1, ar3) ←
+                          certcheck_mach.path_check.hdr_arity_rule ar2 pre op
+                            wa b holds lit pol
+                        ok (b1, ar3, work2)
+                      else
+                        if rule = certcheck_word.W_TYPE_SET
+                        then
+                          if op >= ssa_sym.ssa.OP_TYPE_TEST
+                          then
+                            let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
+                            if op < i
+                            then
+                              let all ← certcheck_word.Lits.new
+                              let all1 ←
+                                certcheck_mach.path_check.word_rule_loop0 pre
+                                  all 0#usize
+                              let all2 ←
+                                certcheck_word.Lits.push all1 lit pol
+                              let i1 ← op - ssa_sym.ssa.OP_TYPE_TEST
+                              let (b1, ar3) ←
+                                certcheck_mach.path_check.type_set_rule ar2
+                                  all2 i1 wa holds
+                              ok (b1, ar3, work2)
+                            else
+                              if rule = certcheck_word.W_UNBOX
+                              then
+                                if holds
+                                then
+                                  if rule = certcheck_word.W_I64_ARITH
+                                  then
+                                    if holds
+                                    then ok (false, ar2, work2)
+                                    else
+                                      let i1 ←
+                                        lift (ssa_sym.ssa.OP_ADD_I64 |||
+                                          32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_SUB_I64 |||
+                                          32768#u16)
+                                      if op = i1
+                                      then
+                                        let (b1, ar3) ←
+                                          certcheck_word.no_ovf ar2 pre wa wb
+                                            (op = i2)
+                                        ok (b1, ar3, work2)
+                                      else
+                                        if op = i2
+                                        then
+                                          let (b1, ar3) ←
+                                            certcheck_word.no_ovf ar2 pre wa wb
+                                              (op = i2)
+                                          ok (b1, ar3, work2)
+                                        else ok (false, ar2, work2)
+                                  else ok (false, ar2, work2)
+                                else
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_UNBOX_I64 |||
+                                      32768#u16)
+                                  if op = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.is_small ar2 pre wa
+                                    ok (b1, ar3, work2)
+                                  else ok (false, ar2, work2)
+                              else
+                                if rule = certcheck_word.W_I64_ARITH
+                                then
+                                  if holds
+                                  then ok (false, ar2, work2)
+                                  else
+                                    let i1 ←
+                                      lift (ssa_sym.ssa.OP_ADD_I64 |||
+                                        32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_SUB_I64 |||
+                                        32768#u16)
+                                    if op = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb (op
+                                          = i2)
+                                      ok (b1, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b1, ar3) ←
+                                          certcheck_word.no_ovf ar2 pre wa wb
+                                            (op = i2)
+                                        ok (b1, ar3, work2)
+                                      else ok (false, ar2, work2)
+                                else ok (false, ar2, work2)
+                          else
+                            if rule = certcheck_word.W_UNBOX
+                            then
+                              if holds
+                              then
+                                if rule = certcheck_word.W_I64_ARITH
+                                then
+                                  if holds
+                                  then ok (false, ar2, work2)
+                                  else
+                                    let i ←
+                                      lift (ssa_sym.ssa.OP_ADD_I64 |||
+                                        32768#u16)
+                                    let i1 ←
+                                      lift (ssa_sym.ssa.OP_SUB_I64 |||
+                                        32768#u16)
+                                    if op = i
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb (op
+                                          = i1)
+                                      ok (b1, ar3, work2)
+                                    else
+                                      if op = i1
+                                      then
+                                        let (b1, ar3) ←
+                                          certcheck_word.no_ovf ar2 pre wa wb
+                                            (op = i1)
+                                        ok (b1, ar3, work2)
+                                      else ok (false, ar2, work2)
+                                else ok (false, ar2, work2)
+                              else
+                                let i ←
+                                  lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                                if op = i
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.is_small ar2 pre wa
+                                  ok (b1, ar3, work2)
+                                else ok (false, ar2, work2)
+                            else
+                              if rule = certcheck_word.W_I64_ARITH
+                              then
+                                if holds
+                                then ok (false, ar2, work2)
+                                else
+                                  let i ←
+                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  if op = i
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op =
+                                        i1)
+                                    ok (b1, ar3, work2)
+                                  else
+                                    if op = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb (op
+                                          = i1)
+                                      ok (b1, ar3, work2)
+                                    else ok (false, ar2, work2)
+                              else ok (false, ar2, work2)
+                        else
+                          if rule = certcheck_word.W_UNBOX
+                          then
+                            if holds
+                            then
+                              if rule = certcheck_word.W_I64_ARITH
+                              then
+                                if holds
+                                then ok (false, ar2, work2)
+                                else
+                                  let i ←
+                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  if op = i
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op =
+                                        i1)
+                                    ok (b1, ar3, work2)
+                                  else
+                                    if op = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb (op
+                                          = i1)
+                                      ok (b1, ar3, work2)
+                                    else ok (false, ar2, work2)
+                              else ok (false, ar2, work2)
+                            else
+                              let i ←
+                                lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                              if op = i
+                              then
+                                let (b1, ar3) ←
+                                  certcheck_word.is_small ar2 pre wa
+                                ok (b1, ar3, work2)
+                              else ok (false, ar2, work2)
+                          else
+                            if rule = certcheck_word.W_I64_ARITH
+                            then
+                              if holds
+                              then ok (false, ar2, work2)
+                              else
+                                let i ←
+                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                let i1 ←
+                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                if op = i
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.no_ovf ar2 pre wa wb (op =
+                                      i1)
+                                  ok (b1, ar3, work2)
+                                else
+                                  if op = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op =
+                                        i1)
+                                    ok (b1, ar3, work2)
+                                  else ok (false, ar2, work2)
+                            else ok (false, ar2, work2)
+                    else
+                      let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
+                      let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
                       if op = i
                       then
-                        let (b3, ar5) ←
-                          certcheck_mach.path_check.lit_says ar4 lit pol i2 wa
-                            wb holds
-                        ok (b3, ar5, work2)
+                        let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                        if b1
+                        then
+                          let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                          if b2
+                          then
+                            let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                            let (b15, ar6) ←
+                              ssa_sym.sym.Arena.add ar5 wb fif true
+                            let (b3, ar7) ←
+                              certcheck_word.no_ovf ar6 pre wa b15 (op = i1)
+                            ok (b3, ar7, work2)
+                          else ok (false, ar4, work2)
+                        else ok (false, ar3, work2)
                       else
-                        let (b3, ar5) ←
-                          certcheck_mach.path_check.lit_says ar4 lit pol i2 wa
-                            wb (¬ holds)
-                        ok (b3, ar5, work2)
-                    else ok (false, ar4, work2)
-                  else ok (false, ar3, work2)
-                else ok (false, ar2, work2)
+                        if op = i1
+                        then
+                          let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                          if b1
+                          then
+                            let (b2, ar4) ←
+                              certcheck_word.is_small ar3 pre wb
+                            if b2
+                            then
+                              let (fif, ar5) ←
+                                ssa_sym.sym.Arena.imm ar4 15#u64
+                              let (b15, ar6) ←
+                                ssa_sym.sym.Arena.add ar5 wb fif true
+                              let (b3, ar7) ←
+                                certcheck_word.no_ovf ar6 pre wa b15 (op = i1)
+                              ok (b3, ar7, work2)
+                            else ok (false, ar4, work2)
+                          else ok (false, ar3, work2)
+                        else ok (false, ar2, work2)
+                  else
+                    if rule = certcheck_word.W_HDR_ARITY
+                    then
+                      let (b1, ar3) ←
+                        certcheck_mach.path_check.hdr_arity_rule ar2 pre op wa
+                          b holds lit pol
+                      ok (b1, ar3, work2)
+                    else
+                      if rule = certcheck_word.W_TYPE_SET
+                      then
+                        if op >= ssa_sym.ssa.OP_TYPE_TEST
+                        then
+                          let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
+                          if op < i
+                          then
+                            let all ← certcheck_word.Lits.new
+                            let all1 ←
+                              certcheck_mach.path_check.word_rule_loop1 pre all
+                                0#usize
+                            let all2 ← certcheck_word.Lits.push all1 lit pol
+                            let i1 ← op - ssa_sym.ssa.OP_TYPE_TEST
+                            let (b1, ar3) ←
+                              certcheck_mach.path_check.type_set_rule ar2 all2
+                                i1 wa holds
+                            ok (b1, ar3, work2)
+                          else
+                            if rule = certcheck_word.W_UNBOX
+                            then
+                              if holds
+                              then
+                                if rule = certcheck_word.W_I64_ARITH
+                                then
+                                  if holds
+                                  then ok (false, ar2, work2)
+                                  else
+                                    let i1 ←
+                                      lift (ssa_sym.ssa.OP_ADD_I64 |||
+                                        32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_SUB_I64 |||
+                                        32768#u16)
+                                    if op = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb (op
+                                          = i2)
+                                      ok (b1, ar3, work2)
+                                    else
+                                      if op = i2
+                                      then
+                                        let (b1, ar3) ←
+                                          certcheck_word.no_ovf ar2 pre wa wb
+                                            (op = i2)
+                                        ok (b1, ar3, work2)
+                                      else ok (false, ar2, work2)
+                                else ok (false, ar2, work2)
+                              else
+                                let i1 ←
+                                  lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                                if op = i1
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.is_small ar2 pre wa
+                                  ok (b1, ar3, work2)
+                                else ok (false, ar2, work2)
+                            else
+                              if rule = certcheck_word.W_I64_ARITH
+                              then
+                                if holds
+                                then ok (false, ar2, work2)
+                                else
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  if op = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op =
+                                        i2)
+                                    ok (b1, ar3, work2)
+                                  else
+                                    if op = i2
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb (op
+                                          = i2)
+                                      ok (b1, ar3, work2)
+                                    else ok (false, ar2, work2)
+                              else ok (false, ar2, work2)
+                        else
+                          if rule = certcheck_word.W_UNBOX
+                          then
+                            if holds
+                            then
+                              if rule = certcheck_word.W_I64_ARITH
+                              then
+                                if holds
+                                then ok (false, ar2, work2)
+                                else
+                                  let i ←
+                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  if op = i
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op =
+                                        i1)
+                                    ok (b1, ar3, work2)
+                                  else
+                                    if op = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb (op
+                                          = i1)
+                                      ok (b1, ar3, work2)
+                                    else ok (false, ar2, work2)
+                              else ok (false, ar2, work2)
+                            else
+                              let i ←
+                                lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                              if op = i
+                              then
+                                let (b1, ar3) ←
+                                  certcheck_word.is_small ar2 pre wa
+                                ok (b1, ar3, work2)
+                              else ok (false, ar2, work2)
+                          else
+                            if rule = certcheck_word.W_I64_ARITH
+                            then
+                              if holds
+                              then ok (false, ar2, work2)
+                              else
+                                let i ←
+                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                let i1 ←
+                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                if op = i
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.no_ovf ar2 pre wa wb (op =
+                                      i1)
+                                  ok (b1, ar3, work2)
+                                else
+                                  if op = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op =
+                                        i1)
+                                    ok (b1, ar3, work2)
+                                  else ok (false, ar2, work2)
+                            else ok (false, ar2, work2)
+                      else
+                        if rule = certcheck_word.W_UNBOX
+                        then
+                          if holds
+                          then
+                            if rule = certcheck_word.W_I64_ARITH
+                            then
+                              if holds
+                              then ok (false, ar2, work2)
+                              else
+                                let i ←
+                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                let i1 ←
+                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                if op = i
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.no_ovf ar2 pre wa wb (op =
+                                      i1)
+                                  ok (b1, ar3, work2)
+                                else
+                                  if op = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op =
+                                        i1)
+                                    ok (b1, ar3, work2)
+                                  else ok (false, ar2, work2)
+                            else ok (false, ar2, work2)
+                          else
+                            let i ←
+                              lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                            if op = i
+                            then
+                              let (b1, ar3) ←
+                                certcheck_word.is_small ar2 pre wa
+                              ok (b1, ar3, work2)
+                            else ok (false, ar2, work2)
+                        else
+                          if rule = certcheck_word.W_I64_ARITH
+                          then
+                            if holds
+                            then ok (false, ar2, work2)
+                            else
+                              let i ←
+                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                              let i1 ←
+                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                              if op = i
+                              then
+                                let (b1, ar3) ←
+                                  certcheck_word.no_ovf ar2 pre wa wb (op = i1)
+                                ok (b1, ar3, work2)
+                              else
+                                if op = i1
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.no_ovf ar2 pre wa wb (op =
+                                      i1)
+                                  ok (b1, ar3, work2)
+                                else ok (false, ar2, work2)
+                          else ok (false, ar2, work2)
+      else
+        if rule = certcheck_word.W_I64_CMP
+        then
+          if op = ssa_sym.ssa.OP_EQ_I64
+          then
+            let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+            let (b1, ar3) ←
+              certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds
+            ok (b1, ar3, work2)
+          else
+            if op = ssa_sym.ssa.OP_LT_I64
+            then
+              let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
+              let (b1, ar3) ←
+                certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds
+              ok (b1, ar3, work2)
+            else ok (false, ar2, work2)
+        else
+          if rule = certcheck_word.W_TERM_ORDER
+          then
+            let (b1, ar3) ←
+              certcheck_mach.path_check.term_order_rule ar2 pre op wa wb lit
+                pol holds
+            ok (b1, ar3, work2)
+          else
+            if rule = certcheck_word.W_TERM_CMP
+            then
+              let (b1, ar3) ←
+                certcheck_mach.path_check.term_cmp_rule ar2 op wa wb lit pol
+                  holds
+              if b1
+              then ok (true, ar3, work2)
+              else
+                let (b2, ar4) ←
+                  certcheck_mach.path_check.term_order_rule ar3 pre op wa wb
+                    lit pol holds
+                if b2
+                then ok (true, ar4, work2)
+                else
+                  let (b3, ar5) ←
+                    certcheck_mach.path_check.exact_eq_imm_rule ar4 op wa wb
+                      lit pol holds
+                  if b3
+                  then ok (true, ar5, work2)
+                  else
+                    let (b4, ar6) ←
+                      certcheck_mach.path_check.term_eq_fast_rule ar5 op wa wb
+                        lit pol holds
+                    ok (b4, ar6, work2)
             else
               if rule = certcheck_word.W_EXACT_EQ_IMM
               then
-                let i ← ssa_sym.ssa.OP_CMP + 1#u16
-                let o ← ssa_sym.sym.Arena.imm_of ar2 wa
-                let b1 := core.option.Option.is_some o
-                let imm ←
-                  if b1
-                  then ok true
-                  else
-                    do
-                    let o1 ← ssa_sym.sym.Arena.imm_of ar2 wb
-                    ok (core.option.Option.is_some o1)
-                if op = ssa_sym.ssa.OP_CMP
-                then
-                  if imm
-                  then
-                    let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-                    if op = ssa_sym.ssa.OP_CMP
-                    then
-                      let (b2, ar3) ←
-                        certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                          holds
-                      ok (b2, ar3, work2)
-                    else
-                      let (b2, ar3) ←
-                        certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                          (¬ holds)
-                      ok (b2, ar3, work2)
-                  else ok (false, ar2, work2)
-                else
-                  if op = i
-                  then
-                    if imm
-                    then
-                      let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-                      if op = ssa_sym.ssa.OP_CMP
-                      then
-                        let (b2, ar3) ←
-                          certcheck_mach.path_check.lit_says ar2 lit pol i1 wa
-                            wb holds
-                        ok (b2, ar3, work2)
-                      else
-                        let (b2, ar3) ←
-                          certcheck_mach.path_check.lit_says ar2 lit pol i1 wa
-                            wb (¬ holds)
-                        ok (b2, ar3, work2)
-                    else ok (false, ar2, work2)
-                  else ok (false, ar2, work2)
+                let (b1, ar3) ←
+                  certcheck_mach.path_check.exact_eq_imm_rule ar2 op wa wb lit
+                    pol holds
+                ok (b1, ar3, work2)
               else
                 if rule = certcheck_word.W_TERM_ADD
                 then
@@ -31132,7 +32211,7 @@ def certcheck_mach.path_check.word_rule
                           then
                             let all ← certcheck_word.Lits.new
                             let all1 ←
-                              certcheck_mach.path_check.word_rule_loop0 pre all
+                              certcheck_mach.path_check.word_rule_loop2 pre all
                                 0#usize
                             let all2 ← certcheck_word.Lits.push all1 lit pol
                             let i1 ← op - ssa_sym.ssa.OP_TYPE_TEST
@@ -31384,7 +32463,7 @@ def certcheck_mach.path_check.word_rule
                         then
                           let all ← certcheck_word.Lits.new
                           let all1 ←
-                            certcheck_mach.path_check.word_rule_loop1 pre all
+                            certcheck_mach.path_check.word_rule_loop3 pre all
                               0#usize
                           let all2 ← certcheck_word.Lits.push all1 lit pol
                           let i1 ← op - ssa_sym.ssa.OP_TYPE_TEST
@@ -31577,587 +32656,15 @@ def certcheck_mach.path_check.word_rule
                                 ok (b1, ar3, work2)
                               else ok (false, ar2, work2)
                         else ok (false, ar2, work2)
-      else
-        if rule = certcheck_word.W_I64_CMP
-        then
-          if op = ssa_sym.ssa.OP_EQ_I64
-          then
-            let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-            let (b1, ar3) ←
-              certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds
-            ok (b1, ar3, work2)
-          else
-            if op = ssa_sym.ssa.OP_LT_I64
-            then
-              let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
-              let (b1, ar3) ←
-                certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds
-              ok (b1, ar3, work2)
-            else ok (false, ar2, work2)
-        else
-          if rule = certcheck_word.W_TERM_ORDER
-          then
-            let i ← ssa_sym.ssa.OP_CMP + 4#u16
-            let i1 ← ssa_sym.ssa.OP_CMP + 5#u16
-            if op = i
-            then
-              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-              if b1
-              then
-                let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                if b2
-                then
-                  let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
-                  if op = i
-                  then
-                    let (b3, ar5) ←
-                      certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                        holds
-                    ok (b3, ar5, work2)
-                  else
-                    let (b3, ar5) ←
-                      certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                        (¬ holds)
-                    ok (b3, ar5, work2)
-                else ok (false, ar4, work2)
-              else ok (false, ar3, work2)
-            else
-              if op = i1
-              then
-                let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                if b1
-                then
-                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                  if b2
-                  then
-                    let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
-                    if op = i
-                    then
-                      let (b3, ar5) ←
-                        certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                          holds
-                      ok (b3, ar5, work2)
-                    else
-                      let (b3, ar5) ←
-                        certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                          (¬ holds)
-                      ok (b3, ar5, work2)
-                  else ok (false, ar4, work2)
-                else ok (false, ar3, work2)
-              else ok (false, ar2, work2)
-          else
-            if rule = certcheck_word.W_EXACT_EQ_IMM
-            then
-              let i ← ssa_sym.ssa.OP_CMP + 1#u16
-              let o ← ssa_sym.sym.Arena.imm_of ar2 wa
-              let b1 := core.option.Option.is_some o
-              let imm ←
-                if b1
-                then ok true
-                else
-                  do
-                  let o1 ← ssa_sym.sym.Arena.imm_of ar2 wb
-                  ok (core.option.Option.is_some o1)
-              if op = ssa_sym.ssa.OP_CMP
-              then
-                if imm
-                then
-                  let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-                  if op = ssa_sym.ssa.OP_CMP
-                  then
-                    let (b2, ar3) ←
-                      certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                        holds
-                    ok (b2, ar3, work2)
-                  else
-                    let (b2, ar3) ←
-                      certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                        (¬ holds)
-                    ok (b2, ar3, work2)
-                else ok (false, ar2, work2)
-              else
-                if op = i
-                then
-                  if imm
-                  then
-                    let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-                    if op = ssa_sym.ssa.OP_CMP
-                    then
-                      let (b2, ar3) ←
-                        certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                          holds
-                      ok (b2, ar3, work2)
-                    else
-                      let (b2, ar3) ←
-                        certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                          (¬ holds)
-                      ok (b2, ar3, work2)
-                  else ok (false, ar2, work2)
-                else ok (false, ar2, work2)
-            else
-              if rule = certcheck_word.W_TERM_ADD
-              then
-                if holds
-                then
-                  if rule = certcheck_word.W_HDR_ARITY
-                  then
-                    let (b1, ar3) ←
-                      certcheck_mach.path_check.hdr_arity_rule ar2 pre op wa b
-                        holds lit pol
-                    ok (b1, ar3, work2)
-                  else
-                    if rule = certcheck_word.W_TYPE_SET
-                    then
-                      if op >= ssa_sym.ssa.OP_TYPE_TEST
-                      then
-                        let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
-                        if op < i
-                        then
-                          let all ← certcheck_word.Lits.new
-                          let all1 ←
-                            certcheck_mach.path_check.word_rule_loop2 pre all
-                              0#usize
-                          let all2 ← certcheck_word.Lits.push all1 lit pol
-                          let i1 ← op - ssa_sym.ssa.OP_TYPE_TEST
-                          let (b1, ar3) ←
-                            certcheck_mach.path_check.type_set_rule ar2 all2 i1
-                              wa holds
-                          ok (b1, ar3, work2)
-                        else
-                          if rule = certcheck_word.W_UNBOX
-                          then
-                            if holds
-                            then
-                              if rule = certcheck_word.W_I64_ARITH
-                              then
-                                if holds
-                                then ok (false, ar2, work2)
-                                else
-                                  let i1 ←
-                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                                  let i2 ←
-                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                                  if op = i1
-                                  then
-                                    let (b1, ar3) ←
-                                      certcheck_word.no_ovf ar2 pre wa wb (op =
-                                        i2)
-                                    ok (b1, ar3, work2)
-                                  else
-                                    if op = i2
-                                    then
-                                      let (b1, ar3) ←
-                                        certcheck_word.no_ovf ar2 pre wa wb (op
-                                          = i2)
-                                      ok (b1, ar3, work2)
-                                    else ok (false, ar2, work2)
-                              else ok (false, ar2, work2)
-                            else
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                              if op = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.is_small ar2 pre wa
-                                ok (b1, ar3, work2)
-                              else ok (false, ar2, work2)
-                          else
-                            if rule = certcheck_word.W_I64_ARITH
-                            then
-                              if holds
-                              then ok (false, ar2, work2)
-                              else
-                                let i1 ←
-                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                                let i2 ←
-                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                                if op = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op =
-                                      i2)
-                                  ok (b1, ar3, work2)
-                                else
-                                  if op = i2
-                                  then
-                                    let (b1, ar3) ←
-                                      certcheck_word.no_ovf ar2 pre wa wb (op =
-                                        i2)
-                                    ok (b1, ar3, work2)
-                                  else ok (false, ar2, work2)
-                            else ok (false, ar2, work2)
-                      else
-                        if rule = certcheck_word.W_UNBOX
-                        then
-                          if holds
-                          then
-                            if rule = certcheck_word.W_I64_ARITH
-                            then
-                              if holds
-                              then ok (false, ar2, work2)
-                              else
-                                let i ←
-                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                                let i1 ←
-                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                                if op = i
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op =
-                                      i1)
-                                  ok (b1, ar3, work2)
-                                else
-                                  if op = i1
-                                  then
-                                    let (b1, ar3) ←
-                                      certcheck_word.no_ovf ar2 pre wa wb (op =
-                                        i1)
-                                    ok (b1, ar3, work2)
-                                  else ok (false, ar2, work2)
-                            else ok (false, ar2, work2)
-                          else
-                            let i ←
-                              lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                            if op = i
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.is_small ar2 pre wa
-                              ok (b1, ar3, work2)
-                            else ok (false, ar2, work2)
-                        else
-                          if rule = certcheck_word.W_I64_ARITH
-                          then
-                            if holds
-                            then ok (false, ar2, work2)
-                            else
-                              let i ←
-                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                              if op = i
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                                ok (b1, ar3, work2)
-                              else
-                                if op = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op =
-                                      i1)
-                                  ok (b1, ar3, work2)
-                                else ok (false, ar2, work2)
-                          else ok (false, ar2, work2)
-                    else
-                      if rule = certcheck_word.W_UNBOX
-                      then
-                        if holds
-                        then
-                          if rule = certcheck_word.W_I64_ARITH
-                          then
-                            if holds
-                            then ok (false, ar2, work2)
-                            else
-                              let i ←
-                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                              if op = i
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                                ok (b1, ar3, work2)
-                              else
-                                if op = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op =
-                                      i1)
-                                  ok (b1, ar3, work2)
-                                else ok (false, ar2, work2)
-                          else ok (false, ar2, work2)
-                        else
-                          let i ←
-                            lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                          if op = i
-                          then
-                            let (b1, ar3) ←
-                              certcheck_word.is_small ar2 pre wa
-                            ok (b1, ar3, work2)
-                          else ok (false, ar2, work2)
-                      else
-                        if rule = certcheck_word.W_I64_ARITH
-                        then
-                          if holds
-                          then ok (false, ar2, work2)
-                          else
-                            let i ←
-                              lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                            let i1 ←
-                              lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                            if op = i
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                              ok (b1, ar3, work2)
-                            else
-                              if op = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                                ok (b1, ar3, work2)
-                              else ok (false, ar2, work2)
-                        else ok (false, ar2, work2)
-                else
-                  let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
-                  let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
-                  if op = i
-                  then
-                    let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                    if b1
-                    then
-                      let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                      if b2
-                      then
-                        let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
-                        let (b15, ar6) ←
-                          ssa_sym.sym.Arena.add ar5 wb fif true
-                        let (b3, ar7) ←
-                          certcheck_word.no_ovf ar6 pre wa b15 (op = i1)
-                        ok (b3, ar7, work2)
-                      else ok (false, ar4, work2)
-                    else ok (false, ar3, work2)
-                  else
-                    if op = i1
-                    then
-                      let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                      if b1
-                      then
-                        let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                        if b2
-                        then
-                          let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
-                          let (b15, ar6) ←
-                            ssa_sym.sym.Arena.add ar5 wb fif true
-                          let (b3, ar7) ←
-                            certcheck_word.no_ovf ar6 pre wa b15 (op = i1)
-                          ok (b3, ar7, work2)
-                        else ok (false, ar4, work2)
-                      else ok (false, ar3, work2)
-                    else ok (false, ar2, work2)
-              else
-                if rule = certcheck_word.W_HDR_ARITY
-                then
-                  let (b1, ar3) ←
-                    certcheck_mach.path_check.hdr_arity_rule ar2 pre op wa b
-                      holds lit pol
-                  ok (b1, ar3, work2)
-                else
-                  if rule = certcheck_word.W_TYPE_SET
-                  then
-                    if op >= ssa_sym.ssa.OP_TYPE_TEST
-                    then
-                      let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
-                      if op < i
-                      then
-                        let all ← certcheck_word.Lits.new
-                        let all1 ←
-                          certcheck_mach.path_check.word_rule_loop3 pre all
-                            0#usize
-                        let all2 ← certcheck_word.Lits.push all1 lit pol
-                        let i1 ← op - ssa_sym.ssa.OP_TYPE_TEST
-                        let (b1, ar3) ←
-                          certcheck_mach.path_check.type_set_rule ar2 all2 i1
-                            wa holds
-                        ok (b1, ar3, work2)
-                      else
-                        if rule = certcheck_word.W_UNBOX
-                        then
-                          if holds
-                          then
-                            if rule = certcheck_word.W_I64_ARITH
-                            then
-                              if holds
-                              then ok (false, ar2, work2)
-                              else
-                                let i1 ←
-                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                                let i2 ←
-                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                                if op = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op =
-                                      i2)
-                                  ok (b1, ar3, work2)
-                                else
-                                  if op = i2
-                                  then
-                                    let (b1, ar3) ←
-                                      certcheck_word.no_ovf ar2 pre wa wb (op =
-                                        i2)
-                                    ok (b1, ar3, work2)
-                                  else ok (false, ar2, work2)
-                            else ok (false, ar2, work2)
-                          else
-                            let i1 ←
-                              lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                            if op = i1
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.is_small ar2 pre wa
-                              ok (b1, ar3, work2)
-                            else ok (false, ar2, work2)
-                        else
-                          if rule = certcheck_word.W_I64_ARITH
-                          then
-                            if holds
-                            then ok (false, ar2, work2)
-                            else
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                              let i2 ←
-                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                              if op = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op = i2)
-                                ok (b1, ar3, work2)
-                              else
-                                if op = i2
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op =
-                                      i2)
-                                  ok (b1, ar3, work2)
-                                else ok (false, ar2, work2)
-                          else ok (false, ar2, work2)
-                    else
-                      if rule = certcheck_word.W_UNBOX
-                      then
-                        if holds
-                        then
-                          if rule = certcheck_word.W_I64_ARITH
-                          then
-                            if holds
-                            then ok (false, ar2, work2)
-                            else
-                              let i ←
-                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                              if op = i
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                                ok (b1, ar3, work2)
-                              else
-                                if op = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op =
-                                      i1)
-                                  ok (b1, ar3, work2)
-                                else ok (false, ar2, work2)
-                          else ok (false, ar2, work2)
-                        else
-                          let i ←
-                            lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                          if op = i
-                          then
-                            let (b1, ar3) ←
-                              certcheck_word.is_small ar2 pre wa
-                            ok (b1, ar3, work2)
-                          else ok (false, ar2, work2)
-                      else
-                        if rule = certcheck_word.W_I64_ARITH
-                        then
-                          if holds
-                          then ok (false, ar2, work2)
-                          else
-                            let i ←
-                              lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                            let i1 ←
-                              lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                            if op = i
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                              ok (b1, ar3, work2)
-                            else
-                              if op = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                                ok (b1, ar3, work2)
-                              else ok (false, ar2, work2)
-                        else ok (false, ar2, work2)
-                  else
-                    if rule = certcheck_word.W_UNBOX
-                    then
-                      if holds
-                      then
-                        if rule = certcheck_word.W_I64_ARITH
-                        then
-                          if holds
-                          then ok (false, ar2, work2)
-                          else
-                            let i ←
-                              lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                            let i1 ←
-                              lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                            if op = i
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                              ok (b1, ar3, work2)
-                            else
-                              if op = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                                ok (b1, ar3, work2)
-                              else ok (false, ar2, work2)
-                        else ok (false, ar2, work2)
-                      else
-                        let i ← lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                        if op = i
-                        then
-                          let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                          ok (b1, ar3, work2)
-                        else ok (false, ar2, work2)
-                    else
-                      if rule = certcheck_word.W_I64_ARITH
-                      then
-                        if holds
-                        then ok (false, ar2, work2)
-                        else
-                          let i ← lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                          let i1 ←
-                            lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                          if op = i
-                          then
-                            let (b1, ar3) ←
-                              certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                            ok (b1, ar3, work2)
-                          else
-                            if op = i1
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.no_ovf ar2 pre wa wb (op = i1)
-                              ok (b1, ar3, work2)
-                            else ok (false, ar2, work2)
-                      else ok (false, ar2, work2)
   | BeamcCore.Opt.ssa_sym.sym.Node.Fails op a b =>
     let op1 ← lift (op ||| 32768#u16)
-    let (wa, ar1, work1) ← certcheck_word.wexpand ar ps.lits a ps.epoch work
+    let (wa, ar1, work1) ← certcheck_word.wexpand ar ps.lits a ep work
     let (ar2, work2, wb) ←
       if b = ssa_sym.sym.NONE
       then ok (ar1, work1, ssa_sym.sym.NONE)
       else
         do
-        let (wb1, ar3, work3) ←
-          certcheck_word.wexpand ar1 ps.lits b ps.epoch work1
+        let (wb1, ar3, work3) ← certcheck_word.wexpand ar1 ps.lits b ep work1
         ok (ar3, work3, wb1)
     if wa = ssa_sym.sym.NONE
     then ok (false, ar2, work2)
@@ -32186,103 +32693,579 @@ def certcheck_mach.path_check.word_rule
           else
             if rule = certcheck_word.W_TERM_ORDER
             then
-              let i ← ssa_sym.ssa.OP_CMP + 4#u16
-              let i1 ← ssa_sym.ssa.OP_CMP + 5#u16
-              if op1 = i
+              let (b1, ar3) ←
+                certcheck_mach.path_check.term_order_rule ar2 pre op1 wa wb lit
+                  pol holds
+              ok (b1, ar3, work2)
+            else
+              if rule = certcheck_word.W_TERM_CMP
               then
-                let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                let (b1, ar3) ←
+                  certcheck_mach.path_check.term_cmp_rule ar2 op1 wa wb lit pol
+                    holds
                 if b1
-                then
-                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                then ok (true, ar3, work2)
+                else
+                  let (b2, ar4) ←
+                    certcheck_mach.path_check.term_order_rule ar3 pre op1 wa wb
+                      lit pol holds
                   if b2
-                  then
-                    let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
-                    if op1 = i
-                    then
-                      let (b3, ar5) ←
-                        certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                          holds
-                      ok (b3, ar5, work2)
+                  then ok (true, ar4, work2)
+                  else
+                    let (b3, ar5) ←
+                      certcheck_mach.path_check.exact_eq_imm_rule ar4 op1 wa wb
+                        lit pol holds
+                    if b3
+                    then ok (true, ar5, work2)
                     else
-                      let (b3, ar5) ←
-                        certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                          (¬ holds)
-                      ok (b3, ar5, work2)
-                  else ok (false, ar4, work2)
-                else ok (false, ar3, work2)
+                      let (b4, ar6) ←
+                        certcheck_mach.path_check.term_eq_fast_rule ar5 op1 wa
+                          wb lit pol holds
+                      ok (b4, ar6, work2)
               else
-                if op1 = i1
+                if rule = certcheck_word.W_EXACT_EQ_IMM
                 then
-                  let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                  if b1
+                  let (b1, ar3) ←
+                    certcheck_mach.path_check.exact_eq_imm_rule ar2 op1 wa wb
+                      lit pol holds
+                  ok (b1, ar3, work2)
+                else
+                  if rule = certcheck_word.W_TERM_ADD
                   then
-                    let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                    if b2
+                    if holds
                     then
-                      let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
+                      if rule = certcheck_word.W_HDR_ARITY
+                      then
+                        let (b1, ar3) ←
+                          certcheck_mach.path_check.hdr_arity_rule ar2 pre op1
+                            wa b holds lit pol
+                        ok (b1, ar3, work2)
+                      else
+                        if rule = certcheck_word.W_TYPE_SET
+                        then
+                          if op1 >= ssa_sym.ssa.OP_TYPE_TEST
+                          then
+                            let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
+                            if op1 < i
+                            then
+                              let all ← certcheck_word.Lits.new
+                              let all1 ←
+                                certcheck_mach.path_check.word_rule_loop4 pre
+                                  all 0#usize
+                              let all2 ←
+                                certcheck_word.Lits.push all1 lit pol
+                              let i1 ← op1 - ssa_sym.ssa.OP_TYPE_TEST
+                              let (b1, ar3) ←
+                                certcheck_mach.path_check.type_set_rule ar2
+                                  all2 i1 wa holds
+                              ok (b1, ar3, work2)
+                            else
+                              if rule = certcheck_word.W_UNBOX
+                              then
+                                if holds
+                                then
+                                  if rule = certcheck_word.W_I64_ARITH
+                                  then
+                                    if holds
+                                    then ok (false, ar2, work2)
+                                    else
+                                      let i1 ←
+                                        lift (ssa_sym.ssa.OP_ADD_I64 |||
+                                          32768#u16)
+                                      let i2 ←
+                                        lift (ssa_sym.ssa.OP_SUB_I64 |||
+                                          32768#u16)
+                                      if op1 = i1
+                                      then
+                                        let (b1, ar3) ←
+                                          certcheck_word.no_ovf ar2 pre wa wb
+                                            (op1 = i2)
+                                        ok (b1, ar3, work2)
+                                      else
+                                        if op1 = i2
+                                        then
+                                          let (b1, ar3) ←
+                                            certcheck_word.no_ovf ar2 pre wa wb
+                                              (op1 = i2)
+                                          ok (b1, ar3, work2)
+                                        else ok (false, ar2, work2)
+                                  else ok (false, ar2, work2)
+                                else
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_UNBOX_I64 |||
+                                      32768#u16)
+                                  if op1 = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.is_small ar2 pre wa
+                                    ok (b1, ar3, work2)
+                                  else ok (false, ar2, work2)
+                              else
+                                if rule = certcheck_word.W_I64_ARITH
+                                then
+                                  if holds
+                                  then ok (false, ar2, work2)
+                                  else
+                                    let i1 ←
+                                      lift (ssa_sym.ssa.OP_ADD_I64 |||
+                                        32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_SUB_I64 |||
+                                        32768#u16)
+                                    if op1 = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb
+                                          (op1 = i2)
+                                      ok (b1, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b1, ar3) ←
+                                          certcheck_word.no_ovf ar2 pre wa wb
+                                            (op1 = i2)
+                                        ok (b1, ar3, work2)
+                                      else ok (false, ar2, work2)
+                                else ok (false, ar2, work2)
+                          else
+                            if rule = certcheck_word.W_UNBOX
+                            then
+                              if holds
+                              then
+                                if rule = certcheck_word.W_I64_ARITH
+                                then
+                                  if holds
+                                  then ok (false, ar2, work2)
+                                  else
+                                    let i ←
+                                      lift (ssa_sym.ssa.OP_ADD_I64 |||
+                                        32768#u16)
+                                    let i1 ←
+                                      lift (ssa_sym.ssa.OP_SUB_I64 |||
+                                        32768#u16)
+                                    if op1 = i
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb
+                                          (op1 = i1)
+                                      ok (b1, ar3, work2)
+                                    else
+                                      if op1 = i1
+                                      then
+                                        let (b1, ar3) ←
+                                          certcheck_word.no_ovf ar2 pre wa wb
+                                            (op1 = i1)
+                                        ok (b1, ar3, work2)
+                                      else ok (false, ar2, work2)
+                                else ok (false, ar2, work2)
+                              else
+                                let i ←
+                                  lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                                if op1 = i
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.is_small ar2 pre wa
+                                  ok (b1, ar3, work2)
+                                else ok (false, ar2, work2)
+                            else
+                              if rule = certcheck_word.W_I64_ARITH
+                              then
+                                if holds
+                                then ok (false, ar2, work2)
+                                else
+                                  let i ←
+                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  if op1 = i
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op1
+                                        = i1)
+                                    ok (b1, ar3, work2)
+                                  else
+                                    if op1 = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb
+                                          (op1 = i1)
+                                      ok (b1, ar3, work2)
+                                    else ok (false, ar2, work2)
+                              else ok (false, ar2, work2)
+                        else
+                          if rule = certcheck_word.W_UNBOX
+                          then
+                            if holds
+                            then
+                              if rule = certcheck_word.W_I64_ARITH
+                              then
+                                if holds
+                                then ok (false, ar2, work2)
+                                else
+                                  let i ←
+                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  if op1 = i
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op1
+                                        = i1)
+                                    ok (b1, ar3, work2)
+                                  else
+                                    if op1 = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb
+                                          (op1 = i1)
+                                      ok (b1, ar3, work2)
+                                    else ok (false, ar2, work2)
+                              else ok (false, ar2, work2)
+                            else
+                              let i ←
+                                lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                              if op1 = i
+                              then
+                                let (b1, ar3) ←
+                                  certcheck_word.is_small ar2 pre wa
+                                ok (b1, ar3, work2)
+                              else ok (false, ar2, work2)
+                          else
+                            if rule = certcheck_word.W_I64_ARITH
+                            then
+                              if holds
+                              then ok (false, ar2, work2)
+                              else
+                                let i ←
+                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                let i1 ←
+                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                if op1 = i
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
+                                      i1)
+                                  ok (b1, ar3, work2)
+                                else
+                                  if op1 = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op1
+                                        = i1)
+                                    ok (b1, ar3, work2)
+                                  else ok (false, ar2, work2)
+                            else ok (false, ar2, work2)
+                    else
+                      let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
+                      let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
                       if op1 = i
                       then
-                        let (b3, ar5) ←
-                          certcheck_mach.path_check.lit_says ar4 lit pol i2 wa
-                            wb holds
-                        ok (b3, ar5, work2)
+                        let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                        if b1
+                        then
+                          let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                          if b2
+                          then
+                            let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                            let (b15, ar6) ←
+                              ssa_sym.sym.Arena.add ar5 wb fif true
+                            let (b3, ar7) ←
+                              certcheck_word.no_ovf ar6 pre wa b15 (op1 = i1)
+                            ok (b3, ar7, work2)
+                          else ok (false, ar4, work2)
+                        else ok (false, ar3, work2)
                       else
-                        let (b3, ar5) ←
-                          certcheck_mach.path_check.lit_says ar4 lit pol i2 wa
-                            wb (¬ holds)
-                        ok (b3, ar5, work2)
-                    else ok (false, ar4, work2)
-                  else ok (false, ar3, work2)
-                else ok (false, ar2, work2)
+                        if op1 = i1
+                        then
+                          let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+                          if b1
+                          then
+                            let (b2, ar4) ←
+                              certcheck_word.is_small ar3 pre wb
+                            if b2
+                            then
+                              let (fif, ar5) ←
+                                ssa_sym.sym.Arena.imm ar4 15#u64
+                              let (b15, ar6) ←
+                                ssa_sym.sym.Arena.add ar5 wb fif true
+                              let (b3, ar7) ←
+                                certcheck_word.no_ovf ar6 pre wa b15 (op1 = i1)
+                              ok (b3, ar7, work2)
+                            else ok (false, ar4, work2)
+                          else ok (false, ar3, work2)
+                        else ok (false, ar2, work2)
+                  else
+                    if rule = certcheck_word.W_HDR_ARITY
+                    then
+                      let (b1, ar3) ←
+                        certcheck_mach.path_check.hdr_arity_rule ar2 pre op1 wa
+                          b holds lit pol
+                      ok (b1, ar3, work2)
+                    else
+                      if rule = certcheck_word.W_TYPE_SET
+                      then
+                        if op1 >= ssa_sym.ssa.OP_TYPE_TEST
+                        then
+                          let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
+                          if op1 < i
+                          then
+                            let all ← certcheck_word.Lits.new
+                            let all1 ←
+                              certcheck_mach.path_check.word_rule_loop5 pre all
+                                0#usize
+                            let all2 ← certcheck_word.Lits.push all1 lit pol
+                            let i1 ← op1 - ssa_sym.ssa.OP_TYPE_TEST
+                            let (b1, ar3) ←
+                              certcheck_mach.path_check.type_set_rule ar2 all2
+                                i1 wa holds
+                            ok (b1, ar3, work2)
+                          else
+                            if rule = certcheck_word.W_UNBOX
+                            then
+                              if holds
+                              then
+                                if rule = certcheck_word.W_I64_ARITH
+                                then
+                                  if holds
+                                  then ok (false, ar2, work2)
+                                  else
+                                    let i1 ←
+                                      lift (ssa_sym.ssa.OP_ADD_I64 |||
+                                        32768#u16)
+                                    let i2 ←
+                                      lift (ssa_sym.ssa.OP_SUB_I64 |||
+                                        32768#u16)
+                                    if op1 = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb
+                                          (op1 = i2)
+                                      ok (b1, ar3, work2)
+                                    else
+                                      if op1 = i2
+                                      then
+                                        let (b1, ar3) ←
+                                          certcheck_word.no_ovf ar2 pre wa wb
+                                            (op1 = i2)
+                                        ok (b1, ar3, work2)
+                                      else ok (false, ar2, work2)
+                                else ok (false, ar2, work2)
+                              else
+                                let i1 ←
+                                  lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                                if op1 = i1
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.is_small ar2 pre wa
+                                  ok (b1, ar3, work2)
+                                else ok (false, ar2, work2)
+                            else
+                              if rule = certcheck_word.W_I64_ARITH
+                              then
+                                if holds
+                                then ok (false, ar2, work2)
+                                else
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                  let i2 ←
+                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  if op1 = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op1
+                                        = i2)
+                                    ok (b1, ar3, work2)
+                                  else
+                                    if op1 = i2
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb
+                                          (op1 = i2)
+                                      ok (b1, ar3, work2)
+                                    else ok (false, ar2, work2)
+                              else ok (false, ar2, work2)
+                        else
+                          if rule = certcheck_word.W_UNBOX
+                          then
+                            if holds
+                            then
+                              if rule = certcheck_word.W_I64_ARITH
+                              then
+                                if holds
+                                then ok (false, ar2, work2)
+                                else
+                                  let i ←
+                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                  let i1 ←
+                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                  if op1 = i
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op1
+                                        = i1)
+                                    ok (b1, ar3, work2)
+                                  else
+                                    if op1 = i1
+                                    then
+                                      let (b1, ar3) ←
+                                        certcheck_word.no_ovf ar2 pre wa wb
+                                          (op1 = i1)
+                                      ok (b1, ar3, work2)
+                                    else ok (false, ar2, work2)
+                              else ok (false, ar2, work2)
+                            else
+                              let i ←
+                                lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                              if op1 = i
+                              then
+                                let (b1, ar3) ←
+                                  certcheck_word.is_small ar2 pre wa
+                                ok (b1, ar3, work2)
+                              else ok (false, ar2, work2)
+                          else
+                            if rule = certcheck_word.W_I64_ARITH
+                            then
+                              if holds
+                              then ok (false, ar2, work2)
+                              else
+                                let i ←
+                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                let i1 ←
+                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                if op1 = i
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
+                                      i1)
+                                  ok (b1, ar3, work2)
+                                else
+                                  if op1 = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op1
+                                        = i1)
+                                    ok (b1, ar3, work2)
+                                  else ok (false, ar2, work2)
+                            else ok (false, ar2, work2)
+                      else
+                        if rule = certcheck_word.W_UNBOX
+                        then
+                          if holds
+                          then
+                            if rule = certcheck_word.W_I64_ARITH
+                            then
+                              if holds
+                              then ok (false, ar2, work2)
+                              else
+                                let i ←
+                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                                let i1 ←
+                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                                if op1 = i
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
+                                      i1)
+                                  ok (b1, ar3, work2)
+                                else
+                                  if op1 = i1
+                                  then
+                                    let (b1, ar3) ←
+                                      certcheck_word.no_ovf ar2 pre wa wb (op1
+                                        = i1)
+                                    ok (b1, ar3, work2)
+                                  else ok (false, ar2, work2)
+                            else ok (false, ar2, work2)
+                          else
+                            let i ←
+                              lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
+                            if op1 = i
+                            then
+                              let (b1, ar3) ←
+                                certcheck_word.is_small ar2 pre wa
+                              ok (b1, ar3, work2)
+                            else ok (false, ar2, work2)
+                        else
+                          if rule = certcheck_word.W_I64_ARITH
+                          then
+                            if holds
+                            then ok (false, ar2, work2)
+                            else
+                              let i ←
+                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
+                              let i1 ←
+                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
+                              if op1 = i
+                              then
+                                let (b1, ar3) ←
+                                  certcheck_word.no_ovf ar2 pre wa wb (op1 =
+                                    i1)
+                                ok (b1, ar3, work2)
+                              else
+                                if op1 = i1
+                                then
+                                  let (b1, ar3) ←
+                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
+                                      i1)
+                                  ok (b1, ar3, work2)
+                                else ok (false, ar2, work2)
+                          else ok (false, ar2, work2)
+      else
+        if rule = certcheck_word.W_I64_CMP
+        then
+          if op1 = ssa_sym.ssa.OP_EQ_I64
+          then
+            let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
+            let (b1, ar3) ←
+              certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds
+            ok (b1, ar3, work2)
+          else
+            if op1 = ssa_sym.ssa.OP_LT_I64
+            then
+              let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
+              let (b1, ar3) ←
+                certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds
+              ok (b1, ar3, work2)
+            else ok (false, ar2, work2)
+        else
+          if rule = certcheck_word.W_TERM_ORDER
+          then
+            let (b1, ar3) ←
+              certcheck_mach.path_check.term_order_rule ar2 pre op1 wa wb lit
+                pol holds
+            ok (b1, ar3, work2)
+          else
+            if rule = certcheck_word.W_TERM_CMP
+            then
+              let (b1, ar3) ←
+                certcheck_mach.path_check.term_cmp_rule ar2 op1 wa wb lit pol
+                  holds
+              if b1
+              then ok (true, ar3, work2)
+              else
+                let (b2, ar4) ←
+                  certcheck_mach.path_check.term_order_rule ar3 pre op1 wa wb
+                    lit pol holds
+                if b2
+                then ok (true, ar4, work2)
+                else
+                  let (b3, ar5) ←
+                    certcheck_mach.path_check.exact_eq_imm_rule ar4 op1 wa wb
+                      lit pol holds
+                  if b3
+                  then ok (true, ar5, work2)
+                  else
+                    let (b4, ar6) ←
+                      certcheck_mach.path_check.term_eq_fast_rule ar5 op1 wa wb
+                        lit pol holds
+                    ok (b4, ar6, work2)
             else
               if rule = certcheck_word.W_EXACT_EQ_IMM
               then
-                let i ← ssa_sym.ssa.OP_CMP + 1#u16
-                let o ← ssa_sym.sym.Arena.imm_of ar2 wa
-                let b1 := core.option.Option.is_some o
-                let imm ←
-                  if b1
-                  then ok true
-                  else
-                    do
-                    let o1 ← ssa_sym.sym.Arena.imm_of ar2 wb
-                    ok (core.option.Option.is_some o1)
-                if op1 = ssa_sym.ssa.OP_CMP
-                then
-                  if imm
-                  then
-                    let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-                    if op1 = ssa_sym.ssa.OP_CMP
-                    then
-                      let (b2, ar3) ←
-                        certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                          holds
-                      ok (b2, ar3, work2)
-                    else
-                      let (b2, ar3) ←
-                        certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                          (¬ holds)
-                      ok (b2, ar3, work2)
-                  else ok (false, ar2, work2)
-                else
-                  if op1 = i
-                  then
-                    if imm
-                    then
-                      let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-                      if op1 = ssa_sym.ssa.OP_CMP
-                      then
-                        let (b2, ar3) ←
-                          certcheck_mach.path_check.lit_says ar2 lit pol i1 wa
-                            wb holds
-                        ok (b2, ar3, work2)
-                      else
-                        let (b2, ar3) ←
-                          certcheck_mach.path_check.lit_says ar2 lit pol i1 wa
-                            wb (¬ holds)
-                        ok (b2, ar3, work2)
-                    else ok (false, ar2, work2)
-                  else ok (false, ar2, work2)
+                let (b1, ar3) ←
+                  certcheck_mach.path_check.exact_eq_imm_rule ar2 op1 wa wb lit
+                    pol holds
+                ok (b1, ar3, work2)
               else
                 if rule = certcheck_word.W_TERM_ADD
                 then
@@ -32304,7 +33287,7 @@ def certcheck_mach.path_check.word_rule
                           then
                             let all ← certcheck_word.Lits.new
                             let all1 ←
-                              certcheck_mach.path_check.word_rule_loop4 pre all
+                              certcheck_mach.path_check.word_rule_loop6 pre all
                                 0#usize
                             let all2 ← certcheck_word.Lits.push all1 lit pol
                             let i1 ← op1 - ssa_sym.ssa.OP_TYPE_TEST
@@ -32557,7 +33540,7 @@ def certcheck_mach.path_check.word_rule
                         then
                           let all ← certcheck_word.Lits.new
                           let all1 ←
-                            certcheck_mach.path_check.word_rule_loop5 pre all
+                            certcheck_mach.path_check.word_rule_loop7 pre all
                               0#usize
                           let all2 ← certcheck_word.Lits.push all1 lit pol
                           let i1 ← op1 - ssa_sym.ssa.OP_TYPE_TEST
@@ -32753,584 +33736,6 @@ def certcheck_mach.path_check.word_rule
                                 ok (b1, ar3, work2)
                               else ok (false, ar2, work2)
                         else ok (false, ar2, work2)
-      else
-        if rule = certcheck_word.W_I64_CMP
-        then
-          if op1 = ssa_sym.ssa.OP_EQ_I64
-          then
-            let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-            let (b1, ar3) ←
-              certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds
-            ok (b1, ar3, work2)
-          else
-            if op1 = ssa_sym.ssa.OP_LT_I64
-            then
-              let i ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
-              let (b1, ar3) ←
-                certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds
-              ok (b1, ar3, work2)
-            else ok (false, ar2, work2)
-        else
-          if rule = certcheck_word.W_TERM_ORDER
-          then
-            let i ← ssa_sym.ssa.OP_CMP + 4#u16
-            let i1 ← ssa_sym.ssa.OP_CMP + 5#u16
-            if op1 = i
-            then
-              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-              if b1
-              then
-                let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                if b2
-                then
-                  let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
-                  if op1 = i
-                  then
-                    let (b3, ar5) ←
-                      certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                        holds
-                    ok (b3, ar5, work2)
-                  else
-                    let (b3, ar5) ←
-                      certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                        (¬ holds)
-                    ok (b3, ar5, work2)
-                else ok (false, ar4, work2)
-              else ok (false, ar3, work2)
-            else
-              if op1 = i1
-              then
-                let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                if b1
-                then
-                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                  if b2
-                  then
-                    let i2 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Lt
-                    if op1 = i
-                    then
-                      let (b3, ar5) ←
-                        certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                          holds
-                      ok (b3, ar5, work2)
-                    else
-                      let (b3, ar5) ←
-                        certcheck_mach.path_check.lit_says ar4 lit pol i2 wa wb
-                          (¬ holds)
-                      ok (b3, ar5, work2)
-                  else ok (false, ar4, work2)
-                else ok (false, ar3, work2)
-              else ok (false, ar2, work2)
-          else
-            if rule = certcheck_word.W_EXACT_EQ_IMM
-            then
-              let i ← ssa_sym.ssa.OP_CMP + 1#u16
-              let o ← ssa_sym.sym.Arena.imm_of ar2 wa
-              let b1 := core.option.Option.is_some o
-              let imm ←
-                if b1
-                then ok true
-                else
-                  do
-                  let o1 ← ssa_sym.sym.Arena.imm_of ar2 wb
-                  ok (core.option.Option.is_some o1)
-              if op1 = ssa_sym.ssa.OP_CMP
-              then
-                if imm
-                then
-                  let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-                  if op1 = ssa_sym.ssa.OP_CMP
-                  then
-                    let (b2, ar3) ←
-                      certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                        holds
-                    ok (b2, ar3, work2)
-                  else
-                    let (b2, ar3) ←
-                      certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                        (¬ holds)
-                    ok (b2, ar3, work2)
-                else ok (false, ar2, work2)
-              else
-                if op1 = i
-                then
-                  if imm
-                  then
-                    let i1 ← ssa_sym.sym.cond_code beamc_core.mach.Cond.Eq
-                    if op1 = ssa_sym.ssa.OP_CMP
-                    then
-                      let (b2, ar3) ←
-                        certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                          holds
-                      ok (b2, ar3, work2)
-                    else
-                      let (b2, ar3) ←
-                        certcheck_mach.path_check.lit_says ar2 lit pol i1 wa wb
-                          (¬ holds)
-                      ok (b2, ar3, work2)
-                  else ok (false, ar2, work2)
-                else ok (false, ar2, work2)
-            else
-              if rule = certcheck_word.W_TERM_ADD
-              then
-                if holds
-                then
-                  if rule = certcheck_word.W_HDR_ARITY
-                  then
-                    let (b1, ar3) ←
-                      certcheck_mach.path_check.hdr_arity_rule ar2 pre op1 wa b
-                        holds lit pol
-                    ok (b1, ar3, work2)
-                  else
-                    if rule = certcheck_word.W_TYPE_SET
-                    then
-                      if op1 >= ssa_sym.ssa.OP_TYPE_TEST
-                      then
-                        let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
-                        if op1 < i
-                        then
-                          let all ← certcheck_word.Lits.new
-                          let all1 ←
-                            certcheck_mach.path_check.word_rule_loop6 pre all
-                              0#usize
-                          let all2 ← certcheck_word.Lits.push all1 lit pol
-                          let i1 ← op1 - ssa_sym.ssa.OP_TYPE_TEST
-                          let (b1, ar3) ←
-                            certcheck_mach.path_check.type_set_rule ar2 all2 i1
-                              wa holds
-                          ok (b1, ar3, work2)
-                        else
-                          if rule = certcheck_word.W_UNBOX
-                          then
-                            if holds
-                            then
-                              if rule = certcheck_word.W_I64_ARITH
-                              then
-                                if holds
-                                then ok (false, ar2, work2)
-                                else
-                                  let i1 ←
-                                    lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                                  let i2 ←
-                                    lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                                  if op1 = i1
-                                  then
-                                    let (b1, ar3) ←
-                                      certcheck_word.no_ovf ar2 pre wa wb (op1
-                                        = i2)
-                                    ok (b1, ar3, work2)
-                                  else
-                                    if op1 = i2
-                                    then
-                                      let (b1, ar3) ←
-                                        certcheck_word.no_ovf ar2 pre wa wb
-                                          (op1 = i2)
-                                      ok (b1, ar3, work2)
-                                    else ok (false, ar2, work2)
-                              else ok (false, ar2, work2)
-                            else
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                              if op1 = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.is_small ar2 pre wa
-                                ok (b1, ar3, work2)
-                              else ok (false, ar2, work2)
-                          else
-                            if rule = certcheck_word.W_I64_ARITH
-                            then
-                              if holds
-                              then ok (false, ar2, work2)
-                              else
-                                let i1 ←
-                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                                let i2 ←
-                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                                if op1 = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                      i2)
-                                  ok (b1, ar3, work2)
-                                else
-                                  if op1 = i2
-                                  then
-                                    let (b1, ar3) ←
-                                      certcheck_word.no_ovf ar2 pre wa wb (op1
-                                        = i2)
-                                    ok (b1, ar3, work2)
-                                  else ok (false, ar2, work2)
-                            else ok (false, ar2, work2)
-                      else
-                        if rule = certcheck_word.W_UNBOX
-                        then
-                          if holds
-                          then
-                            if rule = certcheck_word.W_I64_ARITH
-                            then
-                              if holds
-                              then ok (false, ar2, work2)
-                              else
-                                let i ←
-                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                                let i1 ←
-                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                                if op1 = i
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                      i1)
-                                  ok (b1, ar3, work2)
-                                else
-                                  if op1 = i1
-                                  then
-                                    let (b1, ar3) ←
-                                      certcheck_word.no_ovf ar2 pre wa wb (op1
-                                        = i1)
-                                    ok (b1, ar3, work2)
-                                  else ok (false, ar2, work2)
-                            else ok (false, ar2, work2)
-                          else
-                            let i ←
-                              lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                            if op1 = i
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.is_small ar2 pre wa
-                              ok (b1, ar3, work2)
-                            else ok (false, ar2, work2)
-                        else
-                          if rule = certcheck_word.W_I64_ARITH
-                          then
-                            if holds
-                            then ok (false, ar2, work2)
-                            else
-                              let i ←
-                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                              if op1 = i
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                    i1)
-                                ok (b1, ar3, work2)
-                              else
-                                if op1 = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                      i1)
-                                  ok (b1, ar3, work2)
-                                else ok (false, ar2, work2)
-                          else ok (false, ar2, work2)
-                    else
-                      if rule = certcheck_word.W_UNBOX
-                      then
-                        if holds
-                        then
-                          if rule = certcheck_word.W_I64_ARITH
-                          then
-                            if holds
-                            then ok (false, ar2, work2)
-                            else
-                              let i ←
-                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                              if op1 = i
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                    i1)
-                                ok (b1, ar3, work2)
-                              else
-                                if op1 = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                      i1)
-                                  ok (b1, ar3, work2)
-                                else ok (false, ar2, work2)
-                          else ok (false, ar2, work2)
-                        else
-                          let i ←
-                            lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                          if op1 = i
-                          then
-                            let (b1, ar3) ←
-                              certcheck_word.is_small ar2 pre wa
-                            ok (b1, ar3, work2)
-                          else ok (false, ar2, work2)
-                      else
-                        if rule = certcheck_word.W_I64_ARITH
-                        then
-                          if holds
-                          then ok (false, ar2, work2)
-                          else
-                            let i ←
-                              lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                            let i1 ←
-                              lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                            if op1 = i
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.no_ovf ar2 pre wa wb (op1 = i1)
-                              ok (b1, ar3, work2)
-                            else
-                              if op1 = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                    i1)
-                                ok (b1, ar3, work2)
-                              else ok (false, ar2, work2)
-                        else ok (false, ar2, work2)
-                else
-                  let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
-                  let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
-                  if op1 = i
-                  then
-                    let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                    if b1
-                    then
-                      let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                      if b2
-                      then
-                        let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
-                        let (b15, ar6) ←
-                          ssa_sym.sym.Arena.add ar5 wb fif true
-                        let (b3, ar7) ←
-                          certcheck_word.no_ovf ar6 pre wa b15 (op1 = i1)
-                        ok (b3, ar7, work2)
-                      else ok (false, ar4, work2)
-                    else ok (false, ar3, work2)
-                  else
-                    if op1 = i1
-                    then
-                      let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                      if b1
-                      then
-                        let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
-                        if b2
-                        then
-                          let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
-                          let (b15, ar6) ←
-                            ssa_sym.sym.Arena.add ar5 wb fif true
-                          let (b3, ar7) ←
-                            certcheck_word.no_ovf ar6 pre wa b15 (op1 = i1)
-                          ok (b3, ar7, work2)
-                        else ok (false, ar4, work2)
-                      else ok (false, ar3, work2)
-                    else ok (false, ar2, work2)
-              else
-                if rule = certcheck_word.W_HDR_ARITY
-                then
-                  let (b1, ar3) ←
-                    certcheck_mach.path_check.hdr_arity_rule ar2 pre op1 wa b
-                      holds lit pol
-                  ok (b1, ar3, work2)
-                else
-                  if rule = certcheck_word.W_TYPE_SET
-                  then
-                    if op1 >= ssa_sym.ssa.OP_TYPE_TEST
-                    then
-                      let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
-                      if op1 < i
-                      then
-                        let all ← certcheck_word.Lits.new
-                        let all1 ←
-                          certcheck_mach.path_check.word_rule_loop7 pre all
-                            0#usize
-                        let all2 ← certcheck_word.Lits.push all1 lit pol
-                        let i1 ← op1 - ssa_sym.ssa.OP_TYPE_TEST
-                        let (b1, ar3) ←
-                          certcheck_mach.path_check.type_set_rule ar2 all2 i1
-                            wa holds
-                        ok (b1, ar3, work2)
-                      else
-                        if rule = certcheck_word.W_UNBOX
-                        then
-                          if holds
-                          then
-                            if rule = certcheck_word.W_I64_ARITH
-                            then
-                              if holds
-                              then ok (false, ar2, work2)
-                              else
-                                let i1 ←
-                                  lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                                let i2 ←
-                                  lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                                if op1 = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                      i2)
-                                  ok (b1, ar3, work2)
-                                else
-                                  if op1 = i2
-                                  then
-                                    let (b1, ar3) ←
-                                      certcheck_word.no_ovf ar2 pre wa wb (op1
-                                        = i2)
-                                    ok (b1, ar3, work2)
-                                  else ok (false, ar2, work2)
-                            else ok (false, ar2, work2)
-                          else
-                            let i1 ←
-                              lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                            if op1 = i1
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.is_small ar2 pre wa
-                              ok (b1, ar3, work2)
-                            else ok (false, ar2, work2)
-                        else
-                          if rule = certcheck_word.W_I64_ARITH
-                          then
-                            if holds
-                            then ok (false, ar2, work2)
-                            else
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                              let i2 ←
-                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                              if op1 = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                    i2)
-                                ok (b1, ar3, work2)
-                              else
-                                if op1 = i2
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                      i2)
-                                  ok (b1, ar3, work2)
-                                else ok (false, ar2, work2)
-                          else ok (false, ar2, work2)
-                    else
-                      if rule = certcheck_word.W_UNBOX
-                      then
-                        if holds
-                        then
-                          if rule = certcheck_word.W_I64_ARITH
-                          then
-                            if holds
-                            then ok (false, ar2, work2)
-                            else
-                              let i ←
-                                lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                              let i1 ←
-                                lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                              if op1 = i
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                    i1)
-                                ok (b1, ar3, work2)
-                              else
-                                if op1 = i1
-                                then
-                                  let (b1, ar3) ←
-                                    certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                      i1)
-                                  ok (b1, ar3, work2)
-                                else ok (false, ar2, work2)
-                          else ok (false, ar2, work2)
-                        else
-                          let i ←
-                            lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                          if op1 = i
-                          then
-                            let (b1, ar3) ←
-                              certcheck_word.is_small ar2 pre wa
-                            ok (b1, ar3, work2)
-                          else ok (false, ar2, work2)
-                      else
-                        if rule = certcheck_word.W_I64_ARITH
-                        then
-                          if holds
-                          then ok (false, ar2, work2)
-                          else
-                            let i ←
-                              lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                            let i1 ←
-                              lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                            if op1 = i
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.no_ovf ar2 pre wa wb (op1 = i1)
-                              ok (b1, ar3, work2)
-                            else
-                              if op1 = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                    i1)
-                                ok (b1, ar3, work2)
-                              else ok (false, ar2, work2)
-                        else ok (false, ar2, work2)
-                  else
-                    if rule = certcheck_word.W_UNBOX
-                    then
-                      if holds
-                      then
-                        if rule = certcheck_word.W_I64_ARITH
-                        then
-                          if holds
-                          then ok (false, ar2, work2)
-                          else
-                            let i ←
-                              lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                            let i1 ←
-                              lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                            if op1 = i
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.no_ovf ar2 pre wa wb (op1 = i1)
-                              ok (b1, ar3, work2)
-                            else
-                              if op1 = i1
-                              then
-                                let (b1, ar3) ←
-                                  certcheck_word.no_ovf ar2 pre wa wb (op1 =
-                                    i1)
-                                ok (b1, ar3, work2)
-                              else ok (false, ar2, work2)
-                        else ok (false, ar2, work2)
-                      else
-                        let i ← lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
-                        if op1 = i
-                        then
-                          let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
-                          ok (b1, ar3, work2)
-                        else ok (false, ar2, work2)
-                    else
-                      if rule = certcheck_word.W_I64_ARITH
-                      then
-                        if holds
-                        then ok (false, ar2, work2)
-                        else
-                          let i ← lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
-                          let i1 ←
-                            lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
-                          if op1 = i
-                          then
-                            let (b1, ar3) ←
-                              certcheck_word.no_ovf ar2 pre wa wb (op1 = i1)
-                            ok (b1, ar3, work2)
-                          else
-                            if op1 = i1
-                            then
-                              let (b1, ar3) ←
-                                certcheck_word.no_ovf ar2 pre wa wb (op1 = i1)
-                              ok (b1, ar3, work2)
-                            else ok (false, ar2, work2)
-                      else ok (false, ar2, work2)
   | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (false, ar, work)
   | BeamcCore.Opt.ssa_sym.sym.Node.Fresh _ => ok (false, ar, work)
   | BeamcCore.Opt.ssa_sym.sym.Node.SpEntry => ok (false, ar, work)
@@ -33353,49 +33758,61 @@ def certcheck_mach.path_check.word_rule
   | BeamcCore.Opt.ssa_sym.sym.Node.PrimDesc _ => ok (false, ar, work)
   | BeamcCore.Opt.ssa_sym.sym.Node.Opaque _ _ _ => ok (false, ar, work)
 
-/-- [beamc_core::certcheck_mach::path_check::lit_of]: loop body 0:
+/-- [beamc_core::certcheck_mach::path_check::lit_ep_of]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
-def certcheck_mach.path_check.lit_of_loop.body
+def certcheck_mach.path_check.lit_ep_of_loop.body
   (ps : certcheck_mach.path_check.P) (step : Std.U32)
-  (out : Option (Std.U32 × Bool)) (i : Std.Usize) :
-  Result (ControlFlow ((Option (Std.U32 × Bool)) × Std.Usize) (Option
-    (Std.U32 × Bool)))
+  (out : Option (Std.U32 × Bool × Std.U32)) (i : Std.Usize) :
+  Result (ControlFlow ((Option (Std.U32 × Bool × Std.U32)) × Std.Usize)
+    (Option (Std.U32 × Bool × Std.U32)))
   := do
   let i1 := alloc.vec.Vec.len ps.lit_at
   if i < i1
   then
-    let (i2, i3, b) ←
+    let (i2, i3, b, i4) ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-        Std.U32 × Bool)) ps.lit_at i
+        Std.U32 × Bool × Std.U32)) ps.lit_at i
     let out1 ← if i2 = step
-                 then ok (some (i3, b))
+                 then ok (some (i3, b, i4))
                  else ok out
-    let i4 ← i + 1#usize
-    ok (cont (out1, i4))
+    let i5 ← i + 1#usize
+    ok (cont (out1, i5))
   else ok (done out)
 
-/-- [beamc_core::certcheck_mach::path_check::lit_of]: loop 0:
+/-- [beamc_core::certcheck_mach::path_check::lit_ep_of]: loop 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop]
-def certcheck_mach.path_check.lit_of_loop
+def certcheck_mach.path_check.lit_ep_of_loop
   (ps : certcheck_mach.path_check.P) (step : Std.U32)
-  (out : Option (Std.U32 × Bool)) (i : Std.Usize) :
-  Result (Option (Std.U32 × Bool))
+  (out : Option (Std.U32 × Bool × Std.U32)) (i : Std.Usize) :
+  Result (Option (Std.U32 × Bool × Std.U32))
   := do
   loop
-    (fun (out1, i1) => certcheck_mach.path_check.lit_of_loop.body ps step out1
-      i1)
+    (fun (out1, i1) => certcheck_mach.path_check.lit_ep_of_loop.body ps step
+      out1 i1)
     (out, i)
+
+/-- [beamc_core::certcheck_mach::path_check::lit_ep_of]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.lit_ep_of
+  (ps : certcheck_mach.path_check.P) (step : Std.U32) :
+  Result (Option (Std.U32 × Bool × Std.U32))
+  := do
+  certcheck_mach.path_check.lit_ep_of_loop ps step none 0#usize
 
 /-- [beamc_core::certcheck_mach::path_check::lit_of]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[reducible]
 def certcheck_mach.path_check.lit_of
   (ps : certcheck_mach.path_check.P) (step : Std.U32) :
   Result (Option (Std.U32 × Bool))
   := do
-  certcheck_mach.path_check.lit_of_loop ps step none 0#usize
+  let o ← certcheck_mach.path_check.lit_ep_of ps step
+  match o with
+  | none => ok none
+  | some t => let (n, pol, _) := t
+              ok (some (n, pol))
 
 /-- [beamc_core::certcheck_mach::path_check::premises]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
@@ -33520,16 +33937,16 @@ def certcheck_mach.path_check.justifies
   | certfmt.Decision.Resume => ok (false, ar, work)
   | certfmt.Decision.FromPath => ok (false, ar, work)
   | certfmt.Decision.FromTgtWord step rule first count =>
-    let o ← certcheck_mach.path_check.lit_of ps step
+    let o ← certcheck_mach.path_check.lit_ep_of ps step
     match o with
     | none => ok (false, ar, work)
     | some x =>
-      let (lit, pol) := x
+      let (lit, pol, ep) := x
       let o1 ← certcheck_mach.path_check.premises ps px first count
       match o1 with
       | none => ok (false, ar, work)
       | some l =>
-        certcheck_mach.path_check.word_rule ar ps l rule cond holds lit pol
+        certcheck_mach.path_check.word_rule ar ps l rule cond holds lit pol ep
           work
 
 /-- [beamc_core::certcheck_mach::path_check::next_dec]:
@@ -42187,12 +42604,12 @@ def certcheck_mach.path_check.tgt_event
     else ok ((certcheck.CC_SYNC, none), ar2, st1, ps, cur1)
   | certcheck_mach.Ev.Branch step cond taken =>
     let l ← certcheck_word.Lits.push ps.lits cond taken
-    let v ← alloc.vec.Vec.push ps.lit_at (step, cond, taken)
+    let v ← alloc.vec.Vec.push ps.lit_at (step, cond, taken, st.epoch)
     ok ((opt_verify.VALID, none), ar, st, { ps with lits := l, lit_at := v },
       cur)
   | certcheck_mach.Ev.Fails step fails failed =>
     let l ← certcheck_word.Lits.push ps.lits fails failed
-    let v ← alloc.vec.Vec.push ps.lit_at (step, fails, failed)
+    let v ← alloc.vec.Vec.push ps.lit_at (step, fails, failed, st.epoch)
     if failed
     then
       ok ((certcheck.CC_END, none), ar, st, { ps with lits := l, lit_at := v },
@@ -42543,7 +42960,7 @@ def certcheck_mach.path_check.path_loop4.body
   (v1 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
   (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (v4 : alloc.vec.Vec Std.U32)
   (v5 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v6 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
+  (v6 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
   (v7 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i3 : Std.Usize)
   (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.U32) (i7 : Std.U32)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -42606,7 +43023,7 @@ def certcheck_mach.path_check.path_loop4
   (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (work : Std.U64)
   (st : certcheck_mach.MState) (v4 : alloc.vec.Vec Std.U32)
   (v5 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v6 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
+  (v6 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
   (v7 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i3 : Std.Usize)
   (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.U32) (i7 : Std.U32)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -42668,7 +43085,7 @@ def certcheck_mach.path_check.path_loop6.body
   (v1 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (v2 : alloc.vec.Vec BeamcCore.Opt.ssa.SsaBlock)
   (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (v4 : alloc.vec.Vec Std.U32)
   (v5 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v6 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
+  (v6 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
   (v7 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i3 : Std.Usize)
   (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.U32) (i7 : Std.U32)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -42731,7 +43148,7 @@ def certcheck_mach.path_check.path_loop6
   (v3 : alloc.vec.Vec BeamcCore.Opt.ssa.ValType) (work : Std.U64)
   (st : certcheck_mach.MState) (v4 : alloc.vec.Vec Std.U32)
   (v5 : alloc.vec.Vec Bool) (l : certcheck_word.Lits)
-  (v6 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool))
+  (v6 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool × Std.U32))
   (v7 : alloc.vec.Vec certcheck_mach.path_check.Bar) (i3 : Std.Usize)
   (i4 : Std.Usize) (i5 : Std.Usize) (i6 : Std.U32) (i7 : Std.U32)
   (v8 : alloc.vec.Vec (Std.U32 × Std.U32 × Std.Usize))
@@ -42835,7 +43252,7 @@ def certcheck_mach.path_check.path
           env := v13,
           readable := v15,
           lits := l1,
-          lit_at := (alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool)),
+          lit_at := (alloc.vec.Vec.new (Std.U32 × Std.U32 × Bool × Std.U32)),
           bars := (alloc.vec.Vec.new certcheck_mach.path_check.Bar),
           next_bar := 0#usize,
           next_pair := 0#usize,
@@ -43803,6 +44220,12 @@ def mach_verify.segprod.ERR_CALLRT : Std.U16 := 19#u16
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
     Visibility: public -/
 @[global_simps, irreducible] def mach_verify.segprod.ERR_OP : Std.U16 := 20#u16
+
+/-- [beamc_core::mach_verify::segprod::ERR_BIFCMP_EXACT]
+    Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.segprod.ERR_BIFCMP_EXACT : Std.U16 := 21#u16
 
 /-- [beamc_core::mach_verify::segprod::{impl core::clone::Clone for beamc_core::mach_verify::segprod::Task}::clone]:
     Source: 'crates/beamc-core/src/mach_verify/segprod.rs'
@@ -47899,8 +48322,61 @@ def mach_verify.segprod.one_op
       ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
         on_path, first, prev, sub)
     | beamc_core.mach.RtSym.BifCmp =>
-      ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
-        on_path, first, prev, sub)
+      let i ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+          p.ri.args 3#usize
+      let o ← mach_verify.segprod.const_before mf pos i
+      match o with
+      | none =>
+        ok (core.result.Result.Err mach_verify.segprod.ERR_BIFCMP_EXACT, p, ar,
+          sp, on_path, first, prev, sub)
+      | some i1 =>
+        match i1 with
+        | 0#uscalar =>
+          let i2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              p.ri.args 1#usize
+          let (a, ar1) ← mach_verify.segprod.reg p ar i2 sp
+          let i3 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              p.ri.args 2#usize
+          let (b, ar2) ← mach_verify.segprod.reg p ar1 i3 sp
+          let cret ← lift (UScalar.cast .U32 p.ri.cret)
+          let s ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
+          let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s
+          let n ← certcheck_mach.term_cmp_seg 0#u32 a b
+          let (i4, ar4) ← ssa_sym.sym.Arena.intern ar3 n
+          let (w, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              opt_verify.seg.Write) ws 0#usize
+          let ws1 := index_mut_back { w with val := i4 }
+          ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+            opt_verify.seg.StepKind.Float ws1), p, ar4, sp, on_path, first,
+            prev, sub)
+        | 1#uscalar =>
+          let i2 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              p.ri.args 1#usize
+          let (a, ar1) ← mach_verify.segprod.reg p ar i2 sp
+          let i3 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U8)
+              p.ri.args 2#usize
+          let (b, ar2) ← mach_verify.segprod.reg p ar1 i3 sp
+          let cret ← lift (UScalar.cast .U32 p.ri.cret)
+          let s ← lift (Array.to_slice (Array.make 1#usize [ cret ]))
+          let (ws, ar3) ← mach_verify.segprod.call_clobbers p ar2 s
+          let n ← certcheck_mach.term_cmp_seg 1#u32 a b
+          let (i4, ar4) ← ssa_sym.sym.Arena.intern ar3 n
+          let (w, index_mut_back) ←
+            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+              opt_verify.seg.Write) ws 0#usize
+          let ws1 := index_mut_back { w with val := i4 }
+          ok (core.result.Result.Ok (mach_verify.segprod.Op.Step
+            opt_verify.seg.StepKind.Float ws1), p, ar4, sp, on_path, first,
+            prev, sub)
+        | _ =>
+          ok (core.result.Result.Err mach_verify.segprod.ERR_BIFCMP_EXACT, p,
+            ar, sp, on_path, first, prev, sub)
     | beamc_core.mach.RtSym.ApplyFun =>
       ok (core.result.Result.Err mach_verify.segprod.ERR_CALLRT, p, ar, sp,
         on_path, first, prev, sub)
