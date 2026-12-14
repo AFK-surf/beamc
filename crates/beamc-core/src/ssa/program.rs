@@ -1113,7 +1113,9 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
 /// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
-/// direct or fallback-`apply` tail call.
+/// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
+/// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
+/// kept, across modules too.
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
@@ -1134,7 +1136,7 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
 
 fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock) -> bool {
     let mut bad = match &b.term {
-        SsaTerm::TailCallApply { .. } | SsaTerm::TailCallDirect { .. } => true,
+        SsaTerm::TailCallApply { .. } => true,
         SsaTerm::TailCallBif {
             mod_atom,
             fun_atom,
