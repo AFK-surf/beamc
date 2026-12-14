@@ -28,13 +28,11 @@ The primary tag of a represented value is `reprTag` (`fullRepr_tag`).
 import BeamcProofs.Sim.FullReprFacts
 import BeamcProofs.SsaSym.DenoteW
 import BeamcProofs.Spec.FullSsaSpec
-import Batteries.Tactic.OpenPrivate
 
 namespace BeamcProofs.Sim.ReprRules
 
 open BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Spec.FullVal
 
-open private compareWithFuel thenCompare lex rank atoms scaledFloat from BeamcProofs.Spec.FullCompare
 
 /-! ## Primary tags -/
 
@@ -52,76 +50,6 @@ def reprTag : FullVal → Nat
 theorem reprTag_of_exactEq {v v' : FullVal} (h : v.exactEq v' = true) : reprTag v = reprTag v' := by
   cases v <;> cases v' <;> rw [FullVal.exactEq.eq_def] at h <;> simp at h <;>
     first | rfl | (subst h; rfl)
-
-private theorem thenCompare_eq {first : Ordering} {rest : Unit → Option Ordering} {o : Ordering}
-    (h : thenCompare first rest = some o) (hf : first = .eq)
-    (hr : ∀ o, rest () = some o → o = .eq) : o = .eq := by
-  subst hf; unfold thenCompare at h; simp at h; exact hr o h
-
-private theorem lex_self {α} {cmp : α → α → Option Ordering} :
-    ∀ (l : List α), (∀ a ∈ l, ∀ o, cmp a a = some o → o = .eq) →
-      ∀ o, lex cmp l l = some o → o = .eq
-  | [], _, o, h => by unfold lex at h; simp at h; exact h.symm
-  | a :: xs, hl, o, h => by
-    unfold lex at h
-    cases hc : cmp a a with
-    | none => simp [hc] at h
-    | some o' =>
-      have e := hl a (List.mem_cons_self ..) o' hc
-      subst e
-      simp only [hc, Option.bind_eq_bind, Option.bind_some] at h
-      exact thenCompare_eq h rfl fun o h' =>
-        lex_self xs (fun b hb => hl b (List.mem_cons_of_mem _ hb)) o h'
-
-private theorem atoms_self (names : List String) (a : Nat) (o : Ordering) (h : atoms names a a = some o) :
-    o = .eq := by
-  unfold atoms at h; simp at h; exact h.symm
-
-private theorem bind_then {x : Option Ordering} {rest : Unit → Option Ordering} {o : Ordering}
-    (h : (x.bind fun d => thenCompare d rest) = some o) (hx : ∀ o, x = some o → o = .eq)
-    (hr : ∀ o, rest () = some o → o = .eq) : o = .eq := by
-  cases hxx : x with
-  | none => simp [hxx] at h
-  | some d => simp only [hxx, Option.bind_some] at h; exact thenCompare_eq h (hx d hxx) hr
-
-private theorem compareWithFuel_self (names : List String) :
-    ∀ (n : Nat) (v : FullVal) (o : Ordering), compareWithFuel names n v v = some o → o = .eq
-  | 0, _, _, h => by unfold compareWithFuel at h; simp at h
-  | n + 1, v, o, h => by
-    have ih := compareWithFuel_self names n
-    unfold compareWithFuel at h
-    cases hr : rank v with
-    | none => simp [hr] at h
-    | some r =>
-      simp only [hr, Option.bind_eq_bind, Option.bind_some] at h
-      refine thenCompare_eq h (by simp) fun o' h' => ?_
-      clear h
-      cases v <;> simp at h'
-      case int => exact h'.symm
-      case nil => exact h'.symm
-      case floatBits bits =>
-        cases hs : scaledFloat bits <;> simp [hs] at h'
-        exact h'.symm
-      case atom a => exact atoms_self names a o' h'
-      case cons hd tl => exact bind_then h' (ih hd) (fun o h => ih tl o h)
-      case tuple es => exact thenCompare_eq h' rfl (fun o h => lex_self es (fun a _ => ih a) o h)
-      case bitstring s =>
-        exact lex_self s.bits (fun a _ o h => by simp at h; exact h.symm) o' h'
-      case pid i => exact bind_then h' (atoms_self names _) (fun o h => by simp at h; exact h.symm)
-      case port i => exact bind_then h' (atoms_self names _) (fun o h => by simp at h; exact h.symm)
-      case record m nm vis fs =>
-        exact bind_then h' (atoms_self names m) fun o h =>
-          bind_then h (atoms_self names nm) fun o h =>
-            thenCompare_eq h rfl fun o h => thenCompare_eq h rfl fun o h =>
-              bind_then h (lex_self _ (fun a _ => atoms_self names a)) fun o h =>
-                lex_self _ (fun a _ => ih a) o h
-      all_goals exact h'.2.symm
-
-/-- The term order puts every value at `eq` with itself, or leaves it undefined. -/
-theorem compareTerm_self (names : List String) (v : FullVal) (o : Ordering)
-    (h : v.compareTerm names v = some o) : o = .eq :=
-  compareWithFuel_self names _ v o h
-
 
 theorem toNat_wordU (w : BitVec 64) : (wordU w).toNat = w.toNat := by
   unfold wordU; rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt w.isLt]
