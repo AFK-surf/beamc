@@ -32,7 +32,7 @@ theorem charge_state (s : State Unit) (reds : Nat) (available : s.process.reds =
 
 def badarith : Exception := ⟨.error, .atom atomBadarith, .nil⟩
 
-def linkage : Frontend.Linkage := ⟨atoms, fun _ _ _ => false, fun _ => none⟩
+def linkage : Frontend.Linkage := ⟨atoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 
 private theorem raw_exists :
     (LiftSourceNames.projectModules linkage plan (fun _ => [])).isSome = true := by

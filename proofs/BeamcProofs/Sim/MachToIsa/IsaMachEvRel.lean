@@ -60,7 +60,7 @@ runtime-owned memory (`hown`, R-RT-SEPARATED), the R-GROW / yield / apply thunk 
 | A64 counterparts (`a64_*_machEv`, `a64_growStack_machEv`, `F0SiteWitnessA64`) | the same with `RegsRel`, x28, `A64GrowStub` | as above |
 
 **External relocation sites (`ENC-EXTERN-RELOC`, META-IMAGE; B0a / B0b).** The pc clause is
-over the pre-link text, so the ISA side of the first hop is `x86LTSR code relocs` /
+over the pre-link text, so the ISA side of the first hop is `x86LTSR code relocs dataAddr` /
 `a64LTSR code relocs` (`ExternReloc.lean`), not `x86LTS` / `a64LTS`:
 * in-function code (every op lemma above, site → stub `call rel32` / `bl`, branch islands) runs
   unchanged: `x86LTSR_star_of` / `a64LTSR_star_of` lift a run that does not stand at an external
@@ -96,6 +96,8 @@ import BeamcProofs.Sim.MachToIsa.A64Forward
 open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
+
+variable {dataAddr : String → Option (BitVec 64)}
 
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 

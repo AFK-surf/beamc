@@ -35,6 +35,8 @@ second hop's (`ChainHere`, G4-try).
 
 namespace BeamcProofs.Top
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach
 open BeamcProofs.Sim BeamcProofs.Sim.MachEv
@@ -79,7 +81,7 @@ def x86Scratch : Callee → List Nat
 
 /-- **`THUNK-RETURN` (x86-64)**: the runtime at the entry of every runtime call's thunk (`sym c`,
 the symbol of a relocation to it; `scratch c`, its call sites' setup scratch registers). -/
-def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X86St W)
+def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (dataAddr : String → Option (BitVec 64)) (abi : EventABI X86St W)
     (runtime : Runtime W) (reds : RedsBackend X86St) (costs : Nat → Option Nat) (mabi : Abi)
     (prog : Prog) (tbl : AbiTable W) (sym : Callee → String) (scratch : Callee → List Nat)
     (rows : Nat → Option (Nat × List FLoc)) : Prop :=
@@ -99,13 +101,13 @@ def ThunkReturnX86 (code : List Std.U8) (relocs : List Reloc) (abi : EventABI X8
         GcChain Arch.x86 prog rows ms1.m.pc ms1 ∧ RootsInStack Arch.x86 prog ms1 ∧
           CurRootsInStack Arch.x86 prog ms1.m.pc ms1) →
       X86RtEnter prog (scratch c) ms1 t →
-      (∀ out v, X86Edge code relocs abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
+      (∀ out v, X86Edge code relocs dataAddr abi runtime reds costs ⟨t, ms1.proc.world⟩ out v →
         X86RtReturn mabi prog runtime tbl c ms1 out v) ∧
       (∀ value, ¬ abi.returnAt t value) ∧
       (∀ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final →
         ∃ last, MachEv.Ends Arch.x86 mabi prog tbl ms1 last final ∧
           eraseInternalEvents last = eraseInternalEvents out) ∧
-      ((∃ out v, X86Edge code relocs abi runtime reds costs ⟨t, ms1.proc.world⟩ out v) ∨
+      ((∃ out v, X86Edge code relocs dataAddr abi runtime reds costs ⟨t, ms1.proc.world⟩ out v) ∨
         (∃ out final, EventFinal abi ⟨t, ms1.proc.world⟩ out final) ∨ abi.failStopAt t)
 
 variable {code : List Std.U8} {relocs : List Reloc} {abi : EventABI X86St W}
@@ -120,7 +122,7 @@ is `MachEv`'s end at the call op. `restart`: the block start after a row that re
 runtime restarts at, C2 / V2), a named parameter until `RowSat`'s restart branch fixes SP. -/
 theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     {rows : Nat → Option (Nat × List FLoc)}
-    (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym scratch rows)
+    (hthunk : ThunkReturnX86 code relocs dataAddr abi runtime reds costs mabi prog tbl sym scratch rows)
     {ms : State W} {c : Callee} {n off : Nat} {x u : X86St}
     (running : ms.outcome = .running) (pending : ms.proc.pendingExit = none)
     (rel : IsaMachEvRelX86 mabi prog ms x) (top : TopRet mabi dep prog ms)
@@ -132,7 +134,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
     (chain : (tbl.row c).collects = true →
       GcChain Arch.x86 prog rows ms.m.pc ms ∧ RootsInStack Arch.x86 prog ms ∧
         CurRootsInStack Arch.x86 prog ms.m.pc ms)
-    (run : QuietN (x86LTSR code relocs) abi reds costs n x u)
+    (run : QuietN (x86LTSR code relocs dataAddr) abi reds costs n x u)
     (hrel : RelocAtX86 relocs off (sym c)) (atThunk : u.pc = externPc off)
     (enter : X86RtEnter prog (scratch c) ms u)
     (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
@@ -142,9 +144,9 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
       (tbl.row c).resumes = .restart → v.world = s'.proc.world → s'.proc.pendingExit = none →
       Separated Arch.x86 mabi s' → X86RtRestartAt mabi prog s' v.cpu →
       X86Block code relocs costs mabi prog ret dep start v s' []) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n
         ⟨x, ms.proc.world⟩ u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   refine ⟨n, ⟨u, ms.proc.world⟩, lane_of_quiet (runtime := runtime) run _, ?_⟩
   obtain ⟨returns, noReturn, ends, live⟩ := hthunk c off hrel u ms atThunk running hc csok pre rel.sep rel.ctx rel.stackLo rel.stackTop guard inm
     chain enter
@@ -197,7 +199,7 @@ theorem rtSite_plan {sym : Callee → String} {scratch : Callee → List Nat}
 address pushed. -/
 theorem x86R_externCall_step {s : X86St} {d : BitVec 32} {S : String}
     (hb : X86BytesAt code s.pc (call32Bytes d)) (hr : RelocAtX86 relocs (s.pc + 1) S) :
-    (x86LTSR code relocs).step s none (s.call 5 (externPc (s.pc + 1))) := by
+    (x86LTSR code relocs dataAddr).step s none (s.call 5 (externPc (s.pc + 1))) := by
   obtain ⟨pre, post, rfl, hpre⟩ := hb
   have h0 : (pre ++ call32Bytes d ++ post)[s.pc]? = some 232#u8 := by
     rw [← hpre]; simp [call32Bytes]
@@ -210,7 +212,7 @@ theorem quietPoint_pfx0 (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     {s : X86St} {bs : List Std.U8} {i : Inst} (hin : s.pc < code.length)
     (hc : costs s.pc = none) (hb : X86BytesAt code s.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some i) (hp : i.pfx = 0) :
-    QuietPoint (x86LTSR code relocs) abi reds costs s := by
+    QuietPoint (x86LTSR code relocs dataAddr) abi reds costs s := by
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s hin
   exact ⟨by rw [pcOf]; exact hc, noBif, noGc, noOther, noExit, noReturn,
     x86LTSR_det_at hb hd (by rintro ⟨d, r, rfl, -⟩; exact absurd hp (by simp))⟩
@@ -225,11 +227,11 @@ theorem directCall_lane (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (noSite : costs x.pc = none)
     (next : opAddrOf prog ms.func (ms.m.pc + 1) = x.pc + 5)
     (notGrow : ∀ fr, prog.opAt ms.func ms.m.pc ≠ some (.GrowStack fr)) :
-    ∃ u, QuietN (x86LTSR code relocs) abi reds costs 1 x u ∧ u.pc = externPc (x.pc + 1) ∧
+    ∃ u, QuietN (x86LTSR code relocs dataAddr) abi reds costs 1 x u ∧ u.pc = externPc (x.pc + 1) ∧
       X86RtEnter prog [] ms u := by
   have regs := rel.match_.2
   have x4 : x.r 4 = ms.m.regs 4 := regs.tracked 4 (Or.inl (by decide))
-  have qp := quietPoint_pfx0 (relocs := relocs) (reds := reds) quiet pcOf
+  have qp := quietPoint_pfx0 (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf
     (by have := hb.lt_length; simp [call32Bytes] at this ⊢; omega) noSite hb (decode_call32 d) rfl
   refine ⟨_, .succ qp (x86R_externCall_step hb hr) (.zero _), rfl, ?_, ?_, fun r h16 h4 _ => ?_,
     fun fr h => absurd h (notGrow fr)⟩

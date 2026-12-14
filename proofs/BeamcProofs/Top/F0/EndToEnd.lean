@@ -95,7 +95,7 @@ theorem f0_applyFree_exportsFree {World : Type} {img obj : Image} {prod : Produc
 the open fields as parameters. -/
 theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     {literals : Mem}
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World) {prod : Production}
+    (model : NativeModel (X86StOf obj.text obj.relocs) World) {prod : Production}
     -- the run (F0-RUN-TRACE)
     (trace : RunTrace prod rawF0 .LinuxX86_64 witnessF0 stF0 planF0 CompiledData.tablesF0 img obj)
     -- the premises of the top theorems
@@ -157,7 +157,7 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- CLOSED: compose.functional Sim.F0.f0_functional
     -- CLOSED: compose.notNonValue Sim.F0.f0_notNonValue
     (traces : Sim.F0.TraceReprTotal Sim.F0.WitnessStF0.abiS)
-    (firstHop : FirstHop (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj
+    (firstHop : FirstHop (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj
       Sim.F0.WitnessStF0.abiS (Sim.F0.WitnessStF0.progS entryRet) Sim.F0.WitnessStF0.thunkOfS
       Sim.F0.WitnessStF0.unpackS Sim.F0.WitnessStF0.exportOfS)
     (bootNative : BootEntry.BootNative entryRet firstHop)
@@ -165,10 +165,10 @@ theorem f0_end_to_end {World : Type} {img obj : Image} {bootRet : BitVec 64}
     -- OPEN-FIELDS-END
     :
     ∃ source, SourceProgramOf model.link stF0.beam source ∧
-      EndToEndRefines (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model obj source :=
-  RunTrace.sound (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block trace coherent
+      EndToEndRefines (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model obj source :=
+  RunTrace.sound (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block trace coherent
     inFragment interned linkTable
-    (let parts : BackendParts (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model x86Block stF0 img obj
+    (let parts : BackendParts (x86LTSR obj.text obj.relocs model.link.dataAddr) (x86RedsBackend obj.text) model x86Block stF0 img obj
         (linkExternal model.link) :=
       { lowered := LinkAny.f0LoweredAt model.link
         lowLinks := (LinkAny.f0_lowLinks_at model.link).symm.trans (programExt_funIndex_run (LowHopWitness.f0_funIndex_empty trace)).symm |>.symm

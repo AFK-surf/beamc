@@ -55,7 +55,7 @@ open LiftOptimizedEcho.Fixture.Loop
 /-- Fixture core: claims no program (`LIFT-PLACEMENT-ORIGIN` is vacuous for it). -/
 local instance progOfLiftOptimizedLoopLanding (n) : LiftMixed.ProgOf (core n) := ⟨none⟩
 
-def link : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false, fun _ => none⟩
+def link : Frontend.Linkage := ⟨echoAtoms, fun _ _ _ => false, fun _ => none, fun _ => 0⟩
 
 /-- Both machines keep the call's arguments in their registers and no
 handlers, so their frames differ only in their program point. -/

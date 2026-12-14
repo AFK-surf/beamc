@@ -24,6 +24,8 @@ import BeamcProofs.Sim.F0.HopAt
 
 namespace BeamcProofs.Top.F0
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
@@ -33,6 +35,8 @@ open BeamcProofs.Top
 open RunData
 
 namespace LiftHopAt
+
+variable {dataAddr : String → Option (BitVec 64)}
 
 open LinksWitness (f0Input f0_inputLinks)
 open LinkAny (f0InputAt f0_inputLinks_at)
@@ -70,7 +74,7 @@ end LiftHopAt
 
 /-- **`liftHop` of `f0_end_to_end`**, with the type of that parameter. -/
 theorem f0_liftHop_param_at {World : Type} {obj : Image}
-    (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
+    (model : NativeModel (X86StOf obj.text obj.relocs) World)
     (linkBuiltins : model.link.builtin 25 34 1 = true ∧ model.link.builtin 25 34 2 = true)
     (notApply : model.runtime.isApply 25 34 1 = false ∧ model.runtime.isApply 25 34 2 = false)
     (f0RunSource : SourceFacts.F0RunSource model.link)
