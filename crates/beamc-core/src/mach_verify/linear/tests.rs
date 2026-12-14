@@ -357,7 +357,14 @@ fn every_template_is_exercised() {
         // builtin with a direct key (none in F0 yet).
         let l = super::table::form_label(k);
         // `tail_direct` is exercised by `local_tail_calls_are_accepted`.
-        if l != "cold_grow" && l != "tail_bif_direct" && l != "tail_direct" {
+        // `heap_check` / `cold_gc_alloc` by `heap_check_is_certified` (`lower_rt` drops a heap
+        // check that no allocation follows, and no allocation is in the table yet).
+        if l != "cold_grow"
+            && l != "tail_bif_direct"
+            && l != "tail_direct"
+            && l != "heap_check"
+            && l != "cold_gc_alloc"
+        {
             assert!(used[k] > 0, "template {} unused", super::table::form_label(k));
         }
     }
@@ -1571,5 +1578,104 @@ fn push_u64_matches_display() {
         let mut s = alloc::string::String::new();
         crate::beam::reader::push_u64(&mut s, n);
         assert_eq!(s, alloc::format!("{n}"));
+    }
+}
+
+
+/// `f(X) -> X` behind `HeapCheck { words: 3 }` (as `lower_rt` leaves one before an allocation
+/// run; the allocation is not in the table yet, so the check is put in after lowering, with its
+/// safepoint: the reduction check's roots).
+fn heap_program() -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let f = func(
+        0,
+        vec![ValId(0)],
+        1,
+        vec![block(0, vec![ValId(0)], vec![reds], SsaTerm::Return(vec![ValId(0)]))],
+    );
+    let mut low = lower_function(&f).expect("lower");
+    let k = low.ssa.blocks[0]
+        .instrs
+        .iter()
+        .position(|i| matches!(i, SsaInstr::RedsCheck { .. }))
+        .expect("reduction check");
+    low.ssa.blocks[0].instrs.insert(k + 1, SsaInstr::HeapCheck { words: 3 });
+    let mut sps = Vec::new();
+    for sp in &low.safepoints {
+        let mut sp = sp.clone();
+        if sp.block == 0 && sp.instr as usize > k {
+            sp.instr += 1;
+        }
+        sps.push(sp.clone());
+        if sp.block == 0 && sp.instr as usize == k {
+            let mut h = sp;
+            h.instr = (k + 1) as u32;
+            sps.push(h);
+        }
+    }
+    low.safepoints = sps;
+    LowProgram {
+        functions: vec![low],
+        ..program()
+    }
+}
+
+/// The heap check and its cold allocation fragment are accepted on every target, by the walk
+/// and by the certified gate (`cert::check_func_cert`'s `heap_row`); mutants of the check are
+/// refused by both (the `Lea` offset only by the walk).
+#[test]
+fn heap_check_is_certified() {
+    use crate::mach::{Cond, MachOp};
+    let prog = heap_program();
+    let heap = super::table::form_index(super::table::Form::HeapCheck);
+    let cold = super::table::form_index(super::table::Form::ColdGcAlloc);
+    for t in TARGETS {
+        let mf = select(&prog, 0, t);
+        let v = linear_check(&prog, 0, t, &mf, &no_mctx(&prog));
+        match &v {
+            LinearVerdict::Accepted(st) => {
+                assert!(st.uses[heap] > 0 && st.uses[cold] > 0, "{t:?}: {st:?}");
+            }
+            _ => panic!("{t:?}: {v:?}\n{:?}", mf.ops),
+        }
+        let w = super::linear_check_certified(&prog, 0, t, &mf, &no_mctx(&prog));
+        if t != Target::LinuxX86_64 {
+            // The AArch64 selector's heap check computes in `S0` = x17 (IP1), an emitter scratch
+            // register outside `A64Reg`: the register classes (66) refuse it.
+            let mut cert = None;
+            let _ = super::linear_check_cert(&prog, 0, t, &mf, &no_mctx(&prog), &mut cert);
+            let c = cert.expect("certificate");
+            assert_eq!(
+                crate::mach_verify::cert::check_func_cert(&prog, 0, t, &mf, &c).map_err(|e| e.why),
+                Err(66),
+                "{t:?}"
+            );
+            assert!(!w.accepted(), "{t:?}: {w:?}");
+            continue;
+        }
+        assert!(w.accepted(), "{t:?}: {w:?}");
+        let mut tried = 0;
+        for j in 0..mf.ops.len() {
+            let mut m = mf.clone();
+            match mf.ops[j] {
+                MachOp::Lea { dst, base, off } => m.ops[j] = MachOp::Lea { dst, base, off: off + 8 },
+                MachOp::Load { dst, base, off } => m.ops[j] = MachOp::Load { dst, base, off: off + 8 },
+                MachOp::CmpRR { a, b } => m.ops[j] = MachOp::CmpRR { a: b, b: a },
+                MachOp::Jcc { cond: Cond::Ugt, label } => m.ops[j] = MachOp::Jcc { cond: Cond::Uge, label },
+                _ => continue,
+            }
+            tried += 1;
+            let mut cert = None;
+            let v = super::linear_check_cert(&prog, 0, t, &mf, &no_mctx(&prog), &mut cert);
+            assert!(v.accepted(), "{t:?}");
+            let c = cert.expect("certificate");
+            assert!(!super::linear_check(&prog, 0, t, &m, &no_mctx(&prog)).accepted(), "{t:?} op {j}");
+            // The reserved size is the walk's (E2-ROOM), not `MachRel`'s: `heap_row` does not read
+            // the `Lea` offset, the walk does.
+            if !matches!(mf.ops[j], MachOp::Lea { .. }) {
+                assert!(crate::mach_verify::cert::check_func_cert(&prog, 0, t, &m, &c).is_err(), "{t:?} op {j}");
+            }
+        }
+        assert!(tried >= 4, "{t:?}: {tried}");
     }
 }

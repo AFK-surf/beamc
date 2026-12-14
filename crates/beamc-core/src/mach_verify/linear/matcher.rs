@@ -29,7 +29,7 @@
 
 use super::table::{cold_form, form_index, Cold, Form, Pat, Side, Sync, Thunk, When, TABLE};
 use crate::abi::{
-    encode_atom, encode_small, GcLocKind, GcRootKind, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS,
+    encode_atom, encode_small, GcLocKind, GcRootKind, CTX_OFF_HEAP_LIMIT, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS,
     CTX_X_REG_COUNT, IMMED2_SHIFT, TAG_ATOM, TAG_IMMED2_MASK, TERM_NIL, TERM_THE_NON_VALUE,
 };
 use crate::abi_names::native_thunk::{NativeThunk, LEAF_MAX_FRAME_NO_GROW};
@@ -45,6 +45,8 @@ use alloc::vec::Vec;
 pub const NONE: u32 = u32::MAX;
 /// Internal-label jumps followed per walk (shared tails).
 const MAX_HOPS: u32 = 16;
+/// The largest `HeapCheck { words }` the table covers: `8 * words` fits the `Lea`'s `i32`.
+const HEAP_CHECK_MAX_WORDS: u32 = 268_435_455;
 
 /// Abstract machine word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +73,8 @@ pub enum Flags {
     Probe,
     /// After `CmpRI CRET, 0` with `CRET` = the call result.
     CretZero,
+    /// After the heap check's comparison.
+    Heap,
 }
 
 #[derive(Debug, Clone)]
@@ -1412,11 +1416,43 @@ impl Mx {
                 w.st.flags = Flags::Probe;
                 Ok(())
             }
+            (Pat::HeapLea, MachOp::Lea { dst, base, off }) => {
+                let words = match f.blocks[site.b as usize].instrs[site.k as usize] {
+                    SsaInstr::HeapCheck { words } => words,
+                    _ => return Err(fail("heap check address for a non-HeapCheck", w)),
+                };
+                // `classify_instr` leaves `8 * words` past `i32` uncovered.
+                if words > HEAP_CHECK_MAX_WORDS
+                    || *dst != self.ri.s0
+                    || *base != self.ri.heap
+                    || *off != 8 * (words as i32)
+                {
+                    return Err(fail("heap check with a wrong address", w));
+                }
+                w.st.regs[self.ri.s0 as usize] = av_unknown();
+                w.st.flags = Flags::None;
+                Ok(())
+            }
+            (Pat::HeapLimit, MachOp::Load { dst, base, off }) => {
+                if *dst != self.ri.s1 || *base != self.ri.ctx || *off != CTX_OFF_HEAP_LIMIT {
+                    return Err(fail("heap check without the heap limit", w));
+                }
+                w.st.regs[self.ri.s1 as usize] = av_unknown();
+                Ok(())
+            }
+            (Pat::HeapCmp, MachOp::CmpRR { a, b }) => {
+                if *a != self.ri.s0 || *b != self.ri.s1 {
+                    return Err(fail("heap check without its comparison", w));
+                }
+                w.st.flags = Flags::Heap;
+                Ok(())
+            }
             (Pat::JccCold(c, cold), MachOp::Jcc { cond, label }) => {
                 let want_flags = match cold {
                     Cold::Grow => Flags::Probe,
                     Cold::Yield => Flags::Reds,
                     Cold::Propagate => Flags::CretZero,
+                    Cold::GcAlloc => Flags::Heap,
                 };
                 if *cond != c || flags_in != want_flags {
                     return Err(fail("conditional branch with a wrong condition", w));
@@ -1675,6 +1711,16 @@ impl Mx {
             Sync::Yield => {
                 if !ctx_ok {
                     return Err(fail("runtime helper without its ctx argument", w));
+                }
+                self.safepoint(low, mf, w, site.b, site.k, sp)
+            }
+            Sync::GcAlloc => {
+                let words = match f.blocks[site.b as usize].instrs[site.k as usize] {
+                    SsaInstr::HeapCheck { words } => words,
+                    _ => return Err(fail("allocation helper for a non-HeapCheck", w)),
+                };
+                if !ctx_ok || st.regs[self.ri.args[1] as usize] != Av::Imm(words as u64) {
+                    return Err(fail("allocation helper arguments do not match", w));
                 }
                 self.safepoint(low, mf, w, site.b, site.k, sp)
             }
@@ -2171,6 +2217,9 @@ fn head_kind_matches(p: Pat, op: &MachOp) -> bool {
         (Pat::ProbeLea, MachOp::Lea { .. })
         | (Pat::ProbeLimit, MachOp::Load { .. })
         | (Pat::ProbeCmp, MachOp::CmpRR { .. })
+        | (Pat::HeapLea, MachOp::Lea { .. })
+        | (Pat::HeapLimit, MachOp::Load { .. })
+        | (Pat::HeapCmp, MachOp::CmpRR { .. })
         | (Pat::JccCold(..), MachOp::Jcc { .. })
         | (Pat::Rejoin, MachOp::Label(_))
         | (Pat::FrameEnter, MachOp::FrameEnter { .. })
@@ -2214,7 +2263,10 @@ fn straight_instr(ins: &SsaInstr) -> bool {
         | SsaInstr::ConstAtom { .. }
         | SsaInstr::ConstNil { .. }
         | SsaInstr::Line { .. }
-        | SsaInstr::RedsCheck { .. } => true,
+        | SsaInstr::RedsCheck { .. }
+        // Its cold path calls `GcAlloc`, which returns to the check (no BEAM code runs): the
+        // selector's `block_allows_entry_reds_elision` lists it too.
+        | SsaInstr::HeapCheck { .. } => true,
         _ => false,
     }
 }
@@ -2278,6 +2330,13 @@ pub fn classify_instr(f: &SsaFunction, ins: &SsaInstr) -> Option<Form> {
             match const_word(f, ins) {
                 Some(_) => Some(Form::Const),
                 None => None,
+            }
+        }
+        SsaInstr::HeapCheck { words } => {
+            if *words <= HEAP_CHECK_MAX_WORDS {
+                Some(Form::HeapCheck)
+            } else {
+                None
             }
         }
         _ => None,

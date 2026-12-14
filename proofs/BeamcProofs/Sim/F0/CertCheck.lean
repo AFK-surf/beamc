@@ -1161,6 +1161,69 @@ def redsRow (fx : Fx) (i : Nat) : Bool :=
         fx.movesOk (fx.opAtR i) (fx.opAtR (i + 1)) &&
         movesLocsB fx i (i + 1) (fx.opAtR i) (fx.opAtR (i + 1)) none
 
+/-- `matches!(op(k), Some(CallRt { sym: GcAlloc, .. }))`. -/
+def isGcAllocAt (ops : List mach.MachOp) (k : Nat) : Bool :=
+  match ops[k]? with
+  | some (.CallRt .GcAlloc _) => true
+  | _ => false
+
+theorem isGcAllocAt_spec {ops : List mach.MachOp} {k : Nat} (h : isGcAllocAt ops k = true) :
+    ∃ sym, ops[k]? = some (.CallRt .GcAlloc sym) := by
+  unfold isGcAllocAt at h
+  split at h
+  · rename_i sym hs; exact ⟨sym, hs⟩
+  · cases h
+
+/-- `heap_cold`'s loop body: `redsColdLoc` with the check's two scratch registers. -/
+def heapColdLoc (fx : Fx) (i k mend s0 s1 c1 c1e c2 c2e : Nat) (rs : List FLoc) (e : LocE) : Bool :=
+  srcOkB fx.frame fx.save (Src.ofVLoc e.loc) &&
+    callSafeB fx rs e.id (fx.msrc c2 c2e (Src.ofVLoc e.loc)) &&
+    srcOkB fx.frame fx.save (fx.msrc c2 c2e (Src.ofVLoc e.loc)) &&
+    srcOkB fx.frame fx.save (fx.msrc c1 c1e (fx.msrc c2 c2e (Src.ofVLoc e.loc))) &&
+    (match fx.msrc c1 c1e (fx.msrc c2 c2e (Src.ofVLoc e.loc)) with
+      | .reg r => decide (r ≠ s0) && decide (r ≠ s1)
+      | _ => true) &&
+    (match fx.loc i e.id with
+      | some l => decide (fx.msrc k mend (fx.msrc c1 c1e (fx.msrc c2 c2e (Src.ofVLoc e.loc))) =
+          Src.ofVLoc l)
+      | none => false)
+
+/-- `heap_cold` (`kc` the cold label's op, `p` the rejoin label's): `redsCold` with `GcAlloc`. -/
+def heapCold (fx : Fx) (i k mend s0 s1 kc p : Nat) : Bool :=
+  isLabelAt fx.ops kc &&
+    fx.movesOk (kc + 1) (movesEnd fx.ops (kc + 1)) &&
+    isGcAllocAt fx.ops (movesEnd fx.ops (kc + 1)) &&
+    fx.movesOk (movesEnd fx.ops (kc + 1) + 1) (movesEnd fx.ops (movesEnd fx.ops (kc + 1) + 1)) &&
+    jmpToAt fx.ops fx.labels (movesEnd fx.ops (movesEnd fx.ops (kc + 1) + 1)) p &&
+    isLabelAt fx.ops p && decide (fx.opAtR (i + 1) = p + 1) &&
+    fx.callCert (movesEnd fx.ops (kc + 1)) fx.rtAlign &&
+    rootsInFrameB fx && fx.raFrame &&
+    match fx.rootsAfter (movesEnd fx.ops (kc + 1) + 1), fx.row (i + 1) with
+    | some rs, some r2 => r2.loc.all (heapColdLoc fx i k mend s0 s1 (kc + 1)
+        (movesEnd fx.ops (kc + 1)) (movesEnd fx.ops (kc + 1) + 1)
+        (movesEnd fx.ops (movesEnd fx.ops (kc + 1) + 1)) rs)
+    | _, _ => false
+
+/-- `heap_row`: the compare shape only (`Lea s0, [heap + _]; Load s1, [ctx + HEAP_LIMIT];
+`CmpRR s0, s1; Jcc Ugt cold; Label`), its cold stub, the rank. -/
+def heapRow (fx : Fx) (i : Nat) : Bool :=
+  decide (fx.opAtR (i + 1) = fx.opAtR i → fx.rank (i + 1) < fx.rank i) &&
+    match fx.ops[movesEnd fx.ops (fx.opAtR i)]?, fx.ops[movesEnd fx.ops (fx.opAtR i) + 1]?,
+      fx.ops[movesEnd fx.ops (fx.opAtR i) + 2]?, fx.ops[movesEnd fx.ops (fx.opAtR i) + 3]? with
+    | some (.Lea s0 heap _), some (.Load s1 ctx loff), some (.CmpRR a b), some (.Jcc .Ugt l) =>
+      decide (s0.val < 32) && decide (s1.val < 32) && !pinnedB fx.arch s0.val &&
+        !pinnedB fx.arch s1.val && decide (s0 ≠ s1) && decide (heap.val = fx.arch.heapReg) &&
+        decide (ctx.val = fx.arch.ctxReg) && decide (loff.val = 8) && decide (a = s0) &&
+        decide (b = s1) && decide (labelPos fx.labels l.val ≠ NONE) &&
+        isLabelAt fx.ops (movesEnd fx.ops (fx.opAtR i) + 4) &&
+        decide (fx.opAtR (i + 1) = movesEnd fx.ops (fx.opAtR i) + 5) &&
+        fx.movesOk (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) &&
+        movesLocsB fx i (i + 1) (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) (some s0.val) &&
+        movesLocsB fx i (i + 1) (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) (some s1.val) &&
+        heapCold fx i (fx.opAtR i) (movesEnd fx.ops (fx.opAtR i)) s0.val s1.val
+          (labelPos fx.labels l.val) (movesEnd fx.ops (fx.opAtR i) + 4)
+    | _, _, _, _ => false
+
 theorem rtAlign_yield (fits : Fits fx prog g) :
     fx.arch.callAlign (.rt .Yield) = fx.rtAlign ∧ (fx.rtAlign = 8 ∨ fx.rtAlign = 16) := by
   rcases fits.real with h | h <;> simp [Fx.rtAlign, h, Arch.x86, Arch.a64]
@@ -1892,6 +1955,7 @@ def checkRow (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b k i
           | none => false) &&
           (match ins with
             | ssa.SsaInstr.RedsCheck _ => redsRow fx i
+            | ssa.SsaInstr.HeapCheck _ => heapRow fx i
             | _ => silentRow fx i ins)
       | none =>
         usesTermOk fx i blk.term &&

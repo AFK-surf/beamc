@@ -17,7 +17,7 @@
 #![allow(clippy::manual_is_multiple_of, clippy::manual_range_contains, clippy::collapsible_match)]
 
 use crate::abi::{
-    encode_atom, encode_small, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS, CTX_X_REG_COUNT, TERM_NIL,
+    encode_atom, encode_small, CTX_OFF_HEAP_LIMIT, CTX_OFF_STACK_LIMIT, CTX_OFF_X_REGS, CTX_X_REG_COUNT, TERM_NIL,
     TERM_THE_NON_VALUE,
 };
 use crate::abi_names::native_thunk::NativeThunk;
@@ -74,7 +74,7 @@ pub struct CertReject {
 }
 
 /// The text of reason code `why`, the reason a row or a certificate is rejected (1-based;
-/// `"unknown"` outside the 69 codes). Codes keep the checker free of `&'static str` (Aeneas
+/// `"unknown"` outside the 73 codes; 71 is #1578's). Codes keep the checker free of `&'static str` (Aeneas
 /// cannot carry `'static` loans through it); the text is a `match`, not an indexed constant
 /// array, which Aeneas does not translate.
 pub fn why_text(why: u16) -> &'static str {
@@ -149,6 +149,8 @@ pub fn why_text(why: u16) -> &'static str {
         68 => "export arity",
         69 => "literal address",
         70 => "roots in frame",
+        72 => "heap_check: rank does not decrease",
+        73 => "heap_check template",
         _ => "unknown",
     }
 }
@@ -1024,6 +1026,110 @@ fn reds_row(fx: &Fx, i: usize) -> Result<(), u16> {
     }
 }
 
+/// `HeapColdOk`: the cold stub of a heap check (`sel_cold_runtime(GcAlloc, ..)`, `mach.rs`):
+/// `Label; Moves; CallRt GcAlloc; Moves; Jmp back` with the call certified (`CallCert`) and every
+/// location of the next row placed safely across the call (`CallSafe` against the call's StackMap
+/// row), coming from the location before the check, and not in the check's scratch registers.
+fn heap_cold(fx: &Fx, i: usize, k: usize, mend: usize, scratch: (u8, u8), kc: usize, p: usize) -> bool {
+    let (s0, s1) = scratch;
+    let is_label = matches!(fx.op(kc), Some(MachOp::Label(_)));
+    let c1 = kc + 1;
+    let c1e = moves_end(&fx.mf.ops, c1);
+    let call_ok = matches!(fx.op(c1e), Some(MachOp::CallRt { sym: RtSym::GcAlloc, .. }));
+    let c2 = c1e + 1;
+    let c2e = moves_end(&fx.mf.ops, c2);
+    let back_ok = match fx.op(c2e) {
+        Some(MachOp::Jmp { label }) => fx.label_at_is(label, p),
+        _ => false,
+    };
+    let rejoin_ok = matches!(fx.op(p), Some(MachOp::Label(_))) && fx.op_at(i + 1) == (p + 1) as u32;
+    if !(is_label
+        && fx.moves_ok(c1, c1e)
+        && call_ok
+        && fx.moves_ok(c2, c2e)
+        && back_ok
+        && rejoin_ok
+        && call_cert(fx, c1e, rt_align(&fx.a))
+        && roots_in_frame(fx)
+        && ra_frame(fx))
+    {
+        return false;
+    }
+    let rs = match roots_after(fx, c1e + 1) {
+        Some(sp) => &fx.mf.safepoints[sp].roots,
+        None => return false,
+    };
+    let r2 = match fx.row(i + 1) {
+        Some(r) => r,
+        None => return false,
+    };
+    let mut j = 0;
+    let mut ok = true;
+    while j < r2.loc.len() {
+        let e = r2.loc[j];
+        let l2 = src_of_vloc(e.loc);
+        let c = fx.msrc(c2, c2e, l2);
+        let d = fx.msrc(c1, c1e, c);
+        let not_scratch = match d {
+            Src::Reg(r) => r != s0 && r != s1,
+            _ => true,
+        };
+        let here = match fx.loc(i, e.id) {
+            Some(l) => fx.msrc(k, mend, d) == src_of_vloc(l),
+            None => false,
+        };
+        if !(fx.src_ok(l2) && call_safe(fx, rs, e.id, c) && fx.src_ok(c) && fx.src_ok(d) && not_scratch && here) {
+            ok = false;
+        }
+        j += 1;
+    }
+    ok
+}
+
+/// `HeapRowOk` (the compare shape; no elided shape: the selector always emits the check) and
+/// `HeapColdOk`, and the rank. The selector's lowering (`mach.rs`, `SsaInstr::HeapCheck`):
+/// `Lea s0, [heap + 8 words]; Load s1, [ctx + CTX_OFF_HEAP_LIMIT]; CmpRR s0, s1; Jcc Ugt cold;
+/// Label back`.
+fn heap_row(fx: &Fx, i: usize) -> Result<(), u16> {
+    let k = fx.op_at(i) as usize;
+    let next = fx.op_at(i + 1);
+    if next == fx.op_at(i) && fx.rank(i + 1) >= fx.rank(i) {
+        return Err(72);
+    }
+    let mend = moves_end(&fx.mf.ops, k);
+    if let (
+        Some(MachOp::Lea { dst: s0, base: heap, off: _ }),
+        Some(MachOp::Load { dst: s1, base: ctx, off: loff }),
+        Some(MachOp::CmpRR { a, b }),
+        Some(MachOp::Jcc { cond: Cond::Ugt, label }),
+    ) = (fx.op(mend), fx.op(mend + 1), fx.op(mend + 2), fx.op(mend + 3))
+    {
+        let kc = fx.label_pos(label);
+        let back_ok = matches!(fx.op(mend + 4), Some(MachOp::Label(_)));
+        if is_gpr(s0)
+            && is_gpr(s1)
+            && !pinned(&fx.a, s0)
+            && !pinned(&fx.a, s1)
+            && s0 != s1
+            && heap == fx.a.heap
+            && ctx == fx.a.ctx
+            && loff == CTX_OFF_HEAP_LIMIT
+            && a == s0
+            && b == s1
+            && kc != NONE
+            && back_ok
+            && next == (mend + 5) as u32
+            && fx.moves_ok(k, mend)
+            && moves_locs(fx, i, i + 1, k, mend, s0)
+            && moves_locs(fx, i, i + 1, k, mend, s1)
+            && heap_cold(fx, i, k, mend, (s0, s1), kc as usize, mend + 4)
+        {
+            return Ok(());
+        }
+    }
+    Err(73)
+}
+
 /// `EdgeOps ops p kt`, and whether the edge is a `Jmp` (`JmpEdge`).
 fn edge_ops(fx: &Fx, p: usize, kt: usize) -> Option<bool> {
     if kt == p {
@@ -1564,6 +1670,7 @@ fn check_row(fx: &Fx, prog: &LowProgram, b: usize, k: usize, i: usize) -> Result
         }
         match ins {
             SsaInstr::RedsCheck { .. } => reds_row(fx, i),
+            SsaInstr::HeapCheck { .. } => heap_row(fx, i),
             _ => silent_row(fx, i, ins),
         }
     } else {

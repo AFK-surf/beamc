@@ -89,9 +89,14 @@ pub enum Form {
     /// left, `TailJmpFunc callee`. (The self call the selector compiles as a loop back to block
     /// 0, `Jmp 0`, is outside the table: `classify_tail_direct`.)
     TailDirect,
+    /// `HeapCheck { words }`: the heap top plus `words` words against `ctx.heap_limit`, the cold
+    /// path collecting (`GcAlloc`).
+    HeapCheck,
+    /// Cold fragment: allocation room (`GcAlloc`, a collection).
+    ColdGcAlloc,
 }
 
-pub const FORM_COUNT: usize = 13;
+pub const FORM_COUNT: usize = 15;
 
 pub fn form_index(f: Form) -> usize {
     match f {
@@ -108,6 +113,8 @@ pub fn form_index(f: Form) -> usize {
         Form::ColdYield => 10,
         Form::ColdPropagate => 11,
         Form::TailDirect => 12,
+        Form::HeapCheck => 13,
+        Form::ColdGcAlloc => 14,
     }
 }
 
@@ -125,7 +132,9 @@ pub fn form_label(i: usize) -> &'static str {
         9 => "cold_grow",
         10 => "cold_yield",
         11 => "cold_propagate",
-        _ => "tail_direct",
+        12 => "tail_direct",
+        13 => "heap_check",
+        _ => "cold_gc_alloc",
     }
 }
 
@@ -135,6 +144,7 @@ pub enum Cold {
     Grow,
     Yield,
     Propagate,
+    GcAlloc,
 }
 
 /// Runtime thunks called with `CallFunc` (reserved function ids).
@@ -160,6 +170,8 @@ pub enum Sync {
     BifDirect,
     /// `A(1) = mid | fid << 16 | arity << 32`, `X(i) ~ arg i`.
     Mfa,
+    /// `A(0) = CTX`, `A(1) = words` of the owning `HeapCheck`; roots of its safepoint.
+    GcAlloc,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +184,12 @@ pub enum Pat {
     ProbeLimit,
     /// `CmpRR S0, S1`.
     ProbeCmp,
+    /// `Lea S0, [HEAP + 8 * words]` with `words` the owning `HeapCheck`'s.
+    HeapLea,
+    /// `Load S1, [CTX + HEAP_LIMIT]`.
+    HeapLimit,
+    /// `CmpRR S0, S1` after `HeapLea` / `HeapLimit`.
+    HeapCmp,
     /// `Jcc cond, L` where `L` starts the cold fragment, matched right away.
     JccCold(Cond, Cold),
     /// `Label(L)`, `L` the label the cold fragment jumped back to; the state is the meet of
@@ -388,6 +406,28 @@ pub static TABLE: [Template; FORM_COUNT] = [
         ],
         note: "at jump: func = callee, A(i) ~ arg i (n <= #A), CTX pinned, frame left, unsaved CSRs intact",
     },
+    Template {
+        form: Form::HeapCheck,
+        elems: &[
+            e(Pat::Moves),
+            e(Pat::HeapLea),
+            e(Pat::HeapLimit),
+            e(Pat::HeapCmp),
+            e(Pat::JccCold(Cond::Ugt, Cold::GcAlloc)),
+            e(Pat::Rejoin),
+        ],
+        note: "S0 = heap top + 8 words, S1 = heap limit; state after = meet(fall-through, cold)",
+    },
+    Template {
+        form: Form::ColdGcAlloc,
+        elems: &[
+            e(Pat::Moves),
+            e(Pat::CallRt(RtSym::GcAlloc, Sync::GcAlloc)),
+            e(Pat::Moves),
+            e(Pat::JmpRejoin),
+        ],
+        note: "at call: A(0)=CTX, A(1)=words, roots of the HeapCheck",
+    },
 ];
 
 /// Frame slots the runtime row behind a call pattern writes (MachEv `writtenSlots`). Every
@@ -398,6 +438,8 @@ pub fn call_written_slots(p: Pat) -> u32 {
     match p {
         Pat::CallRt(RtSym::Yield, _)
         | Pat::CallRt(RtSym::Raise, _)
+        // A collection relocates the StackMap roots (`collects`), it writes no other slot.
+        | Pat::CallRt(RtSym::GcAlloc, _)
         | Pat::CallThunk(Thunk::CallBifDirect, _)
         | Pat::CallThunk(Thunk::ApplyMfaPacked, _)
         | Pat::GrowStack => 0,
@@ -412,6 +454,7 @@ pub fn cold_form(c: Cold) -> Form {
         Cold::Grow => Form::ColdGrow,
         Cold::Yield => Form::ColdYield,
         Cold::Propagate => Form::ColdPropagate,
+        Cold::GcAlloc => Form::ColdGcAlloc,
     }
 }
 
@@ -421,14 +464,19 @@ fn pat_text(p: Pat) -> &'static str {
         Pat::ProbeLea => "Lea S0,[SP-n] (n >= FRAME+slack)",
         Pat::ProbeLimit => "Load S1,[CTX+STACK_LIMIT]",
         Pat::ProbeCmp => "CmpRR S0,S1",
+        Pat::HeapLea => "Lea S0,[HEAP+8*words]",
+        Pat::HeapLimit => "Load S1,[CTX+HEAP_LIMIT]",
+        Pat::HeapCmp => "CmpRR S0,S1 (heap)",
         Pat::JccCold(Cond::Ult, _) => "Jcc Ult -> cold_grow",
         Pat::JccCold(Cond::Le, _) => "Jcc Le -> cold_yield",
+        Pat::JccCold(Cond::Ugt, _) => "Jcc Ugt -> cold_gc_alloc",
         Pat::JccCold(_, _) => "Jcc Eq -> cold_propagate",
         Pat::Rejoin => "Label back",
         Pat::FrameEnter => "FrameEnter FRAME",
         Pat::FrameExit => "FrameExit FRAME",
         Pat::RedsSub => "AluRI Sub REDS,cost",
         Pat::CallRt(RtSym::Raise, _) => "CallRt Raise sp",
+        Pat::CallRt(RtSym::GcAlloc, _) => "CallRt GcAlloc sp",
         Pat::CallRt(_, _) => "CallRt Yield sp",
         Pat::CallThunk(Thunk::CallBifDirect, _) => "CallFunc CallBifDirect sp",
         Pat::CallThunk(Thunk::ApplyMfaPacked, _) => "CallFunc ApplyMfaPacked sp",
