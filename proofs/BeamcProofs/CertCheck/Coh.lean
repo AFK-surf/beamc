@@ -37,9 +37,9 @@ structure Coh (R : Reads) (ar : Arena) (st : MState) (E : WEnv) (ρ : Nat → Bi
   small : ar.nodes.val.length ≤ 4294967295
   /-- Every write of the epoch is 8 bytes wide (#1481 rejects narrower ones). -/
   mem8 : ∀ x ∈ st.mem.val, x.2.1 = 8#u8
-  /-- **`REGION-APART`** (arena-free, `Region.RegionApartE`; from `MachEv.Separated` /
-  `OffSeparated` through `MachRel` at the path's start). -/
-  region : BeamcProofs.CertCheck.Region.RegionApartE E ρ st
+  /-- **`REGION-APART`**, semantic (`Region.RegionFactsE`: every known region's range lies in
+  its zone; the zones from `MachEv.Separated` / `OffSeparated` at the epoch's start). -/
+  region : BeamcProofs.CertCheck.Region.RegionFactsE E ρ st
 
 /-- How `rebuild` moves the state: the arena grows, registers are only added, a flags node once
 set stays, memory and epoch unchanged. -/

@@ -3332,4 +3332,121 @@ theorem regionApartE_of_zones {E : WEnv} {ρ : Nat → BitVec 64} {st : certchec
   obtain ⟨o2, z2⟩ := mem n2 b2 k2 w2 r2 p2 h2 n2'
   exact byteApart_of_disjoint o1 o2 (apart _ _ _ _ _ _ ne z1 z2)
 
+/-! ### `RegionFacts`: the semantic premise behind `REGION-APART`
+
+The region fields grow inside an epoch (`branch_facts` pushes tag facts), so the invariant `Coh`
+keeps is semantic: every range a known region names lies in that region's **zone**, the zones
+(stack, `ctx` words, heap) being apart. `MachEv.Separated` / `OffSeparated` give the zones at an
+epoch's start; `RegionApartE` follows (`RegionFacts.apart`). -/
+
+/-- Two ranges are apart as naturals, with distinct starts. -/
+def Sep (a1 w1 a2 w2 : Nat) : Prop := (a1 + w1 ≤ a2 ∧ a1 < a2) ∨ (a2 + w2 ≤ a1 ∧ a2 < a1)
+
+theorem Sep.symm {a1 w1 a2 w2 : Nat} (h : Sep a1 w1 a2 w2) : Sep a2 w2 a1 w1 := by
+  unfold Sep at *; omega
+
+/-- An epoch's zones: `stack a w` / `ctx a w` / `heap a w` say the bytes `[a, a + w)` lie in the
+stack, in a `ctx` word, in the heap (young generation, old generation, constant area); different
+zones are apart. -/
+structure Zones where
+  stack : Nat → Nat → Prop
+  ctx : Nat → Nat → Prop
+  heap : Nat → Nat → Prop
+  stack_ctx : ∀ a1 w1 a2 w2, stack a1 w1 → ctx a2 w2 → Sep a1 w1 a2 w2
+  stack_heap : ∀ a1 w1 a2 w2, stack a1 w1 → heap a2 w2 → Sep a1 w1 a2 w2
+  ctx_heap : ∀ a1 w1 a2 w2, ctx a1 w1 → heap a2 w2 → Sep a1 w1 a2 w2
+
+/-- **Every known region's range lies in its zone** (without wrapping). -/
+structure RegionFacts (Zn : Zones) (E : WEnv) (ρ : Nat → BitVec 64) (st : certcheck_mach.MState) :
+    Prop where
+  stack : ∀ k w, 0 < w.val → StackWord k w st →
+    (E.spEntry + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.stack (E.spEntry + k.bv).toNat w.val
+  ctx : ∀ k, certcheck_mach.ctx_real_offset k = ok true →
+    (E.ctx + k.bv).toNat + 8 ≤ 2 ^ 64 ∧ Zn.ctx (E.ctx + k.bv).toNat 8
+  heap : ∀ b k w, 0 < w.val → HeapWord b k w st →
+    (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.heap (ρ b.val + k.bv).toNat w.val
+  term : ∀ b k w, 0 < w.val → TermWord b k w st →
+    (ρ b.val + k.bv).toNat + w.val ≤ 2 ^ 64 ∧ Zn.heap (ρ b.val + k.bv).toNat w.val
+
+/-- The premise `Coh` keeps: some zones the known regions lie in. -/
+def RegionFactsE (E : WEnv) (ρ : Nat → BitVec 64) (st : certcheck_mach.MState) : Prop :=
+  ∃ Zn : Zones, RegionFacts Zn E ρ st
+
+theorem baseWord_other {n : BeamcCore.Opt.ssa_sym.sym.Node} (h1 : n ≠ .SpEntry) (h2 : n ≠ .Ctx)
+    (E : WEnv) (ρ : Nat → BitVec 64) (b : Std.U32) : baseWord E ρ n b = ρ b.val := by
+  cases n <;> first | exact absurd rfl h1 | exact absurd rfl h2 | rfl
+
+/-- **`REGION-APART` from the facts.** -/
+theorem RegionFacts.apart {Zn : Zones} {E : WEnv} {ρ : Nat → BitVec 64}
+    {st : certcheck_mach.MState} (h : RegionFacts Zn E ρ st) : RegionApartE E ρ st := by
+  refine regionApartE_of_zones (fun r a w => (r = certcheck_mach.RG_STACK ∧ Zn.stack a w) ∨
+      (r = certcheck_mach.RG_CTX ∧ Zn.ctx a w) ∨ (r = certcheck_mach.RG_HEAP ∧ Zn.heap a w))
+    ?_ ?_
+  · intro n b k w r hw hreg hr
+    rcases regionAt_cases hreg hr with ⟨rfl, rfl, hs⟩ | ⟨rfl, rfl, hw8, hc⟩ | ⟨n1, n2, rfl, hh⟩
+    · obtain ⟨o, z⟩ := h.stack k w hw hs
+      exact ⟨o, .inl ⟨rfl, z⟩⟩
+    · subst hw8
+      obtain ⟨o, z⟩ := h.ctx k hc
+      exact ⟨o, .inr (.inl ⟨rfl, z⟩)⟩
+    · rw [baseWord_other n1 n2]
+      rcases hh with hh | ht
+      · obtain ⟨o, z⟩ := h.heap b k w hw hh
+        exact ⟨o, .inr (.inr ⟨rfl, z⟩)⟩
+      · obtain ⟨o, z⟩ := h.term b k w hw ht
+        exact ⟨o, .inr (.inr ⟨rfl, z⟩)⟩
+  · intro r1 r2 a1 w1 a2 w2 ne z1 z2
+    rcases z1 with ⟨rfl, z1⟩ | ⟨rfl, z1⟩ | ⟨rfl, z1⟩ <;>
+      rcases z2 with ⟨rfl, z2⟩ | ⟨rfl, z2⟩ | ⟨rfl, z2⟩ <;>
+      first
+        | exact absurd rfl ne
+        | exact Zn.stack_ctx _ _ _ _ z1 z2
+        | exact Zn.stack_heap _ _ _ _ z1 z2
+        | exact Zn.ctx_heap _ _ _ _ z1 z2
+        | exact (Zn.stack_ctx _ _ _ _ z2 z1).symm
+        | exact (Zn.stack_heap _ _ _ _ z2 z1).symm
+        | exact (Zn.ctx_heap _ _ _ _ z2 z1).symm
+
+theorem RegionFactsE.apart {E : WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
+    (h : RegionFactsE E ρ st) : RegionApartE E ρ st :=
+  let ⟨_, h⟩ := h; h.apart
+
+/-- The facts stay when only `ρ` off the region bases, `E` off the entry SP and `ctx`, and the
+state off its region fields change. -/
+theorem RegionFacts.mono {Zn : Zones} {E E' : WEnv} {ρ ρ' : Nat → BitVec 64}
+    {st st' : certcheck_mach.MState}
+    (h : RegionFacts Zn E ρ st) (hsp : E'.spEntry = E.spEntry) (hctx : E'.ctx = E.ctx)
+    (hρ : ∀ b : Std.U32, ((b = st.heap0 ∧ st.room > 0#i64) ∨
+      certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true) → ρ' b.val = ρ b.val)
+    (hst : RegionSame st st') : RegionFacts Zn E' ρ' st' := by
+  obtain ⟨e1, e2, e3, e4, e5, e6, e7⟩ := hst
+  refine ⟨fun k w hw hs => ?_, fun k hc => ?_, fun b k w hw hh => ?_, fun b k w hw ht => ?_⟩
+  · unfold StackWord at hs
+    rw [e1, e2] at hs
+    rw [hsp]; exact h.stack k w hw hs
+  · rw [hctx]; exact h.ctx k hc
+  · unfold HeapWord at hh
+    rw [e6, e7] at hh
+    rw [hρ b (.inl ⟨hh.1, hh.2.1⟩)]; exact h.heap b k w hw hh
+  · unfold TermWord boxedTest at ht
+    rw [e3, e4, e5] at ht
+    rw [hρ b (.inr ht.1)]; exact h.term b k w hw ht
+
+theorem RegionFactsE.mono {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' : certcheck_mach.MState}
+    (h : RegionFactsE E ρ st) (hsp : E'.spEntry = E.spEntry) (hctx : E'.ctx = E.ctx)
+    (hρ : ∀ b : Std.U32, ((b = st.heap0 ∧ st.room > 0#i64) ∨
+      certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true) → ρ' b.val = ρ b.val)
+    (hst : RegionSame st st') : RegionFactsE E' ρ' st' :=
+  let ⟨Zn, h⟩ := h; ⟨Zn, h.mono hsp hctx hρ hst⟩
+
+/-- The facts are kept when the valuation only grows above the region's base nodes. -/
+theorem RegionFactsE.extend {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' : certcheck_mach.MState}
+    {n0 : Nat} (h : RegionFactsE E ρ st) (hsp : E'.spEntry = E.spEntry) (hctx : E'.ctx = E.ctx)
+    (below : RegionBelow st n0) (hold : ∀ x, x < n0 → ρ' x = ρ x) (hst : RegionSame st st') :
+    RegionFactsE E' ρ' st' :=
+  RegionFactsE.mono h hsp hctx (fun b hb => hold _ (by
+    rcases hb with ⟨rfl, hr⟩ | hc
+    · exact below.1 hr
+    · exact below.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc))) hst
+
 end BeamcProofs.CertCheck.Region
