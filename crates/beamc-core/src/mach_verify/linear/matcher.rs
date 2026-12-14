@@ -487,18 +487,38 @@ impl Mx {
 
     /// Record row `k` of block `b` at the walk's cursor (`op_at`, `loc`, `rank`). The first row
     /// of a block entered by fall-through starts where its jump row started.
-    fn record(&mut self, low: &LowFunction, w: &Walk, b: usize, k: usize) {
+    fn record(&mut self, low: &LowFunction, mf: &PhysMachFunction, w: &Walk, b: usize, k: usize) {
         let i = self.row_base[b] as usize + k;
         if i >= self.cert_rows.len() || self.cert_rows[i].op_at != NONE {
             return;
         }
         // A row starts where the moves consumed since the last other op began: a template's
         // trailing moves belong to the next row with code (the row that reads them).
-        let (pc, st) = match &self.ovr_st {
+        let (mut pc, mut st) = match &self.ovr_st {
             Some(s0) => (self.ovr_pc, s0.clone()),
             None => (w.pc, w.st.clone()),
         };
         let live = self.live_at(low, b, k);
+        // Row 0 of a function whose entry moves load parameters from the `ctx` x registers
+        // (`mach::arg_loc`) starts after the first of those moves that leaves every live value
+        // in a register or a slot (`entry_body` checks the moves before it, from the frame to
+        // row 0); the moves after it stay row 0's (and the next rows').
+        if i == 0 && self.ovr_st.is_some() && !self.all_located(&st, &live) {
+            let mut p = pc;
+            let mut going = true;
+            while going && p < w.pc && !self.all_located(&st, &live) {
+                if self.try_move(&mut st, &mf.ops[p]) == Ok(true) {
+                    p += 1;
+                } else {
+                    // Not a move (cannot happen: the walk consumed these as moves): stop here,
+                    // `pc` staying the state's; the flow check then refuses the row.
+                    going = false;
+                }
+            }
+            pc = p;
+            self.ovr_pc = p;
+            self.ovr_st = Some(st.clone());
+        }
         let mut loc = Vec::new();
         let mut j = 0;
         while j < live.len() {
@@ -511,6 +531,19 @@ impl Mx {
         self.cert_rows[i].loc = loc;
         self.cert_rows[i].rank = NONE - 1 - self.seq;
         self.seq += 1;
+    }
+
+    /// Every value of `live` has a certificate location in `st`.
+    fn all_located(&self, st: &AState, live: &[ValId]) -> bool {
+        let mut ok = true;
+        let mut j = 0;
+        while ok && j < live.len() {
+            if self.cert_loc(st, live[j]).is_none() {
+                ok = false;
+            }
+            j += 1;
+        }
+        ok
     }
 
     /// Labels (each bound at most once), constants, safepoint table offsets, elision fact.
@@ -600,9 +633,15 @@ impl Mx {
             i += 1;
         }
         let ps = &f.blocks[0].params;
+        let n = self.ri.args.len();
         let mut i = 0;
-        while i < ps.len() && i < self.ri.args.len() {
-            st.regs[self.ri.args[i] as usize & 63] = Av::Val(ps[i].0);
+        while i < ps.len() && i < n + CTX_X_REG_COUNT {
+            // `mach::arg_loc`: the argument registers, then the `ctx` x registers.
+            if i < n {
+                st.regs[self.ri.args[i] as usize & 63] = Av::Val(ps[i].0);
+            } else {
+                st.xregs[i - n] = Av::Val(ps[i].0);
+            }
             i += 1;
         }
         st
@@ -1593,11 +1632,8 @@ impl Mx {
                 if w.st.regs[self.ri.ctx as usize & 63] != Av::Ctx {
                     return Err(fail("tail jump without the ctx register", w));
                 }
-                if args.len() > self.ri.args.len() {
-                    return Err(fail("tail call arguments beyond the argument registers", w));
-                }
-                if !self.args_in_regs(&w.st, args, 0) {
-                    return Err(fail("tail call argument not in its register", w));
+                if !self.args_in_place(&w.st, args) {
+                    return Err(fail("tail call argument not in its register or ctx x register", w));
                 }
                 Ok(())
             }
@@ -1853,7 +1889,7 @@ impl Mx {
     /// Match instruction `k` of block `b` at the cursor.
     fn walk_instr(&mut self, low: &LowFunction, mf: &PhysMachFunction, atoms: &[alloc::string::String], w: &mut Walk, b: usize, k: usize) -> Result<(), Fail> {
         w.k = k as u32;
-        self.record(low, w, b, k);
+        self.record(low, mf, w, b, k);
         let form = match classify_instr(&low.ssa, &low.ssa.blocks[b].instrs[k]) {
             Some(fm) => fm,
             None => return Err(fail("instruction outside the table", w)),
@@ -1878,7 +1914,7 @@ impl Mx {
         }
         res?;
         w.k = n as u32;
-        self.record(low, w, b, n);
+        self.record(low, mf, w, b, n);
         let f = &low.ssa;
         let form = match classify_term(f, atoms, funcs, mctx, self.ri.args.len(), &f.blocks[b].term) {
             Some(fm) => fm,
@@ -1913,6 +1949,22 @@ impl Mx {
     /// Block `b` has a label in the final Mach.
     pub fn is_labelled(&self, b: usize) -> bool {
         b < self.label_at.len() && self.label_at[b] != NONE
+    }
+
+    /// `args[i]` is where `mach::arg_loc` passes argument `i`: argument register `i`, then `ctx`
+    /// x register `i - nargs`, for every `i`.
+    fn args_in_place(&self, st: &AState, args: &[ValId]) -> bool {
+        let n = self.ri.args.len();
+        let mut ok = args.len() <= n + CTX_X_REG_COUNT;
+        let mut i = 0;
+        while ok && i < args.len() {
+            let a = if i < n { st.regs[self.ri.args[i] as usize & 63] } else { st.xregs[i - n] };
+            if !self.holds(a, args[i]) {
+                ok = false;
+            }
+            i += 1;
+        }
+        ok
     }
 
     /// `args[i]` is held in argument register `base + i`, for every `i`.
@@ -2313,8 +2365,9 @@ pub fn entry_charged(f: &SsaFunction) -> bool {
 /// The form of `TailCallDirect { callee, args }` in `f` (`None`: outside the table). The
 /// selector's preconditions (`mach.rs`, `SsaTerm::TailCallDirect`) are checked here, so the
 /// template sees only calls it compiled: arguments of the callee's parameter types (Term / I64
-/// only), the same return types, no match-context parameter, at most one argument per argument
-/// register (`nargs`); and the callee is a boxed function.
+/// only), the same return types, no match-context parameter, at most as many arguments as the
+/// argument registers (`nargs`) and the `ctx` x registers hold (`mach::arg_loc`); and the callee
+/// is a boxed function.
 pub fn classify_tail_direct(
     f: &SsaFunction,
     funcs: &[LowFunction],
@@ -2336,7 +2389,7 @@ pub fn classify_tail_direct(
         // The selector compiles this self call as a loop back to block 0 (`Jmp 0`): no
         // template (no Lean row), so the function is uncovered.
         None
-    } else if args.len() > nargs {
+    } else if args.len() > nargs + CTX_X_REG_COUNT {
         None
     } else {
         Some(Form::TailDirect)
@@ -2466,8 +2519,8 @@ pub fn uncovered_reason(
     if f.ret_types.len() != 1 || f.ret_types[0] != ValType::Term {
         return Some("non-Term or multi-value return type");
     }
-    if f.blocks[0].params.len() > nargs {
-        return Some("parameters beyond the argument registers");
+    if f.blocks[0].params.len() > nargs + CTX_X_REG_COUNT {
+        return Some("parameters beyond the argument and ctx x registers");
     }
     let mut b = 0;
     let mut bad = f.blocks.len();

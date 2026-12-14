@@ -1018,6 +1018,44 @@ fn tail_program() -> LowProgram {
     program_of(&[f0, f1, f2])
 }
 
+/// `n` parameters: one past the target's argument registers, so the last one travels in a `ctx`
+/// x register (`mach::arg_loc`). `f0` tail-calls `f1` with its parameters rotated, `f1` returns
+/// its last one. `n` stays small enough that no value is held in a CSR across the entry's
+/// reduction check (CSR-held roots are a separate gap).
+fn wide_program(n: u32) -> LowProgram {
+    let params: Vec<ValId> = (0..n).map(ValId).collect();
+    let mut rotated = params.clone();
+    rotated.rotate_left(1);
+    let f0 = func(
+        0,
+        params.clone(),
+        n as usize,
+        vec![block(0, params.clone(), vec![], SsaTerm::TailCallDirect { callee: FuncId(1), args: rotated })],
+    );
+    let f1 = func(1, params.clone(), n as usize, vec![block(0, params, vec![], SsaTerm::Return(vec![ValId(n - 1)]))]);
+    program_of(&[f0, f1])
+}
+
+/// Entries and direct tail calls with a parameter in a `ctx` x register are accepted, by the
+/// linear checker and by the certificate checker.
+#[test]
+fn wide_parameters_are_accepted() {
+    use crate::mach_verify::cert::{arch_of, check_func_cert};
+    for t in TARGETS {
+        let n = arch_of(t).c_args.len() as u32 + 1;
+        let prog = wide_program(n);
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            assert_eq!(mf.nparams, n, "fn {i} on {t:?}");
+            let mut cert = None;
+            let v = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+            assert!(matches!(v, LinearVerdict::Accepted(_)), "fn {i} on {t:?}: {v:?}\n{:?}\n{:#?}", mf.safepoints, mf.ops);
+            let c = cert.expect("certificate");
+            assert_eq!(check_func_cert(&prog, i, t, &mf, &c).map_err(|e| e.why), Ok(()), "fn {i} on {t:?}: {:?}\n{:?}\n{:#?}", c.rows, prog.functions[i].ssa.blocks, mf.ops);
+        }
+    }
+}
+
 #[test]
 fn local_tail_calls_are_accepted() {
     let prog = tail_program();
@@ -1088,7 +1126,7 @@ fn local_tail_call_mutants_are_rejected() {
 #[test]
 fn tail_calls_beyond_the_argument_registers_are_uncovered() {
     let reds = SsaInstr::RedsCheck { cost: 1 };
-    let n = 9;
+    let n = 23;
     let ps: Vec<ValId> = (0..n).map(ValId).collect();
     let f0 = func(
         0,
@@ -1335,9 +1373,9 @@ fn export_arity_mutants_are_rejected() {
     assert!(tried > 0, "{tried}");
 }
 
-/// The Mach function's parameter count is the entry block's, within the argument registers
-/// (reason 64): one more parameter is refused, and so is a function with more parameters than
-/// argument registers.
+/// The Mach function's parameter count is the entry block's, within the argument registers and
+/// the `ctx` x registers (reason 64): one more parameter is refused, and so is a function with
+/// more parameters than those hold.
 #[test]
 fn parameter_count_mutants_are_rejected() {
     use crate::mach_verify::cert::{arch_of, check_func_cert};
@@ -1356,8 +1394,9 @@ fn parameter_count_mutants_are_rejected() {
                 let mut more = mf.clone();
                 more.nparams += 1;
                 assert_eq!(check_func_cert(&prog, i, t, &more, &c).map_err(|e| e.why), Err(64), "fn {i} on {t:?}");
-                // A program whose function has more entry parameters than argument registers.
-                let n = arch_of(t).c_args.len() + 1;
+                // A program whose function has more entry parameters than the argument registers
+                // and the `ctx` x registers hold.
+                let n = arch_of(t).c_args.len() + crate::abi::CTX_X_REG_COUNT + 1;
                 let mut wide = prog.clone();
                 let entry = &mut wide.functions[i].ssa.blocks[0].params;
                 while entry.len() < n {

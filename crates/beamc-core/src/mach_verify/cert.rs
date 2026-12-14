@@ -22,7 +22,9 @@ use crate::abi::{
 };
 use crate::abi_names::native_thunk::NativeThunk;
 use crate::lower_rt::LowProgram;
-use crate::mach::{AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_CSR, X86_CSR};
+use crate::mach::{
+    AluOp, Cond, MachOp, PhysMachFunction, RtSym, SymRef, A64_ARGS, A64_CSR, X86_ARGS, X86_CSR,
+};
 use crate::ssa::{CallConv, SsaFunction, SsaInstr, SsaTerm, ValId, ValType};
 use crate::Target;
 
@@ -196,6 +198,47 @@ const _: () = assert!(
         && A64_CSRS[5] == A64_CSR[5]
         && A64_CSRS[6] == A64_CSR[6]
 );
+
+// The checker's argument registers are `mach.rs`'s (`arg_loc`: argument `j` in `args[j]`, then the
+// `ctx` x registers), element for element.
+const _: () = assert!(
+    X86_CARGS.len() == X86_ARGS.len()
+        && X86_CARGS[0] == X86_ARGS[0]
+        && X86_CARGS[1] == X86_ARGS[1]
+        && X86_CARGS[2] == X86_ARGS[2]
+        && X86_CARGS[3] == X86_ARGS[3]
+        && X86_CARGS[4] == X86_ARGS[4]
+        && X86_CARGS[5] == X86_ARGS[5]
+);
+const _: () = assert!(
+    A64_CARGS.len() == A64_ARGS.len()
+        && A64_CARGS[0] == A64_ARGS[0]
+        && A64_CARGS[1] == A64_ARGS[1]
+        && A64_CARGS[2] == A64_ARGS[2]
+        && A64_CARGS[3] == A64_ARGS[3]
+        && A64_CARGS[4] == A64_ARGS[4]
+        && A64_CARGS[5] == A64_ARGS[5]
+        && A64_CARGS[6] == A64_ARGS[6]
+        && A64_CARGS[7] == A64_ARGS[7]
+);
+
+/// `ArgAt`: where argument `j` of a call or an entry is passed (`mach::arg_loc`): the `j`-th C
+/// argument register, then the `ctx` x registers (`x_extra` is not admitted).
+fn arg_src(a: &ArchC, j: usize) -> Option<Src> {
+    let n = a.c_args.len();
+    if j < n {
+        Some(Src::Reg(a.c_args[j]))
+    } else if j - n < CTX_X_REG_COUNT {
+        Some(Src::Ctxw((CTX_OFF_X_REGS as u64) + 8 * ((j - n) as u64)))
+    } else {
+        None
+    }
+}
+
+/// The most arguments `arg_src` places.
+fn max_args(a: &ArchC) -> usize {
+    a.c_args.len() + CTX_X_REG_COUNT
+}
 
 pub fn arch_of(t: Target) -> ArchC {
     match t {
@@ -1329,7 +1372,7 @@ fn tail_direct_row(fx: &Fx, prog: &LowProgram, i: usize, callee: u32, args: &[Va
         return Err(36);
     }
     let entry = &cf.blocks[0].params;
-    if args.len() != entry.len() || args.len() > fx.a.c_args.len() {
+    if args.len() != entry.len() || args.len() > max_args(&fx.a) {
         return Err(37);
     }
     let mut j = 0;
@@ -1354,9 +1397,9 @@ fn tail_direct_row(fx: &Fx, prog: &LowProgram, i: usize, callee: u32, args: &[Va
     let mut j = 0;
     let mut args_ok = true;
     while j < args.len() {
-        let here = match fx.loc(i, args[j].0) {
-            Some(l) => fx.msrc(k, mend, Src::Reg(fx.a.c_args[j])) == src_of_vloc(l),
-            None => false,
+        let here = match (fx.loc(i, args[j].0), arg_src(&fx.a, j)) {
+            (Some(l), Some(at)) => fx.msrc(k, mend, at) == src_of_vloc(l),
+            _ => false,
         };
         if !here {
             args_ok = false;
@@ -1474,11 +1517,10 @@ fn entry_loc_ok(fx: &Fx, from: usize, k0: usize, e: LocEntry) -> bool {
         return true;
     }
     let s = src_of_vloc(e.loc);
-    if (at as usize) >= fx.a.c_args.len() {
-        return false;
+    match arg_src(&fx.a, at as usize) {
+        Some(r) => fx.src_ok(s) && fx.msrc(from, k0, s) == r,
+        None => false,
     }
-    let r = fx.a.c_args[at as usize];
-    fx.src_ok(s) && fx.msrc(from, k0, s) == Src::Reg(r)
 }
 
 /// `EntryCert`: a leaf whose frame is within the guard, or the stack check at ops 0–4.
@@ -1640,8 +1682,9 @@ pub fn check_func_cert(
         return Err(CertReject { why: 59, row: 0 });
     }
     let a = arch_of(target);
-    // The Mach function takes the entry block's parameters, all in argument registers.
-    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > a.c_args.len() {
+    // The Mach function takes the entry block's parameters, in the argument registers and then the
+    // `ctx` x registers (`arg_src`).
+    if mf.nparams as usize != f.blocks[0].params.len() || mf.nparams as usize > max_args(&a) {
         return Err(CertReject { why: 64, row: 0 });
     }
     // The boot enters with tagged terms in the argument registers: every entry parameter is a
