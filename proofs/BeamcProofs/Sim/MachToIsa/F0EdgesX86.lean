@@ -3,7 +3,7 @@
 (Front B, for K2's B4 first hop).
 
 Each lemma starts from `x86Match x.pc ms.m x` (the pc-valued match of `IsaMachEvRel`), runs on
-`x86LTSR code relocs` (#1160) and ends with the edge as an explicit `MachEvStep` target state, the
+`x86LTSR code relocs dataAddr` (#1160) and ends with the edge as an explicit `MachEvStep` target state, the
 match at the next ISA pc, and the ISA run. Re-establishing the whole `IsaMachEvRelX86` (layout,
 stack bounds, `ret` / `Guard`) is B4's.
 
@@ -30,6 +30,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 
 variable {W : Type}
@@ -41,7 +43,7 @@ def X86PathFree (code : List Std.U8) (relocs : List Reloc) (x : X86St) : Prop :=
 
 theorem X86PathFree.lift {code : List Std.U8} {relocs : List Reloc} {x t : X86St}
     (hf : X86PathFree code relocs x) (h : Star (x86LTS code) x [] t) :
-    Star (x86LTSR code relocs) x [] t :=
+    Star (x86LTSR code relocs dataAddr) x [] t :=
   x86LTSR_star_of (s := x) hf h
 
 theorem x86_frameEnter_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : Runtime W}
@@ -53,7 +55,7 @@ theorem x86_frameEnter_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtim
     (hb : X86BytesAt code x.pc (frameEnterBytes frame.val mask)) (hm : x86Match x.pc ms.m x)
     (hfree : X86PathFree code relocs x)
     (room : ms.stackLo.toNat + frame.val ≤ (ms.m.regs Arch.x86.spReg).toNat) :
-    ∃ x' m', Star (x86LTSR code relocs) x [] x' ∧
+    ∃ x' m', Star (x86LTSR code relocs dataAddr) x [] x' ∧
       x86Match (x.pc + (frameEnterBytes frame.val mask).length) m' x' ∧
       MachEvStep Arch.x86 abi prog tbl runtime ms [] { ms with m := m', entered := true } := by
   obtain ⟨x', m', hrunx, hpc, hpost, hrel⟩ :=
@@ -69,7 +71,7 @@ theorem x86_frameExit_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime
     (hN : 8 * (savedCsrs Arch.x86.csrs mask).length ≤ frame.val)
     (hb : X86BytesAt code x.pc (frameExitBytes frame.val mask)) (hm : x86Match x.pc ms.m x)
     (hfree : X86PathFree code relocs x) :
-    ∃ x' m', Star (x86LTSR code relocs) x [] x' ∧
+    ∃ x' m', Star (x86LTSR code relocs dataAddr) x [] x' ∧
       x86Match (x.pc + (frameExitBytes frame.val mask).length) m' x' ∧
       MachEvStep Arch.x86 abi prog tbl runtime ms [] { ms with m := m' } := by
   obtain ⟨x', m', hrunx, hpc, hpost, hrel⟩ :=
@@ -87,7 +89,7 @@ theorem x86_ret_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : Run
     (hra : ms.m.mem.read64 fr.sp = prog.retAddr fr.func fr.retOp)
     (hb : X86BytesAt code x.pc retBytes) (hm : x86Match x.pc ms.m x)
     (hfree : X86PathFree code relocs x) :
-    ∃ x' m', Star (x86LTSR code relocs) x [] x' ∧
+    ∃ x' m', Star (x86LTSR code relocs dataAddr) x [] x' ∧
       x86Match (prog.retAddr fr.func fr.retOp).toNat m' x' ∧
       MachEvStep Arch.x86 abi prog tbl runtime ms []
         { ms with m := m', func := fr.func, frames := rest, entered := true } := by
@@ -106,7 +108,7 @@ theorem x86_retTop_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : 
     (hfr : ms.frames = []) (hra : ms.m.mem.read64 (ms.m.regs Arch.x86.spReg) = prog.entryRet)
     (hb : X86BytesAt code x.pc retBytes) (hm : x86Match x.pc ms.m x)
     (hfree : X86PathFree code relocs x) :
-    ∃ x', Star (x86LTSR code relocs) x [] x' ∧ x'.pc = prog.entryRet.toNat ∧
+    ∃ x', Star (x86LTSR code relocs dataAddr) x [] x' ∧ x'.pc = prog.entryRet.toNat ∧
       x'.r Arch.x86.retReg = ms.m.regs Arch.x86.retReg ∧
       MachEvStep Arch.x86 abi prog tbl runtime ms []
         { ms with outcome := .returned (ms.m.regs Arch.x86.retReg) } := by
@@ -120,14 +122,19 @@ theorem x86_trap_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W} {runtime : Ru
     (hrun : ms.outcome = .running) (hop : prog.opAt ms.func ms.m.pc = some .Trap)
     (hb : X86BytesAt code x.pc [15#u8, 11#u8]) :
     MachEvStep Arch.x86 abi prog tbl runtime ms [] { ms with outcome := .fault } ∧
-      ∀ e x', ¬ (x86LTSR code relocs).step x e x' := by
+      ∀ e x', ¬ (x86LTSR code relocs dataAddr).step x e x' := by
   obtain ⟨hedge, hstuck⟩ := x86_trap_machEv (abi := abi) (tbl := tbl) (runtime := runtime) ms hrun
     hop code x hb
   refine ⟨hedge, fun e x' hst => ?_⟩
-  obtain ⟨-, ⟨⟨-, -, h0⟩, -⟩ | ⟨-, bs, i, hb', hd, -, hx⟩⟩ := hst
+  obtain ⟨-, ⟨⟨-, -, h0⟩, -⟩ | ⟨-, bs, i, hb', hd, -, hx⟩ | ⟨r, a, hl, -⟩⟩ := hst
   · obtain ⟨pre, post, rfl, hpre⟩ := hb
     have : (pre ++ [15#u8, 11#u8] ++ post)[x.pc]? = some 15#u8 := by rw [← hpre]; simp
     rcases h0 with h0 | h0 <;> rw [this] at h0 <;> cases h0
+  rotate_left
+  · obtain ⟨-, -, -, -, -, b, hb0, hhi⟩ := dataLea_decodes hl
+    obtain ⟨pre, post, rfl, hpre⟩ := hb
+    have : (pre ++ [15#u8, 11#u8] ++ post)[x.pc]? = some 15#u8 := by rw [← hpre]; simp
+    rw [this, Option.some.injEq] at hb0; subst hb0; revert hhi; decide
   · exact hstuck none x' ⟨rfl, bs, i, hb', hd, hx⟩
 
 /-- The Return site's first block: `jmp stub` (in-function, in-block stutter) and the stub's
@@ -139,7 +146,7 @@ theorem x86_returnSite_movRI_edge {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     (hs : X86BytesAt code x.pc (jmp32Bytes d)) (ht : x86Target x.pc 5 d = some stub)
     (hstub : X86BytesAt code stub F0SiteWitness.movEax19Bytes) (hm : x86Match x.pc ms.m x)
     (hfree : X86PathFree code relocs x) :
-    ∃ x', Star (x86LTSR code relocs) x [] x' ∧ x86Match (stub + 5) (ms.m.set 0 19).adv x' ∧
+    ∃ x', Star (x86LTSR code relocs dataAddr) x [] x' ∧ x86Match (stub + 5) (ms.m.set 0 19).adv x' ∧
       MachEvStep Arch.x86 abi prog tbl runtime ms [] { ms with m := (ms.m.set 0 19).adv } := by
   have h1 := x86_tailJmpFunc_run code x d stub hs ht
   set u : X86St := { x with pc := stub } with hu

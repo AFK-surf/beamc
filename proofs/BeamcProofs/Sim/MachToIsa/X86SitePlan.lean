@@ -15,6 +15,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 open BeamcProofs.Top (Lane BlockExit RelSeg)
 
@@ -60,8 +62,8 @@ theorem owned_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
     (heapLimit : m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)))
     (moves : opAddrOf prog ms.func m'.pc ≠ opAddrOf prog ms.func ms.m.pc) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n ⟨x, world⟩ u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   rcases local_plan (tbl := tbl) (runtime := runtime) (ret := ret) (world := world) quiet pcOf
       running pending hw rel fn layout owned mstep top' facts' start' zone keep heapLimit with
     h | matched
@@ -71,14 +73,14 @@ theorem owned_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.
 /-- **A quiet step in front of a plan**: one quiet native step from `t`, matched by one `MachEv`
 edge emitting nothing, then the plan of the edge's result from the step's target. -/
 theorem plan_quietStep {t : EventState X86St W} {y : X86St} {ms ms' : State W}
-    (here : QuietPoint (x86LTSR code relocs) abi reds costs t.cpu)
-    (first : (x86LTSR code relocs).step t.cpu none y)
+    (here : QuietPoint (x86LTSR code relocs dataAddr) abi reds costs t.cpu)
+    (first : (x86LTSR code relocs dataAddr).step t.cpu none y)
     (edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] ms')
-    (next : ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n
+    (next : ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n
         ⟨y, t.world⟩ u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms' u) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms' u) :
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨n, u, lane, exit⟩ := next
   exact ⟨n + 1, u, Lane.quietCons here first lane, BlockExit.prefix (RelSeg.cons edge (.nil _)) rfl exit⟩
 
@@ -104,11 +106,11 @@ theorem cmpTest_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (next : ∀ y, IsaMachEvRelX86 mabi prog { ms with m := cmpRIM ms.m 0#u8 imm } y →
       TopRet mabi dep prog { ms with m := cmpRIM ms.m 0#u8 imm } →
       TopFacts dep prog { ms with m := cmpRIM ms.m 0#u8 imm } →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n ⟨y, t.world⟩ u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n ⟨y, t.world⟩ u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start
           { ms with m := cmpRIM ms.m 0#u8 imm } u) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
   simp only at rel hb notExtern noReloc noSite hnext next ⊢
   have gpr : IsGpr (0#u8) := by unfold IsGpr; decide
@@ -118,12 +120,12 @@ theorem cmpTest_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   let y : X86St := ({ x with flags := fl }).adv F0SiteWitness.testRaxBytes.length
   have stepL : (x86LTS code).step x none y :=
     x86_step hb F0SiteWitness.decode_testRax (ExecX86.testRR (n := F0SiteWitness.testRaxBytes.length))
-  have stepR := x86LTSR_step_of notExtern noReloc stepL
-  have det := x86LTSR_det_at (relocs := relocs) hb F0SiteWitness.decode_testRax (by
+  have stepR := x86LTSR_step_of (dataAddr := dataAddr) notExtern noReloc stepL
+  have det := x86LTSR_det_at (dataAddr := dataAddr) (relocs := relocs) hb F0SiteWitness.decode_testRax (by
     rintro ⟨d, r, he, -⟩; cases he)
   have inText : x.pc < code.length := hb.lt_length
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet x inText
-  have here : QuietPoint (x86LTSR code relocs) abi reds costs x :=
+  have here : QuietPoint (x86LTSR code relocs dataAddr) abi reds costs x :=
     ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn, det⟩
   have hf : fl =
       x86SubFlags (x.r ((0#u8 : Std.U8).bv.setWidth 4).toNat) (imm.bv.signExtend 64) := by

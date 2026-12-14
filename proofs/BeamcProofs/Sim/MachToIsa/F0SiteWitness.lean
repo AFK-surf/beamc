@@ -30,6 +30,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim.F0SiteWitness
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open BeamcProofs BeamcProofs.X86 BeamcProofs.Spec.Mach BeamcProofs.Sim
 
 /-! ## Cmp: `test rax, rax` for `CmpRI r0, 0` -/
@@ -88,19 +90,19 @@ theorem f0_x86_callImm_site {code : List Std.U8} {relocs : List Reloc} {s : X86S
     (hl : NoRelocIn relocs s.pc 5) (hl2 : NoRelocIn relocs stub 10)
     (hstub : X86BytesAt code stub (movabsRsiBytes b0 b1 b2 b3 b4 b5 b6 b7 ++ jmp32Bytes d2))
     (hr : RelocAtX86 relocs (stub + 10 + 1) "beamrt_apply_mfa_packed_thunk") :
-    ∃ t, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc (stub + 10 + 1) ∧
+    ∃ t, Star (x86LTSR code relocs dataAddr) s [] t ∧ t.pc = externPc (stub + 10 + 1) ∧
       t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 6
         (le64val b0 b1 b2 b3 b4 b5 b6 b7) ∧
       t.mem = s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5)) ∧ t.flags = s.flags := by
-  obtain ⟨u, hu, upc, ur, umem, uflags⟩ := x86R_callFunc_run s d stub hl hs ht
+  obtain ⟨u, hu, upc, ur, umem, uflags⟩ := x86R_callFunc_run (dataAddr := dataAddr) s d stub hl hs ht
   have hb1 : X86BytesAt code u.pc (movabsRsiBytes b0 b1 b2 b3 b4 b5 b6 b7) := by
     rw [upc]; exact bytesAt_left hstub
-  have h2 := x86R_run_one (relocs := relocs) (by rw [upc]; simpa [movabsRsiBytes] using hl2)
+  have h2 := x86R_run_one (relocs := relocs) (dataAddr := dataAddr) (by rw [upc]; simpa [movabsRsiBytes] using hl2)
     (by simp [movabsRsiBytes]) hb1 (decode_movabsRsi b0 b1 b2 b3 b4 b5 b6 b7)
     (ExecX86.movRI (n := 10) (d := 6) (v := le64val b0 b1 b2 b3 b4 b5 b6 b7) rfl rfl)
   have hb2 : X86BytesAt code (u.pc + 10) (jmp32Bytes d2) := by
     have := bytesAt_right hstub; simpa [upc, movabsRsiBytes] using this
-  have h3 := x86R_externJmp_run ((u.write 6 (le64val b0 b1 b2 b3 b4 b5 b6 b7)).adv 10) d2
+  have h3 := x86R_externJmp_run (dataAddr := dataAddr) ((u.write 6 (le64val b0 b1 b2 b3 b4 b5 b6 b7)).adv 10) d2
     (by simpa [X86St.adv, X86St.write] using hb2) (by simpa [X86St.adv, X86St.write, upc] using hr)
   refine ⟨_, x86_star_trans0 hu (x86_star_trans0 h2 h3), by simp [X86St.adv, X86St.write, upc],
     ?_, ?_, ?_⟩
@@ -141,7 +143,7 @@ theorem noRelocIn_append {relocs : List Reloc} {pc a b : Nat} (h : NoRelocIn rel
 theorem x86R_spills_run {code : List Std.U8} {relocs : List Reloc} :
     ∀ (sps : List X86Spill) (s : X86St), (∀ sp ∈ sps, sp.Ok) →
       NoRelocIn relocs s.pc (spillBytes sps).length → X86BytesAt code s.pc (spillBytes sps) →
-      Star (x86LTSR code relocs) s []
+      Star (x86LTSR code relocs dataAddr) s []
         { s with mem := spillMem s.r s.mem sps, pc := s.pc + (spillBytes sps).length }
   | [], s, _, _, _ => by
     have e : ({ s with mem := spillMem s.r s.mem [], pc := s.pc + (spillBytes []).length } : X86St) = s := by
@@ -153,7 +155,7 @@ theorem x86R_spills_run {code : List Std.U8} {relocs : List Reloc} :
     rw [hsplit, List.length_append] at hn
     rw [hsplit] at hb
     obtain ⟨hn1, hn2⟩ := noRelocIn_append hn
-    have h1 := x86R_run_one (relocs := relocs) hn1 hlen (bytesAt_left hb) hd
+    have h1 := x86R_run_one (relocs := relocs) (dataAddr := dataAddr) hn1 hlen (bytesAt_left hb) hd
       (ExecX86.store64 (n := sp.bytes.length) (s := s) (r := sp.src) (b := 4) (off := sp.off))
     have h2 := x86R_spills_run sps
       ({ s with mem := s.mem.write64 (s.addr 4 sp.off) (s.r sp.src.toNat) }.adv sp.bytes.length)
@@ -177,25 +179,25 @@ theorem f0_x86_yield_site {code : List Std.U8} {relocs : List Reloc} {s : X86St}
     (hl : NoRelocIn relocs s.pc 5) (hl2 : NoRelocIn relocs stub ((spillBytes sps).length + 3))
     (hstub : X86BytesAt code stub (spillBytes sps ++ movRdiR15Bytes ++ jmp32Bytes d2))
     (hr : RelocAtX86 relocs (stub + (spillBytes sps).length + 3 + 1) "beamrt_yield_thunk") :
-    ∃ t, Star (x86LTSR code relocs) s [] t ∧
+    ∃ t, Star (x86LTSR code relocs dataAddr) s [] t ∧
       t.pc = externPc (stub + (spillBytes sps).length + 3 + 1) ∧
       t.r = Function.update (Function.update s.r 4 (s.r 4 - 8)) 7 (s.r 15) ∧
       t.mem = spillMem (Function.update s.r 4 (s.r 4 - 8))
         (s.mem.write64 (s.r 4 - 8) (BitVec.ofNat 64 (s.pc + 5))) sps ∧ t.flags = s.flags := by
-  obtain ⟨u, hu, upc, ur, umem, uflags⟩ := x86R_callFunc_run s d stub hl hs ht
+  obtain ⟨u, hu, upc, ur, umem, uflags⟩ := x86R_callFunc_run (dataAddr := dataAddr) s d stub hl hs ht
   obtain ⟨hn1, hn2⟩ := noRelocIn_append hl2
-  have hsp := x86R_spills_run sps u hok (by rw [upc]; exact hn1)
+  have hsp := x86R_spills_run (dataAddr := dataAddr) sps u hok (by rw [upc]; exact hn1)
     (by rw [upc]; exact bytesAt_left (bytesAt_left hstub))
   set v : X86St := { u with mem := spillMem u.r u.mem sps, pc := u.pc + (spillBytes sps).length }
     with hv
   have hb1 : X86BytesAt code v.pc movRdiR15Bytes := by
     have := bytesAt_right (bytesAt_left hstub); simpa [hv, upc] using this
-  have h2 := x86R_run_one (relocs := relocs) (by simpa [hv, upc, movRdiR15Bytes] using hn2) (by decide) hb1
+  have h2 := x86R_run_one (relocs := relocs) (dataAddr := dataAddr) (by simpa [hv, upc, movRdiR15Bytes] using hn2) (by decide) hb1
     decode_movRdiR15 (ExecX86.movRR (n := 3))
   have hb2 : X86BytesAt code (v.pc + 3) (jmp32Bytes d2) := by
     have := bytesAt_right hstub
     simpa [hv, upc, movRdiR15Bytes, Nat.add_assoc] using this
-  have h3 := x86R_externJmp_run ((v.write 7 (v.r 15)).adv 3) d2
+  have h3 := x86R_externJmp_run (dataAddr := dataAddr) ((v.write 7 (v.r 15)).adv 3) d2
     (by simpa [X86St.adv, X86St.write] using hb2)
     (by simpa [X86St.adv, X86St.write, hv, upc, Nat.add_assoc] using hr)
   refine ⟨_, x86_star_trans0 hu (x86_star_trans0 hsp (x86_star_trans0 h2 h3)),

@@ -25,6 +25,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 
 variable {W : Type}
@@ -358,7 +360,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (hownBins : ∀ a, owned a → ¬ BinsByte ms a)
     (hownBuf : ∀ a, owned a → ¬ ((ctxWord abi ms .xExtra).toNat ≤ a.toNat ∧
       a.toNat < (ctxWord abi ms .xExtra).toNat + 8 * xExtraCap abi)) :
-    ∃ t off, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
+    ∃ t off, Star (x86LTSR code relocs dataAddr) s [] t ∧ t.pc = externPc off ∧
       RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', X86GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
           (ms.stackLo.toNat + abi.stackGuard + 16) owned t t' →
@@ -366,7 +368,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
         MachEvStep Arch.x86 abi prog (abiTable (W := W) Arch.x86 thunkOf unpack exportOf) runtime ms []
           { ms with m := x86GrowM ms.m t' } ∧
         RegsRelX86 (x86GrowM ms.m t') t' := by
-  obtain ⟨t, off, ht, tpc, hrel, tmem, hres⟩ := x86_grow_resume (ctx := ms.proc.ctxAddr)
+  obtain ⟨t, off, ht, tpc, hrel, tmem, hres⟩ := x86_grow_resume (dataAddr := dataAddr) (ctx := ms.proc.ctxAddr)
     (offLimit := abi.ctxOff .stackLimit) (offSaved := abi.ctxOff .savedSp)
     (lo := ms.stackLo.toNat + abi.stackGuard + 16) (owned := owned) b hpc
   refine ⟨t, off, ht, tpc, hrel, fun t' c => ?_⟩
