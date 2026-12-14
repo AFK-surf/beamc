@@ -331,20 +331,185 @@ def RecipeR (ar : Arena) (rc : Recipe) (ar' : Arena) (r : InstrSym) : Prop :=
   | .marker => ar' = ar ∧ r = InstrSym.other .marker
   | .unsupported => ar <+: ar' ∧ r.kind = .unsupported
 
-/-- The extracted `path_check::instr_sym` result realizes `recipe`. -/
+/-- The extracted `path_check::instr_sym` result: the arena only grows, and a supported result
+realizes `recipe` (an unsupported one says nothing: the walk rejects it). -/
 def InstrSymR (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat)
     (ar' : Arena) (r : InstrSym) : Prop :=
-  RecipeR ar (recipe f ins args) ar' r
+  ar <+: ar' ∧ (r.kind = .unsupported ∨ RecipeR ar (recipe f ins args) ar' r)
 
 /-! ## Step 1: the bridge -/
 
-/-- **Bridge** (rule 8, instructions): the extracted `path_check::instr_sym` realizes `recipe`. -/
-theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+section Bridge
+
+
+theorem none_val : (BeamcCore.CertCheck.ssa_sym.sym.NONE : U32).val = NONE := by
+  unfold BeamcCore.CertCheck.ssa_sym.sym.NONE; rfl
+
+theorem intern_ov {ar ar' : ssa_sym.sym.Arena} {n : ssa_sym.sym.Node} {i : U32}
+    (h : BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar n = ok (i, ar')) (ov : ar.overflow = true) :
+    ar'.overflow = true := by
+  unfold BeamcCore.CertCheck.ssa_sym.sym.Arena.intern at h
+  dsimp only at h
+  peel_bind h
+  obtain ⟨self1, hself, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have same : self1.overflow = ar.overflow := by
+    split at hself
+    · exact (grow_nodes hself).2
+    · rw [← Result.ok_injective hself]
+  peel_bind h; peel_bind h; peel_bind h; peel_bind h; peel_bind h
+  peel_bind h as ⟨slot1, found⟩ with hloop
+  change (if (found != BeamcCore.CertCheck.ssa_sym.sym.NONE) = true then ok (found, self1) else _) =
+    ok (i, ar') at h
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; rw [same, ov]
+  · peel_bind h
+    split at h
+    · ok_inj h; obtain ⟨-, rfl⟩ := h; rfl
+    · peel_bind h as id with hid
+      peel_bind h as v with hpush
+      peel_bind h as ⟨_, back⟩ with hmut
+      change ok (id, ssa_sym.sym.Arena.mk v (back id) self1.fresh self1.overflow) = ok (i, ar') at h
+      ok_inj h
+      obtain ⟨-, rfl⟩ := h
+      simp only [same, ov]
+
+/-- One intern step inside a larger run: no overflow at its end gives none at its start. -/
+theorem intern_full {ar ar' : ssa_sym.sym.Arena} {n : ssa_sym.sym.Node} {i : U32}
+    (h : BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar n = ok (i, ar')) (nov : ar'.overflow = false)
+    (bound : (absArena ar').length < NONE) :
+    ar.overflow = false ∧ InternR (absArena ar) (absNode n) (absArena ar') i.val := by
+  refine ⟨?_, intern_spec h nov bound⟩
+  cases e : ar.overflow
+  · rfl
+  · rw [intern_ov h e] at nov; exact absurd nov (by simp)
+
+theorem vt_ok {f : ssa.SsaFunction} {v : ssa.ValId} {t : ssa.ValType}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.vt f v = ok t) : valType f v = some t := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.vt at h
+  obtain ⟨i, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h
+  have ival : i.val = (show U32 from v).val := by
+    have e := Result.ok_injective (show lift (UScalar.cast .Usize (show U32 from v)) = ok i from hi)
+    rw [← e, UScalar.cast_val_eq]
+    exact Nat.mod_eq_of_lt (by have := (show U32 from v).hBounds; scalar_tac)
+  unfold valType
+  rw [← ival]
+  exact List.getElem?_eq_getElem inside
+
+theorem vteq (a b : ssa.ValType) :
+    BeamcCore.CertCheck.ssa.ValType.Insts.CoreCmpPartialEqValType.eq a b = ok (decide (valTypeCode a = valTypeCode b)) := by
+  cases a <;> cases b <;> simp [BeamcCore.CertCheck.ssa.ValType.Insts.CoreCmpPartialEqValType.eq, valTypeCode,
+      read_discriminant, BeamcCore.Opt.ssa.ValType.read_discriminant]
+
+theorem vtne (a b : ssa.ValType) :
+    core.cmp.PartialEq.ne.trait_default BeamcCore.CertCheck.ssa.ValType.Insts.CoreCmpPartialEqValType a b =
+      ok (!decide (valTypeCode a = valTypeCode b)) := by
+  cases a <;> cases b <;> simp [core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+      BeamcCore.CertCheck.ssa.ValType.Insts.CoreCmpPartialEqValType.eq, valTypeCode, read_discriminant,
+      BeamcCore.Opt.ssa.ValType.read_discriminant]
+
+theorem hasType_of {f : ssa.SsaFunction} {v : ssa.ValId} {t0 : ssa.ValType}
+    (h : valType f v = some t0) (t : ssa.ValType) :
+    hasType f v t = decide (valTypeCode t0 = valTypeCode t) := by
+  unfold hasType; rw [h]
+  by_cases e : valTypeCode t0 = valTypeCode t <;> simp [e]
+
+theorem arg_ok {args : Slice U32} {i : Usize} {x : U32} (h : BeamcCore.CertCheck.ssa_sym.ssa.arg args i = ok x) :
+    x.val = arg (args.val.map (·.val)) i.val := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.arg at h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    obtain ⟨inside, rfl⟩ := BeamcProofs.CertCheck.Samples.sidx_ok h
+    simp [arg, List.getElem?_map, List.getElem?_eq_getElem inside]
+  · rename_i hge
+    rw [← Result.ok_injective h, none_val]
+    simp only [arg, List.getElem?_map]
+    rw [List.getElem?_eq_none (by simp at hge ⊢; scalar_tac)]
+    rfl
+
+theorem pure_ok {dst : ssa.ValId} {s : U32} {r : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.pure dst s = ok r) : absInstrSym r = ⟨.pure, [(dst, s.val)], NONE, none⟩ := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.pure at h
+  obtain ⟨defs, hd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hv : defs.val = [(dst, s)] := by
+    unfold alloc.vec.Vec.push at hd
+    try dsimp only at hd
+    split at hd
+    · rw [← Result.ok_injective hd]; simp
+    · simp at hd
+  rw [← Result.ok_injective h]
+  simp [absInstrSym, absKind, hv, none_val]
+
+theorem other_ok {k : ssa_sym.ssa.Kind} {r : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.other k = ok r) : r = ⟨k, alloc.vec.Vec.new _, BeamcCore.CertCheck.ssa_sym.sym.NONE, none⟩ := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.other at h
+  exact (Result.ok_injective h).symm
+
+/-- An unsupported leaf `let r ← other Unsupported; ok (r, ar)`. -/
+theorem unsupported_leaf {ar ar' : ssa_sym.sym.Arena} {r : ssa_sym.ssa.InstrSym}
+    (h : (do let r ← BeamcCore.CertCheck.ssa_sym.ssa.other .Unsupported; ok (r, ar)) = ok (r, ar')) :
+    ar' = ar ∧ (absInstrSym r).kind = .unsupported := by
+  obtain ⟨r0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  ok_inj h
+  obtain ⟨rfl, rfl⟩ := h
+  rw [other_ok h0]
+  exact ⟨rfl, rfl⟩
+
+/-- **Bridge, `instr_sym`** (calibration cases; the rest follow the same steps). -/
+theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
     {args : Slice U32} {r : ssa_sym.ssa.InstrSym}
-    (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args = ok (r, ar'))
-    (nov : ar'.overflow = false) :
-    InstrSymR (absArena ar) f ins (args.val.map (·.val)) (absArena ar') (absInstrSym r) := by
-  sorry
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym ar f ins args = ok (r, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
+      RecipeR (absArena ar) (baseRecipe f ins (args.val.map (·.val))) (absArena ar') (absInstrSym r)) := by
+  cases ins with
+  | ConstNil dst =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    obtain ⟨⟨n, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    ok_inj h
+    obtain ⟨rfl, rfl⟩ := h
+    obtain ⟨-, ir⟩ := intern_full hi nov bound
+    refine ⟨ir.pre, Or.inr ?_⟩
+    simp only [baseRecipe, RecipeR]
+    exact ⟨n.val, .leaf (by simpa [absNode] using ir), pure_ok hp⟩
+  | BoxI64 dst src =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    obtain ⟨t0, ht0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [vtne] at h
+    simp only [bind_tc_ok, Std.bind_ok] at h
+    split at h
+    · obtain ⟨rfl, k⟩ := unsupported_leaf h
+      exact ⟨List.prefix_refl _, Or.inl k⟩
+    · rename_i hsrc
+      obtain ⟨t1, ht1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      rw [vtne] at h
+      simp only [bind_tc_ok, Std.bind_ok] at h
+      split at h
+      · obtain ⟨rfl, k⟩ := unsupported_leaf h
+        exact ⟨List.prefix_refl _, Or.inl k⟩
+      · rename_i hdst
+        obtain ⟨x, hx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨n, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        ok_inj h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨-, ir⟩ := intern_full hi nov bound
+        refine ⟨ir.pre, Or.inr ?_⟩
+        have e0 := hasType_of (vt_ok ht0)
+        have e1 := hasType_of (vt_ok ht1)
+        simp only [Bool.not_eq_true', decide_eq_false_iff_not, not_not] at hsrc hdst
+        simp only [baseRecipe, RecipeR, e0, e1, hsrc, hdst, decide_true, Bool.and_self, if_true]
+        refine ⟨n.val, .op .sym .absent ?_, pure_ok hp⟩
+        have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+        rw [← hx']
+        simpa [absNode, none_val, BeamcCore.CertCheck.ssa_sym.ssa.OP_BOX_I64] using ir
+  | _ => sorry
+
+end Bridge
 
 /-! ## Step 2: realized trees denote their evaluation -/
 
@@ -533,7 +698,7 @@ theorem realized_denote {ar ar' : Arena} {t : STree} {i : Nat} (E : Env)
           | exact ⟨by cases STree.eval _ E b <;> rfl, by cases STree.eval _ E b <;> rfl⟩
           | (constructor <;> (cases STree.eval _ E b <;> rfl))
       · simp [ibn hab, hab]
-  | @opSwap _ a b o _ ixb _ ixa _ _ rb ra r ihb iha =>
+  | @opSwap _ a b o _ ixa _ ixb _ _ rb ra r ihb iha =>
     obtain ⟨a0, oka, okb⟩ := ok
     obtain ⟨p1, wf1, ibn, ib⟩ := realized_basic rb wf okb
     obtain ⟨p2, wf2, -, ia⟩ := realized_basic ra wf1 (oka.mono p1.length_le)
