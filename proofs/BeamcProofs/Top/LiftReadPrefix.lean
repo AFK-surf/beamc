@@ -1,4 +1,5 @@
 import BeamcProofs.Sim.BeamToSsa.LiftFrameAdvance
+import BeamcProofs.Top.LiftRowSite
 import BeamcProofs.Sim.BeamToSsa.LiftBranchTrace
 import BeamcProofs.Opt.Extracted.CoreToFullSsaLiterals
 import BeamcProofs.Sim.BeamToSsa.LiftLeafEncodings
@@ -9,9 +10,9 @@ import BeamcProofs.Sim.BeamToSsa.LiftEmissionKept
 
 `FnLift.read` turns one BEAM operand into an SSA value. A register operand emits nothing; an
 immediate emits one constant row (`emit_constant`), after pushing a literal leaf for big integers,
-float bits and integers that do not fit a small. `read_prefix` runs those rows on the linked
+float bits and integers that do not fit a small. `read_prefix_row` runs those rows on the linked
 target: at most one silent `move`, after which the returned SSA value holds the operand's source
-value and the register relation still holds. `read_prefix_list` folds it along `FnLift.read_list`.
+value and the register relation still holds. `read_prefix_list_row` folds it along `FnLift.read_list`.
 
 Signature reviewed by Front C (12-11 17:05 UTC; extra premises accepted 18:16 UTC).
 
@@ -24,7 +25,7 @@ Open premises (named gaps, owner and date):
 Discharged here: the pushed leaves' linked values (`PushedLeavesLinked`, formerly gap
 `READ-LEAF-LINK`) follow from `ImmediatesLinked.pushed` and the leaf lemmas of
 `Opt/Extracted/CoreToFullSsaLiterals.lean` (`ImmediatesLinked.pushedLeaves`), at the placement's
-literal base, which the emission schedule never changes (`emitsIn_lit_base`). The integer leaf
+literal base, which the emission schedule never changes (`LinkedLift.emitsIn_lit_base`). The integer leaf
 encoders denote the reference integers (`leafEncodings`, formerly gap `READ-LEAF-ENC`, from
 `Sim/BeamToSsa/LiftLeafEncodings.lean`).
 The placement's register bindings are allocated (`RegistersBelow`, formerly gap `READ-BIND-ALLOC`)
@@ -113,24 +114,20 @@ theorem ImmediatesLinked.pushedLeaves {core : ssa.SsaProgram} {ctx : Frontend.Co
   | big negative bytes => exact CoreToFullSsa.programLink_literal_bigInt slot
   | float bits => exact CoreToFullSsa.programLink_literal_floatBits slot
 
-/-- `lit_base` is set when the function state is built and no emission step writes it, so a live
-emission cursor has the final state's literal base. -/
-theorem emitsIn_lit_base {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LinkedLift core f)
-    {block index : Usize} {state : FnLift} (emission : lifted.emitsIn block index state) :
-    state.lit_base = lifted.emitted.lit_base := by
-  obtain ⟨_, _, _, _, _, path, _, _, _, started, before, _, _⟩ := emission
-  have walked := (LiftEmissionEffects.emission_frame before).litBase
-  have entered := (LiftEmissionEffects.block_start_frame started).litBase
-  have reached := (LiftEmissionEffects.function_emission_frame path).litBase
-  have whole := (LiftEmissionEffects.function_emission_frame lifted.schedule).litBase
-  exact walked.trans (entered.trans (reached.trans whole.symm))
+/-- `PushedLeavesLinked` at a row view, from the program's `ImmediatesLinked`. -/
+theorem row_pushed_leaves {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted) :
+    PushedLeavesLinked core site.state.lit_base site.lifted.emitted := by
+  rw [site.litBase]
+  exact linked.pushedLeaves
 
 /-- `PushedLeavesLinked` at a placement, from the program's `ImmediatesLinked`. -/
 theorem site_pushed_leaves {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted) :
     PushedLeavesLinked core site.state.lit_base site.lifted.emitted := by
-  rw [emitsIn_lit_base site.lifted site.emission]
+  rw [site.lifted.emitsIn_lit_base site.emission]
   exact linked.pushedLeaves
 
 /-- The production encoders of integer leaves denote the
@@ -157,20 +154,33 @@ theorem leafEncodings : LeafEncodings := by
   obtain ⟨i, rfl, leaf⟩ := LiftLeafEncodings.bigint_node_value run decoded
   exact ofInt leaf
 
-/-- What a successful operand read leaves behind on the target side. -/
-structure ReadDone {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame) (readState : FnLift)
-    (readRow : ssa.SsaBlock) (ready : State World) : Prop where
-  rowAt : readState.blocks.val[site.current.val]? = some readRow
-  grows : site.prefixRow.instrs.val <+: readRow.instrs.val
+/-- What a successful operand read leaves behind on the target side, in terms of the row a read
+starts from (the active block `current`, its emitted prefix `prefixRow`, the entry block `entry`
+and the compiler state `state` at the read point). -/
+structure ReadDoneAt {s t : State World} (current : U32) (prefixRow entry : ssa.SsaBlock)
+    (state readState : FnLift) (readRow : ssa.SsaBlock) (ready : State World) : Prop where
+  rowAt : readState.blocks.val[current.val]? = some readRow
+  grows : prefixRow.instrs.val <+: readRow.instrs.val
   point : ready.frame.point =
-    { t.frame.point with pc := t.frame.point.pc + (readRow.instrs.val.length - site.prefixRow.instrs.val.length) }
-  registers : LiftFrame.RegistersAgree readState site.entry.params.val s.frame.regs ready.frame.regs
+    { t.frame.point with pc := t.frame.point.pc + (readRow.instrs.val.length - prefixRow.instrs.val.length) }
+  registers : LiftFrame.RegistersAgree readState entry.params.val s.frame.regs ready.frame.regs
   below : RegistersBelow readState
-  frame : readState.cur = site.state.cur ∧ readState.regs = site.state.regs ∧ readState.lay = site.state.lay ∧
-    readState.bend = site.state.bend ∧ readState.hstack = site.state.hstack ∧
-    readState.lit_base = site.state.lit_base
+  frame : readState.cur = state.cur ∧ readState.regs = state.regs ∧ readState.lay = state.lay ∧
+    readState.bend = state.bend ∧ readState.hstack = state.hstack ∧
+    readState.lit_base = state.lit_base
   handlersTarget : ready.frame.handlers = t.frame.handlers ∧ ready.frame.caught = t.frame.caught
+
+/-- What a successful operand read leaves behind, at a bytecode start. -/
+abbrev ReadDone {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) (readState : FnLift)
+    (readRow : ssa.SsaBlock) (ready : State World) : Prop :=
+  ReadDoneAt (s := s) (t := t) site.current site.prefixRow site.entry site.state readState readRow ready
+
+/-- What a successful operand read leaves behind, at any row view (`RowSite`). -/
+abbrev RowReadDone {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame) (readState : FnLift)
+    (readRow : ssa.SsaBlock) (ready : State World) : Prop :=
+  ReadDoneAt (s := s) (t := t) site.current site.prefixRow site.entry site.state readState readRow ready
 
 /-! ### Lifter side -/
 
@@ -434,10 +444,10 @@ theorem read_mono {st st' : FnLift} {input : LiftInput} {arg : beam.BeamArg} {in
 /-- Where a read sits: the compiler state `st` with active row `row` (which extends the
 placement's prefix) and the target state `u`, `row.length - prefix.length` instructions past `t`.
 The placement's bindings are allocated at its live cursor (`LinkedLift.emitsIn_bindings`). -/
-theorem ReadDone.start {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame) :
-    ReadDone site site.state site.prefixRow t :=
-  ⟨site.prefixAt, List.prefix_refl _, by simp, site.registers, site.lifted.emitsIn_bindings site.emission,
+theorem RowReadDone.start {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame) :
+    RowReadDone site site.state site.prefixRow t :=
+  ⟨site.prefixAt, List.prefix_refl _, by simp, site.registers, site.bindingsBelow,
     ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 
 /-- How one read moves the read point: types and literals only grow, the returned value is
@@ -451,12 +461,12 @@ structure ReadGrows (entry : List ssa.ValId) (st st' : FnLift) (v : ssa.ValId) (
 
 /-- The row a read appended at the read point is a `move` of a constant on the target, which
 runs silently into the fresh slot. -/
-theorem constant_move {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
+theorem constant_move_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
     {instruction : ssa.SsaInstr} {dst : ssa.ValId} {x : FullVal}
     (inOriginal : site.original.instrs.val[row.instrs.val.length]? = some instruction)
     (noEdge : ssa.verify.instr_edge instruction = ok none)
@@ -470,7 +480,7 @@ theorem constant_move {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
       (row.instrs.val.length - site.prefixRow.instrs.val.length)]? = some instruction := by
     rw [Nat.add_sub_cancel' longer]
     exact inOriginal
-  obtain ⟨body, translated, fetched⟩ := site.fetch_data_instruction projected
+  obtain ⟨body, translated, fetched⟩ := site.fetchData projected
     (LiftSsaExt.module_function_at_of_callee unique site.linked) fits emitted noEdge
   rw [LiftSsaExt.Program.lower_reference lowered noEdge] at translated
   obtain rfl := Option.some.inj translated
@@ -491,9 +501,9 @@ private theorem add_value {left right sum : U32} (run : left + right = ok sum) :
 
 /-- A register operand: the read emits nothing and returns the register's binding, which the
 register relation maps to the operand's source value. -/
-theorem register_read {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
-    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+theorem register_read_row {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
     {arg : beam.BeamArg} {r : U32} {v : ssa.ValId} {st' : FnLift} {src : FullBeam.Src} {x : FullVal}
     (ridRun : FnLift.rid st arg = ok (some r))
     (read : FnLift.read st site.lifted.input arg site.bytecode = ok (.Ok v, st'))
@@ -567,12 +577,12 @@ theorem register_read {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
 
 /-- An immediate: `pre` is the compiler state before `emit_constant` (the read point's state, or
 it after one `push_lit`). One constant row runs as a silent `move` into the fresh slot. -/
-theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
+theorem constant_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
     {pre st' : FnLift} {constant : ssa.lift.TermConstant} {v : ssa.ValId} {x : FullVal}
     (preFields : pre = { st with new_lits := pre.new_lits })
     (preLits : st.new_lits.val <+: pre.new_lits.val)
@@ -585,7 +595,7 @@ theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+    ∃ u' events, Prefix runtime program u u' events ∧ RowReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some x ∧
       ReadGrows site.entry.params.val st st' v u u' := by
   have preActive : pre.cur = some site.current := by rw [preFields, done.frame.1]; exact site.active
@@ -603,7 +613,7 @@ theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcPr
     obtain ⟨rest, whole⟩ := later
     rw [← whole, appended]
     simp
-  have run := constant_move (runtime := runtime) site projected unique fits done inOriginal
+  have run := constant_move_row (runtime := runtime) site projected unique fits done inOriginal
     (constant_no_edge made) (lowered instruction made typed)
   have kept : st'.regs = st.regs ∧ st'.lay = st.lay ∧ st'.cur = st.cur ∧ st'.bend = st.bend ∧
       st'.hstack = st.hstack ∧ st'.lit_base = st.lit_base ∧ st'.new_lits = pre.new_lits := by
@@ -679,12 +689,12 @@ theorem literal_lowered {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
   rfl
 
 /-- A pushed leaf followed by its `ConstLiteral` row. -/
-theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
+theorem pushed_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
     {node : ssa.LitNode} {lit : U32} {pre st' : FnLift} {v : ssa.ValId} {x : FullVal}
     (pushRun : FnLift.push_lit st node = ok (lit, pre))
     (emitted : FnLift.emit_constant pre (.Literal lit) = ok (v, st'))
@@ -696,7 +706,7 @@ theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+    ∃ u' events, Prefix runtime program u u' events ∧ RowReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some x ∧
       ReadGrows site.entry.params.val st st' v u u' := by
   obtain ⟨preFields, lits, litId⟩ := LiftLiteral.push_literal_shape pushRun
@@ -721,7 +731,7 @@ theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
   have found : (CoreToFullSsa.programLink core).literal lit.val = some x := by
     rw [litVal]
     exact leaves _ _ _ atK leaf
-  exact constant_read site projected unique fits done preFields ⟨[node], lits.symm⟩ emitted valuesFit
+  exact constant_read_row site projected unique fits done preFields ⟨[node], lits.symm⟩ emitted valuesFit
     (fun instruction made typed => by
       simp only [ssa.lift.constant_instr] at made
       obtain rfl := (Result.ok_injective made).symm
@@ -729,12 +739,12 @@ theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
     rowAt later typesKept
 
 /-- A small integer: `const_small` emits `ConstSmall` when it fits, else pushes `int_node`. -/
-theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
+theorem small_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
     {n : I64} {st' : FnLift} {v : ssa.ValId}
     (run : FnLift.const_small st n = ok (v, st'))
     (leaves : PushedLeavesLinked core site.state.lit_base site.lifted.emitted) (encodings : LeafEncodings)
@@ -744,7 +754,7 @@ theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProof
     {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
     (later : row'.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
-    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+    ∃ u' events, Prefix runtime program u u' events ∧ RowReadDone site st' row' u' ∧
       (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some (.int n.val) ∧
       ReadGrows site.entry.params.val st st' v u u' := by
   unfold FnLift.const_small at run
@@ -752,7 +762,7 @@ theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProof
   cases small with
   | true =>
     simp only [ite_true] at run
-    exact constant_read site projected unique fits done rfl (List.prefix_refl _) run valuesFit
+    exact constant_read_row site projected unique fits done rfl (List.prefix_refl _) run valuesFit
       (fun instruction made typed => by
         simp only [ssa.lift.constant_instr] at made
         obtain rfl := (Result.ok_injective made).symm
@@ -762,7 +772,7 @@ theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProof
     simp only [Bool.false_eq_true, ite_false] at run
     obtain ⟨node, nodeRun, run⟩ := (bind_eq_ok _ _ _).mp run
     obtain ⟨⟨lit, pre⟩, pushRun, run⟩ := (bind_eq_ok _ _ _).mp run
-    exact pushed_read site projected unique fits done pushRun run (encodings.1 n node nodeRun) leaves litsKept
+    exact pushed_read_row site projected unique fits done pushRun run (encodings.1 n node nodeRun) leaves litsKept
       litsFit valuesFit rowAt later typesKept
 
 private theorem char_value (c : U32) : (UScalar.hcast .I64 c).val = (c.val : Int) := by
@@ -802,14 +812,14 @@ theorem literal_ref_parts {st readState : FnLift} {input : LiftInput} {i : U32} 
     simp [litAt, cast_usize]
 
 /-- **A `LiteralRef` operand**, from the program's literal link alone (no pushed leaves): one
-silent `move` of `programLink.literal (lit_map[i])`. `read_step` and the literal-move sites
+silent `move` of `programLink.literal (lit_map[i])`. `read_step_row` and the literal-move sites
 (`Top/LiftLiteralSite.lean`) both use it. -/
-theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
+theorem literal_ref_read_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
     {i : U32} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
     (read : FnLift.read st site.lifted.input (.LiteralRef i) site.bytecode = ok (.Ok v, readState))
     (decoded : site.context.src (.LiteralRef i) = some src) (value : src.read s.frame.regs = some x)
@@ -819,7 +829,7 @@ theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
     (valuesFit : st.val_types.val.length < 2 ^ 32) :
-    ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site readState readRow ready ∧
+    ∃ ready events, Prefix runtime program u ready events ∧ RowReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
       ReadGrows site.entry.params.val st readState v u ready := by
   obtain ⟨lit, mapped, run⟩ := literal_ref_parts read
@@ -837,7 +847,7 @@ theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
         simpa [FullBeam.Src.read] using value
       subst yx
       have found := literals _ _ _ mapped resolved
-      exact constant_read site projected unique fits done rfl (List.prefix_refl _) run valuesFit
+      exact constant_read_row site projected unique fits done rfl (List.prefix_refl _) run valuesFit
         (fun instruction made typed => by
           simp only [ssa.lift.constant_instr] at made
           obtain rfl := (Result.ok_injective made).symm
@@ -845,12 +855,12 @@ theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
         rowAt later typesKept
 
 /-- One operand from any read point. -/
-theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
+theorem read_step_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
-    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : RowReadDone site st row u)
     {arg : beam.BeamArg} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
     (read : FnLift.read st site.lifted.input arg site.bytecode = ok (.Ok v, readState))
     (decoded : site.context.src arg = some src) (value : src.read s.frame.regs = some x)
@@ -862,17 +872,17 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
     (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
     (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
     (valuesFit : st.val_types.val.length < 2 ^ 32) :
-    ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site readState readRow ready ∧
+    ∃ ready events, Prefix runtime program u ready events ∧ RowReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
       ReadGrows site.entry.params.val st readState v u ready := by
-  have leaves := site_pushed_leaves site linked
+  have leaves := row_pushed_leaves site linked
   have encodings := leafEncodings
   have whole := read
   simp only [FnLift.read] at whole
   obtain ⟨o, ridRun, whole⟩ := (bind_eq_ok _ _ _).mp whole
   cases o with
   | some r =>
-    obtain ⟨rfl, named, operandRead⟩ := register_read site done ridRun read decoded value inRange
+    obtain ⟨rfl, named, operandRead⟩ := register_read_row site done ridRun read decoded value inRange
     obtain rfl := Option.some.inj (done.rowAt.symm.trans rowAt)
     exact ⟨u, [], Prefix.refl runtime program u, done, operandRead,
       ⟨List.prefix_refl _, List.prefix_refl _, named, fun _ _ => rfl⟩⟩
@@ -908,7 +918,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
       obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
       obtain rfl := Aeneas.Std.core.result.Result.Ok.inj same
       obtain rfl := literal _ rfl rfl
-      exact small_read site projected unique fits done run leaves encodings litsKept litsFit valuesFit
+      exact small_read_row site projected unique fits done run leaves encodings litsKept litsFit valuesFit
         rowAt later typesKept
     | Char c =>
       simp only [lift, bind_ok] at whole
@@ -916,7 +926,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
       obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
       obtain rfl := Aeneas.Std.core.result.Result.Ok.inj same
       obtain rfl := literal _ rfl rfl
-      have result := small_read (runtime := runtime) site projected unique fits done run leaves encodings litsKept litsFit valuesFit
+      have result := small_read_row (runtime := runtime) site projected unique fits done run leaves encodings litsKept litsFit valuesFit
         rowAt later typesKept
       rwa [char_value] at result
     | Unsigned u =>
@@ -939,7 +949,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
           simp only [Frontend.immediate]
           rw [if_pos (by omega)]
         obtain rfl := literal _ imm rfl
-        have result := small_read (runtime := runtime) site projected unique fits done run leaves encodings litsKept litsFit valuesFit
+        have result := small_read_row (runtime := runtime) site projected unique fits done run leaves encodings litsKept litsFit valuesFit
           rowAt later typesKept
         rwa [unsigned_value bound] at result
     | Nil =>
@@ -948,7 +958,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
       obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
       obtain rfl := Aeneas.Std.core.result.Result.Ok.inj same
       obtain rfl := literal _ rfl rfl
-      exact constant_read site projected unique fits done rfl (List.prefix_refl _) run valuesFit
+      exact constant_read_row site projected unique fits done rfl (List.prefix_refl _) run valuesFit
         (fun instruction made typed => by
           simp only [ssa.lift.constant_instr] at made
           obtain rfl := (Result.ok_injective made).symm
@@ -968,14 +978,14 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
         simp [Frontend.immediate, linked.atoms _ _ mapped]
       obtain rfl := Aeneas.Std.core.result.Result.Ok.inj same
       obtain rfl := literal _ imm rfl
-      exact constant_read site projected unique fits done rfl (List.prefix_refl _) run valuesFit
+      exact constant_read_row site projected unique fits done rfl (List.prefix_refl _) run valuesFit
         (fun instruction made typed => by
           simp only [ssa.lift.constant_instr] at made
           obtain rfl := (Result.ok_injective made).symm
           rfl)
         rowAt later typesKept
     | LiteralRef i =>
-      exact literal_ref_read site projected unique fits done read decoded value linked.literals
+      exact literal_ref_read_row site projected unique fits done read decoded value linked.literals
         rowAt later typesKept valuesFit
     | BigInt bytes =>
       simp only at whole
@@ -989,7 +999,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
         simp [Frontend.Context.src, Frontend.source, Frontend.register, imm] at decoded
       | some y =>
         obtain rfl := literal y imm rfl
-        exact pushed_read site projected unique fits done pushRun run
+        exact pushed_read_row site projected unique fits done pushRun run
           (encodings.2 bytes node _ _ _ y nodeRun imm) leaves litsKept litsFit valuesFit rowAt later typesKept
     | FloatBits bits =>
       simp only at whole
@@ -998,7 +1008,7 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
       obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
       obtain rfl := Aeneas.Std.core.result.Result.Ok.inj same
       obtain rfl := literal _ rfl rfl
-      exact pushed_read site projected unique fits done pushRun run (.float bits) leaves litsKept litsFit valuesFit
+      exact pushed_read_row site projected unique fits done pushRun run (.float bits) leaves litsKept litsFit valuesFit
         rowAt later typesKept
     | _ =>
       simp only at whole
@@ -1008,8 +1018,8 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
 
 /-- **One operand.** X/Y: `events = []`, `ready = t`, `readState = site.state`.
 Literal: one silent `move` of the linked constant into `slot entry v`. -/
-theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
+theorem read_prefix_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -1022,12 +1032,12 @@ theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProo
     {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
     (later : readRow.instrs.val <+: site.original.instrs.val)
     (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
-    ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
+    ∃ ready events, Prefix runtime program t ready events ∧ RowReadDone site readState readRow ready ∧
       (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x := by
   have grown := (read_mono read site.active).types.length_le
   have valuesFit := site.lifted.values_fit typesPrefix
-  obtain ⟨ready, events, run, done, operandRead, _⟩ := read_step site projected unique fits
-    (ReadDone.start site) read decoded value inRange linked litsKept rowAt later
+  obtain ⟨ready, events, run, done, operandRead, _⟩ := read_step_row site projected unique fits
+    (RowReadDone.start site) read decoded value inRange linked litsKept rowAt later
     (types_kept_of_prefix typesPrefix) site.lifted.fits.2 (by omega)
   exact ⟨ready, events, run, done, operandRead⟩
 
@@ -1102,8 +1112,8 @@ theorem read_list_loop_mono {current : U32} (st : FnLift) (s : Slice String) (a 
       exact held
 
 /-- The read loop from position `k`, at any read point, runs the remaining operands. -/
-theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
-    (site : FramePlacement core s.frame t.frame)
+theorem read_list_loop_prefix_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
     (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
     (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
@@ -1120,13 +1130,13 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
     (litsKeptF : final.new_lits.val <+: site.lifted.emitted.new_lits.val) :
     ∀ (m : Nat) (st : FnLift) (row : ssa.SsaBlock) (u : State World) (acc : alloc.vec.Vec ssa.ValId) (k : Usize),
       args.val.length - k.val = m → k.val ≤ args.val.length →
-      ReadDone site st row u →
+      RowReadDone site st row u →
       (acc.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read u.frame.regs) =
         some (xs.take k.val) →
       (∀ id ∈ acc.val, id.val < st.val_types.val.length) →
       FnLift.read_list_loop st site.lifted.input.atoms site.lifted.input.extra site.lifted.input.m
         site.lifted.input.mc site.lifted.input.lits args site.bytecode acc k = ok (.Ok vs, final) →
-      ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site final rowF ready ∧
+      ∃ ready events, Prefix runtime program u ready events ∧ RowReadDone site final rowF ready ∧
         (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) =
           some xs ∧
         ∀ id : ssa.ValId, id.val < st.val_types.val.length →
@@ -1200,7 +1210,7 @@ theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} 
         intro id ty found
         obtain ⟨more, whole⟩ := rest'.types
         exact typesKeptF id ty (by rw [← whole, List.getElem?_append_left (List.getElem?_eq_some_iff.mp found).1]; exact found)
-      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step site projected unique fits done readFull
+      obtain ⟨u1, events1, run1, done1, read1, grows1⟩ := read_step_row site projected unique fits done readFull
         decoded value argRange linked (rest'.lits.trans litsKeptF) row1At (row1Grows.trans laterF) typesKept1
         litsFit (by have := (first.types.trans rest'.types).length_le; omega)
       have k1Val : k1.val = k.val + 1 := by
@@ -1268,6 +1278,243 @@ private theorem mapM_some_getElem {α β : Type} {f : α → Option β} {l : Lis
       exact ih restRun at_
 
 /-- **A row's operands** (`FnLift.read_list`), `Prefix.append` folded along the list. -/
+theorem read_prefix_list_row {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : RowSite core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {args : Slice beam.BeamArg} {vs : alloc.vec.Vec ssa.ValId} {readState : FnLift}
+    {srcs : List FullBeam.Src} {xs : List FullVal}
+    (read : FnLift.read_list site.state site.lifted.input args site.bytecode = ok (.Ok vs, readState))
+    (decoded : args.val.mapM site.context.src = some srcs) (values : srcs.mapM (FullBeam.Src.read s.frame.regs) = some xs)
+    (inRange : ∀ a ∈ args.val, ArgInRange site.state a)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (litsKept : readState.new_lits.val <+: site.lifted.emitted.new_lits.val)
+    {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
+    (later : readRow.instrs.val <+: site.original.instrs.val)
+    (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
+    ∃ ready events, Prefix runtime program t ready events ∧ RowReadDone site readState readRow ready ∧
+      (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = some xs ∧
+      ∀ id : ssa.ValId, id.val < site.state.val_types.val.length →
+        ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =
+          t.frame.regs (CoreToFullSsa.slot site.entry.params.val id) := by
+  have srcWidth := mapM_some_length decoded
+  have xsWidth := mapM_some_length values
+  have sources : ∀ (i : Nat) (arg : beam.BeamArg), args.val[i]? = some arg →
+      ∃ src x, site.context.src arg = some src ∧ src.read s.frame.regs = some x ∧ xs[i]? = some x := by
+    intro i arg argAt
+    obtain ⟨src, srcAt, decodedAt⟩ := mapM_some_getElem decoded argAt
+    obtain ⟨x, xAt, readAt⟩ := mapM_some_getElem values srcAt
+    exact ⟨src, x, decodedAt, readAt, xAt⟩
+  simp only [FnLift.read_list] at read
+  exact read_list_loop_prefix_row site projected unique fits args sources (by omega) inRange linked
+    rowAt later typesPrefix litsKept _ site.state site.prefixRow t
+    (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len args)) 0#usize rfl (by simp)
+    (RowReadDone.start site) (by simp [alloc.vec.Vec.with_capacity]) (by simp [alloc.vec.Vec.with_capacity]) read
+
+/-! ### At a bytecode start (`FramePlacement.toRowSite`) -/
+
+/-- `RowReadDone.start` at a bytecode start. -/
+theorem ReadDone.start {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) :
+    ReadDone site site.state site.prefixRow t :=
+  RowReadDone.start site.toRowSite 
+
+/-- `constant_move_row` at a bytecode start. -/
+theorem constant_move {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {instruction : ssa.SsaInstr} {dst : ssa.ValId} {x : FullVal}
+    (inOriginal : site.original.instrs.val[row.instrs.val.length]? = some instruction)
+    (noEdge : ssa.verify.instr_edge instruction = ok none)
+    (lowered : CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction
+      (CoreToFullSsa.programLink core) =
+        some (.prim ⟨.move, [.constant x], [CoreToFullSsa.slot site.entry.params.val dst], none⟩)) :
+    Prefix runtime program u
+      (u.advance.withRegs (u.frame.regs.write (CoreToFullSsa.slot site.entry.params.val dst) x)) [] :=
+  constant_move_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (inOriginal := inOriginal) (noEdge := noEdge) (lowered := lowered)
+
+/-- `register_read_row` at a bytecode start. -/
+theorem register_read {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {arg : beam.BeamArg} {r : U32} {v : ssa.ValId} {st' : FnLift} {src : FullBeam.Src} {x : FullVal}
+    (ridRun : FnLift.rid st arg = ok (some r))
+    (read : FnLift.read st site.lifted.input arg site.bytecode = ok (.Ok v, st'))
+    (decoded : site.context.src arg = some src) (value : src.read s.frame.regs = some x)
+    (inRange : ArgInRange st arg) :
+    st' = st ∧ v.val < st.val_types.val.length ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read u.frame.regs = some x :=
+  register_read_row site.toRowSite (done := done) (ridRun := ridRun) (read := read) (decoded := decoded) (value := value) (inRange := inRange)
+
+/-- `constant_read_row` at a bytecode start. -/
+theorem constant_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {pre st' : FnLift} {constant : ssa.lift.TermConstant} {v : ssa.ValId} {x : FullVal}
+    (preFields : pre = { st with new_lits := pre.new_lits })
+    (preLits : st.new_lits.val <+: pre.new_lits.val)
+    (emitted : FnLift.emit_constant pre constant = ok (v, st'))
+    (valuesFit : st.val_types.val.length < 2 ^ 32)
+    (lowered : ∀ instruction, ssa.lift.constant_instr v constant = ok instruction →
+      site.fn.val_types.val[v.val]? = some .Term →
+      CoreToFullSsa.instr site.fn site.base site.entry.params.val instruction (CoreToFullSsa.programLink core) =
+        some (.prim ⟨.move, [.constant x], [CoreToFullSsa.slot site.entry.params.val v], none⟩))
+    {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
+    (later : row'.instrs.val <+: site.original.instrs.val)
+    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
+    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some x ∧
+      ReadGrows site.entry.params.val st st' v u u' :=
+  constant_read_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (preFields := preFields) (preLits := preLits) (emitted := emitted) (valuesFit := valuesFit) (lowered := lowered) (rowAt := rowAt) (later := later) (typesKept := typesKept)
+
+/-- `pushed_read_row` at a bytecode start. -/
+theorem pushed_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {node : ssa.LitNode} {lit : U32} {pre st' : FnLift} {v : ssa.ValId} {x : FullVal}
+    (pushRun : FnLift.push_lit st node = ok (lit, pre))
+    (emitted : FnLift.emit_constant pre (.Literal lit) = ok (v, st'))
+    (leaf : LeafValue node x)
+    (leaves : PushedLeavesLinked core site.state.lit_base site.lifted.emitted)
+    (litsKept : st'.new_lits.val <+: site.lifted.emitted.new_lits.val)
+    (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
+    (valuesFit : st.val_types.val.length < 2 ^ 32)
+    {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
+    (later : row'.instrs.val <+: site.original.instrs.val)
+    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
+    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some x ∧
+      ReadGrows site.entry.params.val st st' v u u' :=
+  pushed_read_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (pushRun := pushRun) (emitted := emitted) (leaf := leaf) (leaves := leaves) (litsKept := litsKept) (litsFit := litsFit) (valuesFit := valuesFit) (rowAt := rowAt) (later := later) (typesKept := typesKept)
+
+/-- `small_read_row` at a bytecode start. -/
+theorem small_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {n : I64} {st' : FnLift} {v : ssa.ValId}
+    (run : FnLift.const_small st n = ok (v, st'))
+    (leaves : PushedLeavesLinked core site.state.lit_base site.lifted.emitted) (encodings : LeafEncodings)
+    (litsKept : st'.new_lits.val <+: site.lifted.emitted.new_lits.val)
+    (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
+    (valuesFit : st.val_types.val.length < 2 ^ 32)
+    {row' : ssa.SsaBlock} (rowAt : st'.blocks.val[site.current.val]? = some row')
+    (later : row'.instrs.val <+: site.original.instrs.val)
+    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), st'.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty) :
+    ∃ u' events, Prefix runtime program u u' events ∧ ReadDone site st' row' u' ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read u'.frame.regs = some (.int n.val) ∧
+      ReadGrows site.entry.params.val st st' v u u' :=
+  small_read_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (run := run) (leaves := leaves) (encodings := encodings) (litsKept := litsKept) (litsFit := litsFit) (valuesFit := valuesFit) (rowAt := rowAt) (later := later) (typesKept := typesKept)
+
+/-- `literal_ref_read_row` at a bytecode start. -/
+theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {i : U32} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
+    (read : FnLift.read st site.lifted.input (.LiteralRef i) site.bytecode = ok (.Ok v, readState))
+    (decoded : site.context.src (.LiteralRef i) = some src) (value : src.read s.frame.regs = some x)
+    (literals : ∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
+      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v)
+    {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
+    (later : readRow.instrs.val <+: site.original.instrs.val)
+    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
+    (valuesFit : st.val_types.val.length < 2 ^ 32) :
+    ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site readState readRow ready ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
+      ReadGrows site.entry.params.val st readState v u ready :=
+  literal_ref_read_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (read := read) (decoded := decoded) (value := value) (literals := literals) (rowAt := rowAt) (later := later) (typesKept := typesKept) (valuesFit := valuesFit)
+
+/-- `read_step_row` at a bytecode start. -/
+theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {arg : beam.BeamArg} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
+    (read : FnLift.read st site.lifted.input arg site.bytecode = ok (.Ok v, readState))
+    (decoded : site.context.src arg = some src) (value : src.read s.frame.regs = some x)
+    (inRange : ArgInRange st arg)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (litsKept : readState.new_lits.val <+: site.lifted.emitted.new_lits.val)
+    {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
+    (later : readRow.instrs.val <+: site.original.instrs.val)
+    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
+    (litsFit : site.lifted.emitted.new_lits.val.length < 2 ^ 32)
+    (valuesFit : st.val_types.val.length < 2 ^ 32) :
+    ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site readState readRow ready ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
+      ReadGrows site.entry.params.val st readState v u ready :=
+  read_step_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (done := done) (read := read) (decoded := decoded) (value := value) (inRange := inRange) (linked := linked) (litsKept := litsKept) (rowAt := rowAt) (later := later) (typesKept := typesKept) (litsFit := litsFit) (valuesFit := valuesFit)
+
+/-- `read_prefix_row` at a bytecode start. -/
+theorem read_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {arg : beam.BeamArg} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
+    (read : FnLift.read site.state site.lifted.input arg site.bytecode = ok (.Ok v, readState))
+    (decoded : site.context.src arg = some src) (value : src.read s.frame.regs = some x)
+    (inRange : ArgInRange site.state arg)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    (litsKept : readState.new_lits.val <+: site.lifted.emitted.new_lits.val)
+    {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
+    (later : readRow.instrs.val <+: site.original.instrs.val)
+    (typesPrefix : readState.val_types.val <+: site.fn.val_types.val) :
+    ∃ ready events, Prefix runtime program t ready events ∧ ReadDone site readState readRow ready ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x :=
+  read_prefix_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (read := read) (decoded := decoded) (value := value) (inRange := inRange) (linked := linked) (litsKept := litsKept) (rowAt := rowAt) (later := later) (typesPrefix := typesPrefix)
+
+/-- `read_list_loop_prefix_row` at a bytecode start. -/
+theorem read_list_loop_prefix {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    (args : Slice beam.BeamArg) {xs : List FullVal}
+    (sources : ∀ (i : Nat) (arg : beam.BeamArg), args.val[i]? = some arg →
+      ∃ src x, site.context.src arg = some src ∧ src.read s.frame.regs = some x ∧ xs[i]? = some x)
+    (width : xs.length = args.val.length)
+    (inRange : ∀ a ∈ args.val, ArgInRange site.state a)
+    (linked : ImmediatesLinked core site.context site.lifted.input site.lifted.emitted)
+    {vs : alloc.vec.Vec ssa.ValId} {final : FnLift} {rowF : ssa.SsaBlock}
+    (rowAtF : final.blocks.val[site.current.val]? = some rowF)
+    (laterF : rowF.instrs.val <+: site.original.instrs.val)
+    (typesPrefixF : final.val_types.val <+: site.fn.val_types.val)
+    (litsKeptF : final.new_lits.val <+: site.lifted.emitted.new_lits.val) :
+    ∀ (m : Nat) (st : FnLift) (row : ssa.SsaBlock) (u : State World) (acc : alloc.vec.Vec ssa.ValId) (k : Usize),
+      args.val.length - k.val = m → k.val ≤ args.val.length →
+      ReadDone site st row u →
+      (acc.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read u.frame.regs) =
+        some (xs.take k.val) →
+      (∀ id ∈ acc.val, id.val < st.val_types.val.length) →
+      FnLift.read_list_loop st site.lifted.input.atoms site.lifted.input.extra site.lifted.input.m
+        site.lifted.input.mc site.lifted.input.lits args site.bytecode acc k = ok (.Ok vs, final) →
+      ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site final rowF ready ∧
+        (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) =
+          some xs ∧
+        ∀ id : ssa.ValId, id.val < st.val_types.val.length →
+          ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =
+            u.frame.regs (CoreToFullSsa.slot site.entry.params.val id) :=
+  read_list_loop_prefix_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (args := args) (sources := sources) (width := width) (inRange := inRange) (linked := linked) (rowAtF := rowAtF) (laterF := laterF) (typesPrefixF := typesPrefixF) (litsKeptF := litsKeptF)
+
+/-- `read_prefix_list_row` at a bytecode start. -/
 theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
     {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
@@ -1287,19 +1534,7 @@ theorem read_prefix_list {runtime : Runtime World} {core : ssa.SsaProgram} [Beam
       (vs.val.map (CoreToFullSsa.operand site.entry.params.val)).mapM (FullSsa.Operand.read ready.frame.regs) = some xs ∧
       ∀ id : ssa.ValId, id.val < site.state.val_types.val.length →
         ready.frame.regs (CoreToFullSsa.slot site.entry.params.val id) =
-          t.frame.regs (CoreToFullSsa.slot site.entry.params.val id) := by
-  have srcWidth := mapM_some_length decoded
-  have xsWidth := mapM_some_length values
-  have sources : ∀ (i : Nat) (arg : beam.BeamArg), args.val[i]? = some arg →
-      ∃ src x, site.context.src arg = some src ∧ src.read s.frame.regs = some x ∧ xs[i]? = some x := by
-    intro i arg argAt
-    obtain ⟨src, srcAt, decodedAt⟩ := mapM_some_getElem decoded argAt
-    obtain ⟨x, xAt, readAt⟩ := mapM_some_getElem values srcAt
-    exact ⟨src, x, decodedAt, readAt, xAt⟩
-  simp only [FnLift.read_list] at read
-  exact read_list_loop_prefix site projected unique fits args sources (by omega) inRange linked
-    rowAt later typesPrefix litsKept _ site.state site.prefixRow t
-    (alloc.vec.Vec.with_capacity ssa.ValId (Slice.len args)) 0#usize rfl (by simp)
-    (ReadDone.start site) (by simp [alloc.vec.Vec.with_capacity]) (by simp [alloc.vec.Vec.with_capacity]) read
+          t.frame.regs (CoreToFullSsa.slot site.entry.params.val id) :=
+  read_prefix_list_row site.toRowSite (projected := projected) (unique := unique) (fits := fits) (read := read) (decoded := decoded) (values := values) (inRange := inRange) (linked := linked) (litsKept := litsKept) (rowAt := rowAt) (later := later) (typesPrefix := typesPrefix)
 
 end BeamcProofs.Top.LiftReadPrefix
