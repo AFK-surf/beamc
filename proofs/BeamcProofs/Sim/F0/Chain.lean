@@ -96,7 +96,7 @@ theorem chainHere_of_chainAt {arch : Arch} {prog : Prog} {tbl : AbiTable W}
     (h : ChainAt arch prog tbl u)
     (cur : ∀ ops, prog.funcs[u.func]? = some ops → CurRootsInStack arch prog (nextNonLabel ops u.m.pc) u) :
     ChainHere arch prog tbl rows u := by
-  intro ops atFunc c call collects
+  intro _ ops atFunc c call collects
   obtain ⟨notGrow, notCmp⟩ := collecting_callee collects growNoCollect bifCmpNoCollect
   obtain ⟨E, frames, slot, _, linked⟩ := h
   obtain ⟨isSome, safe⟩ := collectsAt ops atFunc c call collects
@@ -118,7 +118,7 @@ theorem chainHere_of_chainHereF {arch : Arch} {prog : Prog} {tbl : AbiTable W}
         (u.m.regs arch.spReg).toNat + prog.frameSize u.func = E)
     (cur : ∀ ops, prog.funcs[u.func]? = some ops → CurRootsInStack arch prog (nextNonLabel ops u.m.pc) u) :
     ChainHere arch prog tbl rows u := by
-  intro ops atFunc c call collects
+  intro _ ops atFunc c call collects
   obtain ⟨notGrow, notCmp⟩ := collecting_callee collects growNoCollect bifCmpNoCollect
   obtain ⟨E, frames, slot, linked⟩ := hereF ops atFunc c call notGrow
   obtain ⟨isSome, safe⟩ := collectsAt ops atFunc c call collects

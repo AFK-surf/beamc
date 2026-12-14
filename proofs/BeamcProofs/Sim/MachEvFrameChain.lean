@@ -76,10 +76,11 @@ theorem RootsInStack.of_nil {arch : Arch} {prog : Prog} {s : State W} (h : s.fra
   intro fr hfr; rw [h] at hfr; cases hfr
 
 /-- **At a collecting runtime call, the frames are the collector's walk**, looking past `Label`s
-(`nextNonLabel`, the first hop's block `Label* op`, as `StoreKept`), and the callers' root slots
+(`nextNonLabel`, the first hop's block `Label* op`, as `StoreKept`), on a running state, and the callers' root slots
 lie in the live stack (`RootsInStack`), the current frame's below `stackTop` (`CurRootsInStack`). -/
 def ChainHere (arch : Arch) (prog : Prog) (tbl : AbiTable W) (rows : Nat → Option (Nat × List FLoc))
     (s : State W) : Prop :=
+  s.outcome = .running →
   ∀ ops, prog.funcs[s.func]? = some ops → ∀ c, tbl.calleeAt prog s.func (nextNonLabel ops s.m.pc) = some c →
     (tbl.row c).collects = true → GcChain arch prog rows (nextNonLabel ops s.m.pc) s ∧
       RootsInStack arch prog s ∧ CurRootsInStack arch prog (nextNonLabel ops s.m.pc) s
@@ -100,10 +101,10 @@ theorem ChainHere.label {arch : Arch} {prog : Prog} {tbl : AbiTable W}
     {rows : Nat → Option (Nat × List FLoc)} {ms : State W} {ops : List mach.MachOp} {l : Std.U32}
     (hf : prog.funcs[ms.func]? = some ops) (hop : ops[ms.m.pc]? = some (.Label l))
     (ch : ChainHere arch prog tbl rows ms) : ChainHere arch prog tbl rows { ms with m := ms.m.adv } := by
-  intro ops' hf' c hc hcol
+  intro run ops' hf' c hc hcol
   rw [hf] at hf'; cases hf'
   simp only [MState.adv] at hc ⊢
   rw [nextNonLabel_label hop] at hc ⊢
-  exact ch ops hf c hc hcol
+  exact ch run ops hf c hc hcol
 
 end BeamcProofs.Sim.MachEv
