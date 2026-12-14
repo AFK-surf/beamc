@@ -1,18 +1,23 @@
 name: F0 trace
 
-# The F0 trace fixture against a fresh run of the fuzz helper, for changes that touch only the
-# fixture or the helper (the CI workflow's check job runs the same step whenever it runs).
+# The F0 trace fixture against a fresh run of the fuzz helper, and the hand-written text of the F0
+# run data against proofs/scripts/f0-rundata.sh, for changes that touch only the fixture, the helper
+# or the run data (the CI workflow's check job runs the same step whenever it runs).
 on:
   push:
     branches: [main]
     paths:
       - 'tests/fixtures/f0/**'
       - 'tools/diff-fuzz/**'
+      - 'proofs/scripts/f0-rundata*'
+      - 'proofs/BeamcProofs/Top/F0/RunData*.lean'
       - '.github/workflows/f0-trace.yml'
   pull_request:
     paths:
       - 'tests/fixtures/f0/**'
       - 'tools/diff-fuzz/**'
+      - 'proofs/scripts/f0-rundata*'
+      - 'proofs/BeamcProofs/Top/F0/RunData*.lean'
       - '.github/workflows/f0-trace.yml'
   workflow_dispatch:
 
@@ -40,5 +45,6 @@ jobs:
             f0-helper-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-
       - name: F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run
         run: |
+          python3 proofs/scripts/f0-rundata-text.py
           cargo run -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
             | diff -u tests/fixtures/f0/f0-trace.txt -

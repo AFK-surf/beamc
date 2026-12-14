@@ -124,6 +124,7 @@ jobs:
       - name: F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run
         if: steps.check-paths.outputs.skip != 'true'
         run: |
+          python3 proofs/scripts/f0-rundata-text.py
           cargo run -q --manifest-path tools/diff-fuzz/beamc-fuzz-helper/Cargo.toml -- f0-trace \
             | diff -u tests/fixtures/f0/f0-trace.txt -
       - name: Drop Cargo units this build did not use (main)
