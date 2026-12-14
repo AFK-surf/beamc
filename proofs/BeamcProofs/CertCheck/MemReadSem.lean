@@ -272,4 +272,32 @@ theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar)
       exact apartOf _ (List.getElem_mem hj) (hdisj j hj (Nat.zero_le _))
     exact readSized_applyWrites_apart M v.val (ρ addr) (by simp) hall
 
+/-- **`mem_read` at any read width** (`1 / 2 / 4 / 8`), all writes 8 bytes: a found write has the
+read's width, so the read is 8 bytes and gives the written word; with every write apart the read
+is the entry memory's. -/
+theorem mem_read_sem_w {ar : Arena} (val : AddrVal ρ ar)
+    {v : alloc.vec.Vec Write} {addr : Std.U32} {wd : Std.U8} {out : Std.U32} {dn : Bool}
+    (h : certcheck_mach.mem_read_loop ar v addr wd (alloc.vec.Vec.len v) ssa_sym.sym.NONE false =
+      ok (out, dn))
+    (all8 : ∀ x ∈ v.val, x.2.1 = 8#u8)
+    (hwd : wd.val = 1 ∨ wd.val = 2 ∨ wd.val = 4 ∨ wd.val = 8) (M : Memory) :
+    (dn = true → out ≠ ssa_sym.sym.NONE →
+      wd = 8#u8 ∧ (applyWrites ρ M v.val).read64 (ρ addr) = ρ out) ∧
+    (dn = false →
+      (applyWrites ρ M v.val).readSized (ρ addr) wd.val = M.readSized (ρ addr) wd.val) := by
+  have spec := mem_read_loop_spec h
+  refine ⟨fun hd hne => ?_, fun hd => ?_⟩
+  · obtain ⟨k, hk, -, ⟨hw, -⟩, -⟩ := spec.1 hd hne
+    have h8 : wd = 8#u8 := by rw [← hw]; exact all8 _ (List.getElem_mem hk)
+    subst h8
+    exact ⟨rfl, (mem_read_sem val h all8 M).1 hd hne⟩
+  · obtain ⟨-, hdisj⟩ := spec.2 hd
+    have hall : ∀ x ∈ v.val, ByteApart (ρ x.1) 8 (ρ addr) wd.val := by
+      intro x hx
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
+      have := disjoint_sound val (hdisj j hj (Nat.zero_le _))
+      rw [all8 _ (List.getElem_mem hj)] at this
+      simpa using this
+    exact readSized_applyWrites_apart M v.val (ρ addr) hwd hall
+
 end BeamcProofs.CertCheck.MemReadSem

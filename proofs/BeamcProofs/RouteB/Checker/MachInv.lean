@@ -106,6 +106,11 @@ structure PathVal (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
     cmpCond cond (ρ (u a)) (ρ (u b)) = some r → ρ i = boolWord r
   opaqueOp : ∀ i k a b w, ar[i]? = some (.Opaque k a b) →
     E.opaqueOp (u k) (ρ (u a)) (ρ (u b)) = some w → ρ i = w
+  /-- A narrow read `mem_read` could not resolve by a write, `Opaque(OPQ_LOAD_NARROW + w, addr,
+  Imm epoch)`: the `w` bytes at the address in the epoch's entry memory. -/
+  loadNarrow : ∀ i k a ei c m, ar[i]? = some (.Opaque k a ei) → 279773184 ≤ k.val →
+    k.val - 279773184 < 256 → ar[u ei]? = some (.Imm c) → E.memAt c.val = some m →
+    ρ i = m.readSized (ρ (u a)) (k.val - 279773184)
 
 /-- One node of `evalW`, its children's words given by `g`. -/
 def evalNode (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) (g : Nat → BitVec 64)
