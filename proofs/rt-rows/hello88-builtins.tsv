@@ -1,0 +1,148 @@
+# hello88 (88 modules = hello82 + erl_init zlib erl_tracer prim_buffer prim_socket prim_net), main e8cf4e88 (#1555 in), x86_64-linux, one full OTP boot under gdb (-noshell -s hello main -s init stop).
+# applyMfaPacked(builtin): resolutions that returned from the builtin branch (export-branch calls, 59, left out); bifDirect: static direct BIF calls; PrimOp: calls of beamrt_prim_thunk by descriptor opcode (beamc_prim_table), out-of-line primitives only (inline-lowered ones never reach the runtime).
+# class/batch: P1 bif-class-census (11:17 version); ? = not in that table.
+kind	name	calls	class	batch	admitted_f0	callers_top3
+applyMfaPacked(builtin)	erlang:make_fun/3	68	world	B6 world	no	beam.gen_server.init_it x56, beam.gen_server.enter_loop x12
+applyMfaPacked(builtin)	erlang:process_info/2	57	message	B7 signals (needs F2 arrival model)	no	beam.proc_lib.proc_info.2.f6565 x23, beam.application_master.kill_all_procs_1.3.f7480 x15, beam.gen_server.decode_msg.6.f3465 x14
+applyMfaPacked(builtin)	persistent_term:put/2	45	world	B6 world	no	beam.logger_config.set x8, beam__logger_config__-set/3-lc$^0/1-0-__2_õ381 x7, beam.prim_socket.p_put.2.f6326 x6
+applyMfaPacked(builtin)	ets:lookup_element/4	45	world	B6 world	no	beam.application_controller.get_env x36, beam.inet_db.db_get.1.f4303 x9
+applyMfaPacked(builtin)	erlang:posixtime_to_universaltime/1	36	pure	B2 pure scalar	no	beam.prim_file.from_posix_seconds.2.f6031 x36
+applyMfaPacked(builtin)	erlang:universaltime_to_localtime/1	36	world	B6 world	no	beam.prim_file.from_posix_seconds.2.f6031 x36
+applyMfaPacked(builtin)	erlang:raise/3	33	raise	B1b raise/3 (own row: class and stacktrace argument checks)	no	beam.proc_lib.exit_p.3.f6522 x15, beam.gen_server.terminate.9.f3489 x14, beam.application_controller.maybe_load_application.2.f109 x2
+applyMfaPacked(builtin)	erlang:module_loaded/1	29	world	B6 world	no	beam__init__-load_modules/2-lc$^0/1-0-__1_ô671 x29
+applyMfaPacked(builtin)	erlang:spawn_opt/4	29	message	B7 signals (needs F2 arrival model)	no	beam.proc_lib.spawn_opt x23, beam.erlang.spawn_monitor x5, beam.erlang.spawn_opt x1
+applyMfaPacked(builtin)	erlang:register/2	28	message	B7 signals (needs F2 arrival model)	no	beam.gen.register_name.1.f3306 x14, beam.prim_tty.set_name.2.f6425 x3, beam.logger_olp.init x2
+applyMfaPacked(builtin)	prim_file:internal_name2native/1	22	world	B6 world	no	beam.prim_file.encode_path.1.f6028 x22
+applyMfaPacked(builtin)	file:native_name_encoding/0	20	world	B6 world	no	beam.init.b2s.1.f4563 x19, beam.file.file_name.1.f2983 x1
+applyMfaPacked(builtin)	erlang:function_exported/3	18	world	B6 world	no	beam.gen_server.try_terminate.3.f3471 x14, beam.gen_event.do_terminate.7.f3391 x2, beam.erl_init.run.3.f989 x1
+applyMfaPacked(builtin)	os:getenv/1	13	world	B6 world	no	beam.os.getenv x7, beam.prim_socket.on_load x2, beam.erl_features.init_specs.0.f957 x1
+applyMfaPacked(builtin)	erlang:band/2	12	pure	B2 pure scalar	no	beam.rand.seed58.12.f8011 x8, beam.inet_udp.open x2, beam.rand.uniform_range.4.f7937 x1
+applyMfaPacked(builtin)	erlang:spawn_link/3	10	message	B7 signals (needs F2 arrival model)	no	beam.erlang.spawn_link x9, beam.application_master.init x1
+applyMfaPacked(builtin)	erts_internal:garbage_collect/1	9	control	B8 control	no	beam.erl_prim_loader.loop.3.f2477 x9
+applyMfaPacked(builtin)	erlang:get_module_info/2	9	pure	B0 (in list)	yes	beam.beam_lib.module_info x1, beam.binary.module_info x1, beam.ets.module_info x1
+applyMfaPacked(builtin)	erlang:load_nif/2	8	n-closed	N never (TCB)	no	beam.prim_tty.load x2, beam.zlib.on_load x1, beam.erl_tracer.on_load x1
+applyMfaPacked(builtin)	prim_file:internal_native2name/1	8	world	B6 world	no	beam.prim_file.list_dir_convert.3.f5980 x5, beam.prim_file.decode_path.1.f6029 x3
+applyMfaPacked(builtin)	erlang:bsr/2	8	pure	B2 pure scalar	no	beam.rand.seed58.12.f8011 x6, beam.rand.uniform_range.4.f7937 x1, beam.rand.uniform_range.7.f7938 x1
+applyMfaPacked(builtin)	persistent_term:get/0	7	world	B6 world	no	beam.logger_config.set x7
+applyMfaPacked(builtin)	erlang:bxor/2	6	pure	B2 pure scalar	no	beam.rand.seed58.12.f8011 x6
+applyMfaPacked(builtin)	erlang:spawn/3	4	message	B7 signals (needs F2 arrival model)	no	beam.erlang.spawn x3, beam.heart.start x1
+applyMfaPacked(builtin)	erts_internal:group_leader/2	4	message	B7 signals (needs F2 arrival model)	no	beam.erlang.group_leader x4
+applyMfaPacked(builtin)	erlang:tuple_size/1	4	pure	B2 pure scalar	no	beam.prim_inet.type_value_1.3.f6132 x2, beam.prim_inet.enc_value_1.3.f6137 x2
+applyMfaPacked(builtin)	erlang:rem/2	3	pure	B2 pure scalar	no	beam.global.init x2, beam.rand.uniform_range.4.f7937 x1
+applyMfaPacked(builtin)	erlang:bsl/2	3	pure	B2 pure scalar	no	beam.rand.uniform_range.4.f7937 x2, beam.rand.uniform_range.7.f7938 x1
+applyMfaPacked(builtin)	erts_internal:is_system_process/1	3	message	B7 signals (needs F2 arrival model)	no	beam.init.kill_pids.4.f4590 x3
+applyMfaPacked(builtin)	erts_internal:spawn_system_process/3	2	refused	N never (TCB)	no	beam.prim_file.on_load x1, beam.prim_socket.on_load x1
+applyMfaPacked(builtin)	erlang:apply/3	2	control	B8 control	no	beam.logger_server.call_h.4.f5518 x2
+applyMfaPacked(builtin)	re:compile/2	2	pure	B3 pure, size-charged / may trap	no	beam.prim_tty.init x2
+applyMfaPacked(builtin)	erts_internal:open_port/2	2	world	B6 world	no	beam.erlang.open_port x2
+applyMfaPacked(builtin)	erlang:nodes/2	2	world	B6 world	no	beam.global.init x1, beam.global_group.init x1
+applyMfaPacked(builtin)	os:set_signal/2	2	world	B6 world	no	beam.prim_tty_sighandler.init x2
+applyMfaPacked(builtin)	erlang:system_flag/2	2	n-closed	N never (TCB)	no	beam.logger_proxy.init x1, beam.logger_proxy.terminate x1
+applyMfaPacked(builtin)	erlang:unregister/1	2	message	B7 signals (needs F2 arrival model)	no	beam.logger_olp.terminate x2
+applyMfaPacked(builtin)	erlang:processes/0	2	message	B7 signals (needs F2 arrival model)	no	beam.application_master.kill_all_procs.0.f222 x2
+applyMfaPacked(builtin)	erts_internal:processes_next/1	2	message	B7 signals (needs F2 arrival model)	no	beam.erlang.processes_next x2
+applyMfaPacked(builtin)	erlang:loaded/0	1	world	B6 world	no	beam.erl_init.if_loaded.2.f990 x1
+applyMfaPacked(builtin)	erlang:finish_loading/1	1	n-closed	N never (TCB)	no	beam.init.do_load_modules.3.f4608 x1
+applyMfaPacked(builtin)	erlang:pre_loaded/0	1	world	B6 world	no	beam.code_server.init.3.f609 x1
+applyMfaPacked(builtin)	erlang:port_set_data/2	1	world	B6 world	no	beam.inet_db.register_socket x1
+applyMfaPacked(builtin)	erts_internal:port_close/1	1	world	B6 world	no	beam.erlang.port_close x1
+applyMfaPacked(builtin)	erlang:nodes/0	1	world	B6 world	no	beam__rpc__-start_nodes_observer/0-fun-1-__0_ö853 x1
+applyMfaPacked(builtin)	erlang:bor/2	1	pure	B2 pure scalar	no	beam.rand.uniform_range.7.f7938 x1
+applyMfaPacked(builtin)	erts_internal:scheduler_wall_time/1	1	world	B6 world	no	beam.kernel_refc.resource.2.f4985 x1
+applyMfaPacked(builtin)	erlang:display/1	1	pure	B0 (in list)	yes	beam.hello.main x1
+applyMfaPacked(builtin)	erlang:ports/0	1	world	B6 world	no	beam.init.kill_all_ports.1.f4591 x1
+applyMfaPacked(builtin)	erlang:halt/2	1	halt	B8 control	no	beam.erlang.halt x1
+bifDirect	lists:reverse/2	219	pure	B3 pure, size-charged / may trap	no	beam.lists.reverse x175, beam.erl_prim_loader.reverse.1.f2548 x35, beam.init.reverse.1.f4639 x7
+bifDirect	erlang:system_info/1	151	world	B6 world	no	beam.filename.major_os_type.0.f3095 x99, beam.filename.pathtype x16, beam.filename.separators.0.f3094 x12
+bifDirect	lists:member/2	140	pure	B3 pure, size-charged / may trap	no	beam.code_server.split2.4.f628 x76, beam.code_server.split1.3.f627 x30, beam.proc_lib.start_link x15
+bifDirect	lists:keyfind/3	136	pure	B3 pure, size-charged / may trap	no	beam.application_controller.get_opt.3.f129 x26, beam.gen.hibernate_after x19, beam.gen.debug_options x19
+bifDirect	erlang:++/2	96	pure	B3 pure, size-charged / may trap	no	beam.proc_lib.make_dummy_args.2.f7928 x22, beam.filename.append x15, beam.lists.flatmap_1.2.f5093 x10
+bifDirect	erlang:atom_to_list/1	91	pure	B3 pure, size-charged / may trap	no	beam.filename.join x77, beam.lists.thing_to_list.1.f5037 x8, beam.code_server.to_list.1.f696 x3
+bifDirect	erlang:whereis/1	81	message	B7 signals (needs F2 arrival model)	no	beam.gen.do_for_proc.2.f3304 x29, beam.erl_prim_loader.request.1.f2474 x14, beam.gen.where.1.f3305 x14
+bifDirect	erlang:put/2	72	process	B4 process-local state	no	beam.proc_lib.init_p x46, beam__logger_server__-call_h_async/4-fun-0-__2_õ527 x4, beam.global_group.init x4
+bifDirect	erlang:get/1	66	process	B4 process-local state	no	beam.proc_lib.get_ancestors.0.f6564 x23, beam.proc_lib.exit_p.3.f6522 x15, beam.logger_server.call.1.f5503 x8
+bifDirect	erlang:demonitor/2	65	message	B7 signals (needs F2 arrival model)	no	beam.gen.do_call.4.f3282 x29, beam.proc_lib.sync_start.2.f6527 x23, beam.code_server.call x5
+bifDirect	erlang:node/0	57	process	B4 process-local state	no	beam.gen.do_call.4.f3282 x27, beam.proc_lib.proc_info.2.f6565 x23, beam.global.init x2
+bifDirect	erlang:monitor/2	57	message	B7 signals (needs F2 arrival model)	no	beam.gen.do_call.4.f3282 x27, beam.supervisor.shutdown.1.f7066 x16, beam.code_server.call x5
+bifDirect	ets:insert/2	55	world	B6 world	no	beam__code_server__-init/3-fun-0-__2_÷26 x15, beam.logger_config.set x8, beam__application_controller__-add_env/2-fun-0-__2_ñ80 x7
+bifDirect	erlang:make_ref/0	54	process	B4 process-local state	no	beam.application_controller.get_env x28, beam.gen_server.init_it x14, beam.gen_server.enter_loop x3
+bifDirect	erlang:node/1	50	process	B4 process-local state	no	beam.gen.do_call.4.f3282 x27, beam.proc_lib.proc_info.2.f6565 x23
+bifDirect	erlang:self/0	40	process	B4 process-local state	no	beam.gen.register_name.1.f3306 x14, beam.logger_olp.init x6, beam.application_master.init x5
+bifDirect	erlang:process_flag/2	38	?		no	beam.supervisor.init x3, beam.net_kernel.monitor_nodes x3, beam.global_group.init x3
+bifDirect	erlang:list_to_atom/1	38	world	B5 atom table	no	beam.proc_lib.make_dummy_args.2.f7928 x22, beam.init.b2a.1.f4562 x9, beam.prim_tty.set_name.2.f6425 x3
+bifDirect	erlang:=:=/2	36	pure	B2 pure scalar	no	beam.code_server.do_check_path.4.f648 x8, beam.inet_udp.open x6, beam.inet_parse.visible_string x4
+bifDirect	maps:merge/2	34	pure	B3 pure, size-charged / may trap	no	beam.supervisor.check_childspec.2.f7093 x18, beam.supervisor.check_flags.1.f7085 x3, beam.logger_h_common.adding_handler x3
+bifDirect	persistent_term:get/2	30	world	B6 world	no	beam.logger_config.allow x24, beam.erl_features.all x3, beam.erl_features.ensure_init.0.f958 x1
+bifDirect	erlang:!/2	29	message	B7 signals (needs F2 arrival model)	no	beam.gen.reply x27, beam.init.do_boot.3.f4599 x1, beam.init.run_on_load_handlers x1
+bifDirect	unicode:characters_to_list/2	25	pure	B3 pure, size-charged / may trap	no	beam.init.b2s.1.f4563 x19, beam.unicode.characters_to_list x6
+bifDirect	erlang:exit/2	25	message	B7 signals (needs F2 arrival model)	no	beam.supervisor.shutdown.1.f7066 x16, beam.application_master.kill_all_procs_1.3.f7480 x4, beam__application_controller__-terminate/2-fun-1-__2_ñ89 x1
+bifDirect	persistent_term:get/1	24	world	B6 world	no	beam.erl_prim_loader.client_or_request.2.f2475 x20, beam.erl_features.info x2, beam.erl_features.enabled x1
+bifDirect	erlang:integer_to_list/1	23	pure	B3 pure, size-charged / may trap	no	beam.proc_lib.make_dummy_args.2.f7928 x22, beam.inet_gethost_native.do_open_port.2.f4403 x1
+bifDirect	erlang:unlink/1	22	message	B7 signals (needs F2 arrival model)	no	beam.supervisor.unlink_flush.2.f7067 x16, beam.init.start_in_kernel.5.f4617 x2, beam.init.add_to_kernel.2.f4598 x1
+bifDirect	ets:lookup/2	22	world	B6 world	no	beam.logger_config.get x13, beam.application_controller.get_loaded x5, beam.code_server.lookup_name.2.f666 x4
+bifDirect	ets:new/2	19	world	B6 world	no	beam.inet_db.init x7, beam.global.init x7, beam.logger_config.new x1
+bifDirect	lists:keymember/3	15	pure	B3 pure, size-charged / may trap	no	beam.application_controller.check_para.2.f96 x7, beam.application_controller.keyreplaceadd.4.f120 x4, beam.application_controller.check_start_cond.4.f113 x2
+bifDirect	erlang:length/1	12	pure	B3 pure, size-charged / may trap	no	beam.proc_lib.trans_init.3.f6548 x7, beam.logger_server.call_h.4.f5518 x2, beam.inet_config.set_hostname.1.f4196 x2
+bifDirect	erlang:map_get/2	12	pure	B2 pure scalar	no	beam.logger_config.set x8, beam.prim_tty.init x2, beam.user_drv.init x2
+bifDirect	erlang:list_to_integer/1	9	direct-fast	B3 pure, size-charged / may trap	no	beam__code_server__-vsn_to_num/1-lc$^0/1-0-__1_÷20 x9
+bifDirect	erlang:=/=/2	9	pure	B2 pure scalar	no	beam__prim_tty__-init/1-fun-0-__1_ö497 x6, beam.prim_tty.init_term.1.f6400 x2, beam.user_drv.init x1
+bifDirect	erlang:link/1	7	message	B7 signals (needs F2 arrival model)	no	beam.init.new_kernelpid.3.f4573 x3, beam.supervisor_bridge.init x2, beam.user_sup.wait_for_user_p.1.f8008 x1
+bifDirect	erts_internal:port_control/3	7	world	B6 world	no	beam.erlang.port_control x7
+bifDirect	erlang:list_to_binary/1	6	pure	B3 pure, size-charged / may trap	no	beam.init.add_var.2.f4611 x6
+bifDirect	erlang:send/2	6	message	B7 signals (needs F2 arrival model)	no	beam.gen_server.do_send.2.f3467 x6
+bifDirect	erlang:exit/1	6	raise	B1 raise-only	no	beam.init.on_load_loop.2.f4644 x1, beam.gen_event.terminate_server.4.f3367 x1, beam.code_server.system_terminate.4.f619 x1
+bifDirect	maps:to_list/1	6	direct-fast	B3 pure, size-charged / may trap	no	beam.logger_olp.check_opts.1.f5458 x2, beam.global.mk_known_list.2.f3718 x1, beam.logger_server.sanity_check.2.f5509 x1
+bifDirect	unicode:characters_to_binary/2	6	pure	B3 pure, size-charged / may trap	no	beam.unicode.characters_to_binary x6
+bifDirect	maps:from_list/1	6	pure	B3 pure, size-charged / may trap	no	beam.maps.with x6
+bifDirect	ets:delete/1	6	world	B6 world	no	beam.global.terminate x5, beam.application_controller.terminate x1
+bifDirect	erlang:monotonic_time/1	5	world	B6 world	no	beam.inet_db.handle_set_file.7.f4329 x2, beam.logger_olp.init x2, beam.global.init x1
+bifDirect	erlang:start_timer/3	5	message	B7 signals (needs F2 arrival model)	no	beam.gen_server.handle_timer.5.f3480 x5
+bifDirect	erlang:--/2	4	pure	B3 pure, size-charged / may trap	no	beam.application_controller.find_missing_dependency.2.f117 x3, beam.code_server.add_loader_path.2.f633 x1
+bifDirect	erlang:group_leader/0	4	process	B4 process-local state	no	beam.application_master.init x2, beam.inet_config.read_inetrc.0.f4206 x1, beam.kernel_config.get_sync_timeout.0.f4967 x1
+bifDirect	erlang:monitor/3	4	message	B7 signals (needs F2 arrival model)	no	beam.gen.do_call.4.f3282 x3, beam.inet_gethost_native.getit.2.f4415 x1
+bifDirect	maps:remove/2	4	pure	B2 pure scalar	no	beam.supervisor.children_map.4.f7081 x4
+bifDirect	maps:keys/1	3	pure	B3 pure, size-charged / may trap	no	beam.erl_features.all x3
+bifDirect	erlang:unique_integer/0	3	process	B4 process-local state	no	beam.code_server.cache_key.1.f635 x3
+bifDirect	erlang:send/3	3	message	B7 signals (needs F2 arrival model)	no	beam.gen.do_call.4.f3282 x3
+bifDirect	ets:whereis/1	2	world	B6 world	no	beam.logger_config.new x1, beam.code_server.init.3.f609 x1
+bifDirect	erlang:and/2	2	pure	B2 pure scalar	no	beam.inet_udp.open x2
+bifDirect	erlang:or/2	2	pure	B2 pure scalar	no	beam.inet_udp.open x2
+bifDirect	ets:match/2	2	world	B6 world	no	beam.application_controller.get_pid_env x2
+bifDirect	erlang:-/2	2	pure	B2 pure scalar	no	beam.rand.uniform_range.4.f7937 x2
+bifDirect	erlang:iolist_to_iovec/1	2	pure	B3 pure, size-charged / may trap	no	beam.prim_tty.write x2
+bifDirect	erlang:cancel_timer/2	2	message	B7 signals (needs F2 arrival model)	no	beam.gen_server.decode_msg.6.f3465 x2
+bifDirect	ets:delete/2	2	world	B6 world	no	beam.logger_config.delete x2
+bifDirect	erlang:binary_to_term/1	1	world	B5 atom table	no	beam.init.get_boot.1.f4605 x1
+bifDirect	erlang:demonitor/1	1	message	B7 signals (needs F2 arrival model)	no	beam.logger_simple_h.adding_handler x1
+bifDirect	erlang:send_after/3	1	message	B7 signals (needs F2 arrival model)	no	beam.inet_db.init_timer.0.f4355 x1
+bifDirect	erlang:is_tuple/1	1	pure	B2 pure scalar	no	beam.prim_inet.type_value_2.2.f6133 x1
+bifDirect	erlang:list_to_tuple/1	1	pure	B3 pure, size-charged / may trap	no	beam.prim_inet.dec_value.2.f6140 x1
+bifDirect	erts_internal:port_command/3	1	world	B6 world	no	beam.erlang.port_command x1
+bifDirect	erlang:binary_to_list/1	1	pure	B3 pure, size-charged / may trap	no	beam.inet_gethost_native.pick_names.2.f7619 x1
+bifDirect	ets:lookup_element/3	1	world	B6 world	no	beam.inet_db.handle_call x1
+bifDirect	erlang:system_time/1	1	world	B6 world	no	beam.global.init x1
+bifDirect	erlang:>=/2	1	pure	B2 pure scalar	no	beam.logger_olp.check_opts.1.f5458 x1
+bifDirect	erts_internal:map_next/3	1	pure	B2 pure scalar	no	beam.maps.next x1
+bifDirect	erlang:throw/1	1	raise	B1 raise-only	no	beam__supervisor__-find_child_by_pid/2-fun-0-__4_÷120 x1
+bifDirect	ets:member/2	1	world	B6 world	no	beam.logger_server.handle_call x1
+bifDirect	maps:take/2	1	pure	B2 pure scalar	no	beam.logger_h_common.cancel_repeated_filesync.1.f5420 x1
+bifDirect	erlang:is_process_alive/1	1	message	B7 signals (needs F2 arrival model)	no	beam.logger_std_h.terminate x1
+bifDirect	erlang:cancel_timer/1	1	message	B7 signals (needs F2 arrival model)	no	beam.inet_db.stop_timer.1.f4356 x1
+PrimOp	CheckTimeout	121	-	-	-	-
+PrimOp	MapPutAssoc	107	-	-	-	-
+PrimOp	RecvMarkerReserve	60	-	-	-	-
+PrimOp	RecvMarkerBind	60	-	-	-	-
+PrimOp	RecvMarkerClear	60	-	-	-	-
+PrimOp	RecvMarkerUse	54	-	-	-	-
+PrimOp	NifStart	45	-	-	-	-
+PrimOp	MapGetElements	36	-	-	-	-
+PrimOp	BsStartMatch	30	-	-	-	-
+PrimOp	GetException	19	-	-	-	-
+PrimOp	BuildStacktrace	18	-	-	-	-
+PrimOp	IsFunctionArity	9	-	-	-	-
+PrimOp	RecvTimeout	7	-	-	-	-
+PrimOp	BsGetTail	6	-	-	-	-
+PrimOp	CatchValue	5	-	-	-	-
+PrimOp	BsGet	1	-	-	-	-
+PrimOp	BsCreateBin	1	-	-	-	-
+PrimOp	UpdateRecord	1	-	-	-	-
