@@ -241,4 +241,30 @@ theorem cohAt_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
   obtain ⟨s, c'⟩ := post _ _ ⟨step_refl _, fun _ => c⟩ h
   exact ⟨s, c' fa⟩
 
+/-- The bookkeeping of a state (**`STATE-IN-ARENA`**, a named premise: every node the state
+names is in the arena; the region's bases too). -/
+def InArena (a : Arena × MState) : Prop :=
+  Below a ∧ BelowM a ∧ BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length
+
+/-- **An accepted `apply_writes` (a machine step) keeps `CohAt`**, the step's `StepEffect` given
+for every coherent environment (P1 12-14 23:40). -/
+theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
+    (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt R (ar, st))
+    (fa : Facts ar') (sia : InArena (ar', st'))
+    (eff : ∀ E ρ φ, Coh R ar st E ρ φ → StepEffect (wArena ar) E R R' ws.val)
+    (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
+      MachTree (wArena ar) ws.val[k].val.val)
+    (nfv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE → ws.val[k].loc ≠ .Flags →
+      isFlagsLeaf (wArena ar)[ws.val[k].val.val]? = false)
+    (mta : ∀ k (hk : k < ws.val.length) a wd, ws.val[k].loc = .Mem a wd →
+      MachTree (wArena ar) a.val ∧ isFlagsLeaf (wArena ar)[a.val]? = false)
+    (nfr : ∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
+      ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk)) :
+    CohAt R' (ar', st') := by
+  obtain ⟨ba, bm, rb, E, ρ, φ, hc, opq⟩ := c
+  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨E', ρ', φ', hc', opq', -, -⟩ :=
+    segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm
+  exact ⟨sia.1, sia.2.1, sia.2.2, E', ρ', φ', hc', opq'⟩
+
 end BeamcProofs.CertCheck.Walk
