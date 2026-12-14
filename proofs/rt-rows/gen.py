@@ -94,12 +94,16 @@ R.update({
 'prim:NifStart':(0,'-','-',0,0,'-','-','-',
  'body=prim.rs:1690-1697 (handled before dispatch: no allocation, GC or raise),prim.rs:1651-1658 (nif::lookup_export)','reads the NIF table (world read); result true/false'),
 })
+exec(open('rows_more.py').read()); R.update(MORE)
+for k,v in THUNK.items(): R[k]=v if v[2] is not None else v[:2]+(EXC if v[4] else '-',)+v[3:]
+TSYM={'thunk:Yield':'beamrt_yield_thunk','thunk:GcAlloc':'beamrt_gc_alloc_thunk','thunk:Raise':'beamrt_raise_thunk','thunk:GrowStack':'beamrt_grow_stack_thunk','thunk:CallBifDirect':'beamrt_call_bif_direct','thunk:ApplyMfaPacked':'beamrt_apply_mfa_packed_thunk','thunk:Prim':'beamrt_prim_thunk'}
+for k,v in TSYM.items(): ent[k]=[v]
 cols=['key','entry','calls','collects','suspends','ctx_writes','may_exit','raises','fallback','unrepr','footprint','int_system_limit','sf_class','src','notes']
-rows=sorted(R, key=lambda k:-calls.get(k,0))
+rows=sorted(R, key=lambda k:(k.startswith('thunk:'),-calls.get(k,0)))
 w=csv.writer(open('rt-rows.tsv','w'),delimiter='\t',lineterminator='\n')
 w.writerow(cols)
 for k in rows:
     c,s,cw,me,ra,un,fp,isl,src,notes=R[k]
-    key=k if k.startswith('prim:') else f'bif:{k}'
-    w.writerow([key,','.join(sorted(set(ent.get(k,['?'])))),calls.get(k,0),c,s,cw,me,ra,0,un,fp,isl,cls.get(k,'-'),src,notes])
+    key=k if k.startswith(('prim:','thunk:')) else f'bif:{k}'
+    w.writerow([key,','.join(sorted(set(ent.get(k,['-' if k.startswith('thunk:') else '?'])))),calls.get(k,0),c,s,cw,me,ra,0,un,fp,isl,cls.get(k,'-'),src,notes])
 print(len(rows),'rows')

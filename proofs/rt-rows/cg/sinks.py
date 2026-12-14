@@ -19,7 +19,7 @@ SINKS={
  'proc_read': {'scheduler::'+x for x in 'whereis registered registered_name lookup is_alive processes_next'.split()},
  'timer': {'scheduler::'+x for x in 'send_after send_after_with_id cancel_timer read_timer'.split()},
  'exit': {'scheduler::'+x for x in 'die_now mark_exit finish_exit exit_helper handle_exit'.split()},
- 'mailbox': {'scheduler::fetch_signals','scheduler::recv_remove'},
+ 'mailbox': {'scheduler::fetch_signals','scheduler::recv_remove','process::Process::enqueue_msg'},
 }
 SINKN={k:exact(v) for k,v in SINKS.items()}
 # Edges that only run before any compiled code: `scheduler::runtime()` starts the runtime on

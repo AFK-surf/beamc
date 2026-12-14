@@ -2,7 +2,7 @@
 
 `rt-rows.tsv` has one row per runtime entry that the hello OTP boot reaches. Each row records the facts that admitting the entry depends on, with a `file:line` for every cell. All paths are relative to `crates/beamrt/src` at beamc `main` `e8cf4e88`. The facts hold for the native targets (Linux, macOS and OpenBSD on x86-64 and AArch64); rows where a Wasm target differs say so in `notes` (for example `erlang:!/2` to a port on the Wasm reactor).
 
-- **This delivery:** the 30 entries with the most calls in the hello88 boot, plus 8 more rows already checked (38 rows in all).
+- **This delivery (full):** every runtime entry the hello88 boot reaches: 126 BIFs and 18 `PrimOp`s, plus the 7 dispatch thunks (151 rows). Delivered in two steps: the first 38 rows at 15:35, the rest at the full delivery.
 - **Row order:** call count, highest first.
 - **Inputs:** SF's `hello88-builtins.tsv`, from one full OTP boot under gdb on `e8cf4e88`. It gives the call counts, the entry each was reached through (`bifDirect` → `beamrt_call_bif_direct`, `applyMfaPacked(builtin)` → `beamrt_apply_mfa_packed_thunk`, `PrimOp` → `beamrt_prim_thunk`) and the P1 class.
 - **Generator:** `gen.py` builds the file from hand-checked per-row data.
@@ -13,7 +13,7 @@ TSV, UTF-8, header first. A cell with several values uses `,`; an empty cell is 
 
 | column | values | meaning |
 |---|---|---|
-| `key` | `bif:<m>:<f>/<a>`, `prim:<PrimOp>` | the entry. `thunk:` rows come in the full delivery. |
+| `key` | `bif:<m>:<f>/<a>`, `prim:<PrimOp>`, `thunk:<NativeThunk>` | the entry. A `thunk:` row restates `entryOf` (#1613) with the runtime evidence; `per BIF` / `per PrimOp` in a cell means the rows of the entries it dispatches to decide that cell. |
 | `entry` | `beamrt_call_bif_direct`, `beamrt_apply_mfa_packed_thunk` | the helpers the boot enters it through: static direct call, dynamic apply, or both |
 | `calls` | integer | calls during the hello boot |
 | `collects` | `0`/`1` | the **body** may run a collection on the caller's heap. The thunk's own collect point (`CallBifDirect` / `ApplyMfaPacked`) is already in `entryOf`; it is not repeated here. |
@@ -54,7 +54,7 @@ TSV, UTF-8, header first. A cell with several values uses `,`; an empty cell is 
   - `wait`: `process_request::wait_for`, `b_suspend_process1`, `hibernate_wait`, `port::…::wait`;
   - `collect`: `gc::collect`;
   - plus exit, signal, link/monitor, spawn, the process table, atom interning and ETS;
-  - `mailbox` (own mailbox): `fetch_signals`, `recv_remove`, `Process::enqueue_msg` and `try_deliver_self_direct`. The last two were added after Fable's check found `monitor/2`'s DOWN to self (`scheduler.rs:4281-4284`). The direct graph also reaches `try_deliver_self_direct` from many rows through port close, but that path is `write_reply` → `write_reply_to(None, …)` (`net/prim_inet.rs:470-472`, `484`), which never delivers to the caller. Only the inet send paths that pass the caller (`net/prim_inet.rs:267`, `486`, `2697`, `2721`) reach the caller's mailbox.
+  - `mailbox` (own mailbox): `fetch_signals`, `recv_remove`, `Process::enqueue_msg` and `try_deliver_self_direct`. The last two were added after Fable's check found `monitor/2`'s DOWN to self (`scheduler.rs:4281-4284`). The direct graph also reaches `try_deliver_self_direct` from many rows through port close, but that path is `write_reply` → `write_reply_to(None, …)` (`net/prim_inet.rs:470-472`, `484`), which never delivers to the caller. Only the inet send paths that pass the caller (`net/prim_inet.rs:267`, `486`, `2697`, `2721`) reach the caller's mailbox. That reading of the `write_reply` path (the `None` argument) is a hand judgment the call graph cannot make.
 
   The hand values agree with it. In particular:
   - Only `reverse/2`, `member/2`, `keyfind/3`, `++/2` and `maps:merge/2` reach `set_trap`, and only `process_info/2` reaches `wait_for`.
@@ -62,4 +62,6 @@ TSV, UTF-8, header first. A cell with several values uses `,`; an empty cell is 
   - Only `process_info/2` reaches `handle_exit`.
 - **Limit: indirect calls.** With indirect calls resolved conservatively, almost every row "reaches" every sink. The cause is the `take_trap` → `Box<dyn Any>` drop glue (bif-effects r3 notes). The `indirect-only` hits are therefore not evidence either way; the hand reading decides those cells.
 - **Drop glue that is real.** Rows that look up a process may drop the last `Arc` of an exited process's cell. Its `Drop` answers the signals still queued to it with `noproc` (`process.rs:876-884` → `scheduler::answer_dead_signals`). That is a world change, and it is why `system_info/1` carries `world`. The other rows that reach this drop are `world` already.
+- **The `wait` sink set misses the Wasm reactor's port waits** (`port.rs` `host_queue`, compiled only for `wasm32` without WASI: `port.rs:1028-1030`); the native IR has none. The rows of `port_close/1` and `port_command/3` say so.
+- **`erlang:whereis/1`** is filled as on `e8cf4e88` (`raises=0`). After #1621 a non-atom name raises `badarg`: `raises` becomes 1 and `ctx_writes` the three exception fields.
 - **Rows to split.** The values of `system_info/1`, `process_flag/2` and `process_info/2` depend on their first argument. Each row here is the union over all values of that argument. A per-key split, like the `process_flag/2` split of bif-effects r3, would tighten them.
