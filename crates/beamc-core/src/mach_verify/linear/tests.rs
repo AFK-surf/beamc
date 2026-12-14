@@ -650,6 +650,33 @@ fn f0_builtin_matches_the_list() {
     assert_eq!(F0_BUILTINS.len(), 3);
 }
 
+/// `ADMITTED_PRIMS` is exactly the Lean `primAdmitted` list, code by code, and
+/// `table::prim_admitted` accepts exactly its codes.
+#[test]
+fn admitted_prims_match_the_lean_spec() {
+    use super::table::{prim_admitted, ADMITTED_PRIMS};
+    let text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../proofs/BeamcProofs/Spec/F0Builtins.lean"
+    ));
+    let start = text.find("def primAdmitted : List Nat :=").expect("primAdmitted definition");
+    let body = &text[start + "def primAdmitted : List Nat :=".len()..];
+    let open = body.find('[').expect("list start");
+    let close = body.find(']').expect("list end");
+    let lean: Vec<u32> = body[open + 1..close]
+        .lines()
+        .map(|l| l.split("--").next().unwrap_or(""))
+        .flat_map(|l| l.split(','))
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.parse().expect("an opcode"))
+        .collect();
+    assert_eq!(lean, ADMITTED_PRIMS, "ADMITTED_PRIMS differs from primAdmitted");
+    for code in 0..1024u32 {
+        assert_eq!(prim_admitted(code), ADMITTED_PRIMS.contains(&code), "code {code}");
+    }
+}
+
 #[test]
 fn f0_builtins_match_the_lean_spec() {
     let text = include_str!(concat!(

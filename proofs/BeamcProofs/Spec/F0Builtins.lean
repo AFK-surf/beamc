@@ -34,4 +34,15 @@ instance (m f : String) (n : Nat) : Decidable (F0Builtin m f n) :=
 `main() -> erlang:display(hello).`). -/
 theorem f0Builtin_display : F0Builtin "erlang" "display" 1 := by decide
 
+/-- The primitives `CallRt Prim` may run (R-RT-PRIM, the A0 mechanism of the F0 builtins): their
+serialized opcodes (`beamc_core::encode::serialize_prim`'s return value). The linear checker and
+the runtime's certified-mode gate read the same list (`mach_verify::linear::table::ADMITTED_PRIMS`,
+compared code by code by `admitted_prims_match_the_lean_spec`). Admitted in audited batches (SF's
+per-opcode differential classes, the R-RT-PRIM evidence); a primitive outside the list has no
+`MachEv` behaviour. One line per opcode, ascending, `code, -- PrimOp::Variant (owner)`; the
+convention is at `ADMITTED_PRIMS`. -/
+def primAdmitted : List Nat := [
+  -- 2, -- PrimOp::IsFunctionArity (example row, not admitted)
+]
+
 end BeamcProofs.Spec

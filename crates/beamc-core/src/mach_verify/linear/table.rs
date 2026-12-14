@@ -56,6 +56,35 @@ pub fn f0_builtin(module: &str, function: &str, arity: usize) -> bool {
     }
 }
 
+/// The primitives `CallRt Prim` may run (R-RT-PRIM): their serialized opcodes, the `u32` that
+/// `encode::serialize_prim` returns for the `PrimOp` variant (payload not included: admitting an
+/// opcode admits every payload of it). Mirrors `proofs/BeamcProofs/Spec/F0Builtins.lean`
+/// (`primAdmitted`) line by line; `admitted_prims_match_the_lean_spec` compares them.
+///
+/// Adding a primitive (both files, same PR, same order):
+/// - one line per opcode, ascending code, `code, // PrimOp::Variant (owner)` here and
+///   `code, -- PrimOp::Variant (owner)` in `primAdmitted`;
+/// - only once SF's per-opcode differential class for it is closed (the R-RT-PRIM evidence);
+/// - a collecting primitive (`may_create_offheap_binary`) waits for the collecting rows of the
+///   runtime row family;
+/// - changing this list changes the `mach-verify` extraction inputs: re-extract that slice.
+pub const ADMITTED_PRIMS: &[u32] = &[
+    // 2, // PrimOp::IsFunctionArity (example row, not admitted)
+];
+
+/// Primitive opcode `code` is admitted (`ADMITTED_PRIMS`, scanned).
+pub fn prim_admitted(code: u32) -> bool {
+    let mut i = 0;
+    let mut found = false;
+    while i < ADMITTED_PRIMS.len() {
+        if ADMITTED_PRIMS[i] == code {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a
 /// form branches to).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
