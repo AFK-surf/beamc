@@ -46,7 +46,7 @@ theorem machSim_narrow_live_lcl {arch : Arch} {abi : Abi} {prog : Prog} {cert : 
         MachEv.Guard arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
           WKAt arch abi prog m ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m ∧
-          OffInMem prog m ∧ BinsInMem m ∧ LandingVal arch abi prog m) ∧
+          (OffInMem prog m ∧ OffSeparated abi prog m) ∧ (BinsInMem m ∧ BinsSeparated abi m) ∧ LandingVal arch abi prog m) ∧
       ∀ {m s owed}, hop.related m s owed →
         (¬ ∃ trace m', MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
           runtime m trace m') →
