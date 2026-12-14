@@ -476,6 +476,13 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       rename_i u
       simp only [branch_ok, bind_ok] at hy
       have hfrag := fragment_ok _ _ u hrf
+      -- `certified_no_on_load` (the certified build refuses a module with an on_load hook)
+      try simp only [lift, bind_ok] at hy
+      rw [bind_eq_ok] at hy
+      obtain ⟨rol, _, hy⟩ := hy
+      cases rol
+      case Err e => simp [branch_err, bind_ok, residual_err] at hy
+      simp only [branch_ok, bind_ok] at hy
       rw [bind_eq_ok] at hy
       obtain ⟨r, hr, hy⟩ := hy
       cases r
@@ -788,6 +795,13 @@ theorem step {I E : Type} (inp : BeamcCore.Orch.RawModules I)
       rw [bind_eq_ok] at hx
       obtain ⟨rf, -, hx⟩ := hx
       cases rf
+      case Err e => simp [branch_err, bind_ok, residual_err] at hx
+      simp only [branch_ok, bind_ok] at hx
+      -- `certified_no_on_load`
+      try simp only [lift, bind_ok] at hx
+      rw [bind_eq_ok] at hx
+      obtain ⟨rol, -, hx⟩ := hx
+      cases rol
       case Err e => simp [branch_err, bind_ok, residual_err] at hx
       simp only [branch_ok, bind_ok] at hx
       rw [bind_eq_ok] at hx
