@@ -961,7 +961,8 @@ theorem check_narrow_ok' {prog : beam.BeamProgram} {core : ssa.SsaProgram}
       prog.modules.val.length ≤ 2 ^ 32 - 1 ∧
       ∀ m ∈ prog.modules.val, BeamcProofs.Sim.BeamToSsa.LiftFuncRows.ModuleShape m) ∧
       (∀ m ∈ prog.modules.val, m.atoms.val.Nodup) ∧
-      ∃ t, ssa.program.first_untabled_module prog = ok t ∧ prog.modules.val.length ≤ t.val := by
+      ∃ t, ssa.program.first_untabled_module prog = ok t ∧ prog.modules.val.length ≤ t.val ∧
+        ∃ w, ssa.program.first_wide_register_module prog = ok w ∧ prog.modules.val.length ≤ w.val := by
   unfold ssa.program.check_narrow at h
   simp only [↓reduceIte] at h
   obtain ⟨bound, hbound, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -1016,9 +1017,18 @@ theorem check_narrow_ok' {prog : beam.BeamProgram} {core : ssa.SsaProgram}
       have tge' : prog.modules.val.length ≤ t.val := by
         have : ¬ t.val < (alloc.vec.Vec.len prog.modules).val := tge
         rw [vlen] at this; omega
+      obtain ⟨w, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      split at h
+      · obtain ⟨_, _, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases Result.ok_injective h
+      rename_i wge
+      have wge' : prog.modules.val.length ≤ w.val := by
+        have : ¬ w.val < (alloc.vec.Vec.len prog.modules).val := wge
+        rw [vlen] at this; omega
       exact ⟨⟨first_wide_module_ok hm mge', first_refused_function_ok hf fge', few,
         BeamcProofs.Sim.BeamToSsa.LiftFuncRows.first_unranged_module_ok hr rge'⟩,
-        BeamcProofs.Sim.BeamToSsa.LiftFuncRows.first_repeated_atoms_module_ok ha age', t, ht, tge'⟩
+        BeamcProofs.Sim.BeamToSsa.LiftFuncRows.first_repeated_atoms_module_ok ha age', t, ht, tge',
+        w, hw, wge'⟩
 
 /-- **`check_narrow` in the certified build**: every module narrow, the lifted program kept, at
 most `u32::MAX` modules, and no module's atom table repeats a name. -/

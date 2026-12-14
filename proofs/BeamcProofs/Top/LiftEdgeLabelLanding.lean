@@ -258,38 +258,32 @@ theorem FramePlacement.numbered_row {core : ssa.SsaProgram} [ProgOf core] {s t :
   have below := range id (List.mem_of_getElem? startAt) named
   exact ⟨_, List.getElem?_eq_getElem (by omega)⟩
 
-/-- **An edge's arity.** A placed row's terminator edge passes as many arguments as its target row
-has parameters: the compacted row's terminator (the remapped one) translated, and translation checks
-each edge's arity against the compacted target, which keeps the emitted parameters. -/
-theorem FramePlacement.term_edge_arity {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+/-- **An edge's arity, at any reachable row.** A reachable emitted row's terminator edge to a
+reached row passes as many arguments as its target row has parameters: the compacted row's
+terminator (the remapped one) translated, and translation checks each edge's arity against the
+compacted target, which keeps the emitted parameters. -/
+theorem FramePlacement.row_edge_arity {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
     (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
     (projected : LiftSsaExt.program core external = some program)
     (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
+    {origin : Nat} {source : ssa.SsaBlock}
+    (originAt : site.lifted.emitted.blocks.val[origin]? = some source)
+    (originReached : LiftReachability.Reachable site.lifted.emitted.blocks origin)
     {k : Nat} {id : U32} {args : alloc.vec.Vec ssa.ValId}
-    (edgeAt : (termEdges site.original.term)[k]? = some (id, args))
+    (edgeAt : (termEdges source.term)[k]? = some (id, args))
+    (reached : LiftReachability.Reachable site.lifted.emitted.blocks id.val)
     {destination : ssa.SsaBlock} (destRow : site.lifted.emitted.blocks.val[id.val]? = some destination) :
     destination.params.val.length = args.val.length := by
   have fits := site.lifted.rows
   obtain ⟨visited, ids, _, width, _, _, reachable, _, retained⟩ :=
     LiftLayout.compacted_retained_block fits site.lifted.compaction
   obtain ⟨dense, moved, final, header, _, rank, remapped, row, _, _, finalTerm, _⟩ :=
-    retained _ _ site.originalAt site.reachable
-  have inside := (List.getElem?_eq_some_iff.mp site.originalAt).1
-  have denseEq : dense.val = site.dense.val := by
-    rw [rank, site.rank]
-    apply reachable_rank_congr (by rw [width]; omega) (by rw [site.visitedWidth]; omega)
-    intro i
-    exact (reachable i).trans (site.visitedRows i).symm
-  have finalEq : final = site.row := by
-    rw [denseEq, site.rowAt] at row
-    exact (Option.some.inj row).symm
-  subst finalEq
+    retained _ _ originAt originReached
   obtain ⟨entry, tail, _, translated, _, _⟩ :=
-    LiftSsaExt.linked_rows_at projected site.lifted.installed located site.dense.val site.row site.rowAt
+    LiftSsaExt.linked_rows_at projected site.lifted.installed located dense.val final row
   rw [finalTerm] at translated
   obtain ⟨new, newAt, movedEdge⟩ := (remap_term_edges remapped.2.2.2).2 k (id, args) edgeAt
   obtain ⟨target, targetAt, arity⟩ := termBlock_edges translated _ (List.mem_of_getElem? movedEdge)
-  have reached := site.term_edge_reached edgeAt
   obtain ⟨dest, _, finalDest, _, destId, _, _, finalDestRow, _, params, _, _⟩ :=
     retained id.val destination destRow reached
   rw [BeamcProofs.Ssa.deref_val, destId] at newAt
@@ -299,6 +293,19 @@ theorem FramePlacement.term_edge_arity {core : ssa.SsaProgram} [ProgOf core] {s 
   obtain rfl := Option.some.inj targetAt
   rw [← params]
   exact arity
+
+/-- **An edge's arity.** A placed row's terminator edge passes as many arguments as its target row
+has parameters (`row_edge_arity` at the placed row). -/
+theorem FramePlacement.term_edge_arity {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base)
+    {k : Nat} {id : U32} {args : alloc.vec.Vec ssa.ValId}
+    (edgeAt : (termEdges site.original.term)[k]? = some (id, args))
+    {destination : ssa.SsaBlock} (destRow : site.lifted.emitted.blocks.val[id.val]? = some destination) :
+    destination.params.val.length = args.val.length :=
+  site.row_edge_arity projected located site.originalAt site.reachable edgeAt (site.term_edge_reached edgeAt)
+    destRow
 
 /-- **The compacted landing of an edge target.** -/
 theorem FramePlacement.target_landing {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
@@ -426,10 +433,10 @@ theorem label_pc {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram
     rw [tEq]
     exact pcAt
 
-/-- **The entry stack at an effect edge's label.** At a placed site strictly inside its block (an
-opcode that sets no handler and is not a BIF) whose effect lists `destLabel`, the handler analysis
-recorded the site's stack at the label's block. -/
-theorem effect_edge_stack {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
+/-- **The entry stack at an analysed effect edge's label.** At a placed site strictly inside its
+block (an opcode that sets no handler; BIF opcodes included) whose analysed effect (`eff`, after
+pruning) lists `destLabel`, the handler analysis recorded the site's stack at the label's block. -/
+theorem effect_edge_stack_final {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
     (site : LiftMixed.FramePlacement core s t) (width : site.state.bstart.val.length ≤ U32.max)
     {st0 : LiftHandlerAnalysis.Stack} (entered : LiftHandlerAnalysis.Recorded site.state site.block.val st0)
     {stop : Usize} (sourceStop : site.state.bend.val[site.block.val]? = some stop)
@@ -437,35 +444,34 @@ theorem effect_edge_stack {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t :
     {siteIns : beamc_core.beam.BeamInstr}
     (siteRead : site.lifted.input.m.code.val[site.bytecode.val]? = some siteIns)
     (siteOther : LiftEffectFields.handlerOpcode siteIns.opcode = false)
-    (siteBif : LiftBifFields.bifOpcode siteIns.opcode = false)
     {destLabel : U32} {dest : Usize}
-    (listed : ∀ (st : BeamcCore.Lift.ssa.lift.FnLift) (e0 : BeamcCore.Lift.ssa.lift.Eff),
-      BeamcCore.Lift.ssa.lift.FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
-        destLabel ∈ e0.edges.val)
+    (listedFinal : ∀ e' : BeamcCore.Lift.ssa.lift.Eff,
+      BeamcCore.Lift.ssa.lift.FnLift.eff site.state site.bytecode = ok e' → destLabel ∈ e'.edges.val)
     (named : LiftHandlerAnalysis.LabelBlock site.state destLabel dest) :
     site.lifted.start.entry_state.val[dest.val]? = some (some site.state.hstack) := by
   obtain ⟨fin, layout, sourceLabel, analysed, same, rows, recorded, finStart, finStop, labelPlain, continues⟩ :=
     LiftEdgeProduction.site_analysis site width entered sourceStop inside.le
   have entries : site.state.entry_state = fin.entry_state := congrArg (fun x => x.2.2.2.2.2.1) same
   have starts : site.state.bstart = fin.bstart := congrArg (fun x => x.2.2.1) same
+  have effSame : BeamcCore.Lift.ssa.lift.FnLift.eff fin site.bytecode =
+      BeamcCore.Lift.ssa.lift.FnLift.eff site.state site.bytecode := by
+    have start : site.state.fi.start = fin.fi.start := congrArg (fun x => x.1) same
+    have effs : site.state.effs = fin.effs := congrArg (fun x => x.2.1) same
+    unfold BeamcCore.Lift.ssa.lift.FnLift.eff
+    rw [start, effs]
   have siteEdge : ∀ e', BeamcCore.Lift.ssa.lift.FnLift.eff fin site.bytecode = ok e' →
       LiftEffectFields.fieldsOf e' = LiftEffectFields.defaultFields ∧ ∃ k : Nat, e'.edges.val[k]? = some destLabel := by
     intro e' read'
-    obtain ⟨e0, run0, _, push0, pop0, trim0, kept, bifType, good⟩ := rows site.bytecode e' read'
+    obtain ⟨e0, run0, _, push0, pop0, trim0, _, _, _⟩ := rows site.bytecode e' read'
     have siteIndexed := LiftRegisters.indexed_of_getElem? _ _ _ siteRead
     have defaults := LiftEffectFields.Worker.effect_of layout site.lifted.input site.bytecode
       siteIndexed siteOther _ run0
-    have bifFields := LiftBifFields.Worker.effect_of layout site.lifted.input site.bytecode siteIndexed siteBif _ run0
-    simp only [LiftBifFields.resultFields, LiftBifFields.fieldsOf, LiftBifFields.defaultFields,
-      Prod.mk.injEq] at bifFields
     simp only [LiftEffectFields.resultFields, LiftEffectFields.fieldsOf, LiftEffectFields.defaultFields] at defaults
     refine ⟨?_, ?_⟩
     · unfold LiftEffectFields.fieldsOf LiftEffectFields.defaultFields
       rw [push0, pop0, trim0]
       exact defaults
-    · have edges := kept (good (bifType.trans bifFields.1))
-      obtain ⟨k, hk⟩ := List.mem_iff_getElem?.mp (listed layout e0 run0)
-      exact ⟨k, by rw [edges]; exact hk⟩
+    · exact List.mem_iff_getElem?.mp (listedFinal e' (effSame.symm.trans read'))
   have open' : site.state.cur ≠ none := by rw [site.active]; exact Option.some_ne_none _
   obtain ⟨_, _, _, _, _, sitePath, _, _, _, siteStarted, siteWalked, _, _⟩ := _root_.id site.emission
   have siteEntries : site.state.entry_state = site.lifted.start.entry_state :=
@@ -480,6 +486,59 @@ theorem effect_edge_stack {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t :
     ((LiftEdgeProduction.handlers_tables same).symm.trans (site.lifted.emitsIn_handler_effects site.emission))
     (siteEntries.symm.trans entries) (siteStarts.symm.trans starts) recorded finStart finStop labelPlain continues
     inside siteEdge (LiftEdgeProduction.label_tables same named)
+
+/-- A non-BIF site whose effect lists `destLabel` keeps it in its analysed effect: pruning only drops
+the fail edge of a BIF proved total. -/
+theorem listed_final_of_listed {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
+    (site : LiftMixed.FramePlacement core s t) (width : site.state.bstart.val.length ≤ U32.max)
+    {st0 : LiftHandlerAnalysis.Stack} (entered : LiftHandlerAnalysis.Recorded site.state site.block.val st0)
+    {stop : Usize} (sourceStop : site.state.bend.val[site.block.val]? = some stop)
+    (inside : site.bytecode.val < stop.val)
+    {siteIns : beamc_core.beam.BeamInstr}
+    (siteRead : site.lifted.input.m.code.val[site.bytecode.val]? = some siteIns)
+    (siteBif : LiftBifFields.bifOpcode siteIns.opcode = false)
+    {destLabel : U32}
+    (listed : ∀ (st : BeamcCore.Lift.ssa.lift.FnLift) (e0 : BeamcCore.Lift.ssa.lift.Eff),
+      BeamcCore.Lift.ssa.lift.FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
+        destLabel ∈ e0.edges.val) :
+    ∀ e' : BeamcCore.Lift.ssa.lift.Eff,
+      BeamcCore.Lift.ssa.lift.FnLift.eff site.state site.bytecode = ok e' → destLabel ∈ e'.edges.val := by
+  obtain ⟨fin, layout, _, _, same, rows, _⟩ := LiftEdgeProduction.site_analysis site width entered sourceStop inside.le
+  have effSame : BeamcCore.Lift.ssa.lift.FnLift.eff fin site.bytecode =
+      BeamcCore.Lift.ssa.lift.FnLift.eff site.state site.bytecode := by
+    have start : site.state.fi.start = fin.fi.start := congrArg (fun x => x.1) same
+    have effs : site.state.effs = fin.effs := congrArg (fun x => x.2.1) same
+    unfold BeamcCore.Lift.ssa.lift.FnLift.eff
+    rw [start, effs]
+  intro e' read'
+  obtain ⟨e0, run0, _, _, _, _, kept, bifType, good⟩ := rows site.bytecode e' (effSame.trans read')
+  have siteIndexed := LiftRegisters.indexed_of_getElem? _ _ _ siteRead
+  have bifFields := LiftBifFields.Worker.effect_of layout site.lifted.input site.bytecode siteIndexed siteBif _ run0
+  simp only [LiftBifFields.resultFields, LiftBifFields.fieldsOf, LiftBifFields.defaultFields,
+    Prod.mk.injEq] at bifFields
+  rw [kept (good (bifType.trans bifFields.1))]
+  exact listed layout e0 run0
+
+/-- **The entry stack at an effect edge's label.** At a placed site strictly inside its block (an
+opcode that sets no handler and is not a BIF) whose effect lists `destLabel`, the handler analysis
+recorded the site's stack at the label's block (`effect_edge_stack_final`). -/
+theorem effect_edge_stack {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : Frame}
+    (site : LiftMixed.FramePlacement core s t) (width : site.state.bstart.val.length ≤ U32.max)
+    {st0 : LiftHandlerAnalysis.Stack} (entered : LiftHandlerAnalysis.Recorded site.state site.block.val st0)
+    {stop : Usize} (sourceStop : site.state.bend.val[site.block.val]? = some stop)
+    (inside : site.bytecode.val < stop.val)
+    {siteIns : beamc_core.beam.BeamInstr}
+    (siteRead : site.lifted.input.m.code.val[site.bytecode.val]? = some siteIns)
+    (siteOther : LiftEffectFields.handlerOpcode siteIns.opcode = false)
+    (siteBif : LiftBifFields.bifOpcode siteIns.opcode = false)
+    {destLabel : U32} {dest : Usize}
+    (listed : ∀ (st : BeamcCore.Lift.ssa.lift.FnLift) (e0 : BeamcCore.Lift.ssa.lift.Eff),
+      BeamcCore.Lift.ssa.lift.FnLift.effect_of st site.lifted.input site.bytecode = ok (.Ok e0) →
+        destLabel ∈ e0.edges.val)
+    (named : LiftHandlerAnalysis.LabelBlock site.state destLabel dest) :
+    site.lifted.start.entry_state.val[dest.val]? = some (some site.state.hstack) :=
+  effect_edge_stack_final site width entered sourceStop inside siteRead siteOther
+    (listed_final_of_listed site width entered sourceStop inside siteRead siteBif listed) named
 
 /-- **The entry stack at the fall-through block.** A placement on its block end: the handler analysis
 recorded the site's stack at the next block. -/
@@ -500,11 +559,11 @@ theorem fallthrough_stack {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t :
     (congrArg (fun x => x.2.2.1) startSame) recorded finStart finStop labelPlain continues atEnd
     (by rw [← starts]; exact room)
 
-/-- **The shared landing core** (no `effect_of`): an edge of the placed row's terminator to a numbered
+/-- **The shared landing core, from any reached edge** (no `effect_of`): an edge, from any row, to a numbered
 block whose start is a `label` instruction at source PC `pc`, with the site's stack recorded at the
 block. The effect-edge (`edge_label_landing`) and fall-through (`fallthroughSiteF0`) wrappers supply
 the label and the stack. -/
-theorem edge_label_core (argsRead : EdgeArgsRead)
+theorem edge_label_reached_core (argsRead : EdgeArgsRead)
     {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded)
@@ -513,7 +572,9 @@ theorem edge_label_core (argsRead : EdgeArgsRead)
     (numbered : site.state.ssa_of.val[dest.val]? = some id) (present : id ≠ BeamcCore.Lift.ssa.program.NONE)
     (edge : BeamcCore.Lift.ssa.lift.FnLift.edge_args site.state site.lifted.input dest none index =
       ok (.Ok arguments))
-    {k : Nat} (edgeAt : (LiftMixed.termEdges site.original.term)[k]? = some (id, arguments))
+    (reached : LiftReachability.Reachable site.lifted.emitted.blocks id.val)
+    (arity : ∀ destination : ssa.SsaBlock, site.lifted.emitted.blocks.val[id.val]? = some destination →
+      destination.params.val.length = arguments.val.length)
     (stackAt : site.lifted.start.entry_state.val[dest.val]? = some (some site.state.hstack))
     {p : Usize} {ins : beamc_core.beam.BeamInstr} {pc : Nat}
     (labelStart : site.state.bstart.val[dest.val]? = some p)
@@ -542,11 +603,10 @@ theorem edge_label_core (argsRead : EdgeArgsRead)
             (final.instrs.val.length - destination.instrs.val.length)⟩
           regs := writes.foldl (fun rs (slot, value) => rs.write slot value) regs } := by
   obtain ⟨destination, destRow⟩ := site.numbered_row numbered present
-  have reached := site.term_edge_reached edgeAt
   have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
   have located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base :=
     LiftSsaExt.module_function_at_of_callee unique site.linked
-  have arity := site.term_edge_arity setting.links located edgeAt destRow
+  have arity := arity destination destRow
   have room : dest.val < site.state.bstart.val.length := (List.getElem?_eq_some_iff.mp labelStart).1
   obtain ⟨destState, label, bytecode, before, destEmission, indexEq, labelAt, startsEq, numberedD, fresh, empty,
     destSized, beforeParams⟩ := site.next_block_start room numbered present destRow
@@ -596,6 +656,54 @@ theorem edge_label_core (argsRead : EdgeArgsRead)
   exact ⟨destination, final, dense, writes, destRow, reached, rankEq, finalRow, finalParams, arity,
     readOk, fun frame at_ => LiftMixed.header_landing setting.links site.lifted.installed located finalRow
       finalInstrs movedLen frame at_, pending⟩
+
+/-- **The shared landing core** (no `effect_of`, `edge_label_reached_core` at the placed row): an edge of the placed row's terminator to a numbered
+block whose start is a `label` instruction at source PC `pc`, with the site's stack recorded at the
+block. The effect-edge (`edge_label_landing`) and fall-through (`fallthroughSiteF0`) wrappers supply
+the label and the stack. -/
+theorem edge_label_core (argsRead : EdgeArgsRead)
+    {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded)
+    {s t : Frame} (site : LiftMixed.FramePlacement core s t)
+    {dest index : Usize} {id : U32} {arguments : alloc.vec.Vec ssa.ValId}
+    (numbered : site.state.ssa_of.val[dest.val]? = some id) (present : id ≠ BeamcCore.Lift.ssa.program.NONE)
+    (edge : BeamcCore.Lift.ssa.lift.FnLift.edge_args site.state site.lifted.input dest none index =
+      ok (.Ok arguments))
+    {k : Nat} (edgeAt : (LiftMixed.termEdges site.original.term)[k]? = some (id, arguments))
+    (stackAt : site.lifted.start.entry_state.val[dest.val]? = some (some site.state.hstack))
+    {p : Usize} {ins : beamc_core.beam.BeamInstr} {pc : Nat}
+    (labelStart : site.state.bstart.val[dest.val]? = some p)
+    (labelCode : site.lifted.input.m.code.val[p.val]? = some ins) (labelOp : ins.opcode = 1#u16)
+    (pcAt : site.context.offsets[p.val]? = some pc) (nextAt : site.context.offsets[p.val + 1]? = some (pc + 1))
+    (regs : RegFile)
+    (kept : ∀ a : ssa.ValId, a.val < site.state.val_types.val.length →
+      regs (CoreToFullSsa.slot site.entry.params.val a) = t.regs (CoreToFullSsa.slot site.entry.params.val a)) :
+    ∃ (destination final : ssa.SsaBlock) (dense : U32) (writes : List (Nat × FullVal)),
+      site.lifted.emitted.blocks.val[id.val]? = some destination ∧
+      LiftReachability.Reachable site.lifted.emitted.blocks id.val ∧
+      dense.val = LiftNumbering.reachableRank site.visited.val id.val ∧
+      site.fn.blocks.val[dense.val]? = some final ∧ final.params = destination.params ∧
+      destination.params.val.length = arguments.val.length ∧
+      ((destination.params.val.zip arguments.val).map fun (d, a) =>
+        (CoreToFullSsa.slot site.entry.params.val d, CoreToFullSsa.operand site.entry.params.val a)).mapM
+        (fun (slot, value) => (value.read regs).map (slot, ·)) = some writes ∧
+      (∀ frame : Frame, frame.point = ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val⟩ →
+        LiftMixed.LandingPrefixAt lifted frame
+          { frame with point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+            (final.instrs.val.length - destination.instrs.val.length)⟩ }
+          (final.instrs.val.length - destination.instrs.val.length)) ∧
+      LiftMixed.PendingBlockLabel core { s with point := ⟨s.point.modAtom, pc⟩ }
+        { t with
+          point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base dense.val +
+            (final.instrs.val.length - destination.instrs.val.length)⟩
+          regs := writes.foldl (fun rs (slot, value) => rs.write slot value) regs } := by
+  have unique : (core.functions.val.map (fun g => g.id.val)).Nodup := uniqueIds core real
+  have located : CoreToFullSsa.ModuleFunctionAt core site.fn site.base :=
+    LiftSsaExt.module_function_at_of_callee unique site.linked
+  exact edge_label_reached_core argsRead setting site numbered present edge (site.term_edge_reached edgeAt)
+    (fun _ destRow => site.term_edge_arity setting.links located edgeAt destRow) stackAt labelStart labelCode
+    labelOp pcAt nextAt regs kept
 
 /-- **`EDGE-LABEL-LANDING`** (effect edges). A production edge from a placed live site (strictly inside
 its block, an opcode that sets no handler and is not a BIF, whose effect lists the destination label)

@@ -115,17 +115,20 @@ theorem cursor_origin {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMix
     rw [sameRows] at inside
     omega
 
-/-- A row closed by an instruction of a live emission position is the final
-emitted row, whenever the dispatch moves the cursor off it (`moved`): to `none`
+/-- A row that an instruction of a live emission position leaves is the final emitted row, when it
+is the block's own row or a row created after the block started (`origin`: the cursor row, or a
+fresh row such as a trampoline) and the dispatch leaves the cursor off it. The cursor-row case, the dispatch moves the cursor off it (`moved`): to `none`
 (the block ends with `Jump`, `Return`, `Switch`, …) or to a fresh row (a
 mid-block `branch_on` / `finish_branch`, which opens the continuation block).
 `inside` is read in the state after the dispatch. The rest of the block's
 emission and the block finish never write the row again and never return the
 cursor to it (`Grows.frozen`); the function schedule after the block writes
 only fresh rows and the rows of later blocks, whose numbers differ from it. -/
-theorem closed_row_final {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+theorem row_final {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
     {block index skip stop : Usize} {state closed : FnLift} {current : U32}
-    (emission : lifted.emitsIn block index state) (active : state.cur = some current)
+    (emission : lifted.emitsIn block index state)
+    (origin : lifted.start.ssa_of.val[block.val]? = some current ∨ lifted.start.blocks.val.length ≤ current.val)
+    {cursor : U32} (active : state.cur = some cursor)
     (stopAt : state.bend.val[block.val]? = some stop) (within : index < stop)
     (dispatch : FnLift.lift_instr state lifted.input index block = ok (.Ok skip, closed))
     (moved : closed.cur ≠ some current) (inside : current.val < closed.blocks.val.length)
@@ -153,7 +156,6 @@ theorem closed_row_final {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Lift
   have scheduled := (LiftEmissionGrowth.function_steps_grow lifted.schedule).2.2.length_le
   dsimp only at scheduled
   obtain ⟨range, distinct⟩ := lifted.startNumbers (by omega)
-  have origin := cursor_origin lifted emission active fits
   -- the function schedule after the block keeps it too
   refine ((function_steps_freeze suffix (c := current) away outInside ?_ fits).2).trans kept
   intro b id later found present same
@@ -170,5 +172,18 @@ theorem closed_row_final {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Lift
     omega
   · have := range id (List.mem_of_getElem? found) present
     omega
+
+/-- A row closed by an instruction of a live emission position is the final
+emitted row, whenever the dispatch moves the cursor off it (`moved`): `row_final` at the cursor
+row. -/
+theorem closed_row_final {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {f : ssa.SsaFunction} (lifted : LiftMixed.LinkedLift core f)
+    {block index skip stop : Usize} {state closed : FnLift} {current : U32}
+    (emission : lifted.emitsIn block index state) (active : state.cur = some current)
+    (stopAt : state.bend.val[block.val]? = some stop) (within : index < stop)
+    (dispatch : FnLift.lift_instr state lifted.input index block = ok (.Ok skip, closed))
+    (moved : closed.cur ≠ some current) (inside : current.val < closed.blocks.val.length)
+    (fits : lifted.emitted.blocks.val.length < 2 ^ 32) :
+    lifted.emitted.blocks.val[current.val]? = closed.blocks.val[current.val]? :=
+  row_final lifted emission (cursor_origin lifted emission active fits) active stopAt within dispatch moved inside fits
 
 end BeamcProofs.Sim.BeamToSsa.LiftClosedRows
