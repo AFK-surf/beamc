@@ -14,7 +14,8 @@ use std::path::PathBuf;
 /// `.beam` files take part; `--keep-boot` / `--boot-arg` are OTP boot data (V5 12-14 13:18; the
 /// applications' `.app` specs come from the boot script, never from directories: no `--app-dir`,
 /// no `--keep-app`, no `.app` beside the inputs). There is no `--runtime`: the archive is baked
-/// against the baked SHA-256.
+/// against the baked SHA-256. `--cut-switch` (CUT-SWITCH) is not accepted: the switch stays off in
+/// a certified build until Route B is the certified build's acceptance check.
 pub const ACCEPTED_OPTIONS: &[&str] = &[
     "--certified",
     "--target",
@@ -200,6 +201,7 @@ mod tests {
             "--no-prune-functions",
             "--app-dir",
             "--keep-app",
+            "--cut-switch",
         ] {
             let mut list = ok.clone();
             list.push((refused.to_string(), Some("x".into())));

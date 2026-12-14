@@ -81,7 +81,7 @@ theorem is_prefix_sound {pre xs : Slice Std.U32}
 /-! ## `path_of_cut` -/
 
 /-- A path of cut `ci`: a one-block path whose block's cut is `ci`. -/
-def PathOfCut (c : opt_verify.cut.CutCert) (p ci : Nat) : Prop :=
+def PathOfCut (c : BeamcCore.Opt.opt_verify.cut.CutCert) (p ci : Nat) : Prop :=
   ∃ (hp : p < c.paths.val.length),
     ∃ (p' ci' : Std.Usize), p'.val = p ∧ ci'.val = ci ∧
       certcheck_mach.path_check.path_of_cut c p' ci' = ok true
@@ -134,12 +134,12 @@ theorem valid_ne_cover : opt_verify.VALID ≠ certcheck.CC_COVER := by
 /-! ## The search for a path with a prefix -/
 
 /-- Path `mine[j]` of `v` starts with `pre`. -/
-def Listed (v : alloc.vec.Vec opt_verify.cut.PathCert) (mine : alloc.vec.Vec Std.Usize)
+def Listed (v : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.PathCert) (mine : alloc.vec.Vec Std.Usize)
     (pre : List Std.U32) : Prop :=
   ∃ (j : Nat) (hj : j < mine.val.length) (hm : (mine.val[j]).val < v.val.length),
     pre <+: (v.val[(mine.val[j]).val]).g_arms.val
 
-theorem search_loop {v : alloc.vec.Vec opt_verify.cut.PathCert} {mine : alloc.vec.Vec Std.Usize}
+theorem search_loop {v : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.PathCert} {mine : alloc.vec.Vec Std.Usize}
     {sib : alloc.vec.Vec Std.U32} {found : Bool} {q : Std.Usize}
     (h : certcheck_mach.path_check.tgt_cover_loop1_loop1_loop1_loop1 v mine sib found q = ok true) :
     found = true ∨ Listed v mine sib.val := by
@@ -177,12 +177,12 @@ theorem search_loop {v : alloc.vec.Vec opt_verify.cut.PathCert} {mine : alloc.ve
 /-! ## Every arm's sibling is listed (the loop over `d`) -/
 
 /-- At arm `e` of `arms`, the other arm `b` (`b + arms[e] = 1`) after `take e arms` is listed. -/
-def Sib (v : alloc.vec.Vec opt_verify.cut.PathCert) (mine : alloc.vec.Vec Std.Usize)
+def Sib (v : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.PathCert) (mine : alloc.vec.Vec Std.Usize)
     (arms : List Std.U32) (e : Nat) : Prop :=
   ∃ (he : e < arms.length) (b : Std.U32), b.val + (arms[e]).val = 1 ∧
     Listed v mine (arms.take e ++ [b])
 
-theorem d_loop {v : alloc.vec.Vec opt_verify.cut.PathCert} {mine : alloc.vec.Vec Std.Usize}
+theorem d_loop {v : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.PathCert} {mine : alloc.vec.Vec Std.Usize}
     {arms : alloc.vec.Vec Std.U32} {code : Std.U8} {d : Std.Usize}
     (h : certcheck_mach.path_check.tgt_cover_loop1_loop1_loop1 v code mine arms d =
       ok opt_verify.VALID) :
@@ -269,7 +269,7 @@ theorem vec_eq_false {a b : alloc.vec.Vec Std.U32}
 
 /-- **The duplicate check**: on `VALID`, every path `mine[j']` with `j ≤ j'` has arms other than
 `arms`. -/
-theorem dup_loop {v : alloc.vec.Vec opt_verify.cut.PathCert} {mine : alloc.vec.Vec Std.Usize}
+theorem dup_loop {v : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.PathCert} {mine : alloc.vec.Vec Std.Usize}
     {arms : alloc.vec.Vec Std.U32} {code : Std.U8} {j : Std.Usize}
     (h : certcheck_mach.path_check.tgt_cover_loop1_loop1_loop0 v code mine arms j =
       ok opt_verify.VALID) :
@@ -333,7 +333,7 @@ theorem dup_loop {v : alloc.vec.Vec opt_verify.cut.PathCert} {mine : alloc.vec.V
 /-! ## One path of a cut (the loop over `i`) -/
 
 /-- Path `mine[i]`: its arms drive segment `ci` to an end, and every sibling arm is listed. -/
-def Good (segs : Slice opt_verify.seg.Segment) (v : alloc.vec.Vec opt_verify.cut.PathCert)
+def Good (segs : Slice opt_verify.seg.Segment) (v : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.PathCert)
     (mine : alloc.vec.Vec Std.Usize) (ci i : Nat) : Prop :=
   ∃ (hi : i < mine.val.length) (hm : (mine.val[i]).val < v.val.length)
     (hs : ci < segs.val.length),
@@ -350,7 +350,7 @@ theorem if_code {b : Bool} {code c' : Std.U8}
   · simp at h; subst h; exact absurd hv.symm valid_ne_cover
   · simp at h; exact ⟨rfl, h ▸ hv⟩
 
-theorem i_loop {segs : Slice opt_verify.seg.Segment} {v : alloc.vec.Vec opt_verify.cut.PathCert}
+theorem i_loop {segs : Slice opt_verify.seg.Segment} {v : alloc.vec.Vec BeamcCore.Opt.opt_verify.cut.PathCert}
     {code : Std.U8} {ci : Std.Usize} {mine : alloc.vec.Vec Std.Usize} {i : Std.Usize}
     (h : certcheck_mach.path_check.tgt_cover_loop1_loop1 segs v code ci mine i =
       ok opt_verify.VALID) :
@@ -435,13 +435,13 @@ theorem inMine_push {m m' : alloc.vec.Vec Std.Usize} {a : Std.Usize}
     · exact ⟨j, by rw [hv]; simp; omega, by simp [hv, List.getElem_append_left hj]⟩
     · exact ⟨m.val.length, by rw [hv]; simp, by simp [hv]⟩
 
-theorem path_of_cut_lt {c : opt_verify.cut.CutCert} {p ci : Std.Usize} {b : Bool}
+theorem path_of_cut_lt {c : BeamcCore.Opt.opt_verify.cut.CutCert} {p ci : Std.Usize} {b : Bool}
     (h : certcheck_mach.path_check.path_of_cut c p ci = ok b) : p.val < c.paths.val.length := by
   unfold certcheck_mach.path_check.path_of_cut at h
   obtain ⟨pc, hpc, -⟩ := (bind_eq_ok _ _ _).mp h
   exact (vidx_ok _ _ _ hpc).1
 
-theorem pathOfCut_iff {c : opt_verify.cut.CutCert} {p ci : Std.Usize} {b : Bool}
+theorem pathOfCut_iff {c : BeamcCore.Opt.opt_verify.cut.CutCert} {p ci : Std.Usize} {b : Bool}
     (h : certcheck_mach.path_check.path_of_cut c p ci = ok b) :
     PathOfCut c p.val ci.val ↔ b = true := by
   constructor
@@ -454,7 +454,7 @@ theorem pathOfCut_iff {c : opt_verify.cut.CutCert} {p ci : Std.Usize} {b : Bool}
   · rintro rfl
     exact ⟨path_of_cut_lt h, p, ci, rfl, rfl, h⟩
 
-theorem mine_loop {c : opt_verify.cut.CutCert} {ci : Std.Usize} :
+theorem mine_loop {c : BeamcCore.Opt.opt_verify.cut.CutCert} {ci : Std.Usize} :
     ∀ (mine : alloc.vec.Vec Std.Usize) (p : Std.Usize) r,
       (∀ x, InMine mine x ↔ x < p.val ∧ PathOfCut c x ci.val) →
       certcheck_mach.path_check.tgt_cover_loop1_loop0 c ci mine p = ok r →
@@ -522,7 +522,7 @@ theorem mine_loop {c : opt_verify.cut.CutCert} {ci : Std.Usize} :
 
 /-- Cut `ci` is covered: some path starts at it, and every path starting at it drives its segment
 from step 0 to an end and has every sibling arm listed among the paths of `ci`. -/
-def CutGood (segs : Slice opt_verify.seg.Segment) (c : opt_verify.cut.CutCert) (ci : Nat) :
+def CutGood (segs : Slice opt_verify.seg.Segment) (c : BeamcCore.Opt.opt_verify.cut.CutCert) (ci : Nat) :
     Prop :=
   (∃ x, PathOfCut c x ci) ∧
   (∀ x, PathOfCut c x ci → ∃ (hx : x < c.paths.val.length) (hs : ci < segs.val.length),
@@ -534,7 +534,7 @@ def CutGood (segs : Slice opt_verify.seg.Segment) (c : opt_verify.cut.CutCert) (
   ∀ x y (hx : x < c.paths.val.length) (hy : y < c.paths.val.length), PathOfCut c x ci →
     PathOfCut c y ci → (c.paths.val[x]).g_arms = (c.paths.val[y]).g_arms → x = y
 
-theorem cutGood_of {segs : Slice opt_verify.seg.Segment} {c : opt_verify.cut.CutCert}
+theorem cutGood_of {segs : Slice opt_verify.seg.Segment} {c : BeamcCore.Opt.opt_verify.cut.CutCert}
     {ci : Std.Usize} {mine : alloc.vec.Vec Std.Usize}
     (hmine : ∀ x, InMine mine x ↔ PathOfCut c x ci.val) (hne : mine.val ≠ [])
     (hgood : ∀ i', 0 ≤ i' → i' < mine.val.length → Good segs c.paths mine ci.val i') :
@@ -559,13 +559,13 @@ theorem cutGood_of {segs : Slice opt_verify.seg.Segment} {c : opt_verify.cut.Cut
     · obtain ⟨_, _, _, _, _, hd⟩ := hgood jy (Nat.zero_le _) hjy
       exact absurd he (hd jx hjx hgt hx)
 
-theorem ci_loop {segs : Slice opt_verify.seg.Segment} {c : opt_verify.cut.CutCert}
+theorem ci_loop {segs : Slice opt_verify.seg.Segment} {c : BeamcCore.Opt.opt_verify.cut.CutCert}
     {code : Std.U8} {ci : Std.Usize}
     (h : certcheck_mach.path_check.tgt_cover_loop1 segs c code ci = ok opt_verify.VALID) :
     code = opt_verify.VALID ∧ ∀ ci', ci.val ≤ ci' → ci' < segs.val.length → CutGood segs c ci' := by
   unfold certcheck_mach.path_check.tgt_cover_loop1 at h
   refine loop_success _
-    (fun (x : opt_verify.cut.CutCert × Std.U8 × Std.Usize) => x.1 = c ∧
+    (fun (x : BeamcCore.Opt.opt_verify.cut.CutCert × Std.U8 × Std.Usize) => x.1 = c ∧
       (x.2.1 = opt_verify.VALID →
         code = opt_verify.VALID ∧ ∀ ci', ci.val ≤ ci' → ci' < x.2.2.val → CutGood segs c ci'))
     (fun r => r = opt_verify.VALID →
@@ -686,7 +686,7 @@ theorem handler_loop {segs : Slice opt_verify.seg.Segment} {code : Std.U8} {si :
 
 /-- **Rule 4 (`cover_complete`)**: an accepted `tgt_cover` gives no exception handler in any
 segment, and every cut covered (`CutGood`). -/
-theorem tgt_cover_sound {segs : Slice opt_verify.seg.Segment} {cert : certfmt.Cert}
+theorem tgt_cover_sound {segs : Slice opt_verify.seg.Segment} {cert : BeamcCore.Opt.certfmt.Cert}
     (h : certcheck_mach.path_check.tgt_cover segs cert = ok opt_verify.VALID) :
     (∀ s' (hs : s' < segs.val.length),
       certcheck_mach.path_check.has_handler segs.val[s'] = ok false) ∧
