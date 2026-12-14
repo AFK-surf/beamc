@@ -139,8 +139,15 @@ def DecodedChildrenWithin (term : EtfTerm) : Prop :=
 
 private abbrev EtfNodes := alloc.vec.Vec EtfNode
 
+/-- The decoder's arena is in post-order: every child of node `i` sits at a smaller index
+(`etf.rs` `term` pushes a node only after its children). -/
+def DecodedChildrenOrdered (term : EtfTerm) : Prop :=
+  ∀ (i : Nat) (node : EtfNode), term.nodes.val[i]? = some node →
+    ∀ child ∈ decodedChildren node, child.val < i
+
 private def EtfChildrenWithin (nodes : EtfNodes) : Prop :=
-  ∀ node ∈ nodes.val, ∀ child ∈ decodedChildren node, child.val < nodes.val.length
+  ∀ (i : Nat) (node : EtfNode), nodes.val[i]? = some node →
+    ∀ child ∈ decodedChildren node, child.val < i
 
 private structure EtfArenaStep (before after : EtfNodes) : Prop where
   grows : before.val.length ≤ after.val.length
@@ -181,11 +188,20 @@ private theorem etf_push_arena {before after : EtfReader} {root : U32} {node : E
     rw [contents, List.length_append]
     exact Nat.le_add_right ..
   refine ⟨growth, ?_⟩
-  intro closed entry member child edge
-  rw [contents, List.mem_append, List.mem_singleton] at member
-  rcases member with prior | rfl
-  · exact (closed entry prior child edge).trans_le growth
-  · exact (children child edge).trans_le growth
+  intro closed i entry found child edge
+  rw [contents] at found
+  by_cases old : i < before.nodes.val.length
+  · rw [List.getElem?_append_left old] at found
+    exact closed i entry found child edge
+  · have last : i = before.nodes.val.length := by
+      have := (List.getElem?_eq_some_iff.mp found).1
+      simp only [List.length_append, List.length_singleton] at this
+      omega
+    subst last
+    rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self] at found
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+    subst found
+    exact children child edge
 
 private theorem etf_cons_children {head tail : U32} {nodes : EtfNodes}
     (first : head.val < nodes.val.length) (last : tail.val < nodes.val.length) :
@@ -764,9 +780,9 @@ decreasing_by
 
 /-- A successful production ETF decode returns both an in-range root
 and in-range child references throughout the decoded arena. -/
-theorem decoded_arena_bounds {bytes : Slice U8} {term : EtfTerm}
+theorem decoded_arena_ordered {bytes : Slice U8} {term : EtfTerm}
     (decoded : beam.etf.decode_etf bytes = ok (.Ok term)) :
-    term.root.val < term.nodes.val.length ∧ DecodedChildrenWithin term := by
+    term.root.val < term.nodes.val.length ∧ DecodedChildrenOrdered term := by
   unfold beam.etf.decode_etf at decoded
   obtain ⟨empty, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
   cases empty
@@ -794,6 +810,21 @@ theorem decoded_arena_bounds {bytes : Slice U8} {term : EtfTerm}
   · simp only [ite_true] at decoded
     obtain ⟨_, _, decoded⟩ := (bind_eq_ok _ _ _).mp decoded
     cases Result.ok_injective decoded
+
+/-- A successful production ETF decode returns both an in-range root
+and in-range child references throughout the decoded arena. -/
+theorem decoded_arena_bounds {bytes : Slice U8} {term : EtfTerm}
+    (decoded : beam.etf.decode_etf bytes = ok (.Ok term)) :
+    term.root.val < term.nodes.val.length ∧ DecodedChildrenWithin term := by
+  obtain ⟨root, ordered⟩ := decoded_arena_ordered decoded
+  refine ⟨root, fun node member child edge => ?_⟩
+  obtain ⟨i, inside, found⟩ := List.getElem_of_mem member
+  exact (ordered i node (by rw [List.getElem?_eq_getElem inside, found]) child edge).trans inside
+
+/-- The decoded arena is in post-order. -/
+theorem decoded_children_ordered {bytes : Slice U8} {term : EtfTerm}
+    (decoded : beam.etf.decode_etf bytes = ok (.Ok term)) : DecodedChildrenOrdered term :=
+  (decoded_arena_ordered decoded).2
 
 theorem decoded_root_in_bounds {bytes : Slice U8} {term : EtfTerm}
     (decoded : beam.etf.decode_etf bytes = ok (.Ok term)) :
@@ -1588,10 +1619,10 @@ private theorem built_table_bounds {prog : BeamcCore.Lift.beam.BeamProgram} {ato
   · exact ⟨by simp [ModuleRoots, alloc.vec.Vec.with_capacity], fun old _ => old⟩
 
 private def PoolGrowth (old new : Pool) : Prop :=
-  old.val.length ≤ new.val.length ∧ (ChildrenWithin old.val → ChildrenWithin new.val)
+  old.val <+: new.val ∧ (ChildrenWithin old.val → ChildrenWithin new.val)
 
 private theorem pool_growth_refl (pool : Pool) : PoolGrowth pool pool :=
-  ⟨Nat.le_refl _, id⟩
+  ⟨List.prefix_refl _, id⟩
 
 private theorem pool_growth_trans {first middle last : Pool}
     (before : PoolGrowth first middle) (after : PoolGrowth middle last) :
@@ -1653,7 +1684,7 @@ private theorem default_node_bounds {default : Option beam.BeamArg} {mc : ModCtx
     have growth : old.val.length ≤ pool.val.length := by
       rw [contents, List.length_append]
       exact Nat.le_add_right ..
-    refine ⟨⟨growth, ?_⟩, ?_⟩
+    refine ⟨⟨by rw [contents]; exact List.prefix_append _ _, ?_⟩, ?_⟩
     · intro closed value member child edge
       rw [contents, List.mem_append, List.mem_singleton] at member
       rcases member with existing | rfl
@@ -1727,9 +1758,9 @@ private theorem lowered_record_bounds {r : beam.NativeRecordDef} {mc : ModCtx} {
           obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
           obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
           obtain ⟨increased, root⟩ := default_node_bounds
-            (fun _ member => (roots _ member).trans_le growth.1) lowered
+            (fun _ member => (roots _ member).trans_le growth.1.length_le) lowered
           exact ⟨pool_growth_trans growth increased,
-            pushed_default_roots (fun _ member => (bounded _ member).trans_le increased.1)
+            pushed_default_roots (fun _ member => (bounded _ member).trans_le increased.1.length_le)
               (fun id eq => root id (congrArg core.result.Result.Ok eq)) pushed⟩
       · simp only [lift, bind_ok] at step
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -1753,7 +1784,7 @@ private theorem lowered_record_bounds {r : beam.NativeRecordDef} {mc : ModCtx} {
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
           subst out
           have increased := (default_node_bounds
-            (fun _ member => (roots _ member).trans_le growth.1) lowered).1
+            (fun _ member => (roots _ member).trans_le growth.1.length_le) lowered).1
           exact ⟨pool_growth_trans growth increased, fun _ impossible => by cases impossible⟩
         | Ok value =>
           change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue value)) _ = _ at step
@@ -1797,12 +1828,12 @@ private theorem lowered_module_records_bounds {m : beam.BeamModule} {ctx : ModCt
         obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
         obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
         obtain ⟨increased, defaults⟩ := lowered_record_bounds
-          (fun _ member => (roots _ member).trans_le growth.1) lowered
+          (fun _ member => (roots _ member).trans_le growth.1.length_le) lowered
         refine ⟨pool_growth_trans growth increased, ?_⟩
         intro row member
         rw [push_ok _ _ _ pushed, List.mem_append, List.mem_singleton] at member
         rcases member with existing | rfl
-        · exact fun _ edge => (bounded row existing _ edge).trans_le increased.1
+        · exact fun _ edge => (bounded row existing _ edge).trans_le increased.1.length_le
         · exact defaults _ rfl
     · cases Result.ok_injective step
   · rintro ⟨pool, rows, i⟩ out ⟨growth, bounded⟩ step
@@ -1816,9 +1847,9 @@ private theorem lowered_module_records_bounds {m : beam.BeamModule} {ctx : ModCt
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
         subst out
         have increased := (lowered_record_bounds
-          (fun _ member => (roots _ member).trans_le growth.1) lowered).1
+          (fun _ member => (roots _ member).trans_le growth.1.length_le) lowered).1
         exact ⟨pool_growth_trans growth increased,
-          fun row member root edge => (bounded row member root edge).trans_le increased.1⟩
+          fun row member root edge => (bounded row member root edge).trans_le increased.1.length_le⟩
       | Ok value =>
         change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue value)) _ = _ at step
         rw [bind_ok] at step
@@ -1892,9 +1923,9 @@ private theorem resolved_table_bounds {prog : BeamcCore.Lift.beam.BeamProgram} {
         · subst j
           rw [List.getElem?_set_self inside] at atIndex
           obtain rfl := Option.some.inj atIndex
-          exact (inv.1 before present root (same ▸ rooted)).trans_le growth.1
+          exact (inv.1 before present root (same ▸ rooted)).trans_le growth.1.length_le
         · rw [List.getElem?_set_ne equal] at atIndex
-          exact (inv.1 context (List.mem_of_getElem? atIndex) root rooted).trans_le growth.1
+          exact (inv.1 context (List.mem_of_getElem? atIndex) root rooted).trans_le growth.1.length_le
   · rintro ⟨mods, pool, rows, i⟩ out inv step records success
     simp only [resolve_module_tables_loop.body] at step
     split at step
@@ -2015,5 +2046,692 @@ theorem prepared_record_defaults {prog : BeamcCore.Lift.beam.BeamProgram} {plan 
     {root : U32} (value : some root ∈ row.field_defaults.val) :
     root.val < plan.literals.val.length :=
   (prepared_literal_arena_bounds prepared).2.2 row selected root value
+
+/-! ### What the prepared pool holds (`READ-IMM-LINK`, literals)
+
+`append_literal` pushes every node of a decoded term, converted by `convert_node` against the base
+`pool.len() as u32`, and returns the rebased root; later stages only push (`PoolGrowth`). So a
+module's `lit_map[j]` is the root of its `j`-th decoded literal, whose nodes sit converted from the
+pool position the term started at. -/
+
+/-- `term` sits in `pool` from `start`: node `k`, converted against the base `start as u32`, at
+`start + k`; `root` is that base plus the term's root. -/
+def TermPlaced (atoms : BeamcCore.Lift.ssa.atoms.AtomTable) (pool : List ssa.LitNode) (term : EtfTerm)
+    (start : Nat) (root : U32) : Prop :=
+  ∃ base : U32, base.val = start % 2 ^ 32 ∧ root.val = base.val + term.root.val ∧
+    ∀ k : Usize, k.val < term.nodes.val.length → ∃ node,
+      convert_node term k atoms base = ok (.Ok node) ∧ pool[start + k.val]? = some node
+
+theorem prefix_getElem? {α : Type} {l l' : List α} (grown : l <+: l') {i : Nat} {x : α}
+    (h : l[i]? = some x) : l'[i]? = some x := by
+  obtain ⟨t, rfl⟩ := grown
+  rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).1]
+  exact h
+
+theorem TermPlaced.extend {atoms : BeamcCore.Lift.ssa.atoms.AtomTable} {pool pool' : List ssa.LitNode}
+    {term : EtfTerm} {start : Nat} {root : U32}
+    (placed : TermPlaced atoms pool term start root) (grown : pool <+: pool') :
+    TermPlaced atoms pool' term start root := by
+  obtain ⟨base, b, r, nodes⟩ := placed
+  exact ⟨base, b, r, fun k hk => (nodes k hk).imp fun _ h => ⟨h.1, prefix_getElem? grown h.2⟩⟩
+
+/-- `append_literal` places the term at the pool's end and returns its rebased root. -/
+theorem append_literal_content {term : EtfTerm} {atoms : BeamcCore.Lift.ssa.atoms.AtomTable}
+    {before after : Pool} {root : U32}
+    (run : append_literal term atoms before = ok (.Ok root, after)) :
+    before.val <+: after.val ∧ TermPlaced atoms after.val term before.val.length root := by
+  let base := UScalar.cast .U32 (alloc.vec.Vec.len before)
+  have baseVal : base.val = before.val.length % 2 ^ 32 := by
+    dsimp only [base]
+    rw [UScalar.cast_val_eq]
+    rfl
+  unfold append_literal at run
+  simp only [lift, bind_ok] at run
+  let body (cursor : Pool × Usize) := append_literal_loop.body term atoms base cursor.1 cursor.2
+  let Inv (cursor : Pool × Usize) :=
+    cursor.2.val ≤ term.nodes.val.length ∧ ∃ added : List ssa.LitNode,
+      cursor.1.val = before.val ++ added ∧ added.length = cursor.2.val ∧
+      ∀ k : Usize, k.val < cursor.2.val → ∃ node,
+        convert_node term k atoms base = ok (.Ok node) ∧ added[k.val]? = some node
+  let Post (out : core.result.Result U32 CompileError × Pool) :=
+    ∀ root, out.1 = .Ok root →
+      before.val <+: out.2.val ∧ TermPlaced atoms out.2.val term before.val.length root
+  have start : Inv (before, 0#usize) :=
+    ⟨by simp, [], by simp, by simp, fun k hk => by simp at hk⟩
+  refine loop_success body Inv Post ?_ ?_ _ _ start run root rfl
+  · rintro ⟨pool, i⟩ out ⟨within, added, contents, width, converted⟩ step
+    change i.val ≤ term.nodes.val.length at within
+    change added.length = i.val at width
+    change ∀ k : Usize, k.val < i.val → _ at converted
+    change pool.val = before.val ++ added at contents
+    simp only [body, append_literal_loop.body] at step
+    split at step
+    · rename_i inside
+      obtain ⟨r, conversion, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
+      | Ok node =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨pool', pushed, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨next, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        have index := BeamcProofs.Ssa.add1_ok _ _ advanced
+        change i.val < term.nodes.val.length at inside
+        dsimp only [Inv]
+        refine ⟨by omega, added ++ [node], ?_, ?_, ?_⟩
+        · rw [push_ok _ _ _ pushed, contents, List.append_assoc]
+        · simp [width, index]
+        · intro k hk
+          change k.val < next.val at hk
+          by_cases old : k.val < i.val
+          · obtain ⟨n, c, found⟩ := converted k old
+            exact ⟨n, c, by rw [List.getElem?_append_left (by omega)]; exact found⟩
+          · have same : k = i := UScalar.eq_of_val_eq (by omega)
+            subst same
+            exact ⟨node, conversion, by
+              rw [List.getElem?_append_right (by omega), width, Nat.sub_self]; rfl⟩
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+  · rintro ⟨pool, i⟩ out ⟨within, added, contents, width, converted⟩ step root success
+    change i.val ≤ term.nodes.val.length at within
+    change added.length = i.val at width
+    change ∀ k : Usize, k.val < i.val → _ at converted
+    change pool.val = before.val ++ added at contents
+    simp only [body, append_literal_loop.body] at step
+    split at step
+    · obtain ⟨r, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
+        subst out
+        cases success
+      | Ok node =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · rename_i stop
+      obtain ⟨computed, addition, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      obtain rfl := core.result.Result.Ok.inj success
+      change ¬ i.val < term.nodes.val.length at stop
+      have sum := UScalar.add_equiv base term.root
+      rw [addition] at sum
+      refine ⟨by change before.val <+: pool.val; rw [contents]; exact List.prefix_append _ _,
+        base, baseVal, sum.2.1, ?_⟩
+      intro k hk
+      obtain ⟨n, c, found⟩ := converted k (by omega)
+      refine ⟨n, c, ?_⟩
+      change pool.val[_]? = _
+      rw [contents, List.getElem?_append_right (by omega)]
+      simpa using found
+
+/-- A literal map whose entry `j` is the root of the placed term `terms[j]`. -/
+def MapPlaced (atoms : BeamcCore.Lift.ssa.atoms.AtomTable) (pool : List ssa.LitNode)
+    (terms : List EtfTerm) (map : List U32) : Prop :=
+  ∀ (j : Nat) (id : U32), map[j]? = some id →
+    ∃ term start, terms[j]? = some term ∧ TermPlaced atoms pool term start id
+
+theorem MapPlaced.extend {atoms : BeamcCore.Lift.ssa.atoms.AtomTable} {pool pool' : List ssa.LitNode}
+    {terms : List EtfTerm} {map : List U32}
+    (placed : MapPlaced atoms pool terms map) (grown : pool <+: pool') :
+    MapPlaced atoms pool' terms map := fun j id found =>
+  (placed j id found).imp fun _ => Exists.imp fun _ h => ⟨h.1, h.2.extend grown⟩
+
+/-- `module_literals` places each decoded term and records its root at the term's index. -/
+theorem module_literals_content {decoded : Slice EtfTerm} {atoms : BeamcCore.Lift.ssa.atoms.AtomTable}
+    {before after : Pool} {map : Ids}
+    (run : module_literals decoded atoms before = ok (.Ok map, after)) :
+    before.val <+: after.val ∧ MapPlaced atoms after.val decoded.val map.val := by
+  unfold module_literals module_literals_loop at run
+  let body (cursor : Pool × Ids × Usize) :=
+    module_literals_loop.body decoded atoms cursor.1 cursor.2.1 cursor.2.2
+  let Inv (cursor : Pool × Ids × Usize) :=
+    before.val <+: cursor.1.val ∧ cursor.2.1.val.length = cursor.2.2.val ∧
+      MapPlaced atoms cursor.1.val decoded.val cursor.2.1.val
+  let Post (out : core.result.Result Ids CompileError × Pool) :=
+    ∀ map, out.1 = .Ok map → before.val <+: out.2.val ∧ MapPlaced atoms out.2.val decoded.val map.val
+  refine (loop_success body Inv Post ?_ ?_ _ _ ?_ run) map rfl
+  · rintro ⟨pool, map, i⟩ next ⟨grown, width, placed⟩ step
+    change map.val.length = i.val at width
+    simp only [body, module_literals_loop.body] at step
+    split at step
+    · cases Result.ok_injective step
+    · obtain ⟨term, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, updated⟩, appended, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Err err => cases Result.ok_injective step
+      | Ok root =>
+        obtain ⟨map', pushed, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨next', advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        obtain ⟨inside, read⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ indexed
+        obtain ⟨more, here⟩ := append_literal_content appended
+        have index := BeamcProofs.Ssa.add1_ok _ _ advanced
+        dsimp only [Inv]
+        refine ⟨grown.trans more, ?_, ?_⟩
+        · rw [push_ok _ _ _ pushed, List.length_append, width, index]
+          rfl
+        · intro j id found
+          rw [push_ok _ _ _ pushed] at found
+          by_cases old : j < map.val.length
+          · rw [List.getElem?_append_left old] at found
+            exact (placed j id found).imp fun _ => Exists.imp fun _ h => ⟨h.1, h.2.extend more⟩
+          · rw [List.getElem?_append_right (by omega)] at found
+            have zero : j - map.val.length = 0 := by
+              rcases h : j - map.val.length with _ | n
+              · rfl
+              · rw [h] at found
+                simp at found
+            rw [zero] at found
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+            subst found
+            have atI : j = i.val := by omega
+            subst atI
+            refine ⟨term, pool.val.length, ?_, here⟩
+            rw [List.getElem?_eq_getElem inside, read]
+  · rintro ⟨pool, map, i⟩ out ⟨grown, width, placed⟩ step result success
+    simp only [body, module_literals_loop.body] at step
+    split at step
+    · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      obtain rfl := core.result.Result.Ok.inj success
+      exact ⟨grown, placed⟩
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Err err =>
+        obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+        cases success
+      | Ok root =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+  · exact ⟨List.prefix_refl _, by simp [alloc.vec.Vec.with_capacity],
+      fun j id found => by simp [alloc.vec.Vec.with_capacity] at found⟩
+
+/-- `build_module`'s atom-map loop hands back the atom table it read. -/
+private theorem build_module_loop_atoms {v : alloc.vec.Vec String} {atoms atoms' : BeamcCore.Lift.ssa.atoms.AtomTable}
+    {base : Usize} {map out : Ids} {a : Usize}
+    (run : build_module_loop v atoms base map a = ok (atoms', out)) : atoms' = atoms := by
+  unfold build_module_loop at run
+  refine loop_success _ (fun _ => True) (fun (r : BeamcCore.Lift.ssa.atoms.AtomTable × Ids) => r.1 = atoms)
+    ?_ ?_ _ _ trivial run
+  · intros; trivial
+  · rintro ⟨map, a⟩ out _ step
+    simp only [build_module_loop.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      rfl
+
+private theorem build_module_content {mi : Usize} {base : Usize} {m : beam.BeamModule}
+    {atoms : BeamcCore.Lift.ssa.atoms.AtomTable} {decoded : Slice EtfTerm} {before after : Tables} {ctx : ModCtx}
+    (run : build_module mi m atoms base decoded before = ok (.Ok ctx, after)) :
+    before.literals.val <+: after.literals.val ∧
+      MapPlaced atoms after.literals.val decoded.val ctx.lit_map.val := by
+  unfold build_module at run
+  obtain ⟨⟨atoms1, _⟩, atomLoop, run⟩ := (bind_eq_ok _ _ _).mp run
+  have sameAtoms := build_module_loop_atoms atomLoop
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨r, lits⟩, compiled, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases r with
+  | Err err =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok roots =>
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue roots)) _ = _ at run
+    rw [bind_ok] at run
+    obtain ⟨⟨r, tab⟩, functions, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases r with
+    | Err err =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok labels =>
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue labels)) _ = _ at run
+      rw [bind_ok] at run
+      obtain ⟨⟨r, exports⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases r with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok value =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue value)) _ = _ at run
+        rw [bind_ok] at run
+        obtain ⟨ctxEq, afterEq⟩ := Prod.mk.inj (Result.ok_injective run)
+        obtain rfl := (core.result.Result.Ok.inj ctxEq).symm
+        subst after
+        have pool := module_functions_pool functions
+        change tab.literals = lits at pool
+        change before.literals.val <+: tab.literals.val ∧ MapPlaced atoms tab.literals.val decoded.val roots.val
+        rw [pool, ← sameAtoms]
+        exact module_literals_content compiled
+
+/-- Each built module's literal map against its decoded terms, by module index. -/
+def ModulesPlaced (atoms : BeamcCore.Lift.ssa.atoms.AtomTable) (pool : List ssa.LitNode)
+    (decoded : List (alloc.vec.Vec EtfTerm)) (mods : List ModCtx) : Prop :=
+  ∀ (k : Nat) (mc : ModCtx), mods[k]? = some mc →
+    ∃ terms, decoded[k]? = some terms ∧ MapPlaced atoms pool terms.val mc.lit_map.val
+
+private theorem built_table_content {prog : BeamcCore.Lift.beam.BeamProgram} {atoms : BeamcCore.Lift.ssa.atoms.AtomTable}
+    {bases : Slice U32} {decoded : Slice (alloc.vec.Vec EtfTerm)} {before after : Tables}
+    {mods : alloc.vec.Vec ModCtx} {keys : alloc.vec.Vec (U64 × U32)}
+    (run : build_module_tables prog atoms bases decoded before = ok (.Ok (mods, keys), after)) :
+    before.literals.val <+: after.literals.val ∧
+      ModulesPlaced atoms after.literals.val decoded.val mods.val := by
+  unfold build_module_tables build_module_tables_loop at run
+  refine (loop_success _ (fun (c : Tables × alloc.vec.Vec ModCtx × alloc.vec.Vec (U64 × U32) × Usize) =>
+    c.2.1.val.length = c.2.2.2.val ∧ before.literals.val <+: c.1.literals.val ∧
+      ModulesPlaced atoms c.1.literals.val decoded.val c.2.1.val)
+    (fun (res : core.result.Result (alloc.vec.Vec ModCtx × alloc.vec.Vec (U64 × U32)) CompileError × Tables) =>
+      ∀ rows, res.1 = .Ok rows → before.literals.val <+: res.2.literals.val ∧
+        ModulesPlaced atoms res.2.literals.val decoded.val rows.1.val) ?_ ?_ _ _ ?_ run) (mods, keys) rfl
+  · rintro ⟨tab, prior, keys, index⟩ next ⟨width, grown, placed⟩ step
+    change prior.val.length = index.val at width
+    simp only [build_module_tables_loop.body] at step
+    split at step
+    · cases Result.ok_injective step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp only [lift, bind_ok] at step
+      obtain ⟨decodedRow, fetched, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨status, updated⟩, built, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err => cases Result.ok_injective step
+      | Ok ctx =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨mods', pushed, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨next', advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        obtain ⟨inside, read⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ fetched
+        obtain ⟨more, here⟩ := build_module_content built
+        have counted := BeamcProofs.Ssa.add1_ok _ _ advanced
+        refine ⟨?_, grown.trans more, ?_⟩
+        · change mods'.val.length = next'.val
+          rw [push_ok _ _ _ pushed, List.length_append, width, counted]
+          rfl
+        · intro k mc found
+          change mods'.val[k]? = some mc at found
+          rw [push_ok _ _ _ pushed] at found
+          by_cases old : k < prior.val.length
+          · rw [List.getElem?_append_left old] at found
+            obtain ⟨terms, atK, pl⟩ := placed k mc found
+            exact ⟨terms, atK, pl.extend more⟩
+          · rw [List.getElem?_append_right (by omega)] at found
+            have zero : k - prior.val.length = 0 := by
+              rcases h : k - prior.val.length with _ | n
+              · rfl
+              · rw [h] at found
+                simp at found
+            rw [zero] at found
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+            subst found
+            have atI : k = index.val := by omega
+            subst atI
+            refine ⟨decodedRow, by rw [List.getElem?_eq_getElem inside, read], ?_⟩
+            simpa only [BeamcProofs.Ssa.deref_val] using here
+  · rintro ⟨tab, prior, keys, index⟩ result ⟨_, grown, placed⟩ step rows success
+    simp only [build_module_tables_loop.body] at step
+    split at step
+    · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      obtain rfl := (core.result.Result.Ok.inj success).symm
+      exact ⟨grown, placed⟩
+    · simp only [lift, bind_ok] at step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨status, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases status with
+      | Err err =>
+        obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+        cases success
+      | Ok ctx =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+  · exact ⟨by simp [alloc.vec.Vec.with_capacity], List.prefix_refl _,
+      fun k mc found => by simp [alloc.vec.Vec.with_capacity] at found⟩
+
+/-- Import resolution keeps every module's literal map, by module index. -/
+private def SameLitMaps (before after : List ModCtx) : Prop :=
+  ∀ (k : Nat) (changed : ModCtx), after[k]? = some changed →
+    ∃ mc, before[k]? = some mc ∧ changed.lit_map = mc.lit_map
+
+private theorem resolve_row_lit_map {module : beam.BeamModule} {keys deferred : Slice (U64 × U32)}
+    {ctx after : ModCtx} {literals literals' : Pool} {records records' : RecordRows} {r}
+    (run : resolve_module_tables_row module keys deferred ctx literals records =
+      ok (r, after, literals', records')) : after.lit_map = ctx.lit_map := by
+  unfold resolve_module_tables_row at run
+  obtain ⟨resolved, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases resolved with
+  | Ok _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [← (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1]
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [← (Prod.mk.inj (Prod.mk.inj (Result.ok_injective run)).2).1]
+
+private theorem same_lit_maps_set {mods current : List ModCtx} {i : Nat} {entry changed : ModCtx}
+    (held : SameLitMaps mods current) (atI : current[i]? = some entry)
+    (kept : changed.lit_map = entry.lit_map) : SameLitMaps mods (current.set i changed) := by
+  intro k found' found
+  by_cases here : i = k
+  · subst here
+    rw [List.getElem?_set_self'] at found
+    obtain ⟨_, inside, rfl⟩ := Option.map_eq_some_iff.mp found
+    rw [atI] at inside
+    obtain rfl := Option.some.inj inside
+    obtain ⟨original, atOriginal, same⟩ := held i entry atI
+    exact ⟨original, atOriginal, kept.trans same⟩
+  · rw [List.getElem?_set_ne here] at found
+    exact held k found' found
+
+private theorem resolved_lit_maps {prog : BeamcCore.Lift.beam.BeamProgram} {exports deferred : Slice (U64 × U32)}
+    {mods updated : ModuleRows} {old new : Pool} {records : RecordRows}
+    (run : resolve_module_tables prog exports deferred mods old = ok (.Ok records, updated, new)) :
+    SameLitMaps mods.val updated.val := by
+  unfold resolve_module_tables resolve_module_tables_loop at run
+  refine (loop_success _ (fun (c : ModuleRows × Pool × RecordRows × Usize) => SameLitMaps mods.val c.1.val)
+    (fun (res : core.result.Result RecordRows CompileError × ModuleRows × Pool) =>
+      SameLitMaps mods.val res.2.1.val) ?_ ?_ _ _ (fun k mc found => ⟨mc, found, rfl⟩) run)
+  · rintro ⟨current, pool, rows, i⟩ next held step
+    change SameLitMaps mods.val current.val at held
+    simp only [resolve_module_tables_loop.body] at step
+    split at step
+    · cases Result.ok_injective step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨ctx, back⟩, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨result, mc, lits, _⟩, lowered, step⟩ := (bind_eq_ok _ _ _).mp step
+      have kept := resolve_row_lit_map lowered
+      unfold Slice.index_mut_usize at indexed
+      obtain ⟨before, fetched, indexed⟩ := (bind_eq_ok _ _ _).mp indexed
+      obtain ⟨inside, read⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ fetched
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective indexed)
+      have atI : current.val[i.val]? = some before := by
+        rw [List.getElem?_eq_getElem inside, read]
+      cases result with
+      | Err err => cases Result.ok_injective step
+      | Ok value =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        change SameLitMaps mods.val (current.set i mc).val
+        rw [Slice.set_val_eq]
+        exact same_lit_maps_set held atI kept
+  · rintro ⟨current, pool, rows, i⟩ out held step
+    change SameLitMaps mods.val current.val at held
+    simp only [resolve_module_tables_loop.body] at step
+    split at step
+    · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      exact held
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨ctx, back⟩, indexed, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨result, mc, lits, _⟩, lowered, step⟩ := (bind_eq_ok _ _ _).mp step
+      have kept := resolve_row_lit_map lowered
+      unfold Slice.index_mut_usize at indexed
+      obtain ⟨before, fetched, indexed⟩ := (bind_eq_ok _ _ _).mp indexed
+      obtain ⟨inside, read⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ fetched
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective indexed)
+      have atI : current.val[i.val]? = some before := by
+        rw [List.getElem?_eq_getElem inside, read]
+      cases result with
+      | Err err =>
+        obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+        change SameLitMaps mods.val (current.set i mc).val
+        rw [Slice.set_val_eq]
+        exact same_lit_maps_set held atI kept
+      | Ok value =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+
+/-- Decoded module `k`'s terms are the decodings of module `k`'s literal chunks, in order. -/
+def DecodedAt (prog : BeamcCore.Lift.beam.BeamProgram) (decoded : List (alloc.vec.Vec EtfTerm)) : Prop :=
+  ∀ (k : Nat) (terms : alloc.vec.Vec EtfTerm), decoded[k]? = some terms →
+    ∃ m, prog.modules.val[k]? = some m ∧
+      ∀ (j : Nat) (term : EtfTerm), terms.val[j]? = some term → ∃ bytes,
+        m.literals.val[j]? = some bytes ∧ beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term)
+
+private theorem collect_module_terms {m : beam.BeamModule} {collector after : BeamcCore.Lift.ssa.atoms.AtomCollector}
+    {terms : alloc.vec.Vec EtfTerm}
+    (run : collect_module m collector = ok (.Ok terms, after)) :
+    ∀ (j : Nat) (term : EtfTerm), terms.val[j]? = some term → ∃ bytes,
+      m.literals.val[j]? = some bytes ∧ beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term) := by
+  unfold collect_module at run
+  obtain ⟨⟨literals, atoms⟩, first, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain rfl := (BeamcProofs.Lift.AtomTable.module_loop0_atoms m _ collector 0#usize literals atoms rfl first).1
+  unfold collect_module_loop1 at run
+  let body (cursor : BeamcCore.Lift.ssa.atoms.AtomCollector × alloc.vec.Vec EtfTerm × Usize) :=
+    collect_module_loop1.body m.literals cursor.1 cursor.2.1 cursor.2.2
+  let Inv (cursor : BeamcCore.Lift.ssa.atoms.AtomCollector × alloc.vec.Vec EtfTerm × Usize) :=
+    cursor.2.1.val.length = cursor.2.2.val ∧
+      ∀ (j : Nat) (term : EtfTerm), cursor.2.1.val[j]? = some term → ∃ bytes,
+        m.literals.val[j]? = some bytes ∧ beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term)
+  let Post (out : core.result.Result (alloc.vec.Vec EtfTerm) CompileError × BeamcCore.Lift.ssa.atoms.AtomCollector) :=
+    ∀ ts, out.1 = .Ok ts → ∀ (j : Nat) (term : EtfTerm), ts.val[j]? = some term → ∃ bytes,
+      m.literals.val[j]? = some bytes ∧ beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term)
+  refine (loop_success body Inv Post ?_ ?_ _ _ ?_ run) terms rfl
+  · rintro ⟨col, before, i⟩ out ⟨width, held⟩ step
+    change before.val.length = i.val at width
+    simp only [body, collect_module_loop1.body] at step
+    split at step
+    · obtain ⟨bytes, fetched, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r, parsed, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
+      | Ok term =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨updated, appended, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨next, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        obtain ⟨inside, read⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok fetched
+        have index := BeamcProofs.Ssa.add1_ok _ _ advanced
+        refine ⟨?_, ?_⟩
+        · change updated.val.length = next.val
+          rw [push_ok _ _ _ appended, List.length_append, width, index]
+          rfl
+        · intro j term' found
+          change updated.val[j]? = some term' at found
+          rw [push_ok _ _ _ appended] at found
+          by_cases old : j < before.val.length
+          · rw [List.getElem?_append_left old] at found
+            exact held j term' found
+          · rw [List.getElem?_append_right (by omega)] at found
+            have zero : j - before.val.length = 0 := by
+              rcases h : j - before.val.length with _ | n
+              · rfl
+              · rw [h] at found
+                simp at found
+            rw [zero] at found
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+            subst found
+            have atI : j = i.val := by omega
+            subst atI
+            exact ⟨bytes, by rw [List.getElem?_eq_getElem inside, read], parsed⟩
+    · cases Result.ok_injective step
+  · rintro ⟨col, before, i⟩ out ⟨_, held⟩ step ts success
+    simp only [body, collect_module_loop1.body] at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨r, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Err err =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, bind_ok] at step
+        subst out
+        cases success
+      | Ok term =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+    · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      obtain rfl := core.result.Result.Ok.inj success
+      exact held
+  · exact ⟨by simp [alloc.vec.Vec.with_capacity], fun j term found => by
+      simp [alloc.vec.Vec.with_capacity] at found⟩
+
+private theorem collected_terms {prog : BeamcCore.Lift.beam.BeamProgram} {collector after : BeamcCore.Lift.ssa.atoms.AtomCollector}
+    {bases : Ids} {decoded : Decoded}
+    (run : collect_input_modules prog collector = ok (.Ok (bases, decoded), after)) :
+    DecodedAt prog decoded.val := by
+  replace run := (BeamcProofs.Lift.AtomTable.collect_input_modules_ok run).1
+  unfold collect_modules collect_modules_loop at run
+  refine (loop_success _ (fun (c : BeamcCore.Lift.ssa.atoms.AtomCollector × Ids × Decoded × Usize) =>
+    c.2.2.1.val.length = c.2.2.2.val ∧ DecodedAt prog c.2.2.1.val)
+    (fun (out : core.result.Result (Ids × Decoded) CompileError × BeamcCore.Lift.ssa.atoms.AtomCollector) =>
+      ∀ r, out.1 = .Ok r → DecodedAt prog r.2.val) ?_ ?_ _ _ ?_ run) (bases, decoded) rfl
+  · rintro ⟨col, idx, terms, i⟩ out ⟨width, held⟩ step
+    change terms.val.length = i.val at width
+    simp only [collect_modules_loop.body] at step
+    split at step
+    · cases Result.ok_injective step
+    · simp only [lift, bind_ok] at step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨bm, fetched, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, _⟩, collected, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Err err => cases Result.ok_injective step
+      | Ok ts =>
+        obtain ⟨updated, pushed, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨next, advanced, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain rfl := (ControlFlow.cont.inj (Result.ok_injective step)).symm
+        obtain ⟨inside, read⟩ := BeamcProofs.Lift.AtomTable.vec_index_ok fetched
+        have index := BeamcProofs.Ssa.add1_ok _ _ advanced
+        refine ⟨?_, ?_⟩
+        · change updated.val.length = next.val
+          rw [push_ok _ _ _ pushed, List.length_append, width, index]
+          rfl
+        · intro k group found
+          change updated.val[k]? = some group at found
+          rw [push_ok _ _ _ pushed] at found
+          by_cases old : k < terms.val.length
+          · rw [List.getElem?_append_left old] at found
+            exact held k group found
+          · rw [List.getElem?_append_right (by omega)] at found
+            have zero : k - terms.val.length = 0 := by
+              rcases h : k - terms.val.length with _ | n
+              · rfl
+              · rw [h] at found
+                simp at found
+            rw [zero] at found
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at found
+            subst found
+            have atI : k = i.val := by omega
+            subst atI
+            exact ⟨bm, by rw [List.getElem?_eq_getElem inside, read], collect_module_terms collected⟩
+  · rintro ⟨col, idx, terms, i⟩ out ⟨_, held⟩ step rows success
+    simp only [collect_modules_loop.body] at step
+    split at step
+    · obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+      obtain rfl := (core.result.Result.Ok.inj success).symm
+      exact held
+    · simp only [lift, bind_ok] at step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases r with
+      | Err err =>
+        obtain rfl := (ControlFlow.done.inj (Result.ok_injective step)).symm
+        cases success
+      | Ok ts =>
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+        cases Result.ok_injective step
+  · exact ⟨by simp [alloc.vec.Vec.with_capacity], fun k group found => by
+      simp [alloc.vec.Vec.with_capacity] at found⟩
+
+/-- **The prepared literal pool.** In a successful preparation, entry `j` of module `k`'s literal
+map is the root of the decoding of module `k`'s `j`-th literal chunk, whose nodes sit converted
+(against the plan's atom table) in the prepared arena from where the term was appended. -/
+theorem prepared_literal_content {prog : BeamcCore.Lift.beam.BeamProgram} {plan : LiftPlan}
+    {deferOnLoad : Bool} (prepared : lift_prepare_with_on_load prog deferOnLoad = ok (.Ok plan))
+    {k : Nat} {mc : ModCtx} (atCtx : plan.ctx.mods.val[k]? = some mc)
+    {j : Nat} {id : U32} (mapped : mc.lit_map.val[j]? = some id) :
+    ∃ m bytes term start, prog.modules.val[k]? = some m ∧ m.literals.val[j]? = some bytes ∧
+      beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term) ∧
+      TermPlaced plan.ctx.atoms plan.literals.val term start id := by
+  unfold lift_prepare_with_on_load at prepared
+  simp only [lift, bind_ok] at prepared
+  obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨collected, _⟩, collect, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  cases collected with
+  | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+  | Ok result =>
+    obtain ⟨bases, decoded⟩ := result
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (bases, decoded))) _ = _ at prepared
+    rw [bind_ok] at prepared
+    obtain ⟨atoms, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨atoms1, extra1⟩, extraLoop, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    have sameAtoms := BeamcProofs.Lift.AtomTable.prepare_loop0_atoms _ atoms _ _ 0#usize atoms1 extra1 rfl extraLoop
+    obtain ⟨⟨built, _⟩, build, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    cases built with
+    | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+    | Ok result =>
+      obtain ⟨mods, keys⟩ := result
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (mods, keys))) _ = _ at prepared
+      rw [bind_ok] at prepared
+      obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+      obtain ⟨unique, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+      cases unique with
+      | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+      | Ok checked =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue checked)) _ = _ at prepared
+        rw [bind_ok] at prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        have decodedBound : CollectedRoots decoded.val :=
+          collected_input_property (fun _ _ => decoded_root_in_bounds) collect
+        obtain ⟨original, _⟩ := built_table_bounds
+          (by simpa only [BeamcProofs.Ssa.deref_val] using decodedBound) build
+        obtain ⟨_, placedBuilt⟩ := built_table_content build
+        have positions := collected_terms collect
+        cases deferOnLoad
+        case' false =>
+          simp only [Bool.false_eq_true, ite_false] at prepared
+        case' true =>
+          simp only [ite_true] at prepared
+          obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+          obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        all_goals
+          obtain ⟨⟨resolved, _, _⟩, resolve, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+          cases resolved with
+          | Err err => simp [core.result.Result.Insts.CoreOpsTry.branch,
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+          | Ok records =>
+            change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+            rw [bind_ok] at prepared
+            obtain rfl := (core.result.Result.Ok.inj (Result.ok_injective prepared)).symm
+            obtain ⟨_, growth, _⟩ := resolved_table_bounds original resolve
+            have same := resolved_lit_maps resolve
+            obtain ⟨built, atBuilt, sameMap⟩ := same k mc atCtx
+            obtain ⟨terms, atTerms, mapPlaced⟩ := placedBuilt k built atBuilt
+            rw [sameMap] at mapped
+            obtain ⟨term, start, atTerm, placed⟩ := mapPlaced j id mapped
+            obtain ⟨m, atModule, chunks⟩ := positions k terms
+              (by simpa only [BeamcProofs.Ssa.deref_val] using atTerms)
+            obtain ⟨bytes, atBytes, decodes⟩ := chunks j term atTerm
+            refine ⟨m, bytes, term, start, atModule, atBytes, decodes, ?_⟩
+            have result := placed.extend growth.1
+            first
+              | exact result
+              | (rw [sameAtoms]; exact result)
+              | (rw [← sameAtoms] at result; exact result)
 
 end BeamcProofs.Sim.BeamToSsa.LiftLiteralArena

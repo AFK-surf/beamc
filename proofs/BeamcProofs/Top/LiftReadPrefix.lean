@@ -765,6 +765,71 @@ private theorem i64_max_u64 : (IScalar.hcast .U64 Aeneas.Std.core.num.I64.MAX).v
   rw [IScalar.hcast_val_eq]
   rfl
 
+/-- A `LiteralRef` read emits the constant row of the module literal `lit_map[i]`. -/
+theorem literal_ref_parts {st readState : FnLift} {input : LiftInput} {i : U32} {index : Usize}
+    {v : ssa.ValId} (read : FnLift.read st input (.LiteralRef i) index = ok (.Ok v, readState)) :
+    ∃ root : U32, input.mc.lit_map.val[i.val]? = some root ∧
+      FnLift.emit_constant st (.Literal root) = ok (v, readState) := by
+  have whole := read
+  simp only [FnLift.read] at whole
+  obtain ⟨o, ridRun, whole⟩ := (bind_eq_ok _ _ _).mp whole
+  cases o with
+  | some r => simp [FnLift.rid] at ridRun
+  | none =>
+    simp only at whole
+    obtain ⟨lit, root, whole⟩ := (bind_eq_ok _ _ _).mp whole
+    obtain ⟨⟨vi, after⟩, run, finish⟩ := (bind_eq_ok _ _ _).mp whole
+    obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    obtain rfl := Aeneas.Std.core.result.Result.Ok.inj same
+    simp only [FnLift.lit_root, lift, bind_ok] at root
+    obtain ⟨inside, litAt⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ root
+    refine ⟨lit, ?_, run⟩
+    rw [List.getElem?_eq_getElem (by simpa [cast_usize] using inside)]
+    simp [litAt, cast_usize]
+
+/-- **A `LiteralRef` operand**, from the program's literal link alone (no pushed leaves): one
+silent `move` of `programLink.literal (lit_map[i])`. `read_step` and the literal-move sites
+(`Top/LiftLiteralSite.lean`) both use it. -/
+theorem literal_ref_read {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports} (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {st : FnLift} {row : ssa.SsaBlock} {u : State World} (done : ReadDone site st row u)
+    {i : U32} {v : ssa.ValId} {readState : FnLift} {src : FullBeam.Src} {x : FullVal}
+    (read : FnLift.read st site.lifted.input (.LiteralRef i) site.bytecode = ok (.Ok v, readState))
+    (decoded : site.context.src (.LiteralRef i) = some src) (value : src.read s.frame.regs = some x)
+    (literals : ∀ (i : Nat) (id : U32) (v : FullVal), site.lifted.input.mc.lit_map.val[i]? = some id →
+      site.context.literals[i]? = some (some v) → (CoreToFullSsa.programLink core).literal id.val = some v)
+    {readRow : ssa.SsaBlock} (rowAt : readState.blocks.val[site.current.val]? = some readRow)
+    (later : readRow.instrs.val <+: site.original.instrs.val)
+    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty → site.fn.val_types.val[id.val]? = some ty)
+    (valuesFit : st.val_types.val.length < 2 ^ 32) :
+    ∃ ready events, Prefix runtime program u ready events ∧ ReadDone site readState readRow ready ∧
+      (CoreToFullSsa.operand site.entry.params.val v).read ready.frame.regs = some x ∧
+      ReadGrows site.entry.params.val st readState v u ready := by
+  obtain ⟨lit, mapped, run⟩ := literal_ref_parts read
+  cases resolved : site.context.literals[i.val]? with
+  | none =>
+    simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, resolved] at decoded
+  | some entry =>
+    cases entry with
+    | none =>
+      simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, resolved] at decoded
+    | some y =>
+      have yx : y = x := by
+        simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, resolved] at decoded
+        subst decoded
+        simpa [FullBeam.Src.read] using value
+      subst yx
+      have found := literals _ _ _ mapped resolved
+      exact constant_read site projected unique fits done rfl (List.prefix_refl _) run valuesFit
+        (fun instruction made typed => by
+          simp only [ssa.lift.constant_instr] at made
+          obtain rfl := (Result.ok_injective made).symm
+          exact literal_lowered typed found)
+        rowAt later typesKept
+
 /-- One operand from any read point. -/
 theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {s t : State World}
     (site : FramePlacement core s.frame t.frame)
@@ -896,32 +961,8 @@ theorem read_step {runtime : Runtime World} {core : ssa.SsaProgram} [BeamcProofs
           rfl)
         rowAt later typesKept
     | LiteralRef i =>
-      simp only at whole
-      obtain ⟨lit, root, whole⟩ := (bind_eq_ok _ _ _).mp whole
-      obtain ⟨⟨vi, after⟩, run, finish⟩ := (bind_eq_ok _ _ _).mp whole
-      obtain ⟨same, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
-      obtain rfl := Aeneas.Std.core.result.Result.Ok.inj same
-      simp only [FnLift.lit_root, lift, bind_ok] at root
-      obtain ⟨inside, litAt⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ root
-      have mapped : site.lifted.input.mc.lit_map.val[i.val]? = some lit := by
-        rw [List.getElem?_eq_getElem (by simpa [cast_usize] using inside)]
-        simp [litAt, cast_usize]
-      cases resolved : site.context.literals[i.val]? with
-      | none =>
-        simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, resolved] at decoded
-      | some entry =>
-        cases entry with
-        | none =>
-          simp [Frontend.Context.src, Frontend.source, Frontend.register, Frontend.immediate, resolved] at decoded
-        | some y =>
-          obtain rfl := literal y (by simp [Frontend.immediate, resolved]) rfl
-          have found := linked.literals _ _ _ mapped resolved
-          exact constant_read site projected unique fits done rfl (List.prefix_refl _) run valuesFit
-            (fun instruction made typed => by
-              simp only [ssa.lift.constant_instr] at made
-              obtain rfl := (Result.ok_injective made).symm
-              exact literal_lowered typed found)
-            rowAt later typesKept
+      exact literal_ref_read site projected unique fits done read decoded value linked.literals
+        rowAt later typesKept valuesFit
     | BigInt bytes =>
       simp only at whole
       obtain ⟨node, nodeRun, whole⟩ := (bind_eq_ok _ _ _).mp whole
