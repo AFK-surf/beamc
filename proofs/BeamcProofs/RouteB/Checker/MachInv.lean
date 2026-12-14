@@ -80,7 +80,8 @@ their word from their children's, so equal ids (or equal shapes over equal child
 words; constants and environment words are what `E` says, value nodes a representation of their
 value in the current view. -/
 structure PathVal (ar : WArena) (E : WEnv) (ρ : Nat → BitVec 64) : Prop where
-  value : ∀ i, (ar[i]?.any isValueNode) = true → ∃ t v, E.valNode i = some (t, v) ∧ LaneRepr E.view t (ρ i) v
+  value : ∀ i, E.live i → (ar[i]?.any isValueNode) = true →
+    ∃ t v, E.valNode i = some (t, v) ∧ LaneRepr E.view t (ρ i) v
   imm : ∀ i c, ar[i]? = some (.Imm c) → ρ i = BitVec.ofNat 64 c.val
   fresh : ∀ i k, ar[i]? = some (.Fresh k) → E.fresh (u k) = some (ρ i)
   spEntry : ∀ i, ar[i]? = some .SpEntry → ρ i = E.spEntry

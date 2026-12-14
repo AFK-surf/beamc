@@ -25,6 +25,7 @@ open BeamcProofs.CertCheck.SubstState
 open BeamcProofs.CertCheck.ApplyWrites
 open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.SegStep
+open BeamcProofs.Sim (cmpCond)
 
 open Classical in
 /-- The word a new `Fresh` node gets at a substitution: its register's word. -/
@@ -121,5 +122,30 @@ theorem cohSubst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) := by
   obtain ⟨hs, hg⟩ := substS R h
   exact ⟨hg, cohMove R hc ba bm rb hs wf fu opq noOvf small⟩
+
+/-- **`OpaqueFlagsCond`** (for B3's rule 9): a flags condition node `Opaque(OPQ_FLAGS_COND, Imm c,
+fl)` over an addition's flags is the condition of that addition's flag source (`FlagsVal.cond` /
+`FlagsVal.add`; `E.opaqueOp` is `none` at the reserved code, `OpqFree`). -/
+theorem opaqueFlagsCond_add {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    {i : Nat} {k ci fl p q : U32} {c : U64} {cond : beamc_core.mach.Cond}
+    (hi : (wArena ar)[i]? = some (.Opaque k ci fl)) (hk : k.val = 61862)
+    (hci : (wArena ar)[u ci]? = some (.Imm c)) (h11 : c.val ≤ 11)
+    (hcc : condOfCode c.val = some cond) (hfl : (wArena ar)[u fl]? = some (.Add p q)) :
+    ρ i = optWord ((BeamcProofs.Sim.FlagSrc.add (ρ (u p)) (ρ (u q))).condition cond) := by
+  rw [hc.fv.cond i k ci fl c cond hi hk hci h11 hcc, hc.fv.add _ p q hfl]
+  rfl
+
+/-- `OpaqueFlagsCond` over a compare's flags: the compare's condition. -/
+theorem opaqueFlagsCond_sub {R : Reads} {ar : Arena} {st : MState} {E : WEnv}
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    {i : Nat} {k ci fl p q : U32} {c : U64} {cond : beamc_core.mach.Cond}
+    (hi : (wArena ar)[i]? = some (.Opaque k ci fl)) (hk : k.val = 61862)
+    (hci : (wArena ar)[u ci]? = some (.Imm c)) (h11 : c.val ≤ 11)
+    (hcc : condOfCode c.val = some cond) (hfl : (wArena ar)[u fl]? = some (.Sub p q)) :
+    ρ i = optWord (cmpCond cond (ρ (u p)) (ρ (u q))) := by
+  rw [hc.fv.cond i k ci fl c cond hi hk hci h11 hcc]
+  unfold FlagState.condition
+  rw [hc.fv.sub _ p q hfl]
 
 end BeamcProofs.CertCheck.Walk

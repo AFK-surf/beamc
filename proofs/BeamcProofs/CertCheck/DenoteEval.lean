@@ -38,7 +38,7 @@ theorem denote_eval {ar : WArena} {E : WEnv} {ρ : Nat → BitVec 64} {R : Reads
     (pv : PathVal ar E ρ) {x : Nat} {w : BitVec 64} (d : DenoteW ar E R x w)
     (mt : MachTree ar x) : w = evalC ar E ρ R x := by
   induction d with
-  | value hn hv hr =>
+  | value hl hn hv hr =>
     obtain ⟨w', hw', hal, -⟩ := mt_inv mt
     rw [hw'] at hn
     cases w' <;> simp_all [isValueNode, allowedW]
