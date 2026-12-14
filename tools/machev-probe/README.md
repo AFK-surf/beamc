@@ -73,3 +73,20 @@ The clauses it cannot decide are rows of `proofs/scoreboard/TCB_UNTESTED.jsonl` 
 `xrun.sh` builds OTP's boot (erts, kernel, stdlib and `xhello.erl`, entry `init:boot/1`,
 `start.boot`): `boot_entry` reaches the on-load functions and `init:boot/1`, `apply_entry` every
 spawn. CI runs it after `run.sh`, in the same report mode.
+
+## Nested-binary collection check (`gcrun.sh`)
+
+`Relocated` (RT-COLLECT-CONTRACT (II)) says every root represents the same value after a
+collection; with `FullRepr`'s cons / tuple cells holding any representation, that includes
+binaries at any depth. `sfgc.erl` keeps conses, tuples and maps holding heap binaries, ProcBins,
+sub-binaries of both and non-byte bitstrings live across collections (`erlang:garbage_collect/0`
+and allocation pressure, twice, meant to take them into the old generation; not checked), and prints for each case
+whether its rendering (`fp/1`: bit sizes and bytes, no addresses) and its external term format
+are the same as before. `gcrun.sh` requires every case unchanged, the printed lines equal to
+OTP's, sfgc.exe exiting normally (a crash or a signal is a failure, with its status), and at
+least one collection after the values were taken (`gccount.py` counts `beamrt::gc::collect` from
+the first `erlang:garbage_collect/0` request on; otherwise the case proves nothing). Same report
+mode as `run.sh`; it writes `gccheck.txt` itself, and exits non-zero (not 3) when erlc, beamc or
+the gdb probe fails.
+This checks the value the roots represent, not the heap words: a collector that copied a binary
+child to a wrong but equal-looking place would pass.
