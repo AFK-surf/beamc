@@ -1,4 +1,4 @@
-import BeamcProofs.SsaSym.Sound
+import BeamcProofs.SsaSym.Instr
 import BeamcProofs.SsaSym.Intern
 import BeamcProofs.SsaSym.Arena
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
@@ -619,7 +619,10 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
     InstrSound runtime p s f base entry ar' E syms r row := by
   sorry
 
-/-- Stub for P1 (rule 6 barrier, source half): `CallBif` without an exception edge and `Send`. -/
+/-- **Rule 6, source half: the effect rows.** `CallBif` without an exception edge lowers to a
+returning `callImport` (`.keep dst`) and `Send` to a `send` primitive with no failure exit; both
+read the operand registers the operand symbols denote and write `dst`'s slot (`effectArgs`). What
+the call or send does is the machine side's barrier pairing (rule 6), not this lemma. -/
 theorem sound_effect_barrier (runtime : Runtime World) (p : Program) (s : State World)
     {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
     {resume : Option Edge} {ins : ssa.SsaInstr} {row : Block} {ar : Arena} {E : Env} {syms : List Nat}
@@ -629,6 +632,14 @@ theorem sound_effect_barrier (runtime : Runtime World) (p : Program) (s : State 
     (operands : ArgsDenote ar E entry s.frame.regs (instrOperands ins) syms) :
     InstrSound runtime p s f base entry ar E syms
       ⟨.effect, [(dst, NONE)], NONE, none⟩ row := by
-  sorry
+  rcases barrier with ⟨m, fn, xs, rfl⟩ | ⟨a, b, c, rfl⟩
+  · simp only [instrExt, callEdge, instr, Option.some.injEq] at lowered
+    subst lowered
+    exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
+  · have h : instrExt names f base entry (.Send dst a b c) link resume =
+        some (.prim ⟨.send, [operand entry a, operand entry b], [slot entry dst], none⟩) := rfl
+    rw [h, Option.some.injEq] at lowered
+    subst lowered
+    exact ⟨_, rfl, mapM_read_of_argsDenote operands⟩
 
 end BeamcProofs.SsaSym.Ext
