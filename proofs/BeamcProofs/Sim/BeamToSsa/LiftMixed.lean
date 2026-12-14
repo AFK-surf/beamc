@@ -109,7 +109,7 @@ structure LinkedLift (core : ssa.SsaProgram) [ProgOf core] (f : ssa.SsaFunction)
   origin : ∀ src, ProgOf.prog core = some src →
     ∃ plan info, BeamcCore.Lift.ssa.program.lift_prepare src.beam = ok (.Ok plan) ∧
       info ∈ plan.ctx.funcs.val ∧ src.beam.modules.val[info.module.val]? = some input.m ∧
-      plan.ctx.mods.val[info.module.val]? = some input.mc
+      plan.ctx.mods.val[info.module.val]? = some input.mc ∧ ready.fi = info
   /-- The emitted value and literal counts fit `u32`: the lift checks them fail-closed after
   emission (`ids_fit_u32`; `LiftFunction.lengths_fit_of_lift_function`). -/
   fits : emitted.val_types.val.length < 2 ^ 32 ∧ emitted.new_lits.val.length < 2 ^ 32 := by

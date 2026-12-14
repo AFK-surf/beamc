@@ -39,7 +39,7 @@ theorem placement_atoms {World : Type} {runtime : Runtime World} {core : BeamcCo
     (setting : Setting runtime core real lifted folded) (site : LiftMixed.FramePlacement core s t)
     {i : Nat} {g : U32} (mapped : site.lifted.input.mc.atom_map.val[i]? = some g) :
     Frontend.atomId site.context.link site.context.module i = some g.val := by
-  obtain ⟨plan, info, prepared, -, atModule, atCtx⟩ := site.lifted.origin _ setting.prog
+  obtain ⟨plan, info, prepared, -, atModule, atCtx, -⟩ := site.lifted.origin _ setting.prog
   have samePlan : plan = real.plan := by
     have h := prepared.symm.trans real.prepares
     have e := Result.ok_injective h

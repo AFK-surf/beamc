@@ -69,7 +69,7 @@ theorem placement_literals {World : Type} {runtime : Runtime World} {core : Beam
     {i : Nat} {id : U32} {v : FullVal} (mapped : site.lifted.input.mc.lit_map.val[i]? = some id)
     (resolved : site.context.literals[i]? = some (some v)) :
     (CoreToFullSsa.programLink core).literal id.val = some v := by
-  obtain ⟨plan, info, prepared, member, atModule, atCtx⟩ := site.lifted.origin _ setting.prog
+  obtain ⟨plan, info, prepared, member, atModule, atCtx, -⟩ := site.lifted.origin _ setting.prog
   have samePlan : plan = real.plan := by
     have h := prepared.symm.trans real.prepares
     have e := Result.ok_injective h

@@ -177,7 +177,7 @@ theorem placement_module_source {World : Type} {runtime : Runtime World} {core :
         LiftIndirect.foldInstruction real.canonical real.tailSites ⟨site.context.modAtom, pc⟩
           (LiftSourceNames.canonicalInstruction real.names (LiftSourceNames.resolveRecords real.records p))) := by
   -- the placed module, its index in the real plan and its literal table
-  obtain ⟨plan', info, prep', _, atM, atMc⟩ := site.lifted.origin _ setting.prog
+  obtain ⟨plan', info, prep', _, atM, atMc, -⟩ := site.lifted.origin _ setting.prog
   have planEq : plan' = real.plan := by
     have h : BeamcCore.Lift.ssa.program.lift_prepare real.beam = ok (.Ok plan') := prep'
     rw [real.prepares] at h
