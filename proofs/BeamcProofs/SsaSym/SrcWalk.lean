@@ -133,14 +133,14 @@ theorem baseRecipe_leaf {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {d : ssa.ValI
 /-- What `const_node`'s loops keep: the arena grows, and a found symbol is the leaf of a constant
 row defining `u`. -/
 def CGood (f : ssa.SsaFunction) (u : U32) (ar0 ar1 : ssa_sym.sym.Arena) (out : U32) : Prop :=
-  ar1.overflow = false → (absArena ar1).length < NONE →
+  (ar0.overflow = true → ar1.overflow = true) ∧ (ar1.overflow = false → (absArena ar1).length < NONE →
     absArena ar0 <+: absArena ar1 ∧ (out.val ≠ NONE → out.val < (absArena ar1).length ∧
       ∃ blk ins nd, blk ∈ f.blocks.val ∧ ins ∈ blk.instrs.val ∧
-        baseRecipe f ins [] = .pure u (.leaf (absNode nd)) ∧ (absArena ar1)[out.val]? = some (absNode nd))
+        baseRecipe f ins [] = .pure u (.leaf (absNode nd)) ∧ (absArena ar1)[out.val]? = some (absNode nd)))
 
 theorem cgood_init (f : ssa.SsaFunction) (u : U32) (ar : ssa_sym.sym.Arena) :
     CGood f u ar ar BeamcCore.CertCheck.ssa_sym.sym.NONE :=
-  fun _ _ => ⟨List.prefix_refl _, fun ne => absurd none_val ne⟩
+  ⟨id, fun _ _ => ⟨List.prefix_refl _, fun ne => absurd none_val ne⟩⟩
 
 theorem cgood_step {f : ssa.SsaFunction} {u : U32} {ar0 ar1 ar2 : ssa_sym.sym.Arena} {out out2 : U32}
     {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} {s : Slice U32} {s1 : ssa_sym.ssa.InstrSym}
@@ -150,13 +150,13 @@ theorem cgood_step {f : ssa.SsaFunction} {u : U32} {ar0 ar1 ar2 : ssa_sym.sym.Ar
     (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar1 f ins s = ok (s1, ar2))
     (pick : (∀ d x, s1.defs.val = [(d, x)] → out2 = x) ∧ (s1.defs.val = [] → out2 = out)) :
     CGood f u ar0 ar2 out2 := by
-  intro nov bound
   rcases const_sym_pc (defines_const_true hdef) h with ⟨rfl, hd⟩ | ⟨d, nd, n, hi, hd, hr⟩
   · rw [pick.2 hd]
-    exact good nov bound
-  · obtain ⟨nov1, ir⟩ := intern_full hi nov bound
+    exact good
+  · refine ⟨fun o => intern_ov hi (good.1 o), fun nov bound => ?_⟩
+    obtain ⟨nov1, ir⟩ := intern_full hi nov bound
     have l1 := ir.pre.length_le
-    obtain ⟨pre, -⟩ := good nov1 (by omega)
+    obtain ⟨pre, -⟩ := good.2 nov1 (by omega)
     rw [pick.1 d n hd]
     refine ⟨pre.trans ir.pre, fun _ => ⟨(List.getElem?_eq_some_iff.mp ir.get).1, blk, ins, nd, mb, mi,
       ?_, ir.get⟩⟩
@@ -286,11 +286,39 @@ theorem const_node_sound {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {u i
     absArena ar <+: absArena ar' ∧ i.val < (absArena ar').length ∧
       denote (absArena ar') E i.val = regs (slot entry u) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.const_node at h
-  obtain ⟨pre, found⟩ := const_outer _ _ _ _ _ (cgood_init f u ar) h nov bound
+  obtain ⟨pre, found⟩ := (const_outer _ _ _ _ _ (cgood_init f u ar) h).2 nov bound
   obtain ⟨lt, blk, ins, nd, mb, mi, hr, get⟩ := found ne
   refine ⟨pre, lt, ?_⟩
   rw [denote_leaf E (baseRecipe_leaf hr) get]
   exact (consts blk ins u (absNode nd) mb mi hr dom).symm
+
+theorem const_node_ov {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {u i : U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.const_node ar f u = ok (i, ar'))
+    (ov : ar.overflow = true) : ar'.overflow = true := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.const_node at h
+  exact (const_outer _ _ _ _ _ (cgood_init f u ar) h).1 ov
+
+/-- `src_val` keeps an overflowed arena overflowed. -/
+theorem src_val_ov {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {u i : U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_val ar f ps u = ok (i, ar'))
+    (ov : ar.overflow = true) : ar'.overflow = true := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_val at h
+  bindv h as iu with hiu
+  dsimp only at h
+  split at h
+  · cases (Prod.mk.inj (Result.ok_injective h)).2; exact ov
+  · bindv h as i2 with hi2
+    bindv h as i3 with hi3
+    split at h
+    · bindv h as i4 with hi4
+      bindv h as i5 with hi5
+      cases (Prod.mk.inj (Result.ok_injective h)).2; exact ov
+    · bindv h as i4 with hi4
+      bindv h as rb with hrb
+      split at h
+      · exact intern_ov h ov
+      · exact const_node_ov h ov
 
 /-- `src_val`: a non-`NONE` result denotes the value's register. -/
 theorem src_val_sound {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
@@ -349,6 +377,130 @@ theorem src_val_sound {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           rw [← i4v] at *
           simp [List.getElem?_eq_getElem ltb, readable]
       · exact const_node_sound h nov bound consts dom ne
+
+/-- `src_val` only appends. -/
+theorem src_val_prefix {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {u i : U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_val ar f ps u = ok (i, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    absArena ar <+: absArena ar' := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_val at h
+  bindv h as iu with hiu
+  dsimp only at h
+  split at h
+  · cases (Prod.mk.inj (Result.ok_injective h)).2; exact List.prefix_refl _
+  · bindv h as i2 with hi2
+    bindv h as i3 with hi3
+    split at h
+    · bindv h as i4 with hi4
+      bindv h as i5 with hi5
+      cases (Prod.mk.inj (Result.ok_injective h)).2; exact List.prefix_refl _
+    · bindv h as i4 with hi4
+      bindv h as rb with hrb
+      split at h
+      · exact (intern_spec h nov bound).pre
+      · unfold BeamcCore.CertCheck.certcheck_mach.path_check.const_node at h
+        exact ((const_outer _ _ _ _ _ (cgood_init f u ar) h).2 nov bound).1
+
+theorem envDenote_prefix {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
+    {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {pos : Nat × Nat}
+    (env : EnvDenote ar E f entry ps regs pos) (pre : ar <+: ar') :
+    EnvDenote ar' E f entry ps regs pos := by
+  refine ⟨fun v i hv ne => ?_, env.2.1, env.2.2⟩
+  obtain ⟨lt, d⟩ := env.1 v i hv ne
+  exact ⟨Nat.lt_of_lt_of_le lt pre.length_le, by rw [denote_prefix E pre i lt]; exact d⟩
+
+/-- What `syms`'s loop keeps. -/
+def SymsInv (f : ssa.SsaFunction) (ar0 : ssa_sym.sym.Arena) (vs : List ssa.ValId) (E : Env)
+    (entry : List ssa.ValId) (regs : RegFile) (ar1 : ssa_sym.sym.Arena) (out : List U32) : Prop :=
+  (ar0.overflow = true → ar1.overflow = true) ∧
+  (ar1.overflow = false → (absArena ar1).length < NONE →
+    absArena ar0 <+: absArena ar1 ∧ out.length ≤ vs.length ∧
+    ∀ j (hj : j < out.length) (hv : j < vs.length), (out[j]'hj).val ≠ NONE →
+      (out[j]'hj).val < (absArena ar1).length ∧
+      denote (absArena ar1) E (out[j]'hj).val = regs (slot entry (vs[j]'hv)))
+
+theorem syms_loop_sound {f : ssa.SsaFunction} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {vs : Slice ssa.ValId} {E : Env} {entry : List ssa.ValId} {regs : RegFile} {pos : Nat × Nat}
+    {ar0 : ssa_sym.sym.Arena}
+    (env : EnvDenote (absArena ar0) E f entry ps regs pos)
+    (dom : ∀ u ∈ vs.val, DefDominates f u pos) :
+    ∀ (ar : ssa_sym.sym.Arena) (out : alloc.vec.Vec U32) (i : Usize) (out' : alloc.vec.Vec U32)
+      (ar' : ssa_sym.sym.Arena),
+      i.val = out.val.length → i.val ≤ vs.val.length → SymsInv f ar0 vs.val E entry regs ar out.val →
+      BeamcCore.CertCheck.certcheck_mach.path_check.syms_loop ar f ps vs out i = ok (out', ar') →
+      SymsInv f ar0 vs.val E entry regs ar' out'.val ∧ out'.val.length = vs.val.length := by
+  intro ar out i out' ar' hi hle0 inv h
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : ssa_sym.sym.Arena × alloc.vec.Vec U32 × Usize) =>
+      st.2.2.val = st.2.1.val.length ∧ st.2.2.val ≤ vs.val.length ∧
+        SymsInv f ar0 vs.val E entry regs st.1 st.2.1.val)
+    (fun (r : alloc.vec.Vec U32 × ssa_sym.sym.Arena) =>
+      SymsInv f ar0 vs.val E entry regs r.2 r.1.val ∧ r.1.val.length = vs.val.length)
+    ?_ ?_ _ _ ⟨hi, hle0, inv⟩ h
+  · rintro ⟨ar1, out1, i1⟩ x' ⟨hi1, hle, inv1⟩ step
+    simp only at hi1 hle inv1 ⊢
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms_loop.body at step
+    dsimp only at step
+    split at step
+    · rename_i hlt
+      bindv step as vi with hvi
+      bindv step as ⟨i2, ar2⟩ with hsv
+      bindv step as out2 with hpush
+      bindv step as i3 with hi3
+      have st := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq] at st
+      subst st
+      have hvi' := (BeamcProofs.Ssa.sidx_ok _ _ _ hvi).2
+      have o2 := BeamcProofs.Ssa.push_ok _ _ _ hpush
+      have i3v : i3.val = i1.val + 1 := by
+        have := UScalar.add_equiv i1 1#usize; rw [hi3] at this; simp at this; omega
+      have ltv : i1.val < vs.val.length := by simpa using hlt
+      dsimp only
+      refine ⟨by simp [i3v, o2, hi1], by omega, fun o => src_val_ov hsv (inv1.1 o), fun nov2 bound2 => ?_⟩
+      have nov1 : ar1.overflow = false := by
+        cases e : ar1.overflow
+        · rfl
+        · have := src_val_ov hsv e; rw [nov2] at this; cases this
+      have pre12 := src_val_prefix hsv nov2 bound2
+      obtain ⟨pre01, lenle, olds⟩ := inv1.2 nov1 (Nat.lt_of_le_of_lt pre12.length_le bound2)
+      refine ⟨pre01.trans pre12, by simp [o2]; omega, ?_⟩
+      intro j hj hv ne
+      simp only [o2, List.length_append, List.length_singleton] at hj
+      by_cases hjl : j < out1.val.length
+      · have e : (out2.val[j]'(by simp [o2]; omega)) = out1.val[j]'hjl := by
+          simp only [o2]; exact List.getElem_append_left hjl
+        simp only [e] at ne ⊢
+        obtain ⟨lt, d⟩ := olds j hjl hv ne
+        exact ⟨Nat.lt_of_lt_of_le lt pre12.length_le, by rw [denote_prefix E pre12 _ lt]; exact d⟩
+      · have hj' : j = out1.val.length := by omega
+        subst hj'
+        have e : (out2.val[out1.val.length]'(by simp [o2])) = i2 := by
+          simp only [o2]; simp
+        simp only [e] at ne ⊢
+        have hu : vi = vs.val[out1.val.length]'hv := by rw [hvi']; simp [hi1]
+        rw [hu] at hsv
+        exact (src_val_sound hsv nov2 bound2 (envDenote_prefix env pre01)
+          (dom _ (List.getElem_mem _)) ne).2
+    · simp at step
+  · rintro ⟨ar1, out1, i1⟩ ⟨out2, ar2⟩ ⟨hi1, hle, inv1⟩ step
+    simp only at hi1 hle inv1 ⊢
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms_loop.body at step
+    dsimp only at step
+    split at step
+    · bindv step as vi with hvi
+      bindv step as ⟨i2, ar3⟩ with hsv
+      bindv step as out3 with hpush
+      bindv step as i3 with hi3
+      simp at step
+    · rename_i hge
+      have st := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at st
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj st
+      refine ⟨inv1, ?_⟩
+      have : vs.val.length ≤ i1.val := by simpa using hge
+      omega
 
 /-- **Rule 8, pure segments.** -/
 theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
