@@ -10912,35 +10912,94 @@ def mach_verify.cert.raise_row
         else ok (core.result.Result.Err 24#u16)
       else ok (core.result.Result.Err 24#u16)
 
+/-- [beamc_core::mach_verify::linear::table::admitted_row]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.admitted_row
+  (e : mach_verify.linear.table.Admitted) (module : Str) (function : Str)
+  (arity : Std.Usize) :
+  Result Bool
+  := do
+  if e.arity = arity
+  then
+    let s ← core.str.Str.as_bytes e.module
+    let s1 ← core.str.Str.as_bytes module
+    let i ← beam.keys.cmp_bytes s s1
+    if i = 0#i32
+    then
+      let s2 ← core.str.Str.as_bytes e.function
+      let s3 ← core.str.Str.as_bytes function
+      let i1 ← beam.keys.cmp_bytes s2 s3
+      ok (i1 = 0#i32)
+    else ok false
+  else ok false
+
+/-- [beamc_core::mach_verify::linear::table::ADMITTED]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ADMITTED
+  : Array mach_verify.linear.table.Admitted 4#usize :=
+  Array.make 4#usize [
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "get_module_info"),
+       arity := 1#usize
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "get_module_info"),
+       arity := 2#usize
+     } : mach_verify.linear.table.Admitted),
+    ({
+       module := (toStr "erlang"),
+       function := (toStr "display"),
+       arity := 1#usize
+     } : mach_verify.linear.table.Admitted),
+    ({ module := (toStr "erlang"), function := (toStr "halt"), arity := 2#usize
+     } : mach_verify.linear.table.Admitted)
+    ]
+
+/-- [beamc_core::mach_verify::linear::table::admitted_at]:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+def mach_verify.linear.table.admitted_at
+  (index : Std.Usize) (module : Str) (function : Str) (arity : Std.Usize) :
+  Result Bool
+  := do
+  let a ← Array.index_usize mach_verify.linear.table.ADMITTED index
+  mach_verify.linear.table.admitted_row a module function arity
+
+/-- [beamc_core::mach_verify::linear::table::ADMITTED_COUNT]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def mach_verify.linear.table.ADMITTED_COUNT : Std.Usize := 4#usize
+
+/-- [beamc_core::mach_verify::linear::table::f0_builtin]: loop 0:
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[rust_loop]
+def mach_verify.linear.table.f0_builtin_loop
+  (module : Str) (function : Str) (arity : Std.Usize) (i : Std.Usize) :
+  Result Bool
+  := do
+  if i >= mach_verify.linear.table.ADMITTED_COUNT
+  then ok false
+  else
+    let b ← mach_verify.linear.table.admitted_at i module function arity
+    if b
+    then ok true
+    else
+      let i1 ← i + 1#usize
+      mach_verify.linear.table.f0_builtin_loop module function arity i1
+partial_fixpoint
+
 /-- [beamc_core::mach_verify::linear::table::f0_builtin]:
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
     Visibility: public -/
+@[reducible]
 def mach_verify.linear.table.f0_builtin
   (module : Str) (function : Str) (arity : Std.Usize) : Result Bool := do
-  let s ← core.str.Str.as_bytes module
-  let s1 ← core.str.Str.as_bytes (toStr "erlang")
-  let i ← beam.keys.cmp_bytes s s1
-  if i = 0#i32
-  then
-    let s2 ← core.str.Str.as_bytes function
-    let s3 ← core.str.Str.as_bytes (toStr "get_module_info")
-    let i1 ← beam.keys.cmp_bytes s2 s3
-    if i1 = 0#i32
-    then if arity = 1#usize
-         then ok true
-         else ok (arity = 2#usize)
-    else
-      let s4 ← core.str.Str.as_bytes (toStr "display")
-      let i2 ← beam.keys.cmp_bytes s2 s4
-      if i2 = 0#i32
-      then ok (arity = 1#usize)
-      else
-        let s5 ← core.str.Str.as_bytes (toStr "halt")
-        let i3 ← beam.keys.cmp_bytes s2 s5
-        if i3 = 0#i32
-        then ok (arity = 2#usize)
-        else ok false
-  else ok false
+  mach_verify.linear.table.f0_builtin_loop module function arity 0#usize
 
 /-- [beamc_core::mach_verify::linear::matcher::packed_mfa]:
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'

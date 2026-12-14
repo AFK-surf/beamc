@@ -2431,6 +2431,149 @@ theorem str_cmp_iff {s : String} {s1 t : Str} {lit : String} {r : I32}
   rw [keys_cmp_zero h, hs, hl]
   exact ⟨BeamcProofs.Lift.AtomTable.utf8Bytes_inj, fun e => e ▸ rfl⟩
 
+/-- A row of the extracted `ADMITTED` table names the entry `t` of `f0Builtins`. -/
+def AdmittedRow (e : mach_verify.linear.table.Admitted) (t : String × String × Nat) : Prop :=
+  e.module.val = beamc_core.utf8Bytes t.1 ∧ e.function.val = beamc_core.utf8Bytes t.2.1 ∧
+    e.arity.val = t.2.2
+
+/-- **The extracted `ADMITTED` is `f0Builtins`, row for row** (A0: one list; adding a builtin is
+adding a row on both sides, `f0_builtins_match_the_lean_spec` keeps them equal). -/
+theorem admitted_index {i : Usize} (hi : i.val < f0Builtins.length) :
+    ∃ e, Array.index_usize mach_verify.linear.table.ADMITTED i = .ok e ∧
+      ∃ t, f0Builtins[i.val]? = some t ∧ AdmittedRow e t := by
+  simp only [Array.index_usize, Array.getElem?_Usize_eq, mach_verify.linear.table.ADMITTED,
+    Array.make_val]
+  generalize i.val = k at hi ⊢
+  simp only [f0Builtins, List.length_cons, List.length_nil] at hi
+  interval_cases k <;>
+    exact ⟨_, rfl, _, rfl, by
+      refine ⟨?_, ?_, rfl⟩ <;> first | rfl | decide +kernel⟩
+
+/-- One row: `admitted_row` decides whether row `t` is `sm:sf/n`. -/
+theorem admitted_row_ok {e : mach_verify.linear.table.Admitted} {t : String × String × Nat}
+    {sm sf : String} {s1 s3 : Str} {n : Usize} {b : Bool} (row : AdmittedRow e t)
+    (v1 : s1.val = beamc_core.utf8Bytes sm) (v3 : s3.val = beamc_core.utf8Bytes sf)
+    (h : mach_verify.linear.table.admitted_row e s1 s3 n = .ok b) :
+    b = decide (t = (sm, sf, n.val)) := by
+  obtain ⟨rm, rf, ra⟩ := row
+  unfold mach_verify.linear.table.admitted_row at h
+  simp only [BeamcCore.MachVerify.core.str.Str.as_bytes, _root_.core.str.Str.as_bytes] at h
+  by_cases ha : e.arity = n
+  · rw [if_pos ha] at h
+    obtain ⟨a1, ha1, h⟩ := bind_ok_iff.mp h
+    obtain ⟨a2, ha2, h⟩ := bind_ok_iff.mp h
+    obtain ⟨c1, hc1, h⟩ := bind_ok_iff.mp h
+    obtain rfl := Result.ok_injective ha1
+    obtain rfl := Result.ok_injective ha2
+    try (rw [hc1] at h
+         obtain ⟨c1', hc1', h⟩ := bind_ok_iff.mp h
+         have ec := Result.ok_injective hc1'
+         subst ec)
+    have e1 := str_cmp_iff rm v1 hc1
+    by_cases hsm : t.1 = sm
+    · rw [if_pos (e1.mpr hsm)] at h
+      obtain ⟨a3, ha3, h⟩ := bind_ok_iff.mp h
+      obtain ⟨a4, ha4, h⟩ := bind_ok_iff.mp h
+      obtain rfl := Result.ok_injective ha3
+      obtain rfl := Result.ok_injective ha4
+      obtain ⟨c2, hc2, h⟩ := bind_ok_iff.mp h
+      try (rw [hc2] at h
+           obtain ⟨c2', hc2', h⟩ := bind_ok_iff.mp h
+           have ec := Result.ok_injective hc2'
+           subst ec)
+      have e2 := str_cmp_iff rf v3 hc2
+      have hb : b = decide (c2 = 0#i32) := by simpa using h.symm
+      subst hb
+      have hav : t.2.2 = n.val := by rw [← ra, ha]
+      obtain ⟨t1, t2, t3⟩ := t
+      simp only at hsm e2 hav
+      subst hsm hav
+      by_cases hsf : t2 = sf
+      · simp [hsf, e2.mpr hsf]
+      · have hc : ¬ (c2 = 0#i32) := fun c => hsf (e2.mp c)
+        rw [decide_eq_false hc]
+        simp [hsf]
+    · rw [if_neg (fun c => hsm (e1.mp c))] at h
+      have : b = false := by simpa using h.symm
+      subst this
+      obtain ⟨t1, t2, t3⟩ := t
+      simp only at hsm
+      simp [hsm]
+  · rw [if_neg ha] at h
+    have : b = false := by simpa using h.symm
+    subst this
+    have hn : t.2.2 ≠ n.val := fun c => ha (UScalar.eq_of_val_eq (by rw [ra, c]))
+    obtain ⟨t1, t2, t3⟩ := t
+    simp only at hn
+    simp [hn]
+
+/-- The scan from row `i` on: `true` iff some row at or after `i` is `sm:sf/n`. -/
+theorem f0_builtin_loop_ok {sm sf : String} {s1 s3 : Str} {n : Usize}
+    (v1 : s1.val = beamc_core.utf8Bytes sm) (v3 : s3.val = beamc_core.utf8Bytes sf) :
+    ∀ k (i : Usize) (b : Bool), f0Builtins.length - i.val = k →
+      mach_verify.linear.table.f0_builtin_loop s1 s3 n i = .ok b →
+      b = decide (∃ j t, i.val ≤ j ∧ f0Builtins[j]? = some t ∧ t = (sm, sf, n.val)) := by
+  intro k
+  induction k with
+  | zero =>
+    intro i b hk h
+    unfold mach_verify.linear.table.f0_builtin_loop at h
+    have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by
+      simp [mach_verify.linear.table.ADMITTED_COUNT, f0Builtins]
+    rw [if_pos (by
+      have : f0Builtins.length ≤ i.val := by omega
+      show mach_verify.linear.table.ADMITTED_COUNT ≤ i
+      rw [UScalar.le_equiv, hc]; exact this)] at h
+    have : b = false := by simpa using h.symm
+    subst this
+    symm
+    simp only [decide_eq_false_iff_not, not_exists, not_and]
+    intro j t hij hj _
+    have := (List.getElem?_eq_some_iff.mp hj).1
+    omega
+  | succ k ih =>
+    intro i b hk h
+    have hi : i.val < f0Builtins.length := by omega
+    unfold mach_verify.linear.table.f0_builtin_loop at h
+    have hc : mach_verify.linear.table.ADMITTED_COUNT.val = f0Builtins.length := by
+      simp [mach_verify.linear.table.ADMITTED_COUNT, f0Builtins]
+    rw [if_neg (by
+      show ¬ mach_verify.linear.table.ADMITTED_COUNT ≤ i
+      rw [UScalar.le_equiv, hc]; omega)] at h
+    obtain ⟨b0, hb0, h⟩ := bind_ok_iff.mp h
+    unfold mach_verify.linear.table.admitted_at at hb0
+    obtain ⟨e, he, hb0⟩ := bind_ok_iff.mp hb0
+    obtain ⟨e', he', t, ht, row⟩ := admitted_index hi
+    rw [he'] at he
+    obtain rfl := Result.ok_injective he
+    have hrow := admitted_row_ok row v1 v3 hb0
+    by_cases hit : b0 = true
+    · rw [if_pos hit] at h
+      have : b = true := by simpa using h.symm
+      subst this
+      rw [hit] at hrow
+      symm
+      simp only [decide_eq_true_eq]
+      exact ⟨i.val, t, le_refl _, ht, of_decide_eq_true hrow.symm⟩
+    · rw [if_neg hit] at h
+      obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
+      have hv : i1.val = i.val + 1 := add_one_ok hi1
+      have rest := ih i1 b (by omega) h
+      rw [rest]
+      have hnot : t ≠ (sm, sf, n.val) := by
+        intro c; apply hit; rw [hrow]; simp [c]
+      apply decide_eq_decide.mpr
+      constructor
+      · rintro ⟨j, t', hj, hjt, rfl⟩
+        exact ⟨j, _, by omega, hjt, rfl⟩
+      · rintro ⟨j, t', hj, hjt, rfl⟩
+        refine ⟨j, _, ?_, hjt, rfl⟩
+        rcases Nat.eq_or_lt_of_le hj with e | e
+        · subst e
+          rw [ht] at hjt
+          exact absurd (Option.some.inj hjt) hnot
+        · omega
+
 theorem f0_builtin_ok {atoms : List String} {mi fi : Nat} {sm sf : String} {s1 s3 : Str}
     {n : Usize} {b : Bool}
     (hm : atoms[mi]? = some sm) (hf : atoms[fi]? = some sf)
@@ -2438,99 +2581,16 @@ theorem f0_builtin_ok {atoms : List String} {mi fi : Nat} {sm sf : String} {s1 s
     (hs3 : BeamcCore.MachVerify.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref sf = .ok s3)
     (h : mach_verify.linear.table.f0_builtin s1 s3 n = .ok b) :
     b = isF0Builtin atoms mi fi n.val := by
-  have v1 := deref_val hs1
-  have v3 := deref_val hs3
-  have l1 : (toStr "erlang").val = beamc_core.utf8Bytes "erlang" := by
-    first | rfl | decide +kernel
-  have l2 : (toStr "get_module_info").val = beamc_core.utf8Bytes "get_module_info" := by
-    first | rfl | decide +kernel
-  unfold mach_verify.linear.table.f0_builtin at h
-  simp only [BeamcCore.MachVerify.core.str.Str.as_bytes, _root_.core.str.Str.as_bytes] at h
-  obtain ⟨a1, ha1, h⟩ := bind_ok_iff.mp h
-  obtain ⟨a2, ha2, h⟩ := bind_ok_iff.mp h
-  obtain ⟨c1, hc1, h⟩ := bind_ok_iff.mp h
-  have ea1 := Result.ok_injective ha1
-  have ea2 := Result.ok_injective ha2
-  subst ea1 ea2
-  try (rw [hc1] at h
-       obtain ⟨c1', hc1', h⟩ := bind_ok_iff.mp h
-       have ec := Result.ok_injective hc1'
-       subst ec)
-  have e1 := str_cmp_iff v1 l1 hc1
+  have r := f0_builtin_loop_ok (deref_val hs1) (deref_val hs3) _ 0#usize b rfl h
   unfold isF0Builtin
-  rw [hm, hf]
-  simp only [f0Builtins, List.mem_cons, List.mem_nil_iff, or_false, Prod.mk.injEq]
-  by_cases hsm : sm = "erlang"
-  · rw [if_pos (e1.mpr hsm)] at h
-    obtain ⟨a3, ha3, h⟩ := bind_ok_iff.mp h
-    obtain ⟨a4, ha4, h⟩ := bind_ok_iff.mp h
-    obtain ⟨c2, hc2, h⟩ := bind_ok_iff.mp h
-    have ea3 := Result.ok_injective ha3
-    have ea4 := Result.ok_injective ha4
-    subst ea3 ea4
-    try (rw [hc2] at h
-         obtain ⟨c2', hc2', h⟩ := bind_ok_iff.mp h
-         have ec := Result.ok_injective hc2'
-         subst ec)
-    have e2 := str_cmp_iff v3 l2 hc2
-    by_cases hsf : sf = "get_module_info"
-    · rw [if_pos (e2.mpr hsf)] at h
-      have i1 : n = 1#usize ↔ n.val = 1 := ⟨fun e => by subst e; rfl, fun e => UScalar.eq_of_val_eq (by simpa using e)⟩
-      have i2 : n = 2#usize ↔ n.val = 2 := ⟨fun e => by subst e; rfl, fun e => UScalar.eq_of_val_eq (by simpa using e)⟩
-      by_cases hn1 : n = 1#usize
-      · rw [if_pos hn1] at h
-        have : b = true := by simpa using h.symm
-        subst this
-        simp [hsm, hsf, i1.mp hn1]
-      · rw [if_neg hn1] at h
-        have : b = decide (n = 2#usize) := by simpa using h.symm
-        subst this
-        have hn1' : n.val ≠ 1 := fun c => hn1 (i1.mpr c)
-        simp [hsm, hsf, hn1', i2]
-    · rw [if_neg (fun c => hsf (e2.mp c))] at h
-      have l3 : (toStr "display").val = beamc_core.utf8Bytes "display" := by
-        first | rfl | decide +kernel
-      obtain ⟨a5, ha5, h⟩ := bind_ok_iff.mp h
-      obtain ⟨c3, hc3, h⟩ := bind_ok_iff.mp h
-      have ea5 := Result.ok_injective ha5
-      subst ea5
-      try (rw [hc3] at h
-           obtain ⟨c3', hc3', h⟩ := bind_ok_iff.mp h
-           have ec := Result.ok_injective hc3'
-           subst ec)
-      have e3 := str_cmp_iff v3 l3 hc3
-      have i1 : n = 1#usize ↔ n.val = 1 := ⟨fun e => by subst e; rfl, fun e => UScalar.eq_of_val_eq (by simpa using e)⟩
-      by_cases hsd : sf = "display"
-      · rw [if_pos (e3.mpr hsd)] at h
-        have : b = decide (n = 1#usize) := by simpa using h.symm
-        subst this
-        simp [hsm, hsd, i1]
-      · rw [if_neg (fun c => hsd (e3.mp c))] at h
-        have l4 : (toStr "halt").val = beamc_core.utf8Bytes "halt" := by
-          first | rfl | decide +kernel
-        obtain ⟨a6, ha6, h⟩ := bind_ok_iff.mp h
-        obtain ⟨c4, hc4, h⟩ := bind_ok_iff.mp h
-        have ea6 := Result.ok_injective ha6
-        subst ea6
-        try (rw [hc4] at h
-             obtain ⟨c4', hc4', h⟩ := bind_ok_iff.mp h
-             have ec := Result.ok_injective hc4'
-             subst ec)
-        have e4 := str_cmp_iff v3 l4 hc4
-        by_cases hsh : sf = "halt"
-        · rw [if_pos (e4.mpr hsh)] at h
-          have i2 : n = 2#usize ↔ n.val = 2 := ⟨fun e => by subst e; rfl, fun e => UScalar.eq_of_val_eq (by simpa using e)⟩
-          have : b = decide (n = 2#usize) := by simpa using h.symm
-          subst this
-          simp [hsm, hsh, i2]
-        · rw [if_neg (fun c => hsh (e4.mp c))] at h
-          have : b = false := by simpa using h.symm
-          subst this
-          simp [hsf, hsd, hsh]
-  · rw [if_neg (fun c => hsm (e1.mp c))] at h
-    have : b = false := by simpa using h.symm
-    subst this
-    simp [hsm]
+  rw [hm, hf, r]
+  apply decide_eq_decide.mpr
+  constructor
+  · rintro ⟨j, t, -, hj, rfl⟩
+    exact List.mem_of_getElem? hj
+  · intro mem
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp mem
+    exact ⟨j, _, Nat.zero_le _, hj, rfl⟩
 
 /-- The extracted checker admits `erlang:display/1` (the certified hello world's only call): read
 through an atom table naming `erlang` and `display`, `f0_builtin` answers `true`. -/

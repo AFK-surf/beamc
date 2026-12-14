@@ -623,13 +623,13 @@ fn rendered_table_lists_every_entry() {
     }
 }
 
-/// `F0_BUILTINS` is exactly the Lean `f0Builtins` list, name by name.
-/// `table::f0_builtin` (written out for the extraction) accepts exactly `F0_BUILTINS`.
+/// `ADMITTED` is exactly the Lean `f0Builtins` list, row by row (`f0_builtins_match_the_lean_spec`);
+/// `table::f0_builtin` (a scan of `ADMITTED`) accepts exactly its rows.
 #[test]
 fn f0_builtin_matches_the_list() {
-    use super::table::{f0_builtin, F0_BUILTINS};
-    for &(m, f, a) in F0_BUILTINS {
-        assert!(f0_builtin(m, f, a), "{m}:{f}/{a}");
+    use super::table::{f0_builtin, ADMITTED};
+    for e in ADMITTED {
+        assert!(f0_builtin(e.module, e.function, e.arity), "{}:{}/{}", e.module, e.function, e.arity);
     }
     let near = [
         ("erlang", "get_module_info", 0),
@@ -653,7 +653,7 @@ fn f0_builtin_matches_the_list() {
     for (m, f, a) in near {
         assert!(!f0_builtin(m, f, a), "{m}:{f}/{a}");
     }
-    assert_eq!(F0_BUILTINS.len(), 4);
+    assert_eq!(ADMITTED.len(), 4);
 }
 
 /// Every F0 builtin is an OTP 29 BIF (`erlang:is_builtin/3`, `ssa::bifs::BIFS`): a name the
@@ -661,8 +661,14 @@ fn f0_builtin_matches_the_list() {
 /// builtin-first resolution of `ApplyMfaPacked` would disagree with OTP.
 #[test]
 fn f0_builtins_are_otp_bifs() {
-    for &(m, f, a) in super::table::F0_BUILTINS {
-        assert!(crate::ssa::bifs::is_otp_bif(m, f, a as u32), "{m}:{f}/{a} is not an OTP 29 BIF");
+    for e in super::table::ADMITTED {
+        assert!(
+            crate::ssa::bifs::is_otp_bif(e.module, e.function, e.arity as u32),
+            "{}:{}/{} is not an OTP 29 BIF",
+            e.module,
+            e.function,
+            e.arity
+        );
     }
     assert!(!crate::ssa::bifs::is_otp_bif("erlang", "halt", 0));
     assert!(!crate::ssa::bifs::is_otp_bif("erlang", "halt", 1));
@@ -695,10 +701,10 @@ fn f0_builtins_match_the_lean_spec() {
     }
     // Reverse check: every tuple literal of the list was collected.
     assert_eq!(list.matches("(\"").count(), lean.len(), "unparsed tuples in f0Builtins");
-    let rust = super::table::F0_BUILTINS;
+    let rust = super::table::ADMITTED;
     assert_eq!(lean.len(), rust.len(), "{lean:?} vs {rust:?}");
     for (i, (m, f, a)) in lean.iter().enumerate() {
-        assert_eq!((m.as_str(), f.as_str(), *a), rust[i], "entry {i}");
+        assert_eq!((m.as_str(), f.as_str(), *a), (rust[i].module, rust[i].function, rust[i].arity), "entry {i}");
     }
 }
 

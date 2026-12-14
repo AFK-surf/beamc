@@ -96,7 +96,7 @@ pub fn out_of_memory(bytes: usize) -> ! {
 }
 
 /// Ends the runtime instance: a certified image reached `what` (a builtin, a NIF, a NIF
-/// library or an on-load control call) that its admitted list (`F0_BUILTINS`, see
+/// library or an on-load control call) that its admitted list (`ADMITTED`, see
 /// `crate::certified`) does not hold, before running it (R-RT-BIF-GATE, a fail-stop state of
 /// the top theorems). `name` is `module:function/arity` or the library's name. Native
 /// `_exit(EXIT_GATED)`; Wasm records `FATAL_INTERNAL_ERROR` and traps (the certified build
