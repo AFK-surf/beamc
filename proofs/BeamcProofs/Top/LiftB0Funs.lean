@@ -147,4 +147,118 @@ theorem make_fun3_parts {state after : FnLift} {input : LiftInput} {args : Slice
             d, row, hentry, hi, hfe', hrc, henv, helems, hread, hlen, hnew, hrow, hemit, hdst,
             hwrite⟩
 
+
+set_option maxHeartbeats 800000 in
+/-- **A successful `apply` (112).** The `n` argument registers, the module and function registers
+`x[n]`, `x[n+1]`, the exception edge, one fresh term value, its `CallApply` row, the x registers
+clobbered and `x0` bound to the result. -/
+theorem apply_parts {state after : FnLift} {input : LiftInput} {args : Slice beam.BeamArg}
+    {index : Usize}
+    (run : FnLift.lift_apply_or_make_fun state input args 112#u16 index = ok (.Ok (), after)) :
+    ∃ (arityArg : beam.BeamArg) (i : U64) (n n1 : U32) (vals : alloc.vec.Vec ssa.ValId)
+      (modV funV d : ssa.ValId) (handler : Option ssa.BlockId)
+      (exceptional allocated emitted clobbered : FnLift),
+      Slice.index_usize args 0#usize = ok arityArg ∧
+      BeamcCore.Lift.ssa.lift.uval arityArg = ok i ∧
+      UScalar.cast .U32 i = n ∧
+      FnLift.x_args state input n index = ok (.Ok vals) ∧
+      FnLift.reg_val state input n index = ok (.Ok modV) ∧
+      n + 1#u32 = ok n1 ∧
+      FnLift.reg_val state input n1 index = ok (.Ok funV) ∧
+      FnLift.exc_edge state input index = ok (.Ok handler, exceptional) ∧
+      FnLift.new_val exceptional ssa.ValType.Term = ok (d, allocated) ∧
+      FnLift.emit allocated (ssa.SsaInstr.CallApply d modV funV vals handler) = ok emitted ∧
+      FnLift.clobber_x emitted = ok clobbered ∧
+      0 < clobbered.regs.val.length ∧
+      after = { clobbered with regs := clobbered.regs.set 0#usize (some d) } := by
+  unfold FnLift.lift_apply_or_make_fun at run
+  obtain ⟨arityArg, harg, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨i, hi, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨n, hn, run⟩ := (bind_eq_ok _ _ _).mp run
+  have hn' : UScalar.cast .U32 i = n := by simpa [lift] using hn
+  obtain ⟨rx, hx, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases rx with
+  | Err e =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok vals =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨rm, hm, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases rm with
+    | Err e =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok modV =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      obtain ⟨n1, hn1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨rf, hf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases rf with
+      | Err e =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok funV =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+        obtain ⟨⟨re, exceptional⟩, he, run⟩ := (bind_eq_ok _ _ _).mp run
+        cases re with
+        | Err e =>
+          simp [core.result.Result.Insts.CoreOpsTry.branch,
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+        | Ok handler =>
+          simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+          obtain ⟨⟨d, allocated⟩, hnew, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨emitted, hemit, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨clobbered, hclob, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨⟨_, put⟩, stored, run⟩ := (bind_eq_ok _ _ _).mp run
+          obtain ⟨width, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ stored
+          exact ⟨arityArg, i, n, n1, vals, modV, funV, d, handler, exceptional, allocated, emitted,
+            clobbered, harg, hi, hn', hx, hm, hn1, hf, he, hnew, hemit, hclob, width,
+            ((Prod.mk.inj (Result.ok_injective run)).2).symm⟩
+
+set_option maxHeartbeats 800000 in
+/-- **A successful `apply_last` (113).** The same registers, the block closed by
+`TailCallApply`. -/
+theorem apply_last_parts {state after : FnLift} {input : LiftInput} {args : Slice beam.BeamArg}
+    {index : Usize}
+    (run : FnLift.lift_apply_or_make_fun state input args 113#u16 index = ok (.Ok (), after)) :
+    ∃ (arityArg : beam.BeamArg) (i : U64) (n n1 : U32) (vals : alloc.vec.Vec ssa.ValId)
+      (modV funV : ssa.ValId),
+      Slice.index_usize args 0#usize = ok arityArg ∧
+      BeamcCore.Lift.ssa.lift.uval arityArg = ok i ∧
+      UScalar.cast .U32 i = n ∧
+      FnLift.x_args state input n index = ok (.Ok vals) ∧
+      FnLift.reg_val state input n index = ok (.Ok modV) ∧
+      n + 1#u32 = ok n1 ∧
+      FnLift.reg_val state input n1 index = ok (.Ok funV) ∧
+      FnLift.terminate state (ssa.SsaTerm.TailCallApply modV funV vals) = ok after := by
+  unfold FnLift.lift_apply_or_make_fun at run
+  obtain ⟨arityArg, harg, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨i, hi, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨n, hn, run⟩ := (bind_eq_ok _ _ _).mp run
+  have hn' : UScalar.cast .U32 i = n := by simpa [lift] using hn
+  obtain ⟨rx, hx, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases rx with
+  | Err e =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok vals =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨rm, hm, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases rm with
+    | Err e =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok modV =>
+      simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+      obtain ⟨n1, hn1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨rf, hf, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases rf with
+      | Err e =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok funV =>
+        simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+        obtain ⟨term, hterm, run⟩ := (bind_eq_ok _ _ _).mp run
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        exact ⟨arityArg, i, n, n1, vals, modV, funV, harg, hi, hn', hx, hm, hn1, hf, hterm⟩
+
 end BeamcProofs.Top.LiftB0Funs
