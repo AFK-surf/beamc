@@ -15,6 +15,12 @@ THUNK-RETURN witness `thunkReturn_live` (`955a27f4`, `Top/ThunkReturnLive.lean`:
 through `apply_mfa_packed` returns and satisfies `ThunkReturnAllX86`; since #1501 `dcc4372b` / `f20d4898` its BIF returns `ok` over the argument in `x_regs[0]` (`live_returns`) and raises `error:badarg` over an earlier exception (`live_raises`), so the written-x0 and written-exc paths and `CurRootsInStack` are exercised; `loadsImage_live` (`79748e05d`) is the joint `LoadsImageX86` witness, its yield thunk suspending and resuming (`live_yield`); OPEN, low priority: `ABI-ROWS-NONDEGENERATE`, the Raise / grow rows have no Lean witness yet, SF's machev-probe covers them on real runs (2 raise / 9 grow, all pass), owner G4-try after the first OTP module). beamrt references are `crates/beamrt/src` @ main
 `41dbf77e`. Columns: **before** = on `475a9193` (without the written-fields roots); **after** = on `1e748a1d`.
 
+Since the runtime-row family R1 (K2, P1's design v2.1), `abiTable` reads every row from the
+runtime-entry table (`rowOf ∘ entryOf`, `Sim/MachEv.lean`). Each entry carries its kind, footprint
+mask and machine fields (`collects`, `ctxWrites`, `suspends`, `mayExit`). `abiTable_row_v0`
+(`Sim/RtTableCheck.lean`) shows every row equals the hand-written row it replaced, so the cells
+below are unchanged. A new row is a new table entry plus its cells here.
+
 Scope clauses used below (not gaps of a row, recorded once):
 * **S1 single process** — the concrete `signals` is `msgs = [] ∧ exit = none ∧ w' = w`
   (`abiTable`): no message, no exit signal arrives during a row. F2 (`Runtime.fetch`,
