@@ -23,6 +23,10 @@ on:
       - '.github/workflows/machev-probe.yml'
   workflow_dispatch:
 
+concurrency:
+  group: machev-probe-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   machev-probe:
     runs-on: ubuntu-latest
