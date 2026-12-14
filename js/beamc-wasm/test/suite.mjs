@@ -1323,6 +1323,7 @@ export async function runSuite(options) {
   const all = cases(options);
   for (const [name, body] of Object.entries(all)) {
     if (options.only && !options.only.some(part => name.includes(part))) continue;
+    if (options.skip?.some(part => name.includes(part))) continue;
     options.onStart?.(name);
     const metrics = {};
     const started = Date.now();

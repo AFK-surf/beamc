@@ -22,10 +22,12 @@ async function run(where) {
     return { ok: true, results: [], bench: rows.map(row => ({ where, ...row })) };
   }
   const only = params.getAll('only');
+  const skip = params.getAll('skip');
   // The harness's ws peers (no TCP in browsers).
   const servers = await (await fetch('/net.json')).json();
   return runSuite({
     module, adapter, vectors: vectors.vectors, only: only.length ? only : undefined,
+    skip: skip.length ? skip : undefined,
     onStart: name => progress(`${where}: start ${name}`),
     log: result => progress(`${where}: ${result.ok ? 'ok' : 'FAIL'} ${result.name} (${result.ms} ms)`),
     platform: { name: `${navigator.userAgent} (${where})`, compilesAtRuntime: true, browser: true, servers, ws: platformWs },

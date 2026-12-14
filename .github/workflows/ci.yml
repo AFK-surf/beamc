@@ -20,6 +20,7 @@ on:
       - 'scripts/*'
       - 'tools/otp_suites/**'
       - '.cargo/**'
+      - '.config/nextest.toml'
       - '.github/workflows/ci.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -36,6 +37,7 @@ on:
       - 'scripts/*'
       - 'tools/otp_suites/**'
       - '.cargo/**'
+      - '.config/nextest.toml'
       - '.github/workflows/ci.yml'
   workflow_dispatch:
 
@@ -117,10 +119,17 @@ jobs:
       - name: Boxed-layout SSOT gate (beamrt)
         if: steps.check-paths.outputs.skip != 'true'
         run: bash scripts/check-beamrt-ssot.sh
+      - name: Install cargo-nextest
+        if: steps.check-paths.outputs.skip != 'true'
+        uses: taiki-e/install-action@nextest
+      # nextest runs the test binaries side by side; .config/nextest.toml runs the timing tests
+      # alone and keeps the binaries with fixed scratch paths to one test at a time. It does not
+      # run doctests: `cargo test --doc` does.
       - name: Test and clippy
         if: steps.check-paths.outputs.skip != 'true'
         run: |
-          cargo test --workspace
+          cargo nextest run --workspace
+          cargo test --workspace --doc
           cargo clippy --workspace --all-targets -- -D warnings
       - name: F0 trace (the non-extracted inputs of proofs/BeamcProofs/Top/F0/RunData.lean) matches a fresh run
         if: steps.check-paths.outputs.skip != 'true'
@@ -238,18 +247,32 @@ jobs:
       - name: Mark the restored Cargo units (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh mark
+      - name: Install cargo-nextest
+        if: steps.check-paths.outputs.skip != 'true'
+        uses: taiki-e/install-action@nextest
       # backend_tests' x86-64 object checks need binutils that read x86-64; the native AArch64
-      # objdump cannot disassemble it.
-      - name: Install x86-64 binutils
-        if: steps.check-paths.outputs.skip != 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq binutils-x86-64-linux-gnu
+      # objdump cannot disassemble it. Installed while clippy runs.
       # The `cfg(target_arch = "aarch64")` code is linted only here.
-      - name: Clippy
+      - name: Install x86-64 binutils, and clippy
         if: steps.check-paths.outputs.skip != 'true'
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          (sudo apt-get update -qq && sudo apt-get install -y -qq binutils-x86-64-linux-gnu) \
+            > "$RUNNER_TEMP/apt.log" 2>&1 &
+          apt=$!
+          clippy=0
+          cargo clippy --workspace --all-targets -- -D warnings || clippy=$?
+          binutils=0
+          wait "$apt" || binutils=$?
+          echo "x86-64 binutils (exit $binutils):"
+          cat "$RUNNER_TEMP/apt.log"
+          [[ $clippy -eq 0 && $binutils -eq 0 ]]
       - name: Test
         if: steps.check-paths.outputs.skip != 'true'
-        run: cargo test --workspace --no-fail-fast
+        run: |
+          status=0
+          cargo nextest run --workspace --no-fail-fast || status=$?
+          cargo test --workspace --doc --no-fail-fast || status=$?
+          exit "$status"
       - name: Drop Cargo units this build did not use (main)
         if: steps.check-paths.outputs.skip != 'true' && (github.ref == 'refs/heads/main' && steps.check-cargo-cache.outputs.cache-hit != 'true')
         run: bash scripts/ci-prune-cargo-target.sh prune
@@ -378,66 +401,66 @@ jobs:
           wait "$fetch" || status=$?
           cat "$RUNNER_TEMP/js-tools.log"
           exit "$status"
-      - name: Runtime and reactor host fixtures
+      # The gates with no timing bound, four at a time: each takes its own temporary directory
+      # (and the dist test its own free ports) and only reads target/, and prints its log when
+      # all are done. The timing gates (the JS host package's end-to-end memory sampling, the
+      # crypto soft real-time gate and the single-scheduler latency gate) run alone after them.
+      - name: Wasm gates without a timing bound (runtime fixtures, on-load, dist kill, OTP boot, BIF errors, on-load NIF window, standard_error, corpus, host ABI, out of memory)
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
-          bash scripts/test-beamrt-wasm.sh --release --no-build
+          logs="$RUNNER_TEMP/wasm-gates"
+          mkdir -p "$logs"
+          names=()
+          gate() {
+            local name=$1; shift
+            while (( $(jobs -rp | wc -l) >= 4 )); do wait -n || true; done
+            names+=("$name")
+            ( status=0; "$@" > "$logs/$name.log" 2>&1 || status=$?; echo "$status" > "$logs/$name.status" ) &
+          }
+          # Longest first. The corpus runs two jobs of its own.
+          gate corpus python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
+            --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier --case '*inline_bif*' --case '*bs_web*' \
+            --case 'clbg_binarytrees' --case 'clbg_mandelbrot' --case 'wasm_emitter_*' --case wasm_input_order
+          gate otp-boot python3 scripts/test-beamc-otp-boot.py --no-build
+          gate host-abi python3 scripts/test-beamc-wasm-host-abi.py --no-build
+          gate standard-error python3 scripts/test-beamc-standard-error.py --no-build
+          gate dist-kill python3 scripts/test-beamc-dist-kill.py --no-build
+          gate on-load python3 scripts/test-beamc-on-load.py --no-build
+          gate bif-errors python3 scripts/test-beamc-bif-errors.py --no-build
+          gate on-load-nif-window python3 scripts/test-beamc-on-load-nif-window.py --no-build
+          gate runtime-fixtures bash scripts/test-beamrt-wasm.sh --release --no-build
+          gate out-of-memory python3 scripts/test-beamc-out-of-memory.py --no-build
+          wait
+          failed=()
+          for name in "${names[@]}"; do
+            status=$(cat "$logs/$name.status" 2>/dev/null || echo missing)
+            echo "::group::$name (exit $status)"
+            cat "$logs/$name.log"
+            echo "::endgroup::"
+            [[ $status == 0 ]] || failed+=("$name")
+          done
+          if (( ${#failed[@]} )); then
+            echo "::error::failed: ${failed[*]}"
+            exit 1
+          fi
       - name: JS host package on Node 22 and 24, Bun, workerd, Chromium, WebKit and Firefox, and over HTTP
         if: steps.wasm-paths.outputs.skip != 'true'
         run: |
           tools="$RUNNER_TEMP/js-tools"
           runner="docker run --rm --init --ipc=host -v $HOME:$HOME -v /tmp:/tmp -w $PWD $PLAYWRIGHT_IMAGE"
-          python3 scripts/test-beamc-wasm-js.py --no-build --node node --node "$NODE22" \
+          python3 scripts/test-beamc-wasm-js.py --no-build --jobs 4 --node node --node "$NODE22" \
             --browser-runner "$runner" \
             --bun "$(command -v bun)" --workerd "$tools/node_modules/.bin/workerd" \
             --browser chromium="$tools/node_modules/playwright-core" \
             --browser webkit="$tools/node_modules/playwright-core" \
             --browser firefox="$tools/node_modules/playwright-core" \
             --require node22,node24,bun,workerd,chromium,webkit,firefox,e2e-node,e2e-bun,e2e-workerd
-      - name: On-load functions on the host, the reactor and WASI
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: python3 scripts/test-beamc-on-load.py --no-build
-      - name: A killed distribution connection ends cleanly under the runtime archive
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: python3 scripts/test-beamc-dist-kill.py --no-build
-      - name: OTP's standard boot on the host, the reactor and WASI, from an OTP install and from modules with no .app file
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: python3 scripts/test-beamc-otp-boot.py --no-build
-      - name: Failing BIFs, their stack frames and erlang:is_builtin/3 against OTP 29.1.2
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: python3 scripts/test-beamc-bif-errors.py --no-build
-      - name: Calls into a module while its on-load function loads its NIF, under the runtime archive
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: python3 scripts/test-beamc-on-load-nif-window.py --no-build
-      - name: Runtime standard_error on the host, the reactor and WASI
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: python3 scripts/test-beamc-standard-error.py --no-build
       - name: Wasm crypto subset gate
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-crypto.py --no-build --require-gleam
-      - name: Static C NIF and core differential corpus, with host ABI v2 and adaptive initial memory
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: |
-          # The host ABI check uses a frozen clock and its own temporary directory, so it shares
-          # the machine with the corpus's two jobs; the timing gates (crypto soft real-time and
-          # the single-scheduler latency gate) still run alone.
-          python3 scripts/test-beamc-wasm-host-abi.py --no-build > "$RUNNER_TEMP/host-abi.log" 2>&1 &
-          host_abi=$!
-          corpus=0
-          python3 scripts/test-beamc-wasm.py --no-build --jobs 2 \
-            --case 'wasm_static_nif_*' --case wasm_fast_ops --case wasm_direct_tier --case '*inline_bif*' --case '*bs_web*' \
-            --case 'clbg_binarytrees' --case 'clbg_mandelbrot' --case 'wasm_emitter_*' --case wasm_input_order || corpus=$?
-          abi=0
-          wait "$host_abi" || abi=$?
-          echo "Host ABI v2 and adaptive initial memory (exit $abi):"
-          cat "$RUNNER_TEMP/host-abi.log"
-          [[ $corpus -eq 0 && $abi -eq 0 ]]
       - name: Single-scheduler latency and frozen-clock gate
         if: steps.wasm-paths.outputs.skip != 'true'
         run: python3 scripts/test-beamc-wasm-soft-rt.py --no-build
-      - name: Out of memory ends the instance (reactor, WASI, native)
-        if: steps.wasm-paths.outputs.skip != 'true'
-        run: python3 scripts/test-beamc-out-of-memory.py --no-build
       - name: Save Cargo registry and build artifacts (main)
         if: steps.wasm-paths.outputs.skip != 'true' && github.ref == 'refs/heads/main' && steps.wasm-cargo-cache.outputs.cache-hit != 'true'
         continue-on-error: true

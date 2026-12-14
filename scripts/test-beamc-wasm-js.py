@@ -10,9 +10,12 @@
    js/beamc-wasm/test/suite.mjs on each runtime given: Node (--node, repeatable), Bun (--bun),
    workerd as a stateless Worker and a Durable Object (--workerd), and browsers through
    Playwright (--browser NAME=PLAYWRIGHT_CORE_DIR, on the main thread and in a Worker).
+   With --jobs N, up to N of these runtimes run at once; each one's output is printed, in the
+   order above, when all are done. The suite's timing case (LATENCY_CASE, a p90 bound) never
+   shares the machine: it is skipped in that round and then run alone on each runtime in turn.
 4. Runs the ingress app over real HTTP (test/run-e2e.mjs) on Node, Bun and workerd, sampling
    the server's RSS (and on Node and Bun its live memory) during 700 MB of uploads and of
-   downloads.
+   downloads. One server at a time, with nothing else running.
 5. Runs examples/wasm-workers on Node and, with workerd, as a Durable Object.
 
 A runtime that is not available is skipped with a message, unless --require names it
@@ -23,6 +26,7 @@ the wasm32 target ($WASM_CLANG), npm and npx (esbuild).
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
 import os
@@ -32,6 +36,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 import urllib.request
@@ -52,6 +57,9 @@ PLATFORM_FILES = {
 # Platform modules shared by entries, and the entries that may import them.
 PLATFORM_SHARED = {"platform/node-tcp": ("platform/node", "platform/bun")}
 BROWSER_ENTRIES = ["index", "protocol", "rpc", "net/index", "platform/web", "platform/workers"]
+# The suite case with a wall-clock bound (p90 round trip under CPU load): never run beside
+# another runtime.
+LATENCY_CASE = "soft real-time latency under CPU load"
 
 
 def run(command, timeout=600, stream=False, check=True, **kwargs):
@@ -120,6 +128,47 @@ def build_guest(scratch, host, target_dir, erlc, env):
          "-o", wasm, *sorted(guest.glob("*.beam")), stdlib / "lists.beam", stdlib / "maps.beam"],
         env={**env, "BEAMC_WASM_MAX_MEMORY": str(MAX_MEMORY)})
     return wasm
+
+
+class Suite:
+    """One runtime's suite: its commands' progress (stderr) and result lines, kept to print
+    in a fixed order when the runtimes run at once."""
+
+    def __init__(self, name):
+        self.name = name
+        self.log = []
+
+    def run(self, command, **kwargs):
+        out = run(command, check=False, **kwargs)
+        self.log.append((out.stderr or b"").decode(errors="replace"))
+        if out.returncode != 0:
+            raise SystemExit(f"{' '.join(map(str, command))[:400]} exited {out.returncode}\n"
+                             f"{out.stdout.decode(errors='replace')[-3000:]}")
+        return out
+
+    def say(self, line):
+        self.log.append(line + "\n")
+
+
+def run_suites(suites, jobs, selection):
+    """Runs each (name, function) with up to `jobs` at once, each given `selection` (the
+    suite's --only/--skip arguments). Prints every suite's log in the given order and returns
+    the names of those that passed and of those that failed."""
+    passed, failed = [], []
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        running = [(Suite(name), function) for name, function in suites]
+        futures = [pool.submit(function, suite, selection) for suite, function in running]
+        for (suite, _), future in zip(running, futures):
+            try:
+                future.result()
+                ok = True
+            except BaseException as error:  # SystemExit from Suite.run, a timeout, ...
+                suite.say(f"not ok {suite.name}: {error}")
+                ok = False
+            sys.stdout.write("".join(suite.log))
+            sys.stdout.flush()
+            (passed if ok else failed).append(suite.name)
+    return passed, failed
 
 
 def node_major(node):
@@ -197,6 +246,8 @@ def main():
                              "Playwright image that has the browsers' system packages")
     parser.add_argument("--require", default="", help="comma-separated runtimes that must pass")
     parser.add_argument("--only", action="append", default=[], help="run suite cases matching NAME")
+    parser.add_argument("--jobs", type=int, default=1,
+                        help="run up to this many runtimes' suites at once (not the end-to-end runs)")
     args = parser.parse_args()
 
     spec = importlib.util.spec_from_file_location("wasm_corpus", ROOT / "scripts/test-beamc-wasm.py")
@@ -220,39 +271,78 @@ def main():
         import_hygiene(scratch)
         wasm = build_guest(scratch, host, target_dir, erlc, env)
 
+        # Side by side, the timing case is skipped and then run alone on each runtime. With
+        # --only, a selection that takes the timing case runs every runtime alone.
+        jobs = args.jobs
+        if only and any(part in LATENCY_CASE for part in args.only):
+            jobs = 1
+        alone = ["--only", LATENCY_CASE]
+        if jobs > 1 and not only:
+            shared = ["--skip", LATENCY_CASE]
+        else:
+            shared = only
+
+        def what(selection):
+            if selection is alone:
+                return "the timing case alone"
+            return "suite" if selection is only else "suite without the timing case"
+
         nodes = args.node or ["node"]
+        suites = []
         for node in nodes:
             major = node_major(node)
-            print(run([node, PACKAGE / "test/request-url.mjs"]).stdout.decode().strip() + f" (Node {major})")
-            print(run([node, PACKAGE / "test/net-validate.mjs"]).stdout.decode().strip() + f" (Node {major})")
-            run([node, PACKAGE / "test/run-node.mjs", wasm, *only], stream=True)
-            print(f"ok Node {major}: suite passed")
-            passed.add(f"node{major}")
+
+            def node_suite(suite, selection, node=node, major=major):
+                if selection is not alone:
+                    for check in ("request-url", "net-validate"):
+                        suite.say(suite.run([node, PACKAGE / f"test/{check}.mjs"]).stdout.decode().strip()
+                                  + f" (Node {major})")
+                suite.run([node, PACKAGE / "test/run-node.mjs", wasm, *selection])
+                suite.say(f"ok Node {major}: {what(selection)} passed")
+
+            suites.append((f"node{major}", node_suite))
 
         bun = args.bun or shutil.which("bun") or (str(Path.home() / ".bun/bin/bun")
                                                    if (Path.home() / ".bun/bin/bun").exists() else None)
         if bun:
-            version = run([bun, "--version"]).stdout.decode().strip()
-            run([bun, PACKAGE / "test/run-node.mjs", wasm, *only], stream=True)
-            print(f"ok Bun {version}: suite passed")
-            passed.add("bun")
+            def bun_suite(suite, selection):
+                version = suite.run([bun, "--version"]).stdout.decode().strip()
+                suite.run([bun, PACKAGE / "test/run-node.mjs", wasm, *selection])
+                suite.say(f"ok Bun {version}: {what(selection)} passed")
+
+            suites.append(("bun", bun_suite))
         else:
             print("skip Bun: not installed")
 
         workerd = args.workerd or os.environ.get("WORKERD") or shutil.which("workerd")
         if workerd:
-            out = run(["node", PACKAGE / "test/run-workerd.mjs", wasm, "--workerd", workerd, *only], stream=True)
-            print(f"ok {json.loads(out.stdout)['workerd']}: suite passed in a Worker and a Durable Object")
-            passed.add("workerd")
+            def workerd_suite(suite, selection):
+                out = suite.run(["node", PACKAGE / "test/run-workerd.mjs", wasm, "--workerd", workerd, *selection])
+                suite.say(f"ok {json.loads(out.stdout)['workerd']}: {what(selection)} passed in a Worker and a Durable Object")
+
+            suites.append(("workerd", workerd_suite))
         else:
             print("skip workerd: not installed")
 
         for spec_text in args.browser:
             name, _, directory = spec_text.partition("=")
-            out = run([*shlex.split(args.browser_runner), "node", PACKAGE / "test/run-browser.mjs", wasm,
-                       "--browser", name, "--playwright", directory, *only], stream=True)
-            print(f"ok {name} {json.loads(out.stdout)['version']}: suite passed on the main thread and in a Worker")
-            passed.add(name)
+
+            def browser_suite(suite, selection, name=name, directory=directory):
+                out = suite.run([*shlex.split(args.browser_runner), "node", PACKAGE / "test/run-browser.mjs", wasm,
+                                 "--browser", name, "--playwright", directory, *selection])
+                suite.say(f"ok {name} {json.loads(out.stdout)['version']}: {what(selection)} passed "
+                          "on the main thread and in a Worker")
+
+            suites.append((name, browser_suite))
+
+        suite_passed, suite_failed = run_suites(suites, jobs, shared)
+        if shared is not only and not suite_failed:
+            # The timing case, one runtime at a time with nothing else running.
+            alone_passed, suite_failed = run_suites(suites, 1, alone)
+            suite_passed = [name for name in suite_passed if name in alone_passed]
+        passed.update(suite_passed)
+        if suite_failed:
+            raise SystemExit(f"suite failed on {', '.join(suite_failed)}")
 
         # Real HTTP: 100 concurrent requests, 700 MB of uploads and of downloads with the
         # server's RSS (and live memory) sampled, Range, SSE disconnect, set-cookie (and
