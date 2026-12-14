@@ -3491,6 +3491,262 @@ theorem reds_cold_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
   obtain ⟨q, hq, rfl⟩ := List.getElem_of_mem he
   exact hloop q (Nat.zero_le _) hq
 
+theorem heap_cold_loop_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
+    {i k mend c1 c1e c2 c2e : Usize} {s0 s1 : U8} {rs : alloc.vec.Vec abi.StackMapRoot}
+    {r2 : RRow} :
+    ∀ j ok1, mach_verify.cert.heap_cold_loop x.a x.f x.mf.id x.mf.mod_atom x.mf.fun_atom
+      x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels
+      x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims
+      x.frame x.save x.label_at x.block_row x.cert i k mend s0 s1 c1 c1e c2 c2e rs r2 j ok1 =
+        .ok true →
+      ok1 = true ∧ ∀ q, j.val ≤ q → (hq : q < r2.loc.val.length) →
+        heapColdLoc (absFx x arch) i.val k.val mend.val s0.val s1.val c1.val c1e.val c2.val c2e.val
+          (rs.val.filterMap (rootAbs arch.csrs)) (locAbs r2.loc.val[q]) = true := by
+  have H := loop_all_of r2.loc.val.length
+    (fun q => ∀ hq : q < r2.loc.val.length,
+      heapColdLoc (absFx x arch) i.val k.val mend.val s0.val s1.val c1.val c1e.val c2.val c2e.val
+        (rs.val.filterMap (rootAbs arch.csrs)) (locAbs r2.loc.val[q]) = true)
+    (fun j ok1 => mach_verify.cert.heap_cold_loop x.a x.f x.mf.id x.mf.mod_atom x.mf.fun_atom
+      x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask x.mf.num_labels
+      x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc x.mf.regalloc_source x.mf.prims
+      x.frame x.save x.label_at x.block_row x.cert i k mend s0 s1 c1 c1e c2 c2e rs r2 j ok1)
+    (by
+      intro j ok1 r hge h
+      unfold mach_verify.cert.heap_cold_loop at h
+      simp only [alloc.vec.Vec.len] at h
+      rw [if_neg (by scalar_tac)] at h
+      simpa using h.symm)
+    (by
+      intro j ok1 hlt h
+      unfold mach_verify.cert.heap_cold_loop at h
+      simp only [alloc.vec.Vec.len] at h
+      rw [if_pos (by scalar_tac)] at h
+      obtain ⟨e, he, h⟩ := bind_ok_iff.mp h
+      obtain ⟨_, hev⟩ := vec_index_ok he
+      obtain ⟨l2, hl2, h⟩ := bind_ok_iff.mp h
+      have hl2' := src_of_vloc_ok hl2
+      obtain ⟨c, hc, h⟩ := bind_ok_iff.mp h
+      have hc' := msrc_ok ar hc
+      obtain ⟨d, hd, h⟩ := bind_ok_iff.mp h
+      have hd' := msrc_ok ar hd
+      obtain ⟨nr, hnr, h⟩ := bind_ok_iff.mp h
+      obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
+      have ho' := loc_ok' (arch := arch) asc ho
+      obtain ⟨here, hhere, h⟩ := bind_ok_iff.mp h
+      obtain ⟨bk, hbk, h⟩ := bind_ok_iff.mp h
+      have hbk' := src_ok_ok hbk
+      obtain ⟨o2, ho2, h⟩ := bind_ok_iff.mp h
+      obtain ⟨j1, hj1, h⟩ := bind_ok_iff.mp h
+      refine ⟨j1, o2, add_one_ok hj1, h, fun ht => ?_⟩
+      subst ht
+      cases bk
+      · simp at ho2
+      simp only [↓reduceIte] at ho2
+      obtain ⟨b1, hb1, ho2⟩ := bind_ok_iff.mp ho2
+      have hb1' := call_safe_ok ar hb1
+      cases b1
+      · simp at ho2
+      simp only [↓reduceIte] at ho2
+      obtain ⟨b2, hb2, ho2⟩ := bind_ok_iff.mp ho2
+      have hb2' := src_ok_ok hb2
+      cases b2
+      · simp at ho2
+      simp only [↓reduceIte] at ho2
+      obtain ⟨b3, hb3, ho2⟩ := bind_ok_iff.mp ho2
+      have hb3' := src_ok_ok hb3
+      cases b3
+      · simp at ho2
+      cases nr
+      · simp at ho2
+      cases here
+      · simp at ho2
+      simp at ho2
+      refine ⟨ho2, fun hq => ?_⟩
+      rw [← hev]
+      have hloc : ∀ l, o = some l → (absFx x arch).loc i.val e.id = some (vlocAbs l) := by
+        intro l hl; rw [← ho', hl]; rfl
+      unfold heapColdLoc
+      simp only [locAbs]
+      simp only [← hl2', ← hc', ← hd']
+      have hnot : (match srcAbs d with
+          | .reg r => decide (r ≠ s0.val) && decide (r ≠ s1.val)
+          | _ => true) = true := by
+        rcases d with rr | _ | _ | _ | _
+        · simp only [srcAbs]
+          by_cases e0 : rr = s0
+          · subst e0; simp at hnr
+          · simp [e0] at hnr
+            simp only [Bool.and_eq_true, decide_eq_true_eq]
+            exact ⟨fun c => e0 (UScalar.eq_of_val_eq c), hnr⟩
+        all_goals simp [srcAbs]
+      have hh : (match (absFx x arch).loc i.val e.id with
+          | some l => decide ((absFx x arch).msrc k.val mend.val (srcAbs d) = Src.ofVLoc l)
+          | none => false) = true := by
+        cases o with
+        | none => simp at hhere
+        | some l =>
+          simp only at hhere
+          obtain ⟨s1, hs1, hhere⟩ := bind_ok_iff.mp hhere
+          have hs1' := msrc_ok ar hs1
+          obtain ⟨s2, hs2, hhere⟩ := bind_ok_iff.mp hhere
+          have hs2' := src_of_vloc_ok hs2
+          have eq := src_eq_ok hhere
+          have e' : s1 = s2 := by simpa using eq.symm
+          rw [hloc l rfl]
+          simp only [decide_eq_true_eq]
+          rw [← hs1', ← hs2', e']
+      have hb1'' : callSafeB (absFx x arch) (rs.val.filterMap (rootAbs arch.csrs)) e.id (srcAbs c) = true := by
+        simpa [alloc.vec.Vec.deref] using hb1'.symm
+      simp only [absFx_frame, absFx_save, ← hbk', hb1'', ← hb2', ← hb3', Bool.true_and]
+      rw [Bool.and_eq_true]
+      exact ⟨hnot, hh⟩)
+  intro j ok1 h
+  obtain ⟨h1, h2⟩ := H j ok1 h
+  exact ⟨h1, fun q hq hq' => h2 q hq hq' hq'⟩
+
+set_option maxHeartbeats 1000000 in
+theorem heap_cold_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
+    (hsmall : x.mf.ops.val.length + 3 ≤ NONE) {i k mend kc p : Usize} {s0 s1 : U8}
+    (h : mach_verify.cert.heap_cold x i k mend (s0, s1) kc p = .ok true) :
+    heapCold (absFx x arch) i.val k.val mend.val s0.val s1.val kc.val p.val = true := by
+  unfold mach_verify.cert.heap_cold at h
+  try dsimp only at h
+  obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
+  have ho' := op_ok ho
+  obtain ⟨isl, hisl, h⟩ := bind_ok_iff.mp h
+  obtain ⟨c1, hc1, h⟩ := bind_ok_iff.mp h
+  have hc1v := add_one_ok hc1
+  obtain ⟨c1e, hc1e, h⟩ := bind_ok_iff.mp h
+  have hc1ev : c1e.val = movesEnd x.mf.ops.val c1.val := by
+    simpa [alloc.vec.Vec.deref] using moves_end_ok hc1e
+  obtain ⟨o1, ho1, h⟩ := bind_ok_iff.mp h
+  have ho1' := op_ok ho1
+  obtain ⟨cok, hcok, h⟩ := bind_ok_iff.mp h
+  obtain ⟨c2, hc2, h⟩ := bind_ok_iff.mp h
+  have hc2v := add_one_ok hc2
+  obtain ⟨c2e, hc2e, h⟩ := bind_ok_iff.mp h
+  have hc2ev : c2e.val = movesEnd x.mf.ops.val c2.val := by
+    simpa [alloc.vec.Vec.deref] using moves_end_ok hc2e
+  obtain ⟨o2, ho2, h⟩ := bind_ok_iff.mp h
+  have ho2' := op_ok ho2
+  obtain ⟨bok, hbok, h⟩ := bind_ok_iff.mp h
+  obtain ⟨o3, ho3, h⟩ := bind_ok_iff.mp h
+  have ho3' := op_ok ho3
+  obtain ⟨bl, hbl, h⟩ := bind_ok_iff.mp h
+  obtain ⟨rj, hrj, h⟩ := bind_ok_iff.mp h
+  cases isl
+  · simp at h
+  simp only [↓reduceIte] at h
+  obtain ⟨b1, hb1, h⟩ := bind_ok_iff.mp h
+  have hb1' := moves_ok_ok ar hb1
+  cases b1
+  · simp at h
+  cases cok
+  · simp at h
+  simp only [↓reduceIte] at h
+  obtain ⟨b2, hb2, h⟩ := bind_ok_iff.mp h
+  have hb2' := moves_ok_ok ar hb2
+  cases b2
+  · simp at h
+  cases bok
+  · simp at h
+  cases rj
+  · simp at h
+  simp only [↓reduceIte] at h
+  obtain ⟨ra, hra, h⟩ := bind_ok_iff.mp h
+  have hra' := rt_align_ok' ar hra
+  obtain ⟨b3, hb3, h⟩ := bind_ok_iff.mp h
+  have hb3' := call_cert_ok ar hb3
+  cases b3
+  · simp at h
+  simp only [↓reduceIte] at h
+  obtain ⟨b4, hb4, h⟩ := bind_ok_iff.mp h
+  cases b4
+  · simp at h
+  have hb4' := roots_in_frame_ok (arch := arch) hb4
+  simp only [↓reduceIte] at h
+  obtain ⟨b5, hb5, h⟩ := bind_ok_iff.mp h
+  have hb5' := ra_frame_ok ar hb5
+  cases b5
+  · simp at h
+  simp only [↓reduceIte] at h
+  obtain ⟨o4, ho4, h⟩ := bind_ok_iff.mp h
+  have ho4' := roots_after_ok (arch := arch) ho4
+  cases o4 with
+  | none => simp at h
+  | some sp =>
+  simp only at h
+  obtain ⟨ms, hms, h⟩ := bind_ok_iff.mp h
+  obtain ⟨hmsl, hmsv⟩ := vec_index_ok hms
+  obtain ⟨i2, hi2, h⟩ := bind_ok_iff.mp h
+  have hi2v := add_one_ok hi2
+  obtain ⟨o5, ho5, h⟩ := bind_ok_iff.mp h
+  have ho5' := row_ok (arch := arch) ho5
+  cases o5 with
+  | none => simp at h
+  | some r =>
+  simp only at h
+  have hloop := (heap_cold_loop_ok (arch := arch) ar asc 0#usize true h).2
+  -- shapes of the ops
+  have hlab : isLabelAt x.mf.ops.val kc.val = true := by
+    unfold isLabelAt; rw [← ho']
+    cases o with
+    | none => simp at hisl
+    | some mo => cases mo <;> simp at hisl ⊢
+  have hyld : isGcAllocAt x.mf.ops.val c1e.val = true := by
+    unfold isGcAllocAt; rw [← ho1']
+    cases o1 with
+    | none => simp at hcok
+    | some mo =>
+      cases mo <;> simp at hcok ⊢
+      rename_i rs _
+      cases rs <;> simp at hcok ⊢
+  have hjmp : jmpToAt x.mf.ops.val (absFx x arch).labels c2e.val p.val = true := by
+    unfold jmpToAt; rw [← ho2']
+    cases o2 with
+    | none => simp at hbok
+    | some mo =>
+      cases mo <;> simp at hbok ⊢
+      rename_i l
+      have := label_at_is_ok (arch := arch) hbok
+      rw [this]
+  have hpl : isLabelAt x.mf.ops.val p.val = true ∧ p.val < x.mf.ops.val.length := by
+    unfold isLabelAt; rw [← ho3']
+    cases o3 with
+    | none => simp at hbl; subst hbl; simp at hrj
+    | some mo =>
+      have hp : p.val < x.mf.ops.val.length := by
+        have := ho3'; rw [eq_comm, List.getElem?_eq_some_iff] at this; exact this.1
+      cases mo <;> simp at hbl ⊢ <;> (try (subst hbl; simp at hrj)) <;> exact hp
+  have hrej : (absFx x arch).opAtR (i.val + 1) = p.val + 1 := by
+    cases bl
+    · simp at hrj
+    simp only [↓reduceIte] at hrj
+    obtain ⟨j1, hj1, hrj⟩ := bind_ok_iff.mp hrj
+    obtain ⟨j2, hj2, hrj⟩ := bind_ok_iff.mp hrj
+    have hj2' := op_at_ok (arch := arch) hj2
+    obtain ⟨j3, hj3, hrj⟩ := bind_ok_iff.mp hrj
+    have hj3v := add_one_ok hj3
+    simp only [lift, bind_ok, Result.ok.injEq] at hrj
+    rw [add_one_ok hj1] at hj2'
+    rw [← hj2', decide_eq_true_eq.mp hrj]
+    rw [UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by
+      have := hpl.2; simp [NONE] at hsmall; scalar_tac)]
+    exact hj3v
+  have hrsl : (absFx x arch).rootsAfter c2.val = some (ms.roots.val.filterMap (rootAbs arch.csrs)) := by
+    rw [← ho4']
+    simp [absFx, hmsv, List.getElem?_eq_getElem hmsl]
+  have hrow : (absFx x arch).row (i.val + 1) = some (rowAbs r) := by
+    rw [← hi2v, ← ho5']; rfl
+  unfold heapCold
+  rw [show kc.val + 1 = c1.val from hc1v.symm, absFx_ops, ← hc1ev,
+    show c1e.val + 1 = c2.val from hc2v.symm, ← hc2ev, hrsl, hrow]
+  simp only [hlab, hb1'.symm, hyld, hb2'.symm, hjmp, hpl.1, hrej, decide_true, ← hra', hb3'.symm,
+    hb4', hb5'.symm, Bool.true_and, rowAbs, List.all_map, List.all_eq_true]
+  intro e he
+  obtain ⟨q, hq, rfl⟩ := List.getElem_of_mem he
+  exact hloop q (Nat.zero_le _) hq
+
 /-! ## `reds_row` -/
 
 /-- `reds_row`'s elided shape (the moves up to the next boundary). -/
@@ -3688,6 +3944,218 @@ theorem reds_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
           | _ => (simp only at h ⊢; exact reds_elided_ok ar asc hk hi2v hnx' h)
         | _ => (simp only at h ⊢; exact reds_elided_ok ar asc hk hi2v hnx' h)
       | _ => (simp only at h ⊢; exact reds_elided_ok ar asc hk hi2v hnx' h)
+
+/-! ## `heap_row` -/
+
+set_option maxHeartbeats 4000000 in
+theorem heap_row_ok (ar : ArchRel x.a arch) (asc : RowsAscending x)
+    (hsmall : x.mf.ops.val.length + 3 ≤ NONE) {i : Usize}
+    (h : mach_verify.cert.heap_row x i = .ok (.Ok ())) :
+    heapRow (absFx x arch) i.val = true := by
+  unfold mach_verify.cert.heap_row at h
+  obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
+  have hi1' := op_at_ok (arch := arch) hi1
+  try simp only [lift, bind_ok] at h
+  obtain ⟨i2, hi2, h⟩ := bind_ok_iff.mp h
+  have hi2v := add_one_ok hi2
+  obtain ⟨nx, hnx, h⟩ := bind_ok_iff.mp h
+  have hnx' := op_at_ok (arch := arch) hnx
+  rw [hi2v] at hnx'
+  have hk : (UScalar.cast .Usize i1 : Usize).val = (absFx x arch).opAtR i.val := by
+    rw [u32_usize]; exact hi1'
+  have h0 := h
+  have hrank : (absFx x arch).opAtR (i.val + 1) = (absFx x arch).opAtR i.val →
+      (absFx x arch).rank (i.val + 1) < (absFx x arch).rank i.val := by
+    intro he
+    have heq : nx = i1 := UScalar.eq_of_val_eq (by rw [hnx', hi1', he])
+    rw [if_pos heq] at h0
+    obtain ⟨i3, hi3, h0⟩ := bind_ok_iff.mp h0
+    obtain ⟨i4, hi4, h0⟩ := bind_ok_iff.mp h0
+    have hr3 := rank_ok (arch := arch) hi3
+    have hr4 := rank_ok (arch := arch) hi4
+    rw [hi2v] at hr3
+    by_cases hr : i3 ≥ i4
+    · rw [if_pos hr] at h0; simp only [Result.ok.injEq, reduceCtorEq] at h0
+    rw [← hr3, ← hr4]; exact u32_lt_of_not_ge hr
+  clear h0
+  by_cases heq : nx = i1 <;>
+    first
+    | (rw [if_neg heq] at h)
+    | (rw [if_pos heq] at h
+       obtain ⟨i3, hi3, h⟩ := bind_ok_iff.mp h
+       obtain ⟨i4, hi4, h⟩ := bind_ok_iff.mp h
+       have hr : ¬ i3 ≥ i4 := by
+         intro c; rw [if_pos c] at h; simp only [Result.ok.injEq, reduceCtorEq] at h
+       rw [if_neg hr] at h)
+  all_goals
+    obtain ⟨mend, hmend, h⟩ := bind_ok_iff.mp h
+    have hmv : mend.val = movesEnd x.mf.ops.val ((absFx x arch).opAtR i.val) := by
+      rw [← hk]; simpa [alloc.vec.Vec.deref] using moves_end_ok hmend
+    obtain ⟨o, ho, h⟩ := bind_ok_iff.mp h
+    have ho' := op_ok ho
+    obtain ⟨i5, hi5, h⟩ := bind_ok_iff.mp h
+    have hi5v := add_one_ok hi5
+    obtain ⟨o1, ho1, h⟩ := bind_ok_iff.mp h
+    have ho1' := op_ok ho1
+    obtain ⟨i6, hi6, h⟩ := bind_ok_iff.mp h
+    have hi6v : i6.val = mend.val + 2 := by
+      have e := UScalar.add_equiv mend 2#usize; rw [hi6] at e; simpa using e.2.1
+    obtain ⟨o2, ho2, h⟩ := bind_ok_iff.mp h
+    have ho2' := op_ok ho2
+    obtain ⟨i7, hi7, h⟩ := bind_ok_iff.mp h
+    have hi7v : i7.val = mend.val + 3 := by
+      have e := UScalar.add_equiv mend 3#usize; rw [hi7] at e; simpa using e.2.1
+    obtain ⟨o3, ho3, h⟩ := bind_ok_iff.mp h
+    have ho3' := op_ok ho3
+    unfold heapRow
+    rw [decide_eq_true hrank, Bool.true_and, absFx_ops, ← hmv, show mend.val + 1 = i5.val from
+      hi5v.symm, show mend.val + 2 = i6.val from hi6v.symm, show mend.val + 3 = i7.val from
+      hi7v.symm, ← ho', ← ho1', ← ho2', ← ho3']
+    rcases o with _ | mo
+    · simp at h
+    rcases o1 with _ | mo1
+    · simp at h
+    rcases o2 with _ | mo2
+    · simp at h
+    rcases o3 with _ | mo3
+    · simp at h
+    obtain ⟨s0, heap, off, rfl⟩ : ∃ s0 heap off, mo = .Lea s0 heap off := by
+      cases mo <;> first | exact ⟨_, _, _, rfl⟩ | (simp at h)
+    obtain ⟨s1, ctx, loff, rfl⟩ : ∃ s1 ctx loff, mo1 = .Load s1 ctx loff := by
+      cases mo1 <;> first | exact ⟨_, _, _, rfl⟩ | (simp at h)
+    obtain ⟨ca, cb, rfl⟩ : ∃ ca cb, mo2 = .CmpRR ca cb := by
+      cases mo2 <;> first | exact ⟨_, _, rfl⟩ | (simp at h)
+    obtain ⟨cnd, l, rfl⟩ : ∃ cnd l, mo3 = .Jcc cnd l := by
+      cases mo3 <;> first | exact ⟨_, _, rfl⟩ | (simp at h)
+    obtain rfl : cnd = .Ugt := by
+      cases cnd <;> first | rfl | (simp at h)
+    simp only at h ⊢
+    obtain ⟨kc, hkc, h⟩ := bind_ok_iff.mp h
+    have hkc' := label_pos_ok (arch := arch) hkc
+    obtain ⟨i8, hi8, h⟩ := bind_ok_iff.mp h
+    have hi8v : i8.val = mend.val + 4 := by
+      have e := UScalar.add_equiv mend 4#usize; rw [hi8] at e; simpa using e.2.1
+    obtain ⟨o4, ho4, h⟩ := bind_ok_iff.mp h
+    have ho4' := op_ok ho4
+    obtain ⟨bk, hbk, h⟩ := bind_ok_iff.mp h
+    obtain ⟨g0, hg0, h⟩ := bind_ok_iff.mp h
+    have hg0' := is_gpr_ok hg0
+    cases g0
+    · simp at h
+    simp only [↓reduceIte] at h
+    obtain ⟨g1, hg1, h⟩ := bind_ok_iff.mp h
+    have hg1' := is_gpr_ok hg1
+    cases g1
+    · simp at h
+    simp only [↓reduceIte] at h
+    obtain ⟨p0, hp0, h⟩ := bind_ok_iff.mp h
+    have hp0' := pinned_ok ar hp0
+    cases p0
+    swap
+    · simp at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨p1, hp1, h⟩ := bind_ok_iff.mp h
+    have hp1' := pinned_ok ar hp1
+    cases p1
+    swap
+    · simp at h
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    by_cases hne : s0 = s1
+    · subst hne; simp at h
+    rw [if_pos (by simpa using hne)] at h
+    by_cases hheap : heap = x.a.heap
+    swap
+    · rw [if_neg hheap] at h; simp at h
+    rw [if_pos hheap] at h
+    by_cases hctx : ctx = x.a.ctx
+    swap
+    · rw [if_neg hctx] at h; simp at h
+    rw [if_pos hctx] at h
+    by_cases hloff : loff = BeamcCore.MachVerify.abi.CTX_OFF_HEAP_LIMIT
+    swap
+    · rw [if_neg hloff] at h; simp at h
+    rw [if_pos hloff] at h
+    by_cases ha : ca = s0
+    swap
+    · rw [if_neg ha] at h; simp at h
+    rw [if_pos ha] at h
+    by_cases hb : cb = s1
+    swap
+    · rw [if_neg hb] at h; simp at h
+    rw [if_pos hb] at h
+    by_cases hkn : kc = mach_verify.cert.NONE
+    · simp [hkn] at h
+    rw [if_pos (by simpa using hkn)] at h
+    cases bk
+    · simp at h
+    simp only [↓reduceIte] at h
+    obtain ⟨i9, hi9, h⟩ := bind_ok_iff.mp h
+    have hi9v : i9.val = mend.val + 5 := by
+      have e := UScalar.add_equiv mend 5#usize; rw [hi9] at e; simpa using e.2.1
+    try simp only [lift, bind_ok] at h
+    by_cases hn5 : nx = UScalar.cast .U32 i9
+    swap
+    · rw [if_neg hn5] at h; simp at h
+    rw [if_pos hn5] at h
+    obtain ⟨b5, hb5, h⟩ := bind_ok_iff.mp h
+    have hb5' := moves_ok_ok ar hb5
+    cases b5
+    · simp at h
+    simp only [↓reduceIte] at h
+    obtain ⟨b6, hb6, h⟩ := bind_ok_iff.mp h
+    cases b6
+    · simp at h
+    have hb6' := moves_locs_ok (arch := arch) ar asc hb6
+    simp only [↓reduceIte] at h
+    obtain ⟨b7, hb7, h⟩ := bind_ok_iff.mp h
+    cases b7
+    · simp at h
+    have hb7' := moves_locs_ok (arch := arch) ar asc hb7
+    simp only [↓reduceIte] at h
+    try simp only [lift, bind_ok] at h
+    obtain ⟨b8, hb8, h⟩ := bind_ok_iff.mp h
+    cases b8
+    · simp at h
+    have hb8' := heap_cold_ok (arch := arch) ar asc hsmall hb8
+    -- assemble
+    subst ca
+    subst cb
+    have hd0 : s0.val < 32 := by simpa using hg0'.symm
+    have hd1 : s1.val < 32 := by simpa using hg1'.symm
+    have hav0 : avOpt s0 = some s0.val := by simp [avOpt]; omega
+    have hav1 : avOpt s1 = some s1.val := by simp [avOpt]; omega
+    have hkcv : (UScalar.cast .Usize kc : Usize).val = labelPos (absFx x arch).labels l.val := by
+      rw [u32_usize]; exact hkc'
+    have hkcn : labelPos (absFx x arch).labels l.val ≠ NONE := by
+      rw [← hkc']; intro c; apply hkn; apply UScalar.eq_of_val_eq
+      simpa [mach_verify.cert.NONE, NONE, U32.rMax] using c
+    have hlab : isLabelAt x.mf.ops.val (mend.val + 4) = true := by
+      unfold isLabelAt; rw [← hi8v, ← ho4']
+      cases o4 with
+      | none => simp at hbk
+      | some mo => cases mo <;> simp at hbk ⊢
+    have hl4 : mend.val + 4 < x.mf.ops.val.length := by
+      cases o4 with
+      | none => simp at hbk
+      | some mo =>
+        have := ho4'; rw [eq_comm, List.getElem?_eq_some_iff] at this; rw [← hi8v]; exact this.1
+    have hnx5 : (absFx x arch).opAtR (i.val + 1) = mend.val + 5 := by
+      rw [← hnx', hn5, ← hi9v]
+      exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by
+        have := hl4; simp [NONE] at hsmall; rw [hi9v]; scalar_tac)
+    have hheap' : heap.val = arch.heapReg := by rw [hheap]; exact ar.heap
+    have hctx' : ctx.val = arch.ctxReg := by rw [hctx]; exact ar.ctx
+    have hloff' : loff.val = 8 := by rw [hloff]; unfold BeamcCore.MachVerify.abi.CTX_OFF_HEAP_LIMIT; decide
+    rw [hav0, hk] at hb6'
+    rw [hav1, hk] at hb7'
+    rw [hk] at hb5'
+    rw [hkcv, hi8v, hk] at hb8'
+    rw [hi2v] at hb6' hb7'
+    try simp only [absFx_arch] at hp0' hp1'
+    simp only [decide_eq_true hd0, decide_eq_true hd1, ← hp0', ← hp1', Bool.not_false, hkcn, hlab,
+      hnx5, ← hb5', hb6', hb7', hb8', hheap', hctx', hloff', decide_true, ne_eq,
+      not_false_eq_true, Bool.true_and, Bool.and_true, absFx_arch]
+    simp [hne]
 
 end
 

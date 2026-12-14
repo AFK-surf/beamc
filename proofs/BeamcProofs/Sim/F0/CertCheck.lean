@@ -1508,7 +1508,8 @@ theorem heapRowOk_of {W : Type} {thunkOf : Nat → Option ThunkKind}
     simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hg0, hg1⟩, hp0⟩, hp1⟩, hne⟩, hheap⟩, hctx⟩, hloff⟩, ha⟩, hb⟩, hkc⟩,
       hback⟩, hnext⟩, hmo⟩, hml0⟩, hml1⟩, hcold⟩ := h
-    subst ha hb
+    subst a
+    subst b
     obtain ⟨hl, mok⟩ := movesOk_of fits.frame fits.save hmo
     have len := seg_length hkm hl
     have hkl : k + (seg fx.ops k mend).length = mend := by rw [len]; omega
@@ -2107,7 +2108,6 @@ def checkRow (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) (b k i
           | none => false) &&
           (match ins with
             | ssa.SsaInstr.RedsCheck _ => redsRow fx i
-            | ssa.SsaInstr.HeapCheck _ => heapRow fx i
             | _ => silentRow fx i ins)
       | none =>
         usesTermOk fx i blk.term &&
