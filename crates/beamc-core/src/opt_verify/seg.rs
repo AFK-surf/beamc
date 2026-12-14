@@ -238,7 +238,7 @@ pub fn check_segment(ar: &Arena, s: &Segment) -> bool {
 /// `Add` / `Sub` / `And` / `Or` / `Xor` / `Mul`, a `Shift` with a shift code `ssa_sym::sym`
 /// defines, a `SetCC` on the ordinary flags (`Eq` .. `NoOvf`, codes 0..=11; not `MulOvf` /
 /// `Unord` / `Ord`), and the three read leaves (`in_reg`, `in_flags`,
-/// `in_mem`; `in_flags` only as both operands of a `SetCC`). Value-side nodes (`Val`, `Int`,
+/// `in_mem` of width 1, 2, 4 or 8; `in_flags` only as both operands of a `SetCC`). Value-side nodes (`Val`, `Int`,
 /// `AtomC`, ... , `Op`, `Fails`: a target step never computes a src value; src values meet
 /// target words only through the entry contract and barrier results), `Load` and every other
 /// `Opaque` (the checker's own `OPQ_FLAGS_COND`, `OPQ_LOAD_NARROW`, ...) are refused.
@@ -297,7 +297,12 @@ pub fn mach_tree_ok(ar: &Arena, n: u32) -> bool {
             Node::Opaque(_, a, _) => match crate::certcheck_mach::leaf(node) {
                 // A read leaf; `in_mem`'s address is checked as a tree too. The flags leaf
                 // anywhere but as a `SetCC`'s two operands is refused.
-                Some(crate::certcheck_mach::Leaf::Mem(..)) => (a, NONE),
+                // Widths 1, 2, 4, 8 only: `Memory.readSized` reads any other width as 8 bytes,
+                // while `disjoint` would use the declared one.
+                Some(crate::certcheck_mach::Leaf::Mem(_, w)) => {
+                    ok = w == 1 || w == 2 || w == 4 || w == 8;
+                    (a, NONE)
+                }
                 Some(crate::certcheck_mach::Leaf::Flags) => {
                     ok = false;
                     (NONE, NONE)

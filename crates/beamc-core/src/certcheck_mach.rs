@@ -1156,6 +1156,11 @@ mod tests {
         assert!(!check_segment(&ar, &seg(fc)));
         let sh = ar.intern(Node::Shift(7, r1, 3));
         assert!(!check_segment(&ar, &seg(sh)));
+        // Memory reads of width 1, 2, 4, 8 only.
+        let rd3 = ar.intern(in_mem(a, 3));
+        assert!(!check_segment(&ar, &seg(rd3)));
+        let rd4 = ar.intern(in_mem(a, 4));
+        assert!(check_segment(&ar, &seg(rd4)));
         // The flags leaf: as both operands of a `SetCC` only.
         let fl = ar.intern(in_flags());
         let br = ar.intern(Node::SetCC(0, fl, fl));
