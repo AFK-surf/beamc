@@ -558,7 +558,7 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
       unfold FullSsa.bindResults
       rw [if_pos (by simp [dstsEq, freshWidth, valsLen, keyXsLen, keyWidth, destWidth])]
     exact .fallibleValues sourceAt sourceRead (evaluated _ _) sourceWritten' runAll readyAt
-      (.reference _ _ _ _) operandsRead (evaluated _ _) rfl processReady bound successor
+      (.inl ⟨_, .reference _ _ _ _⟩) operandsRead (evaluated _ _) rfl processReady bound successor
   · -- a key missing: the fail label
     let failPoint : Point := ⟨site.fn.mod_atom.val, CoreToFullSsa.blockPc site.fn site.base new.val⟩
     have frameEq : (ready.atPc (CoreToFullSsa.blockPc site.fn site.base new.val)).frame =
