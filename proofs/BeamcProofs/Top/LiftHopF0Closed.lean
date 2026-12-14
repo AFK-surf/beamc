@@ -156,7 +156,8 @@ theorem liftHop_f0_closed
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0 inputs constInputs f0PlacedOrLabel) neverBlocksF0
-  obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions (fun f fMem b bMem => (tailBif f fMem b bMem).1) constTyped
+  obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
+    (directTailsLinked_of_none fun f fMem b bMem => (tailBif f fMem b bMem).1) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
   exact liftHop_f0 coverage runtime real allowed noApply noFall ⟨bifTable, tailBif, noApplyBif⟩ codeFits atoms linked
