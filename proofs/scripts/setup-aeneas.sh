@@ -12,7 +12,7 @@
 #   proofs/.lake/packages    Mathlib & co. (from `lake-manifest.json`) + Mathlib .olean cache.
 #
 # Re-running is a no-op once everything is in place. `--tools-only` (what `extract.sh` needs)
-# stops before the Lean dependencies.
+# installs only the binaries: it never touches `.deps/aeneas` or the Lean dependencies.
 set -euo pipefail
 TOOLS_ONLY=0
 [ "${1:-}" = --tools-only ] && TOOLS_ONLY=1
@@ -79,26 +79,44 @@ fetch_release() {
   fi
 }
 
-# `.deps/bin/TAG` records which release (and asset) is installed: a different one, or an install
-# from before the stamp (e.g. a macOS one without `libs/`), is replaced.
+# `.deps/bin/TAG` records which release (and asset) the binaries come from, `.deps/aeneas.TAG`
+# which one the Lean library comes from: a different one, or an install from before the stamp
+# (e.g. a macOS one without `libs/`), is replaced. The two are installed apart so `--tools-only`
+# never replaces the Lean library: a new copy of it carries other Lake traces, and every module of
+# a tree built on the old one would then rebuild (a gate runner lost a train's whole proved.py
+# budget to that rebuild after an `extract.sh` check installed the binaries).
 STAMP="$AENEAS_TAG $ASSET"
-if [ ! -x "$DEPS/bin/aeneas" ] || [ ! -f "$DEPS/aeneas/lakefile.lean" ] ||
-   [ "$(cat "$DEPS/bin/TAG" 2>/dev/null)" != "$STAMP" ]; then
-  if [ ! -x "$CACHE/aeneas" ]; then
-    echo "setup-aeneas: $CACHE missing, downloading $AENEAS_TAG" >&2
-    fetch_release
-  fi
-  rm -rf "$DEPS/bin" "$DEPS/aeneas.tmp"
+# An install from before the split: `bin/TAG` stamped both. Its stamp is copied before any binary
+# is replaced (a `--tools-only` run for a new release rewrites `bin/TAG`).
+if [ ! -f "$DEPS/aeneas.TAG" ] && [ -f "$DEPS/aeneas/lakefile.lean" ] && [ -f "$DEPS/bin/TAG" ]; then
+  cp "$DEPS/bin/TAG" "$DEPS/aeneas.TAG"
+fi
+LIB_STAMP="$(cat "$DEPS/aeneas.TAG" 2>/dev/null || true)"
+NEED_BIN=0 NEED_LIB=0
+if [ ! -x "$DEPS/bin/aeneas" ] || [ "$(cat "$DEPS/bin/TAG" 2>/dev/null)" != "$STAMP" ]; then NEED_BIN=1; fi
+if [ "$TOOLS_ONLY" -eq 0 ] && { [ ! -f "$DEPS/aeneas/lakefile.lean" ] || [ "$LIB_STAMP" != "$STAMP" ]; }; then
+  NEED_LIB=1
+fi
+if [ $((NEED_BIN + NEED_LIB)) -gt 0 ] && [ ! -x "$CACHE/aeneas" ]; then
+  echo "setup-aeneas: $CACHE missing, downloading $AENEAS_TAG" >&2
+  fetch_release
+fi
+if [ "$NEED_BIN" -eq 1 ]; then
+  rm -rf "$DEPS/bin"
   mkdir -p "$DEPS/bin"
   for b in charon charon-driver aeneas; do
     "${COPY[@]}" "$CACHE/$b" "$DEPS/bin/$b"
   done
   if [ -d "$CACHE/libs" ]; then "${COPY[@]}" "$CACHE/libs" "$DEPS/bin/libs"; fi
   cp "$CACHE/rust-toolchain" "$DEPS/rust-toolchain"
+  echo "$STAMP" > "$DEPS/bin/TAG"
+fi
+if [ "$NEED_LIB" -eq 1 ]; then
+  rm -rf "$DEPS/aeneas.tmp"
   "${COPY[@]}" "$CACHE/backends/lean" "$DEPS/aeneas.tmp"
   rm -rf "$DEPS/aeneas"
   mv "$DEPS/aeneas.tmp" "$DEPS/aeneas"
-  echo "$STAMP" > "$DEPS/bin/TAG"
+  echo "$STAMP" > "$DEPS/aeneas.TAG"
 fi
 
 if [ "$TOOLS_ONLY" -eq 1 ]; then
