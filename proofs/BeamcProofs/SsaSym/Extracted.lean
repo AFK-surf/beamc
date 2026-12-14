@@ -551,6 +551,75 @@ theorem pure_op1_ok {ar : ssa_sym.sym.Arena} {dst : ssa.ValId} {nd : ssa_sym.sym
   subst hrc
   exact ⟨n.val, .op .sym .absent (hn ▸ ir), pure_ok hp⟩
 
+
+theorem pure_fields {dst : ssa.ValId} {s : U32} {r : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.pure dst s = ok r) :
+    r.defs.val = [(dst, s)] ∧ r.kind = .Pure ∧ r.fails = BeamcCore.CertCheck.ssa_sym.sym.NONE ∧
+      r.exit = none := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.pure at h
+  obtain ⟨defs, hd, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  have hv : defs.val = [(dst, s)] := by
+    unfold alloc.vec.Vec.push at hd
+    try dsimp only at hd
+    split at hd
+    · rw [← Result.ok_injective hd]; simp
+    · simp at hd
+  rw [← Result.ok_injective h]
+  exact ⟨hv, rfl, rfl, rfl⟩
+
+/-- A fallible row: the operation, then its failure node. -/
+theorem fallible_ok {ar : ssa_sym.sym.Arena} {dst : ssa.ValId} {nd nf : ssa_sym.sym.Node}
+    {r : ssa_sym.ssa.InstrSym} {ar' : ssa_sym.sym.Arena} {rc : Recipe} {ex : Option ssa.BlockId}
+    (o x y : Nat) (tb : STree) (e : ssa.BlockId)
+    (h : (do let (s, ar1) ← BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd
+             let r ← BeamcCore.CertCheck.ssa_sym.ssa.pure dst s
+             let (i, ar2) ← BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar1 nf
+             ok ({ r with kind := .Fallible, fails := i, exit := ex }, ar2)) = ok (r, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
+    (hn : absNode nd = .op o x y) (hf : absNode nf = .fails o x y)
+    (hb : ∀ A, Realized A tb A y) (hex : ex = some e)
+    (hrc : rc = .fallible dst (.op o (.sym x) tb) (.fails o (.sym x) tb) e) :
+    absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
+      RecipeR (absArena ar) rc (absArena ar') (absInstrSym r)) := by
+  obtain ⟨⟨s, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨j, ar2⟩, hj, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨nov1, ir2⟩ := intern_full hj nov bound
+  have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+  obtain ⟨-, ir1⟩ := intern_full hi nov1 b1
+  refine ⟨ir1.pre.trans ir2.pre, Or.inr ?_⟩
+  subst hrc hex
+  obtain ⟨d1, -, -, -⟩ := pure_fields hp
+  refine ⟨absArena ar1, s.val, j.val, .op .sym (hb _) (hn ▸ ir1), .fails .sym (hb _) (hf ▸ ir2), ?_⟩
+  simp [absInstrSym, absKind, d1]
+
+/-- A raising row: the operation, then its failure node; no exit. -/
+theorem raising_ok {ar : ssa_sym.sym.Arena} {dst : ssa.ValId} {nd nf : ssa_sym.sym.Node}
+    {r : ssa_sym.ssa.InstrSym} {ar' : ssa_sym.sym.Arena} {rc : Recipe}
+    (o x y : Nat)
+    (h : (do let (s, ar1) ← BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd
+             let r ← BeamcCore.CertCheck.ssa_sym.ssa.pure dst s
+             let (i, ar2) ← BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar1 nf
+             ok ({ r with kind := .Raising, fails := i }, ar2)) = ok (r, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE)
+    (hn : absNode nd = .op o x y) (hf : absNode nf = .fails o x y)
+    (hrc : rc = .raising dst (.op o (.sym x) (.sym y)) (.fails o (.sym x) (.sym y))) :
+    absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
+      RecipeR (absArena ar) rc (absArena ar') (absInstrSym r)) := by
+  obtain ⟨⟨s, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨j, ar2⟩, hj, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨nov1, ir2⟩ := intern_full hj nov bound
+  have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+  obtain ⟨-, ir1⟩ := intern_full hi nov1 b1
+  refine ⟨ir1.pre.trans ir2.pre, Or.inr ?_⟩
+  subst hrc
+  obtain ⟨d1, -, -, e1⟩ := pure_fields hp
+  refine ⟨absArena ar1, s.val, j.val, .op .sym .sym (hn ▸ ir1), .fails .sym .sym (hf ▸ ir2), ?_⟩
+  simp [absInstrSym, absKind, d1, e1]
+
 /-- **Bridge, `instr_sym`**. -/
 theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
     {args : Slice U32} {r : ssa_sym.ssa.InstrSym}
@@ -610,12 +679,12 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
     vtcmp h
     split at h
     · rename_i c0
-      exact pure_leaf_ok (.int val.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe])
+      exact pure_leaf_ok (.int val.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
     · rename_i c0
       vtcmp h
       split at h
       · rename_i c1
-        exact pure_leaf_ok (.i64C val.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe])
+        exact pure_leaf_ok (.i64C val.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
       · rename_i c1
         vtcmp h
         split at h
@@ -623,12 +692,12 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
           split at h
           · rename_i c3
             exact pure_leaf_ok (.boolC false) h nov bound (by subst c3; simp [absNode]) (by
-              subst c3; simp_all [baseRecipe])
+              subst c3; simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
           · rename_i c3
             split at h
             · rename_i c4
               exact pure_leaf_ok (.boolC true) h nov bound (by subst c4; simp [absNode]) (by
-                subst c4; simp_all [baseRecipe])
+                subst c4; simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
             · unsup h
         · unsup h
   | ConstAtom dst atom =>
@@ -638,7 +707,7 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
     have e := hasType_of (vt_ok ht0)
     vtcmp h
     split at h
-    · exact pure_leaf_ok (.atomC atom.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe])
+    · exact pure_leaf_ok (.atomC atom.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
     · unsup h
   | ConstFloatBits dst bits =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
@@ -647,10 +716,10 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
     have e := hasType_of (vt_ok ht0)
     vtcmp h
     split at h
-    · exact pure_leaf_ok (.f64C bits.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe])
+    · exact pure_leaf_ok (.f64C bits.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
     · vtcmp h
       split at h
-      · exact pure_leaf_ok (.floatC bits.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe])
+      · exact pure_leaf_ok (.floatC bits.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
       · unsup h
   | ConstLiteral dst lit =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
@@ -736,6 +805,217 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
     unsup h
+  | Add dst lhs rhs overflow =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as a with ha
+    bindv h as b with hb
+    have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+    have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+    bindv h as c1 with hc1
+    have e1 := all3_ok hc1
+    cases c1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      bindv h as c2 with hc2
+      have e2 := all3_ok hc2
+      cases c2
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        unsup h
+      · cases overflow with
+        | some e =>
+          simp only [core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+            ↓reduceIte] at h
+          unsup h
+        | none =>
+          simp only [core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at h
+          exact raising_ok 1 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_TERM])
+            (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_TERM]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · simp only [↓reduceIte] at h
+      cases overflow with
+      | some e =>
+        simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+        exact fallible_ok 3 a.val b.val (.sym b.val) e h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_I64]) (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_I64]) (fun _ => .sym) rfl
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      | none =>
+        simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true,
+          ↓reduceIte] at h
+        exact pure_op_ok 19 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_ADD_I64_WRAP])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+  | Sub dst lhs rhs overflow =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as a with ha
+    bindv h as b with hb
+    have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+    have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+    bindv h as c1 with hc1
+    have e1 := all3_ok hc1
+    cases c1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      bindv h as c2 with hc2
+      have e2 := all3_ok hc2
+      cases c2
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        unsup h
+      · cases overflow with
+        | some e =>
+          simp only [core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+            ↓reduceIte] at h
+          unsup h
+        | none =>
+          simp only [core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at h
+          exact raising_ok 2 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_TERM])
+            (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_TERM]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · simp only [↓reduceIte] at h
+      cases overflow with
+      | some e =>
+        simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+        exact fallible_ok 4 a.val b.val (.sym b.val) e h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_I64]) (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_I64]) (fun _ => .sym) rfl
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      | none =>
+        simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true,
+          ↓reduceIte] at h
+        exact pure_op_ok 20 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_SUB_I64_WRAP])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+  | Mul dst lhs rhs overflow =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as a with ha
+    bindv h as b with hb
+    have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+    have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+    bindv h as c1 with hc1
+    have e1 := all3_ok hc1
+    cases c1
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      bindv h as c2 with hc2
+      have e2 := all3_ok hc2
+      cases c2
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        unsup h
+      · cases overflow with
+        | some e =>
+          simp only [core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true,
+            ↓reduceIte] at h
+          unsup h
+        | none =>
+          simp only [core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at h
+          exact raising_ok 13 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_TERM])
+            (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_TERM]) (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+    · simp only [↓reduceIte] at h
+      cases overflow with
+      | some e =>
+        simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+        exact fallible_ok 12 a.val b.val (.sym b.val) e h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_I64]) (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_I64]) (fun _ => .sym) rfl
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      | none =>
+        simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true,
+          ↓reduceIte] at h
+        exact pure_op_ok 21 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MUL_I64_WRAP])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+  | CmpEq dst lhs rhs =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as t2 with ht2
+        have e2 := hasType_of (vt_ok ht2)
+        vtcmp h
+        split at h
+        · bindv h as a with ha
+          bindv h as b with hb
+          have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+          have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+          exact pure_op_ok 5 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_EQ_I64])
+            (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+        · unsup h
+      · unsup h
+    · unsup h
+  | CmpLt dst lhs rhs =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as t2 with ht2
+        have e2 := hasType_of (vt_ok ht2)
+        vtcmp h
+        split at h
+        · bindv h as a with ha
+          bindv h as b with hb
+          have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+          have hb' : b.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hb
+          exact pure_op_ok 6 a.val b.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_LT_I64])
+            (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+        · unsup h
+      · unsup h
+    · unsup h
+  | ConsHead dst list =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as a with ha
+        have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+        exact pure_op1_ok 8 a.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_CONS_HEAD, none_val])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      · unsup h
+    · unsup h
+  | ConsTail dst list =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · bindv h as a with ha
+        have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+        exact pure_op1_ok 9 a.val h nov bound (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_CONS_TAIL, none_val])
+          (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
+      · unsup h
+    · unsup h
+  | UnboxI64 dst src fl =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e0 := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · unsup h
+    · bindv h as t1 with ht1
+      have e1 := hasType_of (vt_ok ht1)
+      vtcmp h
+      split at h
+      · unsup h
+      · bindv h as a with ha
+        have ha' : a.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok ha
+        exact fallible_ok 18 a.val NONE .absent fl h nov bound
+          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_UNBOX_I64, none_val]) (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_UNBOX_I64, none_val])
+          (fun _ => .absent) rfl (by simp_all [baseRecipe, OP_ADD_TERM, OP_SUB_TERM, OP_ADD_I64, OP_SUB_I64, OP_EQ_I64, OP_LT_I64, OP_TUPLE_GET, OP_CONS_HEAD, OP_CONS_TAIL, OP_MUL_I64, OP_MUL_TERM, OP_ADD_I64_WRAP, OP_SUB_I64_WRAP, OP_MUL_I64_WRAP])
   | _ => sorry
 
 end Bridge
