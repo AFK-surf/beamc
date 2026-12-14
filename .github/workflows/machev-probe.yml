@@ -43,6 +43,8 @@ jobs:
         run: bash tools/machev-probe/run.sh
       - name: x-entry probe and check
         run: bash tools/machev-probe/xrun.sh --no-build
+      - name: Nested-binary collection check
+        run: bash tools/machev-probe/gcrun.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -50,3 +52,4 @@ jobs:
           path: |
             target/machev-probe/check.txt
             target/machev-probe/xcheck.txt
+            target/machev-probe/gccheck.txt
