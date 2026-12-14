@@ -1036,6 +1036,12 @@ impl Mx {
         if root.root_kind != GcRootKind::TaggedTerm {
             return false;
         }
+        // The saved-CSR mask is no root of this frame: the collector reads the callers' CSR roots
+        // in this frame's save slots through it (`MachEv.frameLoc`). It must be the function's
+        // (`cert::csr_mask_roots_ok` checks it once per row).
+        if root.loc_kind == GcLocKind::SavedCsrMask {
+            return self.csr_mask != 0 && root.reg_or_slot == self.csr_mask as i16;
+        }
         let h = self.root_word(st, root.loc_kind, root.reg_or_slot);
         match h {
             Av::Val(y) => {

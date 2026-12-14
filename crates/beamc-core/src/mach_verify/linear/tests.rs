@@ -1056,6 +1056,72 @@ fn wide_parameters_are_accepted() {
     }
 }
 
+/// Ten parameters with a reduction check: at the check's yield more values are live than the
+/// caller-saved registers hold, so some sit in CSRs (`PhysReg` roots, the row's `SavedCsrMask`).
+fn csr_program() -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let params: Vec<ValId> = (0..10).map(ValId).collect();
+    let mut rotated = params.clone();
+    rotated.rotate_left(1);
+    let f0 = func(
+        0,
+        params.clone(),
+        10,
+        vec![block(0, params.clone(), vec![reds.clone()], SsaTerm::TailCallDirect { callee: FuncId(1), args: rotated })],
+    );
+    let f1 = func(1, params.clone(), 10, vec![block(0, params, vec![reds], SsaTerm::Return(vec![ValId(9)]))]);
+    program_of(&[f0, f1])
+}
+
+/// Roots held in CSRs across a safepoint are accepted when every StackMap row carries the
+/// function's saved-CSR mask once; a row with the mask changed, missing or doubled is refused
+/// (reason 71).
+#[test]
+fn csr_held_roots_are_accepted() {
+    use crate::abi::{GcLocKind, GcRootKind, StackMapRoot};
+    use crate::mach_verify::cert::check_func_cert;
+    let prog = csr_program();
+    let mut with_mask = 0;
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let mf = select(&prog, i, t);
+            let mut cert = None;
+            let v = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+            assert!(matches!(v, LinearVerdict::Accepted(_)), "fn {i} on {t:?}: {v:?}\n{:?}", mf.safepoints);
+            let c = cert.expect("certificate");
+            assert_eq!(check_func_cert(&prog, i, t, &mf, &c).map_err(|e| e.why), Ok(()), "fn {i} on {t:?}");
+            if mf.saved_csr_mask == 0 || mf.safepoints.is_empty() {
+                continue;
+            }
+            with_mask += 1;
+            let mask = mf.saved_csr_mask as i16;
+            let at = mf.safepoints[0].roots.iter().position(|r| r.loc_kind == GcLocKind::SavedCsrMask).expect("mask root");
+            let mut changed = mf.clone();
+            changed.safepoints[0].roots[at].reg_or_slot = mask ^ 1;
+            assert_eq!(check_func_cert(&prog, i, t, &changed, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+            let mut missing = mf.clone();
+            missing.safepoints[0].roots =
+                mf.safepoints[0].roots.iter().enumerate().filter(|(j, _)| *j != at).map(|(_, r)| *r).collect();
+            assert_eq!(check_func_cert(&prog, i, t, &missing, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+            let mut doubled = mf.clone();
+            doubled.safepoints[0].roots.push(StackMapRoot {
+                loc_kind: GcLocKind::SavedCsrMask,
+                root_kind: GcRootKind::TaggedTerm,
+                reg_or_slot: mask,
+            });
+            assert_eq!(check_func_cert(&prog, i, t, &doubled, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+            // A row reached before the frame is up: the collector would redirect the callers'
+            // CSRs into a save area that does not exist yet.
+            let mut early = mf.clone();
+            let mut ops = vec![MachOp::CallRt { sym: crate::mach::RtSym::Yield, safepoint: 0 }];
+            ops.extend(mf.ops.iter().cloned());
+            early.ops = ops;
+            assert_eq!(check_func_cert(&prog, i, t, &early, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+        }
+    }
+    assert!(with_mask > 0, "no function holds a root in a CSR");
+}
+
 #[test]
 fn local_tail_calls_are_accepted() {
     let prog = tail_program();
