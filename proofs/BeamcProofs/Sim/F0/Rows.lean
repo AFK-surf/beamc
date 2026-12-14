@@ -193,7 +193,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
     ?_, repr.1, by rw [hw, hw₁], mail, ?_, sep, off, bins, limit⟩, htr⟩
   · intro a inStack aligned
     rcases stack rfl a inStack aligned with ⟨base, len, hmem, -⟩ | h | ⟨h, -⟩
-    · simp [abiTable] at hmem
+    · simp [abiTable, rowOf, entryOf] at hmem
     · exact h
     · cases h
   · rw [pend]; cases s.proc.pendingExit <;> rfl
