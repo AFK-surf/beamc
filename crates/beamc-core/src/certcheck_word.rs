@@ -215,7 +215,22 @@ fn memo_get(memo: &[(u32, u32)], x: u32) -> u32 {
 
 fn memo_put(memo: &mut Vec<(u32, u32)>, x: u32, r: u32) {
     let i = memo_find(memo, x);
-    memo.insert(i, (x, r));
+    insert_pair(memo, i, (x, r));
+}
+
+/// `v.insert(i, x)` (`i <= v.len()`, panics otherwise), written as a push and a shift: the Aeneas
+/// model of `Vec::insert` requires `i < len` and so refuses the insertion at the end that every
+/// first `memo_put` / new register makes (it would make the checkers' extracted models fail
+/// where the Rust succeeds).
+pub(crate) fn insert_pair(v: &mut Vec<(u32, u32)>, i: usize, x: (u32, u32)) {
+    v.push(x);
+    let mut k = v.len() - 1;
+    while k > i {
+        let prev = v[k - 1];
+        v[k] = prev;
+        k -= 1;
+    }
+    v[i] = x;
 }
 
 /// Value operands of a value node that expand first (`Op` operands; a `TUPLE_GET` index stays a

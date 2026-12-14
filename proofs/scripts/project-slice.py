@@ -90,6 +90,56 @@ def split_file(path):
     return header, body.removesuffix("end " + NAMESPACE + "\n")
 
 
+IDENT = re.compile(r"(?<![\w.«])[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*")
+
+
+def qualify_lines(chunk, repl):
+    """Qualify the names of `chunk` with `repl`, keeping Lean's layout: a qualifier lengthens its
+    line, so a continuation line aligned under a token after it (`| … => let i ← …` then `ok …`)
+    is moved right by as much as that token moved. Each line is shifted relative to the nearest
+    preceding line that is less indented (its parent): the parent's new column of the line's
+    original indentation."""
+    out = []
+    parents = []  # (original indent, original line, new line, original -> new column, shift)
+    for line in chunk.split("\n"):
+        if not line.strip():
+            out.append(line)
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        while parents and parents[-1][0] >= indent:
+            parents.pop()
+        shift = 0
+        if parents and re.match(r"\S", parents[-1][1][indent:indent + 1]) and \
+                parents[-1][1][indent - 1:indent] in (" ", "\t"):
+            # aligned under a token of its parent: keep it aligned
+            shift = parents[-1][3](indent) - indent
+        elif parents:
+            # otherwise keep the parent's own shift (a nested block moves with its parent)
+            shift = parents[-1][4]
+        pieces, cols, last, grown = [], [], 0, 0
+        for m in IDENT.finditer(line):
+            new = repl(m)
+            pieces.append(line[last:m.start()])
+            pieces.append(new)
+            last = m.end()
+            if len(new) != len(m.group(0)):
+                grown += len(new) - len(m.group(0))
+                cols.append((m.end(), grown))
+        pieces.append(line[last:])
+        new_line = " " * shift + "".join(pieces)
+
+        def to_new(c, cols=tuple(cols), shift=shift):
+            g = 0
+            for end, total in cols:
+                if end <= c:
+                    g = total
+            return c + shift + g
+
+        out.append(new_line)
+        parents.append((indent, line, new_line, to_new, shift))
+    return "\n".join(out)
+
+
 template = generated / "FunsExternal_Template.lean"
 externals = set(re.findall(r"^axiom\s+([^\s:{(]+)", template.read_text(), re.M)) if template.exists() else set()
 model = core / SLICE_DIR / "FunsExternal.lean"
@@ -136,7 +186,7 @@ for filename in ("Types.lean", "Funs.lean"):
                 used.add(home[owner])
                 return canonical[owner][0] + "." + name
             return name
-        chunk = re.sub(r"(?<![\w.«])[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*", repl, chunk)
+        chunk = qualify_lines(chunk, repl)
         kept.append("\n".join(line.rstrip() for line in chunk.rstrip().splitlines()))
     if filename == "Funs.lean":
         if model.exists():

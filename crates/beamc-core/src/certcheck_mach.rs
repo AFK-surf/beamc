@@ -185,7 +185,7 @@ pub fn reg_get(ar: &mut Arena, st: &mut MState, r: u32) -> u32 {
         st.regs[i].1
     } else {
         let x = ar.fresh();
-        st.regs.insert(i, (r, x));
+        crate::certcheck_word::insert_pair(&mut st.regs, i, (r, x));
         x
     }
 }
@@ -195,7 +195,7 @@ pub fn reg_set(st: &mut MState, r: u32, x: u32) {
     if i < st.regs.len() && st.regs[i].0 == r {
         st.regs[i].1 = x;
     } else {
-        st.regs.insert(i, (r, x));
+        crate::certcheck_word::insert_pair(&mut st.regs, i, (r, x));
     }
 }
 
@@ -509,7 +509,7 @@ fn memo_get(memo: &[(u32, u32)], x: u32) -> u32 {
 
 fn memo_put(memo: &mut Vec<(u32, u32)>, x: u32, r: u32) {
     let i = memo_find(memo, x);
-    memo.insert(i, (x, r));
+    crate::certcheck_word::insert_pair(memo, i, (x, r));
 }
 
 /// Operand nodes of a node (`NONE` where absent).
@@ -1663,6 +1663,19 @@ mod path_check {
     }
 
     /// The node of the constant instruction defining `u` (`NONE` if `u` is not one).
+    /// `ins` is a constant instruction defining `u`. Its own function: a `match` yielding a
+    /// `bool` inside `const_node`'s loop extracts as a `Prop` with no `Decidable` instance.
+    fn defines_const(ins: &SsaInstr, u: u32) -> bool {
+        match ins {
+            SsaInstr::ConstSmall { dst, .. } => dst.0 == u,
+            SsaInstr::ConstAtom { dst, .. } => dst.0 == u,
+            SsaInstr::ConstNil { dst } => dst.0 == u,
+            SsaInstr::ConstFloatBits { dst, .. } => dst.0 == u,
+            SsaInstr::ConstLiteral { dst, .. } => dst.0 == u,
+            _ => false,
+        }
+    }
+
     fn const_node(ar: &mut Arena, f: &SsaFunction, u: u32) -> u32 {
         let mut out = NONE;
         let mut b = 0;
@@ -1670,15 +1683,7 @@ mod path_check {
             let mut k = 0;
             while k < f.blocks[b].instrs.len() && out == NONE {
                 let ins = &f.blocks[b].instrs[k];
-                let is_const = match ins {
-                    SsaInstr::ConstSmall { dst, .. } => dst.0 == u,
-                    SsaInstr::ConstAtom { dst, .. } => dst.0 == u,
-                    SsaInstr::ConstNil { dst } => dst.0 == u,
-                    SsaInstr::ConstFloatBits { dst, .. } => dst.0 == u,
-                    SsaInstr::ConstLiteral { dst, .. } => dst.0 == u,
-                    _ => false,
-                };
-                if is_const {
+                if defines_const(ins, u) {
                     let s = instr_sym(ar, f, ins, &[]);
                     if s.defs.len() == 1 {
                         out = s.defs[0].1;
@@ -3182,6 +3187,15 @@ mod path_check {
     /// iff `val =/= key_j` for every key. Each key compared consumes one decision, justified as
     /// a `Branch` condition (`justifies`: `W_EXACT_EQ_IMM` on the key's immediate word). Any
     /// other switch kind stays unrelated (fail-closed).
+    /// The constant node of a switch key (a helper outside the key loop: Aeneas does not expand
+    /// a match on an enum place inside a loop body).
+    fn switch_key_node(ar: &mut Arena, key: crate::ssa::SwitchKey) -> u32 {
+        match key {
+            crate::ssa::SwitchKey::Atom(x) => ar.intern(Node::AtomC(x)),
+            crate::ssa::SwitchKey::Small(x) => ar.intern(Node::Int(x)),
+        }
+    }
+
     fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
         if kind != crate::ssa::SwitchKind::Exact {
             return SrcOut::Bad(CC_UNDEF);
@@ -3197,22 +3211,25 @@ mod path_check {
         }
         // Keys `0..=a` (the taken one last, `holds`), or all `n` keys for the default.
         let last = if a < n { a + 1 } else { n };
+        // No early return inside the loop (Aeneas): a failed decision stops the walk through `ok`.
         let mut j = 0;
-        while j < last {
-            let k = match cases[j].key {
-                crate::ssa::SwitchKey::Atom(x) => ar.intern(Node::AtomC(x)),
-                crate::ssa::SwitchKey::Small(x) => ar.intern(Node::Int(x)),
-            };
+        let mut ok = true;
+        while ok && j < last {
+            let k = switch_key_node(ar, cases[j].key);
             // `val =:= key` (`Cmp(EqExact)`, `OP_CMP + 0`, as `instr_sym` builds it).
             let cond = ar.intern(Node::Op(OP_CMP, v, k));
-            let d = match next_dec(ps, px) {
-                Some(d) => d,
-                None => return SrcOut::Bad(CC_DECIDE),
-            };
-            if !justifies(ar, ps, px, d, cond, j == a, work) {
-                return SrcOut::Bad(CC_DECIDE);
+            match next_dec(ps, px) {
+                Some(d) => {
+                    if !justifies(ar, ps, px, d, cond, j == a, work) {
+                        ok = false;
+                    }
+                }
+                None => ok = false,
             }
             j += 1;
+        }
+        if !ok {
+            return SrcOut::Bad(CC_DECIDE);
         }
         let (tb, targs): (crate::ssa::BlockId, &[ValId]) = if a < n { (cases[a].target, &cases[a].args) } else { (default, default_args) };
         SrcOut::Edge(tb.0, syms(ar, f, ps, targs))
