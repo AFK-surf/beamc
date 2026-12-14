@@ -113,8 +113,8 @@ theorem not_root {lim : Nat} (env : MoveEnv arch abi prog s lim) (roots : RootsI
         rw [e, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by have := s.stackTop.isLt; omega)] at this
         omega
   · have hr : CtxReal abi f := by
-      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hf
-      rcases hf with rfl | rfl <;> trivial
+      have hf' : f = .excReason ∨ f = .excTrace := by simp [List.mem_filter] at hf; tauto
+      rcases hf' with rfl | rfl <;> trivial
     exact ctxOut f hr (Loc.slot.inj e)
   · exact ctxOut (.xReg i) (show i < abi.xRegs by simp at hi; omega) (Loc.slot.inj e)
 

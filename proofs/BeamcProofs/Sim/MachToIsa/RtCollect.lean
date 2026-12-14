@@ -67,7 +67,7 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
   ctxAddr : s'.proc.ctxAddr = ms.proc.ctxAddr
   excTrace : row.ctxWrites .excTrace = false → s'.proc.excTrace = ms.proc.excTrace
   liveX : s'.proc.liveX = ms.proc.liveX
-  reloc : Relocated arch abi prog (ms.m.pc + 1) (row.liveX ms.m) ms s'
+  reloc : Relocated arch abi prog (ms.m.pc + 1) (row.liveX ms.m) ms s' row.ctxWrites
   sem : ∃ w₁, RowSem.holds arch abi prog runtime row.sem ms tr w₁ s' ∧
     (if row.mayExhaust then
       ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
@@ -94,7 +94,7 @@ def RtWritable (arch : Arch) (abi : Abi) (prog : Prog) (row : AbiRow) (ms : Stat
     (a : BitVec 64) : Prop :=
   (ms.stackLo.toNat ≤ a.toNat ∧ a.toNat < (ms.m.regs arch.spReg).toNat) ∨
   (∃ f, CtxReal abi f ∧ row.ctxWrites f = true ∧ InWord (ctxAt abi ms f) a) ∨
-  (∃ p : BitVec 64, MachEv.Loc.slot p ∈ machRoots arch abi prog ms (ms.m.pc + 1) (row.liveX ms.m) ∧ InWord p a) ∨
+  (∃ p : BitVec 64, MachEv.Loc.slot p ∈ machRoots arch abi prog ms (ms.m.pc + 1) (row.liveX ms.m) row.ctxWrites ∧ InWord p a) ∨
   (¬ (ms.stackLo.toNat ≤ a.toNat ∧ a.toNat < ms.stackTop.toNat) ∧
     ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a)
 
@@ -103,7 +103,7 @@ every CSR that is not a root (reloaded from `cs_regs`, which the collector rewri
 roots, R-GC-CSR). -/
 def rtKept (arch : Arch) (abi : Abi) (prog : Prog) (row : AbiRow) (ms : State W) : List Nat :=
   arch.ctxReg ::
-    arch.csrs.filter (fun r => decide (MachEv.Loc.reg r ∉ machRoots arch abi prog ms (ms.m.pc + 1) (row.liveX ms.m)))
+    arch.csrs.filter (fun r => decide (MachEv.Loc.reg r ∉ machRoots arch abi prog ms (ms.m.pc + 1) (row.liveX ms.m) row.ctxWrites))
 
 /-- **(I) of `RT-COLLECT-CONTRACT` on x86-64 (trusted, `META-RT`)**: `t` is the thunk entry (the
 return address on top of the stack), `t'` the state when it returns to compiled code. R-RT-OSBODY:
@@ -135,7 +135,7 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (hsep : Separated Arch.x86 abi ms)
     (hlo : ms.stackLo.toNat + 8 ≤ (ms.m.regs 4).toNat)
     (htop : (ms.m.regs 4).toNat ≤ ms.stackTop.toNat)
-    (hroots : ∀ p : BitVec 64, MachEv.Loc.slot p ∈ machRoots Arch.x86 abi prog ms (ms.m.pc + 1) (row.liveX ms.m) →
+    (hroots : ∀ p : BitVec 64, MachEv.Loc.slot p ∈ machRoots Arch.x86 abi prog ms (ms.m.pc + 1) (row.liveX ms.m) row.ctxWrites →
       (ms.stackLo.toNat ≤ p.toNat ∧ p.toNat + 8 ≤ ms.stackTop.toNat ∧ p.toNat % 8 = 0) ∨
       ∃ g, RootField g ∧ CtxReal abi g ∧ p = ctxAt abi ms g)
     (hdisj : ∀ f g, CtxReal abi f → CtxReal abi g → f ≠ g →
@@ -180,7 +180,7 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact read64_keep (hctxs f hf).1 (ctxKeep f hf hw hr)
   · intro _ a hin ha8
     by_cases hroot : MachEv.Loc.slot (BitVec.ofNat 64 a) ∈
-        machRoots Arch.x86 abi prog ms (ms.m.pc + 1) (row.liveX ms.m)
+        machRoots Arch.x86 abi prog ms (ms.m.pc + 1) (row.liveX ms.m) row.ctxWrites
     · exact .inr (.inr ⟨hcol, hroot⟩)
     · refine .inr (.inl ?_)
       unfold InStack at hin

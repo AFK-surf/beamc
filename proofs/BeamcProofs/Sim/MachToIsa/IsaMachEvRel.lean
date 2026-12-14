@@ -119,8 +119,6 @@ structure IsaMachEvRelX86 (abi : Abi) (prog : Prog) (ms : State W) (x : X86St) :
   stackLo : ms.stackLo.toNat ≤ (ms.m.regs Arch.x86.spReg).toNat
   stackTop : (ms.m.regs Arch.x86.spReg).toNat ≤ ms.stackTop.toNat
   sep : Separated Arch.x86 abi ms
-  /-- x86-64: each ghost frame's return address is the word at its entry SP. -/
-  ret : ∀ fr ∈ ms.frames, ms.m.mem.read64 fr.sp = prog.retAddr fr.func fr.retOp
 
 /-- **The first-hop relation on AArch64** (draft, B1). The return-address clause follows the
 LR convention: the innermost frame keeps it in `x30` until its `FrameEnter` saves it at

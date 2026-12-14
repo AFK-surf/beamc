@@ -144,10 +144,10 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
       heapView Arch.a64 progWA ms1 := by
     simp only [heapView]
     congr 1
-  have hroots : ∀ l ∈ machRoots Arch.a64 abiReal progWA ms1 (ms1.m.pc + 1) (rowY.liveX ms1.m),
+  have hroots : ∀ l ∈ machRoots Arch.a64 abiReal progWA ms1 (ms1.m.pc + 1) (rowY.liveX ms1.m) rowY.ctxWrites,
       ({ ms1 with m := a64GrowM ms1.m tW', proc := ms1.proc } : State Unit).read l = ms1.read l := by
     intro l hl
-    have hlist : machRoots Arch.a64 abiReal progWA ms1 (ms1.m.pc + 1) (rowY.liveX ms1.m) =
+    have hlist : machRoots Arch.a64 abiReal progWA ms1 (ms1.m.pc + 1) (rowY.liveX ms1.m) rowY.ctxWrites =
         [.slot (SP + BitVec.ofNat 64 0), .slot (CTX + BitVec.ofNat 64 0x38),
           .slot (CTX + BitVec.ofNat 64 0x40)] := by
       unfold machRoots

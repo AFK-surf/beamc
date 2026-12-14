@@ -379,13 +379,13 @@ theorem x86LocalLayout_of_check {ops : List mach.MachOp} {code : List Std.U8} {a
   · intro i l ho hi
     have hnl : ∀ l', mach.MachOp.Jmp l ≠ .Label l' := by intros; simp
     obtain ⟨hab, hb, hown⟩ := (check_at h hi).2 hnl ho
-    obtain ⟨hat, _⟩ := codeSlice_at (code := code) hab hb
+    obtain ⟨hat, hlen⟩ := codeSlice_at (code := code) hab hb
     simp only [ownedOk, nonLocalOp, Bool.false_eq_true, ite_false] at hown
     split at hown
     · rename_i inst hdec
       split at hown
       · rename_i disp hdisp
-        exact ⟨_, disp, hat, branch_of_disp hdec hdisp, targets_of hown⟩
+        exact ⟨_, disp, hat, branch_of_disp hdec hdisp, by omega, targets_of hown⟩
       · cases hown
     · cases hown
   · intro i c l ho hi

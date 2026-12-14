@@ -524,15 +524,27 @@ row (on the current SP; its `PhysReg` entries are the CSR roots), each caller's 
 caller's SP, the frame's SP plus the pushed return address), the root `ctx` fields and the live x
 registers. Known gap for F1 (no caller frames in F0): a caller's `PhysReg` CSR root lives in the
 save slot of the outermost younger frame that saved it, not in the register. -/
-def machRoots (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (k liveX : Nat) : List Loc :=
+def machRoots (arch : Arch) (abi : Abi) (prog : Prog) (s : State W) (k liveX : Nat)
+    (written : CtxField → Bool := fun _ => false) : List Loc :=
   ((prog.stackRoots s.func k).getD []).map (FLoc.at (s.m.regs arch.spReg)) ++
   s.frames.flatMap (fun fr =>
     ((prog.stackRoots fr.func fr.retOp).getD []).map
       (FLoc.at (fr.sp + BitVec.ofNat 64 arch.raPush))) ++
-  [CtxField.excReason, CtxField.excTrace].map
+  ([CtxField.excReason, CtxField.excTrace].filter (fun f => !written f)).map
     (fun f => Loc.slot (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))) ++
-  (List.range (min liveX abi.xRegs)).map
+  ((List.range (min liveX abi.xRegs)).filter (fun i => !written (.xReg i))).map
     (fun i => Loc.slot (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff (.xReg i))))
+
+/-- The roots of a row that writes some `ctx` fields are among the roots of one that writes none. -/
+theorem machRoots_sub {arch : Arch} {abi : Abi} {prog : Prog} {s : State W} {k liveX : Nat}
+    {written : CtxField → Bool} {l : Loc} (h : l ∈ machRoots arch abi prog s k liveX written) :
+    l ∈ machRoots arch abi prog s k liveX := by
+  simp only [machRoots, List.mem_append, List.mem_map, List.mem_filter] at h ⊢
+  rcases h with ((h | h) | ⟨f, ⟨hf, -⟩, e⟩) | ⟨i, ⟨hi, -⟩, e⟩
+  · exact .inl (.inl (.inl h))
+  · exact .inl (.inl (.inr h))
+  · exact .inl (.inr ⟨f, by simpa using hf, e⟩)
+  · exact .inr ⟨i, by simpa using hi, e⟩
 
 /-- Every word of `ws` that represented a value represents the same value in `ws'`. -/
 def WordsKeep (h h' : HeapView) (ws ws' : List (BitVec 64)) : Prop :=
@@ -542,10 +554,11 @@ def WordsKeep (h h' : HeapView) (ws ws' : List (BitVec 64)) : Prop :=
 /-- **The one notion of a collection** (`Relocated`): every root that represented a value before
 represents the same value after, at the same machine location or the same process-part position.
 Immediates represent the same value in every view, so an unchanged word is a special case. -/
-def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : State W) : Prop :=
+def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : State W)
+    (written : CtxField → Bool := fun _ => false) : Prop :=
   let h := heapView arch prog s
   let h' := heapView arch prog s'
-  (∀ l ∈ machRoots arch abi prog s k liveX, ∀ v,
+  (∀ l ∈ machRoots arch abi prog s k liveX written, ∀ v,
     FullRepr h (s.read l) v → FullRepr h' (s'.read l) v) ∧
   WordsKeep h h' s.proc.mailbox s'.proc.mailbox ∧
   WordsKeep h h' (s.proc.dict.map Prod.fst) (s'.proc.dict.map Prod.fst) ∧
@@ -728,11 +741,11 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   (row.resumes = .next → ∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
     s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
     (row.collects = true ∧
-      Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s k (row.liveX s.m))) ∧
+      Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s k (row.liveX s.m) row.ctxWrites)) ∧
   -- CSRs and the heap.
   (if row.collects then
-    Relocated arch abi prog k (row.liveX s.m) s s' ∧
-    (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s k (row.liveX s.m) →
+    Relocated arch abi prog k (row.liveX s.m) s s' row.ctxWrites ∧
+    (∀ r ∈ arch.csrs, Loc.reg r ∉ machRoots arch abi prog s k (row.liveX s.m) row.ctxWrites →
       s'.m.regs r = s.m.regs r)
   else
     (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
@@ -821,15 +834,19 @@ def AbiTable.WellFormed (arch : Arch) (prog : Prog) (tbl : AbiTable W) : Prop :=
       a + 8 + 8 * ((prog.saved arch f).length + (if arch.lr.isSome then 1 else 0)) ≤
         (m.regs arch.spReg).toNat + prog.frameSize f
 
+/-- The `ctx` fields an OSBODY row writes: the common synchronised fields, every x register, and
+`writes`. -/
+def osBodyWrites (writes : List CtxField) : CtxField → Bool
+  | .savedPc | .savedSp | .heapTop | .heapLimit | .redsLeft | .xReg _ => true
+  | f => decide (f ∈ writes)
+
 /-- An OSBODY row (R-RT-OSBODY): every register but SP / `ctx` / the CSRs clobbered, the common
 `ctx` fields synchronised. -/
 def osBodyRow (collects mayExit : Bool) (writes : List CtxField) (liveX : MState → Nat)
     (sem : RowSem) : AbiRow where
   regsKept := []
   collects := collects
-  ctxWrites
-    | .savedPc | .savedSp | .heapTop | .heapLimit | .redsLeft | .xReg _ => true
-    | f => decide (f ∈ writes)
+  ctxWrites := osBodyWrites writes
   writtenSlots _ := []
   liveX := liveX
   mayExit := mayExit
@@ -869,9 +886,12 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     | .rt .Raise => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise
     | .thunk .bifDirect =>
       osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0) .bifDirect
+    -- `liveX = 0`: the builtin branch consumes the arguments and returns in `x_regs[0]`, so they are
+    -- no roots after the call; the export branch's argument preservation is `RowSem.applyMfa`'s own
+    -- clause. Roots `liveX` would add are kept by `Relocated`, which the builtin's result in `x0`
+    -- contradicts (G4-try, 12-13: no `RowSat` successor for a builtin whose result ≠ its argument).
     | .thunk .applyMfaPacked =>
-      osBodyRow true true [.excClass, .excReason, .excTrace]
-        (fun m => ((unpack (arch.arg m 1)).map (fun t => t.2.2)).getD 0)
+      osBodyRow true true [.excClass, .excReason, .excTrace] (fun _ => 0)
         (.applyMfa unpack exportOf)
     | .grow =>
       { regsKept := arch.growKeeps, collects := false,
