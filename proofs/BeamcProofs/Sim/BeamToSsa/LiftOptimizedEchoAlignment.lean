@@ -147,7 +147,7 @@ theorem echoAlignment (atoms : alloc.vec.Vec String) (raw : SourceProgram)
   apply Nonempty.intro
   apply Coverage.couple (agreement := agree)
   refine ⟨?_, ?_, ?_⟩
-  · intro s _ m f args mode _ _ _ _ reached _ fetched
+  · intro s _ _ _ m f args mode _ _ _ _ reached _ _ fetched
     obtain rfl := reachable_done last reached
     change (echoFolded raw ids).fetch ⟨31, 3⟩ = _ at fetched
     rw [foldedRows.2] at fetched

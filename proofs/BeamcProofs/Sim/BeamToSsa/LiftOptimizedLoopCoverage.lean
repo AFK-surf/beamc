@@ -109,7 +109,7 @@ theorem coverage (plan : LiftPlan) (mc : ssa.program.ModCtx) (literals : plan.li
   refine ⟨CoupledCoverage.ofContinuingSites (Paired (core plan.ctx.atoms.names) program args)
     ⟨0, by decide, sAt, tAt, sStack, tStack, agrees⟩ ?_ (fun _ _ ⟨_, _, _, _, _, _, agreement⟩ => agreement)
     ?_ ?_⟩
-  · intro u v m f callArgs mode modOperand funOperand operands targetMode reached _ fetched
+  · intro u _ v _ m f callArgs mode modOperand funOperand operands targetMode reached _ _ fetched
     obtain ⟨_, steps⟩ := reached
     obtain ⟨pc, lower, upper, at_⟩ := reachable_at rows runtime steps ⟨3, by decide, by decide, sAt⟩
     rw [at_] at fetched
