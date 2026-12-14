@@ -10,8 +10,7 @@ terminators (`LiftF0Rows.lift_function_f0`, under `F0Function`, E1); `verify_fun
 every function (`LiftProgram.lift_program_functions_rows`), so each function has an entry block and
 every `Jump` passes as many arguments as its target has parameters (`Ssa.verify_struct`); every direct
 tail call goes to a linked boxed callee the translation can call (`DirectTailsLinked`: in the caller's
-module, or an export under its own id; vacuous where the narrow build refuses direct tail calls,
-`CompileSpec.tailBifOnly`); and `ConstSmall` destinations are typed `Term` (`constTyped`).
+module, or an export under its own id; for the real output, `directTailsLinked_of_real`); and `ConstSmall` destinations are typed `Term` (`constTyped`).
 -/
 import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
@@ -72,7 +71,7 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
 theorem refFunction_of_rows {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
     (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit ins) ∧
-      LiftF0Compact.F0TermOut b.term)
+      LiftF0Compact.F0TermOut (fun _ _ => True) b.term)
     {link : CoreToFullSsa.Link}
     (direct : ∀ b ∈ f.blocks.val, ∀ c args, b.term = .TailCallDirect c args →
       CoreToFullSsa.DirectTailOk link f c args.val)
@@ -119,7 +118,7 @@ theorem referenceF0 : ReferenceF0 := by
       real.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
     intro info m atInfo atModule
     exact shapes _ info m atInfo atModule
-  have rows := LiftF0Rows.lift_function_f0 shape run
+  have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
   exact refFunction_of_rows (verify_code_of_function verified) rows (direct f member)
     (typed f member)
 
