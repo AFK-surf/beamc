@@ -44,3 +44,32 @@ Found so far: on main `5dfc4b21`, C8 fails on `applyMfaPacked` (the builtin bran
 RELOCATED-WRITTEN-ROOTS P0#2) and on the raised branch of the collecting BIF rows (`excReason`,
 P0#3); with the fix's rows (`machRootsMinusWrites`, `liveX = 0`) every clause holds on hello and
 on `sfrows`.
+
+## x-entry check (`xrun.sh`)
+
+`ExportBoot.entered` (`proofs/BeamcProofs/Top/Boot.lean`) and G1 (`BootEnteredCore`,
+`BootEnteredX86`, `proofs/BeamcProofs/Sim/MachToIsa/BootEntered.lean`) say what state beamrt
+enters an exported function with. `xprobe.py` (gdb) stops at `beamrt_call_xentry`, records the
+`ctx` it was given, the entry and the caller (`apply_entry`, `boot_entry` or `stdio::user_entry`),
+then stops again at the entry's first instruction and records the registers, the `ProcessCtx`
+words and the mapping that holds SP (`/proc/<pid>/maps`); the `ProcessCtx` offsets and the stack
+guard are read from `rows.json`. `xcheck.py` counts the entries per caller and reports every
+decidable clause that failed; no entry, an expected caller with no entry (`--expect`) or a probe
+error fails it outright (exit 1), not as a clause:
+
+| clause | checked as |
+|---|---|
+| `entered_pc`, `entered_ret` | pc = the entry; the return word is inside `beamrt_call_xentry` |
+| `ctx` | r15 = the `ctx` passed to `beamrt_call_xentry` |
+| heap register, `hpAlign` | r13 = `ctx.heap_top`, 8-aligned |
+| `align` | `rsp + 8 ≡ 0 (mod 16)` |
+| `lo`, `spLo`, `spHi`, `limitLo` | against the mapping that holds SP, in place of `[stackLo, stackTop)` |
+| `limitHi` | `ctx.stack_limit ≤ rsp` |
+| `noWrap` | `heap_limit + 8·2^24 < 2^64` |
+| `sep` (young heap) | `[heap_top, heap_limit)` apart from the stack mapping and from `ProcessCtx` |
+| `entered_args`, `args` (shape) | arity (from the symbol table; a name with several arities is unresolved and listed) ≤ `maxEntryArgs` = 255; `x0..x(n-1)` are words whose primary tag is not 00 |
+
+The clauses it cannot decide are rows of `proofs/scoreboard/TCB_UNTESTED.jsonl` (`U-LOAD-*`).
+`xrun.sh` builds OTP's boot (erts, kernel, stdlib and `xhello.erl`, entry `init:boot/1`,
+`start.boot`): `boot_entry` reaches the on-load functions and `init:boot/1`, `apply_entry` every
+spawn. CI runs it after `run.sh`, in the same report mode.

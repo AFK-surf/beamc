@@ -1,0 +1,39 @@
+#!/bin/bash
+# x-entry check (report mode): boot OTP (erts, kernel, stdlib and xhello.erl, entry init:boot/1
+# with OTP's start.boot) as a production executable and stop at every entry beamrt makes into
+# compiled code through beamrt_call_xentry (boot_entry: the on-load functions and init:boot;
+# apply_entry: every spawn); check each entry state against the decidable clauses of
+# BootEnteredCore / ExportBoot.entered_* (xprobe.py, xcheck.py).
+# usage: tools/machev-probe/xrun.sh [--no-build]   (from the repository root; needs gdb, erl, nm)
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+target=${CARGO_TARGET_DIR:-$root/target}
+out=${MACHEV_PROBE_OUT:-$target/machev-probe}
+mkdir -p "$out/xwd"
+if [ "${1:-}" != "--no-build" ]; then
+  (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc &&
+    cargo build --profile runtime -q -p beamrt-static)
+fi
+otp=$(erl -noshell -eval 'io:format("~s", [code:root_dir()]), halt().')
+erlc -o "$out/xwd" "$here/xhello.erl"
+ins=("$out/xwd/xhello.beam")
+for app in erts kernel stdlib; do ins+=("$otp"/lib/$app-*/ebin/*.beam); done
+"$target/release/beamc" --target x86_64-linux --emit exe --keep-symbols --entry init:boot/1 \
+  --runtime "$target/runtime/libbeamrt.a" -o "$out/otpboot.exe" \
+  --keep-boot "$otp/bin/start.boot" --keep-module xhello \
+  --boot-arg -noshell --boot-arg -s --boot-arg xhello --boot-arg main --boot-arg -s --boot-arg init --boot-arg stop \
+  "${ins[@]}"
+(cd "$out/xwd" && timeout 120 ../otpboot.exe)
+(cd "$out/xwd" && XPROBE_OUT="$out/xentry.jsonl" timeout 1200 \
+  gdb -q -batch -x "$here/xprobe.py" --args "$out/otpboot.exe" > "$out/xgdb.log" 2>&1)
+status=0
+python3 "$here/xcheck.py" "$out/xentry.jsonl" --expect boot_entry,beamrt_process_trampoline > "$out/xcheck.txt" || status=$?
+cat "$out/xcheck.txt"
+if [ "$status" -eq 3 ]; then
+  echo "::warning title=x-entry check::clause failures at beamrt_call_xentry, see xcheck.txt"
+  [ "${MACHEV_PROBE_STRICT:-0}" = 1 ] && exit 3
+elif [ "$status" -ne 0 ]; then
+  exit "$status"
+fi
+exit 0
