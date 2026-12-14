@@ -186,7 +186,8 @@ for one run, from K2's first hop (`native`) and V2's narrow `machSim` at the boo
 antecedents; K2's `Stmt.nativeMachEv` at x86-64, applied to `run`, `DriverAgrees` and `Coherent`,
 is `native`, whose `BootsAtExports` / `MarksRuntime` come from `env`. `guardOf i` is the guard the
 first hop asks and the second hop gives, K2's `GuardLC i.arch i.abi i.prog (i.tbl W) (objRows
-i.arch obj)` (`GuardL ∧ ChainHere ∧ InMem`, `Sim/MachEvFrameChain.lean`, not on this base). -/
+i.arch obj)` (`GuardL ∧ ChainHere ∧ InMem`, `Sim/MachEvFrameChain.lean`; `ChainHere` includes
+`RootsInStack` / `CurRootsInStack` at the call op). -/
 theorem compose_x86_narrow {prod : Production} {raw : List (Slice Std.U8)}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {img : Image}
     {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
