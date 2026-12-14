@@ -1506,10 +1506,10 @@ inductive ObservedSteps (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftM
       Steps (LiftSsaExt.step runtime target) s right t →
       eraseRuntimeEvents left = eraseRuntimeEvents right →
       ObservedSteps core runtime source target beam s left right beam' t
-  | fallback {beam s beam' t : State World} {m f : Nat} {args : List FullBeam.Src}
+  | fallback {beam s0 s beam' t : State World} {m f : Nat} {args : List FullBeam.Src}
       {mode targetMode : CallMode} {modOperand funOperand : FullSsa.Operand}
-      {operands : List FullSsa.Operand} {values : List FullVal} {events : Trace} :
-      StatesAgree core target beam s →
+      {operands : List FullSsa.Operand} {values : List FullVal} {events pre : Trace} :
+      StatesAgree core target beam s0 → LiftBranchTrace.Prefix runtime target s0 s pre →
       source.fetch beam.frame.point = some (.reference (.callExt m f args mode)) →
       ApplyFetch target s.frame.point modOperand funOperand operands targetMode →
       args.mapM (FullBeam.Src.read beam.frame.regs) = some values →
@@ -1534,7 +1534,7 @@ theorem ObservedSteps.runs {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.Li
       Steps (LiftSsaExt.step runtime target) s right t := by
   induction observed with
   | ordinary actual raw _ => exact ⟨actual, raw⟩
-  | fallback _ _ _ _ _ _ _ _ sourceRun targetRun =>
+  | fallback _ _ _ _ _ _ _ _ _ sourceRun targetRun =>
     exact ⟨by simpa only [List.append_nil] using Steps.next sourceRun (.refl _),
       by simpa only [List.append_nil] using Steps.next targetRun (.refl _)⟩
   | append _ _ ih rest => exact ⟨ih.1.append rest.1, ih.2.append rest.2⟩
@@ -1616,7 +1616,7 @@ theorem observed_call (runtime : Runtime World) {core : ssa.SsaProgram} [BeamcPr
   | fallback m f modOperand funOperand =>
     obtain ⟨mRead, fRead, _, _⟩ := resolves
     simpa only [List.append_nil, CallSite.extraEvents] using
-      (ObservedSteps.fallback agreement sourceAt (.inl targetAt) sourceArgs targetArgs mRead fRead .entry
+      (ObservedSteps.fallback agreement (LiftBranchTrace.Prefix.refl _ _ _) sourceAt (.inl targetAt) sourceArgs targetArgs mRead fRead .entry
         (by simpa only [List.append_nil] using sourceStep)
         (by simpa only [List.append_nil, CallSite.extraEvents] using targetStep))
 
@@ -1731,7 +1731,7 @@ theorem ExportCallPair.observe {runtime : Runtime World} {source : LiftGuard.Sou
     exact ObservedSteps.pair_charged_step beam ssa
   | fallback _ _ _ _ sourceAt sourceRead targetRead readMod readFun =>
     simp only [List.append_nil] at beam ⊢
-    exact .fallback agreement sourceAt fetched sourceRead targetRead readMod readFun events beam ssa
+    exact .fallback agreement (LiftBranchTrace.Prefix.refl _ _ _) sourceAt fetched sourceRead targetRead readMod readFun events beam ssa
 
 /-- A fetched protected call enters a linked function with the decoded
 arguments and, for local closures, the original captured environment. -/
@@ -3701,6 +3701,20 @@ theorem matched_select {runtime : Runtime World} {source : LiftGuard.SourceProgr
       StatesAgree core program s' t' :=
   matched_select_to_entry atSource subject keys selected (.inl destination) agreement
 
+/-- **`APPLY-CALLEE-AGREE` (named row, V5's link contract, 12-14 10:00).** At an external call the
+lifter lowers to `apply` (`Callee::Apply`), the source `callExt m f args` from `s` and the target
+`callApply m f args` from `ready` take one step each with the same events beyond the target's
+`evApply`, to agreeing states. Neutral as to meaning: a linked external function (both enter it,
+`CalleeEntry`) and a missing one (both raise the same exception) are its two instances. -/
+def ApplyCalleeAgree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
+    (s ready : State World) (m f : Nat) (values : List FullVal) : Prop :=
+  ∃ events s' t', ExportCallEvents runtime.atoms s.currentModule m f values events ∧
+    LiftGuard.sourceStep runtime source s = .next ((s.charge runtime 1).1 ++ events) s' ∧
+    LiftSsaExt.step runtime program ready =
+      .next ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ events) t' ∧
+    StatesAgree core program s' t'
+
 inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (s t : State World) (site : FramePlacement core s.frame t.frame) : (width : Option Nat := none) → Prop
   | registers : RegisterStepSite source s site → LocalStepSite runtime source program s t site (some 0)
@@ -3992,6 +4006,22 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       s.frame.regs.writeMany [dst] [value] = some sourceRegs →
       FrameSite core (s.advance.withRegs sourceRegs).frame
         (ready.advance.withRegs (ready.frame.regs.write slot value)).frame →
+      LocalStepSite runtime source program s t site
+  /-- **An external call lowered to `apply` (G4-try, batch 3a).** The target first materializes
+  `m` and `f` (a silent prefix to `ready`), then `callApply`, tail or not; where the call goes is
+  the named row `APPLY-CALLEE-AGREE`. -/
+  | applyCall {ready : State World} {events : Trace} {m f : Nat} {args : List FullBeam.Src}
+      {modOp funOp : FullSsa.Operand} {operands : List FullSsa.Operand} {values : List FullVal}
+      {sourceMode targetMode : CallMode} :
+      source.fetch s.frame.point = some (.reference (.callExt m f args sourceMode)) →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point =
+        some (.reference (.control (.callApply modOp funOp operands targetMode))) →
+      args.mapM (FullBeam.Src.read s.frame.regs) = some values →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values →
+      modOp.read ready.frame.regs = some (.atom m) → funOp.read ready.frame.regs = some (.atom f) →
+      StatesAgree core program s t →
+      ApplyCalleeAgree core runtime source program s ready m f values →
       LocalStepSite runtime source program s t site
 
 /-- A primitive row (reference or extended, any failure continuation) that returns values
@@ -4301,6 +4331,17 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩
+  | @applyCall ready events m f args modOp funOp operands values sourceMode targetMode
+      sourceAt setup targetAt sourceArgs targetArgs mRead fRead readyAgree callee =>
+    obtain ⟨evs, next, final, callEvents, beamRun, ssaRun, agrees⟩ := callee
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+    have head : ObservedSteps core runtime source program s t [] events s ready :=
+      .ordinary (.refl _) setup.steps setup.silent.symm
+    have call := ObservedSteps.fallback readyAgree setup sourceAt (.inl targetAt) sourceArgs targetArgs
+      mRead fRead callEvents beamRun ssaRun
+    exact ⟨events ++ ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ evs), final,
+      by simpa only [List.nil_append] using head.append call,
+      .emitted (.before setup.steps setup.silent (.single ssaRun)), agrees, trivial⟩
 
 /-- A raise can first materialize its reason, then use a current
 compiled exception edge or the shared saved-frame unwinder. -/
