@@ -204,9 +204,25 @@ theorem stopsF0_of (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) (funcIn
       have unique := inputs.uniqueIds core real
       have fitsRows := inputs.fits runtime core real lifted folded s.frame t.frame setting site
       have targetClear : t.frame.handlers = [] := site.handlers.2.1
-      obtain ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin⟩ :=
-        inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f stop setting allowed
-          tailBif found op args stopAt within imports byte
+      rcases inputs.importResolves runtime core real lifted folded s.frame t.frame site ins n i m f stop setting allowed
+          tailBif found op args stopAt within imports byte with
+        ⟨ma, fa, imported, rfl, rfl, sourceBuiltin, targetBuiltin⟩ | ⟨callee, spc, tpc, imported, resolves⟩
+      rotate_left
+      · -- a function of the program: the source enters it, so it continues
+        exfalso
+        obtain ⟨_, _, sourceExport, _⟩ := resolves
+        rw [← width] at sourceExport
+        cases hstep : LiftGuard.sourceStep runtime folded s with
+        | next e s' => exact noNext e s' hstep
+        | stuck =>
+          rw [beam] at hstep
+          simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep
+        | done e fin =>
+          rw [beam] at hstep
+          simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep
+        | blocked e s' =>
+          rw [beam] at hstep
+          simp [invokeExport, sourceExport, enterCall, TracedStep.prepend] at hstep
       have exports : (folded.tables.exports ma.val fa.val n.val = .builtin ∧
           lifted.tables.exports ma.val fa.val n.val = .builtin) ∨
           (folded.tables.exports ma.val fa.val n.val = .undefined ∧

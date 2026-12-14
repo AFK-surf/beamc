@@ -26,11 +26,14 @@ import BeamcProofs.Top.LiftHopReads
 import BeamcProofs.Top.LiftF0Import
 import BeamcProofs.Top.NarrowFacts
 import BeamcProofs.Top.ExportOrigin
+import BeamcProofs.Top.LiftCalleeEntry
+import BeamcProofs.Top.DirectImports
+import BeamcProofs.Top.LiftDirectTails
 
 /-! **`liftHop_f0_closed` (Front C, the narrow closure of the lift hop).** `liftHop_f0` with every
 F0 coverage input that is proved plugged in, and the allowlist facts (`F0Only`, `F0NoApply`,
 `F0NoFallthrough`, `F0CodeFits`) read off the narrow certified build's `check_narrow` (E1).
-It takes only the narrow build's success (`narrow`), the runtime's OTP BIF table (`bifTable`) and
+It takes only the narrow build's success (`narrow`), the runtime's exact BIF-first table (`exactTable`) and
 the runtime's atom agreement (`atoms`). -/
 
 namespace BeamcProofs.Top.LiftHopGeneric
@@ -114,7 +117,7 @@ theorem liftHop_f0_closed
     {World : Type} (runtime : Runtime World) {core : BeamcCore.Opt.ssa.SsaProgram}
     (real : RealLift core)
     (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
-    (bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table))
+    (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names)
     (atoms : RuntimeAtomsAgree real.link.names runtime) :
     ∃ input, Opt.Extracted.CoreToFullSsa.programExt core (linkExternal real.link) = some input ∧
       ∃ lifted, LiftSsaExt.program core (linkExternal real.link) = some lifted ∧
@@ -126,8 +129,13 @@ theorem liftHop_f0_closed
             SafeHop (FullSsa.step runtime input) (LiftGuard.sourceStep runtime real.canonical)
               (State.initial s process call.args) start := by
   obtain ⟨allowed, noApply, noFall, codeFits⟩ := narrow_facts real narrow
-  have tailBif := NarrowFacts.tailBif_of_narrow narrow
+  have bifTable : LiftVisibleExports.OtpBifTable real.link (alloc.vec.Vec.deref core.atom_table) := by
+    apply LiftVisibleExports.otpBifTable_of_n
+    rw [BeamcProofs.Ssa.deref_val, ← real.linkNames]
+    exact LiftVisibleExports.otpBifTableN_of_exact exactTable
   have noApplyBif := NarrowFacts.noApplyBif_of_narrow narrow
+  have tailBif : F0TailBif real := ⟨bifTable, NarrowFacts.noTailApply_of_narrow narrow, noApplyBif,
+    DirectImports.directImports_of_lift real, exportsNotBuiltin_real real uniqueIds narrow exactTable, codeFits⟩
   have f0Functions : F0Functions real := NarrowFacts.f0Functions_of_narrow real narrow
   have constTyped : ConstTyped core := NarrowFacts.constTyped_of_narrow narrow
   have noErlang : NoErlangModuleF0 real := NarrowFacts.noErlang_of_narrow real real.linkNames narrow
@@ -142,7 +150,11 @@ theorem liftHop_f0_closed
       fits := placementFits
       wide := layoutWide
       arity := callArityBelow_of f0_plain
-      importResolves := LiftF0Import.importResolvesF0 }
+      importResolves := LiftF0Import.importResolvesF0
+      calleeEntry := fun _ _ _ real _ _ setting allowed narrowTail _ _ _ _ _ _ resolves values width =>
+        calleeEntry_f0 (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
+          (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds setting allowed
+          narrowTail.codeFits resolves values width }
   have jumpSites : JumpPlacedF0 := jumpPlacedF0_of (LiftLineSite.linePlacedF0 uniqueIds placementFits)
   have families : ∀ fam, FamilySitesF0 fam := by
     intro fam
@@ -156,12 +168,13 @@ theorem liftHop_f0_closed
     (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0 inputs constInputs f0PlacedOrLabel) neverBlocksF0
-  obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions (fun f fMem b bMem => (tailBif f fMem b bMem).1) constTyped
+  obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
+    (directTailsLinked_of_real real narrow) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
-  exact liftHop_f0 coverage runtime real allowed noApply noFall ⟨bifTable, tailBif, noApplyBif⟩ codeFits atoms linked
+  exact liftHop_f0 coverage runtime real allowed noApply noFall tailBif codeFits atoms linked
     (LiftVertical.reference_representable std) full
     (fun call process start boot terms => entryF0_of BootExportNarrow.labelsUniqueF0 uniqueIds core real allowed
-      ⟨bifTable, tailBif, noApplyBif⟩ noErlang std full call process start boot terms)
+      tailBif noErlang std full call process start boot terms)
 
 end BeamcProofs.Top.LiftHopGeneric

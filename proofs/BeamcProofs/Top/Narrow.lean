@@ -653,10 +653,11 @@ def NoApplyBif (core : ssa.SsaProgram) (b : ssa.SsaBlock) : Prop :=
        (args.val.length = 2 ∨ args.val.length = 3))
 
 /-- A block the narrow build does not refuse: no fallback-`apply` tail call, every instruction
-kept, no direct tail call (so a tail call is a `TailCallBif`), no `apply` builtin tail call. -/
+kept, no `apply` builtin tail call. A direct tail call (`TailCallDirect`, an in-program callee,
+across modules too) is kept. -/
 def KeptBlock (core : ssa.SsaProgram) (vt : Slice ssa.ValType) (b : ssa.SsaBlock) : Prop :=
   (∀ m f args, b.term ≠ .TailCallApply m f args) ∧ (∀ ins ∈ b.instrs.val, Kept core vt ins) ∧
-    (∀ c args, b.term ≠ .TailCallDirect c args) ∧ NoApplyBif core b
+    NoApplyBif core b
 
 
 
@@ -800,15 +801,11 @@ theorem refused_block_false {core : ssa.SsaProgram} {vt : Slice ssa.ValType} {b 
       intro m f args e
       rw [e] at hbad
       simp at hbad
-    have nd : ∀ c args, b.term ≠ .TailCallDirect c args := by
-      intro c args e
-      rw [e] at hbad
-      simp at hbad
     have na : NoApplyBif core b := by
       intro m fn args e
       rw [e] at hbad
       exact apply_bif_false hbad
-    refine ⟨nt, fun ins mem => ?_, nd, na⟩
+    refine ⟨nt, fun ins mem => ?_, na⟩
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
     exact block_loop core vt b.instrs 0#usize false h rfl j hj (by simp)
   · cases block_loop_true core vt b.instrs 0#usize false h
@@ -1098,18 +1095,15 @@ theorem CompileSpec.noApply {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
   rw [certified_certifiedMode] at h
   exact (check_narrow_ok h).2.1
 
-/-- **`F0TailBifOnly` (E1, C3 ruling 12-12)**: in the certified build no block of the lifted
-program ends in a direct or a fallback-`apply` tail call. The lift ends a `call_ext_only` block
-with `finish_tail_call` on `call_target (import …)`, so every `call_ext_only` import resolved to
-`Callee::Bif` (a `TailCallBif`). -/
+/-- **No fallback-`apply` tail call** (E1; was `F0TailBifOnly`, C3 ruling 12-12, before the
+narrow build kept in-program direct tail calls): in the certified build no block of the lifted
+program ends in a fallback-`apply` tail call, so a `call_ext_only` import resolved to a builtin
+(`TailCallBif`) or to a function of the program (`TailCallDirect`). -/
 theorem CompileSpec.tailBifOnly {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
     {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st) :
-    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val,
-      (∀ c args, b.term ≠ .TailCallDirect c args) ∧ ∀ m f args, b.term ≠ .TailCallApply m f args :=
-  fun f fMem b bMem =>
-    have kb := CompileSpec.noApply compiled f fMem b bMem
-    ⟨kb.2.2.1, kb.1⟩
+    ∀ f ∈ st.core.functions.val, ∀ b ∈ f.blocks.val, ∀ m f args, b.term ≠ .TailCallApply m f args :=
+  fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).1
 
 /-- **`NO-FALLTHROUGH` (E1, C3 ruling 12-12; statement by Front C)**: in the certified build the
 instruction right before a label is `func_info`, `return` or `call_ext_only` in every module —
@@ -1196,6 +1190,6 @@ theorem CompileSpec.noApplyBif {raw : List (Slice Std.U8)} {target : BeamcCore.O
       ¬ ((alloc.vec.Vec.deref st.core.atom_table).val[m.val]? = some "erlang" ∧
          (alloc.vec.Vec.deref st.core.atom_table).val[fn.val]? = some "apply" ∧
          (args.val.length = 2 ∨ args.val.length = 3)) :=
-  fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).2.2.2
+  fun f fMem b bMem => (CompileSpec.noApply compiled f fMem b bMem).2.2
 
 end BeamcProofs.Top.Narrow

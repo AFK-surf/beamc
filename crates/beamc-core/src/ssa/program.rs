@@ -917,6 +917,9 @@ fn program_tables(
     records: Vec<SsaRecordDef>,
 ) -> Result<SsaProgram, CompileError> {
     let exports = visible_exports(&ctx.atoms.names, &export_rows(&ctx.funcs, &ctx.mods, exports_in_order));
+    if !direct_imports_exported(prog, &ctx.mods, &exports) {
+        return Err(lerr("a direct import is not the program's export of its name"));
+    }
     let on_load = collect_on_load(prog, &ctx.mods, fun_keys)?;
     Ok(assemble_program(
         ctx.atoms.names.clone(),
@@ -926,6 +929,154 @@ fn program_tables(
         on_load,
         records,
     ))
+}
+
+/// Index of `key` in `v` sorted by key (binary search), `v.len()` if absent.
+fn find_index(v: &[(u64, u32)], key: u64) -> usize {
+    let mut lo = 0;
+    let mut hi = v.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if v[mid].0 < key {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if lo < v.len() && v[lo].0 == key {
+        lo
+    } else {
+        v.len()
+    }
+}
+
+/// `v`'s keys are strictly increasing.
+fn strictly_increasing(v: &[(u64, u32)]) -> bool {
+    let mut ok = true;
+    let mut k = 1;
+    while k < v.len() {
+        if v[k - 1].0 >= v[k].0 {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// The export rows' packed names with their row indices, sorted, when every row's names pack.
+fn export_table(exports: &[(u32, u32, u32, FuncId)]) -> Option<Vec<(u64, u32)>> {
+    if exports.len() > u32::MAX as usize {
+        return None;
+    }
+    let mut table = Vec::with_capacity(exports.len());
+    let mut ok = true;
+    let mut e = 0;
+    while e < exports.len() {
+        let (m, f, a, _) = exports[e];
+        match packed_mfa(m, f, a) {
+            Some(key) => table.push((key, e as u32)),
+            None => ok = false,
+        }
+        e += 1;
+    }
+    if ok {
+        sort_pairs(&mut table);
+        Some(table)
+    } else {
+        None
+    }
+}
+
+/// Every export row, looked up by its packed names in the table, is found with its own index.
+fn rows_in_table(exports: &[(u32, u32, u32, FuncId)], table: &[(u64, u32)]) -> bool {
+    let mut ok = true;
+    let mut e = 0;
+    while e < exports.len() {
+        let (m, f, a, _) = exports[e];
+        match packed_mfa(m, f, a) {
+            Some(key) => {
+                let i = find_index(table, key);
+                if !(i < table.len() && table[i].1 as usize == e) {
+                    ok = false;
+                }
+            }
+            None => ok = false,
+        }
+        e += 1;
+    }
+    ok
+}
+
+/// The row the table holds for `want`'s packed names is `want`.
+fn names_found(exports: &[(u32, u32, u32, FuncId)], table: &[(u64, u32)], want: (u32, u32, u32, FuncId)) -> bool {
+    let (mg, fg, ar, fid) = want;
+    match packed_mfa(mg, fg, ar) {
+        Some(key) => {
+            let i = find_index(table, key);
+            if i < table.len() && (table[i].1 as usize) < exports.len() {
+                let (m, f, a, id) = exports[table[i].1 as usize];
+                m == mg && f == fg && a == ar && id.0 == fid.0
+            } else {
+                false
+            }
+        }
+        None => false,
+    }
+}
+
+/// Every `Callee::Direct(fid)` import (resolved by `resolve_import`) is the function of an export
+/// row with its global names and arity, and every row with those names is that row: the reading of
+/// a direct call by name (`CoreToFullSsa.programLink.exportId`, the first row in row order) gives
+/// the same function. O((imports + exports) log exports): the import's names are looked up in a
+/// sorted table of (packed names, row index) and the row found is compared field by field; the
+/// table's keys are strictly increasing and every row is found at its own index, so no property of
+/// the sort or of the packing is relied on. Fail closed (`DirectImportsExported`).
+pub(crate) fn direct_imports_exported(prog: &BeamProgram, mods: &[ModCtx], exports: &[(u32, u32, u32, FuncId)]) -> bool {
+    let table = match export_table(exports) {
+        Some(t) => t,
+        None => return false,
+    };
+    if !(strictly_increasing(&table) && rows_in_table(exports, &table)) {
+        return false;
+    }
+    let mut ok = true;
+    let mut mi = 0;
+    while mi < mods.len() {
+        let mut t = 0;
+        while t < mods[mi].imports.len() {
+            ok &= import_exported(prog, mods, mi, t, exports, &table);
+            t += 1;
+        }
+        mi += 1;
+    }
+    ok
+}
+
+/// Import `t` of module `mi`, when `Callee::Direct(fid)`, is the export row of its global names.
+fn import_exported(
+    prog: &BeamProgram,
+    mods: &[ModCtx],
+    mi: usize,
+    t: usize,
+    exports: &[(u32, u32, u32, FuncId)],
+    table: &[(u64, u32)],
+) -> bool {
+    match mods[mi].imports[t] {
+        Callee::Direct(fid) => {
+            if mi < prog.modules.len() && t < prog.modules[mi].imports.len() {
+                let im = prog.modules[mi].imports[t];
+                let map = &mods[mi].atom_map;
+                if (im.mod_atom as usize) < map.len() && (im.fun_atom as usize) < map.len() {
+                    names_found(exports, table, (map[im.mod_atom as usize], map[im.fun_atom as usize], im.arity, fid))
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        }
+        _ => true,
+    }
 }
 
 fn append_nodes(pool: &mut Vec<LitNode>, nodes: &[LitNode]) {
@@ -1113,7 +1264,9 @@ fn apply_bif(lifted: &SsaProgram, mod_atom: u32, fun_atom: u32, arity: usize) ->
 
 /// An instruction the narrow build refuses after lifting: a fallback `apply` (an import that did
 /// not resolve to a local export or a builtin), or a caught `send`. `refused_block` also refuses a
-/// direct or fallback-`apply` tail call.
+/// fallback-`apply` tail call. A direct call (`CallDirect`, `TailCallDirect`) names a function of
+/// the program itself (`FuncId`, resolved by the lifter to a local or in-program export), so it is
+/// kept, across modules too.
 fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> bool {
     match ins {
         SsaInstr::CallApply { .. } => true,
@@ -1134,7 +1287,7 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
 
 fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock) -> bool {
     let mut bad = match &b.term {
-        SsaTerm::TailCallApply { .. } | SsaTerm::TailCallDirect { .. } => true,
+        SsaTerm::TailCallApply { .. } => true,
         SsaTerm::TailCallBif {
             mod_atom,
             fun_atom,

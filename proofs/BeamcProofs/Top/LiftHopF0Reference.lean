@@ -8,9 +8,9 @@ linked program is `.reference std`), G1 (`LiftVertical.reference_representable`)
 The rows: the lifter's F0 output after compaction has only `F0Emit` instructions and `F0TermOut`
 terminators (`LiftF0Rows.lift_function_f0`, under `F0Function`, E1); `verify_function` passed for
 every function (`LiftProgram.lift_program_functions_rows`), so each function has an entry block and
-every `Jump` passes as many arguments as its target has parameters (`Ssa.verify_struct`); the narrow
-build refuses direct tail calls (`CompileSpec.tailBifOnly`) and `ConstSmall` destinations not typed
-`Term` (`constTyped`).
+every `Jump` passes as many arguments as its target has parameters (`Ssa.verify_struct`); every direct
+tail call goes to a linked boxed callee the translation can call (`DirectTailsLinked`: in the caller's
+module, or an export under its own id; for the real output, `directTailsLinked_of_real`); and `ConstSmall` destinations are typed `Term` (`constTyped`).
 -/
 import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
@@ -26,9 +26,18 @@ open BeamcProofs.Opt.Extracted
 
 namespace LiftHopGeneric
 
-/-- No function of the program ends a block in a direct tail call (`CompileSpec.tailBifOnly`). -/
-def NoTailDirect (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
-  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args
+/-- Every direct tail call of the program is one the reference translation accepts under the
+program's link (`CoreToFullSsa.DirectTailOk`): a boxed linked callee of the call's arity, in the
+caller's module or exported under its own id. -/
+def DirectTailsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term = .TailCallDirect c args →
+    CoreToFullSsa.DirectTailOk (CoreToFullSsa.programLink core) f c args.val
+
+/-- A program without direct tail calls (`CompileSpec.tailBifOnly`) has them all linked. -/
+theorem directTailsLinked_of_none {core : BeamcCore.Opt.ssa.SsaProgram}
+    (none : ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args) :
+    DirectTailsLinked core :=
+  fun f fMem b bMem c args h => absurd h (none f fMem b bMem c args)
 
 /-- Every `ConstSmall` destination is typed `Term` (the narrow build's fail-closed check). -/
 def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
@@ -44,7 +53,7 @@ def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : P
 /-- **`REFERENCE-F0`.** -/
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
-    NoTailDirect core → ConstTyped core →
+    DirectTailsLinked core → ConstTyped core →
     ∃ std, CoreToFullSsa.program core (linkExternal real.link) = some std
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -62,8 +71,9 @@ theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
 theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.SsaFunction}
     (verified : BeamcCore.Opt.ssa.verify.verify_code f = ok 0#u8)
     (rows : ∀ b ∈ f.blocks.val, (∀ ins ∈ b.instrs.val, LiftF0Compact.F0Emit ins) ∧
-      LiftF0Compact.F0TermOut b.term)
-    (noDirect : ∀ b ∈ f.blocks.val, ∀ c args, b.term ≠ .TailCallDirect c args)
+      LiftF0Compact.F0TermOut (fun _ _ => True) b.term)
+    (direct : ∀ b ∈ f.blocks.val, ∀ c args, b.term = .TailCallDirect c args →
+      CoreToFullSsa.DirectTailOk link f c args.val)
     (typed : ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
       f.val_types.val[d.val]? = some .Term) :
     CoreToFullSsa.RefFunction link f := by
@@ -78,7 +88,7 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
     have termOk := (blocksOk k inside).1
     rw [(List.getElem?_eq_some_iff.mp atK).2] at termOk
     have out := (rows b member).2
-    have nd := noDirect b member
+    have nd := direct b member
     generalize b.term = t at out termOk nd
     cases t <;> simp only [LiftF0Compact.F0TermOut] at out <;> simp only [CoreToFullSsa.RefTerm]
     case Jump target args =>
@@ -88,7 +98,7 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes noDirect typed
+  intro core real shapes direct typed
   apply CoreToFullSsa.program_some
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
@@ -107,8 +117,8 @@ theorem referenceF0 : ReferenceF0 := by
       real.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
     intro info m atInfo atModule
     exact shapes _ info m atInfo atModule
-  have rows := LiftF0Rows.lift_function_f0 shape run
-  exact refFunction_of_rows (verify_code_of_function verified) rows (noDirect f member)
+  have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
+  exact refFunction_of_rows (verify_code_of_function verified) rows (direct f member)
     (typed f member)
 
 end LiftHopGeneric

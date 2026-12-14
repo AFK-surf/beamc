@@ -113,6 +113,13 @@ theorem program_tables_fields {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Co
   unfold program_tables at built
   obtain ⟨rows, rowsRun, built⟩ := (bind_eq_ok _ _ _).mp built
   obtain ⟨exports, exportRun, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨direct, _, built⟩ := (bind_eq_ok _ _ _).mp built
+  cases direct
+  case false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at built
+    obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built
+    simp at built
+  simp only [↓reduceIte] at built
   obtain ⟨onLoad, onLoadRun, built⟩ := (bind_eq_ok _ _ _).mp built
   cases onLoad with
   | Err _ =>
@@ -126,6 +133,66 @@ theorem program_tables_fields {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Co
     simp at built
     subst p
     exact ⟨rfl, rfl, rfl, rfl, ⟨rows, rowsRun, exportRun⟩, onLoadRun⟩
+
+/-- The assembler accepts only programs whose direct imports passed `direct_imports_exported`
+against the export rows it installs. -/
+theorem program_tables_direct {prog : BeamcCore.Lift.beam.BeamProgram} {ctx : Context}
+    {functions : Functions} {literals : Literals} {exportsInOrder funKeys : Slice (U64 × U32)}
+    {records : alloc.vec.Vec ssa.SsaRecordDef} {p : ssa.SsaProgram}
+    (built : program_tables prog ctx functions literals exportsInOrder funKeys records =
+      ok (.Ok p)) :
+    BeamcCore.Lift.ssa.program.direct_imports_exported prog (alloc.vec.Vec.deref ctx.mods)
+      (alloc.vec.Vec.deref p.exports) = ok true := by
+  unfold program_tables at built
+  obtain ⟨rows, rowsRun, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨exports, exportRun, built⟩ := (bind_eq_ok _ _ _).mp built
+  obtain ⟨direct, directRun, built⟩ := (bind_eq_ok _ _ _).mp built
+  cases direct
+  case false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at built
+    obtain ⟨_, _, built⟩ := (bind_eq_ok _ _ _).mp built
+    simp at built
+  simp only [↓reduceIte] at built
+  obtain ⟨onLoad, onLoadRun, built⟩ := (bind_eq_ok _ _ _).mp built
+  cases onLoad with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at built
+  | Ok loaded =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at built
+    rw [BeamcProofs.Opt.FullPassSound.Fold.clone_vector
+      BeamcCore.Lift.alloc.string.String.Insts.CoreCloneClone (fun _ => rfl), bind_ok,
+      LiftAssembly.assemble_program_fields, bind_ok] at built
+    simp at built
+    subst p
+    exact directRun
+
+/-- The sequential entry point accepts only programs whose direct imports passed
+`direct_imports_exported` against its prepared module contexts and installed export rows. -/
+theorem lift_program_direct {prog : BeamcCore.Lift.beam.BeamProgram} {p : ssa.SsaProgram}
+    (compiled : lift_program prog = ok (.Ok p)) :
+    ∃ plan : Plan, lift_prepare prog = ok (.Ok plan) ∧
+      BeamcCore.Lift.ssa.program.direct_imports_exported prog (alloc.vec.Vec.deref plan.ctx.mods)
+        (alloc.vec.Vec.deref p.exports) = ok true := by
+  unfold lift_program at compiled
+  obtain ⟨prepared, prepareRun, compiled⟩ := (bind_eq_ok _ _ _).mp compiled
+  cases prepared with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at compiled
+  | Ok plan =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at compiled
+    obtain ⟨⟨lifted, literals⟩, liftRun, compiled⟩ := (bind_eq_ok _ _ _).mp compiled
+    cases lifted with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at compiled
+    | Ok functions =>
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue functions)) _ = _ at compiled
+      rw [bind_ok] at compiled
+      have source := prepared_program (deferOnLoad := false) prepareRun
+      refine ⟨plan, prepareRun, ?_⟩
+      have := program_tables_direct compiled
+      rwa [source] at this
 
 /-- Success of the extracted sequential entry point yields its real plan,
 its verified function loop, and the installed program tables. -/
