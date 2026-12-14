@@ -1,4 +1,5 @@
 import BeamcProofs.SsaSym.Mirror
+import BeamcProofs.Spec.FullSsaSpec
 
 /-!
 # Denotation of symbolic values
@@ -23,6 +24,8 @@ structure Env where
   fresh : Nat → Option FullVal := fun _ => none
   /-- `LitC(n)`: literal-pool node `n` (`CoreToFullSsa.Link.literal`). -/
   literal : Nat → Option FullVal := fun _ => none
+  /-- The atom names the term order reads (`CoreToFullSsa.ExtCtx.names`), for `OP_CMP`. -/
+  names : List String := []
 
 /-- `Prim.eval` outcome of a primitive that neither reads nor changes the process. -/
 inductive PureOutcome where
@@ -163,6 +166,118 @@ def failExc (o : Nat) (a : FullVal) (b : Option FullVal) : Exception :=
     | _ => badarithExc
   | none => badarithExc
 
+
+/-! ### Operations outside the mirror (CUT-SWITCH rule 8)
+
+The codes `instr_sym` interns beyond the mirror's: `Prim` tests and comparisons (raw `.bool`,
+the Bool lane), the tuple and cons constructors, the I64 / F64 boxing rows, and `OP_BOX_BOOL`,
+which boxes a Boolean for a `Term` destination. Their meaning is the value the `CoreToFullSsa`
+extended row computes (`ExtPrim.eval`, `Prim.eval`), read off at the value level. -/
+
+/-- `OP_BOX_BOOL`: a Boolean boxed as the atom `true` / `false` (P1, 12-14). -/
+def OP_BOX_BOOL : Nat := 30
+
+/-- The elements of a proper list. -/
+def listVals : FullVal → Option (List FullVal)
+  | .nil => some []
+  | .cons h t => (listVals t).map (h :: ·)
+  | _ => none
+
+/-- `OP_TYPE_TEST + t` with `t` the Rust `type_test_code`: the test the row lowers to
+(`CoreToFullSsa.prim`, `primExt`, `testPrim`). -/
+def typeTestVal (t : Nat) (v : FullVal) : Option Bool :=
+  match t with
+  | 0 => TypeTest.check .integer [v]
+  | 1 => some (match v with | .floatBits _ => true | _ => false)
+  | 2 => TypeTest.check .number [v]
+  | 3 => some (match v with | .atom _ => true | _ => false)
+  | 4 => TypeTest.check .pid [v]
+  | 5 => TypeTest.check .reference [v]
+  | 6 => TypeTest.check .port [v]
+  | 7 => some (match v with | .nil => true | _ => false)
+  | 8 => TypeTest.check .binary [v]
+  | 9 => TypeTest.check .bitstring [v]
+  | 10 => TypeTest.check .list [v]
+  | 11 => some (match v with | .cons _ _ => true | _ => false)
+  | 12 => some (match v with | .tuple _ => true | _ => false)
+  | 13 => some (match v with | .map _ => true | _ => false)
+  | 14 => TypeTest.check .function [v]
+  | 15 => TypeTest.check .boolean [v]
+  | 16 => TypeTest.check .anyNativeRecord [v]
+  | _ => none
+
+/-- `OP_CMP + c` with `c` the Rust `cmp_code`. -/
+def cmpOfCode : Nat → Option FullSsa.ExtCmp
+  | 0 => some .eqExact
+  | 1 => some .neExact
+  | 2 => some .eq
+  | 3 => some .ne
+  | 4 => some .lt
+  | 5 => some .ge
+  | _ => none
+
+/-- `IsTaggedTuple`'s parameter word `(arity << 32 | tag) as i64`, unpacked. -/
+def unpackTag (w : Int) : Nat × Nat :=
+  let u := (w % 2 ^ 64).toNat
+  (u / 2 ^ 32, u % 2 ^ 32)
+
+/-- The value of an operation outside the mirror's codes (`none`: ill-typed or stuck). -/
+def extEval (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=
+  if 100 ≤ o ∧ o < 200 then
+    match b with
+    | none => (typeTestVal (o - 100) a).map .bool
+    | some _ => none
+  else if 200 ≤ o ∧ o < 300 then
+    match b, cmpOfCode (o - 200) with
+    | some vb, some c => (c.result names a vb).map .bool
+    | _, _ => none
+  else
+    match o, a, b with
+    | 10, .tuple fs, some (.int n) => if 0 ≤ n then some (.bool (fs.length == n.toNat)) else none
+    | 11, v, some (.int w) =>
+      (TypeTest.check (.taggedTuple (unpackTag w).1 (unpackTag w).2) [v]).map .bool
+    | 14, .int n, none => if n = 0 then some (.tuple []) else none
+    | 14, .int n, some l =>
+      (listVals l).bind fun xs => if (xs.length : Int) = n then some (.tuple xs) else none
+    | 15, x, some y => some (.cons x y)
+    | 16, x, none => some (.cons x .nil)
+    | 16, x, some y => some (.cons x y)
+    | 17, .i64 v, none => some (.int v.toInt)
+    | 18, .int v, none => if fixMin ≤ v ∧ v ≤ fixMax then some (.i64 (Int64.ofInt v)) else none
+    | 22, .f64 bits, none => some (.floatBits bits)
+    | 23, .floatBits bits, none => some (.f64 bits)
+    | 30, .bool x, none => some (FullVal.ofBool true x)
+    | _, _, _ => none
+
+/-- Failure of an operation outside the mirror's codes: `UNBOX_I64` and `FLOAT_UNBOX`. -/
+def extFails (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
+  match o, a, b with
+  | 18, .int v, none => some (!decide (fixMin ≤ v ∧ v ≤ fixMax))
+  | 18, _, none => some true
+  | 23, .floatBits _, none => some false
+  | 23, _, none => some true
+  | _, _, _ => none
+
+/-- `evalOp` on the mirror's codes, `extEval` on the others. -/
+def evalOpX (names : List String) (o : Nat) (a : FullVal) (b : Option FullVal) : Option FullVal :=
+  match opRow o a b with
+  | some _ => evalOp o a b
+  | none => extEval names o a b
+
+/-- `failsOp` on the mirror's codes, `extFails` on the others. -/
+def failsOpX (o : Nat) (a : FullVal) (b : Option FullVal) : Option Bool :=
+  match opRow o a b with
+  | some _ => failsOp o a b
+  | none => extFails o a b
+
+theorem evalOpX_of_opRow {names : List String} {o : Nat} {a : FullVal} {b : Option FullVal}
+    {r : Prim × List FullVal} (h : opRow o a b = some r) : evalOpX names o a b = evalOp o a b := by
+  simp [evalOpX, h]
+
+theorem failsOpX_of_opRow {o : Nat} {a : FullVal} {b : Option FullVal}
+    {r : Prim × List FullVal} (h : opRow o a b = some r) : failsOpX o a b = failsOp o a b := by
+  simp [failsOpX, h]
+
 /-- `⟦i⟧`: the value arena node `i` denotes. -/
 def denote (ar : Arena) (E : Env) (i : Nat) : Option FullVal :=
   match ar[i]? with
@@ -181,11 +296,11 @@ def denote (ar : Arena) (E : Env) (i : Nat) : Option FullVal :=
       match denote ar E a with
       | none => none
       | some va =>
-        if b = NONE then evalOp o va none
+        if b = NONE then evalOpX E.names o va none
         else if b < i then
           match denote ar E b with
           | none => none
-          | some vb => evalOp o va (some vb)
+          | some vb => evalOpX E.names o va (some vb)
         else none
     else none
   | some (.fails ..) | some .word | none => none
@@ -199,11 +314,11 @@ def denoteFails (ar : Arena) (E : Env) (i : Nat) : Option Bool :=
       match denote ar E a with
       | none => none
       | some va =>
-        if b = NONE then failsOp o va none
+        if b = NONE then failsOpX o va none
         else if b < i then
           match denote ar E b with
           | none => none
-          | some vb => failsOp o va (some vb)
+          | some vb => failsOpX o va (some vb)
         else none
     else none
   | _ => none
