@@ -501,4 +501,32 @@ structure encode.verify.PreparedFunc where
   x86 : alloc.vec.Vec (Option encode.verify.Expect)
   a64 : alloc.vec.Vec (Option encode.verify.a64.Expect)
 
+/-- [beamc_core::mach_verify::linear::table::RtKind]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+@[discriminant isize]
+inductive mach_verify.linear.table.RtKind where
+| OracleValue : mach_verify.linear.table.RtKind
+| OracleXRet : mach_verify.linear.table.RtKind
+| SpecValue : mach_verify.linear.table.RtKind
+| SpecBool : mach_verify.linear.table.RtKind
+| SpecSign : mach_verify.linear.table.RtKind
+| Resolver : mach_verify.linear.table.RtKind
+| RtYield : mach_verify.linear.table.RtKind
+| RtRaise : mach_verify.linear.table.RtKind
+| RtGcAlloc : mach_verify.linear.table.RtKind
+| RtGrow : mach_verify.linear.table.RtKind
+
+/-- [beamc_core::mach_verify::linear::table::RtEntry]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
+structure mach_verify.linear.table.RtEntry where
+  key : abi_names.native_thunk.NativeThunk
+  kind : mach_verify.linear.table.RtKind
+  footprint : Std.U8
+  collects : Bool
+  ctx_writes : Std.U16
+  suspends : Bool
+  may_exit : Bool
+  admitted : Bool
+
 end BeamcCore.Verify
