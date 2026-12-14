@@ -98,6 +98,11 @@ x-entry offsets `encode/mod.rs:989-995`). They are the ISA form of `ExportBoot.e
 
 The arguments are in `ctx.x_regs` (and `x_extra`), **not** in the argument registers: the
 x-entry stub (`encode/x86_64.rs:1474-1507`, `encode_xentry`) loads them and jumps to the function.
+A heap argument's objects are wherever the boot heap view reads them (`args`: `FullRepr` over
+`bootHeap`): the young block below the heap top, `proc.off` (the old generation, the overflow
+fragment `Process::alloc_words` falls back to once the young block is full, `process.rs:1186-1196`,
+and message fragments, the user I/O path), the constant area (`copy_term` keeps a pointer into the
+literals, `heap.rs:1810`) and `proc.bins` (refc binaries, `heap.rs:2303-2313`).
 -/
 import BeamcProofs.Sim.MachEv
 import BeamcProofs.Sim.MachToIsa.X86Isa

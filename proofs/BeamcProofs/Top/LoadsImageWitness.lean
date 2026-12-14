@@ -9,8 +9,9 @@ area for which every field of `NativeModel.LoadsImage objF0 …` holds at once, 
 * `interned`: the runtime interns `erlang`, `try_clause`, `all` at the F0 table's ids 25 / 27 / 28
   and the other well-known atoms past the 35 registered ones;
 * `booting`: an `ExportBoot` whose `entered` is the G1 state `beamrt_call_xentry` builds
-  (`BootEnteredX86`), constructed for every `BootArgs` call (immediate arguments, empty mailbox):
-  `ctx` at `ctxBase`, an empty young block at `youngBase`, the process stack
+  (`BootEnteredX86`), constructed for every `BootArgs` call (arguments a heap lays out, empty
+  mailbox): `ctx` at `ctxBase`, the arguments' heap objects (`BootArgsHeap.encArgs`) filling the
+  young block from `youngBase` up to the heap top, the process stack
   `[stackBase, stackEnd)` with the boot frame's return word `bootRetNat` at `rsp`, the arguments
   in `ctx.x_regs` / `x_extra`;
 * `marks`: nothing is marked inside the text, the instance fail-stops only at the thunk entries
@@ -85,8 +86,9 @@ theorem words_wordMem (g : Nat → BitVec 64) (a : Nat) (al : a % 8 = 0) (lt : a
 
 /-- `ProcessCtx`. -/
 def ctxBase : Nat := 0x10000000
-/-- The young block (empty at the entry: `heap_top = heap_limit`). -/
-def youngBase : Nat := 0x20000000
+/-- The young block: the arguments' heap objects fill it from here up to the heap top
+(`heap_top = heap_limit`). -/
+def youngBase : Nat := 2 ^ 62
 /-- The process stack `[stackBase, stackEnd)`. -/
 def stackBase : Nat := 0x100000000
 def stackEnd : Nat := 0x100100000
@@ -99,27 +101,31 @@ def bootRetNat : Nat := 2 ^ 40
 
 def bootRetBV : BitVec 64 := BitVec.ofNat 64 bootRetNat
 
-/-- The memory at the entry for the argument words `ws`: `heap_limit`, `stack_limit`, the x
-registers, the boot frame's return word; zero elsewhere. -/
-def bootWords (ws : List (BitVec 64)) (a : Nat) : BitVec 64 :=
-  if a = ctxBase + 0x08 then BitVec.ofNat 64 youngBase
+/-- The heap top (and `heap_limit`) when the young block holds the words `hs`. -/
+def heapTop (hs : List (BitVec 64)) : BitVec 64 := BitVec.ofNat 64 (youngBase + 8 * hs.length)
+
+/-- The memory at the entry for the argument words `ws` and the heap words `hs`: `heap_limit`,
+`stack_limit`, the x registers, the boot frame's return word, the young block; zero elsewhere. -/
+def bootWords (ws hs : List (BitVec 64)) (a : Nat) : BitVec 64 :=
+  if a = ctxBase + 0x08 then heapTop hs
   else if a = ctxBase + 0x10 then BitVec.ofNat 64 limitAt
   else if ctxBase + 0x68 ≤ a ∧ a < ctxBase + 0x68 + 8 * abiReal.xRegs then
     (ws[(a - (ctxBase + 0x68)) / 8]?).getD 0
   else if a = spAt then bootRetBV
+  else if youngBase ≤ a then (hs[(a - youngBase) / 8]?).getD 0
   else 0
 
-def bootRegs : Nat → BitVec 64 := fun i =>
+def bootRegs (hs : List (BitVec 64)) : Nat → BitVec 64 := fun i =>
   if i = 15 then BitVec.ofNat 64 ctxBase
-  else if i = 13 then BitVec.ofNat 64 youngBase
+  else if i = 13 then heapTop hs
   else if i = 4 then BitVec.ofNat 64 spAt
   else 0
 
-def bootState (entry : Nat) (ws : List (BitVec 64)) : X86St where
+def bootState (entry : Nat) (ws hs : List (BitVec 64)) : X86St where
   pc := entry
-  r := bootRegs
+  r := bootRegs hs
   flags := ⟨none, none, none, none, none⟩
-  mem := wordMem (bootWords ws)
+  mem := wordMem (bootWords ws hs)
 
 def bootProc {World : Type} (ws : List (BitVec 64)) (world : World) : Proc World where
   ctxAddr := BitVec.ofNat 64 ctxBase
@@ -156,26 +162,26 @@ theorem ctx_field_toNat (f : CtxField) (real : CtxReal abiReal f) :
   simp only [ctxBase, abiReal] at *
   omega
 
-theorem ctxWord_boot {World : Type} (ws : List (BitVec 64)) (world : World) (f : CtxField)
+theorem ctxWord_boot {World : Type} (ws hs : List (BitVec 64)) (world : World) (f : CtxField)
     (real : CtxReal abiReal f) :
-    ctxWord abiReal (bootView (BitVec.ofNat 64 youngBase) (wordMem (bootWords ws))
+    ctxWord abiReal (bootView (heapTop hs) (wordMem (bootWords ws hs))
       (bootProc ws world) (BitVec.ofNat 64 stackBase) (BitVec.ofNat 64 stackEnd)) f =
-      bootWords ws (ctxBase + abiReal.ctxOff f) := by
+      bootWords ws hs (ctxBase + abiReal.ctxOff f) := by
   obtain ⟨e, -, al⟩ := ctx_field_toNat f real
   unfold ctxWord
   simp only [bootView, bootProc]
   rw [read64_wordMem _ _ (by rw [e]; simp only [ctxBase]; omega), e]
 
-theorem bootWords_heapLimit (ws : List (BitVec 64)) :
-    bootWords ws (ctxBase + abiReal.ctxOff .heapLimit) = BitVec.ofNat 64 youngBase := by
+theorem bootWords_heapLimit (ws hs : List (BitVec 64)) :
+    bootWords ws hs (ctxBase + abiReal.ctxOff .heapLimit) = heapTop hs := by
   simp [bootWords, abiReal]
 
-theorem bootWords_stackLimit (ws : List (BitVec 64)) :
-    bootWords ws (ctxBase + abiReal.ctxOff .stackLimit) = BitVec.ofNat 64 limitAt := by
+theorem bootWords_stackLimit (ws hs : List (BitVec 64)) :
+    bootWords ws hs (ctxBase + abiReal.ctxOff .stackLimit) = BitVec.ofNat 64 limitAt := by
   simp [bootWords, abiReal, ctxBase]
 
-theorem bootWords_xReg (ws : List (BitVec 64)) (i : Nat) (hi : i < abiReal.xRegs) :
-    bootWords ws (ctxBase + abiReal.ctxOff (.xReg i)) = (ws[i]?).getD 0 := by
+theorem bootWords_xReg (ws hs : List (BitVec 64)) (i : Nat) (hi : i < abiReal.xRegs) :
+    bootWords ws hs (ctxBase + abiReal.ctxOff (.xReg i)) = (ws[i]?).getD 0 := by
   simp only [abiReal] at hi ⊢
   unfold bootWords
   rw [if_neg (by simp only [ctxBase]; omega), if_neg (by simp only [ctxBase]; omega),
@@ -184,37 +190,90 @@ theorem bootWords_xReg (ws : List (BitVec 64)) (i : Nat) (hi : i < abiReal.xRegs
   omega
 
 /-- The x register words of the boot state are the argument words. -/
-theorem xWord_boot {World : Type} (ws : List (BitVec 64)) (world : World) (i : Nat) :
-    xWord abiReal (bootView (BitVec.ofNat 64 youngBase) (wordMem (bootWords ws))
+theorem xWord_boot {World : Type} (ws hs : List (BitVec 64)) (world : World) (i : Nat) :
+    xWord abiReal (bootView (heapTop hs) (wordMem (bootWords ws hs))
       (bootProc ws world) (BitVec.ofNat 64 stackBase) (BitVec.ofNat 64 stackEnd)) i =
       (ws[i]?).getD 0 := by
   unfold xWord
   split
   · next hi =>
-    rw [ctxWord_boot ws world (.xReg i) hi, bootWords_xReg ws i hi]
+    rw [ctxWord_boot ws hs world (.xReg i) hi, bootWords_xReg ws hs i hi]
   · next hi =>
     simp only [bootView, bootProc, List.getElem?_drop]
     congr 2
     omega
 
-/-- **G1 at the boot state** for immediate arguments `args` whose words are `ws`, and an empty
-mailbox. -/
-theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
-    (len : ws.length = args.length)
-    (repr : ∀ i (hi : i < args.length) (h : HeapView), FullRepr h (ws[i]'(len ▸ hi)) args[i])
+theorem heapTop_toNat (hs : List (BitVec 64)) (h : hs.length < 2 ^ 57) :
+    (heapTop hs).toNat = youngBase + 8 * hs.length := by
+  unfold heapTop youngBase
+  rw [BitVec.toNat_ofNat]
+  exact Nat.mod_eq_of_lt (by omega)
+
+theorem wordsAt_of_get (m : Mem) :
+    ∀ (a : Nat) (ws : List UInt64), (∀ j (hj : j < ws.length), m (a + 8 * j) = some ws[j]) →
+      WordsAt m a ws
+  | _, [], _ => trivial
+  | a, w :: ws, h => by
+    have h0 := h 0 (by simp)
+    simp only [Nat.mul_zero, Nat.add_zero] at h0
+    refine ⟨h0, wordsAt_of_get m (a + 8) ws fun j hj => ?_⟩
+    have := h (j + 1) (by simp; omega)
+    rw [show a + 8 * (j + 1) = a + 8 + 8 * j by ring] at this
+    simpa using this
+
+/-- The heap view of the boot state. -/
+def bootHeapView {World : Type} (ws hs : List (BitVec 64)) (world : World) : HeapView :=
+  bootHeap Arch.x86 noLiterals (bootView (heapTop hs) (wordMem (bootWords ws hs))
+    (bootProc ws world) (BitVec.ofNat 64 stackBase) (BitVec.ofNat 64 stackEnd))
+
+/-- The boot heap view reads the heap words `W` from `youngBase` on. -/
+theorem bootHeapView_words {World : Type} (ws : List (BitVec 64)) (W : List UInt64) (world : World)
+    (fit : W.length < 2 ^ 57) :
+    WordsAt (bootHeapView ws (W.map fun w => BitVec.ofNat 64 w.toNat) world).stable youngBase W := by
+  apply wordsAt_of_get
+  intro j hj
+  have top := heapTop_toNat (W.map fun w => BitVec.ofNat 64 w.toNat) (by simpa using fit)
+  simp only [List.length_map] at top
+  have lt : youngBase + 8 * j < 2 ^ 64 := by unfold youngBase; omega
+  have c1 : (BitVec.ofNat 64 youngBase).toNat ≤ youngBase + 8 * j := by
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by unfold youngBase; omega)]; omega
+  have c2 : youngBase + 8 * j + 8 ≤ (heapTop (W.map fun w => BitVec.ofNat 64 w.toNat)).toNat := by
+    rw [top]; omega
+  simp only [bootHeapView, bootHeap, bootView, bootProc, c1, c2, and_self, ite_true]
+  rw [words_wordMem _ _ (by unfold youngBase; omega) lt]
+  have ne : ¬ (youngBase + 8 * j = ctxBase + 0x08) ∧ ¬ (youngBase + 8 * j = ctxBase + 0x10) ∧
+      ¬ (ctxBase + 0x68 ≤ youngBase + 8 * j ∧
+        youngBase + 8 * j < ctxBase + 0x68 + 8 * abiReal.xRegs) ∧
+      ¬ (youngBase + 8 * j = spAt) := by
+    simp only [youngBase, ctxBase, spAt, stackEnd, abiReal]; omega
+  simp only [bootWords, if_neg ne.1, if_neg ne.2.1, if_neg ne.2.2.1, if_neg ne.2.2.2,
+    if_pos (Nat.le_add_right youngBase (8 * j)),
+    show (youngBase + 8 * j - youngBase) / 8 = j by omega]
+  simp [List.getElem?_eq_getElem hj, BitVec.toNat_ofNat]
+
+/-- **G1 at the boot state** for arguments `args` whose words are `ws` over the heap words `W`
+laid out from `youngBase`, and an empty mailbox. -/
+theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64)) (W : List UInt64)
+    (fit : W.length < 2 ^ 57) (len : ws.length = args.length)
+    (repr : ∀ h : HeapView, WordsAt h.stable youngBase W →
+      ∀ i (hi : i < args.length), FullRepr h (ws[i]'(len ▸ hi)) args[i])
     (process : Process World) (empty : process.mailbox.messages = []) (entry : Nat) :
-    BootEnteredX86 abiReal noLiterals args process (bootState entry ws) := by
+    BootEnteredX86 abiReal noLiterals args process
+      (bootState entry ws (W.map fun w => BitVec.ofNat 64 w.toNat)) := by
+  generalize ehs : (W.map fun w => BitVec.ofNat 64 w.toNat) = hs
+  have hsl : hs.length < 2 ^ 57 := by rw [← ehs]; simpa using fit
   refine ⟨bootProc ws process.world, BitVec.ofNat 64 stackBase, BitVec.ofNat 64 stackEnd, ?_⟩
-  have regs15 : (bootState entry ws).r Arch.x86.ctxReg = BitVec.ofNat 64 ctxBase := rfl
-  have regs13 : (bootState entry ws).r Arch.x86.heapReg = BitVec.ofNat 64 youngBase := rfl
-  have regs4 : (bootState entry ws).r Arch.x86.spReg = BitVec.ofNat 64 spAt := rfl
-  have memEq : (bootState entry ws).mem = wordMem (bootWords ws) := rfl
+  have regs15 : (bootState entry ws hs).r Arch.x86.ctxReg = BitVec.ofNat 64 ctxBase := rfl
+  have regs13 : (bootState entry ws hs).r Arch.x86.heapReg = heapTop hs := rfl
+  have regs4 : (bootState entry ws hs).r Arch.x86.spReg = BitVec.ofNat 64 spAt := rfl
+  have memEq : (bootState entry ws hs).mem = wordMem (bootWords ws hs) := rfl
   rw [regs15, regs13, regs4, memEq]
-  have hl : ∀ f, CtxReal abiReal f → _ := fun f real => ctxWord_boot ws process.world f real
+  have hl : ∀ f, CtxReal abiReal f → _ := fun f real => ctxWord_boot ws hs process.world f real
   have limit := hl .stackLimit trivial
   have heapLimit := hl .heapLimit trivial
   rw [bootWords_stackLimit] at limit
   rw [bootWords_heapLimit] at heapLimit
+  have top := heapTop_toNat hs hsl
   have limitLo' : (BitVec.ofNat 64 stackBase).toNat + abiReal.stackGuard + 16 ≤
       (BitVec.ofNat 64 limitAt).toNat := by
     show (BitVec.ofNat 64 stackBase).toNat + 18544 + 16 ≤ (BitVec.ofNat 64 limitAt).toNat
@@ -225,6 +284,8 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
     rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat]
     unfold limitAt stackBase spAt stackEnd
     norm_num
+  have yb : (BitVec.ofNat 64 youngBase).toNat = youngBase := by
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by unfold youngBase; norm_num)
   refine
     { ctx := rfl
       noExit := rfl
@@ -242,32 +303,34 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
       args := ?_
       world := rfl
       mailbox := by rw [empty]; exact List.Forall₂.nil
-      youngHp := le_refl _
-      hpAlign := by simp [youngBase]
+      youngHp := by
+        show (BitVec.ofNat 64 youngBase).toNat ≤ (heapTop hs).toNat
+        rw [yb, top]; omega
+      hpAlign := by rw [top]; unfold youngBase; omega
       fresh := fun _ _ => ⟨rfl, rfl⟩
-      noWrap := by rw [heapLimit]; simp [youngBase]
+      noWrap := by rw [heapLimit, top]; unfold youngBase; omega
       offMem := fun _ _ h => by cases h
       literalsMem := fun _ _ h => by cases h
       offSep := fun _ h => by simp [bootProc, noLiterals] at h
       binsMem := fun _ _ h => by simp [bootProc] at h
       binsSep := fun _ _ h => by simp [bootProc] at h }
-  · refine ⟨?_, Or.inr ?_, fun f real => ?_⟩
+  · refine ⟨?_, Or.inl ?_, fun f real => ?_⟩
     · rw [heapLimit]; exact le_refl _
-    · rw [heapLimit]
-      show (BitVec.ofNat 64 youngBase).toNat ≤ (BitVec.ofNat 64 stackBase).toNat
-      norm_num [youngBase, stackBase]
+    · show (BitVec.ofNat 64 stackEnd).toNat ≤ (BitVec.ofNat 64 youngBase).toNat
+      rw [yb]; norm_num [youngBase, stackEnd]
     · obtain ⟨e, lt, -⟩ := ctx_field_toNat f real
-      rw [heapLimit]
       simp only [bootView, bootProc] at e ⊢
-      rw [e]
+      rw [e, yb]
       simp only [abiReal, ctxBase, youngBase, stackBase, stackEnd] at lt ⊢
       have p64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
       refine ⟨by omega, Or.inl (by simp; omega), Or.inl (by simp; omega)⟩
   · rw [List.forall₂_iff_get]
-    refine ⟨by simp, fun i h₁ h₂ => ?_⟩
+    refine ⟨by simp [len], fun i h₁ h₂ => ?_⟩
     simp only [List.get_eq_getElem, List.getElem_range]
-    rw [xWord_boot ws process.world i, List.getElem?_eq_getElem (len ▸ h₂), Option.getD_some]
-    exact repr i h₂ _
+    rw [xWord_boot ws hs process.world i, List.getElem?_eq_getElem (len ▸ h₂), Option.getD_some]
+    have words := bootHeapView_words ws W process.world fit
+    rw [ehs] at words
+    exact repr _ words i h₂
 
 /-! ## Ghost heaps read the native memory: a word represents one value across them -/
 
@@ -516,24 +579,15 @@ theorem returnLanding_f0 :
 
 /-! ## The boot -/
 
-/-- The word an immediate value is (any other value: `0`, never used). -/
-noncomputable def immWord (v : FullVal) : BitVec 64 :=
-  open Classical in if h : ImmediateValue v then Classical.choose h else 0
-
-theorem immWord_repr {v : FullVal} (h : ImmediateValue v) (hv : HeapView) :
-    FullRepr hv (immWord v) v := by
-  unfold immWord
-  rw [dif_pos h]
-  exact Classical.choose_spec h hv
-
-theorem bootState_ret (entry : Nat) (ws : List (BitVec 64)) :
-    x86BootRet (bootState entry ws) = bootRetBV := by
+theorem bootState_ret (entry : Nat) (ws hs : List (BitVec 64)) :
+    x86BootRet (bootState entry ws hs) = bootRetBV := by
   unfold x86BootRet
-  change (wordMem (bootWords ws)).read64 (BitVec.ofNat 64 spAt) = _
+  change (wordMem (bootWords ws hs)).read64 (BitVec.ofNat 64 spAt) = _
   rw [read64_wordMem _ _ (by simp [spAt, stackEnd])]
   simp [bootWords, spAt, stackEnd, ctxBase, abiReal]
 
-/-- The signature table of the witness (no closure is ever an argument: only immediates boot). -/
+/-- The signature table of the witness (no closure is ever an argument: a closure is not laid
+out by `BootArgsHeap.ArgFits`). -/
 def noFuns : FunSignatures := fun _ _ => none
 
 /-- The state beamrt enters the x-entry `entry` with (G1), its return word `bootRetBV`. -/
@@ -541,6 +595,7 @@ def enteredF0 (entry : Nat) (args : List FullVal) (process : Process Unit) (s : 
   s.pc = entry ∧ x86BootRet s = bootRetBV ∧ (∀ v ∈ args, ValidEntryValue noFuns v) ∧
     BootEnteredX86 abiReal noLiterals args process s ∧ args.length ≤ maxEntryArgs
 
+open BootArgsHeap in
 def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
     (fun _ args process s => BootEnteredX86 abiReal noLiterals args process s) where
   entered := enteredF0
@@ -550,12 +605,22 @@ def exportBootF0 : ExportBoot X86St Unit X86St.pc x86BootRet noFuns bootRetBV
   entered_isa h := h.2.2.2.1
   entered_args h := h.2.2.2.2
   nonempty entry args process covered := by
-    obtain ⟨len, each, empty⟩ := covered
-    refine ⟨bootState entry (args.map immWord), rfl, bootState_ret _ _,
-      fun v m => (each v m).1, ?_, len⟩
-    refine bootEntered args (args.map immWord) (by simp) (fun i hi h => ?_) process empty entry
-    simp only [List.getElem_map]
-    exact immWord_repr (each _ (List.getElem_mem hi)).2 h
+    obtain ⟨len, valid, ⟨sizes, fits, total⟩, empty⟩ := covered
+    obtain ⟨specs, lays, sz⟩ := specs_of_fits fits
+    have hl := encArgs_length specs youngBase
+    have sum : (specs.map ArgSpec.size).sum ≤ maxBootArgWords := by rw [sz]; exact total
+    unfold maxBootArgWords at sum
+    have speclen : specs.length = args.length := lays.length_eq
+    let e := encArgs specs youngBase
+    refine ⟨bootState entry (e.1.map fun r => BitVec.ofNat 64 r.toNat)
+        (e.2.map fun w => BitVec.ofNat 64 w.toNat), rfl, bootState_ret _ _ _, valid, ?_, len⟩
+    refine bootEntered args _ e.2 (by rw [hl.1]; omega) (by simp [e, hl.2, speclen])
+      (fun h words i hi => ?_) process empty entry
+    have all := encArgs_repr h lays youngBase (by unfold youngBase; omega)
+      (by unfold youngBase; omega) (by omega) words
+    rw [List.forall₂_iff_get] at all
+    have := all.2 i (by rw [hl.2, speclen]; exact hi) hi
+    simpa using this
 
 /-- The native model of the witness. -/
 noncomputable def modelF0 : NativeModel X86St Unit := ⟨abiF0, runtimeF0, linkF0, exportBootF0.boot⟩
@@ -635,7 +700,31 @@ def process0 : Process Unit := ⟨⟨0, 0, 0, 0⟩, 0, #[], {}, ()⟩
 /-- **R10 (a).** F0's `f0/0` export (`31 32 0`, x-entry 342) boots with no arguments. -/
 theorem f0_boots : ∃ native, modelF0.boot objF0 ⟨31, 32, []⟩ process0 native :=
   exportBootF0.boot_nonempty (img := objF0) (call := ⟨31, 32, []⟩) (entry := 342)
-    ⟨by decide, fun _ m => (List.not_mem_nil m).elim, rfl⟩ (by decide)
+    (BootArgs.of_immediate (by decide) (fun _ m => (List.not_mem_nil m).elim) rfl) (by decide)
+
+/-- The C item's non-vacuity: G1 holds with a top-level binary argument (`<<"a">>`, a heap
+binary). F0 exports no function of arity 1, so this is the entry state, not a boot of F0. -/
+theorem f0_entered_binary :
+    ∃ s, exportBootF0.entered 342 [.bitstring (BitSlice.ofBytes [97])] process0 s :=
+  exportBootF0.nonempty 342 [.bitstring (BitSlice.ofBytes [97])] process0
+    ⟨by decide, fun v m => by simp at m; subst m; exact .bitstring _,
+      ⟨[2 + ((BitSlice.ofBytes [97]).bits.length + 63) / 64],
+        .cons (.bitstring _) .nil, by simp [BitSlice.ofBytes, maxBootArgWords]⟩, rfl⟩
+
+/-- The C item's non-vacuity: G1 holds with a list of character lists (`["a"]`, the shape of a
+non-OTP `main/1`'s argv), laid out in the young block. -/
+theorem f0_entered_charlists :
+    ∃ s, exportBootF0.entered 342 [.cons (.cons (.int 97) .nil) .nil] process0 s := by
+  have lg : BootArgsHeap.LegacyArg (.cons (.cons (.int 97) .nil) .nil) :=
+    .cons (.cons (.int 97) .nil) .nil
+  have fits := BootArgsHeap.ArgFits.legacy lg
+  have w : BootArgsHeap.words (.cons (.cons (.int 97) .nil) .nil) = 4 := by
+    simp [BootArgsHeap.words, IsFixnum, fixMin, fixMax]
+  rw [w] at fits
+  exact exportBootF0.nonempty 342 [.cons (.cons (.int 97) .nil) .nil] process0
+    ⟨by decide, fun v m => by
+        simp at m; subst m; exact .cons (.cons (.int 97) .nil) .nil,
+      ⟨[4], .cons fits .nil, by simp [maxBootArgWords]⟩, rfl⟩
 
 /-- A state at the landing whose return register holds the small integer `0`. -/
 def landed : X86St :=

@@ -24,11 +24,14 @@ parameter fixed per target, the ISA's pc, not a field the model chooses):
 * the rest of the entry state is G1 for the target (`isa`, `entered_isa`: `BootEnteredX86` /
   `BootEnteredA64`, `Sim/MachToIsa/BootEntered.lean`, each clause tied to beamrt's entry code);
 * such a state exists for every entry and every call the boot promise covers (`nonempty`,
-  `BootArgs`): at most `maxEntryArgs` = 255 arguments, each an *immediate* value (one machine word
-  represents it whatever the heap holds: small integers, atoms, `[]`, local pids), and a process
-  whose mailbox is empty. A promise for every value is false on a finite machine (a value larger
-  than memory, or a map / fun / record / port / ref, which `FullRepr` does not represent yet), so
-  calls with heap arguments or queued messages are outside it: `SCOPE` row `BOOT-ARGS`.
+  `BootArgs`): at most `maxEntryArgs` = 255 arguments, each a value a heap lays out
+  (`BootArgsHeap.ArgFits`: the terms `RefinesVal` represents, nested: integers, floats, atoms
+  below `2^32`, `[]`, local pids, cons, tuples; or, at the top level, a bitstring), together at most
+  `maxBootArgWords` heap words, and a process whose mailbox is empty. A promise for every value is
+  false on a finite machine (a value larger than memory, a map / fun / record / port / ref, or a
+  bitstring inside a cons or tuple, which `FullRepr` does not represent: `FULLREPR-NESTED-BIN`), so
+  those calls are outside it: `SCOPE` row `BOOT-ARGS`. The OTP boot's argv, a list of binaries,
+  is among them until `FULLREPR-NESTED-BIN` closes.
 
 This does not make the conclusion non-vacuous by itself: an image whose export table is empty
 boots nothing. That every export of the source program has an entry in the table is the open
@@ -42,6 +45,7 @@ target supplies its `ExportBoot` (V2 with the register representation `FullRepr`
 -/
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.FullRepr
+import BeamcProofs.Top.BootArgsHeap
 
 namespace BeamcProofs.Top
 
@@ -58,13 +62,63 @@ def maxEntryArgs : Nat := 255
 `2^32`, `[]`, local pids): it needs no heap encoder and no memory. -/
 def ImmediateValue (v : FullVal) : Prop := ∃ w : BitVec 64, ∀ h : HeapView, FullRepr h w v
 
+/-- The most heap words the arguments of a covered boot take together: `2^44` words, `2^47`
+bytes, the x86-64 user address space `BootEnteredCore.noWrap` already cites (AArch64's is `2^48`:
+the same `2^44` words is a conservative choice there).
+The bound only makes the arguments fit a finite memory: it is the model's existence promise
+(`ExportBoot.nonempty`), not a limit of beamrt, and a covered call may still not reach the entry
+on a real runtime (out of memory, a fail-stop; beamrt's own limits such as 65,535 bignum limbs). -/
+def maxBootArgWords : Nat := 2 ^ 44
+
 /-- The calls the boot promise covers (`ExportBoot.nonempty`, the first conjunct of the headline):
-at most `maxEntryArgs` arguments, each a value of the program and immediate, and a process with an
-empty mailbox. Wider argument lists are `SCOPE` `BOOT-ARGS`. -/
+at most `maxEntryArgs` arguments, each a value of the program that a heap lays out
+(`BootArgsHeap.ArgFits`: a legacy term or a top-level bitstring), together at most
+`maxBootArgWords` heap words, and a process with an empty mailbox. Wider calls are `SCOPE`
+`BOOT-ARGS`. -/
 def BootArgs {World : Type} (funs : FunSignatures) (args : List FullVal) (process : Process World) :
     Prop :=
-  args.length ≤ maxEntryArgs ∧ (∀ value ∈ args, ValidEntryValue funs value ∧ ImmediateValue value) ∧
+  args.length ≤ maxEntryArgs ∧ (∀ value ∈ args, ValidEntryValue funs value) ∧
+    (∃ sizes, List.Forall₂ BootArgsHeap.ArgFits args sizes ∧ sizes.sum ≤ maxBootArgWords) ∧
     process.mailbox.messages = []
+
+/-- An immediate value is a legacy term of no heap words: the empty heap view reads no word, so
+only an immediate `RefinesVal` represents it there. -/
+theorem argFits_of_immediate {v : FullVal} (h : ImmediateValue v) : BootArgsHeap.ArgFits v 0 := by
+  obtain ⟨w, hw⟩ := h
+  cases hw ⟨fun _ => none, fun _ => none⟩ with
+  | binary _ _ b => cases b <;> simp_all
+  | subBinary _ _ _ _ _ _ hd => simp at hd
+  | legacy r =>
+    obtain ⟨old, r, rfl⟩ := r
+    generalize wordU w = u at r
+    cases r with
+    | @small n fx =>
+      have := BootArgsHeap.ArgFits.legacy (BootArgsHeap.LegacyArg.int n)
+      rw [BootArgsHeap.words, if_pos fx] at this
+      exact this
+    | atom hid =>
+      simpa [BootArgsHeap.words] using BootArgsHeap.ArgFits.legacy (BootArgsHeap.LegacyArg.atom hid)
+    | nil => simpa [BootArgsHeap.words] using BootArgsHeap.ArgFits.legacy BootArgsHeap.LegacyArg.nil
+    | pid hn =>
+      simpa [BootArgsHeap.words] using BootArgsHeap.ArgFits.legacy (BootArgsHeap.LegacyArg.pid hn)
+    | cons _ _ hh => simp at hh
+    | tuple _ _ _ hd => simp at hd
+    | float _ _ hd => simp at hd
+    | bignum _ _ _ _ hd => simp at hd
+
+/-- **The calls the immediate-argument promise covered are still covered** (each immediate
+argument takes no heap word). -/
+theorem BootArgs.of_immediate {World : Type} {funs : FunSignatures} {args : List FullVal}
+    {process : Process World} (len : args.length ≤ maxEntryArgs)
+    (each : ∀ value ∈ args, ValidEntryValue funs value ∧ ImmediateValue value)
+    (empty : process.mailbox.messages = []) : BootArgs funs args process := by
+  refine ⟨len, fun v m => (each v m).1, ⟨args.map fun _ => 0, ?_, by simp⟩, empty⟩
+  clear len empty
+  induction args with
+  | nil => exact .nil
+  | cons a rest ih =>
+    exact .cons (argFits_of_immediate (each a (List.mem_cons_self ..)).2)
+      (ih fun v m => each v (List.mem_cons_of_mem _ m))
 
 /-- The return word of the boot frame on x86-64: the call into the entry pushed it at `rsp`
 (`MachEv.raOf` with `raReg = none`). -/
@@ -100,7 +154,7 @@ structure ExportBoot (St World : Type) (pc : St → Nat) (ret : St → BitVec 64
   truncates to `CTX_X_MAX_ARGS - 1`, the spawn path refuses more). Trusted: `META-LOAD`. -/
   entered_args : ∀ {entry args process s}, entered entry args process s → args.length ≤ maxEntryArgs
   /-- The runtime can start a process at an entry for every call the boot promise covers
-  (`BootArgs`: immediate arguments, empty mailbox). -/
+  (`BootArgs`: arguments a heap lays out, empty mailbox). -/
   nonempty : ∀ entry args process, BootArgs funs args process → ∃ s, entered entry args process s
 
 /-- The boot relation of an `ExportBoot`: start at the image's entry for the called function. -/
