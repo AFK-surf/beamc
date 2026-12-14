@@ -63,7 +63,7 @@ theorem FullRepr.alloc_tuple {h h' : HeapView} (le : h.Le h') {p : Nat} (al : p 
   have elems := RefinesElems.of_wordsAt obj.2 ro'
   have hdr : h'.stable p = some (makeHeader hdrTuple olds.length) := by rw [hlen]; exact obj.1
   have rv := RefinesVal.tuple al lt (by rw [hlen]; exact len) hdr elems
-  refine .legacy ⟨.tuple olds, ?_, ?_⟩
+  refine FullRepr.of_legacy ⟨.tuple olds, ?_, ?_⟩
   · rw [wordU_ofNat_small (by omega)]; exact rv
   · simp only [FullVal.ofVal, eo]
 
@@ -78,8 +78,34 @@ theorem FullRepr.alloc_cons {h h' : HeapView} (le : h.Le h') {p : Nat} (al : p %
   obtain ⟨ho, rh, rfl⟩ := head
   obtain ⟨tl, rt, rfl⟩ := tail
   have rv := RefinesVal.cons al lt obj.1 obj.2.1 (RefinesVal.mono le.1 rh) (RefinesVal.mono le.1 rt)
-  refine .legacy ⟨.cons ho tl, ?_, by simp only [FullVal.ofVal]⟩
+  refine FullRepr.of_legacy ⟨.cons ho tl, ?_, by simp only [FullVal.ofVal]⟩
   rw [wordU_ofNat_small (by omega)]; exact rv
+
+/-- **A new cons cell, any children.** As `alloc_cons`, the head and tail representing any
+values (a binary or sub-binary included). -/
+theorem FullRepr.alloc_cons_any {h h' : HeapView} (le : h.Le h') {p : Nat} (al : p % 8 = 0)
+    (lt : p < 2 ^ 64) {hw tw : UInt64} {hv tv : FullVal}
+    (obj : WordsAt h'.stable p [hw, tw])
+    (head : FullRepr h (BitVec.ofNat 64 hw.toNat) hv)
+    (tail : FullRepr h (BitVec.ofNat 64 tw.toNat) tv) :
+    FullRepr h' (BitVec.ofNat 64 (p + 1)) (.cons hv tv) :=
+  .cons al lt obj.1 obj.2.1 (head.mono le) (tail.mono le)
+
+/-- Consecutive stored words, each representing its value, are an element list. -/
+theorem FullReprElems.of_wordsAt {h : HeapView} :
+    ∀ {a : Nat} {ws : List UInt64} {vs : List FullVal}, WordsAt h.stable a ws →
+      List.Forall₂ (fun w v => FullRepr h (BitVec.ofNat 64 w.toNat) v) ws vs →
+      FullReprElems h a vs
+  | _, [], [], _, .nil => .nil
+  | _, _ :: _, _ :: _, ⟨hw, hws⟩, .cons r rs => .cons hw r (FullReprElems.of_wordsAt hws rs)
+
+/-- **A new tuple, any fields.** As `alloc_tuple`, the fields representing any values. -/
+theorem FullRepr.alloc_tuple_any {h h' : HeapView} (le : h.Le h') {p : Nat} (al : p % 8 = 0)
+    (lt : p < 2 ^ 64) {ws : List UInt64} {vs : List FullVal} (len : vs.length < 2 ^ 58)
+    (obj : WordsAt h'.stable p (makeHeader hdrTuple vs.length :: ws))
+    (fields : List.Forall₂ (fun w v => FullRepr h (BitVec.ofNat 64 w.toNat) v) ws vs) :
+    FullRepr h' (BitVec.ofNat 64 (p + 2)) (.tuple vs) :=
+  .tuple al lt len obj.1 (FullReprElems.of_wordsAt obj.2 (List.Forall₂.imp (fun _ _ r => r.mono le) fields))
 
 /-- **A new heap binary.** `[hdr(HDR_HEAP_BIN, 1 + n)][bit size][n data words]` stored from the
 8-aligned address `p` of `h'`: the boxed pointer `p + 2` represents the first `bits` bits of the
@@ -144,52 +170,41 @@ theorem ofVals_length : ∀ es : List Val, (FullVal.ofVals es).length = es.lengt
   | [] => by simp [FullVal.ofVals]
   | _ :: es => by simp [FullVal.ofVals, ofVals_length es]
 
+/-- Stored words of an element list. -/
+theorem FullReprElems.wordsAt {h : HeapView} :
+    ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es →
+      ∃ ws : List UInt64, WordsAt h.stable a ws ∧
+        List.Forall₂ (fun w v => FullRepr h (BitVec.ofNat 64 w.toNat) v) ws es
+  | _, [], .nil => ⟨[], trivial, .nil⟩
+  | _, _ :: _, .cons hw r rs => by
+    obtain ⟨ws, hws, rws⟩ := FullReprElems.wordsAt rs
+    exact ⟨_ :: ws, ⟨hw, hws⟩, .cons r rws⟩
+
 /-- **Reading a tuple.** A word representing a tuple is the boxed pointer `p + 2` to an
 8-aligned header with the tuple's arity, followed by field words that represent the elements
-(in the same view): the converse of `FullRepr.alloc_tuple`, what `TupleGet` reads
+(in the same view): the converse of `FullRepr.alloc_tuple_any`, what `TupleGet` reads
 (`Load dst, [w + 8 (i + 1) - 2]`). -/
 theorem FullRepr.tuple_fields {h : HeapView} {w : BitVec 64} {vs : List FullVal}
     (r : FullRepr h w (.tuple vs)) :
     ∃ p ws, p % 8 = 0 ∧ p < 2 ^ 64 ∧ w.toNat = p + 2 ∧ ws.length = vs.length ∧
       h.stable p = some (makeHeader hdrTuple vs.length) ∧ WordsAt h.stable (p + 8) ws ∧
-      List.Forall₂ (RefinesLegacyWord h.stable) ws vs := by
+      List.Forall₂ (fun w v => FullRepr h (BitVec.ofNat 64 w.toNat) v) ws vs := by
   cases r with
-  | legacy r =>
-    obtain ⟨old, rv, eq⟩ := r
-    cases old with
-    | tuple es =>
-      simp only [FullVal.ofVal, FullVal.tuple.injEq] at eq
-      subst eq
-      generalize hu : wordU w = u at rv
-      cases rv with
-      | tuple al lt len hdr elems =>
-        obtain ⟨ws, hws, rws⟩ := RefinesElems.wordsAt elems
-        have hl : ws.length = es.length := rws.length_eq
-        have hlv : (FullVal.ofVals es).length = es.length := ofVals_length es
-        refine ⟨_, ws, al, lt, word_toNat_of_wordU hu (by omega), by rw [hl, hlv], ?_, hws,
-          legacy_of_list rws⟩
-        rw [hlv]; exact hdr
-    | _ => simp [FullVal.ofVal] at eq
+  | legacy _ hc => simp [isCell] at hc
+  | tuple al lt _ hd els =>
+    obtain ⟨ws, hws, rws⟩ := FullReprElems.wordsAt els
+    exact ⟨_, ws, al, lt, bv_ptr_toNat al lt (by decide), rws.length_eq, hd, hws, rws⟩
 
 /-- **Reading a cons cell.** A word representing a cons is the list pointer `p + 1` to an
 8-aligned cell whose two words represent the head and the tail (`ConsHead` / `ConsTail`). -/
 theorem FullRepr.cons_cells {h : HeapView} {w : BitVec 64} {hv tv : FullVal}
     (r : FullRepr h w (.cons hv tv)) :
     ∃ p hw tw, p % 8 = 0 ∧ p < 2 ^ 64 ∧ w.toNat = p + 1 ∧ WordsAt h.stable p [hw, tw] ∧
-      RefinesLegacyWord h.stable hw hv ∧ RefinesLegacyWord h.stable tw tv := by
+      FullRepr h (BitVec.ofNat 64 hw.toNat) hv ∧ FullRepr h (BitVec.ofNat 64 tw.toNat) tv := by
   cases r with
-  | legacy r =>
-    obtain ⟨old, rv, eq⟩ := r
-    cases old with
-    | cons ho tl =>
-      simp only [FullVal.ofVal, FullVal.cons.injEq] at eq
-      obtain ⟨rfl, rfl⟩ := eq
-      generalize hu : wordU w = u at rv
-      cases rv with
-      | cons al lt hh ht rh rt =>
-        exact ⟨_, _, _, al, lt, word_toNat_of_wordU hu (by omega), ⟨hh, ht, trivial⟩,
-          ⟨_, rh, rfl⟩, ⟨_, rt, rfl⟩⟩
-    | _ => simp [FullVal.ofVal] at eq
+  | legacy _ hc => simp [isCell] at hc
+  | cons al lt hh ht rh rt =>
+    exact ⟨_, _, _, al, lt, bv_ptr_toNat al lt (by decide), ⟨hh, ht, trivial⟩, rh, rt⟩
 
 namespace MachEv
 

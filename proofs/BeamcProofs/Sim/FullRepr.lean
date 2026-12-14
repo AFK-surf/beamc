@@ -8,10 +8,16 @@
   read a heap match context, whose `remaining` / `position` words are the only heap words the
   process mutates in place. MachEv builds the view from its state; this file does not depend on
   MachEv.
-* `FullRepr h w v`: an inductive with one constructor per encoding family. Today only `legacy`:
-  the tagged-term encoding of `beamc_core::abi`, reused from the legacy refinement `RefinesVal`
-  and lifted to `FullVal` (`RefinesLegacyWord`). Match contexts, references and remote
-  identities are added as constructors later.
+* `FullRepr h w v` (mutual with `FullReprElems`): one constructor per encoding family, one
+  derivation per value. `legacy`: the leaves of the tagged-term encoding of `beamc_core::abi`
+  (small integers, atoms, `[]`, pids, floats, bignums), reused from the legacy refinement
+  `RefinesVal` lifted to `FullVal` (`RefinesLegacyWord`), side condition `isCell v = false`;
+  `binary` / `subBinary`: bitstrings; `cons` / `tuple`: the cells of `RefinesVal.cons` /
+  `RefinesVal.tuple` whose words represent any value, a binary included (FULLREPR-NESTED-BIN).
+  `FullRepr.of_legacy` has the old `legacy` constructor's type: every `RefinesVal` encoding is
+  a `FullRepr`; on bitstring-free values the two coincide (`FullRepr.iff_legacy`,
+  `FullReprFacts`). Match contexts, references and remote identities are added as constructors
+  later.
 * `LaneRepr`: raw lanes. `I64` is the word's two's-complement value, `F64` its bits, `Bool` is
   `0` / `1` (the only lane that uses `.bool`; a `Term` boolean is an atom, `fullRepr_not_bool`).
   `RawHeapPtr` is never related.
@@ -92,11 +98,21 @@ inductive BinRoot (h : HeapView) (p : Nat) : BitSlice → Prop where
       BinRoot h p (BitSlice.ofBytes (bs.take len))
 
 
+/-- A cons cell or a tuple: the values `FullRepr` builds from its `cons` / `tuple` cells. -/
+def isCell : FullVal → Bool
+  | .cons _ _ => true
+  | .tuple _ => true
+  | _ => false
+
+mutual
 /-- `FullRepr h w v`: word `w` represents the term `v` in heap view `h`. -/
 inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
-  /-- The tagged-term encoding of the legacy refinement (immediates, cons, tuples, boxed floats,
-  bignums), read from the stable words. -/
-  | legacy {w : BitVec 64} {v : FullVal} : RefinesLegacyWord h.stable (wordU w) v → FullRepr h w v
+  /-- A leaf of the tagged-term encoding of the legacy refinement (small integers, atoms, `[]`,
+  pids, boxed floats, bignums), read from the stable words; never a cons cell or a tuple
+  (`isCell v = false`: those are `cons` / `tuple`, whose cells hold any representation;
+  `FullRepr.of_legacy` reads any `RefinesVal` encoding through both). -/
+  | legacy {w : BitVec 64} {v : FullVal} : RefinesLegacyWord h.stable (wordU w) v →
+      isCell v = false → FullRepr h w v
   /-- A root binary (heap binary or ProcBin) at the boxed pointer `p + 2`. -/
   | binary {p : Nat} {s : BitSlice} : p % 8 = 0 → p < 2 ^ 64 → BinRoot h p s →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.bitstring s)
@@ -113,6 +129,26 @@ inductive FullRepr (h : HeapView) : BitVec 64 → FullVal → Prop where
       h.stable (p + 24) = some (UInt64.ofNat (q + 2)) →
       BinRoot h q root → root.extract off size = some s →
       FullRepr h (BitVec.ofNat 64 (p + 2)) (.bitstring s)
+  /-- A cons cell at `p + 1` (`TAG_PRIMARY_LIST`): head and tail words at `p` and `p + 8`, each
+  representing any value (a binary included). The layout of `RefinesVal.cons`. -/
+  | cons {p : Nat} {hw tw : UInt64} {hv tv : FullVal} :
+      p % 8 = 0 → p < 2 ^ 64 → h.stable p = some hw → h.stable (p + 8) = some tw →
+      FullRepr h (BitVec.ofNat 64 hw.toNat) hv → FullRepr h (BitVec.ofNat 64 tw.toNat) tv →
+      FullRepr h (BitVec.ofNat 64 (p + 1)) (.cons hv tv)
+  /-- A tuple at `p + 2` (`TAG_PRIMARY_BOXED`): the `hdrTuple` header, then one word per element,
+  each representing any value. The layout of `RefinesVal.tuple`. -/
+  | tuple {p : Nat} {es : List FullVal} :
+      p % 8 = 0 → p < 2 ^ 64 → es.length < 2 ^ 58 →
+      h.stable p = some (makeHeader hdrTuple es.length) → FullReprElems h (p + 8) es →
+      FullRepr h (BitVec.ofNat 64 (p + 2)) (.tuple es)
+
+/-- `es` stored in consecutive words of `h.stable` from address `a` (the shape of `RefinesElems`). -/
+inductive FullReprElems (h : HeapView) : Nat → List FullVal → Prop where
+  | nil {a : Nat} : FullReprElems h a []
+  | cons {a : Nat} {w : UInt64} {e : FullVal} {es : List FullVal} :
+      h.stable a = some w → FullRepr h (BitVec.ofNat 64 w.toNat) e → FullReprElems h (a + 8) es →
+      FullReprElems h a (e :: es)
+end
 
 /-- The representation of a value of lane type `t` (`ssa::ValType`). -/
 def LaneRepr (h : HeapView) : BeamcCore.Opt.ssa.ValType → BitVec 64 → FullVal → Prop
@@ -166,18 +202,75 @@ theorem BinRoot.mono {h h' : HeapView} (le : h.Le h') {p : Nat} {s : BitSlice}
     exact .refc ln rl (le.1 _ _ hd) (le.1 _ _ hl) (le.1 _ _ hr) hp'
       (Nat.le_trans hle pre.length_le)
 
+mutual
 /-- **Monotonicity.** A representation survives any growth of the view: the non-collecting
 runtime rows only add stable words and binaries, so every live value keeps its representation. -/
-theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') {w : BitVec 64} {v : FullVal}
-    (r : FullRepr h w v) : FullRepr h' w v := by
-  cases r with
-  | legacy r =>
-    obtain ⟨old, rv, eq⟩ := r
-    exact .legacy ⟨old, RefinesVal.mono le.1 rv, eq⟩
-  | binary al lt b => exact .binary al lt (b.mono le)
-  | subBinary al lt ql qt sz of hd hs ho hq b ex =>
-    exact .subBinary al lt ql qt sz of (le.1 _ _ hd) (le.1 _ _ hs) (le.1 _ _ ho) (le.1 _ _ hq)
+theorem FullRepr.mono {h h' : HeapView} (le : h.Le h') :
+    ∀ {w : BitVec 64} {v : FullVal}, FullRepr h w v → FullRepr h' w v
+  | _, _, .legacy r hc =>
+    let ⟨old, rv, eq⟩ := r
+    .legacy ⟨old, RefinesVal.mono le.1 rv, eq⟩ hc
+  | _, _, .binary al lt b => .binary al lt (b.mono le)
+  | _, _, .subBinary al lt ql qt sz of hd hs ho hq b ex =>
+    .subBinary al lt ql qt sz of (le.1 _ _ hd) (le.1 _ _ hs) (le.1 _ _ ho) (le.1 _ _ hq)
       (b.mono le) ex
+  | _, _, .cons al lt hh ht rh rt =>
+    .cons al lt (le.1 _ _ hh) (le.1 _ _ ht) (FullRepr.mono le rh) (FullRepr.mono le rt)
+  | _, _, .tuple al lt ln hd es => .tuple al lt ln (le.1 _ _ hd) (FullReprElems.mono le es)
+
+theorem FullReprElems.mono {h h' : HeapView} (le : h.Le h') :
+    ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → FullReprElems h' a es
+  | _, _, .nil => .nil
+  | _, _, .cons hw re rs => .cons (le.1 _ _ hw) (FullRepr.mono le re) (FullReprElems.mono le rs)
+end
+
+/-! ## The legacy encodings as `FullRepr` -/
+
+theorem wordU_ofNat_toNat (u : UInt64) : wordU (BitVec.ofNat 64 u.toNat) = u := by
+  simp [wordU]
+
+theorem ofVals_length' : ∀ es : List Val, (FullVal.ofVals es).length = es.length
+  | [] => by simp [FullVal.ofVals]
+  | _ :: es => by simp [FullVal.ofVals, ofVals_length' es]
+
+mutual
+/-- A legacy encoding is a `FullRepr`: its leaves through `legacy`, its cons cells and tuples
+through `cons` / `tuple`. -/
+theorem FullRepr.ofRefines {h : HeapView} :
+    ∀ {u : UInt64} {o : Val}, RefinesVal h.stable u o →
+      FullRepr h (BitVec.ofNat 64 u.toNat) (FullVal.ofVal o)
+  | _, _, r@(.small _) => .legacy ⟨_, by rw [wordU_ofNat_toNat]; exact r, rfl⟩ rfl
+  | _, _, r@(.atom _) => .legacy ⟨_, by rw [wordU_ofNat_toNat]; exact r, rfl⟩ rfl
+  | _, _, r@.nil => .legacy ⟨_, by rw [wordU_ofNat_toNat]; exact r, rfl⟩ rfl
+  | _, _, r@(.pid _) => .legacy ⟨_, by rw [wordU_ofNat_toNat]; exact r, rfl⟩ rfl
+  | _, _, r@(.float ..) => .legacy ⟨_, by rw [wordU_ofNat_toNat]; exact r, rfl⟩ rfl
+  | _, _, r@(.bignum ..) => .legacy ⟨_, by rw [wordU_ofNat_toNat]; exact r, rfl⟩ rfl
+  | _, _, .cons (p := p) al lt hh ht rh rt => by
+    have e : BitVec.ofNat 64 (UInt64.ofNat (p + 1)).toNat = BitVec.ofNat 64 (p + 1) := by
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    rw [e]
+    exact .cons al lt hh ht (FullRepr.ofRefines rh) (FullRepr.ofRefines rt)
+  | _, _, .tuple (p := p) (es := es) al lt ln hd els => by
+    have e : BitVec.ofNat 64 (UInt64.ofNat (p + 2)).toNat = BitVec.ofNat 64 (p + 2) := by
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+    rw [e]
+    exact .tuple al lt (by rw [ofVals_length']; exact ln) (by rw [ofVals_length']; exact hd)
+      (FullReprElems.ofRefines els)
+
+theorem FullReprElems.ofRefines {h : HeapView} :
+    ∀ {a : Nat} {es : List Val}, RefinesElems h.stable a es →
+      FullReprElems h a (FullVal.ofVals es)
+  | _, _, .nil => .nil
+  | _, _, .cons hw re rs => .cons hw (FullRepr.ofRefines re) (FullReprElems.ofRefines rs)
+end
+
+/-- **The old constructor, as a theorem.** A legacy encoding (any value `RefinesVal` covers,
+cons cells and tuples included) is a `FullRepr`. -/
+theorem FullRepr.of_legacy {h : HeapView} {w : BitVec 64} {v : FullVal}
+    (r : RefinesLegacyWord h.stable (wordU w) v) : FullRepr h w v := by
+  obtain ⟨o, ro, rfl⟩ := r
+  have := FullRepr.ofRefines ro
+  rwa [show BitVec.ofNat 64 (wordU w).toNat = w by simp [wordU]] at this
 
 /-! ## No raw boolean in the `Term` lane -/
 
@@ -189,7 +282,7 @@ theorem fullRepr_not_bool {h : HeapView} {w : BitVec 64} {b : Bool} :
     ¬ FullRepr h w (.bool b) := by
   intro r
   cases r with
-  | legacy r =>
+  | legacy r _ =>
     obtain ⟨old, _, eq⟩ := r
     exact ofVal_ne_bool old b eq
 
@@ -197,7 +290,7 @@ theorem fullRepr_not_bool {h : HeapView} {w : BitVec 64} {b : Bool} :
 
 theorem fullRepr_small {h : HeapView} {n : Int} (hn : IsFixnum n) :
     FullRepr h (BitVec.ofNat 64 (encodeSmall n).toNat) (.int n) := by
-  refine .legacy ⟨.int n, ?_, rfl⟩
+  refine .legacy ⟨.int n, ?_, rfl⟩ rfl
   have hw : wordU (BitVec.ofNat 64 (encodeSmall n).toNat) = encodeSmall n := by
     simp [wordU]
   rw [hw]
@@ -205,7 +298,7 @@ theorem fullRepr_small {h : HeapView} {n : Int} (hn : IsFixnum n) :
 
 theorem fullRepr_atom {h : HeapView} {id : Nat} (hid : id < 2 ^ 32) :
     FullRepr h (BitVec.ofNat 64 (encodeAtom id).toNat) (.atom id) := by
-  refine .legacy ⟨.atom id, ?_, rfl⟩
+  refine .legacy ⟨.atom id, ?_, rfl⟩ rfl
   have hw : wordU (BitVec.ofNat 64 (encodeAtom id).toNat) = encodeAtom id := by
     simp [wordU]
   rw [hw]
@@ -213,7 +306,7 @@ theorem fullRepr_atom {h : HeapView} {id : Nat} (hid : id < 2 ^ 32) :
 
 theorem fullRepr_nil {h : HeapView} :
     FullRepr h (BitVec.ofNat 64 termNil.toNat) .nil := by
-  refine .legacy ⟨.nil, ?_, rfl⟩
+  refine .legacy ⟨.nil, ?_, rfl⟩ rfl
   have hw : wordU (BitVec.ofNat 64 termNil.toNat) = termNil := by
     simp [wordU]
   rw [hw]

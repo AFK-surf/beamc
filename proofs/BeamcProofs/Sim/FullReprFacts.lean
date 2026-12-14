@@ -67,6 +67,53 @@ theorem _root_.BeamcProofs.Spec.RefinesVal.boxed_hdr {m : Mem} {w : UInt64} {v :
     refine ⟨_, _, ?_, ln, hd⟩
     split <;> simp
 
+/-- A legacy list pointer is a cons cell. -/
+theorem _root_.BeamcProofs.Spec.RefinesVal.list_cell {m : Mem} {w : UInt64} {v : Val}
+    (r : RefinesVal m w v) {p : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64)
+    (e : w = UInt64.ofNat (p + 1)) : isCell (FullVal.ofVal v) = true := by
+  have c := congrArg wordClass e
+  rw [wordClass_list al lt] at c
+  cases r with
+  | small => rw [wordClass_small] at c; omega
+  | atom ha => rw [wordClass_atom ha] at c; omega
+  | nil => rw [wordClass_nil] at c; omega
+  | pid hn => rw [wordClass_pid hn] at c; omega
+  | cons => rfl
+  | tuple al' lt' => rw [wordClass_boxed al' lt'] at c; omega
+  | float al' lt' => rw [wordClass_boxed al' lt'] at c; omega
+  | bignum al' lt' => rw [wordClass_boxed al' lt'] at c; omega
+
+/-- A legacy boxed word that is no cell points at a float or bignum header. -/
+theorem _root_.BeamcProofs.Spec.RefinesVal.boxed_leaf {m : Mem} {w : UInt64} {v : Val}
+    (r : RefinesVal m w v) {p : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64)
+    (e : w = UInt64.ofNat (p + 2)) (hc : isCell (FullVal.ofVal v) = false) :
+    ∃ st ar, (st = hdrFloat ∨ st = hdrBignumPos ∨ st = hdrBignumNeg) ∧
+      ar < 2 ^ 58 ∧ m p = some (makeHeader st ar) := by
+  have c := congrArg wordClass e
+  rw [wordClass_boxed al lt] at c
+  cases r with
+  | small => rw [wordClass_small] at c; omega
+  | atom ha => rw [wordClass_atom ha] at c; omega
+  | nil => rw [wordClass_nil] at c; omega
+  | pid hn => rw [wordClass_pid hn] at c; omega
+  | cons al' lt' => rw [wordClass_list al' lt'] at c; omega
+  | tuple => simp [FullVal.ofVal, isCell] at hc
+  | float al' lt' hd =>
+    obtain rfl := ptr_inj al' lt' al lt (by decide) e
+    exact ⟨_, _, .inl rfl, by decide, hd⟩
+  | bignum al' lt' _ ln hd =>
+    obtain rfl := ptr_inj al' lt' al lt (by decide) e
+    refine ⟨_, _, ?_, ln, hd⟩
+    split <;> simp
+
+theorem hdr_tuple_ne_leaf {st n ar : Nat}
+    (hs : st = hdrFloat ∨ st = hdrBignumPos ∨ st = hdrBignumNeg) (hn : n < 2 ^ 58)
+    (ha : ar < 2 ^ 58) : makeHeader hdrTuple n ≠ makeHeader st ar := by
+  intro e
+  have := (makeHeader_injective (by decide) (by rcases hs with rfl | rfl | rfl <;> decide) hn ha
+    e).1
+  rcases hs with rfl | rfl | rfl <;> simp [hdrTuple, hdrFloat, hdrBignumPos, hdrBignumNeg] at this
+
 /-- A root binary has a heap-binary or ProcBin header. -/
 theorem BinRoot.hdr {h : HeapView} {p : Nat} {s : BitSlice} (b : BinRoot h p s) :
     ∃ st ar, (st = hdrHeapBin ∨ st = hdrRefcBin) ∧ ar < 2 ^ 58 ∧
@@ -129,30 +176,40 @@ theorem hdr_root_ne_sub {st ar : Nat} (hs : st = hdrHeapBin ∨ st = hdrRefcBin)
     (by decide) e).1
   rcases hs with rfl | rfl <;> simp [hdrHeapBin, hdrRefcBin, hdrSubBin] at this
 
+/-- Words tagged `p + j` and `q + k` with different tags differ. -/
+theorem bv_tag_ne {p q j k : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64) (ql : q % 8 = 0)
+    (qt : q < 2 ^ 64) (hj : j < 8) (hk : k < 8) (ne : j ≠ k) :
+    BitVec.ofNat 64 (p + j) ≠ BitVec.ofNat 64 (q + k) := by
+  intro e
+  have := congrArg BitVec.toNat e
+  rw [bv_ptr_toNat al lt hj, bv_ptr_toNat ql qt hk] at this
+  omega
+
+mutual
 theorem FullRepr.functional' {h : HeapView} :
     ∀ {w w' : BitVec 64} {v v' : FullVal}, FullRepr h w v → FullRepr h w' v' → w = w' → v = v'
-  | _, _, _, _, .legacy r, .legacy r', e => by
+  | _, _, _, _, .legacy r _, .legacy r' _, e => by
     subst e
     obtain ⟨o, ro, rfl⟩ := r
     obtain ⟨o', ro', rfl⟩ := r'
     rw [RefinesVal.functional ro ro' rfl]
-  | _, _, _, _, .legacy r, .binary al lt b, e => by
+  | _, _, _, _, .legacy r _, .binary al lt b, e => by
     obtain ⟨o, ro, -⟩ := r
     obtain ⟨st, ar, hs, ha, hd⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
     obtain ⟨st', ar', hs', ha', hd'⟩ := b.hdr
     exact absurd (some_eq_of hd hd')
       (hdr_legacy_ne_bin hs (hs'.elim .inl (.inr ∘ .inl)) ha ha')
-  | _, _, _, _, .legacy r, .subBinary al lt _ _ _ _ hd' .., e => by
+  | _, _, _, _, .legacy r _, .subBinary al lt _ _ _ _ hd' .., e => by
     obtain ⟨o, ro, -⟩ := r
     obtain ⟨st, ar, hs, ha, hd⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
     exact absurd (some_eq_of hd hd') (hdr_legacy_ne_bin hs (.inr (.inr rfl)) ha (by decide))
-  | _, _, _, _, .binary al lt b, .legacy r, e => by
+  | _, _, _, _, .binary al lt b, .legacy r _, e => by
     obtain ⟨o, ro, -⟩ := r
     obtain ⟨st, ar, hs, ha, hd⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
     obtain ⟨st', ar', hs', ha', hd'⟩ := b.hdr
     exact absurd (some_eq_of hd hd')
       (hdr_legacy_ne_bin hs (hs'.elim .inl (.inr ∘ .inl)) ha ha')
-  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .legacy r, e => by
+  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .legacy r _, e => by
     obtain ⟨o, ro, -⟩ := r
     obtain ⟨st, ar, hs, ha, hd⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
     exact absurd (some_eq_of hd hd') (hdr_legacy_ne_bin hs (.inr (.inr rfl)) ha (by decide))
@@ -180,11 +237,131 @@ theorem FullRepr.functional' {h : HeapView} :
     rw [ex] at ex'
     cases ex'
     rfl
+  -- The cells of a list or tuple, any representation.
+  | _, _, _, _, .cons al lt hh ht rh rt, .cons al' lt' hh' ht' rh' rt', e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain rfl := some_eq_of hh hh'
+    obtain rfl := some_eq_of ht ht'
+    rw [FullRepr.functional' rh rh' rfl, FullRepr.functional' rt rt' rfl]
+  | _, _, _, _, .tuple al lt ln hd es, .tuple al' lt' ln' hd' es', e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    have hl := (makeHeader_injective (by decide) (by decide) ln ln' (some_eq_of hd hd')).2
+    rw [FullReprElems.functional' es es' hl]
+  | _, _, _, _, .cons al lt .., .tuple al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .tuple al lt .., .cons al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .cons al lt .., .binary al' lt' _, e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .binary al lt _, .cons al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .cons al lt .., .subBinary al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .subBinary al lt .., .cons al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .tuple al lt ln hd _, .binary al' lt' b, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st', ar', hs', ha', hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd') (hdr_legacy_ne_bin (.inl rfl) (hs'.elim .inl (.inr ∘ .inl)) ln ha')
+  | _, _, _, _, .binary al lt b, .tuple al' lt' ln hd _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st', ar', hs', ha', hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd') (hdr_legacy_ne_bin (.inl rfl) (hs'.elim .inl (.inr ∘ .inl)) ln ha')
+  | _, _, _, _, .tuple al lt ln hd _, .subBinary al' lt' _ _ _ _ hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_legacy_ne_bin (.inl rfl) (.inr (.inr rfl)) ln (by decide))
+  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .tuple al' lt' ln hd _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_legacy_ne_bin (.inl rfl) (.inr (.inr rfl)) ln (by decide))
+  -- A legacy leaf is no cell.
+  | _, _, _, _, .legacy r hc, .cons al lt .., e => by
+    obtain ⟨o, ro, rfl⟩ := r
+    exact absurd (ro.list_cell al lt (by rw [e, wordU_ptr al lt (by decide)])) (by simp [hc])
+  | _, _, _, _, .cons al lt .., .legacy r hc, e => by
+    obtain ⟨o, ro, rfl⟩ := r
+    exact absurd (ro.list_cell al lt (by rw [← e, wordU_ptr al lt (by decide)])) (by simp [hc])
+  | _, _, _, _, .legacy r hc, .tuple al lt ln hd _, e => by
+    obtain ⟨o, ro, rfl⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_leaf al lt (by rw [e, wordU_ptr al lt (by decide)]) hc
+    exact absurd (some_eq_of hd hd') (hdr_tuple_ne_leaf hs ln ha)
+  | _, _, _, _, .tuple al lt ln hd _, .legacy r hc, e => by
+    obtain ⟨o, ro, rfl⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_leaf al lt (by rw [← e, wordU_ptr al lt (by decide)]) hc
+    exact absurd (some_eq_of hd hd') (hdr_tuple_ne_leaf hs ln ha)
+
+theorem FullReprElems.functional' {h : HeapView} :
+    ∀ {a : Nat} {es es' : List FullVal}, FullReprElems h a es → FullReprElems h a es' →
+      es.length = es'.length → es = es'
+  | _, _, _, .nil, .nil, _ => rfl
+  | _, _, _, .nil, .cons .., hl => by simp at hl
+  | _, _, _, .cons .., .nil, hl => by simp at hl
+  | _, _, _, .cons hw re rs, .cons hw' re' rs', hl => by
+    obtain rfl := some_eq_of hw hw'
+    rw [FullRepr.functional' re re' rfl, FullReprElems.functional' rs rs' (by simpa using hl)]
+end
 
 /-- **Functionality.** A word represents at most one value in a given heap view. -/
 theorem FullRepr.functional {h : HeapView} {w : BitVec 64} {v v' : FullVal}
     (r : FullRepr h w v) (r' : FullRepr h w v') : v = v' :=
   FullRepr.functional' r r' rfl
+
+/-! ## The extension is conservative -/
+
+mutual
+/-- No bitstring anywhere in the value (inside its cons cells and tuples included). -/
+def binFree : FullVal → Bool
+  | .bitstring _ => false
+  | .cons hd tl => binFree hd && binFree tl
+  | .tuple es => binFreeL es
+  | _ => true
+
+def binFreeL : List FullVal → Bool
+  | [] => true
+  | e :: es => binFree e && binFreeL es
+end
+
+mutual
+/-- A representation of a bitstring-free value is a legacy encoding. -/
+theorem FullRepr.toLegacy {h : HeapView} :
+    ∀ {w : BitVec 64} {v : FullVal}, FullRepr h w v → binFree v = true →
+      RefinesLegacyWord h.stable (wordU w) v
+  | _, _, .legacy r _, _ => r
+  | _, _, .binary .., hb => by simp [binFree] at hb
+  | _, _, .subBinary .., hb => by simp [binFree] at hb
+  | _, _, .cons al lt hh ht rh rt, hb => by
+    simp only [binFree, Bool.and_eq_true] at hb
+    obtain ⟨oh, roh, rfl⟩ := FullRepr.toLegacy rh hb.1
+    obtain ⟨ot, rot, rfl⟩ := FullRepr.toLegacy rt hb.2
+    rw [wordU_ofNat_toNat] at roh rot
+    refine ⟨.cons oh ot, ?_, rfl⟩
+    rw [wordU_ptr al lt (by decide)]
+    exact .cons al lt hh ht roh rot
+  | _, _, .tuple (es := es) al lt ln hd els, hb => by
+    simp only [binFree] at hb
+    obtain ⟨olds, rels, rfl⟩ := FullReprElems.toLegacy els hb
+    have hl : (FullVal.ofVals olds).length = olds.length := ofVals_length' olds
+    refine ⟨.tuple olds, ?_, rfl⟩
+    rw [wordU_ptr al lt (by decide)]
+    exact .tuple al lt (by rw [← hl]; exact ln) (by rw [← hl]; exact hd) rels
+
+theorem FullReprElems.toLegacy {h : HeapView} :
+    ∀ {a : Nat} {es : List FullVal}, FullReprElems h a es → binFreeL es = true →
+      ∃ olds, RefinesElems h.stable a olds ∧ FullVal.ofVals olds = es
+  | _, _, .nil, _ => ⟨[], .nil, rfl⟩
+  | _, _, .cons hw re rs, hb => by
+    simp only [binFreeL, Bool.and_eq_true] at hb
+    obtain ⟨o, ro, rfl⟩ := FullRepr.toLegacy re hb.1
+    obtain ⟨os, ros, rfl⟩ := FullReprElems.toLegacy rs hb.2
+    rw [wordU_ofNat_toNat] at ro
+    exact ⟨o :: os, .cons hw ro ros, rfl⟩
+end
+
+/-- **Conservativity.** On bitstring-free values the representation is the legacy encoding,
+exactly as before cons cells and tuples could hold any representation: the old content of every
+clause that reads `FullRepr` is unchanged. -/
+theorem FullRepr.iff_legacy {h : HeapView} {w : BitVec 64} {v : FullVal} (hb : binFree v = true) :
+    FullRepr h w v ↔ RefinesLegacyWord h.stable (wordU w) v :=
+  ⟨fun r => r.toLegacy hb, FullRepr.of_legacy⟩
 
 theorem wordU_theNonValue : wordU (BitVec.ofNat 64 0x13) = termTheNonValue := by decide
 
@@ -194,7 +371,7 @@ theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
   suffices ∀ w, FullRepr h w v → w ≠ BitVec.ofNat 64 0x13 from fun r => this _ r rfl
   intro w r e
   cases r with
-  | legacy r =>
+  | legacy r _ =>
     obtain ⟨o, ro, -⟩ := r
     exact ro.ne_theNonValue (by rw [e]; exact wordU_theNonValue)
   | binary al lt =>
@@ -202,6 +379,14 @@ theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
   | subBinary al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
+  | cons al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
+  | tuple al lt =>
     have := congrArg BitVec.toNat e
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
