@@ -917,15 +917,17 @@ theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Con
     (hm : ctx.module = stripReflection d) (hoff : ctx.offsets = instructionOffsets (stripReflection d))
     {ins : BeamInstr} (mem : ins ∈ d.code.val) {a : U64} {l : U32} (small : a.val ≤ 255)
     (shape : ins.opcode.val = 5 ∧ ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∨
-      ins.opcode.val = 6 ∧ ins.args.val = [.Unsigned a, .Label l]) (pc : Nat) :
+      ins.opcode.val = 6 ∧ ins.args.val = [.Unsigned a, .Label l] ∨
+      ins.opcode.val = 4 ∧ ins.args.val = [.Unsigned a, .Label l]) (pc : Nat) :
     (lowerInstruction ctx pc ins).isSome := by
   have opc : ins.opcode = beam.opcodes.OP_CALL ∨ ins.opcode = beam.opcodes.OP_CALL_LAST ∨
       ins.opcode = beam.opcodes.OP_CALL_ONLY := by
-    rcases shape with ⟨o, _⟩ | ⟨o, _⟩
+    rcases shape with ⟨o, _⟩ | ⟨o, _⟩ | ⟨o, _⟩
     · right; left; apply UScalar.eq_of_val_eq; rw [o]; unfold beam.opcodes.OP_CALL_LAST; rfl
     · right; right; apply UScalar.eq_of_val_eq; rw [o]; unfold beam.opcodes.OP_CALL_ONLY; rfl
+    · left; apply UScalar.eq_of_val_eq; rw [o]; unfold beam.opcodes.OP_CALL; rfl
   have args : ins.args.val[0]? = some (.Unsigned a) ∧ ins.args.val[1]? = some (.Label l) := by
-    rcases shape with ⟨_, h⟩ | ⟨_, h⟩ <;> simp [h]
+    rcases shape with ⟨_, h⟩ | ⟨_, h⟩ | ⟨_, h⟩ <;> simp [h]
   obtain ⟨k, fi, n, i1, fiAt, fop, farg, i1v, lab, nv⟩ :=
     validated_local_call (decode_module_validated hd) mem opc args.1 args.2
   obtain ⟨tgt, lpos, inside⟩ := label_target hd lab
@@ -937,9 +939,10 @@ theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Con
   refine lower_call_local_isSome ctx pc ins a l ?_ lpos (by rw [hm]; exact tgt) (by omega)
     (by rw [hm]; simpa [stripReflection] using fiAt) fargs
     (by rw [fop]; unfold beam.opcodes.OP_FUNC_INFO; rfl) nv ?_ small
-  · rcases shape with ⟨o, h⟩ | ⟨o, h⟩
+  · rcases shape with ⟨o, h⟩ | ⟨o, h⟩ | ⟨o, h⟩
     · exact .inl ⟨o, _, h⟩
-    · exact .inr ⟨o, h⟩
+    · exact .inr (.inl ⟨o, h⟩)
+    · exact .inr (.inr ⟨o, h⟩)
   · rw [hoff]
     simp [instructionOffsets, List.length_scanl, stripReflection]
     omega
@@ -965,7 +968,7 @@ theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripRef
   obtain ⟨hlink, hm, hlit, hoff⟩ := Loader.context_eq hctx
   have op := f0.opcode
   simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at op
-  rcases op with op | op | op | op | op | op | op | op | op | op
+  rcases op with op | op | op | op | op | op | op | op | op | op | op
   · -- label
     cases Loader.entry_of hoi (X := 1#u32) (by rw [op]; rfl) opInfo_1
     obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
@@ -981,6 +984,10 @@ theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripRef
   · -- int_code_end
     cases Loader.entry_of hoi (X := 3#u32) (by rw [op]; rfl) opInfo_3
     exact lower_int_code_end_isSome ctx pc ins op (List.eq_nil_of_length_eq_zero (by simpa using len))
+  · -- call
+    have op' : ins.opcode = 4#u16 := UScalar.eq_of_val_eq (by simpa using op)
+    obtain ⟨a, l, h, small⟩ := f0.call op'
+    exact lower_local_tail hd hm hoff mem small (.inr (.inr ⟨op, h⟩)) pc
   · -- call_last
     have op' : ins.opcode = 5#u16 := UScalar.eq_of_val_eq (by simpa using op)
     obtain ⟨a, l, h, small⟩ := f0.callLast op'
@@ -988,7 +995,7 @@ theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripRef
   · -- call_only
     have op' : ins.opcode = 6#u16 := UScalar.eq_of_val_eq (by simpa using op)
     obtain ⟨a, l, h, small⟩ := f0.callOnly op'
-    exact lower_local_tail hd hm hoff mem small (.inr ⟨op, h⟩) pc
+    exact lower_local_tail hd hm hoff mem small (.inr (.inl ⟨op, h⟩)) pc
   · -- return
     cases Loader.entry_of hoi (X := 19#u32) (by rw [op]; rfl) opInfo_19
     exact lower_return_isSome ctx pc ins op (List.eq_nil_of_length_eq_zero (by simpa using len))

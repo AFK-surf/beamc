@@ -612,8 +612,8 @@ theorem realLift_all : Stmt.realLift := by
 
 /-- `REFERENCE-F0` at a certified run, under any external table: the lifter's output is in
 `CoreToFullSsa.program`'s domain. `referenceF0`'s argument reads only the run's beam program, plan
-and lift, never the linkage; the narrow check gives its three inputs (`NarrowFacts`,
-`directTailsLinked_of_lift`). -/
+and lift, never the linkage; the narrow check gives its inputs (`NarrowFacts`,
+`directTailsLinked_of_lift`, `directCallsLinked_of_lift`). -/
 theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) (external : Exports) :
@@ -631,6 +631,8 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
       (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem))
       (fun m mem => (ranges m mem).1) few
   have directTails := LiftHopGeneric.directTailsLinked_of_lift spec.lifted prepared
+    (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
+  have directCalls := LiftHopGeneric.directCallsLinked_of_lift spec.lifted prepared
     (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   have typed := NarrowFacts.constTyped_of_narrow narrow
   apply CoreToFullSsa.program_some
@@ -653,7 +655,7 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run'
   exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
-    (directTails f member) (typed f member)
+    (directTails f member) (directCalls f member) (typed f member)
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter takes its reference rows
 (`reference_of_run`, `LiftSsaExt.program_reference`), under any linkage. -/

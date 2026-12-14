@@ -29,7 +29,7 @@ theorem frame_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilyS
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ |
         ⟨_, _, _, _, _, _, _, _, shape⟩ | ⟨_, _, _, _, _, _, _, _, shape⟩ |
-        ⟨_, _, _, _, _, _, _, shape⟩ | ⟨op, heap, live, w, args, need, shape⟩
+        ⟨_, _, _, _, _, _, _, shape⟩ | ⟨_, _, _, _, _, _, _, shape⟩ | ⟨op, heap, live, w, args, need, shape⟩
     rotate_right
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_gcSafepoint image] at fetched

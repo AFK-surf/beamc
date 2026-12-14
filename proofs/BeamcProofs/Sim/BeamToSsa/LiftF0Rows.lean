@@ -109,6 +109,59 @@ theorem label_cast {v : U64} (small : (UScalar.cast .Usize v).val < 2 ^ 32) :
   rcases System.Platform.numBits_eq with bits | bits <;>
     simp only [UScalarTy.Usize_numBits_eq, UScalarTy.U32_numBits_eq, bits] at small ⊢ <;> omega
 
+/-! ## No handler in F0 code -/
+
+/-- **The handler analysis of an F0 function records only empty stacks.** Every recorded row was
+pushed by a `try` (104) or `catch` (62) of the module (`LiftHandlerOrigin.handler_analysis_ok`),
+and F0 code has neither. -/
+theorem prepared_no_handlers {input : LiftInput} {info : ssa.program.FuncInfo} {ready : FnLift}
+    (prepared : LiftFunction.Prepared input info ready) (code : ∀ ins ∈ input.m.code.val, F0Instr ins) :
+    ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [] := by
+  obtain ⟨labels, split, layout, effects, pruned, handlers, _, splitRun, layoutRun, effectsRun, pruneRun,
+    handlerRun, liveRun⟩ := prepared
+  have splitEntries : split.entry_state = (alloc.vec.Vec.new _ : alloc.vec.Vec (Option LiftHandlerOrigin.Rows)) := by
+    unfold FnLift.split_blocks at splitRun
+    obtain ⟨⟨_, _, _, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp splitRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  have splitEffs : split.effs.val = [] := by
+    unfold FnLift.split_blocks at splitRun
+    obtain ⟨⟨_, _, _, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp splitRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  have layoutShape := LiftEmissionGrowth.Worker.compute_layout_shape split input _ layoutRun
+  have layoutEffs : layout.effs.val = [] := by rw [layoutShape]; exact splitEffs
+  have effectsShape : effects = { layout with effs := effects.effs } := by
+    unfold FnLift.compute_effects at effectsRun
+    obtain ⟨⟨_, _⟩, _, run⟩ := (bind_eq_ok _ _ _).mp effectsRun
+    obtain rfl := (Prod.mk.inj (Result.ok_injective run)).2.symm
+    rfl
+  have pruneShape := LiftPreparedFrames.guard_pruning_frame pruneRun
+  have fresh : pruned.entry_state.val = [] := by
+    rw [pruneShape, effectsShape, layoutShape, splitEntries]
+    rfl
+  have recorded := LiftHandlerOrigin.handler_analysis_ok fresh
+    (LiftHandlerOrigin.pushOk_of_computed layoutEffs effectsRun
+      (LiftLiteral.guard_pruning_handler_effects pruneRun)) handlerRun
+  have liveShape : ready = { handlers with live := ready.live } := by
+    unfold FnLift.liveness at liveRun
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp liveRun
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    rw [← Result.ok_injective run]
+  intro k st held
+  have rows := recorded k st (by
+    unfold LiftHandlerAnalysis.Recorded
+    rw [liveShape] at held
+    exact held)
+  apply List.eq_nil_iff_forall_not_mem.mpr
+  intro r member
+  obtain ⟨j, ins, _, atJ, op, _⟩ := rows r member
+  have member' := (code ins (List.mem_of_getElem? atJ)).opcode
+  rcases opcode_cases member' with h | h | h | h | h | h | h | h | h | h | h <;>
+    rcases op with o | o <;> (rw [h] at o; exact absurd o (by decide))
+
 /-! ## `lift_all` -/
 
 theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
@@ -118,13 +171,14 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     (code : ∀ ins ∈ input.m.code.val, F0Instr ins) (calls : CallsDirect direct input)
     (infoOnly : ∀ (i : Nat) ins, ready.fi.info_idx.val < i → i < ready.fi.end.val →
       input.m.code.val[i]? = some ins → ins.opcode ≠ 2#u16)
+    (noHandlers : ∀ (k : Nat) st, ready.entry_state.val[k]? = some (some st) → st.val = [])
     (run : FnLift.lift_all ready input = ok (.Ok (), emitted)) :
     ∃ avoid, avoid ≠ 0 ∧ RowsOk direct avoid emitted.blocks.val ∧ emitted.blocks.val.length < ssa.verify.NONE.val := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, _, walk⟩ := LiftLiteral.lift_all_start_run run
   have tables := LiftStartTables.lift_all_start_tables allocated arguments installed planned jump
   simp only [LiftStartTables.tables, Prod.mk.injEq] at tables
-  obtain ⟨_, _, sameStarts, sameEnds, sameLabels, _⟩ := tables
+  obtain ⟨_, _, sameStarts, sameEnds, sameLabels, sameEntries, _⟩ := tables
   have numbersFit := LiftStartParams.schedule_numbers
     (LiftStartParams.entry_numbers allocated arguments installed numbersEmpty) planned
   obtain ⟨jumpNumbers, jumpWidth⟩ := LiftStartParams.entry_jump_numbers jump
@@ -330,10 +384,13 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     induction steps with
     | refl => exact ⟨rowsStart, Frame.refl _⟩
     | skip _ _ _ ih => exact ih
-    | @emit state _ b _ _ _ lifted _ ih =>
+    | @emit state _ b _ pre _ lifted _ ih =>
       obtain ⟨good, frame⟩ := ih
+      have entries : state.entry_state = ready.entry_state :=
+        (LiftEmissionEffects.function_emission_frame pre).entries.trans sameEntries
       have facts : BlockFacts direct avoid input state b := by
-        refine ⟨code, calls, fun y found => ?_, fun k y pos found present => ?_, fun pos i p q ins atP atQ low high atIns => ?_⟩
+        refine ⟨code, calls, fun y found => ?_, fun k y pos found present => ?_,
+          fun pos i p q ins atP atQ low high atIns => ?_, fun k st held => noHandlers k st (entries ▸ held)⟩
         · rw [frame.1] at found
           simp only [avoid, found, Option.getD_some]
         · rw [frame.1] at found
@@ -379,7 +436,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
       ctx.mods.val[info.module.val]? = some mc →
       CallsDirect direct ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩)
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, (∀ ins ∈ blk.instrs.val, F0Emit ins) ∧ LiftF0Compact.F0TermOut direct blk.term := by
+    ∀ blk ∈ f.blocks.val, (∀ ins ∈ blk.instrs.val, F0Emit direct ins) ∧ LiftF0Compact.F0TermOut direct blk.term := by
   obtain ⟨info, m, mc, atInfo, atModule, atMc, _, _, _, _, _, _, _, ready, emitted, prepared, emission,
     compacted, _, _⟩ := LiftFunction.lift_function_emission lifted
   have f0 := shape info m atInfo atModule
@@ -414,6 +471,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
       rw [sameFi] at after before
       have := f0.infoOnly i ins (by have := f0.order; omega) before atIns isInfo
       omega)
+    (prepared_no_handlers prepared f0.code)
     emission
   exact LiftF0Compact.compacted_f0 width compacted rows nonzero
 
@@ -437,22 +495,28 @@ theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.Prog
     ∀ blk ∈ f.blocks.val, LiftF0Compact.F0TermOut (fun _ _ => True) blk.term :=
   fun blk member => (lift_function_f0 shape (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).2
 
-/-- (a) Every row of the lift of an F0 function is an F0 row. -/
+/-- (a) Every row of the lift of an F0 function is an F0 row, or a non-tail direct call with no
+exception edge (`call`, 4). -/
 theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
     {lits : Slice ssa.LitNode} {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
     (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
       F0Function m info)
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, BeamcProofs.SsaSym.F0Row ins := by
+    ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val,
+      BeamcProofs.SsaSym.F0Row ins ∨ ∃ dsts c args, ins = .CallDirect dsts c args none := by
   intro blk member ins inside
   have row := (lift_function_f0 (direct := fun _ _ => True) shape
     (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).1 ins inside
   unfold BeamcProofs.SsaSym.F0Row
-  cases ins <;> simp only [F0Emit] at row
+  cases ins <;> try simp only [F0Emit] at row
   all_goals first
-    | exact .inl ⟨_, _, rfl⟩
-    | exact .inr (.inl ⟨_, _, rfl⟩)
-    | exact .inr (.inr (.inl ⟨_, rfl⟩))
-    | exact .inr (.inr (.inr rfl))
+    | exact .inl (.inl ⟨_, _, rfl⟩)
+    | exact .inl (.inr (.inl ⟨_, _, rfl⟩))
+    | exact .inl (.inr (.inr (.inl ⟨_, rfl⟩)))
+    | exact .inl (.inr (.inr (.inr rfl)))
+    | (rename_i dsts c args exc
+       cases exc
+       · exact .inr ⟨dsts, c, args, rfl⟩
+       · simp only [F0Emit] at row)
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

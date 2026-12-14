@@ -194,7 +194,8 @@ theorem f0_arith_lowered {ctx : Frontend.Context} {pc : Nat}
     ins.opcode.val = 64 ∧ rest = [] ∧ ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
       Frontend.register b = some dst ∧ first = .reference (.exec .move [src] [dst]) := by
   rcases LiftHopGeneric.f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ | ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ |
-      ⟨_, n, i, m, f, _, _, _, shape⟩ | ⟨_, n, lab, spc, _, _, _, shape⟩ | ⟨_, _, _, _, _, _, shape⟩ <;>
+      ⟨_, n, i, m, f, _, _, _, shape⟩ | ⟨_, n, lab, spc, _, _, _, shape⟩ | ⟨_, n, lab, spc, _, _, _, shape⟩ |
+      ⟨_, _, _, _, _, _, shape⟩ <;>
     obtain ⟨rfl, rfl⟩ := List.cons.inj shape <;>
     simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
   exact ⟨op, rfl, a, b, src, dst, args, srcOk, dstOk, rfl⟩
@@ -339,6 +340,27 @@ def LocalCalleeEntryF0 : Prop :=
         CalleeEntry core lifted ⟨⟨site.fn.mod_atom.val, spc⟩, fun i => values[i]?, [], none⟩
           ⟨⟨site.fn.mod_atom.val, tpc⟩, fun i => values[i]?, [], none⟩
 
+/-- **Named input (`LOCAL-CALL-F0`, C2; proved by `LiftLocalCallSite.localCallSiteF0_of`):** at a
+placement of a reachable F0 state whose bytecode is a local non-tail `call` (4), lowered to
+`callLocal … (.keep 0)`, a continuing source step is a continuing site: the linked row's
+`CallDirect` against the source call, the callee entries paired, the callers saved alike. -/
+def LocalCallSiteF0 : Prop :=
+  ∀ {World : Type} (runtime : Runtime World) (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
+    (entry s t s' : State World) (events : Trace) (site : FramePlacement core s.frame t.frame)
+    (ins : beam.BeamInstr) (n : U64) (lab : U32) (spc : Nat),
+    Setting runtime core real lifted folded → F0Only real → F0CodeFits real →
+    entry.frame.handlers = [] → entry.frame.caught = none → entry.stack = [] →
+    BeamcProofs.Opt.Extracted.ProgramSimulation.Reachable (LiftGuard.sourceStep runtime folded) entry s →
+    site.lifted.input.m.code.val[site.bytecode.val]? = some ins → ins.opcode.val = 4 →
+    ins.args.val = [.Unsigned n, .Label lab] → LiftHopGeneric.LocalCallDecoded site.context n lab spc →
+    n.val ≤ 255 →
+    LiftGuard.lowerSource site.context s.frame.point.pc ins =
+      some [.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0))] →
+    folded.fetch s.frame.point = some (.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0))) →
+    LiftGuard.sourceStep runtime folded s = .next events s' →
+    ∃ width, ContinuingSite runtime folded lifted core s t width
+
 /-- **`placement_inside` on F0 (Front C, G3b; P2 without `F0NoFallthrough`).** A placement on an
 instruction other than `label` stands strictly inside its block (proved by `placementInsideF0`
 from `FramePlacement.before_stop_of_not_label`, whatever falls into the next label). -/
@@ -380,6 +402,7 @@ structure F0Inputs : Prop where
   calleeEntry : CalleeEntryF0
   localEntry : LocalCalleeEntryF0
   xArgs : XArgsBelow
+  localCall : LocalCallSiteF0
 
 /-- **The narrow `move` site from an X register.** At a placement whose source instruction is an
 `arith`-family instruction of an F0 program, when the `move` reads an X register. -/
@@ -659,10 +682,10 @@ private theorem image_family {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.
     {i : FullBeam.Instr} {instruction : LiftGuard.SourceInstruction}
     (image : SourceImage real point (.reference i) instruction)
     (shape : (∃ pc, i = .jump pc) ∨ i = .raise .error (.lit (.atom atomFunctionClause)) (.lit .nil) ∨
-      i = .ret (.reg 0) ∨ (∃ m f args, i = .callExt m f args .tail) ∨ ∃ pc args, i = .callLocal pc args .tail) :
+      i = .ret (.reg 0) ∨ (∃ m f args, i = .callExt m f args .tail) ∨ ∃ pc args mode, i = .callLocal pc args mode) :
     instrFamily instruction ≠ .arith := by
   rw [image]
-  rcases shape with ⟨pc, rfl⟩ | rfl | rfl | ⟨m, f, args, rfl⟩ | ⟨pc, args, rfl⟩ <;>
+  rcases shape with ⟨pc, rfl⟩ | rfl | rfl | ⟨m, f, args, rfl⟩ | ⟨pc, args, mode, rfl⟩ <;>
     simp [LiftIndirect.foldInstruction, LiftSourceNames.canonicalInstruction,
       LiftSourceNames.resolveRecords, instrFamily]
 
@@ -680,14 +703,17 @@ theorem arith_f0 (inputs : F0Inputs) (consts : ConstInputs) (placedOrLabel : F0P
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨_, _, shape⟩ |
         ⟨op, a, b, src, dst, args, srcOk, dstOk, shape⟩ | ⟨_, n, i, m, f, _, _, _, shape⟩ |
-        ⟨_, n, lab, spc, _, _, _, shape⟩ | ⟨_, _, _, _, _, _, shape⟩
+        ⟨_, n, lab, spc, _, _, _, shape⟩ | ⟨_, n, lab, spc, _, _, _, shape⟩ |
+        ⟨_, _, _, _, _, _, shape⟩
     rotate_right
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [LiftHopGeneric.image_gcSafepoint image] at family
       simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
-    rotate_right
+    rotate_right 2
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
-      exact absurd family (image_family image (.inr (.inr (.inr (.inr ⟨_, _, rfl⟩)))))
+      exact absurd family (image_family image (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))))
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      exact absurd family (image_family image (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩)))))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_family image (.inl ⟨_, rfl⟩))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
@@ -1280,15 +1306,20 @@ theorem call_f0 (inputs : F0Inputs) (placedOrLabel : F0PlacedOrLabel) : FamilySi
     have f0 := inputs.placed runtime core real lifted folded s.frame t.frame ins setting allowed site found
     rcases f0_lowered f0 lowered with ⟨_, shape⟩ | ⟨_, shape⟩ | ⟨op, _, shape⟩ |
         ⟨_, a, b, src, dst, _, _, _, shape⟩ | ⟨op, n, i, m, f, args, imports, byte, shape⟩ |
-        ⟨op, n, lab, spc, args, decoded, byte, shape⟩ | ⟨_, _, _, _, _, _, shape⟩
+        ⟨op, n, lab, spc, args, decoded, byte, shape⟩ | ⟨op, n, lab, spc, args, decoded, byte, shape⟩ |
+        ⟨_, _, _, _, _, _, shape⟩
     rotate_right
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [LiftHopGeneric.image_gcSafepoint image] at family
       simp [LiftHopGeneric.instrFamily, LiftHopGeneric.primFamily] at family
-    rotate_right
+    rotate_right 2
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       rw [image_callLocal image] at fetched
       exact local_tail_f0 inputs setting allowed tailBif.codeFits site found op args decoded byte fetched step
+    · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
+      rw [image_callLocal image] at fetched
+      exact inputs.localCall runtime core real lifted folded entry s t s' events site ins n lab spc setting allowed
+        tailBif.codeFits noHandlers uncaught empty reached found op args decoded byte lowered fetched step
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
       exact absurd family (image_not_call image (.inl ⟨_, rfl⟩))
     · obtain ⟨rfl, rfl⟩ := List.cons.inj shape
