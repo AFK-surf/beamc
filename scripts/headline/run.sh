@@ -17,6 +17,7 @@
 #                                  rejection class of the function (`;`-separated, `-` for none)
 #        <out-dir>/functions-alone.tsv  the same rows from the census of each module alone (build side)
 #        <out-dir>/programs.json   the target-program unit: entry programs built, run and compared with erl
+#        <out-dir>/libbeamrt.a     the runtime archive the programs link (its SHA-256 is baked into beamc)
 #        <out-dir>/mutants.json    mutation escapes of the selection and lower_rt checkers (mutants.py)
 #        <out-dir>/b2.tsv          reading (b): b2-census over hello88 (one row per function, `#` lines)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
@@ -81,12 +82,34 @@ BEAMC_MUTATION_DIRS=$(printf '%s:' "$OTP"/lib/*/ebin) cargo test --release -q -p
   stackmap_checker_mutants_corpus -- --ignored --nocapture > "$out/mutants-lower_rt.log" 2>&1 || lrt_rc=$?
 python3 "$here/mutants.py" "$out/mutants-selection.json" "$out/mutants-lower_rt.log" "$lrt_rc" \
   "$WANT_MODULES" > "$out/mutants.json"
-stage="driver build"
-cargo build --release -q -p beamc-driver --bin beamc
 stage="runtime build"
 cargo build --profile runtime -q -p beamrt-static
+# The archive every program below links: a copy, so the bytes whose hash is baked into beamc are
+# the bytes it links.
+rt="$out/libbeamrt.a"
+cp "$root/target/runtime/libbeamrt.a" "$rt"
+stage="driver build"
+# A certified executable links only the runtime archive and the clang / ld.lld whose SHA-256
+# (and the linkers' paths) are baked into beamc when it is built (CERTIFIED-CLOSED-INPUTS,
+# crates/beamc-driver/build.rs), as release.yml does. The BEAMC_CERTIFIED_* variables are set on
+# this one command only: the certified build refuses to run with a BEAMC_ variable it does not
+# accept in its own environment.
+clang=$(command -v clang || true)
+lld=$(command -v ld.lld || true)
+# A distribution's versioned LLVM (Debian's lld-19: /usr/lib/llvm-19/bin/ld.lld, no ld.lld on PATH)
+# keeps ld.lld beside its clang.
+if [ -z "$lld" ] && [ -n "$clang" ] && [ -x "$(dirname "$(readlink -f "$clang")")/ld.lld" ]; then
+  lld=$(dirname "$(readlink -f "$clang")")/ld.lld
+fi
+[ -n "$clang" ] && [ -n "$lld" ] || not_measured "clang or ld.lld not found: no certified executable can be built" 2
+BEAMC_CERTIFIED_RUNTIME_SHA256=$(sha256sum "$rt" | cut -d' ' -f1) \
+BEAMC_CERTIFIED_CLANG=$clang \
+BEAMC_CERTIFIED_CLANG_SHA256=$([ -z "$clang" ] || sha256sum "$(readlink -f "$clang")" | cut -d' ' -f1) \
+BEAMC_CERTIFIED_LLD=$lld \
+BEAMC_CERTIFIED_LLD_SHA256=$([ -z "$lld" ] || sha256sum "$(readlink -f "$lld")" | cut -d' ' -f1) \
+  cargo build --release -q -p beamc-driver --bin beamc
 stage="target programs (programs.py)"
-python3 "$here/programs.py" "$root/target/release/beamc" "$root/target/runtime/libbeamrt.a" "$OTP" "$out/programs.json"
+python3 "$here/programs.py" "$root/target/release/beamc" "$rt" "$OTP" "$out/programs.json"
 stage="certified build (truth.py)"
 python3 "$here/truth.py" "$root/target/release/beamc" "$OTP" "$out/functions.tsv" "$out/truth.json"
 stage="reading (b): b2-census on hello88"
