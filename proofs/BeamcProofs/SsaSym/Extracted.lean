@@ -42,7 +42,11 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 /-! ## Abstraction -/
 
-/-- The mirror node an extracted node stands for (`.word` for machine-word nodes). -/
+/-- The mirror node an extracted node stands for (`.word` for machine-word nodes).
+
+`Op(OP_MAKE_TUPLE, list, Int(n))` is read with its operands swapped, `op 14 (Int n) list`: the
+element list of an empty tuple is `NONE`, which the mirror allows as a second operand only
+(`Arena.WF`, `denote`). -/
 def absNode : ssa_sym.sym.Node → Node
   | .Val v => .val v.val
   | .Int n => .int n.val
@@ -53,7 +57,7 @@ def absNode : ssa_sym.sym.Node → Node
   | .I64C n => .i64C n.val
   | .BoolC b => .boolC b
   | .F64C b => .f64C b.val
-  | .Op o a b => .op o.val a.val b.val
+  | .Op o a b => if o.val = 14 then .op 14 b.val a.val else .op o.val a.val b.val
   | .Fails o a b => .fails o.val a.val b.val
   | .Fresh k => .fresh k.val
   | _ => .word
@@ -181,6 +185,10 @@ inductive Realized : Arena → STree → Arena → Nat → Prop where
   | fails {ar a b o ar₁ ia ar₂ ib ar' i} :
       Realized ar a ar₁ ia → Realized ar₁ b ar₂ ib → InternR ar₂ (.fails o ia ib) ar' i →
       Realized ar (.fails o a b) ar' i
+  /-- The second operand interned first (`MakeTuple`: the element list, then the arity). -/
+  | opSwap {ar a b o ar₁ ia ar₂ ib ar' i} :
+      Realized ar b ar₁ ib → Realized ar₁ a ar₂ ia → InternR ar₂ (.op o ia ib) ar' i →
+      Realized ar (.op o a b) ar' i
 
 /-- What `instr_sym` returns, as trees over the operand symbols. -/
 inductive Recipe where
@@ -207,10 +215,13 @@ def typeTestCode : ssa.TypeTest → Nat
 def cmpCode : ssa.CmpOp → Nat
   | .EqExact => 0 | .NeExact => 1 | .Eq => 2 | .Ne => 3 | .Lt => 4 | .Ge => 5
 
-/-- The recipe of `path_check::instr_sym` (`CallBif` without an exception edge and `Send`:
-effect), then `instr_sym_ext` (`FloatBox` / `FloatUnbox`), then `instr_sym`. Operand symbols
-`args` in `instr_uses` order. -/
-def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe :=
+/-- `(arity << 32 | tag) as i64` (`IsTaggedTuple`'s parameter node). -/
+def packTag (arity tag : Nat) : Int :=
+  let u := arity * 4294967296 + tag
+  if u < 2 ^ 63 then u else (u : Int) - 2 ^ 64
+
+/-- The recipe of `ssa_sym::ssa::instr_sym`. Operand symbols `args` in `instr_uses` order. -/
+def baseRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe :=
   let is (v : ssa.ValId) (t : ssa.ValType) := hasType f v t
   let a := STree.sym (arg args 0)
   let b := STree.sym (arg args 1)
@@ -229,8 +240,6 @@ def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe
       .raising dst (.op o a b) (.fails o a b)
     else .unsupported
   match ins with
-  | .CallBif dst _ _ _ none => .effect [dst]
-  | .Send dst _ _ _ => .effect [dst]
   | .ConstSmall dst n =>
     if is dst .Term then .pure dst (.leaf (.int n.val))
     else if is dst .I64 then .pure dst (.leaf (.i64C n.val))
@@ -259,25 +268,19 @@ def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe
     if is list .Term && is dst .Term then .pure dst (.op OP_CONS_TAIL a .absent) else .unsupported
   | .Prim dsts op pargs fail =>
     match dsts.val, pargs.val, op, fail with
-    | [dst], [p], .FloatBox, none =>
-      if is dst .Term && is p .F64 then .pure dst (.op 22 a .absent) else .unsupported
-    | [dst], [p], .FloatUnbox, some e =>
-      if is dst .F64 && is p .Term then .fallible dst (.op 23 a .absent) (.fails 23 a .absent) e
-      else .unsupported
-    | [_], [_], .FloatBox, _ | [_], [_], .FloatUnbox, _ => .unsupported
     | [dst], ps, op, none =>
       if (is dst .Bool || is dst .Term) && ps.all (is · .Term) then
         match op, ps with
         | .TypeTest t, [_] => .pure dst (.op (100 + typeTestCode t) a .absent)
         | .TestArity k, [_] => .pure dst (.op 10 a (.leaf (.int k.val)))
         | .IsTaggedTuple arity tag, [_] =>
-          .pure dst (.op 11 a (.leaf (.int (Int.ofNat (arity.val * 2 ^ 32 + tag.val)))))
+          .pure dst (.op 11 a (.leaf (.int (packTag arity.val tag.val))))
         | .Cmp c, [_, _] => .pure dst (.op (200 + cmpCode c) a b)
         | _, _ => .unsupported
       else .unsupported
     | _, _, _, _ => .unsupported
   | .MakeTuple dst elems stackAlloc =>
-    if !stackAlloc && is dst .Term then .pure dst (.op 14 (listTree args) (.leaf (.int elems.val.length)))
+    if !stackAlloc && is dst .Term then .pure dst (.op 14 (.leaf (.int elems.val.length)) (listTree args))
     else .unsupported
   | .BoxI64 dst src => if is src .I64 && is dst .Term then .pure dst (.op 17 a .absent) else .unsupported
   | .UnboxI64 dst src e =>
@@ -289,11 +292,36 @@ def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe
     if exc.isSome || decide (dsts.val.length > 1) then .unsupported else .effect dsts.val
   | _ => .unsupported
 
-/-- The extracted result `(ar', r)` realizes the recipe from `ar`. On `.unsupported` the Rust may
-have interned operand nodes first: the arena only grows. -/
-def InstrSymR (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat)
-    (ar' : Arena) (r : InstrSym) : Prop :=
-  match recipe f ins args with
+/-- `instr_sym_ext`: `Prim FloatBox` / `FloatUnbox` with one destination and one operand, else
+`instr_sym`. -/
+def extRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe :=
+  let is (v : ssa.ValId) (t : ssa.ValType) := hasType f v t
+  let a := STree.sym (arg args 0)
+  match ins with
+  | .Prim dsts op pargs fail =>
+    match dsts.val, pargs.val, op, fail with
+    | [dst], [p], .FloatBox, none =>
+      if is dst .Term && is p .F64 then .pure dst (.op 22 a .absent) else .unsupported
+    | [_], [_], .FloatBox, some _ => .unsupported
+    | [dst], [p], .FloatUnbox, some e =>
+      if is dst .F64 && is p .Term then .fallible dst (.op 23 a .absent) (.fails 23 a .absent) e
+      else .unsupported
+    | [_], [_], .FloatUnbox, none => .unsupported
+    | _, _, _, _ => baseRecipe f ins args
+  | _ => baseRecipe f ins args
+
+/-- `path_check::instr_sym`: `CallBif` without an exception edge and `Send` are effects (rule 6
+barriers), everything else `instr_sym_ext`. -/
+def recipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe :=
+  match ins with
+  | .CallBif dst _ _ _ none => .effect [dst]
+  | .Send dst _ _ _ => .effect [dst]
+  | _ => extRecipe f ins args
+
+/-- The result `(ar', r)` realizes recipe `rc` from `ar`. On `.unsupported` the Rust may have
+interned nodes first: the arena only grows. -/
+def RecipeR (ar : Arena) (rc : Recipe) (ar' : Arena) (r : InstrSym) : Prop :=
+  match rc with
   | .pure dst t => ∃ i, Realized ar t ar' i ∧ r = ⟨.pure, [(dst, i)], NONE, none⟩
   | .fallible dst t u e => ∃ mid i j, Realized ar t mid i ∧ Realized mid u ar' j ∧
       r = ⟨.fallible, [(dst, i)], j, some e⟩
@@ -302,6 +330,11 @@ def InstrSymR (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : Li
   | .effect dsts => ar' = ar ∧ r = ⟨.effect, dsts.map (·, NONE), NONE, none⟩
   | .marker => ar' = ar ∧ r = InstrSym.other .marker
   | .unsupported => ar <+: ar' ∧ r.kind = .unsupported
+
+/-- The extracted `path_check::instr_sym` result realizes `recipe`. -/
+def InstrSymR (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat)
+    (ar' : Arena) (r : InstrSym) : Prop :=
+  RecipeR ar (recipe f ins args) ar' r
 
 /-! ## Step 1: the bridge -/
 
@@ -442,6 +475,17 @@ theorem realized_basic {ar ar' : Arena} {t : STree} {i : Nat} (h : Realized ar t
     · exact Or.inr (ib hb)
     · exact Or.inl (ibn hb)
 
+  | @opSwap _ a b o _ _ _ _ _ _ _ _ r ihb iha =>
+    intro wf ⟨a0, oka, okb⟩
+    obtain ⟨p1, wf1, ibn, ib⟩ := ihb wf okb
+    obtain ⟨p2, wf2, -, ia⟩ := iha wf1 (oka.mono p1.length_le)
+    have hia := ia a0
+    refine ⟨p1.trans (p2.trans r.pre), r.wf wf2 ⟨hia, ?_⟩,
+      by simp [STree.isAbsent], fun _ => (List.getElem?_eq_some_iff.mp r.get).1⟩
+    cases hb : b.isAbsent
+    · exact Or.inr (by have := ib hb; have := p2.length_le; omega)
+    · exact Or.inl (ibn hb)
+
 theorem denote_leaf {ar : Arena} {i : Nat} {n : Node} (E : Env) (leaf : IsLeafNode n)
     (get : ar[i]? = some n) : denote ar E i = denote [n] E 0 := by
   rw [denote.eq_def ar E i, denote.eq_def [n] E 0, get]
@@ -488,6 +532,34 @@ theorem realized_denote {ar ar' : Arena} {t : STree} {i : Nat} (E : Env)
           | (cases STree.eval _ E b <;> rfl)
           | exact ⟨by cases STree.eval _ E b <;> rfl, by cases STree.eval _ E b <;> rfl⟩
           | (constructor <;> (cases STree.eval _ E b <;> rfl))
+      · simp [ibn hab, hab]
+  | @opSwap _ a b o _ ixb _ ixa _ _ rb ra r ihb iha =>
+    obtain ⟨a0, oka, okb⟩ := ok
+    obtain ⟨p1, wf1, ibn, ib⟩ := realized_basic rb wf okb
+    obtain ⟨p2, wf2, -, ia⟩ := realized_basic ra wf1 (oka.mono p1.length_le)
+    have hia := ia a0
+    have l2 := r.pre.length_le
+    have l1 := p2.length_le
+    have wf' := r.wf wf2 ⟨hia, by
+      cases hb : b.isAbsent
+      · exact Or.inr (by have := ib hb; omega)
+      · exact Or.inl (ibn hb)⟩
+    have ha := iha wf1 (oka.mono p1.length_le) (by omega)
+    have hb := ihb wf okb (by omega)
+    rw [denote_op E wf' r.get, denote_prefix E r.pre _ hia, ha, eval_prefix E p1 oka]
+    simp only [STree.eval]
+    cases a_eval : STree.eval _ E _ with
+    | none => rfl
+    | some va =>
+      dsimp only
+      cases hab : b.isAbsent
+      · have ibl := ib hab
+        have hne : ixb ≠ NONE := by unfold NONE at *; omega
+        rw [denote_prefix E (p2.trans r.pre) _ ibl, hb]
+        try simp only [hne, hab, if_false, Bool.false_eq_true, ite_false]
+        first
+          | rfl
+          | (cases STree.eval _ E b <;> rfl)
       · simp [ibn hab, hab]
   | fails _ _ r =>
     rw [denote.eq_def, r.get]
