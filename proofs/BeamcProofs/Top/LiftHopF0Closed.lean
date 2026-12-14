@@ -83,16 +83,6 @@ theorem labelDefsF0 : LabelDefsF0 :=
 theorem atomMapLinkedF0 : AtomMapLinkedF0 :=
   fun _ real _ _ _ _ _ atModule atCtx mapped => real.atomMap_linked real.linkNames atModule atCtx mapped
 
-/-- **`DirectTailsLinked`** for every real lifter output the narrow certified build accepts
-(`REFERENCE-F0`'s direct tail calls): each goes to the boxed export its import names, under the
-export's own id (`directTailsLinked_of_entries`). -/
-theorem directTailsLinked_of_real {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
-    (allowed : F0Only real)
-    (narrow : BeamcCore.Lift.ssa.program.check_narrow real.beam core true = ok (.Ok ()))
-    (exactTable : LiftVisibleExports.BifFirstExactN real.link real.link.names) : DirectTailsLinked core :=
-  directTailsLinked_of_entries (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
-    real allowed narrow exactTable
-
 /-- `EntryFitsF0` from F-A's `LinkedLift.rows`. -/
 theorem entryFitsF0 : EntryFitsF0 :=
   fun _ _ _ _ _ _ _ _ _ _ linked => linked.rows
@@ -179,7 +169,7 @@ theorem liftHop_f0_closed
   have coverage : CoverageF0 := coverageF0_of placementDecodesF0 pendingDecodesF0 families entries
     (LiftF0Sites.stopsF0 inputs constInputs f0PlacedOrLabel) neverBlocksF0
   obtain ⟨std, accepted⟩ := referenceF0 core real f0Functions
-    (directTailsLinked_of_real real allowed narrow exactTable) constTyped
+    (directTailsLinked_of_real real narrow) constTyped
   have linked := LiftSsaExt.program_reference accepted
   have full := Opt.Extracted.CoreToFullSsa.programExt_of_program accepted
   exact liftHop_f0 coverage runtime real allowed noApply noFall tailBif codeFits atoms linked

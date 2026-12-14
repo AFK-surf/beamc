@@ -98,17 +98,6 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   linkage: the same for every program. -/
   bifTable : Sim.BeamToSsa.LiftVisibleExports.BifFirstExactN model.link model.link.names
 
-/-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
-take (`env.otpBifTableN`). -/
-theorem _root_.BeamcProofs.Top.NativeModel.LoadsImage.otpBifTableN {St World : Type}
-    {model : NativeModel St World} {obj : Image} {pc : St → Nat} {ret : St → BitVec 64}
-    {funs : FunSignatures} {bootRet : BitVec 64}
-    {entered : Nat → List FullVal → Process World → St → Prop} {V : IsaView St}
-    {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : Mem}
-    (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals) :
-    Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link model.link.names :=
-  Sim.BeamToSsa.LiftVisibleExports.otpBifTableN_of_exact env.bifTable
-
 /-- `LoadsImage` on linux-x86_64, as the headline's x86-64 half states it. -/
 abbrev LoadsImageX86 {World : Type} {obj : Image} (model : NativeModel (x86LTSR obj.text obj.relocs).St World)
     (funs : FunSignatures) (bootRet : BitVec 64) (literals : Mem) : Prop :=
@@ -151,7 +140,7 @@ linkage is the run's own: named by the run's atom table, the run's modules in th
 and the canonical source projected from the run's plan (`Stmt.realLift`'s premises; the proof
 builds the run's `RealLift`, `realLiftOfRun`); the runtime's well-known atoms agree with its names
 (`RuntimeAtomsAgree`, the headline's `InternedAtomsAgree`) and its builtins cover the BIF-first
-table (`OtpBifTable`, `R-RT-BIFTABLE`, the headline's `LoadsImage.bifTable`): for an arbitrary
+table exactly (`BifFirstExactN`, `R-RT-BIFTABLE`, the headline's `LoadsImage.bifTable`): for an arbitrary
 `link` or runtime the statement is false. -/
 def Stmt.liftHop : Prop :=
   ∀ (W : Type) (prod : Production) (raw : List (Slice Std.U8)) (target : Target)
@@ -166,7 +155,7 @@ def Stmt.liftHop : Prop :=
         LiftSourceNames.projectModules link plan (moduleLiterals link st.beam.modules.val) =
           some (rawMods, names) →
         RuntimeAtomsAgree link.names runtime →
-        LiftVisibleExports.OtpBifTable link (alloc.vec.Vec.deref st.core.atom_table) →
+        LiftVisibleExports.BifFirstExactN link link.names →
         ∀ (call : ExportedCall) (process : Process W) s start,
           call.entry (LiftVertical.project lifted) = some s →
           SourceBoot (LiftSourceNames.canonicalModules names rawMods) call process start →
@@ -600,7 +589,8 @@ theorem realLift_all : Stmt.realLift := by
 
 /-- `REFERENCE-F0` at a certified run, under any external table: the lifter's output is in
 `CoreToFullSsa.program`'s domain. `referenceF0`'s argument reads only the run's beam program, plan
-and lift, never the linkage; the narrow check gives its three inputs (`NarrowFacts`). -/
+and lift, never the linkage; the narrow check gives its three inputs (`NarrowFacts`,
+`directTailsLinked_of_lift`). -/
 theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
     (run : CertifiedRun prod raw target witness st img) (external : Exports) :
@@ -617,7 +607,8 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
     exact LiftFuncRows.f0Function_of_ranges prepared
       (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem))
       (fun m mem => (ranges m mem).1) few
-  have noDirect := fun f fMem b bMem => (NarrowFacts.tailBif_of_narrow narrow f fMem b bMem).1
+  have directTails := LiftHopGeneric.directTailsLinked_of_lift spec.lifted prepared
+    (fun m mem => decoded_member spec.decoded m (by rw [← spec.program]; exact mem)) narrow
   have typed := NarrowFacts.constTyped_of_narrow narrow
   apply CoreToFullSsa.program_some
   intro f member
@@ -637,9 +628,9 @@ theorem reference_of_run {prod : Production} {raw : List (Slice Std.U8)} {target
       st.beam.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
     intro info m atInfo atModule
     exact shapes _ info m atInfo atModule
-  have rows := LiftF0Rows.lift_function_f0 shape run'
+  have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run'
   exact LiftHopGeneric.refFunction_of_rows (LiftHopGeneric.verify_code_of_function verified) rows
-    (noDirect f member) (typed f member)
+    (directTails f member) (typed f member)
 
 /-- **`LIFT-LINK` for every certified run** (narrow build): the lifter takes its reference rows
 (`reference_of_run`, `LiftSsaExt.program_reference`), under any linkage. -/
@@ -704,10 +695,10 @@ theorem liftProject_general (G : GeneralObligations) (run : CertifiedRun prod ra
 
 /-- The obligation field `liftHop` from `liftHop_all`: `entries` fixes `linkedStart` at the
 lifter's initial state, and `liftProject` identifies the lifted program with `input`. The runtime's
-BIF table (`bifTable`) is the headline's `LoadsImage.bifTable` (`bifTable_of_loads`). -/
+BIF table (`bifTable`) is the headline's `LoadsImage.bifTable`. -/
 theorem liftHop_general (G : GeneralObligations) (run : CertifiedRun prod raw target witness st img)
     (names : model.link.names = st.core.atom_table.val) (interned : model.InternedAtomsAgree)
-    (bifTable : LiftVisibleExports.OtpBifTable model.link (alloc.vec.Vec.deref st.core.atom_table))
+    (bifTable : LiftVisibleExports.BifFirstExactN model.link model.link.names)
     {lifted : LiftSsaExt.Program} {input : FullSsa.Program}
     (linked : LiftSsaExt.program st.core (linkExternal model.link) = some lifted)
     (proj : LiftVertical.project lifted = input)
@@ -869,24 +860,6 @@ theorem imageAtoms_all : Stmt.imageAtoms := by
   obtain ⟨eR, extra, e1, hs, -, out, hfin, rfl⟩ := run
   exact Orch.compiled_atoms prod.ends eR e1 hs out hfin
 
-/-- **`R-RT-BIFTABLE` on a certified run, from the headline's loader clause**: the one-way BIF
-table (`OtpBifTableN`) over the run's atom table, read off `LoadsImage.bifTable` through the loader
-clause (`loads`), `DriverAgrees` and `IMAGE-ATOMS`. Every proof that needs the runtime's BIF table
-takes it from here instead of as a premise of its own. -/
-theorem bifTable_of_loads {St World : Type} {model : NativeModel St World} {obj : Image}
-    {pc : St → Nat} {ret : St → BitVec 64} {funs : FunSignatures} {bootRet : BitVec 64}
-    {entered : Nat → List FullVal → Process World → St → Prop} {V : IsaView St}
-    {reloc : Nat → String → Prop} {arch : BeamcProofs.Sim.MachEv.Arch} {literals : Mem}
-    (env : model.LoadsImage obj pc ret funs bootRet entered V reloc arch literals)
-    {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
-    (run : CertifiedRun prod raw target witness st img) (agrees : DriverAgrees obj img) :
-    Sim.BeamToSsa.LiftVisibleExports.OtpBifTableN model.link st.core.atom_table.val := by
-  have names : model.link.names = st.core.atom_table.val :=
-    env.loads.trans (agrees.2.2.2.1.trans (imageAtoms_all prod raw target witness st img run))
-  rw [← names]
-  exact env.otpBifTableN
-
 /-! ## The master theorems, from `GeneralObligations` -/
 
 section Master
@@ -917,9 +890,7 @@ theorem openObligations_general (G : GeneralObligations) {st : Stages} {img obj 
     lifted := lifted
     liftLinks := liftLinks
     linkedStart := linkedStart
-    liftHop := liftHop_general G run names interned
-      (LiftVisibleExports.otpBifTable_of_n (by
-        simpa [alloc.vec.Vec.deref] using bifTable_of_loads env run agrees)) liftLinks
+    liftHop := liftHop_general G run names interned env.bifTable liftLinks
       (liftProject_general G run liftLinks inputLinks) entries
     input := input
     inputLinks := inputLinks
@@ -974,7 +945,7 @@ AArch64. Its premises are program-independent only:
   `model.link.names = obj.atoms` (the runtime registers the object's own atom table,
   `beamc_atom_table`; a runtime-loader convention for every program alike, trusted in `META-LOAD`), and
   the BIF table `model.link.builtin` is exactly the BIF-first names other than `erlang:apply/2,3`
-  (`bifTable`, `R-RT-BIFTABLE`; `bifTable_of_loads` reads it on a certified run).
+  (`bifTable`, `R-RT-BIFTABLE`).
 
 `funs`, the signature table `BootsAtExports` checks a booted process's arguments against, is the
 object's own (`obj.funs`, the local fun rows the loader reads, `IMAGE-DATA`): `DriverAgrees` ties it
