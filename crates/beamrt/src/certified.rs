@@ -19,7 +19,9 @@
 //! - NIFs: only the libraries beamrt carries load, others (`dlopen`, static NIF bundles) end
 //!   the instance, and each function of a loaded library outside the list is gated
 //!   (`nif::install`);
-//! - the on-load control calls `resolve_call` answers without the index.
+//! - the on-load control calls `resolve_call` answers without the index;
+//! - a program with an `on_load` hook ends at startup ([`gate_on_load_hooks`]), so every module
+//!   is available and no call resolves by which hooks have run.
 //!
 //! An image without the flag is unaffected: nothing here runs.
 
@@ -63,6 +65,20 @@ pub(crate) fn gate_on_load_control(m: Eterm, f: Eterm, arity: u64) {
         let name = crate::atom::name(f.atom_id()).unwrap_or("");
         crate::fatal::gated("on_load control", "erlang", name, Some(arity as u32));
     }
+}
+
+/// A certified image has no `on_load` hook: the instance ends at startup, before any compiled
+/// code runs, if the program carries one. The compiler already refuses such a module
+/// (`CERTIFIED-NO-ON-LOAD`); this makes "every module is available" a fact the runtime keeps
+/// itself in a certified image, so the calls `resolve_call` resolves by that state (an
+/// export of a module behind its hook goes to `error_handler`, `code:ensure_loaded/1` of one to
+/// the Erlang `code` export) are never taken there, and the proofs need not model it.
+pub(crate) fn gate_on_load_hooks(hooks: &[crate::program::OnLoad]) {
+    let Some(hook) = hooks.first().filter(|_| enabled()) else {
+        return;
+    };
+    let module = hook.module.and_then(crate::atom::name).unwrap_or("?");
+    crate::fatal::gated("on_load hook of", module, "", None);
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -183,6 +199,22 @@ mod tests {
             panic!("returned")
         });
         assert_gated(&out, "on_load control erlang:finish_after_on_load/2");
+    }
+
+    #[test]
+    fn a_certified_image_with_an_on_load_hook_ends_at_startup() {
+        let out = in_child("certified::tests::a_certified_image_with_an_on_load_hook_ends_at_startup", || {
+            // No hook: no effect.
+            super::gate_on_load_hooks(&[]);
+            let hook = crate::program::OnLoad {
+                module: Some(atom::atom("zlib").atom_id()),
+                entry: 0,
+                digest: None,
+            };
+            super::gate_on_load_hooks(&[hook]);
+            panic!("returned")
+        });
+        assert_gated(&out, "on_load hook of zlib");
     }
 
     #[test]

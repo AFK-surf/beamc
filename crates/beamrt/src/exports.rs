@@ -1683,17 +1683,15 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
                     }
                 };
             }
-            let init_call = m == crate::atom!("init")
-                && ((f == crate::atom!("get_argument") && arity == 1)
-                    || ((f == crate::atom!("get_arguments")
-                        || f == crate::atom!("get_plain_arguments"))
-                        && arity == 0));
-            let code_call = m == crate::atom!("code")
-                && ((f == crate::atom!("get_mode") && arity == 0)
-                    || (f == crate::atom!("ensure_loaded")
-                        && arity == 1
-                        && !crate::on_load::is_available(p.x(0))));
-            if init_call || code_call {
+            // `code:ensure_loaded/1` of a module still behind its `on_load` hook also goes to
+            // the Erlang definition. A certified image has no `on_load` hook
+            // (`certified::gate_on_load_hooks`), so there every module is available and this
+            // branch, like `resolve_unloaded_export` below, is never taken.
+            let ensure_loaded = m == crate::atom!("code")
+                && f == crate::atom!("ensure_loaded")
+                && arity == 1
+                && !crate::on_load::is_available(p.x(0));
+            if ensure_loaded || boot_export_first(m, f, arity) {
                 if let Some(code) = lookup_export_key(key) {
                     return code as u64;
                 }
@@ -1726,6 +1724,22 @@ fn resolve_call(p: &mut Process, mut target: CallTarget, mut arity: u64) -> u64 
             CallResolution::Missing => undef(p, m, f, arity),
         };
     }
+}
+
+/// `m:f/arity` is in [`BOOT_EXPORT_FIRST`](beamc_core::abi_names::BOOT_EXPORT_FIRST): during the
+/// OTP boot `resolve_call` runs the program's export of it before the BIF index.
+fn boot_export_first(m: Eterm, f: Eterm, arity: u64) -> bool {
+    if m != crate::atom!("init") && m != crate::atom!("code") {
+        return false;
+    }
+    let (Some(module), Some(function)) =
+        (crate::atom::name(m.atom_id()), crate::atom::name(f.atom_id()))
+    else {
+        return false;
+    };
+    beamc_core::abi_names::BOOT_EXPORT_FIRST
+        .iter()
+        .any(|&(bm, bf, ba)| bm == module && bf == function && u64::from(ba) == arity)
 }
 
 /// A call to an export whose module is not available yet (`on_load` pending): it goes to the
@@ -2885,6 +2899,7 @@ pub(crate) unsafe fn initialize_program(
         let _ = crate::sys::fd::write_fd_all(2, b"beamrt: missing Wasm entry or xret\n");
         return Err(2);
     }
+    crate::certified::gate_on_load_hooks(&prog.on_load);
     if prog.otp_boot {
         if let Err(error) = crate::on_load::initialize(&prog.on_load) {
             eprintln!("beamrt: cannot initialize the OTP boot lifecycle: {error}");
@@ -3313,6 +3328,18 @@ mod resolve_call_tests {
             Eterm(p.ctx.exc_reason),
             Eterm::from_atom(abi::ATOM_SYSTEM_LIMIT)
         );
+    }
+
+    #[test]
+    fn boot_export_first_is_exactly_the_shared_list() {
+        let a = crate::atom::atom;
+        for &(m, f, arity) in beamc_core::abi_names::BOOT_EXPORT_FIRST {
+            assert!(boot_export_first(a(m), a(f), u64::from(arity)), "{m}:{f}/{arity}");
+        }
+        assert!(!boot_export_first(a("init"), a("get_argument"), 0));
+        assert!(!boot_export_first(a("code"), a("ensure_loaded"), 1));
+        assert!(!boot_export_first(a("erlang"), a("get_mode"), 0));
+        assert!(!boot_export_first(a("init"), a("stop"), 0));
     }
 
     #[test]
