@@ -33,13 +33,57 @@ row: entries are added in audited batches, each with its runtime row checked aga
   halt are a prefix of the source's: it does not tell `halt(0)` from a crash and says nothing of
   the exit status (OPEN `HALT-EXIT-STATUS`). It sends no signal, links, monitors, spawns,
   registers or hibernates.
+
+Closed-world loading (N-CLOSED batch; the three runtime-reconfiguring BIFs `hello`'s OTP boot calls,
+measured runs: `load_nif` ×8 (`prim_tty:load/0` ×2, `zlib:on_load/0`, `erl_tracer:on_load/0`, …,
+P1 / RC rt-rows), `finish_loading([])` ×1, `system_flag(system_logger, Pid)` ×1). Each is a world effect the oracle answers (an `evBif`);
+argument-level admission is a runtime gate (RC, after #1594, V5 ruling), an argument outside it fail-stops
+(`fatal::gated`), not a modelled exception. The native code they can reach is N-CLOSED's (TCB).
+Admitted now: `load_nif/2` only (its probe clauses below). `finish_loading/1` and `system_flag/2` are audited
+here but **not admitted**: they are admitted only for constant arguments, which needs RC's per-argument gate
+first (row family §4/§6, no name-only admission), and they then enter as `RT_ENTRIES` rows (K2's R2b), not as
+per-name files.
+* `load_nif/2` probe clauses (evidence: SF): (1) the binding depends only on the calling module, a
+  compile-time constant (`module_at(saved_pc)`, `bif.rs:2968`; the library is a compile-time `match`,
+  `nif.rs:599-610`, `net/mod.rs:1028-1034`), never on `Path`, and no `dlopen` runs; (2) for a `Path` that is a
+  proper character list (otherwise `badarg`, `bif.rs:2963-2965`) the result is a function of the calling
+  module and of whether `Runtime.nifLoaded` already has that module's library (`ok` on the first load,
+  `{error, {reload, _}}` after it, `{error, {load, _}}` if the built-in library's `load` callback fails,
+  `nif.rs` `install`), never of the path's contents; the NIF table changes only
+  through a successful `load_nif/2`, itself an `invokeBif` request (TCB-ORACLE); (3) a library outside the built-in list ends the instance (`nif.rs:539-548`) and an
+  unadmitted NIF function is installed as the `gated_nif` stub (`nif.rs:806-812`), fail-stopping when called.
+  The admitted NIF functions are none yet (the NIF-replaced function package is V5's, not landed): every
+  function `load_nif/2` installs in a certified image is a `gated_nif` stub, so this batch opens `load_nif`
+  and no NIF behaviour.
+* `erlang:load_nif/2` (`b_load_nif`, `bif.rs:2951`; certified path `nif::load_certified`, #1594):
+  binds the calling module (`program::module_at` of the saved PC, the request's caller module) to a
+  beamrt built-in library (`nif::builtin_library`, `net::builtin`) and installs **every** function of
+  the library in the NIF table, the unadmitted ones as `gated_nif` stubs (`certified::admitted`, the same
+  `ADMITTED` table as the builtins): the world component `Runtime.nifLoaded` reads (the NIF-first branch of
+  the apply row) then holds for the stubbed functions too, where the source asks the oracle and the native
+  side fail-stops (sound). Since one table admits both, a row `M:F/A` ungates a builtin of that name and a
+  NIF function of a carried library of that name: the audit of a row covers every implementation it
+  ungates. A library outside the built-in list fail-stops (E3). A second load of the same
+  module returns `{error, {reload, _}}` (`nif.rs:735` / `:753` `NifLoadError::Reload`, the `Err` arm
+  of `b_load_nif` builds the tuple: an ordinary return, which `prim_tty:load/0` treats as `ok`).
+  E4's three on-load control names stay gated: a certified image has no `on_load` hook (exit 78 at startup).
+* `erlang:finish_loading/1` (`closed_world_bifs.rs:50`, not yet admitted): to be admitted for `[]` only, which returns
+  `ok` and leaves the world unchanged (`init:do_load_modules/3` after filtering the image's loaded
+  modules). A prepared-code list or any other argument fail-stops at the gate.
+* `erlang:system_flag/2` (`b_system_flag`, `bif.rs:3873`, not yet admitted): to be admitted for `system_logger` only.
+  `system_logger::set` (`system_logger.rs:23-31`) swaps the runtime's log target and returns the
+  old one (`logger` initially); a receiver that is not `logger`, `undefined` or a local pid raises
+  `badarg` (`:28`). The target receives the runtime's own error reports of **other** processes:
+  `report_error` skips a report about the receiver itself (`system_logger.rs:76`), so the call
+  causes no signal to the calling process; reports from other processes are arrivals (S1 / F2).
+  Other flags fail-stop at the gate.
 -/
 namespace BeamcProofs.Spec
 
 /-- `(module, function, arity)` of every builtin F0 may call. -/
 def f0Builtins : List (String × String × Nat) :=
   [("erlang", "get_module_info", 1), ("erlang", "get_module_info", 2), ("erlang", "display", 1),
-    ("erlang", "halt", 2)]
+    ("erlang", "halt", 2), ("erlang", "load_nif", 2)]
 
 /-- The builtin `m:f/n` is in the F0 fragment. -/
 def F0Builtin (m f : String) (n : Nat) : Prop := (m, f, n) ∈ f0Builtins
