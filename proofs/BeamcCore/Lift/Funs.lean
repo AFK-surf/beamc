@@ -31430,7 +31430,7 @@ def ssa.program.refused_block
     | ssa.SsaTerm.Return _ => ok false
     | ssa.SsaTerm.Jump _ _ => ok false
     | ssa.SsaTerm.Branch _ _ _ _ _ => ok false
-    | ssa.SsaTerm.TailCallDirect _ _ => ok true
+    | ssa.SsaTerm.TailCallDirect _ _ => ok false
     | ssa.SsaTerm.Raise _ _ => ok false
     | ssa.SsaTerm.Unreachable => ok false
     | ssa.SsaTerm.Switch _ _ _ _ _ => ok false
