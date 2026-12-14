@@ -589,18 +589,40 @@ y(i) becoming the old y(i + N), and the frame holds `Remaining` slots
 The validator renumbers uninitialized slots as well (`trim_stack`,
 `beam_validator.erl:2046-2060`), so a slot is copied with its absence. Y slots
 occupy `[1024, 2048)` of the register file (`Frontend.register`); X registers
-and the scratch slots above are untouched. -/
+and the scratch slots above are untouched. The whole Y window shifts down by N
+(`E += N` moves every slot, not only the `Remaining` ones): slots at or above
+`Remaining` are outside the frame, the validator never lets them be read, and
+a slot whose old slot `i + N` lies past the window becomes absent. -/
 structure SourceTrim where
   count : Nat
   remaining : Nat
 
 def SourceTrim.regs (instruction : SourceTrim) (regs : RegFile) : RegFile := fun slot =>
   if 1024 ≤ slot ∧ slot < 2048 then
-    if slot - 1024 < instruction.remaining then regs (slot + instruction.count) else none
+    if slot + instruction.count < 2048 then regs (slot + instruction.count) else none
   else regs slot
 
+/-- A handler's catch tag lives in its Y slot, so the window shift renumbers it too: a tag in
+y(j) with `j ≥ N` is in y(j - N) after `trim N` (`E += N`), which is the slot the later `try_end`,
+`try_case` and `catch_end` name (`beam_validator` checks them against the trimmed frame). A tag in
+y(j) with `j < N` would be trimmed away: OTP's validator rejects that, and so does the lifter
+(`apply_stack` fails when a row's slot is below N, `ssa/lift.rs:1660`), so this branch is
+unreachable in the reference machine and the handler is left unchanged. -/
+def SourceTrim.handler (instruction : SourceTrim) (handler : Handler) : Handler :=
+  if 1024 + instruction.count ≤ handler.slot then { handler with slot := handler.slot - instruction.count }
+  else handler
+
+/-- The frame after `trim N`: the Y window shifts down by N (`SourceTrim.regs`), and so do the
+catch tags of the active handlers and of a caught exception's handler (between landing and
+`catch_end` the tag is still in its Y slot). -/
+def SourceTrim.shift (instruction : SourceTrim) (frame : Frame) : Frame :=
+  { frame with
+    regs := instruction.regs frame.regs
+    handlers := frame.handlers.map instruction.handler
+    caught := frame.caught.map fun caught => (instruction.handler caught.1, caught.2) }
+
 def SourceTrim.step (instruction : SourceTrim) (state : State World) : TracedStep (State World) :=
-  .next [] (state.advance.withRegs (instruction.regs state.frame.regs))
+  .next [] { state.advance with frame := instruction.shift state.advance.frame }
 
 /-- The frame has at most 1024 Y slots (`Frontend.register`). -/
 def decodeTrim (ins : beam.BeamInstr) : Option SourceTrim :=
@@ -611,16 +633,16 @@ def decodeTrim (ins : beam.BeamInstr) : Option SourceTrim :=
 
 /-- Example of the renumbering: after `trim N Remaining`, Y register i
 (slot `1024 + i`, see `Frontend.register`) holds what Y register `i + N` held,
-for every `i < Remaining`. -/
+for every `i` with `i + N` inside the window (in particular every `i < Remaining`). -/
 theorem SourceTrim.regs_kept (instruction : SourceTrim) (regs : RegFile) {i : Nat}
-    (inside : i < instruction.remaining) (bounded : i < 1024) :
+    (inside : i + instruction.count < 1024) :
     instruction.regs regs (1024 + i) = regs (1024 + (i + instruction.count)) := by
   simp only [SourceTrim.regs]
   rw [if_pos ⟨by omega, by omega⟩, if_pos (by omega), Nat.add_assoc]
 
-/-- Y registers at or above `Remaining` leave the frame. -/
+/-- A Y register whose old slot `i + N` lies past the window is absent. -/
 theorem SourceTrim.regs_dropped (instruction : SourceTrim) (regs : RegFile) {i : Nat}
-    (outside : instruction.remaining ≤ i) (bounded : i < 1024) :
+    (outside : 1024 ≤ i + instruction.count) (bounded : i < 1024) :
     instruction.regs regs (1024 + i) = none := by
   simp only [SourceTrim.regs]
   rw [if_pos ⟨by omega, by omega⟩, if_neg (by omega)]

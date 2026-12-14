@@ -6,8 +6,9 @@ row `i` is lifted as `FuncId(i as u32)` (`LiftFunctionCount.lift_program_ids_nod
 through the analysis passes, the `lift_all` entry setup and the emission schedule. Every
 instruction strictly inside a block lies in that range (`split_blocks` records block bounds inside
 `[fi.start, fi.end]`), and the decoder bounds its register operands below `MAX_REG = 1024`, under
-the layout cap `MAX_REG + 2`. So every top-level register operand of an in-block instruction is
-inside the layout, and the X area has at least the three registers `compute_layout` starts with.
+the layout cap `MAX_REG + 2`. So every register operand of an in-block instruction, and every
+item of an operand list (`max_reg_in` scans them too), is inside the layout, and the X area has
+at least the three registers `compute_layout` starts with.
 -/
 import BeamcProofs.Top.LiftHopShared
 import BeamcProofs.Sim.BeamToSsa.LiftAnalysisGrowth
@@ -36,13 +37,36 @@ namespace SharedRegisters
 
 /-! ### The running maxima of `compute_layout` -/
 
-/-- A top-level operand's register is below the running maxima `(mx, my, mf)`. -/
-def Bounded (mx my mf : U32) : beamc_core.beam.BeamArg → Prop
+/-- A register operand's register is below the running maxima `(mx, my, mf)`. -/
+def ItemBounded (mx my mf : U32) : beamc_core.beam.BeamArg → Prop
   | .XReg r => r.val < mx.val
   | .YReg r => r.val < my.val
   | .FReg r => r.val < mf.val
   | .TypedReg r isY _ => if isY then r.val < my.val else r.val < mx.val
   | _ => True
+
+/-- An operand's registers are below the running maxima: a register operand as `ItemBounded`, and
+every item of an operand list. -/
+def Bounded (mx my mf : U32) : beamc_core.beam.BeamArg → Prop
+  | .XReg r => r.val < mx.val
+  | .YReg r => r.val < my.val
+  | .FReg r => r.val < mf.val
+  | .TypedReg r isY _ => if isY then r.val < my.val else r.val < mx.val
+  | .List items => ∀ b ∈ items.val, ItemBounded mx my mf b
+  | _ => True
+
+theorem ItemBounded.mono {mx my mf mx' my' mf' : U32} (hx : mx.val ≤ mx'.val) (hy : my.val ≤ my'.val)
+    (hf : mf.val ≤ mf'.val) {a : beamc_core.beam.BeamArg} (held : ItemBounded mx my mf a) :
+    ItemBounded mx' my' mf' a := by
+  cases a with
+  | XReg r => exact Nat.lt_of_lt_of_le held hx
+  | YReg r => exact Nat.lt_of_lt_of_le held hy
+  | FReg r => exact Nat.lt_of_lt_of_le held hf
+  | TypedReg r isY t =>
+    cases isY
+    · exact Nat.lt_of_lt_of_le held hx
+    · exact Nat.lt_of_lt_of_le held hy
+  | _ => trivial
 
 theorem Bounded.mono {mx my mf mx' my' mf' : U32} (hx : mx.val ≤ mx'.val) (hy : my.val ≤ my'.val)
     (hf : mf.val ≤ mf'.val) {a : beamc_core.beam.BeamArg} (held : Bounded mx my mf a) :
@@ -55,7 +79,13 @@ theorem Bounded.mono {mx my mf mx' my' mf' : U32} (hx : mx.val ≤ mx'.val) (hy 
     cases isY
     · exact Nat.lt_of_lt_of_le held hx
     · exact Nat.lt_of_lt_of_le held hy
+  | List items => exact fun b member => (held b member).mono hx hy hf
   | _ => trivial
+
+/-- A bounded operand is bounded as an item (a list is no register). -/
+theorem Bounded.item {mx my mf : U32} {a : beamc_core.beam.BeamArg} (held : Bounded mx my mf a) :
+    ItemBounded mx my mf a := by
+  cases a <;> first | exact held | trivial
 
 /-- The maxima only grow. -/
 def Grows (mx my mf : U32) (out : U32 × U32 × U32) : Prop :=
@@ -79,7 +109,8 @@ theorem max_reg_in_spec : ∀ (a : beamc_core.beam.BeamArg) (mx my mf : U32) (ou
     BeamcCore.Lift.ssa.lift.max_reg_in a mx my mf = ok out →
       Grows mx my mf out ∧ Bounded out.1 out.2.1 out.2.2 a := by
   refine BeamcCore.Lift.ssa.lift.max_reg_in.fixpoint_induct
-    (fun loop => ∀ items mx my mf i out, loop items mx my mf i = ok out → Grows mx my mf out)
+    (fun loop => ∀ items mx my mf i out, loop items mx my mf i = ok out → Grows mx my mf out ∧
+      ∀ j, i.val ≤ j → ∀ b, items.val[j]? = some b → ItemBounded out.1 out.2.1 out.2.2 b)
     (fun f => ∀ a mx my mf out, f a mx my mf = ok out → Grows mx my mf out ∧ Bounded out.1 out.2.1 out.2.2 a)
     ?_ ?_ ?_ ?_
   · apply Lean.Order.admissible_pi; intro items
@@ -89,15 +120,20 @@ theorem max_reg_in_spec : ∀ (a : beamc_core.beam.BeamArg) (mx my mf : U32) (ou
     apply Lean.Order.admissible_pi; intro i
     apply Lean.Order.admissible_pi; intro out
     apply Lean.Order.admissible_apply (fun _ (g : U32 → U32 → U32 → Usize → Result (U32 × U32 × U32)) =>
-      g mx my mf i = ok out → Grows mx my mf out) items
+      g mx my mf i = ok out → Grows mx my mf out ∧
+        ∀ j, i.val ≤ j → ∀ b, items.val[j]? = some b → ItemBounded out.1 out.2.1 out.2.2 b) items
     apply Lean.Order.admissible_apply (fun _ (g : U32 → U32 → Usize → Result (U32 × U32 × U32)) =>
-      g my mf i = ok out → Grows mx my mf out) mx
+      g my mf i = ok out → Grows mx my mf out ∧
+        ∀ j, i.val ≤ j → ∀ b, items.val[j]? = some b → ItemBounded out.1 out.2.1 out.2.2 b) mx
     apply Lean.Order.admissible_apply (fun _ (g : U32 → Usize → Result (U32 × U32 × U32)) =>
-      g mf i = ok out → Grows mx my mf out) my
+      g mf i = ok out → Grows mx my mf out ∧
+        ∀ j, i.val ≤ j → ∀ b, items.val[j]? = some b → ItemBounded out.1 out.2.1 out.2.2 b) my
     apply Lean.Order.admissible_apply (fun _ (g : Usize → Result (U32 × U32 × U32)) =>
-      g i = ok out → Grows mx my mf out) mf
+      g i = ok out → Grows mx my mf out ∧
+        ∀ j, i.val ≤ j → ∀ b, items.val[j]? = some b → ItemBounded out.1 out.2.1 out.2.2 b) mf
     apply Lean.Order.admissible_apply
-      (fun _ (r : Result (U32 × U32 × U32)) => r = ok out → Grows mx my mf out) i
+      (fun _ (r : Result (U32 × U32 × U32)) => r = ok out → Grows mx my mf out ∧
+        ∀ j, i.val ≤ j → ∀ b, items.val[j]? = some b → ItemBounded out.1 out.2.1 out.2.2 b) i
     intro chain hchain hyp run
     exact hyp _ (Aeneas.Data.Coinductive.ITree.csup_ret_mem hchain run) rfl
   · apply Lean.Order.admissible_pi; intro a
@@ -119,12 +155,26 @@ theorem max_reg_in_spec : ∀ (a : beamc_core.beam.BeamArg) (mx my mf : U32) (ou
   · intro loop f loopHeld fHeld items mx my mf i out run
     dsimp only at run
     split at run
-    · obtain ⟨ba, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    · obtain ⟨ba, baAt, run⟩ := (bind_eq_ok _ _ _).mp run
       obtain ⟨⟨mx1, my1, mf1⟩, inner, run⟩ := (bind_eq_ok _ _ _).mp run
-      obtain ⟨i2, _, run⟩ := (bind_eq_ok _ _ _).mp run
-      exact (fHeld ba mx my mf _ inner).1.trans (loopHeld items mx1 my1 mf1 i2 out run)
-    · obtain rfl := (Result.ok_injective run).symm
-      exact Grows.refl mx my mf
+      obtain ⟨i2, advanced, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨grown, here⟩ := fHeld ba mx my mf _ inner
+      obtain ⟨later, rest⟩ := loopHeld items mx1 my1 mf1 i2 out run
+      obtain ⟨inside, baEq⟩ := vidx_ok _ _ _ baAt
+      have nextIndex := add1_ok _ _ advanced
+      refine ⟨grown.trans later, fun j low b found => ?_⟩
+      by_cases same : j = i.val
+      · subst same
+        rw [List.getElem?_eq_getElem inside, ← baEq] at found
+        obtain rfl := Option.some.inj found
+        exact here.item.mono later.1 later.2.1 later.2.2
+      · exact rest j (by omega) b found
+    · rename_i past
+      obtain rfl := (Result.ok_injective run).symm
+      refine ⟨Grows.refl mx my mf, fun j low b found => ?_⟩
+      have short := (List.getElem?_eq_some_iff.mp found).1
+      have pastLen : items.val.length ≤ i.val := by scalar_tac
+      omega
   · intro loop loopHeld a mx my mf out run
     dsimp only at run
     cases a with
@@ -165,7 +215,11 @@ theorem max_reg_in_spec : ∀ (a : beamc_core.beam.BeamArg) (mx my mf : U32) (ou
         all_goals
           obtain rfl := (Result.ok_injective run).symm
           refine ⟨⟨?_, ?_, ?_⟩, ?_⟩ <;> simp only [Bounded, ite_true] <;> scalar_tac
-    | List items => exact ⟨loopHeld items mx my mf 0#usize out run, trivial⟩
+    | List items =>
+      obtain ⟨grown, items⟩ := loopHeld items mx my mf 0#usize out run
+      refine ⟨grown, fun b member => ?_⟩
+      obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem member
+      exact items j (Nat.zero_le _) _ (List.getElem?_eq_getElem hj)
     | _ => obtain rfl := (Result.ok_injective run).symm; exact ⟨Grows.refl mx my mf, trivial⟩
 
 /-- `instruction_layout`'s operand loop bounds every operand. -/
@@ -297,6 +351,18 @@ private theorem register_below_capped {m1 m2 m3 cap nx ny nf : U32} {a : beamc_c
     intro r small below; subst hy; split <;> scalar_tac
   have lf : ∀ r : U32, r.val < 1024 → r.val < m3.val → r.val < nf.val := by
     intro r small below; subst hf; split <;> scalar_tac
+  have item : ∀ b, ItemBounded m1 m2 m3 b → ItemBounded 1024#u32 1024#u32 1024#u32 b →
+      RegisterItemBelow ⟨nx, ny, nf⟩ b := by
+    intro b bounded valid
+    cases b with
+    | XReg r => exact lx r valid bounded
+    | YReg r => exact ly r valid bounded
+    | FReg r => exact lf r valid bounded
+    | TypedReg r isY t =>
+      cases isY
+      · exact lx r valid bounded
+      · exact ly r valid bounded
+    | _ => trivial
   cases a with
   | XReg r => exact lx r valid bounded
   | YReg r => exact ly r valid bounded
@@ -305,6 +371,7 @@ private theorem register_below_capped {m1 m2 m3 cap nx ny nf : U32} {a : beamc_c
     cases isY
     · exact lx r valid bounded
     · exact ly r valid bounded
+  | List items => exact fun b member => item b (bounded b member) (valid b member)
   | _ => trivial
 
 /-- **`compute_layout`.** The layout has at least three X registers, and every validated register
@@ -699,6 +766,23 @@ theorem placement_layout {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s t : 
 
 /-! ### Decoded operands -/
 
+/-- The items of every operand list that `check_args_ranges` accepted are in range. -/
+theorem check_args_ranges_list_items {m : beamc_core.beam.BeamModule} {defined : Slice Bool}
+    {args : Slice beamc_core.beam.BeamArg} {depth : U32} {r : Unit}
+    (h : beamc_core.beam.validate.check_args_ranges m defined args depth = ok (.Ok r)) :
+    ∀ items, beamc_core.beam.BeamArg.List items ∈ args.val → ∀ a ∈ items.val,
+      BeamcProofs.Frontend.ArgInRange m defined a := by
+  unfold beamc_core.beam.validate.check_args_ranges at h
+  obtain ⟨err, run, h⟩ := (BeamcProofs.Frontend.bind_tc_ok_iff _ _ _).mp h
+  cases err with
+  | some ce => simp at h
+  | none =>
+    intro items member
+    obtain ⟨j, hj, found⟩ := List.getElem_of_mem member
+    have accepted := BeamcProofs.Frontend.check_args_ranges_loop_none _ none 0#usize rfl run j hj (by simp)
+    rw [found] at accepted
+    exact BeamcProofs.Frontend.check_arg_ranges_list_items accepted
+
 /-- Every register operand of a module of a real lifter output is below `MAX_REG = 1024`. -/
 theorem real_module_registers {core : ssa.SsaProgram} (real : RealLift core)
     {m : beamc_core.beam.BeamModule} (member : m ∈ real.beam.modules.val) :
@@ -714,6 +798,17 @@ theorem real_module_registers {core : ssa.SsaProgram} (real : RealLift core)
   | FReg r => simpa [Bounded, BeamcProofs.Frontend.ArgInRange] using inRange
   | TypedReg r isY t =>
     cases isY <;> simpa [Bounded, BeamcProofs.Frontend.ArgInRange] using inRange
+  | List items =>
+    intro b itemMember
+    have itemRange := check_args_ranges_list_items ranges items
+      (by simpa using argMember) b itemMember
+    cases b with
+    | XReg r => simpa [ItemBounded, BeamcProofs.Frontend.ArgInRange] using itemRange
+    | YReg r => simpa [ItemBounded, BeamcProofs.Frontend.ArgInRange] using itemRange
+    | FReg r => simpa [ItemBounded, BeamcProofs.Frontend.ArgInRange] using itemRange
+    | TypedReg r isY t =>
+      cases isY <;> simpa [ItemBounded, BeamcProofs.Frontend.ArgInRange] using itemRange
+    | _ => trivial
   | _ => trivial
 
 /-- The lifted module of a placement in the `Setting` of a real lifter output is one of its
