@@ -20,14 +20,20 @@ Scope clauses used below (not gaps of a row, recorded once):
   (`abiTable`): no message, no exit signal arrives during a row. F2 (`Runtime.fetch`,
   SIGNAL-FETCH-COMMUTE) replaces it; until then every `mayExhaust` row is modelled only for runs
   where no other process signals this one.
-* **S2 halting paths** — a path that ends the process (pending exit acted on, `system_limit`) is
-  not a `RowSat` successor by design: it is a `Halts` edge (`mayExit`), checked in the ends.
+* **S2 ending paths** — a path that ends the process or the instance is not a `RowSat` successor;
+  which end it is depends on the path (checked per cell, 12-14 00:40 correction):
+  * a pending exit already set at the call acted on: `MachEv.Ends.exited` (`mayExit`, needs
+    `pendingExit = some r` *at the call site*);
+  * the instance ends (`halt`, OOM, panic): `MachEv.Halts` (`mayExhaust`), `failStopAt` on the target;
+  * an exit the runtime decides *during* the call is neither: the only one on a modelled row is
+    `grow`'s `system_limit`, which is `MachEv.StackExit` ("Not an `Ends`, not a `Halts`",
+    `Sim/MachEv.lean:1155-1168`); see the `grow` row.
 
 | row | outcome / beamrt path | before | after | basis (file:line) | if no: fix |
 |---|---|---|---|---|---|
 | `rt Yield` — osBody(collects, mayExit, writes `[]`, liveX 0), `.yield` | resumed after a reduction yield (`beamrt_yield` → BLOCK → scheduler → resume at pc+1) | yes (S1) | yes (S1) | `exports.rs:881-893`; GC at suspend `gc.rs:1398` (`collect_at_suspend`, stack maps + `exc_reason`/`exc_trace` `gc.rs:1917`); `RowSem.yield` | — |
 | | GC during the suspend | yes | yes | roots = stack map + exc (Yield does not write exc, so they stay roots and the collector moves them: `Relocated` holds); x regs are not roots (liveX 0; x0..: written) | — |
-| | killed / exit signal while suspended | S1 / S2 | S1 / S2 | `beamrt_yield` checks `pending_exit` → `exit_helper` (`exports.rs:884`): Halts | F2 for arrival |
+| | killed / exit signal while suspended | S1 / S2 | S1 / S2 | `beamrt_yield` checks `pending_exit` → `exit_helper` (`exports.rs:884`): `Ends.exited` when the exit was pending at the call; one arriving during the call is excluded by S1 and needs an exit-by-signal end with F2 (not `Halts`) | F2 for arrival |
 | `rt Raise` — osBody(no collect, writes exc*), `.raise` | records `(class, reason)`, trace NIL, returns NON_VALUE | yes | yes | `exports.rs:1049-1057` (`raise_impl`, `record_exception` `:58-76`); no allocation (`raw_trace` is a Rust `Vec`) → `ReprKept`, `youngLo` kept | — |
 | | class 0 (keep pending) | yes | yes | `exports.rs:1051-1054`; `RowSem.raise` class-0 branch | — |
 | `thunk bifDirect` — osBody(collects, mayExit, writes exc*, liveX 0), `.bifDirect` | returned `v` | yes | yes | result in `retReg`; GC `collect_at_call` relocates stack roots and exc (`gc.rs:1352`); exc not written on success | — |
@@ -44,7 +50,7 @@ Scope clauses used below (not gaps of a row, recorded once):
 | | `arity > xRegs` (args in `x_extra`) | **no** | **no** | `RowSem.applyMfa` `arity ≤ abi.xRegs` | out of scope (F0: arity ≤ X bank, CALL-ARITY-BELOW) |
 | | exit while resolving | S2 | S2 | `mayExit` | — |
 | `grow` — no collect, writes `stackLimit`/`savedSp`, `.grow` | limit lowered in place | yes | yes | `exports.rs:952-970` (`grow_stack_impl`: O(1), no copy, `asm_ctx.rs:13`), SP unchanged | — |
-| | `system_limit` | S2 | S2 | `exports.rs:975-985` (`stack_exhausted` → `exit_helper`) | — |
+| | `system_limit` (reservation exhausted) | **no** | **no** | `exports.rs:960-961` → `stack_exhausted` `:976-987`: beamc code (`sched_os_sp` set) gets `pending_exit := system_limit` *inside* the call, then `exit_helper` (process ends, instance continues). Middle: `MachEv.StackExit`, not `Ends` (`Ends.exited` needs the pending exit before the call) and not `Halts`. `THUNK-RETURN` (`ThunkReturnX86` conj. 3) admits only `Ends` for a target end at the thunk, so a model that marks this exit as an exit makes `THUNK-RETURN` false; only marking it `failStopAt` satisfies it (mislabelled as an instance fail-stop). F0 / objF0: no `GrowStack` (`f0_stackExit_absent`), no grow relocation, the clause is vacuous there | (b) now: E1 drops `GrowStack` from `CERTIFIED_RT_THUNKS` (#1500 follow-up), census first; (a) with `STACK-EXIT` closure: `THUNK-RETURN` conj. 3 gains `c = .grow ∧ StackExit … ∧ out ≈ [evExit growExit]`, mapped to V5's explicit `StackExit` terminal, then `GrowStack` returns to the set |
 | `unmodeledRow` (every other callee: `GcAlloc`, `Send`, `Recv*`, `Bif*`, `Prim`, `Bs*`, `recvNext`, `flatMap*`, …) | any | **no** (`sem = unmodeled` ⇒ `False`) | **no** | `abiTable` `| _ => unmodeledRow`; `RowSem.holds .unmodeled = False` | sound only where no certified object calls them: the narrow build's objects call only `apply_mfa_packed` and `yield` (G4-try: objF0 has 8 relocations each). Each widening row is written and added here before its callees are admitted |
 
 **Findings.** Before the fix two cells had no successor on reachable F0 paths: P0#2
@@ -58,10 +64,10 @@ Runtime check (SF, MachEv ↔ beamrt differential probe at the runtime entries, 
 clause per transition): on main `5dfc4b21` the root-preservation clause reproduces P0#2
 (hello82: 443) and P0#3 (hello82: 7; sfrows throw / error / exit: 3); on K2 `f477b9d2` both are 0
 and C1–C7 (resume point, ctxReg, CSRs, regsKept, ctx frame rule, raise / grow semantics) pass on
-both. SF's second pass (12-13 23:16) checked the 11 CSR changes on collecting rows against the decoded
-`beamc_stackmap_table`: all are `PhysReg` roots (8 of the site's own row, 3 of a caller frame's row
-whose CSR no younger frame saved, `machRoots`' `s.frames` part); C1–C8 hard failures are 0 on
-hello82 and sfrows under the `1e748a1d` model.
+both. The 11 CSR changes on collecting rows are all roots: 8 are the site's StackMap `PhysReg`
+roots, 3 a caller frame's `PhysReg` roots (unsaved by the current frame, so still in the
+register), the `s.frames` part of `machRoots` (SF second pass; checker C3 now walks the frame
+chain). No further mismatch.
 
 Sources: V2 (beamrt reading), RC (`exc_*` facts, `chat:c-a7ecaf41fc`), G4-try (row review on
 `475a9193`, `chat:c-a01c6c42f3`).
