@@ -19,11 +19,55 @@ def words(hexs):
     b = bytes.fromhex(hexs)
     return [struct.unpack_from("<Q", b, i)[0] for i in range(0, len(b) - 7, 8)]
 
+
+def c10_check(e, stats, add_fail):
+    """C10 on one event: each caller CSR root in a younger frame's save slot (see main)."""
+    c = e["callee"]
+    collected = e["post"].get("c10_collected")
+    hb, hb_post = e["pre"].get("c10_heap"), e["post"].get("c10_heap")
+    for cp, cq in zip(e["pre"].get("c10") or [], e["post"].get("c10") or []):
+        stats[(c, "c10-roots")] += 1
+        w0, w1 = cp["word"], cq["word"]
+        where = "caller root csr %d (frame %d, slot sp+%d)" % (cp["csr"], cp["depth"], cp["off"])
+        if cp["fp"] is not None and cq["fp"] is None:
+            add_fail("C10 R-GC-CSR", "%s: %#x readable before the collection, %#x not after" % (where, w0, w1 or 0))
+            continue
+        if cp["fp"] is None:
+            stats[(c, "c10-undecided")] += 1
+            continue
+        if cp["fp"] != cq["fp"]:
+            add_fail("C10 R-GC-CSR", "%s: %#x -> %#x, term changed" % (where, w0, w1))
+            continue
+        if w0 != w1:
+            stats[(c, "c10-moved")] += 1
+            if cp["fp"].endswith("~"):
+                stats[(c, "c10-moved-weak")] += 1
+            continue
+        # unchanged word: stale if a collection ran and the word points into what it evacuated
+        if collected and w0 & 3 in (1, 2):
+            if not hb:
+                stats[(c, "c10-undecided")] += 1
+                continue
+            (ylo, yhi), old = hb
+            old_post = hb_post[1] if hb_post else None
+            in_young = ylo <= w0 < yhi
+            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
+            if in_young or in_old:
+                add_fail("C10 R-GC-CSR", "%s: %#x still points into the %s block a collection evacuated (stale root)" %
+                         (where, w0, "young" if in_young else "old"))
+                continue
+            stats[(c, "c10-kept")] += 1
+
 def main():
     rows = json.load(open(sys.argv[1]))
     evs = [json.loads(l) for l in open(sys.argv[2])]
     meta = next((e["meta"] for e in evs if "meta" in e), {})
-    evs = [e for e in evs if "meta" not in e]
+    if not any("callee" in e for e in evs):
+        print("no event recorded: the probe did not run")
+        sys.exit(1)
+    restores = [e["c10restore"] for e in evs if "c10restore" in e]
+    abandoned = sum(e["c10abandoned"] for e in evs if "c10abandoned" in e)
+    evs = [e for e in evs if "meta" not in e and "c10restore" not in e and "c10abandoned" not in e]
     maxp = int(sys.argv[sys.argv.index("--max-print") + 1]) if "--max-print" in sys.argv else 5
     tnv = int(rows.get("consts", {}).get("theNonValue", "0"), 0) if rows.get("consts") else None
     nil = int(rows.get("consts", {}).get("termNil", "0"), 0) if rows.get("consts") else None
@@ -95,6 +139,14 @@ def main():
         return True
     stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
     for e in evs:
+        if e["callee"] not in R:
+            # a probed runtime call that is not a MachEv row (rt.GcAlloc): C10 only
+            stats[(e["callee"], "events")] += 1
+            if e["post"] is None:
+                noret[e["callee"]] += 1
+                continue
+            c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            continue
         row = R[e["callee"]]
         stats[(e["callee"], "events")] += 1
         if e["post"] is None:
@@ -223,15 +275,36 @@ def main():
                              (which, b[ret] if which == "rax" else cw(cb, which),
                               ", ".join("%s%s" % (k[0], " (inside a cell)" if k[1] else "") for k in bad),
                               ",".join(fr["fullRepr"])))
+        # C10 R-GC-CSR (machRoots' frameLoc, MachEv): a caller frame's CSR root that a younger frame
+        # saved lives in that frame's save slot; a collection relocates it there. Per such root
+        # (the probe locates it with the StackMap): the term it stands for is the same after the
+        # collection (fingerprint: contents, not addresses). A word that did not move is counted
+        # as a non-moving witness, not a pass of the moving case.
+        c10_check(e, stats, fail)
         # C7
         if row["sem"] == "grow":
             if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
                 fail("C7 grow", "stack_limit raised %#x -> %#x" % (cw(ca, "stackLimit"), cw(cb, "stackLimit")))
+    # C10, the restore: at the return of the younger frame that saved a caller's CSR root, the
+    # register holds the slot's word and stands for the same term as before the collection.
+    for r in restores:
+        stats[("c10-restore", "n")] += 1
+        # the slot's memory is read at the return: a frame that a tail call reused may have
+        # overwritten it by then, so the slot word is informational; the term is the check
+        if r["reg"] != r["slot"]:
+            stats[("c10-restore", "slot reused")] += 1
+        if r.get("word_post") is not None and r["word_post"] != r["word_pre"] and r["reg"] == r["word_pre"]:
+            fails[("rt.c10restore", "C10 R-GC-CSR restore")].append((r["event"], "", "csr %d: restored register %#x is the pre-collection word; the slot was relocated to %#x (stale restore)" % (r["csr"], r["reg"], r["word_post"])))
+        elif r["fp_before"] is None or r["fp_reg"] is None:
+            stats[("c10-restore", "undecided")] += 1
+        elif r["fp_before"] != r["fp_reg"]:
+            fails[("rt.c10restore", "C10 R-GC-CSR restore")].append((r["event"], "", "csr %d: restored register %#x stands for a different term" % (r["csr"], r["reg"])))
     print("# MachEv row check (v1): %d events" % len(evs))
-    for c in sorted(set(k[0] for k in stats)):
+    print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))
+    for c in sorted(set(k[0] for k in stats) - {"c10-restore"}):
         n = stats[(c, "events")]
         bad = sum(len(v) for k, v in fails.items() if k[0] == c and "v2" not in k[1])
-        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d  c9-results %d (undecided %d)" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")], stats[(c, "c9-checked")], stats[(c, "c9-undecided")]))
+        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d  c9-results %d (undecided %d)  c10-roots %d (moved %d, of them weak %d, kept outside the evacuated block %d, undecided %d)" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")], stats[(c, "c9-checked")], stats[(c, "c9-undecided")], stats[(c, "c10-roots")], stats[(c, "c10-moved")], stats[(c, "c10-moved-weak")], stats[(c, "c10-kept")], stats[(c, "c10-undecided")]))
     if fr is None:
         print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     for (c, cl), lst in sorted(fails.items()):

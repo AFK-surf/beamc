@@ -11,7 +11,10 @@ out=${MACHEV_PROBE_OUT:-$target/machev-probe}
 mkdir -p "$out"
 if [ "${1:-}" != "--no-build" ]; then
   (cd "$root" && cargo build --release -q -p beamc-driver --bin beamc -p beamc-bench --bin sm-dump &&
-    cargo build --profile runtime -q -p beamrt-static)
+    cargo build --profile runtime -q -p beamrt-static &&
+    # C10's Process offsets: the same runtime built with debug info, read by layout.py (type layout
+    # does not depend on debug info; the probed program links the build above, without it)
+    CARGO_PROFILE_RUNTIME_DEBUG=2 cargo build --profile runtime -q -p beamrt-static --target-dir "$target/machev-dw")
 fi
 beamc=$target/release/beamc
 rt=$target/runtime/libbeamrt.a
@@ -19,11 +22,14 @@ erlc -o "$out" "$here/sfrows.erl"
 "$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrows:main/0 --runtime "$rt" \
   -o "$out/sfrows.exe" "$out/sfrows.beam"
 (cd "$out" && ./sfrows.exe)
-(cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" \
-  gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
-if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
+"$beamc" --target x86_64-linux --emit exe --keep-symbols --entry sfrows:main/0 --runtime "$target/machev-dw/runtime/libbeamrt.a" \
+  -o "$out/sfrows-dw.exe" "$out/sfrows.beam" > /dev/null
+LAYOUT_OUT="$out/layout.json" gdb -q -batch -x "$here/layout.py" "$out/sfrows-dw.exe" > "$out/layout.log" 2>&1 || { cat "$out/layout.log"; exit 2; }
 python3 "$here/sm-extract.py" "$out/sfrows.exe" "$out/sm.bin" > /dev/null
 "$target/release/sm-dump" "$out/sm.bin" > "$out/sm.json"
+(cd "$out" && PROBE_OUT="$out/events.jsonl" PROBE_ERR="$out/probe.err" PROBE_SM="$out/sm.json" PROBE_LAYOUT="$out/layout.json" PROBE_STACK=4096 \
+  gdb -q -batch -x "$here/probe.py" --args "$out/sfrows.exe" > "$out/gdb.log" 2>&1)
+if [ -s "$out/probe.err" ]; then cat "$out/probe.err"; exit 2; fi
 status=0
 python3 "$here/check.py" "$here/rows.json" "$out/events.jsonl" --stackmap "$out/sm.json" > "$out/check.txt" || status=$?
 cat "$out/check.txt"
