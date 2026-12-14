@@ -1,0 +1,1800 @@
+//! E2, the Mach-side segment producer: a function's `MachOp`s, translated into `opt_verify::seg`
+//! segments (one per cut label), for `certcheck_mach`. The checker reads only segments, so each
+//! translation pattern below is a Lean translation lemma (E2, owner LV; split agreed with P1
+//! 2026-12-13): the `MachEvStep` trace of the matched ops is the `machSem` trace of the steps.
+//!
+//! | pattern | ops | steps |
+//! |---|---|---|
+//! | T1a moves / memory | `MovRR` `MovRI` `Load` `Store` `Lea` | one `Float` step |
+//! | T1b ALU / flags | `AluRR` `AluRI` `MulOvf` `Shift` `RorRI` `Bswap` `LoadIdx` `DivRem` `CmpRR` `CmpRI` `SetCC` | one `Float` step, flags per `flags_of` |
+//! | T2 float | `FloatBin` `FloatSqrt` `FloatNeg` `IntToFloat` `FloatToInt` `FloatCmp` | `Opaque(k, a, b)`: a deterministic function of its inputs |
+//! | T3 environment | `LeaSym` `PrimDesc` | `Literal n` (the tagged literal word) / `XEntry` / `XRet` / `PrimDesc` |
+//! | T4 control | `Label` `Jmp` `Jcc` | `Branch(SetCC(c, InFlags, InFlags))`, `Edge` at a cut label; a label met twice on one path is refused |
+//! | T5 frame | `FrameEnter` `FrameExit` `GrowStack` | `Stutter` (the frame offset moves), `Gc` with the argument registers |
+//! | T6 cold stub | `Jcc L` to a save / runtime call / restore / `Jmp back` stub | one `Gc`: roots are the saved-and-restored registers and the safepoint's callee-saved `PhysReg` roots |
+//! | T7 direct call | `CallFunc f` | `Barrier(B_CALL_DIRECT, [f], args)`, caller-saved clobbers |
+//! | T8 BIF call | `call_bif_direct` thunk, `ApplyMfaPacked` + `CallInd`, `TailMfa` | `Barrier(B_CALL_BIF, [m, f], args)` (`TailMfa`: then `Return`) |
+//! | T9 runtime effect | `CallRt Send`, `CallRt Raise` | `Barrier(B_SEND, [], [pid, msg])`, `End Raise` |
+//! | T10 exits | `Ret` `TailJmpFunc` `Trap` | `Return` / `TailCall` / `Unreachable` |
+//! | T11 E2-PPROP | after T7 / T8 / T9-`Send`: `CmpRI cret, k; Jcc Eq L`, `L` exactly `MovRI cret, THE_NON_VALUE; FrameExit; Ret` | folded into the call's barrier (`exit = NONE`) |
+//!
+//! x86-64 only (CERT-X86-ONLY); any other target is refused. Anything outside the patterns is
+//! refused with a code (`ERR_*`): the function is not validated (fail closed).
+//!
+//! The walk is iterative (an explicit task stack, depth-first, `then` arm before `else`): a
+//! `Jcc` that is not folded ends the current task and queues one task per arm.
+
+#![allow(
+    clippy::too_many_arguments,
+    clippy::collapsible_else_if,
+    clippy::collapsible_match,
+    clippy::manual_unwrap_or,
+    clippy::manual_unwrap_or_default,
+    clippy::new_without_default,
+    clippy::ptr_arg,
+    clippy::vec_init_then_push
+)]
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use crate::abi::{GcLocKind, CTX_OFF_X_REGS, CTX_X_REG_COUNT, TERM_THE_NON_VALUE};
+use crate::certcheck_mach::{in_flags, in_mem, in_reg};
+use crate::mach::{reg_info, AluOp, Cond, MachOp, PhysMachFunction, RegInfo, RtSym, SymRef, X86_CSR};
+use crate::opt_verify::seg::{Callee, Loc, SegEnd, Segment, StepKind, SymStep, Write, NONE};
+use crate::ssa_sym::sym::{cond_code, Arena, Node};
+use crate::Target;
+
+/// Barrier ops (`certcheck_mach::barrier_key`).
+pub const B_CALL_DIRECT: u32 = 1;
+pub const B_CALL_BIF: u32 = 2;
+pub const B_SEND: u32 = 4;
+
+/// Native thunk ids (`abi_names::native_thunk`).
+const THUNK_CALL_BIF_DIRECT: u32 = u32::MAX - 4;
+const THUNK_APPLY_MFA_PACKED: u32 = u32::MAX - 3;
+
+/// Bound on the steps of one segment.
+pub const MAX_STEPS: usize = 20_000;
+
+const NOPOS: usize = usize::MAX;
+
+/// Refusal codes.
+pub const ERR_TARGET: u16 = 1;
+pub const ERR_NO_BLOCKS: u16 = 2;
+pub const ERR_SEGMENT_SIZE: u16 = 3;
+pub const ERR_SEGMENT_SHAPE: u16 = 4;
+pub const ERR_FALLTHROUGH: u16 = 5;
+pub const ERR_INTERNAL_LOOP: u16 = 6;
+pub const ERR_MISSING_LABEL: u16 = 7;
+pub const ERR_WRITE_SP_CTX: u16 = 8;
+pub const ERR_SP_ARITH: u16 = 9;
+pub const ERR_ARGS_BEYOND_X: u16 = 10;
+pub const ERR_RETS_IN_CTX: u16 = 11;
+pub const ERR_CALLEE_UNKNOWN: u16 = 12;
+pub const ERR_DIRECT_BIF_KEY: u16 = 13;
+pub const ERR_DIRECT_BIF_ID: u16 = 14;
+pub const ERR_DIRECT_BIF_ATOM: u16 = 15;
+pub const ERR_PACKED_MFA: u16 = 16;
+pub const ERR_CALLIND_UNRESOLVED: u16 = 17;
+pub const ERR_NATIVE_THUNK: u16 = 18;
+pub const ERR_CALLRT: u16 = 19;
+pub const ERR_OP: u16 = 20;
+
+/// A short name of refusal `c` (census tables).
+pub fn err_name(c: u16) -> &'static str {
+    match c {
+        ERR_TARGET => "target",
+        ERR_NO_BLOCKS => "no-blocks",
+        ERR_SEGMENT_SIZE => "segment-size",
+        ERR_SEGMENT_SHAPE => "segment-shape",
+        ERR_FALLTHROUGH => "fallthrough-past-end",
+        ERR_INTERNAL_LOOP => "internal-loop",
+        ERR_MISSING_LABEL => "jump-to-missing-label",
+        ERR_WRITE_SP_CTX => "write-of-sp-or-ctx",
+        ERR_SP_ARITH => "sp-arith",
+        ERR_ARGS_BEYOND_X => "args-beyond-x-regs",
+        ERR_RETS_IN_CTX => "call-rets-in-ctx",
+        ERR_CALLEE_UNKNOWN => "callee-unknown",
+        ERR_DIRECT_BIF_KEY => "direct-bif-key-not-constant",
+        ERR_DIRECT_BIF_ID => "direct-bif-id",
+        ERR_DIRECT_BIF_ATOM => "direct-bif-atom",
+        ERR_PACKED_MFA => "packed-mfa-not-constant",
+        ERR_CALLIND_UNRESOLVED => "callind-unresolved",
+        ERR_NATIVE_THUNK => "native-thunk",
+        ERR_CALLRT => "op:CallRt",
+        _ => "op",
+    }
+}
+
+/// The producer's output: one segment per cut label (ascending), and per segment the `Branch`
+/// steps that are a call's unfolded exception check (diagnostics).
+pub struct SegOut {
+    pub cut_labels: Vec<u32>,
+    pub segs: Vec<Segment>,
+    pub exc_branches: Vec<Vec<u32>>,
+}
+
+/// A pending walk: from op `pos` (stack pointer `SpEntry + sp`), the labels passed so far, and
+/// where its first step goes (`fix_step`'s `then` arm when `fix_then`, else its `else` arm;
+/// `NONE`: the segment's first step).
+#[derive(Clone)]
+struct Task {
+    pos: usize,
+    sp: i64,
+    start: usize,
+    on_path: Vec<u32>,
+    fix_step: u32,
+    fix_then: bool,
+}
+
+/// A cold runtime stub (T6): its safepoint (`NONE`: stack growth), the registers it saves and
+/// restores, the label it jumps back to.
+struct Stub {
+    sp: u32,
+    regs: Vec<u32>,
+    back: u32,
+    /// A `GcAlloc` stub: the words it asks for (`MovRI` into the second argument register).
+    alloc_words: Option<u64>,
+}
+
+/// The register conventions the producer reads (`mach::RegInfo`, owned).
+#[derive(Clone)]
+struct Regs {
+    pool: Vec<u8>,
+    args: Vec<u8>,
+    rets: Vec<u8>,
+    s0: u8,
+    s1: u8,
+    sp: u8,
+    ctx: u8,
+    heap: u8,
+    cret: u8,
+    fs1: u8,
+}
+
+fn regs_of(ri: &RegInfo) -> Regs {
+    Regs {
+        pool: ri.alloc.to_vec(),
+        args: ri.args.to_vec(),
+        rets: ri.rets.to_vec(),
+        s0: ri.s0,
+        s1: ri.s1,
+        sp: ri.sp,
+        ctx: ri.ctx,
+        heap: ri.heap,
+        cret: ri.cret,
+        fs1: ri.fs1,
+    }
+}
+
+/// The producer's state (owned; the inputs `mf`, `sigs`, `atoms` are passed alongside).
+struct Prod {
+    ri: Regs,
+    label_pos: Vec<usize>,
+    is_cut: Vec<bool>,
+    /// The function's frame size (`FrameEnter`), if it has a frame.
+    frame: Option<u32>,
+    steps: Vec<SymStep>,
+    ends: Vec<(u32, SegEnd)>,
+    resolved: Option<(u32, u32, u32)>,
+    exc_branches: Vec<u32>,
+}
+
+/// What one op of a task produced.
+enum Op {
+    /// One straight-line step, then the next op.
+    Step(StepKind, Vec<Write>),
+    /// Continue at op `pos` (the stack pointer may have moved).
+    Goto(usize),
+    /// The task ends; its first step is already linked.
+    Done,
+}
+
+/// Translate `mf` (for an SSA function of `nblocks` blocks) into segments, interning in `ar`.
+/// `sigs`: `(nparams, nrets)` of every function of the program; `atoms`: the atom table.
+pub fn produce(ar: &mut Arena, mf: &PhysMachFunction, target: Target, nblocks: usize, sigs: &[(u32, u32)], atoms: &[String]) -> Result<SegOut, u16> {
+    if target != Target::LinuxX86_64 {
+        return Err(ERR_TARGET);
+    }
+    if nblocks == 0 {
+        return Err(ERR_NO_BLOCKS);
+    }
+    let nl = if (mf.num_labels as usize) > nblocks { mf.num_labels as usize } else { nblocks };
+    let mut label_pos: Vec<usize> = Vec::new();
+    label_pos.resize(nl + 1, NOPOS);
+    let mut i = 0;
+    while i < mf.ops.len() {
+        if let MachOp::Label(l) = mf.ops[i] {
+            if (l as usize) < label_pos.len() {
+                label_pos[l as usize] = i;
+            }
+        }
+        i += 1;
+    }
+    let mut is_cut: Vec<bool> = Vec::new();
+    is_cut.resize(label_pos.len(), false);
+    is_cut[0] = true;
+    let mut cut_labels: Vec<u32> = Vec::new();
+    cut_labels.push(0);
+    let mut b = 1;
+    while b < nblocks {
+        if label_pos[b] != NOPOS {
+            is_cut[b] = true;
+            cut_labels.push(b as u32);
+        }
+        b += 1;
+    }
+    let mut frame: Option<u32> = None;
+    let mut k = 0;
+    while k < mf.ops.len() && frame.is_none() {
+        if let MachOp::FrameEnter { frame: f } = mf.ops[k] {
+            frame = Some(f);
+        }
+        k += 1;
+    }
+    let framed: i64 = if frame.is_some() { -(mf.frame_size as i64) } else { 0 };
+    // Each segment's first op: op 0 for the entry, the cut label's op otherwise.
+    let mut starts: Vec<usize> = Vec::new();
+    let mut sps: Vec<i64> = Vec::new();
+    let mut q = 0;
+    while q < cut_labels.len() {
+        let l = cut_labels[q] as usize;
+        if l == 0 {
+            starts.push(0);
+            sps.push(0);
+        } else {
+            starts.push(label_pos[l]);
+            sps.push(framed);
+        }
+        q += 1;
+    }
+    let ri = reg_info(target);
+    let mut p = Prod {
+        ri: regs_of(&ri),
+        label_pos,
+        is_cut,
+        frame,
+        steps: Vec::new(),
+        ends: Vec::new(),
+        resolved: None,
+        exc_branches: Vec::new(),
+    };
+    let (segs, excs) = all_segs(&mut p, mf, sigs, atoms, ar, &starts, &sps)?;
+    Ok(SegOut { cut_labels, segs, exc_branches: excs })
+}
+
+/// Every segment, in cut order: segment `c` starts at op `starts[c]` with stack offset `sps[c]`.
+fn all_segs(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[String], ar: &mut Arena, starts: &[usize], sps: &[i64]) -> Result<(Vec<Segment>, Vec<Vec<u32>>), u16> {
+    let mut segs: Vec<Segment> = Vec::new();
+    let mut excs: Vec<Vec<u32>> = Vec::new();
+    let mut err: u16 = 0;
+    let mut c = 0;
+    while c < starts.len() && err == 0 {
+        match seg_at(p, mf, sigs, atoms, ar, starts[c], sps[c]) {
+            Ok((seg, exc)) => {
+                segs.push(seg);
+                excs.push(exc);
+            }
+            Err(e) => err = e,
+        }
+        c += 1;
+    }
+    if err != 0 {
+        Err(err)
+    } else {
+        Ok((segs, excs))
+    }
+}
+
+/// One segment: the walk from op `start` at stack offset `sp`, which must begin at step 0.
+fn seg_at(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[String], ar: &mut Arena, start: usize, sp: i64) -> Result<(Segment, Vec<u32>), u16> {
+    p.steps = Vec::new();
+    p.ends = Vec::new();
+    p.exc_branches = Vec::new();
+    let first = run_tasks(p, mf, sigs, atoms, ar, start, sp)?;
+    if first != 0 {
+        Err(ERR_SEGMENT_SHAPE)
+    } else {
+        Ok((Segment { steps: p.steps.clone(), ends: p.ends.clone() }, p.exc_branches.clone()))
+    }
+}
+
+/// Run the segment's walk from op `start`: tasks depth-first, `then` before `else`. Returns the
+/// segment's first step. The task stack is `stack[..top]` (slots above `top` are reused).
+fn run_tasks(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[String], ar: &mut Arena, start: usize, sp: i64) -> Result<u32, u16> {
+    let mut stack: Vec<Task> = Vec::new();
+    stack.push(Task { pos: start, sp, start, on_path: Vec::new(), fix_step: NONE, fix_then: false });
+    let mut top: usize = 1;
+    let mut root = NONE;
+    let mut err: u16 = 0;
+    while top > 0 && err == 0 {
+        top -= 1;
+        let t = stack[top].clone();
+        let fix_step = t.fix_step;
+        let fix_then = t.fix_then;
+        let mut sub: Vec<Task> = Vec::new();
+        match walk(p, mf, sigs, atoms, ar, t, &mut sub) {
+            Ok(first) => {
+                if fix_step == NONE {
+                    root = first;
+                } else {
+                    set_arm(p, fix_step, fix_then, first);
+                }
+                // `sub` is in run order (`then` first): push it reversed.
+                let mut j = sub.len();
+                while j > 0 {
+                    j -= 1;
+                    if top < stack.len() {
+                        stack[top] = sub[j].clone();
+                    } else {
+                        stack.push(sub[j].clone());
+                    }
+                    top += 1;
+                }
+            }
+            Err(e) => err = e,
+        }
+    }
+    if err != 0 {
+        Err(err)
+    } else {
+        Ok(root)
+    }
+}
+
+/// Set branch step `b`'s `then` (or `else`) arm to step `to`.
+fn set_arm(p: &mut Prod, b: u32, then_arm: bool, to: u32) {
+    let k = p.steps[b as usize].kind.clone();
+    if let StepKind::Branch { cond, then_step, else_step } = k {
+        p.steps[b as usize].kind = if then_arm {
+            StepKind::Branch { cond, then_step: to, else_step }
+        } else {
+            StepKind::Branch { cond, then_step, else_step: to }
+        };
+    }
+}
+
+fn push_step(p: &mut Prod, kind: StepKind, writes: Vec<Write>) -> Result<u32, u16> {
+    if p.steps.len() >= MAX_STEPS {
+        return Err(ERR_SEGMENT_SIZE);
+    }
+    p.steps.push(SymStep { kind, writes, fails: NONE, exit: NONE, next: NONE });
+    Ok((p.steps.len() - 1) as u32)
+}
+
+fn push_end(p: &mut Prod, e: SegEnd) -> Result<u32, u16> {
+    let i = push_step(p, StepKind::End, Vec::new())?;
+    p.ends.push((i, e));
+    Ok(i)
+}
+
+/// Link step `i` after `prev` (or make it the first).
+fn link(p: &mut Prod, first: &mut u32, prev: u32, i: u32) {
+    if *first == NONE {
+        *first = i;
+    }
+    if prev != NONE {
+        p.steps[prev as usize].next = i;
+    }
+}
+
+fn sp_node(ar: &mut Arena, delta: i64) -> u32 {
+    let base = ar.intern(Node::SpEntry);
+    if delta == 0 {
+        base
+    } else {
+        let k = ar.imm(delta as u64);
+        ar.add(base, k, false)
+    }
+}
+
+/// The node read from register `r` (the pinned `ctx` register is `Ctx`, `sp` the frame's).
+fn reg(p: &Prod, ar: &mut Arena, r: u8, sp: i64) -> u32 {
+    if r == p.ri.ctx {
+        ar.intern(Node::Ctx)
+    } else if r == p.ri.sp {
+        sp_node(ar, sp)
+    } else {
+        ar.intern(in_reg(r as u32))
+    }
+}
+
+fn addr(p: &Prod, ar: &mut Arena, base: u8, off: i32, sp: i64) -> u32 {
+    let b = reg(p, ar, base, sp);
+    if off == 0 {
+        b
+    } else {
+        let k = ar.imm(off as i64 as u64);
+        ar.add(b, k, false)
+    }
+}
+
+fn reg_write(p: &Prod, r: u8, v: u32) -> Result<Write, u16> {
+    if r == p.ri.sp || r == p.ri.ctx {
+        return Err(ERR_WRITE_SP_CTX);
+    }
+    Ok(Write { loc: Loc::Reg(r as u32), val: v })
+}
+
+fn flags_none() -> Write {
+    Write { loc: Loc::Flags, val: NONE }
+}
+
+/// Small `Vec` literals without `vec!` (its `Box<MaybeUninit>` expansion is outside the
+/// extracted std models).
+fn one<T>(a: T) -> Vec<T> {
+    let mut v = Vec::new();
+    v.push(a);
+    v
+}
+
+fn two<T>(a: T, b: T) -> Vec<T> {
+    let mut v = Vec::new();
+    v.push(a);
+    v.push(b);
+    v
+}
+
+fn four<T>(a: T, b: T, c: T, d: T) -> Vec<T> {
+    let mut v = Vec::new();
+    v.push(a);
+    v.push(b);
+    v.push(c);
+    v.push(d);
+    v
+}
+
+/// The flags an ALU op leaves (`NONE`: unknown).
+fn flags_of(ar: &mut Arena, op: AluOp, a: u32, b: u32, res: u32) -> u32 {
+    match op {
+        AluOp::Add => ar.intern(Node::Add(a, b)),
+        AluOp::Sub => ar.intern(Node::Sub(a, b)),
+        AluOp::And | AluOp::Or | AluOp::Xor => {
+            let z = ar.imm(0);
+            ar.intern(Node::Sub(res, z))
+        }
+        AluOp::Mul => NONE,
+    }
+}
+
+
+/// The word of `ctx.x_regs[i]`.
+fn xreg_word(ar: &mut Arena, i: usize) -> u32 {
+    let c = ar.intern(Node::Ctx);
+    let k = ar.imm((CTX_OFF_X_REGS + 8 * i as i32) as u32 as u64);
+    let a = ar.add(c, k, false);
+    ar.intern(in_mem(a, 8))
+}
+
+fn xreg_words(ar: &mut Arena, n: u32) -> Result<Vec<u32>, u16> {
+    if n as usize > CTX_X_REG_COUNT {
+        return Err(ERR_ARGS_BEYOND_X);
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n as usize {
+        out.push(xreg_word(ar, i));
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The words of the first `n` argument locations.
+fn arg_words(p: &Prod, ar: &mut Arena, n: u32, sp: i64) -> Result<Vec<u32>, u16> {
+    if (n as usize) > p.ri.args.len() + CTX_X_REG_COUNT {
+        return Err(ERR_ARGS_BEYOND_X);
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n as usize {
+        if i < p.ri.args.len() {
+            out.push(reg(p, ar, p.ri.args[i], sp));
+        } else {
+            out.push(xreg_word(ar, i - p.ri.args.len()));
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The registers of the first `n` return locations (`ERR_RETS_IN_CTX` past them).
+fn ret_regs(p: &Prod, n: u32) -> Result<Vec<u32>, u16> {
+    if (n as usize) > p.ri.rets.len() {
+        return Err(ERR_RETS_IN_CTX);
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n as usize {
+        out.push(p.ri.rets[i] as u32);
+        i += 1;
+    }
+    Ok(out)
+}
+
+/// The words of the first `n` return locations (registers, then `ctx.x_regs`).
+fn ret_words(p: &Prod, ar: &mut Arena, n: u32, sp: i64) -> Result<Vec<u32>, u16> {
+    if (n as usize) > p.ri.rets.len() + CTX_X_REG_COUNT {
+        return Err(ERR_ARGS_BEYOND_X);
+    }
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < n as usize {
+        if i < p.ri.rets.len() {
+            out.push(reg(p, ar, p.ri.rets[i], sp));
+        } else {
+            out.push(xreg_word(ar, i - p.ri.rets.len()));
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+
+/// The callee-saved registers the function's prologue saves (`saved_csr_mask`, ascending CSR
+/// slot order): the `saved` list of `FrameEnterPost` / `FrameExitPost`.
+fn saved_csrs(mf: &PhysMachFunction) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < X86_CSR.len() {
+        if (mf.saved_csr_mask & (1u8 << k)) != 0 {
+            out.push(X86_CSR[k] as u32);
+        }
+        k += 1;
+    }
+    out
+}
+
+/// One `Float` step before a runtime yield / GC / stack-growth call: the C call clobbers every
+/// caller-saved allocatable register but `keep` (the ones the stub restores, or stack growth's
+/// argument registers) and the flags, whatever they hold (a GC keeps only roots; an `I64` in a
+/// caller-saved register is overwritten too).
+fn push_rt_clobbers(p: &mut Prod, first: &mut u32, prev: &mut u32, keep: &[u32]) -> Result<(), u16> {
+    let mut ws: Vec<Write> = Vec::new();
+    let mut j = 0;
+    while j < p.ri.pool.len() {
+        let r = p.ri.pool[j] as u32;
+        if !is_csr(r) && !has_u32(keep, r) {
+            ws.push(Write { loc: Loc::Reg(r), val: NONE });
+        }
+        j += 1;
+    }
+    ws.push(flags_none());
+    let i = push_step(p, StepKind::Float, ws)?;
+    link(p, first, *prev, i);
+    *prev = i;
+    Ok(())
+}
+
+fn arg_regs(p: &Prod) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < p.ri.args.len() {
+        out.push(p.ri.args[i] as u32);
+        i += 1;
+    }
+    out
+}
+
+fn is_arg_reg(p: &Prod, r: u8) -> bool {
+    let mut found = false;
+    let mut j = 0;
+    while j < p.ri.args.len() {
+        if p.ri.args[j] == r {
+            found = true;
+        }
+        j += 1;
+    }
+    found
+}
+
+fn is_csr(r: u32) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < X86_CSR.len() {
+        if X86_CSR[i] as u32 == r {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+fn has_u32(v: &[u32], x: u32) -> bool {
+    let mut found = false;
+    let mut i = 0;
+    while i < v.len() {
+        if v[i] == x {
+            found = true;
+        }
+        i += 1;
+    }
+    found
+}
+
+/// A call's writes: `rets` take the barrier's results, every other caller-saved allocatable
+/// register and the flags are clobbered.
+fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
+    let mut ws = Vec::new();
+    let placeholder = ar.imm(0);
+    let mut i = 0;
+    while i < rets.len() {
+        ws.push(Write { loc: Loc::Reg(rets[i]), val: placeholder });
+        i += 1;
+    }
+    let mut j = 0;
+    while j < p.ri.pool.len() {
+        let r = p.ri.pool[j] as u32;
+        if !is_csr(r) && !has_u32(rets, r) {
+            ws.push(Write { loc: Loc::Reg(r), val: NONE });
+        }
+        j += 1;
+    }
+    ws.push(flags_none());
+    ws
+}
+
+/// The GC roots of safepoint `sp` as locations: frame slots, and callee-saved registers by
+/// their CSR index (`X86_CSR`). `NONE` (stack growth): the argument registers.
+fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp: i64) -> Vec<Loc> {
+    let mut roots = Vec::new();
+    if safepoint == NONE || safepoint as usize >= mf.safepoints.len() {
+        let mut i = 0;
+        while i < p.ri.args.len() {
+            roots.push(Loc::Reg(p.ri.args[i] as u32));
+            i += 1;
+        }
+        return roots;
+    }
+    let rs = &mf.safepoints[safepoint as usize].roots;
+    let mut i = 0;
+    while i < rs.len() {
+        let r = &rs[i];
+        match r.loc_kind {
+            GcLocKind::PhysReg => {
+                let idx = r.reg_or_slot as i64;
+                if idx >= 0 && (idx as usize) < X86_CSR.len() {
+                    roots.push(Loc::Reg(X86_CSR[idx as usize] as u32));
+                } else {
+                    roots.push(Loc::Reg(NONE));
+                }
+            }
+            GcLocKind::StackSlot => {
+                let a = sp_node(ar, sp + r.reg_or_slot as i64);
+                roots.push(Loc::Mem { addr: a, width: 8 });
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    roots
+}
+
+/// The immediate the last `MovRI` before op `pos` (in the same straight-line run) put in `r`.
+fn const_before(mf: &PhysMachFunction, pos: usize, r: u8) -> Option<u64> {
+    let mut out: Option<u64> = None;
+    let mut done = false;
+    let mut i = pos;
+    while i > 0 && !done {
+        i -= 1;
+        match mf.ops[i] {
+            MachOp::MovRI { dst, imm } => {
+                if dst == r {
+                    out = Some(imm);
+                    done = true;
+                }
+            }
+            MachOp::Label(_) | MachOp::Jmp { .. } | MachOp::CallFunc { .. } | MachOp::CallRt { .. } | MachOp::CallInd { .. } => {
+                done = true;
+            }
+            MachOp::MovRR { dst, .. } | MachOp::Load { dst, .. } | MachOp::Lea { dst, .. } | MachOp::AluRR { dst, .. } | MachOp::AluRI { dst, .. } | MachOp::LeaSym { dst, .. } => {
+                if dst == r {
+                    done = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The code at label `l` is exactly the propagation block (T11): `MovRI cret, THE_NON_VALUE`,
+/// `FrameExit { frame }` with the function's own frame (none in a frameless function), `Ret`;
+/// non-cut labels between them are not instructions.
+fn prop_block(p: &Prod, mf: &PhysMachFunction, l: u32) -> bool {
+    let at = if (l as usize) < p.label_pos.len() { p.label_pos[l as usize] } else { NOPOS };
+    if at == NOPOS {
+        return false;
+    }
+    let cret = p.ri.cret;
+    // 0: want the `MovRI`, 1: the `FrameExit`, 2: the `Ret`, 3: matched, 4: not.
+    let mut state: u8 = 0;
+    let mut i = at + 1;
+    while state < 3 && i < mf.ops.len() {
+        match mf.ops[i] {
+            MachOp::Label(x) => {
+                if cut_label(p, x) {
+                    state = 4;
+                }
+            }
+            MachOp::MovRI { dst, imm } => {
+                if state == 0 && dst == cret && imm == TERM_THE_NON_VALUE {
+                    state = if p.frame.is_some() { 1 } else { 2 };
+                } else {
+                    state = 4;
+                }
+            }
+            MachOp::FrameExit { frame } => {
+                if state == 1 && Some(frame) == p.frame {
+                    state = 2;
+                } else {
+                    state = 4;
+                }
+            }
+            MachOp::Ret => {
+                state = if state == 2 { 3 } else { 4 };
+            }
+            _ => state = 4,
+        }
+        i += 1;
+    }
+    state == 3
+}
+
+/// **T11 / E2-PPROP**: the `CmpRI cret, k` at `pos - 1` and `Jcc Eq label` at `pos`, right
+/// after a call, is that call's exception check: `k = THE_NON_VALUE` after a direct call,
+/// `call_bif_direct`, the `CallInd` to a resolved MFA or `Send`; `k = 0` after the
+/// `ApplyMfaPacked` resolver; and `label` is exactly the propagation block (`prop_block`).
+fn p_prop(p: &Prod, mf: &PhysMachFunction, pos: usize, k: u64, label: u32) -> bool {
+    if pos < 2 {
+        false
+    } else if call_exc_value(p, mf, pos - 2, k) {
+        prop_block(p, mf, label)
+    } else {
+        false
+    }
+}
+
+/// The call `ops[at]` signals an exception by result `k` (`THE_NON_VALUE`; 0 for
+/// `ApplyMfaPacked`).
+fn call_exc_value(p: &Prod, mf: &PhysMachFunction, at: usize, k: u64) -> bool {
+    let nv = TERM_THE_NON_VALUE;
+    match mf.ops[at] {
+        MachOp::CallFunc { func, .. } => {
+            if func == THUNK_APPLY_MFA_PACKED {
+                k == 0
+            } else {
+                k == nv
+            }
+        }
+        MachOp::CallInd { .. } => k == nv && p.resolved.is_some(),
+        MachOp::CallRt { sym: RtSym::Send, .. } => k == nv,
+        _ => false,
+    }
+}
+
+/// `ops[pos]` (`ApplyMfaPacked`) starts a `TailMfa`: `CmpRI cret, 0; Jcc Eq L; FrameExit;
+/// TailJmpInd cret`, `L` the propagation block.
+fn tail_mfa_at(p: &Prod, mf: &PhysMachFunction, pos: usize) -> bool {
+    let cret = p.ri.cret;
+    if pos + 4 >= mf.ops.len() {
+        return false;
+    }
+    let mut a = false;
+    if let MachOp::CmpRI { a: r, imm } = mf.ops[pos + 1] {
+        a = r == cret && imm == 0;
+    }
+    let b = match mf.ops[pos + 2] {
+        MachOp::Jcc { cond: Cond::Eq, label } => prop_block(p, mf, label),
+        _ => false,
+    };
+    let c = matches!(mf.ops[pos + 3], MachOp::FrameExit { .. });
+    let mut d = false;
+    if let MachOp::TailJmpInd { reg } = mf.ops[pos + 4] {
+        d = reg == cret;
+    }
+    a && b && c && d
+}
+
+/// The scan state of `stub_at`.
+struct StubScan {
+    i: usize,
+    steps: u32,
+    hopped: bool,
+    ok: bool,
+    called: bool,
+    gc_alloc: bool,
+    has_words: bool,
+    words: u64,
+    sp: u32,
+    back: u32,
+    saves: Vec<(u32, i32)>,
+    loads: Vec<(u32, i32)>,
+}
+
+/// One op of the stub scan (`stub_at`) at `sc.i`.
+fn stub_scan_op(p: &Prod, mf: &PhysMachFunction, frame: i64, sc: &mut StubScan) {
+    sc.steps += 1;
+    let op = mf.ops[sc.i].clone();
+    match op {
+        MachOp::Store { src, base, off } => {
+            let in_frame = (off as i64) >= 0 && (off as i64) + 8 <= frame;
+            if sc.called || base != p.ri.sp || !in_frame {
+                sc.ok = false;
+            } else {
+                sc.saves.push((src as u32, off));
+            }
+        }
+        MachOp::MovRR { dst, .. } => {
+            if sc.called || !is_arg_reg(p, dst) {
+                sc.ok = false;
+            }
+        }
+        MachOp::MovRI { dst, imm } => {
+            if sc.called || !is_arg_reg(p, dst) {
+                sc.ok = false;
+            }
+            if dst == p.ri.args[1] {
+                sc.has_words = true;
+                sc.words = imm;
+            }
+        }
+        MachOp::CallRt { sym, safepoint } => {
+            let rt = sym == RtSym::Yield || sym == RtSym::GcAlloc || sym == RtSym::GrowStack;
+            if sc.called || !rt {
+                sc.ok = false;
+            } else {
+                sc.called = true;
+                sc.sp = safepoint;
+                sc.gc_alloc = sym == RtSym::GcAlloc;
+            }
+        }
+        MachOp::GrowStack { .. } => {
+            if sc.called {
+                sc.ok = false;
+            } else {
+                sc.called = true;
+                sc.sp = NONE;
+            }
+        }
+        MachOp::Load { dst, base, off } => {
+            if !sc.called || base != p.ri.sp {
+                sc.ok = false;
+            } else {
+                sc.loads.push((dst as u32, off));
+            }
+        }
+        MachOp::Jmp { label } => {
+            let to = label_at(p, label);
+            if !sc.called {
+                sc.ok = false;
+            } else if !sc.hopped && sc.loads.is_empty() && !cut_label(p, label) && to != NOPOS {
+                // Into another stub's shared restore tail (once): the scan goes on there.
+                sc.hopped = true;
+                sc.i = to;
+            } else {
+                sc.back = label;
+            }
+        }
+        // A label inside the stub (another stub's shared restore tail): not an instruction.
+        MachOp::Label(x) => {
+            if cut_label(p, x) {
+                sc.ok = false;
+            }
+        }
+        _ => sc.ok = false,
+    }
+    sc.i += 1;
+}
+
+/// **T6**: the cold stub at label `l`: saves (`Store r, [sp + off]`, each slot in the frame),
+/// argument moves (`MovRR` / `MovRI` into argument registers), one runtime yield / GC / stack
+/// growth, restores (`Load r, [sp + off]`) that undo the saves exactly (the same register and
+/// slot pairs), and `Jmp back`. Anything else in it: not a stub.
+fn stub_at(p: &Prod, mf: &PhysMachFunction, l: u32) -> Option<Stub> {
+    let at = if (l as usize) < p.label_pos.len() { p.label_pos[l as usize] } else { NOPOS };
+    if at == NOPOS {
+        return None;
+    }
+    let frame = match p.frame {
+        Some(f) => f as i64,
+        None => 0,
+    };
+    let mut sc = StubScan {
+        i: at + 1,
+        steps: 0,
+        hopped: false,
+        ok: true,
+        called: false,
+        gc_alloc: false,
+        has_words: false,
+        words: 0,
+        sp: NONE,
+        back: NONE,
+        saves: Vec::new(),
+        loads: Vec::new(),
+    };
+    while sc.ok && sc.back == NONE && sc.i < mf.ops.len() && sc.steps < 64 {
+        stub_scan_op(p, mf, frame, &mut sc);
+    }
+    let mut ok = sc.ok;
+    let back = sc.back;
+    let saves = sc.saves.clone();
+    let loads = sc.loads.clone();
+    let sp = sc.sp;
+    let gc_alloc = sc.gc_alloc;
+    let words: Option<u64> = if sc.has_words { Some(sc.words) } else { None };
+    if !ok || back == NONE || saves.len() != loads.len() {
+        return None;
+    }
+    // Every save is undone by exactly one restore of the same register and slot.
+    let mut used: Vec<bool> = Vec::new();
+    used.resize(loads.len(), false);
+    let mut regs: Vec<u32> = Vec::new();
+    let mut s = 0;
+    while s < saves.len() && ok {
+        let mut hit = false;
+        let mut t = 0;
+        while t < loads.len() {
+            if !hit && !used[t] && loads[t] == saves[s] {
+                used[t] = true;
+                hit = true;
+            }
+            t += 1;
+        }
+        if hit {
+            regs.push(saves[s].0);
+        } else {
+            ok = false;
+        }
+        s += 1;
+    }
+    if ok {
+        Some(Stub { sp, regs, back, alloc_words: if gc_alloc { words } else { None } })
+    } else {
+        None
+    }
+}
+
+/// The heap room a `GcAlloc` stub's `Gc` step guarantees (T6): the inline heap check before the
+/// `Jcc Ugt stub` at `pos` is exactly `Lea t, [heap + n]; Load l, [ctx + HEAP_LIMIT];
+/// CmpRR t, l`, and the stub asks `GcAlloc` for `n / 8` words. Then on either path, after the
+/// step, `heap_top + n <= heap_limit` (the compare not taken, or the runtime's `GcAlloc`
+/// contract). Anything else: 0 (no room known).
+fn heap_room(p: &Prod, mf: &PhysMachFunction, pos: usize, stub: &Stub) -> u32 {
+    let words = match stub.alloc_words {
+        Some(w) => w,
+        None => return 0,
+    };
+    if pos < 3 {
+        return 0;
+    }
+    let mut ok = false;
+    if let MachOp::Lea { dst: t, base, off } = mf.ops[pos - 3] {
+        if let MachOp::Load { dst: l, base: c, off: lim } = mf.ops[pos - 2] {
+            if let MachOp::CmpRR { a, b } = mf.ops[pos - 1] {
+                if let MachOp::Jcc { cond: Cond::Ugt, .. } = mf.ops[pos] {
+                    ok = base == p.ri.heap
+                        && c == p.ri.ctx
+                        && lim as i64 == crate::abi::CTX_OFF_HEAP_LIMIT as i64
+                        && a == t
+                        && b == l
+                        && off > 0
+                        && (off as u64) == words.saturating_mul(8);
+                }
+            }
+        }
+    }
+    if ok {
+        (words * 8) as u32
+    } else {
+        0
+    }
+}
+
+fn label_at(p: &Prod, l: u32) -> usize {
+    if (l as usize) < p.label_pos.len() {
+        p.label_pos[l as usize]
+    } else {
+        NOPOS
+    }
+}
+
+fn cut_label(p: &Prod, l: u32) -> bool {
+    (l as usize) < p.is_cut.len() && p.is_cut[l as usize]
+}
+
+/// One task: translate ops from `t.pos` until the task ends (an end, or a `Jcc` whose arms go
+/// to `sub`, in run order). Returns the task's first step.
+fn walk(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[String], ar: &mut Arena, t: Task, sub: &mut Vec<Task>) -> Result<u32, u16> {
+    let mut pos = t.pos;
+    let mut sp = t.sp;
+    let start = t.start;
+    let mut on_path = t.on_path;
+    let mut first = NONE;
+    let mut prev = NONE;
+    let mut going = true;
+    let mut err: u16 = 0;
+    while going {
+        if pos >= mf.ops.len() {
+            err = ERR_FALLTHROUGH;
+            going = false;
+        } else {
+            let op = mf.ops[pos].clone();
+            match one_op(p, mf, sigs, atoms, ar, &op, pos, &mut sp, start, &mut on_path, &mut first, &mut prev, sub) {
+                Ok(Op::Step(kind, writes)) => match push_step(p, kind, writes) {
+                    Ok(i) => {
+                        link(p, &mut first, prev, i);
+                        prev = i;
+                        pos += 1;
+                    }
+                    Err(e) => {
+                        err = e;
+                        going = false;
+                    }
+                },
+                Ok(Op::Goto(q)) => pos = q,
+                Ok(Op::Done) => going = false,
+                Err(e) => {
+                    err = e;
+                    going = false;
+                }
+            }
+        }
+    }
+    if err != 0 {
+        Err(err)
+    } else {
+        Ok(first)
+    }
+}
+
+/// Translate op `op` at `pos`.
+fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[String], ar: &mut Arena, op: &MachOp, pos: usize, sp: &mut i64, start: usize, on_path: &mut Vec<u32>, first: &mut u32, prev: &mut u32, sub: &mut Vec<Task>) -> Result<Op, u16> {
+    let s = *sp;
+    match op {
+        MachOp::Label(l) => {
+            if pos != start && *l != 0 && cut_label(p, *l) {
+                let e = push_end(p, SegEnd::Edge { block: *l, args: Vec::new() })?;
+                link(p, first, *prev, e);
+                return Ok(Op::Done);
+            }
+            if has_u32(on_path, *l) {
+                return Err(ERR_INTERNAL_LOOP);
+            }
+            on_path.push(*l);
+            Ok(Op::Goto(pos + 1))
+        }
+        // T1a.
+        MachOp::MovRR { dst, src } => {
+            let v = reg(p, ar, *src, s);
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
+        }
+        MachOp::MovRI { dst, imm } => {
+            let v = ar.imm(*imm);
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
+        }
+        MachOp::Load { dst, base, off } => {
+            let a = addr(p, ar, *base, *off, s);
+            let v = ar.intern(in_mem(a, 8));
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
+        }
+        MachOp::Store { src, base, off } => {
+            let a = addr(p, ar, *base, *off, s);
+            let v = reg(p, ar, *src, s);
+            Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Mem { addr: a, width: 8 }, val: v })))
+        }
+        MachOp::Lea { dst, base, off } => {
+            let a = addr(p, ar, *base, *off, s);
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, a)?)))
+        }
+        // T1b.
+        MachOp::AluRR { op: aop, dst, src } => {
+            let a = reg(p, ar, *dst, s);
+            let b = reg(p, ar, *src, s);
+            let r = ar.alu(*aop, a, b);
+            let fl = flags_of(ar, *aop, a, b, r);
+            Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, Write { loc: Loc::Flags, val: fl })))
+        }
+        MachOp::AluRI { op: aop, dst, imm } => {
+            if *dst == p.ri.sp {
+                return Err(ERR_SP_ARITH);
+            }
+            let a = reg(p, ar, *dst, s);
+            let b = ar.imm(*imm as i64 as u64);
+            let r = ar.alu(*aop, a, b);
+            let fl = flags_of(ar, *aop, a, b, r);
+            Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, Write { loc: Loc::Flags, val: fl })))
+        }
+        MachOp::MulOvf { dst, src } => {
+            let a = reg(p, ar, *dst, s);
+            let b = reg(p, ar, *src, s);
+            let r = ar.alu(AluOp::Mul, a, b);
+            Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, flags_none())))
+        }
+        MachOp::Shift { op: sop, dst, amt } => {
+            let a = reg(p, ar, *dst, s);
+            let r = ar.shift(*sop, a, *amt);
+            Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, flags_none())))
+        }
+        MachOp::RorRI { dst, amt } => {
+            let a = reg(p, ar, *dst, s);
+            let k = ar.imm(*amt as i64 as u64);
+            let r = ar.intern(Node::Opaque(0x0E00_0001, a, k));
+            Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, flags_none())))
+        }
+        MachOp::Bswap { dst, wide } => {
+            let a = reg(p, ar, *dst, s);
+            let r = ar.intern(Node::Opaque(0x0E00_0002 + *wide as u32, a, NONE));
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
+        }
+        MachOp::LoadIdx { dst, base, index, size } => {
+            // A zero-extended memory read of `size` bytes at `base + index` (T1a).
+            let b = reg(p, ar, *base, s);
+            let x = reg(p, ar, *index, s);
+            let a = ar.add(b, x, false);
+            let r = ar.intern(in_mem(a, *size));
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
+        }
+        MachOp::CmpRR { a, b } => {
+            let x = reg(p, ar, *a, s);
+            let y = reg(p, ar, *b, s);
+            let fl = ar.intern(Node::Sub(x, y));
+            Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Flags, val: fl })))
+        }
+        MachOp::CmpRI { a, imm } => {
+            let x = reg(p, ar, *a, s);
+            let y = ar.imm(*imm as i64 as u64);
+            let fl = ar.intern(Node::Sub(x, y));
+            Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Flags, val: fl })))
+        }
+        MachOp::SetCC { cond, dst } => {
+            let f = ar.intern(in_flags());
+            let c = ar.intern(Node::SetCC(cond_code(*cond), f, f));
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, c)?)))
+        }
+        MachOp::DivRem { rem } => {
+            let a = reg(p, ar, p.ri.s0, s);
+            let b = reg(p, ar, p.ri.s1, s);
+            let r = ar.intern(Node::Opaque(0x0E00_0020 + *rem as u32, a, b));
+            // The x86 expansion pushes `rax` and `rdx` (`MState.divRem`): two words below SP.
+            let m8 = sp_node(ar, s - 8);
+            let m16 = sp_node(ar, s - 16);
+            Ok(Op::Step(
+                StepKind::Float,
+                four(reg_write(p, p.ri.s0, r)?, flags_none(), Write { loc: Loc::Mem { addr: m8, width: 8 }, val: NONE }, Write { loc: Loc::Mem { addr: m16, width: 8 }, val: NONE }),
+            ))
+        }
+        // T3.
+        MachOp::LeaSym { dst, sym } => {
+            let n = match sym {
+                SymRef::Literal(n) => Node::Literal(*n),
+                SymRef::XEntry(n) => Node::XEntry(*n),
+                SymRef::XRet => Node::XRet,
+            };
+            let v = ar.intern(n);
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
+        }
+        MachOp::PrimDesc { dst, local } => {
+            let v = ar.intern(Node::PrimDesc(*local));
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
+        }
+        // T2.
+        MachOp::FloatBin { op: fop, dst, lhs, rhs } => {
+            let a = reg(p, ar, *lhs, s);
+            let b = reg(p, ar, *rhs, s);
+            let r = ar.intern(Node::Opaque(0x0E00_0100 + *fop as u32, a, b));
+            Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
+        }
+        MachOp::FloatSqrt { dst, src } => float_un(p, ar, 0x0E00_0200, *dst, *src, s),
+        MachOp::FloatNeg { dst, src } => {
+            // The x86 expansion loads the sign mask into the scratch FP register `fs1`
+            // (`MState.fnegScratch`).
+            let a = reg(p, ar, *src, s);
+            let r = ar.intern(Node::Opaque(0x0E00_0201, a, NONE));
+            let fs1 = p.ri.fs1 as u32;
+            Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, Write { loc: Loc::Reg(fs1), val: NONE })))
+        }
+        MachOp::IntToFloat { dst, src } => float_un(p, ar, 0x0E00_0202, *dst, *src, s),
+        MachOp::FloatToInt { dst, src } => float_un(p, ar, 0x0E00_0203, *dst, *src, s),
+        MachOp::FloatCmp { .. } => Ok(Op::Step(StepKind::Float, one(flags_none()))),
+        // T5.
+        MachOp::FrameEnter { frame } => {
+            // `FrameEnterPost`: SP drops by `frame`; each saved CSR is stored in its slot; the
+            // other frame words are unconstrained; the flags are unknown.
+            let f = *frame as i64;
+            *sp = s - f;
+            let mut ws: Vec<Write> = Vec::new();
+            ws.push(flags_none());
+            let saved = saved_csrs(mf);
+            let n = saved.len() as i64;
+            let mut w: i64 = 0;
+            while w + 8 <= f {
+                let a = sp_node(ar, s - f + w);
+                let k = (w - (f - 8 * n)) / 8;
+                let v = if n > 0 && w >= f - 8 * n && k < n { ar.intern(in_reg(saved[k as usize])) } else { NONE };
+                ws.push(Write { loc: Loc::Mem { addr: a, width: 8 }, val: v });
+                w += 8;
+            }
+            Ok(Op::Step(StepKind::Float, ws))
+        }
+        MachOp::FrameExit { frame } => {
+            // `FrameExitPost`: each saved CSR is reloaded from its slot; SP rises by `frame`; the
+            // flags are unknown.
+            let f = *frame as i64;
+            let saved = saved_csrs(mf);
+            let n = saved.len() as i64;
+            let mut ws: Vec<Write> = Vec::new();
+            ws.push(flags_none());
+            let mut k: i64 = 0;
+            while k < n {
+                let a = sp_node(ar, s + f - 8 * n + 8 * k);
+                let v = ar.intern(in_mem(a, 8));
+                ws.push(Write { loc: Loc::Reg(saved[k as usize]), val: v });
+                k += 1;
+            }
+            *sp = s + f;
+            Ok(Op::Step(StepKind::Float, ws))
+        }
+        MachOp::GrowStack { .. } => {
+            let args: Vec<u32> = arg_regs(p);
+            push_rt_clobbers(p, first, prev, &args)?;
+            let roots = gc_roots(p, mf, ar, NONE, s);
+            Ok(Op::Step(StepKind::Gc { sp: NONE, roots, kept: Vec::new(), room: 0 }, Vec::new()))
+        }
+        MachOp::CallRt { sym: RtSym::Yield | RtSym::GcAlloc | RtSym::GrowStack, safepoint } => {
+            push_rt_clobbers(p, first, prev, &[])?;
+            let roots = gc_roots(p, mf, ar, *safepoint, s);
+            Ok(Op::Step(StepKind::Gc { sp: *safepoint, roots, kept: Vec::new(), room: 0 }, Vec::new()))
+        }
+        // T8.
+        MachOp::CallFunc { func, .. } if *func == THUNK_CALL_BIF_DIRECT => call_bif_direct(p, mf, atoms, ar, pos, s),
+        MachOp::CallFunc { func, .. } if *func == THUNK_APPLY_MFA_PACKED => {
+            let packed = match const_before(mf, pos, p.ri.args[1]) {
+                Some(k) => k,
+                None => return Err(ERR_PACKED_MFA),
+            };
+            p.resolved = Some(((packed & 0xFFFF) as u32, ((packed >> 16) & 0xFFFF) as u32, ((packed >> 32) & 0xFFFF) as u32));
+            if tail_mfa_at(p, mf, pos) {
+                // `TailMfa`: one `B_CALL_BIF` barrier on the X registers, then the return of
+                // its result.
+                let (m, f, n) = match p.resolved {
+                    Some(x) => x,
+                    None => (0, 0, 0),
+                };
+                let args = xreg_words(ar, n)?;
+                let r0 = p.ri.rets[0] as u32;
+                let ws = call_clobbers(p, ar, &[r0]);
+                let b = push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws)?;
+                link(p, first, *prev, b);
+                *prev = b;
+                let v = ar.intern(in_reg(r0));
+                let e = push_end(p, SegEnd::Return { vals: one(v) })?;
+                link(p, first, *prev, e);
+                return Ok(Op::Done);
+            }
+            // The resolved code address: a clobber (no machine tree describes it).
+            let cret = p.ri.cret as u32;
+            let mut ws = Vec::new();
+            ws.push(Write { loc: Loc::Reg(cret), val: NONE });
+            let rest = call_clobbers(p, ar, &[]);
+            let mut i = 0;
+            while i < rest.len() {
+                ws.push(rest[i].clone());
+                i += 1;
+            }
+            Ok(Op::Step(StepKind::Float, ws))
+        }
+        MachOp::CallInd { .. } => {
+            let (m, f, n) = match p.resolved {
+                Some(x) => x,
+                None => return Err(ERR_CALLIND_UNRESOLVED),
+            };
+            let args = xreg_words(ar, n)?;
+            let r0 = p.ri.rets[0] as u32;
+            let ws = call_clobbers(p, ar, &[r0]);
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws))
+        }
+        MachOp::CallFunc { func, .. } if *func >= 0xFFFF_FF00 => Err(ERR_NATIVE_THUNK),
+        // T7.
+        MachOp::CallFunc { func, .. } => {
+            if (*func as usize) >= sigs.len() {
+                return Err(ERR_CALLEE_UNKNOWN);
+            }
+            let (np, nr) = sigs[*func as usize];
+            let args = arg_words(p, ar, np, s)?;
+            let rets = ret_regs(p, nr)?;
+            let ws = call_clobbers(p, ar, &rets);
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm: one(*func as u64), args }, ws))
+        }
+        // T4.
+        MachOp::Jmp { label } => {
+            let at = label_at(p, *label);
+            if at == NOPOS {
+                return Err(ERR_MISSING_LABEL);
+            }
+            if cut_label(p, *label) {
+                let e = push_end(p, SegEnd::Edge { block: *label, args: Vec::new() })?;
+                link(p, first, *prev, e);
+                return Ok(Op::Done);
+            }
+            Ok(Op::Goto(at))
+        }
+        MachOp::Jcc { cond, label } => jcc(p, mf, ar, pos, s, *cond, *label, on_path, first, prev, sub),
+        // T10.
+        MachOp::Ret => {
+            let vals = ret_words(p, ar, mf.nrets, s)?;
+            let e = push_end(p, SegEnd::Return { vals })?;
+            link(p, first, *prev, e);
+            Ok(Op::Done)
+        }
+        MachOp::TailJmpFunc { func } => {
+            if (*func as usize) >= sigs.len() {
+                return Err(ERR_CALLEE_UNKNOWN);
+            }
+            let np = sigs[*func as usize].0;
+            let args = arg_words(p, ar, np, s)?;
+            let e = push_end(p, SegEnd::TailCall { callee: Callee::Direct(*func), imm: Vec::new(), args })?;
+            link(p, first, *prev, e);
+            Ok(Op::Done)
+        }
+        MachOp::Trap => {
+            let e = push_end(p, SegEnd::Unreachable)?;
+            link(p, first, *prev, e);
+            Ok(Op::Done)
+        }
+        // T9.
+        MachOp::CallRt { sym: RtSym::Raise, .. } => {
+            // C ABI (ctx, class, reason): the exception leaves the function.
+            let class = ar.intern(in_reg(p.ri.args[1] as u32));
+            let reason = ar.intern(in_reg(p.ri.args[2] as u32));
+            let e = push_end(p, SegEnd::Raise { class, reason })?;
+            link(p, first, *prev, e);
+            Ok(Op::Done)
+        }
+        MachOp::CallRt { sym: RtSym::Send, .. } => {
+            // `beamrt_send(ctx, pid, msg, move_unique)`: the result (the message) in `cret`.
+            let pid = reg(p, ar, p.ri.args[1], s);
+            let msg = reg(p, ar, p.ri.args[2], s);
+            let cret = p.ri.cret as u32;
+            let ws = call_clobbers(p, ar, &[cret]);
+            Ok(Op::Step(StepKind::Barrier { op: B_SEND, imm: Vec::new(), args: two(pid, msg) }, ws))
+        }
+        MachOp::CallRt { .. } => Err(ERR_CALLRT),
+        _ => Err(ERR_OP),
+    }
+}
+
+fn float_un(p: &Prod, ar: &mut Arena, code: u32, dst: u8, src: u8, s: i64) -> Result<Op, u16> {
+    let a = reg(p, ar, src, s);
+    let r = ar.intern(Node::Opaque(code, a, NONE));
+    Ok(Op::Step(StepKind::Float, one(reg_write(p, dst, r)?)))
+}
+
+/// `call_direct` (T8): key in `args[1]` (a constant), operands from `args[2]`, result in `cret`.
+fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut Arena, pos: usize, s: i64) -> Result<Op, u16> {
+    let key = match const_before(mf, pos, p.ri.args[1]) {
+        Some(k) => k as u32,
+        None => return Err(ERR_DIRECT_BIF_KEY),
+    };
+    let (m, f, n) = direct_bif_fun(atoms, key)?;
+    if 2 + n as usize > p.ri.args.len() {
+        return Err(ERR_ARGS_BEYOND_X);
+    }
+    let mut args = Vec::new();
+    let mut j = 0;
+    while j < n as usize {
+        args.push(reg(p, ar, p.ri.args[2 + j], s));
+        j += 1;
+    }
+    let cret = p.ri.cret as u32;
+    let ws = call_clobbers(p, ar, &[cret]);
+    Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws))
+}
+
+/// The direct-BIF key `key`'s `(module atom, function atom, arity)`: the module atom from the
+/// key, and the first atom `f` and arity `n` that `abi_names::direct_bif::lookup` maps, with
+/// that module, to the key's id (the `MFAS` entry `id`, found through the table lookup the Mach
+/// side already uses rather than through its strings).
+pub fn direct_bif_fun(atoms: &[String], key: u32) -> Result<(u32, u32, u8), u16> {
+    let limit = crate::abi_names::direct_bif::MODULE_LIMIT;
+    let m = key & (limit - 1);
+    let id = key / limit;
+    if (m as usize) >= atoms.len() {
+        return Err(ERR_DIRECT_BIF_ID);
+    }
+    let mut f: u32 = NONE;
+    let mut n: u8 = 0;
+    let mut i = 0;
+    while i < atoms.len() && f == NONE {
+        let mut a = 0;
+        while a <= crate::abi_names::direct_bif::MAX_ARITY && f == NONE {
+            if let Some(x) = crate::abi_names::direct_bif::lookup(&atoms[m as usize], &atoms[i], a) {
+                if x as u32 == id {
+                    f = i as u32;
+                    n = a as u8;
+                }
+            }
+            a += 1;
+        }
+        i += 1;
+    }
+    if f == NONE {
+        Err(ERR_DIRECT_BIF_ATOM)
+    } else {
+        Ok((m, f, n))
+    }
+}
+
+/// Is the `Jcc cond` at `pos` an exception check left unfolded (a call's non-value result, a
+/// resolver failure, a set `exc_class`)? Diagnostics only.
+fn exc_check(p: &Prod, mf: &PhysMachFunction, pos: usize, cond: Cond) -> bool {
+    if pos == 0 {
+        return false;
+    }
+    let mut out = false;
+    if let MachOp::CmpRI { a, imm } = mf.ops[pos - 1] {
+        if cond == Cond::Eq {
+            out = (imm as i64 as u64 == TERM_THE_NON_VALUE && (a == p.ri.rets[0] || a == p.ri.cret)) || (imm == 0 && a == p.ri.cret);
+        } else if cond == Cond::Ne && imm == 0 && a == p.ri.s0 && pos > 1 {
+            if let MachOp::Load { base, .. } = mf.ops[pos - 2] {
+                out = base == p.ri.ctx;
+            }
+        }
+    }
+    out
+}
+
+/// `Jcc cond label` at `pos` (T4, T6, T11).
+fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, cond: Cond, label: u32, on_path: &Vec<u32>, first: &mut u32, prev: &mut u32, sub: &mut Vec<Task>) -> Result<Op, u16> {
+    if let Some(stub) = stub_at(p, mf, label) {
+        // T6: one one-sided `Gc` (taken on every path: an over-approximation of the hot path
+        // that skips it), then the code it jumps back to.
+        let roots = if stub.sp == NONE {
+            gc_roots(p, mf, ar, NONE, s)
+        } else {
+            let mut rs: Vec<Loc> = Vec::new();
+            let mut i = 0;
+            while i < stub.regs.len() {
+                rs.push(Loc::Reg(stub.regs[i]));
+                i += 1;
+            }
+            let more = gc_roots(p, mf, ar, stub.sp, s);
+            let mut j = 0;
+            while j < more.len() {
+                if let Loc::Reg(r) = more[j] {
+                    if !has_u32(&stub.regs, r) {
+                        let mut dup = false;
+                        let mut k = 0;
+                        while k < rs.len() {
+                            if rs[k] == Loc::Reg(r) {
+                                dup = true;
+                            }
+                            k += 1;
+                        }
+                        if !dup {
+                            rs.push(Loc::Reg(r));
+                        }
+                    }
+                }
+                j += 1;
+            }
+            rs
+        };
+        let keep: Vec<u32> = if stub.sp == NONE { arg_regs(p) } else { stub.regs.clone() };
+        push_rt_clobbers(p, first, prev, &keep)?;
+        let room = heap_room(p, mf, pos, &stub);
+        let g = push_step(p, StepKind::Gc { sp: stub.sp, roots, kept: Vec::new(), room }, Vec::new())?;
+        link(p, first, *prev, g);
+        *prev = g;
+        if cut_label(p, stub.back) && stub.back != 0 {
+            let e = push_end(p, SegEnd::Edge { block: stub.back, args: Vec::new() })?;
+            link(p, first, *prev, e);
+            return Ok(Op::Done);
+        }
+        let at = label_at(p, stub.back);
+        if at == NOPOS {
+            return Err(ERR_MISSING_LABEL);
+        }
+        return Ok(Op::Goto(at));
+    }
+    let tp = label_at(p, label);
+    if tp == NOPOS {
+        return Err(ERR_MISSING_LABEL);
+    }
+    // T11: a call's exception check, folded by the exact P_prop rule.
+    let fold = pos > 0
+        && cond == Cond::Eq
+        && match &mf.ops[pos - 1] {
+            MachOp::CmpRI { a, imm } => *a == p.ri.cret && p_prop(p, mf, pos, *imm as i64 as u64, label),
+            _ => false,
+        };
+    if fold {
+        return Ok(Op::Goto(pos + 1));
+    }
+    let exc = exc_check(p, mf, pos, cond);
+    let f = ar.intern(in_flags());
+    let c = ar.intern(Node::SetCC(cond_code(cond), f, f));
+    let b = push_step(p, StepKind::Branch { cond: c, then_step: NONE, else_step: NONE }, Vec::new())?;
+    if exc {
+        p.exc_branches.push(b);
+    }
+    link(p, first, *prev, b);
+    if cut_label(p, label) {
+        let e = push_end(p, SegEnd::Edge { block: label, args: Vec::new() })?;
+        if let StepKind::Branch { then_step, .. } = &mut p.steps[b as usize].kind {
+            *then_step = e;
+        }
+    } else {
+        sub.push(Task { pos: tp, sp: s, start: NOPOS, on_path: on_path.clone(), fix_step: b, fix_then: true });
+    }
+    sub.push(Task { pos: pos + 1, sp: s, start: NOPOS, on_path: on_path.clone(), fix_step: b, fix_then: false });
+    Ok(Op::Done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mach::{RegAllocSource, MachSafepoint};
+    use crate::ssa::FuncId;
+    use crate::witness::FuncRegAllocWitness;
+
+    fn mf(ops: Vec<MachOp>, frame: u32, nrets: u32, safepoints: Vec<MachSafepoint>) -> PhysMachFunction {
+        PhysMachFunction {
+            id: FuncId(0),
+            mod_atom: 0,
+            fun_atom: 0,
+            arity: 1,
+            nparams: 1,
+            nrets,
+            frame_size: frame,
+            saved_csr_mask: 0,
+            num_labels: 8,
+            ops,
+            jump_tables: Vec::new(),
+            safepoints,
+            regalloc: FuncRegAllocWitness { func: FuncId(0), frame_size: frame, assignments: Vec::new() },
+            regalloc_source: RegAllocSource::Baseline,
+            prims: Vec::new(),
+        }
+    }
+
+    fn kinds(s: &Segment) -> Vec<u8> {
+        let mut out = Vec::new();
+        for st in &s.steps {
+            out.push(match st.kind {
+                StepKind::Float => 0,
+                StepKind::Stutter => 1,
+                StepKind::Barrier { .. } => 2,
+                StepKind::Gc { .. } => 3,
+                StepKind::Branch { .. } => 4,
+                StepKind::Join => 5,
+                StepKind::End => 6,
+            });
+        }
+        out
+    }
+
+    fn run(m: &PhysMachFunction) -> Result<SegOut, u16> {
+        let mut ar = Arena::new();
+        produce(&mut ar, m, Target::LinuxX86_64, 1, &[(0, 1)], &[])
+    }
+
+    /// `FrameEnter; call f; cmp rax, NV; je L1; FrameExit; ret; L1: <prop>`.
+    fn call_then(prop: Vec<MachOp>) -> PhysMachFunction {
+        let nv = TERM_THE_NON_VALUE;
+        let mut ops = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::CallFunc { func: 0, safepoint: 0 },
+            MachOp::CmpRI { a: 0, imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 1 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(1),
+        ];
+        ops.extend(prop);
+        mf(ops, 16, 1, Vec::new())
+    }
+
+    #[test]
+    fn straight_ops_and_return() {
+        let m = mf(alloc::vec![MachOp::MovRR { dst: 0, src: 7 }, MachOp::Ret], 0, 1, Vec::new());
+        let out = run(&m).unwrap();
+        assert_eq!(out.segs.len(), 1);
+        assert_eq!(kinds(&out.segs[0]), alloc::vec![0, 6]);
+        assert!(matches!(out.segs[0].ends[0].1, SegEnd::Return { .. }));
+    }
+
+    #[test]
+    fn exact_propagation_block_folds_into_the_call() {
+        let nv = TERM_THE_NON_VALUE;
+        let exact = alloc::vec![MachOp::MovRI { dst: 0, imm: nv }, MachOp::FrameExit { frame: 16 }, MachOp::Ret];
+        let out = run(&call_then(exact)).unwrap();
+        // FrameEnter, barrier, the compare, FrameExit, end: no branch.
+        assert_eq!(kinds(&out.segs[0]), alloc::vec![0, 2, 0, 0, 6]);
+        // One extra instruction in the block: the check stays an explicit branch.
+        let extra = alloc::vec![
+            MachOp::MovRI { dst: 1, imm: 0 },
+            MachOp::MovRI { dst: 0, imm: nv },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+        ];
+        let out2 = run(&call_then(extra)).unwrap();
+        assert!(kinds(&out2.segs[0]).contains(&4));
+        assert_eq!(out2.exc_branches[0].len(), 1);
+        // A framed function with the frameless block (no `FrameExit`): not folded (the `Ret`
+        // would leave with the frame still pushed).
+        let frameless = alloc::vec![MachOp::MovRI { dst: 0, imm: nv }, MachOp::Ret];
+        assert!(kinds(&run(&call_then(frameless)).unwrap().segs[0]).contains(&4));
+        // Another frame size in the block: not folded either.
+        let frame = alloc::vec![MachOp::MovRI { dst: 0, imm: nv }, MachOp::FrameExit { frame: 8 }, MachOp::Ret];
+        assert!(kinds(&run(&call_then(frame)).unwrap().segs[0]).contains(&4));
+    }
+
+    /// `FrameEnter; cmp; ja L1; L2: mov rax, rdi; FrameExit; ret; L1: <stub>`.
+    fn stub_fn(stub: Vec<MachOp>, sp: MachSafepoint) -> PhysMachFunction {
+        let mut ops = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::CmpRR { a: 10, b: 11 },
+            MachOp::Jcc { cond: Cond::Ugt, label: 1 },
+            MachOp::Label(2),
+            MachOp::MovRR { dst: 0, src: 7 },
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(1),
+        ];
+        ops.extend(stub);
+        mf(ops, 16, 1, alloc::vec![sp])
+    }
+
+    #[test]
+    fn saved_and_restored_stub_is_one_gc() {
+        use crate::abi::{GcRootKind, StackMapRoot};
+        let csr = MachSafepoint {
+            line: 0,
+            roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::PhysReg, root_kind: GcRootKind::TaggedTerm, reg_or_slot: 1 }],
+        };
+        let stub = |load_reg: u8| {
+            alloc::vec![
+                MachOp::Store { src: 7, base: 4, off: 0 },
+                MachOp::MovRI { dst: 6, imm: 3 },
+                MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+                MachOp::Load { dst: load_reg, base: 4, off: 0 },
+                MachOp::Jmp { label: 2 },
+            ]
+        };
+        let out = run(&stub_fn(stub(7), csr.clone())).unwrap();
+        let k = kinds(&out.segs[0]);
+        assert!(!k.contains(&4));
+        let gc = out.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Gc { .. })).unwrap();
+        // Roots: the saved register, and rbp (CSR index 1).
+        if let StepKind::Gc { roots, .. } = &gc.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(7), Loc::Reg(5)]);
+        }
+        // A restore into another register: not the stub pattern, an explicit branch.
+        let out2 = run(&stub_fn(stub(1), csr)).unwrap();
+        assert!(kinds(&out2.segs[0]).contains(&4));
+    }
+
+    #[test]
+    fn stub_with_a_shared_restore_label() {
+        // The OTP shape: `Store; MovRR rdi, ctx; MovRI rsi, n; GcAlloc; L28: Load; Jmp back`.
+        let stub = alloc::vec![
+            MachOp::Store { src: 0, base: 4, off: 0 },
+            MachOp::MovRR { dst: 7, src: 15 },
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Label(5),
+            MachOp::Load { dst: 0, base: 4, off: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        let sp = MachSafepoint { line: 0, roots: Vec::new() };
+        let out = run(&stub_fn(stub, sp)).unwrap();
+        assert!(!kinds(&out.segs[0]).contains(&4));
+    }
+
+    #[test]
+    fn frameless_propagation_block_with_labels() {
+        let nv = TERM_THE_NON_VALUE;
+        let ops = alloc::vec![
+            MachOp::CallRt { sym: RtSym::Send, safepoint: 0 },
+            MachOp::CmpRI { a: 0, imm: nv as i32 },
+            MachOp::Jcc { cond: Cond::Eq, label: 2 },
+            MachOp::Ret,
+            MachOp::Label(2),
+            MachOp::Label(3),
+            MachOp::MovRI { dst: 0, imm: nv },
+            MachOp::Ret,
+        ];
+        let out = run(&mf(ops, 0, 1, Vec::new())).unwrap();
+        assert_eq!(kinds(&out.segs[0]), alloc::vec![2, 0, 6]);
+    }
+
+    #[test]
+    fn stub_into_a_shared_restore_tail() {
+        // `L1: Store; MovRI; GcAlloc; Jmp L5` and `L5: Load; Jmp L2` (another stub's tail).
+        let stub = alloc::vec![
+            MachOp::Store { src: 0, base: 4, off: 0 },
+            MachOp::MovRI { dst: 6, imm: 3 },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Jmp { label: 5 },
+            MachOp::Label(5),
+            MachOp::Load { dst: 0, base: 4, off: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        let sp = MachSafepoint { line: 0, roots: Vec::new() };
+        let out = run(&stub_fn(stub, sp)).unwrap();
+        assert!(!kinds(&out.segs[0]).contains(&4));
+    }
+
+    #[test]
+    fn frame_steps_write_the_csr_slots() {
+        // `saved_csr_mask` 0b011: rbx, rbp saved in the top two words of a 32-byte frame.
+        let mut m = mf(alloc::vec![MachOp::FrameEnter { frame: 32 }, MachOp::FrameExit { frame: 32 }, MachOp::Ret], 32, 0, Vec::new());
+        m.saved_csr_mask = 0b011;
+        let mut ar = Arena::new();
+        let out = produce(&mut ar, &m, Target::LinuxX86_64, 1, &[], &[]).unwrap();
+        let enter = &out.segs[0].steps[0];
+        // Flags plus four frame words; the slots at SpEntry - 16 / - 8 hold rbx / rbp.
+        assert_eq!(enter.writes.len(), 5);
+        let rbx = ar.intern(in_reg(3));
+        let rbp = ar.intern(in_reg(5));
+        assert_eq!(enter.writes[3].val, rbx);
+        assert_eq!(enter.writes[4].val, rbp);
+        assert_eq!(enter.writes[1].val, NONE);
+        let exit = &out.segs[0].steps[1];
+        assert_eq!(exit.writes[1].loc, Loc::Reg(3));
+        assert_eq!(exit.writes[2].loc, Loc::Reg(5));
+    }
+
+    fn heap_check_fn(words: u64) -> PhysMachFunction {
+        let ops = alloc::vec![
+            MachOp::FrameEnter { frame: 16 },
+            MachOp::Lea { dst: 10, base: 13, off: 24 },
+            MachOp::Load { dst: 11, base: 15, off: crate::abi::CTX_OFF_HEAP_LIMIT },
+            MachOp::CmpRR { a: 10, b: 11 },
+            MachOp::Jcc { cond: Cond::Ugt, label: 1 },
+            MachOp::Label(2),
+            MachOp::FrameExit { frame: 16 },
+            MachOp::Ret,
+            MachOp::Label(1),
+            MachOp::Store { src: 7, base: 4, off: 0 },
+            MachOp::MovRI { dst: 6, imm: words },
+            MachOp::CallRt { sym: RtSym::GcAlloc, safepoint: 0 },
+            MachOp::Load { dst: 7, base: 4, off: 0 },
+            MachOp::Jmp { label: 2 },
+        ];
+        mf(ops, 16, 0, alloc::vec![MachSafepoint { line: 0, roots: Vec::new() }])
+    }
+
+    fn gc_room(out: &SegOut) -> Option<u32> {
+        let mut r = None;
+        for st in &out.segs[0].steps {
+            if let StepKind::Gc { room, .. } = st.kind {
+                r = Some(room);
+            }
+        }
+        r
+    }
+
+    #[test]
+    fn gc_alloc_stub_carries_the_heap_room() {
+        // `lea t, [heap + 24]; cmp t, [ctx + HEAP_LIMIT]; ja stub` and `GcAlloc(3 words)`.
+        assert_eq!(gc_room(&run(&heap_check_fn(3)).unwrap()), Some(24));
+        // The stub asks for another size: no room known.
+        assert_eq!(gc_room(&run(&heap_check_fn(2)).unwrap()), Some(0));
+    }
+
+    #[test]
+    fn refusals() {
+        let m = mf(alloc::vec![MachOp::Ret], 0, 0, Vec::new());
+        let mut ar = Arena::new();
+        assert!(matches!(produce(&mut ar, &m, Target::LinuxAArch64, 1, &[], &[]), Err(ERR_TARGET)));
+        // A label met twice on one path.
+        let lp = mf(alloc::vec![MachOp::Label(3), MachOp::MovRR { dst: 0, src: 7 }, MachOp::Jmp { label: 3 }], 0, 1, Vec::new());
+        assert!(matches!(run(&lp), Err(ERR_INTERNAL_LOOP)));
+        // An unknown runtime call.
+        let rt = mf(alloc::vec![MachOp::CallRt { sym: RtSym::ApplyMfa, safepoint: 0 }, MachOp::Ret], 0, 0, Vec::new());
+        assert!(matches!(run(&rt), Err(ERR_CALLRT)));
+    }
+}
