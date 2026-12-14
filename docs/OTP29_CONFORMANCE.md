@@ -143,6 +143,24 @@ Other failures span process semantics, exception and stacktrace formatting, regu
 | --- | --- | --- |
 | OPEN | `spawn/2,4`, `spawn_link/2,4`, `spawn_monitor/2,4`, `spawn_opt/3,5` with a remote `Node` | beamc starts a local process that exits at once with `noconnection` (`spawn_common` and `exit_noconnection_entry` in `crates/beamrt/src/exports.rs`), even while the node is connected. OTP sends a spawn request (`erlang:spawn/4` and the others go through `erts_internal:dist_spawn_request/4`), so the process runs on `Node`. `erlang:spawn_request/5` to a remote node already follows OTP. |
 
+## OTP's boot: the first process
+
+A program whose entry is `init:boot/1` starts as ERTS's first process does: the init process runs `erl_init:start(init, BootArgs)`, compiled from OTP's `erl_init`, with the command line as binaries (`exports.rs`, `Boot::advance`). As in OTP 29.1.2 (`erts/preloaded/src/erl_init.erl`), `erl_init` then:
+
+1. calls `zlib:on_load/0`, `erl_tracer:on_load/0`, `prim_buffer:on_load/0` and `prim_file:on_load/0`, each of which loads ERTS's statically linked NIF library of that name with `erlang:load_nif/2`; `prim_file:on_load/0` first starts its helper process (`prim_file:start/0`, a system process);
+2. calls `prim_socket:on_load/0` and `prim_net:on_load/0` if `prim_socket` is loaded;
+3. calls `init:boot(BootArgs)`.
+
+beamrt carries those libraries (`nif.rs`, `builtin_library`): `prim_file`, `prim_buffer` and `zlib` (their BIF families), `prim_tty`, `erl_tracer` (a port of OTP's `erl_tracer_nif.c`), and `prim_socket` / `prim_net` on native targets. The driver refuses `--entry init:boot/1` without `erl_init` among the inputs.
+
+Before `erl_init`, the runtime starts `erts_code_purger:start/0` as a system process, as ERTS does.
+
+**Known differences:**
+
+- ERTS also starts `erts_literal_area_collector`, `erts_dirty_process_signal_handler` and `erts_trace_cleaner` as system processes before its first process. beamrt does not start them: their BIFs are `notsup`, and the runtime does their work without them (literal areas, dirty signal handling, trace cleanup).
+- `prim_file`'s helper process starts and waits, but receives nothing. OTP sends it `{close, Ref}` for a file whose owner died, and it calls `delayed_close_nif`; beamrt closes such a file itself.
+- **A program not booted by OTP** (any other entry) has no `erl_init`; OTP has no such mode. The runtime calls the `on_load/0` of steps 1 and 2, in `erl_init`'s order, for each of those modules the program links (`exports.rs`, `ERL_INIT_ON_LOADS`). Unlike `erl_init`, it calls `prim_net:on_load/0` when the program links `prim_net` without `prim_socket`: in ERTS a missing `prim_socket` means no socket support, here it means tree shaking dropped it (a program that calls only `net:gethostname/0`, say), and `prim_net`'s library still serves the program. A program that links `prim_file` therefore runs `prim_file`'s helper process, as OTP does. Then come the program's own on-load functions (see "On-load functions of a standalone program"), then its entry.
+
 ## On-load functions of a standalone program
 
 A program linked without `--keep-boot` runs the `-on_load` functions of its modules in its init process, before its entry, in the order of the on-load table, which is the order of the command line. OTP itself guarantees no order: `init`'s handler collects the modules by prepending (`on_load_loop/2`), and loading can run in parallel. Every module is loaded before any code runs, which corresponds to modules loaded at boot in OTP, not to modules loaded later by the code server. The rule therefore follows `init:run_on_load_handler/2` in OTP 29.1.2 (`lib/erts-17.1.1/src/init.erl` in an installation, `erts/preloaded/src/init.erl` in the source tree):

@@ -448,6 +448,15 @@ fn main() {
     let defer_on_load = entry.as_ref().is_some_and(|(module, function, arity)| {
         (module.as_str(), function.as_str(), *arity) == ("init", "boot", 1)
     });
+    // OTP's boot starts as ERTS's first process does, in `erl_init:start/2`, which loads
+    // the static NIF libraries and calls `init:boot/1` (beamrt `exports::Boot`).
+    if defer_on_load
+        && !inputs
+            .iter()
+            .any(|input| input.file_stem().is_some_and(|stem| stem == "erl_init"))
+    {
+        fail("--entry init:boot/1 needs OTP's erl_init module (erts/ebin/erl_init.beam) among the inputs: OTP's boot starts in erl_init:start/2");
+    }
     if beamc_driver::certified_build() {
         // Refuse what a certified build does not cover before any work is done.
         if cache_dir.is_some() {

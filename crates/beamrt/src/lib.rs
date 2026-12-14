@@ -82,6 +82,7 @@ mod lazy_blocks;
 mod pcln;
 pub mod port;
 pub mod prim;
+mod erl_tracer;
 mod prim_buffer;
 mod prim_file;
 mod prim_tty;

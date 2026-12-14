@@ -2658,7 +2658,8 @@ pub fn b_function_exported(_p: &mut Process, a: &[Eterm]) -> Result<Eterm, Exc> 
 #[doc(hidden)]
 pub struct Boot {
     program: crate::program::Program,
-    network: usize,
+    /// The next step of `erl_init`'s start for a program that does not boot OTP.
+    erl_init_step: usize,
     on_load: usize,
     /// The module whose on-load function is running.
     on_load_module: Option<Eterm>,
@@ -2674,14 +2675,19 @@ impl Boot {
     pub(crate) fn new(program: crate::program::Program) -> Self {
         Self {
             program,
-            network: 0,
+            erl_init_step: 0,
             on_load: 0,
             on_load_module: None,
             main_called: false,
         }
     }
 
-
+    /// The init process's next step. A program booted by OTP (entry `init:boot/1`) starts
+    /// as ERTS's first process does: `erl_init:start(init, BootArgs)`, compiled from OTP's
+    /// `erl_init`, which loads ERTS's static NIF libraries through the preloaded modules'
+    /// `on_load/0` functions and then calls `init:boot(BootArgs)` itself. Any other program
+    /// has no `erl_init` and runs the same steps of it for the modules it links (see
+    /// [`ERL_INIT_ON_LOADS`]), then its compiler-linked on-load functions, then its entry.
     pub(crate) fn advance(&mut self, p: &mut Process, mut result: u64) -> BootAction {
         if let Some(module) = self.on_load_module.take() {
             if !on_load_succeeded(p, result) {
@@ -2693,26 +2699,50 @@ impl Boot {
             return BootAction::Return(result);
         }
         let prog = &self.program;
-        // OTP's erl_init calls exported on_load/0 for the preloaded network
-        // modules. They come before the compiler's own on-load table.
-        const NETWORK: [&str; 2] = ["prim_socket", "prim_net"];
-        while let Some(name) = NETWORK.get(self.network) {
-            self.network += 1;
-            let Some(module) = crate::atom::lookup(name).map(Eterm::from_atom) else { continue };
-            let Some(fun) = crate::atom::lookup("on_load").map(Eterm::from_atom) else { continue };
-            if let Some(entry) = lookup_export(module, fun, 0) {
-                return BootAction::Call(entry);
-            }
+        if prog.otp_boot {
+            spawn_erts_system_processes(p);
+            let erl_init = crate::atom!("erl_init");
+            let start = crate::atom!("start");
+            let Some(entry) = lookup_export(erl_init, start, 2) else {
+                // The driver refuses an OTP boot without `erl_init`; a program still
+                // without it cannot boot, as ERTS cannot.
+                fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
+                return BootAction::Return(NON_VALUE);
+            };
+            // `erl_init:start(Mod, BootArgs)`: `Mod` is the boot module, `init` (ERTS's
+            // default `+i`); the boot arguments are binaries.
+            let args = boot_args(p, true);
+            p.set_x(0, crate::atom!("init"));
+            p.set_x(1, args);
+            self.main_called = true;
+            return BootAction::Call(entry);
         }
-        if !crate::on_load::enabled() {
-            if let Some(hook) = prog.on_load.get(self.on_load) {
-                self.on_load += 1;
-                self.on_load_module =
-                    Some(hook.module.map_or(crate::atom!("undefined"), Eterm::from_atom));
-                return BootAction::Call(hook.entry);
+        while let Some(&module) = ERL_INIT_ON_LOADS.get(self.erl_init_step) {
+            self.erl_init_step += 1;
+            // In OTP every one of these modules is preloaded; here a module the program
+            // does not link has no library to load.
+            if !crate::atom::lookup(module).is_some_and(crate::program::has_module) {
+                continue;
             }
+            let module = Eterm::from_atom(crate::atom::intern(module));
+            let Some(entry) = lookup_export(module, crate::atom!("on_load"), 0) else {
+                // The tree shaker keeps a linked module's exported `on_load/0`; a module
+                // without one is not OTP 29's and cannot load its library.
+                fail(p, Exc::error(Eterm::from_atom(abi::ATOM_UNDEF)));
+                return BootAction::Return(NON_VALUE);
+            };
+            return BootAction::Call(entry);
         }
-        prepare_main_entry(p, prog);
+        if let Some(hook) = prog.on_load.get(self.on_load) {
+            self.on_load += 1;
+            self.on_load_module =
+                Some(hook.module.map_or(crate::atom!("undefined"), Eterm::from_atom));
+            return BootAction::Call(hook.entry);
+        }
+        if prog.desc.entry_arity == 1 {
+            let argv = boot_args(p, false);
+            p.set_x(0, argv);
+        }
         self.main_called = true;
         BootAction::Call(prog.desc.entry())
     }
@@ -2764,32 +2794,44 @@ fn clear_exception(p: &mut Process) {
     p.raw_trace.clear();
 }
 
-fn prepare_main_entry(p: &mut Process, prog: &crate::program::Program) {
-    if prog.otp_boot {
-        let module = crate::atom!("erts_code_purger");
-        let start = crate::atom!("start");
-        if lookup_export(module, start, 0).is_some() {
-            let mfa = heap::make_tuple(p, &[module, start, Eterm::NIL]);
-            scheduler::spawn_compiled(
-                apply_entry as *const () as usize,
-                &[mfa],
-                SpawnOpts { system: true, ..Default::default() },
-                Some(p),
-            );
-        }
+/// The `on_load/0` calls of OTP 29.1.2's `erl_init:start/2` (`erts/preloaded/src/erl_init.erl`,
+/// lines 37-48 at tag `OTP-29.1.2`; compare when moving to another OTP release),
+/// in its order, for a program that does not boot OTP and so has no `erl_init`. Each runs
+/// when the program links the module and loads ERTS's static NIF library of that name.
+/// `erl_init` calls the network pair only when `prim_socket` is loaded, which in ERTS
+/// means socket support; here a linked `prim_net` without `prim_socket` is a program
+/// whose tree shaking dropped `prim_socket` (`net:gethostname/0` alone, say), and its
+/// `prim_net:on_load/0` still runs, as it did before this table.
+const ERL_INIT_ON_LOADS: [&str; 6] =
+    ["zlib", "erl_tracer", "prim_buffer", "prim_file", "prim_socket", "prim_net"];
+
+/// The system processes ERTS starts before its first process runs, of those beamrt has:
+/// `erts_code_purger:start/0`, when the program links it. (ERTS also starts
+/// `erts_literal_area_collector`, `erts_dirty_process_signal_handler` and
+/// `erts_trace_cleaner`, whose work beamrt does without them.)
+fn spawn_erts_system_processes(p: &mut Process) {
+    let module = crate::atom!("erts_code_purger");
+    let start = crate::atom!("start");
+    if lookup_export(module, start, 0).is_some() {
+        let mfa = heap::make_tuple(p, &[module, start, Eterm::NIL]);
+        scheduler::spawn_compiled(
+            apply_entry as *const () as usize,
+            &[mfa],
+            SpawnOpts { system: true, ..Default::default() },
+            Some(p),
+        );
     }
-    if prog.desc.entry_arity == 1 {
-        let args = PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let items: Vec<Eterm> = if crate::on_load::enabled() {
-            args.iter()
-                .map(|s| heap::make_binary(p, s.as_bytes()))
-                .collect()
-        } else {
-            args.iter().map(|s| heap::make_charlist(p, s)).collect()
-        };
-        let argv = heap::make_list(p, &items);
-        p.set_x(0, argv);
-    }
+}
+
+/// The command line after the program name: binaries for OTP's boot, else strings.
+fn boot_args(p: &mut Process, binaries: bool) -> Eterm {
+    let args = PLAIN_ARGS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let items: Vec<Eterm> = if binaries {
+        args.iter().map(|s| heap::make_binary(p, s.as_bytes())).collect()
+    } else {
+        args.iter().map(|s| heap::make_charlist(p, s)).collect()
+    };
+    heap::make_list(p, &items)
 }
 
 /// Init process of a standalone executable. Runs on-load hooks, the entry
@@ -2845,10 +2887,6 @@ pub(crate) unsafe fn initialize_program(
             eprintln!("beamrt: cannot initialize the OTP boot lifecycle: {error}");
             return Err(2);
         }
-    }
-    if let Err(e) = crate::nif::load_preloaded() {
-        eprintln!("beamrt: cannot load an OTP NIF library: {}", e.text());
-        return Err(2);
     }
     #[cfg(not(target_arch = "wasm32"))]
     fast_mfa::enable();

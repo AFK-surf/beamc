@@ -503,8 +503,8 @@ pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModu
     if let Some(entry) = crate::net::builtin(module) {
         return load_static(module, entry, load_info);
     }
-    if module == "prim_tty" {
-        return load_static(module, crate::prim_tty::entry(), load_info);
+    if let Some(entry) = builtin_library(module) {
+        return load_static(module, entry, load_info);
     }
     // Not a library's name and not built in: a linked library of another name may be for it.
     if let Some(entry) = static_entry(module, true) {
@@ -549,19 +549,21 @@ fn load_static(
     install(module, None, entry, core::ptr::null_mut(), load_info)
 }
 
-/// These preloaded OTP modules have explicit on_load exports. OTP's boot
-/// invokes them before loading the kernel; beamrt owns the equivalent Rust
-/// resources and only installs libraries for modules linked in the program.
-pub(crate) fn load_preloaded() -> Result<(), NifLoadError> {
-    for family in crate::bif::linked_bif_families() {
-        let Some(entry) = family.preloaded_nif else {
-            continue;
-        };
-        if atom::lookup(family.module).is_some_and(crate::program::has_module) {
-            load_static(family.module, entry(), heap::NIL)?;
-        }
+/// The NIF library beamrt carries for `module`, as ERTS links some statically: `prim_file`,
+/// `prim_buffer` and `zlib` (their BIF families, when the program links them), `prim_tty`
+/// and `erl_tracer`. Their `on_load/0` functions load them with `erlang:load_nif/2`
+/// (`erl_init:start/2` in OTP's boot, `prim_tty:load/0`).
+fn builtin_library(module: &str) -> Option<&'static ErlNifEntry> {
+    match module {
+        "prim_tty" => return Some(crate::prim_tty::entry()),
+        "erl_tracer" => return Some(crate::erl_tracer::entry()),
+        _ => {}
     }
-    Ok(())
+    crate::bif::linked_bif_families()
+        .into_iter()
+        .find(|family| family.module == module)
+        .and_then(|family| family.preloaded_nif)
+        .map(|entry| entry())
 }
 
 /// `dlopen`s a NIF shared library and binds it to `module`.

@@ -3219,11 +3219,11 @@ fn tree_shake_indexed(
     // 4. Implicit `beamrt` runtime hooks present in the input.
     //
     // Audit of every Rust -> Erlang call site in `crates/beamrt/src/**`:
-    // - `exports.rs:1945-1956` (`boot_entry`): calls `prim_socket:on_load/0` and
-    //   `prim_net:on_load/0` only if those modules are present (covered automatically by
-    //   `mark_module_visited` enqueueing `exported_on_load`), then runs `prog.on_load`
-    //   (covered by `mark_module_visited` enqueueing `m.on_load`), then `prog.desc.entry`.
-    // - `exports.rs:1957-1973`: spawns `erts_code_purger:start/0` only when `prog.otp_boot`.
+    // - `exports.rs` (`Boot::advance`): an OTP boot spawns `erts_code_purger:start/0` and
+    //   runs `erl_init:start/2` (both in `OTP_BOOT_HOOKS` / `CORE_RUNTIME_HOOKS`, every export
+    //   kept), which calls the preloaded modules' `on_load/0` and `init:boot/1`; any other
+    //   program runs `prog.on_load` (covered by `mark_module_visited` enqueueing
+    //   `m.on_load`), then `prog.desc.entry`.
     // - `exports.rs:1080-1096`: OTP boot shim (`init:*`, `code:*`) only when `on_load::enabled()`.
     // - `exports.rs:1119-1134`: `resolve_unloaded_export` calls `error_handler:undefined_function/3`
     //   if loaded, otherwise falls back directly to `undef(p, m, f, arity)`.
