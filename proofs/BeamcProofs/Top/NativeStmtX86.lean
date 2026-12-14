@@ -81,7 +81,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
   -- the object's reduction-check sites are the validator's (`DriverAgrees`, `finish_checked`)
   have hsites : obj.redsSites = Sim.VerifyRedsSites.siteCost sites := by
     have ag := agrees
-    obtain ⟨-, -, -, -, -, -, -, -, -, hrs⟩ := ag
+    obtain ⟨-, -, -, -, -, -, -, -, -, hrs, -⟩ := ag
     rw [hrs]; funext p
     simp [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hreds, Sim.VerifyRedsSites.siteCost]
   -- no site at the boot landing: a site has bytes inside the text, the landing is past it
