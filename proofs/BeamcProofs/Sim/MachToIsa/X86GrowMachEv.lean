@@ -211,7 +211,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     · exact (hown b ho).1 ⟨by omega, by omega⟩
   · rw [if_neg Bool.false_ne_true]
     exact ⟨fun r hr' => keepReg r (hsubC r hr'), trivial,
-      ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, trivial, List.take_length⟩
+      ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, trivial, fun _ => List.take_length⟩
   · exact ⟨rfl, rfl, frame, hop, lower', guard⟩
   · rw [if_pos trivial]
     refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_⟩

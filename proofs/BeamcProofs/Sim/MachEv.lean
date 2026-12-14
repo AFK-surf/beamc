@@ -33,6 +33,7 @@ import BeamcProofs.Sim.MachToIsa.EventTrace
 import BeamcProofs.Sim.FullRepr
 import BeamcProofs.Sim.MailboxW
 import BeamcProofs.Spec.F0Builtins
+import BeamcProofs.Spec.FullMachine
 
 open Aeneas Aeneas.Std
 
@@ -292,6 +293,8 @@ structure Proc (W : Type) where
   /-- `live_x`: how many x registers are roots. -/
   liveX : Nat
   world : W
+  /-- Ghost: the process's id, the recipient of its `evRecv` events (F2). -/
+  pid : EntityId
 
 /-- The message words the process holds (GC roots), in arrival order. -/
 abbrev Proc.mailbox {W : Type} (p : Proc W) : List (BitVec 64) := p.mbox.words
@@ -643,7 +646,28 @@ inductive RowSem where
   /-- `GrowStack frame` (R-GROW): lower `stack_limit` by at least `frame` rounded up to 16
   (`exports.rs:889-913`), never below the guard above `stackLo`. -/
   | grow
+  /-- `CallRt RecvPeek` (`recv_peek_impl`, `exports.rs`): fetch the signal queue (arrivals, the
+  row's `signals`), then peek: the scan's next message is remembered (`loop_rec`) and returned,
+  or `THE_NON_VALUE` with the peeked message forgotten. A pending exit goes to `exit_helper`
+  (the `exited` edge, `mayExit`). -/
+  | recvPeek
+  /-- `CallFunc RecvNext` (`recv_next_impl`): advance past the peeked message; returns `0`. -/
+  | recvNext
+  /-- `CallRt RecvRemove` (`scheduler::recv_remove`): remove the peeked message and return its
+  word; the event `evRecv pid msg`. -/
+  | recvRemove
+  /-- `CallRt RecvWait` (`recv_wait_body`, `scheduler.rs:4461`), as `Spec.waitTimeout`: with an
+  unexamined message `0` (scan again); timeout `0` resets the scan and returns `1`; else the
+  runtime's `wait` (`Runtime.wait`): arrivals (scan again, `0`), a timeout (reset, `1`). Blocking
+  (`BLOCK`, a suspended process) has no `s'` here: it is the `blocked` outcome. -/
+  | recvWait
   | unmodeled
+
+/-- The rows that move the mailbox themselves (`RowSem.holds` states their whole mailbox
+effect); `RowSat`'s mailbox clauses are for the others. -/
+def RowSem.ownsMailbox : RowSem → Bool
+  | .recvPeek | .recvNext | .recvRemove | .recvWait => true
+  | _ => false
 
 /-- One row of the table: one `R-RT-*` row of `proofs/README.md`. -/
 structure AbiRow where
@@ -742,6 +766,45 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       (ctxWord abi s' .stackLimit).toNat + (frame.val + 15) / 16 * 16 ≤
         (ctxWord abi s .stackLimit).toNat ∧
       s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s' .stackLimit).toNat
+  | .recvPeek, s, tr, w₁, s' =>
+    -- Arrivals first (`fetch_signals`), then the peek over the grown queue.
+    let mbA := (s'.proc.mailbox.drop s.proc.mailbox.length).foldl
+      (fun mb w => mb.enqueue false w) s.proc.mbox
+    tr = [] ∧ w₁ = s.proc.world ∧
+    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox ∧
+    s'.proc.mbox = mbA.setPeeked mbA.peek ∧
+    s'.m.regs arch.retReg = (mbA.peek.map (·.word)).getD theNonValue
+  | .recvNext, s, tr, w₁, s' =>
+    tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.advance ∧
+    s'.m.regs arch.retReg = 0
+  | .recvRemove, s, tr, w₁, s' =>
+    w₁ = s.proc.world ∧
+    ∃ w mb v, s.proc.mbox.remove = some (w, mb) ∧ s'.proc.mbox = mb ∧
+      s'.m.regs arch.retReg = w ∧ FullRepr (heapView arch prog s) w v ∧
+      tr = [.evRecv s.proc.pid v]
+  | .recvWait, s, tr, w₁, s' =>
+    ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
+    match FullMachine.timeoutValue runtime tv with
+    | none => False
+    | some duration =>
+      if s.proc.mbox.peek.isSome then
+        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox ∧ s'.m.regs arch.retReg = 0
+      else if duration = some 0 then
+        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+          s'.m.regs arch.retReg = 1
+      else
+        ∃ outcome, runtime.wait s.proc.world s.proc.pid duration = (outcome, w₁) ∧
+        tr = [.evYield] ∧
+        match outcome with
+        | .arrived messages =>
+          ∃ ws, List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2)
+              ws messages ∧
+            s'.proc.mbox = (ws.zip messages).foldl (fun mb p => mb.enqueue p.2.1 p.1)
+              s.proc.mbox ∧
+            s'.m.regs arch.retReg = 0
+        | .timedOut => duration.isSome ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+            s'.m.regs arch.retReg = 1
+        | .blocked => False
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -796,7 +859,8 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
     ReprKept arch prog s s' ∧ s'.proc.dict = s.proc.dict ∧ s'.proc.peers = s.proc.peers ∧
     s'.proc.xExtra = s.proc.xExtra ∧
-    s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox) ∧
+    (row.sem.ownsMailbox = false →
+      s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox)) ∧
   -- The row's own effect, then signal arrival.
   ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
     (if row.mayExhaust then
@@ -805,11 +869,11 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
         s.proc.mailbox.length ≤ s'.proc.mailbox.length ∧
         s'.proc.pendingExit = (s.proc.pendingExit.orElse fun _ => exit)
     else
-      s'.proc.world = w₁ ∧ s'.proc.mailbox = s.proc.mailbox ∧
+      s'.proc.world = w₁ ∧ (row.sem.ownsMailbox = false → s'.proc.mailbox = s.proc.mailbox) ∧
         s'.proc.pendingExit = s.proc.pendingExit) ∧
     -- The mailbox's bookkeeping moves only by the arrivals (ordinary lane, `enqueue false`).
-    s'.proc.mbox.ctl = ((s'.proc.mailbox.drop s.proc.mailbox.length).foldl
-      (fun mb w => mb.enqueue false w) s.proc.mbox).ctl ∧
+    (s'.proc.pid = s.proc.pid ∧ (row.sem.ownsMailbox = false → s'.proc.mbox.ctl = ((s'.proc.mailbox.drop s.proc.mailbox.length).foldl
+      (fun mb w => mb.enqueue false w) s.proc.mbox).ctl)) ∧
     -- The runtime never places the young generation over the stack or `ctx`.
     (Separated arch abi s → Separated arch abi s') ∧
     -- The heap outside the young generation stays in memory and separated (R-RT-SEPARATED).

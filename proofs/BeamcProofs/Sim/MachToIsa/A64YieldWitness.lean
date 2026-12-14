@@ -75,6 +75,7 @@ def procW : Proc Unit where
   bins _ := none
   excTrace := []
   mbox := {}
+  pid := ⟨0, 0, 0, 0⟩
   dict := []
   peers := []
   xExtra := []
@@ -171,7 +172,7 @@ theorem yield_collect_consistent (runtime : Runtime Unit) {thunkOf : Nat → Opt
     ?_⟩
   · show R0 r = Function.update R0 30 RA r
     rw [Function.update_of_ne (hkept r hr)]
-  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, rfl, fun h => ?_, fun _ => ?_, fun _ => ?_⟩
+  · refine ⟨rfl, fun _ => rfl, rfl, ?_, ?_, ⟨rfl, fun _ => by simp⟩, fun h => ?_, fun _ => ?_, fun _ => ?_⟩
     · simp only [Relocated]
       rw [hview]
       refine ⟨fun l hl v hrep => ?_, hWK _ _, hWK _ _, hWK _ _, hWK _ _, ?_⟩

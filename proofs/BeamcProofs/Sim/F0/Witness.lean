@@ -573,6 +573,7 @@ def proc0 : Proc Unit where
   bins _ := none
   excTrace := []
   mbox := {}
+  pid := ⟨0, 0, 0, 0⟩
   dict := []
   peers := []
   xExtra := []

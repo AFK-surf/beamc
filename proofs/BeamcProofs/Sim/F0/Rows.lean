@@ -48,6 +48,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
     {signals : W → List FullVal → Option FullVal → W → Prop}
     (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
     {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem}
+    (hsem : sem.ownsMailbox = false)
     {s s' : MachEv.State W} {tr : Trace}
     (sat : RowSat arch abi prog runtime signals (osBodyRow false false writes liveX sem) s tr s') :
     QuietRow arch abi prog writes s s' ∧
@@ -60,7 +61,7 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
   have mail : s'.proc.mailbox = s.proc.mailbox := by
     have drop : s'.proc.mailbox.drop s.proc.mailbox.length = [] :=
       List.forall₂_nil_right_iff.mp args
-    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take, drop,
+    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take hsem, drop,
       List.append_nil]
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
     ?_, ?_, csrs, repr.1, ⟨_, rfl⟩, ?_, sep, off, bins⟩, w₁, holds, hw, mail⟩
@@ -187,7 +188,7 @@ theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
   have mail : s'.proc.mailbox = s.proc.mailbox := by
     have drop : s'.proc.mailbox.drop s.proc.mailbox.length = [] :=
       List.forall₂_nil_right_iff.mp args
-    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take, drop,
+    rw [← List.take_append_drop s.proc.mailbox.length s'.proc.mailbox, take rfl, drop,
       List.append_nil]
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg, kept,
     ?_, repr.1, by rw [hw, hw₁], mail, ?_, sep, off, bins, limit⟩, htr⟩
