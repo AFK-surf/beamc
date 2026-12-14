@@ -1956,6 +1956,124 @@ theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {i
     exact effect_ok h
   all_goals exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h) nov bound
 
+/-! ### Constant rows (`const_node`) -/
+
+/-- The rows `const_node` reads (`defines_const`). -/
+def IsConstInstr : ssa.SsaInstr → Prop
+  | .ConstSmall .. | .ConstAtom .. | .ConstNil _ | .ConstFloatBits .. | .ConstLiteral .. => True
+  | _ => False
+
+theorem leaf_shape {ar ar' : ssa_sym.sym.Arena} {dst : ssa.ValId} {nd : ssa_sym.sym.Node}
+    {r : ssa_sym.ssa.InstrSym}
+    (h : (do let (n, ar1) ← BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd
+             let r ← BeamcCore.CertCheck.ssa_sym.ssa.pure dst n
+             ok (r, ar1)) = ok (r, ar')) :
+    ∃ n, BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd = ok (n, ar') ∧ r.defs.val = [(dst, n)] := by
+  obtain ⟨⟨n, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  ok_inj h
+  obtain ⟨rfl, rfl⟩ := h
+  exact ⟨n, hi, (pure_fields hp).1⟩
+
+theorem unsup_shape {ar ar' : ssa_sym.sym.Arena} {r : ssa_sym.ssa.InstrSym}
+    (h : (do let r ← BeamcCore.CertCheck.ssa_sym.ssa.other .Unsupported; ok (r, ar)) = ok (r, ar')) :
+    ar' = ar ∧ r.defs.val = [] := by
+  obtain ⟨r0, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  ok_inj h
+  obtain ⟨rfl, rfl⟩ := h
+  rw [other_ok h0]
+  exact ⟨rfl, rfl⟩
+
+/-- A constant row's `instr_sym`: no definition, or one leaf interned. -/
+theorem const_sym {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym} (hc : IsConstInstr ins)
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym ar f ins args = ok (r, ar')) :
+    (ar' = ar ∧ r.defs.val = []) ∨ ∃ (dst : ssa.ValId) (nd : ssa_sym.sym.Node) (n : U32),
+      BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd = ok (n, ar') ∧ r.defs.val = [(dst, n)] ∧
+      baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
+  cases ins
+  all_goals first | (simp [IsConstInstr] at hc; done) | skip
+  case ConstNil dst =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    obtain ⟨n, hi, hd⟩ := leaf_shape h
+    exact Or.inr ⟨dst, _, n, hi, hd, by simp [baseRecipe, absNode]⟩
+  case ConstLiteral dst lit =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    obtain ⟨n, hi, hd⟩ := leaf_shape h
+    exact Or.inr ⟨dst, _, n, hi, hd, by simp [baseRecipe, absNode]⟩
+  case ConstAtom dst atom =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · obtain ⟨n, hi, hd⟩ := leaf_shape h
+      exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+    · exact Or.inl (unsup_shape h)
+  case ConstFloatBits dst bits =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · obtain ⟨n, hi, hd⟩ := leaf_shape h
+      exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+    · vtcmp h
+      split at h
+      · obtain ⟨n, hi, hd⟩ := leaf_shape h
+        exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+      · exact Or.inl (unsup_shape h)
+  case ConstSmall dst val =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · obtain ⟨n, hi, hd⟩ := leaf_shape h
+      exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+    · vtcmp h
+      split at h
+      · obtain ⟨n, hi, hd⟩ := leaf_shape h
+        exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
+      · vtcmp h
+        split at h
+        · split at h
+          · rename_i c3
+            obtain ⟨n, hi, hd⟩ := leaf_shape h
+            exact Or.inr ⟨dst, _, n, hi, hd, by subst c3; simp_all [baseRecipe, absNode]⟩
+          · split at h
+            · rename_i c4
+              obtain ⟨n, hi, hd⟩ := leaf_shape h
+              exact Or.inr ⟨dst, _, n, hi, hd, by subst c4; simp_all [baseRecipe, absNode]⟩
+            · exact Or.inl (unsup_shape h)
+        · exact Or.inl (unsup_shape h)
+
+theorem const_sym_ext {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym} (hc : IsConstInstr ins)
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f ins args = ok (r, ar')) :
+    (ar' = ar ∧ r.defs.val = []) ∨ ∃ (dst : ssa.ValId) (nd : ssa_sym.sym.Node) (n : U32),
+      BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd = ok (n, ar') ∧ r.defs.val = [(dst, n)] ∧
+      baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
+  cases ins
+  all_goals first | (simp [IsConstInstr] at hc; done) | skip
+  all_goals (unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at h; exact const_sym hc h)
+
+/-- `const_sym` through the `path_check` wrapper. -/
+theorem const_sym_pc {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym} (hc : IsConstInstr ins)
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args = ok (r, ar')) :
+    (ar' = ar ∧ r.defs.val = []) ∨ ∃ (dst : ssa.ValId) (nd : ssa_sym.sym.Node) (n : U32),
+      BeamcCore.CertCheck.ssa_sym.sym.Arena.intern ar nd = ok (n, ar') ∧ r.defs.val = [(dst, n)] ∧
+      baseRecipe f ins [] = .pure dst (.leaf (absNode nd)) := by
+  cases ins
+  all_goals first | (simp [IsConstInstr] at hc; done) | skip
+  all_goals exact const_sym_ext hc ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h)
+
 /-! ### Terminators -/
 
 def absTermSym : BeamcCore.CertCheck.ssa_sym.ssa.TermSym → TermSym

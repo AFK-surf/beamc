@@ -97,7 +97,7 @@ inductive RowsNext (f : ssa.SsaFunction) (px : BeamcCore.CertCheck.certfmt.PathE
 def JustifiesFails (E : Env) : Prop :=
   ∀ (ar : ssa_sym.sym.Arena) ps px d (node : U32) (holds : Bool) w ar' w',
     BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
-    denoteFails (absArena ar') E node.val = some holds
+    absArena ar <+: absArena ar' ∧ denoteFails (absArena ar') E node.val = some holds
 
 
 /-! ## `src_val` / `syms` -/
