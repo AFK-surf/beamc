@@ -221,7 +221,7 @@ theorem pair_eq_true {p q : Std.U32 × Std.I64}
 `MachRel`, not a walk premise): two byte ranges that `region_of` places in different known regions
 (the bounded stack, the process context, a term object or the fresh young heap) are apart. -/
 def RegionApart (ρ : Std.U32 → BitVec 64) (ar : Arena) (st : certcheck_mach.MState) : Prop :=
-  ∀ (a b : Std.U32) (wa wb : Std.U8) (ra rb : Std.U8),
+  ∀ (a b : Std.U32) (wa wb : Std.U8) (ra rb : Std.U8), 0 < wa.val → 0 < wb.val →
     certcheck_mach.region_of ar st a wa = ok ra → certcheck_mach.region_of ar st b wb = ok rb →
     ra ≠ certcheck_mach.RG_NONE → rb ≠ certcheck_mach.RG_NONE → ra ≠ rb →
     ByteApart (ρ a) wa.val (ρ b) wb.val
@@ -229,7 +229,8 @@ def RegionApart (ρ : Std.U32 → BitVec 64) (ar : Arena) (st : certcheck_mach.M
 /-- **`disjoint_in` is sound** under the region premise. -/
 theorem disjoint_in_sound {ar : Arena} {st : certcheck_mach.MState} (val : AddrVal ρ ar)
     (reg : RegionApart ρ ar st)
-    {a b : Std.U32} {wa wb : Std.U8} (h : certcheck_mach.disjoint_in ar st a wa b wb = ok true) :
+    {a b : Std.U32} {wa wb : Std.U8} (pa : 0 < wa.val) (pb : 0 < wb.val)
+    (h : certcheck_mach.disjoint_in ar st a wa b wb = ok true) :
     ByteApart (ρ a) wa.val (ρ b) wb.val := by
   unfold certcheck_mach.disjoint_in at h
   obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -242,7 +243,7 @@ theorem disjoint_in_sound {ar : Arena} {st : certcheck_mach.MState} (val : AddrV
     by_cases h2 : rb = certcheck_mach.RG_NONE
     · simp [h1, h2] at h
     simp [h1, h2] at h
-    exact reg a b wa wb ra rb hra hrb h1 h2 (fun e => h (by rw [e]))
+    exact reg a b wa wb ra rb pa pb hra hrb h1 h2 (fun e => h (by rw [e]))
   · exact disjoint_sound val hb1
 
 /-- **The meaning of `mem_read`'s scan**: on a found write, the word of the path memory at the
@@ -261,7 +262,7 @@ theorem mem_read_sem {ar : Arena} (val : AddrVal ρ ar)
   have apartOf : ∀ x ∈ st.mem.val, certcheck_mach.disjoint_in ar st x.1 x.2.1 addr 8#u8 = ok true →
       ByteApart (ρ x.1) 8 (ρ addr) 8 := by
     intro x hx hd
-    have := disjoint_in_sound val reg hd
+    have := disjoint_in_sound val reg (by rw [all8 x hx]; decide) (by decide) hd
     rw [all8 x hx] at this
     simpa using this
   refine ⟨fun hd hne => ?_, fun hd => ?_⟩
@@ -327,7 +328,8 @@ theorem mem_read_sem_w {ar : Arena} (val : AddrVal ρ ar)
     have hall : ∀ x ∈ st.mem.val, ByteApart (ρ x.1) 8 (ρ addr) wd.val := by
       intro x hx
       obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hx
-      have := disjoint_in_sound val reg (hdisj j hj (Nat.zero_le _))
+      have := disjoint_in_sound val reg (by rw [all8 _ (List.getElem_mem hj)]; decide)
+        (by omega) (hdisj j hj (Nat.zero_le _))
       rw [all8 _ (List.getElem_mem hj)] at this
       simpa using this
     exact readSized_applyWrites_apart M st.mem.val (ρ addr) hwd hall

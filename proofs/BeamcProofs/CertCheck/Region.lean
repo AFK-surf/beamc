@@ -2983,6 +2983,202 @@ theorem contains_mem {xs : Slice Std.U32} {x : Std.U32}
         subst e; exact inv)
   exact post _ _ (fun h => by cases h) h rfl
 
+/-! ### Which range a known region is (classification of `regionAt`) -/
+
+/-- The boxed-object test of `regionAt` (extracted, verbatim): `k` addresses word `(k+2)/8` of
+the object (a boxed pointer is the object's address plus 2), inside its size. -/
+def boxedTest (tag : Std.U64) (k : Std.I64) (b : Std.U32) (st : certcheck_mach.MState) :
+    Result Bool :=
+  if tag = abi.TAG_PRIMARY_BOXED
+  then
+    if k >= (-2)#i64
+    then
+      do
+      let i1 ← k + 2#i64
+      let i2 ← i1 % 8#i64
+      if i2 = 0#i64
+      then
+        let i3 ← i1 / 8#i64
+        let s1 := alloc.vec.Vec.deref st.sizes
+        let i4 ← certcheck_mach.size_of_obj s1 b
+        ok (i3 < i4)
+      else ok false
+    else ok false
+  else ok false
+
+/-- The cons-cell test of `regionAt` (extracted, verbatim): a list pointer is the cell's address
+plus 1, so the head is at `-1` and the tail at `7`. -/
+def consTest (tag : Std.U64) (k : Std.I64) : Result Bool :=
+  if tag = abi.TAG_PRIMARY_LIST
+  then if k = (-1)#i64
+       then ok true
+       else ok (k = 7#i64)
+  else ok false
+
+/-- A term object's word: the base is one of the state's terms, the width a word, and the offset
+inside a boxed object or a cons cell (by the base's tag fact). -/
+def TermWord (b : Std.U32) (k : Std.I64) (width : Std.U8) (st : certcheck_mach.MState) : Prop :=
+  certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true ∧ width = 8#u8 ∧
+    ∃ tag, certcheck_mach.fact_of (alloc.vec.Vec.deref st.tags) b = ok tag ∧
+      (boxedTest tag k b st = ok true ∨ consTest tag k = ok true)
+
+theorem regionOther_terms {b : Std.U32} {k : Std.I64} {width : Std.U8}
+    {st : certcheck_mach.MState} {r : Std.U8}
+    (h : (do
+      let s := alloc.vec.Vec.deref st.tags
+      let tag ← certcheck_mach.fact_of s b
+      let boxed ← boxedTest tag k b st
+      let cons ← consTest tag k
+      let s1 := alloc.vec.Vec.deref st.terms
+      let b1 ← certcheck_mach.contains s1 b
+      if b1
+      then
+        if width = 8#u8
+        then
+          if boxed
+          then ok certcheck_mach.RG_HEAP
+          else
+            if cons
+            then ok certcheck_mach.RG_HEAP
+            else ok certcheck_mach.RG_NONE
+        else ok certcheck_mach.RG_NONE
+      else ok certcheck_mach.RG_NONE) = ok r)
+    (hr : r ≠ certcheck_mach.RG_NONE) :
+    r = certcheck_mach.RG_HEAP ∧ TermWord b k width st := by
+  obtain ⟨tag, htag, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨boxed, hbx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨cons, hcn, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases b1
+  · simp only [Bool.false_eq_true, ↓reduceIte] at h
+    exact absurd (Result.ok_injective h).symm hr
+  simp only [↓reduceIte] at h
+  by_cases hw : width = 8#u8
+  · rw [if_pos hw] at h
+    cases boxed
+    · cases cons
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        exact absurd (Result.ok_injective h).symm hr
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        exact ⟨(Result.ok_injective h).symm, hb1, hw, tag, htag, .inr hcn⟩
+    · simp only [↓reduceIte] at h
+      exact ⟨(Result.ok_injective h).symm, hb1, hw, tag, htag, .inl hbx⟩
+  · rw [if_neg hw] at h
+    exact absurd (Result.ok_injective h).symm hr
+
+/-- The young-heap range: `heap0`'s allocation this epoch, `[0, room)`. -/
+def HeapWord (b : Std.U32) (k : Std.I64) (width : Std.U8) (st : certcheck_mach.MState) : Prop :=
+  b = st.heap0 ∧ st.room > 0#i64 ∧ k >= 0#i64 ∧
+    core.num.I64.saturating_add k (UScalar.hcast .I64 width) <= st.room
+
+/-- **A known region at another base is the heap**: the young allocation or a term object. -/
+theorem regionOther_heap {b : Std.U32} {k : Std.I64} {width : Std.U8}
+    {st : certcheck_mach.MState} {r : Std.U8} (h : regionOther b k width st = ok r)
+    (hr : r ≠ certcheck_mach.RG_NONE) :
+    r = certcheck_mach.RG_HEAP ∧ (HeapWord b k width st ∨ TermWord b k width st) := by
+  unfold regionOther at h
+  simp only [lift, bind_ok] at h
+  by_cases hb : b = st.heap0
+  · rw [if_pos hb] at h
+    by_cases hroom : st.room > 0#i64
+    · rw [if_pos hroom] at h
+      by_cases hk : k >= 0#i64
+      · rw [if_pos hk] at h
+        by_cases he : core.num.I64.saturating_add k (UScalar.hcast .I64 width) <= st.room
+        · rw [if_pos he] at h
+          exact ⟨(Result.ok_injective h).symm, .inl ⟨hb, hroom, hk, he⟩⟩
+        · rw [if_neg he] at h
+          exact absurd (Result.ok_injective h).symm hr
+      · rw [if_neg hk] at h
+        exact absurd (Result.ok_injective h).symm hr
+    · rw [if_neg hroom] at h
+      obtain ⟨e, t⟩ := regionOther_terms h hr
+      exact ⟨e, .inr t⟩
+  · rw [if_neg hb] at h
+    obtain ⟨e, t⟩ := regionOther_terms h hr
+    exact ⟨e, .inr t⟩
+
+/-- The stack range: offsets `[-lo, stack_hi)` from the entry SP, `lo = min(stack_lo,
+STACK_GUARD + 16)`. -/
+def StackWord (k : Std.I64) (width : Std.U8) (st : certcheck_mach.MState) : Prop :=
+  ∃ guard nl, (do
+      let i1 ← lift (UScalar.hcast .I64 mach_verify.cert.STACK_GUARD)
+      i1 + 16#i64) = ok guard ∧
+    (-. (if st.stack_lo < guard then st.stack_lo else guard)) = ok nl ∧
+    k >= nl ∧ core.num.I64.saturating_add k (UScalar.hcast .I64 width) <= st.stack_hi
+
+/-- **The classification of a known region**: the stack (base `SpEntry`), a `ctx` word (base
+`Ctx`, a real offset), or the heap (any other base: the young allocation or a term object). -/
+theorem regionAt_cases {n : BeamcCore.Opt.ssa_sym.sym.Node} {b : Std.U32} {k : Std.I64}
+    {width : Std.U8} {st : certcheck_mach.MState} {r : Std.U8} (h : regionAt n b k width st = ok r)
+    (hr : r ≠ certcheck_mach.RG_NONE) :
+    (n = .SpEntry ∧ r = certcheck_mach.RG_STACK ∧ StackWord k width st) ∨
+    (n = .Ctx ∧ r = certcheck_mach.RG_CTX ∧ width = 8#u8 ∧
+      certcheck_mach.ctx_real_offset k = ok true) ∨
+    (n ≠ .SpEntry ∧ n ≠ .Ctx ∧ r = certcheck_mach.RG_HEAP ∧
+      (HeapWord b k width st ∨ TermWord b k width st)) := by
+  by_cases e1 : n = .SpEntry
+  · subst e1
+    left
+    refine ⟨rfl, ?_⟩
+    unfold regionAt at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨guard, hg, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨lo, hlo, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hlo' : lo = (if st.stack_lo < guard then st.stack_lo else guard) := by
+      by_cases hc : st.stack_lo < guard <;> simp only [hc, ↓reduceIte] at hlo ⊢ <;>
+        exact (Result.ok_injective hlo).symm
+    subst hlo'
+    have core_ : ∀ (h : (do
+        let i2 ← -. (if st.stack_lo < guard then st.stack_lo else guard)
+        if k >= i2
+        then
+          if core.num.I64.saturating_add k (UScalar.hcast .I64 width) <= st.stack_hi
+          then ok certcheck_mach.RG_STACK
+          else ok certcheck_mach.RG_NONE
+        else ok certcheck_mach.RG_NONE) = ok r),
+        r = certcheck_mach.RG_STACK ∧ StackWord k width st := by
+      intro h
+      obtain ⟨nl, hnl, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      by_cases hk : k >= nl
+      · rw [if_pos hk] at h
+        by_cases he : core.num.I64.saturating_add k (UScalar.hcast .I64 width) <= st.stack_hi
+        · rw [if_pos he] at h
+          exact ⟨(Result.ok_injective h).symm, guard, nl, by simpa [lift] using hg, hnl, hk, he⟩
+        · rw [if_neg he] at h
+          exact absurd (Result.ok_injective h).symm hr
+      · rw [if_neg hk] at h
+        exact absurd (Result.ok_injective h).symm hr
+    by_cases hlo0 : st.stack_lo > 0#i64
+    · rw [if_pos hlo0] at h
+      exact core_ h
+    · rw [if_neg hlo0] at h
+      by_cases hhi : st.stack_hi > 0#i64
+      · rw [if_pos hhi] at h
+        exact core_ h
+      · rw [if_neg hhi] at h
+        exact absurd (Result.ok_injective h).symm hr
+  by_cases e2 : n = .Ctx
+  · subst e2
+    right; left
+    refine ⟨rfl, ?_⟩
+    unfold regionAt at h
+    simp only [lift, bind_ok] at h
+    by_cases hw : width = 8#u8
+    · rw [if_pos hw] at h
+      obtain ⟨b1, hb1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases b1
+      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+        exact absurd (Result.ok_injective h).symm hr
+      · simp only [↓reduceIte] at h
+        exact ⟨(Result.ok_injective h).symm, hw, hb1⟩
+    · rw [if_neg hw] at h
+      exact absurd (Result.ok_injective h).symm hr
+  right; right
+  rw [regionAt_other e1 e2] at h
+  obtain ⟨e, c⟩ := regionOther_heap h hr
+  exact ⟨e1, e2, e, c⟩
+
 /-- The region's base nodes lie in the arena (below `n`). -/
 def RegionBelow (st : certcheck_mach.MState) (n : Nat) : Prop :=
   (st.room > 0#i64 → st.heap0.val < n) ∧ ∀ t ∈ st.terms.val, t.val < n
@@ -3001,7 +3197,8 @@ matter, so the walk keeps it as the arena grows. Given at a path's start from `M
 / `OffSeparated` (through `MachRel`). -/
 def RegionApartE (E : WEnv) (ρ : Nat → BitVec 64) (st : certcheck_mach.MState) : Prop :=
   ∀ (n1 n2 : BeamcCore.Opt.ssa_sym.sym.Node) (b1 b2 : Std.U32) (k1 k2 : Std.I64) (w1 w2 : Std.U8)
-    (r1 r2 : Std.U8), regionAt n1 b1 k1 w1 st = ok r1 → regionAt n2 b2 k2 w2 st = ok r2 →
+    (r1 r2 : Std.U8), 0 < w1.val → 0 < w2.val →
+    regionAt n1 b1 k1 w1 st = ok r1 → regionAt n2 b2 k2 w2 st = ok r2 →
     r1 ≠ certcheck_mach.RG_NONE → r2 ≠ certcheck_mach.RG_NONE → r1 ≠ r2 →
     ByteApart (baseWord E ρ n1 b1 + k1.bv) w1.val (baseWord E ρ n2 b2 + k2.bv) w2.val
 
@@ -3018,7 +3215,7 @@ theorem regionApart_of {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv}
     (pv : PathVal (wArena arF) E ρ)
     (val : AddrVal (fun x => ρ x.val) ar) (h : RegionApartE E ρ st) :
     RegionApart (fun x => ρ x.val) ar st := by
-  intro a c wa wc ra rc ha hc h1 h2 h3
+  intro a c wa wc ra rc pa pc ha hc h1 h2 h3
   rw [region_of_eq] at ha hc
   obtain ⟨⟨b1, k1⟩, hb1, ha⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ha
   obtain ⟨n1, hn1, ha⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp ha
@@ -3028,7 +3225,7 @@ theorem regionApart_of {ar arF : BeamcCore.Opt.ssa_sym.sym.Arena} {E : WEnv}
   have e2 := base_off_sound val hb2
   have w1 := baseWord_eq pv (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (get_ok hn1))
   have w2 := baseWord_eq pv (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre (get_ok hn2))
-  have := h n1 n2 b1 b2 k1 k2 wa wc ra rc ha hc h1 h2 h3
+  have := h n1 n2 b1 b2 k1 k2 wa wc ra rc pa pc ha hc h1 h2 h3
   rw [w1, w2] at this
   beta_reduce
   try simp only at e1 e2
@@ -3069,7 +3266,7 @@ theorem RegionApartE.mono {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' : c
     (hρ : ∀ b : Std.U32, ((b = st.heap0 ∧ st.room > 0#i64) ∨
       certcheck_mach.contains (alloc.vec.Vec.deref st.terms) b = ok true) → ρ' b.val = ρ b.val)
     (hst : RegionSame st st') : RegionApartE E' ρ' st' := by
-  intro n1 n2 b1 b2 k1 k2 w1 w2 r1 r2 h1 h2 n1' n2' ne
+  intro n1 n2 b1 b2 k1 k2 w1 w2 r1 r2 p1 p2 h1 h2 n1' n2' ne
   rw [regionAt_congr hst] at h1 h2
   have base : ∀ n b k w r, regionAt n b k w st = ok r → r ≠ certcheck_mach.RG_NONE →
       baseWord E' ρ' n b = baseWord E ρ n b := by
@@ -3082,7 +3279,7 @@ theorem RegionApartE.mono {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' : c
     have := hρ b (regionOther_some hr hn)
     cases n <;> first | exact absurd rfl e1 | exact absurd rfl e2 | exact this
   rw [base n1 b1 k1 w1 r1 h1 n1', base n2 b2 k2 w2 r2 h2 n2']
-  exact h n1 n2 b1 b2 k1 k2 w1 w2 r1 r2 h1 h2 n1' n2' ne
+  exact h n1 n2 b1 b2 k1 k2 w1 w2 r1 r2 p1 p2 h1 h2 n1' n2' ne
 
 /-- `REGION-APART` is kept when the valuation only grows above the region's base nodes. -/
 theorem RegionApartE.extend {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' : certcheck_mach.MState}
@@ -3094,5 +3291,45 @@ theorem RegionApartE.extend {E E' : WEnv} {ρ ρ' : Nat → BitVec 64} {st st' :
     · exact below.1 hr
     · exact below.2 _ (by simpa [alloc.vec.Vec.deref] using contains_mem hc))) hst
 
+
+/-- Two byte ranges that do not wrap and do not overlap (as naturals, distinct starts) are apart
+(modular). -/
+theorem byteApart_of_disjoint {A B : BitVec 64} {wa wb : Nat}
+    (ha : A.toNat + wa ≤ 2 ^ 64) (hb : B.toNat + wb ≤ 2 ^ 64)
+    (h : (A.toNat + wa ≤ B.toNat ∧ A.toNat < B.toNat) ∨ (B.toNat + wb ≤ A.toNat ∧ B.toNat < A.toNat)) :
+    ByteApart A wa B wb := by
+  unfold ByteApart
+  have hA := A.isLt
+  have hB := B.isLt
+  have big : ∀ x y : Nat, x ≤ y → y < 2 ^ 64 → (2 ^ 64 - x + y) % 2 ^ 64 = y - x := by
+    intro x y hxy hy
+    rw [show 2 ^ 64 - x + y = (y - x) + 2 ^ 64 by omega, Nat.add_mod_right,
+      Nat.mod_eq_of_lt (by omega)]
+  have small : ∀ x y : Nat, y < x → x < 2 ^ 64 → (2 ^ 64 - x + y) % 2 ^ 64 = 2 ^ 64 - x + y := by
+    intro x y hxy hx
+    exact Nat.mod_eq_of_lt (by omega)
+  rcases h with ⟨h, h'⟩ | ⟨h, h'⟩
+  · constructor
+    · rw [BitVec.toNat_sub, big _ _ (by omega) hB]; omega
+    · rw [BitVec.toNat_sub, small _ _ (by omega) hB]; omega
+  · constructor
+    · rw [BitVec.toNat_sub, small _ _ (by omega) hA]; omega
+    · rw [BitVec.toNat_sub, big _ _ (by omega) hA]; omega
+
+/-- **`REGION-APART` from zones**: if every known region's range lies (without wrapping) in its
+region's zone, and the zones of different regions are apart, the premise holds. The machine
+instance takes the zones from `MachEv.Separated` / `OffSeparated` at the epoch's start. -/
+theorem regionApartE_of_zones {E : WEnv} {ρ : Nat → BitVec 64} {st : certcheck_mach.MState}
+    (Z : Std.U8 → Nat → Nat → Prop)
+    (mem : ∀ n b k w r, 0 < w.val → regionAt n b k w st = ok r → r ≠ certcheck_mach.RG_NONE →
+      (baseWord E ρ n b + k.bv).toNat + w.val ≤ 2 ^ 64 ∧
+        Z r (baseWord E ρ n b + k.bv).toNat w.val)
+    (apart : ∀ r1 r2 a1 w1 a2 w2, r1 ≠ r2 → Z r1 a1 w1 → Z r2 a2 w2 →
+      (a1 + w1 ≤ a2 ∧ a1 < a2) ∨ (a2 + w2 ≤ a1 ∧ a2 < a1)) :
+    RegionApartE E ρ st := by
+  intro n1 n2 b1 b2 k1 k2 w1 w2 r1 r2 p1 p2 h1 h2 n1' n2' ne
+  obtain ⟨o1, z1⟩ := mem n1 b1 k1 w1 r1 p1 h1 n1'
+  obtain ⟨o2, z2⟩ := mem n2 b2 k2 w2 r2 p2 h2 n2'
+  exact byteApart_of_disjoint o1 o2 (apart _ _ _ _ _ _ ne z1 z2)
 
 end BeamcProofs.CertCheck.Region
