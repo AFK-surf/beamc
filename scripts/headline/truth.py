@@ -46,30 +46,21 @@ for b in beams:
     units.append(("mod:" + os.path.basename(b)[:-5], [b]))
 
 
-# While the selection validator is not wired into the certified build the driver refuses
-# `--certified` unless this variable is 1 (then it says the build is not certified).
-NO_SEL = "BEAMC_CERTIFIED_WITHOUT_SELECTION_CHECK"
-
-
-def run(unit, without_selection_check=False):
+def run(unit):
     name, files = unit
-    env = dict(os.environ)
-    env.pop(NO_SEL, None)
-    if without_selection_check:
-        env[NO_SEL] = "1"
     mods = [os.path.basename(f)[:-5] for f in files]
     with tempfile.TemporaryDirectory() as d:
         obj = os.path.join(d, "out.o")
         t = time.time()
         try:
             p = subprocess.run([beamc, "--certified", "--target", "x86_64-linux", "--emit", "check", "-o", obj] + files,
-                               capture_output=True, text=True, timeout=TIMEOUT, env=env)
+                               capture_output=True, text=True, timeout=TIMEOUT)
             rc, msg = p.returncode, (p.stderr.strip() or p.stdout.strip())
         except subprocess.TimeoutExpired:
             rc, msg = None, f"timeout after {TIMEOUT} s"
         # `--emit check` (CERTIFIED-CLOSED-INPUTS): the certified compile and every check, no output.
         ok = rc == 0
-    lines = [l for l in msg.splitlines() if l.strip() and NO_SEL + "=1: not a certified build" not in l]
+    lines = [l for l in msg.splitlines() if l.strip()]
     r = {
         "unit": name,
         "modules": len(files),
@@ -80,18 +71,6 @@ def run(unit, without_selection_check=False):
         "message": "" if ok else (lines[-1][:300] if lines else f"exit {rc} without a message"),
         "seconds": round(time.time() - t, 1),
     }
-    if name.startswith("mod:") and not without_selection_check:
-        # The build side of a single module: the same certified path with the selection
-        # validator's refusal lifted (`compiled_without_selection_check`); combine.py counts a
-        # module only when, in addition, the selection checker accepts all its functions.
-        if ok:
-            r["compiled_without_selection_check"] = True
-        elif NO_SEL in r["message"]:
-            r2 = run(unit, True)
-            r["compiled_without_selection_check"] = r2["compiled"]
-            r["message_without_selection_check"] = r2["message"]
-        else:
-            r["compiled_without_selection_check"] = False
     return r
 
 
@@ -117,11 +96,8 @@ json.dump({
     "modules": {
         "definition": "each .beam of OTP compiled alone as one program by beamc --certified; calls "
                       "to other modules are external (linkExternal: linked as imports, their "
-                      "definitions not part of the program). compiled_without_selection_check: the "
-                      "same run with " + NO_SEL + "=1 when the driver refuses --certified for want "
-                      "of the selection validator",
+                      "definitions not part of the program)",
         "total": len(mods_r),
-        "compiled_without_selection_check": sum(r["compiled_without_selection_check"] for r in mods_r),
         "compiled": sum(r["compiled"] for r in mods_r),
         "functions_compiled": sum(r["functions"] for r in mods_r if r["compiled"]),
         "units": mods_r,

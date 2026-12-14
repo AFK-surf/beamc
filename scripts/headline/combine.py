@@ -204,7 +204,7 @@ for line in open(alone_p):
 if set(sel_ok) != set(modules_all):
     sys.exit(f"combine: functions-alone.tsv covers {len(sel_ok)} modules, the census {len(modules_all)}")
 build_side = sorted(u["unit"][len("mod:"):] for u in truth["modules"]["units"]
-                    if u["compiled_without_selection_check"] and sel_ok[u["unit"][len("mod:"):]])
+                    if u["compiled"] and sel_ok[u["unit"][len("mod:"):]])
 
 whole = truth["otp"]
 pm = truth["modules"]
@@ -310,8 +310,7 @@ out = {
         "build_side": {
             "modules": len(build_side),
             "functions": sum(fn_count[m] for m in build_side),
-            "definition": "modules the certified path compiles alone with the selection validator's "
-                          "refusal lifted (compiled_without_selection_check) and whose every function "
+            "definition": "modules the certified path compiles alone (compiled) and whose every function "
                           "(module_info/0,1 included) linear_check accepts in the census (functions: "
                           "module_info/0,1 excluded). The selection verdicts come from the census of "
                           "the module alone (functions-alone.tsv), the program the single-module build "
