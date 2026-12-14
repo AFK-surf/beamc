@@ -10986,6 +10986,30 @@ def ssa.lift.FnLift.lift_bs_get_binary_all
         Unit (core.convert.FromSame CompileError) residual
     ok (r1, self1)
 
+/-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::uarg32]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
+def ssa.lift.FnLift.uarg32
+  (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
+  («at» : Std.Usize) :
+  Result (core.result.Result Std.U32 CompileError)
+  := do
+  let r ← ssa.lift.FnLift.uarg self input a «at»
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (UScalar.cast .U64 core.num.U32.MAX)
+    if val > i
+    then
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "bs_match unit does not fit in 32 bits") «at»
+      ok (core.result.Result.Err ce)
+    else let i1 ← lift (UScalar.cast .U32 val)
+         ok (core.result.Result.Ok i1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Std.U32 (core.convert.FromSame CompileError) residual
+
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prim0]:
     Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.prim0
@@ -11072,11 +11096,10 @@ def ssa.lift.FnLift.lift_bs_match_command
         then
           let i3 ← k + 2#usize
           let ba1 ← Slice.index_usize l i3
-          let r1 ← ssa.lift.FnLift.uarg self input ba1 idx
+          let r1 ← ssa.lift.FnLift.uarg32 self input ba1 idx
           let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
           match cf1 with
           | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let unit ← lift (UScalar.cast .U32 val1)
             let b1 ← ssa.lift.unsigned_overflow size
             if b1
             then
@@ -11110,7 +11133,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                 let ret := alloc.slice.Slice.into_vec y
                 let (r3, self1) ←
                   ssa.lift.FnLift.test self input (ssa.PrimOp.BsEnsureAtLeast
-                    val2 unit) ret fail_lab idx
+                    val2 val1) ret fail_lab idx
                 let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                 match cf3 with
                 | core.ops.control_flow.ControlFlow.Continue _ =>
@@ -11194,11 +11217,10 @@ def ssa.lift.FnLift.lift_bs_match_command
           then
             let i3 ← k + 2#usize
             let ba1 ← Slice.index_usize l i3
-            let r1 ← ssa.lift.FnLift.uarg self input ba1 idx
+            let r1 ← ssa.lift.FnLift.uarg32 self input ba1 idx
             let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
             match cf1 with
             | core.ops.control_flow.ControlFlow.Continue val1 =>
-              let unit ← lift (UScalar.cast .U32 val1)
               let b2 ← ssa.lift.unsigned_overflow size
               if b2
               then
@@ -11232,7 +11254,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                   let ret := alloc.slice.Slice.into_vec y
                   let (r3, self1) ←
                     ssa.lift.FnLift.test self input (ssa.PrimOp.BsEnsureAtLeast
-                      val2 unit) ret fail_lab idx
+                      val2 val1) ret fail_lab idx
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue _ =>
@@ -11329,11 +11351,10 @@ def ssa.lift.FnLift.lift_bs_match_command
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
                   let i5 ← k + 4#usize
                   let ba4 ← Slice.index_usize l i5
-                  let r3 ← ssa.lift.FnLift.uarg self1 input ba4 idx
+                  let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let unit ← lift (UScalar.cast .U32 val3)
                     let y ←
                       lift (Std.Array.to_slice
                         (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
@@ -11341,7 +11362,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                     let ret := alloc.slice.Slice.into_vec y
                     let (d, self2) ←
                       ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                        ssa.BsKind.Integer unit flags) ret ssa.ValType.Term
+                        ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
                         none
                     let i6 ← k + 5#usize
                     let ba5 ← Slice.index_usize l i6
@@ -11392,11 +11413,10 @@ def ssa.lift.FnLift.lift_bs_match_command
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
                   let i5 ← k + 4#usize
                   let ba4 ← Slice.index_usize l i5
-                  let r3 ← ssa.lift.FnLift.uarg self1 input ba4 idx
+                  let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let unit ← lift (UScalar.cast .U32 val3)
                     let y ←
                       lift (Std.Array.to_slice
                         (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
@@ -11404,7 +11424,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                     let ret := alloc.slice.Slice.into_vec y
                     let (d, self2) ←
                       ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                        ssa.BsKind.Binary unit flags) ret ssa.ValType.Term none
+                        ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term none
                     let i6 ← k + 5#usize
                     let ba5 ← Slice.index_usize l i6
                     let (r4, self3) ←
@@ -11461,11 +11481,10 @@ def ssa.lift.FnLift.lift_bs_match_command
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
                     let i5 ← k + 4#usize
                     let ba4 ← Slice.index_usize l i5
-                    let r3 ← ssa.lift.FnLift.uarg self1 input ba4 idx
+                    let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let unit ← lift (UScalar.cast .U32 val3)
                       let y ←
                         lift (Std.Array.to_slice
                           (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
@@ -11473,7 +11492,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                       let ret := alloc.slice.Slice.into_vec y
                       let (d, self2) ←
                         ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                          ssa.BsKind.Integer unit flags) ret ssa.ValType.Term
+                          ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
                           none
                       let i6 ← k + 5#usize
                       let ba5 ← Slice.index_usize l i6
@@ -11526,11 +11545,10 @@ def ssa.lift.FnLift.lift_bs_match_command
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
                     let i5 ← k + 4#usize
                     let ba4 ← Slice.index_usize l i5
-                    let r3 ← ssa.lift.FnLift.uarg self1 input ba4 idx
+                    let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let unit ← lift (UScalar.cast .U32 val3)
                       let y ←
                         lift (Std.Array.to_slice
                           (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
@@ -11538,7 +11556,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                       let ret := alloc.slice.Slice.into_vec y
                       let (d, self2) ←
                         ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                          ssa.BsKind.Binary unit flags) ret ssa.ValType.Term
+                          ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term
                           none
                       let i6 ← k + 5#usize
                       let ba5 ← Slice.index_usize l i6
