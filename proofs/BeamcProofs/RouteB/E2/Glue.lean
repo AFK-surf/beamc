@@ -542,26 +542,132 @@ theorem ret_word_coh {R : Reads} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     s.m.regs arch.retReg = ρ x := by
   subst hR; exact hc.hm.regs _ _ hx
 
+/-- One producer word step grows the arena: a prefix, and overflow stays. -/
+def Grows (a b : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+  a.nodes.val <+: b.nodes.val ∧ (a.overflow = true → b.overflow = true)
+
+theorem Grows.trans {a b c : BeamcCore.Opt.ssa_sym.sym.Arena} (h1 : Grows a b) (h2 : Grows b c) :
+    Grows a c := ⟨h1.1.trans h2.1, fun e => h2.2 (h1.2 e)⟩
+
+theorem Grows.refl (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Grows a a := ⟨List.prefix_refl _, id⟩
+
+theorem intern_grows {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {n : BeamcCore.Opt.ssa_sym.sym.Node}
+    {x : Std.U32} (h : ssa_sym.sym.Arena.intern a n = ok (x, b)) : Grows a b :=
+  let I := BeamcProofs.CertCheck.ArenaOk.intern_ok h
+  ⟨I.1, I.2.2⟩
+
+theorem reg_grows {p : mach_verify.segprod.Prod} {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {r : Std.U8}
+    {s : Std.I64} {x : Std.U32} (hreg : mach_verify.segprod.reg p a r s = ok (x, b))
+    (nc : ¬ r = p.ri.ctx) (ns : ¬ r = p.ri.sp) : Grows a b := by
+  unfold mach_verify.segprod.reg at hreg
+  simp only [nc, ns, ↓reduceIte] at hreg
+  obtain ⟨_, -, hreg⟩ := (bind_eq_ok _ _ _).mp hreg
+  obtain ⟨_, -, hreg⟩ := (bind_eq_ok _ _ _).mp hreg
+  exact intern_grows hreg
+
+theorem xreg_grows {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {k : Std.Usize} {x : Std.U32}
+    (h : mach_verify.segprod.xreg_word a k = ok (x, b)) : Grows a b := by
+  unfold mach_verify.segprod.xreg_word at h
+  obtain ⟨⟨c, ar1⟩, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨kk, ar2⟩, hk, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ad, ar3⟩, had, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  have A := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) had
+  exact (intern_grows hc).trans ((intern_grows (by unfold ssa_sym.sym.Arena.imm at hk; exact hk)).trans
+    (Grows.trans ⟨A.1, A.2.1⟩ (intern_grows h)))
+
+/-- Along `LocWords` over registers other than `ctx` / SP, every arena grows into the last. -/
+theorem locWords_grows {p : mach_verify.segprod.Prod} {regs : alloc.vec.Vec Std.U8} {s : Std.I64}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ws : List Std.U32}
+    (rn : ∀ r ∈ regs.val, ¬ r = p.ri.ctx ∧ ¬ r = p.ri.sp)
+    {arenas : List BeamcCore.Opt.ssa_sym.sym.Arena} (alen : arenas.length = ws.length + 1)
+    (alast : arenas[ws.length]? = some ar')
+    (hall : ∀ j (hj : j < ws.length), ∃ a b, arenas[j]? = some a ∧ arenas[j + 1]? = some b ∧
+      ((∃ r, regs.val[j]? = some r ∧ mach_verify.segprod.reg p a r s = ok (ws[j], b)) ∨
+       (regs.val.length ≤ j ∧ ∃ k : Std.Usize, k.val = j - regs.val.length ∧
+          mach_verify.segprod.xreg_word a k = ok (ws[j], b)))) :
+    ∀ d j (b : BeamcCore.Opt.ssa_sym.sym.Arena), j + d = ws.length → arenas[j]? = some b → Grows b ar' := by
+  intro d
+  induction d with
+  | zero =>
+    intro j b hj hb
+    simp at hj; subst hj
+    rw [alast] at hb; cases hb; exact Grows.refl _
+  | succ d ih =>
+    intro j b hj hb
+    obtain ⟨a, c, ha, hc, hw⟩ := hall j (by omega)
+    rw [hb] at ha; cases ha
+    have g : Grows b c := by
+      rcases hw with ⟨r, hr, hreg⟩ | ⟨-, k, -, hx⟩
+      · have := rn r (List.mem_of_getElem? hr)
+        exact reg_grows hreg this.1 this.2
+      · exact xreg_grows hx
+    exact g.trans (ih (j + 1) c (by omega) hc)
+
 /-- **T10 `TailJmpFunc f`, the passed words.** The segment ends `TailCall (Direct f) [] args` with
-`args.length = sigs[f].1`; argument `j`'s node evaluates at the reads before the op to the word in
-`f`'s argument location `j` (`argWord`), which `tailFunc`'s `TailPost` hands `f` unchanged. -/
+`args.length = sigs[f].1`. Argument `j` below the argument registers is the `InReg` leaf of
+`args[j]` (its word at reads `R` is `R.reg args[j]`, the machine word `tailFunc` hands `f`), past
+them the 8-byte `InMem` leaf at `ctx + 0x68 + 8 (j - nargs)` (`ctx` x register `j - nargs`, the
+address's word under any coherent ρ). -/
 theorem tailJmpFunc_words {p : mach_verify.segprod.Prod}
     {mf : BeamcCore.Mach.mach.PhysMachFunction} {sigs atoms} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
     {pos : Std.Usize} {sp : Std.I64} {func : Std.U32}
     {start on_path first prev sub o p' ar' sp' on' first' prev' sub'}
     (h : mach_verify.segprod.one_op p mf sigs atoms ar (.TailJmpFunc func) pos sp start on_path
       first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub'))
-    (ra : RegsAgree arch p.ri) {s : State W} (at_ : At prog mf s pos) {E : WEnv}
-    {ρ : Nat → BitVec 64} (pins : Pins arch.spReg arch.ctxReg (spWord sp) E (Reads.ofState s.m))
-    (pv : PathVal (wArena ar') E ρ) :
+    (rn : ∀ r ∈ p.ri.args.val, ¬ r = p.ri.ctx ∧ ¬ r = p.ri.sp)
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') E ρ) (R : Reads) :
     ∃ np nr, sigs.val[func.val]? = some (np, nr) ∧
     ∃ args i, p'.ends.val = p.ends.val ++
         [(i, .TailCall (.Direct func) (alloc.vec.Vec.new Std.U64) args)] ∧
       args.val.length = np.val ∧
       ∀ j (hj : j < args.val.length),
-        argWord arch abi s j =
-          evalW (wArena ar') E ρ (Reads.ofState s.m) (args.val[j].val + 1) args.val[j].val := by
-  sorry
+        (∃ r, p.ri.args.val[j]? = some r ∧
+          evalW (wArena ar') E ρ R (args.val[j].val + 1) args.val[j].val = R.reg r.val) ∨
+        (p.ri.args.val.length ≤ j ∧ ∃ ad : Std.U32,
+          (wArena ar')[args.val[j].val]? = some (.InMem ad 8#u8) ∧
+          ρ ad.val = E.ctx + BitVec.ofNat 64 (104 + 8 * (j - p.ri.args.val.length))) := by
+  obtain ⟨-, -, np, nr, hsig, args, haw, i, hend⟩ := BeamcProofs.RouteB.E2.one_op_tailJmpFunc h
+  refine ⟨np, nr, hsig, args, i, hend, ?_⟩
+  unfold mach_verify.segprod.arg_words at haw
+  obtain ⟨i0, hi0, haw⟩ := (bind_eq_ok _ _ _).mp haw
+  obtain ⟨i2, hi2, haw⟩ := (bind_eq_ok _ _ _).mp haw
+  split at haw
+  · cases Result.ok_injective haw
+  rename_i hle
+  obtain ⟨⟨ar1, out⟩, hl, haw⟩ := (bind_eq_ok _ _ _).mp haw
+  have e := Result.ok_injective haw
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+  obtain ⟨rfl, har⟩ := e
+  subst ar1
+  obtain ⟨hlen, arenas, alen, a0, alast, hall⟩ := arg_words_loop_ok hl
+  refine ⟨hlen, fun j hj => ?_⟩
+  obtain ⟨a, b, ha, hb, hw⟩ := hall j hj
+  have gb : Grows b ar' := locWords_grows (ar := ar) rn alen alast hall (np.val - (j + 1)) (j + 1) b (by omega) hb
+  have bo : b.overflow = false := by
+    cases e : b.overflow
+    · rfl
+    · rw [gb.2 e] at noOvf; cases noOvf
+  rcases hw with ⟨r, hr, hreg⟩ | ⟨hge, k, hk, hx⟩
+  · have := rn r (List.mem_of_getElem? hr)
+    exact .inl ⟨r, hr, reg_eval hreg this.1 this.2 gb.1 bo R⟩
+  · refine .inr ⟨hge, ?_⟩
+    have k16 : k.val < 16 := by
+      have e0 : UScalar.cast .Usize np = i0 := by
+        first | exact Result.ok_injective hi0 | (simp only [lift] at hi0; exact Result.ok_injective hi0)
+      have v0 : i0.val = np.val := by rw [← e0]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+      have v2 := BeamcProofs.RouteB.E2.uadd_val' hi2
+      have : ¬ i0.val > i2.val := by first | exact hle | simpa using hle
+      simp [alloc.vec.Vec.len, abi.CTX_X_REG_COUNT] at v2
+      omega
+    obtain ⟨ad, hadT, hρ⟩ := xreg_eval hx k16 gb.1 bo pv small
+    exact ⟨ad, hadT, by rw [hρ, hk]⟩
 
 /-- **T10 `Trap`**: the machine's only edge at a `Trap` is to `fault` (`MachEvStep.trap`), which
 has no edge and no end: the segment's `Unreachable` end is never followed by a run that goes on. -/
