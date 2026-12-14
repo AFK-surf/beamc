@@ -1037,7 +1037,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW. Every other callee has no entry (`unmodele
 | `CallRt Raise` | rtRaise | no | no | no |
 | `CallFunc CallBifDirect` | oracleValue | yes (`resolve_mfa_impl`) | no | yes (`:1384`) |
 | `CallFunc ApplyMfaPacked` | oracleXRet | yes (`collect_at_call`) | no | yes (`:1384`) |
-| `GrowStack` | rtGrow | no | no | yes (pending exit; `system_limit` is a `Halts`) |
+| `GrowStack` | rtGrow | no | no | yes (pending exit; `system_limit` is `StackExit`: the process ends, the instance continues) |
 | `CallRt MakeFun` | resolver | yes (`make_fun_from_x`) | no | yes |
 | `CallRt ApplyFun` | resolver | yes (`badarity` builds its tuple) | no | yes | -/
 def entryOf : Callee → Option RtEntry
@@ -1048,9 +1048,13 @@ def entryOf : Callee → Option RtEntry
   | .thunk .applyMfaPacked =>
     some ⟨.thunk .applyMfaPacked, .oracleXRet, fpWorld, true, excFields, false, true⟩
   | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, true⟩
-  -- R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): resolvers; MakeFun consumes the captures (the
-  -- closure is the result), ApplyFun writes the exception on a fault and keeps the arguments live
-  -- for the x-entry that follows by its own clause.
+  -- R-RT-MakeFun / R-RT-ApplyFun (Front B, #1631): collects / mayExit / ctxWrites are #1631's row
+  -- (`osBodyRow true true [] / excFields`). The columns #1631 did not state: kind `resolver` (both
+  -- return through the resolver selectors `sel_make_fun` / `sel_dyn_call`, README rows); footprint 0
+  -- (MakeFun builds on the caller's heap, ApplyFun reads the closure cell: no source state beyond
+  -- the heap, which is `collects`); suspends false, the thunk's own value as for ApplyMfaPacked
+  -- (`blocking_thunk!` does not trap on a local closure; machev-probe on #1808: 6 MakeFun and 63
+  -- ApplyFun calls, every one returned).
   | .rt .MakeFun => some ⟨.rt .MakeFun, .resolver, 0, true, [], false, true⟩
   | .rt .ApplyFun => some ⟨.rt .ApplyFun, .resolver, 0, true, excFields, false, true⟩
   | _ => none
@@ -1061,7 +1065,8 @@ def rtEntries : List RtEntry :=
     .rt .MakeFun, .rt .ApplyFun].filterMap entryOf
 
 /-- **The row of an entry**: the kind gives the interpretation (`RowSem`), the entry its machine
-fields. `liveX = 0` for every row today: Yield / GcAlloc / Raise read no x register, GcAlloc sets
+fields; for `resolver` the key does (`MakeFun` → `.makeFun`, `ApplyFun` → `.applyFun`, any other
+resolver key → `unmodeledRow`). `liveX = 0` for every row today: Yield / GcAlloc / Raise read no x register, GcAlloc sets
 them to NIL before a collection, and the BIF branch of `ApplyMfaPacked` consumes its arguments and
 returns in `x_regs[0]` (G4-try, 12-13; the export branch keeps its arguments by its own clause). -/
 def rowOf (arch : Arch) (unpack : BitVec 64 → Option (Nat × Nat × Nat))
