@@ -1,7 +1,7 @@
 import BeamcProofs.Sim.BeamToSsa.LiftBoundsFieldsData
 
-/-! Neither emission nor the handler analysis writes the block bounds or the label
-table. The automation is `LiftEmissionEffects`', with these fields as the table. -/
+/-! Neither emission nor the analysis passes after `split_blocks` write the block bounds, the label
+table or the literal base. The automation is `LiftEmissionEffects`', with these fields as the table. -/
 
 namespace BeamcProofs.Sim.BeamToSsa.LiftBoundsFields
 
@@ -316,6 +316,161 @@ theorem handler_analysis_loop (self : FnLift) (s : Slice String) (a : Array U32 
 theorem handler_analysis (self : FnLift) (input : LiftInput) :
     Preserves (FnLift.handler_analysis self input) (fun out => effectTable out.2) (effectTable self) := by
   unfold FnLift.handler_analysis
+  emission_effects
+
+theorem propagate_instruction_types (self : FnLift) (input : LiftInput) (i : Std.Usize) (unknown : Slice Std.U16) (types : Slice Std.U16) (entries : Slice (Option (alloc.vec.Vec Std.U16))) (work : alloc.vec.Vec Std.Usize) :
+    Preserves (FnLift.propagate_instruction_types self input i unknown types entries work) (fun out => effectTable out.2.1) (effectTable self) := by
+  unfold FnLift.propagate_instruction_types
+  emission_effects
+
+theorem propagate_types_loop.body (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule) (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (b : Std.Usize) (unknown : Slice Std.U16) (self : FnLift) (entries : Slice (Option (alloc.vec.Vec Std.U16))) (work : alloc.vec.Vec Std.Usize) (types : alloc.vec.Vec Std.U16) (i : Std.Usize) (fallthrough : Bool) :
+    Preserves (FnLift.propagate_types_loop.body s a bm mc s1 b unknown self entries work types i fallthrough) (flowTable (fun (cursor : FnLift × (Slice (Option (alloc.vec.Vec U16))) × (alloc.vec.Vec Usize) × (alloc.vec.Vec U16) × Usize × Bool) => effectTable cursor.1) (fun out => effectTable out.2.1)) (effectTable self) := by
+  unfold FnLift.propagate_types_loop.body
+  emission_effects
+
+theorem propagate_types_loop (self : FnLift) (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule) (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (b : Std.Usize) (unknown : Slice Std.U16) (entries : Slice (Option (alloc.vec.Vec Std.U16))) (work : alloc.vec.Vec Std.Usize) (types : alloc.vec.Vec Std.U16) (i : Std.Usize) (fallthrough : Bool) :
+    Preserves (FnLift.propagate_types_loop self s a bm mc s1 b unknown entries work types i fallthrough) (fun out => effectTable out.2.1) (effectTable self) := by
+  unfold FnLift.propagate_types_loop
+  apply preserves_loop (cursor := fun (cursor : FnLift × (Slice (Option (alloc.vec.Vec U16))) × (alloc.vec.Vec Usize) × (alloc.vec.Vec U16) × Usize × Bool) => effectTable cursor.1)
+  rintro ⟨x0, x1, x2, x3, x4, x5⟩
+  apply propagate_types_loop.body
+
+theorem propagate_types (self : FnLift) (input : LiftInput) (b : Std.Usize) (unknown : Slice Std.U16) (entries : Slice (Option (alloc.vec.Vec Std.U16))) (work : alloc.vec.Vec Std.Usize) :
+    Preserves (FnLift.propagate_types self input b unknown entries work) (fun out => effectTable out.2.1) (effectTable self) := by
+  unfold FnLift.propagate_types
+  emission_effects
+
+theorem lift_block_loop0.body (self : FnLift) (r : Std.Usize) :
+    Preserves (FnLift.lift_block_loop0.body self r) (flowTable (fun (cursor : FnLift × Usize) => effectTable cursor.1) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1))) (effectTable self) := by
+  unfold FnLift.lift_block_loop0.body
+  emission_effects
+
+theorem lift_block_loop0 (self : FnLift) (r : Std.Usize) :
+    Preserves (FnLift.lift_block_loop0 self r) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1)) (effectTable self) := by
+  unfold FnLift.lift_block_loop0
+  apply preserves_loop (cursor := fun (cursor : FnLift × Usize) => effectTable cursor.1)
+  rintro ⟨x0, x1⟩
+  apply lift_block_loop0.body
+
+theorem lift_block_loop2 (self : FnLift) (s : Slice String) (a : Array Std.U32 7#usize) (bm : beam.BeamModule) (mc : ssa.program.ModCtx) (s1 : Slice ssa.LitNode) (b : Std.Usize) (i : Std.Usize) :
+    Preserves (FnLift.lift_block_loop2 self s a bm mc s1 b i) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_block_loop2
+  apply preserves_loop (cursor := fun (cursor : FnLift × Usize) => effectTable cursor.1)
+  rintro ⟨x0, x1⟩
+  apply lift_block_loop2.body
+
+theorem lift_block (self : FnLift) (input : LiftInput) (b : Std.Usize) :
+    Preserves (FnLift.lift_block self input b) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_block
+  emission_effects
+
+theorem lift_all_loop0.body (self : FnLift) (params : alloc.vec.Vec ssa.ValId) (i : Std.U32) :
+    Preserves (FnLift.lift_all_loop0.body self params i) (flowTable (fun (cursor : FnLift × (alloc.vec.Vec ssa.ValId) × U32) => effectTable cursor.1) (fun out => (out.2.2.2.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.2.2.2.2.1, out.2.1))) (effectTable self) := by
+  unfold FnLift.lift_all_loop0.body
+  emission_effects
+
+theorem lift_all_loop0 (self : FnLift) (params : alloc.vec.Vec ssa.ValId) (i : Std.U32) :
+    Preserves (FnLift.lift_all_loop0 self params i) (fun out => (out.2.2.2.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.2.2.2.1, out.2.2.2.2.2.2.2.2.2.2.2.1, out.2.1)) (effectTable self) := by
+  unfold FnLift.lift_all_loop0
+  apply preserves_loop (cursor := fun (cursor : FnLift × (alloc.vec.Vec ssa.ValId) × U32) => effectTable cursor.1)
+  rintro ⟨x0, x1, x2⟩
+  apply lift_all_loop0.body
+
+theorem lift_all_loop1_loop0.body (total : Std.U32) (b : Std.Usize) (self : FnLift) (pr : alloc.vec.Vec Std.U32) (ps : alloc.vec.Vec ssa.ValId) (r : Std.U32) :
+    Preserves (FnLift.lift_all_loop1_loop0.body total b self pr ps r) (flowTable (fun (cursor : FnLift × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.ValId) × U32) => effectTable cursor.1) (fun out => effectTable out.1)) (effectTable self) := by
+  unfold FnLift.lift_all_loop1_loop0.body
+  emission_effects
+
+theorem lift_all_loop1_loop0 (self : FnLift) (total : Std.U32) (b : Std.Usize) (pr : alloc.vec.Vec Std.U32) (ps : alloc.vec.Vec ssa.ValId) (r : Std.U32) :
+    Preserves (FnLift.lift_all_loop1_loop0 self total b pr ps r) (fun out => effectTable out.1) (effectTable self) := by
+  unfold FnLift.lift_all_loop1_loop0
+  apply preserves_loop (cursor := fun (cursor : FnLift × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.ValId) × U32) => effectTable cursor.1)
+  rintro ⟨x0, x1, x2, x3⟩
+  apply lift_all_loop1_loop0.body
+
+theorem lift_all_loop1.body (nb : Std.Usize) (total : Std.U32) (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo) (l : ssa.lift.Layout) (v1 : alloc.vec.Vec Std.Usize) (v2 : alloc.vec.Vec Std.Usize) (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec ssa.lift.Eff) (v5 : alloc.vec.Vec (Option (alloc.vec.Vec (Std.U32 × Std.U32 × Bool)))) (v6 : alloc.vec.Vec Std.U64) (v7 : alloc.vec.Vec ssa.SsaBlock) (v8 : alloc.vec.Vec ssa.ValType) (v9 : alloc.vec.Vec Std.U32) (v10 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v11 : alloc.vec.Vec (Option ssa.ValId)) (o : Option Std.U32) (v12 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (b : Std.Usize) :
+    Preserves (FnLift.lift_all_loop1.body nb total v i fi l v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 o v12 b) (flowTable (fun (cursor : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.FuncInfo × ssa.lift.Layout × (alloc.vec.Vec Usize) × (alloc.vec.Vec Usize) × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.lift.Eff) × (alloc.vec.Vec (Option (alloc.vec.Vec (U32 × U32 × Bool)))) × (alloc.vec.Vec U64) × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec U32) × (alloc.vec.Vec (alloc.vec.Vec U32)) × (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool)) × Usize) => (cursor.2.2.2.2.1, cursor.2.2.2.2.2.1, cursor.2.2.2.2.2.2.1, cursor.2.1)) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1))) ((v1, v2, v3, i)) := by
+  unfold FnLift.lift_all_loop1.body
+  emission_effects
+
+theorem lift_all_loop1 (v : alloc.vec.Vec ssa.LitNode) (i : Std.U32) (fi : ssa.program.FuncInfo) (l : ssa.lift.Layout) (v1 : alloc.vec.Vec Std.Usize) (v2 : alloc.vec.Vec Std.Usize) (v3 : alloc.vec.Vec Std.U32) (v4 : alloc.vec.Vec ssa.lift.Eff) (v5 : alloc.vec.Vec (Option (alloc.vec.Vec (Std.U32 × Std.U32 × Bool)))) (v6 : alloc.vec.Vec Std.U64) (v7 : alloc.vec.Vec ssa.SsaBlock) (v8 : alloc.vec.Vec ssa.ValType) (v9 : alloc.vec.Vec Std.U32) (v10 : alloc.vec.Vec (alloc.vec.Vec Std.U32)) (v11 : alloc.vec.Vec (Option ssa.ValId)) (o : Option Std.U32) (v12 : alloc.vec.Vec (Std.U32 × Std.U32 × Bool)) (nb : Std.Usize) (total : Std.U32) (b : Std.Usize) :
+    Preserves (FnLift.lift_all_loop1 v i fi l v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 o v12 nb total b) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1)) ((v1, v2, v3, i)) := by
+  unfold FnLift.lift_all_loop1
+  apply preserves_loop (cursor := fun (cursor : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.FuncInfo × ssa.lift.Layout × (alloc.vec.Vec Usize) × (alloc.vec.Vec Usize) × (alloc.vec.Vec U32) × (alloc.vec.Vec ssa.lift.Eff) × (alloc.vec.Vec (Option (alloc.vec.Vec (U32 × U32 × Bool)))) × (alloc.vec.Vec U64) × (alloc.vec.Vec ssa.SsaBlock) × (alloc.vec.Vec ssa.ValType) × (alloc.vec.Vec U32) × (alloc.vec.Vec (alloc.vec.Vec U32)) × (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool)) × Usize) => (cursor.2.2.2.2.1, cursor.2.2.2.2.2.1, cursor.2.2.2.2.2.2.1, cursor.2.1))
+  rintro ⟨x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17⟩
+  apply lift_all_loop1.body
+
+theorem lift_all_loop2.body (s : Slice String) (a : Array Std.U32 7#usize) (s1 : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry) (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry) (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry) (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry) (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String) (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8) (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32)) (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32) (mc : ssa.program.ModCtx) (s2 : Slice ssa.LitNode) (nb : Std.Usize) (self : FnLift) (b : Std.Usize) :
+    Preserves (FnLift.lift_all_loop2.body s a s1 v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v13 v14 o v15 i3 mc s2 nb self b) (flowTable (fun (cursor : FnLift × Usize) => effectTable cursor.1) (fun out => effectTable out.2)) (effectTable self) := by
+  unfold FnLift.lift_all_loop2.body
+  emission_effects
+
+theorem lift_all_loop2 (self : FnLift) (s : Slice String) (a : Array Std.U32 7#usize) (s1 : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry) (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry) (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry) (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry) (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String) (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8) (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32)) (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32) (mc : ssa.program.ModCtx) (s2 : Slice ssa.LitNode) (nb : Std.Usize) (b : Std.Usize) :
+    Preserves (FnLift.lift_all_loop2 self s a s1 v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v13 v14 o v15 i3 mc s2 nb b) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_all_loop2
+  apply preserves_loop (cursor := fun (cursor : FnLift × Usize) => effectTable cursor.1)
+  rintro ⟨x0, x1⟩
+  apply lift_all_loop2.body
+
+theorem prune_guard_failures_loop0.body (self : FnLift) (g : Std.Usize) :
+    Preserves (FnLift.prune_guard_failures_loop0.body self g) (flowTable (fun (_ : Usize) => effectTable self) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1))) (effectTable self) := by
+  unfold FnLift.prune_guard_failures_loop0.body
+  emission_effects
+
+theorem prune_guard_failures_loop0 (self : FnLift) (g : Std.Usize) :
+    Preserves (FnLift.prune_guard_failures_loop0 self g) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1)) (effectTable self) := by
+  unfold FnLift.prune_guard_failures_loop0
+  apply preserves_loop (cursor := fun (_ : Usize) => effectTable self)
+  intro x0
+  apply prune_guard_failures_loop0.body
+
+theorem prune_guard_failures_loop1_loop0.body (self : FnLift) (i : Std.Usize) :
+    Preserves (FnLift.prune_guard_failures_loop1_loop0.body self i) (flowTable (fun (cursor : FnLift × Usize) => effectTable cursor.1) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1))) (effectTable self) := by
+  unfold FnLift.prune_guard_failures_loop1_loop0.body
+  emission_effects
+
+theorem prune_guard_failures_loop1_loop0 (self : FnLift) (i : Std.Usize) :
+    Preserves (FnLift.prune_guard_failures_loop1_loop0 self i) (fun out => (out.2.2.2.2.1, out.2.2.2.2.2.1, out.2.2.2.2.2.2.1, out.2.1)) (effectTable self) := by
+  unfold FnLift.prune_guard_failures_loop1_loop0
+  apply preserves_loop (cursor := fun (cursor : FnLift × Usize) => effectTable cursor.1)
+  rintro ⟨x0, x1⟩
+  apply prune_guard_failures_loop1_loop0.body
+
+theorem prune_guard_failures_loop1.body (s : Slice String) (a : Array Std.U32 7#usize) (s1 : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry) (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry) (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry) (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry) (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String) (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8) (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32)) (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32) (mc : ssa.program.ModCtx) (s2 : Slice ssa.LitNode) (unknown : alloc.vec.Vec Std.U16) (self : FnLift) (entries : alloc.vec.Vec (Option (alloc.vec.Vec Std.U16))) (work : alloc.vec.Vec Std.Usize) (wi : Std.Usize) :
+    Preserves (FnLift.prune_guard_failures_loop1.body s a s1 v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v13 v14 o v15 i3 mc s2 unknown self entries work wi) (flowTable (fun (cursor : FnLift × (alloc.vec.Vec (Option (alloc.vec.Vec U16))) × (alloc.vec.Vec Usize) × Usize) => effectTable cursor.1) (fun out => effectTable out.2)) (effectTable self) := by
+  unfold FnLift.prune_guard_failures_loop1.body
+  emission_effects
+
+theorem prune_guard_failures_loop1 (self : FnLift) (s : Slice String) (a : Array Std.U32 7#usize) (s1 : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry) (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry) (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8)) (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry) (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32) (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry) (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String) (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8) (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32)) (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32) (mc : ssa.program.ModCtx) (s2 : Slice ssa.LitNode) (unknown : alloc.vec.Vec Std.U16) (entries : alloc.vec.Vec (Option (alloc.vec.Vec Std.U16))) (work : alloc.vec.Vec Std.Usize) (wi : Std.Usize) :
+    Preserves (FnLift.prune_guard_failures_loop1 self s a s1 v v1 v2 v3 v4 v5 v6 v7 v8 i i1 i2 v9 v10 v11 v12 v13 v14 o v15 i3 mc s2 unknown entries work wi) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.prune_guard_failures_loop1
+  apply preserves_loop (cursor := fun (cursor : FnLift × (alloc.vec.Vec (Option (alloc.vec.Vec U16))) × (alloc.vec.Vec Usize) × Usize) => effectTable cursor.1)
+  rintro ⟨x0, x1, x2, x3⟩
+  apply prune_guard_failures_loop1.body
+
+theorem compute_layout (self : FnLift) (input : LiftInput) :
+    Preserves (FnLift.compute_layout self input) effectTable (effectTable self) := by
+  unfold FnLift.compute_layout
+  emission_effects
+
+theorem compute_effects (self : FnLift) (input : LiftInput) :
+    Preserves (FnLift.compute_effects self input) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.compute_effects
+  emission_effects
+
+theorem prune_guard_failures (self : FnLift) (input : LiftInput) :
+    Preserves (FnLift.prune_guard_failures self input) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.prune_guard_failures
+  emission_effects
+
+theorem liveness (self : FnLift) :
+    Preserves (FnLift.liveness self) effectTable (effectTable self) := by
+  unfold FnLift.liveness
+  emission_effects
+
+theorem lift_all (self : FnLift) (input : LiftInput) :
+    Preserves (FnLift.lift_all self input) (fun out => effectTable out.2) (effectTable self) := by
+  unfold FnLift.lift_all
   emission_effects
 
 end Worker

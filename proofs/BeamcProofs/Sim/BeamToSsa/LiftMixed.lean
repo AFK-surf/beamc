@@ -132,6 +132,16 @@ structure LinkedLift (core : ssa.SsaProgram) [ProgOf core] (f : ssa.SsaFunction)
   analysis entered it (`entry_state[b]` is some, `LiftStartParams.schedule_entered`). -/
   startEntered : enteredRows start = true := by
     first | rfl | with_unfolding_all decide | with_unfolding_all rfl
+  /-- **`LINKED-PUSHED`.** The program's literal arena holds the function's pushed literals at its
+  literal base: the lift ran against the pool `lift_program` had before this function, and appended
+  its literals unchanged (`LiftPushed.pushed_of_pool`, from `LiftProgram.lift_program_functions_pooled`
+  in `linked_lift_entry`). A fixture that pushes nothing proves it from its empty literal list. -/
+  pushed : ∀ (k : Nat) (node : ssa.LitNode), emitted.new_lits.val[k]? = some node →
+      core.literals.val[emitted.lit_base.val + k]? = some node := by
+    intro k node pushedAt
+    exfalso
+    have inside := (List.getElem?_eq_some_iff.mp pushedAt).1
+    exact absurd (Nat.lt_of_lt_of_le inside (Nat.le_of_eq (by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | rfl | (simp; done)))) (Nat.not_lt_zero k)
 
 /-- The source bytecode index occurs in a block on the actual function
 emission schedule. The prefix determines its register bindings. -/

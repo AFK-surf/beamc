@@ -396,7 +396,7 @@ theorem getMap_local_step (argsRead : EdgeArgsRead)
   have labelsMap := LiftBoundsFields.Worker.read _ _ _ _ _ mapRead
   have labelsKeys := LiftBoundsFields.Worker.read_map_keys_loop _ _ _ _ _ _ _ _ _ _ _ _ keysRun
   have preLabels : keysState.label_block = site.state.label_block :=
-    congrArg (fun x => x.2.2) (labelsKeys.trans labelsMap)
+    congrArg (fun x => x.2.2.1) (labelsKeys.trans labelsMap)
   have preParams : keysState.param_regs = site.state.param_regs := congrArg (fun x => x.2.2.2.2.1) tablesEq
   have preNumbers : keysState.ssa_of = site.state.ssa_of := congrArg (fun x => x.2.2.2.2.2.1) tablesEq
   have preRegs : keysState.regs = site.state.regs := keysMono.fields.1.trans readMono.fields.1
