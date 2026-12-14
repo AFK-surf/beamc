@@ -90,7 +90,7 @@ def linked : LiftMixed.LinkedLift (core atomVector) caller where
   ready := analyzed
   emitted := callerEmitted
   installed := by simp [core, functions, vec]
-  prepared := ⟨callerInfo, caller_analysis⟩
+  preparedRow := ⟨callerInfo, caller_analysis, fun _ named => nomatch named⟩
   liftAll := all_emit
   compaction := compact_rows
   start := scheduled
@@ -102,7 +102,6 @@ def linked : LiftMixed.LinkedLift (core atomVector) caller where
     with_unfolding_all decide
   startSlots := slotsDistinct (vec [vec [], vec [0#u32], vec [3#u32]])
   startTables := rfl
-  origin := fun _ named => nomatch named
 
 theorem lift_caller : lift_function plan.prog plan.ctx plan.literals.deref 0#u32 = ok (.Ok (caller, vec [])) := by
   apply LiftFunction.lift_function_of_emission
