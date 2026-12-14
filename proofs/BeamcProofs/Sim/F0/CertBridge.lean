@@ -156,6 +156,7 @@ def absFx (x : RFx) (arch : Arch) : Fx where
   blockRow := x.block_row.val.map (·.val)
   rows := x.cert.rows.val.map rowAbs
   safepoints := x.mf.safepoints.val.map (fun s => s.roots.val.filterMap (rootAbs arch.csrs))
+  csrMask := x.mf.saved_csr_mask.val
 
 section absFx_simp
 /- `labels`, `rows`, `safepoints` stay out of the simp set: `simp` would rewrite them under

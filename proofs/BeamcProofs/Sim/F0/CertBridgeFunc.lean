@@ -916,7 +916,8 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
         (∀ x ∈ prog.exports.val, x.2.2.2 = lf.ssa.id → x.2.2.1.val = b0.params.val.length) ∧
         ∀ (k : Nat) d l, mf.ops.val[k]? ≠ some (.LeaSym d (.Literal l))) ∧
       mf.nparams.val ≤ x.a.c_args.val.length ∧
-      mach_verify.cert.frame_depth_ok x = .ok true ∧ mach_verify.cert.pinned_safe_ok x = .ok true ∧
+      (mach_verify.cert.frame_depth_ok x = .ok true ∧ mach_verify.cert.csr_mask_roots_ok x = .ok true) ∧
+      mach_verify.cert.pinned_safe_ok x = .ok true ∧
       mach_verify.cert.jump_distance_ok (alloc.vec.Vec.deref mf.ops)
         (alloc.vec.Vec.deref x.label_at) = .ok true ∧
       (mf.saved_csr_mask.val / 2 ^ x.a.csrs.val.length = 0 ∧
@@ -1079,6 +1080,11 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     swap
     · simp at h
     rename_i hbrift
+    obtain ⟨bcm, hbcm, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i hbcmt
     obtain ⟨b3, hb3, h⟩ := bind_ok_iff.mp h
     rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
     swap
@@ -1126,7 +1132,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i7, label_at1, block_row, cert⟩,
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi7, hlabels, hbr, hsmall,
-      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept, hexp, hnolit⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept, hexp, hnolit⟩, hnca, ⟨by rw [← hb5t]; exact hb5, by rw [← hbcmt]; exact hbcm⟩, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7,
       by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr, by rw [← hb8t]; exact hb8, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)
@@ -1167,6 +1173,11 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     swap
     · simp at h
     rename_i hbrift
+    obtain ⟨bcm, hbcm, h⟩ := bind_ok_iff.mp h
+    rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
+    swap
+    · simp at h
+    rename_i hbcmt
     obtain ⟨b3, hb3, h⟩ := bind_ok_iff.mp h
     rcases ite_eq_iff.mp h with ⟨_, h⟩ | ⟨_, h⟩
     swap
@@ -1214,7 +1225,7 @@ theorem check_func_cert_ok {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usi
     · simp at h
     refine ⟨lf, ⟨a, lf.ssa, mf, UScalar.cast .U64 mf.frame_size, i10, label_at1, block_row, cert⟩,
       hlfget, rfl, rfl, rfl, ar, U32.cast_U64_val_eq _, hi10, hlabels, hbr, hsmall,
-      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept, hexp, hnolit⟩, hnca, by rw [← hb5t]; exact hb5, by rw [← hb6t]; exact hb6,
+      by rw [l1.2.2, hla0len], hmod', ⟨sb0, hb0, hnpeq, hept, hexp, hnolit⟩, hnca, ⟨by rw [← hb5t]; exact hb5, by rw [← hbcmt]; exact hbcm⟩, by rw [← hb6t]; exact hb6,
       by rw [← hb7t]; exact hb7,
       by simpa [alloc.vec.Vec.len, U32.cast_U64_val_eq] using hcsr, by rw [← hb8t]; exact hb8, ?_⟩
     refine checkFunc_of ar hsmall hne hbr hrows ?_ (by rw [← hb2t]; exact hb2)

@@ -41,7 +41,8 @@ theorem checked_fx
       LabelsOf (absFx x (archOfTarget target)).ops (absFx x (archOfTarget target)).labels ∧
       (absFx x (archOfTarget target)).ops.length + 3 ≤ NONE ∧
       (absFx x (archOfTarget target)).labels.length ≤ NONE ∧
-      (∃ q kc, frameDepthB (absFx x (archOfTarget target)) q kc = true) ∧
+      (∃ q kc, frameDepthB (absFx x (archOfTarget target)) q kc = true ∧
+        csrMaskRootsB (absFx x (archOfTarget target)) q kc = true) ∧
       pinnedSafeB (absFx x (archOfTarget target)) = true ∧
       jumpDistanceB (absFx x (archOfTarget target)) = true ∧
       checkFunc (absFx x (archOfTarget target)) low.atom_table.val
@@ -50,9 +51,13 @@ theorem checked_fx
   obtain ⟨i, hi⟩ := usize_of_lt hg
   subst hi
   obtain ⟨_, c, -, hc⟩ := acc i hg
-  obtain ⟨lf, x, -, -, hmf, -, ar, hframe, hsave, hlabels, -, hsmall, hnl, -, -, -, hfd, hps, hjd,
+  obtain ⟨lf, x, -, -, hmf, -, ar, hframe, hsave, hlabels, -, hsmall, hnl, -, -, -, ⟨hfd, hcm⟩, hps, hjd,
     -, -, hcheck⟩ := check_func_cert_ok hc
-  refine ⟨x, hmf, ar, hframe, hsave, ?_, ?_, ?_, frame_depth_ok_ok hfd,
+  have hdepth : ∃ q kc, frameDepthB (absFx x (archOfTarget target)) q kc = true ∧
+      csrMaskRootsB (absFx x (archOfTarget target)) q kc = true := by
+    obtain ⟨q, kc, hq, hkc, hd⟩ := frame_depth_ok_ok' (arch := archOfTarget target) hfd
+    exact ⟨q.val, kc.val, hd, csr_mask_roots_ok_ok hcm hq hkc⟩
+  refine ⟨x, hmf, ar, hframe, hsave, ?_, ?_, ?_, hdepth,
     pinned_safe_ok_ok ar (archOfTarget_real target) hps, ?_, hcheck⟩
   · rw [absFx_labels, absFx_ops, hmf]; exact hlabels
   · rw [absFx_ops, hmf]; exact hsmall
@@ -71,7 +76,7 @@ theorem frameDepth_of_strict
   apply exists_frameDepthOf
   intro g ops hops
   have hg := hP g ops hops
-  obtain ⟨x, hmf, -, -, -, hlab, hsmall, hnl, ⟨q, kc, hfd⟩, -⟩ := checked_fx h hg
+  obtain ⟨x, hmf, -, -, -, hlab, hsmall, hnl, ⟨q, kc, hfd, -⟩, -⟩ := checked_fx h hg
   refine ⟨(absFx x (archOfTarget target), q, kc), ?_, hlab, hsmall, hnl, hfd⟩
   rw [absFx_ops, hmf]
   exact (hin g hg).hops
@@ -131,7 +136,7 @@ theorem frameOk_of_strict
     · obtain ⟨ops, hf, hk⟩ := opAt_ops e; exact ⟨ops, hf, .inr hk⟩
   obtain ⟨ops, hops, hop⟩ := hk'
   have hg := hP f ops hops
-  obtain ⟨x, hmf, ar, hframe, hsave, -, -, -, ⟨q, kc, hfd⟩, -, -, hcheck⟩ := checked_fx h hg
+  obtain ⟨x, hmf, ar, hframe, hsave, -, -, -, ⟨q, kc, hfd, -⟩, -, -, hcheck⟩ := checked_fx h hg
   have hops' : (absFx x (archOfTarget target)).ops = ops := by
     rw [absFx_ops, hmf]
     have := (hin f hg).hops
@@ -249,6 +254,45 @@ theorem noLiteralLea_of_strict
     rw [List.getElem?_eq_getElem hg] at hf; exact Option.some.inj hf
   rw [← e]
   exact hnolit
+
+/-- **Reason 71 on an accepted function** (`R-GC-CSR` (c), the row mask the collector reads): every
+StackMap row of an accepted Mach function carries the `SavedCsrMask` entries `[saved_csr_mask]` when
+the mask is nonzero and none when it is zero (`csr_mask_rows_ok`). -/
+theorem csr_mask_rows_of_check {prog : BeamcCore.Mach.lower_rt.LowProgram} {fi : Usize}
+    {target : Target} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {cert : BeamcCore.MachVerify.mach_verify.cert.FuncCert}
+    (h : mach_verify.cert.check_func_cert prog fi target mf cert = .ok (.Ok ())) :
+    ∀ s (hs : s < mf.safepoints.val.length),
+      (maskEntries mf.safepoints.val[s].roots.val).map (·.reg_or_slot.val) =
+        (if mf.saved_csr_mask.val ≠ 0 then [(mf.saved_csr_mask.val : Int)] else []) := by
+  obtain ⟨lf, x, -, -, hmf, -, -, -, -, -, -, -, -, -, -, -, ⟨-, hcm⟩, -⟩ := check_func_cert_ok h
+  subst hmf
+  exact csr_mask_rows_ok hcm
+
+/-- **Reason 71 on every accepted function** (`R-GC-CSR` (c)): each StackMap row's `SavedCsrMask`
+entries are `[saved_csr_mask]` when the mask is nonzero and none otherwise, and a function with a
+mask has a frame (reason 65). -/
+theorem csr_mask_rows_of_strict
+    (h : mach_verify.linear.check_program_strict low target mach ctx = .ok (.Ok ())) :
+    ∀ (g : Nat) (f : BeamcCore.Mach.mach.PhysMachFunction), mach.functions.val[g]? = some f →
+      (∀ s (hs : s < f.safepoints.val.length),
+        (f.safepoints.val[s].roots.val.filter isCsrMask).map (·.reg_or_slot.val) =
+          (if f.saved_csr_mask.val ≠ 0 then [(f.saved_csr_mask.val : Int)] else [])) ∧
+      (f.saved_csr_mask.val ≠ 0 → f.frame_size.val ≠ 0) := by
+  intro g f hf
+  obtain ⟨-, -, -, acc⟩ := check_program_strict_ok h
+  have hg : g < mach.functions.val.length := (List.getElem?_eq_some_iff.mp hf).1
+  have e : mach.functions.val[g] = f := by
+    rw [List.getElem?_eq_getElem hg] at hf; exact Option.some.inj hf
+  obtain ⟨i, hi⟩ := usize_of_lt hg
+  subst hi
+  obtain ⟨_, c, -, hc⟩ := acc i hg
+  rw [e] at hc
+  refine ⟨csr_mask_rows_of_check hc, fun nz fz => ?_⟩
+  obtain ⟨lf, x, -, -, hmf, -, -, hframe, -, -, -, -, -, -, -, -, -, -, -, ⟨-, hz⟩, -⟩ :=
+    check_func_cert_ok hc
+  subst hmf
+  exact nz (hz (by rw [hframe]; exact fz))
 
 /-- `nparams ≤ |cArgs arch|` (x86-64: 6, AArch64: 8) for every accepted Mach function. -/
 theorem nparams_le_cArgs_of_strict

@@ -47,7 +47,7 @@ theorem frameDepth_of_strict_funcs
   apply exists_frameDepthOf
   intro g ops hops
   have hg := hP g ops hops
-  obtain ⟨x, hmf, -, -, -, hlab, hsmall, hnl, ⟨q, kc, hfd⟩, -⟩ := checked_fx h hg
+  obtain ⟨x, hmf, -, -, -, hlab, hsmall, hnl, ⟨q, kc, hfd, -⟩, -⟩ := checked_fx h hg
   refine ⟨(absFx x (archOfTarget target), q, kc), ?_, hlab, hsmall, hnl, hfd⟩
   rw [absFx_ops, hmf]
   exact hget g hg

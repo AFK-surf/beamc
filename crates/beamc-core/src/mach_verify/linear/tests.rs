@@ -1036,6 +1036,98 @@ fn tail_program() -> LowProgram {
     program_of(&[f0, f1, f2])
 }
 
+/// Block 0 of `framed_program`'s `f0`: a jump to block 1 with the parameters.
+fn jump_block(params: &[ValId]) -> SsaBlock {
+    block(0, params.to_vec(), vec![], SsaTerm::Jump { target: BlockId(1), args: params.to_vec() })
+}
+
+/// Six parameters live across a reduction check that is not the entry's: its yield spills them
+/// into the frame (`f0` has a frame and StackMap rows). `f0` tail-calls `f1` with them rotated,
+/// `f1` tail-calls `f0` back.
+fn framed_program() -> LowProgram {
+    let reds = SsaInstr::RedsCheck { cost: 1 };
+    let params: Vec<ValId> = (0..6).map(ValId).collect();
+    let inner: Vec<ValId> = (6..12).map(ValId).collect();
+    let mut rotated = inner.clone();
+    rotated.rotate_left(1);
+    let f0 = func(
+        0,
+        params.clone(),
+        12,
+        vec![
+            jump_block(&params),
+            block(1, inner, vec![reds.clone()], SsaTerm::TailCallDirect { callee: FuncId(1), args: rotated }),
+        ],
+    );
+    let f1 = func(1, params.clone(), 6, vec![block(0, params.clone(), vec![reds], SsaTerm::TailCallDirect { callee: FuncId(0), args: params })]);
+    program_of(&[f0, f1])
+}
+
+/// A `SavedCsrMask` StackMap entry with mask `m`.
+fn mask_root(m: i16) -> crate::abi::StackMapRoot {
+    use crate::abi::{GcLocKind, GcRootKind, StackMapRoot};
+    StackMapRoot { loc_kind: GcLocKind::SavedCsrMask, root_kind: GcRootKind::TaggedTerm, reg_or_slot: m }
+}
+
+/// A framed function's StackMap rows with a saved-CSR mask: each row carries the function's mask
+/// once (`SavedCsrMask`, the entry the linear checker accepts as the frame's metadata, not as a
+/// term root), and reason 71 refuses a row with the mask changed, missing or doubled, and a call
+/// naming a row before the frame is up.
+#[test]
+fn saved_csr_mask_rows_are_checked() {
+    use crate::abi::{GcRootKind, StackMapRoot};
+    use crate::mach_verify::cert::check_func_cert;
+    let prog = framed_program();
+    let mut checked = 0;
+    for t in TARGETS {
+        for i in 0..prog.functions.len() {
+            let plain = select(&prog, i, t);
+            if plain.frame_size == 0 || plain.safepoints.is_empty() || plain.saved_csr_mask != 0 {
+                continue;
+            }
+            checked += 1;
+            // The function saving its first CSR, every row carrying the mask.
+            let mut mf = plain.clone();
+            mf.saved_csr_mask = 1;
+            for sp in mf.safepoints.iter_mut() {
+                sp.roots.push(mask_root(1));
+            }
+            let mut cert = None;
+            let v = super::linear_check_cert(&prog, i, t, &mf, &no_mctx(&prog), &mut cert);
+            assert!(matches!(v, LinearVerdict::Accepted(_)), "fn {i} on {t:?}: {v:?}");
+            let c = cert.expect("certificate");
+            let ok = check_func_cert(&prog, i, t, &mf, &c).map_err(|e| e.why);
+            assert!(ok != Err(71) && ok != Err(65) && ok != Err(70), "fn {i} on {t:?}: {ok:?}");
+            let mut changed = mf.clone();
+            changed.safepoints[0].roots = plain.safepoints[0].roots.clone();
+            changed.safepoints[0].roots.push(mask_root(3));
+            assert_eq!(check_func_cert(&prog, i, t, &changed, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+            let mut missing = mf.clone();
+            missing.safepoints[0].roots = plain.safepoints[0].roots.clone();
+            assert_eq!(check_func_cert(&prog, i, t, &missing, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+            let mut doubled = mf.clone();
+            doubled.safepoints[0].roots.push(mask_root(1));
+            assert_eq!(check_func_cert(&prog, i, t, &doubled, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+            let mut untagged = mf.clone();
+            untagged.safepoints[0].roots = plain.safepoints[0].roots.clone();
+            untagged.safepoints[0].roots.push(StackMapRoot { root_kind: GcRootKind::RawHeapPtr, ..mask_root(1) });
+            assert_eq!(check_func_cert(&prog, i, t, &untagged, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+            // A row named before the frame is up: the collector would redirect the callers' CSRs
+            // into a save area that does not exist yet.
+            let mut early = mf.clone();
+            let mut ops = vec![MachOp::CallRt { sym: crate::mach::RtSym::Yield, safepoint: 0 }];
+            ops.extend(mf.ops.iter().cloned());
+            early.ops = ops;
+            assert_eq!(check_func_cert(&prog, i, t, &early, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+            // Without a mask, no row carries one.
+            let mut stray = plain.clone();
+            stray.safepoints[0].roots.push(mask_root(0));
+            assert_eq!(check_func_cert(&prog, i, t, &stray, &c).map_err(|e| e.why), Err(71), "fn {i} on {t:?}");
+        }
+    }
+    assert!(checked > 0, "no framed function with StackMap rows");
+}
+
 #[test]
 fn local_tail_calls_are_accepted() {
     let prog = tail_program();
