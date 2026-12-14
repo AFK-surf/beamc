@@ -4,6 +4,7 @@ import BeamcProofs.SsaSym.Arena
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExt
 import BeamcCore.CertCheck.Funs
 import BeamcProofs.CertCheck.LoopSamples
+import BeamcProofs.ScalarEval
 
 /-!
 # `ssa_sym` on the extracted definitions (CUT-SWITCH rule 8, P2)
@@ -215,10 +216,10 @@ def typeTestCode : ssa.TypeTest → Nat
 def cmpCode : ssa.CmpOp → Nat
   | .EqExact => 0 | .NeExact => 1 | .Eq => 2 | .Ne => 3 | .Lt => 4 | .Ge => 5
 
-/-- `(arity << 32 | tag) as i64` (`IsTaggedTuple`'s parameter node). -/
-def packTag (arity tag : Nat) : Int :=
-  let u := arity * 4294967296 + tag
-  if u < 2 ^ 63 then u else (u : Int) - 2 ^ 64
+/-- `(arity << 32 | tag) as i64` (`IsTaggedTuple`'s parameter node), as the extracted code
+computes it. -/
+def tagWord (arity tag : U32) : Int :=
+  (UScalar.hcast .I64 (((⟨(UScalar.cast .U64 arity).bv <<< 32⟩ : U64)) ||| UScalar.cast .U64 tag)).val
 
 /-- The recipe of `ssa_sym::ssa::instr_sym`. Operand symbols `args` in `instr_uses` order. -/
 def baseRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Recipe :=
@@ -274,7 +275,7 @@ def baseRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Re
         | .TypeTest t, [_] => .pure dst (.op (100 + typeTestCode t) a .absent)
         | .TestArity k, [_] => .pure dst (.op 10 a (.leaf (.int (UScalar.hcast .I64 k).val)))
         | .IsTaggedTuple arity tag, [_] =>
-          .pure dst (.op 11 a (.leaf (.int (packTag arity.val tag.val))))
+          .pure dst (.op 11 a (.leaf (.int (tagWord arity tag))))
         | .Cmp c, [_, _] => .pure dst (.op (200 + cmpCode c) a b)
         | _, _ => .unsupported
       else .unsupported
@@ -298,16 +299,17 @@ def extRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Rec
   let is (v : ssa.ValId) (t : ssa.ValType) := hasType f v t
   let a := STree.sym (arg args 0)
   match ins with
-  | .Prim dsts op pargs fail =>
-    match dsts.val, pargs.val, op, fail with
-    | [dst], [p], .FloatBox, none =>
+  | .Prim dsts .FloatBox pargs fail =>
+    match dsts.val, pargs.val, fail with
+    | [dst], [p], none =>
       if is dst .Term && is p .F64 then .pure dst (.op 22 a .absent) else .unsupported
-    | [_], [_], .FloatBox, some _ => .unsupported
-    | [dst], [p], .FloatUnbox, some e =>
+    | _, _, _ => .unsupported
+  | .Prim dsts .FloatUnbox pargs fail =>
+    match dsts.val, pargs.val, fail with
+    | [dst], [p], some e =>
       if is dst .F64 && is p .Term then .fallible dst (.op 23 a .absent) (.fails 23 a .absent) e
       else .unsupported
-    | [_], [_], .FloatUnbox, none => .unsupported
-    | _, _, _, _ => baseRecipe f ins args
+    | _, _, _ => .unsupported
   | _ => baseRecipe f ins args
 
 /-- `path_check::instr_sym`: `CallBif` without an exception edge and `Send` are effects (rule 6
@@ -347,6 +349,14 @@ theorem realized_prefix {ar ar' : Arena} {t : STree} {i : Nat} (h : Realized ar 
   | op _ _ r h1 h2 => exact h1.trans (h2.trans r.pre)
   | fails _ _ r h1 h2 => exact h1.trans (h2.trans r.pre)
   | opSwap _ _ r h1 h2 => exact h1.trans (h2.trans r.pre)
+
+theorem len1 {α : Type _} {l : List α} (h : l.length = 1) : ∃ a, l = [a] := by
+  match l, h with
+  | [a], _ => exact ⟨a, rfl⟩
+
+theorem len2 {α : Type _} {l : List α} (h : l.length = 2) : ∃ a b, l = [a, b] := by
+  match l, h with
+  | [a, b], _ => exact ⟨a, b, rfl⟩
 
 /-! ## Step 1: the bridge -/
 
@@ -694,6 +704,590 @@ theorem list_ok {ar ar' : ssa_sym.sym.Arena} {xs : Slice U32} {l : U32}
       intro n b
       have := inv n b
       rwa [i0, List.drop_zero] at this
+
+
+theorem all_of_ok {f : ssa.SsaFunction} {vs : Slice ssa.ValId} {t : ssa.ValType}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.all_of f vs t = ok true) :
+    vs.val.all (hasType f · t) = true := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.all_of BeamcCore.CertCheck.ssa_sym.ssa.all_of_loop at h
+  have key := BeamcProofs.Opt.Escape.loop_success _
+    (fun (i : Usize) => ∀ k (hk : k < vs.val.length), k < i.val → hasType f vs.val[k] t = true)
+    (fun b => b = true → ∀ k (hk : k < vs.val.length), hasType f vs.val[k] t = true)
+    ?_ ?_ _ _ (by intro k _ hk; simp at hk) h rfl
+  · simp only [List.all_eq_true]
+    intro x hx
+    obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hx
+    exact key k hk
+  · intro i i' inv step
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.all_of_loop.body at step
+    dsimp only at step
+    split at step
+    · rename_i ilt
+      obtain ⟨vi, hvi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨t0, ht0, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      rw [vtne] at step
+      simp only [Std.bind_ok] at step
+      split at step
+      · simp at step
+      · rename_i heq
+        obtain ⟨i2, hi2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have st := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq] at st
+        subst st
+        obtain ⟨inside, rfl⟩ := BeamcProofs.CertCheck.Samples.sidx_ok hvi
+        have i2v : i2.val = i.val + 1 := by
+          have := UScalar.add_equiv i 1#usize
+          rw [hi2] at this
+          simp at this
+          omega
+        intro k hk hki
+        rw [i2v] at hki
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hki with lt | rfl
+        · exact inv k hk lt
+        · rw [hasType_of (vt_ok ht0)]
+          simpa using heq
+    · simp at step
+  · intro i b inv step
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.all_of_loop.body at step
+    dsimp only at step
+    split at step
+    · rename_i ilt
+      obtain ⟨vi, hvi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨t0, ht0, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      rw [vtne] at step
+      simp only [Std.bind_ok] at step
+      split at step
+      · have st := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at st
+        subst st
+        intro hb; simp at hb
+      · obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+        have st := Result.ok_injective step
+        simp at st
+    · rename_i ige
+      have st := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at st
+      subst st
+      intro _ k hk
+      exact inv k hk (by simp at ige; scalar_tac)
+
+theorem instr_sym_loop_ok {dsts : alloc.vec.Vec ssa.ValId} {r r1 : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_loop dsts r 0#usize = ok r1) :
+    r1.kind = r.kind ∧ r1.fails = r.fails ∧ r1.exit = r.exit ∧
+      r1.defs.val = r.defs.val ++ dsts.val.map (·, BeamcCore.CertCheck.ssa_sym.sym.NONE) := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : ssa_sym.ssa.InstrSym × Usize) => st.2.val ≤ dsts.val.length ∧ st.1.kind = r.kind ∧
+      st.1.fails = r.fails ∧ st.1.exit = r.exit ∧
+      st.1.defs.val = r.defs.val ++ (dsts.val.take st.2.val).map (·, BeamcCore.CertCheck.ssa_sym.sym.NONE))
+    (fun r1 => r1.kind = r.kind ∧ r1.fails = r.fails ∧ r1.exit = r.exit ∧
+      r1.defs.val = r.defs.val ++ dsts.val.map (·, BeamcCore.CertCheck.ssa_sym.sym.NONE))
+    ?_ ?_ _ _ (by simp) h
+  · rintro ⟨r0, i⟩ ⟨r2, i2⟩ ⟨ile, k0, f0, e0, d0⟩ step
+    simp only at ile k0 f0 e0 d0 ⊢
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_loop.body at step
+    dsimp only at step
+    split at step
+    · rename_i ilt
+      obtain ⟨vi, hvi, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨v, hv, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, hi3, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have st := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at st
+      obtain ⟨rfl, rfl⟩ := st
+      obtain ⟨inside, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+      have hvv : v.val = r0.defs.val ++ [(dsts.val[i.val], BeamcCore.CertCheck.ssa_sym.sym.NONE)] := by
+        unfold alloc.vec.Vec.push at hv
+        try dsimp only at hv
+        split at hv
+        · rw [← Result.ok_injective hv]; simp
+        · simp at hv
+      have i3v : i3.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize
+        rw [hi3] at this
+        simp at this
+        omega
+      refine ⟨by simp at ilt; omega, k0, f0, e0, ?_⟩
+      rw [hvv, d0, i3v, List.take_succ_eq_append_getElem inside]
+      simp only [List.map_append, List.map_cons, List.map_nil, List.append_assoc]
+    · simp at step
+  · rintro ⟨r0, i⟩ y ⟨ile, k0, f0, e0, d0⟩ step
+    simp only at ile k0 f0 e0 d0 ⊢
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_loop.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have st := Result.ok_injective step
+      simp at st
+    · rename_i ige
+      have st := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at st
+      subst st
+      have : i.val = dsts.val.length := by simp at ige; scalar_tac
+      refine ⟨k0, f0, e0, ?_⟩
+      rw [d0, this, List.take_length]
+
+theorem prim_cond {f : ssa.SsaFunction} {dst : ssa.ValId} {dt : ssa.ValType}
+    (e0 : ∀ t, hasType f dst t = decide (valTypeCode dt = valTypeCode t))
+    (hc : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term) :
+    (hasType f dst .Bool || hasType f dst .Term) = true := by
+  rw [e0, e0]
+  rcases hc with hc | hc <;> simp [hc]
+
+/-- **Bridge, `instr_sym` on `Prim`** (TypeTest / TestArity / IsTaggedTuple / Cmp supported). -/
+theorem prim_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {dsts pargs : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fl : Option ssa.BlockId}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym ar f (.Prim dsts op pargs fl) args = ok (r, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
+      RecipeR (absArena ar) (baseRecipe f (.Prim dsts op pargs fl) (args.val.map (·.val)))
+        (absArena ar') (absInstrSym r)) := by
+  cases op with
+  | TypeTest t =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              by_cases hp1 : pargs.len = 1#usize
+              · rw [if_pos hp1] at h
+                obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+                bindv h as c with hc
+                bindv h as i3 with hi3
+                bindv h as x with hx
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                have hc' : c.val = typeTestCode t := by
+                  cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code at hc; rw [← Result.ok_injective hc]; rfl)
+                have hi3' : i3.val = 100 + typeTestCode t := by
+                  have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST c
+                  rw [hi3] at this
+                  simp [BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST] at this
+                  omega
+                exact pure_op1_ok (100 + typeTestCode t) x.val h nov bound
+                  (by rw [absNode]; simp only [hi3']; rw [if_neg (by omega)]; simp [none_val])
+                  (by have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx'])
+              · rw [if_neg hp1] at h
+                unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            by_cases hp1 : pargs.len = 1#usize
+            · rw [if_pos hp1] at h
+              obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+              bindv h as c with hc
+              bindv h as i3 with hi3
+              bindv h as x with hx
+              have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+              have hc' : c.val = typeTestCode t := by
+                cases t <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.type_test_code at hc; rw [← Result.ok_injective hc]; rfl)
+              have hi3' : i3.val = 100 + typeTestCode t := by
+                have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST c
+                rw [hi3] at this
+                simp [BeamcCore.CertCheck.ssa_sym.ssa.OP_TYPE_TEST] at this
+                omega
+              exact pure_op1_ok (100 + typeTestCode t) x.val h nov bound
+                (by rw [absNode]; simp only [hi3']; rw [if_neg (by omega)]; simp [none_val])
+                (by have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx'])
+            · rw [if_neg hp1] at h
+              unsup h
+  | TestArity k =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              by_cases hp1 : pargs.len = 1#usize
+              · rw [if_pos hp1] at h
+                obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+                bindv h as iv with hiv
+                bindv h as ⟨i3, ar1⟩ with hi3
+                bindv h as x with hx
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                bindv h as ⟨s0, ar2⟩ with hs
+                bindv h as r0 with hp0
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                obtain ⟨nov1, ir2⟩ := intern_full hs nov bound
+                have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+                obtain ⟨-, ir1⟩ := intern_full hi3 nov1 b1
+                have hiv' : iv = UScalar.hcast .I64 k := (Result.ok_injective hiv).symm
+                subst hiv'
+                refine ⟨ir1.pre.trans ir2.pre, Or.inr ?_⟩
+                have hrc : baseRecipe f (.Prim dsts (.TestArity k) pargs none) (args.val.map (·.val)) =
+                    .pure vi (.op 10 (.sym x.val) (.leaf (.int (UScalar.hcast .I64 k).val))) := by
+                  have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx']
+                rw [hrc]
+                exact ⟨s0.val, .op .sym (.leaf (by simpa [absNode] using ir1))
+                  (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_TEST_ARITY] using ir2), pure_ok hp0⟩
+              · rw [if_neg hp1] at h
+                unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            by_cases hp1 : pargs.len = 1#usize
+            · rw [if_pos hp1] at h
+              obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+              bindv h as iv with hiv
+              bindv h as ⟨i3, ar1⟩ with hi3
+              bindv h as x with hx
+              have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+              bindv h as ⟨s0, ar2⟩ with hs
+              bindv h as r0 with hp0
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              obtain ⟨nov1, ir2⟩ := intern_full hs nov bound
+              have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+              obtain ⟨-, ir1⟩ := intern_full hi3 nov1 b1
+              have hiv' : iv = UScalar.hcast .I64 k := (Result.ok_injective hiv).symm
+              subst hiv'
+              refine ⟨ir1.pre.trans ir2.pre, Or.inr ?_⟩
+              have hrc : baseRecipe f (.Prim dsts (.TestArity k) pargs none) (args.val.map (·.val)) =
+                  .pure vi (.op 10 (.sym x.val) (.leaf (.int (UScalar.hcast .I64 k).val))) := by
+                have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx']
+              rw [hrc]
+              exact ⟨s0.val, .op .sym (.leaf (by simpa [absNode] using ir1))
+                (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_TEST_ARITY] using ir2), pure_ok hp0⟩
+            · rw [if_neg hp1] at h
+              unsup h
+  | IsTaggedTuple arity tag =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              by_cases hp1 : pargs.len = 1#usize
+              · rw [if_pos hp1] at h
+                obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+                bindv h as i2 with hi2
+                bindv h as i3 with hi3
+                bindv h as i4 with hi4
+                bindv h as i5 with hi5
+                bindv h as i6 with hi6
+                bindv h as ⟨i7, ar1⟩ with hi7
+                bindv h as x with hx
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                bindv h as ⟨s0, ar2⟩ with hs
+                bindv h as r0 with hp0
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                obtain ⟨nov1, ir2⟩ := intern_full hs nov bound
+                have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+                obtain ⟨-, ir1⟩ := intern_full hi7 nov1 b1
+                have e2 : i2 = UScalar.cast .U64 arity := (Result.ok_injective hi2).symm
+                have e4 : i4 = UScalar.cast .U64 tag := (Result.ok_injective hi4).symm
+                have e3 : i3 = ⟨i2.bv <<< 32⟩ := by
+                  rw [BeamcProofs.ushl_ok i2 (32#i32) (by decide) (by decide)] at hi3
+                  exact (Result.ok_injective hi3).symm
+                have e5 : i5 = i3 ||| i4 := (Result.ok_injective hi5).symm
+                have e6 : i6 = UScalar.hcast .I64 i5 := (Result.ok_injective hi6).symm
+                subst e2 e4 e3 e5 e6
+                refine ⟨ir1.pre.trans ir2.pre, Or.inr ?_⟩
+                have hrc : baseRecipe f (.Prim dsts (.IsTaggedTuple arity tag) pargs none)
+                    (args.val.map (·.val)) =
+                    .pure vi (.op 11 (.sym x.val) (.leaf (.int (tagWord arity tag)))) := by
+                  have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx']
+                rw [hrc]
+                exact ⟨s0.val, .op .sym (.leaf (by simpa [absNode, tagWord] using ir1))
+                  (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_IS_TAGGED_TUPLE] using ir2),
+                  pure_ok hp0⟩
+              · rw [if_neg hp1] at h
+                unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            by_cases hp1 : pargs.len = 1#usize
+            · rw [if_pos hp1] at h
+              obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simpa using congrArg UScalar.val hp1))
+              bindv h as i2 with hi2
+              bindv h as i3 with hi3
+              bindv h as i4 with hi4
+              bindv h as i5 with hi5
+              bindv h as i6 with hi6
+              bindv h as ⟨i7, ar1⟩ with hi7
+              bindv h as x with hx
+              have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+              bindv h as ⟨s0, ar2⟩ with hs
+              bindv h as r0 with hp0
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              obtain ⟨nov1, ir2⟩ := intern_full hs nov bound
+              have b1 : (absArena ar1).length < NONE := by have := ir2.pre.length_le; omega
+              obtain ⟨-, ir1⟩ := intern_full hi7 nov1 b1
+              have e2 : i2 = UScalar.cast .U64 arity := (Result.ok_injective hi2).symm
+              have e4 : i4 = UScalar.cast .U64 tag := (Result.ok_injective hi4).symm
+              have e3 : i3 = ⟨i2.bv <<< 32⟩ := by
+                rw [BeamcProofs.ushl_ok i2 (32#i32) (by decide) (by decide)] at hi3
+                exact (Result.ok_injective hi3).symm
+              have e5 : i5 = i3 ||| i4 := (Result.ok_injective hi5).symm
+              have e6 : i6 = UScalar.hcast .I64 i5 := (Result.ok_injective hi6).symm
+              subst e2 e4 e3 e5 e6
+              refine ⟨ir1.pre.trans ir2.pre, Or.inr ?_⟩
+              have hrc : baseRecipe f (.Prim dsts (.IsTaggedTuple arity tag) pargs none)
+                  (args.val.map (·.val)) =
+                  .pure vi (.op 11 (.sym x.val) (.leaf (.int (tagWord arity tag)))) := by
+                have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx']
+              rw [hrc]
+              exact ⟨s0.val, .op .sym (.leaf (by simpa [absNode, tagWord] using ir1))
+                (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_IS_TAGGED_TUPLE] using ir2),
+                pure_ok hp0⟩
+            · rw [if_neg hp1] at h
+              unsup h
+  | Cmp c =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              by_cases hp2 : pargs.len = 2#usize
+              · rw [if_pos hp2] at h
+                obtain ⟨p, q, hp⟩ := len2 (show pargs.val.length = 2 from (by simpa using congrArg UScalar.val hp2))
+                bindv h as cc with hcc
+                bindv h as i3 with hi3
+                bindv h as x with hx
+                bindv h as y with hy
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                have hy' : y.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hy
+                have hc' : cc.val = cmpCode c := by
+                  cases c <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.cmp_code at hcc; rw [← Result.ok_injective hcc]; rfl)
+                have hi3' : i3.val = 200 + cmpCode c := by
+                  have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_CMP cc
+                  rw [hi3] at this
+                  simp [BeamcCore.CertCheck.ssa_sym.ssa.OP_CMP] at this
+                  omega
+                exact pure_op_ok (200 + cmpCode c) x.val y.val h nov bound
+                  (by rw [absNode]; simp only [hi3']; rw [if_neg (by omega)])
+                  (by have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', hy'])
+              · rw [if_neg hp2] at h
+                unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            by_cases hp2 : pargs.len = 2#usize
+            · rw [if_pos hp2] at h
+              obtain ⟨p, q, hp⟩ := len2 (show pargs.val.length = 2 from (by simpa using congrArg UScalar.val hp2))
+              bindv h as cc with hcc
+              bindv h as i3 with hi3
+              bindv h as x with hx
+              bindv h as y with hy
+              have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+              have hy' : y.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hy
+              have hc' : cc.val = cmpCode c := by
+                cases c <;> (unfold BeamcCore.CertCheck.ssa_sym.ssa.cmp_code at hcc; rw [← Result.ok_injective hcc]; rfl)
+              have hi3' : i3.val = 200 + cmpCode c := by
+                have := UScalar.add_equiv BeamcCore.CertCheck.ssa_sym.ssa.OP_CMP cc
+                rw [hi3] at this
+                simp [BeamcCore.CertCheck.ssa_sym.ssa.OP_CMP] at this
+                omega
+              exact pure_op_ok (200 + cmpCode c) x.val y.val h nov bound
+                (by rw [absNode]; simp only [hi3']; rw [if_neg (by omega)])
+                (by have hall2 : pargs.val.all (hasType f · .Term) = true := (by simpa [alloc.vec.Vec.deref] using hall); rw [hp] at hall2; simp only [List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true] at hall2; simp [baseRecipe, hd, hp, prim_cond e0 hcond, hall2, hx', hy'])
+            · rw [if_neg hp2] at h
+              unsup h
+  | _ =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    cases fl
+    case some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    case none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hlen
+        have hl1 : dsts.val.length = 1 := by simp at hlen; scalar_tac
+        obtain ⟨dst, hd⟩ := len1 hl1
+        bindv h as vi with hvi
+        obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+        have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+        subst hvd
+        bindv h as dt with hdt
+        have e0 := hasType_of (vt_ok hdt)
+        rw [vtne] at h
+        simp only [Std.bind_ok] at h
+        split at h
+        · rw [vtne] at h
+          simp only [Std.bind_ok] at h
+          split at h
+          · unsup h
+          · rename_i cB cT
+            have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+              Or.inr (by simpa using cT)
+            bindv h as b3 with hb3
+            cases b3
+            case false =>
+              simp only [Bool.false_eq_true, ↓reduceIte] at h
+              unsup h
+            case true =>
+              have hall := all_of_ok hb3
+              simp only [↓reduceIte] at h
+              unsup h
+        · rename_i cB
+          have hcond : valTypeCode dt = valTypeCode .Bool ∨ valTypeCode dt = valTypeCode .Term :=
+            Or.inl (by simpa using cB)
+          bindv h as b3 with hb3
+          cases b3
+          case false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          case true =>
+            have hall := all_of_ok hb3
+            simp only [↓reduceIte] at h
+            unsup h
 
 /-- **Bridge, `instr_sym`**. -/
 theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
@@ -1157,7 +1751,333 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
           (by simpa [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MAKE_TUPLE] using ir3), pure_ok hp⟩
     · simp only [↓reduceIte] at h
       unsup h
-  | _ => sorry
+  | CallDirect dsts fn cargs exc =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
+    dsimp only at h
+    cases exc with
+    | some e =>
+      simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+      unsup h
+    | none =>
+      simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · unsup h
+      · rename_i hle
+        bindv h as r0 with h0
+        bindv h as r1 with h1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨k1, f1, e1, d1⟩ := instr_sym_loop_ok h1
+        rw [other_ok h0] at k1 f1 e1 d1
+        refine ⟨List.prefix_refl _, Or.inr ?_⟩
+        have hle' : ¬ dsts.val.length > 1 := by
+          simp at hle; scalar_tac
+        have hrc : baseRecipe f (.CallDirect dsts fn cargs none) (args.val.map (·.val)) =
+            .effect dsts.val := by
+          simp [baseRecipe, hle']
+        rw [hrc]
+        refine ⟨rfl, ?_⟩
+        simp [absInstrSym, absKind, k1, f1, e1, d1, none_val]
+  | Prim dsts op pargs fl =>
+    exact prim_realizes h nov bound
+
+theorem base_float_unsupported {f : ssa.SsaFunction} {dsts pargs : alloc.vec.Vec ssa.ValId}
+    {op : ssa.PrimOp} {fl : Option ssa.BlockId} {A : List Nat}
+    (hop : op = .FloatBox ∨ op = .FloatUnbox) :
+    baseRecipe f (.Prim dsts op pargs fl) A = .unsupported := by
+  rcases hop with rfl | rfl <;>
+  · unfold baseRecipe
+    dsimp only
+    split <;> simp
+
+/-- **Bridge, `instr_sym_ext`**. -/
+theorem ext_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f ins args = ok (r, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
+      RecipeR (absArena ar) (extRecipe f ins (args.val.map (·.val))) (absArena ar') (absInstrSym r)) := by
+  have viaBase : ∀ {dsts pargs : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {fl : Option ssa.BlockId},
+      (op = .FloatBox ∨ op = .FloatUnbox) →
+      BeamcCore.CertCheck.ssa_sym.ssa.instr_sym ar f (.Prim dsts op pargs fl) args = ok (r, ar') →
+      absArena ar <+: absArena ar' ∧ (absInstrSym r).kind = .unsupported := by
+    intro dsts pargs op fl hop hb
+    obtain ⟨pre, k⟩ := base_realizes hb nov bound
+    refine ⟨pre, ?_⟩
+    rcases k with k | k
+    · exact k
+    · rw [base_float_unsupported hop] at k
+      exact k.2
+  cases ins
+  all_goals first
+    | (unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at h; exact base_realizes h nov bound)
+    | skip
+  case Prim dsts op pargs fl =>
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext at h
+    dsimp only at h
+    split at h
+    · rename_i hl1
+      split at h
+      · rename_i hl2
+        obtain ⟨dst, hd⟩ := len1 (show dsts.val.length = 1 from (by simp at hl1; scalar_tac))
+        obtain ⟨p, hp⟩ := len1 (show pargs.val.length = 1 from (by simp at hl2; scalar_tac))
+        cases op
+        all_goals first | exact base_realizes h nov bound | skip
+        case FloatUnbox =>
+          cases fl with
+          | none =>
+            simp only [core.option.Option.is_some, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          | some e =>
+            simp only [core.option.Option.is_some, Option.isSome_some, ↓reduceIte] at h
+            bindv h as vi with hvi
+            obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+            have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+            subst hvd
+            bindv h as t0 with ht0
+            have e0 := hasType_of (vt_ok ht0)
+            vtcmp h
+            split at h
+            · rename_i c0
+              bindv h as vj with hvj
+              obtain ⟨_, hvj'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvj
+              have hvq : vj = p := by simp [hp] at hvj'; exact hvj'
+              subst hvq
+              bindv h as t1 with ht1
+              have e1 := hasType_of (vt_ok ht1)
+              vtcmp h
+              split at h
+              · rename_i c1
+                bindv h as x with hx
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                exact fallible_ok 23 x.val NONE .absent e h nov bound
+                  (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_FLOAT_UNBOX, none_val])
+                  (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_FLOAT_UNBOX, none_val])
+                  (fun _ => .absent) rfl (by simp [extRecipe, hd, hp, e0, e1, c0, c1, hx'])
+              · unsup h
+            · unsup h
+        case FloatBox =>
+          cases fl with
+          | some e =>
+            simp only [core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at h
+            unsup h
+          | none =>
+            simp only [core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at h
+            bindv h as vi with hvi
+            obtain ⟨_, hvi'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvi
+            have hvd : vi = dst := by simp [hd] at hvi'; exact hvi'
+            subst hvd
+            bindv h as t0 with ht0
+            have e0 := hasType_of (vt_ok ht0)
+            vtcmp h
+            split at h
+            · rename_i c0
+              bindv h as vj with hvj
+              obtain ⟨_, hvj'⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hvj
+              have hvq : vj = p := by simp [hp] at hvj'; exact hvj'
+              subst hvq
+              bindv h as t1 with ht1
+              have e1 := hasType_of (vt_ok ht1)
+              vtcmp h
+              split at h
+              · rename_i c1
+                bindv h as x with hx
+                have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+                exact pure_op1_ok 22 x.val h nov bound
+                  (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_FLOAT_BOX, none_val])
+                  (by simp [extRecipe, hd, hp, e0, e1, c0, c1, hx'])
+              · unsup h
+            · unsup h
+      · cases op
+        all_goals first
+          | exact base_realizes h nov bound
+          | (have v := viaBase (by simp) h; exact ⟨v.1, Or.inl v.2⟩)
+    · cases op
+      all_goals first
+        | exact base_realizes h nov bound
+        | (have v := viaBase (by simp) h; exact ⟨v.1, Or.inl v.2⟩)
+
+/-- The effect row of a rule 6 barrier (`CallBif` without an exception edge, `Send`). -/
+theorem effect_ok {ar ar' : ssa_sym.sym.Arena} {dst : ssa.ValId} {r : ssa_sym.ssa.InstrSym}
+    (he : (do
+        let defs ← alloc.vec.Vec.push (alloc.vec.Vec.new (ssa.ValId × U32))
+          (dst, BeamcCore.CertCheck.ssa_sym.sym.NONE)
+        ok (ssa_sym.ssa.InstrSym.mk .Effect defs BeamcCore.CertCheck.ssa_sym.sym.NONE none, ar)) =
+          ok (r, ar')) :
+    absArena ar <+: absArena ar' ∧ ((absInstrSym r).kind = .unsupported ∨
+      RecipeR (absArena ar) (.effect [dst]) (absArena ar') (absInstrSym r)) := by
+  obtain ⟨defs, hd, he⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp he
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective he)
+  have hv : defs.val = [(dst, BeamcCore.CertCheck.ssa_sym.sym.NONE)] := by
+    unfold alloc.vec.Vec.push at hd
+    try dsimp only at hd
+    split at hd
+    · rw [← Result.ok_injective hd]; simp
+    · simp at hd
+  refine ⟨List.prefix_refl _, Or.inr ⟨rfl, ?_⟩⟩
+  simp [absInstrSym, absKind, hv, none_val]
+
+theorem wrap_ext {ar : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {args : Slice U32} (ins : ssa.SsaInstr)
+    (h1 : ∀ d m fn xs, ins ≠ .CallBif d m fn xs none) (h2 : ∀ d a b c, ins ≠ .Send d a b c) :
+    BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args =
+      BeamcCore.CertCheck.ssa_sym.ssa.instr_sym_ext ar f ins args := by
+  cases ins
+  case CallBif d m fn xs o =>
+    cases o with
+    | none => exact absurd rfl (h1 d m fn xs)
+    | some e =>
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
+      simp only [Std.bind_ok]
+      rfl
+  case Send d a b c => exact absurd rfl (h2 d a b c)
+  all_goals
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym
+    simp only [Std.bind_ok]
+    rfl
+
+/-- **Bridge** (rule 8, instructions): the extracted `path_check::instr_sym` realizes `recipe`. -/
+theorem instr_sym_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr}
+    {args : Slice U32} {r : ssa_sym.ssa.InstrSym}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym ar f ins args = ok (r, ar'))
+    (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    InstrSymR (absArena ar) f ins (args.val.map (·.val)) (absArena ar') (absInstrSym r) := by
+  unfold InstrSymR
+  cases ins
+  case CallBif dst m fn xs o =>
+    cases o with
+    | none =>
+      unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+      simp only [Std.bind_ok] at h
+      exact effect_ok h
+    | some e => exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+  case Send dst a b c =>
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.instr_sym at h
+    simp only [Std.bind_ok] at h
+    exact effect_ok h
+  all_goals exact ext_realizes ((wrap_ext _ (by intros; simp) (by intros; simp)).symm.trans h) nov bound
+
+/-! ### Terminators -/
+
+def absTermSym : BeamcCore.CertCheck.ssa_sym.ssa.TermSym → TermSym
+  | .Goto c es => .goto c.val (es.val.map fun e => (e.1, e.2.val.map (·.val)))
+  | .Return vs => .ret (vs.val.map (·.val))
+  | .TailCall callee vs => .tailCall callee.val (vs.val.map (·.val))
+  | .Unreachable => .unreachable
+  | .Unsupported => .unsupported
+
+theorem take_ok {ops : Slice U32} {fr n : Usize} {v : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.take ops fr n = ok v) :
+    v.val.map (·.val) = take (ops.val.map (·.val)) fr.val n.val := by
+  unfold BeamcCore.CertCheck.ssa_sym.ssa.take BeamcCore.CertCheck.ssa_sym.ssa.take_loop at h
+  dsimp only at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : alloc.vec.Vec U32 × Usize) => st.2.val ≤ n.val ∧
+      st.1.val.map (·.val) = (List.range st.2.val).map fun j => arg (ops.val.map (·.val)) (fr.val + j))
+    (fun v => v.val.map (·.val) = take (ops.val.map (·.val)) fr.val n.val)
+    ?_ ?_ _ _ ⟨by simp, by simp [alloc.vec.Vec.with_capacity]⟩ h
+  · rintro ⟨v0, i⟩ ⟨v1, i1⟩ ⟨ile, inv⟩ step
+    simp only at ile inv ⊢
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.take_loop.body at step
+    dsimp only at step
+    split at step
+    · rename_i ilt
+      obtain ⟨j, hj, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨x, hx, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨w, hw, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, hi2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have st := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at st
+      obtain ⟨rfl, rfl⟩ := st
+      have jv : j.val = fr.val + i.val := by
+        have := UScalar.add_equiv fr i
+        rw [hj] at this
+        simp at this
+        omega
+      have i2v : i2.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize
+        rw [hi2] at this
+        simp at this
+        omega
+      have hwv : w.val = v0.val ++ [x] := by
+        unfold alloc.vec.Vec.push at hw
+        try dsimp only at hw
+        split at hw
+        · rw [← Result.ok_injective hw]; simp
+        · simp at hw
+      refine ⟨by simp at ilt; omega, ?_⟩
+      rw [hwv, i2v, List.map_append, inv, List.range_succ, List.map_append]
+      simp [arg_ok hx, jv]
+    · simp at step
+  · rintro ⟨v0, i⟩ y ⟨ile, inv⟩ step
+    simp only at ile inv
+    unfold BeamcCore.CertCheck.ssa_sym.ssa.take_loop.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have st := Result.ok_injective step
+      simp at st
+    · rename_i ige
+      have st := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at st
+      subst st
+      have : i.val = n.val := by simp at ige; omega
+      rw [inv, this]
+      rfl
+
+/-- **Bridge** (rule 8, terminators): the extracted `term_sym` is the mirror's `termSym`. -/
+theorem term_sym_eq {t : ssa.SsaTerm} {ops : Slice U32} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.term_sym t ops = ok ts) :
+    absTermSym ts = termSym t (ops.val.map (·.val)) := by
+  cases t
+  all_goals unfold BeamcCore.CertCheck.ssa_sym.ssa.term_sym at h
+  case Return vs =>
+    obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [← Result.ok_injective h]
+    simp [absTermSym, termSym, take_ok hv]
+  case Jump target jargs =>
+    obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨e, he, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hev : e.val = [(target, v)] := by
+      unfold alloc.vec.Vec.push at he
+      try dsimp only at he
+      split at he
+      · rw [← Result.ok_injective he]; simp
+      · simp at he
+    rw [← Result.ok_injective h]
+    simp [absTermSym, termSym, hev, take_ok hv, none_val]
+  case Branch c tb targs eb eargs =>
+    obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨e, he, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨i2, hi2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨v1, hv1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨e1, he1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨x, hx, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have hev : e.val = [(tb, v)] := by
+      unfold alloc.vec.Vec.push at he
+      try dsimp only at he
+      split at he
+      · rw [← Result.ok_injective he]; simp
+      · simp at he
+    have he1v : e1.val = [(tb, v), (eb, v1)] := by
+      unfold alloc.vec.Vec.push at he1
+      try dsimp only at he1
+      split at he1
+      · rw [← Result.ok_injective he1]; simp [hev]
+      · simp at he1
+    have i2v : i2.val = 1 + targs.val.length := by
+      have := UScalar.add_equiv 1#usize (alloc.vec.Vec.len targs)
+      rw [hi2] at this
+      simp at this
+      omega
+    rw [← Result.ok_injective h]
+    simp [absTermSym, termSym, he1v, take_ok hv, take_ok hv1, i2v, arg_ok hx]
+  case TailCallDirect callee targs =>
+    obtain ⟨v, hv, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    rw [← Result.ok_injective h]
+    simp [absTermSym, termSym, take_ok hv]
+  all_goals (rw [← Result.ok_injective h]; rfl)
 
 end Bridge
 
