@@ -128,7 +128,7 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
     alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
     fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
-      exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt⟩,
+      exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt, readyFi⟩,
     ⟨values, by omega⟩, rows, rfl, startFresh, startEntered⟩,
     entry, initialized, params, args, before, scheduled, total, allocated, arguments, installedParams, planned, jump,
     rfl, info, by rw [sameId]; exact infoAt, readyFi, moduleAt⟩

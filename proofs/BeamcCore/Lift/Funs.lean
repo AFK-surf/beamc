@@ -31876,6 +31876,220 @@ def ssa.program.atoms_repeat_loop
 def ssa.program.atoms_repeat (m : beam.BeamModule) : Result Bool := do
   ssa.program.atoms_repeat_loop m false 0#usize
 
+/-- [beamc_core::ssa::program::x_item_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.x_item_narrow (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok true
+  | beam.BeamArg.BigInt _ => ok true
+  | beam.BeamArg.Atom _ => ok true
+  | beam.BeamArg.XReg r => ok (r < beam.MAX_REG)
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok true
+  | beam.BeamArg.Label _ => ok true
+  | beam.BeamArg.LiteralRef _ => ok true
+  | beam.BeamArg.FloatBits _ => ok true
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok true
+  | beam.BeamArg.TypedReg reg is_y _ =>
+    if is_y
+    then ok true
+    else ok (reg < beam.MAX_REG)
+  | beam.BeamArg.Unsigned _ => ok true
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok true
+
+/-- [beamc_core::ssa::program::x_operand_narrow]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.x_operand_narrow_loop.body
+  (items : alloc.vec.Vec beam.BeamArg) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len items
+  if i < i1
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        items i
+    let b ← ssa.program.x_item_narrow ba
+    let i2 ← i + 1#usize
+    ok (cont (ok1 && b, i2))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::x_operand_narrow]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.x_operand_narrow_loop
+  (items : alloc.vec.Vec beam.BeamArg) (ok1 : Bool) (i : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, i1) => ssa.program.x_operand_narrow_loop.body items ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::ssa::program::x_operand_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.x_operand_narrow (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok true
+  | beam.BeamArg.BigInt _ => ok true
+  | beam.BeamArg.Atom _ => ok true
+  | beam.BeamArg.XReg r => ok (r < beam.MAX_REG)
+  | beam.BeamArg.YReg _ => ok true
+  | beam.BeamArg.FReg _ => ok true
+  | beam.BeamArg.Label _ => ok true
+  | beam.BeamArg.LiteralRef _ => ok true
+  | beam.BeamArg.FloatBits _ => ok true
+  | beam.BeamArg.List items =>
+    ssa.program.x_operand_narrow_loop items true 0#usize
+  | beam.BeamArg.AllocList _ => ok true
+  | beam.BeamArg.TypedReg reg is_y _ =>
+    if is_y
+    then ok true
+    else ok (reg < beam.MAX_REG)
+  | beam.BeamArg.Unsigned _ => ok true
+  | beam.BeamArg.Nil => ok true
+  | beam.BeamArg.Char _ => ok true
+
+/-- [beamc_core::ssa::program::typed_register]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.typed_register (a : beam.BeamArg) : Result Bool := do
+  match a with
+  | beam.BeamArg.LiteralInt _ => ok false
+  | beam.BeamArg.BigInt _ => ok false
+  | beam.BeamArg.Atom _ => ok false
+  | beam.BeamArg.XReg _ => ok false
+  | beam.BeamArg.YReg _ => ok false
+  | beam.BeamArg.FReg _ => ok false
+  | beam.BeamArg.Label _ => ok false
+  | beam.BeamArg.LiteralRef _ => ok false
+  | beam.BeamArg.FloatBits _ => ok false
+  | beam.BeamArg.List _ => ok false
+  | beam.BeamArg.AllocList _ => ok false
+  | beam.BeamArg.TypedReg _ _ _ => ok true
+  | beam.BeamArg.Unsigned _ => ok false
+  | beam.BeamArg.Nil => ok false
+  | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::ssa::program::registers_narrow]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.registers_narrow_loop.body
+  (ins : beam.BeamInstr) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len ins.args
+  if k < i
+  then
+    let ba ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg)
+        ins.args k
+    let b ← ssa.program.x_operand_narrow ba
+    let ok2 ←
+      if ins.opcode = beam.opcodes.OP_MOVE
+      then
+        do
+        let b1 ← ssa.program.typed_register ba
+        ok ((ok1 && b) && (¬ b1))
+      else ok (ok1 && b)
+    let k1 ← k + 1#usize
+    ok (cont (ok2, k1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::registers_narrow]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.registers_narrow_loop
+  (ins : beam.BeamInstr) (ok1 : Bool) (k : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, k1) => ssa.program.registers_narrow_loop.body ins ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::ssa::program::registers_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.registers_narrow (ins : beam.BeamInstr) : Result Bool := do
+  let i ← ssa.lift.implicit_x ins
+  ssa.program.registers_narrow_loop ins (i <= beam.MAX_REG) 0#usize
+
+/-- [beamc_core::ssa::program::module_registers_narrow]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.module_registers_narrow_loop.body
+  (m : beam.BeamModule) (ok1 : Bool) (j : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i := alloc.vec.Vec.len m.code
+  if j < i
+  then
+    let bi ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.BeamInstr) m.code j
+    let b ← ssa.program.registers_narrow bi
+    let j1 ← j + 1#usize
+    ok (cont (ok1 && b, j1))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::module_registers_narrow]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.module_registers_narrow_loop
+  (m : beam.BeamModule) (ok1 : Bool) (j : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, j1) => ssa.program.module_registers_narrow_loop.body m ok2 j1)
+    (ok1, j)
+
+/-- [beamc_core::ssa::program::module_registers_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.module_registers_narrow
+  (m : beam.BeamModule) : Result Bool := do
+  ssa.program.module_registers_narrow_loop m true 0#usize
+
+/-- [beamc_core::ssa::program::first_wide_register_module]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.first_wide_register_module_loop.body
+  (v : alloc.vec.Vec beam.BeamModule) (bad : Std.Usize) (i : Std.Usize) :
+  Result (ControlFlow (Std.Usize × Std.Usize) Std.Usize)
+  := do
+  let i1 := alloc.vec.Vec.len v
+  if bad = i1
+  then
+    let i2 := alloc.vec.Vec.len v
+    if i < i2
+    then
+      let bm ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+          beam.BeamModule) v i
+      let b ← ssa.program.module_registers_narrow bm
+      let bad1 ← if b
+                   then ok bad
+                   else ok i
+      let i3 ← i + 1#usize
+      ok (cont (bad1, i3))
+    else ok (done bad)
+  else ok (done bad)
+
+/-- [beamc_core::ssa::program::first_wide_register_module]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.first_wide_register_module_loop
+  (v : alloc.vec.Vec beam.BeamModule) (bad : Std.Usize) (i : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (bad1, i1) => ssa.program.first_wide_register_module_loop.body v bad1
+      i1)
+    (bad, i)
+
+/-- [beamc_core::ssa::program::first_wide_register_module]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.first_wide_register_module
+  (prog : beam.BeamProgram) : Result Std.Usize := do
+  let bad := alloc.vec.Vec.len prog.modules
+  ssa.program.first_wide_register_module_loop prog.modules bad 0#usize
+
 /-- [beamc_core::ssa::program::first_repeated_atoms_module]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -32484,7 +32698,16 @@ def ssa.program.check_narrow
                   ssa.program.lerr (toStr
                     "lambda, native record, module table or repeated module name outside the certified build\'s shape")
                 ok (core.result.Result.Err ce)
-              else ok (core.result.Result.Ok ())
+              else
+                let w ← ssa.program.first_wide_register_module prog
+                let i7 := alloc.vec.Vec.len prog.modules
+                if w < i7
+                then
+                  let ce ←
+                    ssa.program.lerr (toStr
+                      "X register beyond MAX_REG, nested operand list or typed register in a move in the certified build")
+                  ok (core.result.Result.Err ce)
+                else ok (core.result.Result.Ok ())
   else ok (core.result.Result.Ok ())
 
 /-- [beamc_core::ssa::program::append_lifted_function]:

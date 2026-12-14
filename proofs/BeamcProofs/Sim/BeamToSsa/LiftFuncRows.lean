@@ -30,7 +30,8 @@ def RowOf (modules : List beam.BeamModule) (info : ssa.program.FuncInfo) : Prop 
     modules[mi]? = some m ∧ info.module.val = mi % 2 ^ 32 ∧
     ssa.program.scan_functions m = ok (.Ok rows) ∧
     info.start = rows.val[f].1 ∧ info.info_idx = rows.val[f].2 ∧
-    info.«end».val = rowEnd m rows.val f
+    info.«end».val = rowEnd m rows.val f ∧
+    ∃ localName, ssa.program.func_info_operands m info.info_idx = ok (.Ok (localName, info.arity))
 
 private theorem vlen {α : Type} (v : alloc.vec.Vec α) :
     (alloc.vec.Vec.len v).val = v.val.length := by
@@ -83,7 +84,7 @@ private theorem module_functions_rows {modules : List beam.BeamModule} {mi : Usi
         trivial
       | Ok _ =>
         obtain rfl := Result.ok_injective stepped
-        obtain ⟨info, _, appended, module, rs, rh, re, _, _⟩ :=
+        obtain ⟨info, localName, appended, module, rs, rh, re, operands, _⟩ :=
           LiftProgram.registered_function_row registered
         intro x mem
         change x ∈ updated.funcs.val at mem
@@ -94,7 +95,9 @@ private theorem module_functions_rows {modules : List beam.BeamModule} {mi : Usi
           subst new
           obtain ⟨fIn, rowAt⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ atRow
           have f1v := BeamcProofs.Ssa.add1_ok _ _ hf1
-          refine ⟨mi.val, m, ranges, f.val, fIn, atModule, ?_, scanRun, ?_, ?_, ?_⟩
+          refine ⟨mi.val, m, ranges, f.val, fIn, atModule, ?_, scanRun, ?_, ?_, ?_, localName, ?_⟩
+          rotate_right
+          · rw [rh]; exact operands
           · rw [module, UScalar.cast_val_eq]; rfl
           · rw [rs, ← rowAt]
           · rw [rh, ← rowAt]
@@ -292,7 +295,7 @@ theorem f0Function_of_ranges {prog : beam.BeamProgram} {plan : ssa.program.LiftP
     ∀ (fid : Nat) info m, plan.ctx.funcs.val[fid]? = some info →
       prog.modules.val[info.module.val]? = some m → LiftF0Rows.F0Function m info := by
   intro fid info m atInfo atModule
-  obtain ⟨mi, m', rows, f, hf, atM', moduleIs, scanned, startIs, infoIs, endIs⟩ :=
+  obtain ⟨mi, m', rows, f, hf, atM', moduleIs, scanned, startIs, infoIs, endIs, -⟩ :=
     prepared_rows prepared info (List.mem_of_getElem? atInfo)
   have miSmall : mi < prog.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
   have sameIndex : info.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)

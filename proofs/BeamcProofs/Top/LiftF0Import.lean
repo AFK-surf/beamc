@@ -657,7 +657,7 @@ theorem importResolvesF0 : ImportResolvesF0 := by
   obtain ⟨ma, fa, ids, imported, readArgs, rowTerm⟩ :=
     placed_import_bif site site.lifted.rows narrow.tailBif found opcode16 operands stopAt within
   -- the placement's module and context in the prepared plan
-  obtain ⟨plan, info, prepared, _, atModule, atCtx⟩ := site.lifted.origin real.source setting.prog
+  obtain ⟨plan, info, prepared, _, atModule, atCtx, -⟩ := site.lifted.origin real.source setting.prog
   change ssa.program.lift_prepare real.beam = _ at prepared
   change real.beam.modules.val[info.module.val]? = _ at atModule
   have samePlan : plan = real.plan := by

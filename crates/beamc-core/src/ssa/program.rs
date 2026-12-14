@@ -12,7 +12,7 @@ use crate::abi_names::AtomName;
 use crate::abi_names::WELL_KNOWN_ATOMS;
 use crate::beam::etf::{decode_etf, EtfNode, EtfTerm};
 use crate::beam::opcodes::{
-    OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE,
+    OP_DEBUG_LINE, OP_EXECUTABLE_LINE, OP_FUNC_INFO, OP_INT_CODE_END, OP_LABEL, OP_LINE, OP_MOVE,
 };
 use crate::beam::{BeamArg, BeamModule, BeamProgram, NativeRecordDef};
 use crate::CompileError;
@@ -1299,6 +1299,80 @@ fn atoms_repeat(m: &BeamModule) -> bool {
     found
 }
 
+/// An operand's X registers, if any, are below `MAX_REG`, without a list inside a list: the X
+/// area `compute_layout` derives from it stays inside the reference X window.
+fn x_operand_narrow(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(r) => *r < crate::beam::MAX_REG,
+        BeamArg::TypedReg { reg, is_y, .. } => *is_y || *reg < crate::beam::MAX_REG,
+        BeamArg::List(items) => {
+            let mut ok = true;
+            let mut i = 0;
+            while i < items.len() {
+                ok &= x_item_narrow(&items[i]);
+                i += 1;
+            }
+            ok
+        }
+        _ => true,
+    }
+}
+
+/// A list item: no nested list, and its X register, if any, below `MAX_REG`.
+fn x_item_narrow(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::XReg(r) => *r < crate::beam::MAX_REG,
+        BeamArg::TypedReg { reg, is_y, .. } => *is_y || *reg < crate::beam::MAX_REG,
+        BeamArg::List(_) => false,
+        _ => true,
+    }
+}
+
+/// Is `a` a typed register (`TypedReg`)?
+fn typed_register(a: &BeamArg) -> bool {
+    matches!(a, BeamArg::TypedReg { .. })
+}
+
+/// An instruction the narrow build's register layout covers: its implicit X count and every X
+/// operand stay within `MAX_REG` (so `compute_layout` gives `nx <= MAX_REG`, below the reference
+/// Y window `1024 + i`), and a `move` names only plain registers (no `TypedReg`).
+fn registers_narrow(ins: &crate::beam::BeamInstr) -> bool {
+    let mut ok = lift::implicit_x(ins) <= crate::beam::MAX_REG;
+    let mut k = 0;
+    while k < ins.args.len() {
+        ok &= x_operand_narrow(&ins.args[k]);
+        if ins.opcode == OP_MOVE {
+            ok &= !typed_register(&ins.args[k]);
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// Every instruction of `m` is within `registers_narrow`.
+fn module_registers_narrow(m: &BeamModule) -> bool {
+    let mut ok = true;
+    let mut j = 0;
+    while j < m.code.len() {
+        ok &= registers_narrow(&m.code[j]);
+        j += 1;
+    }
+    ok
+}
+
+/// Index of the first module with an instruction outside `registers_narrow` (`len` if none).
+fn first_wide_register_module(prog: &BeamProgram) -> usize {
+    let mut bad = prog.modules.len();
+    let mut i = 0;
+    while bad == prog.modules.len() && i < prog.modules.len() {
+        if !module_registers_narrow(&prog.modules[i]) {
+            bad = i;
+        }
+        i += 1;
+    }
+    bad
+}
+
 /// Index of the first module whose atom table repeats a name (`len` if none).
 fn first_repeated_atoms_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
@@ -1498,6 +1572,10 @@ pub fn check_narrow(
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
         return Err(lerr("lambda, native record, module table or repeated module name outside the certified build's shape"));
+    }
+    let w = first_wide_register_module(prog);
+    if w < prog.modules.len() {
+        return Err(lerr("X register beyond MAX_REG, nested operand list or typed register in a move in the certified build"));
     }
     Ok(())
 }
@@ -1791,5 +1869,32 @@ mod record_literal_tests {
         assert!(record_keys_distinct(&t, &[0, 1]));
         assert!(!record_keys_distinct(&t, &[0, 1, 2]));
         assert!(record_keys_distinct(&t, &[]));
+    }
+}
+
+#[cfg(test)]
+mod register_window_tests {
+    use super::*;
+    use crate::beam::opcodes::OP_CALL;
+    use crate::beam::BeamInstr;
+
+    /// The narrow build's register window: X operands and implicit X counts within `MAX_REG`,
+    /// no nested operand list, no typed register in a `move`.
+    #[test]
+    fn registers_outside_the_narrow_window_are_refused() {
+        let mv = |a: BeamArg, b: BeamArg| BeamInstr { opcode: OP_MOVE, args: alloc::vec![a, b] };
+        assert!(registers_narrow(&mv(BeamArg::XReg(0), BeamArg::YReg(3))));
+        assert!(registers_narrow(&mv(BeamArg::XReg(1023), BeamArg::XReg(1))));
+        assert!(!registers_narrow(&mv(BeamArg::XReg(1024), BeamArg::XReg(1))));
+        let typed = BeamArg::TypedReg { reg: 0, is_y: false, type_idx: 0 };
+        assert!(!registers_narrow(&mv(typed.clone(), BeamArg::XReg(1))));
+        assert!(!registers_narrow(&mv(BeamArg::XReg(1), typed)));
+        let call = |n: u64| BeamInstr { opcode: OP_CALL, args: alloc::vec![BeamArg::Unsigned(n), BeamArg::Unsigned(1)] };
+        assert!(registers_narrow(&call(1024)));
+        assert!(!registers_narrow(&call(1025)));
+        let list = |items: Vec<BeamArg>| BeamInstr { opcode: OP_CALL, args: alloc::vec![BeamArg::Unsigned(0), BeamArg::List(items)] };
+        assert!(registers_narrow(&list(alloc::vec![BeamArg::XReg(5), BeamArg::YReg(2000)])));
+        assert!(!registers_narrow(&list(alloc::vec![BeamArg::XReg(1024)])));
+        assert!(!registers_narrow(&list(alloc::vec![BeamArg::List(alloc::vec![])])));
     }
 }

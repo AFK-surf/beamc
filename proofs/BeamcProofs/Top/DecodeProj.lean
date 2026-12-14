@@ -1390,7 +1390,7 @@ theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCo
       (moduleLiterals link st.beam.modules.val) = some (raw, names) := by
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
-  obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge⟩ := Narrow.check_narrow_ok' h
+  obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
   have untabled := first_untabled_module_ok ht tge
   refine sourceProjects_narrow compiled linked prepared inFragment
     (fun m mem => (narrow m mem).1) (fun m mem => ?_) (fun i j m m' hm hm' same => ?_)
