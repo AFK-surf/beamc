@@ -81,8 +81,8 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
 theorem reg_root_iff (top : s.frames = []) {k liveX : Nat} {written : CtxField → Bool}
     {rs : List FLoc} (hrs : prog.stackRoots s.func k = some rs) (r : Nat) :
     Loc.reg r ∈ machRoots arch abi prog s k liveX written ↔ FLoc.reg r ∈ rs := by
-  simp only [machRoots, top, List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map,
-    hrs, Option.getD_some]
+  simp only [machRoots, top, List.zipIdx_nil, List.flatMap_nil, List.append_nil, List.mem_append,
+    List.mem_map, hrs, Option.getD_some]
   constructor
   · rintro ((⟨fl, hfl, e⟩ | ⟨f, hf, e⟩) | ⟨i, hi, e⟩)
     · cases fl with
@@ -106,8 +106,8 @@ theorem slot_root_iff {lim : Nat} (env : MoveEnv arch abi prog s lim) (top : s.f
   unfold SlotIn at slot
   have oNat : (s.m.regs arch.spReg + o).toNat = (s.m.regs arch.spReg).toNat + o.toNat :=
     toNat_add_small _ _ (by omega)
-  simp only [machRoots, top, List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map,
-    hrs, Option.getD_some]
+  simp only [machRoots, top, List.zipIdx_nil, List.flatMap_nil, List.append_nil, List.mem_append,
+    List.mem_map, hrs, Option.getD_some]
   constructor
   · rintro ((⟨fl, hfl, e⟩ | ⟨f, hf, e⟩) | ⟨i, hi, e⟩)
     · cases fl with

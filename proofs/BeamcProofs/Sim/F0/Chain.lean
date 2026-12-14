@@ -196,7 +196,7 @@ theorem chain_not_root {abi : Abi} {prog : Prog} (roots : ChainRootsInFrame prog
   intro member
   unfold machRoots at member
   rw [frames] at member
-  simp only [List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map] at member
+  simp only [List.zipIdx_nil, List.flatMap_nil, List.append_nil, List.mem_append, List.mem_map] at member
   rcases member with (⟨loc, inRow, at_⟩ | ⟨fld, inFlds, at_⟩) | ⟨i, inRange, at_⟩
   · cases loc with
     | reg r => cases at_

@@ -66,6 +66,13 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     have := Sim.F0.CertBridge.nparams_le_cArgs_of_strict (target := .LinuxX86_64) hstrict hlt
     rw [hfn] at this
     exact this
+  have csrRows : ProgOfImageX86.CsrMaskRows st.mach := by
+    intro g f hf
+    have hmask : ProgOfImageX86.isCsrMask = Sim.F0.CertBridge.isCsrMask := by
+      funext r; unfold ProgOfImageX86.isCsrMask Sim.F0.CertBridge.isCsrMask; rfl
+    unfold ProgOfImageX86.CsrMaskRowsAt
+    rw [hmask]
+    exact Sim.F0.CertBridge.csr_mask_rows_of_strict hstrict g f hf
   rw [certified_certifiedMode] at hfin
   obtain ⟨out, w, sites, steps, rets, hv, -, htext, hrelocs, hfun, hsyms, hreds, -, -, hsmaps, hatoms, ht⟩ :=
     finish_checked_ok _ _ _ _ _ _ _ hfin
@@ -170,7 +177,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
-    noSite paramsFit (fun e => e.limitLo)
+    noSite paramsFit csrRows (fun e => e.limitLo)
     (ahead_instX86 cs hv agrees hatoms loads bifTable)
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/

@@ -744,7 +744,7 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
     intro l hl
     simp only [machRoots, List.mem_append, List.mem_map, List.mem_filter, List.mem_flatMap,
       List.mem_range] at hl
-    rcases hl with ((⟨x, hx, rfl⟩ | ⟨fr, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
+    rcases hl with ((⟨x, hx, rfl⟩ | ⟨⟨fr, j⟩, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
     · -- this function's row
       rw [hl'] at hx
       rcases objRows_roots hrow x (hperm.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
@@ -765,22 +765,28 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
           rw [this, BitVec.toNat_ofNat]
           omega
         rw [e]; omega
-    · -- a caller's row
-      obtain ⟨fs', l1, hrow1, l1', hl1', hperm1⟩ := gcWalk_rows hwalk fr hfr
+    · -- a caller's row: a root in memory (a slot, or a younger frame's save slot) or a register
+      have hfrm : fr ∈ ms1.frames := List.fst_mem_of_mem_zipIdx hfr
+      obtain ⟨fs', l1, hrow1, l1', hl1', hperm1⟩ := gcWalk_rows hwalk fr hfrm
       have hx' := hx
       rw [hl1'] at hx
-      rcases objRows_roots hrow1 x (hperm1.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
-      · exact regCase r hr
-      · obtain ⟨hlo', hhi'⟩ := roots fr hfr o hx'
-        change sp.toNat ≤ fr.sp.toNat + 8 + o at hlo'
-        change fr.sp.toNat + 8 + o + 8 ≤ ms1.stackTop.toNat at hhi'
-        change (yieldRet t).mem.read64 (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o) =
-          ms1.m.mem.read64 (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o)
-        have e : (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o).toNat = fr.sp.toNat + 8 + o := by
-          simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-          omega
+      cases hfl : frameLoc Arch.x86 prog ms1 j (fr.sp + BitVec.ofNat 64 Arch.x86.raPush) x with
+      | slot a =>
+        obtain ⟨hlo', hhi'⟩ := roots (fr, j) hfr x hx' a hfl
+        change sp.toNat ≤ a.toNat at hlo'
+        have hTop := ms1.stackTop.isLt
+        change (yieldRet t).mem.read64 a = ms1.m.mem.read64 a
         rw [memY, hmem]
-        apply read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
+        exact read64_ret_write h8 (by omega) (.inr hlo')
+      | reg r =>
+        rcases objRows_roots hrow1 x (hperm1.mem_iff.mp hx) with ⟨r', hr, rfl⟩ | ⟨o, ho, rfl⟩
+        · have e : r = r' := by
+            simp only [frameLoc] at hfl
+            split at hfl <;> cases hfl
+            rfl
+          subst e
+          exact regCase r hr
+        · simp [frameLoc] at hfl
     · -- the `ctx` exception roots: the yield writes no `ctx` word
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
       change t.mem.read64 _ = ms1.m.mem.read64 _
@@ -1078,7 +1084,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
     intro l hl
     simp only [machRoots, List.mem_append, List.mem_map, List.mem_filter, List.mem_flatMap,
       List.mem_range] at hl
-    rcases hl with ((⟨x, hx, rfl⟩ | ⟨fr, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
+    rcases hl with ((⟨x, hx, rfl⟩ | ⟨⟨fr, j⟩, hfr, x, hx, rfl⟩) | ⟨f, ⟨hf, hw⟩, rfl⟩) | ⟨i, ⟨hi, -⟩, rfl⟩
     · -- this function's row
       rw [hl'] at hx
       rcases objRows_roots hrow x (hperm.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
@@ -1101,23 +1107,28 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
           rw [this, BitVec.toNat_ofNat]
           omega
         rw [e]; omega
-    · -- a caller's row
-      obtain ⟨fs', l1, hrow1, l1', hl1', hperm1⟩ := gcWalk_rows hwalk fr hfr
+    · -- a caller's row: a root in memory (a slot, or a younger frame's save slot) or a register
+      have hfrm : fr ∈ ms1.frames := List.fst_mem_of_mem_zipIdx hfr
+      obtain ⟨fs', l1, hrow1, l1', hl1', hperm1⟩ := gcWalk_rows hwalk fr hfrm
       have hx' := hx
       rw [hl1'] at hx
-      rcases objRows_roots hrow1 x (hperm1.mem_iff.mp hx) with ⟨r, hr, rfl⟩ | ⟨o, ho, rfl⟩
-      · exact regCase r hr
-      · obtain ⟨hlo', hhi'⟩ := roots fr hfr o hx'
-        change sp.toNat ≤ fr.sp.toNat + 8 + o at hlo'
-        change fr.sp.toNat + 8 + o + 8 ≤ ms1.stackTop.toNat at hhi'
-        change (popRet t (gmiOut v0)).mem.read64 (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o) =
-          ms1.m.mem.read64 (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o)
-        have e : (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o).toNat = fr.sp.toNat + 8 + o := by
-          simp only [BitVec.toNat_add, BitVec.toNat_ofNat]
-          omega
-        rw [stackFar (fr.sp + BitVec.ofNat 64 8 + BitVec.ofNat 64 o) (by rw [e]; omega)
-          (by rw [e]; omega), hmem]
-        apply read64_ret_write h8 (by rw [e]; omega) (by rw [e]; omega)
+      cases hfl : frameLoc Arch.x86 prog ms1 j (fr.sp + BitVec.ofNat 64 Arch.x86.raPush) x with
+      | slot a =>
+        obtain ⟨hlo', hhi'⟩ := roots (fr, j) hfr x hx' a hfl
+        change sp.toNat ≤ a.toNat at hlo'
+        have hTop := ms1.stackTop.isLt
+        change (popRet t (gmiOut v0)).mem.read64 a = ms1.m.mem.read64 a
+        rw [stackFar a (by omega) (by omega), hmem]
+        exact read64_ret_write h8 (by omega) (.inr hlo')
+      | reg r =>
+        rcases objRows_roots hrow1 x (hperm1.mem_iff.mp hx) with ⟨r', hr, rfl⟩ | ⟨o, ho, rfl⟩
+        · have e : r = r' := by
+            simp only [frameLoc] at hfl
+            split at hfl <;> cases hfl
+            rfl
+          subst e
+          exact regCase r hr
+        · simp [frameLoc] at hfl
     · -- the `ctx` exception roots are written by the row
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hf
       rcases hf with rfl | rfl <;> simp [osBodyWrites] at hw
