@@ -438,12 +438,14 @@ already counts; the owner and the date are in `workflow-a.md` and the row in `Ge
 assumed anywhere but as this structure, an explicit premise of `endToEnd_of_obligations` and
 `certifiedObligations_of_obligations`.
 
-Every field has its `<field>_all` (`literalsTotal_all`, `inFragment_all`, `imageAtoms_all`,
-`bootExported_all`, `exportsEntered_all`, `compose_all`), so `GeneralObligations` is inhabited
-(`endToEnd_all`, V5). Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
+**Inhabited (R10, on the narrow certified build).** Every field is proved by its `<field>_all`
+(`Top/Closure.lean` `generalObligations`), so `endToEnd_all` and `certifiedObligations_all` hold;
+the headline's reservations are listed in `proofs/README.md` ("The headline and its reservations").
+Owners and dates are the rows of `General.stages.tsv` and the table in `workflow-a.md`. -/
 structure GeneralObligations : Prop where
-  /-- `DECODE-LIT-TOTAL` (D, E1). False for a general program today: needs the decoder to reject a
-  missing atom, a native record with flags > 1 and a map with unequal key / value counts
+  /-- `DECODE-LIT-TOTAL` (D, E1; `literalsTotal_all` on the narrow build, whose literal tables are
+  empty). For a general program it would need the decoder to reject a missing atom, a native
+  record with flags > 1 and a map with unequal key / value counts
   (`CompileError`), then it follows from `CompileSpec.decoded`. -/
   literalsTotal : Stmt.literalsTotal
   /-- `FRAGMENT-DECIDE` (D, E1; `Top/FragmentDecide.lean`). -/

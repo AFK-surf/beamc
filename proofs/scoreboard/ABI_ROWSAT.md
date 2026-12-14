@@ -98,3 +98,8 @@ these four; the same linear-checker templates (stricter for frameless functions)
 There is no single stand-alone lemma "certified ⇒ callees ⊆ {Yield, Raise, applyMfaPacked,
 grow}"; it is discharged inside the narrow hop by the per-row flights above. Widening adds a row,
 its flight, and a line of this table before admitting a new callee.
+
+**OPEN OSBODY-XREG-WRITES** (`SPEC_MISMATCH.jsonl`, owner V2): `osBodyWrites` (`Sim/MachEv.lean:839-841`) marks every
+`.xReg _` written by every OSBODY row, so no collecting row has to keep a live x root. Every
+collecting row above has `liveX 0`, so no conclusion depends on it today; narrow it to the x fields
+the row writes (x0 for `applyMfaPacked`) before live x registers cross a collecting call.

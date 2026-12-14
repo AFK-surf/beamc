@@ -105,6 +105,104 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 `a64_emit_op_block`. The legacy modules stay for differential fuzzing; do not extend them.
 `FragX86` / `FragA64` are frozen with them; new ops go into `EncodedX86` / `EncodedA64`.
 
+## The headline and its reservations
+
+`endToEnd_all : Stmt.endToEnd` (`Top/Closure.lean`) says: for every input on which the production
+driver in `--certified` mode returns an object, every run of that object on x86-64 (under the
+runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces.
+
+**Premises that stay in the statement** (proved means: under exactly these, for every input):
+- `FixedModel prod .LinuxX86_64`: the driver is the certified orchestration (`--certified`), as loaded (META-DRIVER).
+- `prod.driver raw target witness = some obj`: the statement speaks only of inputs the driver accepts.
+- `model.LoadsImage obj …`, seven trusted clauses about the runtime / loader (each a TCB / META row): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT).
+- `SafeFrom (sourceStep …) start` (inside `EndToEndRefines`): the refinement is promised only for source entries from which the reference semantics never gets stuck. Where the source BEAM program has no defined behaviour (the reference step is stuck: e.g. an operation outside the modelled fragment, or a case the reference semantics leaves undefined), the statement says nothing about that call (CONCLUSION_ANTECEDENTS; non-emptiness: `F0Safe.f0Module_safeFrom`).
+- linux-x86_64 only (AArch64: by refusal, item 3).
+- only programs the narrow certified build accepts (item 2); a hello with literal tables is refused today.
+
+Reservations, each with its row:
+
+1. **Safety, not liveness / acceptance.** A driver that refuses every input satisfies it, and so
+   does a run that fail-stops at a runtime call site (`EventABI.failStopAt`). How often the
+   certified build accepts is a measured number (headline reading (b)), not part of the theorem.
+   Open: FAILSTOP-SCOPE.
+2. **Narrow fragment only.** The certified build accepts only programs inside the narrow fragment
+   (SCOPE_REJECT `NARROW`: F0 opcodes, no closures / MakeFun, empty literal tables, no fallback
+   apply, no caught send, linux-x86_64, … with the widening list); anything else is refused
+   (fail-closed), so the statement is vacuous there.
+3. **AArch64 half by refusal.** The AArch64 conjunct holds because the certified build refuses
+   every non-x86 target (`certifiedX86Only_all`, `exfalso`), SCOPE TARGET-X86-ONLY.
+4. **`FixedModel` only for `--certified`.** The driver model is the certified orchestration
+   (`META-DRIVER`); other driver modes are not covered.
+5. **Boot scope.** Processes start at an export with at most 255 immediate arguments and an empty
+   mailbox (SCOPE BOOT-ARGS, `ExportBoot.entered_args`); OTP's standard start through
+   `init:boot/1` is refused by `--certified` today (the driver refuses the deferred on_load
+   mode), so "hello started the OTP way" is not covered. `ExportBoot.entered` (META-LOAD) is the
+   state at every entry beamrt makes into compiled code through `call_xentry` (callers
+   `apply_entry`, `boot_entry`, `stdio::user_entry`); a dynamic call inside compiled code does not
+   go through it. A run ends when compiled code returns to the runtime, which is not a process
+   exit: the same process can be entered again (a restart after `hibernate/3`, `stdio::user_entry`,
+   the boot segments below), each entry its own `entered` state. **Modules with an `-on_load` hook are not refused by the certified build today**
+   (ONLOAD-HOOK-ACCEPTED): outside the OTP boot beamrt runs the hook before the program entry at an
+   entry that need not be exported, so the theorem does not hold for such an image; this sentence is
+   removed when the refusal lands.
+6. **Per process.** The theorem is about one process at a time: each process's native run refines
+   its source run under the same runtime answers. Assumed of the runtime (TCB), not proved:
+   interleaving, message delivery, scheduling, and the isolation of processes. Not in the
+   theorem, each an OPEN row (PER-PROCESS):
+   - a run ends when compiled code returns to the runtime (the boot trampoline), not at process
+     exit; that the init process's state carries over between boot segments
+     (`prim_socket` / `prim_net` `on_load/0`, then the entry) is not a conclusion, and if a network
+     entry raises the program entry does not run (PROC-BOOT-CONTINUITY; goes away when the
+     compiled `erl_init:start/2` becomes the boot entry, RC);
+   - that the runtime answers of different processes agree (the message A receives is the one B
+     sent; pids, links, exit signals, ETS, registered names), so no whole-system property follows
+     (PROC-ORACLE-AGREE, F2);
+   - that a child starts in the state its parent's spawn request asked for (PROC-SPAWN-START, F2);
+   - a frame clause: each process's theorem assumes no other process writes its memory
+     (PROC-FRAME, F2);
+   - memory shared outside the process heaps: refc binaries, ETS, literals (PROC-SHARED-OFFHEAP);
+   - which exit ends the VM and its exit status (PROC-TERMINATION).
+   beamrt's boot sequence follows OTP's `erl_init:start/2` only in part (beamrt calls each network
+   `on_load/0` if it is exported; OTP calls zlib, erl_tracer, prim_buffer, prim_file first and both
+   network ones only when `prim_socket` is loaded): that difference is trusted, not checked.
+   Today's runtime rows admit no signal / message arrival from other processes (S1; full arrival
+   model F2, `Runtime.fetch`, not yet). Today's certified fragment has no message send or receive
+   and no dynamic call (apply, behaviour callbacks, a fun call to an export, `spawn(Fun)`): the
+   build refuses such programs. **Dynamic calls are on the critical path, not a lasting
+   reservation:** 538 of the 935 functions hello runs are entered through a dynamic MFA (SF's
+   measured run), so hello is certified only once they are (Front B with P1; statement
+   APPLY-CALLEE-AGREE, V5). Cross-module calls are refused in the narrow build.
+7. **Stack growth.** `grow_stack` is outside the certified runtime callees until STACK-EXIT
+   (`1c6c9535`, scope narrowing): stack exhaustion is not modelled as a terminal.
+8. **Trusted base.** TCB rows (11 with THUNK-RETURN) and META-LOAD / META-RT / META-DRIVER clauses
+   (README "Runtime assumptions"); `LoadsImage` fields are model clauses, not proved of beamrt.
+   Joint satisfiability on a real object: `ThunkReturnLive.loadsImage_live` (objF0, all seven
+   fields; its `coherent` is degenerate: on today's certified fragment `Coherent` is vacuous, since
+   there is no observable runtime event (CodeQuiet + CERT-RT-RELOCS + THUNK-RETURN's trace equality
+   rule out an `otherEvent` at a thunk entry); a non-degenerate instance comes only once send /
+   receive / apply-to-export enter the certified set (F2, funs / apply): OPEN COHERENT-NONDEGENERATE; Raise / grow rows have no Lean witness: ABI-ROWS-NONDEGENERATE, covered by SF's
+   machev-probe on real runs).
+9. **Real-object evidence of the certified run.** `CertifiedRun` on a real object rests on
+   F0-RUN-TRACE (`RunTrace.compiled`, checked out of the kernel by `f0-rundata.sh --check`: the
+   extracted loops do not reduce in the kernel); premises 2–8 of `Stmt.nativeMachEv` have
+   premise-free witnesses on objF0. **`RunTrace.compiled` is still `partial`**
+   (`scoreboard/RUNTRACE_FIELDS.jsonl`: `extra_external` and the encoder's finish are the Rust
+   run's values, the image `finish` returns is not in `RunData`; owner P3 / B2). By the `*All`
+   gate there is no `CertifiedRun` on a real object until `ran` / `compiled` / `agrees` are all
+   landed, so no `*All` row counts as closed: `endToEnd_all` is a theorem, but its real-object
+   witness is not closed until `compiled` lands.
+10. **Observation up to stack traces** (SCOPE-STACKTRACE).
+11. **Whole-chain witness on a real object** (`compose_all` / `MachSimAtBoot` / `GuardLC`
+    instantiated on objF0, R10), owner G4-try, in two parts: (i) inhabiting `compose_all`'s
+    second-hop premises on objF0 without a premise and without `CertifiedRun`
+    (`compose_inhabited_f0`, #1554, in review); (ii) `GuardLC` over every related state of the
+    hop, in progress (due 12-14 15:30 UTC). This item is removed when both are on main.
+12. **Acceptance today** (measured, not part of the theorem): hello started the OTP way, its boot
+    closure of 82 modules / 8,004 functions, whole-program certified build: **1 function / 1
+    module accepted** (P2 census v2, main `4ba838fb`); per-module reading 5 / 1,321 modules, programs
+    2 / 4 (gate `beamc/headline` at `ad683eb0`; per-module counts a single-module world, see the
+    lead's 12-14 ruling: the unit of widening is the whole closed program).
+
 ## Certified build constraints
 
 - **Every function has an x-entry** in a certified image: `verify_encoded_layout_certified` rejects

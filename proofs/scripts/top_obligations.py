@@ -1045,6 +1045,7 @@ def main(obligations_file):
         ("SPEC-MISMATCH: Lean semantics disagrees with production", len(SPEC_MISMATCH), "non-mechanical"),
         ("FAILSTOP: fail-stop model gaps", len(FAILSTOP_GAPS), "non-mechanical"),
         ("F0-HOP: named premises of the F0 hops (native -> MachEv, MachEv -> FullSsa)", len(F0_HOP_PREMISES), "non-mechanical"),
+        ("PER-PROCESS: whole-system properties the per-process conclusion does not give", len(PER_PROCESS_GAPS), "non-mechanical"),
         ("SPEC-OTP: known spec / OTP disagreement classes (SpecFuzz known*.tsv, %d cases)" % sum(n for _, n in known),
          len(known) + len(SPEC_OTP_PENDING),
          "mechanical (classes of known*.tsv) + %d pending (by hand)" % len(SPEC_OTP_PENDING)),
@@ -1216,6 +1217,9 @@ def main(obligations_file):
         print("    " + p)
     print("  F0-HOP premises:")
     for p in F0_HOP_PREMISES:
+        print("    " + p)
+    print("  PER-PROCESS gaps:")
+    for p in PER_PROCESS_GAPS:
         print("    " + p)
     print("  SPEC-OTP classes (owner F-B; a class closes when known.tsv has no case of it):")
     for cls, n in known:
