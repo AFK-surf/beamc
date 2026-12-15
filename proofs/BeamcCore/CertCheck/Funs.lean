@@ -34406,61 +34406,80 @@ def certcheck_mach.path_check.src_switch
   then
     ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar, ps, work)
   else
-    let n := Slice.len cases
-    let a ← lift (UScalar.cast .Usize arm)
-    if a > n
+    let vi ← lift (UScalar.cast .Usize val)
+    let i := alloc.vec.Vec.len f.val_types
+    if vi >= i
     then
-      ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar, ps,
+      ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar, ps,
         work)
     else
-      let (v, ar1) ← certcheck_mach.path_check.src_val ar f ps val
-      if ar1.overflow
+      let vt ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice BeamcCore.Opt.ssa.ValType)
+          f.val_types vi
+      let b1 ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt BeamcCore.Opt.ssa.ValType.Term
+      if b1
       then
-        ok (certcheck_mach.path_check.SrcOut.Bad opt_verify.REJECT_SIZE, ar1,
-          ps, work)
+        ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNDEF, ar, ps,
+          work)
       else
-        if v = ssa_sym.sym.NONE
+        let n := Slice.len cases
+        let a ← lift (UScalar.cast .Usize arm)
+        if a > n
         then
-          ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNLISTED, ar1,
-            ps, work)
+          ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_FORMAT, ar, ps,
+            work)
         else
-          let last ← if a < n
-                       then a + 1#usize
-                       else ok n
-          let (v1, v2, i, b1, ps1, work1, ok1) ←
-            certcheck_mach.path_check.src_switch_loop ar1.nodes ar1.table
-              ar1.fresh ar1.overflow px ps cases work a v last 0#usize true
-          if b1
+          let (v, ar1) ← certcheck_mach.path_check.src_val ar f ps val
+          if ar1.overflow
           then
             ok (certcheck_mach.path_check.SrcOut.Bad opt_verify.REJECT_SIZE,
-              { nodes := v1, table := v2, fresh := i, overflow := b1 }, ps1,
-              work1)
+              ar1, ps, work)
           else
-            if ok1
+            if v = ssa_sym.sym.NONE
             then
-              let (tb, targs) ←
-                if a < n
-                then
-                  do
-                  let sc ← Slice.index_usize cases a
-                  let s := alloc.vec.Vec.deref sc.args
-                  ok (sc.target, s)
-                else ok (default, default_args)
-              let (edge_args, ar2) ←
-                certcheck_mach.path_check.syms
-                  { nodes := v1, table := v2, fresh := i, overflow := b1 } f
-                  ps1 targs
-              if ar2.overflow
+              ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_UNLISTED,
+                ar1, ps, work)
+            else
+              let last ← if a < n
+                           then a + 1#usize
+                           else ok n
+              let (v1, v2, i1, b2, ps1, work1, ok1) ←
+                certcheck_mach.path_check.src_switch_loop ar1.nodes ar1.table
+                  ar1.fresh ar1.overflow px ps cases work a v last 0#usize true
+              if b2
               then
                 ok (certcheck_mach.path_check.SrcOut.Bad
-                  opt_verify.REJECT_SIZE, ar2, ps1, work1)
-              else
-                ok (certcheck_mach.path_check.SrcOut.Edge tb edge_args, ar2,
+                  opt_verify.REJECT_SIZE,
+                  { nodes := v1, table := v2, fresh := i1, overflow := b2 },
                   ps1, work1)
-            else
-              ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_DECIDE,
-                { nodes := v1, table := v2, fresh := i, overflow := b1 }, ps1,
-                work1)
+              else
+                if ok1
+                then
+                  let (tb, targs) ←
+                    if a < n
+                    then
+                      do
+                      let sc ← Slice.index_usize cases a
+                      let s := alloc.vec.Vec.deref sc.args
+                      ok (sc.target, s)
+                    else ok (default, default_args)
+                  let (edge_args, ar2) ←
+                    certcheck_mach.path_check.syms
+                      { nodes := v1, table := v2, fresh := i1, overflow := b2 }
+                      f ps1 targs
+                  if ar2.overflow
+                  then
+                    ok (certcheck_mach.path_check.SrcOut.Bad
+                      opt_verify.REJECT_SIZE, ar2, ps1, work1)
+                  else
+                    ok (certcheck_mach.path_check.SrcOut.Edge tb edge_args,
+                      ar2, ps1, work1)
+                else
+                  ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_DECIDE,
+                    { nodes := v1, table := v2, fresh := i1, overflow := b2 },
+                    ps1, work1)
 
 /-- [beamc_core::certcheck_mach::path_check::arg_word]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
