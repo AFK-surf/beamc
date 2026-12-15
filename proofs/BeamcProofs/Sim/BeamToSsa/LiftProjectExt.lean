@@ -15,6 +15,14 @@ open Aeneas.Std BeamcCore.Opt BeamcProofs.Opt.Extracted
 
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
+private theorem boxedFor_of_bool {f : ssa.SsaFunction} {d : List ssa.ValId}
+    (h : CoreToFullSsa.boolRep f d = some false) : CoreToFullSsa.boxedFor f d = false := by
+  rcases d with _ | ⟨dst, _ | ⟨d2, rest⟩⟩
+  · simp [CoreToFullSsa.boolRep] at h
+  · simp only [CoreToFullSsa.boolRep, CoreToFullSsa.boxedFor] at h ⊢
+    split at h <;> simp_all
+  · simp [CoreToFullSsa.boolRep] at h
+
 /-- **Row agreement** on the rows of the narrow fragment (`LiftF0Compact.F0Emit`): a lift row that
 lowers is the row `instrExt` emits. A guard primitive's destination is a raw Boolean. -/
 theorem instr_lower_f0 {direct : ssa.FuncId → Nat → Prop} {names : CoreToFullSsa.ExtCtx}
@@ -41,10 +49,28 @@ theorem instr_lower_f0 {direct : ssa.FuncId → Nat → Prop} {names : CoreToFul
           have bool := typed dsts op args rfl
           have guard := shape.2
           cases op <;> simp only [LiftF0Compact.GuardPrim] at guard
-          all_goals trace_state
-          all_goals sorry
-      all_goals trace_state
-      all_goals sorry
+          all_goals try (cases ‹ssa.TypeTest›)
+          all_goals dsimp only at lifted ⊢
+          all_goals first
+            | (obtain ⟨test, ht, lifted⟩ := Option.bind_eq_some_iff.mp lifted
+               obtain ⟨boxed, hb, lifted⟩ := Option.bind_eq_some_iff.mp lifted
+               obtain ⟨failure, hf, lifted⟩ := Option.bind_eq_some_iff.mp lifted
+               obtain rfl := Option.some.inj lifted
+               simp only [ht, hb, hf, Option.bind_eq_bind, Option.bind_some]
+               rfl)
+            | (rw [CoreToFullSsa.liftPrimitiveWithOperands_eq] at lifted
+               obtain ⟨x, hx, lifted⟩ := Option.bind_eq_some_iff.mp lifted
+               obtain ⟨⟨p, ops⟩, hp, rfl⟩ := Option.map_eq_some_iff.mp hx
+               obtain ⟨failure, hf, lifted⟩ := Option.bind_eq_some_iff.mp lifted
+               obtain rfl := Option.some.inj lifted
+               simp only [hp, hf, Option.bind_eq_bind, Option.bind_some]
+               simp only [CoreToFullSsa.primitiveWithOperands, CoreToFullSsa.primExt, CoreToFullSsa.prim,
+                 Option.some.injEq, Prod.mk.injEq] at hp
+               obtain ⟨rfl, rfl⟩ := hp
+               simp [primitiveBlock, CoreToFullSsa.primitiveBlock, lowerBlock, CoreToFullSsa.ofExt,
+                 CoreToFullSsa.toExt, CoreToFullSsa.boxResult, boxedFor_of_bool bool, CoreToFullSsa.extCmp_cmpOfExt]
+               done)
+            | (exact absurd hi (Option.isSome_iff_ne_none.mp rfl))
     · cases body with
       | prim body =>
         simp only [hi] at lifted ⊢
