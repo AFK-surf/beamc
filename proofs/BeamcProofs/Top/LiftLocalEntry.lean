@@ -44,7 +44,7 @@ private theorem functions_fit' {program : BeamcCore.Opt.ssa.SsaProgram}
   simpa using (unique.subperm within).length_le
 
 private theorem zip_mem_at {α β : Type} {xs : List α} {ys : List β} {a : α} {b : β}
-    (mem : (a, b) ∈ xs.zip ys) : ∃ k, xs[k]? = some a ∧ ys[k]? = some b := by
+    (mem : (a, b) ∈ xs.zip ys) : ∃ k : Nat, xs[k]? = some a ∧ ys[k]? = some b := by
   obtain ⟨k, hk, at'⟩ := List.getElem_of_mem mem
   refine ⟨k, ?_, ?_⟩
   · have := List.getElem?_eq_some_iff.mpr ⟨hk, at'⟩
@@ -87,18 +87,9 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
     exact e.symm
   subst planEq
   -- the module and FunT entry `funIndexOf` finds
-  simp only [funIndexOf, Option.bind_eq_bind] at keyed
-  generalize hitM : List.find? _ (plan.prog.modules.val.zip plan.ctx.mods.val) = rm at keyed
-  cases rm with
-  | none => simp at keyed
-  | some pair =>
-  obtain ⟨mB, mcB⟩ := pair
-  simp only [Option.bind_some] at keyed
-  generalize hitF : List.find? _ mB.funs.val = rf at keyed
-  cases rf with
-  | none => simp at keyed
-  | some fe =>
-  simp only [Option.bind_some, pure, Option.some.injEq, Prod.mk.injEq] at keyed
+  simp only [funIndexOf, Option.bind_eq_bind, Option.bind_eq_some_iff] at keyed
+  obtain ⟨⟨mB, mcB⟩, hitM, fe, hitF, keyed⟩ := keyed
+  simp only [pure, Option.some.injEq, Prod.mk.injEq] at keyed
   obtain ⟨indexEq, freeEq⟩ := keyed
   have mcAtom : mcB.mod_atom.val = m := by
     have := List.find?_some hitM
@@ -241,7 +232,8 @@ theorem calleeEntry_local (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
     (ranges : ∀ m ∈ real.beam.modules.val, LiftFuncRows.FunctionRanges m)
-    (tables : ∀ k mod, real.beam.modules.val[k]? = some mod → Frontend.TablesInBounds mod)
+    (tables : ∀ (k : Nat) (mod : beamc_core.beam.BeamModule), real.beam.modules.val[k]? = some mod →
+      Frontend.TablesInBounds mod)
     {m index spc tpc arity free : Nat}
     (targetHit : (Opt.Extracted.CoreToFullSsa.programLink core (some (funIndexOf real.plan))).funs m index =
       some ⟨tpc, ⟨arity, free⟩⟩)
