@@ -99,6 +99,11 @@ theorem bwd_sar {zr or_ x s : BitVec 64} (hs : s < 64#64) (hr : KB zr or_ (x.ssh
 
 /-! ## Intervals -/
 
+theorem toInt_range (x : BitVec 64) : -2 ^ 63 ≤ x.toInt ∧ x.toInt < 2 ^ 63 := by
+  have a := BitVec.toInt_lt (x := x)
+  have b := BitVec.le_toInt (x := x)
+  exact ⟨by simpa using b, by simpa using a⟩
+
 /-- `sadd`: two signed intervals add without wrapping when both end sums are in range. -/
 theorem sadd_sound {x y : BitVec 64} {alo ahi blo bhi : Int}
     (hx : alo ≤ x.toInt ∧ x.toInt ≤ ahi) (hy : blo ≤ y.toInt ∧ y.toInt ≤ bhi)
@@ -106,9 +111,9 @@ theorem sadd_sound {x y : BitVec 64} {alo ahi blo bhi : Int}
     alo + blo ≤ (x + y).toInt ∧ (x + y).toInt ≤ ahi + bhi := by
   have e : (x + y).toInt = x.toInt + y.toInt := by
     rw [BitVec.toInt_add]
-    have := BitVec.toInt_lt x; have := BitVec.le_toInt x
-    have := BitVec.toInt_lt y; have := BitVec.le_toInt y
-    rw [Int.bmod_eq_self_of_le (by simp; omega) (by simp; omega)]
+    have := toInt_range x
+    have := toInt_range y
+    rw [Int.bmod_eq_of_le_mul_two (by simp; omega) (by simp; omega)]
   rw [e]; omega
 
 /-- `uadd`: two unsigned intervals add without wrapping when the high sum fits. -/
@@ -124,9 +129,9 @@ theorem ssub_const {x k : BitVec 64} {lo hi : Int} (hx : lo ≤ x.toInt ∧ x.to
     lo - k.toInt ≤ (x - k).toInt ∧ (x - k).toInt ≤ hi - k.toInt := by
   have e : (x - k).toInt = x.toInt - k.toInt := by
     rw [BitVec.toInt_sub]
-    have := BitVec.toInt_lt x; have := BitVec.le_toInt x
-    have := BitVec.toInt_lt k; have := BitVec.le_toInt k
-    rw [Int.bmod_eq_self_of_le (by simp; omega) (by simp; omega)]
+    have := toInt_range x
+    have := toInt_range k
+    rw [Int.bmod_eq_of_le_mul_two (by simp; omega) (by simp; omega)]
   rw [e]; omega
 
 end BeamcProofs.RouteB.Derive
