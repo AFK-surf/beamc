@@ -106,3 +106,41 @@ Every Route B soundness fix of 12-14 (`OP_BOX_BOOL`, `gc_stable` on GC-kept loca
 **What does not end an epoch** (checked 12-15): `GrowStack` lowers the stack limit in place, the stack never moves (`asm_ctx.rs:13`), so frame addresses (`SpEntry`-relative) stay stable; a barrier with `callCollects = false` (pure BIF through a non-collecting thunk, none today: `CallBifDirect` collects).
 
 **Owners.** Rust: V1b (checker / producer). Lean: V2 (`Coh`, `cohCollect`, walk), L1 (E2 glue: `CallBack`, roots), B3 (rule 9 under `PathVal`), P2 (rule 8 typed nodes, `TypedOps`). Review: B.
+
+## The separation invariant (SEP; RC, 12-15 08:20, lead ruling 08:12 from review seat Fable)
+
+NODE-ID is about time (is a node the same thing across an epoch); SEP is about space (can two memory accesses on a checked path touch the same bytes). The region rules (`region_of`, `disjoint_in`) and the A-class reasons (A1–A3, A9) are instances of this one statement; a region rule that cannot be argued from it is refused.
+
+**SEP.** The memory the checker reasons about on one path falls into five kinds of region (`region_of`), pairwise disjoint:
+
+| Region | Base node of the address (`base_off`) | Bytes |
+|---|---|---|
+| `STACK` | `SpEntry` | the frame's `[-lo, stack_hi)` (as today) |
+| `CTX` | `Ctx` | one aligned 8-byte `CtxReal` word (`ctx_real_offset`); not a static row's anchor |
+| `HEAP` | a **term pointer** `t` (origins (a)–(c) below) | a **term slot** or the header of `t`'s object, by clause 3 |
+| `ALLOC` | `heap0`, the heap top when this epoch began | `[heap0, heap0 + room)`: this epoch's allocation |
+| `STATIC[i]` | row `i` of the runtime static region table | the row's bounds |
+
+1. **The base decides.** The region of an access depends only on its base node and its offset. An access whose base is none of these, **or whose base is one of these but whose offset is not in that region's bytes** (a term pointer without the facts for that word, past the arity, a binary payload), is in no region: it may alias anything, and a read across a write to it is refused (as today). Each byte is in at most one region: a static row's anchor word (below) is in its `STATIC` row, not in `CTX`. Two accesses in different regions are byte-disjoint; within one region the same-base offset test applies.
+2. **HEAP: the base is a term pointer.** A node `t` is a term pointer when it is
+   - (a) a source value node of the **`Term` lane** (`valLane = Term`, rule 8 `TypedOps`): it names a term (NODE-ID 1). An `I64` / `Bool` / `F64` lane node is a raw word and never a term pointer, whatever its bits; an immediate term has no boxed or list tag fact, so clause 3 gives it no bytes;
+   - (b) a result of a barrier whose ABI return value is a term (`st.terms`; a raw-returning row's `cret` is not one);
+   - (c) a current-epoch read of a term slot of a term pointer: `Load(Add(t', k), e)` with `e` the current epoch (NODE-ID 2), `t'` a term pointer and `k` a **term slot** of `t'`'s object by clause 3. Not every word of an object is a term: binary data, bignum digits, float payloads and map / fun headers are not, and are not slots.
+
+   A1 is (a), A2 is (c). (d) and (e) below are pointers into `ALLOC`, not `HEAP`.
+3. **Object extent from this epoch's facts.** The bytes of `t`'s object that `region_of` places in `HEAP` come only from the facts of the **current epoch** about `t` (`st.tags` / `st.sizes`). Across a boundary `gc_filter_facts` keeps only facts about stable nodes and kept root values (NODE-ID 2), so a fact of an earlier epoch about a moved object is never used. The term slots, one row per `FullRepr` constructor:
+   - a boxed tuple of arity `n` (a boxed tag fact plus a size fact): header `t - 2`, slots `t - 2 + 8i` for `1 <= i <= n`;
+   - a cons (a list tag fact): slots `t - 1` (head) and `t + 7` (tail);
+   - further rows (map key / value arrays, fun environment) are added to this table only, one per constructor.
+4. **ALLOC: this epoch's allocation.** Its base is `heap0`, its bytes `[heap0, heap0 + room)` (`room` from the epoch's `HeapCheck` / `GcAlloc`, E2-ROOM). A3 is (d), an address with base `heap0`. (e) is a fresh tuple / cons pointer that `W_ALLOC` introduces in this epoch: its object lies in `ALLOC`. `ALLOC` is apart from `HEAP` not by address order (old blocks and the literal area may lie above `heap0`) but because `[heap0, heap0 + room)` is the unallocated tail of the current young block, and every object of the heap view lies outside it: the young allocated part `[lo, heap0)`, the old generation, the literal / static areas, off-heap objects. This follows from `ViewAgreesYoung` / `ViewAgreesOld lo top` with the heap-limit / `room` facts. So an initializing write into the new allocation never aliases a field read of an old term.
+5. **The runtime static region table.** Each row is one fixed area compiled code only reads. It has a base pattern, bounds, whether its contents are constant, and its trusted rows. Compiled code writing into a static region is refused (`apply_writes`). One row today:
+   - `nif_modules`: the anchor word `Ctx + NIF_MODULES_PTR` (`Process.nif_modules`; in this row, not in `CTX`, whose `ctx_real_offset` excludes it), and the bitmap it points at, `Load(Add(Ctx, NIF_MODULES_PTR), any epoch) + 8w` for `w < NIF_MODULE_WORDS`, width 8. The anchor's address is stable (NODE-ID 2), so a load of it from any epoch points at the bitmap. Trusted rows: R-RT-NIF-MODULES-CONST (the pointer is written once at process creation, as `&NIF_MODULES`, and no runtime entry writes it; `NIF_MODULES` is a `static` of the executable (`crates/beamrt/src/nif.rs` `NIF_MODULES`), so the bitmap lies in no process heap block, stack slab or `Process` struct, and is apart from `STACK`, `CTX`, `HEAP` and `ALLOC`) and R-RT-NIF-BITS-CERTIFIED (in a certified image every bit is 0: `load_nif` is not admitted, and `load_certified`'s libraries do not include `erlang`). The anchor word is apart from `CTX` by constants: `NIF_MODULES_PTR = CTX_SIZE_BYTES + 5 * 8 = 280` (`beamc_core::abi_names::nif`), while `ctx_real_offset` admits only offsets below `CTX_SIZE_BYTES = 240` (`beamc_core::abi`), both fixed `const`s.
+
+**Lean** (owner G4-bsmatch):
+- `term_addr_in_heap`: for a term pointer of origin (a)–(c), the facts of clause 3 put every term slot and the header in the heap view's domain. One case per constructor row.
+- `alloc_apart`: `ALLOC` is disjoint from `HEAP`, `STACK` and `CTX`. Premise: `[heap0, heap0 + room)` is the unallocated tail of the current young block (heap-limit / `room` facts), and every heap-view object lies outside it (`ViewAgreesYoung` / `ViewAgreesOld lo top`); apart from `STACK` / `CTX` by `MachEv.Separated`.
+- `heap_apart`: the heap view is disjoint from the frame and from ctx. This exists already (`MachEv.Separated`, `OffSeparated`, `BinsSeparated`).
+- `region_disjoint`: accesses in different regions are byte-disjoint. `Zones` gains one `rtStatic` partition per static row, apart from the others by that row's trusted rows (R-RT-NIF-MODULES-CONST for `nif_modules`); the anchor word apart from `CTX` by a decision on the `abi` constants. Written once.
+- One trusted row per static region.
+
+**Rust** (owner RC): `region_of` keeps one `is_term_ptr` (origins a–c) with one `object_slots` (clause 3), one `ALLOC` arm, and one static region table. The `RG_CTX_EXT` / `RG_RT_STATIC` arms of #1680 become that table's one row.
