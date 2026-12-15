@@ -1272,9 +1272,9 @@ fn and_node(ar: &mut Arena, x: u32, y: u32) -> u32 {
             if x == y {
                 x
             } else if x <= y {
-                ar.intern(Node::And(x, y))
+                ar.intern_ck(Node::And(x, y))
             } else {
-                ar.intern(Node::And(y, x))
+                ar.intern_ck(Node::And(y, x))
             }
         }
     }
