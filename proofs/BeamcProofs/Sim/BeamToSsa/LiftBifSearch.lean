@@ -37,16 +37,21 @@ def rowCmp (e : ssa.bifs.BifEntry) (m f : Str) (a : U32) : I32 :=
       if UScalar.cast .U32 e.arity < a then (-1)#i32 else
       if UScalar.cast .U32 e.arity > a then 1#i32 else 0#i32
 
+/-- `Str` is a plain `def` over `Slice U8`, so `bind_tc_ok` does not match `ok (s : Str)` up to
+reducible unfolding; this states the `as_bytes` bind on `Str` itself. -/
+theorem as_bytes_bind {β : Type} (s : Str) (g : Slice U8 → Result β) :
+    (do let x ← core.str.Str.as_bytes s; g x) = g s := by
+  unfold core.str.Str.as_bytes
+  exact bind_tc_ok (α := Slice U8) s g
+
+theorem cmpBytes_str (x y : Str) : ssa.atoms.cmp_bytes x y = ok (cmpBytes x.val y.val) :=
+  cmpBytes_eq x y
+
 theorem compareBifRow_eq (e : ssa.bifs.BifEntry) (m f : Str) (a : U32) :
     ssa.bifs.compare_bif_row e m f a = ok (rowCmp e m f a) := by
   unfold ssa.bifs.compare_bif_row
-  simp only [core.str.Str.as_bytes, cmpBytes_eq, lift]
-  change (if (cmpBytes e.module.val m.val != 0#i32) = true then ok (cmpBytes e.module.val m.val) else
-    if (cmpBytes e.function.val f.val != 0#i32) = true then ok (cmpBytes e.function.val f.val) else
-    if UScalar.cast .U32 e.arity < a then ok (-1)#i32 else
-    if UScalar.cast .U32 e.arity > a then ok 1#i32 else ok 0#i32) = _
-  unfold rowCmp
-  split_ifs <;> rfl
+  simp only [as_bytes_bind, cmpBytes_str, bind_tc_ok, lift, rowCmp]
+  split_ifs <;> first | rfl | simp_all
 
 /-- The search, `fuel` halvings deep, over rows `[lo, hi)` of `BIF_ROWS`. -/
 def bifSearch : Nat → Nat → Nat → Str → Str → U32 → Bool
