@@ -1,6 +1,7 @@
 import BeamcProofs.CertCheck.AddSound
 import BeamcProofs.CertCheck.Live
 import BeamcProofs.CertCheck.Rebuild
+import BeamcProofs.CertCheck.LiveStep
 
 /-!
 # What `Arena.add` reaches (for `LiveCover`, WIP)
@@ -18,6 +19,8 @@ open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.EvalStable
+open BeamcProofs.CertCheck.LiveStep
+open BeamcProofs.CertCheck.Coh (wArena_prefix)
 open BeamcProofs.CertCheck.SubstMemo (vec_index_mut_ok mem_set_or)
 open BeamcProofs.CertCheck.AddSound (Grows grows_refl intern_grows imm_grows intern_node)
 
@@ -733,6 +736,152 @@ theorem add_reach (cl : Closed C G) {ar ar' : Arena} {a b r : Std.U32} {neg : Bo
     · okc hn'; exact cl.sub T hc _ _ _ hnode la lb
     · okc hn'; exact cl.add T hc _ _ _ hnode la lb
 
+/-- The ALU nodes `alu` interns. -/
+def AluNode (n : Node) (a b : Std.U32) : Prop :=
+  n = .And a b ∨ n = .Or a b ∨ n = .Xor a b ∨ n = .Mul a b
+
+/-- **`Arena::alu` builds only from what `a` and `b` reach.** -/
+theorem alu_reach (cl : Closed C G)
+    (bin : ∀ T, C T → ∀ (id a b : Std.U32) (n : Node), T.nodes.val[id.val]? = some n → AluNode n a b →
+      G T a → G T b → G T id)
+    {ar ar' : Arena} {op : beamc_core.mach.AluOp} {a b r : Std.U32}
+    (hr : ∀ t : Std.U32, (Reaches (wArena ar) a.val t.val ∨ Reaches (wArena ar) b.val t.val) →
+      Later C G ar t)
+    (h : ssa_sym.sym.Arena.alu ar op a b = ok (r, ar')) : Grows ar ar' ∧ Later C G ar' r := by
+  have la : Later C G ar a := hr a (.inl .refl)
+  have lb : Later C G ar b := hr b (.inr .refl)
+  have pick : ∀ x y : Std.U32, (if a <= b then ok (a, b) else ok (b, a) : Result _) = ok (x, y) →
+      Later C G ar x ∧ Later C G ar y := by
+    intro x y e
+    rcases BeamcProofs.CertCheck.AddSound.order_pair e with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ⟨la, lb⟩
+    · exact ⟨lb, la⟩
+  have inb : ∀ (n : Node) (x y : Std.U32), AluNode n x y → Later C G ar x → Later C G ar y →
+      ssa_sym.sym.Arena.intern ar n = ok (r, ar') → Grows ar ar' ∧ Later C G ar' r := by
+    intro n x y hn lx ly hi
+    refine ⟨intern_grows hi, fun T hc hT ho => ?_⟩
+    obtain ⟨hnode, hpT, ho0⟩ := intern_node hi hT ho
+    exact bin T hc _ _ _ _ hnode hn (lx T hc hpT ho0) (ly T hc hpT ho0)
+  have imm' : ∀ c, ssa_sym.sym.Arena.imm ar c = ok (r, ar') → Grows ar ar' ∧ Later C G ar' r :=
+    fun c hi => ⟨imm_grows hi, imm_later cl hi⟩
+  -- `And` / `Or`: equal operands return the operand, otherwise the ordered node
+  have idem : ∀ (mk : Std.U32 → Std.U32 → Node), (∀ x y, AluNode (mk x y) x y) →
+      ∀ x y : Std.U32, (if a <= b then ok (a, b) else ok (b, a) : Result _) = ok (x, y) →
+      (if x = y then ok (x, ar) else ssa_sym.sym.Arena.intern ar (mk x y)) = ok (r, ar') →
+      Grows ar ar' ∧ Later C G ar' r := by
+    intro mk hmk x y hxy hb
+    obtain ⟨lx, ly⟩ := pick x y hxy
+    split at hb
+    · okc hb; exact ⟨grows_refl _, lx⟩
+    · exact inb _ x y (hmk x y) lx ly hb
+  unfold ssa_sym.sym.Arena.alu at h
+  obtain ⟨ca, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨cb, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases op
+  case Add => exact add_reach cl hr h
+  case Sub => exact add_reach cl hr h
+  case And =>
+    have hmk : ∀ x y, AluNode (.And x y) x y := fun _ _ => .inl rfl
+    cases ca
+    · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact idem _ hmk x y hxy h
+    · cases cb
+      · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact idem _ hmk x y hxy h
+      · obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact imm' _ h
+  case Or =>
+    have hmk : ∀ x y, AluNode (.Or x y) x y := fun _ _ => .inr (.inl rfl)
+    cases ca
+    · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+      exact idem _ hmk x y hxy h
+    · cases cb
+      · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact idem _ hmk x y hxy h
+      · obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact imm' _ h
+  case Xor =>
+    have build : (if a = b then ssa_sym.sym.Arena.imm ar 0#u64 else (do
+          let (x, y) ← (if a <= b then ok (a, b) else ok (b, a) : Result _)
+          ssa_sym.sym.Arena.intern ar (.Xor x y))) = ok (r, ar') →
+        Grows ar ar' ∧ Later C G ar' r := by
+      intro hb
+      split at hb
+      · exact imm' _ hb
+      · obtain ⟨⟨x, y⟩, hxy, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨lx, ly⟩ := pick x y hxy
+        exact inb _ x y (.inr (.inr (.inl rfl))) lx ly hb
+    cases ca
+    · exact build h
+    · cases cb
+      · exact build h
+      · obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact imm' _ h
+  case Mul =>
+    cases ca
+    · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨lx, ly⟩ := pick x y hxy
+      exact inb _ x y (.inr (.inr (.inr rfl))) lx ly h
+    · cases cb
+      · obtain ⟨⟨x, y⟩, hxy, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨lx, ly⟩ := pick x y hxy
+        exact inb _ x y (.inr (.inr (.inr rfl))) lx ly h
+      · obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+        exact imm' _ h
+
 end Gen
+
+/-! ### `ReachL` is such a predicate -/
+
+section RL
+
+variable (L : Nat → Prop)
+
+/-- The admissible arenas: well formed. -/
+def RLC (T : Arena) : Prop := BeamcProofs.SsaSym.W.Arena.WF (wArena T)
+
+/-- Goodness: reaches only `L` value nodes. -/
+def RLG (T : Arena) (x : Std.U32) : Prop := ReachL L (wArena T) x.val
+
+theorem rl_node {T : Arena} {id : Std.U32} {n : Node} (hn : T.nodes.val[id.val]? = some n)
+    (hd : decodeLeaf n = none) (nv : isValueNode (ofExtracted n) = false)
+    (kids : ∀ k ∈ kidsW (ofExtracted n), RLG L T k) : RLG L T id :=
+  reachL_node (BeamcProofs.CertCheck.Rebuild.w_plain hn hd) nv kids
+
+theorem rl_closed : Closed RLC (RLG L) where
+  add T _ id a b hn ha hb := rl_node L hn (by simp [decodeLeaf]) (by simp [ofExtracted, isValueNode])
+    (by intro k hk; simp [ofExtracted, kidsW] at hk; rcases hk with rfl | rfl <;> assumption)
+  sub T _ id a b hn ha hb := rl_node L hn (by simp [decodeLeaf]) (by simp [ofExtracted, isValueNode])
+    (by intro k hk; simp [ofExtracted, kidsW] at hk; rcases hk with rfl | rfl <;> assumption)
+  imm T _ id c hn := rl_node L hn (by simp [decodeLeaf]) (by simp [ofExtracted, isValueNode])
+    (by intro k hk; simp [ofExtracted, kidsW] at hk)
+
+theorem rl_bin : ∀ T, RLC T → ∀ (id a b : Std.U32) (n : Node), T.nodes.val[id.val]? = some n →
+    AluNode n a b → RLG L T a → RLG L T b → RLG L T id := by
+  intro T _ id a b n hn hk ha hb
+  rcases hk with rfl | rfl | rfl | rfl <;>
+    exact rl_node L hn (by simp [decodeLeaf]) (by simp [ofExtracted, isValueNode])
+      (by intro k hk; simp [ofExtracted, kidsW] at hk; rcases hk with rfl | rfl <;> assumption)
+
+/-- An old node reaching only `L` value nodes does so in every later well-formed arena. -/
+theorem later_of_reachL {ar : Arena} {x : Std.U32} (hx : x.val < ar.nodes.val.length)
+    (h : ReachL L (wArena ar) x.val) : Later RLC (RLG L) ar x := by
+  intro T wf hT _
+  exact reachL_down (wArena_prefix hT) wf (by simpa [wArena] using hx) h
+
+/-- The `hr` premise of `add_reach` / `alu_reach` from the operands' `ReachL`. -/
+theorem reach_later {ar : Arena} {a b : Std.U32} (ha : a.val < ar.nodes.val.length)
+    (hb : b.val < ar.nodes.val.length) (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar))
+    (hra : ReachL L (wArena ar) a.val) (hrb : ReachL L (wArena ar) b.val) :
+    ∀ t : Std.U32, (Reaches (wArena ar) a.val t.val ∨ Reaches (wArena ar) b.val t.val) →
+      Later RLC (RLG L) ar t := by
+  intro t ht
+  have hl : ∀ x : Std.U32, x.val < ar.nodes.val.length → Reaches (wArena ar) x.val t.val →
+      t.val < ar.nodes.val.length := fun x hx hr => lt_of_le_of_lt (Reaches.le wf hr) hx
+  rcases ht with ht | ht
+  · exact later_of_reachL L (hl a ha ht) (fun y hy hv => hra y (ht.trans hy) hv)
+  · exact later_of_reachL L (hl b hb ht) (fun y hy hv => hrb y (ht.trans hy) hv)
+
+end RL
 
 end BeamcProofs.CertCheck.AddReach
