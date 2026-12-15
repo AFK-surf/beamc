@@ -133,7 +133,6 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
     (rows : RowsAt names code m f base entry link b.val)
     (hb : f.blocks.val[b.val]? = some blk) (hsw : blk.term = .Switch val kind cases dflt dargs)
     (hterm : certcheck_mach.path_check.src_term ar f px ps b arm w = ok (.Edge t a, ar', ps', w'))
-    (hnone : certcheck_mach.path_check.has_none a.deref = ok false)
     (bind : certcheck_mach.path_check.bind_params f ps' t a.deref = ok (true, ps''))
     (at_ : s.currentModule = m ∧ s.frame.point.pc = blockPc f base b.val + blk.instrs.val.length)
     (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, blk.instrs.val.length))
@@ -158,6 +157,9 @@ theorem src_switch_sound (runtime : Runtime World) (code : Program) (names : Ext
       BeamcProofs.Opt.Extracted.Sroa.PReach f (t.val, 0) ∧ Ok f E ar' ps'' := by
   obtain ⟨uses, ops, ar1, hu, hs, nov1, hsw1⟩ := src_term_switch hterm hb hsw
   have hk : kind = .Exact := (src_switch_edge hsw1).1
+  have hnone : certcheck_mach.path_check.has_none a.deref = ok false := by
+    obtain ⟨-, -, _, _, _, _, _, _, _, _, _, _, -, -, -, -, -, -, -, -, -, -, hn, -⟩ := src_switch_edge hsw1
+    exact hn
   subst hk
   have dom := switch_dom pterm reach hb hsw hu
   have wf : (absArena ar).WF := okA.2.1.1

@@ -3347,6 +3347,8 @@ theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as ⟨tb, targs⟩ with htg
   bindv h as ⟨ea, ar2⟩ with hea
   bad_if ar2.overflow as c7 in h
+  bindv h as b3 with hb3
+  bad_if b3 as c8 in h
   have e' := Result.ok_injective h
   simp at e'
 
@@ -3469,6 +3471,8 @@ theorem src_switch_not_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   bindv h as ⟨tb, targs⟩ with htg
   bindv h as ⟨ea, ar2⟩ with hea
   bad_if ar2.overflow as c7 in h
+  bindv h as b3 with hb3
+  bad_if b3 as c8 in h
   have e' := Result.ok_injective h
   simp at e'
 

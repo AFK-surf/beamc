@@ -749,7 +749,7 @@ theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
           targs = alloc.vec.Vec.deref (cases.val[a.val]'hlt).args) ∨
         (cases.val.length ≤ a.val ∧ tb = dflt ∧ targs = dargs)) ∧
       certcheck_mach.path_check.syms ⟨v1, v2, i, false⟩ f ps1 targs = ok (ea, ar') ∧
-      ar'.overflow = false ∧ ps' = ps1 := by
+      ar'.overflow = false ∧ certcheck_mach.path_check.has_none ea.deref = ok false ∧ ps' = ps1 := by
   unfold certcheck_mach.path_check.src_switch at h
   rw [skne] at h
   simp only [Std.bind_ok] at h
@@ -788,6 +788,8 @@ theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
   bindv h as ⟨tb0, targs⟩ with htg
   bindv h as ⟨ea0, ar2⟩ with hea
   bad_if ar2.overflow as c7 in h
+  bindv h as b3 with hb3
+  bad_if b3 as c8 in h
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq, certcheck_mach.path_check.SrcOut.Edge.injEq] at e
   obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
@@ -795,7 +797,7 @@ theorem src_switch_edge {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCor
     have : ¬ (Slice.len cases < a) := c2
     simp [Slice.len] at this; omega
   subst c5; subst c6
-  refine ⟨a, vsym, arv, last, v1, v2, i1, ps1, w1, targs, av, alen, hsv, c3, c4, ?_, ?_, ?_, hea, c7, rfl⟩
+  refine ⟨a, vsym, arv, last, v1, v2, i1, ps1, w1, targs, av, alen, hsv, c3, c4, ?_, ?_, ?_, hea, c7, c8 ▸ hb3, rfl⟩
   · by_cases hlt : a < Slice.len cases
     · rw [if_pos hlt] at hl
       have := UScalar.add_equiv a 1#usize; rw [hl] at this; simp at this
@@ -889,7 +891,7 @@ theorem ok_src_switch {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
           (absArena ar1).WF ∧ absArena arv <+: absArena ar1 ∧ ar1.overflow = false ∧
           certcheck_mach.path_check.syms ar1 f ps' targs = ok (ea, ar') := by
   obtain ⟨-, hty, a, vsym, arv, last, v1, v2, i1, ps1, w1, targs, av, alen, hsv, novv, vne, hlast, hlp,
-    htg, hea, -, rfl⟩ := src_switch_edge h
+    htg, hea, -, -, rfl⟩ := src_switch_edge h
   -- `syms`: the loop's arena grows to `ar'`
   have gS : SGrow f ⟨v1, v2, i1, false⟩ ar' := by
     unfold certcheck_mach.path_check.syms at hea
