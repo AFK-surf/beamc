@@ -667,10 +667,17 @@ fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
 }
 
 /// The GC roots of safepoint `sp` as locations: frame slots, and callee-saved registers by
-/// their CSR index (`X86_CSR`). `NONE` (stack growth): the argument registers.
+/// their CSR index (`X86_CSR`). `NONE` (stack growth): the argument registers; an index out of
+/// range: `[Reg(NONE)]` (refused).
 fn gc_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, safepoint: u32, sp: i64) -> Vec<Loc> {
     let mut roots = Vec::new();
-    if safepoint == NONE || safepoint as usize >= mf.safepoints.len() {
+    if safepoint != NONE && safepoint as usize >= mf.safepoints.len() {
+        // A safepoint index out of range: no root set to state; `Reg(NONE)` is refused by
+        // `check_segment` (fail-closed, every caller).
+        roots.push(Loc::Reg(NONE));
+        return roots;
+    }
+    if safepoint == NONE {
         let mut i = 0;
         while i < p.ri.args.len() {
             roots.push(Loc::Reg(p.ri.args[i] as u32));
@@ -1830,6 +1837,15 @@ mod tests {
         let direct = |safepoint: u32| mf(alloc::vec![MachOp::CallRt { sym: RtSym::Yield, safepoint }, MachOp::MovRR { dst: 0, src: 7 }, MachOp::Ret], 0, 1, alloc::vec![none_sp.clone()]);
         assert!(run(&direct(0)).is_ok());
         assert_eq!(run(&direct(NONE)).err(), Some(ERR_GC_ROOTS));
+        // An ordinary call whose safepoint is out of range: its barrier roots are `[Reg(NONE)]`.
+        let mut ar0 = Arena::new();
+        let call = mf(alloc::vec![MachOp::FrameEnter { frame: 16 }, MachOp::CallFunc { func: 0, safepoint: 9 }, MachOp::FrameExit { frame: 16 }, MachOp::Ret], 16, 1, alloc::vec![none_sp.clone()]);
+        let out0 = produce(&mut ar0, &call, Target::LinuxX86_64, 1, &[(0, 1)], &[]).unwrap();
+        let bar = out0.segs[0].steps.iter().find(|s| matches!(s.kind, StepKind::Barrier { .. })).unwrap();
+        if let StepKind::Barrier { roots, .. } = &bar.kind {
+            assert_eq!(roots, &alloc::vec![Loc::Reg(NONE)]);
+        }
+        assert!(!check_segment(&ar0, &out0.segs[0]));
         // A negative stack slot root: produced as `Reg(NONE)`, refused by `check_segment`.
         let neg = MachSafepoint { line: 0, roots: alloc::vec![StackMapRoot { loc_kind: GcLocKind::StackSlot, root_kind: GcRootKind::TaggedTerm, reg_or_slot: -8 }] };
         let mut ar = Arena::new();
