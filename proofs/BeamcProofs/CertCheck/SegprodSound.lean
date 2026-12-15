@@ -1602,4 +1602,195 @@ theorem e2_setCC {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
   rw [e]
   exact pin_set hs hcc pin
 
+/-! ## Shift -/
+
+theorem shift_amt {amt i : U8} {n : U32} (hi : amt % 64#u8 = ok i)
+    (hn : lift (UScalar.cast .U32 i) = ok n) : n.val = amt.val % 64 := by
+  have sp := UScalar.rem_spec amt (y := 64#u8) (by decide)
+  rw [hi] at sp
+  have e := (Aeneas.Std.WP.spec_ok _).mp sp
+  have e2 : UScalar.cast .U32 i = n := Result.ok_injective hn
+  rw [← e2, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
+  simpa using e
+
+/-- **`Arena.shift`'s result is written with the machine's shift** of the operand's word. -/
+theorem shift_writes {ar1 ar' : XA} {a r : U32} {op : beamc_core.mach.ShiftOp} {amt : U8}
+    {w : BitVec 64} (h : ssa_sym.sym.Arena.shift ar1 op a amt = ok (r, ar'))
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : XA} (cs : CS E ρ T) (pre : ar'.nodes.val <+: T.nodes.val)
+    (no : ar'.overflow = false) {R : Reads} (Wa : Writes (wArena T) E R a w) :
+    Writes (wArena T) E R r (BeamcProofs.Sim.shiftVal op w (amt.val % 64)) := by
+  obtain ⟨wf, sm, pv⟩ := cs
+  unfold ssa_sym.sym.Arena.shift at h
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hnv := shift_amt hi hn
+  split at h
+  · rename_i hn0
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, -⟩ := e
+    have h0 : amt.val % 64 = 0 := by rw [← hnv, hn0]; rfl
+    rw [h0]
+    cases op <;> simpa [BeamcProofs.Sim.shiftVal] using Wa
+  obtain ⟨o, ho, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none =>
+    obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hi2v : i2.val = n.val := by
+      have e : UScalar.cast .U8 n = i2 := Result.ok_injective hi2
+      rw [← e, UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)]
+    have hrn := (BeamcProofs.CertCheck.AddSound.intern_node h pre no).1
+    have hw : (wArena T)[r.val]? = some (.Shift i1 a i2) := by
+      simpa [ofExtracted] using w_node hrn (by simp [decodeLeaf])
+    have lt := wf _ _ hw
+    have hcode : shiftOfCode i1.val = some op := by
+      cases op <;> simp [ssa_sym.sym.shift_code] at hi1 <;> subst hi1 <;> rfl
+    have hk : i2.val % 64 = amt.val % 64 := by rw [hi2v, hnv]; omega
+    refine ⟨ne_none_of_lt (List.getElem?_eq_some_iff.mp hrn).1 sm,
+      .mk hw (by simp [allowedW, hcode]) (by simp [flagsPlaced, kidsW, Wa.not_flags])
+        (by simp only [kidsW, List.mem_singleton]; rintro k rfl; exact lt)
+        (by simp only [kidsW, List.mem_singleton]; rintro k rfl; exact Wa.tree), ?_⟩
+    rw [← hk]
+    exact .shift hw lt hcode Wa.den
+  | some x =>
+    have hxa := BeamcProofs.CertCheck.AddSound.imm_of_some ho
+    obtain ⟨c, hc, h⟩ := (bind_eq_ok _ _ _).mp h
+    have g := BeamcProofs.CertCheck.AddSound.imm_grows h
+    have hwA : (wArena T)[a.val]? = some (.Imm x) :=
+      w_imm (BeamcProofs.CertCheck.AddSound.prefix_getElem? (g.1.trans pre) hxa)
+    -- the operand's word is the constant's
+    have ew : w = x.bv := by
+      have e := Wa.eval pv
+      rw [evalW_fuel wf _ _ (Nat.lt_succ_self _), evalC_node wf hwA rfl] at e
+      simp only [evalNode] at e
+      rw [← e, pv.imm a.val x hwA, BeamcProofs.CertCheck.PathValBridge.ofNat_val]
+    subst ew
+    have Wc := (imm_writes (R := R) h ⟨wf, sm, pv⟩ pre no).1
+    have hn64 : n.val < 64 := by rw [hnv]; omega
+    suffices hcv : U64.bv c = BeamcProofs.Sim.shiftVal op x.bv (amt.val % 64) by
+      rw [← hcv]; exact Wc
+    rw [← hnv]
+    cases op with
+    | Shl =>
+      dsimp only at hc
+      have sp := UScalar.ShiftLeft_spec x n _ (by simpa using hn64) rfl
+      rw [hc] at sp
+      exact ((Aeneas.Std.WP.spec_ok _).mp sp).2
+    | Shr =>
+      dsimp only at hc
+      have sp := UScalar.ShiftRight_spec x n (by simpa using hn64)
+      rw [hc] at sp
+      exact ((Aeneas.Std.WP.spec_ok _).mp sp).2
+    | Sar =>
+      dsimp only at hc
+      obtain ⟨i1, hi1, hc⟩ := (bind_eq_ok _ _ _).mp hc
+      obtain ⟨i2, hi2, hc⟩ := (bind_eq_ok _ _ _).mp hc
+      have e1 : UScalar.hcast .I64 x = i1 := Result.ok_injective hi1
+      have sp := IScalar.ShiftRight_spec i1 n (by simpa using hn64)
+      rw [hi2] at sp
+      have e2 := ((Aeneas.Std.WP.spec_ok _).mp sp).2
+      have e3 : IScalar.hcast .U64 i2 = c := Result.ok_injective hc
+      rw [← e3, hcast_u64_bv]
+      change IScalar.bv i2 = _
+      rw [e2, ← e1, UScalar.hcast_bv_eq]
+      simp [BeamcProofs.Sim.shiftVal]
+
+theorem one_op_shift {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {sop : beamc_core.mach.ShiftOp} {dst : U8} {amt : U8} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Shift sop dst amt) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
+    ∃ a ar1 r, mach_verify.segprod.reg p ar dst sp = ok (a, ar1) ∧
+      ssa_sym.sym.Arena.shift ar1 sop a amt = ok (r, ar') ∧
+      dst ≠ p.ri.sp ∧ dst ≠ p.ri.ctx ∧ kind = .Float ∧
+      ws.val = [{ loc := .Reg (UScalar.cast .U32 dst), val := r },
+        { loc := .Flags, val := opt_verify.seg.NONE }] ∧
+      p' = p ∧ sp' = sp := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨⟨a, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rr, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rr with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
+  | Ok w =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨fw, hfw, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+    obtain ⟨hs, hc, rfl⟩ := BeamcProofs.CertCheck.SegprodData.reg_write_ok hw
+    have efw : fw = { loc := .Flags, val := opt_verify.seg.NONE } := by
+      unfold mach_verify.segprod.flags_none at hfw; exact (Result.ok_injective hfw).symm
+    subst efw
+    exact ⟨a, ar1, r, h1, h2, hs, hc, rfl, two_ok hv1, rfl, rfl⟩
+
+theorem pin_shift {p : mach_verify.segprod.Prod} {E : WEnv} {m : BeamcProofs.Sim.MState} {d : I64}
+    {r amt : U8} {op : beamc_core.mach.ShiftOp} (hs : r ≠ p.ri.sp) (hc : r ≠ p.ri.ctx)
+    (pin : PinInv p E m d) : PinInv p E ((m.shift op r.val r.val amt).adv) d := by
+  have hs' : p.ri.sp.val ≠ r.val := fun e => hs (UScalar.eq_of_val_eq e.symm)
+  have hc' : p.ri.ctx.val ≠ r.val := fun e => hc (UScalar.eq_of_val_eq e.symm)
+  have hr : ((m.shift op r.val r.val amt).adv).regs =
+      Function.update m.regs r.val (BeamcProofs.Sim.shiftVal op (m.regs r.val) (amt.val % 64)) := by
+    simp only [BeamcProofs.Sim.MState.shift]; split <;> rfl
+  refine ⟨?_, ?_⟩
+  · show ((m.shift op r.val r.val amt).adv).regs p.ri.ctx.val = E.ctx
+    rw [hr, Function.update_of_ne hc']; exact pin.1
+  · show ((m.shift op r.val r.val amt).adv).regs p.ri.sp.val = E.spEntry + d.bv
+    rw [hr, Function.update_of_ne hs']; exact pin.2
+
+/-- **T1b `Shift op dst amt`**: the shifted word (masked count), the flags clobbered. -/
+theorem e2_shift {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {sop : beamc_core.mach.ShiftOp} {dst amt : U8} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.Shift sop dst amt) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : XA} (c : CS E ρ T) (pre : ar'.nodes.val <+: T.nodes.val)
+    (no : ar'.overflow = false) {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState}
+    (hop : ops[m.pc]? = some (.Shift sop dst amt)) (st : BeamcProofs.Sim.MachStep ops m m')
+    (pin : PinInv p E m sp) :
+    kind = .Float ∧ StepEffect (wArena T) E (Reads.ofState m) (Reads.ofState m') ws.val ∧
+      m'.pc = m.pc + 1 ∧ PinInv p' E m' sp' ∧ p' = p ∧ sp' = sp := by
+  obtain ⟨a, ar1, r, h1, h2, hs, hc, rfl, hws, rfl, rfl⟩ := one_op_shift h
+  have g2 : BeamcProofs.CertCheck.AddSound.Grows ar1 ar' := by
+    unfold ssa_sym.sym.Arena.shift at h2
+    obtain ⟨_, -, h2⟩ := (bind_eq_ok _ _ _).mp h2
+    obtain ⟨_, -, h2⟩ := (bind_eq_ok _ _ _).mp h2
+    split at h2
+    · have e := Result.ok_injective h2
+      simp only [Prod.mk.injEq] at e
+      rw [← e.2]; exact BeamcProofs.CertCheck.AddSound.grows_refl _
+    obtain ⟨o, -, h2⟩ := (bind_eq_ok _ _ _).mp h2
+    cases o with
+    | none =>
+      obtain ⟨_, -, h2⟩ := (bind_eq_ok _ _ _).mp h2
+      obtain ⟨_, -, h2⟩ := (bind_eq_ok _ _ _).mp h2
+      exact BeamcProofs.CertCheck.AddSound.intern_grows h2
+    | some x =>
+      obtain ⟨_, -, h2⟩ := (bind_eq_ok _ _ _).mp h2
+      exact BeamcProofs.CertCheck.AddSound.imm_grows h2
+  have p1 : ar1.nodes.val <+: T.nodes.val := g2.1.trans pre
+  have no1 := ovf_of_grows g2 no
+  obtain ⟨wf, sm, pv⟩ := c
+  have Wx := (reg_writes h1).2 T wf p1 no1 sm E ρ m pv pin
+  have Wr := shift_writes h2 ⟨wf, sm, pv⟩ pre no Wx
+  obtain ⟨eff, hpc⟩ := BeamcProofs.RouteB.Checker.MachStepEffect.shift_effect hop st
+    (r := UScalar.cast .U32 dst) (cast32_val dst) Wr seg_none_val
+  refine ⟨rfl, by rw [hws]; exact eff, hpc, ?_, rfl, rfl⟩
+  rw [BeamcProofs.RouteB.Checker.MachStepEffect.shift_post hop st]
+  exact pin_shift hs hc pin
+
 end BeamcProofs.CertCheck.SegprodSound
