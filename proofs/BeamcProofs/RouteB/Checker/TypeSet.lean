@@ -1128,6 +1128,7 @@ def RuleSoundIf (r : Std.U16)
     LitTrue ρ lit.val pol →
     (E.valNode cond.val).isSome →
     LiveSub E ar' lit → LitsLive E ar' pre → LitsLive E ar' ps.lits →
+    ArenaWF ar' →
     X ar' E ρ →
     CondIs E cond.val holds
 
@@ -1158,7 +1159,7 @@ set_option maxHeartbeats 4000000 in
 header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. -/
 theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) :
     RuleSoundIf certcheck_word.W_TYPE_SET TypeSetRun := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hrun
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hawf hrun
   have hwx := Wexpand.wexpandSoundThm_of hprem
   obtain ⟨small, -, -, -, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
   obtain ⟨lo, top, hyo, hol⟩ := hrun
@@ -1220,7 +1221,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
       have o2 := no_ovf_back g2.2 hov
       have o1 := no_ovf_back g12.2 o2
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
-      have lv := hvl E ar' ar2 a b wa wb hvk g2.1 hov (hlive hll2)
+      have lv := hvl E ar' ar2 a b wa wb cond.val hvk g2.1 hawf (vkid_op hget (p1.1.trans g12.1)).1 (vkid_op hget (p1.1.trans g12.1)).2 (hlive hll2)
         (fun e => absurd (wb_none hb2 hbN) e)
       have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g2.1) o1 lv.1 va hva
       rw [la] at ra

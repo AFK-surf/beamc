@@ -242,7 +242,7 @@ set_option maxHeartbeats 2000000 in
 as a small: the word represents a term (`TypedOps`), a small-tagged term is a fixnum, and
 `UNBOX_I64` of a fixnum does not fail. -/
 theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSound certcheck_word.W_UNBOX := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hawf
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n11, n20, n23, n26, n27, n28⟩ := codes18
   rw [c18] at h
@@ -358,7 +358,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSound c
       have o1 := no_ovf_back g12.2 o2
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
       have ts := (Wexpand.is_small_sound hp hov hs).2 rfl (Wexpand.Grows.refl _) hwa0 hpre
-      have lv := hvl E ar' ar2 a b wa wb hvk g3.1 hov (ts.2 hpl)
+      have lv := hvl E ar' ar2 a b wa wb cond.val hvk g3.1 hawf (vkid_fails hget (p1.1.trans g12.1)).1 (vkid_fails hget (p1.1.trans g12.1)).2 (ts.2 hpl)
         (fun e => absurd (wb_none (second_opnd hwb) hb0) e)
       have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g3.1) o1 lv.1 va hva
       rw [la] at ra
@@ -515,7 +515,7 @@ literal says the word add / sub of the operands does not overflow (`NoOvfSem`, a
 of `WexpandPremises`). -/
 theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) :
     RuleSound certcheck_word.W_I64_ARITH := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hawf
   have hwx := Wexpand.wexpandSoundThm_of hprem
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n11, n18, n20, n26, n27, n28⟩ := codes23
@@ -658,7 +658,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
       obtain ⟨-, -, -, -, novf⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
       obtain ⟨hno, hlv⟩ := novf _ _ _ _ _ hs (Wexpand.Grows.refl _) hpre
-      have lv := hvl E ar' ar2 a b wa wb hvk g3.1 hov (hlv hpl).1 (fun _ => (hlv hpl).2)
+      have lv := hvl E ar' ar2 a b wa wb cond.val hvk g3.1 hawf (vkid_fails hget (p1.1.trans g12.1)).1 (vkid_fails hget (p1.1.trans g12.1)).2 (hlv hpl).1 (fun _ => (hlv hpl).2)
       have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g3.1) o1 lv.1 va hva
       have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn g3.1 o2 lv.2 vb hvb
       rw [la] at ra; rw [lb] at rb
@@ -801,7 +801,7 @@ set_option maxHeartbeats 2000000 in
 /-- **`W_TERM_ORDER`**: the term `<` / `>=` of two smalls is the signed word `Lt` the literal
 states (`rule_term_order`). -/
 theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSound certcheck_word.W_TERM_ORDER := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hawf
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n11, n18, n23, n26, n27, n28⟩ := codes20
   rw [c20] at h
@@ -901,7 +901,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSo
       LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
     have lvb : LiveSub E ar' wb :=
       LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
-    have lv := hvl E ar' ar2 a b wa wb hvk (g3.1.trans (g4.1.trans p5)) hov lva (fun _ => lvb)
+    have lv := hvl E ar' ar2 a b wa wb cond.val hvk (g3.1.trans (g4.1.trans p5)) hawf (vkid_op hget (p1.1.trans g12.1)).1 (vkid_op hget (p1.1.trans g12.1)).2 lva (fun _ => lvb)
     have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans (g3.1.trans (g4.1.trans p5))) o1 lv.1 va hva
     have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn (g3.1.trans (g4.1.trans p5)) o2 lv.2 vb hvb
     rw [la] at ra; rw [lb] at rb
@@ -1084,7 +1084,7 @@ are smalls and the flag literal says the word add / sub of `a` and `b - 15` does
 (`small_add_noOvf`): the sum is a fixnum, so it fits. -/
 theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) :
     RuleSound certcheck_word.W_TERM_ADD := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hawf
   have hwx := Wexpand.wexpandSoundThm_of hprem
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n6, n11, n18, n20, n23, n26, n27, n28⟩ := codes1
@@ -1286,7 +1286,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) 
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
       have ta := (Wexpand.is_small_sound hp hov hs1).2 rfl g37 hwa0 hpre
       have tb := (Wexpand.is_small_sound hp hov hs2).2 rfl (g5.trans (g6.trans g7)) hwbn hpre
-      have lv := hvl E ar' ar2 a b wa wb hvk g27.1 hov (ta.2 hpl) (fun _ => tb.2 hpl)
+      have lv := hvl E ar' ar2 a b wa wb cond.val hvk g27.1 hawf (vkid_fails hget (p1.1.trans g12.1)).1 (vkid_fails hget (p1.1.trans g12.1)).2 (ta.2 hpl) (fun _ => tb.2 hpl)
       have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g27.1) o1 lv.1 va hva
       have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn g27.1 o2 lv.2 vb hvb
       rw [la] at ra; rw [lb] at rb

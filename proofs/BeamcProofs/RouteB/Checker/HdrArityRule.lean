@@ -154,7 +154,7 @@ set_option maxHeartbeats 16000000 in
 header (and first field) words, read through the agreeing view (per-run `TypeSetRun`). -/
 theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) :
     RuleSoundIf certcheck_word.W_HDR_ARITY TypeSetRun := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hrun
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hawf hrun
   have hwx := Wexpand.wexpandSoundThm_of hprem
   obtain ⟨small, -, -, -, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
   obtain ⟨lo, top, hyo, hol⟩ := hrun
@@ -229,7 +229,7 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
       simp only [Option.some.injEq, Prod.mk.injEq] at hsig
       obtain ⟨rfl, rfl⟩ := hsig
       obtain ⟨fa, -⟩ := hm
-      have lv := hvl E ar' ar2 a b wa wb hvk g2.1 hov lwa (wbl_int c hbT)
+      have lv := hvl E ar' ar2 a b wa wb cond.val hvk g2.1 hawf (vkid_op hget (p1.1.trans g12.1)).1 (vkid_op hget (p1.1.trans g12.1)).2 lwa (wbl_int c hbT)
       rcases hcase with ⟨hbn, he⟩ | ⟨-, vb, hvb, he⟩
       · exact absurd (UScalar.eq_of_val_eq (by rw [hbn, BeamcProofs.SsaSym.Ext.none_val])) hbne
       rw [h10'] at he
@@ -267,7 +267,7 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
       simp only [Option.some.injEq, Prod.mk.injEq] at hsig
       obtain ⟨rfl, rfl⟩ := hsig
       obtain ⟨fa, hbN⟩ := hm
-      have lv := hvl E ar' ar2 a b wa wb hvk g2.1 hov lwa (fun e => absurd (wb_none hb2 hbN) e)
+      have lv := hvl E ar' ar2 a b wa wb cond.val hvk g2.1 hawf (vkid_op hget (p1.1.trans g12.1)).1 (vkid_op hget (p1.1.trans g12.1)).2 lwa (fun e => absurd (wb_none hb2 hbN) e)
       have hev : BeamcProofs.SsaSym.evalOpX V.names op.val va none = some v := by
         rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩
         · exact he
@@ -310,7 +310,7 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
       simp only [Option.some.injEq, Prod.mk.injEq] at hsig
       obtain ⟨rfl, rfl⟩ := hsig
       obtain ⟨fa, -⟩ := hm
-      have lv := hvl E ar' ar2 a b wa wb hvk g2.1 hov lwa (wbl_int c hbT)
+      have lv := hvl E ar' ar2 a b wa wb cond.val hvk g2.1 hawf (vkid_op hget (p1.1.trans g12.1)).1 (vkid_op hget (p1.1.trans g12.1)).2 lwa (wbl_int c hbT)
       rcases hcase with ⟨hbn, he⟩ | ⟨-, vb, hvb, he⟩
       · exact absurd (UScalar.eq_of_val_eq (by rw [hbn, BeamcProofs.SsaSym.Ext.none_val])) hbne
       rw [h11'] at he

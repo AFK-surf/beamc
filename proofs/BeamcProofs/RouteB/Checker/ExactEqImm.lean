@@ -167,7 +167,7 @@ set_option maxHeartbeats 16000000 in
 /-- **`W_EXACT_EQ_IMM`**: `=:=` / `=/=` with an immediate side is the literal's word equality. -/
 theorem rule_sound_W_EXACT_EQ_IMM (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
     (himm : ImmExact) : RuleSound certcheck_word.W_EXACT_EQ_IMM := by
-  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hawf
   have hwx := Wexpand.wexpandSoundThm_of hprem
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n18, n20, n23, n26, n27, n28⟩ := codes11
@@ -232,7 +232,7 @@ theorem rule_sound_W_EXACT_EQ_IMM (hprem : Wexpand.WexpandPremises) (hvl : VlkLi
     have o2 := no_ovf_back g2.2 hov
     have o1 := no_ovf_back g12.2 o2
     have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
-    have lv := hvl E ar' ar2 a b wa wb hvk g2.1 hov lwa (fun _ => lwb)
+    have lv := hvl E ar' ar2 a b wa wb cond.val hvk g2.1 hawf (vkid_op hget (p1.1.trans g12.1)).1 (vkid_op hget (p1.1.trans g12.1)).2 lwa (fun _ => lwb)
     have hwbn : wb ≠ ssa_sym.sym.NONE := fun e => hbne (hwbb e)
     have la := lane_of vs fa hva
     have lb := lane_of vs (fb.resolve_left hbn) hvb
