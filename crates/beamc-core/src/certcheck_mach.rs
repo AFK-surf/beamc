@@ -747,14 +747,16 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
     while i < ws.len() && ok {
         let v = write_val(ar, st, &ws[i]);
         let a = write_addr(ar, st, &ws[i]);
-        if v == NONE || a == NONE || narrow_mem(&ws[i]) {
-            ok = false;
-        } else if let Loc::Mem { width, .. } = &ws[i].loc {
-            // Compiled code never writes the runtime's read-only words (RT-NIF-BITMAP-REGION).
-            let rg = region_of(ar, st, a, *width);
-            if rg == RG_CTX_EXT || rg == RG_RT_STATIC {
-                ok = false;
+        // Compiled code never writes the runtime's read-only words (RT-NIF-BITMAP-REGION).
+        let mut read_only = false;
+        if a != NONE {
+            if let Loc::Mem { width, .. } = &ws[i].loc {
+                let rg = region_of(ar, st, a, *width);
+                read_only = (rg == RG_CTX_EXT) | (rg == RG_RT_STATIC);
             }
+        }
+        if v == NONE || a == NONE || narrow_mem(&ws[i]) || read_only {
+            ok = false;
         }
         vals.push(v);
         addrs.push(a);
@@ -1207,6 +1209,7 @@ pub fn barrier_gc_step(
 /// The rule of `barrier_gc_step` for a collecting barrier with safepoint `roots`: the frame-slot
 /// roots it carries (`carry`, resolved before the registers change), then the register rule.
 /// False: a root's address cannot be resolved or is not GC-stable.
+#[allow(clippy::if_same_then_else)] // Separate arms: the shape Aeneas translates (no `||` of calls).
 pub fn barrier_gc(
     ar: &mut Arena,
     st: &mut MState,
@@ -1216,20 +1219,24 @@ pub fn barrier_gc(
     let epoch = st.epoch;
     let mut ok = true;
     let mut carry: Vec<(u32, u8, u32)> = Vec::new();
+    let slots = mem_locs(roots);
     let mut i = 0;
-    while i < roots.len() && ok {
-        if let Loc::Mem { addr, width } = &roots[i] {
-            let a = subst(ar, st, *addr);
-            // The slot does not move with the collection: its address must be GC-stable.
-            if a == NONE || !gc_stable(ar, a, epoch) {
+    while i < slots.len() && ok {
+        let (addr, w) = slots[i];
+        let a = subst(ar, st, addr);
+        // The slot does not move with the collection: its address must be GC-stable.
+        if a == NONE {
+            ok = false;
+        } else if !gc_stable(ar, a, epoch) {
+            ok = false;
+        } else {
+            let v = mem_read(ar, st, a, w);
+            if v == NONE {
                 ok = false;
-            } else {
-                let v = mem_read(ar, st, a, *width);
-                if v == NONE {
-                    ok = false;
-                } else if is_value_node(ar, v) || gc_stable(ar, v, epoch) {
-                    carry.push((a, *width, v));
-                }
+            } else if is_value_node(ar, v) {
+                carry.push((a, w, v));
+            } else if gc_stable(ar, v, epoch) {
+                carry.push((a, w, v));
             }
         }
         i += 1;
@@ -1256,6 +1263,20 @@ pub fn barrier_gc(
     } else {
         None
     }
+}
+
+/// The memory locations among `ls`, as `(address node, width)`.
+fn mem_locs(ls: &[Loc]) -> Vec<(u32, u8)> {
+    let mut out: Vec<(u32, u8)> = Vec::new();
+    let mut i = 0;
+    while i < ls.len() {
+        match &ls[i] {
+            Loc::Mem { addr, width } => out.push((*addr, *width)),
+            _ => {}
+        }
+        i += 1;
+    }
+    out
 }
 
 /// The facts of `st.tags` / `st.terms` / `st.sizes` that survive a collection (after its register
