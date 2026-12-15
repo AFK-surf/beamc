@@ -2547,10 +2547,19 @@ mod path_check {
         {
             return CC_FORMAT;
         }
+        if c.inv.len() != n {
+            return CC_FORMAT;
+        }
         let mut i = 0;
         let mut code = VALID;
         while i < n && code == VALID {
             if (c.cuts[i].1 as usize) >= f.blocks.len() || (i > 0 && c.cuts[i - 1].0 >= c.cuts[i].0) {
+                code = CC_FORMAT;
+            } else if !c.inv[i].facts.is_empty() {
+                // A cut's value facts come from the (untrusted) certificate and nothing here
+                // checks them against the verified `facts::check` result (Route A's `facts_ok`),
+                // nor at the paths that end at the cut; `start_facts` would read them as path
+                // literals. Refused until they are checked (fail-closed; no producer emits them).
                 code = CC_FORMAT;
             } else if !check_segment(ar, &segs[i]) {
                 code = CC_STRUCTURE;
@@ -5763,6 +5772,28 @@ mod path_check {
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
             assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
+        }
+
+        /// A certificate's cut facts are not trusted: any non-empty `inv.facts` is refused, so an
+        /// unverified `SmallInt` fact never becomes a path literal (`start_facts`).
+        #[test]
+        fn cut_facts_are_refused() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
+            let mut ar = Arena::new();
+            let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
+            let mut c = boxed_test_cert();
+            c.cut.inv[0].facts = alloc::vec![(0, crate::witness::ValFact::SmallInt { lo: 0, hi: 1 })];
+            let mut ar2 = Arena::new();
+            let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &one), CC_FORMAT);
+            // An `inv` list of the wrong length is refused, not indexed out of range.
+            let mut c3 = boxed_test_cert();
+            c3.cut.inv = Vec::new();
+            let mut ar3 = Arena::new();
+            let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &c3, &one), CC_FORMAT);
         }
 
         /// `W_TYPE_SET` reads the header subtag only from a header load of the literal's own
