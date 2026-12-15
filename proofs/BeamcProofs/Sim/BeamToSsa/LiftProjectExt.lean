@@ -412,8 +412,6 @@ theorem instr_some_f0 {direct : ssa.FuncId → Nat → Prop} {names : CoreToFull
     simp only
     cases i
     all_goals try (simp only [LiftF0Compact.F0Emit] at shape; done)
-    all_goals try (exact absurd hi (Option.isSome_iff_ne_none.mp
-      (CoreToFullSsa.instr_isSome (ref (by intro d o a h; cases h)))))
     case Prim dsts op args fail =>
       cases fail with
       | some _ => simp only [LiftF0Compact.F0Emit] at shape
@@ -427,6 +425,8 @@ theorem instr_some_f0 {direct : ssa.FuncId → Nat → Prop} {names : CoreToFull
           | (simp only [CoreToFullSsa.testPrim, bool, continuation_none, LiftSsaExt.primitiveWithOperands,
               LiftSsaExt.prim, CoreToFullSsa.prim, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
              exact ⟨_, rfl⟩)
+    all_goals try (exact absurd hi (Option.isSome_iff_ne_none.mp
+      (CoreToFullSsa.instr_isSome (ref (by intro d o a h; cases h)))))
 
 private theorem edge_some {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {t : ssa.BlockId}
     {args : List ssa.ValId} (ok : BeamcProofs.Ssa.EdgeOK f t args) :
@@ -441,7 +441,7 @@ private theorem termBlock_of_term {f : ssa.SsaFunction} {base : Nat} {entry : Li
   obtain ⟨tail, ht⟩ := Option.isSome_iff_exists.mp h
   cases t
   case Switch => exact absurd rfl (notSwitch _ _ _ _ _)
-  all_goals exact ⟨_, by simp only [LiftSsaExt.termBlock, ht, Option.map_some]⟩
+  all_goals exact ⟨_, by simp only [LiftSsaExt.termBlock, ht, Option.map_some] <;> rfl⟩
 
 private theorem term_of_reference {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
     {link : CoreToFullSsa.Link} {t : ssa.SsaTerm} (ok : CoreToFullSsa.RefTerm link f t) :
@@ -468,7 +468,7 @@ theorem term_some_f0 {direct : ssa.FuncId → Nat → Prop} {f : ssa.SsaFunction
         obtain ⟨e', he'⟩ := edge_some (base := base) (entry := entry) (arms c member)
         simp [he'])
     exact ⟨_, by simp only [LiftSsaExt.termBlock, hl, he, Option.bind_eq_bind, Option.bind_some,
-      Option.pure_def]⟩
+      Option.pure_def] <;> rfl⟩
   case TailCallFun => exact out.elim
   all_goals apply termBlock_of_term (by intro _ _ _ _ _ h; cases h)
   case Raise cls reason =>

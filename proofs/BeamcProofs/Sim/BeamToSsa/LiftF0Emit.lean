@@ -714,7 +714,7 @@ theorem emit_funcInfo : EmitOk specFuncInfo := by
   obtain ⟨⟨s2, o⟩, finRun, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
   unfold ssa.lift.finish_raise at finRun
-  exact ⟨(close_steps step.1 _ (by first | trivial | rfl | decide) finRun).1, step.2.1.trans ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
+  exact ⟨(close_steps step.1 _ (by simp [LiftF0Compact.F0TermOut, beamc_core.abi.EXC_ERROR]) finRun).1, step.2.1.trans ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
 /-- `int_code_end`: not lifted. -/
 theorem emit_intCodeEnd : EmitOk specIntCodeEnd := by
