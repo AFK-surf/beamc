@@ -32,14 +32,25 @@ def StateL (L : Nat → Prop) (ar : Arena) (st : MState) : Prop :=
   (∀ e ∈ st.mem.val, ReachL L (wArena ar) e.1.val ∧ ReachL L (wArena ar) e.2.2.val)
 
 /-- The per-entry predicate for `subst_sound`: the entry is an arena node, and in every later
-state (along `Step`) without overflow, small and well formed, on a machine tree, with the state
-reaching only `L` value nodes, the result reaches only `L` value nodes too. Quantifying over the
-later states makes it monotone along `Step` without a bound on the result. -/
+arena (along `Step`) without overflow, small and well formed, on a machine tree, with this state
+reaching only `L` value nodes there, the result reaches only `L` value nodes too. Quantifying over
+the later arenas makes it monotone along `Step` without a bound on the result. -/
 def GoodL (L : Nat → Prop) (ar : Arena) (st : MState) (x r : U32) : Prop :=
   x.val < ar.nodes.val.length ∧
     ∀ T st', Step (ar, st) (T, st') → T.overflow = false → T.nodes.val.length ≤ 4294967295 →
-      BeamcProofs.SsaSym.W.Arena.WF (wArena T) → MachTree (wArena T) x.val → StateL L T st' →
+      BeamcProofs.SsaSym.W.Arena.WF (wArena T) → MachTree (wArena T) x.val → StateL L T st →
       ReachL L (wArena T) r.val
+
+/-- What a later state reaches, an earlier one (along `Step`) reaches, in any arena. -/
+theorem stateL_sub {L : Nat → Prop} {T : Arena} {a b : Arena × MState} (hs : Step a b)
+    (h : StateL L T b.2) : StateL L T a.2 := by
+  refine ⟨fun r x hx => h.1 r x (hs.2.1 r x hx), fun hne => ?_, fun e he => ?_⟩
+  · have e := hs.2.2.1 hne
+    have := h.2.1 (by rw [e]; exact hne)
+    rw [e] at this
+    exact this
+  · rw [← hs.2.2.2.1] at he
+    exact h.2.2 e he
 
 /-- In a well-formed arena a machine-side child is an earlier node. -/
 theorem Kid.lt {A : WArena} (wf : BeamcProofs.SsaSym.W.Arena.WF A) {x c : Nat} (h : Kid A x c) :
@@ -114,7 +125,8 @@ theorem stateL_back {L : Nat → Prop} {a b : Arena × MState} (hs : Step a b)
 theorem goodL_mono (L : Nat → Prop) (ar : Arena) (st : MState) (ar' : Arena) (st' : MState)
     (x r : U32) (hs : Step (ar, st) (ar', st')) (hg : GoodL L ar st x r) : GoodL L ar' st' x r :=
   ⟨lt_of_lt_of_le hg.1 hs.1.1.length_le,
-    fun T st2 hs2 => hg.2 T st2 (step_trans _ _ _ hs hs2)⟩
+    fun T st2 hs2 no sm wf mt sl =>
+      hg.2 T st2 (step_trans _ _ _ hs hs2) no sm wf mt (stateL_sub (a := (ar, st)) (b := (ar', st')) hs sl)⟩
 
 /-- **A non-value node whose machine-side children reach only `L` value nodes does too.** -/
 theorem reachL_node {L : Nat → Prop} {A : WArena} {x : Nat} {w : WNode} (hw : A[x]? = some w)

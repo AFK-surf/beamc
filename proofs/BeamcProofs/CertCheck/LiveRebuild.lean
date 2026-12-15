@@ -84,7 +84,7 @@ theorem mem_children {n : BeamcCore.Opt.ssa_sym.sym.Node} {a : U32} {wd : U8}
 /-- **`mem_read` returns a write of the state or a new non-value node over the address.** -/
 theorem mem_read_reach {ar ar1 T : Arena} {st st2 : MState} {addr : U32} {wd : U8} {x1 : U32}
     (h : certcheck_mach.mem_read ar st addr wd = ok (x1, ar1)) (hs : Step (ar1, st) (T, st2))
-    (no : T.overflow = false) (sl : StateL L T st2) (ha : ReachL L (wArena T) addr.val)
+    (no : T.overflow = false) (sl : StateL L T st) (ha : ReachL L (wArena T) addr.val)
     (hne : x1 ≠ ssa_sym.sym.NONE) : ReachL L (wArena T) x1.val := by
   unfold certcheck_mach.mem_read at h
   obtain ⟨out, dn, hloop, h⟩ := bind2 h
@@ -93,10 +93,7 @@ theorem mem_read_reach {ar ar1 T : Arena} {st st2 : MState} {addr : U32} {wd : U
   · rename_i hdn
     okc h
     obtain ⟨k, hk, hv, -, -⟩ := post.1 (by simpa using hdn) hne
-    have hmem : st.mem.val[k] ∈ st2.mem.val := by
-      have sub : ∀ x ∈ st.mem.val, x ∈ st2.mem.val := by rw [hs.2.2.2.1]; exact fun x hx => hx
-      exact sub _ (List.getElem_mem hk)
-    have := (sl.2.2 _ hmem).2
+    have := (sl.2.2 _ (List.getElem_mem hk)).2
     rw [hv] at this
     exact this
   · obtain ⟨i1, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -150,7 +147,8 @@ theorem rebuild_goodL (R : Reads) : RebuildSound (GoodL L) Step := by
     rw [hm'] at hv
     have e := Result.ok_injective hv
     subst e
-    exact (hgood _ (memo_get_mem hm' hvne)).2 T st2 hsT no sm wf (hkmt _ hmem) sl
+    exact (hgood _ (memo_get_mem hm' hvne)).2 T st2 hsT no sm wf (hkmt _ hmem)
+      (stateL_sub (a := (ar, st)) (b := (ar', st')) hstep sl)
   cases o with
   | some l =>
     have hwl : (wArena ar)[top.val]? = some (BeamcProofs.CertCheck.LeafDecode.leafW l) := by
@@ -161,21 +159,15 @@ theorem rebuild_goodL (R : Reads) : RebuildSound (GoodL L) Step := by
     cases l with
     | Reg rg =>
       obtain ⟨-, hold⟩ := reg_get_holds h
-      exact sl.1 _ _ (hs2.2.1 _ _ hold)
+      exact sl.1 _ _ hold
     | Flags =>
       try dsimp only at h
       split at h
       · obtain ⟨⟨x1, ar1⟩, hf, h⟩ := (bind_eq_ok _ _ _).mp h
         okv h
-        have e := hs2.2.2.1 hrn
-        have := sl.2.1 (by rw [e]; exact hrn)
-        rw [e] at this
-        exact this
+        exact sl.2.1 hrn
       · okc h
-        have e := hs2.2.2.1 hrn
-        have := sl.2.1 (by rw [e]; exact hrn)
-        rw [e] at this
-        exact this
+        exact sl.2.1 hrn
     | Mem a wd =>
       try dsimp only at h
       obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
