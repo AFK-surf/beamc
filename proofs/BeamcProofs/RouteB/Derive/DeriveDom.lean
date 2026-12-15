@@ -68,7 +68,7 @@ theorem exact_gam {k : U64} {d : certcheck_derive.Dom} (h : certcheck_derive.exa
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · have := KB.exact k.bv
     simpa [absD] using this
-  all_goals simp only [absD, e, u64_val]; omega
+  all_goals simp only [absD, e, u64_val, U64.bv]; omega
 
 /-- `dom_of`'s loop: the domain it returns holds `ρ n` (the start one, or a recorded one). -/
 theorem dom_of_loop_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
@@ -219,6 +219,7 @@ theorem ne_of_excl_i {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U3
     (ρ n.val).toInt ≠ i.val := by
   intro e
   apply not_excluded hx h
+  show ρ n.val = UScalar.bv (IScalar.hcast .U64 i)
   rw [hcastU_bv]
   exact BitVec.eq_of_toInt_eq (by rw [e, i64_val])
 
@@ -382,7 +383,7 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
     · ok_inj hi6; subst hi6; exact s2
   obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i7, i8, i9, i10⟩ := q
-  dsimp only at h
+  try dsimp only at h
   have HB : Bnds x i7 i8 i9 i10 := by
     split at hq
     · rename_i hge
@@ -426,14 +427,14 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
       exact ⟨Hi4, Hi6, Hi, Hi2⟩
   obtain ⟨lr, hlr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st1, i11, i12, i13, i14⟩ := lr
-  dsimp only at h
+  try dsimp only at h
   obtain ⟨est, L1, L2, L3, L4⟩ := reduce_loop_ok hx (by rw [hX]; exact HB) hlr
   dsimp only at est L1 L2 L3 L4
   subst est
   rw [hX] at L1 L2 L3 L4
   obtain ⟨pp, hpp, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i15, i16⟩ := pp
-  dsimp only at h
+  try dsimp only at h
   have HP : i15.val ≤ x.toInt ∧ x.toInt ≤ i16.val := by
     split at hpp
     · rename_i heq
@@ -499,19 +500,20 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
         r.2.2.2.1 = st.vals ∧ r.2.2.2.2.1 = st.bottom ∧ r.2.2.2.2.2.1 = st.bad) ?_ ?_ _ _
     ⟨hd, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩ hr
   · obtain ⟨Lv, rfl, rfl, rfl, rfl, rfl⟩ := L
-    dsimp only at h
-    split at h
-    · ok_inj h; subst h; exact ⟨Lv, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
-    · obtain ⟨v4, hv4, h⟩ := (bind_eq_ok _ _ _).mp h
+    cases found
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨v4, hv4, h⟩ := (bind_eq_ok _ _ _).mp h
       ok_inj h; subst h
       refine ⟨?_, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
       intro p hp
       have e := BeamcProofs.Ssa.push_ok _ _ _ hv4
-      simp only at hp
+      try simp only at hp
       rw [e] at hp
       rcases List.mem_append.mp hp with hp | hp
       · exact Lv p hp
       · simp at hp; subst hp; exact hn
+    · simp only [↓reduceIte] at h
+      ok_inj h; subst h; exact ⟨Lv, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
   · rintro ⟨s, f, i⟩ s' ⟨Ld, ⟨e1, e2, e3, e4⟩, e5⟩ hb
     unfold certcheck_derive.set_dom_loop.body at hb
     dsimp only at hb ⊢
@@ -529,8 +531,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
         · rename_i he
           obtain ⟨pm, hpm, hq⟩ := (bind_eq_ok _ _ _).mp hq
           obtain ⟨⟨i4, dd⟩, back⟩ := pm
-          try dsimp only at hq
-          try ok_inj hq
+          ok_inj hq
           obtain ⟨rfl, -⟩ := hq
           obtain ⟨hlt, hp1, hset⟩ := vec_index_mut_ok' hpm
           obtain ⟨-, hpe⟩ := vec_index_ok' hp
