@@ -172,6 +172,7 @@ theorem failsOpX_unbox_small (names : List String) {n : Int} (hn : IsFixnum n) :
     unfold BeamcProofs.SsaSym.extEval
     rw [if_neg (by omega), if_neg (by omega)]
     unfold IsFixnum at hn
+    try (show BeamcProofs.SsaSym.ext18 _ _ = _; unfold BeamcProofs.SsaSym.ext18)
     simp only [hn, and_self, ite_true]
   rw [e]
 
