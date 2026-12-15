@@ -470,13 +470,13 @@ theorem small_of_scan (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows ar
   · have L := hln hX
     have hnT := word_node hn hg rfl
     have Lt : BeamcProofs.RouteB.Cut.Word.LiveSub E T t := BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := t) L hnT rfl
-      (by rcases hpq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [BeamcProofs.CertCheck.EvalStable.kidsW])
+      (by rcases hpq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (show _ ∈ [_, _]; simp))
     have Ltest : BeamcProofs.RouteB.Cut.Word.LiveSub E T tested := BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := tested) Lt (word_node ht hg rfl) rfl
-      (by rcases hrs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [BeamcProofs.CertCheck.EvalStable.kidsW])
+      (by rcases hrs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> (show _ ∈ [_, _]; simp))
     rcases hx with rfl | ⟨u, w, hu, huw⟩
     · exact Ltest
     · exact BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := x) Ltest (word_node hu hg rfl) rfl
-        (by rcases huw with rfl | rfl <;> simp [BeamcProofs.CertCheck.EvalStable.kidsW])
+        (by rcases huw with rfl | rfl <;> (show _ ∈ [_, _]; simp))
   have heq := eq_of_lit hp (word_node hn hg rfl) hl hc
   have hwt : ρ t.val = 15#64 := by
     rcases hpq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
