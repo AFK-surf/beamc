@@ -840,4 +840,175 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
     · exact or_hi_ne (k := 205#u16) (by decide) (UScalar.eq_of_val_eq e)
   | _ => simp at h
 
+/-! ## `W_TERM_ADD` -/
+
+theorem codes1 :
+    ((1#u16 = 6#u16) = False) ∧ ((1#u16 = 11#u16) = False) ∧ ((1#u16 = 18#u16) = False) ∧
+    ((1#u16 = 20#u16) = False) ∧ ((1#u16 = 23#u16) = False) ∧ ((1#u16 = 26#u16) = False) ∧
+    ((1#u16 = 27#u16) = False) ∧ ((1#u16 = 28#u16) = False) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> exact eq_false (by decide)
+
+theorem intFits_of_fixnum {n : Int} (h : IsFixnum n) : intFits n = true := by
+  rw [intFits_iff]
+  unfold IsFixnum fixMin fixMax at h
+  have h1 : n.natAbs < 2 ^ 64 := by omega
+  exact lt_of_lt_of_le h1 (Nat.pow_le_pow_right (by decide) (by unfold bigArityMax; omega))
+
+set_option maxHeartbeats 800000 in
+theorem failsOpX_term {names : List String} {o : Nat} {neg : Bool}
+    (ho : (o = 1 ∧ neg = false) ∨ (o = 2 ∧ neg = true)) {x y : Int} {r : Bool}
+    (h : BeamcProofs.SsaSym.failsOpX names o (.int x) (some (.int y)) = some r)
+    (hf : IsFixnum (if neg then x - y else x + y)) : r = false := by
+  rcases ho with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+  · rw [BeamcProofs.SsaSym.failsOpX_of_opRow (r := (_, [.int x, .int y])) rfl] at h
+    simp only [BeamcProofs.SsaSym.failsOp, BeamcProofs.SsaSym.opRow, BeamcProofs.SsaSym.pureEval,
+      BeamcProofs.SsaSym.pureArith, BeamcProofs.SsaSym.pureArithOutcome, mixedArithmetic] at h
+    simp only [Bool.false_eq_true, ite_false] at hf
+    rw [intFits_of_fixnum hf] at h
+    simp at h; first | exact h | exact h.symm
+  · rw [BeamcProofs.SsaSym.failsOpX_of_opRow (r := (_, [.int x, .int y])) rfl] at h
+    simp only [BeamcProofs.SsaSym.failsOp, BeamcProofs.SsaSym.opRow, BeamcProofs.SsaSym.pureEval,
+      BeamcProofs.SsaSym.pureArith, BeamcProofs.SsaSym.pureArithOutcome, mixedArithmetic] at h
+    simp only [ite_true] at hf
+    rw [intFits_of_fixnum hf] at h
+    simp at h; first | exact h | exact h.symm
+
+theorem c_addt_hi : (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16).val = 32769 := by
+  unfold ssa_sym.ssa.OP_ADD_TERM; rfl
+
+theorem c_subt_hi : (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16).val = 32770 := by
+  unfold ssa_sym.ssa.OP_SUB_TERM; rfl
+
+/-- What the `W_TERM_ADD` (`!holds`) body checked. -/
+theorem term_add_tail {op' : Std.U16} {ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {pre : certcheck_word.Lits} {wa wb : Std.U32} {work2 work' : Std.U64}
+    (h : (do
+      let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
+      let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+      if op' = i then
+        do
+          let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+          if b1 then
+            do
+              let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+              if b2 then
+                do
+                  let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                  let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                  let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                  ok (b3, ar7, work2)
+              else ok (false, ar4, work2)
+          else ok (false, ar3, work2)
+      else if op' = i1 then
+        do
+          let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+          if b1 then
+            do
+              let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+              if b2 then
+                do
+                  let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                  let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                  let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                  ok (b3, ar7, work2)
+              else ok (false, ar4, work2)
+          else ok (false, ar3, work2)
+      else ok (false, ar2, work2) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+      = ok (true, ar', work')) :
+    (op' = ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16 ∨ op' = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16) ∧
+      ∃ ar3 ar4 fif ar5 b15 ar6,
+        certcheck_word.is_small ar2 pre wa = ok (true, ar3) ∧
+        certcheck_word.is_small ar3 pre wb = ok (true, ar4) ∧
+        ssa_sym.sym.Arena.imm ar4 15#u64 = ok (fif, ar5) ∧
+        ssa_sym.sym.Arena.add ar5 wb fif true = ok (b15, ar6) ∧
+        certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16))
+          = ok (true, ar') := by
+  obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [lift] at hi; ok_inj hi; subst hi
+  obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+  simp only [lift] at hi1; ok_inj hi1; subst hi1
+  have body : (do
+          let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+          if b1 then
+            do
+              let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+              if b2 then
+                do
+                  let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                  let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                  let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15
+                    (decide (op' = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16))
+                  ok (b3, ar7, work2)
+              else ok (false, ar4, work2)
+          else ok (false, ar3, work2) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+        = ok (true, ar', work') →
+      ∃ ar3 ar4 fif ar5 b15 ar6,
+        certcheck_word.is_small ar2 pre wa = ok (true, ar3) ∧
+        certcheck_word.is_small ar3 pre wb = ok (true, ar4) ∧
+        ssa_sym.sym.Arena.imm ar4 15#u64 = ok (fif, ar5) ∧
+        ssa_sym.sym.Arena.add ar5 wb fif true = ok (b15, ar6) ∧
+        certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16))
+          = ok (true, ar') := by
+    intro h
+    obtain ⟨⟨b1, ar3⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if _ then _ else _) = _ at h
+    split at h
+    swap
+    · ok_inj h; exact h.1.elim
+    rename_i e1; subst e1
+    obtain ⟨⟨b2, ar4⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+    change (if _ then _ else _) = _ at h
+    split at h
+    swap
+    · ok_inj h; exact h.1.elim
+    rename_i e2; subst e2
+    obtain ⟨⟨fif, ar5⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨b15, ar6⟩, h4, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨b3, ar7⟩, h5, h⟩ := (bind_eq_ok _ _ _).mp h
+    change ok (b3, ar7, work2) = ok (true, ar', work') at h
+    ok_inj h
+    obtain ⟨rfl, rfl, -⟩ := h
+    exact ⟨ar3, ar4, fif, ar5, b15, ar6, h1, h2, h3, h4, h5⟩
+  split at h
+  · exact ⟨.inl ‹_›, body h⟩
+  split at h
+  · exact ⟨.inr ‹_›, body h⟩
+  · ok_inj h; exact h.1.elim
+
+set_option maxHeartbeats 3000000 in
+/-- **`W_TERM_ADD`** (`!holds` only): `Fails(ADD_TERM / SUB_TERM, a, b)` is false when both words
+are smalls and the flag literal says the word add / sub of `a` and `b - 15` does not overflow
+(`small_add_noOvf`): the sum is a fixnum, so it fits. -/
+theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
+    RuleSound certcheck_word.W_TERM_ADD := by
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
+  have hwx := Wexpand.wexpandSoundThm_of hprem
+  obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
+  obtain ⟨n6, n11, n18, n20, n23, n26, n27, n28⟩ := codes1
+  rw [c1] at h
+  unfold certcheck_mach.path_check.word_rule at h
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n6, n11, n18, n20, n23, n26, n27, n28,
+    if_false, ite_false, ↓reduceIte] at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases n with
+  | Op op a b =>
+    simp only at h
+    cases holds
+    · simp at h
+      trace_state
+      sorry
+    · try simp at h
+      trace_state
+      sorry
+  | Fails op a b =>
+    simp only at h
+    cases holds
+    · simp at h
+      trace_state
+      sorry
+    · try simp at h
+      trace_state
+      sorry
+  | _ => simp at h
+
 end BeamcProofs.RouteB.Cut.Word

@@ -228,9 +228,9 @@ theorem row_i64cmp (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
       · exact BeamcProofs.RouteB.Cut.Word.evalOp_eqI64 V.names va vb v he
       · exact BeamcProofs.RouteB.Cut.Word.evalOp_ltI64 V.names va vb v he
     obtain ⟨x, y, rfl, rfl, hs⟩ := hsem
-    have la := BeamcProofs.RouteB.Cut.Word.LiveSub.kid hl hrT rfl
+    have la := BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := a) hl hrT rfl
       (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
-    have lb := BeamcProofs.RouteB.Cut.Word.LiveSub.kid hl hrT rfl
+    have lb := BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := b) hl hrT rfl
       (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
     have ra := ga g0 la _ hva
     have rb := gb g0 lb _ hvb
@@ -469,13 +469,13 @@ theorem small_of_scan (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows ar
   swap
   · have L := hln hX
     have hnT := word_node hn hg rfl
-    have Lt : BeamcProofs.RouteB.Cut.Word.LiveSub E T t := BeamcProofs.RouteB.Cut.Word.LiveSub.kid L hnT rfl
+    have Lt : BeamcProofs.RouteB.Cut.Word.LiveSub E T t := BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := t) L hnT rfl
       (by rcases hpq with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [BeamcProofs.CertCheck.EvalStable.kidsW])
-    have Ltest : BeamcProofs.RouteB.Cut.Word.LiveSub E T tested := BeamcProofs.RouteB.Cut.Word.LiveSub.kid Lt (word_node ht hg rfl) rfl
+    have Ltest : BeamcProofs.RouteB.Cut.Word.LiveSub E T tested := BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := tested) Lt (word_node ht hg rfl) rfl
       (by rcases hrs with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [BeamcProofs.CertCheck.EvalStable.kidsW])
     rcases hx with rfl | ⟨u, w, hu, huw⟩
     · exact Ltest
-    · exact BeamcProofs.RouteB.Cut.Word.LiveSub.kid Ltest (word_node hu hg rfl) rfl
+    · exact BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := x) Ltest (word_node hu hg rfl) rfl
         (by rcases huw with rfl | rfl <;> simp [BeamcProofs.CertCheck.EvalStable.kidsW])
   have heq := eq_of_lit hp (word_node hn hg rfl) hl hc
   have hwt : ρ t.val = 15#64 := by
@@ -797,7 +797,7 @@ theorem shift_live (hovT : T.overflow = false)
       · rw [not_overflow_of_grows hg hovT] at g; cases g
       · exact g
     have hrT : (wArena T)[r.val]? = some (.Shift i1 a 4#u8) := by rw [wArena_get, node_in_T hr hg]; rfl
-    exact BeamcProofs.RouteB.Cut.Word.LiveSub.kid hl hrT rfl
+    exact BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := a) hl hrT rfl
       (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
   | some x =>
     dsimp only at h
@@ -827,14 +827,14 @@ theorem alu_or_live (hovT : T.overflow = false) {ar ar' : Arena} {a b r : U32}
       obtain ⟨rfl, rfl⟩ := h
       rcases hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
       · exact hl
-      · rw [exy]; exact hl
+      · rw [← exy]; exact hl
     · obtain ⟨-, gr, -⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok h
       have hr : ar'.nodes.val[r.val]? = some (.Or x y) := by
         rcases gr with g | g
         · rw [not_overflow_of_grows hg hovT] at g; cases g
         · exact g
       have hrT : (wArena T)[r.val]? = some (.Or x y) := by rw [wArena_get, node_in_T hr hg]; rfl
-      exact BeamcProofs.RouteB.Cut.Word.LiveSub.kid hl hrT rfl
+      exact BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := a) hl hrT rfl
         (by rcases hxy with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [BeamcProofs.CertCheck.EvalStable.kidsW])
   cases ca with
   | some c =>
