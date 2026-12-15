@@ -1816,15 +1816,79 @@ fn call_arity_ok(m: &BeamModule, ins: &crate::beam::BeamInstr) -> bool {
     }
 }
 
+/// Whether no native record declaration of `m` other than `r` has `r`'s name.
+fn record_name_unique(m: &BeamModule, r: usize) -> bool {
+    let mut ok = true;
+    let mut q = 0;
+    while ok && q < m.records.len() {
+        if q != r && m.records[q].name_atom == m.records[r].name_atom {
+            ok = false;
+        }
+        q += 1;
+    }
+    ok
+}
+
+/// Whether no field after position `k` repeats field `k`.
+fn field_unique(fields: &[u32], k: usize) -> bool {
+    let mut ok = true;
+    let mut l = k + 1;
+    while ok && l < fields.len() {
+        if fields[l] == fields[k] {
+            ok = false;
+        }
+        l += 1;
+    }
+    ok
+}
+
+/// A field default the narrow build accepts: absent, an integer, `[]` or an atom of the table
+/// (`atoms` entries); a literal is refused (the narrow build's literal table is empty).
+fn default_narrow(atoms: usize, d: &Option<BeamArg>) -> bool {
+    match d {
+        None => true,
+        Some(BeamArg::Atom(i)) => (*i as usize) < atoms,
+        Some(BeamArg::LiteralInt(_)) | Some(BeamArg::Nil) => true,
+        Some(_) => false,
+    }
+}
+
+/// Whether the fields of a declaration are distinct atoms of the table, each with an accepted
+/// default (`fields` and `defaults` of one length).
+fn record_fields_narrow(atoms: usize, fields: &[u32], defaults: &[Option<BeamArg>]) -> bool {
+    let mut ok = true;
+    let mut k = 0;
+    while ok && k < fields.len() {
+        if fields[k] as usize >= atoms || !field_unique(fields, k) || !default_narrow(atoms, &defaults[k]) {
+            ok = false;
+        }
+        k += 1;
+    }
+    ok
+}
+
+/// Whether the native record declaration `r` of `m` is one the reference front end resolves
+/// (`Frontend.tablesAccepted`): its name is an atom of the table that no other declaration of
+/// the module names, it has one default per field, its fields are distinct atoms of the table,
+/// and each default is absent, an integer, `[]` or an atom of the table (`default_narrow`).
+fn record_narrow(m: &BeamModule, r: usize) -> bool {
+    let n = m.atoms.len();
+    let rec = &m.records[r];
+    (rec.name_atom as usize) < n
+        && rec.field_atoms.len() == rec.field_defaults.len()
+        && record_name_unique(m, r)
+        && record_fields_narrow(n, &rec.field_atoms, &rec.field_defaults)
+}
+
 /// The tables of `m` that the reference front end resolves (`Frontend.tablesAccepted`) are
-/// trivially in bounds: no lambda (`FunT`) and no native record (`Recs`), the atom table starts
-/// with the module name, every import names atoms of the table, every `call_ext_only` has its
-/// import's arity, every export names an atom of the table and a label some `label` instruction
-/// defines, and no label is defined twice. Repeated atom text is refused separately
-/// (`first_repeated_atoms_module`, `U1`).
+/// trivially in bounds: no lambda (`FunT`), every native record declaration passes
+/// `record_narrow`, the atom table starts with the module name, every import names atoms of
+/// the table, every `call_ext_only` has its import's arity, every export names an atom of the
+/// table and a label some `label` instruction defines, and no label is defined twice. Repeated
+/// atom text is refused separately (`first_repeated_atoms_module`, `U1`).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
-    if m.funs.len() != 0 || m.records.len() != 0 || m.atoms.len() == 0 {
+    if m.funs.len() != 0 || m.atoms.len() == 0 {
         return false;
     }
     let named = m.atoms[0].as_str() == m.name.as_str();
@@ -1856,6 +1920,13 @@ pub(crate) fn tables_narrow(m: &BeamModule) -> bool {
             ok = false;
         }
         e += 1;
+    }
+    let mut r = 0;
+    while ok && r < m.records.len() {
+        if !record_narrow(m, r) {
+            ok = false;
+        }
+        r += 1;
     }
     ok && !repeated_label(&m.code)
 }
@@ -1906,8 +1977,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
 ///   module exports a closed-world override name;
 /// - no module's atom table names an atom twice (`U1`);
-/// - every module's tables pass `tables_narrow`: no lambda (`FunT`), no native record (`Recs`),
-///   and atoms, imports, exports and labels the reference front end resolves (`DECODE-PROJ`);
+/// - every module's tables pass `tables_narrow`: no lambda (`FunT`), native record declarations
+///   (`Recs`), atoms, imports, exports and labels the reference front end resolves (`DECODE-PROJ`);
 ///   no two modules have the same name.
 pub fn check_narrow(
     prog: &BeamProgram,
