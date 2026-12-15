@@ -23,6 +23,7 @@
      - No closures / `Fn` / `FnMut` callback parameters in public or core pass functions (use explicit enums/state structs).
      - No `f32`/`f64` arithmetic in `beamc-core` (represent IEEE-754 float constants strictly as `u64` bit patterns).
      - No `if c { false } else { !y }` negated-bool branch returns (use literal `true`/`false` to avoid Aeneas `Prop` extraction bugs).
+     - No `let x = if … { if … { true } else { f(…) } } else if … { g(…) } else { … };` (a `let` of an `if` / `else if` chain whose branches call functions): Aeneas's `simplify_let_branching` crashes on it. Put the rule in a helper that returns from each branch.
 4. **Oracle Zero-TCB Isolation**:
    - `beamc-oracle` may freely use `std`, `HashMap`, parallelism, heuristics, and OTP 29 `Type` chunk hints.
    - `beamc-core` MUST NEVER trust any oracle witness or `.beam` `Type` chunk without O(N) verification; invalid witnesses MUST cleanly fall back or return `CompileError`, never miscompile.
@@ -57,7 +58,9 @@ All tracks share:
 - Changing extracted `beamc-core` code: before a slice re-extraction (30+ minutes), run
   `python3 scripts/aeneas-probe.py` (needs `proofs/scripts/setup-aeneas.sh`). It runs Charon + Aeneas on only
   the functions changed since `origin/main`, every other function opaque, and reports translation errors
-  such as `Could not match the contexts` in seconds to minutes.
+  such as `Could not match the contexts` in seconds to minutes. It runs the full Lean translation, so
+  internal errors of Aeneas's pure micro-passes (e.g. `simplify_let_branching`) appear too;
+  `--borrow-check` is the faster check that misses those.
 - Before requesting Neon review:
   ```sh
   cargo check --workspace --all-targets
