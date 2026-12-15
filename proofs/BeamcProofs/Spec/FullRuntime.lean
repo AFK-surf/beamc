@@ -247,8 +247,8 @@ theorem Runtime.bifStep_trace_of_outcome (runtime : Runtime World) {w w' : World
       with ⟨o1, n1⟩
     rcases e2 : runtime.invokeBif w (BifRequest.at runtime.atoms callerMod modAtom funAtom args)
       with ⟨o2, n2⟩
-    simp only [e1, e2] at h ⊢
-    rw [h]
+    simp only [hp, e1, e2] at h ⊢
+    simp [h]
 
 /-- The message half of SIGNAL-FETCH-COMMUTE for the admitted requests `admitted`: no exit signal
 arrives (`NO-EXIT-SIGNAL`, until the exit half), and the admitted BIFs commute with early fetches
