@@ -134,4 +134,53 @@ theorem ssub_const {x k : BitVec 64} {lo hi : Int} (hx : lo ≤ x.toInt ∧ x.to
     rw [Int.bmod_eq_of_le_mul_two (by simp; omega) (by simp; omega)]
   rw [e]; omega
 
+/-- `Sub` forward, signed: `[alo - bhi, ahi - blo]` when neither end wraps. -/
+theorem ssub_sound {x y : BitVec 64} {alo ahi blo bhi : Int}
+    (hx : alo ≤ x.toInt ∧ x.toInt ≤ ahi) (hy : blo ≤ y.toInt ∧ y.toInt ≤ bhi)
+    (hlo : -2 ^ 63 ≤ alo - bhi) (hhi : ahi - blo < 2 ^ 63) :
+    alo - bhi ≤ (x - y).toInt ∧ (x - y).toInt ≤ ahi - blo := by
+  have e : (x - y).toInt = x.toInt - y.toInt := by
+    rw [BitVec.toInt_sub]
+    have := toInt_range x
+    have := toInt_range y
+    rw [Int.bmod_eq_of_le_mul_two (by simp; omega) (by simp; omega)]
+  rw [e]; omega
+
+/-- `Sub` forward, unsigned: `[alo - bhi, ahi - blo]` when `alo ≥ bhi` (no borrow). -/
+theorem usub_sound {x y : BitVec 64} {alo ahi blo bhi : Nat}
+    (hx : alo ≤ x.toNat ∧ x.toNat ≤ ahi) (hy : blo ≤ y.toNat ∧ y.toNat ≤ bhi) (hb : bhi ≤ alo) :
+    alo - bhi ≤ (x - y).toNat ∧ (x - y).toNat ≤ ahi - blo := by
+  rw [BitVec.toNat_sub_of_le (BitVec.le_def.mpr (by omega))]; omega
+
+/-- `Shr` forward: the unsigned interval shifts. -/
+theorem shr_interval {x : BitVec 64} {lo hi k : Nat} (hx : lo ≤ x.toNat ∧ x.toNat ≤ hi) :
+    lo >>> k ≤ (x >>> k).toNat ∧ (x >>> k).toNat ≤ hi >>> k := by
+  rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow,
+    Nat.shiftRight_eq_div_pow]
+  exact ⟨Nat.div_le_div_right hx.1, Nat.div_le_div_right hx.2⟩
+
+/-- `Sar` forward: the signed interval shifts (floor). -/
+theorem sar_interval {x : BitVec 64} {lo hi : Int} {k : Nat} (hx : lo ≤ x.toInt ∧ x.toInt ≤ hi) :
+    lo >>> k ≤ (x.sshiftRight k).toInt ∧ (x.sshiftRight k).toInt ≤ hi >>> k := by
+  rw [BitVec.toInt_sshiftRight, Int.shiftRight_eq_div_pow, Int.shiftRight_eq_div_pow,
+    Int.shiftRight_eq_div_pow]
+  have : (0 : Int) < 2 ^ k := Int.pow_pos (by decide)
+  exact ⟨Int.ediv_le_ediv this hx.1, Int.ediv_le_ediv this hx.2⟩
+
+/-- `Add` backward with a constant `k` (`r = a + k`): `a ∈ [lo - k, hi - k]` when it does not wrap. -/
+theorem add_bwd_const {a k : BitVec 64} {lo hi : Int} (hr : lo ≤ (a + k).toInt ∧ (a + k).toInt ≤ hi)
+    (hlo : -2 ^ 63 ≤ lo - k.toInt) (hhi : hi - k.toInt < 2 ^ 63) :
+    lo - k.toInt ≤ a.toInt ∧ a.toInt ≤ hi - k.toInt := by
+  have := ssub_const hr hlo hhi
+  have e : a + k - k = a := by bv_decide
+  rwa [e] at this
+
+/-- `Sub` backward with a constant `k` (`r = a - k`): `a ∈ [lo + k, hi + k]` when it does not wrap. -/
+theorem sub_bwd_const {a k : BitVec 64} {lo hi : Int} (hr : lo ≤ (a - k).toInt ∧ (a - k).toInt ≤ hi)
+    (hlo : -2 ^ 63 ≤ lo + k.toInt) (hhi : hi + k.toInt < 2 ^ 63) :
+    lo + k.toInt ≤ a.toInt ∧ a.toInt ≤ hi + k.toInt := by
+  have := sadd_sound hr (⟨Int.le_refl _, Int.le_refl _⟩ : k.toInt ≤ k.toInt ∧ k.toInt ≤ k.toInt) hlo hhi
+  have e : a - k + k = a := by bv_decide
+  rwa [e] at this
+
 end BeamcProofs.RouteB.Derive
