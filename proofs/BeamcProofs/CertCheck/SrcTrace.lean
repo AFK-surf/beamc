@@ -69,4 +69,84 @@ theorem blk_cont {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b :
   · rw [if_neg hk] at h
     simp at h
 
+/-- `row_left` is `none` only on `Next`. -/
+theorem row_left_none {r : certcheck_mach.path_check.RowOut}
+    (h : certcheck_mach.path_check.row_left r = ok none) : r = .Next := by
+  cases r <;> simp [certcheck_mach.path_check.row_left] at h ⊢
+
+/-- The row-loop state of a src block. -/
+abbrev BState := BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
+  Std.Usize × Option certcheck_mach.path_check.SrcOut
+
+/-- The row index only grows along the row loop. -/
+theorem chain_k_le {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+    {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {s s' : BState}
+    (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s s') :
+    s.2.2.2.1.val ≤ s'.2.2.2.1.val := by
+  induction ch with
+  | refl => exact le_rfl
+  | @tail x y _ hstep ih =>
+    obtain ⟨ar, ps, w, k, left⟩ := x
+    obtain ⟨-, -, _, _, _, _, _, _, _, k1, -, -, -, -, hk1, rfl⟩ := blk_cont hstep
+    have := UScalar.add_equiv k 1#usize
+    rw [hk1] at this; simp at this
+    simp only at ih ⊢
+    have := this.2.1
+    omega
+
+/-- **Rows without a barrier pair are P2's `RowsNext`**: a run of the row loop that ends with no
+row left over (`left = none`), consumes no barrier pair and never takes the failure row is a
+`RowsNext` run (rule 8's `src_rows_sound` input). -/
+theorem rowsNext_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+    {b : Std.Usize} {fr : Std.U32} {n : Std.Usize} {s s' : BState}
+    (ch : Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s s')
+    (hl : s'.2.2.2.2 = none)
+    (hnp : ∀ x y, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s x →
+      ContStep (blkBody f px b fr n) x y → Relation.ReflTransGen (ContStep (blkBody f px b fr n)) y s' →
+      ∀ r ar1 ps1 w1, certcheck_mach.path_check.src_row x.1 f px x.2.1 b x.2.2.2.1 false x.2.2.1 =
+        ok (r, ar1, ps1, w1) → ps1.next_pair = x.2.1.next_pair)
+    (hnt : ∀ x, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) s x →
+      x.2.2.2.1.val < s'.2.2.2.1.val → ¬ (fr ≠ ssa_sym.sym.NONE ∧ fr.val = x.2.2.2.1.val)) :
+    BeamcProofs.SsaSym.Ext.RowsNext f px b s.2.2.2.1.val (s.1, s.2.1, s.2.2.1) s'.2.2.2.1.val
+      (s'.1, s'.2.1, s'.2.2.1) := by
+  revert hnp hnt
+  refine Relation.ReflTransGen.head_induction_on (motive := fun a _ =>
+    (∀ x y, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) a x →
+      ContStep (blkBody f px b fr n) x y → Relation.ReflTransGen (ContStep (blkBody f px b fr n)) y s' →
+      ∀ r ar1 ps1 w1, certcheck_mach.path_check.src_row x.1 f px x.2.1 b x.2.2.2.1 false x.2.2.1 =
+        ok (r, ar1, ps1, w1) → ps1.next_pair = x.2.1.next_pair) →
+    (∀ x, Relation.ReflTransGen (ContStep (blkBody f px b fr n)) a x →
+      x.2.2.2.1.val < s'.2.2.2.1.val → ¬ (fr ≠ ssa_sym.sym.NONE ∧ fr.val = x.2.2.2.1.val)) →
+    BeamcProofs.SsaSym.Ext.RowsNext f px b a.2.2.2.1.val (a.1, a.2.1, a.2.2.1) s'.2.2.2.1.val
+      (s'.1, s'.2.1, s'.2.2.1)) ch ?_ ?_
+  · intro _ _; exact .refl _ _
+  · intro a c hstep rest ih hnp hnt
+    obtain ⟨ar, ps, w, k, left⟩ := a
+    obtain ⟨-, hleft0, takes, r, ar1, ps1, w1, left1, st1, k1, htk, hrow, hleft, hst, hk1, rfl⟩ :=
+      blk_cont hstep
+    subst hleft0
+    have hk1v : k1.val = k.val + 1 := by
+      have := UScalar.add_equiv k 1#usize
+      rw [hk1] at this; simp at this; simpa using this.2.1
+    have hl1 : left1 = none := by
+      rcases Relation.ReflTransGen.cases_head rest with e | ⟨d, h2, -⟩
+      · subst e; exact hl
+      · exact (blk_cont h2).2.1
+    subst hl1
+    have hr := row_left_none hleft
+    subst hr
+    have kle := chain_k_le rest
+    have htf : takes = false := by
+      cases takes
+      · rfl
+      · exfalso
+        exact hnt (ar, ps, w, k, none) .refl (by simp only at kle ⊢; omega) (htk.mp rfl)
+    subst htf
+    have np := hnp (ar, ps, w, k, none) _ .refl hstep rest _ _ _ _ hrow
+    have ih' := ih (fun x y hx => hnp x y (.head hstep hx))
+      (fun x hx => hnt x (.head hstep hx))
+    simp only at ih'
+    rw [hk1v] at ih'
+    exact .step (ps'' := { ps1 with step := st1 }) k rfl hrow ⟨rfl, rfl, rfl, rfl⟩ np ih'
+
 end BeamcProofs.CertCheck.CutWalk
