@@ -3896,6 +3896,11 @@ mod path_check {
         if ar.overflow {
             return SrcOut::Bad(REJECT_SIZE);
         }
+        // The edge's arguments are re-resolved here: none may be unlisted (`bind_params` writes
+        // them into the target's parameters, `envDenote_edge` needs each one bound).
+        if has_none(&edge_args) {
+            return SrcOut::Bad(CC_UNLISTED);
+        }
         SrcOut::Edge(tb.0, edge_args)
     }
 
