@@ -3462,6 +3462,74 @@ theorem eval_typeTestTree {ar : Arena} (E : Env) (t : ssa.TypeTest) (bx : Bool) 
       · simp [boxT, STree.eval, STree.isAbsent, hd, evalOpX_test, hv]
       · simp [boxT, STree.eval, STree.isAbsent, hd, evalOpX_test, hv, evalOpX_30, ext30]
 
+/-- `test_arity k` on one value (`ExtPrim.tupleArity`, `OP_TEST_ARITY`): defined on tuples. -/
+def arityTest (k : Nat) : FullVal → Option Bool
+  | .tuple fs => some (fs.length == k)
+  | _ => none
+
+theorem tupleArity_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (bx : Bool) (k : Nat) (va : FullVal) :
+    (if bx then ExtPrim.boxBool (.tupleArity k) else ExtPrim.tupleArity k).eval runtime caller
+        process [va] =
+      match (arityTest k va).map (FullVal.ofBool bx) with
+      | some w => .values [w] process []
+      | none => .malformed := by
+  cases bx <;> cases va <;> rfl
+
+theorem denote_leaf_int (E : Env) (n : Int) : denote [.int n] E 0 = some (.int n) := by
+  rw [denote]; rfl
+
+theorem eval_arityTree {ar : Arena} (E : Env) (k : U32) (bx : Bool) (sa : Nat) :
+    (boxT bx (.op 10 (.sym sa) (.leaf (.int (UScalar.hcast .I64 k).val)))).eval ar E =
+      match denote ar E sa with
+      | some va => (arityTest k.val va).map (FullVal.ofBool bx)
+      | none => none := by
+  rw [hcast_u32]
+  cases hd : denote ar E sa with
+  | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd]
+  | some va =>
+    have h10 : evalOpX E.names 10 va (some (.int (k.val : Int))) = (arityTest k.val va).map .bool := by
+      cases va <;> simp [evalOpX, opRow, extEval, ext10, arityTest]
+    cases hv : arityTest k.val va with
+    | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, denote_leaf_int, h10, hv]
+    | some b =>
+      cases bx <;>
+        simp [boxT, STree.eval, STree.isAbsent, hd, denote_leaf_int, h10, hv, evalOpX_30, ext30]
+
+theorem hasType_term_eq {f : ssa.SsaFunction} {dst : ssa.ValId} (b : Bool)
+    (hb : f.val_types.val[dst.val]? = some .Term ↔ b = true) : hasType f dst .Term = b := by
+  cases b
+  · cases h : hasType f dst .Term
+    · rfl
+    · exact absurd (hb.mp ((hasType_iff f dst .Term).mp h)) (by simp)
+  · exact (hasType_iff f dst .Term).mpr (hb.mpr rfl)
+
+/-- **`Prim TestArity k`** (one destination, `Bool` or `Term`). -/
+theorem testArity_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {dsts pargs : alloc.vec.Vec ssa.ValId} {dst q : ssa.ValId}
+    {k : U32} {row : Block} {ar' : Arena} {E : Env} {syms : List Nat} {i : Nat}
+    (hd : dsts.val = [dst]) (hq : pargs.val = [q])
+    (lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term)
+    (lowered : instrExt names f base entry (.Prim dsts (.TestArity k) pargs none) link resume = some row)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry q) with
+      | some va => (arityTest k.val va).map (FullVal.ofBool (hasType f dst .Term))
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩ row := by
+  obtain ⟨b, hb⟩ : ∃ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) :=
+    ⟨hasType f dst .Term, (hasType_iff f dst .Term).symm⟩
+  rw [hasType_term_eq b hb] at dsym
+  rcases lane with hl | hl <;> cases b <;> simp [hl] at hb
+  all_goals
+    simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+      Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor, hd, hq,
+      hl, rawFailure] at lowered
+    subst lowered
+  · refine sound_ext1 runtime p s ?_ dsym
+    intro va; exact tupleArity_eval runtime _ _ false _ va
+  · refine sound_ext1 runtime p s ?_ dsym
+    intro va; exact tupleArity_eval runtime _ _ true _ va
+
 /-- The rows `instrSym` (the mirror) leaves unsupported, against `instrExt`. -/
 theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
@@ -3637,6 +3705,27 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
         · exact Or.inl ((hasType_iff _ _ _).mp h)
         · exact Or.inr ((hasType_iff _ _ _).mp h)
       exact typeTest_sound runtime p s hdl hpl lane lowered dsym
+    case TestArity k =>
+      simp only [recipe, extRecipe, baseRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      all_goals (split at rr <;> (try simp only at rr) <;>
+        (try exact sound_unsupported runtime p s rr.2))
+      rename_i hc
+      obtain ⟨sa, rfl, da⟩ := one_sym ops
+      have ha := inArena sa (by simp)
+      have ok : RecipeOk ar.length (.pure dst (boxT (hasType f dst .Term)
+          (.op 10 (.sym sa) (.leaf (.int (UScalar.hcast .I64 k).val))))) := by
+        cases hasType f dst .Term <;> simp [RecipeOk, boxT, STree.Ok, STree.isAbsent, ha, IsLeafNode]
+      obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E (by simpa [arg] using rr) wf ok bound
+      rw [eval_arityTree, da] at dsym
+      have lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term := by
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+        rcases hc.1 with h | h
+        · exact Or.inl ((hasType_iff _ _ _).mp h)
+        · exact Or.inr ((hasType_iff _ _ _).mp h)
+      exact testArity_sound runtime p s hdl hpl lane lowered dsym
     case FloatUnbox =>
       simp only [recipe, extRecipe, hdl, hpl] at rr
       cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
