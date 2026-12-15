@@ -2917,13 +2917,8 @@ mod path_check {
         st.stack_lo = abi.stack_lo;
         st.heap_reg = abi.heap_reg;
         st.stack_hi = abi.stack_hi;
-        let mut u = 0;
-        while u < f.val_types.len() {
-            if f.val_types[u] == crate::ssa::ValType::Term {
-                st.terms.push(ar.val(u as u32));
-            }
-            u += 1;
-        }
+        // `st.terms` starts with the term values `start_loc` binds (LV): a term value no
+        // location carries has no word here, so no fact about one is made up.
         let mut code = VALID;
         let mut i = 0;
         while i < k.mach_locs.len() && code == VALID {
@@ -3081,6 +3076,7 @@ mod path_check {
         if w == NONE {
             return CC_UNDEF;
         }
+        start_term(ar, f, mng, st);
         match l {
             MachLoc::Reg(r) => {
                 reg_set(st, *r, w);
@@ -3093,6 +3089,19 @@ mod path_check {
                 }
                 None => CC_FORMAT,
             },
+        }
+    }
+
+    /// A location bound to a term value `Val(u)` makes `Val(u)` a term of the start state (once).
+    fn start_term(ar: &mut Arena, f: &SsaFunction, mng: &LocMeaning, st: &mut MState) {
+        if let LocMeaning::Val { e: ValExpr::Val(u), .. } = mng {
+            let ui = *u as usize;
+            if ui < f.val_types.len() && f.val_types[ui] == crate::ssa::ValType::Term {
+                let x = ar.val(*u);
+                if !contains(&st.terms, x) {
+                    st.terms.push(x);
+                }
+            }
         }
     }
 
@@ -5013,6 +5022,24 @@ mod path_check {
 
         fn val(u: u32) -> LocMeaning {
             LocMeaning::Val { lane: crate::certfmt::LANE_I64, e: ValExpr::Val(u) }
+        }
+
+        /// `start_term` (LV): only a term value a start location binds is a start term (once);
+        /// an unbound term value, a non-term value and an entry word are not.
+        #[test]
+        fn start_terms_are_the_bound_term_values() {
+            let blk = SsaBlock { id: BlockId(0), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
+            let f = func(alloc::vec![blk], alloc::vec![ValType::Term, ValType::Term, ValType::I64]);
+            let mut ar = Arena::new();
+            let mut st = MState::new();
+            start_term(&mut ar, &f, &val(1), &mut st);
+            start_term(&mut ar, &f, &val(1), &mut st);
+            start_term(&mut ar, &f, &val(2), &mut st);
+            start_term(&mut ar, &f, &val(9), &mut st);
+            start_term(&mut ar, &f, &LocMeaning::EntryWord { reg: 3 }, &mut st);
+            let v1 = ar.val(1);
+            assert_eq!(st.terms, alloc::vec![v1]);
+            assert!(!contains(&st.terms, ar.val(0)));
         }
 
         /// `handler_at` is Lean `handlerAt`: a landing row (after runtime checks) or an empty
