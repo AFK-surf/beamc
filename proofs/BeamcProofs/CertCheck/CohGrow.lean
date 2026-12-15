@@ -1,0 +1,59 @@
+import BeamcProofs.CertCheck.Walk
+
+/-!
+# Arena growth keeps coherence
+
+`cohAt_sstep`: a move with fresh bookkeeping keeps `CohAt`. `cohAt_grow`: arena growth with the
+state fixed keeps `CohAt` (`paired_results` and the like). `cohGrow_env`: the same with the
+environment named, an extension that keeps the old value nodes and CSR words (`Extend.Ex`).
+-/
+
+namespace BeamcProofs.CertCheck.CohGrow
+
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.SsaSym.W
+open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.SubstState
+open BeamcProofs.CertCheck.Walk
+
+variable {lits : certcheck_word.Lits}
+
+/-- **A move with fresh bookkeeping keeps `CohAt`.** -/
+theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
+    (ss : SStep (ar, st) (ar', st')) (c : CohAt R lits (ar, st)) (fa : Facts ar') :
+    CohAt R lits (ar', st') := by
+  obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll⟩ := c
+  obtain ⟨wf, fu, no, sm⟩ := fa
+  obtain ⟨ba', -⟩ := ss.2 ba no
+  obtain ⟨E', ρ', φ', hc', opq', -, ρold, hl⟩ := cohMove R hc ba bm rb ss wf fu opq no sm
+  have cv' := BeamcProofs.CertCheck.LiveWalk.cov_sstep (fun _ => ba) ss cv
+  exact ⟨ba', belowM_mono ss.1 bm, regionBelow_mono ss.1 rb,
+    fun p hp => lt_of_lt_of_le (lb p hp) ss.1.1.1.length_le, E', ρ', φ', hc', opq', cv'.monoL hl,
+    lt.extend lb ρold, fun p hp => ((ll p hp).mono ss.1.1).monoL hl⟩
+
+/-- **Arena growth with the state fixed keeps `CohAt`** (`paired_results` and the like). -/
+theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt R lits (ar, st))
+    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') : CohAt R lits (ar', st) :=
+  cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa
+
+/-- **The same with the environment named**: an extension of `E` that keeps the value nodes and
+the CSR words `E` has on the old nodes (`Extend.Ex`). -/
+theorem cohGrow_env (R : Reads) {ar ar' : Arena} {st : MState} {E : WEnv}
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    (opq : BeamcProofs.CertCheck.Extend.OpqFree E) (ia : InArena (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar') :
+    ∃ E' ρ' φ', Coh R ar' st E' ρ' φ' ∧ BeamcProofs.CertCheck.Extend.OpqFree E' ∧
+      E'.memAt = E.memAt ∧
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧
+      (∀ i, i < ar.nodes.val.length → E'.valNode i = E.valNode i) ∧
+      (∀ k v, E.csr k = some v → E'.csr k = some v) := by
+  obtain ⟨wf, fu, no, sm⟩ := fa
+  have ss : SStep (ar, st) (ar', st) :=
+    sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows (st := st) g) rfl
+  obtain ⟨h1, h2, h3, h4, h5⟩ := cohMove_ex R hc ia.1 ia.2.1 ia.2.2 ss wf fu opq no sm
+  refine ⟨_, _, _, h1, h2, h3, h4, h5, fun i hi => ?_, fun k v hk => ?_⟩
+  · simp [BeamcProofs.CertCheck.Extend.Ex, hi]
+  · simp [BeamcProofs.CertCheck.Extend.Ex, hk]
+
+
+end BeamcProofs.CertCheck.CohGrow

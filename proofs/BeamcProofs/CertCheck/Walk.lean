@@ -39,16 +39,30 @@ noncomputable def moveFlags (R : Reads) (st st1 : MState) (x : Nat) : FlagState 
   if st1.flags ≠ st.flags ∧ x = st1.flags.val then R.flagState else (none, none)
 
 set_option maxHeartbeats 3000000 in
-/-- **A substituting move keeps a coherent valuation** (same reads). -/
-theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
+/-- **A substituting move keeps a coherent valuation** (same reads), with the extension `Ex`
+as the new environment. -/
+theorem cohMove_ex (R : Reads) {ar ar' : Arena} {st st1 : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
     (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
     (s01 : SStep (ar, st) (ar', st1))
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
-    ∃ E' ρ' φ', Coh R ar' st1 E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
-      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) := by
+    Coh R ar' st1
+        (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1))
+        (ρx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1))
+        (φx (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)) ∧
+      OpqFree (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)) ∧
+      (Ex (wArena ar') ar.nodes.val.length E ρ φ (moveWord R ar.nodes.val.length st1)
+          (moveFlags R st st1)).memAt = E.memAt ∧
+      (∀ x, x < ar.nodes.val.length → ρx (wArena ar') ar.nodes.val.length E ρ φ
+          (moveWord R ar.nodes.val.length st1) (moveFlags R st st1) x = ρ x) ∧
+      (∀ i, E.live i → (Ex (wArena ar') ar.nodes.val.length E ρ φ
+          (moveWord R ar.nodes.val.length st1) (moveFlags R st st1)).live i) := by
   have af : AddsFresh (ar, st) (ar', st1) := (s01.2 ba noOvf).2
   have pre : ar.nodes.val <+: ar'.nodes.val := s01.1.1.1
   have preW : wArena ar <+: wArena ar' := wArena_prefix pre
@@ -79,7 +93,7 @@ theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
   have stmem : st1.mem = st.mem := s01.1.2.2.2.1
   have step_ : st1.epoch = st.epoch := s01.1.2.2.2.2.1
   have reg1 := hc.region.extend (E' := E') (ρ' := ρ') rfl rfl rb ρold s01.1.2.2.2.2.2
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_, reg1⟩,
+  refine ⟨⟨pv', fv', ⟨fun r x hx => ?_, fun hne => ?_, ?_⟩, noOvf, small, ?_, reg1⟩,
     fun k a b hk => opq k a b hk, rfl, ρold, fun i h => Or.inl h⟩
   · rcases af.1 r x hx with h0 | nf
     · rw [ρold x (ba.2.1 r x h0)]; exact hc.hm.regs r x h0
@@ -109,6 +123,18 @@ theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
     refine ⟨M, by rw [step_]; exact hM, ?_⟩
     rw [hmem, stmem, memOld]
   · rw [stmem]; exact hc.mem8
+
+/-- **A substituting move keeps a coherent valuation** (same reads). -/
+theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (hc : Coh R ar st E ρ φ) (ba : Below (ar, st)) (bm : BelowM (ar, st))
+    (rb : BeamcProofs.CertCheck.Region.RegionBelow st ar.nodes.val.length)
+    (s01 : SStep (ar, st) (ar', st1))
+    (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
+    ∃ E' ρ' φ', Coh R ar' st1 E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) :=
+  ⟨_, _, _, cohMove_ex R hc ba bm rb s01 wf fu opq noOvf small⟩
 
 /-- **`subst` keeps a coherent valuation**, and the substituted node's `Good` holds against it. -/
 theorem cohSubst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
