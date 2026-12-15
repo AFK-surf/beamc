@@ -60,12 +60,12 @@ theorem emitted_call (f : CallFixture) (plan : LiftPlan) (mc : ssa.program.ModCt
       (afterInfo f plan mc, 1#usize) :=
     .emit .refl ⟨1#u32, rfl, by with_unfolding_all decide⟩ first rfl
   let linked : LiftMixed.LinkedLift (f.core plan.ctx.atoms.names) f.fn :=
-    ⟨l, analyzed f plan mc, emitted f plan mc, member, ⟨echoInfo, analysis f plan mc⟩,
+    ⟨l, analyzed f plan mc, emitted f plan mc, member, ⟨echoInfo, analysis f plan mc, fun _ h => nomatch h⟩,
       fullEmission f plan mc, compact f, scheduled f plan mc, rfl, 2#usize,
       .emit schedule ⟨2#u32, rfl, by with_unfolding_all decide⟩ last rfl, echoScheduledRowsNamed,
       slotsDistinct _ rfl twoRowsDistinct, rfl,
       by dsimp only [LiftMixed.NumbersFit, scheduled, echoScheduled]; with_unfolding_all decide,
-      emitted_types f plan mc, (fun _ h => nomatch h), emitted_fits f plan mc,
+      emitted_types f plan mc, emitted_fits f plan mc,
       emitted_rows f plan mc,
       by first | rfl | with_unfolding_all decide,
       by exact ⟨rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩,

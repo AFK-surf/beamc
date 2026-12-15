@@ -60,6 +60,13 @@ pub(crate) fn max_heap_reached(process: &mut Process, limit: usize, words: usize
     );
 }
 
+/// A spawn refused at the process limit: OTP's `erl_create_process` logs
+/// `erts_send_error_to_logger_str(group_leader, "Too many processes\n")`, the text as the format
+/// and no arguments.
+pub(crate) fn too_many_processes(process: &mut Process) {
+    report_error(process, "Too many processes\n", |_| Eterm::NIL);
+}
+
 fn report_error(
     process: &mut Process,
     message: &str,

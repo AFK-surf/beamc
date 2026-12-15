@@ -1207,18 +1207,15 @@ fn arity_below(a: &BeamArg) -> bool {
     }
 }
 
-/// Index of the first module with a literal table or an instruction outside the narrow fragment
-/// (`len` if none).
+/// Index of the first module with an instruction outside the narrow fragment (`len` if none). A
+/// literal table is accepted: no narrow instruction reads a literal (`narrow_arg` has no
+/// `LiteralRef`), and every literal of it converts (`DECODE-LIT-TOTAL`: the lifter resolves its
+/// atoms, `module_literals_keys_narrow` its shapes).
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn first_wide_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
     let mut i = 0;
     while i < prog.modules.len() {
-        // No literal table: an F0 `move` reads no literal, and an empty table makes every
-        // literal of the module convert (`DECODE-LIT-TOTAL` on the narrow scope).
-        if prog.modules[i].literals.len() != 0 {
-            bad = i;
-        }
         // A label table entry stores a block index as `u32` (`ENTRY-LIFT-F0` width): at most
         // `u32::MAX` instructions, so at most that many blocks.
         if prog.modules[i].code.len() > u32::MAX as usize {
@@ -1588,6 +1585,27 @@ fn record_free(t: &EtfTerm) -> bool {
     ok
 }
 
+/// Every node of the decoded term converts in the reference front end
+/// (`Frontend.etfValue`, `DECODE-LIT-TOTAL`) once its atoms resolve: a map has as many values as
+/// keys, a bitstring's size fits its bytes (`BitSlice.extract`), and an export's module and
+/// function atoms sit before it (the decoder's post-order, as for the arena children). The decoder
+/// builds all three so;
+/// the narrow build restates them, fail-closed, so the totality proof reads them off one check.
+fn literal_shapes(t: &EtfTerm) -> bool {
+    let mut ok = true;
+    let mut i = 0;
+    while i < t.nodes.len() {
+        ok &= match &t.nodes[i] {
+            EtfNode::Map { keys, values } => keys.len() == values.len(),
+            EtfNode::Binary { bytes, bit_size } => *bit_size <= (bytes.len() as u64) * 8,
+            EtfNode::Export { module, function, .. } => ((*module as usize) < i) & ((*function as usize) < i),
+            _ => true,
+        };
+        i += 1;
+    }
+    ok
+}
+
 /// Every literal of `m` that decodes has no native record node, every select key of `m` has
 /// `switch_key_shape`, and every `is_tagged_tuple` arity of `m` fits `u32`.
 fn module_literals_keys_narrow(m: &BeamModule) -> bool {
@@ -1595,7 +1613,7 @@ fn module_literals_keys_narrow(m: &BeamModule) -> bool {
     let mut l = 0;
     while l < m.literals.len() {
         ok &= match decode_etf(&m.literals[l]) {
-            Ok(t) => record_free(&t),
+            Ok(t) => record_free(&t) && literal_shapes(&t),
             Err(_) => true,
         };
         l += 1;
@@ -1905,8 +1923,7 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 
 /// The narrow certified build's fail-closed checks (`compile_program_with` calls it after
 /// lifting; it checks only when `certified`):
-/// - every module has an empty literal table, and every instruction of it is in the narrow
-///   fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register); a
+/// - every instruction of every module is in the narrow fragment (`CERTIFIED_OPCODES`, a `move` from a narrow source into an x register); a
 ///   fallthrough into a label is allowed (the lift hop covers it, `FALLTHROUGH-SITE-F0`);
 /// - the lifted program has no fallback `apply` (`CallApply` / `TailCallApply`) and no direct
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
@@ -1979,8 +1996,8 @@ pub struct NarrowReport {
     pub lifted: Vec<bool>,
 }
 
-/// A literal table, or more than `u32::MAX` instructions.
-pub const NARROW_MOD_LITERALS: u8 = 1;
+/// More than `u32::MAX` instructions.
+pub const NARROW_MOD_CODE_LEN: u8 = 1;
 /// An instruction outside every function range outside the narrow fragment, or falling
 /// through into a label there.
 pub const NARROW_MOD_CODE: u8 = 2;
@@ -2008,8 +2025,8 @@ pub const NARROW_FN_REGS: u8 = 8;
 fn narrow_module(prog: &BeamProgram, i: usize) -> (u8, Vec<(usize, u8)>) {
     let m = &prog.modules[i];
     let mut bits: u8 = 0;
-    if m.literals.len() != 0 || m.code.len() > u32::MAX as usize {
-        bits |= NARROW_MOD_LITERALS;
+    if m.code.len() > u32::MAX as usize {
+        bits |= NARROW_MOD_CODE_LEN;
     }
     if erlang_module(m) || exports_override(m) {
         bits |= NARROW_MOD_NAME;
@@ -2388,6 +2405,36 @@ mod record_literal_tests {
         assert!(record_keys_distinct(&t, &[0, 1]));
         assert!(!record_keys_distinct(&t, &[0, 1, 2]));
         assert!(record_keys_distinct(&t, &[]));
+    }
+
+    /// `literal_shapes`: a map with as many values as keys and a bitstring whose size fits its
+    /// bytes pass; a short or long value list, or a size beyond the bytes, is refused.
+    #[test]
+    fn literal_shapes_of_maps_and_bitstrings() {
+        let t = |nodes: Vec<EtfNode>| EtfTerm { nodes, root: 0 };
+        let map = |k: usize, v: usize| EtfNode::Map { keys: alloc::vec![0; k], values: alloc::vec![0; v] };
+        let bin = |n: usize, bits: u64| EtfNode::Binary { bytes: alloc::vec![0; n], bit_size: bits };
+        assert!(literal_shapes(&t(alloc::vec![EtfNode::Nil, map(2, 2)])));
+        assert!(!literal_shapes(&t(alloc::vec![EtfNode::Nil, map(2, 1)])));
+        assert!(!literal_shapes(&t(alloc::vec![EtfNode::Nil, map(1, 2)])));
+        assert!(literal_shapes(&t(alloc::vec![bin(2, 16), bin(2, 9), bin(0, 0)])));
+        assert!(!literal_shapes(&t(alloc::vec![bin(2, 17)])));
+        let atom = |s: &str| EtfNode::Atom(String::from(s));
+        let export = |m: u32, f: u32| EtfNode::Export { module: m, function: f, arity: 1 };
+        assert!(literal_shapes(&t(alloc::vec![atom("m"), atom("f"), export(0, 1)])));
+        assert!(!literal_shapes(&t(alloc::vec![export(1, 2), atom("m"), atom("f")])));
+    }
+
+    /// The narrow build accepts a module with a literal table that its code does not read.
+    #[test]
+    fn a_literal_table_is_narrow() {
+        let raw: &[u8] = include_bytes!("../../../../tests/fixtures/f0/f0.beam");
+        let mut m = crate::beam::decode_module(raw).expect("decodes");
+        let _ = crate::beam::take_reflection_chunks(&mut m);
+        m.literals.push(alloc::vec![131, 97, 5]);
+        let prog = crate::beam::BeamProgram { modules: alloc::vec![m] };
+        let core = lift_program(&prog).expect("lifts");
+        check_narrow(&prog, &core, true).expect("a literal table is narrow");
     }
 }
 

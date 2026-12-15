@@ -5,7 +5,7 @@
 //! Runs the certified build's checks on the program (as `compile_program_with` in
 //! `CERTIFIED_BUILD` runs them) and attributes each to the module or function it fails in:
 //!   module level:   `check_fragment` (per module), the `-on_load` refusal, and `check_narrow`'s
-//!                   module checks (`ssa::narrow_report`: literal table, `erlang` /
+//!                   module checks (`ssa::narrow_report`: code length, `erlang` /
 //!                   override exports, repeated atoms, `tables_narrow`, code outside functions);
 //!   function level: `check_narrow`'s function checks (narrow instructions, fallthrough,
 //!                   `range_ok`, refused calls / constants of the lifted function), the certified
@@ -31,7 +31,7 @@ use beamc_core::beam::{check_fragment, decode_module, opcodes::OP_FUNC_INFO, tak
 use beamc_core::mach_verify::linear::{linear_check_certified, LinearVerdict};
 use beamc_core::ssa::{
     narrow_report, NARROW_FN_FALLTHROUGH, NARROW_FN_INSTR, NARROW_FN_RANGE, NARROW_FN_REGS, NARROW_MOD_ATOMS, NARROW_MOD_CODE,
-    NARROW_MOD_LITERALS, NARROW_MOD_NAME, NARROW_MOD_SCAN, NARROW_MOD_TABLES,
+    NARROW_MOD_CODE_LEN, NARROW_MOD_NAME, NARROW_MOD_SCAN, NARROW_MOD_TABLES,
 };
 use beamc_core::Target;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -68,7 +68,7 @@ fn names_of(b: u8, names: &[(u8, &'static str)]) -> String {
 }
 
 const MOD_NAMES: [(u8, &str); 6] = [
-    (NARROW_MOD_LITERALS, "narrow:literal_table"),
+    (NARROW_MOD_CODE_LEN, "narrow:code_too_long"),
     (NARROW_MOD_CODE, "narrow:code_outside_functions"),
     (NARROW_MOD_NAME, "narrow:erlang_module_or_override_export"),
     (NARROW_MOD_ATOMS, "narrow:repeated_atom"),

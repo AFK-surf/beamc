@@ -2,14 +2,13 @@
 The narrow certified build (C3 ruling 12-12, first closure): `compile_program` in the certified
 mode runs `ssa::program::check_narrow` after lifting (`CompileSpec.narrow`). It refuses,
 fail-closed, a program with
-* a module with a literal table, or an instruction outside the allowlist
+* an instruction outside the allowlist
   (`CERTIFIED_OPCODES` ⊆ the admission table, `LiftAdmit.certified_sub_admitted`, a `move` from an F0 source into an x register);
 * a fallback `apply` in the lifted program (`CallApply` / `TailCallApply`);
 * a caught `send` (`CallBif erlang:'!'/2` with an exception edge, `RECV-SEND-CAUGHT`).
 
 This file proves what an accepted run gives: every instruction of every compiled module is an
-admitted (`CompileSpec.f0Instr`, which `F0Only real` is), every literal table is empty
-(`CompileSpec.literalsTotal`, `DECODE-LIT-TOTAL` on the narrow scope), and the lifted program has
+admitted (`CompileSpec.f0Instr`, which `F0Only real` is), and the lifted program has
 no fallback `apply` and no caught `send` (`CompileSpec.noApply`).
 -/
 import BeamcProofs.Top.Pipeline
@@ -415,11 +414,10 @@ theorem deref_val' {α} (v : alloc.vec.Vec α) : (alloc.vec.Vec.deref v).val = v
 
 /-! ### Every module -/
 
-/-- What `first_wide_module` accepted of module `m`: an empty literal table, accepted
-instructions, at most `u32::MAX` instructions. -/
+/-- What `first_wide_module` accepted of module `m`: accepted instructions, at most `u32::MAX`
+instructions. (A literal table is accepted: `DECODE-LIT-TOTAL` is `NarrowLiteralsTotal`.) -/
 def NarrowModule (m : beam.BeamModule) : Prop :=
-  m.literals.val = [] ∧ (∀ ins ∈ m.code.val, ssa.program.narrow_instr ins = ok true) ∧
-    m.code.val.length ≤ U32.max
+  (∀ ins ∈ m.code.val, ssa.program.narrow_instr ins = ok true) ∧ m.code.val.length ≤ U32.max
 
 private theorem inner_loop (v : alloc.vec.Vec beam.BeamModule) (i : Usize)
     (hi : i.val < v.val.length) (code : alloc.vec.Vec beam.BeamInstr) :
@@ -551,28 +549,12 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
     · simp only [lt, ↓reduceIte] at step
       have lt' := vlt.mp lt
       rw [vidx_eq lt', bind_ok] at step
-      obtain ⟨b1, hb1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨bound, hbound, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨bf, hbf, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨b2, hb2, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
-      have b1le : b1.val ≤ prog.modules.val.length ∧
-          (b1.val = prog.modules.val.length → b.val = prog.modules.val.length ∧
-            prog.modules.val[i.val].literals.val = []) := by
-        by_cases nz : alloc.vec.Vec.len prog.modules.val[i.val].literals != 0#usize
-        · simp only [nz, ↓reduceIte] at hb1
-          cases Result.ok_injective hb1
-          exact ⟨by omega, fun e => absurd e (by omega)⟩
-        · simp only [nz, ↓reduceIte, Bool.false_eq_true] at hb1
-          cases Result.ok_injective hb1
-          refine ⟨hb, fun e => ⟨e, ?_⟩⟩
-          have z : (alloc.vec.Vec.len prog.modules.val[i.val].literals).val = 0 := by
-            simp only [bne_iff_ne, ne_eq, Decidable.not_not] at nz
-            rw [nz]; rfl
-          rw [vlen] at z
-          exact List.eq_nil_of_length_eq_zero z
       have bfle : bf.val ≤ prog.modules.val.length ∧ (bf.val = prog.modules.val.length →
-          b1.val = prog.modules.val.length ∧ prog.modules.val[i.val].code.val.length ≤ U32.max) :=
-        fits_step lt' b1le.1 hbound hbf
+          b.val = prog.modules.val.length ∧ prog.modules.val[i.val].code.val.length ≤ U32.max) :=
+        fits_step lt' hb hbound hbf
       obtain ⟨b2le, b2eq⟩ := inner_loop prog.modules i lt' _ bf 0#usize b2 bfle.1 hb2
       by_cases small : b2 < alloc.vec.Vec.len prog.modules
       · simp only [small, ↓reduceIte] at step
@@ -590,14 +572,13 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
         obtain ⟨rfl, rfl⟩ := e
         have iv := succ_val hi1
         obtain ⟨bfv, code⟩ := b2eq b2v
-        obtain ⟨b1v, fits⟩ := bfle.2 bfv
-        obtain ⟨bv, lits⟩ := b1le.2 b1v
+        obtain ⟨bv, fits⟩ := bfle.2 bfv
         refine ⟨by omega, fun _ i2 hi2 lt2 => ?_⟩
         rcases Nat.lt_or_ge i2 i.val with lt3 | ge3
         · exact (inv bv) i2 hi2 lt3
         · have : i2 = i.val := by omega
           subst this
-          refine ⟨lits, fun ins mem => ?_, fits⟩
+          refine ⟨fun ins mem => ?_, fits⟩
           obtain ⟨j', hj, rfl⟩ := List.getElem_of_mem mem
           exact code j' hj (by simp)
     · simp only [lt, ↓reduceIte] at step
@@ -609,7 +590,6 @@ theorem first_wide_module_ok {prog : beam.BeamProgram} {r : Usize}
     by_cases lt : i < alloc.vec.Vec.len prog.modules
     · simp only [lt, ↓reduceIte] at step
       rw [vidx_eq (vlt.mp lt), bind_ok] at step
-      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
       obtain ⟨b2, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
@@ -1089,24 +1069,7 @@ theorem CompileSpec.f0Instr {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
   intro m mem ins insMem
-  exact narrow_instr_true ((check_narrow_ok h).1 m mem |>.2.1 ins insMem)
-
-/-- **`DECODE-LIT-TOTAL` on the narrow scope**: in the certified build every literal table is
-empty, so every literal of every module converts. -/
-theorem CompileSpec.literalsTotal {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
-    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
-    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
-    (link : Frontend.Linkage) :
-    ∀ m ∈ st.beam.modules.val, ∀ values,
-      Frontend.literalValues link m.literals.val = ok values → ∀ v ∈ values, v.isSome := by
-  have h := compiled.narrow
-  rw [certified_certifiedMode] at h
-  intro m mem values hv v vm
-  have empty := ((check_narrow_ok h).1 m mem).1
-  rw [empty] at hv
-  simp [Frontend.literalValues] at hv
-  subst hv
-  simp at vm
+  exact narrow_instr_true ((check_narrow_ok h).1 m mem |>.1 ins insMem)
 
 /-- **No fallback `apply`, no caught `send` (E1)**: in the certified build the lifted program
 keeps every function (`KeptProgram`). -/
@@ -1138,7 +1101,7 @@ theorem CompileSpec.codeFits {raw : List (Slice Std.U8)} {target : BeamcCore.Opt
   have h := compiled.narrow
   rw [certified_certifiedMode] at h
   intro m mem
-  exact ((check_narrow_ok h).1 m mem).2.2
+  exact ((check_narrow_ok h).1 m mem).2
 
 /-- **`F0-FUNCTION` (E1, C3 12-13)**: in the certified build every function range of every
 module, cut from its scan the way `build_module` cuts it, meets `RangeOk`. -/
