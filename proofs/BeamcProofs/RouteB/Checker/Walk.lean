@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.Walk
 import BeamcProofs.CertCheck.Collect
+import BeamcProofs.CertCheck.WalkGc
 
 /-!
 # The target walk keeps `Coh` (rule 5 closure, `walk_coh`) — `walk_coh`
@@ -32,6 +33,9 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.SubstState (Below)
+open BeamcProofs.CertCheck.EvalStable (MachTree)
+
+variable {lits : certcheck_word.Lits}
 
 /-- The target walk's loop state (`next_event_loop`'s tuple). -/
 abbrev WState := Arena × MState × certcheck_mach.Cursor × certcheck_mach.Ev × Bool
@@ -50,7 +54,8 @@ abbrev pair (x : WState) : Arena × MState := (x.1, x.2.1)
 
 /-- **What one iteration needs** (`CertCheck.Walk.cohAt_step`'s premises, with the reads before
 and after the target step). -/
-structure StepPrem (R R' : Reads) (s : opt_verify.seg.Segment) (x x' : WState)
+structure StepPrem (R R' : Reads) (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment)
+    (x x' : WState)
     (stp : opt_verify.seg.SymStep) : Prop where
   hstp : s.steps.val[x.2.2.1.step.val]? = some stp
   /-- **`STATE-IN-ARENA`** after the step. -/
@@ -69,7 +74,9 @@ structure StepPrem (R R' : Reads) (s : opt_verify.seg.Segment) (x x' : WState)
   /-- **`BRANCH-FACTS`**: a branch's new tag / size facts are true. -/
   branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ x'.2.1
   /-- A collection: `Collect.cohCollect`. -/
-  gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' (pair x')
+  gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' lits (pair x')
+  /-- A branch's condition is a machine tree (`check_segment`'s `mach_tree_ok`). -/
+  bmt : ∀ cond th el, stp.kind = .Branch cond th el → ∀ A, MachTree A cond.val
   /-- A collection only grows the arena (`cohCollect`'s `pre`). -/
   gcG : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → Grow (pair x) (pair x')
 
@@ -86,19 +93,19 @@ theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : 
 /-- **One iteration keeps `CohAt`** (LV's `Obligations.step`). -/
 theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
     {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
-    (p : StepPrem R R' s x x' stp) (fa : Facts x'.1)
-    (c : CohAt R (pair x)) : CohAt R' (pair x') := by
+    (p : StepPrem R R' lits s x x' stp) (fa : Facts x'.1)
+    (c : CohAt R lits (pair x)) : CohAt R' lits (pair x') := by
   obtain ⟨ar, st, cur, ev, run⟩ := x
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
   subst hr
   exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nobad p.eff p.swf p.keep p.failR
-    p.branch p.gc
+    p.branch p.gc p.bmt
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
     {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
-    (p : StepPrem R R' s x x' stp) (ba : Below (pair x)) : Grow (pair x) (pair x') := by
+    (p : StepPrem R R' lits s x x' stp) (ba : Below (pair x)) : Grow (pair x) (pair x') := by
   obtain ⟨ar, st, cur, ev, run⟩ := x
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
@@ -108,12 +115,12 @@ theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U
 /-- **`walk_coh`**: the target walk keeps a coherent valuation along an accepted path's steps,
 given the facts of the path's final arena (from acceptance: no overflow, `intern`'s checks). -/
 theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat → WState)
-    (R : Nat → Reads) (i : Nat)
+    (R : Nat → Reads) (lits : certcheck_word.Lits) (i : Nat)
     (iter : ∀ j < i, Iter s choices (xs j) (xs (j + 1)))
-    (prem : ∀ j < i, ∃ stp, StepPrem (R j) (R (j + 1)) s (xs j) (xs (j + 1)) stp)
+    (prem : ∀ j < i, ∃ stp, StepPrem (R j) (R (j + 1)) lits s (xs j) (xs (j + 1)) stp)
     (faEnd : Facts (xs i).1)
-    (start : CohAt (R 0) (pair (xs 0))) :
-    CohAt (R i) (pair (xs i)) := by
+    (start : CohAt (R 0) lits (pair (xs 0))) :
+    CohAt (R i) lits (pair (xs i)) := by
   -- every state's bookkeeping: the start's, then `STATE-IN-ARENA` after each step
   have bel : ∀ j ≤ i, Below (pair (xs j)) := by
     intro j hj
@@ -131,7 +138,7 @@ theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat �
       exact grow_trans (grow_iter (iter j (by omega)) p (bel j (by omega))) (ih (j + 1) (by omega))
   have fa : ∀ j ≤ i, Facts (xs j).1 := fun j hj => facts_back' (grow (i - j) j (by omega)) faEnd
   -- the coherent valuation, step by step
-  have main : ∀ j ≤ i, CohAt (R j) (pair (xs j)) := by
+  have main : ∀ j ≤ i, CohAt (R j) lits (pair (xs j)) := by
     intro j
     induction j with
     | zero => intro _; exact start
@@ -140,5 +147,27 @@ theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat �
       obtain ⟨_, p⟩ := prem j (by omega)
       exact cohAt_iter (iter j (by omega)) p (fa (j + 1) hj) (ih (by omega))
   exact main i le_rfl
+
+/-- **`LIVE-COVER`** at a walk state (P1's (L)): the coherent valuation's environment covers every
+value node a target-side location reaches. -/
+theorem liveCover_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena × MState}
+    (c : CohAt R lits a) (fa : Facts a.1) :
+    ∃ E ρ φ, Coh R a.1 a.2 E ρ φ ∧ BeamcProofs.CertCheck.Extend.OpqFree E ∧
+      BeamcProofs.CertCheck.Live.LiveCover (wArena a.1) E a.2 := by
+  obtain ⟨-, -, -, -, E, ρ, φ, hc, opq, cv, -, -⟩ := c
+  obtain ⟨wf, -, no, sm⟩ := fa
+  exact ⟨E, ρ, φ, hc, opq, fun x hx y hy hv =>
+    cv x (.inl hx) a.1 ⟨List.prefix_refl _, id⟩ no sm wf y hy hv⟩
+
+/-- **`LitsTrue` and `LitsLive`** at a walk state: the path's literals are true under the coherent
+valuation and reach only live value nodes. -/
+theorem lits_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena × MState}
+    (c : CohAt R lits a) (fa : Facts a.1) :
+    ∃ E ρ φ, Coh R a.1 a.2 E ρ φ ∧ LitsTrue ρ lits ∧
+      BeamcProofs.CertCheck.Live.LitsLive (wArena a.1) E lits := by
+  obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, lt, ll⟩ := c
+  obtain ⟨wf, -, no, sm⟩ := fa
+  exact ⟨E, ρ, φ, hc, lt, fun p hp y hy hv =>
+    ll p hp a.1 ⟨List.prefix_refl _, id⟩ no sm wf y hy hv⟩
 
 end BeamcProofs.RouteB.Checker.Walk

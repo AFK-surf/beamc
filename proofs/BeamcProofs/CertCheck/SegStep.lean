@@ -132,7 +132,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar')) (opq : OpqFree E)
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295) :
     ∃ E' ρ' φ', Coh R' ar' st' E' ρ' φ' ∧ OpqFree E' ∧ E'.memAt = E.memAt ∧
-      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) := by
+      (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st2, h1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -227,7 +227,7 @@ theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice Se
     unfold evalC
     rw [evalW_stable preW mt _ (by omega)]
     exact evalW_congr (fun x hx => ρold x (by omega)) mt _
-  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, ρold⟩
+  refine ⟨E', ρ', φ', ⟨pv', fv', ⟨?regs, ?flags, ?mem⟩, noOvf, small, ?mem8, reg2⟩, ?opq, rfl, ρold, fun i h => Or.inl h⟩
   case opq =>
     intro k a b hk
     exact opq k a b hk
