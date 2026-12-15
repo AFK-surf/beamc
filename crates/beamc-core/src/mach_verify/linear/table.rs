@@ -136,6 +136,9 @@ pub enum RtKind {
     RtRaise,
     RtGcAlloc,
     RtGrow,
+    /// The receive thunks (`recv_peek` / `recv_next` / `recv_remove` / `recv_wait`): the
+    /// mailbox rows of Front C (#1704, `RowSem.recvPeek` …); `recv_wait` suspends.
+    RtRecv,
 }
 
 impl RtKind {
@@ -202,8 +205,10 @@ pub(crate) fn call_suspends(t: RtEntry, b: Admitted) -> bool {
 }
 
 /// **The table** (R-RT-Yield, R-RT-GcAlloc, R-RT-Raise, R-RT-CallBifDirect,
-/// R-RT-XENTRY / ApplyMfaPacked, R-GROW). Every other thunk has no row (`unmodeledRow`).
-pub(crate) const RT_ENTRIES: [RtEntry; 6] = [
+/// R-RT-XENTRY / ApplyMfaPacked, R-GROW, R-RT-MAILBOX / RT-RECVWAIT). Every other thunk has no
+/// row (`unmodeledRow`). A row with no `MachEv` row yet (the receive rows until Front C's #1704
+/// moves onto this table) is not admitted.
+pub(crate) const RT_ENTRIES: [RtEntry; 10] = [
     RtEntry { key: NativeThunk::Yield, kind: RtKind::RtYield, footprint: 0, collects: true,
         ctx_writes: 0, suspends: true, may_exit: true, admitted: true, fetch_local: true },
     RtEntry { key: NativeThunk::GcAlloc, kind: RtKind::RtGcAlloc, footprint: 0, collects: true,
@@ -217,6 +222,20 @@ pub(crate) const RT_ENTRIES: [RtEntry; 6] = [
     RtEntry { key: NativeThunk::GrowStack, kind: RtKind::RtGrow, footprint: 0, collects: false,
         ctx_writes: CTX_STACK_LIMIT | CTX_SAVED_SP, suspends: false, may_exit: true,
         admitted: false, fetch_local: true },
+    // The receive rows (Front C #1704's table; SF's C12: 11 of hello88's 12 exits happen inside a
+    // suspended `recv_wait`). They read the inbound queue, so none is fetch-local; none admitted.
+    RtEntry { key: NativeThunk::RecvPeek, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: true, admitted: false,
+        fetch_local: false },
+    RtEntry { key: NativeThunk::RecvNext, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        fetch_local: false },
+    RtEntry { key: NativeThunk::RecvRemove, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
+        collects: false, ctx_writes: 0, suspends: false, may_exit: false, admitted: false,
+        fetch_local: false },
+    RtEntry { key: NativeThunk::RecvWait, kind: RtKind::RtRecv, footprint: FP_MAILBOX,
+        collects: true, ctx_writes: 0, suspends: true, may_exit: true, admitted: false,
+        fetch_local: false },
 ];
 
 /// SSA forms of the F0 fragment (plus the function entry and the out-of-line fragments a

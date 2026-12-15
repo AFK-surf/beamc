@@ -1789,10 +1789,16 @@ fn rt_entries_match_the_lean_table() {
             fetch_local: true,
         });
     }
-    assert_eq!(lean.len(), RT_ENTRIES.len(), "Lean rows {lean:?}");
-    for e in RT_ENTRIES.iter() {
-        let l = lean.iter().find(|l| l.key == e.key).unwrap_or_else(|| panic!("{:?} not in Lean", e.key));
+    // Every Lean row is the Rust row of its key; a Rust row with no Lean row (no `MachEv`
+    // semantics yet) is not admitted.
+    for l in lean.iter() {
+        let e = RT_ENTRIES.iter().find(|e| e.key == l.key).unwrap_or_else(|| panic!("{:?} not in Rust", l.key));
         assert_eq!(RtEntry { admitted: false, fetch_local: true, ..*e }, *l, "row {:?}", e.key);
+    }
+    for e in RT_ENTRIES.iter() {
+        if !lean.iter().any(|l| l.key == e.key) {
+            assert!(!e.admitted, "{:?} admitted without a MachEv row", e.key);
+        }
     }
 }
 
@@ -1804,7 +1810,9 @@ fn rt_entries_invariants() {
     use super::table::*;
     use crate::abi_names::native_thunk::NativeThunk as T;
     for (i, e) in RT_ENTRIES.iter().enumerate() {
-        assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
+        if e.admitted {
+            assert_eq!(e.footprint & CERTIFIED_FOOTPRINT, e.footprint, "{:?}", e.key);
+        }
         assert!(!(e.kind.is_spec() && e.suspends), "{:?}", e.key);
         for f in &RT_ENTRIES[i + 1..] {
             assert_ne!(e.key, f.key);
