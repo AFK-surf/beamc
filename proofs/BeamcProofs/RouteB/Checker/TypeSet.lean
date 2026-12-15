@@ -185,6 +185,94 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
       simp only [Slice.len, not_lt] at hj
       have := hj; simp at this; omega
 
+theorem opt_ne_false_u64 {o : Option U64} {x : U64}
+    (h : core.cmp.PartialEq.ne.trait_default
+      (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU64) o (some x) = ok false) :
+    o = some x := by
+  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default at h
+  obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hbt : b = true := by cases b <;> simp_all
+  subst hbt
+  cases o with
+  | none =>
+    simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
+    have := Result.ok_injective hb
+    revert this
+    first | decide | simp [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq] | rfl
+  | some y =>
+    simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
+    simp [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      core.cmp.PartialEqU64, liftFun2] at hb
+    rw [hb]
+
+/-- A header-subtag node of `w`: `Load(w - 2) & 60`. -/
+def HdrNode (ρ : Nat → BitVec 64) (T : Arena) (w p : U32) : Prop :=
+  ∃ x a1 e, (wArena T)[x.val]? = some (.Load a1 e) ∧ ρ a1.val = ρ w.val - 2#64 ∧
+    ρ p.val = ρ x.val &&& 60#64
+
+theorem subtag_mask_bv : (abi.HDR_SUBTAG_MASK : U64).bv = 60#64 := by
+  unfold abi.HDR_SUBTAG_MASK; rfl
+
+set_option maxHeartbeats 2000000 in
+/-- **`header_subtag_of`**: a found node is `w`'s header word masked by `HDR_SUBTAG_MASK`. -/
+theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (hg : Grows ar T)
+    {lit w p : U32}
+    (h : certcheck_mach.path_check.header_subtag_of ar lit w = ok (some p, ar1)) :
+    ar1 = ar ∧ HdrNode ρ T w p := by
+  unfold certcheck_mach.path_check.header_subtag_of at h
+  obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases n <;> try (dsimp only at h; ok_inj h)
+  case SetCC c p0 q0 =>
+    dsimp only at h
+    obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hg1 := BeamcProofs.CertCheck.ArenaOk.get_ok hn1
+    cases n1 <;> try (dsimp only at h; ok_inj h)
+    case And a b =>
+      dsimp only at h
+      obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨x, m⟩, hxm, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hxm' : (x = a ∧ m = b) ∨ (x = b ∧ m = a) := by
+        split at hxm
+        · ok_inj hxm; exact .inl ⟨hxm.1.symm, hxm.2.symm⟩
+        · ok_inj hxm; exact .inr ⟨hxm.1.symm, hxm.2.symm⟩
+      obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+      split at h
+      · ok_inj h
+      rename_i hb2f
+      have hb2' : b2 = false := by simpa using hb2f
+      subst hb2'
+      have hm60 := opt_ne_false_u64 hb2
+      subst hm60
+      obtain ⟨n2, hn2, h⟩ := (bind_eq_ok _ _ _).mp h
+      have hg2 := BeamcProofs.CertCheck.ArenaOk.get_ok hn2
+      cases n2 <;> try (dsimp only at h; ok_inj h)
+      case Load a1 e =>
+        dsimp only at h
+        obtain ⟨p1, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
+        split at h
+        · rename_i hb3t
+          ok_inj h
+          obtain ⟨rfl, rfl⟩ := h
+          subst hb3t
+          have hpq := BeamcProofs.CertCheck.MemReadSem.pair_eq_true hb3
+          subst hpq
+          refine ⟨rfl, x, a1, e, word_node hg2 hg rfl, base_off_m2 hp hg hp1, ?_⟩
+          have hand := hp.band _ _ _ (word_node hg1 hg rfl)
+          simp only [u] at hand
+          have hmT : (wArena T)[m.val]? = some (.Imm abi.HDR_SUBTAG_MASK) := by
+            rw [wArena_get, node_in_T (imm_of_some ho1) hg]; rfl
+          have hmv : ρ m.val = 60#64 := by rw [hp.imm _ _ hmT, ofNat_val_u64, subtag_mask_bv]
+          rw [hand]
+          rcases hxm' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+          · rw [hmv]
+          · rw [hmv, BitVec.and_comm]
+        · ok_inj h
+
 end TypeSet
 
 end BeamcProofs.RouteB.Cut.Wexpand
