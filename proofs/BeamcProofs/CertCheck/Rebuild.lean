@@ -329,7 +329,7 @@ theorem step_of_grows {ar ar1 : Arena} {st : MState}
 
 /-! ## `SetCC`: node equality, the flags leaf, condition codes -/
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 theorem node_eq_refl (a : BeamcCore.Opt.ssa_sym.sym.Node) :
     ssa_sym.sym.Node.Insts.CoreCmpPartialEqNode.eq a a = ok true := by
   unfold ssa_sym.sym.Node.Insts.CoreCmpPartialEqNode.eq
@@ -383,7 +383,7 @@ theorem cond_some {c : Nat} (hc : c ≤ 11) : ∃ cond, condOfCode c = some cond
 
 open BeamcProofs.CertCheck.AddSound (add_sound alu_sound intern_grows aluW sgn Grows) in
 open BeamcProofs.CertCheck.PathValBridge (SumVal.ofPathVal) in
-set_option maxHeartbeats 16000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`rebuild` is sound** for the universal `Good` (the memory leaf through `MemLeafOK`). -/
 theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) Step := by
   intro ar st memo top r ar' st' h

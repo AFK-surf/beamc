@@ -321,7 +321,7 @@ theorem getElem?_snoc {α} {l : List α} {x y : α} {k : Nat} (h : (l ++ [x])[k]
     simp at h
     exact ⟨by omega, h.symm⟩
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws : Slice SegWrite}
     (ba : ar.overflow = false → Below (ar, st)) (c : Cov L ar st)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →

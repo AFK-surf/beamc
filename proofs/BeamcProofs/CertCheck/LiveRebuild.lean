@@ -115,7 +115,7 @@ theorem mem_read_reach {ar ar1 T : Arena} {st st2 : MState} {addr : U32} {wd : U
         · exact ha
         · exact re)
 
-set_option maxHeartbeats 16000000 in
+set_option maxHeartbeats 3000000 in
 /-- **`rebuild` keeps `GoodL`.** -/
 theorem rebuild_goodL (R : Reads) : RebuildSound (GoodL L) Step := by
   intro ar st memo top r ar' st' h

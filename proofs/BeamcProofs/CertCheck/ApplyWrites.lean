@@ -207,7 +207,7 @@ def Post0 (R : Reads) (a0 : Arena × MState) (ws : Slice SegWrite)
       ws.val[k1].val = ssa_sym.sym.NONE → ws.val[k2].val = ssa_sym.sym.NONE →
       y.2.2.1.val[k1] = y.2.2.1.val[k2] → k1 = k2))
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **Loop 0** of `apply_writes`. -/
 theorem loop0_spec (R : Reads) {ar : Arena} {st : MState} (ba : Below (ar, st))
     {ws : Slice SegWrite} {y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
@@ -437,8 +437,8 @@ def Inv1 (st1 : MState) (ws : List SegWrite) (vs ads : List U32) (st : MState) (
   ((∃ k, ∃ hv : k < vs.length, LastFlags ws i k ∧ st.flags = vs[k]) ∨
     ((∀ k (hk : k < ws.length), k < i → ws[k].loc ≠ .Flags) ∧ st.flags = st1.flags))
 
-set_option maxHeartbeats 4000000 in
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
+set_option maxHeartbeats 3000000 in
 /-- **Loop 0 only moves the arena forward** (no `Below` needed: the substitutions' and fresh
 nodes' steps). -/
 theorem loop0_sstep (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}

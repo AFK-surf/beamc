@@ -52,7 +52,7 @@ theorem w_plainN {ar : Arena} {i : Nat} {n : BeamcCore.Opt.ssa_sym.sym.Node}
     (hn : ar.nodes.val[i]? = some n) (hd : decodeLeaf n = none) :
     (wArena ar)[i]? = some (ofExtracted n) := w_plain hn hd
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **The memory leaf is sound.** -/
 theorem memLeafOK (R : Reads) : MemLeafOK R := by
   intro ar ar1 st memo top a i x1 wd n hn ho hi hm

@@ -38,7 +38,7 @@ open Classical in
 noncomputable def moveFlags (R : Reads) (st st1 : MState) (x : Nat) : FlagState :=
   if st1.flags ≠ st.flags ∧ x = st1.flags.val then R.flagState else (none, none)
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **A substituting move keeps a coherent valuation** (same reads). -/
 theorem cohMove (R : Reads) {ar ar' : Arena} {st st1 : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
@@ -565,7 +565,7 @@ theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Sli
   exact cohAt_write R R' h c fa sia (fun E ρ φ hc => eff _ _ E ρ φ hc) m1 m2 m3 m4
 
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **One iteration of the target walk keeps `CohAt`** (LV's `Obligations.step`). The step at the
 cursor is `stp`; a write step's machine effect is `eff`; a step without writes (a branch, a taken
 failure, a barrier's or an end's operands) keeps the reads; a collection is `gc`
@@ -723,7 +723,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp⟩]
     exact (chain_resolveEnd R hr).2 fa c
 
-set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 3000000 in
 /-- **One iteration of the target walk only grows the arena** (prefix, overflow kept). The step at the
 cursor is `stp`; a write step's machine effect is `eff`; a step without writes (a branch, a taken
 failure, a barrier's or an end's operands) keeps the reads; a collection is `gc`

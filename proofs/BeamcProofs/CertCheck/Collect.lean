@@ -240,14 +240,30 @@ theorem write64_read64_self (m : BeamcProofs.Sim.Memory) (p : BitVec 64) :
     generalize hb6 : m (p + 6) = b6
     generalize hb7 : m (p + 7) = b7
     interval_cases i
-    · rw [show p + BitVec.ofNat 64 0 = p by simp, hb0]; bv_decide
-    · rw [show BitVec.ofNat 64 1 = 1 by rfl, hb1]; bv_decide
-    · rw [show BitVec.ofNat 64 2 = 2 by rfl, hb2]; bv_decide
-    · rw [show BitVec.ofNat 64 3 = 3 by rfl, hb3]; bv_decide
-    · rw [show BitVec.ofNat 64 4 = 4 by rfl, hb4]; bv_decide
-    · rw [show BitVec.ofNat 64 5 = 5 by rfl, hb5]; bv_decide
-    · rw [show BitVec.ofNat 64 6 = 6 by rfl, hb6]; bv_decide
-    · rw [show BitVec.ofNat 64 7 = 7 by rfl, hb7]; bv_decide
+    · rw [show p + BitVec.ofNat 64 0 = p by simp, hb0]
+      apply BitVec.eq_of_getLsbD_eq; intro j hj
+      interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+    · rw [show BitVec.ofNat 64 1 = 1 by rfl, hb1]
+      apply BitVec.eq_of_getLsbD_eq; intro j hj
+      interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+    · rw [show BitVec.ofNat 64 2 = 2 by rfl, hb2]
+      apply BitVec.eq_of_getLsbD_eq; intro j hj
+      interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+    · rw [show BitVec.ofNat 64 3 = 3 by rfl, hb3]
+      apply BitVec.eq_of_getLsbD_eq; intro j hj
+      interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+    · rw [show BitVec.ofNat 64 4 = 4 by rfl, hb4]
+      apply BitVec.eq_of_getLsbD_eq; intro j hj
+      interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+    · rw [show BitVec.ofNat 64 5 = 5 by rfl, hb5]
+      apply BitVec.eq_of_getLsbD_eq; intro j hj
+      interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+    · rw [show BitVec.ofNat 64 6 = 6 by rfl, hb6]
+      apply BitVec.eq_of_getLsbD_eq; intro j hj
+      interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
+    · rw [show BitVec.ofNat 64 7 = 7 by rfl, hb7]
+      apply BitVec.eq_of_getLsbD_eq; intro j hj
+      interval_cases j <;> simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append] <;> simp
   have gen : ∀ l : List Nat, (∀ i ∈ l,
       Function.update m (p + BitVec.ofNat 64 i) ((m.read64 p).extractLsb' (8 * i) 8) = m) →
       l.foldl (fun bytes i =>

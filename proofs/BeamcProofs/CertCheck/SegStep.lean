@@ -113,7 +113,7 @@ noncomputable def freshFlags (R R' : Reads) (st st1 : MState) (ws : List SegWrit
       (vals.getD k 0#u32).val = x then R'.flagState
   else (none, none)
 
-set_option maxHeartbeats 8000000 in
+set_option maxHeartbeats 3000000 in
 /-- **The segment step keeps a coherent valuation.** -/
 theorem segStep (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
