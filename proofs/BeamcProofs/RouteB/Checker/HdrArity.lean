@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.TypeSet
 import BeamcProofs.Spec.ValueAbi
+import BeamcProofs.ScalarEval
 import BeamcProofs.Opt.Interf.Base
 
 /-! # `hdr_arity_rule` (rule 9, `W_HDR_ARITY`, B3)
@@ -128,12 +129,22 @@ theorem tuple_addr_m2 {p : Nat} (h8 : p % 8 = 0) (hp : p < 2 ^ 64) :
   simp [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hp, Nat.mod_eq_of_lt hp2]
   omega
 
-theorem tuple_addr_6 {p : Nat} (h8 : p % 8 = 0) (hp : p < 2 ^ 64) :
+theorem tuple_addr_6 {p : Nat} (hp : p + 8 < 2 ^ 64) :
     (BitVec.ofNat 64 (p + 2) + 6#64).toNat = p + 8 := by
   have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
   rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
   rw [h64] at hp ⊢
   omega
+
+/-- A stable word of an agreeing view lies below `2 ^ 64`. -/
+theorem stable_lt (hva : ViewAgreesAll E) {a : Nat} {x : UInt64} (hs : E.view.stable a = some x) :
+    a < 2 ^ 64 := by
+  obtain ⟨m, -, hagr⟩ := hva
+  have hw := hagr _ _ hs
+  unfold Memory.words at hw
+  split at hw
+  · rename_i hc; exact hc.2
+  · cases hw
 
 theorem makeHeader_tuple_toNat {n : Nat} (hn : n < 2 ^ 58) : (makeHeader hdrTuple n).toNat = n * 64 := by
   unfold makeHeader hdrTuple
@@ -321,15 +332,43 @@ theorem i64_lt30 {n : I64} (h : ¬ n ≥ 1073741824#i64) : n.val < 2 ^ 30 := by
 theorem u64_lt_of_not_ge {n k : U64} (h : ¬ n ≥ k) : n.val < k.val := by
   by_contra hh; exact h (by scalar_tac)
 
-/-- The header word `make_header(HDR_TUPLE, a)`: `a * 64`. -/
+/-- The header word `make_header(HDR_TUPLE, a)`: `a * 64` (the `CertCheck` slice's `abi`). -/
 theorem make_header_tuple {i1 a h : U64} (hi1 : abi.HDR_TUPLE = ok i1)
     (hh : abi.make_header i1 a = ok h) (ha : a.val < 2 ^ 58) : h.val = a.val * 64 := by
-  rw [BeamcProofs.Spec.value_headers_match_abi.1] at hi1
-  ok_inj hi1; subst hi1
-  obtain ⟨h', e, v⟩ := BeamcProofs.Spec.makeHeader_eq_abi 0 (by decide) a ha
-  have e' : abi.make_header ⟨BitVec.ofNat 64 hdrTuple⟩ a = ok h' := e
-  rw [hh] at e'; ok_inj e'; subst e'
-  rw [← v, makeHeader_toNat _ _ (by decide) ha]; rfl
+  have e0 : abi.HDR_TUPLE = ok ⟨0#64⟩ := by
+    unfold abi.HDR_TUPLE
+    simp (disch := decide) only [BeamcProofs.ushl_u_ok]
+    rfl
+  rw [e0] at hi1; ok_inj hi1; subst hi1
+  have e : abi.make_header ⟨0#64⟩ a = ok ⟨((a.bv <<< 6) ||| (0#64 &&& 60#64)) ||| 0#64⟩ := by
+    unfold abi.make_header
+    simp (disch := decide) only [abi.HDR_ARITY_SHIFT, abi.HDR_SUBTAG_MASK,
+      abi.TAG_PRIMARY_HEADER, BeamcProofs.ushl_u_ok, lift, bind_ok]
+    rfl
+  rw [e] at hh; ok_inj hh; subst hh
+  show (((a.bv <<< 6) ||| (0#64 &&& 60#64)) ||| 0#64).toNat = _
+  rw [BitVec.zero_and, BitVec.or_zero, BitVec.or_zero, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
+  have ha' : a.val = a.bv.toNat := rfl
+  rw [Nat.mod_eq_of_lt (by omega)]
+  omega
+
+/-- `encode_atom` (the `CertCheck` slice's `abi`): `id * 64 + 11`. -/
+theorem encode_atom_val {id : U32} {t : U64} (h : abi.encode_atom id = ok t) :
+    t.val = id.val * 64 + 11 := by
+  have e : abi.encode_atom id = ok ⟨(id.bv.setWidth 64 <<< 6) ||| 11#64⟩ := by
+    unfold abi.encode_atom
+    simp (disch := decide) only [abi.IMMED2_SHIFT, abi.TAG_ATOM, BeamcProofs.ushl_u_ok, lift, bind_ok]
+    rfl
+  rw [e] at h; ok_inj h; subst h
+  show ((id.bv.setWidth 64 <<< 6) ||| 11#64).toNat = _
+  rw [BitVec.toNat_or, BitVec.toNat_shiftLeft, BitVec.toNat_setWidth, Nat.shiftLeft_eq]
+  have hid : id.bv.toNat < 2 ^ 32 := id.bv.isLt
+  have hid' : id.val = id.bv.toNat := rfl
+  have : id.bv.toNat % 2 ^ 64 * 2 ^ 6 % 2 ^ 64 = 2 ^ 6 * id.bv.toNat := by
+    rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]; ring
+  rw [this, ← Nat.two_pow_add_eq_or_of_lt (by decide : (11#64).toNat < 2 ^ 6)]
+  simp only [BitVec.toNat_ofNat]
+  omega
 
 set_option maxHeartbeats 8000000 in
 /-- **`hdr_arity_rule`, the word level.** -/
@@ -418,7 +457,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
         ok_inj hwhole
         have hiv : i.val = n1.val.toNat := by rw [← hi, hcast_u64_nonneg h0 (by omega)]
         have := make_header_tuple hi1 hi2 (by omega)
-        simp only [decide_eq_true_eq] at hwhole
+        try simp only [decide_eq_true_eq] at hwhole
         rw [hwhole, this, hiv]
       · ok_inj hwhole; try cases hwhole
     have hsv : sh = true → ∃ (hh : U32) (c : U8), ar4.nodes.val[x.val]? = some (.Shift c hh 6#u8) ∧
@@ -441,7 +480,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
               obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
               simp only [lift] at hi2; ok_inj hi2
               ok_inj hsh
-              simp only [decide_eq_true_eq] at hsh
+              try simp only [decide_eq_true_eq] at hsh
               refine ⟨hh, 2#u8, hx2, rfl, hb2, ?_⟩
               rw [hsh, ← hi2, hcast_u64_nonneg h0 (by omega)]
             · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
@@ -547,15 +586,15 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           rw [← hat, UScalar.val_and]
           have : (4294967295#u64 : U64).val = 2 ^ 32 - 1 := rfl
           rw [this, Nat.and_two_pow_sub_one_eq_mod]
-        split at h
-        · nope h
-        rename_i ha0
-        split at h
-        · nope h
-        rename_i ha1
-        split at h
-        · nope h
-        rename_i ha2
+        by_cases ha0 : arity = 0#u64
+        · rw [if_pos ha0] at h; nope h
+        rw [if_neg ha0] at h
+        by_cases ha1 : arity ≥ 16777216#u64
+        · rw [if_pos ha1] at h; nope h
+        rw [if_neg ha1] at h
+        by_cases ha2 : atom ≥ 16777216#u64
+        · rw [if_pos ha2] at h; nope h
+        rw [if_neg ha2] at h
         have ha0' : 0 < arity.val := by
           by_contra hc; exact ha0 (UScalar.eq_of_val_eq (by simp; omega))
         have ha1' : arity.val < 2 ^ 24 := by
@@ -578,19 +617,17 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             simp only [lift] at hi2; ok_inj hi2
             obtain ⟨i3, hi3, hfield⟩ := (bind_eq_ok _ _ _).mp hfield
             ok_inj hfield
-            simp only [decide_eq_true_eq] at hfield
-            obtain ⟨t, et, vt⟩ := BeamcProofs.Spec.encodeAtom_eq_abi i2
-            rw [hi3] at et; ok_inj et; subst et
+            try simp only [decide_eq_true_eq] at hfield
             have i2v : i2.val = atom.val := by
               rw [← hi2]; simp only [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by omega)
-            rw [hfield, ← vt, i2v, encodeAtom_toNat _ (by omega)]
+            rw [hfield, encode_atom_val hi3, i2v]
           · ok_inj hfield; try cases hfield
         have hhv : header = true → b2 = true ∧ k.val = arity.val * 64 := by
           intro e; subst e
           split at hheader
           · rename_i hb2t
             ok_inj hheader
-            simp only [decide_eq_true_eq] at hheader
+            try simp only [decide_eq_true_eq] at hheader
             exact ⟨hb2t, by rw [hheader, hdrv]⟩
           · ok_inj hheader; try cases hheader
         have kvv : ∀ v : Nat, k.val = v → BitVec.ofNat 64 k.val = BitVec.ofNat 64 v := fun v e => by rw [e]
