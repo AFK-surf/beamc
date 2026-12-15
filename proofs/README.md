@@ -111,9 +111,9 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 driver in `--certified` mode returns an object, every run of that object on x86-64 (under the
 runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces.
 A native run may also stop early, with its events so far a prefix of the source's: at a
-fail-stop state, where the instance ends (reservation 1), and at a stack exhaustion at a grow
-call, where the runtime ends that process with `system_limit` and the instance runs on
-(reservation 7).
+fail-stop state, where the instance ends (reservation 1), and where the environment or a resource
+ends this process and the instance runs on (reservation 7): a stack exhaustion at a grow call
+(`system_limit`), or an exit signal the runtime fetched for it, at a runtime call that may exit.
 
 **Headline reading (a)**, the form every report of the theorem uses (`scripts/headline/proved.py`,
 `reading_a` in proved.json, one line in `reading_a.text`, e.g.
@@ -233,14 +233,19 @@ Reservations, each with its row:
    reservation:** 538 of the 935 functions hello runs are entered through a dynamic MFA (SF's
    measured run), so hello is certified only once they are (Front B with P1; statement
    APPLY-CALLEE-AGREE, V5). Cross-module calls are refused in the narrow build.
-7. **Stack exhaustion ends one process (STACK-EXIT, requester's ruling 12-14 15:13).** A process
+7. **A process end caused by the environment or a resource (ENV-END).** The headline's
+   `progress` allows a fourth branch, `EventABI.envEndAt` (`EnvEnd`), with two kinds. In both the
+   instance runs on and the runtime is the production one; what the theorem says is that up to that
+   point the native events are a prefix of a source run's (`prefixes`), and nothing after it.
+
+   *Stack exhaustion (STACK-EXIT, requester's ruling 12-14 15:13).* A process
    that needs more stack than its fixed reservation (64 MiB of virtual stack for a process running
    compiled code, 1 GiB for the init process of an executable; 1 MiB resp. 64 MiB on OpenBSD,
    `exports.rs` `COMPILED_STACK_RESERVE` / `INIT_STACK_RESERVE`) is ended by beamrt with
    `system_limit` at the grow call (`exports.rs` `stack_exhausted`); the instance runs on and the
    runtime is the production one. The headline's `progress` allows this end as a fourth branch,
-   `EventABI.stackExitAt`, which holds only at a relocated call to the grow thunk
-   (`MarksRuntime` Q5 `StackExitScope`, both targets, read off the relocation table); that the reservation
+   `envEndAt … .stackExhausted`, which holds only at a relocated call to the grow thunk
+   (`MarksRuntime` Q5 `EnvEndScope`, both targets, read off the relocation table); that the reservation
    is exhausted there is to be trusted in THUNK-RETURN's grow clause (K2). What the theorem says: up to that
    point the native events are a prefix of a source run's (`prefixes`). What it does not say:
    the source has no such end (an unbounded body recursion in the source runs on), so nothing is
@@ -250,7 +255,24 @@ Reservations, each with its row:
    and the ETS tables, registered names and ports the process owns go with it; each other process's
    own theorem still holds, what is lost is the correspondence at the level of the whole system. Until K2's grow
    clause and E1's admission of `GrowStack` land, `grow_stack` stays outside the certified runtime
-   callees (`1c6c9535`): OPEN STACK-EXIT.
+   callees (`1c6c9535`): OPEN ENV-END (its STACK-EXIT branch).
+
+   *Killed by an exit signal (ENV-END v4, R-RT-FETCH).* An exit signal reaches a process only through
+   the runtime's fetch (`Runtime.fetch`), and only when OTP would kill on it (no `trap_exit` and a
+   reason other than `normal`, or `kill`); the runtime then holds it as the process's pending exit
+   (`Runtime.pendingExit`) and ends the process at the next runtime call that checks it
+   (`exit_helper`; the rows that `mayExit`: RecvPeek, RecvWait, Yield, the BIF / apply paths, grow).
+   `envEndAt … .killed` holds only at a relocated call to such a thunk while the runtime holds a
+   pending exit for this process (`MarksRuntime` Q5 `EnvEndScope`), so the kill sits where the
+   machine really fetched an exit, never where the model picks. What the theorem says: every
+   observable event the native code emitted up to the kill, including those between the fetch and
+   the end, appears in order in a prefix of a source run's trace (`prefixes`); this rests on the
+   per-row THUNK-RETURN clauses (ENV-END v4 P1-2) and on SIGNAL-FETCH-COMMUTE. What it does not say:
+   the source has no such end; the exit reason, its propagation to links and monitors (`'EXIT'` /
+   `'DOWN'` messages) and the release of the process's ETS tables, registered names and ports are
+   runtime behaviour after the end (`META-RT`). Under `NO-EXIT-SIGNAL` (a conjunct of today's
+   headline premise `ArrivalsOk`) this kind is empty (`envEndScope_not_killed`), so the headline
+   reads exactly as with stack exhaustion alone until P1-2 lifts that premise.
 8. **Trusted base.** TCB rows (11 with THUNK-RETURN) and META-LOAD / META-RT / META-DRIVER clauses
    (README "Runtime assumptions"); `LoadsImage` fields are model clauses, not proved of beamrt.
    Joint satisfiability on a real object: `ThunkReturnLive.loadsImage_live` (objF0, all seven
