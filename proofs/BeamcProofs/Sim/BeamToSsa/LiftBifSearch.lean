@@ -50,8 +50,8 @@ theorem cmpBytes_str (x y : Str) : ssa.atoms.cmp_bytes x y = ok (cmpBytes x.val 
 theorem compareBifRow_eq (e : ssa.bifs.BifEntry) (m f : Str) (a : U32) :
     ssa.bifs.compare_bif_row e m f a = ok (rowCmp e m f a) := by
   unfold ssa.bifs.compare_bif_row
-  simp only [as_bytes_bind, cmpBytes_str, bind_tc_ok, lift, rowCmp]
-  split_ifs <;> first | rfl | simp_all
+  simp only [as_bytes_bind, cmpBytes_str, lift, rowCmp]
+  split_ifs <;> first | rfl | (simp_all <;> split_ifs <;> first | rfl | omega)
 
 /-- The search, `fuel` halvings deep, over rows `[lo, hi)` of `BIF_ROWS`. -/
 def bifSearch : Nat → Nat → Nat → Str → Str → U32 → Bool
@@ -124,10 +124,9 @@ theorem isOtpBifLoop_eq (m f : Str) (a : U32) :
         rw [← lo1v']
         exact ih lo1 hi hhi (by omega) (by omega)
       · by_cases cg : rowCmp ssa.bifs.BIF_ROWS.val[mid.val] m f a > 0#i32
-        · simp only [cl, cg, ite_false, ite_true, bind_ok, bind_tc_ok]
+        · simp only [cl, cg, ite_false, ite_true, bind_ok]
           exact ih lo mid (by omega) (by omega) (by omega)
-        · simp only [cl, cg, ite_false, bind_ok, bind_tc_ok]
-          all_goals rfl
+        · simp only [cl, cg, ite_false, bind_ok]
 
 /-- **A name `bifSearch` finds resolves BIF first.** -/
 theorem resolves_of_search {m f : Str} {a : U32} (h : bifSearch 10 0 559 m f a = true) :
