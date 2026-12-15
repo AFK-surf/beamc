@@ -457,7 +457,7 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
         let i17 ← lift (d0.o ||| k)
         let i18 ← lift (~~~ k)
         let i19 ← lift (d0.z ||| i18)
-        ok { z := i19, o := i17, slo := i15, shi := i16, ulo := i13, uhi := i14 }
+        ok ({ z := i19, o := i17, slo := i15, shi := i16, ulo := i13, uhi := i14 } : certcheck_derive.Dom)
     else ok { d0 with slo := i15, shi := i16, ulo := i13, uhi := i14 }) = ok r := h
   split at h
   · rename_i heq
@@ -469,7 +469,7 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
       obtain ⟨z1, hz1, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hz1; ok_inj hz1; subst hz1
       obtain ⟨z2, hz2, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hz2; ok_inj hz2; subst hz2
       ok_inj h; subst h
-      have ex : x = i15.bv := BitVec.eq_of_toInt_eq (by rw [← i64_val]; subst heq; omega)
+      have ex : x = i15.bv := BitVec.eq_of_toInt_eq (by show x.toInt = (IScalar.bv i15).toInt; rw [← i64_val]; subst heq; omega)
       have kx : KB (~~~(IScalar.hcast .U64 i15).bv) (IScalar.hcast .U64 i15).bv x := by
         rw [hcastU_bv, ex]; exact KB.exact _
       exact ⟨KB.meet hK kx, HP.1, HP.2, L3, L4⟩
@@ -544,7 +544,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
           ok_inj hq
           obtain ⟨rfl, -⟩ := hq
           obtain ⟨hlt, hp1, hset⟩ := vec_index_mut_ok' hpm
-          obtain ⟨-, hpe⟩ := vec_index_ok' hp
+          obtain ⟨_, hpe⟩ := vec_index_ok' hp
           have e44 : i4 = n := by
             have := hp1.trans hpe.symm
             simp only [Prod.mk.injEq] at this
