@@ -1226,7 +1226,7 @@ theorem exc_decide_shape {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCh
       · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨-, -, rfl, -⟩ := e
         exact ⟨n, rfl⟩
       bindv h as ⟨j, ar3, w1⟩ with hj
-      split at h <;> (try split at h) <;> (try split at h) <;>
+      (repeat' split at h) <;>
         (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨-, -, rfl, -⟩ := e
          exact ⟨n, rfl⟩)
     · replace h := iteB_t c2 h
@@ -1605,6 +1605,11 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           cases Result.ok_injective hh
           unfold BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide at hex
           simp at hex
+          all_goals
+            have h0 := hex.1
+            unfold BeamcCore.CertCheck.opt_verify.VALID
+              BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED at h0
+            revert h0; decide
         | some e => rw [hs] at hh; cases Result.ok_injective hh; rfl
       refine ⟨Or.inr ⟨Or.inl hk, hx, key, r, ar3, ps1, w1, ho, hp, hov3, ?_, hex⟩, rfl⟩
       simpa using hlr
@@ -1639,6 +1644,11 @@ theorem srcTail_taken {ar1 ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
           cases Result.ok_injective hh
           unfold BeamcCore.CertCheck.certcheck_mach.path_check.exc_decide at hex
           simp at hex
+          all_goals
+            have h0 := hex.1
+            unfold BeamcCore.CertCheck.opt_verify.VALID
+              BeamcCore.CertCheck.certcheck_mach.path_check.EXC_RAISED at h0
+            revert h0; decide
         | some e => rw [hs] at hh; cases Result.ok_injective hh; rfl
       refine ⟨Or.inr ⟨Or.inr hk, hx, key, r, ar3, ps1, w1, ho, hp, hov3, ?_, hex⟩, rfl⟩
       simpa using hlr
@@ -2316,6 +2326,7 @@ theorem realized_wf_of {ar ar' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInst
     exact absurd rfl hr
   case effect ds => rw [RR.1]; exact wf
   case marker => rw [RR.1]; exact wf
+  case effectExit d e => rw [RR.1]; exact wf
   case unsupported => exact absurd RR.2 hk
 
 theorem push_ex (v : alloc.vec.Vec ssa.ValId) (x : ssa.ValId) (h : v.val.length < Usize.max) :
@@ -2503,6 +2514,9 @@ theorem instr_grow {A A' : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {sy
     obtain ⟨rfl, -⟩ := RR
     exact ⟨List.prefix_refl _, NewSrc.refl _, fun w => ⟨w, id⟩⟩
   case marker =>
+    obtain ⟨rfl, -⟩ := RR
+    exact ⟨List.prefix_refl _, NewSrc.refl _, fun w => ⟨w, id⟩⟩
+  case effectExit d e =>
     obtain ⟨rfl, -⟩ := RR
     exact ⟨List.prefix_refl _, NewSrc.refl _, fun w => ⟨w, id⟩⟩
   case unsupported =>
@@ -3670,8 +3684,7 @@ theorem src_taken_exc_sound (runtime : Runtime World) (code : Program) (names : 
   have ex : exec runtime code s (.prim ⟨.callBif ma.val fa.val, xs.val.map (operand entry),
       [slot entry dd], some (blockPc f base t.val)⟩) =
       (jump runtime { s with process } (blockPc f base t.val)).prepend trace := by
-    simp [FullSsa.exec, FullSsa.execPrim, hrd, Prim.eval, hcb, FullSsa.bindResults]
-    rfl
+    simp [FullSsa.exec, FullSsa.execPrim, hrd, Prim.eval, hcb]
   obtain ⟨tr, s', hj', er, pc', regs', md'⟩ := jump_ok runtime { s with process } (blockPc f base t.val)
   have hres : BeamcProofs.Top.resumeStep (FullSsa.step runtime code) s = .next (trace ++ tr) s' :=
     BeamcProofs.Top.resumeStep_next (by rw [hstep, ex, hj']; rfl)
