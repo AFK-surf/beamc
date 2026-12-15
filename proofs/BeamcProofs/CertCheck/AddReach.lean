@@ -18,9 +18,13 @@ open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.EvalStable
+open BeamcProofs.CertCheck.SubstMemo (vec_index_mut_ok mem_set_or)
+open BeamcProofs.CertCheck.AddSound (Grows grows_refl intern_grows imm_grows intern_node)
 
 local macro "okc " h:ident : tactic =>
-  `(tactic| (have e := Result.ok_injective $h; subst e))
+  `(tactic| first
+    | (have h' := Result.ok_injective $h:ident; cases h')
+    | (simp at $h:ident))
 
 /-- The flatten postcondition: every term is an input term or reached from the node. -/
 def FlatReach (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (id : Std.U32)
@@ -217,5 +221,518 @@ theorem cancel_inner_allP {P : Std.U32 → Prop} {i : Std.Usize}
     · have e := Result.ok_injective step
       simp only [ControlFlow.done.injEq] at e
       subst e; exact hs
+
+theorem cancel_allP {P : Std.U32 → Prop} {terms out : alloc.vec.Vec (Std.U32 × Bool)} {i : Std.Usize}
+    (h : ssa_sym.sym.Arena.rebuild_loop0 terms i = ok out) (hp : AllP P terms.val) : AllP P out.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize) => AllP P x.1.val)
+    (fun r => AllP P r.val) ?_ ?_ _ _ hp h
+  · rintro ⟨t, ii⟩ x' hs step
+    unfold ssa_sym.sym.Arena.rebuild_loop0.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨j, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨t1, ht1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+      exact cancel_inner_allP ht1 hs
+    · okc step
+  · rintro ⟨t, ii⟩ r hs step
+    unfold ssa_sym.sym.Arena.rebuild_loop0.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨j, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨t1, ht1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · okc step; exact hs
+
+/-! ### The insertion sort keeps its elements -/
+
+/-- Every term satisfies `P` (no `NONE` left after the sort's filter). -/
+def AllS (P : Std.U32 → Prop) (l : List (Std.U32 × Bool)) : Prop := ∀ t ∈ l, P t.1
+
+theorem allS_swap {P : Std.U32 → Prop} {v : List (Std.U32 × Bool)} {i a : Nat} (hi : i < v.length)
+    (ha : a < v.length) (inv : AllS P v) : AllS P ((v.set i v[a]).set a v[i]) := by
+  intro x hx
+  rcases mem_set_or hx with h1 | h1
+  · rcases mem_set_or h1 with h2 | h2
+    · exact inv x h2
+    · subst h2; exact inv _ (List.getElem_mem ha)
+  · subst h1; exact inv _ (List.getElem_mem hi)
+
+theorem allS_swap_ok {P : Std.U32 → Prop} {v : alloc.vec.Vec (Std.U32 × Bool)} {i a0 : Std.Usize}
+    {t p x1 x2 : Std.U32 × Bool} {bk bk1 : (Std.U32 × Bool) → alloc.vec.Vec (Std.U32 × Bool)}
+    (hia : i.val + 1 = a0.val) (hal : a0.val < v.val.length)
+    (ht : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i = ok t)
+    (hp : p = v.val[a0.val])
+    (hb : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i =
+      ok (x1, bk))
+    (hb1 : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk p) a0 =
+      ok (x2, bk1))
+    (iv : AllS P v.val) :
+    AllS P (bk1 t).val ∧ (bk1 t).val.length = v.val.length := by
+  obtain ⟨hil, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ ht
+  obtain ⟨-, hs⟩ := vec_index_mut_ok hb
+  obtain ⟨-, hs1⟩ := vec_index_mut_ok hb1
+  rw [hs1, hs, hp]
+  exact ⟨allS_swap hil hal iv, by simp⟩
+
+/-- The insertion inner loop keeps `AllS`. -/
+
+theorem sort_inner_allS {P : Std.U32 → Prop} {live out : alloc.vec.Vec (Std.U32 × Bool)} {a : Std.Usize}
+    (inv : AllS P live.val) (hal : a.val < live.val.length)
+    (h : ssa_sym.sym.Arena.rebuild_loop1_loop0 live a = ok out) : AllS P out.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop1_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize) =>
+      AllS P x.1.val ∧ x.2.val < x.1.val.length)
+    (fun r => AllS P r.val) ?_ ?_ _ _ ⟨inv, hal⟩ h
+  · rintro ⟨v, a0⟩ x' ⟨iv, hl⟩ step
+    simp only at iv hl
+    unfold ssa_sym.sym.Arena.rebuild_loop1_loop0.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨i, hi, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hia : i.val + 1 = a0.val := by
+        have := UScalar.sub_equiv a0 1#usize
+        rw [hi] at this; simp at this; omega
+      obtain ⟨⟨i1, u⟩, h1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨hal2, hp⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+      replace step : (if i1 > i2 then (do
+            let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            let (_, bk) ← alloc.vec.Vec.index_mut
+              (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            let (_, bk1) ← alloc.vec.Vec.index_mut
+              (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+            ok (cont (bk1 t, i)))
+          else (do
+            let (i3, _) ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            if i3 = i2 then (do
+              let (_, b1) ← alloc.vec.Vec.index
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+              if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v))
+            else ok (done v))) = ok (cont x') := step
+      have finish : ∀ (t x1 x2 : Std.U32 × Bool) (bk bk1 : (Std.U32 × Bool) → alloc.vec.Vec (Std.U32 × Bool)),
+          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i = ok t →
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i =
+            ok (x1, bk) →
+          alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0 =
+            ok (x2, bk1) →
+          AllS P (bk1 t).val ∧ i.val < (bk1 t).val.length := by
+        intro t x1 x2 bk bk1 ht hb hb1
+        obtain ⟨r1, r2⟩ := allS_swap_ok hia hl ht hp hb hb1 iv
+        exact ⟨r1, by rw [r2]; omega⟩
+      split at step
+      · obtain ⟨t, ht, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨x1, bk⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨x2, bk1⟩, hb1, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+        exact finish _ _ _ _ _ ht hb hb1
+      · obtain ⟨⟨i3, u3⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        replace step : (if i3 = i2 then (do
+              let (_, b1) ← alloc.vec.Vec.index
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+              if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v))
+            else ok (done v)) = ok (cont x') := step
+        split at step
+        · obtain ⟨⟨u4, b1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          replace step : (if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v)) = ok (cont x') := step
+          split at step
+          · okc step
+          · split at step
+            · obtain ⟨t, ht, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨⟨x1, bk⟩, hb, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨⟨x2, bk1⟩, hb1, step⟩ := (bind_eq_ok _ _ _).mp step
+              okc step
+              exact finish _ _ _ _ _ ht hb hb1
+            · okc step
+        · okc step
+    · okc step
+  · -- every `done` returns the current vector
+    rintro ⟨v, a0⟩ r ⟨iv, -⟩ step
+    simp only at iv
+    unfold ssa_sym.sym.Arena.rebuild_loop1_loop0.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨i, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨i1, u⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨i2, b⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      replace step : (if i1 > i2 then (do
+            let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            let (_, bk) ← alloc.vec.Vec.index_mut
+              (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            let (_, bk1) ← alloc.vec.Vec.index_mut
+              (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+            ok (cont (bk1 t, i)))
+          else (do
+            let (i3, _) ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+            if i3 = i2 then (do
+              let (_, b1) ← alloc.vec.Vec.index
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+              if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v))
+            else ok (done v))) = ok (done r) := step
+      split at step
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+      · obtain ⟨⟨i3, u3⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        replace step : (if i3 = i2 then (do
+              let (_, b1) ← alloc.vec.Vec.index
+                (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+              if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v))
+            else ok (done v)) = ok (done r) := step
+        split at step
+        · obtain ⟨⟨u4, b1⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+          replace step : (if b1 then ok (done v)
+              else if b then (do
+                let t ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i
+                let (_, bk1) ← alloc.vec.Vec.index_mut
+                  (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) (bk (i2, b)) a0
+                ok (cont (bk1 t, i)))
+              else ok (done v)) = ok (done r) := step
+          split at step
+          · okc step; exact iv
+          · split at step
+            · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+              okc step
+            · okc step; exact iv
+        · okc step; exact iv
+    · okc step; exact iv
+
+theorem sort_allS {P : Std.U32 → Prop} {terms out : alloc.vec.Vec (Std.U32 × Bool)}
+    (hp : AllP P terms.val)
+    (h : ssa_sym.sym.Arena.rebuild_loop1 terms (alloc.vec.Vec.new (Std.U32 × Bool)) 0#usize = ok out) :
+    AllS P out.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize) => AllS P x.1.val)
+    (fun r => AllS P r.val) ?_ ?_ _ _ (by simp [AllS, alloc.vec.Vec.new]) h
+  · rintro ⟨lv, ii⟩ x' hm step
+    simp only at hm
+    unfold ssa_sym.sym.Arena.rebuild_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hi2 := hp.idx h2
+      replace step : (if (i2 != ssa_sym.sym.NONE) = true then (do
+            let live1 ← alloc.vec.Vec.push lv (i2, b)
+            let live2 ← ssa_sym.sym.Arena.rebuild_loop1_loop0 live1 (alloc.vec.Vec.len lv)
+            let i3 ← ii + 1#usize
+            ok (cont (live2, i3)))
+          else (do
+            let i3 ← ii + 1#usize
+            ok (cont (lv, i3)))) = ok (cont x') := step
+      split at step
+      · rename_i hne
+        have hne' : i2 ≠ ssa_sym.sym.NONE := by simpa using hne
+        obtain ⟨live1, hl1, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨live2, hl2, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+        have hl1' := push_ok _ _ _ hl1
+        have inv1 : AllS P live1.val := by
+          intro y hy
+          rw [hl1'] at hy
+          rcases List.mem_append.mp hy with m | m
+          · exact hm y m
+          · rw [List.mem_singleton.mp m]; exact hi2.resolve_left hne'
+        exact sort_inner_allS inv1 (by rw [hl1']; simp) hl2
+      · obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+        exact hm
+    · okc step
+  · rintro ⟨lv, ii⟩ r hm step
+    simp only at hm
+    unfold ssa_sym.sym.Arena.rebuild_loop1.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨i2, b⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      replace step : (if (i2 != ssa_sym.sym.NONE) = true then (do
+            let live1 ← alloc.vec.Vec.push lv (i2, b)
+            let live2 ← ssa_sym.sym.Arena.rebuild_loop1_loop0 live1 (alloc.vec.Vec.len lv)
+            let i3 ← ii + 1#usize
+            ok (cont (live2, i3)))
+          else (do
+            let i3 ← ii + 1#usize
+            ok (cont (lv, i3)))) = ok (done r) := step
+      split at step
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        okc step
+    · okc step; exact hm
+
+/-! ### The folds build only from good terms (generic in the goodness predicate) -/
+
+section Gen
+
+variable (C : Arena → Prop) (G : Arena → Std.U32 → Prop)
+
+/-- `G` is closed under the nodes `rebuild` interns, in every admissible arena `C`. -/
+structure Closed : Prop where
+  add : ∀ T, C T → ∀ (id a b : Std.U32), T.nodes.val[id.val]? = some (.Add a b) →
+    G T a → G T b → G T id
+  sub : ∀ T, C T → ∀ (id a b : Std.U32), T.nodes.val[id.val]? = some (.Sub a b) →
+    G T a → G T b → G T id
+  imm : ∀ T, C T → ∀ (id : Std.U32) (c : Std.U64), T.nodes.val[id.val]? = some (.Imm c) → G T id
+
+/-- `x` is good in every admissible later arena of `ar` without overflow. -/
+def Later (ar : Arena) (x : Std.U32) : Prop :=
+  ∀ T, C T → ar.nodes.val <+: T.nodes.val → ar.overflow = false → G T x
+
+variable {C G}
+
+theorem grows_trans' {a b c : Arena} (h1 : Grows a b) (h2 : Grows b c) : Grows a c := by
+  obtain ⟨p1, s1⟩ := h1; obtain ⟨p2, s2⟩ := h2
+  exact ⟨p1.trans p2, fun e => s2 (s1 e)⟩
+
+theorem Later.mono {ar ar' : Arena} {x : Std.U32} (h : Later C G ar x) (g : Grows ar ar') :
+    Later C G ar' x := by
+  obtain ⟨p, s⟩ := g
+  intro T hc hT ho
+  refine h T hc (p.trans hT) ?_
+  cases e : ar.overflow
+  · rfl
+  · rw [s e] at ho; cases ho
+
+theorem imm_later (cl : Closed C G) {ar ar' : Arena} {c : Std.U64} {id : Std.U32}
+    (h : ssa_sym.sym.Arena.imm ar c = ok (id, ar')) : Later C G ar' id := by
+  intro T hc hT ho
+  unfold ssa_sym.sym.Arena.imm at h
+  obtain ⟨hn, -, -⟩ := intern_node h hT ho
+  exact cl.imm T hc _ _ hn
+
+theorem fold2_reach (cl : Closed C G) {ar0 out : Arena} {live : alloc.vec.Vec (Std.U32 × Bool)}
+    {acc0 accOut : Std.U32} (hm : AllS (Later C G ar0) live.val)
+    (h0 : acc0 = ssa_sym.sym.NONE ∨ Later C G ar0 acc0)
+    (h : ssa_sym.sym.Arena.rebuild_loop2 ar0 live acc0 0#usize = ok (out, accOut)) :
+    Grows ar0 out ∧ (accOut = ssa_sym.sym.NONE ∨ Later C G out accOut) := by
+  unfold ssa_sym.sym.Arena.rebuild_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : Arena × Std.U32 × Std.Usize) =>
+      Grows ar0 x.1 ∧ (x.2.1 = ssa_sym.sym.NONE ∨ Later C G x.1 x.2.1))
+    (fun (r : Arena × Std.U32) => Grows ar0 r.1 ∧ (r.2 = ssa_sym.sym.NONE ∨ Later C G r.1 r.2))
+    ?_ ?_ _ _ ⟨grows_refl _, h0⟩ h
+  · rintro ⟨self, acc, i⟩ x' ⟨hg, hacc⟩ step
+    simp only at hg hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop2.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hi2 : Later C G ar0 i2 := by
+        obtain ⟨h2b, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+        have := hm _ (List.getElem_mem h2b); rw [← e2] at this; exact this
+      obtain ⟨⟨self1, acc1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+      simp only
+      split at hbr
+      · okc hbr; exact ⟨hg, hacc⟩
+      · split at hbr
+        · okc hbr; exact ⟨hg, .inr (hi2.mono hg)⟩
+        · rename_i hn
+          obtain ⟨⟨acc2, self2⟩, hint, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+          okc hbr
+          refine ⟨grows_trans' hg (intern_grows hint), .inr fun T hc hT ho => ?_⟩
+          obtain ⟨hnode, hpT, ho0⟩ := intern_node hint hT ho
+          exact cl.add T hc _ _ _ hnode (hacc.resolve_left hn T hc hpT ho0)
+            (hi2.mono hg T hc hpT ho0)
+    · okc step
+  · rintro ⟨self, acc, i⟩ r ⟨hg, hacc⟩ step
+    simp only at hg hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop2.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · okc step; exact ⟨hg, hacc⟩
+
+theorem fold3_reach (cl : Closed C G) {ar0 out : Arena} {live : alloc.vec.Vec (Std.U32 × Bool)}
+    {acc0 accOut : Std.U32} (hm : AllS (Later C G ar0) live.val)
+    (h0 : acc0 = ssa_sym.sym.NONE ∨ Later C G ar0 acc0)
+    (h : ssa_sym.sym.Arena.rebuild_loop3 ar0 live acc0 0#usize = ok (out, accOut)) :
+    Grows ar0 out ∧ (accOut = ssa_sym.sym.NONE ∨ Later C G out accOut) := by
+  unfold ssa_sym.sym.Arena.rebuild_loop3 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : Arena × Std.U32 × Std.Usize) =>
+      Grows ar0 x.1 ∧ (x.2.1 = ssa_sym.sym.NONE ∨ Later C G x.1 x.2.1))
+    (fun (r : Arena × Std.U32) => Grows ar0 r.1 ∧ (r.2 = ssa_sym.sym.NONE ∨ Later C G r.1 r.2))
+    ?_ ?_ _ _ ⟨grows_refl _, h0⟩ h
+  · rintro ⟨self, acc, i⟩ x' ⟨hg, hacc⟩ step
+    simp only at hg hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop3.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨i2, b⟩, h2, step⟩ := (bind_eq_ok _ _ _).mp step
+      have hi2 : Later C G ar0 i2 := by
+        obtain ⟨h2b, e2⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ h2
+        have := hm _ (List.getElem_mem h2b); rw [← e2] at this; exact this
+      obtain ⟨⟨self1, acc1⟩, hbr, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+      simp only
+      split at hbr
+      · obtain ⟨⟨self2, base⟩, hb0, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        obtain ⟨⟨acc2, self3⟩, hint, hbr⟩ := (bind_eq_ok _ _ _).mp hbr
+        okc hbr
+        have hbase : Grows self self2 ∧ Later C G self2 base := by
+          split at hb0
+          · obtain ⟨⟨base1, self4⟩, himm, hb0⟩ := (bind_eq_ok _ _ _).mp hb0
+            okc hb0
+            exact ⟨imm_grows himm, imm_later cl himm⟩
+          · rename_i hn
+            okc hb0
+            exact ⟨grows_refl _, hacc.resolve_left hn⟩
+        obtain ⟨g1, hl⟩ := hbase
+        refine ⟨grows_trans' hg (grows_trans' g1 (intern_grows hint)), .inr fun T hc hT ho => ?_⟩
+        obtain ⟨hnode, hpT, ho0⟩ := intern_node hint hT ho
+        exact cl.sub T hc _ _ _ hnode (hl T hc hpT ho0) (hi2.mono (grows_trans' hg g1) T hc hpT ho0)
+      · okc hbr; exact ⟨hg, hacc⟩
+    · okc step
+  · rintro ⟨self, acc, i⟩ r ⟨hg, hacc⟩ step
+    simp only at hg hacc
+    unfold ssa_sym.sym.Arena.rebuild_loop3.body at step
+    try dsimp only at step
+    split at step
+    · obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      okc step
+    · okc step; exact ⟨hg, hacc⟩
+
+/-- **`rebuild` builds only from its terms**: its node is good when the terms are. -/
+theorem rebuild_reach (cl : Closed C G) {ar ar' : Arena} {terms terms1 : alloc.vec.Vec (Std.U32 × Bool)}
+    {k : Std.U64} {r : Std.U32} (hp : AllP (Later C G ar) terms.val)
+    (h : ssa_sym.sym.Arena.rebuild ar terms k = ok (r, ar', terms1)) :
+    Grows ar ar' ∧ Later C G ar' r := by
+  unfold ssa_sym.sym.Arena.rebuild at h
+  obtain ⟨t1, ht1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨live, hlive, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨self1, acc⟩, hf2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨self2, acc1⟩, hf3, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hm := sort_allS (cancel_allP ht1 hp) hlive
+  obtain ⟨g2, a2⟩ := fold2_reach cl hm (.inl rfl) hf2
+  obtain ⟨g3, a3⟩ := fold3_reach cl (fun t ht => (hm t ht).mono g2) a2 hf3
+  replace h : (if acc1 = ssa_sym.sym.NONE then (do
+        let (acc2, self3) ← ssa_sym.sym.Arena.imm self2 k
+        ok (acc2, self3, t1))
+      else if k = 0#u64 then ok (acc1, self2, t1)
+      else (do
+        let (c, self3) ← ssa_sym.sym.Arena.imm self2 k
+        let (acc2, self4) ← ssa_sym.sym.Arena.intern self3 (BeamcCore.Opt.ssa_sym.sym.Node.Add acc1 c)
+        ok (acc2, self4, t1))) = ok (r, ar', terms1) := h
+  split at h
+  · obtain ⟨⟨acc2, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+    okc h
+    exact ⟨grows_trans' (grows_trans' g2 g3) (imm_grows himm), imm_later cl himm⟩
+  · rename_i hn
+    split at h
+    · okc h; exact ⟨grows_trans' g2 g3, a3.resolve_left hn⟩
+    · obtain ⟨⟨c, self3⟩, himm, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨acc2, self4⟩, hint, h⟩ := (bind_eq_ok _ _ _).mp h
+      okc h
+      have gi := imm_grows himm
+      refine ⟨grows_trans' (grows_trans' (grows_trans' g2 g3) gi) (intern_grows hint),
+        fun T hc hT ho => ?_⟩
+      obtain ⟨hnode, hpT, ho3⟩ := intern_node hint hT ho
+      exact cl.add T hc _ _ _ hnode ((a3.resolve_left hn).mono gi T hc hpT ho3)
+        (imm_later cl himm T hc hpT ho3)
+
+/-- **`Arena::add` builds only from what `a` and `b` reach.** -/
+theorem add_reach (cl : Closed C G) {ar ar' : Arena} {a b r : Std.U32} {neg : Bool}
+    (hr : ∀ t : Std.U32, (Reaches (wArena ar) a.val t.val ∨ Reaches (wArena ar) b.val t.val) →
+      Later C G ar t)
+    (h : ssa_sym.sym.Arena.add ar a b neg = ok (r, ar')) : Grows ar ar' ∧ Later C G ar' r := by
+  unfold ssa_sym.sym.Arena.add at h
+  obtain ⟨⟨b1, terms, k⟩, hfa, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨terms1, k1, ok1⟩, hfb, h⟩ := (bind_eq_ok _ _ _).mp h
+  have fa := flatten_reach ar a false _ _ _ hfa
+  replace h : (if ok1 then (do
+        let (i, self1, _) ← ssa_sym.sym.Arena.rebuild ar terms1 k1
+        ok (i, self1))
+      else (do
+        let n ← if neg then ok (BeamcCore.Opt.ssa_sym.sym.Node.Sub a b)
+          else ok (BeamcCore.Opt.ssa_sym.sym.Node.Add a b)
+        ssa_sym.sym.Arena.intern ar n)) = ok (r, ar') := h
+  split at h
+  · obtain ⟨⟨i, self1, t'⟩, hreb, h⟩ := (bind_eq_ok _ _ _).mp h
+    okc h
+    refine rebuild_reach cl ?_ hreb
+    intro t ht
+    right
+    split at hfb
+    · obtain ⟨⟨ok2, terms2, k2⟩, hf2, hfb⟩ := (bind_eq_ok _ _ _).mp hfb
+      okc hfb
+      rcases flatten_reach ar b neg _ _ _ hf2 t ht with m | m
+      · rcases fa t m with m' | m'
+        · simp [alloc.vec.Vec.new] at m'
+        · exact hr _ (.inl m')
+      · exact hr _ (.inr m)
+    · okc hfb
+      rcases fa t ht with m' | m'
+      · simp [alloc.vec.Vec.new] at m'
+      · exact hr _ (.inl m')
+  · obtain ⟨n, hn', h⟩ := (bind_eq_ok _ _ _).mp h
+    refine ⟨intern_grows h, fun T hc hT ho => ?_⟩
+    obtain ⟨hnode, hpT, ho0⟩ := intern_node h hT ho
+    have la := hr a (.inl .refl) T hc hpT ho0
+    have lb := hr b (.inr .refl) T hc hpT ho0
+    split at hn'
+    · okc hn'; exact cl.sub T hc _ _ _ hnode la lb
+    · okc hn'; exact cl.add T hc _ _ _ hnode la lb
+
+end Gen
 
 end BeamcProofs.CertCheck.AddReach
