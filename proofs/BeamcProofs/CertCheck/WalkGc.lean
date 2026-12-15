@@ -25,6 +25,7 @@ open BeamcProofs.CertCheck.Extend
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.SubstState (Below)
 open BeamcProofs.CertCheck.SegStep (BelowM)
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 
 /-- A GC-stable old node reaches no value node, in any later well-formed arena. -/
 theorem rl_stable {L : Nat → Prop} {ar ar' : Arena} {x : Nat}
@@ -66,7 +67,7 @@ theorem cov_collect {ar ar' : Arena} {st' : MState} {live' : Nat → Prop}
 /-- **A collection keeps `CohAt`**: `cohCollect`'s premises, the new state's bookkeeping, and
 what each node the new state names is (stable, a live root value node, or a `Fresh`). -/
 theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
-    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     (pre : ar.nodes.val <+: ar'.nodes.val)
     (wf : Arena.WF (wArena ar')) (fu : FreshUnique (wArena ar'))
     (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
@@ -84,7 +85,8 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
     (mem : ∀ e ∈ st'.mem.val, e.2.1 = 8#u8 ∧
       R'.mem.read64 (collectVal (wArena ar') E0 ρ φ fv e.1.val) =
         collectVal (wArena ar') E0 ρ φ fv e.2.2.val)
-    (region : BeamcProofs.CertCheck.Region.RegionFactsE
+    {Zn' : BeamcProofs.CertCheck.Region.Zones}
+    (region : BeamcProofs.CertCheck.Region.RegionFacts Zn'
       (collectEnv (wArena ar') E0 ρ φ fv live') (collectVal (wArena ar') E0 ρ φ fv) st')
     (sia : InArena (ar', st'))
     (live : ∀ x, StateNodeF st' x → Stable (wArena ar) x ∨
@@ -92,7 +94,7 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
     {lits : certcheck_word.Lits} (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
     (hlt : LitsTrue ρ lits) (kept : ∀ p ∈ lits.v.val, StableFv (wArena ar) fv ρ p.1.val)
     (litsLive : LitsRL live' ar' lits) :
-    CohAt R' lits (ar', st') :=
+    CohAt Zn' R' lits (ar', st') :=
   ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) pre.length_le, _, _, _,
     cohCollect hc pre wf fu noOvf small E0 ag opq fv live' hfv hval regs flags memEnv mem region,
     fun k a b hk => opq k a b hk, cov_collect pre live,
@@ -103,8 +105,8 @@ the literals' cover hold for free; the literals are true and in the arena. -/
 theorem cohAt_start {R : Reads} {lits : certcheck_word.Lits} {ar : Arena} {st : MState}
     {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     (sia : InArena (ar, st)) (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
-    (hc : Coh R ar st E ρ φ) (opq : OpqFree E) (all : ∀ i, E.live i) (hlt : LitsTrue ρ lits) :
-    CohAt R lits (ar, st) :=
+    (hc : Coh Zn R ar st E ρ φ) (opq : OpqFree E) (all : ∀ i, E.live i) (hlt : LitsTrue ρ lits) :
+    CohAt Zn R lits (ar, st) :=
   ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ, hc, opq,
     fun _ _ _ _ _ _ _ y _ _ => all y, hlt, fun _ _ _ _ _ _ _ y _ _ => all y⟩
 
