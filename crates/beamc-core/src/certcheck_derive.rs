@@ -1532,9 +1532,9 @@ fn and_node(ar: &mut Arena, x: u32, y: u32) -> u32 {
             if x == y {
                 x
             } else if x <= y {
-                ar.intern_ck(Node::And(x, y))
+                ar.intern(Node::And(x, y))
             } else {
-                ar.intern_ck(Node::And(y, x))
+                ar.intern(Node::And(y, x))
             }
         }
     }
@@ -1708,7 +1708,7 @@ mod tests {
     #[test]
     fn absent_operand_domain_is_top_not_indexed() {
         let mut ar = Arena::new();
-        let n = ar.intern_ck(Node::Shift(SH_SHL, NONE, 3));
+        let n = ar.intern(Node::Shift(SH_SHL, NONE, 3));
         assert!(!ar.overflow);
         let st0 = St { doms: Vec::new(), ex: Vec::new(), rel: Vec::new(), vals: Vec::new(), bottom: false, bad: false };
         let t = dom_of(&ar, &st0, NONE);
