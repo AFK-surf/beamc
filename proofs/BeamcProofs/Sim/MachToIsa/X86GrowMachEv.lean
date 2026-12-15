@@ -185,7 +185,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   have hsubK : ∀ r ∈ Arch.x86.growKeeps, r ∈ x86GrowKept := by decide
   have hsubC : ∀ r ∈ Arch.x86.csrs, r ∈ x86GrowKept := by decide
   -- Now the row, clause by clause.
-  simp only [RowSat, abiTable]
+  simp only [RowSat, abiTable, rowOf, entryOf]
   refine ⟨⟨rfl, trivial, trivial, trivial, ?_⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
     keepReg 15 (by decide), fun r hr' => keepReg r (hsubK r hr'), ?_, ?_, ?_, ms.proc.world, ?_, ?_,
     (by simp), ?_, ?_, ?_⟩
@@ -193,7 +193,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     rw [sp, h4]
   · intro f hf hw
     left
-    simp only [decide_eq_false_iff_not, not_or] at hw
+    simp only [decide_eq_false_iff_not, List.mem_cons, List.not_mem_nil, or_false, not_or] at hw
     exact ctxWordKeep f hf hw.1 hw.2
   · intro _ a hin _
     right; left
@@ -325,7 +325,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
   refine ⟨rpc, .rtCall hrun (by simp [AbiTable.calleeAt, hop]) ?_
     (x86_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hslot htop hapart hown hownOff hownBins rsp
       rkeep rmem (by rw [← tlim]; exact rlower) rguard), x86GrowM_rel ms.m t'⟩
-  simp only [CallSiteOk, abiTable, Arch.x86]
+  simp only [CallSiteOk, abiTable, rowOf, entryOf, Arch.x86]
   exact ⟨by omega, htop, halign, hctx, trivial, fun h => by simp at h⟩
 
 end BeamcProofs.Sim

@@ -291,7 +291,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   have hspm : (a64GrowM ms.m t').regs 31 = ms.m.regs 31 := by
     show (if (31 : Nat) = 31 then t'.sp else t'.x 31) = ms.m.regs 31
     rw [if_pos rfl, sp, hr.sp]
-  simp only [RowSat, abiTable]
+  simp only [RowSat, abiTable, rowOf, entryOf]
   refine ⟨⟨rfl, trivial, trivial, trivial, hspm⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
     keepReg 28 (by decide), fun r hr' => ?_, ?_, ?_, ?_, ms.proc.world, ?_, ?_, (by simp), ?_, ?_, ?_⟩
   · rcases hsubK r hr' with h | h
@@ -299,7 +299,7 @@ theorem a64_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     · subst h; exact keep30
   · intro f hf hw
     left
-    simp only [decide_eq_false_iff_not, not_or] at hw
+    simp only [decide_eq_false_iff_not, List.mem_cons, List.not_mem_nil, or_false, not_or] at hw
     exact ctxWordKeep f hf hw.1 hw.2
   · intro _ a hin _
     right; left
@@ -412,7 +412,7 @@ theorem a64_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
   refine ⟨rpc, .rtCall hrun (by simp [AbiTable.calleeAt, hop]) ?_
     (a64_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hapart hown hownOff hownBins hlo rsp rlr rkeep
       rmem rlower rguard), a64GrowM_rel hr t'⟩
-  simp only [CallSiteOk, abiTable, Arch.a64]
+  simp only [CallSiteOk, abiTable, rowOf, entryOf, Arch.a64]
   exact ⟨hlo, htop, halign, hctx, trivial, fun h => by simp at h⟩
 
 end BeamcProofs.Sim
