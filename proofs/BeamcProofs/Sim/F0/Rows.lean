@@ -4,7 +4,7 @@
 `RowSat` unpacked for the rows of the concrete table the F0 templates call. `osBody_quiet`: a
 non-collecting OSBODY row (`Raise`) resumes at the next op of the same activation, keeps SP,
 `ctx`, the CSRs, the stack words, the `ctx` words it does not write, every representation, the
-world and the mailbox (the concrete table admits no signal), and the separation.
+world and the mailbox (no signal arrives: `noSignals`, from `F0-ONE-PROCESS`), and the separation.
 -/
 import BeamcProofs.Sim.F0.Moves
 
@@ -45,8 +45,9 @@ structure QuietRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxFie
 /-- A non-collecting OSBODY row of the concrete table: the row's semantics with world `w₁`, and
 the quiet facts with the world equal to `w₁`. -/
 theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop}
-    (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop}
+    (noSignals : ∀ w pid msgs exit w', signals runtime w pid msgs exit w' →
+      msgs = [] ∧ exit = none ∧ w' = w)
     {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem}
     (hsem : sem.ownsMailbox = false)
     {s s' : MachEv.State W} {tr : Trace}
@@ -56,8 +57,10 @@ theorem osBody_quiet {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime 
         s'.proc.mailbox = s.proc.mailbox := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
     ctxReg, -, ctxFrame, stack, ⟨csrs, -, repr, -, -, -, take⟩, w₁, holds, signal, -, sep, off, bins⟩ := sat
-  obtain ⟨msgs, exit, sig, args, len, pend⟩ := signal
-  obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
+  rw [if_pos ⟨rfl, hsem⟩] at signal
+  obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
+  obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ _ sig
+  simp only [List.map_nil] at args
   have mail : s'.proc.mailbox = s.proc.mailbox := by
     have drop : s'.proc.mailbox.drop s.proc.mailbox.length = [] :=
       List.forall₂_nil_right_iff.mp args
@@ -113,17 +116,21 @@ structure CollectRow (arch : Arch) (abi : Abi) (prog : Prog) (writes : List CtxF
 
 /-- A collecting OSBODY row of the concrete table. -/
 theorem osBody_collect {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
-    {signals : W → List FullVal → Option FullVal → W → Prop}
-    (noSignals : ∀ w msgs exit w', signals w msgs exit w' → msgs = [] ∧ exit = none ∧ w' = w)
+    {signals : Runtime W → W → EntityId → List (Bool × FullVal) → Option FullVal → W → Prop}
+    (noSignals : ∀ w pid msgs exit w', signals runtime w pid msgs exit w' →
+      msgs = [] ∧ exit = none ∧ w' = w)
     {writes : List CtxField} {liveX : MState → Nat} {sem : RowSem}
+    (hsem : sem.ownsMailbox = false)
     {s s' : MachEv.State W} {tr : Trace}
     (sat : RowSat arch abi prog runtime signals (osBodyRow true true writes liveX sem) s tr s') :
     CollectRow arch abi prog writes liveX s s' ∧
       ∃ w₁, RowSem.holds arch abi prog runtime sem s tr w₁ s' ∧ s'.proc.world = w₁ := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
     ctxReg, -, ctxFrame, stack, ⟨relocated, csrs⟩, w₁, holds, signal, -, sep, off, bins⟩ := sat
-  obtain ⟨msgs, exit, sig, args, -, pend⟩ := signal
-  obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ sig
+  rw [if_pos ⟨rfl, hsem⟩] at signal
+  obtain ⟨msgs, exit, sig, args, -, -, pend⟩ := signal
+  obtain ⟨rfl, rfl, hw⟩ := noSignals _ _ _ _ _ sig
+  simp only [List.map_nil] at args
   refine ⟨⟨pc, func, frames, entered, sp, running, stackTop, stackLo, env, ctxAddr, ctxReg,
     ?_, ?_, relocated, csrs, List.forall₂_nil_right_iff.mp args, ?_, sep, off, bins⟩, w₁, holds, hw⟩
   · intro f notW notX h1 h2 h3 h4 h5 h6 h7
@@ -176,14 +183,16 @@ structure GrowRow (arch : Arch) (abi : Abi) (prog : Prog) (s s' : MachEv.State W
 theorem grow_row {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
-    {s s' : MachEv.State W} {tr : Trace}
+    (one : runtime.OneProcess) {s s' : MachEv.State W} {tr : Trace}
     (sat : RowSat arch abi prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals
       ((abiTable (W := W) arch thunkOf unpack exportOf).row .grow) s tr s') :
     GrowRow arch abi prog s s' ∧ tr = [] := by
   obtain ⟨⟨pc, func, frames, entered, sp⟩, running, stackTop, stackLo, env, -, -, -, ctxAddr,
     ctxReg, kept, -, stack, ⟨-, -, repr, -, -, -, take⟩, w₁, holds, signal, -, sep, off, bins⟩ := sat
-  obtain ⟨msgs, exit, sig, args, len, pend⟩ := signal
-  obtain ⟨rfl, rfl, hw⟩ := sig
+  rw [if_pos ⟨rfl, rfl⟩] at signal
+  obtain ⟨msgs, exit, sig, args, len, -, pend⟩ := signal
+  obtain ⟨rfl, rfl, hw⟩ := Runtime.Fetches.of_oneProcess one sig
+  simp only [List.map_nil] at args
   obtain ⟨htr, hw₁, limit⟩ := holds
   have mail : s'.proc.mailbox = s.proc.mailbox := by
     have drop : s'.proc.mailbox.drop s.proc.mailbox.length = [] :=

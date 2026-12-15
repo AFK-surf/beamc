@@ -404,6 +404,8 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
     HopR arch abi prog cert bootSp runtime code m t' →
       MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
         ∀ tbl' : AbiTable W, ChainHereF arch prog tbl' m
+  /-- `F0-ONE-PROCESS`: no signal reaches the process (named premise of the hop). -/
+  one : runtime.OneProcess
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=
   frames_nil h.rel h.stk
@@ -546,7 +548,7 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
         (by rw [hpoint]; exact rk)
     · obtain ⟨_, _, hsub, hjcc, hcold, -⟩ := full
       obtain ⟨tr', t'', step', htr', sc, run2, callee, site, chain, post⟩ :=
-        reds_cold runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc
+        reds_cold runtime at_.one code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc
           at_.top row' rc hkc (coldOk reds imm cold kc hsub hjcc hcold)
       have stk'' := reds_stack at_.stk row' step'
       have seg : Segment (resumeStep (FullSsa.step runtime code)) t 1 (tr' ++ []) t'' :=
@@ -555,7 +557,7 @@ theorem flight_reds (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
       have runC := run1.trans run2
       have running := Run.running_of_callee runC at_.rel.running callee
       have noExit : sc.proc.pendingExit = none := by
-        rw [Run.pendingExit runC]; exact at_.noExit
+        rw [Run.pendingExit at_.one runC]; exact at_.noExit
       have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
         (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
         running callee site chain noExit (fun h => (h rfl).elim)
@@ -674,10 +676,10 @@ theorem flight_raise (ok : HopCore W arch abi prog cert p code thunkOf unpack ex
   obtain ⟨x, defined⟩ := raise_defined row' (safe_now at_.safe)
   have parity := ((ok.certWf s.func fc at_.hfc).2).parity
   obtain ⟨step, sc, run, callee, site, chain, post⟩ :=
-    raise_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc at_.top
+    raise_top runtime at_.one code ok.archOk ok.abiOk ok.hv ok.pok ok.fits at_.rel parity at_.hfc at_.top
       rok row' defined
   have running := Run.running_of_callee run at_.rel.running callee
-  have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit
+  have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit at_.one run]; exact at_.noExit
   have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
     running callee site chain noExit (fun h => (h rfl).elim)
@@ -783,11 +785,11 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
     rw [mapM_some_length _ _ reads, List.length_map]
   have wf := (ok.certWf s.func fc at_.hfc).2
   obtain ⟨⟨trc, htrc, step⟩, sc, run, callee, site, chain, post⟩ :=
-    tail_mfa_top runtime code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
+    tail_mfa_top runtime at_.one code ok.archOk ok.abiOk ok.hv ok.pok ok.functional ok.fits at_.rel
       wf.parity at_.hfc at_.top wf.modAtom.2 ok.xretNe rok f0 row' reads
       (by rw [hlen]; exact builtin)
   have running := Run.running_of_callee run at_.rel.running callee
-  have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit run]; exact at_.noExit
+  have noExit : sc.proc.pendingExit = none := by rw [Run.pendingExit at_.one run]; exact at_.noExit
   have callAt := MFlight.atCall (archOk := ok.archOk) (low := FullSsa.step runtime code)
     (R := HopR arch abi prog cert bootSp runtime code) (stop := stop) (s := t) (owed := [])
     running callee site chain noExit (fun h => (h rfl).elim)
@@ -795,7 +797,7 @@ theorem flight_tail (ok : HopCore W arch abi prog cert p code thunkOf unpack exp
       obtain ⟨htr, se, run2, ends⟩ := post tr sr sat
       have srRun : sr.outcome = .running := sat.2.1
       have noExit2 : se.proc.pendingExit = none := by
-        rw [Run.pendingExit run2, rowSat_pendingExit sat]; exact noExit
+        rw [Run.pendingExit at_.one run2, rowSat_pendingExit at_.one sat]; exact noExit
       cases hout : (runtime.bifStep t.process.world t.frame.point.modAtom m f vals).1 with
       | returned v =>
         simp only [hout] at step htr ends

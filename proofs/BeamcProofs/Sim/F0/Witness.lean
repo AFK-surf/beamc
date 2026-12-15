@@ -663,7 +663,7 @@ theorem init0 :
 
 /-- **The hop for `module_info/0`**: with B3's three premises and the source's safety, `f0_hop` gives the simulation from the boot state `s0`. -/
 theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
-    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit)
+    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code0)
       (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 [])) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
@@ -672,7 +672,7 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 safe
+  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 one safe
 
 
 /-! ## The source is safe from its entry -/
@@ -767,20 +767,20 @@ theorem safe0 (runtime : Runtime Unit) :
 
 /-- **The hop for `module_info/0`, safety discharged**: only B3's three premises remain. -/
 theorem f0_hop_module_info0_safe (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
-    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
+    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) (one : runtime.OneProcess) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop_module_info0 hv functional notNonValue runtime (safe0 runtime)
+  f0_hop_module_info0 hv functional notNonValue runtime one (safe0 runtime)
 
 
 /-- **Row 22 for `module_info/0`**: the hop's related states each step, end, or are at a
 permitted middle terminal (`f0_hop_live` with `traces0` and `frameEnterTotal_x86`). -/
 theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFunctional)
-    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) :
+    (notNonValue : FullReprNotNonValue) (runtime : Runtime Unit) (one : runtime.OneProcess) :
     ∃ hop : RankedSimulationRel (MachEvStep Arch.x86 abi0 prog0 (tbl0 Unit) runtime)
         (MachEv.Ends Arch.x86 abi0 prog0 (tbl0 Unit))
         (stepEdge (resumeStep (FullSsa.step runtime code0)))
@@ -794,6 +794,6 @@ theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullR
         ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code0)) s n trace s' ∧
           FullSsa.step runtime code0 s' = .stuck :=
   f0_hop_live (hopOk0 hv functional notNonValue) traces0 (frameEnterTotal_x86 frameFits0)
-    init0.1 init0.2.2 init0.2.1 (safe0 runtime)
+    init0.1 init0.2.2 init0.2.1 one (safe0 runtime)
 
 end BeamcProofs.Sim.F0.Witness

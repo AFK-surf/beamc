@@ -37,6 +37,7 @@ theorem guardAhead_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p :
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch AbiWitness.abiReal prog s0 fc process args)
+    (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∀ k trace m',
@@ -44,7 +45,7 @@ theorem guardAhead_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p :
         runtime) s0 k trace m' →
       MachEv.Guard arch AbiWitness.abiReal prog (abiTable (W := W) arch thunkOf unpack exportOf) m' := by
   obtain ⟨hop, related, guard⟩ := machSim_of_progChecked (exportOf := exportOf) (e := e)
-    (runtime := runtime) archOk real xretNotEntry built chk xretNe init hfc boot safe
+    (runtime := runtime) archOk real xretNotEntry built chk xretNe init hfc boot one safe
   intro k trace m' path
   obtain ⟨_, _, _, _, _, related', _, _⟩ := hop.replay path related
   exact guard related'
@@ -126,6 +127,7 @@ theorem guardAhead_of_call {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.Ss
     (xretNe : prog.xret ≠ 0)
     {call : BeamcProofs.Opt.FullPassSound.ExportedCall} {point : Point} {process : Process W}
     (entered : call.entry code = some point)
+    (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code) (State.initial point process call.args))
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0)
     (entryLink : ∃ fc, cert.funcs s0.func = some fc ∧ point = ⟨fc.modAtom, fc.base⟩ ∧
@@ -142,6 +144,6 @@ theorem guardAhead_of_call {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.Ss
   obtain ⟨fc, hfc, rfl, count⟩ := entryLink
   exact guardAhead_of_progChecked archOk real xretNotEntry built chk xretNe init hfc
     (bootOk_of_entryParamsTerm (terms _ fc hfc) count (accepted_of_entry entered) argsRepr world
-      mailbox) safe
+      mailbox) one safe
 
 end BeamcProofs.Sim.F0.Narrow

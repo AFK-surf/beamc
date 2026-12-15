@@ -690,7 +690,8 @@ theorem loadsImage_f0_x86 :
       marks := marks_f0
       loads := rfl
       bifTable := linkF0_bifTable
-      thunkReturn := thunkReturn_f0 }⟩
+      thunkReturn := thunkReturn_f0
+      oneProcess := fun _ _ => rfl }⟩
 
 /-! ## Non-vacuity (R10) -/
 
