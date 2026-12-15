@@ -794,7 +794,7 @@ theorem fallthroughSiteF0 (argsRead : EdgeArgsRead) (enteredAll : PlacementEnter
   have stack := fallthrough_stack site width entered stopAt atEnd roomBlock
   have next := site.next_start stopAt roomBlock
   -- the source side: F0 offsets are the identity
-  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr ins := allowed _ moduleMem
+  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftAdmit.Admitted ins := allowed _ moduleMem
   obtain ⟨i, modAt, ctxRun⟩ := site.contextOrigin _ setting.prog
   have offsets := moduleContext_offsets ctxRun
   have inside : site.bytecode.val < site.lifted.input.m.code.val.length :=

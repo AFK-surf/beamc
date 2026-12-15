@@ -6,7 +6,7 @@ The per-module facts come from three places:
 * `beam::decode_module` (`validate_module` → `check_labels` / `check_instr_operands`): every
   instruction has its opcode's operand count and kinds, its atoms, registers and labels in range
   (`Frontend.decode_module_operands`, `Top.Loader`);
-* the narrow check (`ssa::program::check_narrow`): every instruction is an `F0Instr`
+* the narrow check (`ssa::program::check_narrow`): every instruction is admitted (`LiftAdmit.Admitted`)
   (`first_wide_module`), the literal table is empty, and the module tables are `TablesNarrow`
   (`first_untabled_module`: no lambda, no native record, the atom table starts with the module
   name and has no repeated text, imports name atoms of the table, every `call_ext_only` has its
@@ -947,12 +947,22 @@ theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Con
     simp [instructionOffsets, List.length_scanl, stripReflection]
     omega
 
-/-- Every F0 instruction of a decoded module lowers under the reference front end. -/
-theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
-    (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
-    {ctx : Context} (hctx : moduleContext link m [] = some ctx)
-    {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftF0Rows.F0Instr ins) (pc : Nat) :
-    (lowerInstruction ctx pc ins).isSome := by
+/-- The `projects` field of the admission table: on a decoded narrow module, an instruction of
+`spec`'s opcode and shape lowers under the reference front end. -/
+def ProjOk (spec : LiftAdmit.OpSpec) : Prop :=
+  ∀ {link : Linkage} {m d : BeamModule} {bytes : Slice U8}, beam.decode_module bytes = ok (.Ok d) →
+    m = stripReflection d → (∀ a ∈ m.atoms.val, a ∈ link.names) → TablesNarrow m →
+    ∀ {ctx : Context}, moduleContext link m [] = some ctx →
+    ∀ {ins : BeamInstr}, ins ∈ m.code.val → ins.opcode.val = spec.opcode → spec.shape ins →
+      ∀ pc : Nat, (lowerInstruction ctx pc ins).isSome
+
+set_option hygiene false in
+/-- The decoded operand facts of `ins` every `projects` case starts from. -/
+local macro "proj_start" : tactic => `(tactic| (
+  intro link m d bytes hd hm atomsIn narrow ctx hctx ins mem op shape pc
+  simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
+    LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -965,91 +975,119 @@ theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripRef
     intro j hj
     obtain ⟨ha, k⟩ := kinds j hj
     exact ⟨by simpa using ha, by simpa using k⟩
-  obtain ⟨hlink, hm, hlit, hoff⟩ := Loader.context_eq hctx
-  have op := f0.opcode
-  simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at op
-  rcases op with op | op | op | op | op | op | op | op | op | op | op
-  · -- label
-    cases Loader.entry_of hoi (X := 1#u32) (by rw [op]; rfl) opInfo_1
-    obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
-    obtain ⟨v, rfl⟩ := kind_unsigned (Loader.kindAt spec_U kinds' 0 (by simp) _ rfl a0 (by simp [h]))
-    exact lower_label_isSome ctx pc ins v op h
-  · -- func_info
-    cases Loader.entry_of hoi (X := 2#u32) (by rw [op]; rfl) opInfo_2
-    obtain ⟨a0, a1, a2, h⟩ := Loader.len3 (by simpa using len)
-    obtain ⟨a, rfl⟩ := kind_atom (Loader.kindAt spec_AAU kinds' 0 (by simp) _ rfl a0 (by simp [h]))
-    obtain ⟨b, rfl⟩ := kind_atom (Loader.kindAt spec_AAU kinds' 1 (by simp) _ rfl a1 (by simp [h]))
-    obtain ⟨u, rfl⟩ := kind_unsigned (Loader.kindAt spec_AAU kinds' 2 (by simp) _ rfl a2 (by simp [h]))
-    exact lower_func_info_isSome ctx pc ins a b u op h
-  · -- int_code_end
-    cases Loader.entry_of hoi (X := 3#u32) (by rw [op]; rfl) opInfo_3
-    exact lower_int_code_end_isSome ctx pc ins op (List.eq_nil_of_length_eq_zero (by simpa using len))
-  · -- call
-    have op' : ins.opcode = 4#u16 := UScalar.eq_of_val_eq (by simpa using op)
-    obtain ⟨a, l, h, small⟩ := f0.call op'
-    exact lower_local_tail hd hm hoff mem small (.inr (.inr ⟨op, h⟩)) pc
-  · -- call_last
-    have op' : ins.opcode = 5#u16 := UScalar.eq_of_val_eq (by simpa using op)
-    obtain ⟨a, l, h, small⟩ := f0.callLast op'
-    exact lower_local_tail hd hm hoff mem small (.inl ⟨op, h⟩) pc
-  · -- call_only
-    have op' : ins.opcode = 6#u16 := UScalar.eq_of_val_eq (by simpa using op)
-    obtain ⟨a, l, h, small⟩ := f0.callOnly op'
-    exact lower_local_tail hd hm hoff mem small (.inr (.inl ⟨op, h⟩)) pc
-  · -- return
-    cases Loader.entry_of hoi (X := 19#u32) (by rw [op]; rfl) opInfo_19
-    exact lower_return_isSome ctx pc ins op (List.eq_nil_of_length_eq_zero (by simpa using len))
-  · -- move
-    cases Loader.entry_of hoi (X := 64#u32) (by rw [op]; rfl) opInfo_64
-    obtain ⟨src, dst, h⟩ := Loader.len2 (by simpa using len)
-    have op' : ins.opcode = 64#u16 := UScalar.eq_of_val_eq (by simpa using op)
-    obtain ⟨reg, rfl⟩ := f0.moveDst op' src dst h
-    have srcF0 := f0.moveSrc op' src (by simp [h])
-    have srcRng := rng src (by simp [h])
-    have dstRng : reg.val < 1024 := rng (.XReg reg) (by simp [h])
-    refine lower_move_isSome ctx pc ins src (.XReg reg) op h ?_ (by simp [register, dstRng])
-    unfold Context.src
-    rw [hlink, hm, hlit]
-    cases src
-    all_goals first
-      | (exfalso; exact srcF0)
-      | skip
-    · simp [source, register, immediate]
-    · rename_i i
-      have hi : i.val < m.atoms.val.length := srcRng
-      obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
-      simp [source, register, immediate, hid]
-    · have hr : _ < 1024 := srcRng
-      simp [source, register, hr]
-    · simp [source, register, immediate]
-  · -- call_ext_only
-    cases Loader.entry_of hoi (X := 78#u32) (by rw [op]; rfl) opInfo_78
-    obtain ⟨a0, a1, h⟩ := Loader.len2 (by simpa using len)
-    obtain ⟨n, rfl⟩ := kind_unsigned (Loader.kindAt spec_UI kinds' 0 (by simp) _ rfl a0 (by simp [h]))
-    have k1 := Loader.kindAt spec_UI kinds' 1 (by simp) _ rfl a1 (by simp [h])
-    obtain ⟨i, rfl⟩ := kind_import k1
-    obtain ⟨e, he, earity⟩ := narrow.callArity ins mem op n i h
-    have op' : ins.opcode = 78#u16 := UScalar.eq_of_val_eq (by simpa using op)
-    have small := f0.arity op' n i h
-    have eIn := narrow.imports e (List.mem_of_getElem? he)
-    obtain ⟨ma, hma⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn eIn.1)
-    obtain ⟨fa, hfa⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn eIn.2)
-    refine lower_call_ext_only_isSome ctx pc ins n i op h (modAtom := ma) (funAtom := fa) ?_ small
-    unfold Context.import
-    rw [hlink, hm]
-    simp [he, hma, hfa, earity]
-  · -- line
-    cases Loader.entry_of hoi (X := 153#u32) (by rw [op]; rfl) opInfo_153
-    obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
-    exact lower_line_isSome ctx pc ins a0 op h
-  · -- test_heap
-    cases Loader.entry_of hoi (X := 16#u32) (by rw [op]; rfl) opInfo_16
-    obtain ⟨a0, a1, h⟩ := Loader.len2 (by simpa using len)
-    obtain ⟨live, rfl⟩ := kind_unsigned (Loader.kindAt spec_MU kinds' 1 (by simp) _ rfl a1 (by simp [h]))
-    obtain ⟨_, hshape⟩ := check_instr_operands_parts hops
-    obtain ⟨_, _, _, pheap, _⟩ := check_loader_shape_parts hshape
-    exact lower_test_heap_isSome ctx pc ins a0 live op h
-      ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
+  obtain ⟨hlink, hm, hlit, hoff⟩ := Loader.context_eq hctx))
+
+theorem proj_label : ProjOk LiftAdmit.specLabel := by
+  proj_start
+  cases Loader.entry_of hoi (X := 1#u32) (by rw [op]; rfl) opInfo_1
+  obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
+  obtain ⟨v, rfl⟩ := kind_unsigned (Loader.kindAt spec_U kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+  exact lower_label_isSome ctx pc ins v op h
+
+theorem proj_funcInfo : ProjOk LiftAdmit.specFuncInfo := by
+  proj_start
+  cases Loader.entry_of hoi (X := 2#u32) (by rw [op]; rfl) opInfo_2
+  obtain ⟨a0, a1, a2, h⟩ := Loader.len3 (by simpa using len)
+  obtain ⟨a, rfl⟩ := kind_atom (Loader.kindAt spec_AAU kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+  obtain ⟨b, rfl⟩ := kind_atom (Loader.kindAt spec_AAU kinds' 1 (by simp) _ rfl a1 (by simp [h]))
+  obtain ⟨u, rfl⟩ := kind_unsigned (Loader.kindAt spec_AAU kinds' 2 (by simp) _ rfl a2 (by simp [h]))
+  exact lower_func_info_isSome ctx pc ins a b u op h
+
+theorem proj_intCodeEnd : ProjOk LiftAdmit.specIntCodeEnd := by
+  proj_start
+  cases Loader.entry_of hoi (X := 3#u32) (by rw [op]; rfl) opInfo_3
+  exact lower_int_code_end_isSome ctx pc ins op (List.eq_nil_of_length_eq_zero (by simpa using len))
+
+theorem proj_call : ProjOk LiftAdmit.specCall := by
+  proj_start
+  obtain ⟨a, l, h, small⟩ := shape
+  exact lower_local_tail hd hm hoff mem small (.inr (.inr ⟨op, h⟩)) pc
+
+theorem proj_callLast : ProjOk LiftAdmit.specCallLast := by
+  proj_start
+  obtain ⟨a, l, h, small⟩ := shape
+  exact lower_local_tail hd hm hoff mem small (.inl ⟨op, h⟩) pc
+
+theorem proj_callOnly : ProjOk LiftAdmit.specCallOnly := by
+  proj_start
+  obtain ⟨a, l, h, small⟩ := shape
+  exact lower_local_tail hd hm hoff mem small (.inr (.inl ⟨op, h⟩)) pc
+
+theorem proj_return : ProjOk LiftAdmit.specReturn := by
+  proj_start
+  cases Loader.entry_of hoi (X := 19#u32) (by rw [op]; rfl) opInfo_19
+  exact lower_return_isSome ctx pc ins op (List.eq_nil_of_length_eq_zero (by simpa using len))
+
+theorem proj_move : ProjOk LiftAdmit.specMove := by
+  proj_start
+  cases Loader.entry_of hoi (X := 64#u32) (by rw [op]; rfl) opInfo_64
+  obtain ⟨src, dst, h⟩ := Loader.len2 (by simpa using len)
+  obtain ⟨reg, rfl⟩ := shape.2 src dst h
+  have srcF0 := shape.1 src (by simp [h])
+  have srcRng := rng src (by simp [h])
+  have dstRng : reg.val < 1024 := rng (.XReg reg) (by simp [h])
+  refine lower_move_isSome ctx pc ins src (.XReg reg) op h ?_ (by simp [register, dstRng])
+  unfold Context.src
+  rw [hlink, hm, hlit]
+  cases src
+  all_goals first
+    | (exfalso; exact srcF0)
+    | skip
+  · simp [source, register, immediate]
+  · rename_i i
+    have hi : i.val < m.atoms.val.length := srcRng
+    obtain ⟨id, hid⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn hi)
+    simp [source, register, immediate, hid]
+  · have hr : _ < 1024 := srcRng
+    simp [source, register, hr]
+  · simp [source, register, immediate]
+
+theorem proj_callExtOnly : ProjOk LiftAdmit.specCallExtOnly := by
+  proj_start
+  cases Loader.entry_of hoi (X := 78#u32) (by rw [op]; rfl) opInfo_78
+  obtain ⟨a0, a1, h⟩ := Loader.len2 (by simpa using len)
+  obtain ⟨n, rfl⟩ := kind_unsigned (Loader.kindAt spec_UI kinds' 0 (by simp) _ rfl a0 (by simp [h]))
+  have k1 := Loader.kindAt spec_UI kinds' 1 (by simp) _ rfl a1 (by simp [h])
+  obtain ⟨i, rfl⟩ := kind_import k1
+  obtain ⟨e, he, earity⟩ := narrow.callArity ins mem op n i h
+  have small := shape n i h
+  have eIn := narrow.imports e (List.mem_of_getElem? he)
+  obtain ⟨ma, hma⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn eIn.1)
+  obtain ⟨fa, hfa⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn eIn.2)
+  refine lower_call_ext_only_isSome ctx pc ins n i op h (modAtom := ma) (funAtom := fa) ?_ small
+  unfold Context.import
+  rw [hlink, hm]
+  simp [he, hma, hfa, earity]
+
+theorem proj_line : ProjOk LiftAdmit.specLine := by
+  proj_start
+  cases Loader.entry_of hoi (X := 153#u32) (by rw [op]; rfl) opInfo_153
+  obtain ⟨a0, h⟩ := Loader.len1 (by simpa using len)
+  exact lower_line_isSome ctx pc ins a0 op h
+
+theorem proj_testHeap : ProjOk LiftAdmit.specTestHeap := by
+  proj_start
+  cases Loader.entry_of hoi (X := 16#u32) (by rw [op]; rfl) opInfo_16
+  obtain ⟨a0, a1, h⟩ := Loader.len2 (by simpa using len)
+  obtain ⟨live, rfl⟩ := kind_unsigned (Loader.kindAt spec_MU kinds' 1 (by simp) _ rfl a1 (by simp [h]))
+  obtain ⟨_, hshape⟩ := check_instr_operands_parts hops
+  obtain ⟨_, _, _, pheap, _⟩ := check_loader_shape_parts hshape
+  exact lower_test_heap_isSome ctx pc ins a0 live op h
+    ((heap_need_ok_true pheap).2 op a0 (by simp [h]))
+
+/-- **The `projects` field of every entry.** -/
+theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
+  LiftAdmit.forall_spec proj_label proj_funcInfo proj_intCodeEnd proj_call proj_callLast proj_callOnly
+    proj_return proj_move proj_callExtOnly proj_line proj_testHeap
+
+/-- Every admitted instruction of a decoded module lowers under the reference front end. -/
+theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
+    (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
+    {ctx : Context} (hctx : moduleContext link m [] = some ctx)
+    {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftAdmit.Admitted ins) (pc : Nat) :
+    (lowerInstruction ctx pc ins).isSome := by
+  obtain ⟨spec, specMem, op, shape, _⟩ := f0
+  exact projects_all spec specMem hd hm atomsIn narrow hctx mem op shape pc
 
 end Lower
 
@@ -1070,7 +1108,7 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     (atomsUnique : m.atoms.val.Nodup)
     (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
-    (f0 : ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins) :
+    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) :
     ∃ p, projectModule link m [] = some p := by
   subst hm
   set m := stripReflection d with hmDef

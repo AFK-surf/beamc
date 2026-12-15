@@ -27,7 +27,7 @@ def EntryTypesF0 : Prop :=
     (linked : LiftMixed.LinkedLift core f), linked.emitted.val_types.val.length ≤ U32.max
 
 /-- **`ENTRY-LIFT-F0`.** -/
-theorem entryLiftF0_of (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a)
+theorem entryLiftF0_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
     (labelDefs : LabelDefsF0) (fits : EntryFitsF0) (types : EntryTypesF0) : EntryLiftF0 := by
   intro World runtime core _ real lifted folded setting f0 codeFits f linked
   have mem := linked_module_mem setting linked

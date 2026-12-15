@@ -194,13 +194,13 @@ theorem f0PlacedOrLabel : F0PlacedOrLabel := by
     cases pieces with
     | recvEnd site fetched opcode _ _ _ _ =>
       have f0 := f0Placed runtime core real lifted folded _ _ _ setting allowed site fetched
-      have member := f0.1
+      have member := f0.opcode_mem
       rw [opcode] at member
-      simp [LiftF0Rows.F0Opcodes] at member
+      simp [LiftAdmit.opcodes_eq] at member
     | matchPiece piece =>
       have f0 := f0Placed runtime core real lifted folded _ _ _ setting allowed piece.site piece.fetched
-      have member := f0.1
+      have member := f0.opcode_mem
       rw [piece.opcode] at member
-      simp [LiftF0Rows.F0Opcodes] at member
+      simp [LiftAdmit.opcodes_eq] at member
 
 end BeamcProofs.Top.LiftHopGeneric

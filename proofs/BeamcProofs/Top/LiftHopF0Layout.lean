@@ -349,12 +349,12 @@ theorem placement_no_y {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf c
   exact ⟨ny0, nf0⟩
 
 /-- F0 opcodes never allocate. -/
-theorem f0_no_alloc {ins : beamc_core.beam.BeamInstr} (f0 : LiftF0Rows.F0Instr ins) :
+theorem f0_no_alloc {ins : beamc_core.beam.BeamInstr} (f0 : LiftAdmit.Admitted ins) :
     ¬ AllocOpcode ins.opcode := by
   intro alloc
-  have member := f0.1
+  have member := f0.opcode_mem
   rcases alloc with e | e | e | e <;> rw [e] at member <;>
-    simp [LiftF0Rows.F0Opcodes, beamc_core.beam.opcodes.OP_ALLOCATE, beamc_core.beam.opcodes.OP_ALLOCATE_ZERO,
+    simp [LiftAdmit.opcodes_eq, beamc_core.beam.opcodes.OP_ALLOCATE, beamc_core.beam.opcodes.OP_ALLOCATE_ZERO,
       beamc_core.beam.opcodes.OP_ALLOCATE_HEAP, beamc_core.beam.opcodes.OP_ALLOCATE_HEAP_ZERO] at member
 
 /-- Under `Setting`, a placement lifts a module of the real program (`LinkedLift.origin`). -/
@@ -367,11 +367,11 @@ theorem placement_module_mem {World : Type} {runtime : Runtime World} {core : Be
   exact List.mem_of_getElem? atM
 
 /-- The function-wide `simple` premise from `F0Only`, given that F0 operands are plain (E1's
-operand conjunct of `F0Instr`). -/
+operand conjunct of `LiftAdmit.Admitted`). -/
 theorem placement_simple {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program}
     {folded : LiftGuard.SourceProgram} {s t : BeamcProofs.Spec.FullMachine.Frame}
-    (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a)
+    (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
     (setting : Setting runtime core real lifted folded) (f0 : F0Only real)
     (site : LiftMixed.FramePlacement core s t) :
     ∀ ins ∈ site.lifted.input.m.code.val, (∀ a ∈ ins.args.val, SimpleArg a) ∧ ¬ AllocOpcode ins.opcode :=
@@ -380,7 +380,7 @@ theorem placement_simple {World : Type} {runtime : Runtime World} {core : BeamcC
     ⟨plain ins f0ins, f0_no_alloc f0ins⟩
 
 /-- `F0NoY`'s statement, given E1's operand conjunct. -/
-theorem f0NoY_of (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a)
+theorem f0NoY_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
     {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (s t : BeamcProofs.Spec.FullMachine.Frame)
@@ -389,7 +389,7 @@ theorem f0NoY_of (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args
   (placement_no_y site (placement_simple plain setting f0 site)).1
 
 /-- `CallArityBelow`'s statement (C3 ruling 12-12 11:36), given E1's operand conjunct. -/
-theorem callArityBelow_of (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a)
+theorem callArityBelow_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
     {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (s t : BeamcProofs.Spec.FullMachine.Frame) (ins : beamc_core.beam.BeamInstr) (n i : U64) (stop : Usize)
@@ -404,7 +404,7 @@ theorem callArityBelow_of (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈
 /-- `X-ARGS-BELOW` (`LiftF0Sites.XArgsBelow`), given E1's operand conjunct: the X registers a
 placement's dispatch collects lie in the register file (`x_args` reads each), which is the X bank
 alone (`compute_layout` leaves no Y and no F area). -/
-theorem xArgsBelow_of (plain : ∀ ins, LiftF0Rows.F0Instr ins → ∀ a ∈ ins.args.val, SimpleArg a)
+theorem xArgsBelow_of (plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a)
     {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]
     (real : RealLift core) (lifted : LiftSsaExt.Program) (folded : LiftGuard.SourceProgram)
     (s t : BeamcProofs.Spec.FullMachine.Frame) (site : LiftMixed.FramePlacement core s t) (n : U64)
