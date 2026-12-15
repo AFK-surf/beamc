@@ -73,14 +73,13 @@ sources the lifter reads into one value each. -/
 def testShape (ins : beam.BeamInstr) : Prop :=
   ∃ (l : U32) (rest : List beam.BeamArg), ins.args.val = .Label l :: rest ∧ rest ≠ [] ∧ ∀ a ∈ rest, F0Src a
 
-/-- `test_arity Fail Src Arity`. -/
-def testArityShape (ins : beam.BeamInstr) : Prop :=
-  ∃ (l : U32) (a : beam.BeamArg) (n : U64), ins.args.val = [.Label l, a, .Unsigned n] ∧ F0Src a
-
-/-- The comparisons (`is_lt` .. `is_ne_exact`, 39–44) and type tests (`is_integer` .. `is_bitstr`) the
-narrow build admits (`ssa::program::test_opcode`). -/
+/-- The comparisons (`is_lt` .. `is_ne_exact`, 39–44) and type tests the narrow build admits
+(`ssa::program::test_opcode`): those the reference front end lowers (`Frontend.lowerInstruction`).
+The type guards it decodes as `LiftGuard.SourceGuard` (`is_atom` 48, `is_nil` 52,
+`is_nonempty_list` 56, `is_tuple` 57, `test_arity` 58) are not admitted: their source is no
+reference instruction. -/
 def testOpcodes : List Nat :=
-  [39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55, 56, 57, 77, 114, 129]
+  [39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 77, 114, 129]
 
 /-! ### The table -/
 
@@ -95,13 +94,12 @@ def specMove : OpSpec := ⟨64, moveShape⟩
 def specCallExtOnly : OpSpec := ⟨78, callExtOnlyShape⟩
 def specLine : OpSpec := ⟨153, fun _ => True⟩
 def specTestHeap : OpSpec := ⟨16, fun _ => True⟩
-def specTestArity : OpSpec := ⟨58, testArityShape⟩
 def specTest (op : Nat) : OpSpec := ⟨op, testShape⟩
 
 /-- **The admitted opcodes.** Order is irrelevant; opcodes are distinct (`opcodes_nodup`). -/
 def admittedSpecs : List OpSpec :=
   [specLabel, specFuncInfo, specIntCodeEnd, specCall, specCallLast, specCallOnly, specReturn, specMove,
-    specCallExtOnly, specLine, specTestHeap, specTestArity] ++ testOpcodes.map specTest
+    specCallExtOnly, specLine, specTestHeap] ++ testOpcodes.map specTest
 
 theorem mem_label : specLabel ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_funcInfo : specFuncInfo ∈ admittedSpecs := by simp [admittedSpecs]
@@ -114,7 +112,6 @@ theorem mem_move : specMove ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_callExtOnly : specCallExtOnly ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_line : specLine ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_testHeap : specTestHeap ∈ admittedSpecs := by simp [admittedSpecs]
-theorem mem_testArity : specTestArity ∈ admittedSpecs := by simp [admittedSpecs]
 theorem mem_test {op : Nat} (member : op ∈ testOpcodes) : specTest op ∈ admittedSpecs := by
   simp only [admittedSpecs, List.mem_append, List.mem_map]
   exact .inr ⟨op, member, rfl⟩
@@ -129,17 +126,17 @@ theorem forall_spec {P : OpSpec → Prop} (label : P specLabel) (funcInfo : P sp
     (intCodeEnd : P specIntCodeEnd) (call : P specCall) (callLast : P specCallLast)
     (callOnly : P specCallOnly) (ret : P specReturn) (move : P specMove)
     (callExtOnly : P specCallExtOnly) (line : P specLine) (testHeap : P specTestHeap)
-    (testArity : P specTestArity) (test : ∀ op ∈ testOpcodes, P (specTest op)) :
+    (test : ∀ op ∈ testOpcodes, P (specTest op)) :
     ∀ s ∈ admittedSpecs, P s := by
   intro s mem
   simp only [admittedSpecs, List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil,
     or_false] at mem
-  rcases mem with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) | ⟨op, member, rfl⟩
+  rcases mem with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) | ⟨op, member, rfl⟩
   all_goals first | assumption | exact test op member
 
 theorem opcodes_eq : admittedSpecs.map OpSpec.opcode =
-    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 58, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
-      53, 55, 56, 57, 77, 114, 129] := rfl
+    [1, 2, 3, 4, 5, 6, 19, 64, 78, 153, 16, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 77,
+      114, 129] := rfl
 
 theorem opcodes_nodup : (admittedSpecs.map OpSpec.opcode).Nodup := by
   rw [opcodes_eq]; decide

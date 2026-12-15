@@ -1110,14 +1110,14 @@ fn assemble_program(
 
 /// The BEAM opcodes the certified build accepts (`LiftAdmit.admittedSpecs`): the narrow first
 /// closure, `label` 1, `func_info` 2, `int_code_end` 3, `test_heap` 16, `return` 19, `move` 64,
-/// `call_ext_only` 78, `line` 153; and the tests of the tests/branches family: the comparisons
-/// `is_lt` .. `is_ne_exact` 39-44, the type tests `is_integer` .. `is_binary` 45-53, `is_list` 55,
-/// `is_nonempty_list` 56, `is_tuple` 57, `is_function` 77, `is_boolean` 114, `is_bitstr` 129, and
-/// `test_arity` 58. Widening it means adding an opcode here only after its row of the lift hop is
-/// proved.
-pub const CERTIFIED_OPCODES: [u16; 30] = [
-    1, 2, 3, 16, 19, 64, 78, 153, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 55,
-    56, 57, 58, 77, 114, 129,
+/// `call_ext_only` 78, `line` 153; and the tests of the tests/branches family the reference front
+/// end lowers (`Frontend.lowerInstruction`): the comparisons `is_lt` .. `is_ne_exact` 39-44 and the
+/// type tests `is_integer` 45, `is_float` 46, `is_number` 47, `is_pid` 49, `is_reference` 50,
+/// `is_port` 51, `is_binary` 53, `is_list` 55, `is_function` 77, `is_boolean` 114, `is_bitstr`
+/// 129. Widening it means adding an opcode here only after its row of the lift hop is proved.
+pub const CERTIFIED_OPCODES: [u16; 25] = [
+    1, 2, 3, 16, 19, 64, 78, 153, 39, 40, 41, 42, 43, 44, 45, 46, 47, 49, 50, 51, 53, 55, 77, 114,
+    129,
 ];
 
 fn opcode_allowed(op: u16) -> bool {
@@ -1187,12 +1187,6 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         ins.args.len() == 2
             && narrow_src(&ins.args[0])
             && matches!(ins.args[1], BeamArg::XReg(_))
-    } else if ins.opcode == 58 {
-        // `test_arity Fail Src Arity`: the lifter reads `Src` into one value (`read`).
-        ins.args.len() == 3
-            && matches!(ins.args[0], BeamArg::Label(_))
-            && narrow_src(&ins.args[1])
-            && matches!(ins.args[2], BeamArg::Unsigned(_))
     } else if test_opcode(ins.opcode) {
         // `is_* Fail Src..`: a fail label, then sources the lifter reads into one value each.
         test_shape(&ins.args)
@@ -1203,7 +1197,15 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
 
 /// The comparisons and type tests of the tests/branches family (`LiftAdmit.testOpcodes`).
 fn test_opcode(op: u16) -> bool {
-    (op >= 39 && op <= 53) || (op >= 55 && op <= 57) || op == 77 || op == 114 || op == 129
+    (op >= 39 && op <= 47)
+        || op == 49
+        || op == 50
+        || op == 51
+        || op == 53
+        || op == 55
+        || op == 77
+        || op == 114
+        || op == 129
 }
 
 /// A test's operands: a fail label, then one or more narrow sources.
