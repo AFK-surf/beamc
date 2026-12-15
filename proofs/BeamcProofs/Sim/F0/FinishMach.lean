@@ -494,22 +494,20 @@ theorem step_enter {s : MachEv.State W} {fr : Std.U32}
     exact ⟨rfl, _, post, rfl⟩
   | _ => simp_all
 
-/-- The concrete table keeps the pending exit: it admits no exit signal. -/
+/-- The concrete table keeps the pending exit when no exit signal arrives (`F0-ONE-PROCESS`). -/
 theorem step_pendingExit {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}
     {s' : MachEv.State W}
+    (one : runtime.OneProcess)
     (e : MachEvStep arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s') :
     s'.proc.pendingExit = s.proc.pendingExit := by
   cases e with
   | rtCall _ _ _ sat =>
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, sig, -⟩ := sat
-    split at sig
-    · obtain ⟨msgs, exit, hs, -, -, hp⟩ := sig
-      obtain ⟨-, rfl, -⟩ := hs
-      rw [hp]
-      cases s.proc.pendingExit <;> rfl
-    · exact sig.2.2
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, -, ⟨-, hpf⟩, -⟩ := sat
+    rcases hpf with h | ⟨w, msgs, e, w', hs, -⟩
+    · exact h
+    · cases (Runtime.Fetches.of_oneProcess one hs).2.1
   | _ => rfl
 
 /-- A row post-state of the concrete table keeps the pending exit. -/
@@ -517,26 +515,25 @@ theorem rowSat_pendingExit {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {row : AbiRow} {s : MachEv.State W}
     {tr : Trace} {s' : MachEv.State W}
+    (one : runtime.OneProcess)
     (sat : RowSat arch abi prog runtime (abiTable (W := W) arch thunkOf unpack exportOf).signals
       row s tr s') :
     s'.proc.pendingExit = s.proc.pendingExit := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, sig, -⟩ := sat
-  split at sig
-  · obtain ⟨msgs, exit, hs, -, -, hp⟩ := sig
-    obtain ⟨-, rfl, -⟩ := hs
-    rw [hp]
-    cases s.proc.pendingExit <;> rfl
-  · exact sig.2.2
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, w₁, -, -, ⟨-, hpf⟩, -⟩ := sat
+  rcases hpf with h | ⟨w, msgs, e, w', hs, -⟩
+  · exact h
+  · cases (Runtime.Fetches.of_oneProcess one hs).2.1
 
 theorem Run.pendingExit {thunkOf : Nat → Option ThunkKind}
     {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)} {s : MachEv.State W} {tr : Trace}
     {s' : MachEv.State W}
+    (one : runtime.OneProcess)
     (run : Run arch abi prog (abiTable arch thunkOf unpack exportOf) runtime s tr s') :
     s'.proc.pendingExit = s.proc.pendingExit := by
   induction run with
   | refl => rfl
-  | step e _ _ ih => rw [ih, step_pendingExit e]
+  | step e _ _ ih => rw [ih, step_pendingExit one e]
 
 /-- **`WKAt` at a runtime call site**: a `CallRt` or `GrowStack` writes nothing an edge may not; a
 `CallFunc` to a native thunk pushes its return address (x86-64) inside the process stack

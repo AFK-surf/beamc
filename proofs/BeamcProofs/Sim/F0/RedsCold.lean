@@ -143,7 +143,7 @@ theorem slot_root_iff {lim : Nat} (env : MoveEnv arch abi prog s lim) (top : s.f
 /-- **`cold_yield`.** From the cold label (`RedsCold`), the run reaches the `Yield` call with
 `CallSiteOk`; for every step the row allows, the call emits `[.evYield]` and the run continues to
 the rejoin label, after which `MachRel` holds with the source's `RedsCheck` step. -/
-theorem reds_cold (runtime : Runtime W) (code : Program)
+theorem reds_cold (runtime : Runtime W) (one : runtime.OneProcess) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
@@ -215,7 +215,7 @@ theorem reds_cold (runtime : Runtime W) (code : Program)
     chainHereF_of_rel rel top pin1 unt1, ?_⟩
   intro trY sy sat
   obtain ⟨cr, w₁, holds, hw⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect (fun _ _ _ _ _ h => Runtime.Fetches.of_oneProcess one h) rfl (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [] (fun _ => 0) .yield) sc trY sy from sat)
   obtain ⟨htrY, hw₁⟩ := holds
   refine ⟨htrY, ?_⟩

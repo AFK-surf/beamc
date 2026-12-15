@@ -96,7 +96,7 @@ to the `Raise` call, where `CallSiteOk` holds; after every step the `Raise` row 
 a returned `THE_NON_VALUE` with no pending exit, the class word of `cls` and a reason word
 representing `x`, and ends with `⟨cls, x, st⟩` for every trace `st` the recorded trace words
 denote. -/
-theorem raise_top (runtime : Runtime W) (code : Program)
+theorem raise_top (runtime : Runtime W) (one : runtime.OneProcess) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
@@ -156,7 +156,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
   intro tr sr sat
   obtain ⟨quiet, w₁, holds, -, -⟩ :=
-    osBody_quiet (fun _ _ _ _ h => h) rfl (show RowSat arch abi prog runtime tbl.signals
+    osBody_quiet (fun _ _ _ _ _ h => Runtime.Fetches.of_oneProcess one h) rfl (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .raise) sc tr sr
       from sat)
   obtain ⟨htr, -, hret', hexc⟩ := holds
