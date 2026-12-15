@@ -185,6 +185,24 @@ theorem bv_tag_ne {p q j k : Nat} (al : p % 8 = 0) (lt : p < 2 ^ 64) (ql : q % 8
   rw [bv_ptr_toNat al lt hj, bv_ptr_toNat ql qt hk] at this
   omega
 
+/-- A closure header is no other boxed header. -/
+theorem hdr_fun_ne {st ar n : Nat} (hs : st ≠ hdrFun) (hst : st < 64) (ha : ar < 2 ^ 58)
+    (hn : n < 2 ^ 58) : makeHeader hdrFun n ≠ makeHeader st ar := by
+  intro e
+  exact hs (makeHeader_injective (by decide) hst hn ha e).1.symm
+
+/-- Two `u32`s packed little-endian in one word. -/
+theorem packed_inj {a b c d : Nat} (ha : a < 2 ^ 32) (hb : b < 2 ^ 32) (hc : c < 2 ^ 32)
+    (hd : d < 2 ^ 32) (e : UInt64.ofNat (a + b * 2 ^ 32) = UInt64.ofNat (c + d * 2 ^ 32)) :
+    a = c ∧ b = d := by
+  have := uint64_ofNat_inj (by omega) (by omega) e
+  omega
+
+theorem encodeAtom_inj {m m' : Nat} (hm : m < 2 ^ 57) (hm' : m' < 2 ^ 57)
+    (e : encodeAtom m = encodeAtom m') : m = m' := by
+  have := uint64_ofNat_inj (by omega) (by omega) e
+  omega
+
 mutual
 theorem FullRepr.functional' {h : HeapView} :
     ∀ {w w' : BitVec 64} {v v' : FullVal}, FullRepr h w v → FullRepr h w' v' → w = w' → v = v'
@@ -289,6 +307,54 @@ theorem FullRepr.functional' {h : HeapView} :
     obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_leaf al lt (by rw [← e, wordU_ptr al lt (by decide)]) hc
     exact absurd (some_eq_of hd hd') (hdr_tuple_ne_leaf hs ln ha)
 
+  -- A closure: its header is no other boxed header, its tag no cons tag.
+  | _, _, _, _, .closure al lt ln hd fl hf ml hm ar ha ix hh hx _ _ cs,
+      .closure al' lt' ln' hd' fl' hf' ml' hm' ar' ha' ix' hh' hx' _ _ cs', e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain rfl := uint64_ofNat_inj fl fl' (some_eq_of hf hf')
+    obtain rfl := encodeAtom_inj ml ml' (some_eq_of hm hm')
+    obtain ⟨rfl, hl⟩ := packed_inj ar (by omega) ar' (by omega) (some_eq_of ha ha')
+    obtain ⟨rfl, -⟩ := packed_inj ix hh ix' hh' (some_eq_of hx hx')
+    rw [FullReprElems.functional' cs cs' hl]
+  | _, _, _, _, .closure al lt ln hd .., .tuple al' lt' ln' hd' _, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_fun_ne (by decide) (by decide) ln' (by omega))
+  | _, _, _, _, .tuple al lt ln hd _, .closure al' lt' ln' hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd' hd) (hdr_fun_ne (by decide) (by decide) ln (by omega))
+  | _, _, _, _, .closure al lt ln hd .., .binary al' lt' b, e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd')
+      (hdr_fun_ne (by rcases hs with rfl | rfl <;> decide) (by rcases hs with rfl | rfl <;> decide) ha (by omega))
+  | _, _, _, _, .binary al lt b, .closure al' lt' ln hd .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    obtain ⟨st, ar, hs, ha, hd'⟩ := b.hdr
+    exact absurd (some_eq_of hd hd')
+      (hdr_fun_ne (by rcases hs with rfl | rfl <;> decide) (by rcases hs with rfl | rfl <;> decide) ha (by omega))
+  | _, _, _, _, .closure al lt ln hd .., .subBinary al' lt' _ _ _ _ hd' .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_fun_ne (by decide) (by decide) (by decide) (by omega))
+  | _, _, _, _, .subBinary al lt _ _ _ _ hd' .., .closure al' lt' ln hd .., e => by
+    obtain rfl := bv_ptr_inj al lt al' lt' (by decide) e
+    exact absurd (some_eq_of hd hd') (hdr_fun_ne (by decide) (by decide) (by decide) (by omega))
+  | _, _, _, _, .closure al lt .., .cons al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .cons al lt .., .closure al' lt' .., e =>
+    absurd e (bv_tag_ne al lt al' lt' (by decide) (by decide) (by decide))
+  | _, _, _, _, .legacy r _, .closure al lt ln hd .., e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd')
+      (hdr_fun_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+        (by rcases hs with rfl | rfl | rfl | rfl <;> decide) ha (by omega))
+  | _, _, _, _, .closure al lt ln hd .., .legacy r _, e => by
+    obtain ⟨o, ro, -⟩ := r
+    obtain ⟨st, ar, hs, ha, hd'⟩ := ro.boxed_hdr al lt (by rw [← e, wordU_ptr al lt (by decide)])
+    exact absurd (some_eq_of hd hd')
+      (hdr_fun_ne (by rcases hs with rfl | rfl | rfl | rfl <;> decide)
+        (by rcases hs with rfl | rfl | rfl | rfl <;> decide) ha (by omega))
+
 theorem FullReprElems.functional' {h : HeapView} :
     ∀ {a : Nat} {es es' : List FullVal}, FullReprElems h a es → FullReprElems h a es' →
       es.length = es'.length → es = es'
@@ -308,9 +374,11 @@ theorem FullRepr.functional {h : HeapView} {w : BitVec 64} {v v' : FullVal}
 /-! ## The extension is conservative -/
 
 mutual
-/-- No bitstring anywhere in the value (inside its cons cells and tuples included). -/
+/-- No bitstring and no closure anywhere in the value (inside its cons cells and tuples included):
+the values with a legacy encoding. -/
 def binFree : FullVal → Bool
   | .bitstring _ => false
+  | .fn _ _ => false
   | .cons hd tl => binFree hd && binFree tl
   | .tuple es => binFreeL es
   | _ => true
@@ -328,6 +396,7 @@ theorem FullRepr.toLegacy {h : HeapView} :
   | _, _, .legacy r _, _ => r
   | _, _, .binary .., hb => by simp [binFree] at hb
   | _, _, .subBinary .., hb => by simp [binFree] at hb
+  | _, _, .closure .., hb => by simp [binFree] at hb
   | _, _, .cons al lt hh ht rh rt, hb => by
     simp only [binFree, Bool.and_eq_true] at hb
     obtain ⟨oh, roh, rfl⟩ := FullRepr.toLegacy rh hb.1
@@ -387,6 +456,10 @@ theorem FullRepr.not_nonValue {h : HeapView} {v : FullVal} :
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
   | tuple al lt =>
+    have := congrArg BitVec.toNat e
+    rw [bv_ptr_toNat al lt (by decide)] at this
+    simp at this; omega
+  | closure al lt =>
     have := congrArg BitVec.toNat e
     rw [bv_ptr_toNat al lt (by decide)] at this
     simp at this; omega
