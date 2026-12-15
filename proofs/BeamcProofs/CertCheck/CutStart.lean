@@ -58,7 +58,7 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
         (heap heap0 : Std.U32) (ar7 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (fo : certcheck_mach.path_check.SrcOut) (ar8 : BeamcCore.Opt.ssa_sym.sym.Arena)
         (ps1 : certcheck_mach.path_check.P) (w3 : Std.U64),
-      StartRun f cert abi ci.val ar work ar3 st env rd lits ∧
+      StartRun f cert abi ci.val ar work w1 ar3 st env rd lits ∧
       certcheck_mach.path_check.path_loop2 ar4 w1 cert.cut.paths.val[pi.val] segs.val[ci.val] st
           opt_verify.VALID
           { env := env, readable := rd, lits := lits,
@@ -149,8 +149,8 @@ theorem path_valid_start {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.O
   have hl' : l = { v := alloc.vec.Vec.new (Std.U32 × Bool) } := by
     unfold certcheck_word.Lits.new at hl; exact (Result.ok_injective hl).symm
   subst hl'
-  have hstart : StartRun f cert abi ci.val ar work ar40 { st2 with epoch_regs := v11 } v13 v15 l1 :=
-    ⟨hkl, hil, st0, ar1, ar2, ar3, v4, work1, st1, st2, v11, v14, hst0, h0, h1, hheap, hv11, rfl,
+  have hstart : StartRun f cert abi ci.val ar work work1 ar40 { st2 with epoch_regs := v11 } v13 v15 l1 :=
+    ⟨hkl, hil, st0, ar1, ar2, ar3, v4, st1, st2, v11, v14, hst0, h0, h1, hheap, hv11, rfl,
       hv13, hv14, hv15, hsf⟩
   refine ⟨_, _, _, v13, v15, l1, v12, ar40, br, ar5, work2, st3, ps, cur, tend, v16, i7, i8, ar7,
     fo, ar8, ps1, work3, hstart, hloop, hch', hv13, ⟨v14, hv14, hv15⟩, hv12, hpr, hv16, hsrc, ?_⟩

@@ -52,12 +52,13 @@ variable {World : Type}
 part): from arena `ar0` and work counter `work`, the symbolic start state `(ar, st)`, the src walk's
 environment `env` (all `NONE`) and readable set `rd`, and the start literals `lits`. -/
 def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : certcheck_mach.path_check.Abi)
-    (c : Nat) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (c : Nat) (ar0 : BeamcCore.Opt.ssa_sym.sym.Arena) (work : Std.U64) (work1 : Std.U64)
+    (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
     (st : certcheck_mach.MState) (env : alloc.vec.Vec Std.U32) (rd : alloc.vec.Vec Bool)
     (lits : certcheck_word.Lits) : Prop :=
   ∃ (hk : c < cert.contracts.val.length) (hi : c < cert.cut.inv.val.length)
     (st0 : certcheck_mach.MState) (ar1 ar2 ar3 : BeamcCore.Opt.ssa_sym.sym.Arena) (v4 : alloc.vec.Vec Std.U32)
-    (work1 : Std.U64) (st1 st2 : certcheck_mach.MState) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
+    (st1 st2 : certcheck_mach.MState) (v11 : alloc.vec.Vec (Std.U32 × Std.U32))
     (v14 : alloc.vec.Vec Bool),
     certcheck_mach.MState.new = ok st0 ∧
     certcheck_mach.path_check.path_loop0 ar0 f st0.terms 0#usize =
@@ -99,10 +100,11 @@ theorem CohAtE.cohAt {R : Reads} {lits : certcheck_word.Lits} {a : BeamcCore.Opt
   ⟨b, bm, rb, lb, E, ρ, φ, hc, opq, cov, lt, lrl⟩
 
 /-- **The two sides meet on the shared arena**: a value node's tgt meaning is its src
-denotation. -/
-def ValLink (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (Ew : WEnv) (Es : Env) : Prop :=
-  ∀ i t v, i < ar.nodes.val.length → Ew.valNode i = some (t, v) →
-    denote (absArena ar) Es i = some v
+denotation. The tgt arena `arT` is a prefix of the src walk's `arS` (the src walk runs after the
+tgt walk, in the same arena). -/
+def ValLink (arT arS : BeamcCore.Opt.ssa_sym.sym.Arena) (Ew : WEnv) (Es : Env) : Prop :=
+  ∀ i t v, i < arT.nodes.val.length → Ew.valNode i = some (t, v) →
+    denote (absArena arS) Es i = some v
 
 /-- The static data of one checked function: its lowered code and link, its certificate. -/
 structure CutCtx (World : Type) where
@@ -116,6 +118,9 @@ structure CutCtx (World : Type) where
   f : BeamcCore.Opt.ssa.SsaFunction
   cert : certfmt.Cert
   abi : certcheck_mach.path_check.Abi
+  /-- The checked segments (one per cut) and the BIF keys `check_mach_listed` passes to `path`. -/
+  segs : Slice opt_verify.seg.Segment
+  bifs : Slice (Std.U32 × Std.U32 × Std.Usize)
   /-- The `MachEv` function index of the compiled `f`. -/
   func : Nat
 
@@ -136,7 +141,7 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (σs
   BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
   BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs ∧
   -- every preamble run starts a coherent walk on both sides
-  ∀ ar0 work ar st env rd lits, StartRun X.f X.cert X.abi c ar0 work ar st env rd lits →
+  ∀ ar0 work work1 ar st env rd lits, StartRun X.f X.cert X.abi c ar0 work work1 ar st env rd lits →
     Facts ar →
     ∃ (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState),
       CohAtE (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧
@@ -144,6 +149,6 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (σs
         BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es X.f X.entry ps σs.frame.regs
           (cutBlock X c, 0)) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
-      ValLink ar Ew Es ∧ Ew.csr = fun i => some (entryCsr i)
+      ValLink ar ar Ew Es ∧ Ew.csr = fun i => some (entryCsr i)
 
 end BeamcProofs.CertCheck.CutWalk
