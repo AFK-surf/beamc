@@ -511,4 +511,36 @@ theorem ts_loop2 (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
 
 end TypeSet
 
+end Wexpand
+namespace Word
+open BeamcProofs.RouteB.Cut.Word
+theorem codes27 :
+    ((27#u16 = 1#u16) = False) ∧ ((27#u16 = 6#u16) = False) ∧ ((27#u16 = 11#u16) = False) ∧
+    ((27#u16 = 18#u16) = False) ∧ ((27#u16 = 20#u16) = False) ∧ ((27#u16 = 23#u16) = False) ∧
+    ((27#u16 = 26#u16) = False) ∧ ((27#u16 = 28#u16) = False) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> exact eq_false (by decide)
+
+set_option maxHeartbeats 2000000 in
+theorem rule_sound_W_TYPE_SET_probe (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_TYPE_SET := by
+  intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
+  obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
+  obtain ⟨n1, n6, n11, n18, n20, n23, n26, n28⟩ := codes27
+  rw [c27] at h
+  unfold certcheck_mach.path_check.word_rule at h
+  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n28,
+    if_false, ite_false, ↓reduceIte] at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases n with
+  | Op op a b =>
+    simp only at h
+    trace_state
+    sorry
+  | Fails op a b =>
+    simp only at h
+    trace_state
+    sorry
+  | _ => simp at h
+end Word
+namespace Wexpand
+
 end BeamcProofs.RouteB.Cut.Wexpand
