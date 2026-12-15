@@ -494,7 +494,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
       have nT : T.nodes.val[b.val]? = some (.Int n1) := node_in_T hnb g4T
       by_cases hwt : whole = true
       · obtain ⟨hb1t, hkv⟩ := hwv hwt
-        subst hb1t
+        rw [hb1t] at hb1
         obtain ⟨la, lw⟩ := word_at_sound (E := E) hp g4T (by decide) hb1
         refine ⟨g04.trans g4', fun hL _ => lw (lx hL), fun _ => ⟨n1, nT, h0, h1, x, _, hiff, .inl ⟨la, ?_⟩⟩,
           fun e => by omega, fun e => by omega, fun e => absurd hopv e⟩
@@ -534,7 +534,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
           split at h
           · rename_i hb1t
-            subst hb1t
+            rw [hb1t] at hb1
             obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
             simp only [lift] at hi1; ok_inj hi1
             split at h
@@ -660,7 +660,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           intro arA hv g4A hft hls
           obtain ⟨g4', hiff, -⟩ := says_k arA hv g4A hls
           obtain ⟨hb1t, hkv⟩ := hfv hft
-          subst hb1t
+          rw [hb1t] at hb1
           obtain ⟨la, -⟩ := word_at_sound (E := E) hp (g4'.trans hg) (by decide) hb1
           replace la : LoadAt T ρ ep x w 6#64 := la
           refine ⟨g4', x, la, ?_⟩
@@ -672,7 +672,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           intro arA hv g4A hht hls
           obtain ⟨g4', hiff, -⟩ := says_k arA hv g4A hls
           obtain ⟨hb2t, hkv⟩ := hhv hht
-          subst hb2t
+          rw [hb2t] at hb2
           obtain ⟨la, -⟩ := word_at_sound (E := E) hp (g4'.trans hg) (by decide) hb2
           replace la : LoadAt T ρ ep _ w (-2#64) := la
           refine ⟨g4', x, la, ?_⟩
