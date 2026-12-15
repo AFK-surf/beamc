@@ -86,16 +86,35 @@ EXTRA = [
     "lower_rt.split_wide_ops_loop0_loop0",
     "lower_rt.split_wide_ops_loop0_loop0.body",
     "lower_rt.term_safepoint_count",
-    "lower_rt.map_get_unaliased",
-    "lower_rt.map_get_unaliased_loop0",
-    "lower_rt.map_get_unaliased_loop0.body",
-    "lower_rt.map_get_unaliased_loop1",
-    "lower_rt.map_get_unaliased_loop1.body",
-    "lower_rt.wide_map_gets_unaliased",
-    "lower_rt.wide_map_gets_unaliased_loop0",
-    "lower_rt.wide_map_gets_unaliased_loop0.body",
-    "lower_rt.wide_map_gets_unaliased_loop0_loop0",
-    "lower_rt.wide_map_gets_unaliased_loop0_loop0.body",
+    "lower_rt.prim_unaliased",
+    "lower_rt.prim_unaliased_loop0",
+    "lower_rt.prim_unaliased_loop0.body",
+    "lower_rt.prim_unaliased_loop0_loop0",
+    "lower_rt.prim_unaliased_loop0_loop0.body",
+    "lower_rt.prim_unaliased_loop0_loop1",
+    "lower_rt.prim_unaliased_loop0_loop1.body",
+    "lower_rt.prims_unaliased",
+    "lower_rt.prims_unaliased_loop0",
+    "lower_rt.prims_unaliased_loop0.body",
+    "lower_rt.prims_unaliased_loop0_loop0",
+    "lower_rt.prims_unaliased_loop0_loop0.body",
+]
+
+# The certified split (stage 101, Route B): `split_wide_ops_checked` and the check of each split
+# row (`split_chunks_ok`), with their loops.
+CHECKED_SPLIT = [
+    "lower_rt.split_wide_ops_checked",
+    "lower_rt.types_extend",
+    "lower_rt.fresh_terms",
+    "lower_rt.same_fail",
+    "lower_rt.map_put_kind",
+    "lower_rt.split_chunks_ok",
+    "lower_rt.chain_dst_ok",
+    "lower_rt.map_put_chain_ok",
+    "lower_rt.update_record_chain_ok",
+    "lower_rt.map_get_row",
+    "lower_rt.map_get_dsts_ok",
+    "lower_rt.map_get_chunks_ok",
 ]
 
 
@@ -121,7 +140,8 @@ def keep(name):
     # `build_mode` (stage ids, `stage_proven`) is read by the `_mode` lowering functions and
     # extracted by no earlier slice.
     return (name.startswith("lower_rt.stackmap_check.") or name.startswith("build_mode.")
-            or name in EXTRA)
+            or name in EXTRA
+            or any(name == f or name.startswith(f + "_loop") for f in CHECKED_SPLIT))
 
 
 def main():
@@ -158,6 +178,7 @@ def main():
             kept.add(name)
             selected.append(clean(chunk))
     assert "lower_rt.stackmap_check.verify_lower_rt" in kept and set(EXTRA) <= kept, kept
+    assert set(CHECKED_SPLIT) <= kept, set(CHECKED_SPLIT) - kept
     # `find_atom_id` compares atoms with the `String == str` model of `Opt/FunsExternal.lean`.
     modeled = {"alloc.string.String.Insts.CoreCmpPartialEqStr.eq"}
     for stub in set(stubs) - modeled:
