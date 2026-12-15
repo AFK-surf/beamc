@@ -220,8 +220,11 @@ theorem Runtime.Fetches.trans {runtime : Runtime World} {pid : EntityId} {w₀ w
 BIF request of an admitted MFA answers the same whether or not the inbound queue of a process
 (any `pid`: `bifStep` has no caller pid) was drained before it. The machine fetches at rows the
 source does not (Yield), so the two sides call the BIF on worlds a drain apart; the trace then
-agrees too (`bifStep_trace_of_outcome`). Nothing is said of the worlds after the call: no proof
-uses it (the F0 BIF rows fetch nowhere in beamrt, `ABI_ROWSAT.md` S1). False for BIFs that read
+agrees too (`bifStep_trace_of_outcome`). Nothing is said of the worlds after the call: its only
+consumer, `tail_mfa_top` (`Sim/F0/TailMfa.lean`), needs only the answer (the F0 BIF rows fetch
+nowhere in beamrt, `ABI_ROWSAT.md` S1, so the order of fetch and effect is moot). Not sufficient
+for a BIF call that returns into compiled code: re-establishing `MachRel.ahead` across it needs
+the after-worlds to commute with the pending drains as well (see `ahead`'s limits). False for BIFs that read
 their own queue (`process_info(self(), messages)`, `process_request.rs:371`), which are outside
 the admission set. A runtime clause meant to hold of beamrt for good, like R-RT-FETCH. -/
 def Runtime.FetchLocal (runtime : Runtime World) (admitted : Nat → Nat → Nat → Prop) : Prop :=

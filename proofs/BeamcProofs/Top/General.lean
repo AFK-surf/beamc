@@ -105,7 +105,7 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   thunkReturn : thunkRet
   /-- **SIGNAL-FETCH-COMMUTE, message half** (named premise; replaces `F0-ONE-PROCESS`): no exit
   signal ever arrives (`NO-EXIT-SIGNAL`; FALSE for hello, 12 exits, until the exit half, ENV-END),
-  and every admitted BIF (`F0Builtin` by the loaded names) answers the same whether or not this
+  and every admitted BIF (`F0Builtin` by the loaded names) answers the same whether or not any
   process's inbound queue was drained first (`FETCH-LOCAL`, R2b-a's column
   `beamc_core::mach_verify::linear::table::Admitted::fetch_local`, pending K2's #1713).
   Messages may arrive: the machine may fetch ahead of the source (`MachRel.ahead`). -/
