@@ -24,7 +24,10 @@ structure EventABI (S World : Type) where
   otherEvent : S → Event → World → World → S → Prop
   /-- States at which the runtime ends the whole instance (fail-stop): resource exhaustion
   (`fatal::out_of_memory`) or a runtime invariant violation (`fatal::collection_short`, an
-  `abort`). It is not a final state: the run stops there with the events emitted so far, as OTP
+  `abort`), a legal `erlang:halt/2` (FAILSTOP-HALT), or in a certified image the BIF gate
+  (`fatal::gated`, `_exit(78)`, R-RT-BIF-GATE): a builtin outside `ADMITTED`, `load_nif` of a library
+  beamrt does not carry, a call of a `gated_nif` stub, an on-load control name, an `on_load` hook at
+  startup. It is not a final state: the run stops there with the events emitted so far, as OTP
   stops the node. Nothing here enforces that the instance really ends there or that no edge leaves
   such a state: that `failStopAt` marks exactly the runtime's fail-stop exits is trusted
   (`META-RT`); its open parts are the `FAILSTOP-*` rows of `top-obligations.sh`. -/

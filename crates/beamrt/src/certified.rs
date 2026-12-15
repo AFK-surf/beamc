@@ -50,7 +50,8 @@ pub(crate) fn admitted(module: &str, function: &str, arity: usize) -> bool {
 
 /// `resolve_call` answers `erlang:call_on_load_function/1`, `has_prepared_code_on_load/1` and
 /// `finish_after_on_load/2` itself, without the BIF index: in a certified image they end the
-/// instance. They leave the gate together with `erlang:load_nif/2` (N-CLOSED).
+/// instance. They stay gated with `erlang:load_nif/2` admitted (N-CLOSED): a certified image has no
+/// `on_load` hook (`gate_on_load_hooks`), so no certified run asks for them.
 #[cold]
 pub(crate) fn gate_on_load_control(m: Eterm, f: Eterm, arity: u64) {
     if m != crate::atom!("erlang") {
@@ -122,14 +123,20 @@ mod tests {
         assert_gated(&out, "builtin erlang:list_to_atom/1");
     }
 
-    /// `erlang:load_nif/2` is not admitted until N-CLOSED: a certified program whose on-load
-    /// function loads a NIF library (`prim_file`, `prim_tty`, ...) ends there.
+    /// `erlang:load_nif/2` is admitted (N-CLOSED): in a certified instance it binds the calling
+    /// module's built-in library whatever the path (`load_certified` never reads it, probe
+    /// clause 1), with one fixed result per module: `ok`, then `reload` (clause 2).
     #[test]
-    fn load_nif_ends_a_certified_instance() {
-        let out = in_child("certified::tests::load_nif_ends_a_certified_instance", || {
-            call_by_mfa("erlang", "load_nif", &[Eterm::NIL, Eterm::NIL])
+    fn load_nif_binds_by_module_in_a_certified_instance() {
+        let out = in_child("certified::tests::load_nif_binds_by_module_in_a_certified_instance", || {
+            for (module, path) in [("erl_tracer", "/nonexistent/some/other/library.so"), ("prim_tty", "")] {
+                assert!(crate::nif::load_nif(module, path, Eterm::NIL.0).is_ok(), "{module}");
+                let again = crate::nif::load_nif(module, "elsewhere", Eterm::NIL.0);
+                assert!(matches!(again, Err(crate::nif::NifLoadError::Reload)), "{module}");
+            }
+            std::process::exit(0)
         });
-        assert_gated(&out, "builtin erlang:load_nif/2");
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
     }
 
     #[test]
@@ -220,7 +227,10 @@ mod tests {
         for e in beamc_core::mach_verify::linear::table::ADMITTED {
             assert!(super::admitted(e.module, e.function, e.arity));
         }
-        assert!(!super::admitted("erlang", "load_nif", 2));
+        assert!(super::admitted("erlang", "load_nif", 2));
+        // Admitted only with RC's per-argument gate (row family §4/§6).
+        assert!(!super::admitted("erlang", "finish_loading", 1));
+        assert!(!super::admitted("erlang", "system_flag", 2));
         assert!(!super::admitted("erlang", "apply", 3));
         assert!(!super::enabled(), "an instance without the descriptor flag is not certified");
     }
