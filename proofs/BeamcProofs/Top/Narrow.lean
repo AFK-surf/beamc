@@ -22,7 +22,7 @@ namespace BeamcProofs.Top.Narrow
 open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
-open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Atom F0Arg)
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap)
 
@@ -129,7 +129,7 @@ theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok tr
 
 theorem narrow_arg_true {a : beam.BeamArg} (h : ssa.program.narrow_arg a = ok true) :
     F0Arg a := by
-  cases a <;> simp_all [ssa.program.narrow_arg, F0Arg]
+  cases a <;> simp_all [ssa.program.narrow_arg, F0Arg, F0Atom]
 
 theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_args args = ok true) :
     ∀ a ∈ args.val, F0Arg a := by

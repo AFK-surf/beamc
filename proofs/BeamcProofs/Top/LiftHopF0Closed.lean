@@ -51,7 +51,13 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 theorem f0_plain : ∀ ins, LiftAdmit.Admitted ins → ∀ a ∈ ins.args.val, SimpleArg a := by
   intro ins h a mem
   have arg := LiftAdmit.Admitted.args h a mem
-  cases a <;> simp_all [LiftF0Rows.F0Arg, SimpleArg]
+  cases a with
+  | List l =>
+    simp only [LiftF0Rows.F0Arg, SimpleArg] at arg ⊢
+    intro b hb
+    have := arg b hb
+    cases b <;> simp_all [LiftF0Rows.F0Atom, SimpleAtom]
+  | _ => simp_all [LiftF0Rows.F0Arg, LiftF0Rows.F0Atom, SimpleArg, SimpleAtom]
 
 /-- The allowlist facts of a real lifter output the narrow certified build accepted. -/
 theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
