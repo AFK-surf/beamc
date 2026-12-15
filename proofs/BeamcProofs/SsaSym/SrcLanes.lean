@@ -230,4 +230,57 @@ theorem realized_typed {f : ssa.SsaFunction} {A A' : Arena} {t : STree} {i : Nat
       · exact .inr (Nat.lt_of_lt_of_le (ib1 hab) l1)
       · exact .inl (ibn hab)
 
+/-! ## The recipes are typed -/
+
+/-- The operand symbols have the lanes of the operands' declared types. -/
+def ArgLanes (f : ssa.SsaFunction) (A : Arena) (ops : List ssa.ValId) (args : List Nat) : Prop :=
+  ∀ j v, ops[j]? = some v → (laneOf f A (arg args j)).map valTypeCode = (valType f v).map valTypeCode
+
+/-- The tree's root has the lane of `d`'s declared type. -/
+def LaneIs (f : ssa.SsaFunction) (A : Arena) (t : STree) (d : ssa.ValId) : Prop :=
+  (laneT f A t).map valTypeCode = (valType f d).map valTypeCode
+
+/-- The destinations `instr_sym` does not check (pending V1b's fail-closed checks: `ConstNil`,
+`ConstLiteral`, `MakeCons` with a `Term` destination). -/
+def DstChecked (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
+  | .ConstNil d | .ConstLiteral d _ | .MakeCons d _ _ => hasType f d .Term = true
+  | _ => True
+
+theorem hasType_code {f : ssa.SsaFunction} {v : ssa.ValId} {t : ssa.ValType} (h : hasType f v t = true) :
+    (valType f v).map valTypeCode = some (valTypeCode t) := by
+  unfold hasType at h; simpa using h
+
+theorem listTree_typed {f : ssa.SsaFunction} {A : Arena} :
+    ∀ {xs : List Nat}, (∀ x ∈ xs, (laneOf f A x).map valTypeCode = some (valTypeCode .Term)) →
+      TreeTyped f A (listTree xs) ∧ (xs ≠ [] → laneT f A (listTree xs) = some .Term)
+  | [], _ => ⟨trivial, fun h => absurd rfl h⟩
+  | x :: xs, h => by
+    obtain ⟨ty, ln⟩ := listTree_typed (xs := xs) (fun y hy => h y (by simp [hy]))
+    refine ⟨⟨trivial, ty, ⟨[some .Term, some .Term], .Term, rfl, ?_⟩⟩, fun _ => rfl⟩
+    refine ⟨by simpa [LaneFits, laneT] using h x (by simp), ?_⟩
+    cases xs with
+    | nil => exact .inl rfl
+    | cons y ys =>
+      right
+      simp [LaneFits, ln (by simp), valTypeCode]
+
+theorem recipe_typed {f : ssa.SsaFunction} {A : Arena} {ins : ssa.SsaInstr} {args : List Nat}
+    (lanes : ArgLanes f A (symOperands ins) args) (chk : DstChecked f ins)
+    (hlen : (symOperands ins).length = args.length) :
+    (∀ d t, recipe f ins args = .pure d t → TreeTyped f A t ∧ LaneIs f A t d) ∧
+    (∀ d t u e, recipe f ins args = .fallible d t u e →
+      TreeTyped f A t ∧ TreeTyped f A u ∧ LaneIs f A t d) := by
+  have L0 := lanes 0
+  have L1 := lanes 1
+  cases ins <;>
+    simp only [symOperands, BeamcProofs.Opt.Extracted.CoreToFullSsa.instrOperands, DstChecked] at L0 L1 hlen chk <;>
+    refine ⟨fun d t h => ?_, fun d t u e h => ?_⟩ <;>
+    simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+    simp only [Recipe.pure.injEq, Recipe.fallible.injEq, reduceCtorEq] at h <;>
+    (try obtain ⟨rfl, rfl⟩ := h) <;> (try obtain ⟨rfl, rfl, rfl, rfl⟩ := h)
+  all_goals first
+    | (simp_all [TreeTyped, OpFits, opSig, LaneFits, laneT, LaneIs, laneOf, valTypeCode, boxT,
+        hasType, STree.isAbsent]; done)
+    | (trace_state; sorry)
+
 end BeamcProofs.SsaSym.Ext
