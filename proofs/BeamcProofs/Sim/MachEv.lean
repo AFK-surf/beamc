@@ -76,7 +76,9 @@ inductive Callee where
 * `csrSaveSlotOffset frame n k`: byte offset from the post-`FrameEnter` SP of ascending saved
   slot `k` out of `n` (`beamrt::gc::csr_save_slot_offset`).
 * `cArgs`: the runtime-call argument registers in order (`mach::X86_ARGS` / `A64_ARGS`); argument
-  0 is `ctx`. -/
+  0 is `ctx`.
+* `xScratch`: the x-entry stub's scratch register for the arguments past `cArgs` (x86-64 `r10`,
+  AArch64 `x17`, `encode_xentry`). -/
 structure Arch where
   spReg : Nat
   retReg : Nat
@@ -96,6 +98,11 @@ structure Arch where
   heapReg : Nat
   /-- The runtime-call argument registers. -/
   cArgs : List Nat
+  /-- The x-entry stub's scratch register (`R10` / `S0`). -/
+  xScratch : Nat
+  /-- The x-entry stub's second scratch register (`R11` / `S1` = `x15`): it holds `ctx.x_extra`
+  on the overflow paths only (`encode_xentry`, `x86_64.rs:1495-1508`, `aarch64.rs:1806-1817`). -/
+  xScratch2 : Nat
   /-- The SP alignment a runtime call site needs (`CallSiteOk`), by callee. AArch64: 16 (every
   SP-based access checks it; frames are multiples of 16 and every call needs a frame). x86-64:
   16 (body SP, frame ≡ 8 mod 16, `mach.rs:8839`), except the `CallRt` symbols allowed in a
@@ -120,6 +127,8 @@ def Arch.x86 : Arch where
   ctxReg := 15
   heapReg := 13
   cArgs := [7, 6, 2, 1, 8, 9]
+  xScratch := 10
+  xScratch2 := 11
   callAlign
     | .rt .Yield | .rt .GcAlloc | .rt .Raise | .rt .Send | .rt .RecvPeek | .rt .RecvWait
     | .rt .RecvRemove | .rt .BifAdd | .rt .BifSub | .rt .BifMul | .rt .BifDiv | .rt .BifRem
@@ -144,6 +153,8 @@ def Arch.a64 : Arch where
   ctxReg := 28
   heapReg := 26
   cArgs := [0, 1, 2, 3, 4, 5, 6, 7]
+  xScratch := 17
+  xScratch2 := 15
   callAlign _ := 16
   growKeeps := [0, 1, 2, 3, 4, 5, 6, 7, 26, 27, 30]
 
@@ -223,6 +234,10 @@ inductive CtxField where
   | excReason
   | excTrace
   | xReg (i : Nat)
+  /-- `ProcessCtx.x_extra` (`CTX_OFF_X_EXTRA`): the address of the overflow x registers
+  `x[xRegs..xMax)` (`xExtraWord`). On native it is the bottom of the stack reservation, set when
+  the process is made and never written again (`process.rs:938-945`; `XExtraSep`). -/
+  | xExtra
   deriving DecidableEq
 
 /-- The trusted ABI constants (`beamc_core::abi`, locked by `offset_of!` assertions):
@@ -231,6 +246,11 @@ and how the runtime's raw trace and the `exc_trace` word denote a stack trace. -
 structure Abi where
   ctxOff : CtxField → Nat
   xRegs : Nat
+  /-- The size of the whole x register file, `CTX_X_MAX_ARGS` (256): the in-`ctx` registers
+  `x[0..xRegs)` and the overflow buffer `x[xRegs..xMax)` at `ctx.x_extra`. The bound of a
+  function's parameters (`XEntryPost`) and of the buffer (`xExtraCap`). -/
+  xMax : Nat
+  xRegs_le : xRegs ≤ xMax
   excClassOf : BitVec 64 → Option ExcClass
   traceRepr : HeapView → BitVec 64 → List (BitVec 64) → FullVal → Prop
   /-- The exception a process exits with when its stack reservation is exhausted at a
@@ -245,8 +265,8 @@ structure Abi where
   stackGuard : Nat
 
 /-- The `ctx` fields of `ProcessCtx`: every field but the x registers past `abi.xRegs`
-(`CtxField.xReg` takes any number; x registers from `xRegs` on live in `x_extra`, modelled by
-`Proc.xExtra`, not in `ctx`). Statements about every `ctx` word range over these. -/
+(`CtxField.xReg` takes any number; x registers from `xRegs` on live in the overflow buffer at
+`ctx.x_extra`, `xExtraWord`, not in `ctx`). Statements about every `ctx` word range over these. -/
 def CtxReal (abi : Abi) : CtxField → Prop
   | .xReg i => i < abi.xRegs
   | _ => True
@@ -287,9 +307,9 @@ structure Proc (W : Type) where
   cursor : Nat
   /-- The process dictionary (key and value words). -/
   dict : List (BitVec 64 × BitVec 64)
-  /-- Link and monitor peer terms, `p.roots`, and the overflow x registers `x_extra`. -/
+  /-- Link and monitor peer terms and `p.roots`. (The overflow x registers `x_extra` are machine
+  memory, `xExtraWord`.) -/
   peers : List (BitVec 64)
-  xExtra : List (BitVec 64)
   /-- `pending_exit` / `exit_reason` (owned terms, not GC roots). -/
   pendingExit : Option FullVal
   /-- `live_x`: how many x registers are roots. -/
@@ -305,8 +325,9 @@ structure State (W : Type) where
   is `[SP, stackTop)`. -/
   stackTop : BitVec 64
   /-- Ghost: the lowest address frames may use, `stack_lo + CTX_X_EXTRA_COUNT * 8`: the bottom of
-  the stack reservation holds `ctx.x_extra` (`exports.rs:1708-1710`), the ghost `proc.xExtra`
-  here, which lies below `stackLo` and so outside `[stackLo, stackTop)`. Leaf functions that elide
+  the stack reservation holds the overflow x registers `ctx.x_extra` (`exports.rs:1708-1710`),
+  `[stackLo - 8 · xExtraCap, stackLo)`, outside `[stackLo, stackTop)` (`XExtraSep` ties the ghost
+  to `ctx.x_extra`). Leaf functions that elide
   their stack check may run below `ctx.stack_limit` (R-STACK), never below this. -/
   stackLo : BitVec 64
   /-- Ghost: the current function has run its `FrameEnter` (callers always have). -/
@@ -345,20 +366,38 @@ def TailPost (arch : Arch) (m : MState) (env : MachConsts) (m' : MState) : Prop 
   m'.mem = m.mem ∧ m'.pc = 0 ∧ m'.env = env ∧
   m'.flags = none ∧ m'.mulOverflow = none ∧ m'.xflags = none
 
-/-- **The x-entry stub** (MACHEV-XENTRY-ARGS; `encode_xentry`, `encode/x86_64.rs:1475-1507`,
-`encode/aarch64.rs:1765`): an indirect call or tail jump to a compiled function enters through its
-x-entry, which loads the first `n = nparams` BEAM arguments from the `ctx` x registers (`xWords i`,
-read before the edge) into the argument registers `cArgs` (`mach::X86_ARGS` / `A64_ARGS`) and
-jumps to op 0. Nothing else changes: the stub touches no other register, flag or memory word.
-Only `n ≤ cArgs.length` is modelled: beyond the argument registers the stub also shifts the
-x registers through scratch registers and `ctx.x_extra`, which has no behaviour here yet (the
-strict selection checker rejects such functions, `ParamsBeyondArgRegs`). -/
-def XEntryPost (arch : Arch) (xWords : Nat → BitVec 64) (n : Nat) (m m' : MState) : Prop :=
-  n ≤ arch.cArgs.length ∧
+/-- The address of x register `i` (`xWord`): `ctx.x_regs[i]` at `ctxA` below `xRegs`, else the
+overflow buffer at `xeA` (`ctx.x_extra`). -/
+def xAddr (abi : Abi) (ctxA xeA : BitVec 64) (i : Nat) : BitVec 64 :=
+  if i < abi.xRegs then ctxA + BitVec.ofNat 64 (abi.ctxOff (.xReg i))
+  else xeA + BitVec.ofNat 64 (8 * (i - abi.xRegs))
+
+/-- The memory after the x-entry stub's shift: BEAM argument `|cArgs| + j` (`xWords`, read before
+the edge) stored into x register `j` (`xAddr`: `ctx.x_regs[j]` at `ctxA`, or the overflow buffer
+at `xeA`), for `j < n - |cArgs|`. The stub stores in ascending order and reads
+`x[|cArgs| + j]` before storing `x[j]`, so every word it reads is one from before the edge. -/
+def xentryMem (arch : Arch) (abi : Abi) (ctxA xeA : BitVec 64) (xWords : Nat → BitVec 64)
+    (n : Nat) (mem : Memory) : Memory :=
+  (List.range (n - arch.cArgs.length)).foldl
+    (fun mem j => mem.write64 (xAddr abi ctxA xeA j) (xWords (arch.cArgs.length + j))) mem
+
+/-- **The x-entry stub** (MACHEV-XENTRY-ARGS; `encode_xentry`, `encode/x86_64.rs:1484-1517`,
+`encode/aarch64.rs:1794-1827`): an indirect call or tail jump to a compiled function enters through
+its x-entry, which loads the first `n = nparams` BEAM arguments from the x registers (`xWords i`,
+read before the edge: `ctx.x_regs` at `ctxA`, the overflow buffer at `xeA` from `xRegs` on) into
+the argument registers `cArgs` (`mach::X86_ARGS` / `A64_ARGS`), shifts arguments
+`|cArgs| ≤ i < n` down to x register `i - |cArgs|` through the scratch register `xScratch`
+(`mach::arg_loc`, `argWord`), and jumps to op 0. The overflow paths (`i ≥ xRegs` read, or
+`i - |cArgs| ≥ xRegs` written) load `ctx.x_extra` into `xScratch2` first. Nothing else changes: no
+other register, flag or memory word. `n ≤ xMax` (`CTX_X_MAX_ARGS`, the buffer's capacity). -/
+def XEntryPost (arch : Arch) (abi : Abi) (ctxA xeA : BitVec 64) (xWords : Nat → BitVec 64)
+    (n : Nat) (m m' : MState) : Prop :=
+  n ≤ abi.xMax ∧
   (∀ i r, i < n → arch.cArgs[i]? = some r → m'.regs r = xWords i) ∧
-  (∀ r, r ∉ arch.cArgs.take n → m'.regs r = m.regs r) ∧
-  m'.pc = m.pc ∧ m'.mem = m.mem ∧ m'.env = m.env ∧ m'.flags = m.flags ∧
-  m'.mulOverflow = m.mulOverflow ∧ m'.xflags = m.xflags
+  (∀ r, r ∉ arch.cArgs.take n → (arch.cArgs.length < n → r ≠ arch.xScratch) →
+    (abi.xRegs < n → r ≠ arch.xScratch2) → m'.regs r = m.regs r) ∧
+  m'.pc = m.pc ∧ m'.mem = xentryMem arch abi ctxA xeA xWords n m.mem ∧ m'.env = m.env ∧
+  m'.flags = m.flags ∧ m'.mulOverflow = m.mulOverflow ∧ m'.xflags = m.xflags
 
 /-- A tail post-state exists (keep every register and the memory). -/
 theorem tailPost_exists (arch : Arch) (m : MState) (env : MachConsts) :
@@ -422,6 +461,46 @@ variable {W : Type}
 def ctxWord (abi : Abi) (s : State W) (f : CtxField) : BitVec 64 :=
   s.m.mem.read64 (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f))
 
+/-- The number of overflow x registers, `CTX_X_EXTRA_COUNT` (240). -/
+def xExtraCap (abi : Abi) : Nat := abi.xMax - abi.xRegs
+
+/-- **Overflow x register `x[xRegs + k]`** (`k < xExtraCap`): the word at `ctx.x_extra + 8 k`
+(`process.rs:45-49`, `mach::arg_loc`, the certificate's `Src::Xw`). -/
+def xExtraWord (abi : Abi) (s : State W) (k : Nat) : BitVec 64 :=
+  s.m.mem.read64 (ctxWord abi s .xExtra + BitVec.ofNat 64 (8 * k))
+
+/-- **X register `i`** of the whole file (`i < xMax`): `ctx.x_regs[i]`, else the overflow buffer. -/
+def xWord (abi : Abi) (s : State W) (i : Nat) : BitVec 64 :=
+  if i < abi.xRegs then ctxWord abi s (.xReg i) else xExtraWord abi s (i - abi.xRegs)
+
+theorem xWord_lt {abi : Abi} {s : State W} {i : Nat} (h : i < abi.xRegs) :
+    xWord abi s i = ctxWord abi s (.xReg i) := if_pos h
+
+/-- **Where argument `j` of a function entry is** (`mach::arg_loc`; the certificate's `arg_src`,
+cert reasons 37 / 64, #1648): the argument register `cArgs[j]`, then x register
+`x[j - |cArgs|]` (`xWord`: the `ctx` x registers below `xRegs`, the overflow buffer from there;
+the x-entry stub's shift, `XEntryPost`). -/
+def argWord (arch : Arch) (abi : Abi) (s : State W) (j : Nat) : BitVec 64 :=
+  match arch.cArgs[j]? with
+  | some r => s.m.regs r
+  | none => xWord abi s (j - arch.cArgs.length)
+
+theorem argWord_reg {arch : Arch} {abi : Abi} {s : State W} {j r : Nat}
+    (h : arch.cArgs[j]? = some r) : argWord arch abi s j = s.m.regs r := by
+  simp [argWord, h]
+
+/-- Arguments that all fit the argument registers: a statement about each register's word is one
+about each `argWord`. -/
+theorem argWord_of_regs {arch : Arch} {abi : Abi} {s : State W} {α : Type} {args : List α}
+    {P : BitVec 64 → α → Prop} (fits : args.length ≤ arch.cArgs.length)
+    (h : ∀ (j r : Nat) (v : α), arch.cArgs[j]? = some r → args[j]? = some v → P (s.m.regs r) v) :
+    ∀ (j : Nat) (v : α), args[j]? = some v → P (argWord arch abi s j) v := by
+  intro j v hv
+  have hj : j < arch.cArgs.length := by
+    have := (List.getElem?_eq_some_iff.mp hv).1; omega
+  obtain ⟨r, hr⟩ : ∃ r, arch.cArgs[j]? = some r := ⟨_, List.getElem?_eq_getElem hj⟩
+  rw [argWord_reg hr]; exact h j r v hr hv
+
 /-- An address of the live process stack `[SP, stackTop)`. -/
 def InStack (arch : Arch) (s : State W) (a : Nat) : Prop :=
   (s.m.regs arch.spReg).toNat ≤ a ∧ a + 8 ≤ s.stackTop.toNat
@@ -444,6 +523,45 @@ def Separated (arch : Arch) (abi : Abi) (s : State W) : Prop :=
         (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
     ((s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ s.stackLo.toNat ∨
       s.stackTop.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+
+/-- **The overflow x registers** (`ctx.x_extra`, `x[xRegs..xMax)`; nparams item 3, Fable's review
+12-14 22:12): on native the buffer is the bottom `8 · xExtraCap` bytes of the stack reservation,
+the same `lo` `Process::new` stores as `x_extra` and as `stack_lo` (`process.rs:938`, `:945`), so
+`ctx.x_extra + 8 · xExtraCap = stackLo` (no wrap); nothing on native writes the pointer again. The
+buffer `[stackLo - 8 · xExtraCap, stackLo)` is apart from the young generation, every `ctx` word,
+the heap outside the young generation (`proc.off`, else the constant area) and the binaries
+(R-RT-SEPARATED, its bottom 1920 bytes, which `Separated` starts above). Not an
+antecedent of THUNK-RETURN: `RowSat`'s buffer clauses carry it (or its placement half
+`XExtraPlaced`) as their own guard, which is enough while no row writes or roots the buffer
+(`abiTable_noBuffer`, `XEXTRA-GUARD-SCOPE`); taken at boot (`Init`) and kept by every row (`RowSat`)
+and every non-runtime edge (the pointer word is not writable, `StepWritesKeep`). -/
+def XExtraSep (abi : Abi) (prog : Prog) (s : State W) : Prop :=
+  let lo := (ctxWord abi s .xExtra).toNat
+  lo + 8 * xExtraCap abi = s.stackLo.toNat ∧
+  (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ lo) ∧
+  (∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ lo ∨
+    s.stackLo.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat) ∧
+  (∀ a x, ((s.proc.off a).orElse fun _ => prog.literals a) = some x →
+    a + 8 ≤ lo ∨ s.stackLo.toNat ≤ a) ∧
+  (∀ rc bs, s.proc.bins rc = some bs → (rc + 40 ≤ lo ∨ s.stackLo.toNat ≤ rc) ∧
+    ∀ d, Memory.words s.m.mem (rc + 32) = some d →
+      d.toNat + bs.length ≤ lo ∨ s.stackLo.toNat ≤ d.toNat)
+
+/-- **The placement half of `XExtraSep`** (L1, #1648): the pin and the buffer apart from the young
+generation and every `ctx` word. It reads only `proc`, the stack bounds and the `ctx` words
+`.xExtra` / `.heapLimit`, so moves keep it through their untouched `ctx` words; the hop relation
+(`MachRel`) carries this half, the heap-side half (`proc.off`, binaries) stays with the global
+invariants proved along runs. -/
+def XExtraPlaced (abi : Abi) (s : State W) : Prop :=
+  let lo := (ctxWord abi s .xExtra).toNat
+  lo + 8 * xExtraCap abi = s.stackLo.toNat ∧
+  (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨ (ctxWord abi s .heapLimit).toNat ≤ lo) ∧
+  (∀ f, CtxReal abi f → (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat + 8 ≤ lo ∨
+    s.stackLo.toNat ≤ (s.proc.ctxAddr + BitVec.ofNat 64 (abi.ctxOff f)).toNat)
+
+theorem XExtraSep.placed {abi : Abi} {prog : Prog} {s : State W} (h : XExtraSep abi prog s) :
+    XExtraPlaced abi s :=
+  ⟨h.1, h.2.1, h.2.2.1⟩
 
 /-- **The heap outside the young generation is in memory** (README `R-RT-OSBODY`,
 `R-RT-CallBifDirect`, `R-GROW`, `R-RT-SEPARATED`): every word of `proc.off` (else the constant
@@ -609,7 +727,8 @@ def Relocated (arch : Arch) (abi : Abi) (prog : Prog) (k liveX : Nat) (s s' : St
   WordsKeep h h' (s.proc.dict.map Prod.fst) (s'.proc.dict.map Prod.fst) ∧
   WordsKeep h h' (s.proc.dict.map Prod.snd) (s'.proc.dict.map Prod.snd) ∧
   WordsKeep h h' s.proc.peers s'.proc.peers ∧
-  WordsKeep h h' (s.proc.xExtra.take (liveX - abi.xRegs)) s'.proc.xExtra
+  (∀ k, k < liveX - abi.xRegs → ∀ v,
+    FullRepr h (xExtraWord abi s k) v → FullRepr h' (xExtraWord abi s' k) v)
 
 /-- A non-collecting runtime step keeps every representation (design §1 monotonicity, stated on
 the representations themselves; `FullRepr.mono` proves it from view growth) and only adds binaries. -/
@@ -675,6 +794,14 @@ structure AbiRow where
   writtenSlots : MState → List (BitVec 64 × Nat)
   /-- The x registers that are roots at a collection. -/
   liveX : MState → Nat
+  /-- The overflow x registers `x[xRegs + k]` (`xExtraWord k`) the call may write besides the
+  roots a collection relocates; every other word of the buffer is unchanged (Fable P2-1 on the
+  nparams item 3 statement: a per-row set, as `ctxWrites` is for `ctx`). None for every row today:
+  `gc_alloc_impl` clears only the 16 in-`ctx` registers, Yield / Raise / the BIF dispatch do not
+  touch the buffer; the apply rows that unwrap a long argument list (`Process::set_x`) will need
+  `x[xRegs..n)`. Unlike the in-`ctx` x registers (which OSBODY counts as all written,
+  `osBodyWrites`), the buffer follows this per-row set. -/
+  bufWrites : Nat → Bool := fun _ => false
   mayExit : Bool
   mayExhaust : Bool
   resumes : Resume
@@ -731,8 +858,8 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
   | .applyMfa unpack exportOf, s, tr, w₁, s' =>
     ∃ modAtom funAtom arity,
       unpack (arch.arg s.m 1) = some (modAtom, funAtom, arity) ∧
-      -- The arguments are the `ctx` x registers only: arguments from `xRegs` on are in
-      -- `x_extra` (`Proc.xExtra`), which this row does not read yet (no behaviour past it).
+      -- The arguments are the `ctx` x registers only: arguments from `xRegs` on are in the
+      -- overflow buffer (`xExtraWord`), which this row does not read yet (no behaviour past it).
       arity ≤ abi.xRegs ∧
       -- The resolver's order (`exports.rs` `resolve_call` / `lookup_target_miss`): a builtin
       -- before the exports (an OTP module's export of a BIF is a stub). An installed NIF of the
@@ -846,7 +973,6 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   else
     (∀ r ∈ arch.csrs, s'.m.regs r = s.m.regs r) ∧ s'.proc.youngLo = s.proc.youngLo ∧
     ReprKept arch prog s s' ∧ s'.proc.dict = s.proc.dict ∧ s'.proc.peers = s.proc.peers ∧
-    s'.proc.xExtra = s.proc.xExtra ∧
     s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox) ∧
   -- The row's own effect, then signal arrival.
   ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
@@ -865,7 +991,14 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     -- Taken together: a row keeps the old words in memory because they lie apart from what it writes.
     (OffInMem prog s ∧ OffSeparated abi prog s → OffInMem prog s' ∧ OffSeparated abi prog s') ∧
     -- The off-heap binaries stay in memory and separated (R-RT-SEPARATED, MACHEV-BINS-IN-MEM).
-    (BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s')
+    (BinsInMem s ∧ BinsSeparated abi s → BinsInMem s' ∧ BinsSeparated abi s') ∧
+    -- The overflow x registers (nparams item 3): written by the row (`bufWrites`), relocated as
+    -- roots, or unchanged; and the buffer stays where it is and apart (`XExtraSep`).
+    (XExtraPlaced abi s → ∀ j, j < xExtraCap abi → row.bufWrites j = false →
+      xExtraWord abi s' j = xExtraWord abi s j ∨
+        (row.collects = true ∧ j < row.liveX s.m - abi.xRegs)) ∧
+    (XExtraSep abi prog s ∧ BinsSeparated abi s → XExtraSep abi prog s') ∧
+    (XExtraPlaced abi s → XExtraPlaced abi s')
 
 /-- **The call-site premise** (design §3): SP inside the mapped stack `[stackLo, stackTop]` (not
 `stack_limit`: a leaf that elides its stack check may run below it, R-STACK) and aligned
@@ -1108,6 +1241,18 @@ the table, not part of the statement. -/
 theorem rtEntries_ok : ∀ e ∈ rtEntries, e.footprint &&& certifiedFootprint = e.footprint ∧
     (e.kind.isSpec = true → e.suspends = false) := by decide
 
+/-- **No row writes or roots the overflow buffer** (tripwire, Fable on the nparams item 3
+statement): every row of `abiTable` has no buffer writes and `liveX = 0`. `RowSat`'s buffer clauses
+are guarded by `XExtraSep` / `XExtraPlaced` instead of THUNK-RETURN taking `XExtraSep` as an
+antecedent; that is enough only while this holds (`XEXTRA-GUARD-SCOPE`). A row that writes or
+roots the buffer breaks this theorem, and its PR must widen the guards or restore the antecedent. -/
+theorem abiTable_noBuffer (arch : Arch) (thunkOf : Nat → Option ThunkKind)
+    (unpack : BitVec 64 → Option (Nat × Nat × Nat))
+    (exportOf : Nat → Nat → Nat → Option (BitVec 64)) (c : Callee) (m : MState) (j : Nat) :
+    ((abiTable (W := W) arch thunkOf unpack exportOf).row c).bufWrites j = false ∧
+      ((abiTable (W := W) arch thunkOf unpack exportOf).row c).liveX m = 0 := by
+  rcases c with sym | k | _ <;> (try cases sym) <;> (try cases k) <;> exact ⟨rfl, rfl⟩
+
 /-- The frame-size premise every function satisfies (`mach_verify` checks it): a nonzero frame
 holds all saved CSR slots (and the AArch64 LR slot), fits in 31 bits and keeps SP 16-aligned. -/
 def Prog.FrameFits (arch : Arch) (prog : Prog) : Prop :=
@@ -1147,7 +1292,7 @@ def Init (arch : Arch) (abi : Abi) (prog : Prog) (f : Nat) (s : State W) : Prop 
   s.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi s .stackLimit).toNat ∧
   (ctxWord abi s .stackLimit).toNat ≤ (s.m.regs arch.spReg).toNat ∧
   Separated arch abi s ∧ OffInMem prog s ∧ OffSeparated abi prog s ∧
-  BinsInMem s ∧ BinsSeparated abi s
+  BinsInMem s ∧ BinsSeparated abi s ∧ XExtraSep abi prog s
 
 /-- The boot state is a function's entry state. -/
 theorem Init.entry {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat} {s : State W}
@@ -1202,7 +1347,8 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
       f < prog.funcs.length →
       s.stackLo.toNat + arch.raPush ≤ (s.m.regs arch.spReg).toNat →
       CallPost arch (prog.retAddr s.func (s.m.pc + 1)) s.m (prog.consts f) m₁ →
-      XEntryPost arch (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
+      XEntryPost arch abi s.proc.ctxAddr (ctxWord abi s .xExtra) (fun i => xWord abi s i)
+        (prog.nparams f) m₁ m' →
       MachEvStep arch abi prog tbl runtime s []
         { s with m := m', func := f, entered := false,
                  frames := ⟨s.func, s.m.pc + 1, m'.regs arch.spReg⟩ :: s.frames }
@@ -1226,7 +1372,8 @@ inductive MachEvStep {W : Type} (arch : Arch) (abi : Abi) (prog : Prog) (tbl : A
   | tailInd {s r f m₁ m'} : s.outcome = .running →
       prog.opAt s.func s.m.pc = some (.TailJmpInd r) → prog.funcAt (s.m.regs r.val) = some f →
       f < prog.funcs.length → TailPost arch s.m (prog.consts f) m₁ →
-      XEntryPost arch (fun i => ctxWord abi s (.xReg i)) (prog.nparams f) m₁ m' →
+      XEntryPost arch abi s.proc.ctxAddr (ctxWord abi s .xExtra) (fun i => xWord abi s i)
+        (prog.nparams f) m₁ m' →
       MachEvStep arch abi prog tbl runtime s [] { s with m := m', func := f, entered := false }
   /-- A tail jump to `beamc_xret` (R-RT-XENTRY): returns `x_regs[0]` to the caller, as `Ret`. -/
   | xret {s r fr rest m'} : s.outcome = .running →

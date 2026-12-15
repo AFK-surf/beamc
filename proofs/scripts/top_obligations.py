@@ -655,7 +655,7 @@ E2E_PINNED = [
      "imports": {"BeamcProofs.Sim.F0.Moves", "BeamcProofs.Sim.MachToIsa.AbiReal"}},
     # abiReal itself (moved out of AbiWitness.lean by #1210 so that the top theorems can name it).
     {"path": "BeamcProofs/Sim/MachToIsa/AbiReal.lean",
-     "sha256": "f4dee25533f511d07c554182dc64556a9b0526e791a64fece69ead7ae7b4f8b1",
+     "sha256": "58e15b4f4551d0ae43bfb5e91ae170a1f4b01a5f007c7c77717e295bd1f71425",
      "imports": {"BeamcProofs.Sim.MachEv"}},
     # retAddrX86 / retAddrOf / stepOf (progS.retAddr; review of #1155: unpinned, retAddrOf could
     # become constant 0 without touching the witness file).

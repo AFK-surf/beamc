@@ -49,7 +49,8 @@ theorem x86BootState_machBoot {World : Type} {st : Stages} {literals : Mem} {ipr
     MachBoot ⟨Arch.x86, Sim.F0.AbiWitness.abiReal, iprog, ithunk, iunpack, iexport⟩ st call process
       (x86BootState Sim.F0.AbiWitness.abiReal iprog g x proc lo top) where
   init := ⟨g, hmf, x86BootState_init core limit16 landing lits bins⟩
-  argsRepr := x86BootState_args core lits hpar.symm (by rw [hpar]; exact hfit) (by decide)
+  argsRepr := argWord_of_regs hfit
+    (x86BootState_args core lits hpar.symm (by rw [hpar]; exact hfit) (by decide))
   world := core.world
   mailbox := x86BootState_mailbox core lits
 

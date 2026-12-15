@@ -115,7 +115,7 @@ theorem x86BootState_init {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
     | none =>
       simp only [x86BootState, ho, Option.orElse_none] at hv
       exact core.literalsMem a v hv
-  · refine ⟨fun a ha => ?_, bins.1, bins.2⟩
+  · refine ⟨fun a ha => ?_, bins.1, bins.2, core.xsep prog lits⟩
     rw [lits] at ha
     exact core.offSep a ha
 
@@ -143,7 +143,7 @@ theorem x86BootState_args {abi : Abi} {prog : Prog} {g : Nat} {literals : Mem}
         ((x86BootState abi prog g x proc lo top).m.regs r) v := by
   intro j r v hr hv
   have hj : j < args.length := (List.getElem?_eq_some_iff.mp hv).1
-  have post := xentryPost_exists Arch.x86 (by decide) (x86BootXW abi x) fits
+  have post := xentryPost_exists (xeA := 0) Arch.x86 abi 0 (by decide) (x86BootXW abi x) fits (by omega)
     (x86PreMState x (prog.consts g))
   have hreg : (x86BootState abi prog g x proc lo top).m.regs r = x86BootXW abi x j :=
     post.2.1 j r (by omega) hr
