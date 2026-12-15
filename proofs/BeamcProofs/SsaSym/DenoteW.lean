@@ -162,6 +162,10 @@ structure WEnv where
   (`Val v`: `v`'s type and value; a constant: its lane and value; `Op`: its result lane and
   value; `Fails`: `.Bool`). Supplied by the value layer (`SsaSym/Denote`). -/
   valNode : Nat → Option (ssa.ValType × FullVal)
+  /-- The live value nodes of the epoch (P1 12-14 21:42, (L)): only these are represented in the
+  current view (`value`). After a collection the live ones are those the roots / kept locations
+  reach, and every node interned since; `Coh.liveCover` ties it to the target state. -/
+  live : Nat → Prop := fun _ => True
   /-- The heap view of the current epoch, in which value nodes are represented. -/
   view : HeapView
   /-- The current heap epoch (the `e` of `Load a e` nodes the engine creates now). -/
@@ -218,8 +222,8 @@ read from `R`). A relation, not a function: a value node denotes every word that
 value. -/
 inductive DenoteW (ar : WArena) (E : WEnv) (R : Reads) : Nat → BitVec 64 → Prop where
   /-- Value nodes: the word represents the node's value in its lane, in the current view. -/
-  | value {i t v w} (hn : (ar[i]?.any isValueNode) = true) (hv : E.valNode i = some (t, v))
-      (hr : LaneRepr E.view t w v) : DenoteW ar E R i w
+  | value {i t v w} (hl : E.live i) (hn : (ar[i]?.any isValueNode) = true)
+      (hv : E.valNode i = some (t, v)) (hr : LaneRepr E.view t w v) : DenoteW ar E R i w
   | imm {i c} (hn : ar[i]? = some (.Imm c)) : DenoteW ar E R i (BitVec.ofNat 64 c.val)
   | fresh {i k w} (hn : ar[i]? = some (.Fresh k)) (hw : E.fresh (u k) = some w) :
       DenoteW ar E R i w
