@@ -9,6 +9,8 @@ its hash table (only completeness and speed depend on that):
 * `intern_ok`: `intern ar n = ok (id, ar')` keeps the old nodes as a prefix, and either the
   returned id names `n` in the new arena or the overflow flag is set; a set flag stays set.
 * `get_ok`: `get ar id = ok x` reads node `id`.
+* `intern_small`: `MAX_NODES = 2^20` keeps the arena at most `2^20` nodes (`intern_small32`:
+  `≤ 2^32 - 1`).
 * `intern_map`: the same frame through any node map `g` (the word arena `wArena`, built from
   `ofExtracted` / `ofExtractedLeaf`, is `ar.nodes.val.map g`).
 
@@ -115,6 +117,74 @@ theorem intern_ok {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {n : BeamcCore.Opt.
         rw [vv, keep.1]; exact List.prefix_append _ _
       · show v.val[idv.val]? = some n
         rw [vv, idval]; simp
+
+/-- **`intern_small`** (Rust `MAX_NODES = 2^20`): `intern` keeps an arena of at most `2^20` nodes
+at most `2^20` (it appends only below the bound, else sets the overflow flag), so the node ids stay
+far below `NONE` (`ar.nodes.length ≤ 2^32 - 1`, `intern_small32`). -/
+theorem intern_small {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {n : BeamcCore.Opt.ssa_sym.sym.Node}
+    {id : Std.U32} (h : ssa_sym.sym.Arena.intern ar n = ok (id, ar'))
+    (hs : ar.nodes.val.length ≤ 2 ^ 20) : ar'.nodes.val.length ≤ 2 ^ 20 := by
+  unfold ssa_sym.sym.Arena.intern at h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨self1, hs1, h⟩ := (bind_eq_ok _ _ _).mp h
+  have keep : self1.nodes = ar.nodes := by
+    split at hs1
+    · exact (grow_frame hs1).1
+    · cases Result.ok_injective hs1; rfl
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨slot1, found⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
+  change (if (found != ssa_sym.sym.NONE) = true then ok (found, self1) else _) = ok (id, ar') at h
+  split at h
+  · have e := Result.ok_injective h
+    simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    rw [keep]; exact hs
+  · obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
+    split at h
+    · have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      show self1.nodes.val.length ≤ _
+      rw [keep]; exact hs
+    · rename_i hlt
+      obtain ⟨idv, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨_, back⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      try dsimp only at h
+      have e := Result.ok_injective h
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have vv := vec_push_val hv
+      have bound : self1.nodes.val.length < 2 ^ 20 := by
+        have e8 : i8.val ≤ 2 ^ 20 := by
+          unfold ssa_sym.sym.MAX_NODES at hi8
+          have hs := Usize.ShiftLeft_IScalar_spec 1#usize 20#i32 (by decide) (by
+            have hp := System.Platform.numBits_eq
+            first
+            | (rcases hp with hp | hp <;> simp [Usize.numBits, UScalarTy.numBits, hp])
+            | (simp [Usize.numBits, UScalarTy.numBits]; omega)
+            | scalar_tac)
+          rw [hi8, WP.spec_ok] at hs
+          rw [hs.1]
+          exact (Nat.mod_le _ _).trans (by simp [Nat.shiftLeft_eq])
+        have : ¬ (alloc.vec.Vec.len self1.nodes).val ≥ i8.val := by
+          first | exact hlt | simpa using hlt
+        have l : (alloc.vec.Vec.len self1.nodes).val = self1.nodes.val.length := by
+          simp [alloc.vec.Vec.len]
+        omega
+      show v.val.length ≤ _
+      rw [vv]; simp; omega
+
+/-- `intern_small` as the bound the checker's id arithmetic needs (`SumVal.small`). -/
+theorem intern_small32 {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {n : BeamcCore.Opt.ssa_sym.sym.Node}
+    {id : Std.U32} (h : ssa_sym.sym.Arena.intern ar n = ok (id, ar'))
+    (hs : ar.nodes.val.length ≤ 2 ^ 20) : ar'.nodes.val.length ≤ 4294967295 :=
+  (intern_small h hs).trans (by norm_num)
 
 /-- **`get_ok`**: `get` reads node `id`. -/
 theorem get_ok {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {id : Std.U32}
