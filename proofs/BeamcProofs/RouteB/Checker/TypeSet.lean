@@ -262,7 +262,7 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
         swap
         · rw [if_neg hep] at h; ok_inj h; exact h.1.elim
         rw [if_pos hep] at h
-        subst hep
+        subst e
         obtain ⟨p1, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
