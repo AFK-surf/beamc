@@ -81,3 +81,27 @@ Hash-consing uniqueness (no duplicate nodes) is **not** needed for soundness; on
 - **LIT-NONIMM**: `E.literal n` has primary tag LIST or BOXED, never immediate (LitC #1496 emits immediates as `Imm`; `verify/lits.rs:28,303-306`). Owner LV (T3).
 - **E2-T13**: the producer maps `CallRt BifCmp` (stub not folded; `exact` from the preceding `MovRI`) to one step `cret := TermCmp(exact, a, b, e, n)`, flags / other caller-saved := NONE, no epoch change. Owner LV / L1 (Lean), V1b (Rust).
 - Scope: #1537 `certified_noCmp` shows today's certified x86 build has no `CallRt BifCmp`, so these obligations serve the cut route only and do not touch the current headline.
+
+## R3 rules (Route B checker, third Rust hand; lead P1)
+
+### D5 `W_TYPE_SET` binary rows (`is_binary` / `is_bitstring`, codes 8 / 9; Lean owner F-A)
+
+**Target shape** (`mach/type_guard.rs` `binary`): boxed tag test, then the header subtag `h = [w - 2] & HDR_SUBTAG_MASK`: `REFC_BIN` ⇒ yes; `HEAP_BIN` ⇒ (bitstring: yes; binary: the size test); `SUB_BIN` ⇒ the match-context test `f = ([w + 14] >> 62) & 1` (`SUB_BIN_OFFSET`, `MATCH_CTX_FLAG_BIT`), `f ≠ 0` ⇒ no, else (bitstring: yes; binary: the size test); any other subtag ⇒ no. The size test is `s = [w + 6] & 7` (`SUB_BIN_SIZE` = the heap binary's bit-size word, `HEAP_BIN_DATA - 1`), `s = 0` ⇒ yes, else no. One `type_shape` row cannot say this (subtags with extra word conditions), so codes 8 / 9 get their own branch of `type_set_rule`; the other rows are unchanged.
+
+**Checker** (`type_set_rule` → `binary_rule`; literals `l` = the decision's premises of its own epoch `ep` plus the decision's own literal, as for every `W_TYPE_SET` row). With `boxed` (`w & 3 = 2` said equal), `h = s₀` (a literal says the header subtag operand, a `Load(w - 2, ep)` read, equals `s₀`), `h ∉ S` (one header operand said different from each of `S`), `flag clear` / `flag set` (a literal says `And(Shift(Shr, Load(w + 14, ep), 62), 1)` equals / differs from 0), `bytes` / `odd bits` (a literal says `And(Load(w + 6, ep), 7)` equals / differs from 0):
+- bitstring (9) **true** iff `boxed` ∧ (`h = REFC` ∨ `h = HEAP` ∨ (`h = SUB` ∧ `flag clear`));
+- bitstring (9) **false** iff `not boxed` ∨ (`boxed` ∧ `h ∉ {REFC, HEAP, SUB}`) ∨ (`boxed` ∧ `h = SUB` ∧ `flag set`);
+- binary (8) **true** iff `boxed` ∧ (`h = REFC` ∨ (`h = HEAP` ∧ `bytes`) ∨ (`h = SUB` ∧ `flag clear` ∧ `bytes`));
+- binary (8) **false** iff the bitstring-false cases ∨ (`boxed` ∧ (`h = HEAP` ∨ `h = SUB`) ∧ `odd bits`).
+  (`h = SUB` ∧ `odd bits` is false without a flag literal: a match context is not a binary either way.)
+Every word read is a `Load` of the literal's own epoch (`word_at` / `header_subtag_of`: `e == ep`).
+
+**NODE-ID self-check.** (1) no new node kind or hash-consing key: the rule only matches `SetCC` / `And` / `Shift` / `Load` / `Imm` nodes the walk already interns, and interns `SetCC` / `And` / `Imm` keys the walk would intern for the same instructions; (2) nothing crosses an epoch: every load is of the decision's epoch `ep`, premises are filtered to `ep` (`premises`, NODE-ID 4); (3) no rebinding, no state change: a pure read of literals; (4) no new kept literal form at boundaries. Fail-closed: any missing literal ⇒ the rule does not justify the decision.
+
+**Lean (F-A), `binaryShape` per code under `FullRepr h w v`** (memory `h.stable`, the words `FullRepr` reads):
+1. `w & 3 ≠ 2` ⇒ `v` is not `.bitstring _` (`binary` / `subBinary` give `p + 2` with `p % 8 = 0`; `legacy` gives no bitstring — header / tag injectivity);
+2. boxed, header subtag `REFC_BIN` ⇒ `v = .bitstring s` with `s.length % 8 = 0` (`BinRoot.refc`: `ofBytes`);
+3. boxed, `HEAP_BIN` ⇒ `v = .bitstring s`, `s.length = [w + 6]` (`BinRoot.heap`, `bits ≤ 64 · n`, `take bits`);
+4. boxed, `SUB_BIN`, bit 62 of `[w + 14]` clear ⇒ `v = .bitstring s`, `s.length = [w + 6]` (`subBinary`: `extract off size`); bit 62 set ⇒ `v` is not `.bitstring _` (`subBinary` needs `off < 2^62`; no other constructor has a `SUB_BIN` header);
+5. any other subtag ⇒ `v` is not `.bitstring _`;
+so `TypeTest.check .bitstring v` / `.binary v` (`s.length % 8 = 0`) agree with the table. Premises: (a) as for every `W_TYPE_SET` row, the loads are of the current epoch; (b) **a match context's flag bit never clears in place** (`prim.rs` `start_match` sets it only on a freshly made object, `mc_set` keeps it). Only a match context (flag set) rewrites its size / offset words in place, and on a set flag the rule answers "no" whatever those words say; so a `SUB_BIN` with the flag clear is an immutable sub-binary (its size / offset words are `h.stable`, `FullRepr.subBinary`), and (b) is the only fact about mutation the proof needs (P1, 08:07).
