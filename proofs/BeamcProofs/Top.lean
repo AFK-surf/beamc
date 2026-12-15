@@ -97,8 +97,9 @@ stays under `DECODE-PROJ`.
   execution of the final bytes (`EventPath` of the ISA + runtime event semantics): its
   language-level events are a prefix of a source run's; a native exit or return is a source exit
   or return with the same events; the native machine never gets stuck (each reachable state
-  steps, ends, or is a runtime fail-stop state, at which the instance ends after the events
-  emitted so far); and an infinite native
+  steps, ends, is a runtime fail-stop state, at which the instance ends after the events
+  emitted so far, or is a stack exhaustion at a grow call, at which the runtime ends that process
+  with `system_limit` and the instance runs on); and an infinite native
   run is matched by an infinite source run with the same language-level events — a process
   waiting forever is a source that re-polls forever. The proof is one composition
   (`resumable_refines`): each hop is an instance of the resumable refinement interface — lift and
@@ -153,7 +154,9 @@ checked against `beamrt`. These choices would make it say less than it seems to:
   the runtime's fail-stop exits; that the instance really ends there (rather than hangs) still
   has two corner cases in writing the fail-stop line to stderr (`FAILSTOP-HANG`), and nothing yet bounds when compiled code
   reaches a fail-stop state (`FAILSTOP-SCOPE`). `MarksRuntime` (Q4 `FailStopScope`) confines
-  fail-stop marks to relocated runtime thunks, and (Q2 `ReturnLanding`) makes `bootRet` mark
+  fail-stop marks to relocated runtime thunks, and (Q5 `StackExitScope`) stack-exhaustion marks
+  (`stackExitAt`, where `progress` likewise holds trivially and nothing bounds when) to relocated
+  calls to the grow thunk, and (Q2 `ReturnLanding`) makes `bootRet` mark
   exactly the process's result or exit;
 * `link` is not the compiler's atom table: the source program's atoms mean something else (an
   empty `link` makes every atom unresolvable); hence the premise `LinkAgrees`;

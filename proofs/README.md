@@ -110,6 +110,10 @@ consumes only the per-op lemmas (`ENCODE`): `EncodedX86` / `x86_emit_op_block` a
 `endToEnd_all : Stmt.endToEnd` (`Top/Closure.lean`) says: for every input on which the production
 driver in `--certified` mode returns an object, every run of that object on x86-64 (under the
 runtime model `LoadsImage`) refines the BEAM program the modules denote, for every entry from which that program has defined behaviour (`SafeFrom`), up to exit stack traces.
+A native run may also stop early, with its events so far a prefix of the source's: at a
+fail-stop state, where the instance ends (reservation 1), and at a stack exhaustion at a grow
+call, where the runtime ends that process with `system_limit` and the instance runs on
+(reservation 7).
 
 **Headline reading (a)**, the form every report of the theorem uses (`scripts/headline/proved.py`,
 `reading_a` in proved.json, one line in `reading_a.text`, e.g.
@@ -229,8 +233,24 @@ Reservations, each with its row:
    reservation:** 538 of the 935 functions hello runs are entered through a dynamic MFA (SF's
    measured run), so hello is certified only once they are (Front B with P1; statement
    APPLY-CALLEE-AGREE, V5). Cross-module calls are refused in the narrow build.
-7. **Stack growth.** `grow_stack` is outside the certified runtime callees until STACK-EXIT
-   (`1c6c9535`, scope narrowing): stack exhaustion is not modelled as a terminal.
+7. **Stack exhaustion ends one process (STACK-EXIT, requester's ruling 12-14 15:13).** A process
+   that needs more stack than its fixed reservation (64 MiB of virtual stack for a process running
+   compiled code, 1 GiB for the init process of an executable; 1 MiB resp. 64 MiB on OpenBSD,
+   `exports.rs` `COMPILED_STACK_RESERVE` / `INIT_STACK_RESERVE`) is ended by beamrt with
+   `system_limit` at the grow call (`exports.rs` `stack_exhausted`); the instance runs on and the
+   runtime is the production one. The headline's `progress` allows this end as a fourth branch,
+   `EventABI.stackExitAt`, which holds only at a relocated call to the grow thunk
+   (`MarksRuntime` Q5 `StackExitScope`, both targets, read off the relocation table); that the reservation
+   is exhausted there is to be trusted in THUNK-RETURN's grow clause (K2). What the theorem says: up to that
+   point the native events are a prefix of a source run's (`prefixes`). What it does not say:
+   the source has no such end (an unbounded body recursion in the source runs on), so nothing is
+   claimed after it, and the `system_limit` exit reaches linked and monitoring processes through
+   the runtime, which the per-process source semantics does not have (item 6). Concretely: a linked process
+   without `trap_exit` exits with `system_limit` too, a supervisor sees its child exit abnormally,
+   and the ETS tables, registered names and ports the process owns go with it; each other process's
+   own theorem still holds, what is lost is the correspondence at the level of the whole system. Until K2's grow
+   clause and E1's admission of `GrowStack` land, `grow_stack` stays outside the certified runtime
+   callees (`1c6c9535`): OPEN STACK-EXIT.
 8. **Trusted base.** TCB rows (11 with THUNK-RETURN) and META-LOAD / META-RT / META-DRIVER clauses
    (README "Runtime assumptions"); `LoadsImage` fields are model clauses, not proved of beamrt.
    Joint satisfiability on a real object: `ThunkReturnLive.loadsImage_live` (objF0, all seven
