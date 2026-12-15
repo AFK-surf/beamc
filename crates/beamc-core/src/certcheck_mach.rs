@@ -593,6 +593,51 @@ fn memo_put(memo: &mut Vec<(u32, u32)>, x: u32, r: u32) {
     crate::certcheck_word::insert_pair(memo, i, (x, r));
 }
 
+/// The arena facts `check_mach_listed` relies on (LV, StartOb's `faEnd`), checked once at the
+/// end in one linear pass: (1) every operand of node `i` is `NONE` or `< i` (children below
+/// their parent, not just below the arena's length); (2) the keys of the `Fresh` nodes are
+/// pairwise distinct (a bitmap over the keys; a key above `MAX_NODES` is refused, the
+/// arena's counter never gets there); (3) `len <= MAX_NODES`.
+#[allow(clippy::slow_vector_initialization)] // `Vec::resize`: in the Aeneas stdlib, `vec!` is not.
+pub fn arena_facts_ok(ar: &Arena) -> bool {
+    use crate::ssa_sym::sym::MAX_NODES;
+    let len = ar.nodes.len();
+    if len > MAX_NODES {
+        return false;
+    }
+    let mut bits: Vec<u64> = Vec::new();
+    bits.resize(MAX_NODES / 64 + 1, 0);
+    let mut ok = true;
+    let mut i = 0usize;
+    while i < len && ok {
+        let n = ar.nodes[i];
+        let k = children(n);
+        let mut j = 0;
+        while j < 3 {
+            if k[j] != NONE && (k[j] as usize) >= i {
+                ok = false;
+            }
+            j += 1;
+        }
+        if let Node::Fresh(key) = n {
+            let kk = key as usize;
+            if kk > MAX_NODES {
+                ok = false;
+            } else {
+                let w = kk / 64;
+                let m = 1u64 << (kk % 64);
+                if bits[w] & m != 0 {
+                    ok = false;
+                } else {
+                    bits[w] |= m;
+                }
+            }
+        }
+        i += 1;
+    }
+    ok
+}
+
 /// Operand nodes of a node (`NONE` where absent).
 fn children(n: Node) -> [u32; 3] {
     match n {
@@ -1388,6 +1433,39 @@ mod tests {
 
     fn step(kind: StepKind, writes: Vec<Write>, next: u32) -> SymStep {
         SymStep { kind, writes, fails: NONE, exit: NONE, next }
+    }
+
+    /// `arena_facts_ok`: a built arena passes; a kid at or above its node, two `Fresh` nodes
+    /// with one key, or a key past `MAX_NODES` fails.
+    #[test]
+    fn arena_facts_kids_below_self_fresh_distinct() {
+        fn built() -> (Arena, u32) {
+            let mut ar = Arena::new();
+            let a = ar.fresh();
+            let b = ar.fresh();
+            let s = ar.intern_ck(Node::Add(a, b));
+            let _ = ar.intern_ck(Node::Op(3, s, NONE));
+            (ar, a)
+        }
+        let (ar, _) = built();
+        assert!(!ar.overflow && arena_facts_ok(&ar));
+
+        let (mut self_kid, a) = built();
+        let me = self_kid.nodes.len() as u32;
+        self_kid.nodes.push(Node::Add(a, me));
+        assert!(!arena_facts_ok(&self_kid));
+
+        let (mut dup, a) = built();
+        let k = match dup.nodes[a as usize] {
+            Node::Fresh(k) => k,
+            _ => panic!("fresh"),
+        };
+        dup.nodes.push(Node::Fresh(k));
+        assert!(!arena_facts_ok(&dup));
+
+        let (mut far, _) = built();
+        far.nodes.push(Node::Fresh(u32::MAX));
+        assert!(!arena_facts_ok(&far));
     }
 
     #[test]
@@ -2589,6 +2667,11 @@ mod path_check {
         // An overflowed arena interns every new node as node 0, so node equality (and every
         // walk above, accept or reject) means nothing: fail closed, as `certcheck::check` does.
         if ar.overflow {
+            code = REJECT_SIZE;
+        }
+        // The arena facts the result relies on (LV, StartOb `faEnd`): kids below their node,
+        // distinct `Fresh` keys, `len <= MAX_NODES`. Fail-closed, as for an overflowed arena.
+        if !arena_facts_ok(ar) {
             code = REJECT_SIZE;
         }
         code
