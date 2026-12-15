@@ -224,9 +224,9 @@ def tsTable : List (Nat × List (Nat × Nat) × List Nat) :=
    (16, [], [48])]
 
 theorem type_shape_table {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {subs : Slice Std.U64}
-    (hs : certcheck_mach.path_check.type_shape code = ok (some (imms, subs))) :
+    (hs : certcheck_word.type_shape code = ok (some (imms, subs))) :
     (code.val, imms.val.map (fun p => (p.1.val, p.2.val)), subs.val.map (·.val)) ∈ tsTable := by
-  unfold certcheck_mach.path_check.type_shape at hs
+  unfold certcheck_word.type_shape at hs
   split at hs
   all_goals first
     | (simp at hs; done)
@@ -235,7 +235,7 @@ theorem type_shape_table {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {s
           abi.HDR_NATIVE_RECORD, abi.HDR_EXT_PID, abi.HDR_EXT_PORT, abi.HDR_EXT_REF,
           abi.TAG_SMALL_MASK, abi.TAG_SMALL, abi.TAG_IMMED2_MASK, abi.TAG_ATOM, abi.TAG_PID,
           abi.TAG_PORT, abi.TERM_NIL, abi.TAG_PRIMARY_MASK, abi.TAG_PRIMARY_LIST,
-          certcheck_mach.path_check.type_shape.BOOLEAN_TEST, abi.encode_atom, abi.ATOM_FALSE,
+          certcheck_word.type_shape.BOOLEAN_TEST, abi.encode_atom, abi.ATOM_FALSE,
           abi.IMMED2_SHIFT, BeamcProofs.ushl_lit, BeamcProofs.ushl_u_ok, lift, bind_ok] at hs
        have e := Result.ok_injective hs
        simp only [Option.some.injEq, Prod.mk.injEq] at e
@@ -311,7 +311,7 @@ local macro "type_rows" : tactic => `(tactic| (
 
 /-- **`W_TYPE_SET` on a represented word** (B3's statement; codes `type_shape` answers). -/
 theorem typeShape_sound {code : Std.U16} {imms : Slice (Std.U64 × Std.U64)} {subs : Slice Std.U64}
-    (hs : certcheck_mach.path_check.type_shape code = ok (some (imms, subs)))
+    (hs : certcheck_word.type_shape code = ok (some (imms, subs)))
     {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v) {b : Bool}
     (ht : BeamcProofs.SsaSym.typeTestVal code.val v = some b) :
     b = true ↔ ((∃ p ∈ imms.val, w &&& p.1.bv = p.2.bv) ∨

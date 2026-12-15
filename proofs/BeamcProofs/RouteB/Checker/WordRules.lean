@@ -176,6 +176,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
   obtain ⟨n1, n6, n11, n20, n23, n26, n27, n28⟩ := codes18
   rw [c18] at h
   unfold certcheck_mach.path_check.word_rule at h
+  rw [if_neg (not_lit_same (by first | decide | simp | rfl))] at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n20, n23, n26, n27, n28,
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -435,6 +436,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
   obtain ⟨n1, n6, n11, n18, n20, n26, n27, n28⟩ := codes23
   rw [c23] at h
   unfold certcheck_mach.path_check.word_rule at h
+  rw [if_neg (not_lit_same (by first | decide | simp | rfl))] at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n26, n27, n28,
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -706,6 +708,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
   obtain ⟨n1, n6, n11, n18, n23, n26, n27, n28⟩ := codes20
   rw [c20] at h
   unfold certcheck_mach.path_check.word_rule at h
+  rw [if_neg (not_lit_same (by first | decide | simp | rfl))] at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n23, n26, n27, n28,
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -988,6 +991,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
   obtain ⟨n6, n11, n18, n20, n23, n26, n27, n28⟩ := codes1
   rw [c1] at h
   unfold certcheck_mach.path_check.word_rule at h
+  rw [if_neg (not_lit_same (by first | decide | simp | rfl))] at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n6, n11, n18, n20, n23, n26, n27, n28,
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h

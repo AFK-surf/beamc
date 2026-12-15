@@ -820,7 +820,7 @@ theorem word_rule_loop7_sub {pre all r : certcheck_word.Lits} {i : Usize}
     · ok_inj step; subst step; exact inv
 
 theorem type_shape_nonempty {code : U16} {imms : Slice (U64 × U64)} {subs : Slice U64}
-    (hs : certcheck_mach.path_check.type_shape code = ok (some (imms, subs))) :
+    (hs : certcheck_word.type_shape code = ok (some (imms, subs))) :
     imms.val ≠ [] ∨ subs.val ≠ [] := by
   have row := BeamcProofs.Sim.ReprRules.TypeShape.type_shape_table hs
   by_contra hc
@@ -843,7 +843,7 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
     {w : U32} {holds : Bool} (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ l)
     (h : certcheck_mach.path_check.type_set_rule ar l code w holds = ok (true, ar'))
     (hg : Grows ar' T) :
-    ∃ imms subs, certcheck_mach.path_check.type_shape code = ok (some (imms, subs)) ∧
+    ∃ imms subs, certcheck_word.type_shape code = ok (some (imms, subs)) ∧
       Grows ar ar' ∧
       (BeamcProofs.RouteB.Cut.Word.LitsLive E T l → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) ∧
       (holds = true → (∃ p ∈ imms.val, ρ w.val &&& p.1.bv = p.2.bv) ∨
@@ -1176,6 +1176,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
   obtain ⟨n1, n6, n11, n18, n20, n23, n26, n28⟩ := codes27
   rw [c27] at h
   unfold certcheck_mach.path_check.word_rule at h
+  rw [if_neg (not_lit_same (by first | decide | simp | rfl))] at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n28,
     if_false, ite_false, ↓reduceIte, if_true, if_false] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h

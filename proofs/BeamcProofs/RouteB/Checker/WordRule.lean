@@ -50,6 +50,19 @@ open BeamcProofs.SsaSym.W BeamcProofs.Sim
 open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf decodeLeaf PathVal)
 open BeamcProofs.Ssa (bind_eq_ok)
 
+/-- The code of the transitional `W_LIT_SAME` (U1; becomes an `AX_LIT` row at the 12-16 DERIVE
+wiring, RULES.md). -/
+theorem W_LIT_SAME_code : certcheck_word.W_LIT_SAME = 29#u16 := by
+  unfold certcheck_word.W_LIT_SAME; rfl
+
+/-- A code other than 29 is not `W_LIT_SAME`. -/
+theorem not_lit_same {r : Std.U16} (hr : r.val ≠ 29) : ¬ (r = certcheck_word.W_LIT_SAME) := by
+  rw [W_LIT_SAME_code]; intro e; subst e; exact hr rfl
+
+/-- Past `word_rule`'s leading `W_LIT_SAME` test, for a concrete code other than 29. -/
+local macro "drop_lit_same " h:ident : tactic =>
+  `(tactic| rw [if_neg (BeamcProofs.RouteB.Cut.Word.not_lit_same (by first | decide | simp | rfl))] at $h:ident)
+
 /-! ## Vocabulary -/
 
 theorem wArena_get (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Nat) :
@@ -264,6 +277,10 @@ theorem lit_says_sticky {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {lit : Std.U3
     (h : certcheck_mach.path_check.lit_says ar lit pol c a b holds = ok (r, ar1))
     (ho : ar.overflow = true) : ar1.overflow = true := by
   unfold certcheck_mach.path_check.lit_says at h
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ho
+  split at h
+  · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ho
   peel_bind h as ⟨x, arx⟩ with hx
   peel_bind h as nc with hnc
   have ox := (BeamcProofs.CertCheck.ArenaOk.intern_ok hx).2.2 ho
@@ -294,6 +311,10 @@ theorem lit_says_spec {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {lit : Std.U32}
       ar1.nodes.val[lit.val]? = some (.SetCC c' a b) ∧
       ((c' = c ∧ pol = holds) ∨ ((c.val, c'.val) ∈ negPairs ∧ pol ≠ holds)) := by
   unfold certcheck_mach.path_check.lit_says at h
+  split at h
+  · ok_inj h; simp at h
+  split at h
+  · ok_inj h; simp at h
   peel_bind h as ⟨x, arx⟩ with hx
   peel_bind h as nc with hnc
   obtain ⟨px, gx, ox⟩ := BeamcProofs.CertCheck.ArenaOk.intern_ok hx
@@ -543,7 +564,10 @@ states. -/
 theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
     RuleSound certcheck_word.W_I64_CMP := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs _ hlits hlit hsome hll _ _
+  have c6 : certcheck_word.W_I64_CMP = 6#u16 := by unfold certcheck_word.W_I64_CMP; rfl
+  rw [c6] at h
   unfold certcheck_mach.path_check.word_rule at h
+  drop_lit_same h
   peel_bind h as n with hn
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have c5 : ssa_sym.ssa.OP_EQ_I64 = 5#u16 := by unfold ssa_sym.ssa.OP_EQ_I64; rfl
@@ -693,8 +717,8 @@ theorem W_codes :
   | (unfold certcheck_word.W_TYPE_SET; rfl)
   | (unfold certcheck_word.W_TERM_CMP; rfl)
 
-/-- The codes `word_rule` handles. -/
-def handled : List Std.U16 := [1#u16, 6#u16, 11#u16, 18#u16, 20#u16, 23#u16, 26#u16, 27#u16, 28#u16]
+/-- The codes `word_rule` handles.
+def handled : List Std.U16 := [1#u16, 6#u16, 11#u16, 18#u16, 20#u16, 23#u16, 26#u16, 27#u16, 28#u16, 29#u16]
 
 set_option maxHeartbeats 1000000 in
 /-- A code `word_rule` does not handle is never accepted. -/
@@ -712,9 +736,10 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
   have n26 : r ≠ 26#u16 := fun e => hr (by simp [handled, e])
   have n27 : r ≠ 27#u16 := fun e => hr (by simp [handled, e])
   have n28 : r ≠ 28#u16 := fun e => hr (by simp [handled, e])
+  have n29 : r ≠ 29#u16 := fun e => hr (by simp [handled, e])
   unfold certcheck_mach.path_check.word_rule at h
-  simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n27, n28,
-    if_false] at h
+  simp only [W_LIT_SAME_code, c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23,
+    n26, n27, n28, n29, if_false] at h
   obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases n with
   | Op op a b =>
@@ -736,11 +761,14 @@ theorem word_rule_sound_of
     (s11 : RuleSound certcheck_word.W_EXACT_EQ_IMM) (s18 : RuleSound certcheck_word.W_UNBOX)
     (s20 : RuleSound certcheck_word.W_TERM_ORDER) (s23 : RuleSound certcheck_word.W_I64_ARITH)
     (s26 : RuleSound certcheck_word.W_HDR_ARITY) (s27 : RuleSound certcheck_word.W_TYPE_SET)
-    (s28 : RuleSound certcheck_word.W_TERM_CMP) (r : Std.U16) : RuleSound r := by
+    (s28 : RuleSound certcheck_word.W_TERM_CMP)
+    -- The transitional `W_LIT_SAME` (U1): an instance of the `AX_LIT` axiom row, not a rule lemma
+    -- (P1 12-15 13:20); a named premise until the DERIVE wiring replaces it.
+    (s29 : RuleSound certcheck_word.W_LIT_SAME) (r : Std.U16) : RuleSound r := by
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   by_cases hr : r ∈ handled
   · simp only [handled, List.mem_cons, List.not_mem_nil, or_false] at hr
-    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · rw [← c1]; exact s1
     · rw [← c6]; exact s6
     · rw [← c11]; exact s11
@@ -750,6 +778,7 @@ theorem word_rule_sound_of
     · rw [← c26]; exact s26
     · rw [← c27]; exact s27
     · rw [← c28]; exact s28
+    · rw [← W_LIT_SAME_code]; exact s29
   · intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h
     exact (word_rule_unhandled hr h).elim
 
