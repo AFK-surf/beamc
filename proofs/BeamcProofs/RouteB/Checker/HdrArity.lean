@@ -1,4 +1,6 @@
 import BeamcProofs.RouteB.Checker.TypeSet
+import BeamcProofs.Spec.ValueAbi
+import BeamcProofs.Opt.Interf.Base
 
 /-! # `hdr_arity_rule` (rule 9, `W_HDR_ARITY`, B3)
 
@@ -68,6 +70,8 @@ theorem base_off_sound (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows a
       rw [hp.add _ _ _ (word_node hgn hg rfl)]
       simp only [u]
       rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64]
+      all_goals (try congr 1)
+      all_goals (try exact (hcast_i64_bv c).symm)
   case Sub b k =>
     dsimp only at h
     obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -84,6 +88,9 @@ theorem base_off_sound (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows a
       rw [hp.sub _ _ _ (word_node hgn hg rfl)]
       simp only [u]
       rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64, BitVec.sub_eq_add_neg]
+      all_goals (try congr 1)
+      all_goals (try congr 1)
+      all_goals (try exact (hcast_i64_bv c).symm)
 
 /-- A current-epoch `Load` reads the agreeing view's stable word. -/
 theorem load_view (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E) {x a1 e : U32}
@@ -123,11 +130,10 @@ theorem tuple_addr_m2 {p : Nat} (h8 : p % 8 = 0) (hp : p < 2 ^ 64) :
 
 theorem tuple_addr_6 {p : Nat} (h8 : p % 8 = 0) (hp : p < 2 ^ 64) :
     (BitVec.ofNat 64 (p + 2) + 6#64).toNat = p + 8 := by
-  rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt (show p + 2 < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show 6 < 2 ^ 64 by norm_num),
-    Nat.mod_eq_of_lt (show p + 2 + 6 < 2 ^ 64 by
-      have : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
-      omega)]
+  have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat]
+  rw [h64] at hp ⊢
+  omega
 
 theorem makeHeader_tuple_toNat {n : Nat} (hn : n < 2 ^ 58) : (makeHeader hdrTuple n).toNat = n * 64 := by
   unfold makeHeader hdrTuple
@@ -414,7 +420,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
         have := make_header_tuple hi1 hi2 (by omega)
         simp only [decide_eq_true_eq] at hwhole
         rw [hwhole, this, hiv]
-      · ok_inj hwhole; cases hwhole
+      · ok_inj hwhole; try cases hwhole
     have hsv : sh = true → ∃ (hh : U32) (c : U8), ar4.nodes.val[x.val]? = some (.Shift c hh 6#u8) ∧
         c.val = 2 ∧ certcheck_mach.path_check.word_at ar4 hh w (-2)#i64 ep = ok true ∧
         k.val = n1.val.toNat := by
@@ -438,9 +444,9 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
               simp only [decide_eq_true_eq] at hsh
               refine ⟨hh, 2#u8, hx2, rfl, hb2, ?_⟩
               rw [hsh, ← hi2, hcast_u64_nonneg h0 (by omega)]
-            · simp at hsh
-          · simp at hsh
-        · simp at hsh
+            · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
+          · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
+        · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
     -- the literal: `x == kn` is `holds`
     have fin : ∀ (arB : Arena), certcheck_mach.path_check.lit_says ar4 lit pol 0#u8 x kn holds = ok (true, arB) →
         arB = ar' → Grows ar ar' ∧ HdrWords T E ρ op w b lit pre holds ep := by
@@ -506,12 +512,10 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
               refine ⟨g04.trans g4', fun _ hL => lbox hL, fun e => by omega,
                 fun _ => ⟨hh1, hbox, x, la, ?_⟩, fun e => by omega, fun _ e => absurd hopv e⟩
               rw [hiff.mpr rfl]
-              have hz' : (k &&& 63#u64).bv = 0#64 := by rw [← hi1, hz]; rfl
-              apply BitVec.eq_of_toNat_eq
-              have := congrArg BitVec.toNat hz'
-              simp only [UScalar.bv_and, BitVec.toNat_and] at this
-              simp [BitVec.toNat_ofNat, BitVec.toNat_and, Nat.mod_eq_of_lt k.hBounds] at this ⊢
-              simpa using this
+              have hz' : (k &&& 63#u64).bv = 0#64 := by
+                first | (rw [hi1, hz]; rfl) | (rw [← hi1, hz]; rfl)
+              rw [ofNat_val_u64]
+              exact hz'
             · nope h
           · nope h
         · nope h
@@ -535,7 +539,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
         simp only [lift] at hat; ok_inj hat
         have p2v : p2.val = (p1.val % 2 ^ 64).toNat := by rw [← hp2, hcast_u64_val]
         have arv : arity.val = p2.val / 2 ^ 32 := by
-          obtain ⟨z, hz, hzv, -⟩ := (spec_iff_ok _ _).1
+          obtain ⟨z, hz, hzv, -⟩ := (BeamcCore.Opt.InterfProofs.spec_iff_ok _ _).1
             (UScalar.ShiftRight_IScalar_spec p2 (32#i32) (by decide) (by decide))
           rw [har] at hz; ok_inj hz; subst hz
           rw [hzv, Nat.shiftRight_eq_div_pow]; rfl
@@ -580,7 +584,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             have i2v : i2.val = atom.val := by
               rw [← hi2]; simp only [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by omega)
             rw [hfield, ← vt, i2v, encodeAtom_toNat _ (by omega)]
-          · ok_inj hfield; cases hfield
+          · ok_inj hfield; try cases hfield
         have hhv : header = true → b2 = true ∧ k.val = arity.val * 64 := by
           intro e; subst e
           split at hheader
@@ -588,7 +592,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             ok_inj hheader
             simp only [decide_eq_true_eq] at hheader
             exact ⟨hb2t, by rw [hheader, hdrv]⟩
-          · ok_inj hheader; cases hheader
+          · ok_inj hheader; try cases hheader
         have kvv : ∀ v : Nat, k.val = v → BitVec.ofNat 64 k.val = BitVec.ofNat 64 v := fun v e => by rw [e]
         -- the facts for each acceptance
         have base : ∀ (g4T : Grows ar4 T), T.nodes.val[b.val]? = some (.Int p1) := fun g4T =>
