@@ -250,7 +250,7 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
       have hb2f : b2 = false := by simpa using hb2v
       rw [hb2f] at hb2
       have hm60 := opt_ne_false_u64 hb2
-      subst hm60
+      rw [hm60] at ho1
       obtain ⟨n2, hn2, h⟩ := (bind_eq_ok _ _ _).mp h
       have hg2 := BeamcProofs.CertCheck.ArenaOk.get_ok hn2
       cases n2 <;> try (dsimp only at h; ok_inj h; exact h.1.elim)
@@ -327,16 +327,14 @@ theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena} (hg : Grows ar 
     · obtain ⟨⟨i2', b⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨o, ar1⟩, ho, step⟩ := (bind_eq_ok _ _ _).mp step
       have e1 := header_subtag_of_frame ho
-      subst e1
       obtain ⟨⟨ar2, hdrs1⟩, hm, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
-      change ok (cont (ar2, hdrs1, i3)) = _ at step
       ok_inj step
       obtain ⟨rfl, rfl, -⟩ := step
       cases o with
       | none =>
         ok_inj hm; obtain ⟨rfl, rfl⟩ := hm
-        exact ⟨rfl, inv⟩
+        exact ⟨e1, inv⟩
       | some p =>
         obtain ⟨-, hnode⟩ := header_subtag_of_sound hp hg ho
         dsimp only at hm
@@ -344,7 +342,7 @@ theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena} (hg : Grows ar 
         obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
         obtain ⟨v2, hv2, hm⟩ := (bind_eq_ok _ _ _).mp hm
         ok_inj hm; obtain ⟨rfl, rfl⟩ := hm
-        refine ⟨rfl, fun q hq => ?_⟩
+        refine ⟨e1, fun q hq => ?_⟩
         split at hv2
         · ok_inj hv2; subst hv2; exact inv q hq
         · rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv2] at hq
