@@ -2891,8 +2891,171 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   refine envDenote_edge (envDenote_keep env rfl rfl) (pre01.trans (rel.1.trans pre2)) edge ht uniq
     (fun w hw => by rw [nop] at hw; cases hw) (fun w hw => ⟨by rw [bothers w hw]; rfl, rfl⟩) br
 
-/-- **Rule 8, the exit row**: an `Exit` / `Raise` terminator (`src_term`) is `TermSound` against
-its lowered row; rule 10 (`ends`) turns it into the final step. -/
+theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {val : ssa.ValId}
+    {kind : ssa.SwitchKind} {cases : Slice ssa.SwitchCase} {dflt : ssa.BlockId}
+    {dargs : Slice ssa.ValId} {arm : U32} {w w' : U64} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_switch ar f px ps val kind cases dflt dargs arm w =
+      ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w')) : False := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch at h
+  bindv h as bb with hbb
+  bad_if bb as c1 in h
+  bindv h as i with hi
+  bad_ifp i > Slice.len cases as c2 in h
+  bindv h as ⟨v, ar1⟩ with hv
+  bad_if ar1.overflow as c3 in h
+  bad_ifp v = BeamcCore.CertCheck.ssa_sym.sym.NONE as c4 in h
+  bindv h as last with hl
+  bindv h as ⟨v1, v2, i3, b1, ps1, w1, ok1⟩ with hlp
+  bad_if b1 as c5 in h
+  cases c6 : ok1
+  · exact absurd (iteB_f c6 h) (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h := iteB_t c6 h
+  bindv h as ⟨tb, targs⟩ with htg
+  bindv h as ⟨ea, ar2⟩ with hea
+  bad_if ar2.overflow as c7 in h
+  have e' := Result.ok_injective h
+  simp at e'
+
+theorem srcGoto_not_exit {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {cond : U32} {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
+    {arm : U32} {w w' : U64} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto ar1 px ps cond edges arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w')) : False := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto at h
+  bindv h as i with hi
+  bad_ifp i >= alloc.vec.Vec.len edges as c1 in h
+  cases hcn : (cond != BeamcCore.CertCheck.ssa_sym.sym.NONE)
+  · replace h := iteB_f hcn h
+    bindv h as i2 with hi2
+    bindv h as ⟨tb', a⟩ with hx
+    bindv h as v' with hv
+    have e' := Result.ok_injective h
+    simp at e'
+  · replace h := iteB_t hcn h
+    bad_if (alloc.vec.Vec.len edges != 2#usize) as c2 in h
+    bindv h as ⟨o, ps1⟩ with hnd
+    cases o with
+    | none => have e' := Result.ok_injective h; simp at e'
+    | some d =>
+      bindv h as ⟨jj, ar2, w1⟩ with hjs
+      bad_if ar2.overflow as c3 in h
+      cases c4 : jj
+      · have e' := Result.ok_injective (iteB_f c4 h); simp at e'
+      replace h := iteB_t c4 h
+      bindv h as i3 with hi3
+      bindv h as ⟨tb', a⟩ with hx
+      bindv h as v' with hv
+      have e' := Result.ok_injective h
+      simp at e'
+
+/-- `src_term` ending in `Exit ts`: the terminator's operands symbolised by `syms`, and `ts` is
+`term_sym` of them, a `Return` or a `TailCall`. -/
+theorem src_term_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
+    {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {blk : ssa.SsaBlock}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
+    (hb : f.blocks.val[b.val]? = some blk) (nbif : ∀ m fn a, blk.term ≠ .TailCallBif m fn a) :
+    ∃ uses ops,
+      BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar') ∧ ar'.overflow = false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.has_none ops.deref = ok false ∧
+      BeamcCore.CertCheck.ssa_sym.ssa.term_sym blk.term ops.deref = ok ts ∧ ps' = ps ∧
+      ((∃ x, ts = .Return x) ∨ (∃ c x, ts = .TailCall c x) ∨ ts = .Unreachable) := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term at h
+  obtain ⟨sb, hsb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  have eb : f.blocks.val[b.val] = blk := by
+    rw [List.getElem?_eq_getElem lt] at hb; exact Option.some.inj hb
+  obtain ⟨uses, hu, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+  obtain ⟨⟨ops, ar1⟩, hs, h3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+  cases hov : ar1.overflow
+  case true => exact absurd (iteB_t hov h3) (fun e => by have e' := Result.ok_injective e; simp at e')
+  have h4 := iteB_f hov h3
+  obtain ⟨b1, hb1, h5⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h4
+  cases hb1f : b1
+  case true => exact absurd (iteB_t hb1f h5) (fun e => by have e' := Result.ok_injective e; simp at e')
+  have h6 := iteB_f hb1f h5
+  rw [eb] at h6 hu
+  generalize blk.term = tm at h6 hu nbif ⊢
+  cases tm
+  case Switch => exact (src_switch_not_exit h6).elim
+  case TailCallBif => exact absurd rfl (nbif _ _ _)
+  all_goals
+    obtain ⟨ts0, hts, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h6
+    cases ts0
+    case Goto cond edges => exact (srcGoto_not_exit h7).elim
+    all_goals first
+      | (cases ha : (arm != 0#u32)
+         · have e := Result.ok_injective (iteB_f ha h7)
+           simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit.injEq] at e
+           obtain ⟨rfl, rfl, rfl, -⟩ := e
+           exact ⟨uses, ops, hu, hs, hov, by rw [hb1, hb1f], hts, rfl, by simp⟩
+         · have e := Result.ok_injective (iteB_t ha h7); simp at e)
+      | (have e := Result.ok_injective h7; simp at e; done)
+      | (have e := Result.ok_injective h7
+         simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit.injEq] at e
+         obtain ⟨e1, rfl, rfl, -⟩ := e
+         subst e1
+         first
+         | exact ⟨uses, ops, hu, hs, hov, by rw [hb1, hb1f], hts, rfl, by simp⟩
+         | (exfalso; have := term_sym_eq hts; simp [absTermSym, termSym] at this))
+      | (cases ha : (arm != 0#u32)
+         · replace h7 := iteB_f ha h7
+           cases hl : (alloc.vec.Vec.len ops != 1#usize)
+           · replace h7 := iteB_f hl h7
+             obtain ⟨_, _, h8⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h7
+             have e := Result.ok_injective h8; simp at e
+           · have e := Result.ok_injective (iteB_t hl h7); simp at e
+         · have e := Result.ok_injective (iteB_t ha h7); simp at e)
+
+theorem exit_shape {t : ssa.SsaTerm} {ops : Slice U32} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
+    (h : BeamcCore.CertCheck.ssa_sym.ssa.term_sym t ops = ok ts)
+    (hs : ((∃ x, ts = .Return x) ∨ (∃ c x, ts = .TailCall c x) ∨ ts = .Unreachable)) :
+    ((∃ vs, t = .Return vs) ∨ (∃ c a, t = .TailCallDirect c a) ∨ t = .Unreachable) := by
+  have e := term_sym_eq h
+  rcases hs with ⟨x, rfl⟩ | ⟨c, x, rfl⟩ | rfl <;> cases t <;> simp_all [absTermSym, termSym]
+
+theorem term_uses_rt {t : ssa.SsaTerm} {uses : alloc.vec.Vec ssa.ValId}
+    (hj : ((∃ vs, t = .Return vs) ∨ (∃ c a, t = .TailCallDirect c a) ∨ t = .Unreachable))
+    (h : BeamcCore.CertCheck.ssa.verify.term_uses t (alloc.vec.Vec.new ssa.ValId) = ok uses) :
+    uses.val = termOperands t := by
+  change BeamcCore.Opt.ssa.verify.term_uses t _ = _ at h
+  rcases hj with ⟨vs, rfl⟩ | ⟨c, a, rfl⟩ | rfl <;> unfold BeamcCore.Opt.ssa.verify.term_uses at h
+  · have := BeamcProofs.Opt.Extracted.VerifyBounds.extend_val _ _ h
+    simp [this, termOperands, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val]
+  · have := BeamcProofs.Opt.Extracted.VerifyBounds.extend_val _ _ h
+    simp [this, termOperands, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val]
+  · rw [← Result.ok_injective h]; simp [termOperands, alloc.vec.Vec.new]
+
+theorem term_scoped_rt {f : ssa.SsaFunction} {b : Nat} {blk : ssa.SsaBlock}
+    {uses : alloc.vec.Vec ssa.ValId}
+    (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b, blk.instrs.val.length))
+    (hb : f.blocks.val[b]? = some blk)
+    (hj : ((∃ vs, blk.term = .Return vs) ∨ (∃ c a, blk.term = .TailCallDirect c a) ∨ blk.term = .Unreachable))
+    (hu : BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses) :
+    ∀ u ∈ uses.val, DefDominates f u (b, blk.instrs.val.length) := by
+  have hv := term_uses_rt hj hu
+  have hmax := uses.property
+  rw [hv] at hmax
+  obtain ⟨us, hus, eq⟩ : ∃ us, opt.ir.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok us ∧
+      us.val = termOperands blk.term := by
+    rcases hj with ⟨vs, hjt⟩ | ⟨c, a, hjt⟩ | hjt <;> rw [hjt] at hmax ⊢ <;> simp only [termOperands] at hmax
+    · obtain ⟨r, er, hr⟩ := push_all_ex (alloc.vec.Vec.deref vs) (alloc.vec.Vec.new ssa.ValId)
+        (by simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] <;> omega)
+      exact ⟨r, er, by simp [hr, termOperands, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val]⟩
+    · obtain ⟨r, er, hr⟩ := push_all_ex (alloc.vec.Vec.deref a) (alloc.vec.Vec.new ssa.ValId)
+        (by simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] <;> omega)
+      exact ⟨r, er, by simp [hr, termOperands, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val]⟩
+    · exact ⟨alloc.vec.Vec.new ssa.ValId, by unfold opt.ir.term_uses; rfl,
+        by simp [termOperands, alloc.vec.Vec.new]⟩
+  intro u hu'
+  rw [hv, ← eq] at hu'
+  exact pterm b blk hb reach us hus u hu'
+
+/-- **Rule 8, the exit row**: a `Return` / `TailCallDirect` terminator (`src_term = Exit ts`) is
+`TermSound` against its lowered row; rule 10 (`ends`) turns it into the final step. A
+`TailCallBif` terminator also ends in `Exit` (the paired barrier's result returned), and is the
+barrier-row lemma's case, not this one. -/
 theorem src_exit_rows (runtime : Runtime World) (code : Program) (names : ExtCtx)
     {f : ssa.SsaFunction} {base m : Nat} {entry : List ssa.ValId} {link : Link}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
@@ -2901,10 +3064,27 @@ theorem src_exit_rows (runtime : Runtime World) (code : Program) (names : ExtCtx
     (rows : RowsAt names code m f base entry link b.val)
     (hb : f.blocks.val[b.val]? = some blk)
     (lowered : termExt f base entry blk.term link = some t)
-    (term : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w =
-      ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
-    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, blk.instrs.val.length)) :
+    (term : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
+    (env : EnvDenote (absArena ar) E f entry ps s.frame.regs (b.val, blk.instrs.val.length))
+    (wf : (absArena ar).WF) (bound : (absArena ar').length < NONE)
+    (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b.val, blk.instrs.val.length))
+    (nbif : ∀ m fn a, blk.term ≠ .TailCallBif m fn a) :
     TermSound runtime code s f base entry (absArena ar') E (absTermSym ts) t := by
-  sorry
+  obtain ⟨uses, ops, hu, hs, nov1, hn, hts, -, hsh⟩ := src_term_exit term hb nbif
+  have hrt := exit_shape hts hsh
+  have dom := term_scoped_rt pterm reach hb hrt hu
+  obtain ⟨-, -, inA, ops'⟩ := syms_args hs nov1 bound hn env
+    (fun u hu' => dom u (by simpa using hu')) wf
+  rw [BeamcProofs.Ssa.deref_val, term_uses_rt hrt hu] at ops'
+  have inS : ∀ x ∈ ops.val.map (·.val), x < (absArena ar').length :=
+    fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inA y hy
+  have hlt : BeamcProofs.Opt.Extracted.CoreToFullSsa.term f base entry (fun _ => none) blk.term link
+      = some t := by
+    rcases hrt with ⟨vs, h⟩ | ⟨c, a, h⟩ | h <;> (rw [h] at lowered; rw [h]; exact lowered)
+  have sound := termSym_sound runtime code s (localEntry := fun _ => none) bound inS hlt ops'
+  have teq := term_sym_eq hts
+  rw [BeamcProofs.Ssa.deref_val] at teq
+  rw [teq]
+  exact sound
 
 end BeamcProofs.SsaSym.Ext
