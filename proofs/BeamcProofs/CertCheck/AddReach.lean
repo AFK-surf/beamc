@@ -837,18 +837,21 @@ section RL
 
 variable (L : Nat → Prop)
 
-/-- The admissible arenas: well formed. -/
-def RLC (T : Arena) : Prop := BeamcProofs.SsaSym.W.Arena.WF (wArena T)
-
 /-- Goodness: reaches only `L` value nodes. -/
 def RLG (T : Arena) (x : Std.U32) : Prop := ReachL L (wArena T) x.val
+
+/-- A built node (read leaves decoded) that is not a value node, with good children, is good. -/
+theorem rl_built {T : Arena} {id : Std.U32} {n : Node} (hn : T.nodes.val[id.val]? = some n)
+    (nv : isValueNode (ofExtractedLeaf n) = false)
+    (kids : ∀ k ∈ kidsW (ofExtractedLeaf n), RLG L T k) : RLG L T id :=
+  reachL_node (BeamcProofs.CertCheck.PathValBridge.w_of hn) nv kids
 
 theorem rl_node {T : Arena} {id : Std.U32} {n : Node} (hn : T.nodes.val[id.val]? = some n)
     (hd : decodeLeaf n = none) (nv : isValueNode (ofExtracted n) = false)
     (kids : ∀ k ∈ kidsW (ofExtracted n), RLG L T k) : RLG L T id :=
   reachL_node (BeamcProofs.CertCheck.Rebuild.w_plain hn hd) nv kids
 
-theorem rl_closed : Closed RLC (RLG L) where
+theorem rl_closed (C : Arena → Prop) : Closed C (RLG L) where
   add T _ id a b hn ha hb := rl_node L hn (by simp [decodeLeaf]) (by simp [ofExtracted, isValueNode])
     (by intro k hk; simp [ofExtracted, kidsW] at hk; rcases hk with rfl | rfl <;> assumption)
   sub T _ id a b hn ha hb := rl_node L hn (by simp [decodeLeaf]) (by simp [ofExtracted, isValueNode])
@@ -856,31 +859,28 @@ theorem rl_closed : Closed RLC (RLG L) where
   imm T _ id c hn := rl_node L hn (by simp [decodeLeaf]) (by simp [ofExtracted, isValueNode])
     (by intro k hk; simp [ofExtracted, kidsW] at hk)
 
-theorem rl_bin : ∀ T, RLC T → ∀ (id a b : Std.U32) (n : Node), T.nodes.val[id.val]? = some n →
-    AluNode n a b → RLG L T a → RLG L T b → RLG L T id := by
+theorem rl_bin (C : Arena → Prop) : ∀ T, C T → ∀ (id a b : Std.U32) (n : Node),
+    T.nodes.val[id.val]? = some n → AluNode n a b → RLG L T a → RLG L T b → RLG L T id := by
   intro T _ id a b n hn hk ha hb
   rcases hk with rfl | rfl | rfl | rfl <;>
     exact rl_node L hn (by simp [decodeLeaf]) (by simp [ofExtracted, isValueNode])
       (by intro k hk; simp [ofExtracted, kidsW] at hk; rcases hk with rfl | rfl <;> assumption)
 
-/-- An old node reaching only `L` value nodes does so in every later well-formed arena. -/
-theorem later_of_reachL {ar : Arena} {x : Std.U32} (hx : x.val < ar.nodes.val.length)
-    (h : ReachL L (wArena ar) x.val) : Later RLC (RLG L) ar x := by
-  intro T wf hT _
-  exact reachL_down (wArena_prefix hT) wf (by simpa [wArena] using hx) h
+/-- The arena `T0` alone (well formed): `Later` there is goodness in `T0`. -/
+def At (T0 : Arena) (T : Arena) : Prop := T = T0
 
-/-- The `hr` premise of `add_reach` / `alu_reach` from the operands' `ReachL`. -/
-theorem reach_later {ar : Arena} {a b : Std.U32} (ha : a.val < ar.nodes.val.length)
-    (hb : b.val < ar.nodes.val.length) (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena ar))
-    (hra : ReachL L (wArena ar) a.val) (hrb : ReachL L (wArena ar) b.val) :
+/-- The `hr` premise of `add_reach` / `alu_reach` at one later arena, from the operands' `ReachL`
+there: whatever an operand reaches in the older arena it reaches in `T0`. -/
+theorem reach_at {ar T0 : Arena} {a b : Std.U32}
+    (hra : ReachL L (wArena T0) a.val) (hrb : ReachL L (wArena T0) b.val) :
     ∀ t : Std.U32, (Reaches (wArena ar) a.val t.val ∨ Reaches (wArena ar) b.val t.val) →
-      Later RLC (RLG L) ar t := by
-  intro t ht
-  have hl : ∀ x : Std.U32, x.val < ar.nodes.val.length → Reaches (wArena ar) x.val t.val →
-      t.val < ar.nodes.val.length := fun x hx hr => lt_of_le_of_lt (Reaches.le wf hr) hx
+      Later (At T0) (RLG L) ar t := by
+  intro t ht T hT pre _
+  cases hT
+  have preW := wArena_prefix pre
   rcases ht with ht | ht
-  · exact later_of_reachL L (hl a ha ht) (fun y hy hv => hra y (ht.trans hy) hv)
-  · exact later_of_reachL L (hl b hb ht) (fun y hy hv => hrb y (ht.trans hy) hv)
+  · exact fun y hy hv => hra y ((Reaches.of_prefix preW ht).trans hy) hv
+  · exact fun y hy hv => hrb y ((Reaches.of_prefix preW ht).trans hy) hv
 
 end RL
 

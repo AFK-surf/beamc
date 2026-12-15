@@ -31,12 +31,15 @@ def StateL (L : Nat → Prop) (ar : Arena) (st : MState) : Prop :=
   (st.flags ≠ ssa_sym.sym.NONE → ReachL L (wArena ar) st.flags.val) ∧
   (∀ e ∈ st.mem.val, ReachL L (wArena ar) e.1.val ∧ ReachL L (wArena ar) e.2.2.val)
 
-/-- The per-entry predicate for `subst_sound`: the entry and its result are arena nodes, and on a
-machine tree, with the state reaching only `L` value nodes, so does the result. -/
+/-- The per-entry predicate for `subst_sound`: the entry is an arena node, and in every later
+state (along `Step`) without overflow, small and well formed, on a machine tree, with the state
+reaching only `L` value nodes, the result reaches only `L` value nodes too. Quantifying over the
+later states makes it monotone along `Step` without a bound on the result. -/
 def GoodL (L : Nat → Prop) (ar : Arena) (st : MState) (x r : U32) : Prop :=
-  x.val < ar.nodes.val.length ∧ r.val < ar.nodes.val.length ∧
-    (ar.overflow = false → BeamcProofs.SsaSym.W.Arena.WF (wArena ar) → MachTree (wArena ar) x.val →
-      StateL L ar st → ReachL L (wArena ar) r.val)
+  x.val < ar.nodes.val.length ∧
+    ∀ T st', Step (ar, st) (T, st') → T.overflow = false → T.nodes.val.length ≤ 4294967295 →
+      BeamcProofs.SsaSym.W.Arena.WF (wArena T) → MachTree (wArena T) x.val → StateL L T st' →
+      ReachL L (wArena T) r.val
 
 /-- In a well-formed arena a machine-side child is an earlier node. -/
 theorem Kid.lt {A : WArena} (wf : BeamcProofs.SsaSym.W.Arena.WF A) {x c : Nat} (h : Kid A x c) :
@@ -109,21 +112,9 @@ theorem stateL_back {L : Nat → Prop} {a b : Arena × MState} (hs : Step a b)
 
 /-- **`GoodL` is monotone along `Step`.** -/
 theorem goodL_mono (L : Nat → Prop) (ar : Arena) (st : MState) (ar' : Arena) (st' : MState)
-    (x r : U32) (hs : Step (ar, st) (ar', st')) (hg : GoodL L ar st x r) : GoodL L ar' st' x r := by
-  obtain ⟨hx, hr, hg⟩ := hg
-  have pre := hs.1.1
-  have preW := wArena_prefix pre
-  have hxW : x.val < (wArena ar).length := by simpa [wArena] using hx
-  have hrW : r.val < (wArena ar).length := by simpa [wArena] using hr
-  refine ⟨lt_of_lt_of_le hx pre.length_le, lt_of_lt_of_le hr pre.length_le,
-    fun no wf mt sl => ?_⟩
-  have no0 : ar.overflow = false := by
-    cases ho : ar.overflow
-    · rfl
-    · have := hs.1.2 ho; rw [no] at this; cases this
-  have wf0 : BeamcProofs.SsaSym.W.Arena.WF (wArena ar) :=
-    fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hi)
-  exact reachL_down preW wf hrW (hg no0 wf0 (MachTree.down preW hxW mt) (stateL_back hs sl))
+    (x r : U32) (hs : Step (ar, st) (ar', st')) (hg : GoodL L ar st x r) : GoodL L ar' st' x r :=
+  ⟨lt_of_lt_of_le hg.1 hs.1.1.length_le,
+    fun T st2 hs2 => hg.2 T st2 (step_trans _ _ _ hs hs2)⟩
 
 /-- **A non-value node whose machine-side children reach only `L` value nodes does too.** -/
 theorem reachL_node {L : Nat → Prop} {A : WArena} {x : Nat} {w : WNode} (hw : A[x]? = some w)
