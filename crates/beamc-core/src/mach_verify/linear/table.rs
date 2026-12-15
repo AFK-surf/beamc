@@ -61,7 +61,7 @@ pub struct Admitted {
 }
 
 /// Number of admitted builtins.
-pub const ADMITTED_COUNT: usize = 5;
+pub const ADMITTED_COUNT: usize = 30;
 
 /// **The admitted builtins**, the one list (lead ruling: a whitelist; BIF model r3, A0): the
 /// builtins certified code may call, the runtime gate's list (`R-RT-BIF-GATE`, beamrt reads it)
@@ -83,6 +83,71 @@ pub const ADMITTED: [Admitted; ADMITTED_COUNT] = [
     // Closed-world NIF loading (`b_load_nif`).
     Admitted { module: "erlang", function: "load_nif", arity: 2, footprint: FP_WORLD,
         collects: true, suspends: false, may_exit: true, fetch_local: true },
+    // BA2 W1 (world, class c4): oracle answers on the shared world; SF rt-rows-judge-v2 (hello88 on main d0c0dfa9 + #1685): no switch, no mailbox change, no pending exit, no signal, self unchanged, C9 = 0.
+    // Local time of a UTC datetime (`bif_apps.rs:438`); collected once in 36 calls.
+    Admitted { module: "erlang", function: "universaltime_to_localtime", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // The code table (`code_reg.rs:502`); returns a boolean.
+    Admitted { module: "erlang", function: "module_loaded", arity: 1, footprint: FP_WORLD,
+        collects: false, suspends: false, may_exit: false, fetch_local: true },
+    // The export table (`exports.rs:2645`); returns a boolean.
+    Admitted { module: "erlang", function: "function_exported", arity: 3, footprint: FP_WORLD,
+        collects: false, suspends: false, may_exit: false, fetch_local: true },
+    // The preloaded module list (`code_reg.rs:486`).
+    Admitted { module: "erlang", function: "pre_loaded", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // The node list (`dist::control::nodes`, `bif_family.rs:82`).
+    Admitted { module: "erlang", function: "nodes", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // The port table (`port.rs:504`).
+    Admitted { module: "erlang", function: "ports", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // The OS environment (`bif.rs:3131`).
+    Admitted { module: "os", function: "getenv", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // OS signal dispositions (`os_signals.rs:212`); returns `ok`.
+    Admitted { module: "os", function: "set_signal", arity: 2, footprint: FP_WORLD,
+        collects: false, suspends: false, may_exit: false, fetch_local: true },
+    // The file-name encoding (`prim_file.rs:1229`).
+    Admitted { module: "prim_file", function: "internal_name2native", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // The file-name encoding (`prim_file.rs:1271`).
+    Admitted { module: "prim_file", function: "internal_native2name", arity: 1, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // The file-name encoding (`prim_file.rs:1225`).
+    Admitted { module: "file", function: "native_name_encoding", arity: 0, footprint: FP_WORLD,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // BA2 A2: raises its arguments' exception (ValueOrExc; 33/33 raised in hello88), no world change.
+    // `erlang:raise/3`.
+    Admitted { module: "erlang", function: "raise", arity: 3, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    // BA2 A1 (pure scalar, footprint none; SF judge v2 GREEN incl. send count 0; boundary differential a1-boundary: beamrt = Spec, band's negative overflow registered as BAND-NEG-OVERFLOW).
+    Admitted { module: "erlang", function: "posixtime_to_universaltime", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "and", arity: 2, footprint: 0,
+        collects: false, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "band", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "or", arity: 2, footprint: 0,
+        collects: false, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "tuple_size", arity: 1, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "rem", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "bsr", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "bxor", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "bsl", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "bor", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "-", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: ">=", arity: 2, footprint: 0,
+        collects: true, suspends: false, may_exit: false, fetch_local: true },
+    Admitted { module: "erlang", function: "=/=", arity: 2, footprint: 0,
+        collects: false, suspends: false, may_exit: false, fetch_local: true },
 ];
 
 /// Does row `e` name `module:function/arity`?
