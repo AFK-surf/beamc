@@ -82,7 +82,7 @@ private theorem fold_values (records : List ssa.SsaRecordDef) :
   | node :: rest, values, all, ok => by
     simp only [List.foldl_cons]
     apply fold_values records rest
-    · have ok0 : PoolNodeOk node values.size := by simpa using ok 0 (by simp)
+    · have ok0 : PoolNodeOk node values.size := ok 0 (by simp)
       obtain ⟨v, hv⟩ := literalNode_some records all ok0
       intro j hj
       rw [Array.size_push] at hj
