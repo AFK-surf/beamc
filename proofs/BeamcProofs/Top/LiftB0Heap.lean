@@ -4,7 +4,7 @@
 `lift_stack` lifts `test_heap Heap Live` to one `HeapCheck words` row (`testHeap_dispatch`), which
 the linker lowers to the `gcSafepoint` primitive (`CoreToFullSsa.instr`). The source instruction is
 `exec (gcSafepoint (heapNeed Heap))`. Both steps emit only a runtime event (`evGcSafepoint`, erased
-by `eraseRuntimeEvents`), so the pair is the `LocalStepSite` constructor `heapSafepoint`, to the
+by `eraseInternalEvents`), so the pair is the `LocalStepSite` constructor `heapSafepoint`, to the
 next placement. No `F0Only` premise: the dispatch is read for this one opcode.
 -/
 import BeamcProofs.Sim.BeamToSsa.LiftF0Emit

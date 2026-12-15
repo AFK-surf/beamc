@@ -125,9 +125,9 @@ theorem tco_entry_step (runtime : Runtime World) (target : Program) (state : Sta
   simp [jump, State.withRegs, pc, Nat.not_le.mpr forward]
 
 private theorem charge_unobservable (slice budget cost : Nat) :
-    FullPassSound.eraseRuntimeEvents (Spec.charge slice budget cost).1 = [] := by
+    FullPassSound.eraseInternalEvents (Spec.charge slice budget cost).1 = [] := by
   unfold Spec.charge
-  split <;> simp [Spec.yieldTrace, FullPassSound.eraseRuntimeEvents]
+  split <;> simp [Spec.yieldTrace, FullPassSound.eraseInternalEvents]
 
 /-- Both sides of a rewritten self tail call reach the corresponding entry
 without any language-level event. Only the scheduler counter can differ
@@ -137,8 +137,8 @@ theorem tail_call_and_jump (runtime : Runtime World) (s t : State World)
     ∃ sourceTrace targetTrace sourceNext targetNext,
       callLocal runtime s sourcePc args .tail = .next sourceTrace sourceNext ∧
       jump runtime (t.withRegs regs) targetPc = .next targetTrace targetNext ∧
-      FullPassSound.eraseRuntimeEvents sourceTrace = [] ∧
-      FullPassSound.eraseRuntimeEvents targetTrace = [] ∧
+      FullPassSound.eraseInternalEvents sourceTrace = [] ∧
+      FullPassSound.eraseInternalEvents targetTrace = [] ∧
       sourceNext.stack = s.stack ∧ targetNext.stack = t.stack ∧
       sourceNext.frame = ⟨⟨s.currentModule, sourcePc⟩, fun n => args[n]?, [], none⟩ ∧
       targetNext.frame = ((t.withRegs regs).atPc targetPc).frame ∧
@@ -194,8 +194,8 @@ theorem tco_tail_steps (runtime : Runtime World) (source target : Program)
     ∃ sourceTrace targetTrace sourceNext targetNext,
       step runtime source s = .next sourceTrace sourceNext ∧
       step runtime target t = .next targetTrace targetNext ∧
-      FullPassSound.eraseRuntimeEvents sourceTrace =
-        FullPassSound.eraseRuntimeEvents targetTrace ∧
+      FullPassSound.eraseInternalEvents sourceTrace =
+        FullPassSound.eraseInternalEvents targetTrace ∧
       sourceNext.stack = s.stack ∧ targetNext.stack = t.stack ∧
       sourceNext.frame = ⟨⟨s.currentModule, sourcePc⟩, fun n => values[n]?, [], none⟩ ∧
       targetNext.frame = ((t.withRegs (((header.params.val.map (slot entry)).zip values).foldl

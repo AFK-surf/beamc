@@ -79,7 +79,7 @@ inductive PreheaderSite {World : Type} (runtime : Runtime World) (source target 
       PreheaderSite runtime source target layout edit s t
 
 private theorem charge_is_silent (slice budget cost : Nat) :
-    eraseRuntimeEvents (BeamcProofs.Spec.charge slice budget cost).1 = [] := by
+    eraseInternalEvents (BeamcProofs.Spec.charge slice budget cost).1 = [] := by
   simpa only [LiftCfgSimulation.chargePath, List.append_nil] using
     UnrollSimulation.erase_charges slice budget [cost]
 

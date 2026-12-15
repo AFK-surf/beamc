@@ -187,12 +187,12 @@ def event (rename : Rename) : Event → Event
 def trace (rename : Rename) (events : Trace) : Trace := events.map (event rename)
 
 theorem trace_visible (rename : Rename) (events : Trace) :
-    BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents (trace rename events) =
-      trace rename (BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents events) := by
+    BeamcProofs.Opt.FullPassSound.eraseInternalEvents (trace rename events) =
+      trace rename (BeamcProofs.Opt.FullPassSound.eraseInternalEvents events) := by
   induction events with
   | nil => rfl
   | cons emitted rest ih =>
-    cases emitted <;> simp_all [trace, event, BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents]
+    cases emitted <;> simp_all [trace, event, BeamcProofs.Opt.FullPassSound.eraseInternalEvents]
 
 def regs (rename : Rename) (r : RegFile) : RegFile := fun slot => (r slot).map (value rename)
 

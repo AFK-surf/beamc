@@ -36,7 +36,7 @@ namespace BeamcProofs.Sim.F0
 open beamc_core BeamcProofs.Spec FullMachine FullSsa
 open BeamcCore.Opt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open MachEv MachRel
 
 variable {W : Type}
@@ -51,7 +51,7 @@ theorem step_tail_bif (runtime : Runtime W) (code : Program) (t : FullMachine.St
     {vals : List FullVal} (reads : args.mapM (Operand.read t.frame.regs) = some vals)
     (builtin : code.exports m f vals.length = .builtin)
     (handlers : t.frame.handlers = []) (stack : t.stack = []) :
-    ∃ trc, eraseRuntimeEvents trc = [] ∧
+    ∃ trc, eraseInternalEvents trc = [] ∧
       let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
       FullSsa.step runtime code t =
         match result.1 with
@@ -141,7 +141,7 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.OneProcess) (code : Pr
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
     let result := runtime.bifStep t.process.world t.frame.point.modAtom m f vals
     let outcome := result.1
-    (∃ trc, eraseRuntimeEvents trc = [] ∧
+    (∃ trc, eraseInternalEvents trc = [] ∧
       FullSsa.step runtime code t =
         match outcome with
         | .returned v => .done (trc ++ result.2.2 ++ [.evReturn v]) (.returned v)

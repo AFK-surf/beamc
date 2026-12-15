@@ -1703,7 +1703,7 @@ noncomputable def PeepholeReplay.simulation {linked : LinkedPeephole run coordin
   · intro t s t' trace ready after
     obtain ⟨reached, skipped, atChunk, prefixPath, ready⟩ := ready
     have continuation : ∃ n earlier s', 0 < n ∧ Segment (step runtime source) atChunk n earlier s' ∧
-        PairedPeephole linked runtime s' t' ∧ eraseRuntimeEvents earlier = eraseRuntimeEvents trace := by
+        PairedPeephole linked runtime s' t' ∧ eraseInternalEvents earlier = eraseInternalEvents trace := by
       rcases ready.classify replay.rowsFit with reduction | matched | primitive
       · obtain ⟨events, s', t'', sourceStep, targetStep, paired⟩ := ready.replay_reduction replay.rowsFit reduction
         obtain ⟨traceEqual, nextEqual⟩ := TracedStep.next.inj (targetStep.symm.trans after)

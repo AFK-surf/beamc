@@ -23,8 +23,8 @@ namespace BeamcProofs.Refine.FrameLift
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Spec.FullSsa.Frame
-open BeamcProofs.Opt.FullPassSound (StepFn StutteringSimulation Segment eraseRuntimeEvents
-  eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn StutteringSimulation Segment eraseInternalEvents
+  eraseInternalEvents_append)
 open BeamcProofs.Top (ResumableHop resumeStep resumeStep_next)
 
 variable {World : Type}
@@ -141,11 +141,11 @@ structure FrameSim (runtime : Runtime World) (target source : FullSsa.Program) w
   step : ∀ {fg ff : Frame} {πg πf : Process World}, rel fg πg ff πf →
     ∃ n trF ff' πf', FSeg runtime source ff πf n trF ff' πf' ∧
       ((∃ tr fg' πg', frameStep runtime target fg πg = .next tr fg' [] πg' ∧
-          rel fg' πg' ff' πf' ∧ eraseRuntimeEvents trF = eraseRuntimeEvents tr ∧
+          rel fg' πg' ff' πf' ∧ eraseInternalEvents trF = eraseInternalEvents tr ∧
           (n = 0 → rank fg' πg' ff' πf' < rank fg πg ff πf)) ∨
         (OutRel rel proc cont (frameStep runtime target fg πg) (frameStep runtime source ff' πf') ∧
-          eraseRuntimeEvents (outTrace (frameStep runtime target fg πg)) =
-            eraseRuntimeEvents (trF ++ outTrace (frameStep runtime source ff' πf'))))
+          eraseInternalEvents (outTrace (frameStep runtime target fg πg)) =
+            eraseInternalEvents (trF ++ outTrace (frameStep runtime source ff' πf'))))
   /-- A return of the same values resumes related callers, or neither. -/
   returns : ∀ {cg cf : Continuation} {πg πf : Process World} (values : List FullVal),
     cont cg cf → proc πg πf →
@@ -176,24 +176,24 @@ def related (sim : FrameSim runtime target source) (t s : State World) : Prop :=
 /-- Matching whole steps, the source's trace after `pre`. -/
 def StepRel (sim : FrameSim runtime target source) (pre : Trace) :
     TracedStep (State World) → TracedStep (State World) → Prop
-  | .next trg t, .next trf s => eraseRuntimeEvents trg = eraseRuntimeEvents (pre ++ trf) ∧
+  | .next trg t, .next trf s => eraseInternalEvents trg = eraseInternalEvents (pre ++ trf) ∧
       sim.related t s
-  | .blocked trg t, .blocked trf s => eraseRuntimeEvents trg = eraseRuntimeEvents (pre ++ trf) ∧
+  | .blocked trg t, .blocked trf s => eraseInternalEvents trg = eraseInternalEvents (pre ++ trf) ∧
       sim.related t s
-  | .done trg fg, .done trf ff => eraseRuntimeEvents trg = eraseRuntimeEvents (pre ++ trf) ∧ fg = ff
+  | .done trg fg, .done trf ff => eraseInternalEvents trg = eraseInternalEvents (pre ++ trf) ∧ fg = ff
   | .stuck, .stuck => True
   | _, _ => False
 
 theorem StepRel.prepend (sim : FrameSim runtime target source) {pre trg trf : Trace}
     {x y : TracedStep (State World)}
-    (traces : eraseRuntimeEvents trg = eraseRuntimeEvents (pre ++ trf))
+    (traces : eraseInternalEvents trg = eraseInternalEvents (pre ++ trf))
     (h : sim.StepRel [] x y) : sim.StepRel pre (x.prepend trg) (y.prepend trf) := by
   cases x <;> cases y <;> simp only [StepRel, TracedStep.prepend] at h ⊢
   all_goals first
     | trivial
     | (obtain ⟨tr, rest⟩ := h
        refine ⟨?_, rest⟩
-       simp only [eraseRuntimeEvents_append, List.nil_append] at tr traces ⊢
+       simp only [eraseInternalEvents_append, List.nil_append] at tr traces ⊢
        rw [tr, traces, List.append_assoc])
 
 theorem forall₂_append {α β : Type} {r : α → β → Prop} {a c : List α} {b d : List β}
@@ -236,7 +236,7 @@ theorem unwindCallers_rel (sim : FrameSim runtime target source) {πg πf : Proc
 /-- Matching frame outcomes resume matching steps under related callers. -/
 theorem resume_rel (sim : FrameSim runtime target source) {og of : FrameOut World}
     {sg sf : List Continuation} {pre : Trace} (outs : OutRel sim.rel sim.proc sim.cont og of)
-    (traces : eraseRuntimeEvents (outTrace og) = eraseRuntimeEvents (pre ++ outTrace of))
+    (traces : eraseInternalEvents (outTrace og) = eraseInternalEvents (pre ++ outTrace of))
     (callers : List.Forall₂ sim.cont sg sf) :
     sim.StepRel pre (og.resume sg) (of.resume sf) := by
   cases og <;> cases of <;> simp only [OutRel] at outs

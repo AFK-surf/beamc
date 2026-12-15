@@ -49,7 +49,7 @@ theorem a64_rtCall_enter (quiet : CodeQuietA64 code abi) (pcOf : ∀ s, reds.pc 
   show Function.update x.x 30 _ r = _
   rw [Function.update_of_ne h30]; exact regs.tracked r hr
 
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents) in
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents) in
 /-- **A runtime call site's block** (AArch64, as `rtSite_plan`): the `bl` to the thunk entry is
 the lane, the entry the exit; each native edge there is a return `THUNK-RETURN-A64` allows, the
 `rtCall` edge to its `RowSat` successor (at the next op, or at a restart's x-entry:

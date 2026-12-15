@@ -38,7 +38,7 @@ namespace BeamcProofs.Sim.F0
 
 open beamc_core BeamcProofs.Spec FullMachine BeamcProofs.Top
 open BeamcCore.Opt
-open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseRuntimeEvents eraseRuntimeEvents_append)
+open BeamcProofs.Opt.FullPassSound (StepFn Segment eraseInternalEvents eraseInternalEvents_append)
 open BeamcProofs.Sim (EventPath)
 open MachEv MachRel
 

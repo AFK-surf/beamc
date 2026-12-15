@@ -95,7 +95,8 @@ stays under `DECODE-PROJ`.
   records the real frames, the source the raise operand; class and reason are still compared),
   quantified over **every** native
   execution of the final bytes (`EventPath` of the ISA + runtime event semantics): its
-  language-level events are a prefix of a source run's; a native exit or return is a source exit
+  language-level events (world interactions and results: `eraseInternalEvents` drops yields, GC
+  checks and the `evApply` / `evFunCall` call-path markers) are a prefix of a source run's; a native exit or return is a source exit
   or return with the same events; the native machine never gets stuck (each reachable state
   steps, ends, is a runtime fail-stop state, at which the instance ends after the events
   emitted so far, or is a stack exhaustion at a grow call, at which the runtime ends that process
@@ -204,7 +205,7 @@ open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.EndToEnd
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents ExportedCall)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents ExportedCall)
 
 /-- The conclusion about one source program and the final bytes `obj`: every process the loader
 starts at an exported function corresponds to a source entry, and from every source entry with

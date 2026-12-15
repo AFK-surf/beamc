@@ -15,7 +15,7 @@ open BeamToSsa
 open BeamcProofs.Opt.Extracted
 open BeamcProofs.Opt.Extracted.MergeBlocksEntry
 open BeamcProofs.Opt.Extracted.ProgramSimulation (Steps)
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents)
 open BeamcProofs.Opt.FullPassSound.Gvn (RewrittenBlocks)
 open BeamcProofs.Ssa (bind_eq_ok)
 
@@ -204,9 +204,9 @@ theorem ProductionMerge.canonical_exit (runtime : Runtime World) (build : Produc
         (events ++ exit.events value, some (.inl (exit.final value))) ∧
       TracedStep.run (LiftSsaExt.step runtime build.merged) optimizedFuel optimizedEntry =
         (optimizedEvents ++ exit.events value, some (.inl (exit.final value))) ∧
-      eraseRuntimeEvents (events ++ exit.events value) =
-        eraseRuntimeEvents (optimizedEvents ++ exit.events value) ∧
-      eraseRuntimeEvents sourceEvents = eraseRuntimeEvents (optimizedEvents ++ exit.events value) := by
+      eraseInternalEvents (events ++ exit.events value) =
+        eraseInternalEvents (optimizedEvents ++ exit.events value) ∧
+      eraseInternalEvents sourceEvents = eraseInternalEvents (optimizedEvents ++ exit.events value) := by
   have sourceHead : build.source.blocks.val.head? = some entryBlock := by rwa [List.head?_eq_getElem?]
   have fetchBefore : build.lifted.fetch endS.frame.point =
       some (.reference (.control (exit.operation (CoreToFullSsa.operand entryBlock.params.val register)))) := by
@@ -219,8 +219,8 @@ theorem ProductionMerge.canonical_exit (runtime : Runtime World) (build : Produc
         (events ++ exit.events value, some (.inl (exit.final value))) ∧
       TracedStep.run (LiftSsaExt.step runtime build.merged) optimizedFuel optimizedEntry =
         (optimizedEvents ++ exit.events value, some (.inl (exit.final value))) ∧
-      eraseRuntimeEvents (events ++ exit.events value) =
-        eraseRuntimeEvents (optimizedEvents ++ exit.events value) := by
+      eraseInternalEvents (events ++ exit.events value) =
+        eraseInternalEvents (optimizedEvents ++ exit.events value) := by
     by_cases splicing : 0#u32 < build.count
     · obtain ⟨plan, chains, rewritten, aliases, applied, _, originalChains, rewrittenRows, mergedChains⟩ :=
         merge_blocks_substituted_source build.mergedBlocks splicing

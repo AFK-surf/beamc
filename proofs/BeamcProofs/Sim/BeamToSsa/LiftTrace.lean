@@ -72,8 +72,8 @@ theorem production_raise_exit
         ObservedSteps seq runtime source target s t events raw finish arrived ∧
         Steps (LiftSsaExt.step runtime target) arrived setup ready ∧
         LiftSsaExt.step runtime target ready = .done exitEvents final ∧
-        BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents (setup ++ exitEvents) =
-          BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents exitEvents := by
+        BeamcProofs.Opt.FullPassSound.eraseInternalEvents (setup ++ exitEvents) =
+          BeamcProofs.Opt.FullPassSound.eraseInternalEvents exitEvents := by
   obtain ⟨rfl, compiled, raw, arrived, _, observed, related⟩ :=
     production_continuing_trace prepared poolFits sequential finished plannedLift projected agreement run coverage
   obtain ⟨setup, ready, steps, targetExit, visible⟩ :=

@@ -59,7 +59,7 @@ namespace BeamcProofs.Top
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Opt.FullPassSound (StepFn StutteringSimulation Segment InfiniteRun VisiblePrefix
-  accumulated eraseRuntimeEvents eraseRuntimeEvents_append)
+  accumulated eraseInternalEvents eraseInternalEvents_append)
 
 /-! ## The native hop -/
 
@@ -121,7 +121,7 @@ private def Matched (sim : NativeSimulation edge ends source) (states : Nat → 
     (events : Nat → Trace) (i : Nat) (p : State W × Trace) (x : Nat × Trace × (State W × Trace)) :
     Prop :=
   Segment source p.1 x.1 x.2.1 x.2.2.1 ∧ sim.related (states (i + 1)) x.2.2.1 x.2.2.2 ∧
-    eraseRuntimeEvents (p.2 ++ events i) = eraseRuntimeEvents (x.2.1 ++ x.2.2.2) ∧
+    eraseInternalEvents (p.2 ++ events i) = eraseInternalEvents (x.2.1 ++ x.2.2.2) ∧
     (x.1 = 0 → sim.lt (sim.rank (states (i + 1)) x.2.2.1 x.2.2.2) (sim.rank (states i) p.1 p.2))
 
 private theorem matched_exists (sim : NativeSimulation edge ends source)
@@ -220,15 +220,15 @@ private noncomputable def retimed :
 
 /-- The native run's events are the re-timed ones followed by the current lag. -/
 private theorem lag_accumulated (n : Nat) :
-    eraseRuntimeEvents (accumulated events n) =
-      eraseRuntimeEvents (accumulated (fun i => (chosen sim run start initial i).2.1) n) ++
-        eraseRuntimeEvents (chain sim run start initial n).1.2 := by
+    eraseInternalEvents (accumulated events n) =
+      eraseInternalEvents (accumulated (fun i => (chosen sim run start initial i).2.1) n) ++
+        eraseInternalEvents (chain sim run start initial n).1.2 := by
   induction n with
   | zero => rfl
   | succ n ih =>
     obtain ⟨_, _, projected, _⟩ := chosen_spec sim run start initial n
     rw [chain_succ]
-    simp only [accumulated, eraseRuntimeEvents_append, List.append_assoc] at ih projected ⊢
+    simp only [accumulated, eraseInternalEvents_append, List.append_assoc] at ih projected ⊢
     rw [ih, List.append_assoc, projected]
 
 /-- The source reaches the chosen position after `n` native steps, emitting the re-timed events. -/
@@ -268,7 +268,7 @@ theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
       rw [(segment.append extra.toSegment).run 0]
       simp only [TracedStep.run, List.append_nil]
       rw [same]
-      simp only [eraseRuntimeEvents_append] at covered ⊢
+      simp only [eraseInternalEvents_append] at covered ⊢
       exact prefix_cat covered
     · refine ⟨(k + k') + 1, ?_⟩
       have ending : TracedStep.run source 1 stop = (last, some (.inl final)) := by
@@ -276,7 +276,7 @@ theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
       rw [(segment.append extra.toSegment).run 1, ending]
       dsimp only
       rw [same]
-      simp only [eraseRuntimeEvents_append, List.append_assoc] at covered ⊢
+      simp only [eraseInternalEvents_append, List.append_assoc] at covered ⊢
       exact prefix_cat covered
   terminal trace reached last final path ended := by
     obtain ⟨k, sourceTrace, s, owed, segment, same, here⟩ := sim.path_segment related path
@@ -286,7 +286,7 @@ theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
     · rw [(segment.append rest.toSegment).run 1]
       simp [TracedStep.run, show source s' = .done lastSource final from done]
     · rw [List.nil_append] at same
-      simp only [eraseRuntimeEvents_append, List.append_assoc] at same projected ⊢
+      simp only [eraseInternalEvents_append, List.append_assoc] at same projected ⊢
       rw [projected, ← List.append_assoc, ← same]
   progress trace reached path := (progress trace reached path).imp_right (Or.imp_right Or.inl)
   diverges states events run := by
@@ -300,7 +300,7 @@ theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
     rw [same]
     constructor
     · rintro ⟨n, suffix, eq⟩
-      refine ⟨n, suffix ++ eraseRuntimeEvents (chain sim run.2 start initial n).1.2, ?_⟩
+      refine ⟨n, suffix ++ eraseInternalEvents (chain sim run.2 start initial n).1.2, ?_⟩
       rw [lag_accumulated sim run.2 start initial n, eq, List.append_assoc]
     · rintro ⟨n, suffix, eq⟩
       rw [← same]
@@ -312,7 +312,7 @@ theorem RankedSimulationRel.refines (sim : NativeSimulation edge ends source)
       rcases outcome with ⟨rest, covered⟩ | ⟨last, final, done, _⟩
       · refine ⟨0 + (k + k'), suffix ++ rest, ?_⟩
         rw [acc]
-        simp only [accumulated, List.nil_append, eraseRuntimeEvents_append]
+        simp only [accumulated, List.nil_append, eraseInternalEvents_append]
         rw [← covered, ← List.append_assoc, ← lag_accumulated sim run.2 start initial n, eq,
           List.append_assoc]
       · have stepped := sourceRun.2 (0 + (k + k'))
@@ -495,10 +495,10 @@ private theorem accumulated_map_strip (events : Nat → Trace) (n : Nat) :
 
 private theorem visiblePrefix_strip_iff (events : Nat → Trace) (visible : Trace) :
     VisiblePrefix (fun i => (events i).map Event.strip) visible ↔
-      ∃ n suffix, (eraseRuntimeEvents (BeamcProofs.Opt.FullPassSound.accumulated events n)).map
+      ∃ n suffix, (eraseInternalEvents (BeamcProofs.Opt.FullPassSound.accumulated events n)).map
         Event.strip = visible ++ suffix := by
   unfold VisiblePrefix
-  simp only [accumulated_map_strip, eraseRuntimeEvents_map_strip]
+  simp only [accumulated_map_strip, eraseInternalEvents_map_strip]
 
 /-- Visible prefixes of the stripped events are the stripped visible prefixes. -/
 private theorem visiblePrefix_strip_of {a : Nat → Trace} {P : Trace → Prop}
@@ -572,9 +572,9 @@ theorem NativeRefines.obs {St W : Type} {edge : EventState St W → Trace → Ev
         show (resumeStep source s).strip = _
         rw [stuck]; rfl
       · obtain ⟨w, holds, le⟩ := visiblePrefix_strip_of agree visible seen
-        rw [← List.map_append, eraseRuntimeEvents_map_strip]
+        rw [← List.map_append, eraseInternalEvents_map_strip]
         exact le.trans (holds.map _)
-      · rw [← List.map_append, eraseRuntimeEvents_map_strip] at le
+      · rw [← List.map_append, eraseInternalEvents_map_strip] at le
         exact visiblePrefix_strip_to agree (List.prefix_refl _) le
 
 end BeamcProofs.Top

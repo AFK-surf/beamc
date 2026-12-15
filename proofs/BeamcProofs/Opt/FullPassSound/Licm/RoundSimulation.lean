@@ -18,7 +18,7 @@ private theorem projected_next {core : ssa.SsaProgram} {externals : Exports} {pr
     (lowered : Extracted.CoreToFullSsa.program core externals = some program)
     {before after : State World} {trace : Trace}
     (actual : FullSsa.step runtime program before = .next trace after) :
-    observedStep runtime program (withBudget before 0) = .next (eraseRuntimeEvents trace) (withBudget after 0) := by
+    observedStep runtime program (withBudget before 0) = .next (eraseInternalEvents trace) (withBudget after 0) := by
   rw [observed_step_budget lowered, observedStep, actual]
   rfl
 
@@ -26,7 +26,7 @@ private theorem projected_done {core : ssa.SsaProgram} {externals : Exports} {pr
     (lowered : Extracted.CoreToFullSsa.program core externals = some program)
     {before : State World} {trace : Trace} {final : Final}
     (actual : FullSsa.step runtime program before = .done trace final) :
-    observedStep runtime program (withBudget before 0) = .done (eraseRuntimeEvents trace) final := by
+    observedStep runtime program (withBudget before 0) = .done (eraseInternalEvents trace) final := by
   rw [observed_step_budget lowered, observedStep, actual]
   rfl
 
@@ -36,7 +36,7 @@ private theorem ReadyRound.advance {insertion : LinkedInsertion linked}
     (runs : observedStep runtime target t = .next output t') :
     ∃ n trace s', 0 < n ∧ Segment (observedStep runtime source) s n trace s' ∧
       BeforePairedStep (observedStep runtime target) (ReadyRound insertion runtime) (roundPrefixBound insertion) t' s' ∧
-      eraseRuntimeEvents trace = eraseRuntimeEvents output := by
+      eraseInternalEvents trace = eraseInternalEvents output := by
   obtain ⟨old, new, rfl, rfl, reachedOld, reachedNew, phase⟩ := ready
   cases phase.step rows conditions reachedOld reachedNew with
   | stuck _ actual => rw [observed_step_budget linked.lowerTarget, observedStep, actual] at runs; cases runs
@@ -51,7 +51,7 @@ private theorem ReadyRound.advance {insertion : LinkedInsertion linked}
         ((reachedNew.next targetStep).segment suffix)
     have projectedSuffix := observe_segment linked.lowerTarget suffix
     rw [quiet] at projectedSuffix
-    refine ⟨sourceCount + 1, eraseRuntimeEvents oldTrace, sourceFinal, by omega, ?_,
+    refine ⟨sourceCount + 1, eraseInternalEvents oldTrace, sourceFinal, by omega, ?_,
       ⟨count + targetCount, targetFinal, by unfold roundPrefixBound; omega, ?_, paired⟩, by rw [visible]⟩
     · simpa only [List.append_nil] using Segment.cons (projected_next linked.lowerSource sourceStep) replay
     · simpa only [middleAt, List.nil_append] using projectedSuffix.append later
@@ -62,7 +62,7 @@ private theorem ReadyRound.finish {insertion : LinkedInsertion linked}
     (runs : observedStep runtime target t = .done output final) :
     ∃ n earlier last s', Segment (observedStep runtime source) s n earlier s' ∧
       observedStep runtime source s' = .done last final ∧
-      eraseRuntimeEvents (earlier ++ last) = eraseRuntimeEvents output := by
+      eraseInternalEvents (earlier ++ last) = eraseInternalEvents output := by
   obtain ⟨old, new, rfl, rfl, reachedOld, reachedNew, phase⟩ := ready
   cases phase.step rows conditions reachedOld reachedNew with
   | stuck _ actual => rw [observed_step_budget linked.lowerTarget, observedStep, actual] at runs; cases runs

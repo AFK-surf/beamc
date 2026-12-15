@@ -36,7 +36,7 @@ open BeamcCore.Opt BeamcCore.Mach BeamcCore.LowerRt
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
 open BeamcProofs.Sim.BeamToSsa
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents ExportedCall InfiniteRun VisiblePrefix)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents ExportedCall InfiniteRun VisiblePrefix)
 
 /-! ## The compiler -/
 
@@ -581,10 +581,12 @@ def DivergeMatch {S : Type} (step : S → TracedStep S) (start : S) (events : Na
   (∃ originStates originEvents, InfiniteRun step start originStates originEvents ∧
     ∀ visible, VisiblePrefix originEvents visible ↔ VisiblePrefix events visible) ∨
   ∃ blocked, BlocksAfter step start blocked ∧
-    ∀ visible, VisiblePrefix events visible ↔ visible <+: eraseRuntimeEvents blocked
+    ∀ visible, VisiblePrefix events visible ↔ visible <+: eraseInternalEvents blocked
 
-/-- **The conclusion.** Every native execution from `native` emits, up to scheduler yields and
-GC safepoint events, a prefix of what some source execution from `start` emits; a native exit
+/-- **The conclusion.** Every native execution from `native` emits, up to the internal events
+`eraseInternalEvents` drops (scheduler yields, GC safepoint checks and the call-path markers of
+dynamic calls, `evApply` / `evFunCall`: only world interactions and results are observed), a prefix
+of what some source execution from `start` emits; a native exit
 or return is reached by a source run with the same result and the same events; the native
 machine never gets stuck (every reachable state steps, ends, or is a fail-stop state of the
 runtime, `EventABI.failStopAt`, where the whole instance ends after the events emitted so far,
@@ -603,11 +605,11 @@ structure NativeRefines {S World : Type} (edge : EventState S World → Trace �
     (abi : EventABI S World) (native : EventState S World)
     (step : State World → TracedStep (State World)) (start : State World) : Prop where
   prefixes : ∀ trace reached, EventPath edge native trace reached →
-    ∃ fuel, eraseRuntimeEvents trace <+: eraseRuntimeEvents (TracedStep.run step fuel start).1
+    ∃ fuel, eraseInternalEvents trace <+: eraseInternalEvents (TracedStep.run step fuel start).1
   terminal : ∀ trace reached last final, EventPath edge native trace reached →
     EventFinal abi reached last final →
     ∃ fuel events, TracedStep.run step fuel start = (events, some (.inl final)) ∧
-      eraseRuntimeEvents events = eraseRuntimeEvents (trace ++ last)
+      eraseInternalEvents events = eraseInternalEvents (trace ++ last)
   progress : ∀ trace reached, EventPath edge native trace reached →
     (∃ events next, edge reached events next) ∨ (∃ last final, EventFinal abi reached last final) ∨
         abi.failStopAt reached.cpu ∨ abi.stackExitAt reached.cpu

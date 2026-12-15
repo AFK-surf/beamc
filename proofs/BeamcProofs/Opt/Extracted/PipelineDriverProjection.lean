@@ -93,7 +93,7 @@ theorem refines_of_simulation {World : Type} {runtime : Runtime World}
       have returned : trace = events ∧ result = final := by
         simpa only [TracedStep.run, outcome, Prod.mk.injEq, Option.some.injEq, Sum.inl.injEq] using finished
       obtain ⟨steps, before, last, _, prefixRun, done, observes⟩ := sim.finished initial outcome
-      refine ⟨steps + 1, before ++ last, ?_, observes.trans (congrArg eraseRuntimeEvents returned.1)⟩
+      refine ⟨steps + 1, before ++ last, ?_, observes.trans (congrArg eraseInternalEvents returned.1)⟩
       simpa only [TracedStep.run, done, returned.2] using prefixRun.run 1
     | next trace advanced =>
       obtain ⟨steps, before, next, prefixRun, related, observes, _⟩ := sim.continuing initial outcome
@@ -105,6 +105,6 @@ theorem refines_of_simulation {World : Type} {runtime : Runtime World}
           ih related suffix (rest.trans (congrArg (suffix, ·) tail.2))
         refine ⟨steps + later, before ++ observed, ?_, ?_⟩
         · simpa only [done] using prefixRun.run later
-        · rw [eraseRuntimeEvents_append, observes, agrees, ← eraseRuntimeEvents_append, tail.1]
+        · rw [eraseInternalEvents_append, observes, agrees, ← eraseInternalEvents_append, tail.1]
 
 end BeamcProofs.Opt.Extracted.Pipeline

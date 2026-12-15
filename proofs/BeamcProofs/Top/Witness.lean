@@ -15,7 +15,7 @@ namespace BeamcProofs.Top
 
 open BeamcProofs.Spec FullMachine
 open BeamcProofs.Sim
-open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents VisiblePrefix accumulated InfiniteRun)
+open BeamcProofs.Opt.FullPassSound (eraseInternalEvents VisiblePrefix accumulated InfiniteRun)
 
 /-- A runtime ABI with no exits, returns, runtime calls or collections. -/
 def silentAbi (World : Type) : EventABI Unit World where
@@ -45,7 +45,7 @@ private theorem accumulated_silent {events : Nat → Trace} (silent : ∀ n, eve
 
 theorem blocking_satisfiable {World : Type} (start : State World) (native : EventState Unit World) :
     NativeRefines (waitEdge World) (silentAbi World) native (fun _ => .blocked [] start) start where
-  prefixes trace _ path := ⟨0, by rw [wait_path_silent path]; simp [eraseRuntimeEvents]⟩
+  prefixes trace _ path := ⟨0, by rw [wait_path_silent path]; simp [eraseInternalEvents]⟩
   terminal _ _ _ _ _ ended := by
     cases ended with
     | exited h => exact (h : False).elim
@@ -60,13 +60,13 @@ theorem blocking_satisfiable {World : Type} (start : State World) (native : Even
       have : visible = [] := by
         cases visible with
         | nil => rfl
-        | cons _ _ => simp [eraseRuntimeEvents] at h
+        | cons _ _ => simp [eraseInternalEvents] at h
       subst this
       exact List.nil_prefix
     · intro isPrefix
-      have : visible = [] := by simpa [eraseRuntimeEvents] using isPrefix
+      have : visible = [] := by simpa [eraseInternalEvents] using isPrefix
       subst this
-      exact ⟨0, [], by simp [accumulated, eraseRuntimeEvents]⟩
+      exact ⟨0, [], by simp [accumulated, eraseInternalEvents]⟩
 
 private theorem silent_visible {events : Nat → Trace} (silent : ∀ n, events n = []) (visible : Trace) :
     VisiblePrefix events visible ↔ visible = [] := by
@@ -75,16 +75,16 @@ private theorem silent_visible {events : Nat → Trace} (silent : ∀ n, events 
     rw [accumulated_silent silent n] at h
     cases visible with
     | nil => rfl
-    | cons _ _ => simp [eraseRuntimeEvents] at h
+    | cons _ _ => simp [eraseInternalEvents] at h
   · rintro rfl
-    exact ⟨0, [], by simp [accumulated, eraseRuntimeEvents]⟩
+    exact ⟨0, [], by simp [accumulated, eraseInternalEvents]⟩
 
 /-- The same blocking source under scheduler resumption (the form of the authoritative
 conclusion): the source re-polls forever, silently, and the waiting native machine matches it
 through `diverges`' infinite-run branch. -/
 theorem blocking_satisfiable_resumed {World : Type} (start : State World) (native : EventState Unit World) :
     NativeRefines (waitEdge World) (silentAbi World) native (resumeStep (fun _ => .blocked [] start)) start where
-  prefixes trace _ path := ⟨0, by rw [wait_path_silent path]; simp [eraseRuntimeEvents]⟩
+  prefixes trace _ path := ⟨0, by rw [wait_path_silent path]; simp [eraseInternalEvents]⟩
   terminal _ _ _ _ _ ended := by
     cases ended with
     | exited h => exact (h : False).elim
@@ -106,7 +106,7 @@ theorem failStop_satisfiable {World : Type} (step : State World → TracedStep (
     NativeRefines (fun _ _ _ => False) (stopAbi World) native step start where
   prefixes trace _ path := by
     cases path with
-    | refl => exact ⟨0, by simp [eraseRuntimeEvents]⟩
+    | refl => exact ⟨0, by simp [eraseInternalEvents]⟩
     | step edge _ => exact edge.elim
   terminal _ _ _ _ _ ended := by
     cases ended with

@@ -116,7 +116,7 @@ def StrictMatchStep (step : State World → TracedStep (State World))
     TracedStep (State World) → Prop
   | .next observed target => ∃ first mid rest next,
       step source = .next first mid ∧ Steps step mid rest next ∧
-      eraseRuntimeEvents (first ++ rest) = eraseRuntimeEvents observed ∧ related next target
+      eraseInternalEvents (first ++ rest) = eraseInternalEvents observed ∧ related next target
   | .done observed final => MatchStep step related source (.done observed final)
   | .blocked observed target => MatchStep step related source (.blocked observed target)
   | .stuck => True
@@ -138,7 +138,7 @@ theorem StrictMatchStep.of_one_step {step : State World → TracedStep (State Wo
     {related : State World → State World → Prop} {source next target : State World}
     {actual observed : Trace}
     (h1 : step source = .next actual next)
-    (hobs : eraseRuntimeEvents actual = eraseRuntimeEvents observed)
+    (hobs : eraseInternalEvents actual = eraseInternalEvents observed)
     (hrel : related next target) :
     StrictMatchStep step related source (.next observed target) :=
   ⟨actual, next, [], next, h1, .refl next, by simpa only [List.append_nil] using hobs, hrel⟩
@@ -398,8 +398,8 @@ private theorem option_map_some_of {α β : Type} {x : Option α} {f : α → β
   | none => cases h
   | some a => exact ⟨a, rfl, Option.some.inj h⟩
 
-private theorem eraseRuntimeEvents_charge (runtime : Runtime World) (s : State World) (cost : Nat) :
-    eraseRuntimeEvents (s.charge runtime cost).1 = [] := by
+private theorem eraseInternalEvents_charge (runtime : Runtime World) (s : State World) (cost : Nat) :
+    eraseInternalEvents (s.charge runtime cost).1 = [] := by
   simp only [State.charge, Spec.charge]
   split <;> rfl
 
@@ -419,7 +419,7 @@ private theorem prim_eval_sameProcess (runtime : Runtime World) (caller : Nat)
 
 private theorem jump_step_eq (runtime : Runtime World) (s : State World) (tgt : Nat) :
     ∃ tr, jump runtime s tgt = .next tr (startFailureState runtime s tgt) ∧
-      eraseRuntimeEvents tr = [] := by
+      eraseInternalEvents tr = [] := by
   unfold jump startFailureState
   by_cases hback : tgt ≤ s.frame.point.pc
   · simp only [hback, ↓reduceIte]
@@ -919,7 +919,7 @@ theorem Site.retained_of_soleUse_prim {runtime : Runtime World} {source target :
           simp only [execPrim, hreadS, hop, hmod, hevalRel, hfbS, hjS, TracedStep.prepend]
         simp only [hjT, TracedStep.prepend]
         exact StrictMatchStep.of_one_step hstepS
-          (by simp only [eraseRuntimeEvents_append, hevS, hevT]) hfail
+          (by simp only [eraseInternalEvents_append, hevS, hevT]) hfail
 
 /-- **Constructive `Site.retained` discharge for `Jump` terminators** under real
 `apply_subst` (`m ↦ c`) and independent relocated PCs: `SoleUseAtStart` guarantees `args`
@@ -2648,7 +2648,7 @@ theorem Site.headerPrefixLine_of_discard {runtime : Runtime World} {source targe
 /-- **Constructive `Site.retained` discharge for header-prefix `.RedsCheck` instructions**
 (`CoreToFullSsa.instr ... (.RedsCheck cost) = some (.control (.checkReductions cost.val))`):
 requires neither `s.process.heap = t.process.heap` nor `s.process.reds = t.process.reds`
-(`MatchStep` compares only `eraseRuntimeEvents`, and `State.charge` emits only runtime
+(`MatchStep` compares only `eraseInternalEvents`, and `State.charge` emits only runtime
 preemption events). -/
 theorem Site.headerPrefixRedsCheck {runtime : Runtime World} {source target : Program}
     {related : State World → State World → Prop} {s t : State World} {cost : Nat}
@@ -2666,7 +2666,7 @@ theorem Site.headerPrefixRedsCheck {runtime : Runtime World} {source target : Pr
     simp [exec, execTerm, State.charge]
   rw [htgt]
   exact StrictMatchStep.of_one_step hsrc
-    (by simp [eraseRuntimeEvents_charge]) hnext
+    (by simp [eraseInternalEvents_charge]) hnext
 
 /-! ### Whole-Function Multi-Step Trace Refinement Composition -/
 
@@ -2888,7 +2888,7 @@ theorem WholeFunctionSite.toSite {runtime : Runtime World} {source target : Prog
 /-- **Constructive Step-Progress Dichotomy for `WholeFunctionSite` (closes Carbon #497 P2-1):**
 Every continuing target step `step runtime target t = .next output t'` EITHER matches `≥ 1`
 source step (`step runtime source s = .next first mid` + `Steps mid rest next` with matching
-`eraseRuntimeEvents`) OR is `WholeFunctionSite.inserted` (stuttering `n = 0`, `output = []`,
+`eraseInternalEvents`) OR is `WholeFunctionSite.inserted` (stuttering `n = 0`, `output = []`,
 leaving `InsertedAt` so the 2-valued rank `if ∃ r : InsertedAt target t edit, True then 1 else 0`
 strictly decreases `1 → 0`). -/
 theorem WholeFunctionSite.stepProgress {runtime : Runtime World} {source target : Program}
@@ -2902,7 +2902,7 @@ theorem WholeFunctionSite.stepProgress {runtime : Runtime World} {source target 
     (∃ first mid rest next,
       step runtime source s = .next first mid ∧
       Steps (step runtime source) mid rest next ∧
-      eraseRuntimeEvents (first ++ rest) = eraseRuntimeEvents output ∧
+      eraseInternalEvents (first ++ rest) = eraseInternalEvents output ∧
       related next t') ∨
     (output = [] ∧ related s t' ∧
       Nonempty (InsertedAt target t edit) ∧
@@ -2911,7 +2911,7 @@ theorem WholeFunctionSite.stepProgress {runtime : Runtime World} {source target 
       (∃ first mid rest next,
         step runtime source s = .next first mid ∧
         Steps (step runtime source) mid rest next ∧
-        eraseRuntimeEvents (first ++ rest) = eraseRuntimeEvents output ∧
+        eraseInternalEvents (first ++ rest) = eraseInternalEvents output ∧
         related next t') ∨
       (output = [] ∧ related s t' ∧
         Nonempty (InsertedAt target t edit) ∧
@@ -2930,12 +2930,12 @@ theorem WholeFunctionSite.stepProgress {runtime : Runtime World} {source target 
       (rejects_start (runtime := runtime) (rejects.same_heap sameHeap))
     rw [hEarly.step_eq, TracedStep.next.injEq] at ht
     obtain ⟨rfl, rfl⟩ := ht
-    have hchargeNil : ∀ (slice budget cost : Nat), eraseRuntimeEvents (Spec.charge slice budget cost).1 = [] := by
+    have hchargeNil : ∀ (slice budget cost : Nat), eraseInternalEvents (Spec.charge slice budget cost).1 = [] := by
       intro slice budget cost
       unfold Spec.charge
-      split <;> simp [eraseRuntimeEvents, yieldTrace]
+      split <;> simp [eraseInternalEvents, yieldTrace]
     have hpre := prefixRun.execution.1
-    have hpreObs : eraseRuntimeEvents (LiftCfgSimulation.chargePath runtime.sliceReds s.process.reds costs).1 = [] :=
+    have hpreObs : eraseInternalEvents (LiftCfgSimulation.chargePath runtime.sliceReds s.process.reds costs).1 = [] :=
       UnrollSimulation.erase_charges _ _ _
     generalize (LiftCfgSimulation.chargePath runtime.sliceReds s.process.reds costs).1 = preTr at hpre hpreObs
     cases hpre with
@@ -2946,7 +2946,7 @@ theorem WholeFunctionSite.stepProgress {runtime : Runtime World} {source target 
       have h1 := Steps.next hLate.step_eq (.refl _)
       rw [List.append_nil] at h1
       refine Or.inl ⟨_, _, _, _, hfirst, hrest.append h1, ?_, joined⟩
-      rw [← List.append_assoc, eraseRuntimeEvents_append, hpreObs, List.nil_append, hchargeNil, hchargeNil]
+      rw [← List.append_assoc, eraseInternalEvents_append, hpreObs, List.nil_append, hchargeNil, hchargeNil]
   | removed row hread hst hmatch =>
     have hS := start_success (runtime := runtime) row.code hread hst
     rw [ht] at hmatch

@@ -65,9 +65,9 @@ theorem tail_charge_match (runtime : Runtime World) (source : Program) {target :
       | none => TracedStep.stuck
       | some b => exec runtime target t b) = _
     simp only [code, exec, execTerm, State.charge]
-  have silent : eraseRuntimeEvents (Spec.charge runtime.sliceReds t.process.reds 1).1 = [] := by
+  have silent : eraseInternalEvents (Spec.charge runtime.sliceReds t.process.reds 1).1 = [] := by
     unfold Spec.charge
-    split <;> simp [Spec.yieldTrace, eraseRuntimeEvents]
+    split <;> simp [Spec.yieldTrace, eraseInternalEvents]
   rw [run]
   refine ⟨[], s, .refl s, silent.symm, ?_⟩
   exact ⟨⟨site.advanced, site.registers, related.frame.sourceHandlers, related.frame.targetHandlers,
@@ -120,7 +120,7 @@ theorem matched_final_run {source target : State World → TracedStep (State Wor
     (agreement : related s t) {fuel : Nat} {visible : Trace} {final : Final}
     (atFinal : TracedStep.run target fuel t = (visible, some (.inl final))) :
     ∃ sourceFuel events, TracedStep.run source sourceFuel s = (events, some (.inl final)) ∧
-      eraseRuntimeEvents events = eraseRuntimeEvents visible := by
+      eraseInternalEvents events = eraseInternalEvents visible := by
   induction fuel generalizing s t visible with
   | zero => simp [TracedStep.run] at atFinal
   | succ fuel ih =>
@@ -134,7 +134,7 @@ theorem matched_final_run {source target : State World → TracedStep (State Wor
       rw [outcome] at matched
       obtain ⟨initial, last, finish, path, done, same⟩ := matched
       obtain ⟨total, sourceRun⟩ := run_after_steps path 1
-      refine ⟨total, initial ++ last, ?_, same.trans (congrArg eraseRuntimeEvents returned.1)⟩
+      refine ⟨total, initial ++ last, ?_, same.trans (congrArg eraseInternalEvents returned.1)⟩
       simpa only [TracedStep.run, done, returned.2] using sourceRun
     | next events t' =>
       rw [outcome] at matched
@@ -150,7 +150,7 @@ theorem matched_final_run {source target : State World → TracedStep (State Wor
         obtain ⟨complete, beforeRun⟩ := run_after_steps sourceSteps total
         refine ⟨complete, initial ++ observed, ?_, ?_⟩
         · simpa only [sourceRun] using beforeRun
-        · simp only [← trace.1, eraseRuntimeEvents_append, same, suffixEvents]
+        · simp only [← trace.1, eraseInternalEvents_append, same, suffixEvents]
 
 /-- The successful production pass preserves finite observable traces and
 the final result of every terminating linked target run whose reached sites
@@ -169,7 +169,7 @@ theorem tco_semantic_refinement (runtime : Runtime World) {p q : ssa.SsaProgram}
     ∀ (fuel : Nat) (trace : Trace) (final : Final),
       TracedStep.run (step runtime target) fuel t₀ = (trace, some (.inl final)) →
       ∃ sourceFuel events, TracedStep.run (step runtime source) sourceFuel s₀ =
-        (events, some (.inl final)) ∧ eraseRuntimeEvents events = eraseRuntimeEvents trace := by
+        (events, some (.inl final)) ∧ eraseInternalEvents events = eraseInternalEvents trace := by
   rcases tco_output run with ⟨_, same, _⟩ | changed
   · have code : source = target := Option.some.inj
       (sourceLink.symm.trans (by simpa only [same] using targetLink))

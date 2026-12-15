@@ -142,7 +142,7 @@ theorem AppliedOne.prologue_progress (ids : FunctionIds p) (fits : p.functions.v
           rcases List.mem_cons.mp member with rfl | later
           · exact ⟨related.frame.targetHandlers, rfl⟩
           · exact related.savedTarget c later
-      have erased : eraseRuntimeEvents ((t.charge runtime 1).1 ++ []) = [] := by
+      have erased : eraseInternalEvents ((t.charge runtime 1).1 ++ []) = [] := by
         rw [List.append_nil]
         exact SinkLock.charge_erased runtime t 1
       have lower : out.rank t' < out.rank t := by

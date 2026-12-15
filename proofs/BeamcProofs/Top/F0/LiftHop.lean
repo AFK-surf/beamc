@@ -38,7 +38,7 @@ import BeamcProofs.Sim.BeamToSsa.LiftResumable
 namespace BeamcProofs.Top.F0.LiftHop
 
 open BeamcProofs.Spec BeamcProofs.Spec.FullMachine
-open BeamcProofs.Opt.FullPassSound (Segment eraseRuntimeEvents eraseRuntimeEvents_append ExportedCall)
+open BeamcProofs.Opt.FullPassSound (Segment eraseInternalEvents eraseInternalEvents_append ExportedCall)
 open BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Sim.BeamToSsa.LiftGuard (SourceProgram sourceStep)
 open BeamcProofs.Top.F0.RunData BeamcProofs.Top.F0.LinksWitness BeamcProofs.Top.F0.LiftWitness
@@ -67,12 +67,12 @@ theorem step_eq_next {σ : Type} {t : TracedStep σ} (d : σ) (h : ∃ tr s, t =
   rfl
 
 theorem erase_charge (slice budget cost : Nat) :
-    eraseRuntimeEvents (Spec.charge slice budget cost).1 = [] := by
+    eraseInternalEvents (Spec.charge slice budget cost).1 = [] := by
   unfold Spec.charge
-  split <;> simp [yieldTrace, eraseRuntimeEvents]
+  split <;> simp [yieldTrace, eraseInternalEvents]
 
 theorem erase_state_charge (runtime : Runtime World) (s : State World) (cost : Nat) :
-    eraseRuntimeEvents (s.charge runtime cost).1 = [] :=
+    eraseInternalEvents (s.charge runtime cost).1 = [] :=
   erase_charge _ _ _
 
 /-- The visible end of a builtin tail call from a top-level frame: the builtin's event, then the
@@ -180,9 +180,9 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     have e1 := step_eq_next (t := tstep t1) t1 ⟨_, _, rfl⟩
     have e2 := step_eq_next (t := tstep t2) t2 ⟨_, _, rfl⟩
     have fin : tstep t3 = .done [.evReturn (.int 42)] (.returned (.int 42)) := rfl
-    have quiet : eraseRuntimeEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
+    have quiet : eraseInternalEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
         (traceOf (tstep t2) ++ []))) = [] := by
-      have q0 : eraseRuntimeEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
+      have q0 : eraseInternalEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
       have q1 : traceOf (tstep t1) = [] := rfl
       have q2 : traceOf (tstep t2) = [] := rfl
       rw [q1, q2]
@@ -217,9 +217,9 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     have e2 := step_eq_next (t := tstep t2) t2 ⟨_, _, rfl⟩
     have call : tstep t3 = callExt runtime (f0ModelOf P).exports t3 25 34 [.atom 31] .tail := rfl
     have fin := call.trans (callExt_builtin_tail runtime (f0ModelOf P).exports t3 tbuiltin1 rfl rfl)
-    have quiet : eraseRuntimeEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
+    have quiet : eraseInternalEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
         (traceOf (tstep t2) ++ []))) = [] := by
-      have q0 : eraseRuntimeEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
+      have q0 : eraseInternalEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
       have q1 : traceOf (tstep t1) = [] := rfl
       have q2 : traceOf (tstep t2) = [] := rfl
       rw [q1, q2]
@@ -243,7 +243,7 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     exact ⟨LiftResumable.ResumableHop.ofQuietRun
       (.cons e0 (.cons e1 (.cons e2 (.nil t3)))) quiet fin
       (.cons d0 (.cons d1 (.nil s2))) d2
-      (by simp [eraseRuntimeEvents_append, erase_state_charge])⟩
+      (by simp [eraseInternalEvents_append, erase_state_charge])⟩
   · -- `module_info/1`
     obtain rfl : funAtom = 33 := by omega
     rcases args with _ | ⟨arg, _ | ⟨_, _⟩⟩ <;> simp at ha
@@ -261,9 +261,9 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     have e2 := step_eq_next (t := tstep t2) t2 ⟨_, _, rfl⟩
     have call : tstep t3 = callExt runtime (f0ModelOf P).exports t3 25 34 [.atom 31, arg] .tail := rfl
     have fin := call.trans (callExt_builtin_tail runtime (f0ModelOf P).exports t3 tbuiltin2 rfl rfl)
-    have quiet : eraseRuntimeEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
+    have quiet : eraseInternalEvents (traceOf (tstep t0) ++ (traceOf (tstep t1) ++
         (traceOf (tstep t2) ++ []))) = [] := by
-      have q0 : eraseRuntimeEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
+      have q0 : eraseInternalEvents (traceOf (tstep t0)) = [] := erase_state_charge runtime t0 1
       have q1 : traceOf (tstep t1) = [] := rfl
       have q2 : traceOf (tstep t2) = [] := rfl
       rw [q1, q2]
@@ -291,7 +291,7 @@ theorem f0_liftHop_on (P : FullSsa.Program) (rows : P.blocks 31 = f0Rows)
     exact ⟨LiftResumable.ResumableHop.ofQuietRun
       (.cons e0 (.cons e1 (.cons e2 (.nil t3)))) quiet fin
       (.cons d0 (.cons d1 (.cons d2 (.nil s3)))) d3
-      (by simp [eraseRuntimeEvents_append, erase_state_charge])⟩
+      (by simp [eraseInternalEvents_append, erase_state_charge])⟩
 
 /-- **`LIFT-HOP` on the F0 run.** `f0_liftHop_on` at the run's lifted program `f0Lifted`. -/
 theorem f0_liftHop {src : SourceProgram} (facts : F0SourceFacts src)
