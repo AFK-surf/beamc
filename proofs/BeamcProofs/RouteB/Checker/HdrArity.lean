@@ -68,7 +68,6 @@ theorem base_off_sound (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows a
       rw [hp.add _ _ _ (word_node hgn hg rfl)]
       simp only [u]
       rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64]
-      congr 1; exact (hcast_i64_bv c).symm
   case Sub b k =>
     dsimp only at h
     obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -85,7 +84,6 @@ theorem base_off_sound (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows a
       rw [hp.sub _ _ _ (word_node hgn hg rfl)]
       simp only [u]
       rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64, BitVec.sub_eq_add_neg]
-      congr 2; exact (hcast_i64_bv c).symm
 
 /-- A current-epoch `Load` reads the agreeing view's stable word. -/
 theorem load_view (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E) {x a1 e : U32}
@@ -127,7 +125,9 @@ theorem tuple_addr_6 {p : Nat} (h8 : p % 8 = 0) (hp : p < 2 ^ 64) :
     (BitVec.ofNat 64 (p + 2) + 6#64).toNat = p + 8 := by
   rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
     Nat.mod_eq_of_lt (show p + 2 < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show 6 < 2 ^ 64 by norm_num),
-    Nat.mod_eq_of_lt (show p + 2 + 6 < 2 ^ 64 by omega)]
+    Nat.mod_eq_of_lt (show p + 2 + 6 < 2 ^ 64 by
+      have : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
+      omega)]
 
 theorem makeHeader_tuple_toNat {n : Nat} (hn : n < 2 ^ 58) : (makeHeader hdrTuple n).toNat = n * 64 := by
   unfold makeHeader hdrTuple
@@ -312,18 +312,15 @@ theorem i64_nonneg {n : I64} (h : ¬ n < 0#i64) : 0 ≤ n.val := by
 theorem i64_lt30 {n : I64} (h : ¬ n ≥ 1073741824#i64) : n.val < 2 ^ 30 := by
   by_contra hc; exact h (by scalar_tac)
 
-theorem u64_lt_of_not_ge {n : U64} {c : Nat} (h : ¬ n ≥ (UScalar.ofNat c : U64))
-    (hc : c < 2 ^ 64) : n.val < c := by
-  by_contra hh; apply h
-  show (UScalar.ofNat c : U64).val ≤ n.val
-  simp only [UScalar.ofNat_val_eq, Nat.mod_eq_of_lt hc]; omega
+theorem u64_lt_of_not_ge {n k : U64} (h : ¬ n ≥ k) : n.val < k.val := by
+  by_contra hh; exact h (by scalar_tac)
 
 /-- The header word `make_header(HDR_TUPLE, a)`: `a * 64`. -/
 theorem make_header_tuple {i1 a h : U64} (hi1 : abi.HDR_TUPLE = ok i1)
     (hh : abi.make_header i1 a = ok h) (ha : a.val < 2 ^ 58) : h.val = a.val * 64 := by
-  rw [value_headers_match_abi.1] at hi1
+  rw [BeamcProofs.Spec.value_headers_match_abi.1] at hi1
   ok_inj hi1; subst hi1
-  obtain ⟨h', e, v⟩ := makeHeader_eq_abi 0 (by decide) a ha
+  obtain ⟨h', e, v⟩ := BeamcProofs.Spec.makeHeader_eq_abi 0 (by decide) a ha
   have e' : abi.make_header ⟨BitVec.ofNat 64 hdrTuple⟩ a = ok h' := e
   rw [hh] at e'; ok_inj e'; subst e'
   rw [← v, makeHeader_toNat _ _ (by decide) ha]; rfl
@@ -381,9 +378,9 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
   have knv : Grows ar4 T → ρ kn.val = BitVec.ofNat 64 k.val := fun g4T =>
     hknv (g12.trans (g23.trans g34) |>.trans g4T)
   -- the operation
-  split at h
+  by_cases hop : op = ssa_sym.ssa.OP_TEST_ARITY
   · ------------------------------------------------------------------ TEST_ARITY
-    rename_i hop
+    rw [if_pos hop] at h
     have hopv : op.val = 10 := by rw [hop, c10]
     obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
     have hnb := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -479,13 +476,14 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     · split at h
       · exact fin _ h rfl
       · nope h
-  · rename_i hop10
+  · rw [if_neg hop] at h
+    have hop10 := hop
     have hopn10 : op.val ≠ 10 := fun e => hop10 (UScalar.eq_of_val_eq (by rw [e, c10]))
     obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
     rw [e112] at hi; ok_inj hi; subst hi
-    split at h
+    by_cases hop : op = 112#u16
     · ---------------------------------------------------------------- TYPE_TEST + 12
-      rename_i hop
+      rw [if_pos hop] at h
       have hopv : op.val = 112 := by rw [hop]; rfl
       split at h
       · rename_i hh1
@@ -518,11 +516,12 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           · nope h
         · nope h
       · nope h
-    · rename_i hop112
+    · rw [if_neg hop] at h
+      have hop112 := hop
       have hopn112 : op.val ≠ 112 := fun e => hop112 (UScalar.eq_of_val_eq (by rw [e]; rfl))
-      split at h
+      by_cases hop : op = ssa_sym.ssa.OP_IS_TAGGED_TUPLE
       · -------------------------------------------------------------- IS_TAGGED_TUPLE
-        rename_i hop
+        rw [if_pos hop] at h
         have hopv : op.val = 11 := by rw [hop, c11]
         obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
         have hnb := BeamcProofs.CertCheck.ArenaOk.get_ok hn
@@ -555,8 +554,10 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
         rename_i ha2
         have ha0' : 0 < arity.val := by
           by_contra hc; exact ha0 (UScalar.eq_of_val_eq (by simp; omega))
-        have ha1' : arity.val < 2 ^ 24 := u64_lt_of_not_ge ha1 (by decide)
-        have ha2' : atom.val < 2 ^ 24 := u64_lt_of_not_ge ha2 (by decide)
+        have ha1' : arity.val < 2 ^ 24 := by
+          have := u64_lt_of_not_ge ha1; have e : (16777216#u64 : U64).val = 2 ^ 24 := rfl; omega
+        have ha2' : atom.val < 2 ^ 24 := by
+          have := u64_lt_of_not_ge ha2; have e : (16777216#u64 : U64).val = 2 ^ 24 := rfl; omega
         obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨hdr, hhdr, h⟩ := (bind_eq_ok _ _ _).mp h
         have hdrv : hdr.val = arity.val * 64 := make_header_tuple hi1 hhdr (by omega)
@@ -574,7 +575,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             obtain ⟨i3, hi3, hfield⟩ := (bind_eq_ok _ _ _).mp hfield
             ok_inj hfield
             simp only [decide_eq_true_eq] at hfield
-            obtain ⟨t, et, vt⟩ := encodeAtom_eq_abi i2
+            obtain ⟨t, et, vt⟩ := BeamcProofs.Spec.encodeAtom_eq_abi i2
             rw [hi3] at et; ok_inj et; subst et
             have i2v : i2.val = atom.val := by
               rw [← hi2]; simp only [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by omega)
@@ -604,7 +605,8 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           rw [(says_eq_sound (E := E) hp gAT hl hse).1, hkkv gAT, hdrv, arv, p2v]
         refine ⟨?_, ?_⟩
         all_goals sorry
-      · nope h
+      · rw [if_neg hop] at h
+        nope h
 
 end HdrArity
 
