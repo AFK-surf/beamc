@@ -2580,7 +2580,7 @@ mod path_check {
 
     /// Entry cut: parameter `i` sits in `abi.arg_locs[i]` as `Val(param i)`; every other entry
     /// location is the `EntryWord` of its own register (only `Reg(r)` holds `r`'s entry word at
-    /// entry; a slot or another register does not).
+    /// entry; a slot or another register does not), `r < 256` (its node is `Csr(r as u8)`).
     fn entry_ok(f: &SsaFunction, k: &ContractExt, abi: &Abi) -> bool {
         let ps = &f.blocks[0].params;
         let mut ok = ps.len() <= abi.arg_locs.len();
@@ -2588,7 +2588,12 @@ mod path_check {
         while i < k.mach_locs.len() && ok {
             let (l, mng) = &k.mach_locs[i];
             ok = match mng {
-                LocMeaning::EntryWord { reg } => *l == MachLoc::Reg(*reg),
+                LocMeaning::EntryWord { reg } => {
+                    // Both conjuncts evaluated (`&`, no short-circuit branch: Aeneas contexts).
+                    let small = *reg < 256;
+                    let at = *l == MachLoc::Reg(*reg);
+                    small & at
+                }
                 LocMeaning::Val { e: ValExpr::Val(u), .. } => {
                     let mut found = false;
                     let mut j = 0;
@@ -5393,6 +5398,8 @@ mod path_check {
             assert!(!entry_ok(&f, &at(MachLoc::Reg(5)), &abi()));
             assert!(!entry_ok(&f, &at(MachLoc::Slot(-8)), &abi()));
             assert!(!entry_ok(&f, &at(MachLoc::CtxWord(0)), &abi()));
+            let wide = contract(alloc::vec![(MachLoc::Reg(0), val(0)), (MachLoc::Reg(1), val(1)), (MachLoc::Reg(259), LocMeaning::EntryWord { reg: 259 })]);
+            assert!(!entry_ok(&f, &wide, &abi()));
         }
 
         #[test]
