@@ -3,13 +3,13 @@
 //! [`crate::compile_program_certified`] appends the site to two of its refusals:
 //! - `CERTIFIED-NO-ON-LOAD`: the module and its `-on_load` function, as `[module M, on_load F/A]`;
 //! - the narrow fragment's instruction allowlist: the module, function and instruction, as
-//!   `[module M, function F/A, instruction I]`, or `[module M, literal table not empty]`.
+//!   `[module M, function F/A, instruction I]`.
 //!
 //! Diagnostics only. The verdict is `compile_program_with`'s, and nothing here is on an extracted
 //! path: it runs after the refusal, decoding the inputs again to find the first module the check
 //! that refused would name. It finds the site by the same predicates the checks use
-//! (`BeamModule::on_load`; `ssa::program::is_narrow_instr` and the literal-table rule of
-//! `first_wide_module`), so the site it names is the one the check stopped at.
+//! (`BeamModule::on_load`; `ssa::program::is_narrow_instr`, the rule of `first_wide_module`;
+//! a literal table is accepted there), so the site it names is the one the check stopped at.
 
 use crate::beam::{self, BeamArg, BeamInstr, BeamModule};
 use crate::CompileError;
@@ -67,12 +67,6 @@ fn on_load_site(m: &BeamModule, site: &mut String) {
 
 /// The first place in `m` that `first_wide_module` refuses, if any.
 fn allowlist_site(m: &BeamModule, site: &mut String) {
-    if !m.literals.is_empty() {
-        site.push_str("module ");
-        site.push_str(&m.name);
-        site.push_str(", literal table not empty");
-        return;
-    }
     // The function an instruction is in: its `func_info` precedes it.
     let mut function: Option<&BeamInstr> = None;
     let mut j = 0;
@@ -137,13 +131,13 @@ mod tests {
         assert!(message.ends_with("/0]"), "{message}");
     }
 
-    /// With an empty literal table, the site of an instruction outside the allowlist names the
-    /// function it is in (its `func_info`) and the instruction.
+    /// The site of an instruction outside the allowlist names the function it is in (its
+    /// `func_info`) and the instruction, also when the module has a literal table (accepted).
     #[test]
     fn an_instruction_site_names_its_function() {
-        let mut m = crate::beam::decode_module(include_bytes!("../tests/fixtures/features.beam"))
+        let m = crate::beam::decode_module(include_bytes!("../tests/fixtures/features.beam"))
             .expect("decodes");
-        m.literals.clear();
+        assert!(!m.literals.is_empty());
         let mut site = String::new();
         super::allowlist_site(&m, &mut site);
         assert!(site.starts_with("module features, function "), "{site}");
@@ -167,8 +161,7 @@ mod tests {
         assert!(message.starts_with(super::OUTSIDE_ALLOWLIST), "{message}");
         assert!(message.contains("[module features, "), "{message}");
         assert!(
-            message.contains(", function ") && message.contains(", instruction ")
-                || message.contains("literal table not empty"),
+            message.contains(", function ") && message.contains(", instruction "),
             "{message}"
         );
     }
