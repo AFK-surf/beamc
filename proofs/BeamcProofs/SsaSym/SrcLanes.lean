@@ -426,7 +426,6 @@ theorem recipe_typed {f : ssa.SsaFunction} {A : Arena} {ins : ssa.SsaInstr} {arg
           opSig_cmp', opSig, LaneFits, valTypeCode]; done)
     | (obtain ⟨hd, hall⟩ := ‹(_ ∨ _) ∧ _›; exact tt_typed L0 ‹_› hd hall)
     | (obtain ⟨hd, hall⟩ := ‹(_ ∨ _) ∧ _›; exact cmp_typed L0 L1 ‹_› hd hall)
-    | (trace_state; sorry)
 
 /-- The realized root has the tree's lane. -/
 theorem realized_lane {f : ssa.SsaFunction} {A A' : Arena} {t : STree} {i : Nat}
@@ -454,7 +453,6 @@ theorem const_lane {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {u : ssa.ValId} {n
     | exact (hasType_code (t := .I64) ‹_›).symm
     | exact (hasType_code (t := .F64) ‹_›).symm
     | exact (hasType_code ((Bool.and_eq_true _ _).mp ‹_›).1).symm
-    | (trace_state; sorry)
 
 /-- `recipe`'s destination checks hold (V1b's fail-closed checks on the destinations of
 `ConstNil` / `ConstLiteral` / `MakeCons`, #1664). -/
