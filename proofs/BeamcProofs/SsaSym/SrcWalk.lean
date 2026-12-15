@@ -127,7 +127,7 @@ theorem defines_const_dst {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {u : U32} {
 
 theorem baseRecipe_leaf {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {d : ssa.ValId} {n : Node}
     (hr : baseRecipe f ins [] = .pure d (.leaf n)) : IsLeafNode n := by
-  cases ins <;> simp only [baseRecipe] at hr <;> (repeat' split at hr) <;>
+  cases ins <;> simp only [baseRecipe, boxT] at hr <;> (repeat' split at hr) <;>
     simp_all [IsLeafNode] <;> (try (obtain ⟨-, rfl⟩ := hr; trivial))
 
 /-- What `const_node`'s loops keep: the arena grows, and a found symbol is the leaf of a constant
