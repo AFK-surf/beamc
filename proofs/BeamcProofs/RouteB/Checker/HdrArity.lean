@@ -810,3 +810,104 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
 end HdrArity
 
 end BeamcProofs.RouteB.Cut.Wexpand
+
+/-! ## The value level -/
+
+namespace BeamcProofs.RouteB.Cut.Wexpand
+
+open Aeneas Aeneas.Std Result ControlFlow
+open BeamcCore.CertCheck
+open BeamcProofs.SsaSym.W BeamcProofs.Sim BeamcProofs.Spec
+open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf decodeLeaf PathVal)
+open BeamcProofs.Ssa (bind_eq_ok)
+
+section HdrValue
+
+variable {T : Arena} {E : WEnv} {ρ : Nat → BitVec 64}
+
+theorem ofNat64_inj {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
+    BitVec.ofNat 64 a = BitVec.ofNat 64 b ↔ a = b := by
+  constructor
+  · intro e
+    have := congrArg BitVec.toNat e
+    simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] using this
+  · intro e; rw [e]
+
+/-- A `Load` at `w - 2` of a tuple's word reads its header. -/
+theorem tuple_header_load (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E) {ep x w : U32}
+    (hep : E.epoch = ep.val) (hl : LoadAt T ρ ep x w (-2#64)) {es : List FullVal}
+    (r : FullRepr E.view (ρ w.val) (.tuple es)) :
+    ρ x.val = BitVec.ofNat 64 (es.length * 64) ∧ ∃ p, ρ w.val = BitVec.ofNat 64 (p + 2) ∧
+      p % 8 = 0 ∧ p < 2 ^ 64 ∧ es.length < 2 ^ 58 ∧ FullReprElems E.view (p + 8) es := by
+  obtain ⟨p, hw, h8, hp64, hlen, hs, hel⟩ := fullRepr_tuple_inv r
+  obtain ⟨a1, hx, ha1⟩ := hl
+  obtain ⟨hm2, hpn⟩ := tuple_addr_m2 h8 hp64
+  have ha1' : ρ a1.val = BitVec.ofNat 64 p := by rw [ha1, hw, ← BitVec.sub_eq_add_neg, hm2]
+  have hs' : E.view.stable (ρ a1.val).toNat = some (makeHeader hdrTuple es.length) := by
+    rw [ha1', hpn]; exact hs
+  refine ⟨?_, p, hw, h8, hp64, hlen, hel⟩
+  rw [load_view hp hva hx hep.symm hs', makeHeader_tuple_toNat hlen]
+
+/-- A boxed word's header through a `Load` at `w - 2`. -/
+theorem boxed_header_load (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E) {ep x w : U32}
+    (hep : E.epoch = ep.val) (hl : LoadAt T ρ ep x w (-2#64)) {st ar : Nat}
+    (hs : E.view.stable (ρ w.val - 2#64).toNat = some (makeHeader st ar)) :
+    ρ x.val = BitVec.ofNat 64 (makeHeader st ar).toNat := by
+  obtain ⟨a1, hx, ha1⟩ := hl
+  have hs' : E.view.stable (ρ a1.val).toNat = some (makeHeader st ar) := by
+    rw [ha1, ← BitVec.sub_eq_add_neg]; exact hs
+  exact load_view hp hva hx hep.symm hs'
+
+theorem boxedKind_lt {st : Nat} {v : FullVal} (h : BoxedKind st v) : st < 64 := by
+  rcases h with ⟨e, -⟩ | ⟨e, -⟩ | ⟨e | e, -⟩ | ⟨e | e | e, -⟩ <;> subst e <;> decide
+
+theorem word_mod4_of {w : BitVec 64} {v : FullVal} {h : HeapView} (r : FullRepr h w v)
+    (hw : w &&& 3#64 = 2#64) :
+    ∃ st ar, ar < 2 ^ 58 ∧ h.stable (w - 2#64).toNat = some (makeHeader st ar) ∧ BoxedKind st v := by
+  have h3 : w.toNat % 4 = 2 := by
+    have := congrArg BitVec.toNat hw
+    simp only [BitVec.toNat_and] at this
+    have e3 : (3#64 : BitVec 64).toNat = 2 ^ 2 - 1 := rfl
+    rw [e3, Nat.and_two_pow_sub_one_eq_mod] at this
+    simpa using this
+  rcases BeamcProofs.Sim.ReprRules.TypeShape.classify r with ⟨_, _, e⟩ | ⟨_, _, _, e⟩ | ⟨_, e⟩ |
+    ⟨_, _, _, _, e⟩ | ⟨_, _, _, e⟩ | ⟨_, st, ar, hlt, hs, hk⟩
+  · omega
+  · omega
+  · omega
+  · omega
+  · omega
+  · exact ⟨st, ar, hlt, hs, hk⟩
+
+theorem tuple_mod4 {w : BitVec 64} {es : List FullVal} {h : HeapView} (r : FullRepr h w (.tuple es)) :
+    w &&& 3#64 = 2#64 := by
+  obtain ⟨p, hw, h8, hp64, -, -, -⟩ := fullRepr_tuple_inv r
+  subst hw
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_and, BitVec.toNat_ofNat]
+  have e3 : (3 : Nat) = 2 ^ 2 - 1 := rfl
+  rw [show (3#64 : BitVec 64).toNat = 3 from rfl, e3, Nat.and_two_pow_sub_one_eq_mod]
+  have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
+  rw [h64] at hp64 ⊢
+  omega
+
+theorem tagged_nontuple {a t : Nat} {v : FullVal} {b : Bool}
+    (h : TypeTest.check (.taggedTuple a t) [v] = some b) (hv : ∀ fs, v ≠ .tuple fs) : b = false := by
+  unfold TypeTest.check at h
+  split at h
+  · simp at h
+  · cases v <;> simp_all
+  · simp at h
+
+theorem tagged_tuple {a t : Nat} {es : List FullVal} {b : Bool}
+    (h : TypeTest.check (.taggedTuple a t) [.tuple es] = some b) :
+    b = (es.length == a && match es with | .atom first :: _ => first == t | _ => false) := by
+  unfold TypeTest.check at h
+  simp at h
+  split at h
+  · simp at h
+  · simp only [Option.some.injEq] at h; exact h.symm
+
+end HdrValue
+
+end BeamcProofs.RouteB.Cut.Wexpand
