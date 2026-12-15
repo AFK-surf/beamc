@@ -1189,17 +1189,18 @@ pub fn barrier_gc_step(
     st: &mut MState,
     kind: &StepKind,
     ws: &[Write],
-    carry: &mut Vec<(u32, u8, u32)>,
-) -> bool {
+) -> Option<Vec<(u32, u8, u32)>> {
     match kind {
         StepKind::Barrier { op, roots, .. } => {
             if barrier_collects(*op) {
-                barrier_gc(ar, st, roots, ws, carry)
+                barrier_gc(ar, st, roots, ws)
+            } else if roots.is_empty() {
+                Some(Vec::new())
             } else {
-                roots.is_empty()
+                None
             }
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -1211,10 +1212,10 @@ pub fn barrier_gc(
     st: &mut MState,
     roots: &[Loc],
     ws: &[Write],
-    carry: &mut Vec<(u32, u8, u32)>,
-) -> bool {
+) -> Option<Vec<(u32, u8, u32)>> {
     let epoch = st.epoch;
     let mut ok = true;
+    let mut carry: Vec<(u32, u8, u32)> = Vec::new();
     let mut i = 0;
     while i < roots.len() && ok {
         if let Loc::Mem { addr, width } = &roots[i] {
@@ -1249,8 +1250,12 @@ pub fn barrier_gc(
         }
         r += 1;
     }
-    gc_filter_facts(ar, st, carry);
-    ok
+    gc_filter_facts(ar, st, &carry);
+    if ok {
+        Some(carry)
+    } else {
+        None
+    }
 }
 
 /// The facts of `st.tags` / `st.terms` / `st.sizes` that survive a collection (after its register
@@ -1351,10 +1356,10 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
     if ok && k == results.len() {
         // A barrier that may collect: the registers it does not write keep their node only if
         // the collection cannot change their word (`barrier_gc`), before the epoch changes.
-        let mut carry: Vec<(u32, u8, u32)> = Vec::new();
-        if !barrier_gc_step(ar, st, &stp.kind, &ws, &mut carry) {
-            return false;
-        }
+        let carry = match barrier_gc_step(ar, st, &stp.kind, &ws) {
+            Some(c) => c,
+            None => return false,
+        };
         // Barrier writes go to registers / flags (results are fresh shared nodes, no leaves);
         // memory written by the callee is covered by the new epoch, except the carried roots.
         new_epoch(st);
@@ -1923,8 +1928,7 @@ mod tests {
         st.tags.push((dead, crate::abi::TAG_PRIMARY_BOXED));
         st.sizes.push((live, 3));
         st.sizes.push((dead, 3));
-        let mut carry = Vec::new();
-        assert!(barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[], &mut carry));
+        let carry = barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[]).expect("barrier_gc");
         assert!(carry.is_empty());
         assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
         assert_eq!(st.sizes, alloc::vec![(live, 3)]);
