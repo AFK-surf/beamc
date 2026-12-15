@@ -371,4 +371,42 @@ theorem term_cmp_sound {names : List String} {op : ExtCmp} {va vb : FullVal} {r 
       simp [ExtCmp.result, Comparison.test, hc] at hr
       simp [termCmpDecision, hl, he, ← hr] <;> cases o <;> rfl
 
+
+/-- A value with an immediate primary tag is of an immediate kind. -/
+theorem immKind_of_tag {v : FullVal} (t : reprTag v = 3) : FullVal.ImmKind v := by
+  cases v <;> simp [reprTag] at t <;> trivial
+
+/-- The primary tag of a represented value read off an immediate word. -/
+theorem reprTag_of_imm {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v)
+    (i : w &&& 3#64 = 3#64) : reprTag v = 3 := by
+  have hr := fullRepr_tag r
+  rw [i] at hr
+  have lt : reprTag v < 4 := by unfold reprTag; split <;> (try split) <;> omega
+  have := congrArg BitVec.toNat hr
+  simp at this
+  omega
+
+/-- **`AX_IMM_ARITH`.** Two immediate words that differ represent values that are not
+arithmetically equal (`==`, `compareTerm … = some .eq`): immediates are small integers, atoms,
+`[]` and pids (floats and bignums are boxed, `fullRepr_tag`), on which the term order's `eq` is
+equality of the payload (`compareTerm_eq_imm`; atoms under a duplicate-free atom table), and an
+immediate value has one word (`imm_word`). -/
+theorem imm_ne_arith {h : HeapView} {w1 w2 : BitVec 64} {v1 v2 : FullVal} (names : List String)
+    (nd : names.Nodup) (r1 : FullRepr h w1 v1) (r2 : FullRepr h w2 v2)
+    (i1 : w1 &&& 3#64 = 3#64) (i2 : w2 &&& 3#64 = 3#64) (ne : w1 ≠ w2) :
+    v1.compareTerm names v2 ≠ some .eq := by
+  intro e
+  have t1 := reprTag_of_imm r1 i1
+  have t2 := reprTag_of_imm r2 i2
+  have hw : immWordOf v1 = immWordOf v2 := by
+    rcases FullVal.compareTerm_eq_imm names nd (immKind_of_tag t1) (immKind_of_tag t2) e with
+      ⟨a, rfl, rfl⟩ | ⟨a, rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨p, q, rfl, rfl, hid⟩
+    · rfl
+    · rfl
+    · rfl
+    · simp [immWordOf, hid]
+  apply ne
+  apply BitVec.eq_of_toNat_eq
+  rw [← toNat_wordU w1, ← toNat_wordU w2, imm_word r1 t1, imm_word r2 t2, hw]
+
 end BeamcProofs.Sim.ReprRules
