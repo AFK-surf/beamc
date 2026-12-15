@@ -163,6 +163,7 @@ theorem call_safepoint_of {mf : BeamcCore.Mach.mach.PhysMachFunction} {pos : Std
     (h : mach_verify.segprod.call_safepoint mf pos = ok k) : k = sp := by
   unfold mach_verify.segprod.call_safepoint at h
   have hlt := (List.getElem?_eq_some_iff.mp hpos).1
+  dsimp only at h
   split at h
   · exfalso
     rename_i hge
