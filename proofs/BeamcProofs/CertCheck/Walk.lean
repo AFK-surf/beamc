@@ -180,7 +180,7 @@ def CohAt (R : Reads) (a : Arena × MState) : Prop :=
 theorem regionBelow_mono {a b : Arena × MState} (s : Step a b)
     (h : BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length) :
     BeamcProofs.CertCheck.Region.RegionBelow b.2 b.1.nodes.val.length := by
-  obtain ⟨-, -, e3, -, -, e6, e7⟩ := s.2.2.2.2.2
+  obtain ⟨-, -, e3, -, -, e6, e7, -⟩ := s.2.2.2.2.2
   have hl := s.1.1.length_le
   refine ⟨fun hr => ?_, fun t ht => ?_⟩
   · rw [e7] at hr; rw [e6]; exact lt_of_lt_of_le (h.1 hr) hl
