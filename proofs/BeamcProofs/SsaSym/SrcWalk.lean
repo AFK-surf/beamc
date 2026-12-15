@@ -3328,6 +3328,11 @@ theorem src_switch_not_exit {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch at h
   bindv h as bb with hbb
   bad_if bb as c1 in h
+  bindv h as vi0 with hvi0
+  bad_ifp vi0 >= alloc.vec.Vec.len f.val_types as cv in h
+  bindv h as vt0 with hvt0
+  bindv h as b10 with hb10
+  bad_if b10 as cb in h
   bindv h as i with hi
   bad_ifp i > Slice.len cases as c2 in h
   bindv h as ⟨v, ar1⟩ with hv
@@ -3445,6 +3450,11 @@ theorem src_switch_not_raise {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_switch at h
   bindv h as bb with hbb
   bad_if bb as c1 in h
+  bindv h as vi0 with hvi0
+  bad_ifp vi0 >= alloc.vec.Vec.len f.val_types as cv in h
+  bindv h as vt0 with hvt0
+  bindv h as b10 with hb10
+  bad_if b10 as cb in h
   bindv h as i with hi
   bad_ifp i > Slice.len cases as c2 in h
   bindv h as ⟨v, ar1⟩ with hv
