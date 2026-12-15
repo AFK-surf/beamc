@@ -222,6 +222,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
     · simp at h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       obtain ⟨-, hop, -⟩ := common op a b wa wb ar1 ar2 work2 h
       -- an `Op` with code `UNBOX_I64 | 0x8000` has no value
       exfalso
@@ -242,6 +243,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       change ok (false, ar2, work2) = ok (true, ar', work') at h
       ok_inj h; exact h.1.elim
   | Fails op a b =>
@@ -252,6 +254,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
       simp only [lift] at hop1; ok_inj hop1; subst hop1
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       obtain ⟨hwa0, hop, hs⟩ := common _ a b wa wb ar1 ar2 work2 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
       have g12 := second_grows (second_opnd hwb)
@@ -295,6 +298,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       change ok (false, ar2, work2) = ok (true, ar', work') at h
       ok_inj h; exact h.1.elim
   | _ => simp at h
@@ -495,6 +499,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
     · simp at h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       obtain ⟨-, -, hop, hs⟩ := common op b wa wb ar2 work2 h
       exfalso
       have hbig : 300 ≤ op.val := by
@@ -512,6 +517,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       change ok (false, ar2, work2) = ok (true, ar', work') at h
       ok_inj h; exact h.1.elim
   | Fails op a b =>
@@ -522,6 +528,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
       simp only [lift] at hop1; ok_inj hop1; subst hop1
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       obtain ⟨hwa0, hwb0, hop, hs⟩ := common _ b wa wb ar2 work2 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
       have hb2 := second_opnd hwb
@@ -590,6 +597,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       change ok (false, ar2, work2) = ok (true, ar', work') at h
       ok_inj h; exact h.1.elim
   | _ => simp at h
@@ -753,6 +761,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
     simp only at h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    kept_ok h ar2 a b wa wb
     obtain ⟨hwa0, hto⟩ := common op b wa wb ar2 work2 h
     obtain ⟨hwbn, ar3, ar4, h', hcase, hs1, hs2, hls⟩ := term_order_spec hto
     have hb2 := second_opnd hwb
@@ -836,6 +845,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
     simp only [lift] at hop1; ok_inj hop1; subst hop1
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    kept_ok h ar2 a b wa wb
     obtain ⟨-, hto⟩ := common (op ||| 32768#u16) b wa wb ar2 work2 h
     obtain ⟨_, _, _, _, hcase, _⟩ := term_order_spec hto
     exfalso
@@ -1095,6 +1105,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
     · simp at h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       obtain ⟨-, -, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
         common op b wa wb ar2 work2 h
       exfalso
@@ -1114,6 +1125,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       change ok (false, ar2, work2) = ok (true, ar', work') at h
       ok_inj h; exact h.1.elim
   | Fails op a b =>
@@ -1124,6 +1136,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       simp only [lift] at hop1; ok_inj hop1; subst hop1
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       obtain ⟨hwa0, hwb0, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
         common (op ||| 32768#u16) b wa wb ar2 work2 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
@@ -1220,6 +1233,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      kept_ok h ar2 a b wa wb
       change ok (false, ar2, work2) = ok (true, ar', work') at h
       ok_inj h; exact h.1.elim
   | _ => simp at h

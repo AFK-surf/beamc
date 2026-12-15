@@ -59,6 +59,23 @@ theorem W_LIT_SAME_code : certcheck_word.W_LIT_SAME = 29#u16 := by
 theorem not_lit_same {r : Std.U16} (hr : r.val ≠ 29) : ¬ (r = certcheck_word.W_LIT_SAME) := by
   rw [W_LIT_SAME_code]; intro e; subst e; exact hr rfl
 
+/-- **`word_rule`'s `value_leaves_kept` guard** on an accepted run (`h : … = ok (true, …)`): every
+other outcome of the guard makes the run reject, so it returned `true`; `h` is left past it. -/
+syntax "kept_ok " ident ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max : tactic
+macro_rules
+  | `(tactic| kept_ok $h $ar $a $b $wa $wb) => `(tactic| (
+      generalize hK : certcheck_word.value_leaves_kept $ar $a $b $wa $wb = K at $h:ident
+      have eK : K = Aeneas.Std.Result.ok true := by
+        rcases K with ⟨_ | _⟩ | _ | _ <;>
+          first
+          | rfl
+          | (exfalso; clear hK
+             first
+             | (simp at $h:ident; done)
+             | ((repeat' split at $h:ident) <;> simp at $h:ident))
+      subst eK
+      simp only [Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok, ↓reduceIte] at $h:ident))
+
 /-! ## Vocabulary -/
 
 theorem wArena_get (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Nat) :
@@ -574,6 +591,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
     simp only at h
     peel_bind h as ⟨wa, ar1, work1⟩ with hwa
     peel_bind h as ⟨ar2, work2, wb⟩ with hwb
+    kept_ok h ar2 a b wa wb
     have hwbS : (b = ssa_sym.sym.NONE ∧ ar2 = ar1 ∧ wb = ssa_sym.sym.NONE) ∨
         (b ≠ ssa_sym.sym.NONE ∧ ∃ w3, certcheck_word.wexpand ar1 ps.lits b ep work1 = ok (wb, ar2, w3)) := by
       split at hwb
@@ -623,7 +641,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       by_cases hwbn : wb = ssa_sym.sym.NONE
       · rw [if_pos hwbn] at h; simp at h
       rw [if_neg hwbn] at h
-      first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
+      try (first | rw [if_pos rfl] at h | rw [if_pos trivial] at h)
       by_cases ho : op = ssa_sym.ssa.OP_EQ_I64
       · rw [if_pos ho] at h
         peel_bind h as i with hi
@@ -645,7 +663,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         exact go 2#u8 .Lt (by decide) rfl (.inr ⟨by rw [ho6, c6]; rfl, rfl⟩) hls (.inr hwbn)
       rw [if_neg ho6] at h; simp at h
     · rw [if_neg hbn] at h
-      first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
+      try (first | rw [if_pos rfl] at h | rw [if_pos trivial] at h)
       by_cases ho : op = ssa_sym.ssa.OP_EQ_I64
       · rw [if_pos ho] at h
         peel_bind h as i with hi
@@ -675,6 +693,7 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
     have n6 : (op ||| 32768#u16) ≠ ssa_sym.ssa.OP_LT_I64 := by rw [c6]; exact or_hi_ne (by decide)
     peel_bind h as ⟨wa, ar1, work1⟩
     peel_bind h as ⟨ar2, work2, wb⟩
+    kept_ok h ar2 a b wa wb
     change (ite _ _ _) = _ at h
     by_cases hwa0 : wa = ssa_sym.sym.NONE
     · rw [if_pos hwa0] at h; simp at h
@@ -684,10 +703,10 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       by_cases hwbn : wb = ssa_sym.sym.NONE
       · rw [if_pos hwbn] at h; simp at h
       rw [if_neg hwbn] at h
-      first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
+      try (first | rw [if_pos rfl] at h | rw [if_pos trivial] at h)
       rw [if_neg n5, if_neg n6] at h; simp at h
     · rw [if_neg hbn] at h
-      first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
+      try (first | rw [if_pos rfl] at h | rw [if_pos trivial] at h)
       rw [if_neg n5, if_neg n6] at h; simp at h
   | _ => simp at h
 
@@ -741,12 +760,14 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
     simp only at h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    kept_ok h ar2 a b wa wb
     simp at h
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    kept_ok h ar2 a b wa wb
     simp at h
   | _ => simp at h
 

@@ -1188,6 +1188,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
     simp only at h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    kept_ok h ar2 a b wa wb
     have hb2 := second_opnd hwb
     have g12 := second_grows hb2
     have p1 := hfr _ _ _ _ _ _ _ _ hwa
@@ -1307,6 +1308,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
     simp only [lift] at hop1; ok_inj hop1
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    kept_ok h ar2 a b wa wb
     -- `op | 0x8000` is no type-test code
     have hbig : 200 ≤ op1.val := by
       rw [← hop1, UScalar.val_or]
