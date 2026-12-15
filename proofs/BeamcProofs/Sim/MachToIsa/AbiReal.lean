@@ -24,7 +24,10 @@ def abiReal : Abi where
     | .savedPc => 0x50      -- abi.rs:105 CTX_OFF_SAVED_PC
     | .savedSp => 0x58      -- abi.rs:106 CTX_OFF_SAVED_SP
     | .xReg i => 0x68 + 8 * i  -- abi.rs:108 CTX_OFF_X_REGS (x register i at 0x68 + 8 i)
+    | .xExtra => 0xe8         -- abi.rs:123 CTX_OFF_X_EXTRA = 0x68 + 16 * 8
   xRegs := 16  -- abi.rs:109 CTX_X_REG_COUNT
+  xMax := 256  -- abi.rs:125 CTX_X_MAX_ARGS
+  xRegs_le := by decide
   -- abi.rs:122-125 EXC_NONE 0, EXC_THROW 1, EXC_ERROR 2, EXC_EXIT 3
   excClassOf w :=
     if w = 1 then some .throw else if w = 2 then some .error else if w = 3 then some .exit

@@ -94,6 +94,59 @@ theorem bins_keep {abi : Abi} {s s' : State W}
     exact ⟨rangeApart_congr proc lo top hl ra,
       fun d hd => rangeApart_congr proc lo top hl (rd d ((hw rc bs hb).symm.trans hd))⟩
 
+/-- **A non-runtime edge keeps `XExtraSep`**: it writes neither the `ctx.x_extra` pointer word nor
+`heap_limit` nor a binary header (`ByteKeeps`), and moves neither `proc` nor the stack bounds. -/
+theorem xsep_keep {abi : Abi} {prog : Prog} {s s' : State W}
+    (proc : s'.proc = s.proc) (lo : s'.stackLo = s.stackLo) (top : s'.stackTop = s.stackTop)
+    (keep : KeepsOff abi prog s s'.m.mem) (bsep : BinsSeparated abi s)
+    (h : XExtraSep abi prog s) : XExtraSep abi prog s' := by
+  have same : ∀ p, ¬ ByteKeeps abi prog s p → s'.m.mem p = s.m.mem p := fun p hp => by
+    by_contra hne
+    exact hp (keep p hne)
+  have hl : ctxWord abi s' .heapLimit = ctxWord abi s .heapLimit := by
+    unfold ctxWord
+    rw [proc]
+    exact read64_congr fun i hi => same _ fun hk => hk.2.1 ⟨i, hi, rfl⟩
+  have hx : ctxWord abi s' .xExtra = ctxWord abi s .xExtra := by
+    unfold ctxWord
+    rw [proc]
+    exact read64_congr fun i hi => same _ fun hk => hk.2.2.2 ⟨i, hi, rfl⟩
+  have hw : ∀ rc bs, s.proc.bins rc = some bs →
+      Memory.words s'.m.mem (rc + 32) = Memory.words s.m.mem (rc + 32) := by
+    intro rc bs hb
+    obtain ⟨nw, -⟩ := (bsep rc bs hb).1
+    unfold Memory.words
+    by_cases ha : (rc + 32) % 8 = 0 ∧ rc + 32 < 2 ^ 64
+    · rw [if_pos ha, if_pos ha,
+        read64_congr fun i hi => same _ fun hk => hk.2.2.1 ⟨rc, bs, hb, .inl (by
+          rw [toNat_ofNat_add (by omega)]; omega)⟩]
+    · rw [if_neg ha, if_neg ha]
+  obtain ⟨pin, young, ctxs, offs, bins⟩ := h
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · rw [hx, lo]; exact pin
+  · rw [hx, hl, proc, top]; exact young
+  · intro f hf; rw [hx, proc, lo]; exact ctxs f hf
+  · intro a x ha; rw [proc] at ha; rw [hx, lo]; exact offs a x ha
+  · intro rc bs hb
+    rw [proc] at hb
+    obtain ⟨r1, r2⟩ := bins rc bs hb
+    refine ⟨by rw [hx, lo]; exact r1, fun d hd => ?_⟩
+    rw [hx, lo]
+    exact r2 d ((hw rc bs hb).symm.trans hd)
+
+/-- **Every `MachEv` edge keeps `XExtraSep`**: the runtime rows by their contract (`RowSat`), every
+other edge by `xsep_keep`. -/
+theorem machEvStep_xsep {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
+    {runtime : Runtime W} {s s' : State W} {tr : Trace}
+    (h : MachEvStep arch abi prog tbl runtime s tr s')
+    (w : StepWritesKeep arch abi prog s) (bsep : BinsSeparated abi s)
+    (inv : XExtraSep abi prog s) : XExtraSep abi prog s' := by
+  rcases machEvStep_frame h w with ⟨_, hrow⟩ | ⟨proc, lo, top, keep⟩
+  · unfold RowSat at hrow
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, -, -, -, -, -, -, -, hx, -⟩ := hrow
+    exact hx ⟨inv, bsep⟩
+  · exact xsep_keep proc lo top keep bsep inv
+
 /-- **Every `MachEv` edge keeps `BinsInMem` and `BinsSeparated`** (MACHEV-BINS-IN-MEM): the
 runtime rows by their contract (`RowSat`, R-RT-SEPARATED), every other edge when what it writes
 may be written (`StepWritesKeep`). -/
@@ -104,9 +157,9 @@ theorem machEvStep_bins {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable 
     BinsInMem s' ∧ BinsSeparated abi s' := by
   rcases machEvStep_frame h w with ⟨_, hrow⟩ | ⟨proc, lo, top, keep⟩
   · unfold RowSat at hrow
-    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, -, -, -, -, -, hbins⟩ := hrow
+    obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, _, -, -, -, -, -, hbins, -, -, -⟩ := hrow
     exact hbins inv
-  · exact bins_keep proc lo top (fun p hp => (keep p hp).2) inv
+  · exact bins_keep proc lo top (fun p hp => ⟨(keep p hp).2.1, (keep p hp).2.2.1⟩) inv
 
 /-- **Along a run** whose every state writes only writable bytes (`StepWritesKeep`, the premise
 `OffInMem` takes too), `BinsInMem` and `BinsSeparated` hold at its end. -/
@@ -132,7 +185,7 @@ theorem reach_bins {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) s0 k tr' u →
       StepWritesKeep arch abi prog u) :
     BinsInMem c ∧ BinsSeparated abi c := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, bm, bsp⟩ := init
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, bm, bsp, -⟩ := init
   exact relSeg_bins seg w ⟨bm, bsp⟩
 
 /-- **Along a run** whose every state writes only writable bytes given its own separation
@@ -165,7 +218,7 @@ theorem reach_mem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) s0 k tr' u →
       OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u) :
     (OffInMem prog c ∧ OffSeparated abi prog c) ∧ (BinsInMem c ∧ BinsSeparated abi c) := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp⟩ := init
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp, -⟩ := init
   exact relSeg_mem seg w ⟨om, os⟩ ⟨bm, bsp⟩
 
 end MachEv
