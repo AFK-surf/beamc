@@ -19,6 +19,9 @@ open BeamcProofs.CertCheck.Coh
 open BeamcProofs.CertCheck.Walk
 open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.Spec FullMachine
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (blockPc)
+open BeamcProofs.SsaSym.Ext (absArena)
+open BeamcProofs.SsaSym (EnvTyped)
 
 /-- **`CohAtE` across arena growth with the state fixed**, the value nodes' meanings and the CSR
 words kept. -/
@@ -235,5 +238,53 @@ theorem envDenote_unbound {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcProofs.S
     exact BeamcProofs.SsaSym.Ext.none_val
   exact ⟨fun v i hv ne => absurd (none v i hv) ne, env.2.1, env.2.2.1,
     fun v i hv ne => absurd (none v i hv) ne⟩
+
+/-- **`StartOb`, src side** (no `ValLink` yet: P1 12-15 13:15, `valNode` becomes a run-global
+`V`): the src walk of an accepted path of cut `c` starts at the sync point `0` of the cut's block,
+with the contract's src facts. Premises: `startFacts` (the preamble's arena satisfies `Facts`,
+from acceptance) and `srcStartBlock` (R3 #1707: the src walk starts at the cut's block). -/
+theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σs : State World}
+    {σt : BeamcProofs.Sim.MachEv.State World} (hC : CutContract X entryCsr c σs σt)
+    {pi ci : Std.Usize} {ar0 : BeamcCore.Opt.ssa_sym.sym.Arena} {w0 : Std.U64}
+    {arS0 : BeamcCore.Opt.ssa_sym.sym.Arena} {psS0 : certcheck_mach.path_check.P} {wS0 : Std.U64}
+    (hci : ci.val = c) (hs : SrcStart X pi ci ar0 w0 arS0 psS0 wS0)
+    (startFacts : ∀ w1 ar st env rd lits,
+      StartRun X.f X.cert X.abi c ar0 w0 w1 ar st env rd lits → Facts ar)
+    (srcStartBlock : ∀ (hpc : pi.val < X.cert.cut.paths.val.length) b,
+      X.cert.cut.paths.val[pi.val].f_blocks.val[0]? = some b → b.val = cutBlock X c) :
+    ∃ (Es : BeamcProofs.SsaSym.Env),
+      SrcSync X pi (cutBlock X c) arS0 psS0 wS0 (cutBlock X c) 0 arS0 psS0 ∧
+      psS0.next_pair.val = 0 ∧
+      σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base (cutBlock X c) + 0 ∧
+      BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS0) Es X.f X.entry psS0 σs.frame.regs
+        (cutBlock X c, 0) ∧
+      EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
+      BeamcProofs.Opt.Extracted.Sroa.PReach X.f (cutBlock X c, 0) ∧
+      BeamcProofs.Top.SafeFrom (FullSsa.step X.runtime X.code) σs := by
+  obtain ⟨hpc, hpx, hsg, w1, ar3, st, env, rd, lits, ar4, br, bf, ar5, st3, ps, cur, tend, mem, ar6,
+    st4, heap, st5, heap0, st0, hsr, hpr, hbf, hloop, hmem, hh1, hst0, hh2, rfl⟩ := hs
+  subst hci
+  obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hstart⟩ := hC
+  obtain ⟨Es, Ew, ρ, φ, -, henv, htyped, hlit, hnames, -, -⟩ :=
+    hstart ar0 w0 w1 ar3 st env rd lits hsr (startFacts w1 ar3 st env rd lits hsr)
+  obtain ⟨n, stp, e, -, hw⟩ := path_loop2_walk hloop
+  obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, henvr, _, _, _⟩ := hsr
+  have hnone : ∀ i ∈ env.val, i = ssa_sym.sym.NONE := resize_none henvr
+  refine ⟨Es, ⟨hpc, hpx, ?_⟩, ?_, hmod, by simpa using hpcσ, ?_, htyped, hlit, hnames, hreach, hsafe⟩
+  · rcases hfb : X.cert.cut.paths.val[pi.val].f_blocks.val with _ | ⟨b, rest⟩
+    · exact .inl ⟨rfl, rfl, rfl, rfl, rfl⟩
+    · refine .inr ⟨arS0, _, wS0, _, 0#usize, .refl, ?_, .inl ⟨rfl, rfl, rfl⟩⟩
+      have hb := srcStartBlock hpc b (by rw [hfb]; rfl)
+      simp [hb]
+  · simp only
+    rw [knp]
+    rfl
+  · have e0 := henv { ps with epoch := st3.epoch, mem := mem, heap := heap, heap0 := heap0 }
+      (by simp only; exact kenv) (by simp only; exact krd)
+    refine envDenote_unbound e0 ?_
+    simp only
+    rw [kenv]
+    exact hnone
 
 end BeamcProofs.CertCheck.CutWalk
