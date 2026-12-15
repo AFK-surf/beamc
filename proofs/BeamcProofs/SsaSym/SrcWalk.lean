@@ -2141,6 +2141,48 @@ theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.cer
       have := congrArg (·.val) this
       simpa [alloc.vec.Vec.len] using this
 
+/-- **`src_term` along an edge** out of a `Jump` / `Branch` block, decomposed. -/
+theorem src_term_goto {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
+    {tb : ssa.BlockId} {v : alloc.vec.Vec U32} {blk : ssa.SsaBlock}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge tb v, ar', ps', w'))
+    (hb : f.blocks.val[b.val]? = some blk)
+    (hj : (∃ t a, blk.term = .Jump t a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2) :
+    ∃ uses ops ar1 cond edges,
+      BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.syms ar f ps uses.deref = ok (ops, ar1) ∧ ar1.overflow = false ∧
+      BeamcCore.CertCheck.certcheck_mach.path_check.has_none ops.deref = ok false ∧
+      BeamcCore.CertCheck.ssa_sym.ssa.term_sym blk.term ops.deref =
+        ok (BeamcCore.CertCheck.ssa_sym.ssa.TermSym.Goto cond edges) ∧
+      GotoOut ar1 px ps cond edges arm w tb v ar' ps' w' := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term at h
+  obtain ⟨sb, hsb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  have eb : f.blocks.val[b.val] = blk := by
+    rw [List.getElem?_eq_getElem lt] at hb; exact Option.some.inj hb
+  obtain ⟨uses, hu, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+  obtain ⟨⟨ops, ar1⟩, hs, h3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+  cases hov : ar1.overflow
+  case true => exact absurd (iteB_t hov h3) (fun e => by have e' := Result.ok_injective e; simp at e')
+  have h4 := iteB_f hov h3
+  obtain ⟨b1, hb1, h5⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h4
+  cases hb1f : b1
+  case true => exact absurd (iteB_t hb1f h5) (fun e => by have e' := Result.ok_injective e; simp at e')
+  have h6 := iteB_f hb1f h5
+  rw [eb] at h6 hu
+  rcases hj with ⟨t, a, ht⟩ | ⟨c, t1, a1, t2, a2, ht⟩
+  all_goals
+    rw [ht] at h6
+    obtain ⟨ts, hts, h7⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h6
+    cases ts with
+    | Goto cond edges =>
+      exact ⟨uses, ops, ar1, cond, edges, hu, hs, hov, by rw [hb1, hb1f], by rw [ht]; exact hts,
+        srcGoto_edge h7⟩
+    | _ =>
+      exfalso
+      have := term_sym_eq hts
+      simp [absTermSym, termSym] at this
+
 /-- **Rule 8, the edge out of a block** (`src_term = Edge t a`, then `bind_params`): one step to
 row 0 of block `t`, the parameters bound to the edge's argument symbols. -/
 theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
