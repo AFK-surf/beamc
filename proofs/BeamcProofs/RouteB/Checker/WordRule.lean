@@ -59,10 +59,6 @@ theorem W_LIT_SAME_code : certcheck_word.W_LIT_SAME = 29#u16 := by
 theorem not_lit_same {r : Std.U16} (hr : r.val ≠ 29) : ¬ (r = certcheck_word.W_LIT_SAME) := by
   rw [W_LIT_SAME_code]; intro e; subst e; exact hr rfl
 
-/-- Past `word_rule`'s leading `W_LIT_SAME` test, for a concrete code other than 29. -/
-local macro "drop_lit_same " h:ident : tactic =>
-  `(tactic| rw [if_neg (BeamcProofs.RouteB.Cut.Word.not_lit_same (by first | decide | simp | rfl))] at $h:ident)
-
 /-! ## Vocabulary -/
 
 theorem wArena_get (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Nat) :
@@ -564,10 +560,9 @@ states. -/
 theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
     RuleSound certcheck_word.W_I64_CMP := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs _ hlits hlit hsome hll _ _
-  have c6 : certcheck_word.W_I64_CMP = 6#u16 := by unfold certcheck_word.W_I64_CMP; rfl
-  rw [c6] at h
+  have cw6 : certcheck_word.W_I64_CMP = 6#u16 := by unfold certcheck_word.W_I64_CMP; rfl
   unfold certcheck_mach.path_check.word_rule at h
-  drop_lit_same h
+  rw [if_neg (not_lit_same (by rw [cw6]; decide))] at h
   peel_bind h as n with hn
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have c5 : ssa_sym.ssa.OP_EQ_I64 = 5#u16 := by unfold ssa_sym.ssa.OP_EQ_I64; rfl
@@ -717,7 +712,7 @@ theorem W_codes :
   | (unfold certcheck_word.W_TYPE_SET; rfl)
   | (unfold certcheck_word.W_TERM_CMP; rfl)
 
-/-- The codes `word_rule` handles.
+/-- The codes `word_rule` handles. -/
 def handled : List Std.U16 := [1#u16, 6#u16, 11#u16, 18#u16, 20#u16, 23#u16, 26#u16, 27#u16, 28#u16, 29#u16]
 
 set_option maxHeartbeats 1000000 in
