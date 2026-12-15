@@ -540,4 +540,25 @@ theorem goto_edge_lanes {f : ssa.SsaFunction} {A : Arena} {t : ssa.SsaTerm} {sym
             List.getElem?_eq_getElem hq]) ok2 ht
     · simp at hL
 
+theorem listTree_leavesSrc : ∀ (xs : List Nat), (listTree xs).LeavesSrc
+  | [] => trivial
+  | _ :: xs => ⟨trivial, listTree_leavesSrc xs⟩
+
+theorem boxT_leavesSrc {bx : Bool} {t : STree} (h : t.LeavesSrc) : (boxT bx t).LeavesSrc := by
+  cases bx <;> simp [boxT, STree.LeavesSrc, h]
+
+/-- The recipes' leaves are value constants. -/
+theorem recipe_leavesSrc {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {args : List Nat} :
+    (∀ d t, recipe f ins args = .pure d t → t.LeavesSrc) ∧
+    (∀ d t u e, recipe f ins args = .fallible d t u e → t.LeavesSrc ∧ u.LeavesSrc) := by
+  cases ins <;> refine ⟨fun d t h => ?_, fun d t u e h => ?_⟩ <;>
+    simp only [recipe, extRecipe, baseRecipe] at h <;> (repeat' split at h) <;>
+    simp only [Recipe.pure.injEq, Recipe.fallible.injEq, reduceCtorEq] at h <;>
+    (try obtain ⟨rfl, rfl⟩ := h) <;> (try obtain ⟨rfl, rfl, rfl, rfl⟩ := h) <;>
+    first
+    | (simp [STree.LeavesSrc, SrcNode]; done)
+    | exact boxT_leavesSrc (by simp [STree.LeavesSrc, SrcNode])
+    | exact ⟨by simp [STree.LeavesSrc, SrcNode], listTree_leavesSrc _⟩
+    | (simp_all [STree.LeavesSrc, SrcNode, listTree_leavesSrc]; done)
+
 end BeamcProofs.SsaSym.Ext

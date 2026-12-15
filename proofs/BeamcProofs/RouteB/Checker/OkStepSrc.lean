@@ -1,5 +1,6 @@
 import BeamcProofs.RouteB.Checker.RunOk
 import BeamcProofs.SsaSym.SrcGrow
+import BeamcProofs.SsaSym.SrcWalk
 
 /-! # `OkStep`, the src half (P2, rule 8; Draft 12-16 08:00)
 
@@ -190,18 +191,92 @@ theorem ValSem.grow (g : SrcGrowW a a') {f : BeamcCore.Opt.ssa.SsaFunction}
   typed := typed
   denoteTyped := dty
 
-/-- **The src half of `OkStep`**: a growth by value nodes keeps `Ok`, given the new arena's lanes. -/
+/-- **The src half of `OkStep`**: a growth by value nodes keeps `Ok` (the new arena well-formed,
+its operations typed whenever the old ones were). -/
 theorem Ok.grow (g : SrcGrowW a a') (wf : (absArena a').WF)
     (bd : a'.nodes.val.length ≤ BeamcProofs.SsaSym.NONE) {f : BeamcCore.Opt.ssa.SsaFunction}
     {V : BeamcProofs.SsaSym.Env} {q : certcheck_mach.path_check.P} (h : Ok f V a q)
-    (typed : BeamcProofs.SsaSym.TypedOps f (absArena a'))
-    (dty : ∀ i t v, BeamcProofs.SsaSym.laneOf f (absArena a') i = some t →
-      BeamcProofs.SsaSym.denote (absArena a') V i = some v → BeamcProofs.SsaSym.valLane v = t) :
+    (ty : BeamcProofs.SsaSym.TypedOps f (absArena a) → BeamcProofs.SsaSym.TypedOps f (absArena a'))
+    (envT : BeamcProofs.SsaSym.EnvTyped f V) :
     Ok f V a' q := by
-  refine ⟨KidsIn.grow g wf h.1, fun step lit pol ep e => ?_⟩
-  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, l1, ls, litlt, lslt⟩ := h.2 step lit pol ep e
-  refine ⟨restrictEnv Ew a.nodes.val.length, ρ, PathVal.grow g pv, hep, ValSem.grow g vs typed dty,
+  refine ⟨KidsIn.grow g wf h.1, ⟨wf, bd⟩, fun step lit pol ep e => ?_⟩
+  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, l1, ls, litlt, lslt⟩ := h.2.2 step lit pol ep e
+  have typed := ty vs.typed
+  refine ⟨restrictEnv Ew a.nodes.val.length, ρ, PathVal.grow g pv, hep,
+    ValSem.grow g vs typed (BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf),
     lt, fun p hp => LiveSub.grow g h.1 bd (lslt p hp) (ll p hp), l1, LiveSub.grow g h.1 bd litlt ls,
     Nat.lt_of_lt_of_le litlt g.len, fun p hp => Nat.lt_of_lt_of_le (lslt p hp) g.len⟩
 
+/-- An extracted node whose abstraction is a src node is a value node of the word arena. -/
+theorem srcNode_value {n : BeamcCore.Opt.ssa_sym.sym.Node}
+    (h : BeamcProofs.SsaSym.Ext.SrcNode (BeamcProofs.SsaSym.Ext.absNode n)) :
+    isValueNode (ofExtractedLeaf n) = true := by
+  cases n <;> simp_all [BeamcProofs.SsaSym.Ext.absNode, BeamcProofs.SsaSym.Ext.SrcNode, ofExtractedLeaf,
+    BeamcProofs.RouteB.Checker.MachInv.decodeLeaf, ofExtracted, isValueNode]
+
+theorem SrcGrowW.of_abs (pre : absArena a <+: absArena a')
+    (ns : BeamcProofs.SsaSym.Ext.NewSrc (absArena a) (absArena a')) : SrcGrowW a a' where
+  pre := BeamcProofs.SsaSym.Ext.ext_prefix pre
+  vals j n hj hn := srcNode_value (ns j _ (by simpa [absArena] using hj) (by simp [absArena, hn]))
+
+open BeamcProofs.SsaSym BeamcProofs.SsaSym.Ext in
+/-- **`OkStep` for B3's `Ok`** (rule 8's half): the src side of a `Next` row keeps `Ok`. The
+`justifies` half is B3's (`justOk`, with its frame `jframe`: the clauses of `JustifiesFails`). -/
+theorem okStep_src {f : BeamcCore.Opt.ssa.SsaFunction} {V : Env}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Std.Usize}
+    (envT : EnvTyped f V) (dsafe : DstSafe f)
+    (jframe : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → (absArena ar').length < NONE →
+      absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF))
+    (justOk : ∀ (ar : BeamcCore.Opt.ssa_sym.sym.Arena) ps px d (node : Std.U32) (holds : Bool) w ar' w',
+      certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
+      ar'.overflow = false → Ok f V ar ps → Ok f V ar' ps) :
+    OkStep (Ok f V) f px b := by
+  intro a1 q1 kk w1 a2 q2 w2 row noPair wf lanes nov bound ok1
+  obtain ⟨blk, ins, uses, args, ar1, hb, hk, hu, hs, nov1, hn, -, s3, ar2, hq, nov2, tn⟩ :=
+    src_row_next row noPair
+  have huses : uses.val = symOperands ins := cc_uses_eq hu
+  -- ar2 ⊑ a2
+  obtain ⟨pre2, wfup⟩ : absArena ar2 <+: absArena a2 ∧ ((absArena ar2).WF → (absArena a2).WF) := by
+    rcases tn with ⟨-, rfl, -, -⟩ | ⟨-, rfl, -, -⟩ | ⟨-, vi, i1, d, ps1, -, -, hj, nov', -, -⟩
+    · exact ⟨List.prefix_refl _, id⟩
+    · exact ⟨List.prefix_refl _, id⟩
+    · exact jframe _ _ _ _ _ _ _ _ _ hj nov' (by omega)
+  have l2 := pre2.length_le
+  have bound2 : (absArena ar2).length < NONE := by omega
+  have rel := instr_sym_realizes hq nov2 bound2
+  have l1 := rel.1.length_le
+  have bound1 : (absArena ar1).length < NONE := by omega
+  -- syms
+  have g01 : SGrow f a1 ar1 := by
+    unfold certcheck_mach.path_check.syms at hs
+    exact syms_loop_grow a1 _ _ _ _ _ (SGrow.refl f a1) hs
+  obtain ⟨p01, ns01, w01⟩ := g01 nov1 bound1
+  obtain ⟨inS, slen, alanes⟩ := syms_lanes hs nov1 bound1 hn (fun v i hv ne => (lanes v i hv ne).1)
+    (fun v i hv ne => (lanes v i hv ne).2)
+    (fun ins d n hr => dsafe ins [] d _ (.inl (const_recipe hr [])))
+  rw [BeamcProofs.Ssa.deref_val, huses] at alanes
+  rw [BeamcProofs.Ssa.deref_val] at rel
+  have hlen : (symOperands ins).length = (args.val.map (·.val)).length := by
+    rw [BeamcProofs.Ssa.deref_val, huses] at slen; simpa using slen.symm
+  have inS' : ∀ x ∈ args.val.map (·.val), x < (absArena ar1).length :=
+    fun x hx => by obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx; exact inS y hy
+  have hkind : (absInstrSym s3).kind ≠ .unsupported ∧ (absInstrSym s3).kind ≠ .raising := by
+    rcases tn with ⟨hk', -⟩ | ⟨hk', -⟩ | ⟨hk', -⟩ <;> simp [absInstrSym, absKind, hk']
+  obtain ⟨p12, ns12, w12⟩ := instr_grow rel hkind.1 hkind.2 hlen inS' alanes dsafe bound2
+  -- a1 ⊑ ar2: value nodes, well-formed, typed
+  have gW : SrcGrowW a1 ar2 := SrcGrowW.of_abs (p01.trans p12) (NewSrc.trans p12 ns01 ns12)
+  have wf2 : (absArena ar2).WF := (w12 (w01 wf).1).1
+  have ok2 : Ok f V ar2 q1 := Ok.grow gW wf2 (by simp [absArena] at bound2; omega) ok1
+    (fun t => (w12 (w01 wf).1).2 ((w01 wf).2 t)) envT
+  rcases tn with ⟨-, rfl, rfl, -⟩ | ⟨-, rfl, -, vi, i1, -, -, -, -, hl⟩ |
+      ⟨-, vi, i1, d, ps1, -, hnd, hj, nov', -, -, hl⟩
+  · exact ⟨ok2, ok2⟩
+  · exact ⟨ok2, Ok.lits hl.1 hl.2 ok2⟩
+  · obtain ⟨n, rfl⟩ := next_dec_shape hnd
+    have okj := justOk _ _ _ _ _ _ _ _ _ hj nov' (Ok.lits rfl rfl ok2)
+    exact ⟨Ok.lits rfl rfl okj, Ok.lits hl.1 hl.2 okj⟩
+
 end BeamcProofs.RouteB.Cut.Word
+

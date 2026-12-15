@@ -25,9 +25,14 @@ def KidsIn (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
   ∀ (x : Nat) (w : BeamcProofs.SsaSym.W.WNode), (wArena a)[x]? = some w →
     ∀ k ∈ BeamcProofs.CertCheck.EvalStable.kidsW w, k ≠ ssa_sym.sym.NONE → k.val < x
 
+/-- The arena is well-formed on the value side (Mirror's `Arena.WF`: operands are earlier nodes) and
+no node has index `NONE` (B3 12-15 07:07, rule 9's `VlkLive`). -/
+def ArenaWF (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
+  BeamcProofs.SsaSym.Arena.WF (BeamcProofs.SsaSym.Ext.absArena a) ∧ a.nodes.val.length ≤ 4294967295
+
 def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) : Prop :=
-  KidsIn a ∧ ∀ step lit pol ep, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
+  KidsIn a ∧ ArenaWF a ∧ ∀ step lit pol ep, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
     ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
       PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
       LitsTrue ρ q.lits ∧ LitsLive Ew a q.lits ∧ LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧
@@ -36,12 +41,12 @@ def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
 /-- `Ok` reads the walk state only through `lits` and `lit_at`. -/
 theorem Ok.lits {f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
     (ha : q'.lit_at = q.lit_at) (h : Ok f V a q) : Ok f V a q' := by
-  refine ⟨h.1, fun step lit pol ep e => ?_⟩
+  refine ⟨h.1, h.2.1, fun step lit pol ep e => ?_⟩
   have same : certcheck_mach.path_check.lit_ep_of q' step = certcheck_mach.path_check.lit_ep_of q step := by
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
       certcheck_mach.path_check.lit_ep_of_loop.body, ha]
   rw [same] at e
   rw [hl]
-  exact h.2 step lit pol ep e
+  exact h.2.2 step lit pol ep e
 
 end BeamcProofs.RouteB.Cut.Word
