@@ -40,8 +40,8 @@ def rowCmp (e : ssa.bifs.BifEntry) (m f : Str) (a : U32) : I32 :=
 theorem compareBifRow_eq (e : ssa.bifs.BifEntry) (m f : Str) (a : U32) :
     ssa.bifs.compare_bif_row e m f a = ok (rowCmp e m f a) := by
   unfold ssa.bifs.compare_bif_row
-  simp only [core.str.Str.as_bytes, cmpBytes_eq, bind_ok, lift, rowCmp]
-  rfl
+  simp only [core.str.Str.as_bytes, cmpBytes_eq, bind_ok, bind_tc_ok, lift, rowCmp]
+  split_ifs <;> rfl
 
 /-- The search, `fuel` halvings deep, over rows `[lo, hi)` of `BIF_ROWS`. -/
 def bifSearch : Nat → Nat → Nat → Str → Str → U32 → Bool
@@ -114,9 +114,10 @@ theorem isOtpBifLoop_eq (m f : Str) (a : U32) :
         rw [← lo1v']
         exact ih lo1 hi hhi (by omega) (by omega)
       · by_cases cg : rowCmp ssa.bifs.BIF_ROWS.val[mid.val] m f a > 0#i32
-        · simp only [cl, cg, ite_false, ite_true]
+        · simp only [cl, cg, ite_false, ite_true, bind_ok, bind_tc_ok]
           exact ih lo mid (by omega) (by omega) (by omega)
-        · simp only [cl, cg, ite_false]
+        · simp only [cl, cg, ite_false, bind_ok, bind_tc_ok]
+          rfl
 
 /-- **A name `bifSearch` finds resolves BIF first.** -/
 theorem resolves_of_search {m f : Str} {a : U32} (h : bifSearch 10 0 559 m f a = true) :
@@ -134,7 +135,7 @@ theorem resolves_of_search {m f : Str} {a : U32} (h : bifSearch 10 0 559 m f a =
 theorem deref_ok (s : String) (h : (beamc_core.utf8Bytes s).length ≤ Usize.max) :
     alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s = ok (Slice.from (beamc_core.utf8Bytes s) h) := by
   unfold alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
-  rw [dif_pos h]
+  exact dite_eq_left h
 
 /-- **A builtin name the search finds**, in the shape `admitted_resolves` states: its `deref`, its
 arity as a `U32`, and BIF-first resolution. -/
