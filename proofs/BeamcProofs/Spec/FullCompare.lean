@@ -193,7 +193,18 @@ def IsImmKind : FullVal → Prop
   | .int _ | .atom _ | .nil | .pid _ => True
   | _ => False
 
-private theorem atoms_eq {names : List String} (hn : names.Nodup) {a b : Nat}
+private theorem string_compare_eq {x y : String} (h : compare x y = .eq) : x = y := by
+  first
+    | exact Std.compare_eq_eq_iff_eq.mp h
+    | exact compare_eq_eq_iff_eq.mp h
+    | exact Std.LawfulEqOrd.eq_of_compare h
+    | (simp at h; exact h)
+
+/-- Distinct atom indices name distinct strings (the atom table is duplicate-free). -/
+def NamesDistinct (names : List String) : Prop :=
+  ∀ (i j : Nat) (s : String), names[i]? = some s → names[j]? = some s → i = j
+
+private theorem atoms_eq {names : List String} (hn : NamesDistinct names) {a b : Nat}
     (h : atoms names a b = some .eq) : a = b := by
   unfold atoms at h
   by_cases e : a = b
@@ -205,42 +216,55 @@ private theorem atoms_eq {names : List String} (hn : names.Nodup) {a b : Nat}
       cases hb : names[b]? with
       | none => simp [ha, hb] at h
       | some sb =>
-        simp only [ha, hb, Option.bind_eq_bind, Option.bind_some, Option.some.injEq,
-          compare_eq_iff_eq] at h
-        subst h
-        obtain ⟨la, ea⟩ := List.getElem?_eq_some_iff.mp ha
-        obtain ⟨lb, eb⟩ := List.getElem?_eq_some_iff.mp hb
-        exact (List.Nodup.getElem_inj_iff hn).mp (ea.trans eb.symm)
+        simp only [ha, hb, Option.bind_eq_bind, Option.bind_some] at h
+        have hc : compare sa sb = .eq := by simpa [pure] using h
+        have hs := string_compare_eq hc
+        subst hs
+        exact hn a b sa ha hb
 
 private theorem thenCompare_eq' {first : Ordering} {rest : Unit → Option Ordering}
     (h : thenCompare first rest = some .eq) : first = .eq ∧ rest () = some .eq := by
   unfold thenCompare at h
   split at h
   · exact ⟨‹_›, h⟩
-  · simp at h; exact absurd h.symm ‹_›
+  · simp at h; exact absurd h ‹_›
+
+private theorem pid_eq {names : List String} (hn : NamesDistinct names) {x y : EntityId}
+    (h : ((atoms names x.node y.node).bind fun d => thenCompare d fun _ =>
+      some ((compare x.serial y.serial).then ((compare x.id y.id).then
+        (compare x.creation y.creation)))) = some .eq) : x = y := by
+  cases hx : atoms names x.node y.node with
+  | none => simp [hx] at h
+  | some d =>
+    simp only [hx, Option.bind_some] at h
+    obtain ⟨d0, h⟩ := thenCompare_eq' h
+    subst d0
+    have hnode := atoms_eq hn hx
+    simp only [Option.some.injEq, Ordering.then_eq_eq] at h
+    obtain ⟨h1, h2, h3⟩ := h
+    have e1 : x.serial = y.serial := Nat.compare_eq_eq.mp h1
+    have e2 : x.id = y.id := Nat.compare_eq_eq.mp h2
+    have e3 : x.creation = y.creation := Nat.compare_eq_eq.mp h3
+    cases x; cases y
+    simp_all
 
 /-- **Equal order on immediates is exact equality** (B3, rule `AX_IMM_ARITH`): with distinct atom
 names, two immediates the standard order calls equal are `=:=`. -/
-theorem compareTerm_imm_exact {names : List String} (hn : names.Nodup) {a b : FullVal}
+theorem compareTerm_imm_exact {names : List String} (hn : NamesDistinct names) {a b : FullVal}
     (ha : IsImmKind a) (hb : IsImmKind b) (h : compareTerm names a b = some .eq) :
     a.exactEq b = true := by
   unfold compareTerm at h
-  cases a <;> simp only [IsImmKind] at ha <;> cases b <;> simp only [IsImmKind] at hb <;>
-    simp only [comparisonDepth, compareWithFuel, rank, Option.bind_eq_bind, Option.bind_some] at h <;>
-    obtain ⟨hr, h⟩ := thenCompare_eq' h <;> simp at hr <;> rw [FullVal.exactEq.eq_def] <;> simp at h ⊢
-  case int.int x y => exact h
-  case atom.atom x y => exact atoms_eq hn h
-  case pid.pid x y =>
-    cases hx : atoms names x.node y.node with
-    | none => simp [hx] at h
-    | some d =>
-      simp only [hx, Option.bind_some] at h
-      obtain ⟨d0, h⟩ := thenCompare_eq' h
-      subst d0
-      have hnode := atoms_eq hn hx
-      simp only [Option.some.injEq, Ordering.then_eq_eq, compare_eq_iff_eq] at h
-      obtain ⟨h1, h2, h3⟩ := h
-      cases x; cases y
-      simp_all
+  cases a <;> simp only [IsImmKind] at ha <;> cases b <;> simp only [IsImmKind] at hb
+  all_goals simp only [comparisonDepth, compareWithFuel, rank, Option.bind_eq_bind,
+    Option.bind_some] at h
+  all_goals obtain ⟨hr, h⟩ := thenCompare_eq' h
+  all_goals first | (simp at hr; done) | skip
+  all_goals rw [FullVal.exactEq.eq_def]
+  case int.int x y =>
+    simp only [Option.some.injEq] at h
+    simpa using Int.compare_eq_eq.mp h
+  case atom.atom x y => simpa using atoms_eq hn h
+  case pid.pid x y => simpa using pid_eq hn h
+  all_goals rfl
 
 end BeamcProofs.Spec.FullVal

@@ -18,7 +18,7 @@ namespace BeamcProofs.RouteB.Cut.Word
 open Aeneas Aeneas.Std Result
 open BeamcCore.CertCheck
 open BeamcProofs.SsaSym.W
-open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal ofExtractedLeaf ofExtracted)
+open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal ofExtractedLeaf)
 open BeamcProofs.SsaSym.Ext (absArena)
 
 variable {a a' : BeamcCore.Opt.ssa_sym.sym.Arena}
@@ -92,13 +92,10 @@ theorem abs_not_op {n : BeamcCore.Opt.ssa_sym.sym.Node} (h : isValueNode (ofExtr
     {o a b : Nat} : BeamcProofs.SsaSym.Ext.absNode n ≠ .op o a b ∧
       BeamcProofs.SsaSym.Ext.absNode n ≠ .fails o a b := by
   cases n
-  case Opaque k x y =>
-    exact ⟨by simp [BeamcProofs.SsaSym.Ext.absNode], by simp [BeamcProofs.SsaSym.Ext.absNode]⟩
   all_goals first
     | (simp [ofExtractedLeaf, BeamcProofs.RouteB.Checker.MachInv.decodeLeaf, ofExtracted,
-        isValueNode] at h)
+        isValueNode] at h; done)
     | exact ⟨by simp [BeamcProofs.SsaSym.Ext.absNode], by simp [BeamcProofs.SsaSym.Ext.absNode]⟩
-    | (constructor <;> intro e <;> simp [BeamcProofs.SsaSym.Ext.absNode] at e <;> split at e <;> cases e)
 
 /-- A new node is no `op` / `fails` of the value arena. -/
 theorem WordGrow.newAbs (g : WordGrow a a') {j o x y : Nat} (hj : a.nodes.val.length ≤ j)
@@ -134,7 +131,7 @@ theorem ArenaWF.growW (g : WordGrow a a') (w : ArenaWF a) (bd : a'.nodes.val.len
 theorem FreshUnique.growW (g : WordGrow a a')
     (fu : BeamcProofs.CertCheck.Extend.FreshUnique (wArena a)) :
     BeamcProofs.CertCheck.Extend.FreshUnique (wArena a') := by
-  have oldF : ∀ {i k}, (wArena a')[i]? = some (WNode.Fresh k) → (wArena a)[i]? = some (WNode.Fresh k) := by
+  have oldF : ∀ {i : Nat} {k : Std.U32}, (wArena a')[i]? = some (WNode.Fresh k) → (wArena a)[i]? = some (WNode.Fresh k) := by
     intro i k hi
     by_cases il : i < a.nodes.val.length
     · rwa [g.old il] at hi
@@ -161,6 +158,7 @@ theorem reaches_oldW (g : WordGrow a a') (k : KidsIn a) (bd : a'.nodes.val.lengt
         simp only [wArena, List.getElem?_map, Option.map_eq_none_iff]
         apply List.getElem?_eq_none
         have := BeamcProofs.SsaSym.Ext.none_val
+        have hN : BeamcProofs.SsaSym.NONE = 4294967295 := rfl
         simp only [BeamcProofs.SsaSym.W.u] at *
         omega
       · have lt := k _ w hw kk hkk hn
@@ -179,7 +177,7 @@ noncomputable def growVal (A : WArena) (n0 : Nat) (E : WEnv) (ρ : Nat → BitVe
 
 theorem growVal_old {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} {i : Nat} (hi : i < n0) :
     growVal A n0 E ρ i = ρ i :=
-  BeamcProofs.CertCheck.Extend.ρx_old _ _ _ _ _ _ _ hi
+  BeamcProofs.CertCheck.Extend.ρx_old hi
 
 theorem growEnv_valNode {A : WArena} {n0 : Nat} {E : WEnv} {ρ : Nat → BitVec 64} (i : Nat) :
     (growEnv A n0 E ρ).valNode i = if i < n0 then E.valNode i else none := by
@@ -236,7 +234,7 @@ theorem ValSem.growW (g : WordGrow a a') {f : BeamcCore.Opt.ssa.SsaFunction}
       (fun j o x y hj => wf' j o x y (by
         have jl : j < (absArena a).length := by
           rcases hj with h | h <;> exact (List.getElem?_eq_some_iff.mp h).1
-        rwa [← BeamcProofs.SsaSym.getElem?_of_prefix g.absPre jl]))
+        rw [BeamcProofs.SsaSym.getElem?_of_prefix g.absPre jl]; exact hj))
       g.absPre (fun j o x y hj h => g.newAbs (by simpa [absArena] using hj) h)
   refine ⟨fun i t v hv => ?_, typed,
     BeamcProofs.SsaSym.denoteTyped_of_envTyped envT typed wf'⟩
