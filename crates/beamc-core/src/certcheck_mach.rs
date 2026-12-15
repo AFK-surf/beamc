@@ -1534,22 +1534,28 @@ mod tests {
         let l_eq0 = ar.intern(Node::SetCC(eq, t0, z));
         let l_eq1 = ar.intern(Node::SetCC(eq, t1, z));
         // `<` holds when the literal holds; `>=` when it does not.
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, false, 0));
         // Operands in order only.
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, b, a, l_lt, true, true, 0));
         // `==` needs the non-exact comparison, `=:=` the exact one.
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true));
-        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq0, true, true, 0));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 2, a, b, l_eq1, true, true, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP, a, b, l_eq1, true, true, 0));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false, 0));
         // The sign test against 0 only; another kind of node, no.
         let one = ar.imm(1);
         let l_one = ar.intern(Node::SetCC(lt, t0, one));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true, 0));
         let l_word = ar.intern(Node::SetCC(lt, a, b));
-        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true, 0));
+        // A comparison of an earlier epoch than the literal's: refused (NODE-ID 2).
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1));
+        let t_e1 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * (TERM_CMP_WRITES + 3), a, b));
+        let l_e1 = ar.intern(Node::SetCC(lt, t_e1, z));
+        assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 1));
+        assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 0));
     }
 
 
@@ -3467,7 +3473,10 @@ mod path_check {
 
     /// `W_TERM_CMP`: src decision `Cmp(OP_CMP + c)(a, b)` (words `wa`, `wb`) by literal `lit`,
     /// the sign test of a resolved term comparison `TermCmp(exact, wa, wb, e)` against 0.
-    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool) -> bool {
+    /// The comparison node must be of the literal's epoch `ep` (`TermCmp(.., y, n)` with
+    /// `y == ep`): after a collection the operands' words are new addresses while `memAt y` is the
+    /// old memory (NODE-ID 2).
+    pub(super) fn term_cmp_rule(ar: &mut Arena, op: u16, wa: u32, wb: u32, lit: u32, pol: bool, holds: bool, ep: u32) -> bool {
         if op < OP_CMP || op > OP_CMP + 5 || wb == NONE {
             return false;
         }
@@ -3478,7 +3487,7 @@ mod path_check {
             _ => return false,
         };
         let shape = match term_cmp_of(ar.get(t)) {
-            Some((x, a, b, _, _)) => x == exact && a == wa && b == wb,
+            Some((x, a, b, y, _)) => x == exact && a == wa && b == wb && y == ep,
             None => false,
         };
         if !shape || ar.imm_of(z) != Some(0) {
@@ -3911,7 +3920,7 @@ mod path_check {
             // The comparison's runtime path, or one of its inline fast paths (two smalls: the
             // word order; an immediate operand of `=:=`: word equality): one decision, whichever
             // path the target took.
-            term_cmp_rule(ar, op, wa, wb, lit, pol, holds)
+            term_cmp_rule(ar, op, wa, wb, lit, pol, holds, ep)
                 || term_order_rule(ar, pre, op, wa, wb, lit, pol, holds)
                 || exact_eq_imm_rule(ar, op, wa, wb, lit, pol, holds)
                 || term_eq_fast_rule(ar, op, wa, wb, lit, pol, holds)
