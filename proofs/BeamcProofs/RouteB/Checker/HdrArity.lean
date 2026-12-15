@@ -30,14 +30,14 @@ theorem word_at_load {ar : Arena} {x w ep : U32} {off : I64}
   cases n <;> try (simp at h; done)
   case Load a e =>
     dsimp only at h
-    split at h
-    · rename_i he
-      subst he
-      obtain ⟨p, hp', h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases he : e = ep
+    · subst he
+      rw [if_pos rfl] at h
+      obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
       have := BeamcProofs.CertCheck.MemReadSem.pair_eq_true h
       subst this
-      exact ⟨a, hg0, hp'⟩
-    · simp at h
+      exact ⟨a, hg0, hq⟩
+    · rw [if_neg he] at h; simp at h
 
 theorem hcast_i64_bv (c : U64) : (UScalar.hcast .I64 c).bv = c.bv := by
   apply BitVec.eq_of_toInt_eq
@@ -67,7 +67,8 @@ theorem base_off_sound (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows a
       refine ⟨?_, k, .inl hgn⟩
       rw [hp.add _ _ _ (word_node hgn hg rfl)]
       simp only [u]
-      rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64, hcast_i64_bv]
+      rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64]
+      congr 1; exact (hcast_i64_bv c).symm
   case Sub b k =>
     dsimp only at h
     obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -84,8 +85,7 @@ theorem base_off_sound (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows a
       rw [hp.sub _ _ _ (word_node hgn hg rfl)]
       simp only [u]
       rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64, BitVec.sub_eq_add_neg]
-      show _ = ρ b.val + -(UScalar.hcast .I64 c).bv
-      rw [hcast_i64_bv]
+      congr 2; exact (hcast_i64_bv c).symm
 
 /-- A current-epoch `Load` reads the agreeing view's stable word. -/
 theorem load_view (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E) {x a1 e : U32}
@@ -118,16 +118,16 @@ theorem fullRepr_tuple_inv {h : HeapView} {w : BitVec 64} {es : List FullVal}
 theorem tuple_addr_m2 {p : Nat} (h8 : p % 8 = 0) (hp : p < 2 ^ 64) :
     BitVec.ofNat 64 (p + 2) - 2#64 = BitVec.ofNat 64 p ∧ (BitVec.ofNat 64 p).toNat = p := by
   have hp2 : p + 2 < 2 ^ 64 := by omega
-  refine ⟨?_, by simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hp]⟩
+  refine ⟨?_, by rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt hp⟩
   apply BitVec.eq_of_toNat_eq
   simp [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hp, Nat.mod_eq_of_lt hp2]
   omega
 
 theorem tuple_addr_6 {p : Nat} (h8 : p % 8 = 0) (hp : p < 2 ^ 64) :
     (BitVec.ofNat 64 (p + 2) + 6#64).toNat = p + 8 := by
-  have hp2 : p + 8 < 2 ^ 64 := by omega
-  simp [BitVec.toNat_add, BitVec.toNat_ofNat]
-  omega
+  rw [BitVec.toNat_add, BitVec.toNat_ofNat, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt (show p + 2 < 2 ^ 64 by omega), Nat.mod_eq_of_lt (show 6 < 2 ^ 64 by norm_num),
+    Nat.mod_eq_of_lt (show p + 2 + 6 < 2 ^ 64 by omega)]
 
 theorem makeHeader_tuple_toNat {n : Nat} (hn : n < 2 ^ 58) : (makeHeader hdrTuple n).toNat = n * 64 := by
   unfold makeHeader hdrTuple
@@ -203,8 +203,9 @@ theorem pre_header_is_sound {ar ar1 : Arena} {pre : certcheck_word.Lits} {w : U3
               split at hf1
               · rename_i hbt
                 subst hbt
-                rw [hfound] at hf1
-                exact ⟨x, hb, hf1⟩
+                have hf1' : certcheck_word.says_eq ar2 pre x k = ok true := by
+                  rw [hf1]; simpa using hfound
+                exact ⟨x, hb, hf1'⟩
               · simp only [Result.ok.injEq] at hf1; subst hf1; cases hfound
             · simp only [Result.ok.injEq] at hf1; subst hf1; cases hfound
       · simp at step
@@ -302,6 +303,308 @@ def HdrWords (T : Arena) (E : WEnv) (ρ : Nat → BitVec 64) (op : U16) (w b lit
       (∃ x : U32, LoadAt T ρ ep x w 6#64 ∧
         ρ x.val ≠ BitVec.ofNat 64 ((p1.val % 2 ^ 64).toNat % 2 ^ 32 * 64 + 11)))) ∧
   (op.val ≠ 10 → op.val ≠ 112 → op.val ≠ 11 → False)
+
+local macro "nope" h:ident : tactic => `(tactic| (ok_inj $h:ident; exact $h:ident.1.elim))
+
+theorem i64_nonneg {n : I64} (h : ¬ n < 0#i64) : 0 ≤ n.val := by
+  by_contra hc; exact h (by scalar_tac)
+
+theorem i64_lt30 {n : I64} (h : ¬ n ≥ 1073741824#i64) : n.val < 2 ^ 30 := by
+  by_contra hc; exact h (by scalar_tac)
+
+theorem u64_lt_of_not_ge {n : U64} {c : Nat} (h : ¬ n ≥ (UScalar.ofNat c : U64))
+    (hc : c < 2 ^ 64) : n.val < c := by
+  by_contra hh; apply h
+  show (UScalar.ofNat c : U64).val ≤ n.val
+  simp only [UScalar.ofNat_val_eq, Nat.mod_eq_of_lt hc]; omega
+
+/-- The header word `make_header(HDR_TUPLE, a)`: `a * 64`. -/
+theorem make_header_tuple {i1 a h : U64} (hi1 : abi.HDR_TUPLE = ok i1)
+    (hh : abi.make_header i1 a = ok h) (ha : a.val < 2 ^ 58) : h.val = a.val * 64 := by
+  rw [value_headers_match_abi.1] at hi1
+  ok_inj hi1; subst hi1
+  obtain ⟨h', e, v⟩ := makeHeader_eq_abi 0 (by decide) a ha
+  have e' : abi.make_header ⟨BitVec.ofNat 64 hdrTuple⟩ a = ok h' := e
+  rw [hh] at e'; ok_inj e'; subst e'
+  rw [← v, makeHeader_toNat _ _ (by decide) ha]; rfl
+
+set_option maxHeartbeats 8000000 in
+/-- **`hdr_arity_rule`, the word level.** -/
+theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 4294967295)
+    (hovT : T.overflow = false) {ar ar' : Arena} {pre : certcheck_word.Lits} {op : U16}
+    {w b lit : U32} {holds pol : Bool} {ep : U32}
+    (hl : BeamcProofs.RouteB.Cut.Word.LitsTrue ρ pre)
+    (hlit : BeamcProofs.RouteB.Cut.Word.LitTrue ρ lit.val pol)
+    (h : certcheck_mach.path_check.hdr_arity_rule ar pre op w b holds lit pol ep = ok (true, ar'))
+    (hg : Grows ar' T) :
+    Grows ar ar' ∧ HdrWords T E ρ op w b lit pre holds ep := by
+  have c10 : (ssa_sym.ssa.OP_TEST_ARITY : U16).val = 10 := by unfold ssa_sym.ssa.OP_TEST_ARITY; rfl
+  have c11 : (ssa_sym.ssa.OP_IS_TAGGED_TUPLE : U16).val = 11 := by
+    unfold ssa_sym.ssa.OP_IS_TAGGED_TUPLE; rfl
+  have e112 : (ssa_sym.ssa.OP_TYPE_TEST + 12#u16 : Result U16) = ok 112#u16 := by
+    unfold ssa_sym.ssa.OP_TYPE_TEST; rfl
+  unfold certcheck_mach.path_check.hdr_arity_rule at h
+  obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases o with
+  | none => nope h
+  | some pr =>
+  obtain ⟨x, k⟩ := pr
+  obtain ⟨⟨kn, ar1⟩, hkn, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨eqc, heqc, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e0 : eqc = 0#u8 := by simp only [ssa_sym.sym.cond_code] at heqc; ok_inj heqc; exact heqc.symm
+  subst e0
+  obtain ⟨⟨k3, ar2⟩, hk3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨tag, ar3⟩, htag, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨boxed, ar4⟩, hbx, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨bp, hbp, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨g01, hknv⟩ := imm_val hp hovT hkn
+  obtain ⟨g12, hk3v⟩ := imm_val hp hovT hk3
+  obtain ⟨g23', htagv⟩ := BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) htag
+  have g23 : Grows ar2 ar3 := g23'
+  obtain ⟨g34, hbxv⟩ := imm_val hp hovT hbx
+  have g04 : Grows ar ar4 := g01.trans (g12.trans (g23.trans g34))
+  have tagv : Grows ar3 T → ρ tag.val = ρ w.val &&& 3#64 := fun g3T => by
+    rw [htagv T (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small) g3T.1
+      (not_overflow_of_grows g3T hovT), hk3v (g23.trans g3T), ofNat_val_u64]
+    have m3 : (abi.TAG_PRIMARY_MASK : U64).bv = 3#64 := by unfold abi.TAG_PRIMARY_MASK; rfl
+    rw [m3]; rfl
+  have bxv : Grows ar4 T → ρ boxed.val = 2#64 := fun g4T => by
+    rw [hbxv g4T, ofNat_val_u64]
+    unfold abi.TAG_PRIMARY_BOXED; rfl
+  have taglive : Grows ar4 T → BeamcProofs.RouteB.Cut.Word.LiveSub E T tag →
+      BeamcProofs.RouteB.Cut.Word.LiveSub E T w := fun g4T => alu_and_live hovT htag (g34.trans g4T)
+  have bps : bp = true → Grows ar4 T → ρ w.val &&& 3#64 = 2#64 ∧
+      (BeamcProofs.RouteB.Cut.Word.LitsLive E T pre → BeamcProofs.RouteB.Cut.Word.LiveSub E T w) := by
+    intro e g4T
+    obtain ⟨heq, hlv'⟩ := says_eq_sound hp g4T hl (hbp.trans (by rw [e]))
+    exact ⟨by rw [← tagv (g34.trans g4T), heq, bxv g4T], fun hL => taglive g4T (hlv' hL).1⟩
+  have knv : Grows ar4 T → ρ kn.val = BitVec.ofNat 64 k.val := fun g4T =>
+    hknv (g12.trans (g23.trans g34) |>.trans g4T)
+  -- the operation
+  split at h
+  · ------------------------------------------------------------------ TEST_ARITY
+    rename_i hop
+    have hopv : op.val = 10 := by rw [hop, c10]
+    obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hnb := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+    cases n <;> try (dsimp only at h; nope h)
+    case Int n1 =>
+    dsimp only at h
+    split at h
+    · nope h
+    rename_i hneg
+    split at h
+    · nope h
+    rename_i hbig
+    have h0 := i64_nonneg hneg
+    have h1 := i64_lt30 hbig
+    obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨whole, hwhole, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨n2, hn2, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hx2 := BeamcProofs.CertCheck.ArenaOk.get_ok hn2
+    obtain ⟨sh, hsh, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hwv : whole = true → b1 = true ∧ k.val = n1.val.toNat * 64 := by
+      intro e; subst e
+      split at hwhole
+      · rename_i hb1t
+        refine ⟨hb1t, ?_⟩
+        obtain ⟨i, hi, hwhole⟩ := (bind_eq_ok _ _ _).mp hwhole
+        simp only [lift] at hi; ok_inj hi
+        obtain ⟨i1, hi1, hwhole⟩ := (bind_eq_ok _ _ _).mp hwhole
+        obtain ⟨i2, hi2, hwhole⟩ := (bind_eq_ok _ _ _).mp hwhole
+        ok_inj hwhole
+        have hiv : i.val = n1.val.toNat := by rw [← hi, hcast_u64_nonneg h0 (by omega)]
+        have := make_header_tuple hi1 hi2 (by omega)
+        simp only [decide_eq_true_eq] at hwhole
+        rw [hwhole, this, hiv]
+      · ok_inj hwhole; cases hwhole
+    have hsv : sh = true → ∃ (hh : U32) (c : U8), ar4.nodes.val[x.val]? = some (.Shift c hh 6#u8) ∧
+        c.val = 2 ∧ certcheck_mach.path_check.word_at ar4 hh w (-2)#i64 ep = ok true ∧
+        k.val = n1.val.toNat := by
+      intro e; subst e
+      cases n2 <;> try (dsimp only at hsh; simp at hsh; done)
+      case Shift c hh i =>
+        dsimp only at hsh
+        split at hsh
+        · obtain ⟨i1, hi1, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
+          simp only [ssa_sym.sym.shift_code] at hi1; ok_inj hi1; subst hi1
+          split at hsh
+          · rename_i hc
+            subst hc
+            obtain ⟨b2, hb2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
+            split at hsh
+            · rename_i hb2t
+              subst hb2t
+              obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
+              simp only [lift] at hi2; ok_inj hi2
+              ok_inj hsh
+              simp only [decide_eq_true_eq] at hsh
+              refine ⟨hh, 2#u8, hx2, rfl, hb2, ?_⟩
+              rw [hsh, ← hi2, hcast_u64_nonneg h0 (by omega)]
+            · simp at hsh
+          · simp at hsh
+        · simp at hsh
+    -- the literal: `x == kn` is `holds`
+    have fin : ∀ (arB : Arena), certcheck_mach.path_check.lit_says ar4 lit pol 0#u8 x kn holds = ok (true, arB) →
+        arB = ar' → Grows ar ar' ∧ HdrWords T E ρ op w b lit pre holds ep := by
+      intro arB hls e; subst e
+      obtain ⟨hcmp, g4', lx⟩ := says_x hp hovT hls hg hlit
+      have g4T : Grows ar4 T := g4'.trans hg
+      have hiff := cmp_eq_iff hcmp
+      rw [knv g4T] at hiff
+      have nT : T.nodes.val[b.val]? = some (.Int n1) := node_in_T hnb g4T
+      by_cases hwt : whole = true
+      · obtain ⟨hb1t, hkv⟩ := hwv hwt
+        subst hb1t
+        obtain ⟨la, lw⟩ := word_at_sound (E := E) hp g4T (by decide) hb1
+        refine ⟨g04.trans g4', fun hL _ => lw (lx hL), fun _ => ⟨n1, nT, h0, h1, x, _, hiff, .inl ⟨la, ?_⟩⟩,
+          fun e => by omega, fun e => by omega, fun e => absurd hopv e⟩
+        rw [hkv]
+      · have hst : sh = true := by
+          by_contra hs
+          simp only [Bool.not_eq_true] at hwt hs
+          rw [hwt, hs] at h; simp at h
+        obtain ⟨hh, c, hxs, hc, hb2, hkv⟩ := hsv hst
+        obtain ⟨la, lw⟩ := word_at_sound (E := E) hp g4T (by decide) hb2
+        have hxT := word_node hxs g4T rfl
+        have hshv := hp.shift _ _ _ _ _ hxT (by rw [hc]; rfl)
+        simp only [u, shiftVal] at hshv
+        refine ⟨g04.trans g4', fun hL _ => lw (BeamcProofs.RouteB.Cut.Word.LiveSub.kid (c := hh) (lx hL) hxT rfl
+            (by show _ ∈ [_]; simp)),
+          fun _ => ⟨n1, nT, h0, h1, x, _, hiff, .inr ⟨hh, la, ?_, by rw [hkv]⟩⟩,
+          fun e => by omega, fun e => by omega, fun e => absurd hopv e⟩
+        rw [hshv]; rfl
+    split at h
+    · exact fin _ h rfl
+    · split at h
+      · exact fin _ h rfl
+      · nope h
+  · rename_i hop10
+    have hopn10 : op.val ≠ 10 := fun e => hop10 (UScalar.eq_of_val_eq (by rw [e, c10]))
+    obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
+    rw [e112] at hi; ok_inj hi; subst hi
+    split at h
+    · ---------------------------------------------------------------- TYPE_TEST + 12
+      rename_i hop
+      have hopv : op.val = 112 := by rw [hop]; rfl
+      split at h
+      · rename_i hh1
+        split at h
+        · rename_i hbp1
+          obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+          split at h
+          · rename_i hb1t
+            subst hb1t
+            obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+            simp only [lift] at hi1; ok_inj hi1
+            split at h
+            · rename_i hz
+              obtain ⟨hcmp, g4', lx⟩ := says_x hp hovT h hg hlit
+              have g4T : Grows ar4 T := g4'.trans hg
+              have hiff := cmp_eq_iff hcmp
+              rw [knv g4T] at hiff
+              obtain ⟨la, lw⟩ := word_at_sound (E := E) hp g4T (by decide) hb1
+              obtain ⟨hbox, lbox⟩ := bps hbp1 g4T
+              refine ⟨g04.trans g4', fun _ hL => lbox hL, fun e => by omega,
+                fun _ => ⟨hh1, hbox, x, la, ?_⟩, fun e => by omega, fun _ e => absurd hopv e⟩
+              rw [hiff.mpr rfl]
+              have hz' : (k &&& 63#u64).bv = 0#64 := by rw [← hi1, hz]; rfl
+              apply BitVec.eq_of_toNat_eq
+              have := congrArg BitVec.toNat hz'
+              simp only [UScalar.bv_and, BitVec.toNat_and] at this
+              simp [BitVec.toNat_ofNat, BitVec.toNat_and, Nat.mod_eq_of_lt k.hBounds] at this ⊢
+              simpa using this
+            · nope h
+          · nope h
+        · nope h
+      · nope h
+    · rename_i hop112
+      have hopn112 : op.val ≠ 112 := fun e => hop112 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      split at h
+      · -------------------------------------------------------------- IS_TAGGED_TUPLE
+        rename_i hop
+        have hopv : op.val = 11 := by rw [hop, c11]
+        obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hnb := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+        cases n <;> try (dsimp only at h; nope h)
+        case Int p1 =>
+        dsimp only at h
+        obtain ⟨p2, hp2, h⟩ := (bind_eq_ok _ _ _).mp h
+        simp only [lift] at hp2; ok_inj hp2
+        obtain ⟨arity, har, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨atom, hat, h⟩ := (bind_eq_ok _ _ _).mp h
+        simp only [lift] at hat; ok_inj hat
+        have p2v : p2.val = (p1.val % 2 ^ 64).toNat := by rw [← hp2, hcast_u64_val]
+        have arv : arity.val = p2.val / 2 ^ 32 := by
+          obtain ⟨z, hz, hzv, -⟩ := (spec_iff_ok _ _).1
+            (UScalar.ShiftRight_IScalar_spec p2 (32#i32) (by decide) (by decide))
+          rw [har] at hz; ok_inj hz; subst hz
+          rw [hzv, Nat.shiftRight_eq_div_pow]; rfl
+        have atv : atom.val = p2.val % 2 ^ 32 := by
+          rw [← hat, UScalar.val_and]
+          have : (4294967295#u64 : U64).val = 2 ^ 32 - 1 := rfl
+          rw [this, Nat.and_two_pow_sub_one_eq_mod]
+        split at h
+        · nope h
+        rename_i ha0
+        split at h
+        · nope h
+        rename_i ha1
+        split at h
+        · nope h
+        rename_i ha2
+        have ha0' : 0 < arity.val := by
+          by_contra hc; exact ha0 (UScalar.eq_of_val_eq (by simp; omega))
+        have ha1' : arity.val < 2 ^ 24 := u64_lt_of_not_ge ha1 (by decide)
+        have ha2' : atom.val < 2 ^ 24 := u64_lt_of_not_ge ha2 (by decide)
+        obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨hdr, hhdr, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hdrv : hdr.val = arity.val * 64 := make_header_tuple hi1 hhdr (by omega)
+        obtain ⟨b1, hb1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨field, hfield, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨header, hheader, h⟩ := (bind_eq_ok _ _ _).mp h
+        have hfv : field = true → b1 = true ∧ k.val = atom.val * 64 + 11 := by
+          intro e; subst e
+          split at hfield
+          · rename_i hb1t
+            refine ⟨hb1t, ?_⟩
+            obtain ⟨i2, hi2, hfield⟩ := (bind_eq_ok _ _ _).mp hfield
+            simp only [lift] at hi2; ok_inj hi2
+            obtain ⟨i3, hi3, hfield⟩ := (bind_eq_ok _ _ _).mp hfield
+            ok_inj hfield
+            simp only [decide_eq_true_eq] at hfield
+            obtain ⟨t, et, vt⟩ := encodeAtom_eq_abi i2
+            rw [hi3] at et; ok_inj et; subst et
+            have i2v : i2.val = atom.val := by
+              rw [← hi2]; simp only [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by omega)
+            rw [hfield, ← vt, i2v, encodeAtom_toNat _ (by omega)]
+          · ok_inj hfield; cases hfield
+        have hhv : header = true → b2 = true ∧ k.val = arity.val * 64 := by
+          intro e; subst e
+          split at hheader
+          · rename_i hb2t
+            ok_inj hheader
+            simp only [decide_eq_true_eq] at hheader
+            exact ⟨hb2t, by rw [hheader, hdrv]⟩
+          · ok_inj hheader; cases hheader
+        have kvv : ∀ v : Nat, k.val = v → BitVec.ofNat 64 k.val = BitVec.ofNat 64 v := fun v e => by rw [e]
+        -- the facts for each acceptance
+        have base : ∀ (g4T : Grows ar4 T), T.nodes.val[b.val]? = some (.Int p1) := fun g4T =>
+          node_in_T hnb g4T
+        have prf : ∀ (arA arB : Arena), Grows arA T →
+            certcheck_mach.path_check.pre_header_is ar4 pre w hdr ep = ok (true, arA) →
+            ∃ x : U32, LoadAt T ρ ep x w (-2#64) ∧
+              ρ x.val = BitVec.ofNat 64 ((p1.val % 2 ^ 64).toNat / 2 ^ 32 * 64) := by
+          intro arA _ gAT hpre
+          obtain ⟨kk, x', himm, hwa, hse⟩ := pre_header_is_sound hpre
+          obtain ⟨gA, hkkv⟩ := imm_val hp hovT himm
+          obtain ⟨la, -⟩ := word_at_sound (E := E) hp gAT (by decide) hwa
+          refine ⟨x', la, ?_⟩
+          rw [(says_eq_sound (E := E) hp gAT hl hse).1, hkkv gAT, hdrv, arv, p2v]
+        refine ⟨?_, ?_⟩
+        all_goals sorry
+      · nope h
 
 end HdrArity
 
