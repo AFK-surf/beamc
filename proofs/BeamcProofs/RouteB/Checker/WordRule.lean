@@ -59,33 +59,60 @@ theorem W_LIT_SAME_code : certcheck_word.W_LIT_SAME = 29#u16 := by
 theorem not_lit_same {r : Std.U16} (hr : r.val ≠ 29) : ¬ (r = certcheck_word.W_LIT_SAME) := by
   rw [W_LIT_SAME_code]; intro e; subst e; exact hr rfl
 
-/-- **`word_rule`'s `value_leaves_kept` guard** on an accepted run (`h : … = ok (true, …)`): every
-other outcome of the guard makes the run reject, so it returned `true`; `h` is left past it. -/
+/-- One `value_leaves_kept` guard (`b1 ← kept; if b1 then X else reject`) on an accepted run: the
+guard passed and `X` accepted. -/
+theorem kept_leaf {α β : Type} {K : Result Bool} {X : Result (Bool × α × β)} {y : α × β} {z : α × β}
+    (h : (do let b1 ← K; if b1 then X else ok (false, y)) = ok (true, z)) : X = ok (true, z) := by
+  obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases b1
+  · simp at h
+  · simpa using h
+
+/-- `word_rule`'s operand tail without its two `value_leaves_kept` guards (`b` present, then
+absent). -/
+theorem kept_strip {α β : Type} {c1 c2 c3 : Prop} {_ : Decidable c1} {_ : Decidable c2}
+    {_ : Decidable c3} {K : Result Bool} {X X' : Result (Bool × α × β)} {y z : α × β}
+    (h : (if c1 then ok (false, y) else if c2 then (if c3 then ok (false, y) else
+      (do let b1 ← K; if b1 then X else ok (false, y))) else
+      (do let b1 ← K; if b1 then X' else ok (false, y))) = ok (true, z)) :
+    (if c1 then ok (false, y) else if c2 then (if c3 then ok (false, y) else X) else X') =
+      ok (true, z) := by
+  split at h
+  · exact h
+  · split at h
+    · split at h
+      · exact h
+      · rw [if_neg ‹_›, if_pos ‹_›, if_neg ‹_›]; exact kept_leaf h
+    · rw [if_neg ‹_›, if_neg ‹_›]; exact kept_leaf h
+
+/-- The same, `b` absent first (the shape `simp` leaves). -/
+theorem kept_strip' {α β : Type} {c1 c2 c3 : Prop} {_ : Decidable c1} {_ : Decidable c2}
+    {_ : Decidable c3} {K : Result Bool} {X X' : Result (Bool × α × β)} {y z : α × β}
+    (h : (if c1 then ok (false, y) else if c2 then
+      (do let b1 ← K; if b1 then X' else ok (false, y)) else
+      (if c3 then ok (false, y) else (do let b1 ← K; if b1 then X else ok (false, y)))) =
+        ok (true, z)) :
+    (if c1 then ok (false, y) else if c2 then X' else (if c3 then ok (false, y) else X)) =
+      ok (true, z) := by
+  split at h
+  · exact h
+  · split at h
+    · rw [if_neg ‹_›, if_pos ‹_›]; exact kept_leaf h
+    · split at h
+      · exact h
+      · rw [if_neg ‹_›, if_neg ‹_›, if_neg ‹_›]; exact kept_leaf h
+
+/-- Past `word_rule`'s `value_leaves_kept` guards on an accepted run (`h : … = ok (true, …)`). -/
 syntax "kept_ok " ident ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max ppSpace term:max : tactic
 macro_rules
-  | `(tactic| kept_ok $h $ar $a $b $wa $wb) => `(tactic| (
-      generalize hK : certcheck_word.value_leaves_kept $ar $a $b $wa $wb = K at $h:ident
-      have eK : K = Aeneas.Std.Result.ok true := by
-        cases K with
-        | ret r =>
-          cases r
-          · exfalso; clear hK
-            first
-            | (simp at $h:ident; done)
-            | ((repeat' split at $h:ident) <;> simp at $h:ident)
-          · rfl
-        | vis i k =>
-          exfalso; clear hK
-          first
-          | (simp at $h:ident; done)
-          | ((repeat' split at $h:ident) <;> simp at $h:ident)
-        | div =>
-          exfalso; clear hK
-          first
-          | (simp at $h:ident; done)
-          | ((repeat' split at $h:ident) <;> simp at $h:ident)
-      subst eK
-      simp only [Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok, ↓reduceIte] at $h:ident))
+  | `(tactic| kept_ok $h $_ar $_a $_b $_wa $_wb) => `(tactic| (
+      first
+      | replace $h:ident := kept_strip $h:ident
+      | replace $h:ident := kept_strip' $h:ident
+      | (change (ite _ _ _) = _ at $h:ident
+         first
+         | replace $h:ident := kept_strip $h:ident
+         | replace $h:ident := kept_strip' $h:ident)))
 
 /-! ## Vocabulary -/
 
