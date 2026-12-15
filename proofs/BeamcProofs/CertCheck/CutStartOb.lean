@@ -1,5 +1,6 @@
 import BeamcProofs.CertCheck.CutInv
 import BeamcProofs.CertCheck.CohGrow
+import BeamcProofs.CertCheck.AddSound
 
 /-! # From the contract to the walk start (LV, CUT-SWITCH `StartOb`)
 
@@ -41,5 +42,136 @@ theorem cohAtE_grow (R : Reads) {lits : certcheck_word.Lits} {ar ar' : BeamcCore
   rcases b.2.2 with h | h
   · exact .inl h
   · exact .inr (lt_of_lt_of_le h hlen)
+
+open BeamcProofs.CertCheck.AddSound (Grows grows_refl intern_grows)
+
+theorem grows_trans' {a b c : BeamcCore.Opt.ssa_sym.sym.Arena} (h1 : Grows a b) (h2 : Grows b c) :
+    Grows a c := ⟨h1.1.trans h2.1, fun e => h2.2 (h1.2 e)⟩
+
+theorem pair_results_loop_grow {defs : alloc.vec.Vec BeamcCore.Opt.ssa.ValId}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {seen vs : alloc.vec.Vec Std.U32} {dup : Bool}
+    {d : Std.Usize} {r}
+    (h : certcheck_mach.path_check.pair_results_loop ar seen defs vs dup d = ok r)
+    (hr : r.1 = ar') : Grows ar ar' := by
+  subst hr
+  unfold certcheck_mach.path_check.pair_results_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _ (fun x => Grows ar x.1) (fun y => Grows ar y.1)
+    ?_ ?_ _ _ (grows_refl ar) h
+  · rintro ⟨a, sn, v, dp, k⟩ x' hg step
+    unfold certcheck_mach.path_check.pair_results_loop.body at step
+    dsimp only at step
+    rw [ite_eq_iff] at step
+    rcases step with ⟨-, step⟩ | ⟨-, step⟩
+    · rw [ite_eq_iff] at step
+      rcases step with ⟨-, step⟩ | ⟨-, step⟩
+      · simp at step
+      · peel_bind step as vi
+        peel_bind step as b
+        peel_bind step as ⟨a1, sn1, v1, dp1⟩ with hm
+        peel_bind step as k1
+        ok_inj step; subst step
+        rw [ite_eq_iff] at hm
+        rcases hm with ⟨-, hm⟩ | ⟨-, hm⟩
+        · ok_inj hm; obtain ⟨rfl, -⟩ := hm; exact hg
+        · peel_bind hm as sn2
+          peel_bind hm as ⟨i1, a2⟩ with hv
+          peel_bind hm as vs2
+          ok_inj hm
+          obtain ⟨rfl, -⟩ := hm
+          exact grows_trans' hg (intern_grows hv)
+    · simp at step
+  · rintro ⟨a, sn, v, dp, k⟩ y hg step
+    unfold certcheck_mach.path_check.pair_results_loop.body at step
+    dsimp only at step
+    rw [ite_eq_iff] at step
+    rcases step with ⟨-, step⟩ | ⟨-, step⟩
+    · rw [ite_eq_iff] at step
+      rcases step with ⟨-, step⟩ | ⟨-, step⟩
+      · ok_inj step; subst step; exact hg
+      · peel_bind step as vi
+        peel_bind step as b
+        peel_bind step as ⟨a1, sn1, v1, dp1⟩
+        peel_bind step as k1
+        simp at step
+    · ok_inj step; subst step; exact hg
+
+theorem pair_results_grow {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {pc : opt_verify.cut.PathCert} {ss : Std.U32} {seen : alloc.vec.Vec Std.U32} {r}
+    (h : certcheck_mach.path_check.pair_results ar f pc ss seen = ok r) : Grows ar r.2.1 := by
+  unfold certcheck_mach.path_check.pair_results at h
+  peel_bind h as o
+  rcases o with _ | ⟨b, k⟩
+  · ok_inj h; subst h; exact grows_refl ar
+  · change (Std.bind _ _) = _ at h
+    peel_bind h as sb
+    peel_bind h as row
+    peel_bind h as send
+    rw [ite_eq_iff] at h
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩
+    · ok_inj h; subst h; exact grows_refl ar
+    · peel_bind h as o1
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨-, h⟩
+      · ok_inj h; subst h; exact grows_refl ar
+      · peel_bind h as defs
+        peel_bind h as ⟨ar1, seen1, vs, dup⟩ with hl
+        have g := pair_results_loop_grow hl rfl
+        change (ite _ _ _) = _ at h
+        rw [ite_eq_iff] at h
+        rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact g)
+
+/-- **`paired_results` only grows the arena.** -/
+theorem paired_results_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {pc : opt_verify.cut.PathCert} {px : certfmt.PathExt} {o}
+    (h : certcheck_mach.path_check.paired_results ar f pc px = ok (o, ar')) : Grows ar ar' := by
+  unfold certcheck_mach.path_check.paired_results at h
+  peel_bind h as ⟨ar1, out, ok1⟩ with hl
+  have g : Grows ar ar1 := by
+    unfold certcheck_mach.path_check.paired_results_loop at hl
+    refine BeamcProofs.Opt.Escape.loop_success _ (fun x => Grows ar x.1) (fun y => Grows ar y.1)
+      ?_ ?_ _ _ (grows_refl ar) hl
+    · rintro ⟨a, ou, sn, k1, i⟩ x' hg step
+      unfold certcheck_mach.path_check.paired_results_loop.body at step
+      dsimp only at step
+      rw [ite_eq_iff] at step
+      rcases step with ⟨-, step⟩ | ⟨-, step⟩
+      · rw [ite_eq_iff] at step
+        rcases step with ⟨-, step⟩ | ⟨-, step⟩
+        · peel_bind step as ⟨ts, ss⟩
+          peel_bind step as ⟨r, a1, sn1⟩ with hp
+          change (Std.bind _ _) = _ at step
+          peel_bind step as ⟨a2, ou1, ok2, sn2⟩ with hm
+          peel_bind step as i2
+          ok_inj step; subst step
+          have g1 := pair_results_grow hp
+          simp only at g1
+          have e : a2 = a1 := by
+            rcases r with o | _
+            · change (Std.bind _ _) = _ at hm
+              peel_bind hm as v
+              ok_inj hm; exact hm.1.symm
+            · ok_inj hm; exact hm.1.symm
+          subst e
+          exact grows_trans' hg g1
+        · simp at step
+      · simp at step
+    · rintro ⟨a, ou, sn, k1, i⟩ y hg step
+      unfold certcheck_mach.path_check.paired_results_loop.body at step
+      dsimp only at step
+      rw [ite_eq_iff] at step
+      rcases step with ⟨-, step⟩ | ⟨-, step⟩
+      · rw [ite_eq_iff] at step
+        rcases step with ⟨-, step⟩ | ⟨-, step⟩
+        · peel_bind step as ⟨ts, ss⟩
+          peel_bind step as ⟨r, a1, sn1⟩
+          change (Std.bind _ _) = _ at step
+          peel_bind step as ⟨a2, ou1, ok2, sn2⟩
+          peel_bind step as i2
+          simp at step
+        · ok_inj step; subst step; exact hg
+      · ok_inj step; subst step; exact hg
+  change (ite _ _ _) = _ at h
+  rw [ite_eq_iff] at h
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; obtain ⟨-, rfl⟩ := h; exact g)
 
 end BeamcProofs.CertCheck.CutWalk
