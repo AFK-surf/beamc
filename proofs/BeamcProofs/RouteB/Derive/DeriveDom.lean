@@ -335,7 +335,7 @@ theorem reduce_loop_ok {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : 
 theorem bv_and_sign (u : U64) : (u &&& 9223372036854775808#u64).bv = u.bv &&& 0x8000000000000000#64 := rfl
 
 theorem u64_ne_zero {u : U64} (h : (u != 0#u64) = true) : u.bv ≠ 0#64 := by
-  intro e; have : u = 0#u64 := (UScalar.eq_equiv_bv_eq _ _).mpr (by rw [e]; rfl)
+  intro e; have : u = 0#u64 := (UScalar.eq_equiv_bv_eq _ _).mpr (e.trans rfl)
   subst this; simp at h
 
 set_option maxHeartbeats 8000000 in
@@ -382,6 +382,7 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
     · ok_inj hi6; subst hi6; exact s2
   obtain ⟨q, hq, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i7, i8, i9, i10⟩ := q
+  dsimp only at h
   have HB : Bnds x i7 i8 i9 i10 := by
     split at hq
     · rename_i hge
@@ -425,12 +426,14 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
       exact ⟨Hi4, Hi6, Hi, Hi2⟩
   obtain ⟨lr, hlr, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨st1, i11, i12, i13, i14⟩ := lr
+  dsimp only at h
   obtain ⟨est, L1, L2, L3, L4⟩ := reduce_loop_ok hx (by rw [hX]; exact HB) hlr
   dsimp only at est L1 L2 L3 L4
   subst est
   rw [hX] at L1 L2 L3 L4
   obtain ⟨pp, hpp, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i15, i16⟩ := pp
+  dsimp only at h
   have HP : i15.val ≤ x.toInt ∧ x.toInt ≤ i16.val := by
     split at hpp
     · rename_i heq
@@ -496,7 +499,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
         r.2.2.2.1 = st.vals ∧ r.2.2.2.2.1 = st.bottom ∧ r.2.2.2.2.2.1 = st.bad) ?_ ?_ _ _
     ⟨hd, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩ hr
   · obtain ⟨Lv, rfl, rfl, rfl, rfl, rfl⟩ := L
-    simp only at h Lv
+    dsimp only at h
     split at h
     · ok_inj h; subst h; exact ⟨Lv, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
     · obtain ⟨v4, hv4, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -527,7 +530,8 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
           obtain ⟨pm, hpm, hq⟩ := (bind_eq_ok _ _ _).mp hq
           obtain ⟨⟨i4, dd⟩, back⟩ := pm
           try dsimp only at hq
-          ok_inj hq; obtain ⟨rfl, -⟩ := hq
+          try ok_inj hq
+          obtain ⟨rfl, -⟩ := hq
           obtain ⟨hlt, hp1, hset⟩ := vec_index_mut_ok' hpm
           obtain ⟨-, hpe⟩ := vec_index_ok' hp
           have e44 : i4 = n := by
