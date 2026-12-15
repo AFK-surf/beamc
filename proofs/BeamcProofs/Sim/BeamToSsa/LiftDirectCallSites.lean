@@ -459,6 +459,21 @@ structure CallRowEmission (state after : FnLift) (input : LiftInput) (row : ssa.
   width : 0 < clobbered.regs.val.length
   finish : after = { clobbered with regs := clobbered.regs.set 0#usize (some dst) }
 
+/-- A non-tail call row allocates its result: the value count grows by at least one. -/
+theorem CallRowEmission.values_grow {row : ssa.SsaInstr} (run : CallRowEmission state after input row)
+    (fits : state.blocks.val.length < 2 ^ 32) :
+    state.val_types.val.length + 1 ≤ after.val_types.val.length := by
+  obtain ⟨_, edge⟩ := run.edge
+  obtain ⟨_, lower, _⟩ := exception_edge_fields edge fits
+  have count := (new_value_id run.fresh).1
+  obtain ⟨fields, _⟩ := LiftLiteral.emit_fields run.emit
+  obtain ⟨shape, _⟩ := LiftFrame.clobber_x_fields run.clobber
+  have types : after.val_types.val.length = run.allocated.val_types.val.length := by
+    have e := congrArg (fun x : FnLift => x.val_types.val.length) run.finish
+    simp only at e
+    rw [e, shape, fields]
+  omega
+
 /-- A non-tail call appends exactly its own row to the current row. It keeps the Y bindings,
 clears the X bank, and names X0 with the fresh result. -/
 theorem CallRowEmission.effects {row : ssa.SsaInstr} (run : CallRowEmission state after input row)

@@ -991,4 +991,197 @@ theorem closure_call_caught_site {runtime : Runtime World} {source : LiftGuard.S
     exact resume value
   exact ⟨none, .protectedCall callSite clear saved calleeEntry⟩
 
+/-- **The `apply` (112) dispatch allocates its result**: the dispatch's values grow by one at least. -/
+theorem apply_values_grow {core : ssa.SsaProgram} [ProgOf core] {s t : Frame} (site : FramePlacement core s t)
+    {ins : beam.BeamInstr} {skip : Usize} {after : FnLift}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 112#u16)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    (dispatch : FnLift.lift_instr site.state site.lifted.input site.bytecode site.block = ok (.Ok skip, after)) :
+    site.state.val_types.val.length + 1 ≤ after.val_types.val.length := by
+  obtain ⟨skipZero, call⟩ := LiftB0Funs.apply_or_make_fun_dispatch found (.inl opcode) dispatch
+  subst skipZero
+  rw [opcode] at call
+  obtain ⟨arityArg, i, n32, n1, vals, modV, funV, d, handler, exceptional, allocated, emitted, clobbered,
+    argAt, uvalRun, castEq, xArgs, modRun, next1, funRun, edge, fresh, emit, clobber, width, finish⟩ :=
+    LiftB0Funs.apply_parts call
+  let run : CallRowEmission site.state after site.lifted.input (.CallApply d modV funV vals handler) :=
+    ⟨handler, d, exceptional, allocated, emitted, clobbered, ⟨_, edge⟩, fresh, emit, clobber, width, finish⟩
+  have retained := site.lifted.emitsIn_retained site.emission
+  have rowsFit : site.state.blocks.val.length < 2 ^ 32 := by
+    have bound : ssa.verify.NONE.val < 2 ^ 32 := by scalar_tac
+    by_contra large
+    have last : site.lifted.emitted.blocks.val.length < site.state.blocks.val.length := by omega
+    obtain ⟨_, beyond, _⟩ := retained.1 _ _ (List.getElem?_eq_getElem last)
+    exact Nat.lt_irrefl _ (List.getElem?_eq_some_iff.mp beyond).1
+  exact run.values_grow rowsFit
+
+set_option maxHeartbeats 1600000 in
+/-- **PR-D: a non-tail BEAM `apply` (112) outside a `try`, as a step-agreement site**
+(`LocalStepSite.applyOp`). The same lift as `apply_call_site`; where the call goes is the one named
+row `APPLY-CALLEE-AGREE` in its `apply` form (`ApplyOpCalleeAgree`: the source `apply` emits
+`evApply` too). -/
+theorem apply_op_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    (valuesFit : site.state.val_types.val.length + 1 < 2 ^ 32)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} {n : U64}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 112#u16)
+    (args : ins.args.val = [.Unsigned n]) (byte : n.val ≤ 255)
+    (xBank : n.val + 1 < site.state.lay.nx.val)
+    (sourceAt : source.fetch s.frame.point = some (.reference
+      (.apply (.reg n.val) (.reg (n.val + 1)) ((List.range n.val).map FullBeam.Src.reg) (.keep 0))))
+    (plain : s.frame.handlers = []) (uncaught : s.frame.caught = none)
+    {m f : Nat} (mRead : s.frame.regs n.val = some (.atom m)) (fRead : s.frame.regs (n.val + 1) = some (.atom f))
+    {values : List FullVal}
+    (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (agree : StatesAgree core program s t)
+    (callee : ∀ (modOp funOp : FullSsa.Operand) (operands : List FullSsa.Operand) (targetMode : CallMode),
+      program.fetch t.frame.point = some (.reference (.control (.callApply modOp funOp operands targetMode))) →
+      operands.mapM (FullSsa.Operand.read t.frame.regs) = some values →
+      modOp.read t.frame.regs = some (.atom m) → funOp.read t.frame.regs = some (.atom f) →
+      ApplyOpCalleeAgree core runtime source program s t m f values) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨skipZero, call⟩ := LiftB0Funs.apply_or_make_fun_dispatch found (.inl opcode) dispatch
+  subst skipZero
+  rw [opcode] at call
+  obtain ⟨arityArg, i, n32, n1, vals, modV, funV, d, handler, exceptional, allocated, emitted, clobbered,
+    argAt, uvalRun, castEq, xArgs, modRun, next1, funRun, edge, fresh, emit, clobber, width, finish⟩ :=
+    LiftB0Funs.apply_parts call
+  have argIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok (.Unsigned n) := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
+  obtain rfl := Result.ok_injective (argAt.symm.trans argIs)
+  have iEq : i = n := by
+    simp [BeamcCore.Lift.ssa.lift.uval] at uvalRun
+    exact uvalRun.symm
+  subst i
+  let run : CallRowEmission site.state after site.lifted.input (.CallApply d modV funV vals handler) :=
+    ⟨handler, d, exceptional, allocated, emitted, clobbered, ⟨_, edge⟩, fresh, emit, clobber, width, finish⟩
+  have retained := site.lifted.emitsIn_retained site.emission
+  have rowsFit : site.state.blocks.val.length < 2 ^ 32 := by
+    have bound : ssa.verify.NONE.val < 2 ^ 32 := by scalar_tac
+    by_contra large
+    have last : site.lifted.emitted.blocks.val.length < site.state.blocks.val.length := by omega
+    obtain ⟨_, beyond, _⟩ := retained.1 _ _ (List.getElem?_eq_getElem last)
+    exact Nat.lt_irrefl _ (List.getElem?_eq_some_iff.mp beyond).1
+  obtain ⟨active, hstack, layout, widthR, ⟨nextRow, nextAt, nextBody⟩, xRegs, yRegs, newer, protection⟩ :=
+    run.effects rowsFit valuesFit site.active site.prefixAt
+  have handlerNone : handler = none := by
+    have act := site.handlers.1
+    rw [uncaught, plain] at act
+    exact protection.mpr (List.reverse_eq_nil_iff.mp (List.forall₂_nil_left_iff.mp act))
+  subst handlerNone
+  obtain ⟨next, step, emission⟩ := site.lifted.emitsIn_successor site.emission site.active stopAt within dispatch
+  have kept : nextRow.instrs.val <+: site.original.instrs.val := by
+    obtain ⟨final, atFinal, _, body⟩ := (site.lifted.emitsIn_retained emission).1 _ _ nextAt
+    obtain rfl := Option.some.inj (site.originalAt.symm.trans atFinal)
+    exact body
+  have emittedAt : site.original.instrs.val[site.prefixRow.instrs.val.length]? =
+      some (.CallApply d modV funV vals none) := by
+    obtain ⟨rest, complete⟩ := kept
+    rw [← complete, nextBody]
+    simp
+  obtain ⟨body, lowered, fetched⟩ := installed_apply_call site projected
+    (LiftSsaExt.module_function_at_of_callee unique site.linked) fits emittedAt
+  rw [lowered_apply_call lowered] at fetched
+  -- the operands read the same values
+  have collected := collected_args xArgs
+  rw [← castEq] at collected
+  have reads := collected_reads collected site.registers byte (by omega)
+  have nVal : n32.val = n.val := by rw [← castEq]; exact arity_cast byte
+  have n1Val : n1.val = n.val + 1 := by
+    have := UScalar.add_equiv n32 1#u32
+    rw [next1] at this
+    simp at this
+    omega
+  have modBound := LiftReadPrefix.reg_val_binding modRun
+  have funBound := LiftReadPrefix.reg_val_binding funRun
+  rw [nVal] at modBound
+  rw [n1Val] at funBound
+  have modRead' : (CoreToFullSsa.operand site.entry.params.val modV).read t.frame.regs = some (.atom m) := by
+    show t.frame.regs (CoreToFullSsa.slot site.entry.params.val modV) = some (.atom m)
+    rw [← site.registers.1 n.val (by omega) modV modBound]
+    exact mRead
+  have funRead' : (CoreToFullSsa.operand site.entry.params.val funV).read t.frame.regs = some (.atom f) := by
+    show t.frame.regs (CoreToFullSsa.slot site.entry.params.val funV) = some (.atom f)
+    rw [← site.registers.1 (n.val + 1) xBank funV funBound]
+    exact fRead
+  exact ⟨none, .placed site (.applyOp sourceAt mRead fRead (LiftBranchTrace.Prefix.refl runtime program t) fetched
+    valuesRead (reads.trans valuesRead) modRead' funRead' agree
+    (callee _ _ _ _ fetched (reads.trans valuesRead) modRead' funRead'))⟩
+
+set_option maxHeartbeats 1600000 in
+/-- **PR-D: `apply_last` (113) as a step-agreement site** (`LocalStepSite.applyOp`), the tail form of
+`apply_op_site`. -/
+theorem apply_last_op_site {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t : State World}
+    (site : FramePlacement core s.frame t.frame) {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {stop : Usize} (stopAt : site.state.bend.val[site.block.val]? = some stop) (within : site.bytecode < stop)
+    {ins : beam.BeamInstr} {n frameSize : U64}
+    (found : site.lifted.input.m.code.val[site.bytecode.val]? = some ins) (opcode : ins.opcode = 113#u16)
+    (args : ins.args.val = [.Unsigned n, .Unsigned frameSize]) (byte : n.val ≤ 255)
+    (xBank : n.val + 1 < site.state.lay.nx.val)
+    (sourceAt : source.fetch s.frame.point = some (.reference
+      (.apply (.reg n.val) (.reg (n.val + 1)) ((List.range n.val).map FullBeam.Src.reg) .tail)))
+    {m f : Nat} (mRead : s.frame.regs n.val = some (.atom m)) (fRead : s.frame.regs (n.val + 1) = some (.atom f))
+    {values : List FullVal}
+    (valuesRead : ((List.range n.val).map FullBeam.Src.reg).mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (agree : StatesAgree core program s t)
+    (callee : ∀ (modOp funOp : FullSsa.Operand) (operands : List FullSsa.Operand) (targetMode : CallMode),
+      program.fetch t.frame.point = some (.reference (.control (.callApply modOp funOp operands targetMode))) →
+      operands.mapM (FullSsa.Operand.read t.frame.regs) = some values →
+      modOp.read t.frame.regs = some (.atom m) → funOp.read t.frame.regs = some (.atom f) →
+      ApplyOpCalleeAgree core runtime source program s t m f values) :
+    ∃ width, ContinuingSite runtime source program core s t width := by
+  obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
+  obtain ⟨skipZero, call⟩ := LiftB0Funs.apply_or_make_fun_dispatch found (.inr (.inl opcode)) dispatch
+  rw [opcode] at call
+  obtain ⟨arityArg, i, n32, n1, vals, modV, funV, argAt, uvalRun, castEq, xArgs, modRun, next1, funRun,
+    terminated⟩ := LiftB0Funs.apply_last_parts call
+  have argIs : Slice.index_usize (alloc.vec.Vec.deref ins.args) 0#usize = ok (.Unsigned n) := by
+    simp [Slice.index_usize, alloc.vec.Vec.deref, args]
+  obtain rfl := Result.ok_injective (argAt.symm.trans argIs)
+  have iEq : i = n := by
+    simp [BeamcCore.Lift.ssa.lift.uval] at uvalRun
+    exact uvalRun.symm
+  subst i
+  have fetched := tail_term_fetch site projected unique fits stopAt within dispatch terminated
+    (fun ids out run => by simp [ssa.verify.remap_term] at run; exact run.symm)
+    (tail := .reference (.control (.callApply (CoreToFullSsa.operand site.entry.params.val modV)
+      (CoreToFullSsa.operand site.entry.params.val funV)
+      (vals.val.map (CoreToFullSsa.operand site.entry.params.val)) .tail)))
+    (by simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term])
+  -- the operands read the same values
+  have collected := collected_args xArgs
+  rw [← castEq] at collected
+  have reads := collected_reads collected site.registers byte (by omega)
+  have nVal : n32.val = n.val := by rw [← castEq]; exact arity_cast byte
+  have n1Val : n1.val = n.val + 1 := by
+    have := UScalar.add_equiv n32 1#u32
+    rw [next1] at this
+    simp at this
+    omega
+  have modBound := LiftReadPrefix.reg_val_binding modRun
+  have funBound := LiftReadPrefix.reg_val_binding funRun
+  rw [nVal] at modBound
+  rw [n1Val] at funBound
+  have modRead' : (CoreToFullSsa.operand site.entry.params.val modV).read t.frame.regs = some (.atom m) := by
+    show t.frame.regs (CoreToFullSsa.slot site.entry.params.val modV) = some (.atom m)
+    rw [← site.registers.1 n.val (by omega) modV modBound]
+    exact mRead
+  have funRead' : (CoreToFullSsa.operand site.entry.params.val funV).read t.frame.regs = some (.atom f) := by
+    show t.frame.regs (CoreToFullSsa.slot site.entry.params.val funV) = some (.atom f)
+    rw [← site.registers.1 (n.val + 1) xBank funV funBound]
+    exact fRead
+  exact ⟨none, .placed site (.applyOp sourceAt mRead fRead (LiftBranchTrace.Prefix.refl runtime program t) fetched
+    valuesRead (reads.trans valuesRead) modRead' funRead' agree
+    (callee _ _ _ _ fetched (reads.trans valuesRead) modRead' funRead'))⟩
+
 end BeamcProofs.Top.LiftB0FunCalls

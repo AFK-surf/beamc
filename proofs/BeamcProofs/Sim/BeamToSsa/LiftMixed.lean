@@ -3734,6 +3734,25 @@ def ApplyCalleeAgree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixe
       .next ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ events) t' ∧
     StatesAgree core program s' t'
 
+/-- **`APPLY-CALLEE-AGREE` at a BEAM `apply` (112 `apply` / 113 `apply_last`; the same named row as
+`ApplyCalleeAgree`, V5).** The source `apply` on two atoms itself emits `evApply` before the export
+call (`FullMachine.lean` `apply`), so both steps carry `[.evApply m f values]` after their charge. -/
+def ApplyOpCalleeAgree (core : ssa.SsaProgram) [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core]
+    (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
+    (s ready : State World) (m f : Nat) (values : List FullVal) : Prop :=
+  ∃ events s' t', ExportCallEvents runtime.atoms s.currentModule m f values events ∧
+    LiftGuard.sourceStep runtime source s = .next ((s.charge runtime 1).1 ++ [.evApply m f values] ++ events) s' ∧
+    LiftSsaExt.step runtime program ready =
+      .next ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ events) t' ∧
+    StatesAgree core program s' t'
+
+/-- The charge of one step is erased from the observation. -/
+theorem charge_erased_nil (runtime : Runtime World) (s : State World) (cost : Nat) :
+    eraseRuntimeEvents (s.charge runtime cost).1 = [] := by
+  simp only [State.charge]
+  unfold charge
+  split <;> simp [yieldTrace, eraseRuntimeEvents]
+
 inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProgram) (program : LiftSsaExt.Program)
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] (s t : State World) (site : FramePlacement core s.frame t.frame) : (width : Option Nat := none) → Prop
   | registers : RegisterStepSite source s site → LocalStepSite runtime source program s t site (some 0)
@@ -4041,6 +4060,20 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       modOp.read ready.frame.regs = some (.atom m) → funOp.read ready.frame.regs = some (.atom f) →
       StatesAgree core program s t →
       ApplyCalleeAgree core runtime source program s ready m f values →
+      LocalStepSite runtime source program s t site
+  | applyOp {ready : State World} {events : Trace} {m f a b : Nat} {args : List FullBeam.Src}
+      {modOp funOp : FullSsa.Operand} {operands : List FullSsa.Operand} {values : List FullVal}
+      {sourceMode targetMode : CallMode} :
+      source.fetch s.frame.point = some (.reference (.apply (.reg a) (.reg b) args sourceMode)) →
+      s.frame.regs a = some (.atom m) → s.frame.regs b = some (.atom f) →
+      LiftBranchTrace.Prefix runtime program t ready events →
+      program.fetch ready.frame.point =
+        some (.reference (.control (.callApply modOp funOp operands targetMode))) →
+      args.mapM (FullBeam.Src.read s.frame.regs) = some values →
+      operands.mapM (FullSsa.Operand.read ready.frame.regs) = some values →
+      modOp.read ready.frame.regs = some (.atom m) → funOp.read ready.frame.regs = some (.atom f) →
+      StatesAgree core program s t →
+      ApplyOpCalleeAgree core runtime source program s ready m f values →
       LocalStepSite runtime source program s t site
 
 /-- A primitive row (reference or extended, any failure continuation) that returns values
@@ -4358,6 +4391,21 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
       .ordinary (.refl _) setup.steps setup.silent.symm
     have call := ObservedSteps.fallback readyAgree setup sourceAt (.inl targetAt) sourceArgs targetArgs
       mRead fRead callEvents beamRun ssaRun
+    exact ⟨events ++ ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ evs), final,
+      by simpa only [List.nil_append] using head.append call,
+      .emitted (.before setup.steps setup.silent (.single ssaRun)), agrees, trivial⟩
+  | @applyOp ready events m f a b args modOp funOp operands values sourceMode targetMode
+      sourceAt aRead bRead setup targetAt sourceArgs targetArgs mRead fRead readyAgree callee =>
+    obtain ⟨evs, next, final, callEvents, beamRun, ssaRun, agrees⟩ := callee
+    obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
+    have head : ObservedSteps core runtime source program s t [] events s ready :=
+      .ordinary (.refl _) setup.steps setup.silent.symm
+    have call : ObservedSteps core runtime source program s ready
+        ((s.charge runtime 1).1 ++ [.evApply m f values] ++ evs)
+        ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ evs) s' final :=
+      .ordinary (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
+        (by simpa only [List.append_nil] using Steps.next ssaRun (.refl _))
+        (by simp only [eraseRuntimeEvents_append, charge_erased_nil, List.nil_append])
     exact ⟨events ++ ((ready.charge runtime 1).1 ++ [.evApply m f values] ++ evs), final,
       by simpa only [List.nil_append] using head.append call,
       .emitted (.before setup.steps setup.silent (.single ssaRun)), agrees, trivial⟩
