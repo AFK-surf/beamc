@@ -1098,6 +1098,44 @@ mod fake_compiled {
             }
         }
     }
+
+    /// RT-BLOCKING-THUNK probe (`fake_mod:recv_probe/2`, `[Parent, TimeoutMs]`): a compiled
+    /// receive written against the `beamrt_recv_*` helpers. It waits with no message, so the
+    /// blocking thunk suspends; when it returns, it reports to `Parent` how many times the wait
+    /// returned to its call site, whether a value it holds across the call survived, the wait's
+    /// return value, and what the next peek sees.
+    pub extern "C" fn recv_probe(ctx: *mut ProcessCtx) -> u64 {
+        unsafe {
+            let parent = (*ctx).x_regs[0];
+            let timeout = (*ctx).x_regs[1];
+            // Held across the blocking call (callee-saved register or the caller's frame).
+            let sentinel = std::hint::black_box(parent ^ 0x5eed_c0de);
+            beamrt_send(ctx, parent, beamrt::atom::atom("ready").0, 0);
+            let mut returns = 0i64;
+            let ret = loop {
+                if beamrt_recv_peek(ctx) != abi::TERM_THE_NON_VALUE {
+                    break 0u64;
+                }
+                let r = beamrt_recv_wait(ctx, timeout, 0);
+                returns += 1;
+                if r != 0 {
+                    break r;
+                }
+            };
+            let peek = beamrt_recv_peek(ctx);
+            let seen = if peek == abi::TERM_THE_NON_VALUE {
+                beamrt::atom::atom("none").0
+            } else {
+                beamrt_recv_remove(ctx)
+            };
+            let kept = (std::hint::black_box(sentinel) == parent ^ 0x5eed_c0de) as i64;
+            // returns * 100 + kept * 10 + ret, then what the peek saw.
+            let report = Eterm::small(returns * 100 + kept * 10 + ret as i64);
+            beamrt_send(ctx, parent, report.0, 0);
+            beamrt_send(ctx, parent, seen, 0);
+            Eterm::OK.0
+        }
+    }
 }
 
 #[test]
@@ -1715,6 +1753,51 @@ fn compiled_abi_apply_funs_spawn_and_receive() {
         let ping = p.tuple(&[a("ping"), me]);
         p.send(pid, ping);
         assert_eq!(p.receive_any(Some(Duration::from_secs(5))), Some(a("pong")));
+    });
+    assert_eq!(r, "normal");
+}
+
+/// RT-BLOCKING-THUNK (`RowSem.recvWait`, `Resume.poll`): a compiled receive that blocks in
+/// `beamrt_recv_wait` is suspended (status `waiting`), and the wait returns to its call site once:
+/// `0` when a message arrives (scan again; the peek then sees it) or `1` on its timeout (the scan
+/// reset, nothing to peek). A value the caller holds across the blocking call survives.
+#[test]
+fn compiled_abi_blocking_recv_wait_returns_to_call_site() {
+    beamrt::exports::register_export(
+        a("fake_mod"),
+        a("recv_probe"),
+        2,
+        fake_compiled::recv_probe as *const () as usize,
+    );
+    let r = run(|p| {
+        let me = p.pid();
+        // Woken by a send.
+        let args = p.list(&[me, Eterm(abi::TERM_THE_NON_VALUE)]);
+        let pid = p
+            .call_bif("erlang", "spawn", &[a("fake_mod"), a("recv_probe"), args])
+            .unwrap();
+        assert_eq!(p.receive_any(Some(Duration::from_secs(5))), Some(a("ready")));
+        let mut waiting = false;
+        for _ in 0..200 {
+            let st = p.call_bif("erlang", "process_info", &[pid, a("status")]).unwrap();
+            if format!("{st}") == "{status,waiting}" {
+                waiting = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(waiting, "the blocked receive must suspend the process");
+        p.send(pid, a("hello"));
+        // one return to the call site, the held value kept, `0` (scan again), then the message
+        assert_eq!(p.receive_any(Some(Duration::from_secs(5))), Some(Eterm::small(110)));
+        assert_eq!(p.receive_any(Some(Duration::from_secs(5))), Some(a("hello")));
+        // Woken by its timer.
+        let args = p.list(&[me, Eterm::small(20)]);
+        p.call_bif("erlang", "spawn", &[a("fake_mod"), a("recv_probe"), args]).unwrap();
+        assert_eq!(p.receive_any(Some(Duration::from_secs(5))), Some(a("ready")));
+        // one return to the call site, the held value kept, `1` (timed out), nothing to peek
+        assert_eq!(p.receive_any(Some(Duration::from_secs(5))), Some(Eterm::small(111)));
+        assert_eq!(p.receive_any(Some(Duration::from_secs(5))), Some(a("none")));
     });
     assert_eq!(r, "normal");
 }
