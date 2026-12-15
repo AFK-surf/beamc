@@ -125,11 +125,11 @@ theorem denote_opPair {ar : Arena} (E : Env) (wf : ar.WF) {o sa sb : Nat}
     ar <+: r₂.1 ∧ r₂.1.WF ∧
       denote r₂.1 E r₁.2 =
         (match denote ar E sa, denote ar E sb with
-          | some va, some vb => evalOp o va (some vb)
+          | some va, some vb => evalOpX E.names o va (some vb)
           | _, _ => none) ∧
       denoteFails r₂.1 E r₂.2 =
         (match denote ar E sa, denote ar E sb with
-          | some va, some vb => failsOp o va (some vb)
+          | some va, some vb => failsOpX E.names o va (some vb)
           | _, _ => none) ∧
       denoteFailExc r₂.1 E r₂.2 =
         (match denote ar E sa, denote ar E sb with
@@ -165,10 +165,10 @@ theorem sound_opRow (runtime : Runtime World) (p : Program) (s : State World)
     (da : denote ar E sa = s.frame.regs (slot entry lhs))
     (db : denote ar E sb = s.frame.regs (slot entry rhs))
     (dsym : denote ar' E sym = (match denote ar E sa, denote ar E sb with
-          | some va, some vb => evalOp o va (some vb)
+          | some va, some vb => evalOpX E.names o va (some vb)
           | _, _ => none))
     (dfl : denoteFails ar' E fl = (match denote ar E sa, denote ar E sb with
-          | some va, some vb => failsOp o va (some vb)
+          | some va, some vb => failsOpX E.names o va (some vb)
           | _, _ => none))
     (dexc : denoteFailExc ar' E fl = (match denote ar E sa, denote ar E sb with
           | some va, some vb => failExc o va (some vb)
@@ -211,6 +211,7 @@ theorem sound_opRow (runtime : Runtime World) (p : Program) (s : State World)
           BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry rhs], [slot entry dst], _⟩ rfl
           (reads va vb hva hvb) (hrow va vb)]
         dsimp only
+        rw [evalOpX_of_opRow (hrow va vb), failsOpX_of_opRow (hrow va vb)]
         generalize failsOp o va (some vb) = x
         generalize evalOp o va (some vb) = y
         rcases x with _ | _ | _ <;> rcases y with _ | _ <;> rfl
@@ -227,6 +228,7 @@ theorem sound_opRow (runtime : Runtime World) (p : Program) (s : State World)
           BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry rhs], [slot entry dst], _⟩ rfl
           (reads va vb hva hvb) (hrow va vb)]
         dsimp only
+        rw [evalOpX_of_opRow (hrow va vb), failsOpX_of_opRow (hrow va vb)]
         generalize failsOp o va (some vb) = x
         generalize evalOp o va (some vb) = y
         rcases x with _ | _ | _ <;> rcases y with _ | _ <;> rfl
@@ -267,7 +269,7 @@ theorem sound_total (runtime : Runtime World) (p : Program) (s : State World)
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
     {syms : List Nat} {o sym : Nat} {dst : ssa.ValId} {P : Prim} {opnds : List Operand}
     (key : ∀ args, opnds.mapM (Operand.read s.frame.regs) = some args →
-      ∃ va vb, opRow o va vb = some (P, args) ∧ denote ar' E sym = evalOp o va vb ∧
+      ∃ va vb, opRow o va vb = some (P, args) ∧ denote ar' E sym = evalOpX E.names o va vb ∧
         failsOp o va vb ≠ some true)
     (none_case : opnds.mapM (Operand.read s.frame.regs) = none → denote ar' E sym = none) :
     InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, sym)], NONE, none⟩
@@ -282,7 +284,7 @@ theorem sound_total (runtime : Runtime World) (p : Program) (s : State World)
     rw [hr]
   | some args =>
     obtain ⟨va, vb, row, dsym, total⟩ := key args hr
-    rw [dsym, execPrim_op_total runtime s ⟨P, opnds, [slot entry dst], none⟩ rfl hr row total]
+    rw [dsym, evalOpX_of_opRow row, execPrim_op_total runtime s ⟨P, opnds, [slot entry dst], none⟩ rfl hr row total]
     generalize evalOp o va vb = x
     cases x <;> rfl
 
@@ -295,10 +297,10 @@ theorem denote_opSingle {ar : Arena} (E : Env) (wf : ar.WF) {o sa sb : Nat}
         (match denote ar E sa with
           | none => none
           | some va =>
-            if sb = NONE then evalOp o va none
+            if sb = NONE then evalOpX E.names o va none
             else match denote ar E sb with
               | none => none
-              | some vb => evalOp o va (some vb)) := by
+              | some vb => evalOpX E.names o va (some vb)) := by
   intro r
   have pre : ar <+: r.1 := intern_prefix ar _
   have wf₁ : r.1.WF := intern_wf wf ⟨ha, hb⟩
@@ -322,7 +324,7 @@ theorem sound_total2 (runtime : Runtime World) (p : Program) (s : State World)
     (da : denote ar E sa = s.frame.regs (slot entry lhs))
     (db : denote ar E sb = s.frame.regs (slot entry rhs))
     (dsym : denote ar' E sym = (match denote ar E sa, denote ar E sb with
-      | some va, some vb => evalOp o va (some vb)
+      | some va, some vb => evalOpX E.names o va (some vb)
       | _, _ => none))
     (hrow : ∀ va vb, opRow o va (some vb) = some (P, [va, vb]))
     (total : ∀ va vb, failsOp o va (some vb) ≠ some true) :
@@ -348,7 +350,7 @@ theorem sound_total1 (runtime : Runtime World) (p : Program) (s : State World)
     {syms : List Nat} {o sym sa : Nat} {vb : Option FullVal} {dst src : ssa.ValId} {P : Prim}
     (da : denote ar E sa = s.frame.regs (slot entry src))
     (dsym : denote ar' E sym = (match denote ar E sa with
-      | some va => evalOp o va vb
+      | some va => evalOpX E.names o va vb
       | none => none))
     (hrow : ∀ va, opRow o va vb = some (P, [va]))
     (total : ∀ va, failsOp o va vb ≠ some true) :
@@ -912,8 +914,12 @@ theorem sound_callDirect {dsts id args exc}
     · unfold InstrSound
       dsimp only
       obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp lowered
-      refine ⟨t, args.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry), rfl,
-        ?_, mapM_read_of_argsDenote operands⟩
+      refine ⟨args.val.map (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry), ?_,
+        mapM_read_of_argsDenote operands⟩
+      suffices hc : callArgs t = some (args.val.map
+          (BeamcProofs.Opt.Extracted.CoreToFullSsa.operand entry),
+          .keepMany ((dsts.val.map fun d => (d, NONE)).map (fun d => slot entry d.1))) by
+        simp only [effectArgs, hc]
       have shape := BeamcProofs.Opt.Extracted.CoreToFullSsa.directCall_relocate_entry_info
         (Rel := fun _ _ _ _ => True) ht ht
         (fun cid fS pcS h => ⟨fS, pcS, h, rfl, rfl, rfl, rfl, rfl, fun _ => trivial⟩)

@@ -248,6 +248,77 @@ theorem lit_imm_sound {h : HeapView} {wa wb : BitVec 64} {va vb : FullVal}
     (ht : exactFalseTruth op = some t) (hr : ExtCmp.result names va vb op = some b) : b = t :=
   exact_false_sound (exactEq_false_of_tag_ne ra rb fun e => lit (e ▸ imm)) ht hr
 
+/-! ## `W_EXACT_EQ_IMM`: one immediate operand -/
+
+/-- The word representing an immediate value (`reprTag v = 3`): a small integer, an atom, `[]`
+or a local pid (`encodeSmall` / `encodeAtom` / `termNil` / `encodePid`). -/
+def immWordOf : FullVal → UInt64
+  | .int n => encodeSmall n
+  | .atom id => encodeAtom id
+  | .nil => termNil
+  | .pid e => encodePid e.id
+  | _ => 0
+
+/-- **An immediate value has exactly one representing word** (an integer that fits is never a
+bignum: `RefinesVal.bignum` carries `¬ IsFixnum n`). -/
+theorem imm_word {h : HeapView} {w : BitVec 64} {v : FullVal} (r : FullRepr h w v)
+    (t : reprTag v = 3) : wordU w = immWordOf v := by
+  cases r with
+  | legacy r hc =>
+    obtain ⟨o, ro, rfl⟩ := r
+    generalize wordU w = u at ro ⊢
+    cases ro with
+    | small => rfl
+    | atom => rfl
+    | nil => rfl
+    | pid => rfl
+    | cons => simp [FullVal.ofVal, isCell] at hc
+    | tuple => simp [FullVal.ofVal, isCell] at hc
+    | float => simp [FullVal.ofVal, reprTag] at t
+    | @bignum p n limbs al lt hn =>
+      simp only [FullVal.ofVal, reprTag] at t
+      split at t
+      · rename_i hf; exact absurd hf hn
+      · cases t
+  | binary => simp [reprTag] at t
+  | subBinary => simp [reprTag] at t
+  | cons => simp [reprTag] at t
+  | tuple => simp [reprTag] at t
+
+/-- `=:=` on an immediate value is equality. -/
+theorem exactEq_imm_eq {v v' : FullVal} (h : v.exactEq v' = true) (t : reprTag v = 3) : v = v' := by
+  cases v <;> cases v' <;> rw [FullVal.exactEq.eq_def] at h <;> simp [reprTag] at h t ⊢ <;> exact h
+
+/-- **`W_EXACT_EQ_IMM`.** When either word is an immediate (`w & 3 = 3`), the two represented
+values are exactly equal (`=:=`) iff the words are equal: an immediate value has one word, and
+`=:=` keeps the primary tag (`tag_exact`). -/
+theorem imm_exactEq_iff {h : HeapView} {w1 w2 : BitVec 64} {v1 v2 : FullVal}
+    (r1 : FullRepr h w1 v1) (r2 : FullRepr h w2 v2)
+    (hi : w1 &&& 3#64 = 3#64 ∨ w2 &&& 3#64 = 3#64) :
+    v1.exactEq v2 = true ↔ w1 = w2 := by
+  constructor
+  · intro e
+    have tag := tag_exact r1 r2 e
+    have i1 : w1 &&& 3#64 = 3#64 := by
+      rcases hi with hi | hi
+      · exact hi
+      · rw [tag]; exact hi
+    have t1 : reprTag v1 = 3 := by
+      have hr := fullRepr_tag r1
+      rw [i1] at hr
+      have lt : reprTag v1 < 4 := by unfold reprTag; split <;> (try split) <;> omega
+      have := congrArg BitVec.toNat hr
+      simp at this
+      omega
+    have ev := exactEq_imm_eq e t1
+    subst ev
+    have hw := (imm_word r1 t1).trans (imm_word r2 t1).symm
+    apply BitVec.eq_of_toNat_eq
+    rw [← toNat_wordU w1, ← toNat_wordU w2, hw]
+  · rintro rfl
+    rw [FullRepr.functional r1 r2]
+    exact FullRepr.exactEq_self r2
+
 /-! ## The slow path: `beamrt_bif_cmp` -/
 
 /-- `exact` of the runtime call for each comparison (`term_cmp_rule`: `c ≤ 1`). -/
