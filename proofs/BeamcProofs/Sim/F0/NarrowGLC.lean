@@ -8,7 +8,7 @@ import BeamcProofs.Sim.F0.Chain
 from boot) whose related states satisfy K2's `GuardLC` over the object's stack-map rows `rows`:
 
 * `GuardL`: the call-site guard and `LandingVal` (`flight_landing`);
-* `InMem`: `OffInMem ∧ BinsInMem` (`reach_mem`, #1429);
+* `InMem`: `OffInMem ∧ OffSeparated ∧ BinsInMem ∧ BinsSeparated` (`reach_mem`, #1429);
 * `ChainHere` (`chainHere_of_chainHereF`): the collector's walk at a collecting runtime call ahead,
   from the in-flight `ChainHereF` (the frame link word `E`, in the stack), the object's rows agreeing
   with the program (`RowsAgree`), the boot landing having no row (`entryNoRow`), and
