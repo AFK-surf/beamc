@@ -188,7 +188,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   simp only [RowSat, abiTable]
   refine ⟨⟨rfl, trivial, trivial, trivial, ?_⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
     keepReg 15 (by decide), fun r hr' => keepReg r (hsubK r hr'), ?_, ?_, ?_, ms.proc.world, ?_, ?_,
-    trivial, ?_, ?_, ?_⟩
+    (by simp), ?_, ?_, ?_⟩
   · show t'.r 4 = ms.m.regs 4
     rw [sp, h4]
   · intro f hf hw

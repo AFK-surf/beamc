@@ -24,7 +24,7 @@ returns to compiled code is a contract, in two halves:
 | `liveX` | `live_x` unchanged | ghost count of root x registers (`Proc.liveX`) |
 | `reloc` | `Relocated`: every root that represented a value represents it after | values are `FullRepr` over `heapView` (constant area, `proc.off`, `proc.bins`): the old generation, heap fragments and binaries are Rust allocations, not ISA memory the model owns |
 | `sem` | the row's `RowSem` (yield: trace `[evYield]`, world unchanged by the row itself) and signal arrival (`signals`, mailbox suffix, `pendingExit`) | the event trace, the world, the mailbox and `pending_exit` are scheduler state (`Proc.world`, `mailbox`, `pendingExit`) |
-| `cursor` | the receive cursor unchanged | `Proc.cursor`, scheduler state |
+| `mboxCtl` | the mailbox's bookkeeping moves only by arrivals | `Proc.mbox` (`MsgQueue`), scheduler state |
 | `sep` | `Separated` kept | where the runtime places the young generation (`youngLo`, `heap_limit`) after a collection; its one register clause (the heap pointer `r13` / `x26` at or below `heap_limit`) is an ISA fact, kept here only because `Separated` is one Mach predicate (to move into (I) with `Separated`'s split) |
 | `off` | `OffInMem` / `OffSeparated` kept | a collection moves and grows the heap outside the young generation (`proc.off`: old generation, `HeapFrag`, message fragments, Rust allocations); that each of its words is still the machine word at its address and still lies apart from the young generation, the stack and `ctx` is the runtime's placement (README `R-RT-SEPARATED`) |
 | `bins` | `BinsInMem` / `BinsSeparated` kept | the off-heap binaries (`RcBinary` headers and payloads) are Rust allocations the runtime places; that each `data` word still points to the published bytes and that each header and payload still lies apart from the young generation, the stack and `ctx` is the runtime's placement (README `R-RT-SEPARATED`) |
@@ -77,7 +77,8 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
     else
       s'.proc.world = w₁ ∧ s'.proc.mailbox = ms.proc.mailbox ∧
         s'.proc.pendingExit = ms.proc.pendingExit)
-  cursor : s'.proc.cursor = ms.proc.cursor
+  mboxCtl : s'.proc.mbox.ctl = ((s'.proc.mailbox.drop ms.proc.mailbox.length).foldl
+      (fun mb w => mb.enqueue false w) ms.proc.mbox).ctl
   sep : Separated arch abi ms → Separated arch abi s'
   off : OffInMem prog ms ∧ OffSeparated abi prog ms → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem ms ∧ BinsSeparated abi ms → BinsInMem s' ∧ BinsSeparated abi s'
@@ -208,6 +209,6 @@ theorem x86_collect_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     refine ⟨sem.reloc, fun r hr hn => keep r (List.mem_cons_of_mem _ ?_)⟩
     exact List.mem_filter.mpr ⟨hr, by simpa using hn⟩
   · obtain ⟨w₁, h1, h2⟩ := sem.sem
-    exact ⟨w₁, h1, h2, sem.cursor, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins⟩
+    exact ⟨w₁, h1, h2, sem.mboxCtl, fun _ => sem.sep ⟨hheap, hyoung, hctxs⟩, sem.off, sem.bins⟩
 
 end BeamcProofs.Sim
