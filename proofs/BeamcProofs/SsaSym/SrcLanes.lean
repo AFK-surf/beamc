@@ -460,6 +460,13 @@ def DstSafe (f : ssa.SsaFunction) : Prop :=
   ∀ ins (args : List Nat) d t, (recipe f ins args = .pure d t ∨ ∃ u e, recipe f ins args = .fallible d t u e) →
     DstChecked f ins
 
+/-- `instr_sym` checks every destination lane (V1b #1664: `ConstNil`, `ConstLiteral`, `MakeCons`). -/
+theorem dstSafe (f : ssa.SsaFunction) : DstSafe f := by
+  intro ins args d t h
+  cases ins <;> simp only [DstChecked] <;>
+    rcases h with h | ⟨u, e, h⟩ <;> simp only [recipe, extRecipe, baseRecipe] at h <;>
+    (repeat' split at h) <;> simp_all
+
 theorem realized_lt_or_none {A A' : Arena} {t : STree} {i : Nat} (h : Realized A t A' i)
     (ok : t.Ok A.length) : i < A'.length ∨ i = NONE := by
   cases h with

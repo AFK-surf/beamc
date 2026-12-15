@@ -251,12 +251,12 @@ def baseRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Re
     else if is dst .Bool && (n.val = 0 || n.val = 1) then .pure dst (.leaf (.boolC (n.val = 1)))
     else .unsupported
   | .ConstAtom dst atom => if is dst .Term then .pure dst (.leaf (.atomC atom.val)) else .unsupported
-  | .ConstNil dst => .pure dst (.leaf .nilC)
+  | .ConstNil dst => if is dst .Term then .pure dst (.leaf .nilC) else .unsupported
   | .ConstFloatBits dst bits =>
     if is dst .F64 then .pure dst (.leaf (.f64C bits.val))
     else if is dst .Term then .pure dst (.leaf (.floatC bits.val))
     else .unsupported
-  | .ConstLiteral dst lit => .pure dst (.leaf (.litC lit.val))
+  | .ConstLiteral dst lit => if is dst .Term then .pure dst (.leaf (.litC lit.val)) else .unsupported
   | .Add dst lhs rhs overflow => arith 0 dst lhs rhs overflow
   | .Sub dst lhs rhs overflow => arith 1 dst lhs rhs overflow
   | .Mul dst lhs rhs overflow => arith 2 dst lhs rhs overflow
@@ -292,7 +292,8 @@ def baseRecipe (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : List Nat) : Re
   | .UnboxI64 dst src e =>
     if is src .Term && is dst .I64 then .fallible dst (.op 18 a .absent) (.fails 18 a .absent) e
     else .unsupported
-  | .MakeCons dst hd tl => if is hd .Term && is tl .Term then .pure dst (.op 15 a b) else .unsupported
+  | .MakeCons dst hd tl =>
+    if is hd .Term && is tl .Term && is dst .Term then .pure dst (.op 15 a b) else .unsupported
   | .Line _ | .RedsCheck _ | .HeapCheck _ => .marker
   | .CallDirect dsts _ _ exc =>
     if exc.isSome || decide (dsts.val.length > 1) then .unsupported else .effect dsts.val
@@ -1353,14 +1354,12 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
   | ConstNil dst =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
-    obtain ⟨⟨n, ar1⟩, hi, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    obtain ⟨r0, hp, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
-    ok_inj h
-    obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨-, ir⟩ := intern_full hi nov bound
-    refine ⟨ir.pre, Or.inr ?_⟩
-    simp only [baseRecipe, RecipeR]
-    exact ⟨n.val, .leaf (by simpa [absNode] using ir), pure_ok hp⟩
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · unsup h
+    · exact pure_leaf_ok .nilC h nov bound (by simp [absNode]) (by simp_all [baseRecipe])
   | BoxI64 dst src =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
@@ -1446,7 +1445,12 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
   | ConstLiteral dst lit =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
-    exact pure_leaf_ok (.litC lit.val) h nov bound (by simp [absNode]) (by simp [baseRecipe])
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · unsup h
+    · exact pure_leaf_ok (.litC lit.val) h nov bound (by simp [absNode]) (by simp_all [baseRecipe])
   | MakeCons dst hd tl =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
@@ -1462,13 +1466,19 @@ theorem base_realizes {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : 
       split at h
       · unsup h
       · rename_i c1
-        bindv h as x with hx
-        bindv h as y with hy
-        have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
-        have hy' : y.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hy
-        exact pure_op_ok 15 x.val y.val h nov bound
-          (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MAKE_CONS])
-          (by simp_all [baseRecipe])
+        bindv h as t2 with ht2
+        have e2 := hasType_of (vt_ok ht2)
+        vtcmp h
+        split at h
+        · unsup h
+        · rename_i c2
+          bindv h as x with hx
+          bindv h as y with hy
+          have hx' : x.val = arg (args.val.map (·.val)) 0 := by simpa using arg_ok hx
+          have hy' : y.val = arg (args.val.map (·.val)) 1 := by simpa using arg_ok hy
+          exact pure_op_ok 15 x.val y.val h nov bound
+            (by simp [absNode, BeamcCore.CertCheck.ssa_sym.ssa.OP_MAKE_CONS])
+            (by simp_all [baseRecipe])
   | Line _ =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
@@ -2069,13 +2079,23 @@ theorem const_sym {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {ins : ssa.
   case ConstNil dst =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
-    obtain ⟨n, hi, hd⟩ := leaf_shape h
-    exact Or.inr ⟨dst, _, n, hi, hd, by simp [baseRecipe, absNode]⟩
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · exact Or.inl (unsup_shape h)
+    · obtain ⟨n, hi, hd⟩ := leaf_shape h
+      exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
   case ConstLiteral dst lit =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
-    obtain ⟨n, hi, hd⟩ := leaf_shape h
-    exact Or.inr ⟨dst, _, n, hi, hd, by simp [baseRecipe, absNode]⟩
+    bindv h as t0 with ht0
+    have e := hasType_of (vt_ok ht0)
+    vtcmp h
+    split at h
+    · exact Or.inl (unsup_shape h)
+    · obtain ⟨n, hi, hd⟩ := leaf_shape h
+      exact Or.inr ⟨dst, _, n, hi, hd, by simp_all [baseRecipe, absNode]⟩
   case ConstAtom dst atom =>
     unfold BeamcCore.CertCheck.ssa_sym.ssa.instr_sym at h
     dsimp only at h
@@ -2692,8 +2712,14 @@ theorem mirror_realizes {ar : Arena} {f : ssa.SsaFunction} {ins : ssa.SsaInstr} 
     (hk : (instrSym ar f ins A).2.kind ≠ .unsupported) :
     RecipeR ar (baseRecipe f ins A) (instrSym ar f ins A).1 (instrSym ar f ins A).2 := by
   cases ins
-  case ConstNil dst => exact m_pure_leaf ar dst .nilC
-  case ConstLiteral dst lit => exact m_pure_leaf ar dst _
+  case ConstNil dst =>
+    by_cases h : hasType f dst .Term
+    · simp only [instrSym, baseRecipe, h, if_true]; mclose
+    · simp [instrSym, h, InstrSym.other] at hk
+  case ConstLiteral dst lit =>
+    by_cases h : hasType f dst .Term
+    · simp only [instrSym, baseRecipe, h, if_true]; mclose
+    · simp [instrSym, h, InstrSym.other] at hk
   case ConstAtom dst atom =>
     by_cases h : hasType f dst .Term
     · simp only [instrSym, baseRecipe, h, if_true]; mclose

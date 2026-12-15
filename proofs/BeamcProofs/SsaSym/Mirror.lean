@@ -191,13 +191,14 @@ def instrSym (ar : Arena) (f : ssa.SsaFunction) (ins : ssa.SsaInstr) (args : Lis
     | _ => (ar, .other .unsupported)
   | .ConstAtom dst atom =>
     if hasType f dst .Term then pureDef ar dst (.atomC atom.val) else (ar, .other .unsupported)
-  | .ConstNil dst => pureDef ar dst .nilC
+  | .ConstNil dst => if hasType f dst .Term then pureDef ar dst .nilC else (ar, .other .unsupported)
   | .ConstFloatBits dst bits =>
     match ty dst with
     | some .Term => pureDef ar dst (.floatC bits.val)
     | some .F64 => pureDef ar dst (.f64C bits.val)
     | _ => (ar, .other .unsupported)
-  | .ConstLiteral dst lit => pureDef ar dst (.litC lit.val)
+  | .ConstLiteral dst lit =>
+    if hasType f dst .Term then pureDef ar dst (.litC lit.val) else (ar, .other .unsupported)
   | .Add dst lhs rhs overflow => arith 0 dst lhs rhs overflow
   | .Sub dst lhs rhs overflow => arith 1 dst lhs rhs overflow
   | .Mul dst lhs rhs overflow => arith 2 dst lhs rhs overflow

@@ -32,21 +32,25 @@ def ArenaWF (a : BeamcCore.Opt.ssa_sym.sym.Arena) : Prop :=
 
 def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
     (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) : Prop :=
-  KidsIn a ∧ ArenaWF a ∧ ∀ step lit pol ep, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
+  KidsIn a ∧ ArenaWF a ∧
+  ∀ step0 lit0 pol0 ep, certcheck_mach.path_check.lit_ep_of q step0 = ok (some (lit0, pol0, ep)) →
     ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
       PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
-      LitsTrue ρ q.lits ∧ LitsLive Ew a q.lits ∧ LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧
-      lit.val < a.nodes.val.length ∧ ∀ p ∈ q.lits.v.val, p.1.val < a.nodes.val.length
+      LitsTrue ρ q.lits ∧ LitsLive Ew a q.lits ∧ (∀ p ∈ q.lits.v.val, p.1.val < a.nodes.val.length) ∧
+      ∀ step lit pol, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
+        LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧ lit.val < a.nodes.val.length
 
 /-- `Ok` reads the walk state only through `lits` and `lit_at`. -/
 theorem Ok.lits {f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
     (ha : q'.lit_at = q.lit_at) (h : Ok f V a q) : Ok f V a q' := by
-  refine ⟨h.1, h.2.1, fun step lit pol ep e => ?_⟩
-  have same : certcheck_mach.path_check.lit_ep_of q' step = certcheck_mach.path_check.lit_ep_of q step := by
+  have same : ∀ st, certcheck_mach.path_check.lit_ep_of q' st = certcheck_mach.path_check.lit_ep_of q st := by
+    intro st
     simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
       certcheck_mach.path_check.lit_ep_of_loop.body, ha]
+  refine ⟨h.1, h.2.1, fun step0 lit0 pol0 ep e => ?_⟩
   rw [same] at e
-  rw [hl]
-  exact h.2.2 step lit pol ep e
+  obtain ⟨Ew, ρ, pv, hep, vs, lt, ll, lslt, inner⟩ := h.2.2 step0 lit0 pol0 ep e
+  refine ⟨Ew, ρ, pv, hep, vs, by rw [hl]; exact lt, by rw [hl]; exact ll, by rw [hl]; exact lslt,
+    fun st l p e2 => inner st l p (by rw [← same]; exact e2)⟩
 
 end BeamcProofs.RouteB.Cut.Word

@@ -109,8 +109,10 @@ def JustifiesFails (E : Env) (Ok : ssa_sym.sym.Arena → BeamcCore.CertCheck.cer
   ∀ (ar : ssa_sym.sym.Arena) ps px d (node : U32) (holds : Bool) w ar' w',
     BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar ps px d node holds w = ok (true, ar', w') →
     ar'.overflow = false → (absArena ar').length < NONE →
-    absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧
-    (Ok ar' ps → denoteFails (absArena ar') E node.val = some holds ∨
+    absArena ar <+: absArena ar' ∧ ((absArena ar).WF → (absArena ar').WF) ∧ ar.overflow = false ∧
+    (Ok ar' ps → ((denoteFails (absArena ar') E node.val).isSome ∨
+        (denote (absArena ar') E node.val).isSome) →
+      denoteFails (absArena ar') E node.val = some holds ∨
       denote (absArena ar') E node.val = some (.bool holds))
 
 
@@ -2365,14 +2367,15 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
   -- the arena chain ar ⊑ ar1 ⊑ ar2 ⊑ ar'
   obtain ⟨pre2, wfup, fails⟩ : absArena ar2 <+: absArena ar' ∧
       ((absArena ar2).WF → (absArena ar').WF) ∧
-      (s3.kind = .Fallible → denoteFails (absArena ar') E s3.fails.val = some false) := by
+      (s3.kind = .Fallible → (denoteFails (absArena ar') E s3.fails.val).isSome →
+        denoteFails (absArena ar') E s3.fails.val = some false) := by
     rcases tn with ⟨hk', rfl, -, -⟩ | ⟨hk', rfl, -, -⟩ | ⟨hk', vi, i1, d, ps1, hdv, hnd0, hj, -, -, -⟩
     · exact ⟨List.prefix_refl _, id, fun e => by rw [hk'] at e; cases e⟩
     · exact ⟨List.prefix_refl _, id, fun e => by rw [hk'] at e; cases e⟩
-    · obtain ⟨p, w2, d'⟩ := just _ _ _ _ _ _ _ _ _ hj nov (by omega)
+    · obtain ⟨p, w2, -, d'⟩ := just _ _ _ _ _ _ _ _ _ hj nov (by omega)
       obtain ⟨n, rfl⟩ := next_dec_shape hnd0
       replace d' := d' (okIns _ _ n okRow)
-      exact ⟨p, w2, fun _ => d'.resolve_right (fun e => by
+      exact ⟨p, w2, fun _ hdf => (d' (.inl hdf)).resolve_right (fun e => by
         obtain ⟨t, u, e', mid, hrc, R1, R2⟩ := rel_fallible
           (instr_sym_realizes hq nov2 (Nat.lt_of_le_of_lt p.length_le (by omega))) hk' hdv
         obtain ⟨-, o, a', b', rfl⟩ := recipe_fallible_shape hrc
@@ -2450,12 +2453,17 @@ theorem src_row_step (runtime : Runtime World) (code : Program) (names : ExtCtx)
     obtain ⟨t, u, e, mid, hrc, R1, R2⟩ := rel_fallible rel hk' hdefs
     obtain ⟨dests, o, a', b', rfl⟩ := recipe_fallible_shape hrc
     have jlt := realized_fails_lt R2
-    have hf : denoteFails (absArena ar2) E s3.fails.val = some false := by
-      rw [← denoteFails_prefix E pre2 jlt]; exact fails hk'
     have ex := sound
     unfold InstrSound at ex
     simp only [absInstrSym, absKind, hk', hdefs, List.map_cons, List.map_nil] at ex
     obtain ⟨target, -, ex⟩ := ex
+    have hdf : (denoteFails (absArena ar2) E s3.fails.val).isSome := by
+      cases hd0 : denoteFails (absArena ar2) E s3.fails.val
+      · rw [hd0] at ex; rw [ex] at nostuck; exact absurd rfl nostuck
+      · rfl
+    have hf : denoteFails (absArena ar2) E s3.fails.val = some false := by
+      rw [← denoteFails_prefix E pre2 jlt]
+      exact fails hk' (by rw [denoteFails_prefix E pre2 jlt]; exact hdf)
     rw [hf] at ex
     cases hv : denote (absArena ar2) E i1.val with
     | none => rw [ex, hv] at nostuck; exact absurd rfl nostuck
@@ -3006,11 +3014,12 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
   obtain ⟨pre1, wfu, envps, readps, condv⟩ : absArena ar1 <+: absArena ar' ∧
       ((absArena ar1).WF → (absArena ar').WF) ∧ envOf ps' = envOf ps ∧ ps'.readable = ps.readable ∧
       (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE →
+        ((denoteFails (absArena ar') E cond.val).isSome ∨ (denote (absArena ar') E cond.val).isSome) →
         denoteFails (absArena ar') E cond.val = some (decide (arm = 0#u32)) ∨
         denote (absArena ar') E cond.val = some (.bool (decide (arm = 0#u32)))) := by
     rcases hcase with ⟨hc, rfl, rfl, -⟩ | ⟨hc, -, d, ps1, hnd, hjs, nov', rfl⟩
-    · exact ⟨List.prefix_refl _, id, rfl, rfl, fun h => absurd hc h⟩
-    · obtain ⟨p, wk, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
+    · exact ⟨List.prefix_refl _, id, rfl, rfl, fun h _ => absurd hc h⟩
+    · obtain ⟨p, wk, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hjs nov' (by omega)
       obtain ⟨n, rfl⟩ := next_dec_shape hnd
       exact ⟨p, wk, rfl, rfl, fun _ => dn (okLits _ ps _ rfl rfl okT)⟩
   have l1 := pre1.length_le
@@ -3092,7 +3101,12 @@ theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCt
         rw [h, none_val] at cin; omega
       have cnv : cond.val ≠ NONE := fun h => cne (UScalar.eq_of_val_eq (by rw [h, none_val]))
       have dpre := denote_prefix E pre1 _ cin
-      rcases condv cne with hf | hd
+      have hdef : (denote (absArena ar') E cond.val).isSome := by
+        rw [dpre]
+        cases hd0 : denote (absArena ar1) E cond.val
+        · simp [cnv, hd0] at nost
+        · rfl
+      rcases condv cne (.inr hdef) with hf | hd
       · exfalso
         have := denote_none_of_fails hf
         rw [dpre] at this
@@ -3227,7 +3241,7 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   obtain ⟨hk', vi, i1, d, ps1, hdefs, hnd, hj, nov', hx, rfl⟩ := tk
   have huses : uses.val = symOperands ins := cc_uses_eq hu
   obtain ⟨n, rfl⟩ := next_dec_shape hnd
-  obtain ⟨pre2, wfup, dn⟩ := just _ _ _ _ _ _ _ _ _ hj nov' (by omega)
+  obtain ⟨pre2, wfup, -, dn⟩ := just _ _ _ _ _ _ _ _ _ hj nov' (by omega)
   replace dn := dn (okLits _ ps _ rfl rfl okT)
   have l2 := pre2.length_le
   have bound2 : (absArena ar2).length < NONE := by omega
@@ -3257,9 +3271,19 @@ theorem src_taken_sound (runtime : Runtime World) (code : Program) (names : ExtC
   obtain ⟨-, o, a', b', rfl⟩ := recipe_fallible_shape hrc
   have jlt := realized_fails_lt R2
   obtain ⟨o', a'', b'', hg⟩ := realized_fails_get R2
+  have hdf : (denoteFails (absArena ar2) E s3.fails.val).isSome := by
+    have ex0 := sound
+    unfold InstrSound at ex0
+    simp only [absInstrSym, absKind, hk', hdefs, List.map_cons, List.map_nil] at ex0
+    obtain ⟨_, -, ex0⟩ := ex0
+    have nost := safeFrom_now safe
+    rw [hstep] at nost
+    cases hd0 : denoteFails (absArena ar2) E s3.fails.val
+    · rw [hd0] at ex0; rw [ex0] at nost; exact absurd rfl nost
+    · rfl
   have hf : denoteFails (absArena ar2) E s3.fails.val = some true := by
     rw [← denoteFails_prefix E pre2 jlt]
-    refine dn.resolve_right (fun e => ?_)
+    refine (dn (.inl (by rw [denoteFails_prefix E pre2 jlt]; exact hdf))).resolve_right (fun e => ?_)
     rw [denote_fails_node ((getElem?_of_prefix pre2 jlt).trans hg)] at e
     cases e
   -- the exit of the recipe is the row's exit
