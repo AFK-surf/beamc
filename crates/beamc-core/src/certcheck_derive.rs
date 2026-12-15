@@ -954,6 +954,22 @@ fn has_transfer(ar: &Arena, n: u32) -> bool {
     }
 }
 
+/// Are the two domain lists equal, entry by entry (no generic `PartialEq` on the tuple list:
+/// the extraction has no model for it)?
+fn doms_equal(a: &[(u32, Dom)], b: &[(u32, Dom)]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut eq = true;
+    let mut i = 0;
+    while i < a.len() && eq {
+        let (x, y) = (a[i].1, b[i].1);
+        eq = a[i].0 == b[i].0 && x.z == y.z && x.o == y.o && x.slo == y.slo && x.shi == y.shi && x.ulo == y.ulo && x.uhi == y.uhi;
+        i += 1;
+    }
+    eq
+}
+
 /// `AX_SATURATE`: the domain's propagation over the fixed node set (the literals' word subterms
 /// and the goal's operand words and their word subterms), to a fixed point within
 /// `SAT_ROUNDS_PER_NODE * |nodes|` rounds (else refused), then `AX_TYPE_INV` / `AX_HDR_INV` for
@@ -977,8 +993,8 @@ fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
         push_word_kids(ar, n, &mut nodes);
         i += 1;
     }
-    let limit = SAT_ROUNDS_PER_NODE.saturating_mul(nodes.len()).saturating_add(1);
-    let mut rounds = 0;
+    let limit: u64 = (SAT_ROUNDS_PER_NODE as u64).saturating_mul(nodes.len() as u64).saturating_add(1);
+    let mut rounds: u64 = 0;
     let mut changed = true;
     while changed && rounds < limit && !st.bad && !st.bottom {
         let before = st.doms.clone();
@@ -992,7 +1008,7 @@ fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
             }
             j += 1;
         }
-        changed = st.doms != before || st.ex.len() != ex_before;
+        changed = !doms_equal(&st.doms, &before) || st.ex.len() != ex_before;
         rounds += 1;
     }
     if changed && !st.bottom {
