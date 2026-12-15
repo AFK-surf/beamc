@@ -194,7 +194,7 @@ theorem caught_values_step {World : Type} {runtime : Runtime World} {program : L
   rfl
 
 /-- Renumbering a primitive's exception edge keeps the row and maps the edge through the table. -/
-theorem set_instr_edge_prim {dsts : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
+theorem set_instr_edge_prim_some {dsts : alloc.vec.Vec ssa.ValId} {op : ssa.PrimOp} {args : alloc.vec.Vec ssa.ValId}
     {old : ssa.BlockId} {map : Slice U32} {after : ssa.SsaInstr}
     (run : ssa.verify.set_instr_edge (.Prim dsts op args (some old)) map = ok after) :
     ∃ new : ssa.BlockId, map.val[old.val]? = some new ∧ after = .Prim dsts op args (some new) := by
@@ -228,6 +228,7 @@ theorem MatchPiecePlacement.fetch_edge_prim {core : ssa.SsaProgram} [ProgOf core
     LiftLayout.compacted_retained_block fits piece.site.lifted.compaction
   obtain ⟨dense, moved, final, header, _, rank, remapped, row, _, _, _, instructions⟩ :=
     retained _ _ piece.originalAt piece.reachable
+  have inside := (List.getElem?_eq_some_iff.mp piece.originalAt).1
   have denseEq : dense.val = piece.dense.val := by
     rw [rank, piece.rank]
     apply reachable_rank_congr (by rw [width]; omega) (by rw [piece.site.visitedWidth]; omega)
@@ -238,7 +239,7 @@ theorem MatchPiecePlacement.fetch_edge_prim {core : ssa.SsaProgram} [ProgOf core
     exact (Option.some.inj row).symm
   obtain ⟨movedWidth, same⟩ := LiftEdges.remap_instruction_runs remapped.2.2.1
   obtain ⟨updated, movedAt, step⟩ := same _ _ emitted
-  obtain ⟨new, mapped, rfl⟩ := set_instr_edge_prim step
+  obtain ⟨new, mapped, rfl⟩ := set_instr_edge_prim_some step
   obtain ⟨r, rAt⟩ := rawAt
   obtain ⟨id, _, _, _, idAt, idRank, _⟩ := retained _ _ rAt rawReached
   have newEq : new = id := by

@@ -678,7 +678,7 @@ theorem exc_edge_landing_at {World : Type} {runtime : Runtime World} {core : Bea
     {current : U32} (cur : state.cur = some current) (currentIn : current.val < state.blocks.val.length)
     (grown : LiftEmissionGrowth.Grows exc after) (emission : site.lifted.emitsIn blk idx after)
     (reached : LiftReachability.Reachable site.lifted.emitted.blocks raw.val)
-    {src tgt : Frame} (agree : FrameHandlersAgree site.context site.state src tgt)
+    {src tgt : Frame} (agree : LiftMixed.FrameHandlersAgree site.context site.state src tgt)
     {handler : Handler} {outer : List Handler} (active : src.handlers = handler :: outer)
     (uncaught : src.caught = none) :
     ∃ (dense : U32) (target : LiftSsaExt.ExceptionTarget),
@@ -715,7 +715,7 @@ theorem exc_edge_landing_at {World : Type} {runtime : Runtime World} {core : Bea
     rw [List.getElem?_append_right (by omega), show raw.val - state.blocks.val.length = 0 by omega]
     rfl
   -- the active handler is the stack top
-  have handlerRow := top_handler_of agree active uncaught (y := y) (lab := lab) (isCatch := isCatch)
+  have handlerRow := LiftMixed.top_handler_of agree active uncaught (y := y) (lab := lab) (isCatch := isCatch)
     (by rw [← hstack]; exact top)
   have kindEq := handlerRow.2.2
   cases isCatch with
