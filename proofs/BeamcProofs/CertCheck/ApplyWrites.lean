@@ -438,6 +438,78 @@ def Inv1 (st1 : MState) (ws : List SegWrite) (vs ads : List U32) (st : MState) (
     ((∀ k (hk : k < ws.length), k < i → ws[k].loc ≠ .Flags) ∧ st.flags = st1.flags))
 
 set_option maxHeartbeats 4000000 in
+set_option maxHeartbeats 4000000 in
+/-- **Loop 0 only moves the arena forward** (no `Below` needed: the substitutions' and fresh
+nodes' steps). -/
+theorem loop0_sstep (R : Reads) {ar : Arena} {st : MState} {ws : Slice SegWrite}
+    {y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
+    (h : certcheck_mach.apply_writes_loop0 ar st ws (alloc.vec.Vec.new U32)
+      (alloc.vec.Vec.new U32) true 0#usize = ok y) : SStep (ar, st) (y.1, y.2.1) := by
+  unfold certcheck_mach.apply_writes_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun x : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool × Usize =>
+      SStep (ar, st) (x.1, x.2.1))
+    (fun y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool =>
+      SStep (ar, st) (y.1, y.2.1)) ?cont ?done _ _ (sstep_refl _) h
+  case done =>
+    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ y hs hb
+    dsimp only at hs
+    unfold certcheck_mach.apply_writes_loop0.body at hb
+    dsimp only at hb
+    split at hb
+    · split at hb
+      · obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨⟨_, _, _⟩, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        okc hb
+      · okc hb
+        exact hs
+    · okc hb
+      exact hs
+  case cont =>
+    rintro ⟨arC, stC, vals, addrs, ok1, i⟩ x' hs hb
+    dsimp only at hs
+    unfold certcheck_mach.apply_writes_loop0.body at hb
+    dsimp only at hb
+    split at hb
+    · split at hb
+      · obtain ⟨w, hw, hb1⟩ := (bind_eq_ok _ _ _).mp hb
+        clear hb
+        obtain ⟨hiw, hwe⟩ := sidx_ok _ _ _ hw
+        rw [hwe] at hb1
+        obtain ⟨⟨v, ar1, st1⟩, hv, hb⟩ := (bind_eq_ok _ _ _).mp hb1
+        try dsimp only at hb
+        obtain ⟨⟨a, ar2, st2⟩, ha, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨s1, -, -⟩ := writeVal R hv
+        obtain ⟨s2, -⟩ := writeAddr R ha
+        have s0 := sstep_trans _ _ _ hs (sstep_trans _ _ _ s1 s2)
+        obtain ⟨⟨ar3, st3, ok2⟩, hok2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        try dsimp only at hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        obtain ⟨_, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        okc hb
+        have hst : ar3 = ar2 ∧ st3 = st2 := by
+          split at hok2
+          · okc hok2; exact ⟨rfl, rfl⟩
+          · split at hok2
+            · okc hok2; exact ⟨rfl, rfl⟩
+            · obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              obtain ⟨_, -, hok2⟩ := (bind_eq_ok _ _ _).mp hok2
+              okc hok2; exact ⟨rfl, rfl⟩
+        obtain ⟨rfl, rfl⟩ := hst
+        exact s0
+      · okc hb
+    · okc hb
+
 /-- **Loop 1** of `apply_writes`, all writes accepted. -/
 theorem loop1_spec {st1 st2 : MState} {ws : Slice SegWrite} {vals addrs : alloc.vec.Vec U32}
     (hs : Sorted st1.regs.val) (hv : vals.val.length = ws.val.length)

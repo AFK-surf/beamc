@@ -66,8 +66,6 @@ structure StepPrem (R R' : Reads) (s : opt_verify.seg.Segment) (x x' : WState)
   keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R
   /-- A taken failure keeps the reads. -/
   failR : ∀ p, x'.2.2.2.1 = certcheck_mach.Ev.Fails x.2.2.1.step p true → R' = R
-  /-- The arena after a failure predicate's substitution has its facts. -/
-  faMid : ∀ r ar1 st1, certcheck_mach.subst x.1 x.2.1 stp.fails = ok (r, ar1, st1) → Facts ar1
   /-- **`BRANCH-FACTS`**: a branch's new tag / size facts are true. -/
   branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ x'.2.1
   /-- A collection: `Collect.cohCollect`. -/
@@ -95,7 +93,7 @@ theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice 
   have hr : run = true := iter_running h
   subst hr
   exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nobad p.eff p.swf p.keep p.failR
-    p.faMid p.branch p.gc
+    p.branch p.gc
 
 /-- One iteration only grows the arena. -/
 theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
@@ -105,7 +103,7 @@ theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U
   obtain ⟨ar', st', cur', ev', run'⟩ := x'
   have hr : run = true := iter_running h
   subst hr
-  exact iter_grows R s choices stp h p.hstp ba p.nobad p.faMid p.gcG
+  exact iter_grows R s choices stp h p.hstp ba p.nobad p.gcG
 
 /-- **`walk_coh`**: the target walk keeps a coherent valuation along an accepted path's steps,
 given the facts of the path's final arena (from acceptance: no overflow, `intern`'s checks). -/

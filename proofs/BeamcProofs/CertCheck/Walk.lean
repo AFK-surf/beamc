@@ -471,8 +471,7 @@ theorem chain_resolveEnd (R : Reads) {ar ar' : Arena} {st st' : MState}
 
 /-- `apply_writes` grows the arena (its loop 0 is substitutions and fresh nodes). -/
 theorem applyWrites_grows (R : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
-    {b : Bool} (ba : Below (ar, st))
-    (h : certcheck_mach.apply_writes ar st ws = ok (b, ar', st')) :
+    {b : Bool} (h : certcheck_mach.apply_writes ar st ws = ok (b, ar', st')) :
     ar.nodes.val <+: ar'.nodes.val ∧ (ar.overflow = true → ar'.overflow = true) := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
@@ -480,7 +479,26 @@ theorem applyWrites_grows (R : Reads) {ar ar' : Arena} {st st' : MState} {ws : S
   have e := Result.ok_injective h
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, rfl, -⟩ := e
-  exact (BeamcProofs.CertCheck.ApplyWrites.loop0_spec R ba h0).1.1.1
+  exact (BeamcProofs.CertCheck.ApplyWrites.loop0_sstep R h0).1.1
+
+/-- The arena only grows (a prefix, overflow kept). -/
+def Grow (a b : Arena × MState) : Prop :=
+  a.1.nodes.val <+: b.1.nodes.val ∧ (a.1.overflow = true → b.1.overflow = true)
+
+theorem grow_of_step {a b : Arena × MState} (s : Step a b) : Grow a b := ⟨s.1.1, s.1.2⟩
+
+theorem grow_trans {a b c : Arena × MState} (h1 : Grow a b) (h2 : Grow b c) : Grow a c :=
+  ⟨h1.1.trans h2.1, fun h => h2.2 (h1.2 h)⟩
+
+theorem facts_back' {a b : Arena × MState} (g : Grow a b) (h : Facts b.1) : Facts a.1 := by
+  obtain ⟨wf, fu, no, sm⟩ := h
+  have pre := wArena_prefix g.1
+  refine ⟨fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi),
+    fun i j k hi hj => fu i j k (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)
+      (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj), ?_, le_trans g.1.length_le sm⟩
+  cases ho : a.1.overflow
+  · rfl
+  · have := g.2 ho; rw [no] at this; cases this
 
 /-- The segment-side well-formedness `segStep` reads of a step's writes (`check_segment`). -/
 def SegWF (A : WArena) (ws : Slice SegWrite) : Prop :=
@@ -519,7 +537,6 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (swf : ∀ A, SegWF A (alloc.vec.Vec.deref stp.writes))
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
-    (faMid : ∀ r ar1 st1, certcheck_mach.subst ar st stp.fails = ok (r, ar1, st1) → Facts ar1)
     (branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ st')
     (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' (ar', st')) :
     CohAt R' (ar', st') := by
@@ -569,7 +586,7 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -, hev, -⟩ := e
           obtain rfl : b = true := by assumption
-          have fa1 := faMid _ _ _ hs
+          have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st2)) (applyWrites_grows R hw) fa
           have c1 := (chain_subst R hs).2 fa1 c
           exact cohAt_write' R R' hw c1 fa sia eff swf
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
@@ -657,25 +674,6 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     rw [keep ⟨by rw [hk]; simp, by rw [hk]; simp, by rw [hk]; simp⟩]
     exact (chain_resolveEnd R hr).2 fa c
 
-/-- The arena only grows (a prefix, overflow kept). -/
-def Grow (a b : Arena × MState) : Prop :=
-  a.1.nodes.val <+: b.1.nodes.val ∧ (a.1.overflow = true → b.1.overflow = true)
-
-theorem grow_of_step {a b : Arena × MState} (s : Step a b) : Grow a b := ⟨s.1.1, s.1.2⟩
-
-theorem grow_trans {a b c : Arena × MState} (h1 : Grow a b) (h2 : Grow b c) : Grow a c :=
-  ⟨h1.1.trans h2.1, fun h => h2.2 (h1.2 h)⟩
-
-theorem facts_back' {a b : Arena × MState} (g : Grow a b) (h : Facts b.1) : Facts a.1 := by
-  obtain ⟨wf, fu, no, sm⟩ := h
-  have pre := wArena_prefix g.1
-  refine ⟨fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi),
-    fun i j k hi hj => fu i j k (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hi)
-      (BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hj), ?_, le_trans g.1.length_le sm⟩
-  cases ho : a.1.overflow
-  · rfl
-  · have := g.2 ho; rw [no] at this; cases this
-
 set_option maxHeartbeats 4000000 in
 /-- **One iteration of the target walk only grows the arena** (prefix, overflow kept). The step at the
 cursor is `stp`; a write step's machine effect is `eff`; a step without writes (a branch, a taken
@@ -688,7 +686,6 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
       ok (ControlFlow.cont (ar', st', cur', ev', run')))
     (hstp : s.steps.val[cur.step.val]? = some stp) (ba : Below (ar, st))
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
-    (faMid : ∀ r ar1 st1, certcheck_mach.subst ar st stp.fails = ok (r, ar1, st1) → Facts ar1)
     (gcG : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → Grow (ar, st) (ar', st')) :
     Grow (ar, st) (ar', st') := by
   unfold certcheck_mach.next_event_loop.body at h
@@ -735,7 +732,7 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
           simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
           obtain ⟨rfl, rfl, -, hev, -⟩ := e
           obtain rfl : b = true := by assumption
-          exact grow_trans (grow_of_step (substS R hs).1.1) (applyWrites_grows R ((substS R hs).1.2 ba (faMid _ _ _ hs).2.2.1).1 hw)
+          exact grow_trans (grow_of_step (substS R hs).1.1) (applyWrites_grows R hw)
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h
@@ -744,7 +741,7 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
         simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
         obtain ⟨rfl, rfl, -, hev, -⟩ := e
         obtain rfl : b = true := by assumption
-        exact applyWrites_grows R ba hw
+        exact applyWrites_grows R hw
       · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_2 hk =>
     -- Stutter
@@ -755,7 +752,7 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact applyWrites_grows R ba hw
+      exact applyWrites_grows R hw
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_3 op imm args hk =>
     -- Barrier
@@ -802,7 +799,7 @@ theorem iter_grows (R : Reads) (s : opt_verify.seg.Segment) (choices : Slice U32
       simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
       obtain ⟨rfl, rfl, -, hev, -⟩ := e
       obtain rfl : b = true := by assumption
-      exact applyWrites_grows R ba hw
+      exact applyWrites_grows R hw
     · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
   case h_7 hk =>
     -- End
