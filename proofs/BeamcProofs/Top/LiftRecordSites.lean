@@ -25,7 +25,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 open BeamcProofs.Top.LiftFloatSites (reprocess not_malformed_of_step set_instr_edge_prim_none
   set_instr_edge_prim_some reference_no_handler)
 open private evalIndependent from BeamcProofs.Spec.FullPrim
-open private exception_edge_fields from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private primitiveBlock from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
 variable {World : Type}
@@ -563,7 +562,8 @@ theorem update_record_site
     have r3 := writePost.2.2
     simp only [LiftEmissionGrowth.rows] at r0 r1 r2 r3
     omega
-  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff⟩ := exception_edge_fields excRun readyRows
+  obtain ⟨edgedShape, typesLe, _, rowsKept, noneIff, -⟩ :=
+    LiftReachableFrames.exception_edge_fields excRun readyRows
   -- the value, the row and the write
   have allocFields : st3 = { edged with val_types := st3.val_types } :=
     LiftRegisters.value_allocation_shape allocate

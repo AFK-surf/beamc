@@ -410,4 +410,34 @@ theorem misc_dispatch_relocated {base delta : U32} {source shifted after movedAf
   rw [misc_dispatch_eq kind shifted shiftedInput (sameCode ▸ found) opcode shiftedEmpty] at movedRun
   exact misc_body_relocates sameCode sameContext prepared ins.args.deref index kind paired run movedRun
 
+/-- `build_stacktrace` (160) reads X0, appends one `BuildStacktrace` primitive with a fresh value,
+clears the X bindings and names X0 with the fresh value. -/
+theorem build_stacktrace_dispatch_parts {state after : FnLift} {input : LiftInput}
+    {ins : beam.BeamInstr} {index block skip : Usize}
+    (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = 160#u16)
+    (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :
+    skip = 0#usize ∧ ∃ (value dst : ssa.ValId) (emitted cleared : FnLift),
+      FnLift.reg_val state input 0#u32 index = ok (.Ok value) ∧
+      FnLift.prim1 state .BuildStacktrace (oneValue value) .Term none = ok (dst, emitted) ∧
+      FnLift.clobber_x emitted = ok cleared ∧
+      after.regs.val = cleared.regs.val.set 0 (some dst) ∧ after = { cleared with regs := after.regs } ∧
+      0 < cleared.regs.val.length := by
+  rw [misc_dispatch_eq .buildStacktrace state input found opcode (fun h => by cases h)] at run
+  simp only [miscBody] at run
+  obtain ⟨⟨⟩, next, unit, finished⟩ := lift_continue_success run
+  obtain ⟨skipEq, rfl⟩ := Prod.mk.inj (Result.ok_injective finished)
+  simp only [miscUnit, rewriteX0] at unit
+  obtain ⟨value, ready, read, unit⟩ := lift_continue_success unit
+  unfold checkedStep at read
+  obtain ⟨status, regRead, read⟩ := (bind_eq_ok _ _ _).mp read
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective read)
+  obtain ⟨⟨dst, emitted⟩, prim, unit⟩ := (bind_eq_ok _ _ _).mp unit
+  unfold keepX0 at unit
+  obtain ⟨cleared, clobbered, unit⟩ := (bind_eq_ok _ _ _).mp unit
+  obtain ⟨⟨_, put⟩, writable, unit⟩ := (bind_eq_ok _ _ _).mp unit
+  obtain ⟨inside, _, rfl⟩ := BeamcProofs.Opt.Escape.vidx_mut_ok _ _ _ _ writable
+  obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective unit)
+  exact ⟨(core.result.Result.Ok.inj skipEq).symm, value, dst, emitted, cleared, regRead, prim, clobbered,
+    by rw [alloc.vec.Vec.set_val_eq]; rfl, rfl, inside⟩
+
 end BeamcProofs.Sim.BeamToSsa.LiftLiteral

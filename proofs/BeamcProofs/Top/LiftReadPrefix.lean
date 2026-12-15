@@ -307,10 +307,11 @@ structure Mono (current : U32) (st st' : FnLift) : Prop where
     st'.hstack = st.hstack ∧ st'.lit_base = st.lit_base
   row : ∀ r, st.blocks.val[current.val]? = some r →
     ∃ r', st'.blocks.val[current.val]? = some r' ∧ r.instrs.val <+: r'.instrs.val
+  width : st'.blocks.val.length = st.blocks.val.length
 
 theorem Mono.refl (current : U32) (st : FnLift) : Mono current st st :=
   ⟨List.prefix_refl _, List.prefix_refl _, ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    fun r found => ⟨r, found, List.prefix_refl _⟩⟩
+    fun r found => ⟨r, found, List.prefix_refl _⟩, rfl⟩
 
 theorem Mono.trans {current : U32} {a b c : FnLift} (first : Mono current a b) (second : Mono current b c) :
     Mono current a c := by
@@ -318,7 +319,7 @@ theorem Mono.trans {current : U32} {a b c : FnLift} (first : Mono current a b) (
     ⟨second.fields.1.trans first.fields.1, second.fields.2.1.trans first.fields.2.1,
       second.fields.2.2.1.trans first.fields.2.2.1, second.fields.2.2.2.1.trans first.fields.2.2.2.1,
       second.fields.2.2.2.2.1.trans first.fields.2.2.2.2.1,
-      second.fields.2.2.2.2.2.trans first.fields.2.2.2.2.2⟩, fun r found => ?_⟩
+      second.fields.2.2.2.2.2.trans first.fields.2.2.2.2.2⟩, fun r found => ?_, second.width.trans first.width⟩
   obtain ⟨middle, atMiddle, grown⟩ := first.row r found
   obtain ⟨last, atLast, grownMore⟩ := second.row middle atMiddle
   exact ⟨last, atLast, grown.trans grownMore⟩
@@ -346,7 +347,7 @@ theorem emit_constant_mono {pre after : FnLift} {constant : ssa.lift.TermConstan
   have sameBlocks : allocated.blocks = pre.blocks := by rw [allocatedEq]
   rw [sameBlocks] at found updated
   have inside := (List.getElem?_eq_some_iff.mp found).1
-  refine ⟨?_, ?_, ?_, fun r atRow => ?_⟩
+  refine ⟨?_, ?_, ?_, fun r atRow => ?_, by rw [updated, List.length_set]⟩
   · rw [emittedEq]; exact ⟨[.Term], types.symm⟩
   · rw [emittedEq, allocatedEq]
   · rw [emittedEq, allocatedEq]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -359,7 +360,7 @@ theorem push_lit_mono {state after : FnLift} {node : ssa.LitNode} {id : U32} {cu
     (run : FnLift.push_lit state node = ok (id, after)) : Mono current state after := by
   obtain ⟨fields, lits, _⟩ := LiftLiteral.push_literal_shape run
   refine ⟨by rw [fields], ⟨[node], lits.symm⟩, by rw [fields]; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩,
-    fun r found => ⟨r, by rw [fields]; exact found, List.prefix_refl _⟩⟩
+    fun r found => ⟨r, by rw [fields]; exact found, List.prefix_refl _⟩, by rw [fields]⟩
 
 theorem const_small_mono {state after : FnLift} {n : I64} {id : ssa.ValId} {current : U32}
     (run : FnLift.const_small state n = ok (id, after)) (active : state.cur = some current) :

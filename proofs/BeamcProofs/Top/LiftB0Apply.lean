@@ -32,7 +32,7 @@ variable {funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTabl
 
 variable {World : Type}
 
-open private exception_edge_fields new_value_id from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
+open private new_value_id from BeamcProofs.Sim.BeamToSsa.LiftDirectCallSites
 open private tailTerm from BeamcProofs.Sim.BeamToSsa.LiftCall
 
 /-- `const_atom_g` allocates a fresh value and appends its `ConstAtom` row. -/
@@ -188,7 +188,7 @@ theorem ApplyCallRun.effects {state after : FnLift} {input : LiftInput} {arity :
     state.val_types.val.length ≤ run.dst.val ∧ run.mv.val = run.dst.val + 1 ∧
     run.fv.val = run.dst.val + 2 ∧ (run.handler = none ↔ state.hstack.val = []) := by
   obtain ⟨_, edge⟩ := run.edge
-  obtain ⟨same, lower, upper, rowsKept, protection⟩ := exception_edge_fields edge fits
+  obtain ⟨same, lower, upper, rowsKept, protection, -⟩ := exception_edge_fields edge fits
   obtain ⟨allocated, aLen, dstNum⟩ := fresh_value run.fresh (by omega)
   obtain ⟨s1Shape, s1Len, mvNum⟩ := fresh_value run.freshMod (by omega)
   obtain ⟨f2, b2⟩ := LiftLiteral.emit_fields run.emitMod
