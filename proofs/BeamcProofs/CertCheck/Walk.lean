@@ -267,4 +267,87 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
     segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm
   exact ⟨sia.1, sia.2.1, sia.2.2, E', ρ', φ', hc', opq'⟩
 
+set_option maxHeartbeats 2000000 in
+/-- **`branch_facts` only adds facts**: the arena is unchanged, the state gains tag / size facts. -/
+theorem branchFacts_shape {ar ar' : Arena} {st st' : MState} {c : U32} {taken : Bool}
+    (h : certcheck_mach.branch_facts ar st c taken = ok (ar', st')) :
+    ar' = ar ∧ ∃ t z, st' = { st with tags := t, sizes := z } := by
+  have fin : ∀ t z, (ok (ar, { st with tags := t, sizes := z }) : Result (Arena × MState)) =
+      ok (ar', st') → ar' = ar ∧ ∃ t z, st' = { st with tags := t, sizes := z } := by
+    intro t z e
+    have e := Result.ok_injective e
+    simp only [Prod.mk.injEq] at e
+    exact ⟨e.1.symm, t, z, e.2.symm⟩
+  have triv : (ok (ar, st) : Result (Arena × MState)) = ok (ar', st') →
+      ar' = ar ∧ ∃ t z, st' = { st with tags := t, sizes := z } :=
+    fun e => fin st.tags st.sizes e
+  unfold certcheck_mach.branch_facts at h
+  obtain ⟨n, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  cases n
+  case SetCC cc p q =>
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨eq, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases eq
+    · simp only [Bool.false_eq_true, ↓reduceIte] at h; exact triv h
+    simp only [↓reduceIte] at h
+    obtain ⟨n1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    cases n1
+    case Imm k =>
+      obtain ⟨n2, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+      cases n2
+      case And x y =>
+        dsimp only at h
+        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨w, m⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        obtain ⟨b1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        cases b1
+        · simp only [Bool.false_eq_true, ↓reduceIte] at h; exact triv h
+        simp only [↓reduceIte] at h
+        by_cases hk1 : k = abi.TAG_PRIMARY_BOXED
+        · rw [if_pos hk1] at h
+          obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          exact fin v st.sizes h
+        rw [if_neg hk1] at h
+        by_cases hk2 : k = abi.TAG_PRIMARY_LIST
+        · rw [if_pos hk2] at h
+          obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          exact fin v st.sizes h
+        rw [if_neg hk2] at h
+        exact triv h
+      case Load a e =>
+        dsimp only at h
+        obtain ⟨⟨w, off⟩, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+        change (if off = (-2)#i64 then _ else _) = ok (ar', st') at h
+        split at h
+        · obtain ⟨i1, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+          split at h
+          · obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            obtain ⟨v, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+            exact fin st.tags v h
+          · exact triv h
+        · exact triv h
+      all_goals exact triv h
+    all_goals exact triv h
+  all_goals exact triv h
+
+/-- **A branch keeps `CohAt`**: the condition's substitution, then `branch_facts`, whose new tag /
+size facts are true (**`BRANCH-FACTS`**, from the branch taken: given as the region facts of the
+state after). -/
+theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {cond c : U32}
+    {taken : Bool}
+    (hs : certcheck_mach.subst ar st cond = ok (c, ar1, st1))
+    (hb : certcheck_mach.branch_facts ar1 st1 c taken = ok (ar2, st2))
+    (c0 : CohAt R (ar, st)) (fa : Facts ar1)
+    (facts : ∀ E ρ φ, Coh R ar1 st1 E ρ φ →
+      BeamcProofs.CertCheck.Region.RegionFactsE E ρ st2) :
+    CohAt R (ar2, st2) := by
+  obtain ⟨ba, bm, rb, E, ρ, φ, hc, opq⟩ := cohAt_subst R hs c0 fa
+  obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
+  refine ⟨ba, bm, ⟨rb.1, rb.2⟩, E, ρ, φ, ?_, opq⟩
+  exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem⟩, hc.noOvf, hc.small, hc.mem8,
+    facts E ρ φ hc⟩
+
 end BeamcProofs.CertCheck.Walk
