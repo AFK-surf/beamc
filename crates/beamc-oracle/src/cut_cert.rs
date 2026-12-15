@@ -144,7 +144,7 @@ fn tgt_paths(seg: &Segment) -> R<Vec<TgtPath>> {
             }
         }
         if out.len() > MAX_TGT_PATHS {
-            return Err("tgt-path-explosion".into());
+            return Err(format!("tgt-path-explosion#seg_steps={} branches={}", seg.steps.len(), seg.steps.iter().filter(|x| matches!(x.kind, StepKind::Branch { .. })).count()));
         }
     }
     Ok(out)
@@ -619,8 +619,22 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     };
     // Segments: the E2 producer in `beamc-core`, the same call core makes.
     let mut ar = Arena::new();
+    beamc_core::diag::reset();
     let out = beamc_core::mach_verify::segprod::produce(&mut ar, mf, Target::LinuxX86_64, nb, sigs, &low.atom_table)
-        .map_err(|c| String::from(beamc_core::mach_verify::segprod::err_name(c)))?;
+        .map_err(|c| {
+            let n = beamc_core::mach_verify::segprod::err_name(c);
+            let p = beamc_core::diag::get_op_pos() as usize;
+            if n == "op" && p < mf.ops.len() {
+                let t: String = format!("op#{:?}", mf.ops[p]).chars().take(120).collect();
+                t
+            } else if n == "segment-size" {
+                let labels = mf.ops.iter().filter(|o| matches!(o, MachOp::Label(_))).count();
+                let jcc = mf.ops.iter().filter(|o| matches!(o, MachOp::Jcc { .. })).count();
+                format!("segment-size#ops={} labels={} ssa_blocks={} jcc={}", mf.ops.len(), labels, nb, jcc)
+            } else {
+                String::from(n)
+            }
+        })?;
     let cut_labels = out.cut_labels;
     for &l in &cut_labels {
         if (l as usize) < nb {
@@ -820,6 +834,7 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
     let mut all_px = Vec::new();
     // Failed target paths: (through an exception check's taken arm, code or `None` = no SSA path).
     let mut failures: Vec<(bool, Option<u8>, bool)> = Vec::new();
+    let mut fail_detail: Vec<String> = Vec::new();
     for (ci, &l) in cut_labels.iter().enumerate() {
         let tps = tps_all[ci].clone();
         for tp in tps {
@@ -865,9 +880,12 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
             let cands = src_paths(&mut ar, &cx, l, want);
             if cands.is_empty() {
                 failures.push((exc_path, None, want.is_some()));
+                fail_detail.push(format!("seg={ci} label={l} end={} want={want:?} tgt_arms={:?} lits={}", tp.end, tp.arms, tp.lits.len()));
                 continue;
             }
             let mut first_code: Option<u8> = None;
+            let mut best: Option<(u64, String)> = None;
+            let mut strong_note = String::new();
             let mut found: Option<(PathCert, PathExt)> = None;
             let mut tries = 0usize;
             'cand: for sp in &cands {
@@ -943,7 +961,36 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                         paths: vec![px.clone()],
                         cut_rank: cut_rank.clone(),
                     };
+                    beamc_core::diag::reset();
                     let code = check_mach_listed(&mut ar, f, &segs, &cert, &abi);
+                    if code != VALID {
+                        let site = beamc_core::diag::last(code);
+                        let x = beamc_core::diag::get_extra(code);
+                        let pos = beamc_core::diag::get_pos();
+                        let progress = if code == CC_DECIDE { (x >> 48) & 0xFF } else { 0 };
+                        let row = if pos == u64::MAX {
+                            "-".to_string()
+                        } else {
+                            let (b, k) = ((pos >> 32) as usize, (pos & 0xFFFF_FFFF) as usize);
+                            if b < f.blocks.len() {
+                                if k == 0xFFFF_FFFF {
+                                    format!("b{b}:term:{:?}", f.blocks[b].term)
+                                } else if k < f.blocks[b].instrs.len() {
+                                    format!("b{b}:{k}:{:?}", f.blocks[b].instrs[k])
+                                } else {
+                                    format!("b{b}:{k}:?")
+                                }
+                            } else {
+                                "?".to_string()
+                            }
+                        };
+                        let row: String = row.chars().filter(|c| *c != '\t' && *c != '\n').take(160).collect();
+                        let d = format!("{}|site={}:{}|x={:#x}|row={}|alias={}|end={}|cond={}|lit={}|lits={}|holds={}|sync={}", code_name(code), site / 100000, site % 100000, x, row, beamc_core::diag::get_note(0), beamc_core::diag::get_note(1), beamc_core::diag::get_note(4), beamc_core::diag::get_note(5), beamc_core::diag::get_note(6), (x >> 31) & 1, beamc_core::diag::get_note(3));
+                        let d: String = d.chars().filter(|c| *c != '\t' && *c != '\n').collect();
+                        if best.as_ref().map(|b| progress > b.0).unwrap_or(true) {
+                            best = Some((progress, d));
+                        }
+                    }
                     if code == VALID {
                         found = Some((pc.clone(), px));
                         break 'cand;
@@ -971,6 +1018,60 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                         break;
                     }
                 }
+                // DIAG: a greedy search over every rule x literal step per decision (decisions are
+                // checked in order, so decision i's choice does not depend on later ones).
+                if found.is_none() && first_code == Some(CC_DECIDE) && strong_note.is_empty() {
+                    const ALL_RULES: [u16; 15] = [0, 1, 2, 3, 4, 6, 7, 11, 16, 18, 20, 23, 26, 27, 28];
+                    let n = options.len();
+                    let mut chosen: Vec<Decision> = options.iter().map(|o| o[0]).collect();
+                    let mut runs = 0usize;
+                    let mut stuck: Option<String> = None;
+                    let mut ok_all = false;
+                    let mut i = 0;
+                    while i < n && stuck.is_none() && !ok_all {
+                        let mut cand: Vec<Decision> = vec![Decision::Const];
+                        for &r in ALL_RULES.iter() {
+                            for &st in &lit_steps {
+                                cand.push(Decision::FromTgtWord { step: st, rule: r, first: 0, count: premises.len() as u32 });
+                            }
+                        }
+                        let mut passed = false;
+                        let mut last = String::new();
+                        for d in cand {
+                            runs += 1;
+                            chosen[i] = d;
+                            let px = PathExt { pairs: pairs.clone(), decisions: chosen.clone(), tgt_decisions: Vec::new(), infeasible_fact: NONE, word_premises: premises.clone() };
+                            let cert = Cert { cut: CutCert { cuts: cuts.clone(), paths: vec![pc.clone()], inv: inv.clone(), pure: Vec::new() }, contracts: contracts.clone(), paths: vec![px], cut_rank: cut_rank.clone() };
+                            beamc_core::diag::reset();
+                            let code = check_mach_listed(&mut ar, f, &segs, &cert, &abi);
+                            if code == VALID {
+                                ok_all = true;
+                                passed = true;
+                                break;
+                            }
+                            let x = beamc_core::diag::get_extra(CC_DECIDE);
+                            let at = ((x >> 48) & 0xFF) as usize;
+                            if code != CC_DECIDE || at > i + 1 {
+                                passed = true;
+                                break;
+                            }
+                            if last.is_empty() {
+                                last = format!("cond={} holds={} lits={}", beamc_core::diag::get_note(4), (x >> 31) & 1, beamc_core::diag::get_note(6));
+                            }
+                        }
+                        if !passed {
+                            stuck = Some(format!("stuck@{}/{} {}", i, n, last));
+                        }
+                        i += 1;
+                    }
+                    strong_note = if ok_all {
+                        format!("STRONG=found runs={runs}")
+                    } else if let Some(sn) = stuck {
+                        format!("STRONG={sn} runs={runs}")
+                    } else {
+                        format!("STRONG=passes-all-decisions-other-code runs={runs}")
+                    };
+                }
             }
             match found {
                 Some((pc, px)) => {
@@ -979,21 +1080,32 @@ pub fn cert_for(low: &LowProgram, fi: usize, mf: &PhysMachFunction, sigs: &[(u32
                 }
                 None => {
                     failures.push((exc_path, Some(first_code.unwrap_or(CC_DECIDE)), false));
+                    fail_detail.push(format!("tries={tries} cands={} {} best={}", cands.len(), strong_note, best.map(|b| b.1).unwrap_or_default()));
                 }
             }
         }
     }
+    let all_summary = {
+        let mut v: Vec<String> = Vec::new();
+        for f in &failures {
+            v.push(match f.1 {
+                Some(c) => format!("{}{}", if f.0 { "x:" } else { "" }, code_name(c)),
+                None => format!("{}{}", if f.0 { "x:" } else { "" }, if f.2 { "nomatch:cut" } else { "nomatch:exit" }),
+            });
+        }
+        format!("@ok={} fail=[{}]", all_pc.len(), v.join(","))
+    };
     if !failures.is_empty() {
         // The most informative failure: a checker code off the exception paths, then a target
         // path with no SSA path, then the exception paths (`check_mach` v0 relates no
         // exception propagation).
-        if let Some(f) = failures.iter().find(|f| !f.0 && f.1.is_some()) {
-            return Err(format!("check_mach:{}", code_name(f.1.unwrap_or(CC_DECIDE))));
+        if let Some(i) = failures.iter().position(|f| !f.0 && f.1.is_some()) {
+            return Err(format!("check_mach:{}#{}{}", code_name(failures[i].1.unwrap_or(CC_DECIDE)), fail_detail[i], all_summary));
         }
-        if let Some(f) = failures.iter().find(|f| !f.0) {
-            return Err(if f.2 { "nomatch:cut".into() } else { "nomatch:exit".into() });
+        if let Some(i) = failures.iter().position(|f| !f.0) {
+            return Err(format!("{}#{}{}", if failures[i].2 { "nomatch:cut" } else { "nomatch:exit" }, fail_detail[i], all_summary));
         }
-        return Err("nomatch:exception-propagation".into());
+        return Err(format!("nomatch:exception-propagation#{}{}", fail_detail.first().cloned().unwrap_or_default(), all_summary));
     }
     // The whole certificate, once.
     let cert = Cert {

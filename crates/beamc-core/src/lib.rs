@@ -3,6 +3,9 @@
 
 extern crate alloc;
 
+#[macro_export]
+macro_rules! dg { ($f:expr, $c:expr) => { $crate::diag::hit(($f) * 100000 + line!(), $c) }; }
+pub mod diag;
 pub mod build_mode;
 pub mod abi;
 pub mod beam;
@@ -440,13 +443,17 @@ pub fn compile_program_certified_cut(
     program_witness: &witness::ProgramWitness,
 ) -> Result<encode::CompiledProgram, CompileError> {
     let mut ends = ProductionEnds { reflection: Vec::with_capacity(raw_modules.len()), plain: true };
-    compile_program_with(
+    match compile_program_with(
         &SliceModules(raw_modules),
         target,
         program_witness,
         build_mode::CERTIFIED_BUILD | build_mode::CUT_SWITCH,
         &mut ends,
-    )
+    ) {
+        Ok(program) => Ok(program),
+        // The same site-naming refusals as `compile_program_certified`.
+        Err(error) => Err(certified_site::locate(raw_modules, error)),
+    }
 }
 
 /// The certified build after selection, for tools that run the earlier stages themselves (the
@@ -470,6 +477,18 @@ pub fn finish_certified(
 /// different selection is refused by `check_program_cut`, never trusted.
 #[doc(hidden)]
 pub fn certified_selection(
+    raw_modules: &[&[u8]],
+    target: Target,
+    program_witness: &witness::ProgramWitness,
+) -> Result<(lower_rt::LowProgram, mach::PhysMachProgram), CompileError> {
+    match certified_selection_unlocated(raw_modules, target, program_witness) {
+        Ok(selected) => Ok(selected),
+        // The same site-naming refusals as `compile_program_certified`.
+        Err(error) => Err(certified_site::locate(raw_modules, error)),
+    }
+}
+
+fn certified_selection_unlocated(
     raw_modules: &[&[u8]],
     target: Target,
     program_witness: &witness::ProgramWitness,

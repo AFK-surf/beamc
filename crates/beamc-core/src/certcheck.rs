@@ -358,13 +358,13 @@ fn walk_work(f: &SsaFunction, blocks: &[u32]) -> u64 {
 pub fn check_ssa_work(f: &SsaFunction, g: &SsaFunction, cert: &Cert, factor: u64) -> (u8, u64) {
     let c = &cert.cut;
     if check_structure(f, g, c) != VALID {
-        return (CC_STRUCTURE, 0);
+        return (dg!(1, CC_STRUCTURE), 0);
     }
     if cert.contracts.len() != c.inv.len()
         || cert.paths.len() != c.paths.len()
         || cert.cut_rank.len() != c.cuts.len()
     {
-        return (CC_FORMAT, 0);
+        return (dg!(1, CC_FORMAT), 0);
     }
     let budget = factor.saturating_mul(work_size(f, g));
     let mut work: u64 = 0;
@@ -401,7 +401,7 @@ pub fn check_ssa_work(f: &SsaFunction, g: &SsaFunction, cert: &Cert, factor: u64
         // Charged before the walk, so an over-budget certificate costs at most one path more.
         work += walk_work(g, &c.paths[p].g_blocks) + walk_work(f, &c.paths[p].f_blocks);
         if work > budget {
-            code = CC_WORK;
+            code = dg!(1, CC_WORK);
         } else {
             env_reset(&mut st.sf);
             env_reset(&mut st.sg);
@@ -431,9 +431,9 @@ fn contracts_ok(c: &CutCert, cert: &Cert) -> u8 {
 
 fn contract_code(c: &CutCert, i: usize, k: &ContractExt) -> u8 {
     if !sorted_strict(&k.avail) || !sorted_strict(&k.live) || !claims_ok(c, i, k) {
-        CC_FORMAT
+        dg!(1, CC_FORMAT)
     } else if !fact_premises(c, i) {
-        CC_FACT
+        dg!(1, CC_FACT)
     } else {
         VALID
     }
@@ -536,13 +536,13 @@ fn entry_ok(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
     let c = &cert.cut;
     let ci = find_cut(&c.cuts, 0);
     if ci == NONE || f.blocks.is_empty() || g.blocks.is_empty() {
-        return CC_ENTRY;
+        return dg!(1, CC_ENTRY);
     }
     let k = &cert.contracts[ci as usize];
     let fp = &f.blocks[0].params;
     let gp = &g.blocks[0].params;
     if gp.len() != fp.len() || k.avail.len() != fp.len() {
-        return CC_ENTRY;
+        return dg!(1, CC_ENTRY);
     }
     let mut ps: Vec<u32> = Vec::new();
     let mut i = 0;
@@ -552,7 +552,7 @@ fn entry_ok(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
     }
     sort_u32(&mut ps);
     if ps != k.avail {
-        return CC_ENTRY;
+        return dg!(1, CC_ENTRY);
     }
     set_avail(st, &k.avail);
     let code = entry_live(ar, f, st, c, ci as usize, &k.live, gp, fp);
@@ -576,7 +576,7 @@ fn entry_param(ar: &mut Arena, f: &SsaFunction, st: &St, c: &CutCert, ci: usize,
         let want = ar.intern(Node::Val(fv));
         let got = inv_sym(ar, f, st, c, ci, v);
         if got != want {
-            CC_ENTRY
+            dg!(1, CC_ENTRY)
         } else {
             VALID
         }
@@ -980,7 +980,7 @@ fn barrier(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, px: &P
         Role::F => {
             let i = st.next_bar;
             if i >= st.bars.len() || st.next_pair >= px.pairs.len() {
-                return CC_SYNC;
+                return dg!(1, CC_SYNC);
             }
             let (pg, pf) = px.pairs[st.next_pair];
             st.next_pair += 1;
@@ -994,7 +994,7 @@ fn barrier(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, px: &P
                 || gb.outs.len() != defs.len()
                 || !barrier_shapes_pair(ins, gins)
             {
-                return CC_SYNC;
+                return dg!(1, CC_SYNC);
             }
             let mut d = 0;
             while d < defs.len() {
@@ -1183,7 +1183,7 @@ fn run_row(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
             Role::F => contains(&st.live_ctx_f, args[0]),
         };
         if !live {
-            return (CC_CTX, false);
+            return (dg!(1, CC_CTX), false);
         }
     }
     let s = match start {
@@ -1209,7 +1209,7 @@ fn run_row(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
                     let d = px.tgt_decisions[st.next_tdec].1;
                     st.next_tdec += 1;
                     if !justifies(ar, st, cert, ci, d, s.fails, false, ctx_fails) {
-                        return (CC_DECIDE, false);
+                        return (dg!(1, CC_DECIDE), false);
                     }
                     guarded = true;
                 }
@@ -1221,11 +1221,11 @@ fn run_row(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
                     match next_dec(st, px) {
                         Some(d) => {
                             if !justifies(ar, st, cert, ci, d, s.fails, false, ctx_fails) {
-                                return (CC_DECIDE, false);
+                                return (dg!(1, CC_DECIDE), false);
                             }
                             guarded = true;
                         }
-                        None => return (CC_DECIDE, false),
+                        None => return (dg!(1, CC_DECIDE), false),
                     }
                 }
             }
@@ -1239,7 +1239,7 @@ fn run_row(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
             Role::F => fresh && !takes && st.f_heap,
         };
         if bad {
-            return (CC_CTX, false);
+            return (dg!(1, CC_CTX), false);
         }
         match role {
             Role::G => {
@@ -1268,7 +1268,7 @@ fn run_row(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
         }
         r
     } else if st.owe != NONE {
-        (CC_DECIDE, false)
+        (dg!(1, CC_DECIDE), false)
     } else if guarded {
         set_sym(st, role, s.defs[0].0 .0, s.defs[0].1);
         (VALID, false)
@@ -1303,14 +1303,14 @@ fn floating_row(ar: &mut Arena, st: &mut St, cert: &Cert, ci: usize, px: &PathEx
             Role::F => {
                 let d = match next_dec(st, px) {
                     Some(d) => d,
-                    None => return (CC_DECIDE, false),
+                    None => return (dg!(1, CC_DECIDE), false),
                 };
                 match d {
                     Decision::Owed { target, discharged_at } => {
                         // Same-exit rule: an undecided fallible row run as not failing because a
                         // later row of this block fails into the same block.
                         if takes || !has_edge || target != edge_t || (st.owe != NONE && st.owe != edge_t) {
-                            return (CC_DECIDE, false);
+                            return (dg!(1, CC_DECIDE), false);
                         }
                         st.owe = edge_t;
                         st.owe_at = discharged_at;
@@ -1319,12 +1319,12 @@ fn floating_row(ar: &mut Arena, st: &mut St, cert: &Cert, ci: usize, px: &PathEx
                     }
                     Decision::Resume => {
                         if !(resumes && !takes) {
-                            return (CC_DECIDE, false);
+                            return (dg!(1, CC_DECIDE), false);
                         }
                     }
                     _ => {
                         if !justifies(ar, st, cert, ci, d, s.fails, takes, ctx_fails) {
-                            return (CC_DECIDE, false);
+                            return (dg!(1, CC_DECIDE), false);
                         }
                     }
                 }
@@ -1334,13 +1334,13 @@ fn floating_row(ar: &mut Arena, st: &mut St, cert: &Cert, ci: usize, px: &PathEx
     if takes {
         if st.owe == NONE || st.owe == edge_t {
             if st.owe != NONE && st.owe_at != st.cur_step {
-                return (CC_DECIDE, false);
+                return (dg!(1, CC_DECIDE), false);
             }
             st.owe = NONE;
             st.owe_at = NONE;
             (VALID, true)
         } else {
-            (CC_DECIDE, false)
+            (dg!(1, CC_DECIDE), false)
         }
     } else {
         st_set_def(st, role, s);
@@ -1359,7 +1359,7 @@ fn run_block(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert
     };
     let blk = &fun.blocks[b];
     let mut code = VALID;
-    let mut out = Out::Bad(CC_UNDEF);
+    let mut out = Out::Bad(dg!(1, CC_UNDEF));
     let mut left = false;
     let mut edge_no: u32 = 0;
     st.owe = NONE;
@@ -1379,7 +1379,7 @@ fn run_block(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert
         instr_uses(ins, &mut uses);
         let args = syms_of(ar, f, g, st, cert, ci, role, &uses);
         if any_none(&args) {
-            code = CC_UNLISTED;
+            code = dg!(1, CC_UNLISTED);
         } else {
             let et = match edge {
                 Some(t) => t.0,
@@ -1392,7 +1392,7 @@ fn run_block(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert
             if left && code == VALID {
                 out = match edge {
                     Some(t) => Out::Fail(t.0),
-                    None => Out::Bad(CC_UNDEF),
+                    None => Out::Bad(dg!(1, CC_UNDEF)),
                 };
             }
         }
@@ -1405,10 +1405,10 @@ fn run_block(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert
         return out;
     }
     if st.owe != NONE {
-        return Out::Bad(CC_DECIDE);
+        return Out::Bad(dg!(1, CC_DECIDE));
     }
     if arm < edge_no {
-        return Out::Bad(CC_UNDEF);
+        return Out::Bad(dg!(1, CC_UNDEF));
     }
     st.cur_step = base + blk.instrs.len() as u32;
     run_term(ar, f, g, st, cert, ci, px, ctx_fails, role, b, &blk.term, arm - edge_no)
@@ -1419,7 +1419,7 @@ fn run_term(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
         SsaTerm::Jump { target, args } => {
             let a = syms_of(ar, f, g, st, cert, ci, role, args);
             if any_none(&a) {
-                Out::Bad(CC_UNLISTED)
+                Out::Bad(dg!(1, CC_UNLISTED))
             } else {
                 Out::Edge(target.0, a)
             }
@@ -1439,7 +1439,7 @@ fn run_term(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
             };
             let a = syms_of(ar, f, g, st, cert, ci, role, args);
             if cs == NONE || any_none(&a) {
-                return Out::Bad(CC_UNLISTED);
+                return Out::Bad(dg!(1, CC_UNLISTED));
             }
             match role {
                 Role::G => {
@@ -1457,7 +1457,7 @@ fn run_term(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
                         None => false,
                     };
                     if !ok {
-                        return Out::Bad(CC_DECIDE);
+                        return Out::Bad(dg!(1, CC_DECIDE));
                     }
                 }
             }
@@ -1478,7 +1478,7 @@ fn run_term(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
             };
             let a = syms_of(ar, f, g, st, cert, ci, role, args);
             if vs == NONE || any_none(&a) {
-                return Out::Bad(CC_UNLISTED);
+                return Out::Bad(dg!(1, CC_UNLISTED));
             }
             match role {
                 Role::G => {
@@ -1500,7 +1500,7 @@ fn run_term(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
                         _ => false,
                     };
                     if !ok {
-                        return Out::Bad(CC_DECIDE);
+                        return Out::Bad(dg!(1, CC_DECIDE));
                     }
                 }
             }
@@ -1565,7 +1565,7 @@ fn same_switch(a: &SsaTerm, b: &SsaTerm) -> bool {
 fn bind(fun: &SsaFunction, st: &mut St, role: Role, b: usize, args: &[u32]) -> u8 {
     let ps = &fun.blocks[b].params;
     if ps.len() != args.len() {
-        return CC_UNDEF;
+        return dg!(1, CC_UNDEF);
     }
     let mut i = 0;
     while i < ps.len() {
@@ -1580,7 +1580,7 @@ fn run_side(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
         Role::G => g,
         Role::F => f,
     };
-    let mut last = Out::Bad(CC_UNDEF);
+    let mut last = Out::Bad(dg!(1, CC_UNDEF));
     let mut base: u32 = 0;
     let mut i = 0;
     let mut stop = false;
@@ -1617,7 +1617,7 @@ fn run_side(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
 fn ctx_eq(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Cert, ci: usize, k: &ContractExt, u: u32, v: u32) -> (u8, u32) {
     let x = f_sym(ar, f, st, u);
     if x == NONE {
-        (CC_UNLISTED, NONE)
+        (dg!(1, CC_UNLISTED), NONE)
     } else {
         let fl = ar.intern(Node::Fails(OP_BS_START, x, NONE));
         if claimed(k, u) {
@@ -1713,7 +1713,7 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
         || st.next_dec != px.decisions.len()
         || st.next_tdec != px.tgt_decisions.len()
     {
-        return CC_SYNC;
+        return dg!(1, CC_SYNC);
     }
     match p.end {
         PathEnd::Exit => {
@@ -1724,10 +1724,10 @@ fn path(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &Ce
             // Rank (LV ③): a `SelfTail` end is the entry cut, checked here, not left to the
             // engine's invariant that its `f` walk is non-empty.
             if stutter_rank_bad(cert, ci, p, end_cut) {
-                return CC_RANK;
+                return dg!(1, CC_RANK);
             }
             if end_cut == NONE {
-                return CC_END;
+                return dg!(1, CC_END);
             }
             code = f_end(ar, f, g, st, cert, ci, p, fo);
             if code != VALID {
@@ -1762,7 +1762,7 @@ fn f_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &C
             Out::Edge(_, a) => bind(f, st, Role::F, fb as usize, &a),
             Out::Fail(_) => VALID,
             Out::Bad(x) => x,
-            Out::Exit => CC_END,
+            Out::Exit => dg!(1, CC_END),
         },
         PathEnd::SelfTail => match o {
             Out::Exit => {
@@ -1771,18 +1771,18 @@ fn f_end(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: &C
                     SsaTerm::TailCallDirect { args, .. } => {
                         let a = syms_of(ar, f, g, st, cert, ci, Role::F, args);
                         if any_none(&a) {
-                            CC_UNLISTED
+                            dg!(1, CC_UNLISTED)
                         } else {
                             bind(f, st, Role::F, 0, &a)
                         }
                     }
-                    _ => CC_END,
+                    _ => dg!(1, CC_END),
                 }
             }
             Out::Bad(x) => x,
-            _ => CC_END,
+            _ => dg!(1, CC_END),
         },
-        PathEnd::Exit | PathEnd::Infeasible => CC_END,
+        PathEnd::Exit | PathEnd::Infeasible => dg!(1, CC_END),
     }
 }
 
@@ -1799,7 +1799,7 @@ fn infeasible(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cer
     let b = p.g_blocks[n - 1] as usize;
     let row = failure_row(&g.blocks[b], p.g_arms[n - 1]);
     if row == NONE {
-        return CC_END;
+        return dg!(1, CC_END);
     }
     let (src, float) = match &g.blocks[b].instrs[row as usize] {
         SsaInstr::UnboxI64 { src, .. } => (src.0, false),
@@ -1811,13 +1811,13 @@ fn infeasible(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cer
         _ => (NONE, false),
     };
     if src == NONE {
-        return CC_END;
+        return dg!(1, CC_END);
     }
     let sym = g_sym(ar, f, g, st, cert, ci, src);
     let facts = &cert.cut.inv[ci].facts;
     let fi = px.infeasible_fact as usize;
     if fi >= facts.len() {
-        return CC_END;
+        return dg!(1, CC_END);
     }
     let (u, fact) = facts[fi];
     let ok = match ar.get(sym) {
@@ -1834,7 +1834,7 @@ fn infeasible(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cer
     if ok {
         VALID
     } else {
-        CC_END
+        dg!(1, CC_END)
     }
 }
 
@@ -1853,7 +1853,7 @@ fn exit_ok(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
         _ => false,
     };
     if !both || !is_exit(tf) || !is_exit(tg) || !same_term_shape(tf, tg) {
-        return CC_END;
+        return dg!(1, CC_END);
     }
     let mut uf: Vec<ValId> = Vec::new();
     let mut ug: Vec<ValId> = Vec::new();
@@ -1862,7 +1862,7 @@ fn exit_ok(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert: 
     let sf = syms_of(ar, f, g, st, cert, ci, Role::F, &uf);
     let sg = syms_of(ar, f, g, st, cert, ci, Role::G, &ug);
     if any_none(&sf) || sf != sg {
-        CC_END
+        dg!(1, CC_END)
     } else {
         VALID
     }
@@ -1886,7 +1886,7 @@ fn end_avail(ar: &mut Arena, f: &SsaFunction, st: &St, avail: &[u32]) -> u8 {
     let mut k = 0;
     while k < avail.len() && code == VALID {
         let s = f_sym(ar, f, st, avail[k]);
-        code = if s == NONE { CC_UNLISTED } else { VALID };
+        code = if s == NONE { dg!(1, CC_UNLISTED) } else { VALID };
         k += 1;
     }
     code
@@ -1899,7 +1899,7 @@ fn end_live(ar: &mut Arena, f: &SsaFunction, g: &SsaFunction, st: &mut St, cert:
         let v = live[k];
         let gs = g_sym(ar, f, g, st, cert, ci, v);
         let want = inv_sym(ar, f, st, &cert.cut, ei, v);
-        code = if gs == NONE || want == NONE || gs != want { CC_END } else { VALID };
+        code = if gs == NONE || want == NONE || gs != want { dg!(1, CC_END) } else { VALID };
         k += 1;
     }
     code
@@ -1911,7 +1911,7 @@ fn end_claims(ar: &mut Arena, f: &SsaFunction, st: &St, claims: &[Claim]) -> u8 
     while e < claims.len() && code == VALID {
         let Claim::IsCtx(u) = claims[e];
         let fs = f_sym(ar, f, st, u);
-        code = if is_start_sym(ar, fs) { VALID } else { CC_END };
+        code = if is_start_sym(ar, fs) { VALID } else { dg!(1, CC_END) };
         e += 1;
     }
     code

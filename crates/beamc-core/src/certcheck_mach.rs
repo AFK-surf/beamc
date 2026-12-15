@@ -473,6 +473,8 @@ pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
             done = true;
         } else if !disjoint_in(ar, st, a, w, addr, width) {
             done = true;
+            let t = alloc::format!("mem_read {}/{} vs write {}/{} ep{}", crate::diag::show(ar, addr, 4), width, crate::diag::show(ar, a, 4), w, st.epoch);
+            crate::diag::note(0, &t);
         }
     }
     if done {
@@ -504,6 +506,7 @@ pub fn subst(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
         let top = stack[len - 1];
         visits += 1;
         if visits > MAX_SUBST {
+            crate::diag::note(0, "subst-max");
             bad = true;
         } else if memo_get(&memo, top) != NONE {
             len -= 1;
@@ -726,6 +729,15 @@ pub fn apply_writes(ar: &mut Arena, st: &mut MState, ws: &[Write]) -> bool {
         let a = write_addr(ar, st, &ws[i]);
         if v == NONE || a == NONE || narrow_mem(&ws[i]) {
             ok = false;
+            if narrow_mem(&ws[i]) {
+                crate::diag::note(0, "narrow-mem-write");
+            } else if a == NONE {
+                let t = alloc::format!("write-addr-unresolved [{}]", crate::diag::get_note(0));
+                crate::diag::note(0, &t);
+            } else {
+                let t = alloc::format!("write-val-unresolved [{}]", crate::diag::get_note(0));
+                crate::diag::note(0, &t);
+            }
         }
         vals.push(v);
         addrs.push(a);
@@ -949,19 +961,19 @@ fn end_of(s: &Segment, step: u32) -> Option<SegEnd> {
 /// (0 = `then` / no failure, 1 = `else` / failure exit). The segment must have passed
 /// `seg::check_segment` (indices increase, so the walk terminates).
 pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32], cur: &mut Cursor) -> Ev {
-    let mut ev = Ev::Bad(CM_SEGMENT);
+    let mut ev = Ev::Bad(dg!(2, CM_SEGMENT));
     let mut running = true;
     while running {
         let i = cur.step;
         if i == NONE || (i as usize) >= s.steps.len() {
-            ev = Ev::Bad(CM_SEGMENT);
+            ev = Ev::Bad(dg!(2, CM_SEGMENT));
             running = false;
         } else {
             let stp = &s.steps[i as usize];
             match &stp.kind {
                 StepKind::Stutter | StepKind::Join => {
                     if !apply_writes(ar, st, &stp.writes) {
-                        ev = Ev::Bad(CM_ALIAS);
+                        ev = Ev::Bad(dg!(2, CM_ALIAS));
                         running = false;
                     } else {
                         cur.step = stp.next;
@@ -970,16 +982,16 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                 StepKind::Float => {
                     if stp.fails != NONE {
                         if (cur.choice as usize) >= choices.len() || choices[cur.choice as usize] > 1 {
-                            ev = Ev::Bad(CM_CHOICE);
+                            ev = Ev::Bad(dg!(2, CM_CHOICE));
                         } else {
                             let failed = choices[cur.choice as usize] == 1;
                             cur.choice += 1;
                             let p = subst(ar, st, stp.fails);
                             if p == NONE {
-                                ev = Ev::Bad(CM_ALIAS);
+                                ev = Ev::Bad(dg!(2, CM_ALIAS));
                             } else {
                                 if !failed && !apply_writes(ar, st, &stp.writes) {
-                                    ev = Ev::Bad(CM_ALIAS);
+                                    ev = Ev::Bad(dg!(2, CM_ALIAS));
                                 } else {
                                     ev = Ev::Fails { step: i, fails: p, failed };
                                     if !failed {
@@ -992,7 +1004,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                         }
                         running = false;
                     } else if !apply_writes(ar, st, &stp.writes) {
-                        ev = Ev::Bad(CM_ALIAS);
+                        ev = Ev::Bad(dg!(2, CM_ALIAS));
                         running = false;
                     } else {
                         cur.step = stp.next;
@@ -1001,7 +1013,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                 StepKind::Barrier { op, imm, args } => {
                     let a = resolve_all(ar, st, args);
                     if any_none(&a) {
-                        ev = Ev::Bad(CM_ALIAS);
+                        ev = Ev::Bad(dg!(2, CM_ALIAS));
                     } else {
                         ev = Ev::Barrier { step: i, op: *op, imm: imm.clone(), args: a };
                     }
@@ -1009,7 +1021,7 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                 }
                 StepKind::Gc { roots, kept, room, .. } => {
                     if !apply_gc(ar, st, roots, kept, *room) {
-                        ev = Ev::Bad(CM_ALIAS);
+                        ev = Ev::Bad(dg!(2, CM_ALIAS));
                     } else {
                         ev = Ev::Gc { step: i };
                         cur.step = stp.next;
@@ -1018,13 +1030,13 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                 }
                 StepKind::Branch { cond, then_step, else_step } => {
                     if (cur.choice as usize) >= choices.len() || choices[cur.choice as usize] > 1 {
-                        ev = Ev::Bad(CM_CHOICE);
+                        ev = Ev::Bad(dg!(2, CM_CHOICE));
                     } else {
                         let taken = choices[cur.choice as usize] == 0;
                         cur.choice += 1;
                         let c = subst(ar, st, *cond);
                         if c == NONE {
-                            ev = Ev::Bad(CM_ALIAS);
+                            ev = Ev::Bad(dg!(2, CM_ALIAS));
                         } else {
                             ev = Ev::Branch { step: i, cond: c, taken };
                             branch_facts(ar, st, c, taken);
@@ -1037,9 +1049,9 @@ pub fn next_event(ar: &mut Arena, s: &Segment, st: &mut MState, choices: &[u32],
                     match end_of(s, i) {
                         Some(e) => match resolve_end(ar, st, &e) {
                             Some(r) => ev = Ev::End { step: i, end: r },
-                            None => ev = Ev::Bad(CM_ALIAS),
+                            None => ev = Ev::Bad(dg!(2, CM_ALIAS)),
                         },
-                        None => ev = Ev::Bad(CM_SEGMENT),
+                        None => ev = Ev::Bad(dg!(2, CM_SEGMENT)),
                     }
                     running = false;
                 }
@@ -2183,17 +2195,17 @@ mod path_check {
             || cert.paths.len() != c.paths.len()
             || f.blocks.is_empty()
         {
-            return CC_FORMAT;
+            return dg!(2, CC_FORMAT);
         }
         let mut i = 0;
         let mut code = VALID;
         while i < n && code == VALID {
             if (c.cuts[i].1 as usize) >= f.blocks.len() || (i > 0 && c.cuts[i - 1].0 >= c.cuts[i].0) {
-                code = CC_FORMAT;
+                code = dg!(2, CC_FORMAT);
             } else if !check_segment(ar, &segs[i]) {
-                code = CC_STRUCTURE;
+                code = dg!(2, CC_STRUCTURE);
             } else if !locs_sorted(&cert.contracts[i]) {
-                code = CC_FORMAT;
+                code = dg!(2, CC_FORMAT);
             }
             i += 1;
         }
@@ -2202,7 +2214,7 @@ mod path_check {
         }
         let entry = find_cut(&c.cuts, 0);
         if entry == NONE || c.cuts[entry as usize].1 != 0 || !entry_ok(f, &cert.contracts[entry as usize], abi) {
-            return CC_ENTRY;
+            return dg!(2, CC_ENTRY);
         }
 
         let mut size: u64 = 0;
@@ -2339,7 +2351,7 @@ mod path_check {
         let mut si = 0;
         while si < segs.len() && code == VALID {
             if has_handler(&segs[si]) {
-                code = CC_COVER;
+                code = dg!(2, CC_COVER);
             }
             si += 1;
         }
@@ -2355,19 +2367,19 @@ mod path_check {
                 p += 1;
             }
             if mine.is_empty() {
-                code = CC_COVER;
+                code = dg!(2, CC_COVER);
             }
             let mut i = 0;
             while i < mine.len() && code == VALID {
                 let arms = &c.paths[mine[i]].g_arms;
                 if !arms_reach_end(&segs[ci], arms) {
-                    code = CC_COVER;
+                    code = dg!(2, CC_COVER);
                 }
                 // No duplicate.
                 let mut j = i + 1;
                 while j < mine.len() && code == VALID {
                     if c.paths[mine[j]].g_arms == *arms {
-                        code = CC_COVER;
+                        code = dg!(2, CC_COVER);
                     }
                     j += 1;
                 }
@@ -2388,7 +2400,7 @@ mod path_check {
                         q += 1;
                     }
                     if !found {
-                        code = CC_COVER;
+                        code = dg!(2, CC_COVER);
                     }
                     d += 1;
                 }
@@ -2403,19 +2415,19 @@ mod path_check {
     fn path_code(ar: &mut Arena, f: &SsaFunction, segs: &[Segment], cert: &Cert, p: usize, budget: u64, bifs: &[(u32, u32, usize)], abi: &Abi, work: &mut u64) -> u8 {
         let pc = &cert.cut.paths[p];
         if pc.g_blocks.len() != 1 {
-            return CC_FORMAT;
+            return dg!(2, CC_FORMAT);
         }
         let ci = find_cut(&cert.cut.cuts, pc.g_blocks[0]);
         if ci == NONE {
-            return CC_FORMAT;
+            return dg!(2, CC_FORMAT);
         }
         *work += seg_work(&segs[ci as usize]) + walk_work(f, &pc.f_blocks);
         if *work > budget {
-            return CC_WORK;
+            return dg!(2, CC_WORK);
         }
         let code = path(ar, f, segs, cert, p, ci as usize, bifs, abi, work);
         if code == VALID && *work > budget {
-            CC_WORK
+            dg!(2, CC_WORK)
         } else {
             code
         }
@@ -2479,7 +2491,7 @@ mod path_check {
         // Barrier results: `Val(dst)` of the src row each tgt barrier is paired with.
         match paired_results(ar, f, pc, px) {
             Some(r) => ps.bar_res = r,
-            None => return CC_SYNC,
+            None => return dg!(2, CC_SYNC),
         }
         // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
@@ -2502,7 +2514,7 @@ mod path_check {
             return code;
         }
         if (cur.choice as usize) != pc.g_arms.len() {
-            return CC_SYNC;
+            return dg!(2, CC_SYNC);
         }
         ps.epoch = st.epoch;
         ps.mem = st.mem.clone();
@@ -2521,49 +2533,49 @@ mod path_check {
             SrcOut::Edge(t, a) => (t, a),
             SrcOut::Exit(t) => {
                 if ps.next_bar != ps.bars.len() || ps.next_dec != px.decisions.len() || ps.next_pair != px.pairs.len() {
-                    return CC_SYNC;
+                    return dg!(2, CC_SYNC);
                 }
                 return match end {
                     Some(e) => exit_ok(ar, &ps, &t, &e, work),
-                    None => CC_END,
+                    None => dg!(2, CC_END),
                 };
             }
             SrcOut::Raise(class, reason) => {
                 if ps.next_bar != ps.bars.len() || ps.next_dec != px.decisions.len() || ps.next_pair != px.pairs.len() {
-                    return CC_SYNC;
+                    return dg!(2, CC_SYNC);
                 }
                 return match end {
                     Some(e) => raise_ok(ar, &ps, class, reason, &e, work),
-                    None => CC_END,
+                    None => dg!(2, CC_END),
                 };
             }
         };
         if ps.next_bar != ps.bars.len() || ps.next_dec != px.decisions.len() || ps.next_pair != px.pairs.len() {
-            return CC_SYNC;
+            return dg!(2, CC_SYNC);
         }
         // 3. End at a cut.
         let tl = match &end {
             Some(SegEnd::Edge { block, .. }) => *block,
-            _ => return CC_END,
+            _ => return dg!(2, CC_END),
         };
         let ec = find_cut(&c.cuts, tl);
         if ec == NONE {
-            return CC_END;
+            return dg!(2, CC_END);
         }
         let fb = match pc.end {
             PathEnd::Block(b) => b,
-            _ => return CC_END,
+            _ => return dg!(2, CC_END),
         };
         if c.cuts[ec as usize].1 != fb || tb != fb {
-            return CC_END;
+            return dg!(2, CC_END);
         }
         if pc.f_blocks.is_empty() && cert.cut_rank[ec as usize] >= cert.cut_rank[ci] {
-            return CC_RANK;
+            return dg!(2, CC_RANK);
         }
         // Bind the end block's parameters.
         let prm = &f.blocks[fb as usize].params;
         if prm.len() != targs.len() {
-            return CC_END;
+            return dg!(2, CC_END);
         }
         let mut q = 0;
         while q < prm.len() {
@@ -2585,7 +2597,7 @@ mod path_check {
         let (l, mng) = e;
         let v = meaning_node(ar, f, mng);
         if v == NONE {
-            return CC_UNDEF;
+            return dg!(2, CC_UNDEF);
         }
         let lits0 = Lits::new();
         let w = match mng {
@@ -2593,7 +2605,7 @@ mod path_check {
             LocMeaning::EntryWord { .. } => v,
         };
         if w == NONE {
-            return CC_UNDEF;
+            return dg!(2, CC_UNDEF);
         }
         match l {
             MachLoc::Reg(r) => {
@@ -2605,7 +2617,7 @@ mod path_check {
                     st.mem.push((a, wd, w));
                     VALID
                 }
-                None => CC_FORMAT,
+                None => dg!(2, CC_FORMAT),
             },
         }
     }
@@ -2751,7 +2763,7 @@ mod path_check {
                 // A failure exit of a tgt float step leaves the segment: v0 does not relate it
                 // (uncovered).
                 if failed {
-                    (CC_END, None)
+                    (dg!(2, CC_END), None)
                 } else {
                     (VALID, None)
                 }
@@ -2780,7 +2792,7 @@ mod path_check {
                     ps.bars.push(Bar { step, op, imm, args, results: res });
                     (VALID, None)
                 } else {
-                    (CC_SYNC, None)
+                    (dg!(2, CC_SYNC), None)
                 }
             }
             Ev::Gc { .. } => (VALID, None),
@@ -2805,7 +2817,7 @@ mod path_check {
         let (l, mng) = e;
         let want = want_word(ar, f, ps, mng, st.epoch, work);
         if want == NONE {
-            return CC_UNDEF;
+            return dg!(2, CC_UNDEF);
         }
         let got = match l {
             MachLoc::Reg(r) => reg_get(ar, st, *r),
@@ -2815,7 +2827,9 @@ mod path_check {
             },
         };
         if got != want {
-            CC_END
+            let t = alloc::format!("end_loc {:?}: got {} want {}", l, crate::diag::show(ar, got, 4), crate::diag::show(ar, want, 4));
+            crate::diag::note(1, &t);
+            dg!(2, CC_END)
         } else {
             VALID
         }
@@ -2948,6 +2962,46 @@ mod path_check {
     /// Does decision `d` justify that src condition `cond` (a value node: a `Bool`-lane
     /// compare, or a `Fails` predicate) `holds`?
     fn justifies(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, d: Decision, cond: u32, holds: bool, work: &mut u64) -> bool {
+        let ok = justifies0(ar, ps, px, d, cond, holds, work);
+        if !ok {
+            let (kind, op) = match ar.get(cond) {
+                Node::Op(op, _, _) => (1u64, op as u64),
+                Node::Fails(op, _, _) => (2u64, op as u64),
+                Node::BoolC(_) => (3u64, 0),
+                _ => (4u64, 0),
+            };
+            let (sub, rule) = match d {
+                Decision::Const => (1u64, 0u64),
+                Decision::FromTgtWord { step, rule, first, count } => {
+                    if lit_ep_of(ps, step).is_none() {
+                        (2, rule as u64)
+                    } else if premises(ps, px, first, count).is_none() {
+                        (3, rule as u64)
+                    } else {
+                        if let Some((lit, pol, _)) = lit_ep_of(ps, step) {
+                            let t = alloc::format!("{}{}", if pol { "" } else { "!" }, crate::diag::show(ar, lit, 4));
+                            crate::diag::note(5, &t);
+                        }
+                        (4, rule as u64)
+                    }
+                }
+                _ => (5, 0),
+            };
+            let t = crate::diag::show(ar, cond, 4); crate::diag::note(4, &t);
+            let mut all = String::new();
+            let mut q = 0;
+            while q < ps.lit_at.len() {
+                let (st_, n_, p_, e_) = ps.lit_at[q];
+                let one = alloc::format!("s{}e{}:{}{} ; ", st_, e_, if p_ { "" } else { "!" }, crate::diag::show(ar, n_, 3));
+                all.push_str(&one);
+                q += 1;
+            }
+            crate::diag::note(6, &all); crate::diag::extra(crate::certcheck::CC_DECIDE, (sub << 56) | ((ps.next_dec.min(255) as u64) << 48) | ((rule & 0xFF) << 40) | (kind << 32) | (holds as u64) << 31 | op);
+        }
+        ok
+    }
+
+    fn justifies0(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, d: Decision, cond: u32, holds: bool, work: &mut u64) -> bool {
         match d {
             Decision::Const => match ar.get(cond) {
                 Node::BoolC(b) => b == holds,
@@ -3430,16 +3484,16 @@ mod path_check {
     fn src_walk(ar: &mut Arena, f: &SsaFunction, cert: &Cert, _ci: usize, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, work: &mut u64) -> SrcOut {
         let _ = cert;
         if pc.f_blocks.len() != pc.f_arms.len() {
-            return SrcOut::Bad(CC_FORMAT);
+            return SrcOut::Bad(dg!(2, CC_FORMAT));
         }
         if pc.f_blocks.is_empty() {
             // Stutter: the src stays at the start of its block.
             return match pc.end {
                 PathEnd::Block(b) => SrcOut::Edge(b, block_params(ar, f, ps, b)),
-                _ => SrcOut::Bad(CC_END),
+                _ => SrcOut::Bad(dg!(2, CC_END)),
             };
         }
-        let mut out = SrcOut::Bad(CC_END);
+        let mut out = SrcOut::Bad(dg!(2, CC_END));
         let mut bi = 0;
         let mut going = true;
         while going && bi < pc.f_blocks.len() {
@@ -3456,7 +3510,7 @@ mod path_check {
     fn src_block(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, bi: usize, work: &mut u64) -> (SrcOut, bool) {
         let b = pc.f_blocks[bi] as usize;
         if b >= f.blocks.len() {
-            return (SrcOut::Bad(CC_FORMAT), false);
+            return (SrcOut::Bad(dg!(2, CC_FORMAT)), false);
         }
         let arm = pc.f_arms[bi];
         let fr = failure_row(&f.blocks[b], arm);
@@ -3475,7 +3529,7 @@ mod path_check {
             Some(x) => x,
             None => {
                 if arm < nfail {
-                    SrcOut::Bad(CC_FORMAT)
+                    SrcOut::Bad(dg!(2, CC_FORMAT))
                 } else {
                     let r = src_term(ar, f, px, ps, b, arm - nfail, work);
                     ps.step += 1;
@@ -3487,7 +3541,7 @@ mod path_check {
             SrcOut::Edge(t, a) => {
                 if bi + 1 < pc.f_blocks.len() {
                     if pc.f_blocks[bi + 1] != t || !bind_params(f, ps, t, &a) {
-                        (SrcOut::Bad(CC_FORMAT), false)
+                        (SrcOut::Bad(dg!(2, CC_FORMAT)), false)
                     } else {
                         (SrcOut::Edge(t, a), true)
                     }
@@ -3551,82 +3605,83 @@ mod path_check {
     }
 
     fn src_row(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, k: usize, takes: bool, work: &mut u64) -> RowOut {
+        crate::diag::pos(b, k);
         let ins = &f.blocks[b].instrs[k];
         let mut uses: Vec<ValId> = Vec::new();
         instr_uses(ins, &mut uses);
         let args = syms(ar, f, ps, &uses);
         if has_none(&args) {
-            return RowOut::Bad(CC_UNLISTED);
+            return RowOut::Bad(dg!(2, CC_UNLISTED));
         }
         if let SsaInstr::CallBif { mod_atom, fun_atom, args: bargs, .. } = ins {
             // Only a BIF-first name is a BIF barrier (`bif_first`); any other import is a call
             // into a module, not related here.
             if !has_key(&ps.bifs, (*mod_atom, *fun_atom, bargs.len())) {
-                return RowOut::Bad(CC_UNDEF);
+                return RowOut::Bad(dg!(2, CC_UNDEF));
             }
         }
         let s = instr_sym(ar, f, ins, &args);
         match s.kind {
             Kind::Marker => {
                 if takes {
-                    RowOut::Bad(CC_FORMAT)
+                    RowOut::Bad(dg!(2, CC_FORMAT))
                 } else {
                     RowOut::Next
                 }
             }
             Kind::Pure => {
                 if takes || s.defs.len() != 1 || s.defs[0].1 == NONE {
-                    return RowOut::Bad(CC_UNDEF);
+                    return RowOut::Bad(dg!(2, CC_UNDEF));
                 }
                 ps.env[s.defs[0].0 .0 as usize] = s.defs[0].1;
                 RowOut::Next
             }
             Kind::Fallible => {
                 if s.defs.len() != 1 || s.fails == NONE {
-                    return RowOut::Bad(CC_UNDEF);
+                    return RowOut::Bad(dg!(2, CC_UNDEF));
                 }
                 let d = match next_dec(ps, px) {
                     Some(d) => d,
-                    None => return RowOut::Bad(CC_DECIDE),
+                    None => { crate::diag::extra(crate::certcheck::CC_DECIDE, 6u64 << 56); return RowOut::Bad(dg!(2, CC_DECIDE)) }
                 };
                 if !justifies(ar, ps, px, d, s.fails, takes, work) {
-                    return RowOut::Bad(CC_DECIDE);
+                    return RowOut::Bad(dg!(2, CC_DECIDE));
                 }
                 if takes {
                     match s.exit {
                         Some(t) => RowOut::Left(t.0, Vec::new()),
-                        None => RowOut::Bad(CC_END),
+                        None => RowOut::Bad(dg!(2, CC_END)),
                     }
                 } else {
                     ps.env[s.defs[0].0 .0 as usize] = s.defs[0].1;
                     RowOut::Next
                 }
             }
-            Kind::Unsupported => RowOut::Bad(CC_UNDEF),
+            Kind::Unsupported => RowOut::Bad(dg!(2, CC_UNDEF)),
             _ => {
                 // An effect: the next tgt barrier, by the certificate's pair.
                 if takes {
                     // Exception edges are not related on this side yet (uncovered).
-                    return RowOut::Bad(CC_END);
+                    return RowOut::Bad(dg!(2, CC_END));
                 }
                 let key = match barrier_key(ins) {
                     Some(x) => x,
-                    None => return RowOut::Bad(CC_UNDEF),
+                    None => return RowOut::Bad(dg!(2, CC_UNDEF)),
                 };
                 let res = match pair_barrier(ar, f, px, ps, &key, work) {
                     Some(r) => r,
-                    None => return RowOut::Bad(CC_SYNC),
+                    None => return RowOut::Bad(dg!(2, CC_SYNC)),
                 };
                 // Results: the src row's defs take the barrier's shared result nodes.
                 if s.defs.len() != res.len() {
-                    return RowOut::Bad(CC_SYNC);
+                    return RowOut::Bad(dg!(2, CC_SYNC));
                 }
                 if let SsaInstr::Send { dst, msg, .. } = ins {
                     // `pid ! msg` is `msg`: the def takes the message's own value, not the
                     // runtime's result word (no runtime fact is needed for it).
                     let v = src_val(ar, f, ps, msg.0);
                     if v == NONE {
-                        return RowOut::Bad(CC_UNLISTED);
+                        return RowOut::Bad(dg!(2, CC_UNLISTED));
                     }
                     ps.env[dst.0 as usize] = v;
                     return RowOut::Next;
@@ -3647,14 +3702,18 @@ mod path_check {
     /// shared result nodes are returned; `None` otherwise.
     fn pair_barrier(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, key: &(u32, Vec<u64>, Vec<ValId>), work: &mut u64) -> Option<Vec<u32>> {
         if ps.next_pair >= px.pairs.len() || ps.next_bar >= ps.bars.len() {
+            crate::diag::extra(crate::certcheck::CC_SYNC, (1u64 << 56) | ((key.0 as u64) << 16));
             return None;
         }
         let (ts, ss) = px.pairs[ps.next_pair];
         let bar = &ps.bars[ps.next_bar];
-        if ts != bar.step || ss != ps.step || bar.op != key.0 || bar.imm != key.1 || bar.args.len() != key.2.len() {
+        let sub: u64 = if ts != bar.step || ss != ps.step { 2 } else if bar.op != key.0 { 3 } else if bar.imm != key.1 { 4 } else if bar.args.len() != key.2.len() { 5 } else { 0 };
+        if sub != 0 {
+            crate::diag::extra(crate::certcheck::CC_SYNC, (sub << 56) | ((bar.op as u64) << 32) | ((key.0 as u64) << 16) | (bar.args.len() as u64) << 8 | key.2.len() as u64);
             return None;
         }
         if !bar_args_ok(ar, f, ps, &key.2, work) {
+            crate::diag::extra(crate::certcheck::CC_SYNC, (6u64 << 56) | ((bar.op as u64) << 32) | ((key.0 as u64) << 16) | (key.2.len() as u64));
             return None;
         }
         let res = ps.bars[ps.next_bar].results.clone();
@@ -3670,6 +3729,11 @@ mod path_check {
         while i < vs.len() && ok {
             let w = arg_word(ar, f, ps, vs[i].0, work);
             ok = w != NONE && w == ps.bars[ps.next_bar].args[i];
+            if !ok {
+                let sv = src_val(ar, f, ps, vs[i].0);
+                let t = alloc::format!("arg[{}] of {}: src {} (val {}) tgt {}", i, vs.len(), crate::diag::show(ar, w, 4), crate::diag::show(ar, sv, 3), crate::diag::show(ar, ps.bars[ps.next_bar].args[i], 4));
+                crate::diag::note(3, &t);
+            }
             i += 1;
         }
         ok
@@ -3685,12 +3749,13 @@ mod path_check {
     }
 
     fn src_term(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, arm: u32, work: &mut u64) -> SrcOut {
+        crate::diag::pos(b, 0xFFFF_FFFF);
         let t = &f.blocks[b].term;
         let mut uses: Vec<ValId> = Vec::new();
         term_uses(t, &mut uses);
         let ops = syms(ar, f, ps, &uses);
         if has_none(&ops) {
-            return SrcOut::Bad(CC_UNLISTED);
+            return SrcOut::Bad(dg!(2, CC_UNLISTED));
         }
         if let SsaTerm::Switch { val, kind, cases, default, default_args } = t {
             return src_switch(ar, f, px, ps, *val, *kind, cases, *default, default_args, arm, work);
@@ -3700,10 +3765,10 @@ mod path_check {
             // paired like a `CallBif` row, then a return of its result. Any other name is a call
             // into another module, not related here (fail-closed).
             if arm != 0 {
-                return SrcOut::Bad(CC_FORMAT);
+                return SrcOut::Bad(dg!(2, CC_FORMAT));
             }
             if !has_key(&ps.bifs, (*mod_atom, *fun_atom, args.len())) {
-                return SrcOut::Bad(CC_UNDEF);
+                return SrcOut::Bad(dg!(2, CC_UNDEF));
             }
             let mut imm = Vec::new();
             imm.push(*mod_atom as u64);
@@ -3716,29 +3781,29 @@ mod path_check {
                         vs.push(res[0]);
                         SrcOut::Exit(TermSym::Return(vs))
                     } else {
-                        SrcOut::Bad(CC_SYNC)
+                        SrcOut::Bad(dg!(2, CC_SYNC))
                     }
                 }
-                None => SrcOut::Bad(CC_SYNC),
+                None => SrcOut::Bad(dg!(2, CC_SYNC)),
             };
         }
         let ts = term_sym(t, &ops);
         match &ts {
             TermSym::Goto { cond, edges } => {
                 if (arm as usize) >= edges.len() {
-                    return SrcOut::Bad(CC_FORMAT);
+                    return SrcOut::Bad(dg!(2, CC_FORMAT));
                 }
                 if *cond != NONE {
                     // Branch: edge 0 iff `cond`.
                     if edges.len() != 2 {
-                        return SrcOut::Bad(CC_UNDEF);
+                        return SrcOut::Bad(dg!(2, CC_UNDEF));
                     }
                     let d = match next_dec(ps, px) {
                         Some(d) => d,
-                        None => return SrcOut::Bad(CC_DECIDE),
+                        None => { crate::diag::extra(crate::certcheck::CC_DECIDE, 6u64 << 56); return SrcOut::Bad(dg!(2, CC_DECIDE)) }
                     };
                     if !justifies(ar, ps, px, d, *cond, arm == 0, work) {
-                        return SrcOut::Bad(CC_DECIDE);
+                        return SrcOut::Bad(dg!(2, CC_DECIDE));
                     }
                 }
                 let (tb, a) = &edges[arm as usize];
@@ -3746,7 +3811,7 @@ mod path_check {
             }
             TermSym::Return(_) | TermSym::TailCall(_, _) => {
                 if arm != 0 {
-                    SrcOut::Bad(CC_FORMAT)
+                    SrcOut::Bad(dg!(2, CC_FORMAT))
                 } else {
                     SrcOut::Exit(ts)
                 }
@@ -3757,12 +3822,12 @@ mod path_check {
                 // function; the target raises the same class with the same reason word.
                 SsaTerm::Raise { class, .. } => {
                     if arm != 0 || ops.len() != 1 {
-                        SrcOut::Bad(CC_FORMAT)
+                        SrcOut::Bad(dg!(2, CC_FORMAT))
                     } else {
                         SrcOut::Raise(*class, ops[0])
                     }
                 }
-                _ => SrcOut::Bad(CC_UNDEF),
+                _ => SrcOut::Bad(dg!(2, CC_UNDEF)),
             },
         }
     }
@@ -3783,16 +3848,16 @@ mod path_check {
 
     fn src_switch(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, val: ValId, kind: crate::ssa::SwitchKind, cases: &[crate::ssa::SwitchCase], default: crate::ssa::BlockId, default_args: &[ValId], arm: u32, work: &mut u64) -> SrcOut {
         if kind != crate::ssa::SwitchKind::Exact {
-            return SrcOut::Bad(CC_UNDEF);
+            return SrcOut::Bad(dg!(2, CC_UNDEF));
         }
         let n = cases.len();
         let a = arm as usize;
         if a > n {
-            return SrcOut::Bad(CC_FORMAT);
+            return SrcOut::Bad(dg!(2, CC_FORMAT));
         }
         let v = src_val(ar, f, ps, val.0);
         if v == NONE {
-            return SrcOut::Bad(CC_UNLISTED);
+            return SrcOut::Bad(dg!(2, CC_UNLISTED));
         }
         // Keys `0..=a` (the taken one last, `holds`), or all `n` keys for the default.
         let last = if a < n { a + 1 } else { n };
@@ -3809,12 +3874,12 @@ mod path_check {
                         ok = false;
                     }
                 }
-                None => ok = false,
+                None => { crate::diag::extra(crate::certcheck::CC_DECIDE, 6u64 << 56); ok = false }
             }
             j += 1;
         }
         if !ok {
-            return SrcOut::Bad(CC_DECIDE);
+            return SrcOut::Bad(dg!(2, CC_DECIDE));
         }
         let (tb, targs): (crate::ssa::BlockId, &[ValId]) = if a < n { (cases[a].target, &cases[a].args) } else { (default, default_args) };
         SrcOut::Edge(tb.0, syms(ar, f, ps, targs))
@@ -4021,7 +4086,15 @@ mod path_check {
         while ok && i < vals.len() {
             let w = vword(ar, ps, vals[i], work);
             ok = w != NONE && w == words[i];
+            if !ok {
+                let t = alloc::format!("words[{}]: src {} (val {}) tgt {}", i, crate::diag::show(ar, w, 4), crate::diag::show(ar, vals[i], 3), crate::diag::show(ar, words[i], 4));
+                crate::diag::note(1, &t);
+            }
             i += 1;
+        }
+        if vals.len() != words.len() {
+            let t = alloc::format!("words len src {} tgt {}", vals.len(), words.len());
+            crate::diag::note(1, &t);
         }
         ok
     }
@@ -4040,7 +4113,7 @@ mod path_check {
         if ok {
             VALID
         } else {
-            CC_END
+            dg!(2, CC_END)
         }
     }
 
@@ -4056,7 +4129,7 @@ mod path_check {
         if ok {
             VALID
         } else {
-            CC_END
+            dg!(2, CC_END)
         }
     }
 

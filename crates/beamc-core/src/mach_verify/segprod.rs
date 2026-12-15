@@ -1380,7 +1380,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             Ok(Op::Step(StepKind::Float, ws))
         }
         MachOp::CallRt { .. } => Err(ERR_CALLRT),
-        _ => Err(ERR_OP),
+        _ => { crate::diag::op_pos(pos); Err(ERR_OP) }
     }
 }
 
