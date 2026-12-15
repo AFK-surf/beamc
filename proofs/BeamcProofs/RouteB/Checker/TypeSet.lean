@@ -508,6 +508,318 @@ theorem ts_loop2 (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
     · ok_inj step; subst step; exact ⟨g0, inv⟩
   · refine ⟨Grows.refl _, fun _ => ⟨?_, ?_⟩⟩ <;> intro e <;> simp at e
 
+set_option maxHeartbeats 800000 in
+theorem word_rule_loop0_sub {pre all r : certcheck_word.Lits} {i : Usize}
+    (h : certcheck_mach.path_check.word_rule_loop0 pre all i = ok r)
+    (hall : ∀ p ∈ all.v.val, p ∈ pre.v.val) : ∀ p ∈ r.v.val, p ∈ pre.v.val := by
+  unfold certcheck_mach.path_check.word_rule_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_word.Lits × Usize) => ∀ p ∈ st.1.v.val, p ∈ pre.v.val)
+    (fun (r : certcheck_word.Lits) => ∀ p ∈ r.v.val, p ∈ pre.v.val) ?_ ?_ _ _ hall h
+  · rintro ⟨al, i⟩ ⟨al2, i2⟩ inv step
+    unfold certcheck_mach.path_check.word_rule_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨al1, hal1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, -⟩ := step
+      unfold certcheck_word.Lits.push at hal1
+      obtain ⟨v, hv, hal1⟩ := (bind_eq_ok _ _ _).mp hal1
+      ok_inj hal1
+      subst hal1
+      intro p hp
+      rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact inv p hp
+      · simp at hp; subst hp
+        obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        exact he ▸ List.getElem_mem hlt
+    · simp at step
+  · rintro ⟨al, i⟩ y inv step
+    unfold certcheck_mach.path_check.word_rule_loop0.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact inv
+
+set_option maxHeartbeats 800000 in
+theorem word_rule_loop1_sub {pre all r : certcheck_word.Lits} {i : Usize}
+    (h : certcheck_mach.path_check.word_rule_loop1 pre all i = ok r)
+    (hall : ∀ p ∈ all.v.val, p ∈ pre.v.val) : ∀ p ∈ r.v.val, p ∈ pre.v.val := by
+  unfold certcheck_mach.path_check.word_rule_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_word.Lits × Usize) => ∀ p ∈ st.1.v.val, p ∈ pre.v.val)
+    (fun (r : certcheck_word.Lits) => ∀ p ∈ r.v.val, p ∈ pre.v.val) ?_ ?_ _ _ hall h
+  · rintro ⟨al, i⟩ ⟨al2, i2⟩ inv step
+    unfold certcheck_mach.path_check.word_rule_loop1.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨al1, hal1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, -⟩ := step
+      unfold certcheck_word.Lits.push at hal1
+      obtain ⟨v, hv, hal1⟩ := (bind_eq_ok _ _ _).mp hal1
+      ok_inj hal1
+      subst hal1
+      intro p hp
+      rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact inv p hp
+      · simp at hp; subst hp
+        obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        exact he ▸ List.getElem_mem hlt
+    · simp at step
+  · rintro ⟨al, i⟩ y inv step
+    unfold certcheck_mach.path_check.word_rule_loop1.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact inv
+
+set_option maxHeartbeats 800000 in
+theorem word_rule_loop2_sub {pre all r : certcheck_word.Lits} {i : Usize}
+    (h : certcheck_mach.path_check.word_rule_loop2 pre all i = ok r)
+    (hall : ∀ p ∈ all.v.val, p ∈ pre.v.val) : ∀ p ∈ r.v.val, p ∈ pre.v.val := by
+  unfold certcheck_mach.path_check.word_rule_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_word.Lits × Usize) => ∀ p ∈ st.1.v.val, p ∈ pre.v.val)
+    (fun (r : certcheck_word.Lits) => ∀ p ∈ r.v.val, p ∈ pre.v.val) ?_ ?_ _ _ hall h
+  · rintro ⟨al, i⟩ ⟨al2, i2⟩ inv step
+    unfold certcheck_mach.path_check.word_rule_loop2.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨al1, hal1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, -⟩ := step
+      unfold certcheck_word.Lits.push at hal1
+      obtain ⟨v, hv, hal1⟩ := (bind_eq_ok _ _ _).mp hal1
+      ok_inj hal1
+      subst hal1
+      intro p hp
+      rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact inv p hp
+      · simp at hp; subst hp
+        obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        exact he ▸ List.getElem_mem hlt
+    · simp at step
+  · rintro ⟨al, i⟩ y inv step
+    unfold certcheck_mach.path_check.word_rule_loop2.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact inv
+
+set_option maxHeartbeats 800000 in
+theorem word_rule_loop3_sub {pre all r : certcheck_word.Lits} {i : Usize}
+    (h : certcheck_mach.path_check.word_rule_loop3 pre all i = ok r)
+    (hall : ∀ p ∈ all.v.val, p ∈ pre.v.val) : ∀ p ∈ r.v.val, p ∈ pre.v.val := by
+  unfold certcheck_mach.path_check.word_rule_loop3 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_word.Lits × Usize) => ∀ p ∈ st.1.v.val, p ∈ pre.v.val)
+    (fun (r : certcheck_word.Lits) => ∀ p ∈ r.v.val, p ∈ pre.v.val) ?_ ?_ _ _ hall h
+  · rintro ⟨al, i⟩ ⟨al2, i2⟩ inv step
+    unfold certcheck_mach.path_check.word_rule_loop3.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨al1, hal1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, -⟩ := step
+      unfold certcheck_word.Lits.push at hal1
+      obtain ⟨v, hv, hal1⟩ := (bind_eq_ok _ _ _).mp hal1
+      ok_inj hal1
+      subst hal1
+      intro p hp
+      rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact inv p hp
+      · simp at hp; subst hp
+        obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        exact he ▸ List.getElem_mem hlt
+    · simp at step
+  · rintro ⟨al, i⟩ y inv step
+    unfold certcheck_mach.path_check.word_rule_loop3.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact inv
+
+set_option maxHeartbeats 800000 in
+theorem word_rule_loop4_sub {pre all r : certcheck_word.Lits} {i : Usize}
+    (h : certcheck_mach.path_check.word_rule_loop4 pre all i = ok r)
+    (hall : ∀ p ∈ all.v.val, p ∈ pre.v.val) : ∀ p ∈ r.v.val, p ∈ pre.v.val := by
+  unfold certcheck_mach.path_check.word_rule_loop4 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_word.Lits × Usize) => ∀ p ∈ st.1.v.val, p ∈ pre.v.val)
+    (fun (r : certcheck_word.Lits) => ∀ p ∈ r.v.val, p ∈ pre.v.val) ?_ ?_ _ _ hall h
+  · rintro ⟨al, i⟩ ⟨al2, i2⟩ inv step
+    unfold certcheck_mach.path_check.word_rule_loop4.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨al1, hal1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, -⟩ := step
+      unfold certcheck_word.Lits.push at hal1
+      obtain ⟨v, hv, hal1⟩ := (bind_eq_ok _ _ _).mp hal1
+      ok_inj hal1
+      subst hal1
+      intro p hp
+      rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact inv p hp
+      · simp at hp; subst hp
+        obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        exact he ▸ List.getElem_mem hlt
+    · simp at step
+  · rintro ⟨al, i⟩ y inv step
+    unfold certcheck_mach.path_check.word_rule_loop4.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact inv
+
+set_option maxHeartbeats 800000 in
+theorem word_rule_loop5_sub {pre all r : certcheck_word.Lits} {i : Usize}
+    (h : certcheck_mach.path_check.word_rule_loop5 pre all i = ok r)
+    (hall : ∀ p ∈ all.v.val, p ∈ pre.v.val) : ∀ p ∈ r.v.val, p ∈ pre.v.val := by
+  unfold certcheck_mach.path_check.word_rule_loop5 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_word.Lits × Usize) => ∀ p ∈ st.1.v.val, p ∈ pre.v.val)
+    (fun (r : certcheck_word.Lits) => ∀ p ∈ r.v.val, p ∈ pre.v.val) ?_ ?_ _ _ hall h
+  · rintro ⟨al, i⟩ ⟨al2, i2⟩ inv step
+    unfold certcheck_mach.path_check.word_rule_loop5.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨al1, hal1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, -⟩ := step
+      unfold certcheck_word.Lits.push at hal1
+      obtain ⟨v, hv, hal1⟩ := (bind_eq_ok _ _ _).mp hal1
+      ok_inj hal1
+      subst hal1
+      intro p hp
+      rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact inv p hp
+      · simp at hp; subst hp
+        obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        exact he ▸ List.getElem_mem hlt
+    · simp at step
+  · rintro ⟨al, i⟩ y inv step
+    unfold certcheck_mach.path_check.word_rule_loop5.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact inv
+
+set_option maxHeartbeats 800000 in
+theorem word_rule_loop6_sub {pre all r : certcheck_word.Lits} {i : Usize}
+    (h : certcheck_mach.path_check.word_rule_loop6 pre all i = ok r)
+    (hall : ∀ p ∈ all.v.val, p ∈ pre.v.val) : ∀ p ∈ r.v.val, p ∈ pre.v.val := by
+  unfold certcheck_mach.path_check.word_rule_loop6 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_word.Lits × Usize) => ∀ p ∈ st.1.v.val, p ∈ pre.v.val)
+    (fun (r : certcheck_word.Lits) => ∀ p ∈ r.v.val, p ∈ pre.v.val) ?_ ?_ _ _ hall h
+  · rintro ⟨al, i⟩ ⟨al2, i2⟩ inv step
+    unfold certcheck_mach.path_check.word_rule_loop6.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨al1, hal1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, -⟩ := step
+      unfold certcheck_word.Lits.push at hal1
+      obtain ⟨v, hv, hal1⟩ := (bind_eq_ok _ _ _).mp hal1
+      ok_inj hal1
+      subst hal1
+      intro p hp
+      rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact inv p hp
+      · simp at hp; subst hp
+        obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        exact he ▸ List.getElem_mem hlt
+    · simp at step
+  · rintro ⟨al, i⟩ y inv step
+    unfold certcheck_mach.path_check.word_rule_loop6.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact inv
+
+set_option maxHeartbeats 800000 in
+theorem word_rule_loop7_sub {pre all r : certcheck_word.Lits} {i : Usize}
+    (h : certcheck_mach.path_check.word_rule_loop7 pre all i = ok r)
+    (hall : ∀ p ∈ all.v.val, p ∈ pre.v.val) : ∀ p ∈ r.v.val, p ∈ pre.v.val := by
+  unfold certcheck_mach.path_check.word_rule_loop7 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : certcheck_word.Lits × Usize) => ∀ p ∈ st.1.v.val, p ∈ pre.v.val)
+    (fun (r : certcheck_word.Lits) => ∀ p ∈ r.v.val, p ∈ pre.v.val) ?_ ?_ _ _ hall h
+  · rintro ⟨al, i⟩ ⟨al2, i2⟩ inv step
+    unfold certcheck_mach.path_check.word_rule_loop7.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨⟨i2', b⟩, hidx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨al1, hal1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      ok_inj step
+      obtain ⟨rfl, -⟩ := step
+      unfold certcheck_word.Lits.push at hal1
+      obtain ⟨v, hv, hal1⟩ := (bind_eq_ok _ _ _).mp hal1
+      ok_inj hal1
+      subst hal1
+      intro p hp
+      rw [BeamcProofs.CertCheck.ArenaOk.vec_push_val hv] at hp
+      rcases List.mem_append.mp hp with hp | hp
+      · exact inv p hp
+      · simp at hp; subst hp
+        obtain ⟨hlt, he⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hidx
+        exact he ▸ List.getElem_mem hlt
+    · simp at step
+  · rintro ⟨al, i⟩ y inv step
+    unfold certcheck_mach.path_check.word_rule_loop7.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      simp at step
+    · ok_inj step; subst step; exact inv
+
 end TypeSet
 
 end BeamcProofs.RouteB.Cut.Wexpand
