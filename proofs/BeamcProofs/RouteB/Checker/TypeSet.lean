@@ -246,8 +246,8 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
       obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
       by_cases hb2v : b2 = true
-      · simp only [hb2v, ↓reduceIte] at h; ok_inj h; exact h.1.elim
-      simp only [hb2v, ↓reduceIte] at h
+      · simp only [hb2v, ↓reduceIte, if_true, if_false] at h; ok_inj h; exact h.1.elim
+      simp only [hb2v, ↓reduceIte, if_true, if_false] at h
       have hb2f : b2 = false := by simpa using hb2v
       rw [hb2f] at hb2
       have hm60 := opt_ne_false_u64 hb2
@@ -868,9 +868,9 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
     have dec : ar6 = ar' ∧ (holds = true → it = true ∨ (ib = true ∧ st = true)) ∧
         (holds = false → iaf = true ∧ (subs.val = [] ∨ nb = true ∨ (ib = true ∧ saf = true))) := by
       cases holds
-      · simp only [Bool.false_eq_true, ↓reduceIte] at h
+      · simp only [Bool.false_eq_true, ↓reduceIte, if_true, if_false] at h
         by_cases hiaf : iaf = true
-        · simp only [hiaf, ↓reduceIte] at h
+        · simp only [hiaf, ↓reduceIte, if_true, if_false] at h
           obtain ⟨be, hbe, h⟩ := (bind_eq_ok _ _ _).mp h
           have hbe' : be = true → subs.val = [] := by
             intro e; subst e
@@ -878,27 +878,27 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
             ok_inj hbe
             simpa using hbe
           by_cases hbt : be = true
-          · simp only [hbt, ↓reduceIte] at h; ok_inj h
+          · simp only [hbt, ↓reduceIte, if_true, if_false] at h; ok_inj h
             exact ⟨h.2, fun e => by cases e, fun _ => ⟨hiaf, .inl (hbe' hbt)⟩⟩
-          · simp only [hbt, ↓reduceIte] at h
+          · simp only [hbt, ↓reduceIte, if_true, if_false] at h
             by_cases hnbt : nb = true
-            · simp only [hnbt, ↓reduceIte] at h; ok_inj h
+            · simp only [hnbt, ↓reduceIte, if_true, if_false] at h; ok_inj h
               exact ⟨h.2, fun e => by cases e, fun _ => ⟨hiaf, .inr (.inl hnbt)⟩⟩
-            · simp only [hnbt, ↓reduceIte] at h
+            · simp only [hnbt, ↓reduceIte, if_true, if_false] at h
               by_cases hibt : ib = true
-              · simp only [hibt, ↓reduceIte] at h; ok_inj h
+              · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h
                 exact ⟨h.2, fun e => by cases e, fun _ => ⟨hiaf, .inr (.inr ⟨hibt, h.1⟩)⟩⟩
-              · simp only [hibt, ↓reduceIte] at h; ok_inj h; exact h.1.elim
-        · simp only [hiaf, ↓reduceIte] at h; ok_inj h; exact h.1.elim
-      · simp only [↓reduceIte] at h
+              · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h; exact h.1.elim
+        · simp only [hiaf, ↓reduceIte, if_true, if_false] at h; ok_inj h; exact h.1.elim
+      · simp only [↓reduceIte, if_true, if_false] at h
         by_cases hit : it = true
-        · simp only [hit, ↓reduceIte] at h; ok_inj h
+        · simp only [hit, ↓reduceIte, if_true, if_false] at h; ok_inj h
           exact ⟨h.2, fun _ => .inl hit, fun e => by cases e⟩
-        · simp only [hit, ↓reduceIte] at h
+        · simp only [hit, ↓reduceIte, if_true, if_false] at h
           by_cases hibt : ib = true
-          · simp only [hibt, ↓reduceIte] at h; ok_inj h
+          · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h
             exact ⟨h.2, fun _ => .inr ⟨hibt, h.1⟩, fun e => by cases e⟩
-          · simp only [hibt, ↓reduceIte] at h; ok_inj h; exact h.1.elim
+          · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h; exact h.1.elim
     obtain ⟨e6, dtrue, dfalse⟩ := dec
     rw [← e6] at hg
     obtain ⟨e1, ev, hhd⟩ := ts_loop0 hp h0
@@ -1132,7 +1132,7 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (henv : TypeSetE
   rw [c27] at h
   unfold certcheck_mach.path_check.word_rule at h
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n28,
-    if_false, ite_false, ↓reduceIte] at h
+    if_false, ite_false, ↓reduceIte, if_true, if_false] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have hfr := Wexpand.wexpandFrameThm
