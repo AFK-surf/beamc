@@ -92,6 +92,39 @@ pub fn resident_pages(lo: usize, hi: usize) -> usize {
     v.iter().filter(|b| **b & 1 != 0).count()
 }
 
+/// The user virtual address space process stacks are reserved in: the target's user half
+/// (x86-64: 47 bits; AArch64: 48 bits on Linux, Linux's default `ARM64_VA_BITS_48`; 47 bits on
+/// macOS, `MACH_VM_MAX_ADDRESS`; 39 bits on OpenBSD, `USER_SPACE_BITS`), less the soft
+/// `RLIMIT_AS` when one is set, and on OpenBSD the soft `RLIMIT_DATA`, which charges every
+/// writable mapping (the stack slabs included). The bit counts are each system's default: a
+/// kernel built with fewer (AArch64 Linux with 39-, 42- or 47-bit virtual addresses) has less,
+/// so there this is above the real space.
+pub(crate) fn stack_address_space() -> usize {
+    let bits = if cfg!(any(target_arch = "x86_64", target_os = "macos")) {
+        47
+    } else if cfg!(target_os = "openbsd") {
+        39
+    } else {
+        48
+    };
+    let mut space: usize = 1 << bits;
+    #[cfg(not(target_os = "openbsd"))]
+    let resource = libc::RLIMIT_AS;
+    #[cfg(target_os = "openbsd")]
+    let resource = libc::RLIMIT_DATA;
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is a valid `rlimit` for the call to fill.
+    if unsafe { libc::getrlimit(resource, &mut limit) } == 0
+        && limit.rlim_cur != libc::RLIM_INFINITY
+    {
+        space = space.min(usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX));
+    }
+    space
+}
+
 /// Reserves a native stack slab and protects guard pages where required.
 /// Returns its base address and the guard size for each stack in it.
 pub(crate) fn reserve_stack_slab(reserve: usize, capacity: usize, hint: usize) -> (usize, usize) {
