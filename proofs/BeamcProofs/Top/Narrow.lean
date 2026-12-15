@@ -23,7 +23,7 @@ namespace BeamcProofs.Top.Narrow
 open Aeneas Aeneas.Std Result ControlFlow beamc_core BeamcCore.Opt
 open BeamcCore.Lift
 open BeamcProofs.Opt.Escape (loop_success)
-open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Arg)
+open BeamcProofs.Sim.BeamToSsa.LiftF0Rows (F0Src F0Atom F0Arg)
 open BeamcProofs.Sim.BeamToSsa.LiftAdmit (Admitted admittedSpecs OpSpec opcodes_eq mem_label mem_funcInfo
   mem_intCodeEnd mem_call mem_callLast mem_callOnly mem_return mem_move mem_callExtOnly mem_line mem_testHeap)
 
@@ -133,9 +133,75 @@ theorem opcode_allowed_true {op : U16} (h : ssa.program.opcode_allowed op = ok t
 theorem narrow_src_true {a : beam.BeamArg} (h : ssa.program.narrow_src a = ok true) : F0Src a := by
   cases a <;> simp_all [ssa.program.narrow_src, F0Src]
 
+theorem narrow_atom_true {a : beam.BeamArg} (h : ssa.program.narrow_atom a = ok true) :
+    F0Atom a := by
+  cases a <;> simp_all [ssa.program.narrow_atom, F0Atom]
+
+theorem narrow_atoms_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_atoms args = ok true) :
+    ∀ a ∈ args.val, F0Atom a := by
+  unfold ssa.program.narrow_atoms ssa.program.narrow_atoms_loop at h
+  have q := loop_success _
+    (fun s : Bool × Usize => (fun all k => all = true → ∀ j (hj : j < args.val.length), j < UScalar.val k →
+      F0Atom args.val[j]) s.1 s.2)
+    (fun r : Bool => r = true → ∀ j (hj : j < args.val.length),
+      F0Atom args.val[j]) ?_ ?_ (true, 0#usize) _
+    (by (try dsimp only); exact fun _ j _ h2 => by simp at h2) h rfl
+  · intro a mem
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    exact q j hj
+  · rintro ⟨all, k⟩ ⟨all', k'⟩ inv step
+    try simp only at inv ⊢
+    try dsimp only at step
+    unfold ssa.program.narrow_atoms_loop.body at step
+    by_cases lt : k < Slice.len args
+    · simp only [lt, ↓reduceIte] at step
+      have lt' := slt.mp lt
+      rw [sidx_eq lt', bind_ok] at step
+      obtain ⟨b, hb, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨all1, hall1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨k1, hk1, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := ControlFlow.cont.inj (Result.ok_injective step)
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have kv := succ_val hk1
+      intro t j hj h2
+      cases b
+      · simp only [Bool.false_eq_true, ↓reduceIte] at hall1
+        cases Result.ok_injective hall1; cases t
+      · simp only [↓reduceIte] at hall1
+        cases Result.ok_injective hall1
+        rcases Nat.lt_or_ge j k.val with lt2 | ge
+        · exact inv t j hj lt2
+        · have : j = k.val := by omega
+          subst this
+          exact narrow_atom_true hb
+    · simp only [lt, ↓reduceIte] at step
+      exact absurd step done_cont
+  · rintro ⟨all, k⟩ y inv step
+    try simp only at inv
+    try dsimp only at step
+    unfold ssa.program.narrow_atoms_loop.body at step
+    by_cases lt : k < Slice.len args
+    · simp only [lt, ↓reduceIte] at step
+      rw [sidx_eq (slt.mp lt), bind_ok] at step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      exact absurd step cont_done
+    · simp only [lt, ↓reduceIte] at step
+      have ge : args.val.length ≤ k.val := by have := slt.not.mp lt; omega
+      have e := ControlFlow.done.inj (Result.ok_injective step)
+      subst e
+      intro t j hj
+      exact inv t j hj (by omega)
+
 theorem narrow_arg_true {a : beam.BeamArg} (h : ssa.program.narrow_arg a = ok true) :
     F0Arg a := by
-  cases a <;> simp_all [ssa.program.narrow_arg, F0Arg]
+  cases a with
+  | List items =>
+    simp only [ssa.program.narrow_arg, F0Arg] at h ⊢
+    exact narrow_atoms_true h
+  | _ => simp only [ssa.program.narrow_arg, F0Arg] at h ⊢; exact narrow_atom_true h
 
 theorem narrow_args_true {args : Slice beam.BeamArg} (h : ssa.program.narrow_args args = ok true) :
     ∀ a ∈ args.val, F0Arg a := by

@@ -17,10 +17,13 @@ inductive AdmittedPrim : Prim → Prop
   | move : AdmittedPrim .move
   | gcSafepoint (w : Nat) : AdmittedPrim (.gcSafepoint w)
 
-/-- Failure targets admitted in `exec`: today none. `putMap` / records / BIF-with-fail add
-`some pc` here without changing `AdmittedSource.exec`. -/
+/-- Failure targets admitted in `exec`: none, or a failure jump to any pc (the record operations
+with a failure label, `get_record_elements` and `put_record` / `get_record_field` with a nonzero
+label). That the target block exists is not stated here (no context): each opcode's `placed` case
+proves it on the continuing branch (the lifter's `trampoline` / `block_of_label`). -/
 inductive FailOk : Option Nat → Prop
   | noFail : FailOk none
+  | fail (pc : Nat) : FailOk (some pc)
 
 /-- The source instructions an admitted opcode may lower to. -/
 inductive AdmittedSource : LiftGuard.SourceInstruction → Prop

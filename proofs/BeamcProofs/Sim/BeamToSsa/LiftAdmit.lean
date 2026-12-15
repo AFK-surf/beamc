@@ -32,11 +32,17 @@ def F0Src : beam.BeamArg → Prop
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
-/-- An operand of an F0 instruction: `u`, an atom, `[]`, an integer or an x register (no y or float
-register, no list: `compute_layout` counts only x registers). -/
-def F0Arg : beam.BeamArg → Prop
+/-- An atomic operand of an F0 instruction: `u`, an atom, `[]`, an integer or an x register (no y or
+float register: `compute_layout` counts only x registers). -/
+def F0Atom : beam.BeamArg → Prop
   | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
   | _ => False
+
+/-- An operand of an F0 instruction: an atomic one, or one level of a list of atomic ones (the
+record operations' field lists; `compute_layout` reads the elements through `max_reg_in`). -/
+def F0Arg : beam.BeamArg → Prop
+  | .List l => ∀ b ∈ l.val, F0Atom b
+  | a => F0Atom a
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 

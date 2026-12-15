@@ -1138,11 +1138,33 @@ fn narrow_src(a: &BeamArg) -> bool {
 
 /// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer or an
 /// x register. No y or float register and no list, so `compute_layout` counts only x registers.
-fn narrow_arg(a: &BeamArg) -> bool {
+fn narrow_atom(a: &BeamArg) -> bool {
     matches!(
         a,
         BeamArg::Unsigned(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralInt(_) | BeamArg::XReg(_)
     )
+}
+
+/// Every element of an operand list is a narrow atom (one level: `compute_layout` reads the elements'
+/// x registers through `max_reg_in`, and no element is a list).
+fn narrow_atoms(items: &[BeamArg]) -> bool {
+    let mut all = true;
+    let mut k = 0;
+    while k < items.len() {
+        if !narrow_atom(&items[k]) {
+            all = false;
+        }
+        k += 1;
+    }
+    all
+}
+
+/// A narrow operand: a narrow atom, or a list of narrow atoms (the record operations' field lists).
+fn narrow_arg(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::List(items) => narrow_atoms(items),
+        _ => narrow_atom(a),
+    }
 }
 
 fn narrow_args(args: &[BeamArg]) -> bool {
@@ -2388,6 +2410,16 @@ mod register_window_tests {
         assert!(registers_narrow(&list(alloc::vec![BeamArg::XReg(5), BeamArg::YReg(2000)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::XReg(1024)])));
         assert!(!registers_narrow(&list(alloc::vec![BeamArg::List(alloc::vec![])])));
+    }
+
+    /// A narrow operand list: one level of narrow atoms (the record operations' field lists).
+    #[test]
+    fn narrow_operand_lists_are_one_level_of_atoms() {
+        assert!(narrow_arg(&BeamArg::List(alloc::vec![])));
+        assert!(narrow_arg(&BeamArg::List(alloc::vec![BeamArg::Atom(1), BeamArg::XReg(0), BeamArg::Unsigned(2)])));
+        assert!(!narrow_arg(&BeamArg::List(alloc::vec![BeamArg::YReg(0)])));
+        assert!(!narrow_arg(&BeamArg::List(alloc::vec![BeamArg::List(alloc::vec![])])));
+        assert!(!narrow_arg(&BeamArg::YReg(0)));
     }
 
     /// Select keys outside small integers and atoms, and native record literals, are refused.
