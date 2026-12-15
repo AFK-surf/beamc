@@ -322,7 +322,11 @@ def HdrWords (T : Arena) (E : WEnv) (ρ : Nat → BitVec 64) (op : U16) (w b lit
   (op.val ≠ 10 → op.val ≠ 112 → op.val ≠ 11 → False)
 
 local macro "nope" h:ident : tactic =>
-  `(tactic| first | (ok_inj $h:ident; exact $h:ident.1.elim) | (ok_inj $h:ident; exact $h:ident.elim) | (ok_inj $h:ident; simp_all) | (simp at $h:ident; done))
+  `(tactic| (first
+    | (ok_inj $h:ident; exact $h:ident.1.elim)
+    | (ok_inj $h:ident; exact $h:ident.elim)
+    | (ok_inj $h:ident; simp_all)
+    | (simp at $h:ident; done)))
 
 theorem i64_nonneg {n : I64} (h : ¬ n < 0#i64) : 0 ≤ n.val := by
   by_contra hc; exact h (by scalar_tac)
@@ -474,16 +478,16 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           · rename_i hc
             subst hc
             obtain ⟨b2, hb2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
-            split at hsh
-            · rename_i hb2t
-              subst hb2t
+            by_cases hb2t : b2 = true
+            · subst hb2t
+              rw [if_pos rfl] at hsh
               obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
               (try simp only [lift] at hi2); (try ok_inj hi2)
               have hsh2 := Result.ok_injective hsh
               have hsh : k = i2 := of_decide_eq_true hsh2
               refine ⟨hh, 2#u8, hx2, rfl, hb2, ?_⟩
               rw [hsh, ← hi2, hcast_u64_nonneg h0 (by omega)]
-            · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
+            · rw [if_neg hb2t] at hsh; first | (simp at hsh; done) | (ok_inj hsh; done) | cases hsh
           · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
         · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
     -- the literal: `x == kn` is `holds`
