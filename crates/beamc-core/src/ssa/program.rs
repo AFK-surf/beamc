@@ -1187,8 +1187,39 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         ins.args.len() == 2
             && narrow_src(&ins.args[0])
             && matches!(ins.args[1], BeamArg::XReg(_))
+    } else if ins.opcode == 58 {
+        // `test_arity Fail Src Arity`: the lifter reads `Src` into one value (`read`).
+        ins.args.len() == 3
+            && matches!(ins.args[0], BeamArg::Label(_))
+            && narrow_src(&ins.args[1])
+            && matches!(ins.args[2], BeamArg::Unsigned(_))
+    } else if test_opcode(ins.opcode) {
+        // `is_* Fail Src..`: a fail label, then sources the lifter reads into one value each.
+        test_shape(&ins.args)
     } else {
         true
+    }
+}
+
+/// The comparisons and type tests of the tests/branches family (`LiftAdmit.testOpcodes`).
+fn test_opcode(op: u16) -> bool {
+    (op >= 39 && op <= 53) || (op >= 55 && op <= 57) || op == 77 || op == 114 || op == 129
+}
+
+/// A test's operands: a fail label, then one or more narrow sources.
+fn test_shape(args: &[BeamArg]) -> bool {
+    if args.len() < 2 || !matches!(args[0], BeamArg::Label(_)) {
+        false
+    } else {
+        let mut all = true;
+        let mut k = 1;
+        while k < args.len() {
+            if !narrow_src(&args[k]) {
+                all = false;
+            }
+            k += 1;
+        }
+        all
     }
 }
 
