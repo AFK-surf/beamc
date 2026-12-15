@@ -38,7 +38,7 @@ theorem CallEdit.relocation {src tgt : ssa.SsaFunction × Nat}
     | after => rfl
   refine ⟨(FunctionPlacement.header paired).modAtom, by rw [same], fun _ => by rw [same],
     fun row within => FunctionPlacement.block_location paired row within, (edit.functionEdit p0).linked_callee,
-    (edit.functionEdit p0).linked_export_ids, ?_, (edit.functionEdit p0).linked_literals⟩
+    (edit.functionEdit p0).linked_export_ids, ?_, (edit.functionEdit p0).linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   rw [edit.linked_closures p0]
   exact (edit.functionEdit p0).pcLayout.closure_signatures _
 

@@ -51,7 +51,7 @@ theorem CallEdit.link_relocation :
     ReferenceLinkRelocation (edit.functionEdit p0).pcLayout edit.caller edit.updated
       (programLink { p0 with functions := before }) (programLink { p0 with functions := after }) := by
   let run := edit.functionEdit p0
-  refine ⟨run.header.modAtom, run.linked_callee, run.linked_export_ids, ?_, run.linked_literals⟩
+  refine ⟨run.header.modAtom, run.linked_callee, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   rw [edit.linked_closures p0]
   exact run.pcLayout.closure_signatures _
 

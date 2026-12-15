@@ -179,7 +179,7 @@ private theorem relocation {p : ssa.SsaProgram} {slot : Usize} {f : ssa.SsaFunct
       (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink (replaceFunction p slot (strip policy f))) := by
   let edit := stripEdit policy atSlot
   refine ⟨rfl, rfl, strip_params policy f, ?_, edit.linked_callee, edit.linked_export_ids, ?_,
-    edit.linked_literals⟩
+    edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   · exact FunctionPlacement.block_location (run := edit) .selected
   · rw [strip_closures policy atSlot]
     exact edit.pcLayout.closure_signatures _
@@ -288,7 +288,7 @@ theorem linked_relocation {g g' : ssa.SsaFunction} {base base' : Nat}
       (CoreToFullSsa.programLink p) (CoreToFullSsa.programLink normalized) := by
     subst g'
     exact ⟨rfl, rfl, fun _ => rfl, placeBlock, (edit).linked_callee, (edit).linked_export_ids,
-      sameSigs, (edit).linked_literals⟩
+      sameSigs, (edit).linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   cases paired
   · exact rule rfl
   · exact rule rfl

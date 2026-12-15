@@ -131,10 +131,7 @@ private theorem loopTargetSsa_funs_eq : loopTargetSsa.funs = loopFullSsa.funs :=
     | zero =>
       by_cases hm : m = 0
       · subst hm; rfl
-      · change (do
-          let f ← [loopCoreFn][0]?
-          if f.id.val ≠ 0 ∨ f.mod_atom.val ≠ m then none else _) = none
-        simp [loopCoreFn, hm]
+      · rfl
     | succ k => rfl
   have h2 : loopFullSsa.funs m i = none := by
     change (if m = 0 then ([] : List (Nat × LocalFunEntry)).lookup i else none) = none

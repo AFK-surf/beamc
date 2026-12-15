@@ -59,6 +59,9 @@ structure TablesInBounds (m : BeamModule) : Prop where
   labelsUnique : ((labels m).map Prod.fst).Nodup
   exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup
   funIdsUnique : (m.funs.val.map fun f => f.index.val).Nodup
+  /-- Two lambdas never share a label (the OTP 29 loader's "lambda already defined for label";
+  `validate.rs` `first_shared_fun_label`), so the FunT index of a lambda function is unique. -/
+  funLabelsUnique : (m.funs.val.map fun f => f.label.val).Nodup
   recordNamesUnique : (m.records.val.map fun r => r.name_atom.val).Nodup
   imports : ∀ entry ∈ m.imports.val,
     entry.mod_atom.val < m.atoms.length ∧ entry.fun_atom.val < m.atoms.length
@@ -82,6 +85,7 @@ def tablesAccepted (m : BeamModule) : Bool :=
     decide ((entries.map Prod.fst).Nodup) &&
     decide ((m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup) &&
     decide ((m.funs.val.map fun f => f.index.val).Nodup) &&
+    decide ((m.funs.val.map fun f => f.label.val).Nodup) &&
     decide ((m.records.val.map fun r => r.name_atom.val).Nodup) &&
     m.imports.val.all (fun e => e.mod_atom.val < m.atoms.length && e.fun_atom.val < m.atoms.length) &&
     m.exports.val.all (fun e => e.fun_atom.val < m.atoms.length && (target m e.label.val).isSome) &&
@@ -97,8 +101,8 @@ theorem tablesAccepted_sound {m : BeamModule} (h : tablesAccepted m = true) :
     TablesInBounds m := by
   simp only [tablesAccepted, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨ha, han⟩, hl⟩, he⟩, hf⟩, hr⟩, hi⟩, hx⟩, hg⟩, hy⟩ := h
-  exact ⟨ha, han, hl, he, hf, hr, hi, hx, fun e em => by
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨ha, han⟩, hl⟩, he⟩, hf⟩, hfl⟩, hr⟩, hi⟩, hx⟩, hg⟩, hy⟩ := h
+  exact ⟨ha, han, hl, he, hf, hfl, hr, hi, hx, fun e em => by
     obtain ⟨⟨a, l⟩, ar⟩ := hg e em
     exact ⟨a, l, ar⟩, fun e em => by
     obtain ⟨⟨⟨⟨a, n⟩, unique⟩, ks⟩, ds⟩ := hy e em

@@ -21,7 +21,7 @@ theorem LinkedFold.relocation (lowered : LinkedFold run source target) :
       lowered.edit.referenceBase lowered.edit.referenceBase
       (CoreToFullSsa.programLink input) (CoreToFullSsa.programLink output) := by
   refine ⟨lowered.edit.header.modAtom, ?_, ?_, ?_, lowered.edit.linked_callee,
-    lowered.edit.linked_export_ids, ?_, lowered.edit.linked_literals⟩
+    lowered.edit.linked_export_ids, ?_, lowered.edit.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   · have fields := congrArg ssa.SsaFunction.val_types lowered.shape.codeOnly
     exact fields
   · intro row

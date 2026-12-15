@@ -175,7 +175,7 @@ theorem AppliedOne.relocation (consistent : CaptureConsistent p) {source target 
     | after => rfl
   refine ⟨by rw [same], by rw [same], fun _ => by rw [same], fun row _ => out.block_location paired other row,
     out.replacement.linked_callee out.relocates, out.replacement.linked_export_ids, ?_,
-    out.replacement.linked_literals⟩
+    out.replacement.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   rw [out.linked_closures consistent]
   exact out.layout.closure_signatures _
 
@@ -217,7 +217,7 @@ theorem AppliedOne.worker_params (row : Nat) :
 /-- The worker reads the original's linker tables unchanged. -/
 theorem AppliedOne.worker_link (link : CoreToFullSsa.Link) :
     ReferenceLinkRelocation (fun _ pc => pc) out.original out.worker link link := by
-  refine ⟨by rw [out.workerHeader], fun id => ?_, rfl, rfl, rfl⟩
+  refine ⟨by rw [out.workerHeader], fun id => ?_, rfl, rfl, rfl, rfl⟩
   cases link.callee id with
   | none => exact .absent
   | some callee => exact .present rfl rfl rfl rfl rfl rfl
@@ -248,7 +248,7 @@ theorem AppliedOne.worker_term (base relocated : Nat) (entry : List ssa.ValId) (
   let shift : PcLayout := fun _ pc => relocated + (pc - base)
   let moved : CoreToFullSsa.Link := { link with callee := fun id => (link.callee id).map fun x => (x.1, relocated + (x.2 - base)) }
   have relink : ReferenceLinkRelocation shift out.original out.worker link moved := by
-    refine ⟨by rw [out.workerHeader], fun id => ?_, rfl, rfl, rfl⟩
+    refine ⟨by rw [out.workerHeader], fun id => ?_, rfl, rfl, rfl, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
     show LinkedCallee shift (link.callee id) ((link.callee id).map fun x => (x.1, relocated + (x.2 - base)))
     cases link.callee id with
     | none => exact .absent

@@ -89,7 +89,10 @@ theorem program_flag_projection {p q : ssa.SsaProgram}
     (rows : ProgramRows SameOperands p q) (external : Exports) :
     program p external = program q external := by
   unfold program
-  rw [EscapeFlags.program_projection rows external, extended_flag_projection rows external]
+  rw [EscapeFlags.program_projection rows external]
+  cases CoreToFullSsa.program q external with
+  | some _ => rfl
+  | none => exact extended_flag_projection rows external
 
 end BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 

@@ -284,7 +284,7 @@ theorem motion_link_relocation {preds : alloc.vec.Vec U32} (sourceAt : input.fun
       (CoreToFullSsa.programLink (mergedProgram input fi out)) := by
   let run := motionReplacement (chains := chains) sourceAt sameHeader outHeader
   have relocates := motion_relocates sourceAt sameHeader outHeader spliced
-  refine ⟨run.header.modAtom, run.linked_callee relocates, run.linked_export_ids, ?_, run.linked_literals⟩
+  refine ⟨run.header.modAtom, run.linked_callee relocates, run.linked_export_ids, ?_, run.linked_literals, by first | rfl | (exact moved.funIndex) | (exact relocation.funIndex)⟩
   rw [motion_closures sourceAt sameHeader outHeader spliced lowered]
   exact PcLayout.closure_signatures _ _
 

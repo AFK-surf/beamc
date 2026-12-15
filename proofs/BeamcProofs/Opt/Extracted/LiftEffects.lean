@@ -126,17 +126,17 @@ theorem lift_make_fun (runtime : Runtime World)
     (sources : List FullBeam.Src) (beamDst : Nat) (values : List FullVal)
     (emission : ssa.lift.make_fun_instr dst id free = ok emitted)
     (resolved : link.callee id = some (callee, pc))
-    (funEntry : link.funs callee.mod_atom.val id.val = some fnEntry)
+    (funEntry : link.funs callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) = some fnEntry)
     (captures : fnEntry.signature.captures = free.val.length)
     (beamCode : (beam.code source.currentModule)[source.frame.point.pc]? =
-      some (.exec (.makeFun (.local callee.mod_atom.val id.val fnEntry.signature.arity))
+      some (.exec (.makeFun (.local callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) fnEntry.signature.arity))
         sources [beamDst]))
     (layout : ∀ code, CoreToFullSsa.instr f base entry emitted link = some code →
       (ssap.blocks target.currentModule)[target.frame.point.pc]? = some code)
     (beamRead : sources.mapM (FullBeam.Src.read source.frame.regs) = some values)
     (ssaRead : (free.val.map (CoreToFullSsa.operand entry)).mapM
       (FullSsa.Operand.read target.frame.regs) = some values) :
-    let closure := FullVal.fn (.local callee.mod_atom.val id.val fnEntry.signature.arity) values
+    let closure := FullVal.fn (.local callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) fnEntry.signature.arity) values
     FullBeam.step runtime beam source =
       .next [] (source.advance.withRegs (source.frame.regs.write beamDst closure)) ∧
     FullSsa.step runtime ssap target =
@@ -146,7 +146,7 @@ theorem lift_make_fun (runtime : Runtime World)
     simpa only [ssa.lift.make_fun_instr, Result.ok.injEq] using emission.symm
   subst emitted
   exact LiftPure.pure_steps runtime beam ssap source target
-    (.makeFun (.local callee.mod_atom.val id.val fnEntry.signature.arity)) _ _ _ _ _ _
+    (.makeFun (.local callee.mod_atom.val (link.closureKey callee.mod_atom.val id.val) fnEntry.signature.arity)) _ _ _ _ _ _
     beamCode (layout _ (by simp [CoreToFullSsa.instr, resolved, funEntry, captures]; rfl))
     beamRead ssaRead rfl rfl
 

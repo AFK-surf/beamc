@@ -32,14 +32,19 @@ def decoded (table : ssa.atoms.AtomTable) : LiftGuard.SourceProgram × LiftSourc
 def source (table : ssa.atoms.AtomTable) : LiftGuard.SourceProgram :=
   LiftSourceNames.canonicalModules (decoded table).2 (decoded table).1
 
+/-- The FunT index table of the target: the canonical source names (`LiftSourceNames`) key a
+closure by its `FuncId`, so the table is the identity. Without a table the reference translation
+refuses `MakeFun` (fail-closed, `FUNINDEX-TOP`). -/
+def funIndex : Option BeamcProofs.Opt.Extracted.CoreToFullSsa.FunIndexTable := some fun _ id => if id = 1 then some (1, 1) else none
+
 def target : LiftSsaExt.Program :=
-  (LiftSsaExt.program compiledProgram external).get (by with_unfolding_all rfl)
+  (LiftSsaExt.program compiledProgram external funIndex).get (by with_unfolding_all rfl)
 
 theorem source_projected (table : ssa.atoms.AtomTable) :
     LiftSourceNames.projectModules linkage (planFromAtoms table) literals = some (decoded table) := by
   with_unfolding_all rfl
 
-theorem target_projected : LiftSsaExt.program compiledProgram external = some target := by
+theorem target_projected : LiftSsaExt.program compiledProgram external funIndex = some target := by
   with_unfolding_all rfl
 
 def initial (entry : Nat) (capture : Int) : State Unit :=

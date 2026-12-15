@@ -1162,6 +1162,7 @@ structure HoistLinkCompat {source target : Program}
   exportIdEq : ∀ m n a, lay.proj.linkAfter.exportId m n a = lay.proj.linkBefore.exportId m n a
   funsSigEq : ∀ m id feS, lay.proj.linkBefore.funs m id = some feS →
     ∃ feT, lay.proj.linkAfter.funs m id = some feT ∧ feT.signature = feS.signature
+  funIndexEq : lay.proj.linkAfter.funIndex = lay.proj.linkBefore.funIndex := by first | rfl | simp
   localRel : ∀ (id : ssa.FuncId) (pcS argsLen : Nat),
     lay.proj.linkBefore.callee id = none →
     lay.proj.localBefore id = some pcS →
@@ -2098,12 +2099,14 @@ private theorem hoist_instr_subst_static {source target : Program}
       obtain ⟨fT, pcT, hcalT, hmodF, _, _, _, _, _⟩ := hlink.calleeRel id fS pcS hcalS
       rw [hcalS] at hprojS; dsimp only [Bind.bind, Option.bind] at hprojS
       rw [hcalT] at hprojT; dsimp only [Bind.bind, Option.bind] at hprojT
-      cases hfunS : lay.proj.linkBefore.funs fS.mod_atom.val id.val with
+      have hck : lay.proj.linkAfter.closureKey = lay.proj.linkBefore.closureKey := by
+        funext m i; simp only [CoreToFullSsa.Link.closureKey, hlink.funIndexEq]
+      cases hfunS : lay.proj.linkBefore.funs fS.mod_atom.val (lay.proj.linkBefore.closureKey fS.mod_atom.val id.val) with
       | none => simp [hfunS] at hprojS
       | some feS =>
-        obtain ⟨feT, hfunT, hsigEq⟩ := hlink.funsSigEq fS.mod_atom.val id.val feS hfunS
+        obtain ⟨feT, hfunT, hsigEq⟩ := hlink.funsSigEq fS.mod_atom.val _ feS hfunS
         rw [hfunS] at hprojS; dsimp only [Bind.bind, Option.bind] at hprojS
-        rw [hmodF, hfunT] at hprojT; dsimp only [Bind.bind, Option.bind] at hprojT
+        rw [hmodF, hck, hfunT] at hprojT; dsimp only [Bind.bind, Option.bind] at hprojT
         rw [hsigEq] at hprojT
         by_cases hcap : feS.signature.captures = free.val.length
         · have hcapT : feS.signature.captures = ({ slice := s1 } : alloc.vec.Vec ssa.ValId).val.length := by
