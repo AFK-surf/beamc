@@ -990,25 +990,233 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n6, n11, n18, n20, n23, n26, n27, n28,
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+  have hfr := Wexpand.wexpandFrameThm
+  have common : ∀ (op' : Std.U16) (b : Std.U32) (wa wb : Std.U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
+      (work2 : Std.U64),
+      (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
+       else if (b : Std.U32).val = (ssa_sym.sym.NONE : Std.U32).val then
+         (do
+          let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
+          let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+          if op' = i then
+            do
+              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+              if b1 then
+                do
+                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                  if b2 then
+                    do
+                      let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                      let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                      let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                      ok (b3, ar7, work2)
+                  else ok (false, ar4, work2)
+              else ok (false, ar3, work2)
+          else if op' = i1 then
+            do
+              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+              if b1 then
+                do
+                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                  if b2 then
+                    do
+                      let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                      let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                      let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                      ok (b3, ar7, work2)
+                  else ok (false, ar4, work2)
+              else ok (false, ar3, work2)
+          else ok (false, ar2, work2))
+       else if wb = ssa_sym.sym.NONE then ok (false, ar2, work2)
+       else
+         (do
+          let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
+          let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
+          if op' = i then
+            do
+              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+              if b1 then
+                do
+                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                  if b2 then
+                    do
+                      let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                      let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                      let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                      ok (b3, ar7, work2)
+                  else ok (false, ar4, work2)
+              else ok (false, ar3, work2)
+          else if op' = i1 then
+            do
+              let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
+              if b1 then
+                do
+                  let (b2, ar4) ← certcheck_word.is_small ar3 pre wb
+                  if b2 then
+                    do
+                      let (fif, ar5) ← ssa_sym.sym.Arena.imm ar4 15#u64
+                      let (b15, ar6) ← ssa_sym.sym.Arena.add ar5 wb fif true
+                      let (b3, ar7) ← certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = i1))
+                      ok (b3, ar7, work2)
+                  else ok (false, ar4, work2)
+              else ok (false, ar3, work2)
+          else ok (false, ar2, work2)) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+        = ok (true, ar', work') →
+      wa ≠ ssa_sym.sym.NONE ∧ (b.val ≠ (ssa_sym.sym.NONE : Std.U32).val → wb ≠ ssa_sym.sym.NONE) ∧
+        (op' = ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16 ∨ op' = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16) ∧
+        ∃ ar3 ar4 fif ar5 b15 ar6,
+          certcheck_word.is_small ar2 pre wa = ok (true, ar3) ∧
+          certcheck_word.is_small ar3 pre wb = ok (true, ar4) ∧
+          ssa_sym.sym.Arena.imm ar4 15#u64 = ok (fif, ar5) ∧
+          ssa_sym.sym.Arena.add ar5 wb fif true = ok (b15, ar6) ∧
+          certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16))
+            = ok (true, ar') := by
+    intro op' b wa wb ar2 work2 h
+    split at h
+    · ok_inj h; exact h.1.elim
+    rename_i hwa
+    split at h
+    · rename_i hb
+      exact ⟨hwa, fun e => absurd hb e, term_add_tail h⟩
+    split at h
+    · ok_inj h; exact h.1.elim
+    · rename_i hwb
+      exact ⟨hwa, fun _ => hwb, term_add_tail h⟩
   cases n with
   | Op op a b =>
     simp only at h
     cases holds
     · simp at h
-      trace_state
-      sorry
+      obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨-, -, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
+        common op b wa wb ar2 work2 h
+      exfalso
+      have hbig : 300 ≤ op.val := by
+        rcases hop with e | e <;> rw [e] <;> simp only [c_addt_hi, c_subt_hi] <;> omega
+      have h14 : op.val ≠ 14 := by omega
+      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
+      obtain ⟨-, -, hden⟩ := vs.sem _ _ _ hv
+      have p1 := (hfr _ _ _ _ _ _ _ _ hwa).1
+      have g12 := second_grows (second_opnd hwb)
+      have g := (Wexpand.is_small_grows hs1).trans ((Wexpand.is_small_grows hs2).trans
+        ((Wexpand.imm_grows' hf).trans ((Wexpand.add_grows h15).trans (Wexpand.no_ovf_grows hno))))
+      have hget' := prefix_get (p1.trans (g12.1.trans g.1)) hget
+      have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
+      obtain ⟨va, -, hcase⟩ := denote_op_some (absArena_op hget' h14) hd
+      rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩ <;> rw [evalOpX_big _ hbig] at he <;> cases he
     · try simp at h
-      trace_state
-      sorry
+      obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      change ok (false, ar2, work2) = ok (true, ar', work') at h
+      ok_inj h; exact h.1.elim
   | Fails op a b =>
     simp only at h
     cases holds
     · simp at h
-      trace_state
-      sorry
+      obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
+      simp only [lift] at hop1; ok_inj hop1; subst hop1
+      obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨hwa0, hwb0, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
+        common (op ||| 32768#u16) b wa wb ar2 work2 h
+      have p1 := hfr _ _ _ _ _ _ _ _ hwa
+      have hb2 := second_opnd hwb
+      have g12 := second_grows hb2
+      have g3 := Wexpand.is_small_grows hs1
+      have g4 := Wexpand.is_small_grows hs2
+      have g5 := Wexpand.imm_grows' hf
+      have g6 := Wexpand.add_grows h15
+      have g7 := Wexpand.no_ovf_grows hno
+      have g37 : Wexpand.Grows ar3 ar' := g4.trans (g5.trans (g6.trans g7))
+      have g27 : Wexpand.Grows ar2 ar' := g3.trans g37
+      have hget' := prefix_get (p1.1.trans (g12.1.trans g27.1)) hget
+      have hT := absArena_fails hget'
+      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
+      obtain ⟨ht, hfl, -⟩ := vs.sem _ _ _ hv
+      obtain ⟨bb, rfl, hdf⟩ := hfl ⟨op, a, b, hget'⟩
+      obtain ⟨ins, out, hsig, hm⟩ := vs.typed cond.val op.val a.val b.val (.inr hT)
+      have hlt := opSig_lt hsig
+      have h12 : (op.val = 1 ∧ decide (op ||| 32768#u16 = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16) = false) ∨
+          (op.val = 2 ∧ decide (op ||| 32768#u16 = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16) = true) := by
+        rcases hop with e | e
+        · have := congrArg UScalar.val e
+          rw [or_hi_val (by omega), c_addt_hi] at this
+          refine .inl ⟨by omega, ?_⟩
+          rw [e]; apply decide_eq_false
+          intro e2; have := congrArg UScalar.val e2; rw [c_addt_hi, c_subt_hi] at this; omega
+        · have := congrArg UScalar.val e
+          rw [or_hi_val (by omega), c_subt_hi] at this
+          exact .inr ⟨by omega, by rw [e]; exact decide_eq_true rfl⟩
+      have hsig' : BeamcProofs.SsaSym.opSig op.val = some ([some .Term, some .Term], .Term) := by
+        rcases h12 with ⟨e, -⟩ | ⟨e, -⟩ <;> rw [e] <;> rfl
+      rw [hsig'] at hsig
+      simp only [Option.some.injEq, Prod.mk.injEq] at hsig
+      obtain ⟨rfl, rfl⟩ := hsig
+      obtain ⟨fa, fb⟩ := hm
+      obtain ⟨va, hva, hcase⟩ := denoteFails_some hT hdf
+      rcases hcase with ⟨-, hfo⟩ | ⟨hbn, vb, hvb, hfo⟩
+      · exfalso
+        have hn12 : op.val = 1 ∨ op.val = 2 := by
+          rcases h12 with ⟨e, -⟩ | ⟨e, -⟩
+          · exact .inl e
+          · exact .inr e
+        have : BeamcProofs.SsaSym.failsOpX V.names op.val va none = none := by
+          rcases hn12 with e | e <;> rw [e] <;> cases va <;> rfl
+        rw [this] at hfo; cases hfo
+      have hbne : b ≠ ssa_sym.sym.NONE := by
+        intro e; apply hbn; rw [e, BeamcProofs.SsaSym.Ext.none_val]
+      obtain ⟨-, w3, hwbx⟩ := hb2.resolve_left (fun hh => hbne hh.1)
+      have hwbn := hwb0 (fun e => hbne (UScalar.eq_of_val_eq e))
+      have la := lane_of vs fa hva
+      have lb := lane_of vs (fb.resolve_left hbn) hvb
+      have o2 := no_ovf_back g27.2 hov
+      have o1 := no_ovf_back g12.2 o2
+      have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
+      have ta := (Wexpand.is_small_sound hp hov hs1).2 rfl g37 hwa0 hpre
+      have tb := (Wexpand.is_small_sound hp hov hs2).2 rfl (g5.trans (g6.trans g7)) hwbn hpre
+      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g27.1) o1 (ta.2 hpl) va hva
+      have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn g27.1 o2 (tb.2 hpl) vb hvb
+      rw [la] at ra; rw [lb] at rb
+      simp only [LaneRepr] at ra rb
+      obtain ⟨x, rfl, fx⟩ := Wexpand.fullRepr_tag15 ra (Wexpand.tag15_toNat ta.1)
+      obtain ⟨y, rfl, fy⟩ := Wexpand.fullRepr_tag15 rb (Wexpand.tag15_toNat tb.1)
+      have wa_eq := Wexpand.fullRepr_int_small ra fx
+      have wb_eq := Wexpand.fullRepr_int_small rb fy
+      obtain ⟨small, -, -, -, novf, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
+      have sv := BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small
+      have hf15 := (Wexpand.imm_val hp hov hf).2 (g6.trans g7)
+      have s15 := (BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) h15).2.2 ar' sv g7.1
+        (no_ovf_back g7.2 hov)
+      have e15 : ρ b15.val = BeamcProofs.Sim.ReprRules.smallWord y - 15#64 := by
+        rw [s15, hf15, wb_eq]
+        simp only [BeamcProofs.CertCheck.AddSound.sgn, ite_true]
+        rw [BitVec.sub_eq_add_neg]; rfl
+      have hnov := (novf _ _ _ _ _ hno (Wexpand.Grows.refl _) hpre).1
+      rw [e15, wa_eq] at hnov
+      have bbf : bb = false := by
+        rcases h12 with ⟨e, hn⟩ | ⟨e, hn⟩
+        · rw [hn] at hnov
+          simp only [Bool.false_eq_true, ite_false] at hnov
+          rw [e] at hfo
+          exact failsOpX_term (.inl ⟨rfl, rfl⟩) hfo
+            (by simpa using (BeamcProofs.Sim.ReprRules.small_add_noOvf fx fy hnov).1)
+        · rw [hn] at hnov
+          simp only [ite_true] at hnov
+          rw [e] at hfo
+          exact failsOpX_term (.inr ⟨rfl, rfl⟩) hfo
+            (by simpa using (BeamcProofs.Sim.ReprRules.small_sub_noOvf fx fy hnov).1)
+      subst bbf
+      simp only [BeamcProofs.SsaSym.valLane] at ht
+      subst ht
+      exact hv
     · try simp at h
-      trace_state
-      sorry
+      obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+      change ok (false, ar2, work2) = ok (true, ar', work') at h
+      ok_inj h; exact h.1.elim
   | _ => simp at h
 
 end BeamcProofs.RouteB.Cut.Word
