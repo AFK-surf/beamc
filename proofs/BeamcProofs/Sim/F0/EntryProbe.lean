@@ -162,7 +162,7 @@ theorem entry_probe (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
     h2, h3, h4, hcold, hg, hjmp, hback, hn, hnn, hnn31, hoff, hgs, g0, g1, p0, p1, a0, a1, d01⟩ :=
     ok.shape
   have pc0 := init.2.1
-  have pre0 := preCheck_of_init init
+  have pre0 := preCheck_of_init (runtime := runtime) init
   have spP : arch.spReg ∈ pinned arch := by simp [pinned]
   have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
   have sp0 : s0r.val ≠ arch.spReg := fun e => p0 (e ▸ spP)

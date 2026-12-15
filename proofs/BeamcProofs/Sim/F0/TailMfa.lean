@@ -256,7 +256,7 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm)
   -- The machine calls the BIF on its world, a few fetches ahead of the source's: an admitted BIF
   -- answers the same (`FETCH-LOCAL`).
   obtain ⟨pending, hfp, -⟩ := rel.ahead
-  obtain ⟨eo, etr, -⟩ := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f vals
+  obtain ⟨eo, etr, -⟩ := one.fetchLocal s.proc.pid _ _ pending t.frame.point.modAtom m f mvals
     (by show F0Builtin _ _ _; rw [lenVals]; exact f0) hfp
   have hout : mout = outcome := by
     show mout = result.1
