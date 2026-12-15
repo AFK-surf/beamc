@@ -58,30 +58,49 @@ theorem condition_of_fst {f g : FlagState} {p : BitVec 64 × BitVec 64} (hf : f.
     (hg : g.1 = some p) (c : beamc_core.mach.Cond) : f.condition c = g.condition c := by
   unfold FlagState.condition; rw [hf, hg]
 
-/-- **A GC-stable node re-evaluates to its old word**: the old arena `O` (coherent with `ρ`) is a
+/-- Machine-side subgraph without read leaves whose value nodes keep their words under `fv`. -/
+def StableFv (A : WArena) (fv ρ : Nat → BitVec 64) (x : Nat) : Prop :=
+  ∀ y, Reaches A x y → ∃ w, A[y]? = some w ∧ isReadLeaf w = false ∧
+    (isValueNode w = true → fv y = ρ y)
+
+theorem StableFv.kid {A : WArena} {fv ρ : Nat → BitVec 64} {x c : Nat} (h : StableFv A fv ρ x)
+    (k : Kid A x c) : StableFv A fv ρ c :=
+  fun y r => h y (Relation.ReflTransGen.head k r)
+
+theorem stableFv_of_stable {A : WArena} {fv ρ : Nat → BitVec 64} {x : Nat} (h : Stable A x) :
+    StableFv A fv ρ x := fun y r => by
+  obtain ⟨w, hw, nv, nl⟩ := h y r
+  exact ⟨w, hw, nl, fun hv => by rw [nv] at hv; cases hv⟩
+
+/-- **A node whose machine-side subgraph reads no leaf and whose value nodes keep their words
+(`fv = ρ`) re-evaluates to its old word** (GC-stable nodes; tag literals over an immediate).: the old arena `O` (coherent with `ρ`) is a
 prefix of the new `A`, re-evaluated under `E'` with the old words as fallbacks. -/
-theorem stable_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+theorem stableFv_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
     {fv : Nat → BitVec 64} {flv : Nat → FlagState}
     (pre : O <+: A) (wf : Arena.WF A) (pv : PathVal O E ρ) (fl : FlagsVal O ρ φ)
     (ag : EnvAgree O E E')
     (hfv : ∀ i w, O[i]? = some w → isValueNode w = false → fv i = ρ i)
     (hflv : ∀ i, flv i = φ i) :
-    ∀ x, Stable O x → ρx A 0 E' ρ φ fv flv x = ρ x := by
+    ∀ x, StableFv O fv ρ x → ρx A 0 E' ρ φ fv flv x = ρ x := by
   intro x
   induction x using Nat.strong_induction_on with
   | _ x ih =>
   intro st
-  obtain ⟨w, hwO, nv, nl⟩ := st x .refl
+  obtain ⟨w, hwO, nl, hval⟩ := st x .refl
   have hlen : x < O.length := (List.getElem?_eq_some_iff.mp hwO).1
   have hw : A[x]? = some w := by rw [old_at pre hlen]; exact hwO
-  have hfvx : fv x = ρ x := hfv x w hwO nv
+  have hfvx : fv x = ρ x := by
+    cases hv : isValueNode w
+    · exact hfv x w hwO hv
+    · exact hval hv
   have toO : ∀ {j : Nat} {v : WNode}, j < x → A[j]? = some v → O[j]? = some v :=
     fun {j v} hj h => by rw [← old_at pre (by omega)]; exact h
-  have kid : ∀ k ∈ kidsW w, u k < x → ρx A 0 E' ρ φ fv flv (u k) = ρ (u k) :=
-    fun k hk hlt => ih _ hlt (st.kid ⟨w, hwO, nv, k, hk, rfl⟩)
+  have kid : isValueNode w = false → ∀ k ∈ kidsW w, u k < x →
+      ρx A 0 E' ρ φ fv flv (u k) = ρ (u k) :=
+    fun nv k hk hlt => ih _ hlt (st.kid ⟨w, hwO, nv, k, hk, rfl⟩)
   rw [ρx_new wf (Nat.zero_le x), hw]
   have hwf := wf x w hw
-  cases w <;> simp only [isValueNode, isReadLeaf, Bool.false_eq_true] at nv nl <;>
+  cases w <;> simp only [isReadLeaf, Bool.false_eq_true] at nl <;>
     simp only [nodeVal]
   case Imm c => exact (pv.imm x c hwO).symm
   case Fresh k => exact hfvx
@@ -95,29 +114,29 @@ theorem stable_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : 
   case XRet => rw [ag.xret]; exact (pv.xret x hwO).symm
   case PrimDesc n => rw [ag.primDesc _ _ (pv.primDesc x n hwO)]; rfl
   case Add a b =>
-    rw [kid a (by simp [kidsW]) hwf.1, kid b (by simp [kidsW]) hwf.2]; exact (pv.add x a b hwO).symm
+    rw [kid rfl a (by simp [kidsW]) hwf.1, kid rfl b (by simp [kidsW]) hwf.2]; exact (pv.add x a b hwO).symm
   case Sub a b =>
-    rw [kid a (by simp [kidsW]) hwf.1, kid b (by simp [kidsW]) hwf.2]; exact (pv.sub x a b hwO).symm
+    rw [kid rfl a (by simp [kidsW]) hwf.1, kid rfl b (by simp [kidsW]) hwf.2]; exact (pv.sub x a b hwO).symm
   case And a b =>
-    rw [kid a (by simp [kidsW]) hwf.1, kid b (by simp [kidsW]) hwf.2]; exact (pv.band x a b hwO).symm
+    rw [kid rfl a (by simp [kidsW]) hwf.1, kid rfl b (by simp [kidsW]) hwf.2]; exact (pv.band x a b hwO).symm
   case Or a b =>
-    rw [kid a (by simp [kidsW]) hwf.1, kid b (by simp [kidsW]) hwf.2]; exact (pv.bor x a b hwO).symm
+    rw [kid rfl a (by simp [kidsW]) hwf.1, kid rfl b (by simp [kidsW]) hwf.2]; exact (pv.bor x a b hwO).symm
   case Xor a b =>
-    rw [kid a (by simp [kidsW]) hwf.1, kid b (by simp [kidsW]) hwf.2]; exact (pv.bxor x a b hwO).symm
+    rw [kid rfl a (by simp [kidsW]) hwf.1, kid rfl b (by simp [kidsW]) hwf.2]; exact (pv.bxor x a b hwO).symm
   case Mul a b =>
-    rw [kid a (by simp [kidsW]) hwf.1, kid b (by simp [kidsW]) hwf.2]; exact (pv.mul x a b hwO).symm
+    rw [kid rfl a (by simp [kidsW]) hwf.1, kid rfl b (by simp [kidsW]) hwf.2]; exact (pv.mul x a b hwO).symm
   case Shift s a k =>
-    rw [kid a (by simp [kidsW]) hwf]
+    rw [kid rfl a (by simp [kidsW]) hwf]
     cases hs : shiftOfCode s.val with
     | some op => exact (pv.shift x s a k op hwO hs).symm
     | none => exact hfvx
   case Load a e =>
-    rw [kid a (by simp [kidsW]) hwf, ag.load x a e hwO]
+    rw [kid rfl a (by simp [kidsW]) hwf, ag.load x a e hwO]
     cases hm : E.memAt (u e) with
     | some m => exact (pv.load x a e m hwO hm).symm
     | none => exact hfvx
   case SetCC c a b =>
-    rw [kid a (by simp [kidsW]) hwf.1, kid b (by simp [kidsW]) hwf.2]
+    rw [kid rfl a (by simp [kidsW]) hwf.1, kid rfl b (by simp [kidsW]) hwf.2]
     cases hc : condOfCode c.val with
     | none => exact hfvx
     | some cond =>
@@ -126,8 +145,8 @@ theorem stable_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : 
       | some r => exact (pv.setCC x c a b cond r hwO hc hr).symm
       | none => exact hfvx
   case Opaque k a b =>
-    have ea := kid a (by simp [kidsW]) hwf.1
-    have eb := kid b (by simp [kidsW]) hwf.2
+    have ea := kid rfl a (by simp [kidsW]) hwf.1
+    have eb := kid rfl b (by simp [kidsW]) hwf.2
     rw [ea, eb, ag.opaqueOp]
     cases ho : E.opaqueOp (u k) (ρ (u a)) (ρ (u b)) with
     | some w' => exact (pv.opaqueOp x k a b w' hwO ho).symm
@@ -190,6 +209,17 @@ theorem stable_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : 
             all_goals exact hfvx
         · rw [if_neg h6]; exact hfvx
   all_goals exact hfvx
+
+
+/-- **A GC-stable node re-evaluates to its old word.** -/
+theorem stable_eval {O A : WArena} {E E' : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    {fv : Nat → BitVec 64} {flv : Nat → FlagState}
+    (pre : O <+: A) (wf : Arena.WF A) (pv : PathVal O E ρ) (fl : FlagsVal O ρ φ)
+    (ag : EnvAgree O E E')
+    (hfv : ∀ i w, O[i]? = some w → isValueNode w = false → fv i = ρ i)
+    (hflv : ∀ i, flv i = φ i) :
+    ∀ x, Stable O x → ρx A 0 E' ρ φ fv flv x = ρ x :=
+  fun x st => stableFv_eval pre wf pv fl ag hfv hflv x (stableFv_of_stable st)
 
 /-- Writing a word that is already there changes nothing. -/
 theorem write64_read64_self (m : BeamcProofs.Sim.Memory) (p : BitVec 64) :
