@@ -3530,6 +3530,173 @@ theorem testArity_sound (runtime : Runtime World) (p : Program) (s : State World
   · refine sound_ext1 runtime p s ?_ dsym
     intro va; exact tupleArity_eval runtime _ _ true _ va
 
+theorem hcast_u64_unpack (x : U64) : ((UScalar.hcast .I64 x).val % 2 ^ 64).toNat = x.val := by
+  have hx : x.val < 2 ^ 64 := by have := x.hBounds; simpa using this
+  rw [UScalar.hcast_val_eq]
+  simp only [IScalarTy.I64_numBits_eq]
+  have h0 : (0:Int) ≤ ((x.val : Nat) : Int) := by omega
+  unfold Int.bmod
+  rw [Int.emod_eq_of_lt h0 (by omega)]
+  dsimp only
+  split <;> omega
+
+theorem tagWord_u64 (arity tag : U32) :
+    ((⟨(UScalar.cast .U64 arity).bv <<< 32⟩ : U64) ||| UScalar.cast .U64 tag).val =
+      arity.val * 2 ^ 32 + tag.val := by
+  have ha : arity.val < 2 ^ 32 := by have := arity.hBounds; simpa using this
+  have ht : tag.val < 2 ^ 32 := by have := tag.hBounds; simpa using this
+  have e1 : (UScalar.cast .U64 arity).bv.toNat = arity.val := by
+    have : (UScalar.cast .U64 arity).val = arity.val := by
+      simp only [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq]; omega
+    exact this
+  have e2 : (UScalar.cast .U64 tag).val = tag.val := by
+    simp only [UScalar.cast_val_eq, UScalarTy.U64_numBits_eq]; omega
+  rw [UScalar.val_or, e2]
+  show ((UScalar.cast .U64 arity).bv <<< 32).toNat ||| tag.val = _
+  rw [BitVec.toNat_shiftLeft, e1, Nat.shiftLeft_eq]
+  simp only [UScalarTy.U64_numBits_eq]
+  rw [Nat.mod_eq_of_lt (by omega), ← Nat.shiftLeft_eq, ← Nat.shiftLeft_add_eq_or_of_lt ht,
+    Nat.shiftLeft_eq]
+
+theorem unpack_tagWord (arity tag : U32) : unpackTag (tagWord arity tag) = (arity.val, tag.val) := by
+  have ht : tag.val < 2 ^ 32 := by have := tag.hBounds; simpa using this
+  unfold unpackTag tagWord
+  simp only [hcast_u64_unpack, tagWord_u64]
+  ext <;> dsimp only <;> omega
+
+theorem eval_taggedTree {ar : Arena} (E : Env) (arity tag : U32) (bx : Bool) (sa : Nat) :
+    (boxT bx (.op 11 (.sym sa) (.leaf (.int (tagWord arity tag))))).eval ar E =
+      match denote ar E sa with
+      | some va => (TypeTest.check (.taggedTuple arity.val tag.val) [va]).map (FullVal.ofBool bx)
+      | none => none := by
+  cases hd : denote ar E sa with
+  | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd]
+  | some va =>
+    have h11 : evalOpX E.names 11 va (some (.int (tagWord arity tag))) =
+        (TypeTest.check (.taggedTuple arity.val tag.val) [va]).map .bool := by
+      rw [show evalOpX E.names 11 va (some (.int (tagWord arity tag))) =
+        ext11 va (some (.int (tagWord arity tag))) from rfl]
+      simp only [ext11, unpack_tagWord]
+    cases hv : TypeTest.check (.taggedTuple arity.val tag.val) [va] with
+    | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, denote_leaf_int, h11, hv]
+    | some b =>
+      cases bx <;>
+        simp [boxT, STree.eval, STree.isAbsent, hd, denote_leaf_int, h11, hv, evalOpX_30, ext30]
+
+/-- **`Prim IsTaggedTuple arity tag`** (one destination, `Bool` or `Term`). -/
+theorem taggedTuple_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {dsts pargs : alloc.vec.Vec ssa.ValId} {dst q : ssa.ValId}
+    {arity tag : U32} {row : Block} {ar' : Arena} {E : Env} {syms : List Nat} {i : Nat}
+    (hd : dsts.val = [dst]) (hq : pargs.val = [q])
+    (lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term)
+    (lowered : instrExt names f base entry (.Prim dsts (.IsTaggedTuple arity tag) pargs none) link
+      resume = some row)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry q) with
+      | some va => (TypeTest.check (.taggedTuple arity.val tag.val) [va]).map
+          (FullVal.ofBool (hasType f dst .Term))
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩ row := by
+  obtain ⟨b, hb⟩ : ∃ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) :=
+    ⟨hasType f dst .Term, (hasType_iff f dst .Term).symm⟩
+  rw [hasType_term_eq b hb] at dsym
+  rcases lane with hl | hl <;> cases b <;> simp [hl] at hb
+  all_goals
+    simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+      Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor, hd, hq,
+      hl, rawFailure] at lowered
+    subst lowered
+    refine sound_ext1 runtime p s ?_ dsym
+    intro va; exact test_eval runtime _ _ _ _ va
+
+/-- `sound_ext1` for a two-operand extended primitive. -/
+theorem sound_ext2 (runtime : Runtime World) (p : Program) (s : State World)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {ar' : Arena} {E : Env}
+    {syms : List Nat} {i : Nat} {dst a b : ssa.ValId} {op : ExtPrim}
+    {g : FullVal → FullVal → Option FullVal}
+    (hev : ∀ va vb, op.eval runtime s.currentModule s.process [va, vb] =
+      match g va vb with | some w => .values [w] s.process [] | none => .malformed)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry a) with
+      | some va => (match s.frame.regs (slot entry b) with | some vb => g va vb | none => none)
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩
+      (.ext (.primitive op [operand entry a, operand entry b] [slot entry dst] none)) := by
+  unfold InstrSound
+  dsimp only
+  rw [dsym]
+  cases hx : s.frame.regs (slot entry a) with
+  | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx]
+  | some va =>
+    cases hy : s.frame.regs (slot entry b) with
+    | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, hy]
+    | some vb =>
+      have e := hev va vb
+      cases hg : g va vb with
+      | none => simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, hy, e, hg]
+      | some w =>
+        simp [exec, execExt, execExtPrimitive, operand, Operand.read, hx, hy, e, hg, bindResults]
+        all_goals rfl
+
+theorem cmp_eval (runtime : Runtime World) (caller : Nat) (process : Process World)
+    (bx : Bool) (names : List String) (c : ExtCmp) (va vb : FullVal) :
+    (if bx then ExtPrim.boxBool (.comparison names c) else ExtPrim.comparison names c).eval runtime
+        caller process [va, vb] =
+      match (c.result names va vb).map (FullVal.ofBool bx) with
+      | some w => .values [w] process []
+      | none => .malformed := by
+  cases bx <;> cases h : c.result names va vb <;> simp [ExtPrim.eval, h]
+  all_goals (try rfl)
+
+theorem eval_cmpTree {ar : Arena} (E : Env) (c : ssa.CmpOp) (bx : Bool) (sa sb : Nat) :
+    (boxT bx (.op (200 + cmpCode c) (.sym sa) (.sym sb))).eval ar E =
+      match denote ar E sa with
+      | some va => (match denote ar E sb with
+        | some vb => ((extCmp c).result E.names va vb).map (FullVal.ofBool bx)
+        | none => none)
+      | none => none := by
+  cases hd : denote ar E sa with
+  | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd]
+  | some va =>
+    cases he : denote ar E sb with
+    | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, he]
+    | some vb =>
+      have h2 : evalOpX E.names (200 + cmpCode c) va (some vb) =
+          ((extCmp c).result E.names va vb).map .bool := by
+        cases c <;> rfl
+      cases hv : (extCmp c).result E.names va vb with
+      | none => cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, he, h2, hv]
+      | some b =>
+        cases bx <;> simp [boxT, STree.eval, STree.isAbsent, hd, he, h2, hv, evalOpX_30, ext30]
+
+/-- **`Prim Cmp c`** (one destination, `Bool` or `Term`). -/
+theorem cmp_sound (runtime : Runtime World) (p : Program) (s : State World)
+    {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {resume : Option Edge} {dsts pargs : alloc.vec.Vec ssa.ValId} {dst l r : ssa.ValId}
+    {c : ssa.CmpOp} {row : Block} {ar' : Arena} {E : Env} {syms : List Nat} {i : Nat}
+    (hnames : E.names = names.names)
+    (hd : dsts.val = [dst]) (hq : pargs.val = [l, r])
+    (lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term)
+    (lowered : instrExt names f base entry (.Prim dsts (.Cmp c) pargs none) link resume = some row)
+    (dsym : denote ar' E i = match s.frame.regs (slot entry l) with
+      | some va => (match s.frame.regs (slot entry r) with
+        | some vb => ((extCmp c).result E.names va vb).map (FullVal.ofBool (hasType f dst .Term))
+        | none => none)
+      | none => none) :
+    InstrSound runtime p s f base entry ar' E syms ⟨.pure, [(dst, i)], NONE, none⟩ row := by
+  obtain ⟨b, hb⟩ : ∃ b : Bool, (f.val_types.val[dst.val]? = some .Term ↔ b = true) :=
+    ⟨hasType f dst .Term, (hasType_iff f dst .Term).symm⟩
+  rw [hasType_term_eq b hb, hnames] at dsym
+  rcases lane with hl | hl <;> cases b <;> simp [hl] at hb
+  all_goals
+    simp [instrExt, callEdge, instr, testPrim, prim, primExt, primitiveWithOperands,
+      Internal.continuation, primitiveBlock, lowerPrimitive, boolRep, boxResult, boxedFor, hd, hq,
+      hl, rawFailure] at lowered
+    subst lowered
+  · refine sound_ext2 runtime p s ?_ dsym
+    intro va vb; exact cmp_eval runtime _ _ false _ _ va vb
+  · refine sound_ext2 runtime p s ?_ dsym
+    intro va vb; exact cmp_eval runtime _ _ true _ _ va vb
+
 /-- The rows `instrSym` (the mirror) leaves unsupported, against `instrExt`. -/
 theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     {names : ExtCtx} {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
@@ -3538,6 +3705,7 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
     (wf : ar.WF) (bound : ar'.length < NONE)
     (inArena : ∀ a ∈ syms, a < ar.length)
     (nc : NoCaughtEdge f base ins)
+    (hnames : E.names = names.names)
     (lowered : instrExt names f base entry ins link resume = some row)
     (operands : ArgsDenote ar E entry s.frame.regs (symOperands ins) syms)
     (hm : (instrSym ar f ins syms).2.kind = .unsupported)
@@ -3726,6 +3894,49 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
         · exact Or.inl ((hasType_iff _ _ _).mp h)
         · exact Or.inr ((hasType_iff _ _ _).mp h)
       exact testArity_sound runtime p s hdl hpl lane lowered dsym
+    case IsTaggedTuple arity tag =>
+      simp only [recipe, extRecipe, baseRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, pl⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      all_goals (split at rr <;> (try simp only at rr) <;>
+        (try exact sound_unsupported runtime p s rr.2))
+      rename_i hc
+      obtain ⟨sa, rfl, da⟩ := one_sym ops
+      have ha := inArena sa (by simp)
+      have ok : RecipeOk ar.length (.pure dst (boxT (hasType f dst .Term)
+          (.op 11 (.sym sa) (.leaf (.int (tagWord arity tag)))))) := by
+        cases hasType f dst .Term <;> simp [RecipeOk, boxT, STree.Ok, STree.isAbsent, ha, IsLeafNode]
+      obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E (by simpa [arg] using rr) wf ok bound
+      rw [eval_taggedTree, da] at dsym
+      have lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term := by
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+        rcases hc.1 with h | h
+        · exact Or.inl ((hasType_iff _ _ _).mp h)
+        · exact Or.inr ((hasType_iff _ _ _).mp h)
+      exact taggedTuple_sound runtime p s hdl hpl lane lowered dsym
+    case Cmp c =>
+      simp only [recipe, extRecipe, baseRecipe, hdl, hpl] at rr
+      cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
+        rcases pl with _ | ⟨q, _ | ⟨q2, _ | ⟨q3, pl⟩⟩⟩ <;> simp only at rr
+      all_goals first | exact sound_unsupported runtime p s rr.2 | skip
+      all_goals (split at rr <;> (try simp only at rr) <;>
+        (try exact sound_unsupported runtime p s rr.2))
+      rename_i hc
+      obtain ⟨sa, sb, rfl, da, db⟩ := two_syms ops
+      have ha := inArena sa (by simp)
+      have hb := inArena sb (by simp)
+      have ok : RecipeOk ar.length (.pure dst (boxT (hasType f dst .Term)
+          (.op (200 + cmpCode c) (.sym sa) (.sym sb)))) := by
+        cases hasType f dst .Term <;> simp [RecipeOk, boxT, STree.Ok, STree.isAbsent, ha, hb]
+      obtain ⟨i, rfl, dsym⟩ := recipe_pure_denote E (by simpa [arg] using rr) wf ok bound
+      rw [eval_cmpTree, da, db] at dsym
+      have lane : f.val_types.val[dst.val]? = some .Bool ∨ f.val_types.val[dst.val]? = some .Term := by
+        simp only [Bool.and_eq_true, Bool.or_eq_true] at hc
+        rcases hc.1 with h | h
+        · exact Or.inl ((hasType_iff _ _ _).mp h)
+        · exact Or.inr ((hasType_iff _ _ _).mp h)
+      exact cmp_sound runtime p s hnames hdl hpl lane lowered dsym
     case FloatUnbox =>
       simp only [recipe, extRecipe, hdl, hpl] at rr
       cases fl <;> rcases dl with _ | ⟨dst, _ | ⟨d2, dl⟩⟩ <;>
@@ -3768,8 +3979,6 @@ theorem sound_new_rows (runtime : Runtime World) (p : Program) (s : State World)
           | ((repeat' split at rr) <;> first
               | exact sound_unsupported runtime p s rr.2
               | (exfalso; simp_all [instrSym, pureDef, InstrSym.other, arg, hasType_iff, valType]; done)))
-      | (-- Prim tests (TypeTest / TestArity / IsTaggedTuple / Cmp): after V1b's OP_BOX_BOOL
-         sorry)
   all_goals first
     | (
       simp only [recipe, extRecipe, baseRecipe] at rr
@@ -3791,6 +4000,7 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
     (lowered : instrExt names f base entry ins link resume = some row)
     (operands : ArgsDenote ar E entry s.frame.regs (symOperands ins) syms)
     (literals : E.literal = link.literal)
+    (hnames : E.names = names.names)
     (rel : InstrSymR ar f ins syms ar' r) :
     InstrSound runtime p s f base entry ar' E syms r row := by
   obtain ⟨pre, k | rr⟩ := rel
@@ -3805,7 +4015,7 @@ theorem instrSymR_sound (runtime : Runtime World) (p : Program) (s : State World
         exact sound_effect_barrier runtime p s (Or.inr ⟨a, b, c, rfl⟩) lowered operands
     · by_cases hm : (instrSym ar f ins syms).2.kind = .unsupported
       · -- rows the mirror does not cover: `Prim` tests / floats, tuples, cons, boxing
-        exact sound_new_rows runtime p s wf bound inArena nc lowered operands hm rr
+        exact sound_new_rows runtime p s wf bound inArena nc hnames lowered operands hm rr
       · obtain ⟨np, hce, nx, nb, ns⟩ := mirror_shape hm
         rw [mirror_operands hm] at operands
         rw [recipe_base np nb ns] at rr
