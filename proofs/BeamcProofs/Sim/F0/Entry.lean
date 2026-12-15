@@ -32,6 +32,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- A word outside a byte range that does not wrap keeps its value when only the range changes. -/
 theorem read64_outside_range {m m' : Memory} {lo : BitVec 64} {len : Nat}
@@ -172,7 +173,7 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
         (raLoc arch prog { u with m := m2, entered := ent } (s0.m.regs arch.spReg) 0) =
         prog.entryRet) :
     ∃ sb, Run arch abi prog tbl runtime { u with m := m', entered := ent } [] sb ∧
-      MachRel arch abi prog cert (s0.m.regs arch.spReg) sb
+      MachRel arch abi prog cert runtime (s0.m.regs arch.spReg) sb
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) := by
   have spP : arch.spReg ∈ pinned arch := by simp [pinned]
   have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
@@ -310,7 +311,7 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
       (process.mailbox.messages.map (·.value)))
     {m' : MState} {ent : Bool} (enter : EnterStep arch prog ops u m' ent) :
     ∃ sb, Run arch abi prog tbl runtime { u with m := m', entered := ent } [] sb ∧
-      MachRel arch abi prog cert (s0.m.regs arch.spReg) sb
+      MachRel arch abi prog cert runtime (s0.m.regs arch.spReg) sb
         (State.initial ⟨fc.modAtom, fc.base⟩ process args) := by
   have spP : arch.spReg ∈ pinned arch := by simp [pinned]
   have spLt := (u.m.regs arch.spReg).isLt

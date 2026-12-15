@@ -40,6 +40,7 @@ open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-! ## The source side -/
 
@@ -124,7 +125,7 @@ theorem tail_mfa_top (runtime : Runtime W) (one : runtime.OneProcess) (code : Pr
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (functional : FullReprFunctional)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     (modAgree : prog.modAtom s.func = fc.modAtom)

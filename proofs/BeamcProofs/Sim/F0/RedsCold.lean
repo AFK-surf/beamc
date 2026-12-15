@@ -29,6 +29,7 @@ open BeamcProofs.Opt.FullPassSound (eraseRuntimeEvents)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- A word that represents the same value in every heap view (an immediate). -/
 def ImmStable (w : BitVec 64) : Prop :=
@@ -147,7 +148,7 @@ theorem reds_cold (runtime : Runtime W) (one : runtime.OneProcess) (code : Progr
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = []) {cost : Nat}
     (row : (code.blocks t.frame.point.modAtom)[t.frame.point.pc]? =
@@ -164,7 +165,7 @@ theorem reds_cold (runtime : Runtime W) (one : runtime.OneProcess) (code : Progr
         ChainHereF arch prog tbl sc ∧
         ∀ trY sy, RowSat arch abi prog runtime tbl.signals (tbl.row (.rt .Yield)) sc trY sy →
           trY = [.evYield] ∧ ∃ sf, Run arch abi prog tbl runtime sy [] sf ∧
-            MachRel arch abi prog cert bootSp sf t' := by
+            MachRel arch abi prog cert runtime bootSp sf t' := by
   intro tbl
   obtain ⟨tr, t', step, htr, hpoint, hregs, hhand, hcaught, hstack, hworld, hmail⟩ :=
     step_reds runtime code t row

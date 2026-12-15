@@ -34,6 +34,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand slot)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-! ## Steps -/
 
@@ -166,7 +167,7 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
         u0 t [] := by
   let tbl := abiTable (W := W) arch thunkOf unpack exportOf
   let t0 : FullMachine.State W := State.initial ⟨fc.modAtom, fc.base⟩ process args
-  have done : ∀ sb, MachRel arch abi prog cert bootSp sb t0 →
+  have done : ∀ sb, MachRel arch abi prog cert runtime bootSp sb t0 →
       Completes (FullSsa.step runtime code) (HopR arch abi prog cert bootSp runtime code) t [] sb :=
     fun sb rel => ⟨1, trc ++ [], t0, Nat.one_pos, .cons (resumeStep_next step) (.nil t0),
       by rw [List.append_nil, htr]; rfl, rel, rfl, safe0⟩

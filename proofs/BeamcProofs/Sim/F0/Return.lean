@@ -40,6 +40,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-! ## `FullRepr` facts, as named premises -/
 
@@ -86,7 +87,7 @@ theorem notLr_of {arch : Arch} (archOk : ArchOk arch) {r : Nat}
 events to a returned state whose word represents `x` and which ends with the same result. -/
 theorem return_top (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) {v : ssa.ValId}
     (ok : ReturnRowOk arch abi prog s.func fc t.frame.point.pc v)

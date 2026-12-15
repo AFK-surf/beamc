@@ -151,7 +151,7 @@ structure HopOk (W : Type) (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert)
 def HopR (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
     (runtime : Runtime W) (code : FullSsa.Program) (s : MachEv.State W)
     (t : FullMachine.State W) : Prop :=
-  MachRel arch abi prog cert bootSp s t ∧ t.stack = [] ∧ SafeFrom (FullSsa.step runtime code) t
+  MachRel arch abi prog cert runtime bootSp s t ∧ t.stack = [] ∧ SafeFrom (FullSsa.step runtime code) t
 
 /-- The in-flight states of the hop. -/
 abbrev HopFlight (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
@@ -362,7 +362,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {bootSp : BitVec 
   {s : MachEv.State W} {t : FullMachine.State W}
 
 /-- At the top level of the source, the Mach state has no ghost frames. -/
-theorem frames_nil (rel : MachRel arch abi prog cert bootSp s t) (stk : t.stack = []) :
+theorem frames_nil (rel : MachRel arch abi prog cert runtime bootSp s t) (stk : t.stack = []) :
     s.frames = [] := by
   have h := rel.frames
   rw [stk] at h
@@ -370,7 +370,7 @@ theorem frames_nil (rel : MachRel arch abi prog cert bootSp s t) (stk : t.stack 
   | nil => rfl
   | cons fr frs => rw [hf] at h; simp [FramesRel] at h
 
-theorem here_fc (rel : MachRel arch abi prog cert bootSp s t) {fc : FuncCert}
+theorem here_fc (rel : MachRel arch abi prog cert runtime bootSp s t) {fc : FuncCert}
     (hfc : cert.funcs s.func = some fc) :
     t.frame.point.modAtom = fc.modAtom ∧ fc.opAt t.frame.point.pc = some s.m.pc := by
   obtain ⟨fc', hfc', hmod, hop, -⟩ := rel.here
@@ -394,7 +394,7 @@ rows of smaller rank at the same Mach state finishing. -/
 structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : BitVec 64)
     (runtime : Runtime W) (code : FullSsa.Program) (s : MachEv.State W)
     (t : FullMachine.State W) (fc : FuncCert) : Prop where
-  rel : MachRel arch abi prog cert bootSp s t
+  rel : MachRel arch abi prog cert runtime bootSp s t
   stk : t.stack = []
   safe : SafeFrom (FullSsa.step runtime code) t
   hfc : cert.funcs s.func = some fc
@@ -439,7 +439,7 @@ theorem flight_next (at_ : At arch abi prog cert bootSp runtime code s t fc)
     (step : FullSsa.step runtime code t = .next tr t') (htr : eraseRuntimeEvents tr = [])
     (stk' : t'.stack = []) {s' : MachEv.State W}
     (run : Run arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) runtime s [] s')
-    (rel' : MachRel arch abi prog cert bootSp s' t')
+    (rel' : MachRel arch abi prog cert runtime bootSp s' t')
     (rk : fc.opAt t'.frame.point.pc = fc.opAt t.frame.point.pc →
       rank t'.frame.point.pc < rank t.frame.point.pc) :
     ∃ b, HopFlight arch abi prog cert bootSp thunkOf unpack exportOf runtime code stop (4, b) s t

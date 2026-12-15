@@ -38,6 +38,7 @@ open BeamcProofs.Opt.Extracted.CoreToFullSsa (operand)
 open MachEv MachRel
 
 variable {W : Type}
+variable {runtime : Runtime W}
 
 /-- The source step of a lowered `Raise` at the top level: the uncaught exit. -/
 theorem step_raise (runtime : Runtime W) (code : Program) (t : FullMachine.State W)
@@ -100,7 +101,7 @@ theorem raise_top (runtime : Runtime W) (one : runtime.OneProcess) (code : Progr
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
-    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert bootSp s t)
+    (fits : prog.FrameFits arch) (rel : MachRel arch abi prog cert runtime bootSp s t)
     (parity : prog.frameSize s.func = 0 ∨ (prog.frameSize s.func + arch.raPush) % 16 = 0)
     (hfc : cert.funcs s.func = some fc) (top : s.frames = [])
     {cls : ExcClass} {reasonId : ssa.ValId}
