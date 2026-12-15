@@ -1,5 +1,6 @@
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.MachEv
+import BeamcCore.Verify.Funs
 
 /-!
 # The linker symbols of the runtime callees, and which of them may end the process
@@ -15,7 +16,7 @@ table `may_exit` column, the same source as the certified callee list; ENV-END v
 namespace BeamcProofs.Top.OpFactsX86Cert
 
 open Aeneas Aeneas.Std Result
-open beamc_core BeamcProofs BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcCore.Mach
+open beamc_core BeamcProofs BeamcProofs.Spec BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcCore.Mach BeamcCore.Verify
 
 /-! ## The linker symbols of the runtime callees -/
 
