@@ -3701,18 +3701,6 @@ mod path_check {
     }
 
     /// `x` occurs in `v`?
-    fn contains_u32(v: &[u32], x: u32) -> bool {
-        let mut found = false;
-        let mut i = 0;
-        while i < v.len() {
-            if v[i] == x {
-                found = true;
-            }
-            i += 1;
-        }
-        found
-    }
-
     /// The nodes reachable from `r1` / `r2` (each skipped when `NONE`) through operand edges; with
     /// `values`, through value operations only (`Op` / `Fails`), else through every word node's
     /// operands. False when more than `LEAF_WALK_MAX` nodes are reached.
