@@ -18,7 +18,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::{LazyLock, OnceLock, RwLock};
 
 /// OTP default `+t` atom table limit.
-pub const MAX_ATOMS: usize = beamc_core::abi_names::nif::MAX_ATOMS as usize;
+pub const MAX_ATOMS: usize = 1_048_576;
 /// Maximum atom length in characters (OTP limit).
 pub const MAX_ATOM_CHARS: usize = 255;
 
