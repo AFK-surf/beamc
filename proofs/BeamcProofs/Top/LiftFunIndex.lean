@@ -46,17 +46,20 @@ private theorem find?_hit {α : Type} {p : α → Bool} {l : List α} {a : α} (
 /-- **Item F: the lifter's callee of a FunT entry has that entry's index.** For the `k`-th module
 (the first with its atom), whose lambda labels are distinct (`TablesInBounds.funLabelsUnique`) and
 whose `label_func` names each function from one label only, the function `local_callee` resolves a
-FunT entry's label to is keyed by the entry's index. -/
+FunT entry's label to is keyed by the entry's index. Every label that starts no function maps to
+`NONE`, so the injectivity is off `NONE` only, and the callee is not `NONE` (`local_callee` rejects
+it: `real`). -/
 theorem funIndex_local_callee {plan : ssa.program.LiftPlan} {k : Nat} {m : beamc_core.beam.BeamModule}
     {mc : BeamcCore.Opt.ssa.program.ModCtx}
     (atK : (plan.prog.modules.val.zip plan.ctx.mods.val)[k]? = some (m, mc))
     (first : ∀ j < k, ∀ m' mc', (plan.prog.modules.val.zip plan.ctx.mods.val)[j]? = some (m', mc') →
       mc'.mod_atom.val ≠ mc.mod_atom.val)
     (labelsDistinct : (m.funs.val.map fun f => f.label.val).Nodup)
-    (labelInjective : ∀ (l l' : Nat) (id : Std.U32), mc.label_func.val[l]? = some id →
-      mc.label_func.val[l']? = some id → l = l')
+    (labelInjective : ∀ (l l' : Nat) (id : Std.U32), id ≠ ssa.program.NONE →
+      mc.label_func.val[l]? = some id → mc.label_func.val[l']? = some id → l = l')
     {fe : beamc_core.beam.FunEntry} (entry : fe ∈ m.funs.val)
-    {callee : Std.U32} (named : mc.label_func.val[fe.label.val]? = some callee) :
+    {callee : Std.U32} (named : mc.label_func.val[fe.label.val]? = some callee)
+    (real : callee ≠ ssa.program.NONE) :
     funIndexOf plan mc.mod_atom.val callee.val = some (fe.index.val, fe.num_free.val) := by
   have modHit : (plan.prog.modules.val.zip plan.ctx.mods.val).find?
       (fun p => p.2.mod_atom.val = mc.mod_atom.val) = some (m, mc) :=
@@ -71,7 +74,7 @@ theorem funIndex_local_callee {plan : ssa.program.LiftPlan} {k : Nat} {m : beamc
   obtain ⟨id', at', same⟩ := Option.map_eq_some_iff.mp test
   have idEq : id' = callee := UScalar.eq_of_val_eq same
   subst idEq
-  have labelEq := labelInjective _ _ _ at' named
+  have labelEq := labelInjective _ _ _ real at' named
   have feEq : fe' = fe := List.inj_on_of_nodup_map labelsDistinct member entry labelEq
   subst feEq
   first
