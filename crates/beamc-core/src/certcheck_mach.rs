@@ -1150,14 +1150,22 @@ pub fn barrier_collects(op: u32) -> bool {
 /// barrier may collect, every register it does not write keeps its node only if that node
 /// cannot be moved by the collection: at a root location, a value node (the collector relocates
 /// the root and the value's representation moves with it) or a GC-stable word; elsewhere, a
-/// GC-stable word (`gc_stable`). Any other register is bound to a fresh node. A barrier that
-/// does not collect must have no roots. False: refused.
-pub fn barrier_gc_step(ar: &mut Arena, st: &mut MState, kind: &StepKind, ws: &[Write]) -> bool {
+/// GC-stable word (`gc_stable`). Any other register is bound to a fresh node. A frame slot among
+/// the roots carries its node into the barrier's new epoch (`carry`, as `apply_gc`'s) when that
+/// node is a value node or GC-stable and its address is GC-stable; every other memory word is
+/// dropped with the epoch. A barrier that does not collect must have no roots. False: refused
+/// (a root's address cannot be resolved, or is not GC-stable).
+pub fn barrier_gc_step(
+    ar: &mut Arena,
+    st: &mut MState,
+    kind: &StepKind,
+    ws: &[Write],
+    carry: &mut Vec<(u32, u8, u32)>,
+) -> bool {
     match kind {
         StepKind::Barrier { op, roots, .. } => {
             if barrier_collects(*op) {
-                barrier_gc(ar, st, roots, ws);
-                true
+                barrier_gc(ar, st, roots, ws, carry)
             } else {
                 roots.is_empty()
             }
@@ -1166,9 +1174,36 @@ pub fn barrier_gc_step(ar: &mut Arena, st: &mut MState, kind: &StepKind, ws: &[W
     }
 }
 
-/// The register rule of `barrier_gc_step` for a collecting barrier with safepoint `roots`.
-pub fn barrier_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], ws: &[Write]) {
+/// The rule of `barrier_gc_step` for a collecting barrier with safepoint `roots`: the frame-slot
+/// roots it carries (`carry`, resolved before the registers change), then the register rule.
+/// False: a root's address cannot be resolved or is not GC-stable.
+pub fn barrier_gc(
+    ar: &mut Arena,
+    st: &mut MState,
+    roots: &[Loc],
+    ws: &[Write],
+    carry: &mut Vec<(u32, u8, u32)>,
+) -> bool {
     let epoch = st.epoch;
+    let mut ok = true;
+    let mut i = 0;
+    while i < roots.len() && ok {
+        if let Loc::Mem { addr, width } = &roots[i] {
+            let a = subst(ar, st, *addr);
+            // The slot does not move with the collection: its address must be GC-stable.
+            if a == NONE || !gc_stable(ar, a, epoch) {
+                ok = false;
+            } else {
+                let v = mem_read(ar, st, a, *width);
+                if v == NONE {
+                    ok = false;
+                } else if is_value_node(ar, v) || gc_stable(ar, v, epoch) {
+                    carry.push((a, *width, v));
+                }
+            }
+        }
+        i += 1;
+    }
     let mut r = 0;
     while r < st.regs.len() {
         let l = Loc::Reg(st.regs[r].0);
@@ -1185,8 +1220,8 @@ pub fn barrier_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], ws: &[Write]) 
         }
         r += 1;
     }
-    let none: Vec<(u32, u8, u32)> = Vec::new();
-    gc_filter_facts(ar, st, &none);
+    gc_filter_facts(ar, st, carry);
+    ok
 }
 
 /// The facts of `st.tags` / `st.terms` / `st.sizes` that survive a collection (after its register
@@ -1287,12 +1322,14 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
     if ok && k == results.len() {
         // A barrier that may collect: the registers it does not write keep their node only if
         // the collection cannot change their word (`barrier_gc`), before the epoch changes.
-        if !barrier_gc_step(ar, st, &stp.kind, &ws) {
+        let mut carry: Vec<(u32, u8, u32)> = Vec::new();
+        if !barrier_gc_step(ar, st, &stp.kind, &ws, &mut carry) {
             return false;
         }
         // Barrier writes go to registers / flags (results are fresh shared nodes, no leaves);
-        // memory written by the callee is covered by the new epoch.
+        // memory written by the callee is covered by the new epoch, except the carried roots.
         new_epoch(st);
+        st.mem = carry;
         let mut t = 0;
         while t < results.len() {
             st.terms.push(results[t]);
@@ -1851,9 +1888,84 @@ mod tests {
         st.tags.push((dead, crate::abi::TAG_PRIMARY_BOXED));
         st.sizes.push((live, 3));
         st.sizes.push((dead, 3));
-        barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[]);
+        let mut carry = Vec::new();
+        assert!(barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[], &mut carry));
+        assert!(carry.is_empty());
         assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
         assert_eq!(st.sizes, alloc::vec![(live, 3)]);
+    }
+
+    /// A collecting barrier carries a frame-slot root that holds a value node or a GC-stable word
+    /// into its new epoch (BARRIER-ROOT-CARRY); a slot that is not a root, or a root holding a
+    /// current-epoch load, is dropped with the epoch.
+    #[test]
+    fn barrier_carries_frame_slot_roots() {
+        let mut ar = Arena::new();
+        let sp = ar.intern(Node::SpEntry);
+        let k8 = ar.imm((-8i64) as u64);
+        let k16 = ar.imm((-16i64) as u64);
+        let k24 = ar.imm((-24i64) as u64);
+        let root = ar.add(sp, k8, false);
+        let other = ar.add(sp, k16, false);
+        let loaded = ar.add(sp, k24, false);
+        let v = ar.val(5);
+        let w = ar.val(6);
+        let r0 = ar.intern(in_reg(0));
+        let s = Segment {
+            steps: alloc::vec![
+                step(
+                    StepKind::Barrier {
+                        op: 7,
+                        imm: alloc::vec![1],
+                        args: alloc::vec![r0],
+                        roots: alloc::vec![
+                            Loc::Mem { addr: root, width: 8 },
+                            Loc::Mem { addr: loaded, width: 8 },
+                        ],
+                    },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: 0 }],
+                    1,
+                ),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+        };
+        let mut st = MState::new();
+        reg_set(&mut st, 0, v);
+        st.mem.push((root, 8, v));
+        st.mem.push((other, 8, w));
+        // `loaded` holds nothing written this epoch: its node is the epoch's `Load`.
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let _ = next_event(&mut ar, &s, &mut st, &[], &mut cur);
+        let res = ar.fresh();
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert_eq!(st.epoch, 1);
+        assert_eq!(st.mem, alloc::vec![(root, 8, v)]);
+        assert_eq!(mem_read(&mut ar, &st, root, 8), v);
+        let fresh_other = ar.intern(Node::Load(other, 1));
+        assert_eq!(mem_read(&mut ar, &st, other, 8), fresh_other);
+        // A root whose address cannot be resolved is refused.
+        let bad = Segment {
+            steps: alloc::vec![
+                step(
+                    StepKind::Barrier {
+                        op: 7,
+                        imm: alloc::vec![1],
+                        args: alloc::vec![r0],
+                        roots: alloc::vec![Loc::Mem { addr: NONE, width: 8 }],
+                    },
+                    alloc::vec![Write { loc: Loc::Reg(0), val: 0 }],
+                    1,
+                ),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+        };
+        let mut st2 = MState::new();
+        reg_set(&mut st2, 0, v);
+        let mut cur2 = Cursor { step: 0, choice: 0 };
+        let _ = next_event(&mut ar, &bad, &mut st2, &[], &mut cur2);
+        assert!(!finish_barrier(&mut ar, &bad, &mut st2, 0, &[res], &mut cur2));
     }
 
     /// A kept location's node must not depend on the heap the GC moves: an interior pointer
