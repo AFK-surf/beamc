@@ -2141,6 +2141,59 @@ theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.cer
       have := congrArg (·.val) this
       simpa [alloc.vec.Vec.len] using this
 
+/-- `verify::term_uses` on a `Jump` / `Branch`: `termOperands`. -/
+theorem term_uses_jb {t : ssa.SsaTerm} {uses : alloc.vec.Vec ssa.ValId}
+    (hj : (∃ d a, t = .Jump d a) ∨ ∃ c t1 a1 t2 a2, t = .Branch c t1 a1 t2 a2)
+    (h : BeamcCore.CertCheck.ssa.verify.term_uses t (alloc.vec.Vec.new ssa.ValId) = ok uses) :
+    uses.val = termOperands t := by
+  change BeamcCore.Opt.ssa.verify.term_uses t _ = _ at h
+  rcases hj with ⟨d, a, rfl⟩ | ⟨c, t1, a1, t2, a2, rfl⟩
+  · unfold BeamcCore.Opt.ssa.verify.term_uses at h
+    have := BeamcProofs.Opt.Extracted.VerifyBounds.extend_val _ _ h
+    simp [this, termOperands, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val]
+  · unfold BeamcCore.Opt.ssa.verify.term_uses at h
+    obtain ⟨o1, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨o2, h2, h3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have e1 := BeamcProofs.Ssa.push_ok _ _ _ h1
+    have e2 := BeamcProofs.Opt.Extracted.VerifyBounds.extend_val _ _ h2
+    have e3 := BeamcProofs.Opt.Extracted.VerifyBounds.extend_val _ _ h3
+    simp [e3, e2, e1, termOperands, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val]
+
+/-- `opt::ir::term_uses` (what `PTermScoped` reads) runs on a `Jump` / `Branch` and lists
+`termOperands`. -/
+theorem opt_term_uses_jb {t : ssa.SsaTerm} {uses : alloc.vec.Vec ssa.ValId}
+    (hj : (∃ d a, t = .Jump d a) ∨ ∃ c t1 a1 t2 a2, t = .Branch c t1 a1 t2 a2)
+    (h : BeamcCore.CertCheck.ssa.verify.term_uses t (alloc.vec.Vec.new ssa.ValId) = ok uses) :
+    ∃ us, opt.ir.term_uses t (alloc.vec.Vec.new ssa.ValId) = ok us ∧ us.val = termOperands t := by
+  have hv := term_uses_jb hj h
+  have hmax := uses.property
+  rw [hv] at hmax
+  rcases hj with ⟨d, a, rfl⟩ | ⟨c, t1, a1, t2, a2, rfl⟩
+  · simp only [termOperands] at hmax
+    obtain ⟨r, er, hr⟩ := push_all_ex (alloc.vec.Vec.deref a) (alloc.vec.Vec.new ssa.ValId)
+      (by simp [alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] <;> omega)
+    exact ⟨r, er, by simp [hr, termOperands, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val]⟩
+  · simp only [termOperands, List.length_cons, List.length_append] at hmax
+    obtain ⟨v1, e1, h1⟩ := push_ex (alloc.vec.Vec.new ssa.ValId) c (by simp [alloc.vec.Vec.new]; scalar_tac)
+    obtain ⟨r1, er1, hr1⟩ := push_all_ex (alloc.vec.Vec.deref a1) v1
+      (by simp [h1, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] <;> omega)
+    obtain ⟨r2, er2, hr2⟩ := push_all_ex (alloc.vec.Vec.deref a2) r1
+      (by simp [hr1, h1, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val] <;> omega)
+    exact ⟨r2, (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr ⟨v1, e1, (BeamcProofs.Ssa.bind_eq_ok _ _ _).mpr
+      ⟨r1, er1, er2⟩⟩, by simp [hr2, hr1, h1, termOperands, alloc.vec.Vec.new, BeamcProofs.Ssa.deref_val]⟩
+
+/-- A reached `Jump` / `Branch` reads values whose definitions dominate it. -/
+theorem term_scoped {f : ssa.SsaFunction} {b : Nat} {blk : ssa.SsaBlock} {uses : alloc.vec.Vec ssa.ValId}
+    (pterm : BeamcProofs.Opt.Extracted.Sroa.PTermScoped f) (reach : BeamcProofs.Opt.Extracted.Sroa.PReach f (b, blk.instrs.val.length))
+    (hb : f.blocks.val[b]? = some blk)
+    (hj : (∃ d a, blk.term = .Jump d a) ∨ ∃ c t1 a1 t2 a2, blk.term = .Branch c t1 a1 t2 a2)
+    (hu : BeamcCore.CertCheck.ssa.verify.term_uses blk.term (alloc.vec.Vec.new ssa.ValId) = ok uses) :
+    ∀ u ∈ uses.val, DefDominates f u (b, blk.instrs.val.length) := by
+  obtain ⟨us, hus, eq⟩ := opt_term_uses_jb hj hu
+  intro u hu'
+  rw [term_uses_jb hj hu, ← eq] at hu'
+  exact pterm b blk hb reach us hus u hu'
+
 /-- **`src_term` along an edge** out of a `Jump` / `Branch` block, decomposed. -/
 theorem src_term_goto {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
     {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
