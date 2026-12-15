@@ -33939,6 +33939,203 @@ def ssa.program.call_arity_ok
     else ok true
   else ok true
 
+/-- [beamc_core::ssa::program::record_name_unique]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.record_name_unique_loop.body
+  (m : beam.BeamModule) (r : Std.Usize) (ok1 : Bool) (q : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := alloc.vec.Vec.len m.records
+    if q < i
+    then
+      let ok2 ←
+        if q != r
+        then
+          do
+          let nrd ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              beam.NativeRecordDef) m.records q
+          let nrd1 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              beam.NativeRecordDef) m.records r
+          if nrd.name_atom = nrd1.name_atom
+          then ok false
+          else ok ok1
+        else ok ok1
+      let q1 ← q + 1#usize
+      ok (cont (ok2, q1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::record_name_unique]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.record_name_unique_loop
+  (m : beam.BeamModule) (r : Std.Usize) (ok1 : Bool) (q : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, q1) => ssa.program.record_name_unique_loop.body m r ok2 q1)
+    (ok1, q)
+
+/-- [beamc_core::ssa::program::record_name_unique]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.record_name_unique
+  (m : beam.BeamModule) (r : Std.Usize) : Result Bool := do
+  ssa.program.record_name_unique_loop m r true 0#usize
+
+/-- [beamc_core::ssa::program::field_unique]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.field_unique_loop.body
+  (fields : Slice Std.U32) (k : Std.Usize) (ok1 : Bool) (l : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := Slice.len fields
+    if l < i
+    then
+      let i1 ← Slice.index_usize fields l
+      let i2 ← Slice.index_usize fields k
+      let ok2 ← if i1 = i2
+                  then ok false
+                  else ok ok1
+      let l1 ← l + 1#usize
+      ok (cont (ok2, l1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::field_unique]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.field_unique_loop
+  (fields : Slice Std.U32) (k : Std.Usize) (ok1 : Bool) (l : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, l1) => ssa.program.field_unique_loop.body fields k ok2 l1)
+    (ok1, l)
+
+/-- [beamc_core::ssa::program::field_unique]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.field_unique
+  (fields : Slice Std.U32) (k : Std.Usize) : Result Bool := do
+  let l ← k + 1#usize
+  ssa.program.field_unique_loop fields k true l
+
+/-- [beamc_core::ssa::program::default_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.default_narrow
+  (atoms : Std.Usize) (d : Option beam.BeamArg) : Result Bool := do
+  match d with
+  | none => ok true
+  | some ba =>
+    match ba with
+    | beam.BeamArg.LiteralInt _ => ok true
+    | beam.BeamArg.BigInt _ => ok false
+    | beam.BeamArg.Atom i =>
+      let i1 ← lift (UScalar.cast .Usize i)
+      ok (i1 < atoms)
+    | beam.BeamArg.XReg _ => ok false
+    | beam.BeamArg.YReg _ => ok false
+    | beam.BeamArg.FReg _ => ok false
+    | beam.BeamArg.Label _ => ok false
+    | beam.BeamArg.LiteralRef _ => ok false
+    | beam.BeamArg.FloatBits _ => ok false
+    | beam.BeamArg.List _ => ok false
+    | beam.BeamArg.AllocList _ => ok false
+    | beam.BeamArg.TypedReg _ _ _ => ok false
+    | beam.BeamArg.Unsigned _ => ok false
+    | beam.BeamArg.Nil => ok true
+    | beam.BeamArg.Char _ => ok false
+
+/-- [beamc_core::ssa::program::record_fields_narrow]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.record_fields_narrow_loop.body
+  (atoms : Std.Usize) (fields : Slice Std.U32)
+  (defaults : Slice (Option beam.BeamArg)) (ok1 : Bool) (k : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i := Slice.len fields
+    if k < i
+    then
+      let i1 ← Slice.index_usize fields k
+      let i2 ← lift (UScalar.cast .Usize i1)
+      let ok2 ←
+        if i2 >= atoms
+        then ok false
+        else
+          do
+          let b ← ssa.program.field_unique fields k
+          if b
+          then
+            let o ← Slice.index_usize defaults k
+            let b1 ← ssa.program.default_narrow atoms o
+            if b1
+            then ok ok1
+            else ok false
+          else ok false
+      let k1 ← k + 1#usize
+      ok (cont (ok2, k1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::record_fields_narrow]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.record_fields_narrow_loop
+  (atoms : Std.Usize) (fields : Slice Std.U32)
+  (defaults : Slice (Option beam.BeamArg)) (ok1 : Bool) (k : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, k1) => ssa.program.record_fields_narrow_loop.body atoms fields
+      defaults ok2 k1)
+    (ok1, k)
+
+/-- [beamc_core::ssa::program::record_fields_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.record_fields_narrow
+  (atoms : Std.Usize) (fields : Slice Std.U32)
+  (defaults : Slice (Option beam.BeamArg)) :
+  Result Bool
+  := do
+  ssa.program.record_fields_narrow_loop atoms fields defaults true 0#usize
+
+/-- [beamc_core::ssa::program::record_narrow]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+def ssa.program.record_narrow
+  (m : beam.BeamModule) (r : Std.Usize) : Result Bool := do
+  let n := alloc.vec.Vec.len m.atoms
+  let rec ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+      beam.NativeRecordDef) m.records r
+  let i ← lift (UScalar.cast .Usize rec.name_atom)
+  if i < n
+  then
+    let i1 := alloc.vec.Vec.len rec.field_atoms
+    let i2 := alloc.vec.Vec.len rec.field_defaults
+    if i1 = i2
+    then
+      let b ← ssa.program.record_name_unique m r
+      if b
+      then
+        let s := alloc.vec.Vec.deref rec.field_atoms
+        let s1 := alloc.vec.Vec.deref rec.field_defaults
+        ssa.program.record_fields_narrow n s s1
+      else ok false
+    else ok false
+  else ok false
+
 /-- [beamc_core::ssa::program::tables_narrow]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -34111,6 +34308,84 @@ def ssa.program.tables_narrow_loop2
     (fun (ok2, e1) => ssa.program.tables_narrow_loop2.body v v1 v2 ok2 e1)
     (ok1, e)
 
+/-- [beamc_core::ssa::program::tables_narrow]: loop body 3:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.tables_narrow_loop3.body
+  (s : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry)
+  (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry)
+  (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry)
+  (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32)
+  (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry)
+  (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String)
+  (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8)
+  (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32))
+  (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32) (ok1 : Bool)
+  (r : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  if ok1
+  then
+    let i4 := alloc.vec.Vec.len v5
+    if r < i4
+    then
+      let b ←
+        ssa.program.record_narrow
+          {
+            «name» := s,
+            atoms := v,
+            exports := v1,
+            imports := v2,
+            funs := v3,
+            literals := v4,
+            records := v5,
+            lines := v6,
+            type_chunk := v7,
+            code := v8,
+            max_opcode := i,
+            label_count := i1,
+            function_count := i2,
+            locals := v9,
+            strings := v10,
+            line_files := v11,
+            meta_chunk := v12,
+            attr_chunk := v13,
+            cinf_chunk := v14,
+            on_load := o,
+            nifs := v15,
+            code_format := i3
+          } r
+      let ok2 ← if b
+                  then ok ok1
+                  else ok false
+      let r1 ← r + 1#usize
+      ok (cont (ok2, r1))
+    else ok (done ok1)
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::tables_narrow]: loop 3:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.tables_narrow_loop3
+  (s : String) (v : alloc.vec.Vec String) (v1 : alloc.vec.Vec beam.ExportEntry)
+  (v2 : alloc.vec.Vec beam.ImportEntry) (v3 : alloc.vec.Vec beam.FunEntry)
+  (v4 : alloc.vec.Vec (alloc.vec.Vec Std.U8))
+  (v5 : alloc.vec.Vec beam.NativeRecordDef) (v6 : alloc.vec.Vec beam.LineEntry)
+  (v7 : alloc.vec.Vec Std.U8) (v8 : alloc.vec.Vec beam.BeamInstr) (i : Std.U32)
+  (i1 : Std.U32) (i2 : Std.U32) (v9 : alloc.vec.Vec beam.ExportEntry)
+  (v10 : alloc.vec.Vec Std.U8) (v11 : alloc.vec.Vec String)
+  (v12 : alloc.vec.Vec Std.U8) (v13 : alloc.vec.Vec Std.U8)
+  (v14 : alloc.vec.Vec Std.U8) (o : Option (Std.U32 × Std.U32))
+  (v15 : alloc.vec.Vec (Std.U32 × Std.U32)) (i3 : Std.U32) (ok1 : Bool)
+  (r : Std.Usize) :
+  Result Bool
+  := do
+  loop
+    (fun (ok2, r1) => ssa.program.tables_narrow_loop3.body s v v1 v2 v3 v4 v5
+      v6 v7 v8 i i1 i2 v9 v10 v11 v12 v13 v14 o v15 i3 ok2 r1)
+    (ok1, r)
+
 /-- [beamc_core::ssa::program::tables_narrow]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 def ssa.program.tables_narrow (m : beam.BeamModule) : Result Bool := do
@@ -34118,40 +34393,41 @@ def ssa.program.tables_narrow (m : beam.BeamModule) : Result Bool := do
   if i != 0#usize
   then ok false
   else
-    let i1 := alloc.vec.Vec.len m.records
-    if i1 != 0#usize
+    let i1 := alloc.vec.Vec.len m.atoms
+    if i1 = 0#usize
     then ok false
     else
-      let i2 := alloc.vec.Vec.len m.atoms
-      if i2 = 0#usize
-      then ok false
-      else
-        let s ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
-            m.atoms 0#usize
-        let s1 ← alloc.string.String.as_str s
-        let s2 ← alloc.string.String.as_str m.name
-        let named ← Str.Insts.CoreCmpPartialEqStr.eq s1 s2
-        if named
+      let s ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice String)
+          m.atoms 0#usize
+      let s1 ← alloc.string.String.as_str s
+      let s2 ← alloc.string.String.as_str m.name
+      let named ← Str.Insts.CoreCmpPartialEqStr.eq s1 s2
+      if named
+      then
+        let ok1 ←
+          ssa.program.tables_narrow_loop0 m.atoms m.imports true 0#usize
+        let ok2 ←
+          ssa.program.tables_narrow_loop1 m.name m.atoms m.exports m.imports
+            m.funs m.literals m.records m.lines m.type_chunk m.code
+            m.max_opcode m.label_count m.function_count m.locals m.strings
+            m.line_files m.meta_chunk m.attr_chunk m.cinf_chunk m.on_load
+            m.nifs m.code_format ok1 0#usize
+        let ok3 ←
+          ssa.program.tables_narrow_loop2 m.atoms m.exports m.code ok2 0#usize
+        let ok4 ←
+          ssa.program.tables_narrow_loop3 m.name m.atoms m.exports m.imports
+            m.funs m.literals m.records m.lines m.type_chunk m.code
+            m.max_opcode m.label_count m.function_count m.locals m.strings
+            m.line_files m.meta_chunk m.attr_chunk m.cinf_chunk m.on_load
+            m.nifs m.code_format ok3 0#usize
+        if ok4
         then
-          let ok1 ←
-            ssa.program.tables_narrow_loop0 m.atoms m.imports true 0#usize
-          let ok2 ←
-            ssa.program.tables_narrow_loop1 m.name m.atoms m.exports
-              m.imports m.funs m.literals m.records m.lines m.type_chunk
-              m.code m.max_opcode m.label_count m.function_count m.locals
-              m.strings m.line_files m.meta_chunk m.attr_chunk m.cinf_chunk
-              m.on_load m.nifs m.code_format ok1 0#usize
-          let ok3 ←
-            ssa.program.tables_narrow_loop2 m.atoms m.exports m.code ok2
-              0#usize
-          if ok3
-          then
-            let s3 := alloc.vec.Vec.deref m.code
-            let b ← ssa.program.repeated_label s3
-            ok (¬ b)
-          else ok false
+          let s3 := alloc.vec.Vec.deref m.code
+          let b ← ssa.program.repeated_label s3
+          ok (¬ b)
         else ok false
+      else ok false
 
 /-- [beamc_core::ssa::program::same_name]:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
