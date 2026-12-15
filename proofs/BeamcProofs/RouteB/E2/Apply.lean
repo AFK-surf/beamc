@@ -34,10 +34,11 @@ theorem one_op_callInd {a : Std.U8} {b : Std.U32}
     p' = p ∧ sp' = sp ∧ ∃ m f n, p.resolved = some (m, f, n) ∧
       ∃ args ar1, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
       ∃ r0, p.ri.rets.val[0]? = some r0 ∧
-      ∃ ws imm, mach_verify.segprod.call_clobbers p ar1
-          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r0])) = ok (ws, ar') ∧
+      ∃ ws ar2 roots imm, mach_verify.segprod.call_clobbers p ar1
+          (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r0])) = ok (ws, ar2) ∧
+        mach_verify.segprod.call_roots p mf ar2 pos sp = ok (roots, ar') ∧
         imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧
-        o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args) ws := by
+        o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args roots) ws := by
   unfold mach_verify.segprod.one_op at h
   try dsimp only at h
   cases hres : p.resolved with
@@ -65,6 +66,8 @@ theorem one_op_callInd {a : Std.U8} {b : Std.U32}
   obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
   try dsimp only at h
+  obtain ⟨⟨roots, arR⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+  try dsimp only at h
   obtain ⟨i1, hi1, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i2, hi2, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -80,7 +83,8 @@ theorem one_op_callInd {a : Std.U8} {b : Std.U32}
   have e2 : UScalar.cast .U64 f = i2 := by
     first | exact Result.ok_injective hi2 | (simp only [lift] at hi2; exact Result.ok_injective hi2)
   subst ec es e1 e2
-  exact ⟨rfl, rfl, m, f, n, rfl, args, ar1, hx, r0, vidx_some hr0, ws, v, hws, two_val hv, rfl⟩
+  exact ⟨rfl, rfl, m, f, n, rfl, args, ar1, hx, r0, vidx_some hr0, ws, ar2, roots, v, hws, hroots,
+    two_val hv, rfl⟩
 
 /-! ## `ApplyMfaPacked` -/
 
@@ -228,15 +232,17 @@ theorem one_op_applyMfaPacked {func k0 : Std.U32}
       p'.resolved = some (m, f, n) ∧ ∃ tail, mach_verify.segprod.tail_mfa_at
         { p with resolved := some (m, f, n) } mf pos = ok tail ∧
       ((tail = true ∧ o = .Done ∧ p'.ends.val.length = p.ends.val.length + 1 ∧
-          ∃ args ar1 r0 ws ar2 imm, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
+          ∃ args ar1 r0 ws ar2 roots ar3 imm, mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1) ∧
           p.ri.rets.val[0]? = some r0 ∧
           mach_verify.segprod.call_clobbers { p with resolved := some (m, f, n) } ar1
             (Array.to_slice (Array.make 1#usize [UScalar.cast .U32 r0])) = ok (ws, ar2) ∧
+          mach_verify.segprod.call_roots { p with resolved := some (m, f, n) } mf ar2 pos sp =
+            ok (roots, ar3) ∧
           imm.val = [UScalar.cast .U64 m, UScalar.cast .U64 f] ∧
           ∃ (b : Std.U32) (st : opt_verify.seg.SymStep), p'.steps.val[b.val]? = some st ∧
-            st.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm args ∧ st.writes = ws ∧
+            st.kind = .Barrier mach_verify.segprod.B_CALL_BIF imm args roots ∧ st.writes = ws ∧
           ∃ n1 v1 vs, certcheck_mach.in_reg (UScalar.cast .U32 r0) = ok n1 ∧
-            ssa_sym.sym.Arena.intern ar2 n1 = ok (v1, ar') ∧ vs.val = [v1] ∧
+            ssa_sym.sym.Arena.intern ar3 n1 = ok (v1, ar') ∧ vs.val = [v1] ∧
             ∃ e, p'.ends.val = p.ends.val ++ [(e, .Return vs)]) ∨
         (tail = false ∧ p' = { p with resolved := some (m, f, n) } ∧
           ∃ rest ws1, mach_verify.segprod.call_clobbers { p with resolved := some (m, f, n) } ar
@@ -322,6 +328,8 @@ theorem one_op_applyMfaPacked {func k0 : Std.U32}
     obtain ⟨sl, hsl, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ws, ar2⟩, hws, h⟩ := (bind_eq_ok _ _ _).mp h
     try dsimp only at h
+    obtain ⟨⟨roots, arR⟩, hroots, h⟩ := (bind_eq_ok _ _ _).mp h
+    try dsimp only at h
     obtain ⟨i9, hi9, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨i10, hi10, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨v, hv, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -364,7 +372,7 @@ theorem one_op_applyMfaPacked {func k0 : Std.U32}
     have e10 := lift_eq hi10
     subst ec es e9 e10
     obtain ⟨psteps, pidx, pends, -⟩ := push_step_ok hps
-    have at1 : p1.steps.val[val1.val]? = some ⟨.Barrier mach_verify.segprod.B_CALL_BIF v args, ws,
+    have at1 : p1.steps.val[val1.val]? = some ⟨.Barrier mach_verify.segprod.B_CALL_BIF v args roots, ws,
         opt_verify.seg.NONE, opt_verify.seg.NONE, opt_verify.seg.NONE⟩ := by
       rw [psteps, pidx]; simp
     obtain ⟨st2, at2, k2, w2⟩ := link_kind_writes hl val1.val _ at1
@@ -379,8 +387,8 @@ theorem one_op_applyMfaPacked {func k0 : Std.U32}
     have res4 : p4.resolved = some (m, f, n) := by
       rw [link_resolved hl2, push_end_resolved hpe, link_resolved hl, push_step_resolved hps]
     refine ⟨rfl, a1, k, m, f, n, vidx_some ha1, hk, dec, res4, true, htail,
-      .inl ⟨rfl, rfl, by rw [ends4]; simp, args, ar1, r0, ws, ar2, v, hx, vidx_some hr0, hws,
-        two_val hv, val1, st4, at4, by rw [k4, k2], by rw [w4, w2], n1, v1, v2, hn1, hv1, one_val hv2,
+      .inl ⟨rfl, rfl, by rw [ends4]; simp, args, ar1, r0, ws, ar2, roots, arR, v, hx, vidx_some hr0, hws,
+        hroots, two_val hv, val1, st4, at4, by rw [k4, k2], by rw [w4, w2], n1, v1, v2, hn1, hv1, one_val hv2,
         val2, ends4⟩⟩
 
 end BeamcProofs.RouteB.E2
