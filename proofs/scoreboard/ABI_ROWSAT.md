@@ -57,7 +57,7 @@ Scope clauses used below (not gaps of a row, recorded once):
     and the Send / receive rows (not on a certified path yet).
 * **S2 ending paths** — a path that ends the process or the instance is not a `RowSat` successor;
   which end it is depends on the path (checked per cell, 12-14 00:40 correction):
-  * a pending exit already set at the call acted on: `MachEv.Ends.exited` (`mayExit`, needs
+  * a pending exit already set at the call acted on: `MachEv.Killed` (ENV-END; was `Ends.exited`; `mayExit`, needs
     `pendingExit = some r` *at the call site*);
   * the instance ends (`halt`, OOM, panic): `MachEv.Halts` (`mayExhaust`), `failStopAt` on the target;
   * an exit the runtime decides *during* the call is neither: the only one on a modelled row is
@@ -68,7 +68,7 @@ Scope clauses used below (not gaps of a row, recorded once):
 |---|---|---|---|---|---|
 | `rt Yield` — osBody(collects, mayExit, writes `[]`, liveX 0), `.yield` | resumed after a reduction yield (`beamrt_yield` → BLOCK → scheduler → resume at pc+1) | yes (S1) | yes (S1) | `exports.rs:881-893`; GC at suspend `gc.rs:1398` (`collect_at_suspend`, stack maps + `exc_reason`/`exc_trace` `gc.rs:1917`); `RowSem.yield` | — |
 | | GC during the suspend | yes | yes | roots = stack map + exc (Yield does not write exc, so they stay roots and the collector moves them: `Relocated` holds); x regs are not roots (liveX 0; x0..: written) | — |
-| | killed / exit signal while suspended | S1 / S2 | S1 / S2 | `beamrt_yield` checks `pending_exit` → `exit_helper` (`exports.rs:884`): `Ends.exited` when the exit was pending at the call; one arriving during the call is excluded by S1 and needs an exit-by-signal end with F2 (not `Halts`) | F2 for arrival |
+| | killed / exit signal while suspended | S1 / S2 | S1 / S2 | `beamrt_yield` checks `pending_exit` → `exit_helper` (`exports.rs:884`): `MachEv.Killed` (ENV-END) when the exit was pending at the call; one arriving during the call is excluded by S1 and needs an exit-by-signal end with F2 (not `Halts`) | F2 for arrival |
 | `rt Raise` — osBody(no collect, writes exc*), `.raise` | records `(class, reason)`, trace NIL, returns NON_VALUE | yes | yes | `exports.rs:1049-1057` (`raise_impl`, `record_exception` `:58-76`); no allocation (`raw_trace` is a Rust `Vec`) → `ReprKept`, `youngLo` kept | — |
 | | class 0 (keep pending) | yes | yes | `exports.rs:1051-1054`; `RowSem.raise` class-0 branch | — |
 | `thunk bifDirect` — osBody(collects, mayExit, writes exc*, liveX 0), `.bifDirect` | returned `v` | yes | yes | result in `retReg`; GC `collect_at_call` relocates stack roots and exc (`gc.rs:1352`); exc not written on success | — |

@@ -261,10 +261,15 @@ Reservations, each with its row:
    the runtime's fetch (`Runtime.fetch`), and only when OTP would kill on it (no `trap_exit` and a
    reason other than `normal`, or `kill`); the runtime then holds it as the process's pending exit
    (`Runtime.pendingExit`) and ends the process at the next runtime call that checks it
-   (`exit_helper`; the rows that `mayExit`: RecvPeek, RecvWait, Yield, the BIF / apply paths, grow).
+   (`exit_helper`; the rows that `mayExit`: RecvPeek, RecvWait, Yield, the BIF / apply paths), or at
+   the top-level return (`exit_reason_at_exit`; not yet a kill in the model: `SCOPE-LANDING-PENDING`,
+   route (a) per the lead's ruling 12-15 23:20).
    `envEndAt … .killed` holds only at a relocated call to such a thunk while the runtime holds a
-   pending exit for this process (`MarksRuntime` Q5 `EnvEndScope`), so the kill sits where the
-   machine really fetched an exit, never where the model picks. What the theorem says: every
+   pending exit for this process (`MarksRuntime` Q5 `EnvEndScope`). Necessary conditions only: the
+   site is read off the image's relocations; the pending exit is the oracle's, trusted
+   (`TCB-ORACLE`, R-RT-FETCH), and the process it is read at (`abi.self`) is the model's (`META-RT`).
+   Nothing in Lean yet links the oracle's pending exit to its fetches or `abi.self` to the booted
+   process; that law is due with the PR that lifts `NO-EXIT-SIGNAL`. What the theorem says: every
    observable event the native code emitted up to the kill, including those between the fetch and
    the end, appears in order in a prefix of a source run's trace (`prefixes`); this rests on the
    per-row THUNK-RETURN clauses (ENV-END v4 P1-2) and on SIGNAL-FETCH-COMMUTE. What it does not say:

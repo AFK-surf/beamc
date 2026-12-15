@@ -9,8 +9,9 @@ import BeamcCore.Verify.Funs
 `abi_names/native_thunk.rs`) does; the names are the same on every native target (the `x86` in
 the identifiers is historical: the A64 premise reads the same names). Moved here from
 `NativeOpFactsX86Cert` (same constant names) so that `MarksRuntime` can state Q5's `killed` branch
-over them: `mayExitSym` is the set of thunk symbols whose `abiTable` row `mayExit` (K2's entry
-table `may_exit` column, the same source as the certified callee list; ENV-END v4 P2-3).
+over them: `mayExitSym` is the set of thunk symbols whose `abiTable` row `mayExit`. That is the
+Lean `abiTable` column, kept in step by `calleeMayExit_row`; K2's entry table has no `may_exit`
+column yet (ENV-END v4 P2-3 asks for one, the same source as the certified callee list).
 -/
 
 namespace BeamcProofs.Top.OpFactsX86Cert
