@@ -971,6 +971,45 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
         · obtain ⟨p, hp', hne⟩ := ls2 esaf
           exact .inr (.inr ⟨p, hld p hp', by simp only [Bool.false_eq_true, ↓reduceIte]; exact hne⟩)
 
+/-- The view agrees with the current epoch's memory on every stable word (both generations). -/
+def ViewAgreesAll (E : WEnv) : Prop :=
+  ∃ m, E.memAt E.epoch = some m ∧ ∀ a x, E.view.stable a = some x → Memory.words m a = some x
+
+theorem viewAgreesAll_of {E : WEnv} {lo top : Nat} (hy : E.ViewAgreesYoung lo top)
+    (ho : E.ViewAgreesOld lo top) : ViewAgreesAll E := by
+  obtain ⟨m1, hm1, hy⟩ := hy
+  obtain ⟨m2, hm2, ho⟩ := ho
+  rw [hm1] at hm2
+  simp only [Option.some.injEq] at hm2
+  subst hm2
+  refine ⟨m1, hm1, fun a x hx => ?_⟩
+  by_cases hr : lo ≤ a ∧ a + 8 ≤ top
+  · exact hy a x hr.1 hr.2 hx
+  · exact ho a x hr hx
+
+/-- **A header-subtag node's word**: with the current epoch's loads and the view agreeing with
+memory, it is the stable header word at `w - 2`, masked by `60`. -/
+theorem hdr_val (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E)
+    (hcur : ∀ (x a1 e : U32), (wArena T)[x.val]? = some (.Load a1 e) → e.val = E.epoch)
+    {w hdr : U32} (hn : HdrNode ρ T w hdr) {hd : UInt64}
+    (hs : E.view.stable (ρ w.val - 2#64).toNat = some hd) :
+    ρ hdr.val = BitVec.ofNat 64 hd.toNat &&& 60#64 := by
+  obtain ⟨x, a1, e, hx, ha1, hh⟩ := hn
+  obtain ⟨m, hm, hagr⟩ := hva
+  have he := hcur x a1 e hx
+  have hm' : E.memAt (u e) = some m := by simp only [u]; rw [he]; exact hm
+  have hl := hp.load _ _ _ _ hx hm'
+  simp only [u] at hl
+  have hw := hagr _ _ hs
+  unfold Memory.words at hw
+  split at hw
+  · simp only [Option.some.injEq] at hw
+    rw [hh, hl, ha1, ← hw]
+    congr 1
+    apply BitVec.eq_of_toNat_eq
+    simp [BitVec.toNat_ofNat]
+  · cases hw
+
 end TypeSet
 
 end BeamcProofs.RouteB.Cut.Wexpand
