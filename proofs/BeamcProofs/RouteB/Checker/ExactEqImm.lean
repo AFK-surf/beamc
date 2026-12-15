@@ -32,7 +32,8 @@ theorem immediate_imm_sound (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Gr
     simp only [lift] at hi; ok_inj hi
     ok_inj h
     have hc : c &&& 3#u64 = 3#u64 := by
-      have := of_decide_eq_true h; rw [← this, hi]
+      have e := of_decide_eq_true h
+      first | (rw [hi, e]) | (rw [← hi, e]) | (rw [← e]; exact hi) | (rw [← e]; exact hi.symm) | simp_all
     have hwT : (wArena T)[w.val]? = some (.Imm c) := by
       rw [wArena_get, node_in_T (imm_of_some ho) hg]; rfl
     rw [hp.imm _ _ hwT, ofNat_val_u64]
