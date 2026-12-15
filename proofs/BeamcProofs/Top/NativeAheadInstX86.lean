@@ -39,6 +39,8 @@ No named premise: `ExitStacktraceErased` went with ERASED-STRIP (P2, #1468).
 
 namespace BeamcProofs.Top.General
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open Aeneas Aeneas.Std Result
 open BeamcCore.Opt BeamcCore.Mach BeamcCore.Verify
 open beamc_core BeamcProofs BeamcProofs.Spec FullMachine FullSsa
@@ -82,7 +84,7 @@ the certified validator accepted (`hv`) and whose image `final` the object agree
 by a runtime whose BIF table is `R-RT-BIFTABLE` over its own names: exactly the `ahead` field of
 `nativeMachEv_x86`. -/
 theorem ahead_instX86 {World : Type} {obj : Image}
-    {model : NativeModel (x86LTSR obj.text obj.relocs).St World}
+    {model : NativeModel (X86StOf obj.text obj.relocs) World}
     {raw : List (Slice Std.U8)} {witness : BeamcCore.Opt.witness.ProgramWitness}
     {extra : Slice ssa.FuncId} {st : Stages} {final out : encode.CompiledProgram}
     {w : encode.EncodeWitness} {sites steps rets} {bootRet : BitVec 64} {literals : Mem}

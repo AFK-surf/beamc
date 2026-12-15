@@ -20,6 +20,8 @@ open Aeneas Aeneas.Std
 
 namespace BeamcProofs.Sim
 
+variable {dataAddr : String → Option (BitVec 64)}
+
 open beamc_core BeamcProofs BeamcProofs.X86 BeamcProofs.Spec BeamcProofs.Spec.Mach MachEv
 open BeamcProofs.Top (Lane BlockExit RelSeg)
 
@@ -44,8 +46,8 @@ theorem trap_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s.p
     (trapNoSite : ∀ p, X86BytesAt code p [15#u8, 11#u8] → costs p = none)
     {t : EventState X86St W} {ms : State W} (running : ms.outcome = .running)
     (hop : prog.opAt ms.func ms.m.pc = some .Trap) (ud2 : X86BytesAt code t.cpu.pc [15#u8, 11#u8]) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u :=
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u :=
   ⟨0, t, .zero t, BlockExit.prefix
     (RelSeg.cons (MachEvStep.trap (arch := Arch.x86) (abi := mabi) (tbl := tbl)
       (runtime := runtime) running hop) (.nil _)) rfl
@@ -59,8 +61,8 @@ theorem retTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     (frames : ms.frames = []) (landing : prog.entryRet.toNat = ret)
     (hb : X86BytesAt code t.cpu.pc retBytes) (notExtern : ¬ X86ExternAt code relocs t.cpu.pc)
     (noReloc : X86NoRelocAt code relocs t.cpu.pc) (noSite : costs t.cpu.pc = none) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   exact ⟨0, t, .zero t, retTop_exit quiet pcOf running pending rel hop frames landing
     ra hb notExtern noReloc noSite⟩
 
@@ -74,13 +76,13 @@ theorem rspImm_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = s
     (edge : MachEvStep Arch.x86 mabi prog tbl runtime ms [] ms')
     (block : X86Block code relocs costs mabi prog ret dep start
       ⟨(t.cpu.alu op 4 (BitVec.ofNat 64 n)).adv (rspImmBytes c n).length, t.world⟩ ms' []) :
-    ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ k u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) k t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨x, world⟩ := t
   simp only at hb notExtern noReloc noSite block
   obtain ⟨i, hd, hx, hpfx⟩ := rspImm_exec op c hop n hn x
-  have step := x86LTSR_step_of notExtern noReloc (x86_step hb hd hx)
-  have det := x86LTSR_det_at (relocs := relocs) hb hd (by
+  have step := x86LTSR_step_of (dataAddr := dataAddr) notExtern noReloc (x86_step hb hd hx)
+  have det := x86LTSR_det_at (dataAddr := dataAddr) (relocs := relocs) hb hd (by
     rintro ⟨d, r, rfl, -⟩
     exact absurd hpfx (by simp))
   have inText : x.pc < code.length := by
@@ -129,8 +131,8 @@ theorem frameEnter_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s
     (noSite : costs t.cpu.pc = none)
     (next : opAddrOf prog ms.func (ms.m.pc + 1) =
       t.cpu.pc + (rspImmBytes 236#u8 frame.val).length) :
-    ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ k u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) k t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨b, lo, hi, room0, hsp⟩ := top.flat frames
   rw [flat] at hsp
   simp only [Bool.false_eq_true, ↓reduceIte] at hsp
@@ -194,8 +196,8 @@ theorem frameExit_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s 
     (noSite : costs t.cpu.pc = none)
     (next : opAddrOf prog ms.func (ms.m.pc + 1) =
       t.cpu.pc + (rspImmBytes 196#u8 frame.val).length) :
-    ∃ k u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) k t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ k u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) k t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨b, lo, hi, room0, hsp⟩ := top.flat frames
   rw [upHere, hsize] at hsp
   simp only [↓reduceIte] at hsp
@@ -246,7 +248,7 @@ theorem quietPoint_of (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     {lo hi : Nat} (zone : X86PlainZone code relocs costs lo hi) {s : X86St} {bs : List Std.U8}
     {i : Inst} (hlo : lo ≤ s.pc) (hhi : s.pc < hi) (hb : X86BytesAt code s.pc bs)
     (hd : decodeX86 (bs.map (·.bv)) = some i) (notNan : ¬ X86NanSelf s i) :
-    QuietPoint (x86LTSR code relocs) abi reds costs s := by
+    QuietPoint (x86LTSR code relocs dataAddr) abi reds costs s := by
   obtain ⟨noSite, -, -⟩ := zone.2.2 _ hlo hhi
   obtain ⟨noBif, noGc, noOther, noExit, noReturn, -⟩ := quiet s (Nat.lt_of_lt_of_le hhi zone.1)
   exact ⟨by rw [pcOf]; exact noSite, noBif, noGc, noOther, noExit, noReturn,
@@ -276,8 +278,8 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
     (xret : X86BytesAt code (prog.xret.toNat + 4) retBytes)
     (xzone : X86PlainZone code relocs costs prog.xret.toNat (prog.xret.toNat + 5))
     (xoff : mabi.ctxOff (.xReg 0) = 104) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨b, -, -, -, hsp⟩ := top.flat frames
   have hb' := slot b hsp
   rw [flat] at hsp
@@ -294,9 +296,9 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   -- the jump
   let x₁ : X86St := { x with pc := (x.r (r.bv.setWidth 4).toNat).toNat }
   have pc₁ : x₁.pc = prog.xret.toNat := by show (x.r _).toNat = _; rw [hv, hx]
-  have step₀ : (x86LTSR code relocs).step x none x₁ :=
+  have step₀ : (x86LTSR code relocs dataAddr).step x none x₁ :=
     x86LTSR_step_of notExtern noReloc (x86_step hb hd ExecX86.jmpReg)
-  have qp₀ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
+  have qp₀ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
     (Nat.lt_succ_self _) hb hd (by
       rintro ⟨d, r', heq, -⟩
       simp only [Inst.mk.injEq] at heq
@@ -308,9 +310,9 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   have xload₁ : X86BytesAt code x₁.pc xretLoadBytes := by rw [pc₁]; exact xload
   obtain ⟨-, notExtern₁, noReloc₁⟩ := xzone.at (by omega) (by omega) xload₁ dload
     (by rw [pc₁]; simp only [xretLoadBytes, List.length_cons, List.length_nil]; omega)
-  have step₁ : (x86LTSR code relocs).step x₁ none x₂ :=
+  have step₁ : (x86LTSR code relocs dataAddr).step x₁ none x₂ :=
     x86LTSR_step_of notExtern₁ noReloc₁ (x86_step xload₁ dload ExecX86.load64)
-  have qp₁ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
+  have qp₁ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
     (by omega) xload₁ dload (by
       rintro ⟨d, r', heq, -⟩
       simp only [Inst.mk.injEq] at heq
@@ -322,9 +324,9 @@ theorem xretTop_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s = 
   have xret₂ : X86BytesAt code x₂.pc retBytes := by rw [pc₂]; exact xret
   obtain ⟨-, notExtern₂, noReloc₂⟩ := xzone.at (by omega) (by omega) xret₂ dret
     (by rw [pc₂]; simp only [retBytes, List.length_cons, List.length_nil]; omega)
-  have step₂ : (x86LTSR code relocs).step x₂ none x₂.ret :=
+  have step₂ : (x86LTSR code relocs dataAddr).step x₂ none x₂.ret :=
     x86LTSR_step_of notExtern₂ noReloc₂ (x86_step xret₂ dret ExecX86.ret)
-  have qp₂ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
+  have qp₂ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf xzone (by omega)
     (by omega) xret₂ dret (by
       rintro ⟨d, r', heq, -⟩
       simp only [Inst.mk.injEq] at heq
@@ -375,16 +377,16 @@ theorem runningPlan_of {inv C : State W → Prop}
       TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
       t.world = ms.proc.world → inv ms → Guard Arch.x86 mabi prog tbl ms → C ms →
       (∀ l, prog.opAt ms.func ms.m.pc ≠ some (.Label l)) →
-      ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u) :
-    RunningPlan code relocs abi runtime reds costs mabi prog tbl ret dep start inv C := by
+      ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u) :
+    RunningPlan code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start inv C := by
   intro t ms running pending rel top facts starts hw hinv guard ch
   suffices main : ∀ N (ms : State W), ((prog.funcs[ms.func]?).map List.length).getD 0 ≤ ms.m.pc + N →
       ms.outcome = .running → ms.proc.pendingExit = none →
       IsaMachEvRelX86 mabi prog ms t.cpu → TopRet mabi dep prog ms → TopFacts dep prog ms → start ms.func ms.m.pc = true →
       t.world = ms.proc.world → inv ms →
-      Guard Arch.x86 mabi prog tbl ms → C ms → ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-        X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u from
+      Guard Arch.x86 mabi prog tbl ms → C ms → ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+        X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u from
     main _ ms (Nat.le_add_left _ _) running pending rel top facts starts hw hinv guard ch
   intro N
   induction N with
@@ -489,8 +491,8 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
     (hstub : X86BytesAt code stub
       (F0SiteWitness.movEax19Bytes ++ rspImmBytes 196#u8 frame.val ++ retBytes))
     (szone : X86PlainZone code relocs costs stub (stub + 10)) :
-    ∃ n u, Lane (X86Edge code relocs abi runtime reds costs) (EventFinal abi) n t u ∧
-      X86Exit code relocs abi runtime reds costs mabi prog tbl ret dep start ms u := by
+    ∃ n u, Lane (X86Edge code relocs dataAddr abi runtime reds costs) (EventFinal abi) n t u ∧
+      X86Exit code relocs dataAddr abi runtime reds costs mabi prog tbl ret dep start ms u := by
   obtain ⟨b, -, -, -, hsp⟩ := top.flat frames
   have hb' := slot b hsp
   rw [up, hsize] at hsp
@@ -507,24 +509,24 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
   -- the jump to the stub
   obtain ⟨notExtern₀, noReloc₀⟩ := zone.2.1
   let x₁ : X86St := { x with pc := stub }
-  have step₀ : (x86LTSR code relocs).step x none x₁ := by
+  have step₀ : (x86LTSR code relocs dataAddr).step x none x₁ := by
     refine x86LTSR_step_of notExtern₀ noReloc₀ (x86_step hs (decode_jmp32 d) ?_)
     rw [jmp32Bytes_length]
     simp only [le32, List.map_cons, List.map_nil]
     apply ExecX86.jmp
     convert ht using 2
     exact le32val_le32 d
-  have qp₀ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
+  have qp₀ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf zone (Nat.le_refl _)
     (Nat.lt_succ_self _) hs (decode_jmp32 d) (notNan rfl)
   -- `mov eax, 19`
   have hb₁ : X86BytesAt code x₁.pc F0SiteWitness.movEax19Bytes :=
     bytesAt_left (bytesAt_left hstub)
   let x₂ : X86St := (x₁.write 0 19).adv 5
   obtain ⟨notExtern₁, noReloc₁⟩ := szone.2.1
-  have step₁ : (x86LTSR code relocs).step x₁ none x₂ :=
+  have step₁ : (x86LTSR code relocs dataAddr).step x₁ none x₂ :=
     x86LTSR_step_of notExtern₁ noReloc₁
       (x86_step hb₁ F0SiteWitness.decode_movEax19 (ExecX86.movRI (n := 5) (d := 0) (v := 19) rfl rfl))
-  have qp₁ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf szone (Nat.le_refl _)
+  have qp₁ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf szone (Nat.le_refl _)
     (by show stub < stub + 10; omega) hb₁ F0SiteWitness.decode_movEax19 (notNan rfl)
   -- `add rsp, frame`
   have pc₂ : x₂.pc = stub + 5 := rfl
@@ -535,9 +537,9 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
   obtain ⟨i₂, hd₂, hx₂, hp₂⟩ := rspImm_exec .Add 196#u8 (.inr ⟨rfl, rfl⟩) frame.val hf31 x₂
   let x₃ : X86St := (x₂.alu .Add 4 (BitVec.ofNat 64 frame.val)).adv (rspImmBytes 196#u8 frame.val).length
   obtain ⟨-, notExtern₂, noReloc₂⟩ := szone.at (by omega) (by omega) hb₂ hd₂ (by rw [hlen, pc₂]; omega)
-  have step₂ : (x86LTSR code relocs).step x₂ none x₃ :=
+  have step₂ : (x86LTSR code relocs dataAddr).step x₂ none x₃ :=
     x86LTSR_step_of notExtern₂ noReloc₂ (x86_step hb₂ hd₂ hx₂)
-  have qp₂ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf szone (by omega)
+  have qp₂ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf szone (by omega)
     (by omega) hb₂ hd₂ (notNan hp₂)
   -- `ret`
   have pc₃ : x₃.pc = stub + 9 := by
@@ -548,9 +550,9 @@ theorem retGroup_plan (quiet : CodeQuietX86 code abi) (pcOf : ∀ s, reds.pc s =
   have dret : decodeX86 (retBytes.map (·.bv)) = some ⟨0, false, [0xC3], 0, none, []⟩ := by decide
   obtain ⟨-, notExtern₃, noReloc₃⟩ := szone.at (by omega) (by omega) hb₃ dret
     (by rw [pc₃]; simp only [retBytes, List.length_cons, List.length_nil]; omega)
-  have step₃ : (x86LTSR code relocs).step x₃ none x₃.ret :=
+  have step₃ : (x86LTSR code relocs dataAddr).step x₃ none x₃.ret :=
     x86LTSR_step_of notExtern₃ noReloc₃ (x86_step hb₃ dret ExecX86.ret)
-  have qp₃ := quietPoint_of (relocs := relocs) (reds := reds) quiet pcOf szone (by omega)
+  have qp₃ := quietPoint_of (dataAddr := dataAddr) (relocs := relocs) (reds := reds) quiet pcOf szone (by omega)
     (by omega) hb₃ dret (notNan rfl)
   -- the `MachEv` edges
   have gpr : IsGpr (0#u8) := by unfold IsGpr; decide
