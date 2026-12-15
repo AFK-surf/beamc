@@ -98,8 +98,7 @@ structure ProductionNestedUnwind : Prop where
     PairedReachable (LiftGuard.sourceStep runtime raw) (LiftSsaExt.step runtime (code stage))
       (source value extra 0) (target stage value extra 0)
       (beamCaught value (extra + 1)) (ssaCaught stage value extra) ∧
-    LiftMixed.StatesAgree (stageCore stage) (code stage) (beamCaught value (extra + 1))
-      (ssaCaught stage value extra) ∧
+    LiftMixed.PendingCaught (beamCaught value (extra + 1)).frame (ssaCaught stage value extra).frame ∧
     (beamCaught value (extra + 1)).frame.regs 1024 = some value ∧
     (ssaCaught stage value extra).frame.regs stage.savedSlot = some value
   returns : ∀ stage value extra,
