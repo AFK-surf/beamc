@@ -1786,12 +1786,13 @@ fn rt_entries_match_the_lean_table() {
             suspends: flag(fields[5]),
             may_exit: flag(fields[6]),
             admitted: false,
+            fetch_local: true,
         });
     }
     assert_eq!(lean.len(), RT_ENTRIES.len(), "Lean rows {lean:?}");
     for e in RT_ENTRIES.iter() {
         let l = lean.iter().find(|l| l.key == e.key).unwrap_or_else(|| panic!("{:?} not in Lean", e.key));
-        assert_eq!(RtEntry { admitted: false, ..*e }, *l, "row {:?}", e.key);
+        assert_eq!(RtEntry { admitted: false, fetch_local: true, ..*e }, *l, "row {:?}", e.key);
     }
 }
 
@@ -1808,6 +1809,20 @@ fn rt_entries_invariants() {
         for f in &RT_ENTRIES[i + 1..] {
             assert_ne!(e.key, f.key);
         }
+    }
+    for e in RT_ENTRIES.iter().filter(|e| e.admitted) {
+        assert!(e.fetch_local, "admitted thunk row {:?} without fetchLocal", e.key);
+    }
+    // The builtin rows: every admitted builtin is non-suspending and fetch-local, within the
+    // certified footprint (v2.1 §4; Front C's FETCH-LOCAL), and a call's collect / suspend is
+    // the thunk's or the builtin's.
+    let packed = RT_ENTRIES.iter().find(|e| e.key == T::ApplyMfaPacked).copied().unwrap();
+    for b in ADMITTED.iter() {
+        assert!(!b.suspends, "{}:{}/{} suspends", b.module, b.function, b.arity);
+        assert!(b.fetch_local, "{}:{}/{} not fetch-local", b.module, b.function, b.arity);
+        assert_eq!(b.footprint & CERTIFIED_FOOTPRINT, b.footprint);
+        assert_eq!(call_collects(packed, *b), packed.collects || b.collects);
+        assert!(!call_suspends(packed, *b));
     }
     let admitted: Vec<_> = RT_ENTRIES.iter().filter(|e| e.admitted).map(|e| e.key).collect();
     assert_eq!(admitted, [T::Yield, T::Raise, T::ApplyMfaPacked]);
