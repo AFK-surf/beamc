@@ -408,4 +408,114 @@ theorem sumVal_evalC {T : XA} (pv : PathVal (wArena T) E ρ)
 
 end Eval
 
+/-! ## Nodes written with their `evalC` word, closed under what the simplifiers build -/
+
+section EW
+
+variable {A : WArena} {E : WEnv} {R : Reads}
+
+/-- A two-child word node from two written children (`And` / `Or` / `Xor` / `Mul`). -/
+theorem writes_bin {x a b : U32} {wa wb w : BitVec 64} {n : WNode} (hx : x.val ≠ noneIdx)
+    (hn : A[x.val]? = some n) (hk : kidsW n = [a, b]) (hal : allowedW n = true)
+    (hfp : flagsPlaced A n ↔ (isFlagsLeaf A[a.val]? = false ∧ isFlagsLeaf A[b.val]? = false))
+    (lt : a.val < x.val ∧ b.val < x.val) (ha : Writes A E R a wa) (hb : Writes A E R b wb)
+    (hd : DenoteW A E R (u a) wa → DenoteW A E R (u b) wb → DenoteW A E R x.val w) :
+    Writes A E R x w := by
+  refine ⟨hx, .mk hn hal ?_ ?_ ?_, hd ha.den hb.den⟩
+  · exact hfp.mpr ⟨ha.not_flags, hb.not_flags⟩
+  · rw [hk]; simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact lt
+  · rw [hk]; simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact ⟨ha.tree, hb.tree⟩
+
+/-- Any written node is written with its `evalC` word. -/
+theorem writes_evalC {ρ : Nat → BitVec 64} (pv : PathVal A E ρ) {x : U32} {w : BitVec 64}
+    (h : Writes A E R x w) : Writes A E R x (evalC A E ρ R x.val) := by
+  have e := BeamcProofs.CertCheck.DenoteEval.denote_eval pv h.den h.tree
+  rw [← e]; exact h
+
+end EW
+
+/-- The admissible arenas for a fixed coherent `E ρ`: well formed, small, `PathVal`. -/
+def CS (E : WEnv) (ρ : Nat → BitVec 64) (T : XA) : Prop :=
+  BeamcProofs.SsaSym.W.Arena.WF (wArena T) ∧ T.nodes.val.length ≤ 4294967295 ∧
+    PathVal (wArena T) E ρ
+
+/-- Written with the `evalC` word. -/
+def EW (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) (T : XA) (x : U32) : Prop :=
+  Writes (wArena T) E R x (evalC (wArena T) E ρ R x.val)
+
+theorem w_node {T : XA} {x : Nat} {n : BeamcCore.Opt.ssa_sym.sym.Node}
+    (h : T.nodes.val[x]? = some n) (hd : decodeLeaf n = none) :
+    (wArena T)[x]? = some (ofExtracted n) :=
+  BeamcProofs.CertCheck.Rebuild.w_plain h hd
+
+theorem ew_closed (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) : Closed (CS E ρ) (EW E ρ R) where
+  add T c id a b hn ha hb := by
+    obtain ⟨wf, sm, pv⟩ := c
+    have hw : (wArena T)[id.val]? = some (.Add a b) := by
+      simpa [ofExtracted] using w_node hn (by simp [decodeLeaf])
+    have lt := wf _ _ hw
+    have hne : id.val ≠ noneIdx := ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 sm
+    unfold EW
+    rw [evalC_node wf hw (by simp [isValueNode])]
+    simpa [evalNode, u] using
+      BeamcProofs.RouteB.Checker.MachStepEffect.Writes.add hne hw lt ha hb
+  sub T c id a b hn ha hb := by
+    obtain ⟨wf, sm, pv⟩ := c
+    have hw : (wArena T)[id.val]? = some (.Sub a b) := by
+      simpa [ofExtracted] using w_node hn (by simp [decodeLeaf])
+    have lt := wf _ _ hw
+    have hne : id.val ≠ noneIdx := ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 sm
+    unfold EW
+    rw [evalC_node wf hw (by simp [isValueNode])]
+    simpa [evalNode, u] using
+      BeamcProofs.RouteB.Checker.MachStepEffect.Writes.sub hne hw lt ha hb
+  imm T c id k hn := by
+    obtain ⟨wf, sm, pv⟩ := c
+    have hw := w_imm hn
+    have hne : id.val ≠ noneIdx := ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 sm
+    unfold EW
+    rw [evalC_node wf hw (by simp [isValueNode])]
+    simp only [evalNode]
+    rw [pv.imm _ _ hw]
+    exact BeamcProofs.RouteB.Checker.MachStepEffect.Writes.imm hne hw
+
+theorem ew_bin (E : WEnv) (ρ : Nat → BitVec 64) (R : Reads) :
+    ∀ T, CS E ρ T → ∀ (id a b : U32) (n : BeamcCore.Opt.ssa_sym.sym.Node),
+      T.nodes.val[id.val]? = some n → AluNode n a b → EW E ρ R T a → EW E ρ R T b →
+      EW E ρ R T id := by
+  intro T c id a b n hn hk ha hb
+  obtain ⟨wf, sm, pv⟩ := c
+  have hne : id.val ≠ noneIdx := ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 sm
+  rcases hk with rfl | rfl | rfl | rfl
+  · have hw : (wArena T)[id.val]? = some (.And a b) := by
+      simpa [ofExtracted] using w_node hn (by simp [decodeLeaf])
+    unfold EW
+    rw [evalC_node wf hw (by simp [isValueNode])]
+    simp only [evalNode, u]
+    exact writes_bin hne hw rfl rfl (by simp [flagsPlaced, kidsW]) (wf _ _ hw) ha hb
+      (fun da db => by simpa [u] using DenoteW.and hw (wf _ _ hw) da db)
+  · have hw : (wArena T)[id.val]? = some (.Or a b) := by
+      simpa [ofExtracted] using w_node hn (by simp [decodeLeaf])
+    unfold EW
+    rw [evalC_node wf hw (by simp [isValueNode])]
+    simp only [evalNode, u]
+    exact writes_bin hne hw rfl rfl (by simp [flagsPlaced, kidsW]) (wf _ _ hw) ha hb
+      (fun da db => by simpa [u] using DenoteW.or hw (wf _ _ hw) da db)
+  · have hw : (wArena T)[id.val]? = some (.Xor a b) := by
+      simpa [ofExtracted] using w_node hn (by simp [decodeLeaf])
+    unfold EW
+    rw [evalC_node wf hw (by simp [isValueNode])]
+    simp only [evalNode, u]
+    exact writes_bin hne hw rfl rfl (by simp [flagsPlaced, kidsW]) (wf _ _ hw) ha hb
+      (fun da db => by simpa [u] using DenoteW.xor hw (wf _ _ hw) da db)
+  · have hw : (wArena T)[id.val]? = some (.Mul a b) := by
+      simpa [ofExtracted] using w_node hn (by simp [decodeLeaf])
+    unfold EW
+    rw [evalC_node wf hw (by simp [isValueNode])]
+    simp only [evalNode, u]
+    exact writes_bin hne hw rfl rfl (by simp [flagsPlaced, kidsW]) (wf _ _ hw) ha hb
+      (fun da db => by simpa [u] using DenoteW.mul hw (wf _ _ hw) da db)
+
 end BeamcProofs.CertCheck.SegprodSound
