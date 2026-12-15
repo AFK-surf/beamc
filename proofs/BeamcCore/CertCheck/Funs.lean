@@ -35182,6 +35182,39 @@ def certcheck_mach.path_check.next_dec
     ok (some d, { ps with next_dec := i1 })
   else ok (none, ps)
 
+/-- [beamc_core::certcheck_mach::path_check::has_none]: loop body 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop_body]
+def certcheck_mach.path_check.has_none_loop.body
+  (xs : Slice Std.U32) (i : Std.Usize) (b : Bool) :
+  Result (ControlFlow (Std.Usize × Bool) Bool)
+  := do
+  let i1 := Slice.len xs
+  if i < i1
+  then
+    let i2 ← Slice.index_usize xs i
+    let b1 ← if i2 = ssa_sym.sym.NONE
+               then ok true
+               else ok b
+    let i3 ← i + 1#usize
+    ok (cont (i3, b1))
+  else ok (done b)
+
+/-- [beamc_core::certcheck_mach::path_check::has_none]: loop 0:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[rust_loop]
+def certcheck_mach.path_check.has_none_loop
+  (xs : Slice Std.U32) (i : Std.Usize) (b : Bool) : Result Bool := do
+  loop
+    (fun (i1, b1) => certcheck_mach.path_check.has_none_loop.body xs i1 b1)
+    (i, b)
+
+/-- [beamc_core::certcheck_mach::path_check::has_none]:
+    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
+@[reducible]
+def certcheck_mach.path_check.has_none (xs : Slice Std.U32) : Result Bool := do
+  certcheck_mach.path_check.has_none_loop xs 0#usize false
+
 /-- [beamc_core::certcheck_mach::path_check::syms]: loop body 0:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
 @[rust_loop_body]
@@ -35377,8 +35410,15 @@ def certcheck_mach.path_check.src_switch
                     ok (certcheck_mach.path_check.SrcOut.Bad
                       opt_verify.REJECT_SIZE, ar2, ps1, work1)
                   else
-                    ok (certcheck_mach.path_check.SrcOut.Edge tb edge_args,
-                      ar2, ps1, work1)
+                    let s := alloc.vec.Vec.deref edge_args
+                    let b3 ← certcheck_mach.path_check.has_none s
+                    if b3
+                    then
+                      ok (certcheck_mach.path_check.SrcOut.Bad
+                        certcheck.CC_UNLISTED, ar2, ps1, work1)
+                    else
+                      ok (certcheck_mach.path_check.SrcOut.Edge tb edge_args,
+                        ar2, ps1, work1)
                 else
                   ok (certcheck_mach.path_check.SrcOut.Bad certcheck.CC_DECIDE,
                     { nodes := v1, table := v2, fresh := i1, overflow := b2 },
@@ -35513,39 +35553,6 @@ def certcheck_mach.path_check.pair_barrier
                   ok (some res, ar1,
                     { ps with next_bar := i5, next_pair := i6 }, work1)
                 else ok (none, ar1, ps, work1)
-
-/-- [beamc_core::certcheck_mach::path_check::has_none]: loop body 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop_body]
-def certcheck_mach.path_check.has_none_loop.body
-  (xs : Slice Std.U32) (i : Std.Usize) (b : Bool) :
-  Result (ControlFlow (Std.Usize × Bool) Bool)
-  := do
-  let i1 := Slice.len xs
-  if i < i1
-  then
-    let i2 ← Slice.index_usize xs i
-    let b1 ← if i2 = ssa_sym.sym.NONE
-               then ok true
-               else ok b
-    let i3 ← i + 1#usize
-    ok (cont (i3, b1))
-  else ok (done b)
-
-/-- [beamc_core::certcheck_mach::path_check::has_none]: loop 0:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[rust_loop]
-def certcheck_mach.path_check.has_none_loop
-  (xs : Slice Std.U32) (i : Std.Usize) (b : Bool) : Result Bool := do
-  loop
-    (fun (i1, b1) => certcheck_mach.path_check.has_none_loop.body xs i1 b1)
-    (i, b)
-
-/-- [beamc_core::certcheck_mach::path_check::has_none]:
-    Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
-@[reducible]
-def certcheck_mach.path_check.has_none (xs : Slice Std.U32) : Result Bool := do
-  certcheck_mach.path_check.has_none_loop xs 0#usize false
 
 /-- [beamc_core::certcheck_mach::path_check::src_term]:
     Source: 'crates/beamc-core/src/certcheck_mach.rs' -/
