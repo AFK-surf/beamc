@@ -203,4 +203,37 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σ
   funext r
   exact hcsr' r (entryCsr r) (by rw [hcsr])
 
+/-- The src walk's starting environment (`resize … NONE`) binds nothing. -/
+theorem resize_none {n : Std.Usize} {v : alloc.vec.Vec Std.U32}
+    (h : alloc.vec.Vec.resize core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+      ssa_sym.sym.NONE = ok v) :
+    ∀ i ∈ v.val, i = ssa_sym.sym.NONE := by
+  have spec := alloc.vec.Vec.resize_spec core.clone.CloneU32 (alloc.vec.Vec.new Std.U32) n
+    ssa_sym.sym.NONE rfl
+  rw [h] at spec
+  have content : v.val = List.replicate n.val ssa_sym.sym.NONE := by
+    simpa [List.resize] using (WP.spec_ok v).mp spec
+  intro i hi
+  rw [content] at hi
+  exact List.eq_of_mem_replicate hi
+
+/-- **With nothing bound, `EnvDenote` does not depend on the arena**: its bound-value and lane
+clauses are vacuous. -/
+theorem envDenote_unbound {ar ar' : BeamcProofs.SsaSym.Arena} {E : BeamcProofs.SsaSym.Env}
+    {f : BeamcCore.Opt.ssa.SsaFunction} {entry : List BeamcCore.Opt.ssa.ValId}
+    {ps : certcheck_mach.path_check.P} {regs : RegFile} {pos : Nat × Nat}
+    (env : BeamcProofs.SsaSym.Ext.EnvDenote ar E f entry ps regs pos)
+    (hn : ∀ i ∈ ps.env.val, i = ssa_sym.sym.NONE) :
+    BeamcProofs.SsaSym.Ext.EnvDenote ar' E f entry ps regs pos := by
+  have none : ∀ (v : BeamcCore.Opt.ssa.ValId) (i : Nat),
+      (BeamcProofs.SsaSym.Ext.envOf ps)[v.val]? = some i → i = BeamcProofs.SsaSym.NONE := by
+    intro v i hv
+    unfold BeamcProofs.SsaSym.Ext.envOf at hv
+    rw [List.getElem?_map] at hv
+    obtain ⟨x, hx, rfl⟩ := Option.map_eq_some_iff.mp hv
+    rw [hn x (List.mem_of_getElem? hx)]
+    exact BeamcProofs.SsaSym.Ext.none_val
+  exact ⟨fun v i hv ne => absurd (none v i hv) ne, env.2.1, env.2.2.1,
+    fun v i hv ne => absurd (none v i hv) ne⟩
+
 end BeamcProofs.CertCheck.CutWalk
