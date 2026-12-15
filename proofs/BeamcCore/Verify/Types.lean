@@ -516,6 +516,7 @@ inductive mach_verify.linear.table.RtKind where
 | RtRaise : mach_verify.linear.table.RtKind
 | RtGcAlloc : mach_verify.linear.table.RtKind
 | RtGrow : mach_verify.linear.table.RtKind
+| RtRecv : mach_verify.linear.table.RtKind
 
 /-- [beamc_core::mach_verify::linear::table::RtEntry]
     Source: 'crates/beamc-core/src/mach_verify/linear/table.rs' -/
@@ -528,5 +529,6 @@ structure mach_verify.linear.table.RtEntry where
   suspends : Bool
   may_exit : Bool
   admitted : Bool
+  fetch_local : Bool
 
 end BeamcCore.Verify
