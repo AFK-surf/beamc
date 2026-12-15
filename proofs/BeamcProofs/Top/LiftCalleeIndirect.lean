@@ -156,11 +156,12 @@ theorem calleeEntry_of_label
   exact ⟨reached, count, landing, .inr pending, fun _ none => by cases none⟩
 
 /-- The local-closure branch, as a named premise: a local fun both fun tables resolve (the source
-at `spc`, the target at `tpc`), entered with its explicit values and captures, is a callee entry.
+at `spc`, the target at `tpc`), entered with its explicit values and captures (`arity + free`
+values, as `Resolution.localEntry` passes them), is a callee entry.
 -/
 def LocalEntry (core : ssa.SsaProgram) [LiftMixed.ProgOf core] (lifted : LiftSsaExt.Program)
     (folded : LiftGuard.SourceProgram) : Prop :=
-  ∀ (m index spc tpc arity free : Nat) (args : List FullVal),
+  ∀ (m index spc tpc arity free : Nat) (args : List FullVal), args.length = arity + free →
     folded.tables.funs m index = some ⟨spc, ⟨arity, free⟩⟩ →
     lifted.tables.funs m index = some ⟨tpc, ⟨arity, free⟩⟩ →
     LiftMixed.CalleeEntry core lifted ⟨⟨m, spc⟩, fun i => args[i]?, [], none⟩
@@ -194,6 +195,6 @@ theorem calleeEntry_of_resolutions (exports : ExportEntryF0) (unique : UniqueIds
     | exportEntry ht => exact calleeEntry_export_resolved exports unique setting codeFits notBuiltin hs ht
   | localEntry hs =>
     cases targetResolves with
-    | localEntry ht => exact localEntry _ _ _ _ _ _ _ hs ht
+    | localEntry ht => exact localEntry _ _ _ _ _ _ _ (List.length_append ..) hs ht
 
 end BeamcProofs.Top.LiftHopGeneric
