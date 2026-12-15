@@ -139,7 +139,8 @@ theorem line_local_step {World : Type} {runtime : Runtime World} {source : LiftG
   refine ⟨some 1, .lineDiscard sourceAt fetched ⟨site.advance stopAt within dispatch width active nextAt sourcePc
     rfl (by simp [State.advance, State.atPc, appended]) ?_ ?_ ?_⟩⟩
   · rw [afterEq]
-    exact site.registers
+    exact ⟨site.registers.1, site.registers.2, site.registers.3, site.registers.4, site.registers.5,
+      site.registers.6⟩
   · rw [afterEq]
     exact site.registerWidth
   · rw [afterEq]

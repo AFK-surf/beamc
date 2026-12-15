@@ -93,6 +93,22 @@ private theorem return_registers (prep : Prepared) :
   · intro i range
     change i < 0 at range
     omega
+  · intro i range id binding
+    change i < 3 at range
+    change ([some 1#u32, none, none] : List (Option U32))[i]? = some (some id) at binding
+    interval_cases i
+    · with_unfolding_all rfl
+    · cases binding
+    · cases binding
+  · intro i range
+    change i < 0 at range
+    omega
+  · intro i range
+    change i < 0 at range
+    omega
+  · intro i range
+    change i < 0 at range
+    omega
 
 private theorem callee_label (prep : Prepared) :
     LiftMixed.PendingBlockLabel (core prep.plan.ctx.atoms.names) (sourceState 2).frame

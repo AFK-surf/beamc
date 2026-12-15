@@ -113,8 +113,8 @@ theorem move_register_site {runtime : Runtime World} {folded : LiftGuard.SourceP
   obtain ⟨_, binding⟩ := read_register fits read
   have aliasFree : dst.unaliased site.state := by
     cases dst with
-    | x i => exact .inl (by simpa [Small] using dstSmall)
-    | y i => simp only [LiftFrame.Register.unaliased]; omega
+    | x i => simp only [LiftFrame.Register.unaliased, Small] at dstSmall ⊢; omega
+    | y i => simp only [LiftFrame.Register.unaliased, Small] at dstSmall ⊢; omega
   exact ⟨some 0, .placed site (.registers (.move code opcode16 operands fetched sourceRead srcRange dstRange
     aliasFree binding stopAt within offset))⟩
 

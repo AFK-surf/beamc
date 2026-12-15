@@ -793,13 +793,18 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
         let l = if i < roots.len() { &roots[i] } else { &kept[i - roots.len()] };
         if let Loc::Mem { addr, width } = l {
             let a = subst(ar, st, *addr);
-            if a == NONE {
+            // The slot does not move with the collection: its address must be GC-stable.
+            if a == NONE || !gc_stable(ar, a, st.epoch) {
                 ok = false;
             } else {
                 let v = mem_read(ar, st, a, *width);
                 if v == NONE {
                     ok = false;
                 } else if is_value_node(ar, v) || i >= roots.len() {
+                    // A kept slot keeps its word: only a GC-stable node may stand for it.
+                    if i >= roots.len() && !gc_stable(ar, v, st.epoch) {
+                        ok = false;
+                    }
                     carry.push((a, *width, v));
                 }
             }
@@ -809,8 +814,12 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
     let mut r = 0;
     while r < st.regs.len() {
         let l = Loc::Reg(st.regs[r].0);
-        let keep = (loc_in(roots, &l) && (is_value_node(ar, st.regs[r].1) || is_immediate_word(ar, st.regs[r].1)))
-            || loc_in(kept, &l);
+        let as_root = loc_in(roots, &l) && (is_value_node(ar, st.regs[r].1) || is_immediate_word(ar, st.regs[r].1));
+        let keep = as_root || loc_in(kept, &l);
+        // A kept register keeps its word: only a GC-stable node may stand for it.
+        if keep && !as_root && !gc_stable(ar, st.regs[r].1, st.epoch) {
+            ok = false;
+        }
         if !keep {
             st.regs[r].1 = ar.fresh();
         }
@@ -824,6 +833,74 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
         st.room = room as i64;
     }
     ok
+}
+
+/// Most nodes `gc_stable` visits (more: not stable, fail-closed).
+pub const GC_STABLE_MAX: usize = 256;
+
+/// Is node `x` (kept unchanged across a GC in epoch `epoch`) a word the collection cannot change:
+/// built only from the leaves `Imm`, `Fresh`, `SpEntry`, `Ctx`, `Csr`, `XRet`, `XEntry`,
+/// `PrimDesc`, `Literal` and loads of an earlier epoch, through word arithmetic (`Add`, `Sub`,
+/// `And`, `Or`, `Xor`, `Mul`, `Shift`, `SetCC`)? A value node (`Val`, `Op`, `Fails`, a
+/// constant) depends on the heap the GC moves (an interior pointer `Add(Val x, 8)`), and so does
+/// a load of the current epoch; anything else (`CallRet`, `CallExc`, `Opaque`) is not known
+/// stable. Iterative (an explicit work list, children first in arena order), bounded by
+/// `GC_STABLE_MAX`.
+pub fn gc_stable(ar: &Arena, x: u32, epoch: u32) -> bool {
+    let mut work: Vec<u32> = Vec::new();
+    work.push(x);
+    let mut ok = true;
+    let mut i = 0;
+    while i < work.len() && ok {
+        if work.len() > GC_STABLE_MAX {
+            ok = false;
+        } else {
+            ok = gc_stable_node(ar, work[i], epoch, &mut work);
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// One node of `gc_stable`: false if it is not allowed; its operands (not yet listed) are
+/// appended to `work`.
+fn gc_stable_node(ar: &Arena, n: u32, epoch: u32, work: &mut Vec<u32>) -> bool {
+    if n == NONE || (n as usize) >= ar.nodes.len() {
+        return false;
+    }
+    match ar.get(n) {
+        Node::Imm(_) | Node::Fresh(_) | Node::SpEntry | Node::Ctx | Node::Csr(_) | Node::XRet => true,
+        Node::XEntry(_) | Node::PrimDesc(_) | Node::Literal(_) => true,
+        Node::Load(_, e) => e < epoch,
+        Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => {
+            gc_list(work, a);
+            gc_list(work, b);
+            true
+        }
+        Node::Shift(_, a, _) => {
+            gc_list(work, a);
+            true
+        }
+        Node::SetCC(_, a, b) => {
+            gc_list(work, a);
+            gc_list(work, b);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Append `n` to `work` unless it is already there.
+fn gc_list(work: &mut Vec<u32>, n: u32) {
+    let mut seen = false;
+    let mut i = 0;
+    while i < work.len() {
+        seen |= work[i] == n;
+        i += 1;
+    }
+    if !seen {
+        work.push(n);
+    }
 }
 
 /// Is `x` a constant word with an immediate primary tag (`0b11`: small, atom, pid, port, nil)?
@@ -1595,6 +1672,38 @@ mod tests {
         let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
         branch_facts(&mut ar, &mut st6, eq, true);
         assert_eq!(st6.sizes, alloc::vec![(t, 3)]);
+    }
+
+    /// A kept location's node must not depend on the heap the GC moves: an interior pointer
+    /// into a value or a current-epoch load is refused, frame / context arithmetic and an
+    /// earlier-epoch load are not.
+    #[test]
+    fn gc_stable_refuses_heap_dependent_words() {
+        let mut ar = Arena::new();
+        let v = ar.val(5);
+        let k8 = ar.imm(8);
+        let interior = ar.intern(Node::Add(v, k8));
+        let sp = ar.intern(Node::SpEntry);
+        let slot = ar.intern(Node::Add(sp, k8));
+        let old = ar.intern(Node::Load(slot, 0));
+        let cur = ar.intern(Node::Load(slot, 1));
+        let opq = ar.intern(Node::Opaque(1, sp, NONE));
+        assert!(!gc_stable(&ar, v, 1));
+        assert!(!gc_stable(&ar, interior, 1));
+        assert!(gc_stable(&ar, slot, 1));
+        assert!(gc_stable(&ar, old, 1));
+        assert!(!gc_stable(&ar, cur, 1));
+        assert!(!gc_stable(&ar, opq, 1));
+        // A kept register holding an interior pointer fails the GC step.
+        let mut st = MState::new();
+        reg_set(&mut st, 3, interior);
+        assert!(!apply_gc(&mut ar, &mut st, &[], &[Loc::Reg(3)], 0));
+        let mut st2 = MState::new();
+        reg_set(&mut st2, 3, slot);
+        assert!(apply_gc(&mut ar, &mut st2, &[], &[Loc::Reg(3)], 0));
+        // A carried memory slot whose address depends on a value is refused.
+        let mut st3 = MState::new();
+        assert!(!apply_gc(&mut ar, &mut st3, &[Loc::Mem { addr: interior, width: 8 }], &[], 0));
     }
 
     #[test]
@@ -3167,7 +3276,14 @@ mod path_check {
         if pc.f_blocks.is_empty() {
             // Stutter: the src stays at the start of its block.
             return match pc.end {
-                PathEnd::Block(b) => SrcOut::Edge(b, block_params(ar, f, ps, b)),
+                PathEnd::Block(b) => {
+                    let params = block_params(ar, f, ps, b);
+                    if ar.overflow {
+                        SrcOut::Bad(REJECT_SIZE)
+                    } else {
+                        SrcOut::Edge(b, params)
+                    }
+                }
                 _ => SrcOut::Bad(CC_END),
             };
         }
@@ -3282,11 +3398,73 @@ mod path_check {
         Bad(u8),
     }
 
+    /// The first row of `body` after its leading runtime checks (`RedsCheck` / `HeapCheck`):
+    /// `Some(index)`, `None` when there is none (Lean `afterReductionHeader`).
+    fn after_reduction_header(body: &[SsaInstr]) -> Option<usize> {
+        let mut i = 0;
+        let mut found = None;
+        while i < body.len() && found.is_none() {
+            match &body[i] {
+                SsaInstr::RedsCheck { .. } | SsaInstr::HeapCheck { .. } => i += 1,
+                _ => found = Some(i),
+            }
+        }
+        found
+    }
+
+    /// Does `body`, after its leading runtime checks, start with a `GetException` (or, when
+    /// `catch`, also a `CatchValue`) primitive with no failure edge?
+    fn lands_on(body: &[SsaInstr], catch: bool) -> bool {
+        match after_reduction_header(body) {
+            Some(i) => match &body[i] {
+                SsaInstr::Prim { op: crate::ssa::PrimOp::GetException, fail: None, .. } => true,
+                SsaInstr::Prim { op: crate::ssa::PrimOp::CatchValue, fail: None, .. } => catch,
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    /// Does row `ins` have a failure edge into an exception handler landing (`handler_at`)? A
+    /// helper of its own, so that `src_row`'s continuation is not split on the edge's `Option`.
+    fn edge_into_handler(f: &SsaFunction, ins: &SsaInstr) -> bool {
+        match instr_edge(ins) {
+            Some(e) => handler_at(f, e.0 as usize),
+            None => false,
+        }
+    }
+
+    /// Is block `edge` of `f` an exception handler landing (Lean `handlerAt f edge` is `some _`,
+    /// `Opt/Extracted/CoreToFullSsaExt.lean`): after its leading runtime checks it starts with
+    /// `CatchValue` / `GetException`, or it has no other row and jumps to a block that starts
+    /// (after its runtime checks) with `GetException`. Out of range: no.
+    pub fn handler_at(f: &SsaFunction, edge: usize) -> bool {
+        if edge >= f.blocks.len() {
+            return false;
+        }
+        let row = &f.blocks[edge];
+        match after_reduction_header(&row.instrs) {
+            Some(_) => lands_on(&row.instrs, true),
+            None => match &row.term {
+                SsaTerm::Jump { target, .. } => {
+                    let d = target.0 as usize;
+                    d < f.blocks.len() && lands_on(&f.blocks[d].instrs, false)
+                }
+                _ => false,
+            },
+        }
+    }
+
     fn src_row(ar: &mut Arena, f: &SsaFunction, px: &crate::certfmt::PathExt, ps: &mut P, b: usize, k: usize, takes: bool, work: &mut u64) -> RowOut {
         let ins = &f.blocks[b].instrs[k];
         let mut uses: Vec<ValId> = Vec::new();
         instr_uses(ins, &mut uses);
         let args = syms(ar, f, ps, &uses);
+        // After every call that interns: an overflowed arena (`MAX_NODES`) means nothing from
+        // here on (fail closed at the row, not only after the whole walk).
+        if ar.overflow {
+            return RowOut::Bad(REJECT_SIZE);
+        }
         if has_none(&args) {
             return RowOut::Bad(CC_UNLISTED);
         }
@@ -3297,7 +3475,16 @@ mod path_check {
                 return RowOut::Bad(CC_UNDEF);
             }
         }
+        // A failure edge into an exception handler raises there (the lift's `caughtPrimitive`),
+        // it does not jump to a failure block: not related on this side, as `tgt_cover` refuses
+        // a target barrier with a handler (`CC_COVER`).
+        if edge_into_handler(f, ins) {
+            return RowOut::Bad(CC_UNDEF);
+        }
         let s = instr_sym(ar, f, ins, &args);
+        if ar.overflow {
+            return RowOut::Bad(REJECT_SIZE);
+        }
         match s.kind {
             Kind::Marker => {
                 if takes {
@@ -3321,7 +3508,11 @@ mod path_check {
                     Some(d) => d,
                     None => return RowOut::Bad(CC_DECIDE),
                 };
-                if !justifies(ar, ps, px, d, s.fails, takes, work) {
+                let justified = justifies(ar, ps, px, d, s.fails, takes, work);
+                if ar.overflow {
+                    return RowOut::Bad(REJECT_SIZE);
+                }
+                if !justified {
                     return RowOut::Bad(CC_DECIDE);
                 }
                 if takes {
@@ -3345,7 +3536,11 @@ mod path_check {
                     Some(x) => x,
                     None => return RowOut::Bad(CC_UNDEF),
                 };
-                let res = match pair_barrier(ar, f, px, ps, &key, work) {
+                let paired = pair_barrier(ar, f, px, ps, &key, work);
+                if ar.overflow {
+                    return RowOut::Bad(REJECT_SIZE);
+                }
+                let res = match paired {
                     Some(r) => r,
                     None => return RowOut::Bad(CC_SYNC),
                 };
@@ -3357,6 +3552,9 @@ mod path_check {
                     // `pid ! msg` is `msg`: the def takes the message's own value, not the
                     // runtime's result word (no runtime fact is needed for it).
                     let v = src_val(ar, f, ps, msg.0);
+                    if ar.overflow {
+                        return RowOut::Bad(REJECT_SIZE);
+                    }
                     if v == NONE {
                         return RowOut::Bad(CC_UNLISTED);
                     }
@@ -3421,6 +3619,9 @@ mod path_check {
         let mut uses: Vec<ValId> = Vec::new();
         term_uses(t, &mut uses);
         let ops = syms(ar, f, ps, &uses);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
         if has_none(&ops) {
             return SrcOut::Bad(CC_UNLISTED);
         }
@@ -3441,7 +3642,11 @@ mod path_check {
             imm.push(*mod_atom as u64);
             imm.push(*fun_atom as u64);
             let key = (B_CALL_BIF, imm, args.clone());
-            return match pair_barrier(ar, f, px, ps, &key, work) {
+            let paired = pair_barrier(ar, f, px, ps, &key, work);
+            if ar.overflow {
+                return SrcOut::Bad(REJECT_SIZE);
+            }
+            return match paired {
                 Some(res) => {
                     if res.len() == 1 {
                         let mut vs = Vec::new();
@@ -3469,7 +3674,11 @@ mod path_check {
                         Some(d) => d,
                         None => return SrcOut::Bad(CC_DECIDE),
                     };
-                    if !justifies(ar, ps, px, d, *cond, arm == 0, work) {
+                    let justified = justifies(ar, ps, px, d, *cond, arm == 0, work);
+                    if ar.overflow {
+                        return SrcOut::Bad(REJECT_SIZE);
+                    }
+                    if !justified {
                         return SrcOut::Bad(CC_DECIDE);
                     }
                 }
@@ -3523,6 +3732,9 @@ mod path_check {
             return SrcOut::Bad(CC_FORMAT);
         }
         let v = src_val(ar, f, ps, val.0);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
         if v == NONE {
             return SrcOut::Bad(CC_UNLISTED);
         }
@@ -3543,13 +3755,23 @@ mod path_check {
                 }
                 None => ok = false,
             }
+            if ar.overflow {
+                ok = false;
+            }
             j += 1;
+        }
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
         }
         if !ok {
             return SrcOut::Bad(CC_DECIDE);
         }
         let (tb, targs): (crate::ssa::BlockId, &[ValId]) = if a < n { (cases[a].target, &cases[a].args) } else { (default, default_args) };
-        SrcOut::Edge(tb.0, syms(ar, f, ps, targs))
+        let edge_args = syms(ar, f, ps, targs);
+        if ar.overflow {
+            return SrcOut::Bad(REJECT_SIZE);
+        }
+        SrcOut::Edge(tb.0, edge_args)
     }
 
     /// The word of value node `v` on this path: `wexpand`, or for a fresh tuple / cons the
@@ -3838,6 +4060,33 @@ mod path_check {
             LocMeaning::Val { lane: crate::certfmt::LANE_I64, e: ValExpr::Val(u) }
         }
 
+        /// `handler_at` is Lean `handlerAt`: a landing row (after runtime checks) or an empty
+        /// trampoline into a `GetException` landing; an ordinary failure block is not.
+        #[test]
+        fn handler_at_finds_landings() {
+            let prim = |op: crate::ssa::PrimOp, n: u32| SsaInstr::Prim { dsts: (0..n).map(ValId).collect(), op, args: Vec::new(), fail: None };
+            let blk = |id: u32, instrs: Vec<SsaInstr>, term: SsaTerm| SsaBlock { id: BlockId(id), params: Vec::new(), instrs, term };
+            let ret = || SsaTerm::Return(alloc::vec![ValId(0)]);
+            let f = func(
+                alloc::vec![
+                    blk(0, Vec::new(), ret()),
+                    // try landing behind a heap check
+                    blk(1, alloc::vec![SsaInstr::HeapCheck { words: 4 }, prim(crate::ssa::PrimOp::GetException, 3)], ret()),
+                    // catch landing
+                    blk(2, alloc::vec![prim(crate::ssa::PrimOp::CatchValue, 1)], ret()),
+                    // trampoline into the try landing
+                    blk(3, alloc::vec![SsaInstr::RedsCheck { cost: 1 }], SsaTerm::Jump { target: BlockId(1), args: Vec::new() }),
+                    // trampoline into the catch landing: not a try handler
+                    blk(4, Vec::new(), SsaTerm::Jump { target: BlockId(2), args: Vec::new() }),
+                    // ordinary failure block
+                    blk(5, alloc::vec![prim(crate::ssa::PrimOp::BuildStacktrace, 1)], ret()),
+                ],
+                alloc::vec![ValType::Term; 3],
+            );
+            let got: Vec<bool> = (0..7).map(|b| handler_at(&f, b)).collect();
+            assert_eq!(got, alloc::vec![false, true, true, true, false, false, false]);
+        }
+
         /// `max(a, b)` on `I64`: block 0 compares and branches; blocks 1 / 2 return a / b.
         fn max_fn() -> SsaFunction {
             let b0 = SsaBlock {
@@ -3963,6 +4212,37 @@ mod path_check {
             let mut ar2 = Arena::new();
             let with_gc = seg(&mut ar2, true);
             assert_eq!(check_mach(&mut ar2, &f, &[with_gc], &cert, &one), VALID);
+        }
+
+        /// An arena that has overflowed (`MAX_NODES`) makes the src row walk refuse at the row,
+        /// not only `check_mach` after the whole walk.
+        #[test]
+        fn src_row_refuses_on_overflowed_arena() {
+            let f = max_fn();
+            let mut ar = Arena::new();
+            let mut ps = P {
+                env: alloc::vec![NONE; f.val_types.len()],
+                readable: alloc::vec![true; f.val_types.len()],
+                lits: Lits::new(),
+                lit_at: Vec::new(),
+                bars: Vec::new(),
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 0,
+                bifs: Vec::new(),
+                mem: Vec::new(),
+                heap: NONE,
+                heap0: NONE,
+            };
+            ps.env[0] = ar.val(0);
+            ps.env[1] = ar.val(1);
+            let px = px(Vec::new());
+            let mut work = 0u64;
+            ar.overflow = true;
+            let out = src_row(&mut ar, &f, &px, &mut ps, 0, 0, false, &mut work);
+            assert!(matches!(out, RowOut::Bad(REJECT_SIZE)));
         }
 
         #[test]

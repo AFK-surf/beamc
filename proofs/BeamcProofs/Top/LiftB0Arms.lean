@@ -224,7 +224,7 @@ theorem comparison_fail_edge {core : ssa.SsaProgram} [LiftMixed.ProgOf core] {s 
   obtain ⟨dest, named, numbered, notNone, edge⟩ := target_label_edge targeted
   obtain ⟨_, _, _, paramsAfter, labelsAfter, numbersAfter, _, _⟩ := LiftB0Test.branch_on_fields branch
   have grown := LiftEmissionGrowth.lift_instr_grows dispatch
-  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2)
+  have bounds := congrArg (fun table : LiftBoundsFields.EffectTable => table.2.2.1)
     (LiftBoundsFields.lift_instr_bounds dispatch)
   simp only [LiftBoundsFields.effectTable] at bounds
   have labels : emitted.label_block = site.state.label_block := labelsAfter.symm.trans bounds
@@ -393,13 +393,11 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     have afterLay : after.lay = site.state.lay := (LiftEmissionGrowth.lift_instr_grows dispatch).lay
     have registers : LiftFrame.RegistersAgree after site.entry.params.val
         (s.atPc (s.frame.point.pc + 1)).frame.regs u.regs := by
-      have base := done.registers
+      have base := done.registers.transport (b := site.state) (by rw [readRegs]) readLay.symm
       have below := done.below
-      unfold LiftFrame.RegistersAgree at base ⊢
       unfold LiftReadPrefix.RegistersBelow at below
-      rw [readRegs, readLay] at base
       rw [readRegs] at below
-      rw [afterRegs, afterLay]
+      apply LiftFrame.RegistersAgree.transport (a := site.state) (regs := by rw [afterRegs]) (lay := afterLay)
       have away : ∀ (j : Nat) (id : ssa.ValId), site.state.regs.val[j]? = some (some id) →
           CoreToFullSsa.slot site.entry.params.val id ≠ dst := by
         intro j id bound same
@@ -407,7 +405,9 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
         have small := below j id bound
         rw [equal, condNum] at small
         exact Nat.lt_irrefl _ small
-      refine ⟨fun i hi id bound => ?_, fun i hi id bound => ?_⟩
+      refine ⟨fun i hi id bound => ?_, fun i hi id bound => ?_,
+        fun i hi id bound => base.x_defined i hi id bound, fun i hi id bound => base.y_defined i hi id bound,
+        fun i hi id bound => ?_, fun i hi id bound => base.f_defined i hi id bound⟩
       · show s.frame.regs i = (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
         rw [base.1 i hi id bound]
         unfold RegFile.write
@@ -415,6 +415,11 @@ theorem guard_arms {runtime : Runtime World} {source : LiftGuard.SourceProgram}
       · show s.frame.regs (1024 + i) =
           (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
         rw [base.2 i hi id bound]
+        unfold RegFile.write
+        rw [if_neg (Ne.symm (away _ id bound))]
+      · show s.frame.regs (2049 + i) =
+          (ready.frame.regs.write dst (.bool true)) (CoreToFullSsa.slot site.entry.params.val id)
+        rw [base.f_agree i hi id bound]
         unfold RegFile.write
         rw [if_neg (Ne.symm (away _ id bound))]
     have sized : LiftFrame.RegistersSized after := by

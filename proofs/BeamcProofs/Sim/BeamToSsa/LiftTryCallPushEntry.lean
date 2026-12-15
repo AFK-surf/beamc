@@ -82,6 +82,27 @@ def tryPlacement (value : FullVal) (extra : Nat) :
         with_unfolding_all rfl
       · cases bound
       · omega
+    · intro i within id bound
+      change i < 3 at within
+      rcases i with _ | _ | _ | i
+      · cases bound
+        with_unfolding_all rfl
+      · cases bound
+      · cases bound
+      · omega
+    · intro i within id bound
+      change i < 2 at within
+      rcases i with _ | _ | i
+      · cases bound
+        with_unfolding_all rfl
+      · cases bound
+      · omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
+    · intro i within id bound
+      change i < 0 at within
+      omega
   registerWidth := ⟨rfl, by change 5 ≤ U32.max; scalar_tac⟩
   handlers := ⟨.nil, rfl, rfl⟩
   contextOrigin := fun _ h => nomatch h
