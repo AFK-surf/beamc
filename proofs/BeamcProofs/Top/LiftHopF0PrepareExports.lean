@@ -942,4 +942,362 @@ theorem prepared_export_complete {prog : beam.BeamProgram} {plan : ssa.program.L
                  exact ⟨row, rowMem, by rw [sL]; exact rowOf⟩)
             | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
 
+/-! ### Every function's entry label names a function (FunT switch, `MAKE-FUN-LINK`)
+
+`module_functions` writes, for every `func_info` its scan finds, a row number other than `NONE` at
+the label number read from the instruction after it, and later writes only put other row numbers
+there. So after a successful preparation every `func_info`'s entry label names some function. -/
+
+/-- The label number read after the `func_info` at `i` names a function in `labels`. -/
+def EntryNamed (m : beam.BeamModule) (labels : List U32) (i : Nat) : Prop :=
+  ∀ (ins1 : beam.BeamInstr) (a0 : beam.BeamArg) (lab : U32),
+    m.code.val[i + 1]? = some ins1 → ins1.args.val[0]? = some a0 → ssa.program.label_num a0 = ok lab →
+    ∃ id, labels[lab.val]? = some id ∧ id ≠ ssa.program.NONE
+
+theorem EntryNamed.set {m : beam.BeamModule} {labels : List U32} {i e : Nat} {v : U32}
+    (held : EntryNamed m labels i) (named : v ≠ ssa.program.NONE) : EntryNamed m (labels.set e v) i := by
+  intro ins1 a0 lab next arg read
+  obtain ⟨id, found, ne⟩ := held ins1 a0 lab next arg read
+  by_cases here : e = lab.val
+  · subst here
+    refine ⟨v, ?_, named⟩
+    rw [List.getElem?_set_self (List.getElem?_eq_some_iff.mp found).1]
+  · exact ⟨id, by rw [List.getElem?_set_ne here]; exact found, ne⟩
+
+/-- Registering the function of the `func_info` at `header` names it from its entry label, and keeps
+every entry already named. -/
+theorem register_named {m : beam.BeamModule} {mi start header stop : Usize}
+    {modAtom : U32} {atoms labels updatedLabels : Slice U32}
+    {tables updated : ssa.program.Tables}
+    (run : ssa.program.register_function mi m modAtom atoms labels
+      tables (start, header, stop) = ok (.Ok (), updatedLabels, updated)) :
+    EntryNamed m updatedLabels.val header.val ∧
+      ∀ i, EntryNamed m labels.val i → EntryNamed m updatedLabels.val i := by
+  unfold ssa.program.register_function at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨operands, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases operands with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok pair =>
+    obtain ⟨_, _⟩ := pair
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨checked, _, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases checked with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok _ =>
+      simp only [bind_ok] at run
+      obtain ⟨counted, countRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases counted
+      case Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      have small := LiftProgram.check_function_count_ok countRun
+      simp only [bind_ok] at run
+      obtain ⟨i1, hi1, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨bi, hbi, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨ba, hba, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨entry, hentry, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨⟨_, back⟩, opened, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨packed, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases packed with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok _ =>
+        simp only [bind_ok] at run
+        obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+        simp at run
+        obtain ⟨rfl, rfl⟩ := run
+        unfold Slice.index_mut_usize at opened
+        obtain ⟨old, hold, opened⟩ := (bind_eq_ok _ _ _).mp opened
+        obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective opened)
+        obtain ⟨inBounds, _⟩ := sidx_ok _ _ _ hold
+        have i1v := add1_ok _ _ hi1
+        obtain ⟨biIn, biEq⟩ := vidx_ok _ _ _ hbi
+        obtain ⟨baIn, baEq⟩ := vidx_ok _ _ _ hba
+        have nextAt : m.code.val[header.val + 1]? = some bi := by
+          rw [← i1v, biEq]; exact List.getElem?_eq_getElem biIn
+        have argAt : bi.args.val[0]? = some ba := by
+          rw [baEq]; exact List.getElem?_eq_getElem baIn
+        have fresh : (UScalar.cast .U32 (alloc.vec.Vec.len tables.funcs) : U32) ≠ ssa.program.NONE := by
+          intro same
+          have value := congrArg UScalar.val same
+          have noneVal : ssa.program.NONE.val = 2 ^ 32 - 1 := by
+            unfold ssa.program.NONE core.num.U32.MAX; rfl
+          have small' : tables.funcs.val.length < 2 ^ 32 - 1 := by simpa using small
+          rw [noneVal] at value
+          simp [UScalar.cast_val_eq] at value
+          omega
+        rw [Slice.set_val_eq]
+        refine ⟨fun ins1 a0 lab next arg read => ?_, fun i held => held.set fresh⟩
+        rw [nextAt] at next
+        obtain rfl := Option.some.inj next
+        rw [argAt] at arg
+        obtain rfl := Option.some.inj arg
+        obtain rfl := Result.ok_injective (hentry.symm.trans read)
+        have castv : (UScalar.cast .Usize entry : Usize).val = entry.val := BeamcProofs.Ssa.cast_usize entry
+        refine ⟨_, ?_, fresh⟩
+        rw [← castv, List.getElem?_set_self inBounds]
+
+/-- A module's function scan names every `func_info`'s entry label in the label table it returns. -/
+theorem module_functions_named {mi : Usize} {m : beam.BeamModule} {modAtom : U32}
+    {atoms : Slice U32} {tab : ssa.program.Tables} :
+    Post (ssa.program.module_functions mi m modAtom atoms tab) (fun out =>
+      match out.1 with
+      | .Ok labels => ∀ i, LiftScan.opcodeAt m.code i = some beam.opcodes.OP_FUNC_INFO →
+          EntryNamed m labels.val i
+      | .Err _ => True) := by
+  intro out run
+  unfold ssa.program.module_functions at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨initial, resized, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨scanned, scanRun, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases scanned with
+  | Err _ =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨failed, residual, run⟩ := (bind_eq_ok _ _ _).mp run
+    obtain rfl := Result.ok_injective run
+    cases failed with
+    | Ok _ => simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at residual
+    | Err _ => trivial
+  | Ok ranges =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    have markers := (LiftScan.scan_functions_sound scanRun).1
+    refine post_loop (invariant := fun (state : ssa.program.Tables × alloc.vec.Vec U32 × Usize) =>
+        ∀ p < state.2.2.val, ∀ row, ranges.val[p]? = some row → EntryNamed m state.2.1.val row.2.val)
+      (property := fun out =>
+        match out.1 with
+        | .Ok labels => ∀ i, LiftScan.opcodeAt m.code i = some beam.opcodes.OP_FUNC_INFO →
+            EntryNamed m labels.val i
+        | .Err _ => True)
+      (fun p small => by simp at small) ?_ out run
+    rintro ⟨current, labels, f⟩ held step stepped
+    change ∀ p < f.val, ∀ row, ranges.val[p]? = some row → EntryNamed m labels.val row.2.val at held
+    dsimp only at stepped
+    unfold ssa.program.module_functions_loop.body at stepped
+    dsimp only at stepped
+    split at stepped
+    · rename_i ended
+      obtain rfl := Result.ok_injective stepped
+      intro i marker
+      have size : f.val = ranges.val.length := by
+        have := congrArg UScalar.val ended
+        simpa using this
+      have inside : i < m.code.val.length := by
+        simp only [LiftScan.opcodeAt] at marker
+        exact (List.getElem?_eq_some_iff.mp (Option.map_eq_some_iff.mp marker).choose_spec.1).1
+      have mem : i ∈ LiftScan.functionMarkers m.code m.code.val.length := by
+        simp [LiftScan.functionMarkers, inside, marker]
+      rw [← markers] at mem
+      obtain ⟨row, rowMem, rfl⟩ := List.mem_map.mp mem
+      obtain ⟨p, pIn, rfl⟩ := List.getElem_of_mem rowMem
+      exact held p (by omega) _ (List.getElem?_eq_getElem pIn)
+    · obtain ⟨⟨start, header⟩, hrow, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨rowIn, rowEq⟩ := vidx_ok _ _ _ hrow
+      obtain ⟨f1, hf1, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      have f1v := add1_ok _ _ hf1
+      obtain ⟨stop, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      simp only [lift, bind_ok] at stepped
+      obtain ⟨⟨result, written, updated⟩, registered, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      cases result with
+      | Ok _ =>
+        obtain rfl := Result.ok_injective stepped
+        obtain ⟨here, kept⟩ := register_named registered
+        intro p small row found
+        change p < f1.val at small
+        by_cases old : p < f.val
+        · exact kept _ (held p old row found)
+        · have same : p = f.val := by omega
+          subst same
+          rw [List.getElem?_eq_getElem rowIn, ← rowEq] at found
+          obtain rfl := Option.some.inj found
+          exact here
+      | Err _ =>
+        obtain rfl := Result.ok_injective stepped
+        trivial
+
+/-- A built module context names every `func_info`'s entry label of its module. -/
+theorem build_module_named {mi : Usize} {m : beam.BeamModule} {atoms : ssa.atoms.AtomTable}
+    {base : Usize} {decoded : Slice beam.etf.EtfTerm} {tab after : ssa.program.Tables} {mc : ssa.program.ModCtx}
+    (run : ssa.program.build_module mi m atoms base decoded tab = ok (.Ok mc, after)) :
+    ∀ i, LiftScan.opcodeAt m.code i = some beam.opcodes.OP_FUNC_INFO → EntryNamed m mc.label_func.val i := by
+  unfold ssa.program.build_module at run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨⟨literals, pool⟩, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases literals with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok _ =>
+    simp only [uncurry_apply_pair] at run
+    rw [branch_ok, bind_ok] at run
+    obtain ⟨⟨functions, tables⟩, built, run⟩ := (bind_eq_ok _ _ _).mp run
+    have named := module_functions_named _ built
+    cases functions with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok labels =>
+      simp only [uncurry_apply_pair] at run
+      rw [branch_ok, bind_ok] at run
+      obtain ⟨⟨exported, rows⟩, exRun, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases exported with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+      | Ok _ =>
+        simp only [uncurry_apply_pair] at run
+        rw [branch_ok, bind_ok] at run
+        obtain ⟨made, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+        obtain rfl := core.result.Result.Ok.inj made
+        exact named
+
+/-- The module loop: every built context names every `func_info`'s entry label of its module. -/
+theorem module_tables_named {prog : beam.BeamProgram} {atoms : ssa.atoms.AtomTable}
+    {base : Slice U32} {decoded : Slice (alloc.vec.Vec beam.etf.EtfTerm)} {tab : ssa.program.Tables} :
+    Post (ssa.program.build_module_tables prog atoms base decoded tab) (fun out =>
+      match out.1 with
+      | .Ok (mods, _) => ∀ (k : Nat) (mc : ssa.program.ModCtx) (m : beam.BeamModule),
+          mods.val[k]? = some mc → prog.modules.val[k]? = some m →
+          ∀ i, LiftScan.opcodeAt m.code i = some beam.opcodes.OP_FUNC_INFO → EntryNamed m mc.label_func.val i
+      | .Err _ => True) := by
+  intro out run
+  unfold ssa.program.build_module_tables at run
+  refine post_loop (invariant := fun (state : ssa.program.Tables × alloc.vec.Vec ssa.program.ModCtx ×
+        alloc.vec.Vec (U64 × U32) × Usize) =>
+      state.2.1.val.length = state.2.2.2.val ∧
+        ∀ (k : Nat) (mc : ssa.program.ModCtx) (m : beam.BeamModule),
+          state.2.1.val[k]? = some mc → prog.modules.val[k]? = some m →
+          ∀ i, LiftScan.opcodeAt m.code i = some beam.opcodes.OP_FUNC_INFO → EntryNamed m mc.label_func.val i)
+    (property := fun out =>
+      match out.1 with
+      | .Ok (mods, _) => ∀ (k : Nat) (mc : ssa.program.ModCtx) (m : beam.BeamModule),
+          mods.val[k]? = some mc → prog.modules.val[k]? = some m →
+          ∀ i, LiftScan.opcodeAt m.code i = some beam.opcodes.OP_FUNC_INFO → EntryNamed m mc.label_func.val i
+      | .Err _ => True)
+    ?_ ?_ out run
+  · refine ⟨rfl, fun _ _ _ found =>  ?_⟩
+    simp [alloc.vec.Vec.with_capacity] at found
+  rintro ⟨current, mods, keys, mi⟩ ⟨size, held⟩ step stepped
+  change mods.val.length = mi.val at size
+  change ∀ (k : Nat) (mc : ssa.program.ModCtx) (m : beam.BeamModule),
+      mods.val[k]? = some mc → prog.modules.val[k]? = some m →
+      ∀ i, LiftScan.opcodeAt m.code i = some beam.opcodes.OP_FUNC_INFO → EntryNamed m mc.label_func.val i at held
+  dsimp only at stepped
+  unfold ssa.program.build_module_tables_loop.body at stepped
+  dsimp only at stepped
+  split at stepped
+  · obtain rfl := Result.ok_injective stepped
+    exact held
+  · obtain ⟨bm, hbm, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    simp only [lift, bind_ok] at stepped
+    obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    obtain ⟨⟨result, updated⟩, built, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+    cases result with
+    | Err _ =>
+      obtain rfl := Result.ok_injective stepped
+      trivial
+    | Ok mc =>
+      obtain ⟨_, _, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨added, pushed, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain ⟨next, advanced, stepped⟩ := (bind_eq_ok _ _ _).mp stepped
+      obtain rfl := Result.ok_injective stepped
+      have own := build_module_named built
+      obtain ⟨bmIn, bmEq⟩ := vidx_ok _ _ _ hbm
+      have bmAt : prog.modules.val[mi.val]? = some bm := by
+        rw [bmEq]; exact List.getElem?_eq_getElem bmIn
+      have appended := push_ok _ _ _ pushed
+      have counted := add1_ok _ _ advanced
+      refine ⟨by simp [appended, size, counted], ?_⟩
+      intro k module m found mAt
+      change added.val[k]? = some module at found
+      rw [appended] at found
+      by_cases lt : k < mods.val.length
+      · rw [List.getElem?_append_left lt] at found
+        exact held k module m found mAt
+      · rw [List.getElem?_append_right (by omega)] at found
+        obtain ⟨zero, rfl⟩ : k - mods.val.length = 0 ∧ module = mc := by
+          rcases h : k - mods.val.length with _ | n
+          · rw [h] at found
+            exact ⟨rfl, (Option.some.inj found).symm⟩
+          · rw [h] at found
+            cases found
+        have : k = mi.val := by omega
+        subst this
+        rw [bmAt] at mAt
+        obtain rfl := Option.some.inj mAt
+        exact own
+
+/-- **Every `func_info`'s entry label names a function** in the final module context of the
+production preparation. -/
+theorem prepared_entry_named {prog : beam.BeamProgram} {plan : ssa.program.LiftPlan}
+    {d : Bool} (prepared : ssa.program.lift_prepare_with_on_load prog d = ok (.Ok plan)) :
+    ∀ (k : Nat) (mc : ssa.program.ModCtx) (m : beam.BeamModule), plan.ctx.mods.val[k]? = some mc →
+      prog.modules.val[k]? = some m →
+      ∀ i, LiftScan.opcodeAt m.code i = some beam.opcodes.OP_FUNC_INFO → EntryNamed m mc.label_func.val i := by
+  unfold ssa.program.lift_prepare_with_on_load at prepared
+  simp only [lift, bind_ok] at prepared
+  obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  obtain ⟨⟨collected, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+  cases collected with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+  | Ok result =>
+    obtain ⟨bases, decoded⟩ := result
+    change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (bases, decoded))) _ = _ at prepared
+    rw [bind_ok] at prepared
+    obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨_, _⟩, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    obtain ⟨⟨built, tab⟩, tables, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+    have state := module_tables_named _ tables
+    cases built with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry.branch,
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+    | Ok result =>
+      obtain ⟨mods, modKeys⟩ := result
+      change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue (mods, modKeys))) _ = _ at prepared
+      rw [bind_ok] at prepared
+      obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+      obtain ⟨unique, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+      cases unique with
+      | Err _ =>
+        simp [core.result.Result.Insts.CoreOpsTry.branch,
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+      | Ok checked =>
+        change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue checked)) _ = _ at prepared
+        rw [bind_ok] at prepared
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        obtain ⟨inOrder, cloned, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        rw [clone_keys] at cloned
+        obtain rfl := Result.ok_injective cloned
+        obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+        split at prepared
+        all_goals
+          repeat (first
+            | (obtain ⟨⟨resolved, changed, _⟩, resolving, prepared⟩ := (bind_eq_ok _ _ _).mp prepared
+               have same := resolve_tables_same _ resolving
+               cases resolved with
+               | Err _ =>
+                 simp [core.result.Result.Insts.CoreOpsTry.branch,
+                   core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at prepared
+               | Ok records =>
+                 change Std.bind (ok (core.ops.control_flow.ControlFlow.Continue records)) _ = _ at prepared
+                 rw [bind_ok] at prepared
+                 simp at prepared
+                 subst plan
+                 obtain ⟨_, sameAt⟩ := same
+                 intro k mc m found mAt
+                 obtain ⟨mc0, at0, sL, -⟩ := sameAt k mc found
+                 rw [sL]
+                 exact state k mc0 m at0 mAt)
+            | obtain ⟨_, _, prepared⟩ := (bind_eq_ok _ _ _).mp prepared)
+
 end BeamcProofs.Top.PrepareExports
