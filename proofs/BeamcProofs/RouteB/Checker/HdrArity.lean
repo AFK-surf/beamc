@@ -337,8 +337,7 @@ theorem make_header_tuple {i1 a h : U64} (hi1 : abi.HDR_TUPLE = ok i1)
     (hh : abi.make_header i1 a = ok h) (ha : a.val < 2 ^ 58) : h.val = a.val * 64 := by
   have e0 : abi.HDR_TUPLE = ok ⟨0#64⟩ := by
     unfold abi.HDR_TUPLE
-    simp (disch := decide) only [BeamcProofs.ushl_u_ok]
-    rfl
+    first | rfl | decide | (simp; rfl) | simp
   rw [e0] at hi1; ok_inj hi1; subst hi1
   have e : abi.make_header ⟨0#64⟩ a = ok ⟨((a.bv <<< 6) ||| (0#64 &&& 60#64)) ||| 0#64⟩ := by
     unfold abi.make_header
@@ -478,7 +477,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             · rename_i hb2t
               subst hb2t
               obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
-              simp only [lift] at hi2; ok_inj hi2
+              (try simp only [lift] at hi2); ok_inj hi2
               ok_inj hsh
               try simp only [decide_eq_true_eq] at hsh
               refine ⟨hh, 2#u8, hx2, rfl, hb2, ?_⟩
@@ -614,12 +613,12 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           · rename_i hb1t
             refine ⟨hb1t, ?_⟩
             obtain ⟨i2, hi2, hfield⟩ := (bind_eq_ok _ _ _).mp hfield
-            simp only [lift] at hi2; ok_inj hi2
+            (try simp only [lift] at hi2); ok_inj hi2
             obtain ⟨i3, hi3, hfield⟩ := (bind_eq_ok _ _ _).mp hfield
             ok_inj hfield
             try simp only [decide_eq_true_eq] at hfield
             have i2v : i2.val = atom.val := by
-              rw [← hi2]; simp only [UScalar.cast_val_eq]; exact Nat.mod_eq_of_lt (by omega)
+              rw [← hi2]; simp [UScalar.cast_val_eq]; omega
             rw [hfield, encode_atom_val hi3, i2v]
           · ok_inj hfield; try cases hfield
         have hhv : header = true → b2 = true ∧ k.val = arity.val * 64 := by
