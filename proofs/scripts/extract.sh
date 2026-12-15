@@ -15,6 +15,7 @@
 #   bash proofs/scripts/extract.sh --slice certcheck   # the cut checkers certcheck / certcheck_mach / certcheck_word
 #   bash proofs/scripts/extract.sh --check         # fail if the committed files are stale
 #   bash proofs/scripts/extract.sh --check-inputs  # Charon only: fail if an input changed (CI)
+#   bash proofs/scripts/extract.sh --write-inputs  # Charon only: rewrite extract-inputs.json (merge train)
 #   bash proofs/scripts/extract.sh --affected-since origin/main  # Charon only: slices whose inputs
 #                                    # differ between that commit (or checkout dir) and the work tree
 #
@@ -36,10 +37,12 @@
 # opens together (that is an "Ambiguous term" in Lean).
 #
 # `proofs/BeamcCore/extract-inputs.json` records the digest of every Aeneas run's input (the
-# normalized `.llbc`, Aeneas version and flags; `scripts/extract-inputs.py`). A regeneration
-# updates the rows of the slices it ran; `--check-inputs` runs only Charon (seconds per slice)
-# and fails, naming the slice to regenerate, when a Rust change reached an extracted item but
-# the models were not regenerated.
+# normalized `.llbc`, Aeneas version and flags; `scripts/extract-inputs.py`). PRs do not edit it:
+# the merge train recomputes it on the merged tree (`--write-inputs`, Charon only) and commits it
+# with the pin, after `--check` showed the affected slices' models up to date; so on main the
+# manifest always matches main's inputs, and `--check-inputs` (CI on main) runs only Charon and
+# fails, naming the slice, when a Rust change reached an extracted item without the manifest (and
+# so the models' check) following.
 set -euo pipefail
 # No extracted file comes near 8 GiB: a runaway start set fails here instead of filling the disk.
 lim="$(ulimit -f)" # 512-byte blocks; only ever lowered
@@ -53,6 +56,7 @@ WORK="$HERE/.lake/extract"
 
 CHECK=0
 INPUTS_ONLY=0
+WRITE_INPUTS=0
 AFFECTED_BASE=""
 SLICES=()
 while [ $# -gt 0 ]; do
@@ -63,7 +67,8 @@ while [ $# -gt 0 ]; do
     --slice=*) SLICES+=("${1#--slice=}") ;;
     --affected-since) shift; INPUTS_ONLY=1; AFFECTED_BASE="$1" ;;
     --affected-since=*) INPUTS_ONLY=1; AFFECTED_BASE="${1#--affected-since=}" ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    --write-inputs) INPUTS_ONLY=1; WRITE_INPUTS=1 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "extract.sh: unknown argument $1" >&2; exit 2 ;;
   esac
   shift
@@ -855,6 +860,12 @@ if [ "$INPUTS_ONLY" -eq 1 ]; then
     done
   }
   collect_inputs "$WORK/inputs.log" head
+  if [ "$WRITE_INPUTS" -eq 1 ]; then
+    # The merge train's tail step: the manifest is recomputed from the merged tree (PRs do not
+    # edit it). Refuses to write when a slice's Charon run failed part-way.
+    command python3 "$EXTRACT_INPUTS_PY" write "$MANIFEST" "$EXTRACT_INPUTS_LOG" "${SLICES[@]}"
+    exit $?
+  fi
   if [ -z "$AFFECTED_BASE" ]; then
     if command python3 "$EXTRACT_INPUTS_PY" check "$MANIFEST" "$EXTRACT_INPUTS_LOG" "${SLICES[@]}"; then
       exit 0
