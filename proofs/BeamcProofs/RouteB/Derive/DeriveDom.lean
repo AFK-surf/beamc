@@ -430,7 +430,7 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
   try dsimp only at h
   obtain ⟨est, L1, L2, L3, L4⟩ := reduce_loop_ok hx (by rw [hX]; exact HB) hlr
   dsimp only at est L1 L2 L3 L4
-  subst est
+  have hx1 : ExOk ρ st1 := by rw [est]; exact hx
   rw [hX] at L1 L2 L3 L4
   obtain ⟨pp, hpp, h⟩ := (bind_eq_ok _ _ _).mp h
   obtain ⟨i15, i16⟩ := pp
@@ -443,7 +443,7 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
       obtain ⟨bx, hbx, hpp⟩ := (bind_eq_ok _ _ _).mp hpp
       split at hpp
       · subst bx
-        have := ne_of_excl_i hx hbx
+        have := ne_of_excl_i hx1 hbx
         rw [hX] at this
         subst heq; omega
       · ok_inj hpp; obtain ⟨rfl, rfl⟩ := hpp; exact ⟨L1, L2⟩
@@ -501,8 +501,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
     ⟨hd, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩ hr
   · obtain ⟨Lv, rfl, rfl, rfl, rfl, rfl⟩ := L
     cases found
-    · simp only [Bool.false_eq_true, ↓reduceIte] at h
-      obtain ⟨v4, hv4, h⟩ := (bind_eq_ok _ _ _).mp h
+    · obtain ⟨v4, hv4, h⟩ := (bind_eq_ok _ _ _).mp h
       ok_inj h; subst h
       refine ⟨?_, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
       intro p hp
@@ -512,7 +511,8 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
       rcases List.mem_append.mp hp with hp | hp
       · exact Lv p hp
       · simp at hp; subst hp; exact hn
-    · simp only [↓reduceIte] at h
+    · replace h : (ok { doms := v, ex := st.ex, rel := st.rel, vals := st.vals, bottom := st.bottom,
+          bad := st.bad } : Result certcheck_derive.St) = ok st' := h
       ok_inj h; subst h; exact ⟨Lv, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
   · rintro ⟨s, f, i⟩ s' ⟨Ld, ⟨e1, e2, e3, e4⟩, e5⟩ hb
     unfold certcheck_derive.set_dom_loop.body at hb
@@ -531,6 +531,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
         · rename_i he
           obtain ⟨pm, hpm, hq⟩ := (bind_eq_ok _ _ _).mp hq
           obtain ⟨⟨i4, dd⟩, back⟩ := pm
+          replace hq : (ok (back (i4, d), true) : Result _) = ok (v', f') := hq
           ok_inj hq
           obtain ⟨rfl, -⟩ := hq
           obtain ⟨hlt, hp1, hset⟩ := vec_index_mut_ok' hpm
