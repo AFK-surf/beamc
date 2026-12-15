@@ -468,7 +468,6 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
     let newLabel := exactBlockChoice input site.casesAfter.val site.fallbackAfter
     let optimized := liftedState.atPc
       (CoreToFullSsa.blockPc build.target afterBase site.rowAfter + site.block.instrs.val.length)
-    (¬ LiftVertical.Representable build.lifted) ∧ (¬ LiftVertical.Representable build.compacted) ∧
     LiftMixed.StatesAgree build.original build.lifted (beamState.atPc sourcePc)
       (liftedState.atPc (CoreToFullSsa.blockPc build.source base oldLabel.val)) ∧
     CompactedLabel site.layout oldLabel newLabel ∧
@@ -496,7 +495,7 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
   let sourcePc := LiftSsaExt.selectDestination .Exact (.int input.val) sourceCases instruction.fallback
   let oldLabel := exactBlockChoice input cases.val fallback
   let canonical := LiftSourceNames.canonicalModules names raw
-  obtain ⟨_, outsideBefore, outsideAfter, coupled, relocated, beam, _, dispatch, arrived⟩ :=
+  obtain ⟨_, coupled, relocated, beam, _, dispatch, arrived⟩ :=
     build.canonical_exact_select_to_mach runtime site mach projected moduleRange moduleRun sourceAt
       kind sourceRead sourceKeys agreement sourceTable sourceDefault sourceForward beforePlaced
       afterPlaced entryAt beforeAt beforeTerm atLeastTwo beforePC selectorRead emptyArgs emptyDefault
@@ -574,7 +573,7 @@ theorem ProductionCompaction.canonical_exact_select_returns {World : Type}
   have atDestination : LiftSsaExt.step runtime build.compacted optimized =
       .next [] (optimized.atPc destinationPc) := by
     simpa only [destinationPc, label, labelIndex] using dispatch
-  refine ⟨outsideBefore, outsideAfter, coupled, relocated, beam, beamReturns, ?_, finish,
+  refine ⟨coupled, relocated, beam, beamReturns, ?_, finish,
     ?_, atRet, bits⟩
   · change TracedStep.run (LiftSsaExt.step runtime build.compacted) 3 optimized = _
     rw [TracedStep.run, atDestination]
