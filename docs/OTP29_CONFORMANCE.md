@@ -377,10 +377,17 @@ process when it is used up. Certified and other images behave alike.
   (OTP's default process limit) is 64 TiB, half of the 128 TiB of user address space on
   x86-64 Linux, leaving the other half for heaps; twice that would fill the address space at
   the same process count. When reserving a new slab of stacks fails, the instance ends as on
-  memory exhaustion. So the real process limit on native targets is set by the address space
-  (at most 2^21 stacks of 64 MiB in 128 TiB, fewer with the heaps), not by the
-  `erlang:system_info(process_limit)` beamrt reports (`1 bsl 27`), and reaching it ends the
-  instance, where OTP's `spawn` raises `system_limit` at its process limit and the node runs on.
+  memory exhaustion. So the process limit on native targets is set by the address space, and
+  `erlang:system_info(process_limit)` reports it: the stacks the address space holds, at most
+  2^21 of 64 MiB in 128 TiB on x86-64 Linux, fewer with the heaps (`exports::process_limit`:
+  the user address space less a soft `RLIMIT_AS`, or `RLIMIT_DATA` on OpenBSD, divided by
+  `COMPILED_STACK_RESERVE`, at most OTP's largest `+P`, `1 bsl 27`). OTP 29.1.2 reports its
+  `+P`, 1048576 by default. The address bits are each system's default; on a kernel with
+  fewer (AArch64 Linux with 39-, 42- or 47-bit virtual addresses) the value is above the real
+  limit. Nothing enforces it: reaching the limit ends the instance, where OTP's `spawn` raises
+  `system_limit` at its process limit and the node runs on. On Wasm, where a stack is not a
+  reservation, it is `1 bsl 27`, OTP's largest, which is not a bound the target reaches: linear
+  memory, at most 4 GiB, ends the instance much sooner.
 - **Wasm**: a process stack is a chain of chunks in linear memory, at most 64 MiB in all
   (`crates/beamrt/src/wasm_stack.rs` `MAX_STACK_BYTES`).
 

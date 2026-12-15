@@ -2276,6 +2276,31 @@ pub const COMPILED_STACK_RESERVE: usize = 64 << 20;
 #[cfg(target_os = "openbsd")]
 pub const COMPILED_STACK_RESERVE: usize = crate::asm_ctx::STACK_RESERVE_DEFAULT;
 
+/// OTP's largest `+P` (`ERTS_MAX_PROCESSES`, `1 bsl 27`): `erlang:system_info(process_limit)`
+/// is never above it.
+const OTP_MAX_PROCESSES: usize = 1 << 27;
+
+/// The most processes this instance can hold, which `erlang:system_info(process_limit)`
+/// reports: every process running compiled code has its own [`COMPILED_STACK_RESERVE`] of
+/// address space, and once the stacks fill the address space they are reserved in
+/// (`sys::memory::stack_address_space`) the next spawn ends the instance as on memory
+/// exhaustion (`docs/OTP29_CONFORMANCE.md`, "Per-process stack reservation"). An upper bound:
+/// heaps and the init process's larger stack share that space, and on a kernel with fewer
+/// address bits than the default the real limit is lower. Nothing enforces it: a spawn past it
+/// ends the instance. On Wasm a stack is a chain of chunks in linear memory, not a reservation,
+/// so the stack size bounds nothing there; the value is OTP's largest, not a bound the target
+/// reaches (linear memory, at most 4 GiB, ends the instance much sooner).
+pub fn process_limit() -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        (crate::sys::memory::stack_address_space() / COMPILED_STACK_RESERVE).min(OTP_MAX_PROCESSES)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        OTP_MAX_PROCESSES
+    }
+}
+
 /// Reservation of the init process of a standalone executable.
 #[cfg(not(target_os = "openbsd"))]
 pub const INIT_STACK_RESERVE: usize = 1 << 30;

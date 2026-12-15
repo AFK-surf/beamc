@@ -3838,7 +3838,7 @@ fn b_system_info(p: &mut Process, a: &[Eterm]) -> BifResult {
                 let (maj, min, patch) = os_version_tuple();
                 return Ok(heap::make_tuple(p, &[n(maj), n(min), n(patch)]));
             }
-            "process_limit" => return Ok(n(1 << 27)),
+            "process_limit" => return Ok(n(crate::exports::process_limit())),
             "port_limit" => return Ok(n(1 << 16)),
             "atom_limit" => return Ok(n(1 << 20)),
             "ets_limit" => return Ok(n(1 << 26)),
@@ -5566,6 +5566,30 @@ mod tests {
             Err(Exc::badarg())
         );
         assert_eq!(MAX_TUPLE_ARITY, 16_777_215);
+    }
+
+    /// `erlang:system_info(process_limit)` is the number of process stacks the address space
+    /// holds (`exports::process_limit`), not OTP's largest `+P`. OTP 29.1.2 reports its `+P`
+    /// (1048576 by default) and raises `system_limit` at a spawn beyond it.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn process_limit_is_the_stacks_the_address_space_holds() {
+        let mut p = Process::new(
+            1,
+            crate::process::Entry::Rust(None),
+            crate::process::MIN_HEAP_SIZE,
+            crate::asm_ctx::alloc_stack(64 * 1024),
+        );
+        let limit = crate::exports::process_limit();
+        let reported =
+            b_system_info(&mut p, &[crate::atom!("process_limit")]).expect("process_limit");
+        assert_eq!(reported, Eterm::small(limit as i64));
+        let space = crate::sys::memory::stack_address_space();
+        assert_eq!(limit, (space / crate::exports::COMPILED_STACK_RESERVE).min(1 << 27));
+        // x86-64 Linux with no address-space limit: 128 TiB of 64 MiB stacks.
+        if cfg!(all(target_arch = "x86_64", target_os = "linux")) && space == 1 << 47 {
+            assert_eq!(limit, 1 << 21);
+        }
     }
 
     #[test]
