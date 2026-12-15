@@ -315,7 +315,7 @@ theorem Runtime.arrivalWitness_arrivalsOk {admitted : Nat → Nat → Nat → Pr
 it replaced. -/
 theorem Runtime.arrivalWitness_not_oneProcess (pid : EntityId) :
     ¬ Runtime.arrivalWitness.OneProcess := fun one => by
-  have h := congrArg (fun r => r.1.messages) (one true pid)
+  have h := congrArg (fun r => r.1.messages) (one.1 true pid)
   simp [Runtime.arrivalWitness] at h
 
 /-- A BIF call of a process: `bifStep` on its world. -/
