@@ -166,12 +166,8 @@ theorem bs_get_binary_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction
   unfold instr at lowered
   simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, primitiveBlock,
     target] at lowered
-  split at lowered
-  · simp at lowered
-  · simp only [Option.some.injEq] at lowered
-    first
-    | exact lowered.symm
-    | exact lowered
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp lowered
+  exact (Option.some.inj h).symm
 
 /-- A `bs_match` integer read whose exception edge is a handler is a caught primitive. -/
 theorem bs_get_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
@@ -184,12 +180,8 @@ theorem bs_get_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunctio
   unfold instr at lowered
   simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, getInteger, primitiveBlock,
     target] at lowered
-  split at lowered
-  · simp at lowered
-  · simp only [Option.some.injEq] at lowered
-    first
-    | exact lowered.symm
-    | exact lowered
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp lowered
+  exact (Option.some.inj h).symm
 
 /-- A `bs_match` integer skip whose exception edge is a handler is a caught primitive. -/
 theorem bs_skip_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
@@ -202,12 +194,8 @@ theorem bs_skip_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFuncti
   unfold instr at lowered
   simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, primitiveBlock,
     target] at lowered
-  split at lowered
-  · simp at lowered
-  · simp only [Option.some.injEq] at lowered
-    first
-    | exact lowered.symm
-    | exact lowered
+  obtain ⟨_, _, h⟩ := Option.bind_eq_some_iff.mp lowered
+  exact (Option.some.inj h).symm
 
 end BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
@@ -252,8 +240,10 @@ theorem set_instr_edge_prim_some {dsts : alloc.vec.Vec ssa.ValId} {op : ssa.Prim
   obtain ⟨n, found, run⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp run
   obtain ⟨inside, value⟩ := BeamcProofs.Ssa.sidx_ok _ _ _ found
   refine ⟨n, ?_, (Result.ok_injective run).symm⟩
-  rw [BeamcProofs.Ssa.cast_usize] at inside value
-  rw [List.getElem?_eq_getElem inside, value]
+  have h : map.val[(UScalar.cast .Usize old).val]? = some n := by
+    rw [List.getElem?_eq_getElem inside, value]
+  rw [BeamcProofs.Ssa.cast_usize] at h
+  exact h
 
 /-- **A primitive row with an exception edge, at a piece.** As `fetch_data_instruction`, for a
 `Prim` whose edge the compactor renumbers: the fetched block is the lowering of the row with the
