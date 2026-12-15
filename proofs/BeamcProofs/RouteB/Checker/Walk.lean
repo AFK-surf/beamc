@@ -1,0 +1,173 @@
+import BeamcProofs.CertCheck.Walk
+import BeamcProofs.CertCheck.Collect
+import BeamcProofs.CertCheck.WalkGc
+
+/-!
+# The target walk keeps `Coh` (rule 5 closure, `walk_coh`) — `walk_coh`
+
+Shape agreed with P1 (12-14 20:54, 23:40) and LV (consumer, `CutCompose.lean` #1663). The walk's
+loop state after `j` iterations of `next_event_loop` on one path is `xs j`; `R j` the machine reads
+before target step `j` (index `j` = the `ArmRun` trace's `tr[j]`, the choice `CutShape.choiceAt`).
+
+Per iteration, by the kind of the step at the cursor:
+* `Stutter` / `Join` / `Float` (no failure): a machine step, its `StepEffect` given for **every**
+  coherent environment (`eff`; E2's `segprod_sound`, L1 / LV) — `CertCheck.Walk.cohAt_write`;
+* `Float` with a failure predicate, `Branch`: a substitution (`cohAt_subst`), a branch's new facts
+  true (`branch`, **`BRANCH-FACTS`**) — `cohAt_branch`;
+* `Barrier`: the arguments' substitutions (`cohAt_resolveAll`), then P1's rule 6 (`bar`);
+* `Gc`: `Collect.cohCollect` with the collection's premises (`gc`);
+* `End`: the operands' substitutions (`cohAt_resolveAll`).
+Every intermediate arena satisfies `Facts` and every state `InArena` (**`STATE-IN-ARENA`**).
+
+The proof is the induction over `iter` with `cohAt_iter` (`CertCheck.Walk.cohAt_step`).
+`LitsTrue ρ ps.lits` is a separate conjunct proved alongside (`litsTrue_extend` /
+`litsTrue_collect`, P1 00:19), not part of `Coh`.
+-/
+
+namespace BeamcProofs.RouteB.Checker.Walk
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.MachInv
+open BeamcProofs.SsaSym.W
+open BeamcProofs.CertCheck.Coh
+open BeamcProofs.CertCheck.Walk
+open BeamcProofs.CertCheck.SubstState (Below)
+open BeamcProofs.CertCheck.EvalStable (MachTree)
+
+variable {lits : certcheck_word.Lits}
+
+/-- The target walk's loop state (`next_event_loop`'s tuple). -/
+abbrev WState := Arena × MState × certcheck_mach.Cursor × certcheck_mach.Ev × Bool
+
+/-- One iteration of the target walk that continues. -/
+def Iter (s : opt_verify.seg.Segment) (choices : Slice U32) (x x' : WState) : Prop :=
+  certcheck_mach.next_event_loop.body s choices x.1 x.2.1 x.2.2.1 x.2.2.2.1 x.2.2.2.2 =
+    ok (ControlFlow.cont x')
+
+/-- The segment step at the cursor. -/
+def stepAt (s : opt_verify.seg.Segment) (x : WState) : Option opt_verify.seg.SymStep :=
+  s.steps.val[x.2.2.1.step.val]?
+
+/-- The checker's `MState` part of a walk state as `CohAt`'s pair. -/
+abbrev pair (x : WState) : Arena × MState := (x.1, x.2.1)
+
+/-- **What one iteration needs** (`CertCheck.Walk.cohAt_step`'s premises, with the reads before
+and after the target step). -/
+structure StepPrem (R R' : Reads) (lits : certcheck_word.Lits) (s : opt_verify.seg.Segment)
+    (x x' : WState)
+    (stp : opt_verify.seg.SymStep) : Prop where
+  hstp : s.steps.val[x.2.2.1.step.val]? = some stp
+  /-- **`STATE-IN-ARENA`** after the step. -/
+  sia : InArena (pair x')
+  /-- An accepted path has no `Bad` event. -/
+  nobad : x'.2.2.2.2 = false → ∀ k, x'.2.2.2.1 ≠ certcheck_mach.Ev.Bad k
+  /-- A write step's machine effect (E2's `segprod_sound`), for every coherent environment. -/
+  eff : ∀ A S E ρ φ, Coh R A S E ρ φ →
+    StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val
+  /-- The step's writes are well formed (`check_segment`). -/
+  swf : SegWF (wArena x.1) (alloc.vec.Vec.deref stp.writes)
+  /-- A step without writes keeps the reads. -/
+  keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R
+  /-- A taken failure keeps the reads. -/
+  failR : ∀ p, x'.2.2.2.1 = certcheck_mach.Ev.Fails x.2.2.1.step p true → R' = R
+  /-- **`BRANCH-FACTS`**: a branch's new tag / size facts are true. -/
+  branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ x'.2.1
+  /-- A collection: `Collect.cohCollect`. -/
+  gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' lits (pair x')
+  /-- A branch's condition is a machine tree (`check_segment`'s `mach_tree_ok`). -/
+  bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena x.1) cond.val
+  /-- A collection only grows the arena (`cohCollect`'s `pre`). -/
+  gcG : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → Grow (pair x) (pair x')
+
+/-- An iteration that continues was running. -/
+theorem iter_running {s : opt_verify.seg.Segment} {choices : Slice U32} {x x' : WState}
+    (h : Iter s choices x x') : x.2.2.2.2 = true := by
+  cases hr : x.2.2.2.2
+  · unfold Iter at h
+    rw [hr] at h
+    unfold certcheck_mach.next_event_loop.body at h
+    simp at h
+  · rfl
+
+/-- **One iteration keeps `CohAt`** (LV's `Obligations.step`). -/
+theorem cohAt_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
+    (p : StepPrem R R' lits s x x' stp) (fa : Facts x'.1)
+    (c : CohAt R lits (pair x)) : CohAt R' lits (pair x') := by
+  obtain ⟨ar, st, cur, ev, run⟩ := x
+  obtain ⟨ar', st', cur', ev', run'⟩ := x'
+  have hr : run = true := iter_running h
+  subst hr
+  exact cohAt_step R R' s choices stp h p.hstp c fa p.sia p.nobad p.eff p.swf p.keep p.failR
+    p.branch p.gc p.bmt
+
+/-- One iteration only grows the arena. -/
+theorem grow_iter {R R' : Reads} {s : opt_verify.seg.Segment} {choices : Slice U32}
+    {x x' : WState} {stp : opt_verify.seg.SymStep} (h : Iter s choices x x')
+    (p : StepPrem R R' lits s x x' stp) (ba : Below (pair x)) : Grow (pair x) (pair x') := by
+  obtain ⟨ar, st, cur, ev, run⟩ := x
+  obtain ⟨ar', st', cur', ev', run'⟩ := x'
+  have hr : run = true := iter_running h
+  subst hr
+  exact iter_grows R s choices stp h p.hstp ba p.nobad p.gcG
+
+/-- **`walk_coh`**: the target walk keeps a coherent valuation along an accepted path's steps,
+given the facts of the path's final arena (from acceptance: no overflow, `intern`'s checks). -/
+theorem walk_coh (s : opt_verify.seg.Segment) (choices : Slice U32) (xs : Nat → WState)
+    (R : Nat → Reads) (lits : certcheck_word.Lits) (i : Nat)
+    (iter : ∀ j < i, Iter s choices (xs j) (xs (j + 1)))
+    (prem : ∀ j < i, ∃ stp, StepPrem (R j) (R (j + 1)) lits s (xs j) (xs (j + 1)) stp)
+    (faEnd : Facts (xs i).1)
+    (start : CohAt (R 0) lits (pair (xs 0))) :
+    CohAt (R i) lits (pair (xs i)) := by
+  -- every state's bookkeeping: the start's, then `STATE-IN-ARENA` after each step
+  have bel : ∀ j ≤ i, Below (pair (xs j)) := by
+    intro j hj
+    cases j with
+    | zero => exact start.1
+    | succ j => obtain ⟨_, p⟩ := prem j (by omega); exact p.sia.1
+  -- the arena only grows from any step to the end
+  have grow : ∀ d j, j + d = i → Grow (pair (xs j)) (pair (xs i)) := by
+    intro d
+    induction d with
+    | zero => intro j hj; subst hj; exact ⟨List.prefix_refl _, id⟩
+    | succ d ih =>
+      intro j hj
+      obtain ⟨_, p⟩ := prem j (by omega)
+      exact grow_trans (grow_iter (iter j (by omega)) p (bel j (by omega))) (ih (j + 1) (by omega))
+  have fa : ∀ j ≤ i, Facts (xs j).1 := fun j hj => facts_back' (grow (i - j) j (by omega)) faEnd
+  -- the coherent valuation, step by step
+  have main : ∀ j ≤ i, CohAt (R j) lits (pair (xs j)) := by
+    intro j
+    induction j with
+    | zero => intro _; exact start
+    | succ j ih =>
+      intro hj
+      obtain ⟨_, p⟩ := prem j (by omega)
+      exact cohAt_iter (iter j (by omega)) p (fa (j + 1) hj) (ih (by omega))
+  exact main i le_rfl
+
+/-- **`LIVE-COVER`** at a walk state (P1's (L)): the coherent valuation's environment covers every
+value node a target-side location reaches. -/
+theorem liveCover_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena × MState}
+    (c : CohAt R lits a) (fa : Facts a.1) :
+    ∃ E ρ φ, Coh R a.1 a.2 E ρ φ ∧ BeamcProofs.CertCheck.Extend.OpqFree E ∧
+      BeamcProofs.CertCheck.Live.LiveCover (wArena a.1) E a.2 := by
+  obtain ⟨-, -, -, -, E, ρ, φ, hc, opq, cv, -, -⟩ := c
+  obtain ⟨wf, -, no, sm⟩ := fa
+  exact ⟨E, ρ, φ, hc, opq, fun x hx y hy hv =>
+    cv x (.inl hx) a.1 ⟨List.prefix_refl _, id⟩ no sm wf y hy hv⟩
+
+/-- **`LitsTrue` and `LitsLive`** at a walk state: the path's literals are true under the coherent
+valuation and reach only live value nodes. -/
+theorem lits_of_cohAt {R : Reads} {lits : certcheck_word.Lits} {a : Arena × MState}
+    (c : CohAt R lits a) (fa : Facts a.1) :
+    ∃ E ρ φ, Coh R a.1 a.2 E ρ φ ∧ LitsTrue ρ lits ∧
+      BeamcProofs.CertCheck.Live.LitsLive (wArena a.1) E lits := by
+  obtain ⟨-, -, -, -, E, ρ, φ, hc, -, -, lt, ll⟩ := c
+  obtain ⟨wf, -, no, sm⟩ := fa
+  exact ⟨E, ρ, φ, hc, lt, fun p hp y hy hv =>
+    ll p hp a.1 ⟨List.prefix_refl _, id⟩ no sm wf y hy hv⟩
+
+end BeamcProofs.RouteB.Checker.Walk
