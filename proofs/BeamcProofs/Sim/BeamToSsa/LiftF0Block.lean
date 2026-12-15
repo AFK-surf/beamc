@@ -60,7 +60,7 @@ theorem terminate_good {avoid rows : Nat} (t : FnLift) (term : ssa.SsaTerm) (goo
 
 /-- The block-0 facts the lifter's block loop needs. -/
 structure BlockFacts (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (input : LiftInput) (state : FnLift) (b : Usize) : Prop where
-  code : ∀ ins ∈ input.m.code.val, F0Instr ins
+  code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins
   calls : CallsDirect direct input
   zero : ∀ x, state.ssa_of.val[0]? = some x → x.val = avoid
   others : ∀ (k : Nat) x, 1 ≤ k → state.ssa_of.val[k]? = some x → x ≠ ssa.program.NONE → x.val ≠ avoid
@@ -70,9 +70,15 @@ structure BlockFacts (direct : ssa.FuncId → Nat → Prop) (avoid : Nat) (input
   /-- The handler analysis recorded no handler at any block entry (F0 code has no `try`/`catch`). -/
   noHandlers : ∀ (k : Nat) st, state.entry_state.val[k]? = some (some st) → st.val = []
 
+/-- No admitted opcode opens or closes a handler (`try` / `catch` and their ends): an opcode-only
+fact, `decide` on each admitted opcode. -/
+theorem admitted_not_handler {ins : beam.BeamInstr} (h : LiftAdmit.Admitted ins) :
+    LiftEffectFields.handlerOpcode ins.opcode = false := by
+  rcases h.opcode_cases with e | e | e | e | e | e | e | e | e | e | e <;> rw [e] <;> decide
+
 /-- An F0 instruction opens or closes no handler: the dispatcher keeps the handler stack. -/
 theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block : Usize}
-    {out : core.result.Result Usize CompileError} (code : ∀ ins ∈ input.m.code.val, F0Instr ins)
+    {out : core.result.Result Usize CompileError} (code : ∀ ins ∈ input.m.code.val, LiftAdmit.Admitted ins)
     (run : FnLift.lift_instr state input index block = ok (out, after)) : after.hstack = state.hstack := by
   have run' := run
   unfold FnLift.lift_instr at run'
@@ -80,10 +86,8 @@ theorem f0_keeps_stack {state after : FnLift} {input : LiftInput} {index block :
   obtain ⟨inside, insEq⟩ := vidx_ok _ _ _ indexed
   have atIndex : input.m.code.val[index.val]? = some ins := by
     rw [insEq]; exact List.getElem?_eq_getElem inside
-  have member := (code ins (insEq ▸ List.getElem_mem inside)).opcode
-  refine LiftHandlerStack.dispatch_keeps_stack atIndex ?_ run
-  rcases opcode_cases member with h | h | h | h | h | h | h | h | h | h | h <;>
-    rw [h] <;> decide
+  exact LiftHandlerStack.dispatch_keeps_stack atIndex
+    (admitted_not_handler (code ins (insEq ▸ List.getElem_mem inside))) run
 
 set_option hygiene false in
 /-- The fall-through jump to the next block, in either position of the loop body. -/

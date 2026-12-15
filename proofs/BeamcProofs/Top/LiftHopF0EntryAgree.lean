@@ -81,7 +81,7 @@ def EntryLiftF0 : Prop :=
     ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (linked : LiftMixed.LinkedLift core f), EntryLiftFacts linked
 
 /-- Offsets of an F0 module: every instruction is one PC wide. -/
-theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.val, LiftF0Rows.F0Instr ins)
+theorem f0_offsets {m : beamc_core.beam.BeamModule} (code : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins)
     {j : Nat} (inside : j ≤ m.code.val.length) : (Frontend.instructionOffsets m)[j]? = some j := by
   simp only [Frontend.instructionOffsets, List.getElem?_toArray]
   rw [scanl_unit _ _ (fun ins member => width_f0 (code ins member)) 0 j inside, Nat.zero_add]
@@ -117,7 +117,7 @@ theorem entryAgreeF0_of (exports : ExportEntryF0) (facts : EntryLiftF0) (unique 
   have linkedAt : (Opt.Extracted.CoreToFullSsa.programLink core).callee g.id = some (g, tpc) := by
     rw [gid]; exact calleeAt
   have placed := LiftSsaExt.module_function_at_of_callee (unique core real) linkedAt
-  have codeF0 : ∀ ins ∈ linked.input.m.code.val, LiftF0Rows.F0Instr ins :=
+  have codeF0 : ∀ ins ∈ linked.input.m.code.val, LiftAdmit.Admitted ins :=
     allowed _ (List.mem_of_getElem? modAt)
   have offsets := moduleContext_offsets ctxRun
   have spcEq : spc = info.info_idx.val + 1 := by
