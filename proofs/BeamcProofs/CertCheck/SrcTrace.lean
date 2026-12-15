@@ -149,4 +149,54 @@ theorem rowsNext_of_chain {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.Path
     rw [hk1v] at ih'
     exact .step (ps'' := { ps1 with step := st1 }) k rfl hrow ⟨rfl, rfl, rfl, rfl⟩ np ih'
 
+/-- The row loop stops at the block's end or at a row that left the block, unchanged. -/
+theorem blk_done {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt} {b : Std.Usize}
+    {fr : Std.U32} {n : Std.Usize} {x : BState}
+    {y : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.path_check.P × Std.U64 ×
+      Option certcheck_mach.path_check.SrcOut}
+    (h : blkBody f px b fr n x = ok (done y)) :
+    y = (x.1, x.2.1, x.2.2.1, x.2.2.2.2) ∧ (n ≤ x.2.2.2.1 ∨ x.2.2.2.2 ≠ none) := by
+  obtain ⟨ar, ps, w, k, left⟩ := x
+  unfold blkBody certcheck_mach.path_check.src_block_loop.body at h
+  dsimp only at h
+  by_cases hk : k < n
+  · rw [if_pos hk] at h
+    cases left with
+    | some o =>
+      rw [if_neg (by simp [core.option.Option.is_none])] at h
+      simp only [Result.ok.injEq, ControlFlow.done.injEq] at h
+      exact ⟨h.symm, .inr (by simp)⟩
+    | none =>
+      exfalso
+      rw [if_pos (by simp [core.option.Option.is_none])] at h
+      peel_bind h
+      peel_bind h as ⟨r, ar1, ps1, w1⟩
+      peel_bind h
+      peel_bind h
+      peel_bind h
+      simp at h
+  · rw [if_neg hk] at h
+    simp only [Result.ok.injEq, ControlFlow.done.injEq] at h
+    exact ⟨h.symm, .inl (by scalar_tac)⟩
+
+/-- **The row loop of a block as a trace**: from row `0` with nothing left over, continuing row
+iterations to a state where the loop stops (block end, or a row that left). -/
+theorem src_block_loop_trace {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.PathExt}
+    {ps : certcheck_mach.path_check.P} {w : Std.U64} {b : Std.Usize} {fr : Std.U32}
+    {n : Std.Usize} {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {ps1 : certcheck_mach.path_check.P}
+    {w1 : Std.U64} {left : Option certcheck_mach.path_check.SrcOut}
+    (h : certcheck_mach.path_check.src_block_loop ar f.id f.mod_atom f.fun_atom f.arity f.conv
+      f.param_types f.ret_types f.blocks f.val_types px ps w b fr n 0#usize none =
+      ok (ar1, ps1, w1, left)) :
+    ∃ k1 : Std.Usize, Relation.ReflTransGen (ContStep (blkBody f px b fr n))
+        (ar, ps, w, 0#usize, none) (ar1, ps1, w1, k1, left) ∧
+      (n ≤ k1 ∨ left ≠ none) := by
+  unfold certcheck_mach.path_check.src_block_loop at h
+  obtain ⟨xn, chain, last⟩ := loop_trace _ _ _ h
+  obtain ⟨e, hend⟩ := blk_done (f := f) (px := px) (b := b) (fr := fr) (n := n) last
+  obtain ⟨a, p, ww, k, l⟩ := xn
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+  exact ⟨k, chain, hend⟩
+
 end BeamcProofs.CertCheck.CutWalk
