@@ -449,6 +449,16 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
       · ok_inj hpp; obtain ⟨rfl, rfl⟩ := hpp; exact ⟨L1, L2⟩
     · ok_inj hpp; obtain ⟨rfl, rfl⟩ := hpp; exact ⟨L1, L2⟩
   try rw [hX]
+  replace h : (if i15 = i16 then do
+      let b ← certcheck_derive.dom_empty { d0 with slo := i15, shi := i16, ulo := i13, uhi := i14 }
+      if b then ok { d0 with slo := i15, shi := i16, ulo := i13, uhi := i14 }
+      else do
+        let k ← lift (IScalar.hcast .U64 i15)
+        let i17 ← lift (d0.o ||| k)
+        let i18 ← lift (~~~ k)
+        let i19 ← lift (d0.z ||| i18)
+        ok { z := i19, o := i17, slo := i15, shi := i16, ulo := i13, uhi := i14 }
+    else ok { d0 with slo := i15, shi := i16, ulo := i13, uhi := i14 }) = ok r := h
   split at h
   · rename_i heq
     obtain ⟨bx, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -511,8 +521,7 @@ theorem set_dom_ok {ρ : Nat → BitVec 64} {st st' : certcheck_derive.St} {n : 
       rcases List.mem_append.mp hp with hp | hp
       · exact Lv p hp
       · simp at hp; subst hp; exact hn
-    · replace h : (ok { doms := v, ex := st.ex, rel := st.rel, vals := st.vals, bottom := st.bottom,
-          bad := st.bad } : Result certcheck_derive.St) = ok st' := h
+    · replace h : (ok (certcheck_derive.St.mk v st.ex st.rel st.vals st.bottom st.bad) : Result certcheck_derive.St) = ok st' := h
       ok_inj h; subst h; exact ⟨Lv, ⟨rfl, rfl, rfl, rfl⟩, rfl⟩
   · rintro ⟨s, f, i⟩ s' ⟨Ld, ⟨e1, e2, e3, e4⟩, e5⟩ hb
     unfold certcheck_derive.set_dom_loop.body at hb
