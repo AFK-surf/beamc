@@ -20,6 +20,12 @@ def VK (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (a b wa wb : Std.U32) (work2 : St
   let b1 ← certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb
   if b1 then X else ok (false, ar2, work2)
 
+theorem vk_false {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {W W' : Std.U64} {X : Result Bool}
+    (h : (do let _ ← X; ok (false, A, W) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+      = ok (true, A', W')) : False := by
+  obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  ok_inj h; exact h.1.elim
+
 theorem vk_ok {ar2 A : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb : Std.U32} {w2 W : Std.U64}
     {X : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
     (h : VK ar2 a b wa wb w2 X = ok (true, A, W)) : X = ok (true, A, W) := by
@@ -256,8 +262,14 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      change ok (false, ar2, work2) = ok (true, ar', work') at h
-      ok_inj h; exact h.1.elim
+      change (if _ then _ else _) = _ at h
+      split at h
+      · ok_inj h; exact h.1.elim
+      split at h
+      · exact (vk_false h).elim
+      split at h
+      · ok_inj h; exact h.1.elim
+      · exact (vk_false h).elim
   | Fails op a b =>
     simp only at h
     cases holds
@@ -309,8 +321,14 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      change ok (false, ar2, work2) = ok (true, ar', work') at h
-      ok_inj h; exact h.1.elim
+      change (if _ then _ else _) = _ at h
+      split at h
+      · ok_inj h; exact h.1.elim
+      split at h
+      · exact (vk_false h).elim
+      split at h
+      · ok_inj h; exact h.1.elim
+      · exact (vk_false h).elim
   | _ => simp at h
 
 /-! ## `W_I64_ARITH` -/
@@ -525,8 +543,14 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      change ok (false, ar2, work2) = ok (true, ar', work') at h
-      ok_inj h; exact h.1.elim
+      change (if _ then _ else _) = _ at h
+      split at h
+      · ok_inj h; exact h.1.elim
+      split at h
+      · exact (vk_false h).elim
+      split at h
+      · ok_inj h; exact h.1.elim
+      · exact (vk_false h).elim
   | Fails op a b =>
     simp only at h
     cases holds
@@ -535,7 +559,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
       simp only [lift] at hop1; ok_inj hop1; subst hop1
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨hwa0, hwb0, hop, hs⟩ := common _ b wa wb ar2 work2 h
+      obtain ⟨hwa0, hwb0, hop, hs⟩ := common _ a b wa wb ar2 work2 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
       have hb2 := second_opnd hwb
       have g12 := second_grows hb2
@@ -603,8 +627,14 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      change ok (false, ar2, work2) = ok (true, ar', work') at h
-      ok_inj h; exact h.1.elim
+      change (if _ then _ else _) = _ at h
+      split at h
+      · ok_inj h; exact h.1.elim
+      split at h
+      · exact (vk_false h).elim
+      split at h
+      · ok_inj h; exact h.1.elim
+      · exact (vk_false h).elim
   | _ => simp at h
 
 /-! ## `W_TERM_ORDER` -/
@@ -1125,8 +1155,14 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
     · try simp at h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      change ok (false, ar2, work2) = ok (true, ar', work') at h
-      ok_inj h; exact h.1.elim
+      change (if _ then _ else _) = _ at h
+      split at h
+      · ok_inj h; exact h.1.elim
+      split at h
+      · exact (vk_false h).elim
+      split at h
+      · ok_inj h; exact h.1.elim
+      · exact (vk_false h).elim
   | Fails op a b =>
     simp only at h
     cases holds
@@ -1231,8 +1267,14 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-      change ok (false, ar2, work2) = ok (true, ar', work') at h
-      ok_inj h; exact h.1.elim
+      change (if _ then _ else _) = _ at h
+      split at h
+      · ok_inj h; exact h.1.elim
+      split at h
+      · exact (vk_false h).elim
+      split at h
+      · ok_inj h; exact h.1.elim
+      · exact (vk_false h).elim
   | _ => simp at h
 
 end BeamcProofs.RouteB.Cut.Word
