@@ -1109,10 +1109,10 @@ fn assemble_program(
 // ---- The narrow certified build (fail-closed allowlist) ----
 
 /// The BEAM opcodes the certified build accepts: the narrow first closure, `label` 1,
-/// `func_info` 2, `int_code_end` 3, `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78,
-/// `line` 153 (`LiftF0Emit.F0Opcodes`). Widening it means adding an opcode here only after its row of the
-/// lift hop is proved.
-pub const CERTIFIED_OPCODES: [u16; 8] = [1, 2, 3, 16, 19, 64, 78, 153];
+/// `func_info` 2, `int_code_end` 3, the local calls `call` 4, `call_last` 5 and `call_only` 6,
+/// `test_heap` 16, `return` 19, `move` 64, `call_ext_only` 78, `line` 153 (`LiftAdmit.admittedSpecs`).
+/// Widening it means adding an opcode here only after its entry of the admission table is proved.
+pub const CERTIFIED_OPCODES: [u16; 11] = [1, 2, 3, 4, 5, 6, 16, 19, 64, 78, 153];
 
 fn opcode_allowed(op: u16) -> bool {
     let mut found = false;
@@ -1136,12 +1136,21 @@ fn narrow_src(a: &BeamArg) -> bool {
     }
 }
 
-/// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer or an
-/// x register. No y or float register and no list, so `compute_layout` counts only x registers.
+/// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer, an
+/// x register or a label. No y or float register and no list, so `compute_layout` counts only x
+/// registers. A label stands only where the opcode's operand kind spec has one: `validate_module`
+/// checks every operand against `OpInfo::spec` (`check_spec`), and among the narrow opcodes only
+/// `label` and the call target of `call` / `call_last` / `call_only` (the shapes `narrow_instr`
+/// checks) take a label.
 fn narrow_arg(a: &BeamArg) -> bool {
     matches!(
         a,
-        BeamArg::Unsigned(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralInt(_) | BeamArg::XReg(_)
+        BeamArg::Unsigned(_)
+            | BeamArg::Atom(_)
+            | BeamArg::Nil
+            | BeamArg::LiteralInt(_)
+            | BeamArg::XReg(_)
+            | BeamArg::Label(_)
     )
 }
 
@@ -1175,8 +1184,26 @@ fn narrow_instr(ins: &crate::beam::BeamInstr) -> bool {
         ins.args.len() == 2
             && narrow_src(&ins.args[0])
             && matches!(ins.args[1], BeamArg::XReg(_))
+    } else if ins.opcode == 4 || ins.opcode == 6 {
+        // `call Arity Label` / `call_only Arity Label` (`LiftAdmit.localCallShape`).
+        ins.args.len() == 2 && arity_below(&ins.args[0]) && matches!(ins.args[1], BeamArg::Label(_))
+    } else if ins.opcode == 5 {
+        // `call_last Arity Label 0`: a local tail call that frees no stack (F0 has no frame,
+        // `LiftAdmit.callLastShape`).
+        ins.args.len() == 3
+            && arity_below(&ins.args[0])
+            && matches!(ins.args[1], BeamArg::Label(_))
+            && matches!(ins.args[2], BeamArg::Unsigned(0))
     } else {
         true
+    }
+}
+
+/// An unsigned call arity of at most 255 (`CALL-ARITY-BELOW`).
+fn arity_below(a: &BeamArg) -> bool {
+    match a {
+        BeamArg::Unsigned(n) => *n <= 255,
+        _ => false,
     }
 }
 
@@ -2441,5 +2468,34 @@ mod register_window_tests {
         assert!(!try_label_case(&landing, &try_elsewhere));
         let try_past = BeamInstr { opcode: OP_TRY, args: alloc::vec![BeamArg::YReg(0), BeamArg::Label(9)] };
         assert!(!try_label_case(&landing, &try_past));
+    }
+}
+
+#[cfg(test)]
+mod local_call_tests {
+    use super::*;
+    use crate::beam::BeamInstr;
+
+    /// The local-call switch: `call` / `call_only Arity Label` and `call_last Arity Label 0` with an
+    /// arity of at most 255 are in the narrow fragment; other shapes are refused.
+    #[test]
+    fn local_calls_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        assert!(narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(2), BeamArg::Label(7)])));
+        assert!(narrow_instr(&ins(6, alloc::vec![BeamArg::Unsigned(255), BeamArg::Label(7)])));
+        assert!(narrow_instr(&ins(
+            5,
+            alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(0)]
+        )));
+        assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(256), BeamArg::Label(7)])));
+        assert!(!narrow_instr(&ins(6, alloc::vec![BeamArg::Unsigned(1), BeamArg::XReg(0)])));
+        assert!(!narrow_instr(&ins(
+            5,
+            alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(2)]
+        )));
+        assert!(!narrow_instr(&ins(5, alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7)])));
+        assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(0)])));
+        // Apply stays outside (#1604).
+        assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
     }
 }
