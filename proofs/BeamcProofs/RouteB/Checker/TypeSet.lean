@@ -1284,22 +1284,22 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
     · split at h
       · ok_inj h; exact h.1.elim
       first
-        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop1_sub) h
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop1_sub) (vk_ok h)
            exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
-        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop2_sub) h
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop2_sub) (vk_ok h)
            exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
-        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop3_sub) h
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop3_sub) (vk_ok h)
            exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
-        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop0_sub) h
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop0_sub) (vk_ok h)
            exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
     · first
-        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop3_sub) h
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop3_sub) (vk_ok h)
            exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
-        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop1_sub) h
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop1_sub) (vk_ok h)
            exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
-        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop2_sub) h
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop2_sub) (vk_ok h)
            exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
-        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop0_sub) h
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop0_sub) (vk_ok h)
            exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
   | Fails op a b =>
     simp only at h
@@ -1338,8 +1338,8 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
     split at h
     · split at h
       · ok_inj h; exact h.1.elim
-      · exact (tail _ h).elim
-    · exact (tail _ h).elim
+      · exact (tail _ (vk_ok h)).elim
+    · exact (tail _ (vk_ok h)).elim
   | _ => simp at h
 
 end BeamcProofs.RouteB.Cut.Word
