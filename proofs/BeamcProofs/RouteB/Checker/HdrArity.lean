@@ -719,7 +719,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
               obtain ⟨hcmp, g4', lx⟩ := says_x hp hovT hb3 hg hlit
               have g4T := g4'.trans hg
               have hiff := cmp_eq_iff hcmp
-              refine ⟨g4', fun hL _ => taglive g4T (lx hL), fun e => by cases e, fun _ => .inl ?_⟩
+              refine ⟨g4', fun hL _ => taglive g4T (lx hL), fun e => absurd e (by decide), fun _ => .inl ?_⟩
               intro hw3
               have : ρ tag.val = ρ boxed.val := by rw [tagv (g34.trans g4T), bxv g4T, hw3]
               exact absurd (hiff.mp this) (by decide)
@@ -738,7 +738,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                     obtain ⟨-, rfl⟩ := h
                     obtain ⟨g4', x', la, hiff⟩ := pheader ar5 false g45 hht hb4
                     obtain ⟨-, lbox⟩ := bps hbpt (g4'.trans hg)
-                    exact ⟨g4', fun _ hL => lbox hL, fun e => by cases e,
+                    exact ⟨g4', fun _ hL => lbox hL, fun e => absurd e (by decide),
                       fun _ => .inr (.inl ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
                   · rw [if_neg hb4t] at h
                     have g56 : Grows ar5 ar6 := lit_says_grows hb4
@@ -754,7 +754,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                         obtain ⟨g4', x', la, hiff⟩ :=
                           pfield ar7 false (g45.trans (g56.trans g67)) hft h
                         obtain ⟨-, lbox⟩ := bps hbpt (g4'.trans hg)
-                        exact ⟨g4', fun _ hL => lbox hL, fun e => by cases e,
+                        exact ⟨g4', fun _ hL => lbox hL, fun e => absurd e (by decide),
                           fun _ => .inr (.inr ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
                       · rw [if_neg hft] at h; nope h
                     · rw [if_neg hb5t] at h; nope h
@@ -770,7 +770,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                     · rw [if_pos hft] at h
                       obtain ⟨g4', x', la, hiff⟩ := pfield ar6 false (g45.trans g56) hft h
                       obtain ⟨-, lbox⟩ := bps hbpt (g4'.trans hg)
-                      exact ⟨g4', fun _ hL => lbox hL, fun e => by cases e,
+                      exact ⟨g4', fun _ hL => lbox hL, fun e => absurd e (by decide),
                         fun _ => .inr (.inr ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
                     · rw [if_neg hft] at h; nope h
                   · rw [if_neg hb4t] at h; nope h
@@ -791,7 +791,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                   obtain ⟨hbox, lbox⟩ := bps hbpt g4T
                   have g5T : Grows ar5 T := (lit_says_grows h).trans hg
                   exact ⟨g4', fun _ hL => lbox hL, fun _ => ⟨hbox, prf' ar4 ar5 g5T hb3, x', la, hiff.mpr rfl⟩,
-                    fun e => by cases e⟩
+                    fun e => absurd e (by decide)⟩
                 · rw [if_neg hft] at h; nope h
               · rw [if_neg hb3t] at h; nope h
             · rw [if_neg hbpt] at h; nope h
