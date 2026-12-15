@@ -60,9 +60,9 @@ theorem narrow_facts {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core
   obtain ⟨modules, kept, _⟩ := Narrow.check_narrow_ok narrow
   refine ⟨?_, fun _ built => Narrow.no_applyFetch kept built, ?_⟩
   · intro m mem ins insMem
-    exact Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem)
+    exact Narrow.narrow_instr_true ((modules m mem).1 ins insMem)
   · intro m mem
-    exact (modules m mem).2.2
+    exact (modules m mem).2
 
 /-- `MOVE-DST-PLAIN` on F0 from the admission table's `move` shape (`LiftAdmit.Admitted.moveDst`) and `F0Placed`. -/
 theorem moveDstPlain_of_placed (placed : F0Placed) : LiftF0Sites.MoveDstPlain := by

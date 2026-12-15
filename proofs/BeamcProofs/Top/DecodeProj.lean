@@ -7,7 +7,7 @@ The per-module facts come from three places:
   instruction has its opcode's operand count and kinds, its atoms, registers and labels in range
   (`Frontend.decode_module_operands`, `Top.Loader`);
 * the narrow check (`ssa::program::check_narrow`): every instruction is admitted (`LiftAdmit.Admitted`)
-  (`first_wide_module`), the literal table is empty, and the module tables are `TablesNarrow`
+  (`first_wide_module`), and the module tables are `TablesNarrow`
   (`first_untabled_module`: no lambda, no native record, the atom table starts with the module
   name and has no repeated text, imports name atoms of the table, every `call_ext_only` has its
   import's arity, every export names an atom and a defined label, no label is defined twice, no
@@ -952,14 +952,14 @@ theorem lower_local_tail (hd : beam.decode_module bytes = ok (.Ok d)) {ctx : Con
 def ProjOk (spec : LiftAdmit.OpSpec) : Prop :=
   ∀ {link : Linkage} {m d : BeamModule} {bytes : Slice U8}, beam.decode_module bytes = ok (.Ok d) →
     m = stripReflection d → (∀ a ∈ m.atoms.val, a ∈ link.names) → TablesNarrow m →
-    ∀ {ctx : Context}, moduleContext link m [] = some ctx →
+    ∀ {lits : List (Option FullVal)} {ctx : Context}, moduleContext link m lits = some ctx →
     ∀ {ins : BeamInstr}, ins ∈ m.code.val → ins.opcode.val = spec.opcode → spec.shape ins →
       ∀ pc : Nat, (lowerInstruction ctx pc ins).isSome
 
 set_option hygiene false in
 /-- The decoded operand facts of `ins` every `projects` case starts from. -/
 local macro "proj_start" : tactic => `(tactic| (
-  intro link m d bytes hd hm atomsIn narrow ctx hctx ins mem op shape pc
+  intro link m d bytes hd hm atomsIn narrow lits ctx hctx ins mem op shape pc
   simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
     LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
     LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op shape
@@ -1083,7 +1083,7 @@ theorem projects_all : ∀ spec ∈ LiftAdmit.admittedSpecs, ProjOk spec :=
 /-- Every admitted instruction of a decoded module lowers under the reference front end. -/
 theorem lower_f0 (hd : beam.decode_module bytes = ok (.Ok d)) (hm : m = stripReflection d)
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
-    {ctx : Context} (hctx : moduleContext link m [] = some ctx)
+    {lits : List (Option FullVal)} {ctx : Context} (hctx : moduleContext link m lits = some ctx)
     {ins : BeamInstr} (mem : ins ∈ m.code.val) (f0 : LiftAdmit.Admitted ins) (pc : Nat) :
     (lowerInstruction ctx pc ins).isSome := by
   obtain ⟨spec, specMem, op, shape, _⟩ := f0
@@ -1108,8 +1108,8 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     (atomsIn : ∀ a ∈ m.atoms.val, a ∈ link.names) (narrow : TablesNarrow m)
     (atomsUnique : m.atoms.val.Nodup)
     (exportsUnique : (m.exports.val.map fun e => (e.fun_atom.val, e.arity.val)).Nodup)
-    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) :
-    ∃ p, projectModule link m [] = some p := by
+    (f0 : ∀ ins ∈ m.code.val, LiftAdmit.Admitted ins) (literals : List (Option FullVal)) :
+    ∃ p, projectModule link m literals = some p := by
   subst hm
   set m := stripReflection d with hmDef
   obtain ⟨dv, hl, ops⟩ := decode_module_operands hd
@@ -1121,8 +1121,8 @@ theorem projectModule_some {link : Linkage} {m d : BeamModule} {bytes : Slice U8
     · rw [h] at this; cases this
     · simp
   obtain ⟨modAtom, hmod⟩ := Option.isSome_iff_exists.mp (atomId_isSome atomsIn atoms0)
-  set ctx : Context := { link := link, module := m, modAtom := modAtom, literals := [], offsets := instructionOffsets m } with hctxDef
-  have hctx : moduleContext link m [] = some ctx := by simp [moduleContext, hmod, ctx]
+  set ctx : Context := { link := link, module := m, modAtom := modAtom, literals := literals, offsets := instructionOffsets m } with hctxDef
+  have hctx : moduleContext link m literals = some ctx := by simp [moduleContext, hmod, ctx]
   have offsetsLen : ctx.offsets.size = m.code.val.length + 1 := by
     simp [ctx, instructionOffsets, List.length_scanl]
   -- instructions
@@ -1430,7 +1430,6 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
     (prepared : BeamcCore.Lift.ssa.program.lift_prepare st.beam = ok (.Ok plan))
     (inFragment : ∀ i m, st.beam.modules.val[i]? = some m →
       Fragment.InFragment link m (moduleLiterals link st.beam.modules.val i))
-    (literalsEmpty : ∀ m ∈ st.beam.modules.val, m.literals.val = [])
     (tables : ∀ m ∈ st.beam.modules.val, TablesNarrow m)
     (namesDistinct : ∀ (i j : Nat) (m m' : BeamModule), st.beam.modules.val[i]? = some m →
       st.beam.modules.val[j]? = some m' → m.«name» = m'.«name» → i = j) :
@@ -1441,27 +1440,13 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
   -- every module's facts
   have facts : ∀ k m, st.beam.modules.val[k]? = some m →
       ∃ mc, plan.ctx.mods.val[k]? = some mc ∧ atomId link m 0 = some mc.mod_atom.val ∧
-        moduleLiterals link st.beam.modules.val k = [] ∧
-        ∃ p, LiftGuard.projectSource link m [] = some p := by
+        ∃ p, LiftGuard.projectSource link m (moduleLiterals link st.beam.modules.val k) = some p := by
     intro k m hm
     have mem : m ∈ st.beam.modules.val := List.mem_of_getElem? hm
     have hk : k < st.beam.modules.val.length := (List.getElem?_eq_some_iff.mp hm).1
     obtain ⟨mc, hmc⟩ := prepared_contexts prepared k hk
     have first := NarrowFacts.prepared_mod_atoms prepared mc (List.mem_of_getElem? hmc)
     have named := atomMap_linked' compiled.lifted prepared linked hm hmc first
-    have lits : moduleLiterals link st.beam.modules.val k = [] := by
-      unfold moduleLiterals
-      rw [hm]
-      simp only
-      have empty := literalsEmpty m mem
-      have dec : ∃ values, Frontend.literalValues link m.literals.val = ok values :=
-        ⟨[], by rw [empty]; rfl⟩
-      rw [dite_cond_eq_true (eq_true dec)]
-      have spec := Classical.choose_spec dec
-      have e2 : Frontend.literalValues link m.literals.val = ok [] := by rw [empty]; rfl
-      first
-        | exact Result.ok_injective (e2.symm.trans spec)
-        | exact (Result.ok_injective (e2.symm.trans spec)).symm
     -- decoded
     have mem' : m ∈ st.modules := by rw [← compiled.program]; exact mem
     obtain ⟨bytes, d, hd, hmd⟩ : ∃ bytes d, beamc_core.beam.decode_module bytes = ok (.Ok d) ∧
@@ -1499,17 +1484,17 @@ theorem sourceProjects_narrow {raw : List (Slice Std.U8)} {target : BeamcCore.Op
       exact inNames
     have uniq := (inFragment k m hm).exportsUnique
     obtain ⟨p, hp⟩ := projectModule_some hd hmd atomsIn (tables m mem)
-      (inFragment k m hm).atomsUnique uniq (f0 m mem)
-    exact ⟨mc, hmc, named, lits, _, LiftGuard.project_source_reference hp⟩
+      (inFragment k m hm).atomsUnique uniq (f0 m mem) (moduleLiterals link st.beam.modules.val k)
+    exact ⟨mc, hmc, named, _, LiftGuard.project_source_reference hp⟩
   apply projectModules_some
   · intro k hk
     rw [planProg] at hk
     obtain ⟨m, hm⟩ : ∃ m, st.beam.modules.val[k]? = some m := ⟨_, List.getElem?_eq_getElem hk⟩
-    obtain ⟨mc, hmc, named, lits, p, hp⟩ := facts k m hm
+    obtain ⟨mc, hmc, named, p, hp⟩ := facts k m hm
     have hm' : plan.prog.modules.val[k]? = some m := by rw [planProg]; exact hm
     have noFuns : LiftIndirect.closureNames m mc = [] := by
       simp [LiftIndirect.closureNames, (tables m (List.mem_of_getElem? hm)).funsEmpty]
-    refine ⟨_, LiftSourceNames.prepared_module_at hm' hmc named (by rw [lits]; exact hp)
+    refine ⟨_, LiftSourceNames.prepared_module_at hm' hmc named hp
       (by rw [noFuns]; exact List.nodup_nil) (by rw [noFuns]; exact List.nodup_nil)⟩
   · intro k k' e e' he he' same
     have row : ∀ j entry, LiftSourceNames.preparedModule link plan
@@ -1556,7 +1541,7 @@ theorem CompileSpec.sourceProjects {raw : List (Slice Std.U8)} {target : BeamcCo
   obtain ⟨⟨narrow, _, _, _⟩, _, t, ht, tge, -⟩ := Narrow.check_narrow_ok' h
   have untabled := first_untabled_module_ok ht tge
   refine sourceProjects_narrow compiled linked prepared inFragment
-    (fun m mem => (narrow m mem).1) (fun m mem => ?_) (fun i j m m' hm hm' same => ?_)
+    (fun m mem => ?_) (fun i j m m' hm hm' same => ?_)
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
     exact (untabled i hi).1
   · obtain ⟨hi, rfl⟩ := List.getElem?_eq_some_iff.mp hm

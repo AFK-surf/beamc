@@ -1,4 +1,5 @@
 import BeamcProofs.Top.NarrowRegisters
+import BeamcProofs.Sim.BeamToSsa.LiftLiteralValue
 
 /-! # The narrow build's literals, select keys and tagged-tuple arities (E1, `check_narrow` batch 2)
 
@@ -23,6 +24,12 @@ private theorem vec_lt {α} (k : Usize) (v : alloc.vec.Vec α) :
     (k < alloc.vec.Vec.len v) ↔ k.val < v.val.length := by
   change k.val < (alloc.vec.Vec.len v).val ↔ _
   simp [alloc.vec.Vec.len]
+
+/-- What the narrow build's literal scan gives of one decoded chunk: no native record node, and
+`LiteralShapes` (`record_free` and `literal_shapes`). -/
+def LitOk (term : beamc_core.beam.etf.EtfTerm) : Prop :=
+  (∀ node ∈ term.nodes.val, ∀ flags md n ks vs, node ≠ .NativeRecord flags md n ks vs) ∧
+    BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.LiteralShapes term
 
 /-- After ETF-decoding every literal chunk, no node is a native record. -/
 def RecordFreeLiterals (beam : BeamcCore.Lift.beam.BeamProgram) : Prop :=
@@ -251,11 +258,112 @@ theorem record_free_true {t : beamc_core.beam.etf.EtfTerm}
         · simp at hok
     · cases Result.ok_injective hx
 
+private theorem usize_max_le : Usize.max ≤ 18446744073709551615 := by
+  rcases Usize.bounds_eq with h | h <;> rw [h] <;> simp [U32.max, U64.max, U32.numBits, U64.numBits]
+
+private theorem cast_len_val {α} (v : alloc.vec.Vec α) :
+    (UScalar.cast .U64 (alloc.vec.Vec.len v)).val = v.val.length := by
+  rw [UScalar.cast_val_eq]
+  have hl := v.property
+  have hm := usize_max_le
+  have e : (alloc.vec.Vec.len v).val = v.val.length := by simp [alloc.vec.Vec.len]
+  rw [e]
+  apply Nat.mod_eq_of_lt
+  simp only [UScalarTy.U64_numBits_eq, Nat.reducePow]
+  omega
+
+/-- `literal_shapes` answering `true`. -/
+theorem literal_shapes_true {t : beamc_core.beam.etf.EtfTerm}
+    (h : BeamcCore.Lift.ssa.program.literal_shapes t = ok true) :
+    BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.LiteralShapes t := by
+  unfold BeamcCore.Lift.ssa.program.literal_shapes BeamcCore.Lift.ssa.program.literal_shapes_loop at h
+  have done := loop_ind _ (fun (z : Bool × Usize) => t.nodes.val.length - z.2.val)
+    (fun z => z.1 = true → ∀ j (hz : j < z.2.val) (node : beamc_core.beam.etf.EtfNode),
+      t.nodes.val[j]? = some node →
+      (∀ keys values, node = .Map keys values → keys.val.length = values.val.length) ∧
+      (∀ bytes size, node = .Binary bytes size → size.val ≤ bytes.val.length * 8) ∧
+      (∀ m f a, node = .Export m f a → m.val < j ∧ f.val < j))
+    (fun y => y = true → BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.LiteralShapes t) ?_
+    (true, 0#usize) true (fun _ j hz => absurd hz (by simp)) h rfl
+  · exact done
+  rintro ⟨ok1, k⟩ hinv
+  dsimp only at hinv
+  dsimp only
+  simp only [BeamcCore.Lift.ssa.program.literal_shapes_loop.body]
+  constructor
+  · intro y hy hyt
+    split at hy
+    · obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      obtain ⟨_, -, hy⟩ := (bind_eq_ok _ _ _).mp hy
+      cases Result.ok_injective hy
+    · rename_i hge
+      rw [vec_lt] at hge
+      have hy' := Result.ok_injective hy
+      simp only [done.injEq] at hy'
+      subst hy'
+      intro j node at_
+      exact hinv hyt j (by have := (List.getElem?_eq_some_iff.mp at_).1; omega) node at_
+  · intro x' hx
+    split at hx
+    · rename_i hlt
+      rw [vec_lt] at hlt
+      obtain ⟨en, hen, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨b, hb, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      obtain ⟨k1, hk1, hx⟩ := (bind_eq_ok _ _ _).mp hx
+      have hk1v := add1_ok _ _ hk1
+      have hx' := Result.ok_injective hx
+      simp only [cont.injEq] at hx'
+      subst hx'
+      refine ⟨fun hok j hz node at_ => ?_, by dsimp only; omega⟩
+      dsimp only at hok hz
+      simp only [Bool.and_eq_true] at hok
+      obtain ⟨_, henv⟩ := vec_index_ok hen
+      rcases Nat.lt_succ_iff_lt_or_eq.mp (hk1v ▸ hz) with hz | rfl
+      · exact hinv hok.1 j hz node at_
+      · rw [List.getElem?_eq_getElem hlt, ← henv, Option.some.injEq] at at_
+        subst at_
+        rw [hok.2] at hb
+        refine ⟨fun keys values e => ?_, fun bytes size e => ?_, fun m f a e => ?_⟩
+        · subst e
+          simp only [alloc.vec.Vec.len] at hb
+          have := of_decide_eq_true (Result.ok_injective hb)
+          have := congrArg UScalar.val this
+          simpa using this
+        · subst e
+          obtain ⟨i3, hi3, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨i4, hi4, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          have le := of_decide_eq_true (Result.ok_injective hb)
+          have c3 : i3.val = bytes.val.length := by
+            simp only [lift, ok.injEq] at hi3
+            rw [← hi3]
+            exact cast_len_val bytes
+          have c4 : i4.val = i3.val * 8 := by
+            have e := UScalar.mul_equiv i3 8#u64
+            have h' : UScalar.mul i3 8#u64 = ok i4 := hi4
+            rw [h'] at e; simp at e; exact e.2.1
+          change size.val ≤ i4.val at le
+          omega
+        · subst e
+          obtain ⟨i2, hi2, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          obtain ⟨i3, hi3, hb⟩ := (bind_eq_ok _ _ _).mp hb
+          simp only [lift, ok.injEq] at hi2 hi3
+          subst hi2 hi3
+          have both := Result.ok_injective hb
+          simp only [Bool.and_eq_true, decide_eq_true_eq] at both
+          obtain ⟨b1, b2⟩ := both
+          have cm : (UScalar.cast .Usize m).val = m.val := U32.cast_Usize_val_eq m
+          have cf : (UScalar.cast .Usize f).val = f.val := U32.cast_Usize_val_eq f
+          have l1 : (UScalar.cast .Usize m).val < k.val := b1
+          have l2 : (UScalar.cast .Usize f).val < k.val := b2
+          exact ⟨by omega, by omega⟩
+    · cases Result.ok_injective hx
+
 /-- What `module_literals_keys_narrow` guarantees of one module. -/
 def ModuleNarrow (m : beamc_core.beam.BeamModule) : Prop :=
   (∀ bytes ∈ m.literals.val, ∀ term,
     beamc_core.beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term) →
-    ∀ node ∈ term.nodes.val, ∀ flags md n ks vs, node ≠ .NativeRecord flags md n ks vs) ∧
+    LitOk term) ∧
   ∀ ins ∈ m.code.val, BeamcCore.Lift.ssa.program.select_keys_narrow ins = ok true ∧
     BeamcCore.Lift.ssa.program.tagged_arity_narrow ins = ok true
 
@@ -269,11 +377,11 @@ theorem module_literals_keys_narrow_true {m : beamc_core.beam.BeamModule}
   have lits := loop_ind _ (fun (z : Bool × Usize) => m.literals.val.length - z.2.val)
     (fun z => z.1 = true → ∀ j (hz : j < z.2.val) (hl : j < m.literals.val.length), ∀ term,
       beamc_core.beam.etf.decode_etf (alloc.vec.Vec.deref (m.literals.val[j]'hl)) = ok (.Ok term) →
-      ∀ node ∈ term.nodes.val, ∀ flags md n ks vs, node ≠ .NativeRecord flags md n ks vs)
+      LitOk term)
     (fun (y : alloc.vec.Vec beamc_core.beam.BeamInstr × Bool) => y.1 = m.code ∧ (y.2 = true →
       ∀ bytes ∈ m.literals.val, ∀ term,
       beamc_core.beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term) →
-      ∀ node ∈ term.nodes.val, ∀ flags md n ks vs, node ≠ .NativeRecord flags md n ks vs)) ?_
+      LitOk term)) ?_
     (true, 0#usize) (v, ok1) (fun _ j hz => absurd hz (by simp)) h1
   · obtain ⟨hv, litsOk⟩ := lits
     dsimp only at hv litsOk
@@ -377,7 +485,10 @@ theorem module_literals_keys_narrow_true {m : beamc_core.beam.BeamModule}
         rw [dec] at hr
         cases Result.ok_injective hr
         rw [hok.2] at hb
-        exact record_free_true hb
+        obtain ⟨b1, hb1, hb⟩ := (bind_eq_ok _ _ _).mp hb
+        cases b1
+        · simp at hb
+        · exact ⟨record_free_true hb1, literal_shapes_true hb⟩
     · cases Result.ok_injective hx
 
 theorem first_wide_literal_module_ok {prog : BeamcCore.Lift.beam.BeamProgram} {w : Usize}
@@ -499,6 +610,13 @@ theorem modules_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.S
 theorem recordFreeLiterals_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
     (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
     RecordFreeLiterals prog :=
+  fun m hm bytes hb term dec => ((modules_of_narrow h m hm).1 bytes hb term dec).1
+
+/-- The literal scan of `check_narrow`: every decoded chunk is `LitOk`. -/
+theorem literalScan_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
+    (h : BeamcCore.Lift.ssa.program.check_narrow prog core true = ok (.Ok ())) :
+    ∀ m ∈ prog.modules.val, ∀ bytes ∈ m.literals.val, ∀ term,
+      beamc_core.beam.etf.decode_etf (alloc.vec.Vec.deref bytes) = ok (.Ok term) → LitOk term :=
   fun m hm => (modules_of_narrow h m hm).1
 
 theorem switchKeysOk_of_narrow {prog : BeamcCore.Lift.beam.BeamProgram} {core : ssa.SsaProgram}
@@ -554,20 +672,6 @@ def LabelNotTry (beam : BeamcCore.Lift.beam.BeamProgram) : Prop :=
     ins.opcode ≠ beamc_core.beam.opcodes.OP_JUMP → ∀ L : U32,
       (.Label L ∈ ins.args.val ∨ ∃ items, .List items ∈ ins.args.val ∧ .Label L ∈ items.val) →
       ¬ TryLanding m L.val
-
-private theorem usize_max_le : Usize.max ≤ 18446744073709551615 := by
-  rcases Usize.bounds_eq with h | h <;> rw [h] <;> simp [U32.max, U64.max, U32.numBits, U64.numBits]
-
-private theorem cast_len_val {α} (v : alloc.vec.Vec α) :
-    (UScalar.cast .U64 (alloc.vec.Vec.len v)).val = v.val.length := by
-  rw [UScalar.cast_val_eq]
-  have hl := v.property
-  have hm := usize_max_le
-  have e : (alloc.vec.Vec.len v).val = v.val.length := by simp [alloc.vec.Vec.len]
-  rw [e]
-  apply Nat.mod_eq_of_lt
-  simp only [UScalarTy.U64_numBits_eq, Nat.reducePow]
-  omega
 
 private theorem slice_lt {α} (k : Usize) (s : Slice α) : (k < Slice.len s) ↔ k.val < s.val.length := by
   change k.val < (Slice.len s).val ↔ _
