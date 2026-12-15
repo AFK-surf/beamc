@@ -316,7 +316,10 @@ theorem bootEntered {World : Type} (args : List FullVal) (ws : List (BitVec 64))
       offSep := fun _ h => by simp [bootProc, noLiterals] at h
       binsMem := fun _ _ h => by simp [bootProc] at h
       binsSep := fun _ _ h => by simp [bootProc] at h }
-  · refine ⟨?_, Or.inl ?_, fun f real => ?_⟩
+  · refine ⟨?_, Or.inl ?_, fun f real => ?_, ?_⟩
+    rotate_right
+    · show (BitVec.ofNat 64 youngBase).toNat ≤ (heapTop hs).toNat
+      rw [yb, top]; omega
     · rw [heapLimit]; exact le_refl _
     · show (BitVec.ofNat 64 stackEnd).toNat ≤ (BitVec.ofNat 64 youngBase).toNat
       rw [yb]; norm_num [youngBase, stackEnd]

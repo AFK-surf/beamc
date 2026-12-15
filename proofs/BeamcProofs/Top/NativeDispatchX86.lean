@@ -184,7 +184,7 @@ theorem frameEnter_heapLimit {ms : State W} {frame : Nat} {saved : List Nat} {m'
     (post : FrameEnterPost Arch.x86 saved frame ms.m m') :
     m'.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) =
       ms.m.mem.read64 (ms.proc.ctxAddr + BitVec.ofNat 64 (mabi.ctxOff .heapLimit)) := by
-  obtain ⟨wrap, -, stk⟩ := sep.2.2 .heapLimit trivial
+  obtain ⟨wrap, -, stk⟩ := sep.2.2.1 .heapLimit trivial
   have out : ∀ a, ¬ (a - (ms.m.regs 4 - BitVec.ofNat 64 frame)).toNat < frame →
       m'.mem a = ms.m.mem a := post.2.2.2.2.1
   have tl := ms.stackTop.isLt

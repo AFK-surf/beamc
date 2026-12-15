@@ -216,7 +216,7 @@ theorem chain_not_root {abi : Abi} {prog : Prog} (roots : ChainRootsInFrame prog
   · have inFlds' : fld = .excReason ∨ fld = .excTrace := by
       simp [List.mem_filter] at inFlds; tauto
     have real : CtxReal abi fld := by rcases inFlds' with rfl | rfl <;> trivial
-    obtain ⟨-, -, outside⟩ := sep.2.2 fld real
+    obtain ⟨-, -, outside⟩ := sep.2.2.1 fld real
     simp only [Loc.slot.injEq] at at_
     rw [at_, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : E < 2 ^ 64)] at outside
     omega
@@ -224,7 +224,7 @@ theorem chain_not_root {abi : Abi} {prog : Prog} (roots : ChainRootsInFrame prog
       change i < abi.xRegs
       have := List.mem_range.mp (List.mem_filter.mp inRange).1
       omega
-    obtain ⟨-, -, outside⟩ := sep.2.2 _ real
+    obtain ⟨-, -, outside⟩ := sep.2.2.1 _ real
     simp only [Loc.slot.injEq] at at_
     rw [at_, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : E < 2 ^ 64)] at outside
     omega
