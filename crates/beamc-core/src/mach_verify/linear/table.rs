@@ -215,6 +215,10 @@ pub(crate) const RT_ENTRIES: [RtEntry; 10] = [
         ctx_writes: 0, suspends: false, may_exit: true, admitted: false, fetch_local: true },
     RtEntry { key: NativeThunk::Raise, kind: RtKind::RtRaise, footprint: 0, collects: false,
         ctx_writes: CTX_EXC, suspends: false, may_exit: false, admitted: true, fetch_local: true },
+    // The dispatching thunks' `suspends` / `collects` are the thunk's own: a call's value is
+    // `call_suspends` / `call_collects` with the builtin row it reaches (a builtin with no row
+    // counts as suspending; a trapping BIF such as a long `term_to_binary` does suspend, SF's
+    // sfenv4/5).
     RtEntry { key: NativeThunk::CallBifDirect, kind: RtKind::OracleValue, footprint: FP_WORLD,
         collects: true, ctx_writes: CTX_EXC, suspends: false, may_exit: true, admitted: false, fetch_local: true },
     RtEntry { key: NativeThunk::ApplyMfaPacked, kind: RtKind::OracleXRet, footprint: FP_WORLD,
