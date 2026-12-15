@@ -196,6 +196,7 @@ theorem eq_some_true_u64 {a b : Option U64} {r : Bool}
   subst hr
   cases a <;> cases b <;>
     simp_all [BeamcCore.CertCheck.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq, core.cmp.impls.PartialEqU64.eq,
       core.cmp.PartialEqU64, read_discriminant, liftFun2] <;>
     first | decide | (revert h; decide) | skip
 
@@ -257,10 +258,10 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
       cases n2 <;> try (dsimp only at h; ok_inj h; exact h.1.elim)
       case Load a1 e =>
         try dsimp only at h
-        split at h
+        by_cases hep : e = ep
         swap
-        · ok_inj h; exact h.1.elim
-        rename_i hep
+        · rw [if_neg hep] at h; ok_inj h; exact h.1.elim
+        rw [if_pos hep] at h
         subst hep
         obtain ⟨p1, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
