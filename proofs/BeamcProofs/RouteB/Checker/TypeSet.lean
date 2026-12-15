@@ -261,7 +261,9 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
         split at h
         · rename_i hb3t
           ok_inj h
-          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨hpp, rfl⟩ := h
+          simp only [Option.some.injEq] at hpp
+          subst hpp
           subst hb3t
           have hpq := BeamcProofs.CertCheck.MemReadSem.pair_eq_true hb3
           subst hpq
@@ -337,8 +339,7 @@ theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena} (hg : Grows ar 
         exact ⟨e1, inv⟩
       | some p =>
         obtain ⟨-, hnode⟩ := header_subtag_of_sound hp hg ho
-        dsimp only at hm
-        obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+        try dsimp only at hm
         obtain ⟨_, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
         obtain ⟨v2, hv2, hm⟩ := (bind_eq_ok _ _ _).mp hm
         ok_inj hm; obtain ⟨rfl, rfl⟩ := hm
