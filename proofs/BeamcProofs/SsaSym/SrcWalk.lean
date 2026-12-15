@@ -2064,6 +2064,83 @@ theorem src_rows_sound (runtime : Runtime World) (code : Program) (names : ExtCt
     exact ⟨s2, tr1 ++ tr2, .step hstep steps, by
       rw [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, er1, er2]; rfl, md2, pc2, env2, wf2, rc2⟩
 
+/-! ## Terminators: the edge out of a block -/
+
+theorem clone_u32 (v : alloc.vec.Vec U32) : alloc.vec.CloneVec.clone core.clone.CloneU32 v = ok v := by
+  obtain ⟨s, copied, same⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (Slice.clone_spec (s := v.slice) (clone := core.clone.CloneU32.clone) (fun x _ => rfl))
+  subst s
+  unfold alloc.vec.CloneVec.clone
+  change Std.bind (Slice.clone core.clone.CloneU32.clone v.slice) _ = _
+  rw [copied, Std.bind_ok]
+
+/-- What a `Goto` arm that left along an edge did. -/
+def GotoOut (ar1 : ssa_sym.sym.Arena) (px : BeamcCore.CertCheck.certfmt.PathExt) (ps : BeamcCore.CertCheck.certcheck_mach.path_check.P)
+    (cond : U32) (edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)) (arm : U32) (w : U64)
+    (tb : ssa.BlockId) (v : alloc.vec.Vec U32) (ar' : ssa_sym.sym.Arena) (ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P) (w' : U64) : Prop :=
+  ∃ e, edges.val[arm.val]? = some e ∧ e.1 = tb ∧ v = e.2 ∧
+    ((cond = BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ ar' = ar1 ∧ ps' = ps ∧ w' = w) ∨
+     (cond ≠ BeamcCore.CertCheck.ssa_sym.sym.NONE ∧ edges.val.length = 2 ∧ ∃ d ps1,
+        BeamcCore.CertCheck.certcheck_mach.path_check.next_dec ps px = ok (some d, ps1) ∧
+        BeamcCore.CertCheck.certcheck_mach.path_check.justifies ar1 ps1 px d cond (decide (arm = 0#u32)) w = ok (true, ar', w') ∧
+        ar'.overflow = false ∧ ps' = ps1))
+
+theorem srcGoto_edge {ar1 ar' : ssa_sym.sym.Arena} {px : BeamcCore.CertCheck.certfmt.PathExt}
+    {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {cond : U32} {edges : alloc.vec.Vec (ssa.BlockId × alloc.vec.Vec U32)}
+    {arm : U32} {w w' : U64} {tb : ssa.BlockId} {v : alloc.vec.Vec U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto ar1 px ps cond edges arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge tb v, ar', ps', w')) :
+    GotoOut ar1 px ps cond edges arm w tb v ar' ps' w' := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.srcGoto at h
+  bindv h as i with hi
+  have iv := cast_usize_val hi
+  bad_ifp i >= alloc.vec.Vec.len edges as c1 in h
+  have ilt : arm.val < edges.val.length := by
+    have c1' : ¬ (alloc.vec.Vec.len edges ≤ i) := c1
+    rw [← iv]
+    scalar_tac
+  cases hcn : (cond != BeamcCore.CertCheck.ssa_sym.sym.NONE)
+  · replace h := iteB_f hcn h
+    bindv h as i2 with hi2
+    bindv h as ⟨tb', a⟩ with hx
+    bindv h as v' with hv
+    rw [clone_u32] at hv
+    cases Result.ok_injective hv
+    obtain ⟨lt, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+    refine ⟨(tb', a), ?_, rfl, rfl, .inl ⟨by simpa using hcn, rfl, rfl, rfl⟩⟩
+    rw [ex, ← cast_usize_val hi2] at *
+    exact List.getElem?_eq_getElem lt
+  · replace h := iteB_t hcn h
+    bad_if (alloc.vec.Vec.len edges != 2#usize) as hl2 in h
+    bindv h as ⟨o, ps1⟩ with hnd
+    rcases o with _ | d
+    · exact absurd h (fun e => by have e' := Result.ok_injective e; simp at e')
+    bindv h as ⟨just, ar2, w1⟩ with hj
+    bad_if ar2.overflow as hov in h
+    cases just
+    · exact absurd (iteB_f rfl h) (fun e => by have e' := Result.ok_injective e; simp at e')
+    replace h := iteB_t rfl h
+    bindv h as i3 with hi3
+    bindv h as ⟨tb', a⟩ with hx
+    bindv h as v' with hv
+    rw [clone_u32] at hv
+    cases Result.ok_injective hv
+    obtain ⟨lt, ex⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Edge.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := e
+    refine ⟨(tb', a), ?_, rfl, rfl, .inr ⟨by simpa using hcn, ?_, d, ps1, hnd, hj, hov, rfl⟩⟩
+    · have := cast_usize_val hi3
+      rw [ex]
+      simp only [this]
+      exact List.getElem?_eq_getElem _
+    · have : ¬ (alloc.vec.Vec.len edges != 2#usize) = true := by rw [hl2]; decide
+      simp only [bne_iff_ne, ne_eq, Decidable.not_not] at this
+      have := congrArg (·.val) this
+      simpa [alloc.vec.Vec.len] using this
+
 /-- **Rule 8, the edge out of a block** (`src_term = Edge t a`, then `bind_params`): one step to
 row 0 of block `t`, the parameters bound to the edge's argument symbols. -/
 theorem src_edge_sound (runtime : Runtime World) (code : Program) (names : ExtCtx)
