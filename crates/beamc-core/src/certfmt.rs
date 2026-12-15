@@ -53,6 +53,10 @@ pub enum Decision {
     /// first + count]`. The checker matches the rule's shape against the two nodes and checks
     /// each premise; it searches nothing.
     FromTgtWord { step: u32, rule: u16, first: u32, count: u32 },
+    /// SSA → Mach, DERIVE (`RULES.md` "DERIVE"): the src condition is concluded by the
+    /// derivation `PathExt.derive_steps[first .. first + count]`, replayed over the path's fact
+    /// set of the epoch of the target literal at `step` (`lit_ep_of`).
+    Derive { step: u32, first: u32, count: u32 },
 }
 
 /// A premise of a word rule (SSA → Mach).
@@ -154,6 +158,8 @@ pub struct PathExt {
     pub infeasible_fact: u32,
     /// SSA → Mach: premises of the path's `FromTgtWord` decisions.
     pub word_premises: Vec<WordPremise>,
+    /// SSA → Mach: the steps of the path's `Derive` decisions.
+    pub derive_steps: Vec<crate::certcheck_derive::Step>,
 }
 
 /// A certificate: the cut-point certificate plus its E⁺ extensions.

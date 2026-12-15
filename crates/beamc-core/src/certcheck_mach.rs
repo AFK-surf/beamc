@@ -3384,7 +3384,61 @@ mod path_check {
                 };
                 word_rule(ar, ps, &pre, rule, cond, holds, lit, pol, ep, work)
             }
+            Decision::Derive { step, first, count } => derive_decision(ar, ps, px, step, first, count, cond, holds, work),
             _ => false,
+        }
+    }
+
+    /// `Decision::Derive` (RULES.md "DERIVE"): the derivation `px.derive_steps[first ..
+    /// first + count]` replayed over Γ of the epoch `ep` of the target literal at `step`
+    /// (`lit_ep_of`, as rule 9's premises): word layer = the path's literals of `ep`; value
+    /// layer = none yet (sources 3 and 4 are wired with the fork, 12-16); `unborn` = the result
+    /// nodes of the paired barriers that ran in `ep` or later (born after `ep`).
+    #[allow(clippy::too_many_arguments)]
+    fn derive_decision(ar: &mut Arena, ps: &P, px: &crate::certfmt::PathExt, step: u32, first: u32, count: u32, cond: u32, holds: bool, work: &mut u64) -> bool {
+        use crate::certcheck_derive::{concludes, derive_replay_range, Gamma};
+        let ep = match lit_ep_of(ps, step) {
+            Some(x) => x.2,
+            None => return false,
+        };
+        let end = (first as usize).saturating_add(count as usize);
+        if end > px.derive_steps.len() {
+            return false;
+        }
+        let mut g = Gamma { epoch: ep, lits: Lits::new(), vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new() };
+        let mut i = 0;
+        while i < ps.lit_at.len() {
+            if ps.lit_at[i].3 == ep {
+                g.lits.push(ps.lit_at[i].1, ps.lit_at[i].2);
+            }
+            i += 1;
+        }
+        let mut b = 0;
+        while b < ps.bars.len() {
+            if ps.bars[b].epoch >= ep {
+                unborn_results(ps, ps.bars[b].step, &mut g.unborn);
+            }
+            b += 1;
+        }
+        let st = derive_replay_range(ar, &g, &px.derive_steps, first as usize, end, work);
+        if ar.overflow {
+            return false;
+        }
+        concludes(&st, cond, holds)
+    }
+
+    /// The result nodes of the paired barrier at target step `step` (`ps.bar_res`).
+    fn unborn_results(ps: &P, step: u32, out: &mut Vec<u32>) {
+        let mut i = 0;
+        while i < ps.bar_res.len() {
+            if ps.bar_res[i].0 == step {
+                let mut k = 0;
+                while k < ps.bar_res[i].1.len() {
+                    out.push(ps.bar_res[i].1[k]);
+                    k += 1;
+                }
+            }
+            i += 1;
         }
     }
 
@@ -4754,7 +4808,7 @@ mod path_check {
         }
 
         fn px(decisions: Vec<Decision>) -> PathExt {
-            PathExt { pairs: Vec::new(), decisions, tgt_decisions: Vec::new(), infeasible_fact: NONE, word_premises: Vec::new() }
+            PathExt { pairs: Vec::new(), decisions, tgt_decisions: Vec::new(), infeasible_fact: NONE, word_premises: Vec::new(), derive_steps: Vec::new() }
         }
 
         fn st(kind: StepKind, writes: Vec<Write>, next: u32) -> SymStep {

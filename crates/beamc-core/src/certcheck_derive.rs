@@ -130,14 +130,22 @@ pub struct St {
 
 /// Replay `steps` over `g`. `work` is charged one per step and per domain update.
 pub fn derive_replay(ar: &mut Arena, g: &Gamma, steps: &[Step], work: &mut u64) -> St {
+    derive_replay_range(ar, g, steps, 0, steps.len(), work)
+}
+
+/// `derive_replay` over `steps[first .. end]` (`end <= steps.len()`, else refused).
+pub fn derive_replay_range(ar: &mut Arena, g: &Gamma, steps: &[Step], first: usize, end: usize, work: &mut u64) -> St {
     let mut st = St { doms: Vec::new(), ex: Vec::new(), rel: Vec::new(), vals: Vec::new(), bottom: false, bad: false };
     let mut i = 0;
     while i < g.vals.len() {
         st.vals.push(g.vals[i]);
         i += 1;
     }
-    let mut s = 0;
-    while s < steps.len() && !st.bad && !st.bottom && !ar.overflow {
+    if end > steps.len() || first > end {
+        st.bad = true;
+    }
+    let mut s = first;
+    while s < end && !st.bad && !st.bottom && !ar.overflow {
         *work = work.saturating_add(1);
         apply_step(ar, g, &mut st, steps[s], work);
         s += 1;
