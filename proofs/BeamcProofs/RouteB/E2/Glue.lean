@@ -951,6 +951,165 @@ theorem callBifDirect_args {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.m
     rw [← ra.args, List.getElem?_map, hr]; rfl
   simp [Arch.arg, hc, Reads.ofState]
 
+/-! ### T8 `ApplyMfaPacked` + `CallInd`: the x-register arguments -/
+
+/-- Word `j` of `xreg_words`: `ctx` x register `j` (`xreg_word j`), the arena threaded from
+`arenas[j]` to `arenas[j+1]`. -/
+def XWords (ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena) (ws : List Std.U32) : Prop :=
+  ∃ arenas : List BeamcCore.Opt.ssa_sym.sym.Arena, arenas.length = ws.length + 1 ∧
+    arenas[0]? = some ar ∧ arenas[ws.length]? = some ar' ∧
+    ∀ j (hj : j < ws.length), ∃ a b, ∃ k : Std.Usize, k.val = j ∧ arenas[j]? = some a ∧
+      arenas[j + 1]? = some b ∧ mach_verify.segprod.xreg_word a k = ok (ws[j], b)
+
+theorem xreg_words_loop_ok {n : Std.U32} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {ws : alloc.vec.Vec Std.U32}
+    (h : mach_verify.segprod.xreg_words_loop ar n (alloc.vec.Vec.new Std.U32) 0#usize = ok (ar', ws)) :
+    ws.val.length = n.val ∧ XWords ar ar' ws.val := by
+  unfold mach_verify.segprod.xreg_words_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (z : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32 × Std.Usize) =>
+      z.2.1.val.length = z.2.2.val ∧ z.2.2.val ≤ n.val ∧ XWords ar z.1 z.2.1.val)
+    (fun (y : BeamcCore.Opt.ssa_sym.sym.Arena × alloc.vec.Vec Std.U32) =>
+      y.2.val.length = n.val ∧ XWords ar y.1 y.2.val) ?_ ?_ _ _ ?_ h
+  · rintro ⟨a1, ws1, j1⟩ ⟨a2, ws2, j2⟩ ⟨hlen, hle, arenas, alen, a0, alast, hall⟩ step
+    dsimp only at hlen hle alen a0 alast hall ⊢
+    unfold mach_verify.segprod.xreg_words_loop.body at step
+    obtain ⟨i8, hi8, step⟩ := (bind_eq_ok _ _ _).mp step
+    have e8 : UScalar.cast .Usize n = i8 := by
+      first | exact Result.ok_injective hi8 | (simp only [lift] at hi8; exact Result.ok_injective hi8)
+    have v8 : i8.val = n.val := by rw [← e8]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    split at step
+    · rename_i hlt
+      have jl : j1.val < n.val := by
+        have : j1.val < i8.val := by first | exact hlt | exact UScalar.lt_equiv.mp hlt | simpa using hlt
+        omega
+      obtain ⟨⟨x, a3⟩, hx, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨ws3, hws3, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨j3, hj3, step⟩ := (bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl⟩ := e
+      have v3 := BeamcProofs.RouteB.E2.add1_val hj3
+      have av := BeamcProofs.RouteB.E2.vec_push_val hws3
+      refine ⟨by rw [av, v3]; simp [hlen], by omega, arenas ++ [a3], ?_, ?_, ?_, ?_⟩
+      · rw [av]; simp [alen]
+      · rw [List.getElem?_append_left (by omega)]; exact a0
+      · rw [av, List.getElem?_append_right (by simp; omega)]; simp [alen]
+      · intro j hj
+        rw [av] at hj
+        simp only [List.length_append, List.length_singleton] at hj
+        by_cases ej : j = ws1.val.length
+        · subst ej
+          refine ⟨a1, a3, j1, hlen.symm, ?_, ?_, ?_⟩
+          · rw [List.getElem?_append_left (by omega)]; exact alast
+          · rw [List.getElem?_append_right (by omega)]; simp [alen]
+          · simp only [av, List.getElem_append_right (Nat.le_refl _), Nat.sub_self,
+              List.getElem_singleton]
+            exact hx
+        · have hj' : j < ws1.val.length := by omega
+          obtain ⟨a, b, k, hk, ha, hb, hr⟩ := hall j hj'
+          refine ⟨a, b, k, hk, ?_, ?_, ?_⟩
+          · rw [List.getElem?_append_left (by omega)]; exact ha
+          · rw [List.getElem?_append_left (by omega)]; exact hb
+          · simp only [av, List.getElem_append_left hj']
+            exact hr
+    · have e := Result.ok_injective step
+      cases e
+  · rintro ⟨a1, ws1, j1⟩ ⟨a2, ws2⟩ ⟨hlen, hle, hws⟩ step
+    dsimp only at hlen hle hws ⊢
+    unfold mach_verify.segprod.xreg_words_loop.body at step
+    obtain ⟨i8, hi8, step⟩ := (bind_eq_ok _ _ _).mp step
+    have e8 : UScalar.cast .Usize n = i8 := by
+      first | exact Result.ok_injective hi8 | (simp only [lift] at hi8; exact Result.ok_injective hi8)
+    have v8 : i8.val = n.val := by rw [← e8]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    split at step
+    · obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rename_i hge
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have : n.val ≤ j1.val := by
+        have : ¬ j1.val < i8.val := by first | exact hge | simpa using hge
+        omega
+      exact ⟨by omega, hws⟩
+  · exact ⟨rfl, by simp, [ar], rfl, rfl, rfl, fun j hj => by simp at hj⟩
+
+/-- **`xreg_words n`** (`n ≤ 16`): word `j` is the 8-byte `InMem` leaf at `ctx + 0x68 + 8 j`
+(`ctx` x register `j`), its address's word `E.ctx + 0x68 + 8 j` under any coherent ρ of a later
+arena without overflow. -/
+theorem xreg_words_eval {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {n : Std.U32}
+    {args : alloc.vec.Vec Std.U32} (h : mach_verify.segprod.xreg_words ar n = ok (.Ok args, ar1))
+    {T : BeamcCore.Opt.ssa_sym.sym.Arena} (g : Grows ar1 T) (To : T.overflow = false)
+    {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena T) E ρ)
+    (small : T.nodes.val.length ≤ 4294967295) :
+    args.val.length = n.val ∧ ∀ j (hj : j < args.val.length), ∃ ad : Std.U32,
+      (wArena T)[args.val[j].val]? = some (.InMem ad 8#u8) ∧
+      ρ ad.val = E.ctx + BitVec.ofNat 64 (104 + 8 * j) := by
+  unfold mach_verify.segprod.xreg_words at h
+  obtain ⟨i0, hi0, h⟩ := (bind_eq_ok _ _ _).mp h
+  split at h
+  · cases Result.ok_injective h
+  rename_i hle
+  obtain ⟨⟨a1, out⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq] at e
+  obtain ⟨rfl, har⟩ := e
+  subst a1
+  obtain ⟨hlen, arenas, alen, a0, alast, hall⟩ := xreg_words_loop_ok hl
+  have n16 : n.val ≤ 16 := by
+    have e0 : UScalar.cast .Usize n = i0 := by
+      first | exact Result.ok_injective hi0 | (simp only [lift] at hi0; exact Result.ok_injective hi0)
+    have v0 : i0.val = n.val := by rw [← e0]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have : ¬ i0.val > 16 := by first | (simpa [abi.CTX_X_REG_COUNT] using hle) | exact hle
+    omega
+  refine ⟨hlen, fun j hj => ?_⟩
+  -- every arena after word `j` grows into the last
+  have chain : ∀ d i (b : BeamcCore.Opt.ssa_sym.sym.Arena), i + d = out.val.length →
+      arenas[i]? = some b → Grows b ar1 := by
+    intro d
+    induction d with
+    | zero =>
+      intro i b hi hb
+      simp at hi; subst hi
+      rw [alast] at hb; cases hb; exact Grows.refl _
+    | succ d ih =>
+      intro i b hi hb
+      obtain ⟨a, c, _, -, ha, hc, hx⟩ := hall i (by omega)
+      rw [hb] at ha; cases ha
+      exact (xreg_grows hx).trans (ih (i + 1) c (by omega) hc)
+  obtain ⟨a, b, k, hk, -, hb, hx⟩ := hall j hj
+  have gb : Grows b T := (chain (out.val.length - (j + 1)) (j + 1) b (by omega) hb).trans g
+  have bo : b.overflow = false := by
+    cases e : b.overflow
+    · rfl
+    · rw [gb.2 e] at To; cases To
+  obtain ⟨ad, had, hρ⟩ := xreg_eval hx (by omega) gb.1 bo pv small
+  exact ⟨ad, had, by rw [hρ, hk]⟩
+
+/-- **T8 `CallInd` after a resolved `ApplyMfaPacked`**: the barrier `Barrier B_CALL_BIF [m, f] args`,
+`args` the first `n` `ctx` x registers (`n` from the packed MFA), word `j` the `InMem` leaf at
+`ctx + 0x68 + 8 j` (the `applyMfa` row's `ctxWord abi s (.xReg j)`). -/
+theorem callInd_args {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs atoms} {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {pos : Std.Usize} {sp : Std.I64}
+    {a : Std.U8} {b : Std.U32}
+    {start on_path first prev sub o p' ar' sp' on' first' prev' sub'}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.CallInd a b) pos sp start on_path
+      first prev sub = ok (.Ok o, p', ar', sp', on', first', prev', sub'))
+    (noOvf : ar'.overflow = false) (small : ar'.nodes.val.length ≤ 4294967295)
+    {E : WEnv} {ρ : Nat → BitVec 64} (pv : PathVal (wArena ar') E ρ) :
+    ∃ m f n imm args ws, p.resolved = some (m, f, n) ∧
+      o = .Step (.Barrier mach_verify.segprod.B_CALL_BIF imm args) ws ∧ args.val.length = n.val ∧
+      ∀ j (hj : j < args.val.length), ∃ ad : Std.U32,
+        (wArena ar')[args.val[j].val]? = some (.InMem ad 8#u8) ∧
+        ρ ad.val = E.ctx + BitVec.ofNat 64 (104 + 8 * j) := by
+  obtain ⟨-, -, m, f, n, hres, args, ar1, hx, r0, -, ws, imm, hws, -, ho⟩ :=
+    BeamcProofs.RouteB.E2.one_op_callInd h
+  obtain ⟨hlen, hj⟩ := xreg_words_eval hx (callClobbers_grows hws) noOvf pv small
+  exact ⟨m, f, n, imm, args, ws, hres, ho, hlen, hj⟩
+
 /-! ### T7 `CallFunc f`: the callee's contract -/
 
 /-- The first return of a run to the op after `s`'s, in `s`'s function and frames. -/
