@@ -200,4 +200,64 @@ theorem constrain_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Ar
   ok_inj h; subst h
   exact ⟨hd, hx, rfl, rfl, rfl⟩
 
+/-! ## `negate`, `swap` (derive's own) -/
+
+/-- Derive's `negate`: `255`, or a negated pair among the order codes `0..9`. -/
+theorem dnegate_spec {c nc : U8} (h : certcheck_derive.negate c = ok nc) :
+    nc = 255#u8 ∨ ((c.val, nc.val) ∈ BeamcProofs.RouteB.Cut.Word.negPairs ∧ nc.val ≤ 9) := by
+  unfold certcheck_derive.negate at h
+  repeat' split at h
+  all_goals ok_inj h; subst h
+  all_goals first
+    | (left; rfl)
+    | (right
+       rename_i hc
+       have e := c_val hc
+       simp only [certcheck_derive.C_EQ, certcheck_derive.C_NE, certcheck_derive.C_LT,
+         certcheck_derive.C_LE, certcheck_derive.C_GT, certcheck_derive.C_GE, certcheck_derive.C_ULT,
+         certcheck_derive.C_ULE, certcheck_derive.C_UGT, certcheck_derive.C_UGE] at e ⊢
+       rw [e]; decide)
+
+/-- `x c y` ⇔ `y (swap c) x` on the order codes. -/
+theorem dswap_sem {c sc : U8} (h : certcheck_derive.swap c = ok sc) (hc9 : c.val ≤ 9)
+    {x y : BitVec 64} (ht : CmpTrue c x y) : CmpTrue sc y x := by
+  intro cond r hcs hr
+  unfold certcheck_derive.swap at h
+  have key : ∀ cond0, condOfCode c.val = some cond0 →
+      BeamcProofs.Sim.cmpCond cond0 x y = BeamcProofs.Sim.cmpCond cond y x → r = true := by
+    intro cond0 h0 he; exact ht cond0 r h0 (he.trans hr)
+  repeat' split at h
+  all_goals ok_inj h; subst h
+  all_goals
+    first
+    | (rename_i hc
+       have e := c_val hc
+       simp only [certcheck_derive.C_EQ, certcheck_derive.C_NE, certcheck_derive.C_LT,
+         certcheck_derive.C_LE, certcheck_derive.C_GT, certcheck_derive.C_GE, certcheck_derive.C_ULT,
+         certcheck_derive.C_ULE, certcheck_derive.C_UGT, certcheck_derive.C_UGE] at e hcs
+       simp only [e, condOfCode, Option.some.injEq] at hcs ⊢
+       subst hcs
+       exact key _ rfl rfl)
+    | skip
+  -- `swap c = c`: `c` is `EQ` / `NE` (symmetric), the other order codes were matched above
+  all_goals
+    have hc' : c.val = 0 ∨ c.val = 1 := by
+      rename_i h1 h2 h3 h4 h5 h6 h7 h8
+      have n1 := fun e => h1 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      have n2 := fun e => h2 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      have n3 := fun e => h3 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      have n4 := fun e => h4 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      have n5 := fun e => h5 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      have n6 := fun e => h6 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      have n7 := fun e => h7 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      have n8 := fun e => h8 (UScalar.eq_of_val_eq (by rw [e]; rfl))
+      simp only [certcheck_derive.C_EQ, certcheck_derive.C_NE, certcheck_derive.C_LT,
+         certcheck_derive.C_LE, certcheck_derive.C_GT, certcheck_derive.C_GE, certcheck_derive.C_ULT,
+         certcheck_derive.C_ULE, certcheck_derive.C_UGT, certcheck_derive.C_UGE] at n1 n2 n3 n4 n5 n6 n7 n8
+      omega
+    rcases hc' with e | e <;>
+      (simp only [e, condOfCode, Option.some.injEq] at hcs; subst hcs
+       refine key _ (by rw [e]; rfl) ?_
+       simp only [BeamcProofs.Sim.cmpCond, eq_comm, ne_comm])
+
 end BeamcProofs.RouteB.Derive
