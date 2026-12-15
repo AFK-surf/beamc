@@ -6,7 +6,7 @@
 //! before any compiled code runs and before the BIF index is built, and calls [`enable`].
 //!
 //! In a certified image the runtime runs only the builtins and NIFs that
-//! `beamc_core::mach_verify::linear::table::F0_BUILTINS` admits: the same list the compiler's
+//! `beamc_core::mach_verify::linear::table::ADMITTED` admits: the same list the compiler's
 //! certified checks use and that `f0_builtins_match_the_lean_spec` keeps equal, name by name,
 //! to `f0Builtins` in `proofs/BeamcProofs/Spec/F0Builtins.lean`. The list and the
 //! machine rows that model it grow together. At any other builtin or NIF the instance ends
@@ -45,9 +45,7 @@ pub(crate) fn enabled() -> bool {
 
 /// `module:function/arity` is on the admitted list.
 pub(crate) fn admitted(module: &str, function: &str, arity: usize) -> bool {
-    beamc_core::mach_verify::linear::table::F0_BUILTINS
-        .iter()
-        .any(|&(m, f, a)| m == module && f == function && a == arity)
+    beamc_core::mach_verify::linear::table::f0_builtin(module, function, arity)
 }
 
 /// `resolve_call` answers `erlang:call_on_load_function/1`, `has_prepared_code_on_load/1` and
@@ -219,8 +217,8 @@ mod tests {
 
     #[test]
     fn the_admitted_list_is_f0_builtins() {
-        for &(m, f, a) in beamc_core::mach_verify::linear::table::F0_BUILTINS {
-            assert!(super::admitted(m, f, a));
+        for e in beamc_core::mach_verify::linear::table::ADMITTED {
+            assert!(super::admitted(e.module, e.function, e.arity));
         }
         assert!(!super::admitted("erlang", "load_nif", 2));
         assert!(!super::admitted("erlang", "apply", 3));

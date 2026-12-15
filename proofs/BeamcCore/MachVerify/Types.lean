@@ -100,6 +100,14 @@ structure mach_verify.cert.Fx where
   block_row : alloc.vec.Vec Std.U32
   cert : mach_verify.cert.FuncCert
 
+/-- [beamc_core::mach_verify::linear::table::Admitted]
+    Source: 'crates/beamc-core/src/mach_verify/linear/table.rs'
+    Visibility: public -/
+structure mach_verify.linear.table.Admitted where
+  module : Str
+  function : Str
+  arity : Std.Usize
+
 /-- [beamc_core::mach_verify::linear::matcher::Av]
     Source: 'crates/beamc-core/src/mach_verify/linear/matcher.rs'
     Visibility: public -/

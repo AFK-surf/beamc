@@ -4916,9 +4916,9 @@ mod tests {
         }
     }
 
-    /// R-RT-BIF-GATE: a gated index admits exactly `F0_BUILTINS` among the registered BIFs
+    /// R-RT-BIF-GATE: a gated index admits exactly `ADMITTED` among the registered BIFs
     /// (the rest run `gated_bif`, their MFAs kept); an ungated one is the registry as it is.
-    /// The core direct-call slots admitted are exactly `F0_BUILTINS` among them.
+    /// The core direct-call slots admitted are exactly `ADMITTED` among them.
     #[test]
     fn a_certified_index_admits_exactly_f0_builtins() {
         let families: Vec<&'static BifFamily> =
@@ -4926,7 +4926,10 @@ mod tests {
         let plain = BifIndex::build(&families, false);
         let gated = BifIndex::build(&families, true);
         assert_eq!(plain.entries.len(), gated.entries.len());
-        let f0 = beamc_core::mach_verify::linear::table::F0_BUILTINS;
+        let f0: Vec<(&str, &str, usize)> = beamc_core::mach_verify::linear::table::ADMITTED
+            .iter()
+            .map(|e| (e.module, e.function, e.arity))
+            .collect();
         let mut admitted = Vec::new();
         for (p, g) in plain.entries.iter().zip(gated.entries.iter()) {
             assert_eq!((p.module, p.name, p.arity), (g.module, g.name, g.arity));

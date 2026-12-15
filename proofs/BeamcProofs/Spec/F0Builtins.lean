@@ -7,9 +7,13 @@ behaviour. The list holds no BIF that sends a signal, links, monitors, spawns, r
 hibernates, so an F0 run never receives a signal it caused itself (the concrete ABI table admits
 no signal arrival; from F2 on, `signals` is written with `Runtime.fetch`).
 
-The linear checker enforces the same list (`mach_verify::linear::F0_BUILTINS`); until the
-`mach_verify` extraction slice lands, the two are mirrors, compared name by name by a unit test.
-Entries are added in audited batches, each with its runtime row checked:
+The linear checker and the runtime gate (`beamrt` `certified::admitted`) both call
+`mach_verify::linear::table::f0_builtin`, a scan of `ADMITTED`; the extracted scan agrees with this
+list by the theorem `f0_builtin_ok` (`Sim/F0/CertBridgeRows.lean`), so a mismatch fails the build.
+That theorem says only which names are admitted, not that a name's runtime behaviour matches its
+row: entries are added in audited batches, each with its runtime row checked against RC's
+`proofs/rt-rows/rt-rows.tsv` (columns `collects`, `suspends`, `may_exit`, `ctx_writes`,
+`footprint`, with their `file:line` sources):
 * `erlang:get_module_info/1,2` (`beamrt/src/bif.rs` `b_get_module_info`): reads the export table.
 * `erlang:display/1` (`b_display`): writes the term's ERTS `display` text and a newline to stdout
   and returns `true`; it never raises. The write is a world effect the oracle answers, observed as
