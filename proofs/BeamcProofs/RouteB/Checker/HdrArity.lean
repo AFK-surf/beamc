@@ -21,6 +21,8 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 section HdrArity
 
+#check (1 : Nat)
+
 variable {T : Arena} {E : WEnv} {ρ : Nat → BitVec 64}
 
 /-- `word_at` found a `Load` of the given epoch at `base_off = (w, off)`. -/
@@ -472,7 +474,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           · rename_i hc
             subst hc
             obtain ⟨b2, hb2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
-            by_cases hb2t : b2 = true
+            by_cases hb2t : (b2 : Bool) = true
             · rw [hb2t] at hsh hb2
               rw [if_pos rfl] at hsh
               obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
