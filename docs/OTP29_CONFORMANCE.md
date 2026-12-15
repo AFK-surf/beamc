@@ -363,15 +363,46 @@ ends the node:
 ## Per-process stack reservation
 
 OTP has no separate limit on a process's stack: its stack shares one block with the heap and
-grows with it, under `max_heap_size` if that is set. beamc runs compiled code on a separate
-native stack per process, committed lazily inside a fixed virtual reservation: 64 MiB for a
-spawned process and 1 GiB for the init process of a standalone executable (OpenBSD, which
-charges a whole writable mapping to `RLIMIT_DATA`: 1 MiB and 64 MiB;
-`crates/beamrt/src/exports.rs` `COMPILED_STACK_RESERVE`, `INIT_STACK_RESERVE`). A process whose
-recursion reaches the end of its reservation exits with reason `system_limit`
-(`grow_stack_impl`, `crates/beamrt/src/exports.rs`); the rest of the instance runs on. In OTP
-the same recursion keeps growing the heap until `max_heap_size` kills the process or memory runs
-out.
+grows with it, under `max_heap_size` if that is set, until memory runs out and the node ends.
+beamc runs compiled code on a separate stack per process with a fixed size, and ends just the
+process when it is used up. Certified and other images behave alike.
+
+- **Native targets**: compiled code runs on a separate native stack per process, committed
+  lazily inside a fixed virtual reservation: 64 MiB for a spawned process and 1 GiB for the
+  init process of a standalone executable (OpenBSD, which charges a whole writable mapping to
+  `RLIMIT_DATA`: 1 MiB and 64 MiB; `crates/beamrt/src/exports.rs` `COMPILED_STACK_RESERVE`,
+  `INIT_STACK_RESERVE`). The reservation cannot grow later: frames hold addresses into the
+  stack (catch frames, frame pointers, the frames of Rust-native bodies), so a stack cannot
+  move to a larger mapping. Its size is an address-space budget: 64 MiB × 2^20 processes
+  (OTP's default process limit) is 64 TiB, half of the 128 TiB of user address space on
+  x86-64 Linux, leaving the other half for heaps; twice that would fill the address space at
+  the same process count. When reserving a new slab of stacks fails, the instance ends as on
+  memory exhaustion. So the real process limit on native targets is set by the address space
+  (at most 2^21 stacks of 64 MiB in 128 TiB, fewer with the heaps), not by the
+  `erlang:system_info(process_limit)` beamrt reports (`1 bsl 27`), and reaching it ends the
+  instance, where OTP's `spawn` raises `system_limit` at its process limit and the node runs on.
+- **Wasm**: a process stack is a chain of chunks in linear memory, at most 64 MiB in all
+  (`crates/beamrt/src/wasm_stack.rs` `MAX_STACK_BYTES`).
+
+At the end of its stack, the rest of the instance runs on in both cases, but the two
+targets differ:
+- **native**: the process exits with reason `system_limit` (`grow_stack_impl` →
+  `stack_exhausted`, `crates/beamrt/src/exports.rs`); no `catch` sees it;
+- **Wasm**: the call raises `error:system_limit` (`wasm_stack::grow` → `exports::fail`), which a
+  `try ... catch error:system_limit` can catch; uncaught, the process exits with
+  `{system_limit, Stacktrace}`.
+
+Measured against OTP 29.1.2 on x86-64 Linux, with the 64 MiB reservation of a spawned process
+(the bounds below scale with it: 1 MiB on OpenBSD, 1 GiB for the init process, and with the
+frame size), a process running `rec(N) -> 1 + rec(N - 1)` or an unbounded non-tail recursion,
+its parent reading the `'DOWN'` reason:
+
+| Case | OTP 29.1.2 | beamc |
+| --- | --- | --- |
+| Body recursion 3·10^6 levels deep | completes | completes |
+| Body recursion 10^7 levels deep | completes | the process exits with `system_limit` |
+| Unbounded body recursion | the node ends: `eheap_alloc: Cannot allocate … (of type "heap")`, crash dump | the process exits with `system_limit` within about a second; the instance runs on |
+| Unbounded body recursion under `max_heap_size` (`kill => true`) | the process exits with `killed` | the process exits with `system_limit`: `max_heap_size` does not count the stack, and the stack limit is reached first |
 
 A process stack must also lie above `2^31 + 64` in the address space, so that compiled code's
 stack check cannot wrap (`asm_ctx::MIN_STACK_LO`). If the system maps a stack lower than that,

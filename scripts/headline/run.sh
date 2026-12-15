@@ -5,7 +5,10 @@
 # usage: <beamc checkout>/scripts/headline/run.sh [out-dir]
 #   measures the checkout the script sits in (out-dir defaults to <checkout>/target/headline)
 # env:   OTP=<OTP install root holding lib/*/ebin/*.beam> (default ~/.cache/shelf/otp-29.1.2/erlang)
-#        BEAMC_SHA=<commit> when the checkout is not a git work tree (a synced copy)
+#        HEADLINE_SHA=<commit>, HEADLINE_TREE=<tree> when the checkout is not a git work tree (a
+#        synced copy). Their old names BEAMC_SHA and BEAMC_TREE are still read, and are then removed
+#        from the environment: `beamc --certified` refuses to run with any BEAMC_ variable it does not
+#        accept set (CERTIFIED-CLOSED-INPUTS), so nothing this script starts sees them
 #        HEADLINE_PROOFS=1 also builds the proofs and checks the theorems (proved.py); otherwise
 #        every theorem counts as unproved and the headline is 0
 # out:   <out-dir>/headline.json   the measurement (see combine.py)
@@ -14,6 +17,7 @@
 #                                  rejection class of the function (`;`-separated, `-` for none)
 #        <out-dir>/functions-alone.tsv  the same rows from the census of each module alone (build side)
 #        <out-dir>/programs.json   the target-program unit: entry programs built, run and compared with erl
+#        <out-dir>/libbeamrt.a     the runtime archive the programs link (its SHA-256 is baked into beamc)
 #        <out-dir>/mutants.json    mutation escapes of the selection and lower_rt checkers (mutants.py)
 #        <out-dir>/b2.tsv          reading (b): b2-census over hello88 (one row per function, `#` lines)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
@@ -45,8 +49,11 @@ otp=$(cat "$OTP"/releases/*/OTP_VERSION 2>/dev/null | head -1 || true)
 corpus=$(for b in "${beams[@]}"; do printf '%s  %s\n' "$(sha256sum < "$b" | cut -d' ' -f1)" "${b#"$OTP"/}"; done | sha256sum | cut -d' ' -f1)
 
 cd "$root"
-if [ -n "${BEAMC_SHA:-}" ]; then
-  sha=$BEAMC_SHA
+HEADLINE_SHA=${HEADLINE_SHA:-${BEAMC_SHA:-}}
+export HEADLINE_TREE=${HEADLINE_TREE:-${BEAMC_TREE:-}}
+unset BEAMC_SHA BEAMC_TREE
+if [ -n "$HEADLINE_SHA" ]; then
+  sha=$HEADLINE_SHA
 else
   sha=$(git rev-parse HEAD)
   [ -z "$(git status --porcelain --untracked-files=no | head -1)" ] || sha="$sha-dirty"
@@ -75,12 +82,34 @@ BEAMC_MUTATION_DIRS=$(printf '%s:' "$OTP"/lib/*/ebin) cargo test --release -q -p
   stackmap_checker_mutants_corpus -- --ignored --nocapture > "$out/mutants-lower_rt.log" 2>&1 || lrt_rc=$?
 python3 "$here/mutants.py" "$out/mutants-selection.json" "$out/mutants-lower_rt.log" "$lrt_rc" \
   "$WANT_MODULES" > "$out/mutants.json"
-stage="driver build"
-cargo build --release -q -p beamc-driver --bin beamc
 stage="runtime build"
 cargo build --profile runtime -q -p beamrt-static
+# The archive every program below links: a copy, so the bytes whose hash is baked into beamc are
+# the bytes it links.
+rt="$out/libbeamrt.a"
+cp "$root/target/runtime/libbeamrt.a" "$rt"
+stage="driver build"
+# A certified executable links only the runtime archive and the clang / ld.lld whose SHA-256
+# (and the linkers' paths) are baked into beamc when it is built (CERTIFIED-CLOSED-INPUTS,
+# crates/beamc-driver/build.rs), as release.yml does. The BEAMC_CERTIFIED_* variables are set on
+# this one command only: the certified build refuses to run with a BEAMC_ variable it does not
+# accept in its own environment.
+clang=$(command -v clang || true)
+lld=$(command -v ld.lld || true)
+# A distribution's versioned LLVM (Debian's lld-19: /usr/lib/llvm-19/bin/ld.lld, no ld.lld on PATH)
+# keeps ld.lld beside its clang.
+if [ -z "$lld" ] && [ -n "$clang" ] && [ -x "$(dirname "$(readlink -f "$clang")")/ld.lld" ]; then
+  lld=$(dirname "$(readlink -f "$clang")")/ld.lld
+fi
+[ -n "$clang" ] && [ -n "$lld" ] || not_measured "clang or ld.lld not found: no certified executable can be built" 2
+BEAMC_CERTIFIED_RUNTIME_SHA256=$(sha256sum "$rt" | cut -d' ' -f1) \
+BEAMC_CERTIFIED_CLANG=$clang \
+BEAMC_CERTIFIED_CLANG_SHA256=$([ -z "$clang" ] || sha256sum "$(readlink -f "$clang")" | cut -d' ' -f1) \
+BEAMC_CERTIFIED_LLD=$lld \
+BEAMC_CERTIFIED_LLD_SHA256=$([ -z "$lld" ] || sha256sum "$(readlink -f "$lld")" | cut -d' ' -f1) \
+  cargo build --release -q -p beamc-driver --bin beamc
 stage="target programs (programs.py)"
-python3 "$here/programs.py" "$root/target/release/beamc" "$root/target/runtime/libbeamrt.a" "$OTP" "$out/programs.json"
+python3 "$here/programs.py" "$root/target/release/beamc" "$rt" "$OTP" "$out/programs.json"
 stage="certified build (truth.py)"
 python3 "$here/truth.py" "$root/target/release/beamc" "$OTP" "$out/functions.tsv" "$out/truth.json"
 stage="reading (b): b2-census on hello88"

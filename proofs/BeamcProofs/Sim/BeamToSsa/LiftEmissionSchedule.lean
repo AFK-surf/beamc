@@ -54,7 +54,8 @@ theorem Grows.trans {first second third : FnLift} (left : Grows first second) (r
     left.types.trans right.types, left.lits.trans right.lits,
     right.width.trans left.width⟩
 
-private theorem grows_of_keeps {before after : FnLift}
+/-- A step that keeps every floor the state already keeps grows the emission. -/
+theorem grows_of_keeps {before after : FnLift}
     (kept : ∀ floor, Keeps floor before before → Keeps floor before after) : Grows before after := by
   have start (floor : Nat) (names : Names floor (count before) before.regs.val) : Keeps floor before before :=
     ⟨rfl, le_refl _, .refl _, ⟨names, rfl⟩, rfl, rfl, frozen_refl before, List.prefix_rfl, List.prefix_rfl⟩

@@ -167,6 +167,10 @@ fn main() {
     let mut target = host_target();
     let mut output: Option<PathBuf> = None;
     let mut emit_exe = false;
+    // `--emit check`: compile and run every check, write nothing.
+    let mut emit_check = false;
+    // Every option given, with the argument after it: a certified build accepts only some.
+    let mut options: Vec<(String, Option<String>)> = Vec::new();
     let mut keep_symbols = false;
     let mut pack_relative_relocs = None;
     let mut cache_dir: Option<PathBuf> = None;
@@ -189,6 +193,9 @@ fn main() {
     let mut i = 0;
     while i < args.len() {
         let a = args[i].as_str();
+        if a.starts_with('-') {
+            options.push((a.to_string(), args.get(i + 1).cloned()));
+        }
         let next = || {
             args.get(i + 1)
                 .cloned()
@@ -207,9 +214,10 @@ fn main() {
                 i += 2;
             }
             "--emit" => {
-                emit_exe = match next().as_str() {
-                    "obj" => false,
-                    "exe" => true,
+                (emit_exe, emit_check) = match next().as_str() {
+                    "obj" => (false, false),
+                    "exe" => (true, false),
+                    "check" => (false, true),
                     other => fail(format!("unknown --emit {other}")),
                 };
                 i += 2;
@@ -349,6 +357,24 @@ fn main() {
             }
         }
     }
+    if beamc_driver::certified_build() {
+        // Only the `.beam` inputs, the boot data and the baked runtime shape a certified image
+        // (CERTIFIED-CLOSED-INPUTS): any other option or environment variable is refused.
+        use beamc_driver::certified_inputs as ci;
+        let env_keys: Vec<String> = std::env::vars_os()
+            .filter_map(|(k, _)| k.into_string().ok())
+            .collect();
+        let refused = ci::refused_env(env_keys.iter().map(String::as_str));
+        if !refused.is_empty() {
+            fail(format!(
+                "--certified does not run with {} set: unset it (CERTIFIED-CLOSED-INPUTS)",
+                refused.join(", ")
+            ));
+        }
+        if let Some(option) = ci::refused_option(&options) {
+            fail(format!("--certified does not accept {option}: only the .beam inputs, the OTP boot data (--keep-boot, --boot-arg) and the runtime baked into this beamc shape a certified image (CERTIFIED-CLOSED-INPUTS)"));
+        }
+    }
     let target = target.unwrap_or_else(|| fail("unsupported host platform; pass --target"));
     let core_target = target.core_target();
     let wasm_static_nifs = if target.is_wasm() {
@@ -427,7 +453,11 @@ fn main() {
     if target.is_wasm() && emit_exe && !standalone {
         fail("Wasm --emit exe requires --entry or an exported main/0 or main/1");
     }
-    if standalone {
+    // A certified executable links the checked runtime (CERTIFIED-CLOSED-INPUTS), written into a
+    // private directory just before the link.
+    let mut certified_runtime: Option<PathBuf> = None;
+    let mut certified_runtime_bytes: Option<Vec<u8>> = None;
+    if standalone && !beamc_driver::certified_build() {
         let rt = find_runtime(
             target,
             runtime_libs.first().map(PathBuf::as_path),
@@ -482,6 +512,22 @@ fn main() {
         if !extra.is_empty() {
             fail("--certified links no native code besides the runtime: drop --link-extra (CERTIFIED-NO-NATIVE-INPUTS)");
         }
+        if !emit_exe && !emit_check {
+            fail("--certified makes an executable (--emit exe) or checks the program (--emit check), not an object to link elsewhere (CERTIFIED-CLOSED-INPUTS)");
+        }
+        if emit_exe && !standalone {
+            fail("--certified --emit exe needs an entry (--entry) (CERTIFIED-CLOSED-INPUTS)");
+        }
+        if emit_exe {
+            use beamc_driver::certified_inputs as ci;
+            // The runtime archive from its usual place (or `--runtime`), read once and checked
+            // against the baked SHA-256; the link uses this copy.
+            let path = find_runtime(target, runtime_libs.first().map(PathBuf::as_path), None).unwrap_or_else(|e| fail(e));
+            certified_runtime_bytes =
+                Some(ci::load_checked(&path, ci::baked_runtime_sha256(), "runtime archive").unwrap_or_else(|e| fail(e)));
+            let linker = ci::baked_linker().unwrap_or_else(|e| fail(e));
+            link_config.certified_linker = Some((linker.0, linker.1, PathBuf::new()));
+        }
         // The certified build always runs the linear checker in strict mode (core
         // `compile_program_with`, `mach_verify::linear::check_program_strict`), so
         // `BEAMC_LINEAR_CHECK` is redundant there and any value is accepted. The gate report
@@ -525,7 +571,13 @@ fn main() {
         if !target.is_wasm() {
             bundle.static_nifs = link_extra_static_nifs(&extra);
         }
-        let mut app_files = sibling_app_files(&app_inputs);
+        // A certified build takes no `.app` from beside its inputs or from search directories:
+        // the applications come from the boot script alone (CERTIFIED-CLOSED-INPUTS).
+        let mut app_files = if beamc_driver::certified_build() {
+            Vec::new()
+        } else {
+            sibling_app_files(&app_inputs)
+        };
         if !keep_apps.is_empty() {
             // --keep-app names applications of the program, with or without tree-shaking
             // (which reports the ones that do not resolve): those found are carried too.
@@ -950,7 +1002,14 @@ fn main() {
     });
     let mut cache_note = cache_note;
     if emit_exe {
-        let obj = if target.is_wasm() {
+        // A certified link reads the object and the checked runtime from a new private
+        // directory (also the linker's TMPDIR), removed after the link, failed or not.
+        if link_config.certified_linker.is_some() {
+            certified_runtime = Some(beamc_driver::certified_inputs::private_dir().unwrap_or_else(|e| fail(e)));
+        }
+        let obj = if let Some(dir) = &certified_runtime {
+            dir.join("program.o")
+        } else if target.is_wasm() {
             out.with_extension(format!("{}.beamc.o", std::process::id()))
         } else {
             out.with_extension("beamc.o")
@@ -984,6 +1043,10 @@ fn main() {
             extra_args.push("-Wl,--gc-sections".into());
         }
         link_config.pack_relative_relocs = pack_relative_relocs;
+        if let (Some(linker), Some(dir)) = (link_config.certified_linker.as_mut(), &certified_runtime) {
+            runtime_libs = vec![dir.join("libbeamrt.a")];
+            linker.2 = dir.clone();
+        }
         let link_opts = LinkOptions {
             target,
             inputs,
@@ -1010,9 +1073,19 @@ fn main() {
             cache_note.push_str(", link-hit");
         } else {
             std::fs::write(&obj, &object).unwrap_or_else(|e| fail(e));
+            if let Some(dir) = &certified_runtime {
+                let bytes = certified_runtime_bytes.as_deref().unwrap_or_else(|| fail("no checked runtime"));
+                beamc_driver::certified_inputs::write_runtime(dir, bytes).unwrap_or_else(|e| {
+                    let _ = std::fs::remove_dir_all(dir);
+                    fail(e)
+                });
+            }
             let linked = link_with_config(&link_opts, &link_config);
             // The object is only the linker's input: never leave it next to the executable.
             let _ = std::fs::remove_file(&obj);
+            if let Some(dir) = &certified_runtime {
+                let _ = std::fs::remove_dir_all(dir);
+            }
             linked.unwrap_or_else(|e| fail(e));
             if let Some((cas, key)) = &link_key {
                 if std::fs::symlink_metadata(&out).is_ok_and(|m| m.is_file()) {
@@ -1025,7 +1098,9 @@ fn main() {
             }
         }
     } else {
-        std::fs::write(&out, &object).unwrap_or_else(|e| fail(e));
+        if !emit_check {
+            std::fs::write(&out, &object).unwrap_or_else(|e| fail(e));
+        }
     }
     timings.mark(if emit_exe { "write_link" } else { "write_file" });
     if timings.enabled {

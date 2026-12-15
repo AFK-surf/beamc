@@ -69,6 +69,19 @@ roots, 3 a caller frame's `PhysReg` roots (unsaved by the current frame, so stil
 register), the `s.frames` part of `machRoots` (SF second pass; checker C3 now walks the frame
 chain). No further mismatch. Re-run on #1517's head (`84471a42`, rows re-exported from Lean, SF 12-14 00:41): C1–C8 0 violations on hello82 and sfrows; every CSR change on a collecting row is a `PhysReg` root.
 
+CSR roots in save slots (K2 `feat/k2-csr-roots`, M1): a caller frame's `PhysReg` root that a
+younger frame saved is no longer read from the register but from the first younger frame's save
+slot (`saveSlot` / `youngerFrames` / `frameLoc` in `machRoots`; the current activation counts as
+younger only once `entered`). `RootsInStack` bounds those save slots too. Rows, `RowSat`,
+`RowSem` are unchanged, but the three `RowSat` clauses that read `machRoots` change with it:
+`Relocated`'s root set (a saved caller CSR root moves from the register to the save slot), the
+stack bytes the runtime may write (looser: those save slots), and the non-root CSRs it must keep
+(tighter: such a register is no longer a root). `ProgOfImage.csrMask` binds the saved CSRs to the
+object's row (`SavedCsrMask`, what the collector reads). On F0 / objF0 `s.frames = []` at every
+call (`machRoots_frames_nil`), so the table above is unchanged. SF's machev-probe verdicts on this
+head equal main's (#1586 changes no Rust; `RowExport` prints main's `rows.json`); its C3 / C8 CSR
+root set moves to the save-slot reading after merge (TCB_UNTESTED `U-RT-GC`, owner SF).
+
 Sources: V2 (beamrt reading), RC (`exc_*` facts, `chat:c-a7ecaf41fc`), G4-try (row review on
 `475a9193`, `chat:c-a01c6c42f3`).
 

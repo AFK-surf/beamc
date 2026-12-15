@@ -37,7 +37,7 @@ impl_def Str.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq Str Str := {
 }
 
 /-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}]
-    Source: '/rustc/library/core/src/tuple.rs'; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 231:0-231:37
+    Source: '/rustc/library/core/src/tuple.rs'; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs'
     Name pattern: [core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>] -/
 @[reducible, rust_trait_impl
   "core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>"]
@@ -60,7 +60,7 @@ def alloc.string.String.Insts.CoreCloneClone : core.clone.Clone String := {
 }
 
 /-- [beamc_core::abi_names::WELL_KNOWN_ATOMS]
-    Source: 'crates/beamc-core/src/abi_names.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names.rs', lines 24:0-50:1 -/
+    Source: 'crates/beamc-core/src/abi_names.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names.rs' -/
 @[global_simps, irreducible]
 def abi_names.WELL_KNOWN_ATOMS : Array abi_names.AtomName 25#usize :=
   Array.make 25#usize [
@@ -1112,7 +1112,7 @@ def ssa.atoms.AtomTable.lookup
 
 set_option maxRecDepth 8192 in
 /-- [beamc_core::ssa::bifs::BIF_ROWS]
-    Source: 'crates/beamc-core/src/ssa/bifs.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/bifs.rs', lines 29:0-589:1 -/
+    Source: 'crates/beamc-core/src/ssa/bifs.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/ssa/bifs.rs' -/
 @[global_simps, irreducible]
 def ssa.bifs.BIF_ROWS : Array ssa.bifs.BifEntry 559#usize :=
   Array.make 559#usize [
@@ -10986,6 +10986,30 @@ def ssa.lift.FnLift.lift_bs_get_binary_all
         Unit (core.convert.FromSame CompileError) residual
     ok (r1, self1)
 
+/-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::uarg32]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
+def ssa.lift.FnLift.uarg32
+  (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
+  («at» : Std.Usize) :
+  Result (core.result.Result Std.U32 CompileError)
+  := do
+  let r ← ssa.lift.FnLift.uarg self input a «at»
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (UScalar.cast .U64 core.num.U32.MAX)
+    if val > i
+    then
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "bs_match unit does not fit in 32 bits") «at»
+      ok (core.result.Result.Err ce)
+    else let i1 ← lift (UScalar.cast .U32 val)
+         ok (core.result.Result.Ok i1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Std.U32 (core.convert.FromSame CompileError) residual
+
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prim0]:
     Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.prim0
@@ -11072,11 +11096,10 @@ def ssa.lift.FnLift.lift_bs_match_command
         then
           let i3 ← k + 2#usize
           let ba1 ← Slice.index_usize l i3
-          let r1 ← ssa.lift.FnLift.uarg self input ba1 idx
+          let r1 ← ssa.lift.FnLift.uarg32 self input ba1 idx
           let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
           match cf1 with
           | core.ops.control_flow.ControlFlow.Continue val1 =>
-            let unit ← lift (UScalar.cast .U32 val1)
             let b1 ← ssa.lift.unsigned_overflow size
             if b1
             then
@@ -11110,7 +11133,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                 let ret := alloc.slice.Slice.into_vec y
                 let (r3, self1) ←
                   ssa.lift.FnLift.test self input (ssa.PrimOp.BsEnsureAtLeast
-                    val2 unit) ret fail_lab idx
+                    val2 val1) ret fail_lab idx
                 let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                 match cf3 with
                 | core.ops.control_flow.ControlFlow.Continue _ =>
@@ -11194,11 +11217,10 @@ def ssa.lift.FnLift.lift_bs_match_command
           then
             let i3 ← k + 2#usize
             let ba1 ← Slice.index_usize l i3
-            let r1 ← ssa.lift.FnLift.uarg self input ba1 idx
+            let r1 ← ssa.lift.FnLift.uarg32 self input ba1 idx
             let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
             match cf1 with
             | core.ops.control_flow.ControlFlow.Continue val1 =>
-              let unit ← lift (UScalar.cast .U32 val1)
               let b2 ← ssa.lift.unsigned_overflow size
               if b2
               then
@@ -11232,7 +11254,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                   let ret := alloc.slice.Slice.into_vec y
                   let (r3, self1) ←
                     ssa.lift.FnLift.test self input (ssa.PrimOp.BsEnsureAtLeast
-                      val2 unit) ret fail_lab idx
+                      val2 val1) ret fail_lab idx
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue _ =>
@@ -11329,11 +11351,10 @@ def ssa.lift.FnLift.lift_bs_match_command
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
                   let i5 ← k + 4#usize
                   let ba4 ← Slice.index_usize l i5
-                  let r3 ← ssa.lift.FnLift.uarg self1 input ba4 idx
+                  let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let unit ← lift (UScalar.cast .U32 val3)
                     let y ←
                       lift (Std.Array.to_slice
                         (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
@@ -11341,7 +11362,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                     let ret := alloc.slice.Slice.into_vec y
                     let (d, self2) ←
                       ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                        ssa.BsKind.Integer unit flags) ret ssa.ValType.Term
+                        ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
                         none
                     let i6 ← k + 5#usize
                     let ba5 ← Slice.index_usize l i6
@@ -11392,11 +11413,10 @@ def ssa.lift.FnLift.lift_bs_match_command
                 | core.ops.control_flow.ControlFlow.Continue val2 =>
                   let i5 ← k + 4#usize
                   let ba4 ← Slice.index_usize l i5
-                  let r3 ← ssa.lift.FnLift.uarg self1 input ba4 idx
+                  let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let unit ← lift (UScalar.cast .U32 val3)
                     let y ←
                       lift (Std.Array.to_slice
                         (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
@@ -11404,7 +11424,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                     let ret := alloc.slice.Slice.into_vec y
                     let (d, self2) ←
                       ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                        ssa.BsKind.Binary unit flags) ret ssa.ValType.Term none
+                        ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term none
                     let i6 ← k + 5#usize
                     let ba5 ← Slice.index_usize l i6
                     let (r4, self3) ←
@@ -11461,11 +11481,10 @@ def ssa.lift.FnLift.lift_bs_match_command
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
                     let i5 ← k + 4#usize
                     let ba4 ← Slice.index_usize l i5
-                    let r3 ← ssa.lift.FnLift.uarg self1 input ba4 idx
+                    let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let unit ← lift (UScalar.cast .U32 val3)
                       let y ←
                         lift (Std.Array.to_slice
                           (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
@@ -11473,7 +11492,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                       let ret := alloc.slice.Slice.into_vec y
                       let (d, self2) ←
                         ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                          ssa.BsKind.Integer unit flags) ret ssa.ValType.Term
+                          ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
                           none
                       let i6 ← k + 5#usize
                       let ba5 ← Slice.index_usize l i6
@@ -11526,11 +11545,10 @@ def ssa.lift.FnLift.lift_bs_match_command
                   | core.ops.control_flow.ControlFlow.Continue val2 =>
                     let i5 ← k + 4#usize
                     let ba4 ← Slice.index_usize l i5
-                    let r3 ← ssa.lift.FnLift.uarg self1 input ba4 idx
+                    let r3 ← ssa.lift.FnLift.uarg32 self1 input ba4 idx
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let unit ← lift (UScalar.cast .U32 val3)
                       let y ←
                         lift (Std.Array.to_slice
                           (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
@@ -11538,7 +11556,7 @@ def ssa.lift.FnLift.lift_bs_match_command
                       let ret := alloc.slice.Slice.into_vec y
                       let (d, self2) ←
                         ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                          ssa.BsKind.Binary unit flags) ret ssa.ValType.Term
+                          ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term
                           none
                       let i6 ← k + 5#usize
                       let ba5 ← Slice.index_usize l i6
@@ -31288,8 +31306,8 @@ def ssa.program.append_nodes
     Source: 'crates/beamc-core/src/ssa/program.rs'
     Visibility: public -/
 @[global_simps, irreducible]
-def ssa.program.CERTIFIED_OPCODES : Array Std.U16 7#usize :=
-  Array.make 7#usize [ 1#u16, 2#u16, 3#u16, 19#u16, 64#u16, 78#u16, 153#u16 ]
+def ssa.program.CERTIFIED_OPCODES : Array Std.U16 8#usize :=
+  Array.make 8#usize [ 1#u16, 2#u16, 3#u16, 16#u16, 19#u16, 64#u16, 78#u16, 153#u16 ]
 
 /-- [beamc_core::ssa::program::opcode_allowed]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
@@ -31471,69 +31489,6 @@ def ssa.program.narrow_instr (ins : beam.BeamInstr) : Result Bool := do
     else ok false
   else ok false
 
-/-- [beamc_core::ssa::program::closes_block]:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-def ssa.program.closes_block (op : Std.U16) : Result Bool := do
-  if op = 2#u16
-  then ok true
-  else if op = 19#u16
-       then ok true
-       else ok (op = 78#u16)
-
-/-- [beamc_core::ssa::program::falls_through]: loop body 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-@[rust_loop_body]
-def ssa.program.falls_through_loop.body
-  (code : Slice beam.BeamInstr) (bad : Bool) (k : Std.Usize) :
-  Result (ControlFlow (Bool × Std.Usize) Bool)
-  := do
-  if bad
-  then ok (done bad)
-  else
-    let i ← k + 1#usize
-    let i1 := Slice.len code
-    if i < i1
-    then
-      let bi ← Slice.index_usize code i
-      let bad1 ←
-        if bi.opcode = beam.opcodes.OP_LABEL
-        then
-          do
-          let bi1 ← Slice.index_usize code k
-          let b ← ssa.program.closes_block bi1.opcode
-          if b
-          then ok bad
-          else ok true
-        else
-          if bi.opcode = beam.opcodes.OP_INT_CODE_END
-          then
-            do
-            let bi1 ← Slice.index_usize code k
-            let b ← ssa.program.closes_block bi1.opcode
-            if b
-            then ok bad
-            else ok true
-          else ok bad
-      ok (cont (bad1, i))
-    else ok (done bad)
-
-/-- [beamc_core::ssa::program::falls_through]: loop 0:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-@[rust_loop]
-def ssa.program.falls_through_loop
-  (code : Slice beam.BeamInstr) (bad : Bool) (k : Std.Usize) :
-  Result Bool
-  := do
-  loop
-    (fun (bad1, k1) => ssa.program.falls_through_loop.body code bad1 k1)
-    (bad, k)
-
-/-- [beamc_core::ssa::program::falls_through]:
-    Source: 'crates/beamc-core/src/ssa/program.rs' -/
-@[reducible]
-def ssa.program.falls_through (code : Slice beam.BeamInstr) : Result Bool := do
-  ssa.program.falls_through_loop code false 0#usize
-
 /-- [beamc_core::ssa::program::first_wide_module]: loop body 1:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -31598,22 +31553,11 @@ def ssa.program.first_wide_module_loop0.body
     let bad3 ←
       ssa.program.first_wide_module_loop0_loop0 v bad2 i bm.code 0#usize
     let i5 := alloc.vec.Vec.len v
-    let bad4 ←
-      if bad3 = i5
-      then
-        do
-        let s := alloc.vec.Vec.deref bm.code
-        let b ← ssa.program.falls_through s
-        if b
-        then ok i
-        else ok bad3
-      else ok bad3
-    let i6 := alloc.vec.Vec.len v
-    if bad4 < i6
-    then let i7 := alloc.vec.Vec.len v
-         ok (cont (bad4, i7))
-    else let i7 ← i + 1#usize
-         ok (cont (bad4, i7))
+    if bad3 < i5
+    then let i6 := alloc.vec.Vec.len v
+         ok (cont (bad3, i6))
+    else let i6 ← i + 1#usize
+         ok (cont (bad3, i6))
   else ok (done bad)
 
 /-- [beamc_core::ssa::program::first_wide_module]: loop 0:
@@ -33881,7 +33825,7 @@ def ssa.program.check_narrow
       then
         let ce ←
           ssa.program.lerr (toStr
-            "instruction outside the certified build\'s allowlist, or a fallthrough into a label")
+            "instruction outside the certified build\'s allowlist")
         ok (core.result.Result.Err ce)
       else
         let r ← ssa.program.first_unranged_module prog

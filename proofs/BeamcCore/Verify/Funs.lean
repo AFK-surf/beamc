@@ -30,7 +30,7 @@ namespace BeamcCore.Verify
 open beamc_core BeamcCore.Opt BeamcCore.LowerRt BeamcCore.Mach
 
 /-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(U, T)> for (U, T)}]
-    Source: '/rustc/library/core/src/tuple.rs'; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 231:0-231:37
+    Source: '/rustc/library/core/src/tuple.rs'; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs'
     Name pattern: [core::cmp::PartialEq<(@U, @T), (@U, @T)>] -/
 @[reducible, rust_trait_impl "core::cmp::PartialEq<(@U, @T), (@U, @T)>"]
 def Pair.Insts.CoreCmpPartialEqPair {U : Type _} {T : Type _} (cmpPartialEqInst
@@ -368,7 +368,7 @@ def abi_names.desc_mode.pcln_form
             else ok (some abi_names.desc_mode.PclnForm.Flat)
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_symbol]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 def abi_names.native_thunk.NativeThunk.func_symbol
   (func : Std.U32) : Result (Option Str) := do
   let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
@@ -494,7 +494,7 @@ def abi_names.native_thunk.NativeThunk.func_symbol
                                                     else ok none
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::from_rt]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 def abi_names.native_thunk.NativeThunk.from_rt
   (sym : mach.RtSym) : Result abi_names.native_thunk.NativeThunk := do
   match sym with
@@ -544,6 +544,13 @@ def abi_names.native_thunk.thunk_symbol
 def abi_names.tables.PROGRAM_DESC_FLAG_BUNDLE : Result Std.U64 :=
   1#u64 <<< 51#i32
 
+/-- [beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_CERTIFIED]
+    Source: 'crates/beamc-core/src/abi_names/tables.rs'
+    Visibility: public -/
+@[global_simps, irreducible]
+def abi_names.tables.PROGRAM_DESC_FLAG_CERTIFIED : Result Std.U64 :=
+  1#u64 <<< 52#i32
+
 /-- [beamc_core::abi_names::PROGRAM_DESC_FLAG_BIF_FAMILIES]
     Source: 'crates/beamc-core/src/abi_names.rs'
     Visibility: public -/
@@ -558,7 +565,9 @@ def abi_names.PROGRAM_DESC_FLAG_BIF_FAMILIES : Result Std.U64 :=
 def abi_names.tables.PROGRAM_DESC_FLAG_MASK : Result Std.U64 := do
   let i ← abi_names.PROGRAM_DESC_FLAG_BIF_FAMILIES
   let i1 ← abi_names.tables.PROGRAM_DESC_FLAG_BUNDLE
-  ok (i ||| i1)
+  let i2 ← lift (i ||| i1)
+  let i3 ← abi_names.tables.PROGRAM_DESC_FLAG_CERTIFIED
+  ok (i2 ||| i3)
 
 /-- [beamc_core::abi_names::tables::STACK_MAP_PAGE_SHIFT]
     Source: 'crates/beamc-core/src/abi_names/tables.rs'

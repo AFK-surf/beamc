@@ -80,7 +80,10 @@ def rowOk (g k : Nat) : Bool :=
   | some e =>
     (match progF0.stackRoots g (k + 1) with
       | some l => decide (l.Perm (stackMapRoots Arch.x86 e))
-      | none => false) && (e.frame_size.val == progF0.frameSize g)
+      | none => false) && (e.frame_size.val == progF0.frameSize g) &&
+      decide (savedCsrs Arch.x86.csrs (rowCsrMask e) = progF0.saved Arch.x86 g) &&
+      ((progF0.saved Arch.x86 g).isEmpty ||
+        decide (8 * ((progF0.saved Arch.x86 g).length + 0) ≤ progF0.frameSize g))
   | none => isBifCmp ((tblF0 Unit).calleeAt progF0 g k)
 
 set_option maxHeartbeats 3000000 in
@@ -119,13 +122,22 @@ theorem progOfImage_f0 (W : Type) :
     | some l =>
       rw [hs] at h
       simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-      exact ⟨l, rfl, h.1⟩
+      exact ⟨l, rfl, h.1.1.1⟩
   frameSize g k e hsp he := by
     have h := rowOk_of hsp
     unfold rowOk at h
     rw [he] at h
     simp only [Bool.and_eq_true, beq_iff_eq] at h
-    exact h.2
+    exact h.1.1.2
+  csrMask g k e hsp he := by
+    have h := rowOk_of hsp
+    unfold rowOk at h
+    rw [he] at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, List.isEmpty_iff] at h
+    refine ⟨h.1.2, fun hne => ?_⟩
+    rcases h.2 with h | h
+    · exact absurd h hne
+    · simpa [Arch.x86] using h
   walked g k hsp hne hnone := by
     have h := rowOk_of hsp
     unfold rowOk at h

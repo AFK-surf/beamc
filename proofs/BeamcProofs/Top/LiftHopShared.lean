@@ -94,16 +94,27 @@ def PlacementValidated : Prop :=
 
 /-- A register operand is inside the function's layout (`compute_layout`): an X register below
 `nx`, a Y register below `ny`, a float register below `nf`. Other operands carry no register. -/
-def RegisterBelow (lay : BeamcCore.Lift.ssa.lift.Layout) : beamc_core.beam.BeamArg → Prop
+def RegisterItemBelow (lay : BeamcCore.Lift.ssa.lift.Layout) : beamc_core.beam.BeamArg → Prop
   | .XReg r => r.val < lay.nx.val
   | .YReg r => r.val < lay.ny.val
   | .FReg r => r.val < lay.nf.val
   | .TypedReg r isY _ => if isY then r.val < lay.ny.val else r.val < lay.nx.val
   | _ => True
 
-/-- **`FramePlacement.registersBelow` (F-A `read_prefix`).** Every top-level register operand of an
+/-- An operand's registers are inside the function's layout (`compute_layout`): a register operand
+as `RegisterItemBelow`, and every item of an operand list (`init_yregs`'s Y registers, which
+`max_reg_in` scans too). -/
+def RegisterBelow (lay : BeamcCore.Lift.ssa.lift.Layout) : beamc_core.beam.BeamArg → Prop
+  | .XReg r => r.val < lay.nx.val
+  | .YReg r => r.val < lay.ny.val
+  | .FReg r => r.val < lay.nf.val
+  | .TypedReg r isY _ => if isY then r.val < lay.ny.val else r.val < lay.nx.val
+  | .List items => ∀ b ∈ items.val, RegisterItemBelow lay b
+  | _ => True
+
+/-- **`FramePlacement.registersBelow` (F-A `read_prefix`).** Every register operand of an
 instruction strictly inside the placement's block (the cursor before the block's end, as in
-`PlacementInside`) is inside the layout, so `rid` of an X operand never reaches the Y area. At the
+`PlacementInside`), and every item of an operand list, is inside the layout, so `rid` of an X operand never reaches the Y area. At the
 block's end the cursor can be `fi.end`, past the range `compute_layout` scans. -/
 def RegistersBelow : Prop :=
   ∀ {World : Type} (runtime : Runtime World) (core : BeamcCore.Opt.ssa.SsaProgram) [LiftMixed.ProgOf core]

@@ -1,6 +1,6 @@
 /-
-**`JUMP-PLACED-F0` (Front C).** The placed sites of the three inert F0 opcodes. Under
-`F0NoFallthrough` a placement stands strictly inside its block (`FramePlacement.before_stop`), so:
+**`JUMP-PLACED-F0` (Front C).** The placed sites of the three inert F0 opcodes (assembled in
+`Top/LiftHopF0AtStop.lean`, `jumpPlacedF0_of`). Strictly inside its block:
 `label` is `LocalStepSite.label` (F0 offsets are the identity); `int_code_end` is never placed (the
 emitter refuses it, yet the placement's block dispatches it); `line` is C2's `LinePlacedF0`.
 -/
@@ -77,32 +77,5 @@ def LinePlacedF0 : Prop :=
     folded.fetch s.frame.point = some (.reference (.jump (s.frame.point.pc + 1))) →
     LiftMixed.StatesAgree core lifted s t →
     ∃ width, LiftMixed.ContinuingSite runtime folded lifted core s t width
-
-/-- **`JUMP-PLACED-F0`.** -/
-theorem jumpPlacedF0_of (line : LinePlacedF0) : JumpPlacedF0 := by
-  intro World runtime core _ real lifted folded s t ins setting allowed noFall site code op fetched agree
-  obtain ⟨stop, stopAt⟩ := site.stop_exists
-  have member := placement_module_mem setting site
-  have codeF0 : ∀ ins ∈ site.lifted.input.m.code.val, LiftF0Rows.F0Instr ins := allowed _ member
-  have within := site.before_stop stopAt (noFall _ member)
-  simp only [List.mem_cons, List.mem_nil_iff, or_false] at op
-  rcases op with isLabel | isEnd | isLine
-  · have opcode : ins.opcode = 1#u16 := UScalar.eq_of_val_eq (by rw [isLabel]; rfl)
-    obtain ⟨i, modAt, ctxRun⟩ := site.contextOrigin _ setting.prog
-    have offsets := moduleContext_offsets ctxRun
-    have inside : site.bytecode.val < site.lifted.input.m.code.val.length :=
-      (List.getElem?_eq_some_iff.mp code).1
-    have pcEq : s.frame.point.pc = site.bytecode.val := by
-      have pc := site.sourcePc
-      rw [offsets, f0_offsets codeF0 (by omega)] at pc
-      exact (Option.some.inj pc).symm
-    have next : site.context.offsets[site.bytecode.val + 1]? = some (s.frame.point.pc + 1) := by
-      rw [offsets, f0_offsets codeF0 (by omega), pcEq]
-    exact ⟨none, .placed site (.label code opcode fetched stopAt within next)⟩
-  · exfalso
-    obtain ⟨skip, after, dispatch⟩ := site.lifted.emitsIn_dispatch site.emission site.active stopAt within
-    exact LiftF0Rows.int_code_end_fails code (UScalar.eq_of_val_eq (by rw [isEnd]; rfl)) dispatch
-  · exact line runtime core real lifted folded s t ins stop setting allowed site code isLine stopAt within
-      fetched agree
 
 end BeamcProofs.Top.LiftHopGeneric

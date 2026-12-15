@@ -2562,6 +2562,119 @@ mod mailbox_collection_tests {
         assert!(below(&p), "after a growing collection");
     }
 
+    /// The off-heap words and the refc binaries lie apart from the young generation
+    /// `[youngLo, heap_limit)`, the process stack and `ctx` (`MachEv.OffSeparated` /
+    /// `MachEv.BinsSeparated`, `RangeApart`; RT-OFF-APART-YOUNG): every word of the old generation, of the overflow, survivor and
+    /// attached fragments and of the queued messages' fragments, and each refc binary's
+    /// `RcBinary` record and payload, at process creation, after allocation (with overflow),
+    /// after messages arrive, and after every minor, major and growing collection.
+    #[test]
+    fn off_heap_words_and_refc_binaries_lie_apart_from_the_young_generation() {
+        use crate::binary::RcBinary;
+        use core::mem::{offset_of, size_of};
+        fn check(p: &mut Process, when: &str) -> usize {
+            let lo = p.heap.young.start() as usize;
+            let hi = p.ctx.heap_limit() as usize;
+            assert!(lo <= hi, "{when}: youngLo above heap_limit");
+            // `RangeApart`: apart from the young generation, the process stack and every ctx word
+            // (here the whole `ProcessCtx`).
+            let ctx = &p.ctx as *const crate::process::ProcessCtx as usize;
+            let (slo, shi) = (p.stack_lo(), p.stack_hi());
+            assert!(slo < shi, "{when}: no process stack");
+            let banned = [
+                ("the young generation", lo, hi),
+                ("the process stack", slo, shi),
+                ("ctx", ctx, ctx + size_of::<crate::process::ProcessCtx>()),
+            ];
+            let apart = |a: usize, b: usize| banned.iter().find(|&&(_, x, y)| !(b <= x || y <= a)).map(|&(w, _, _)| w);
+            let mut ranges: Vec<(&str, usize, usize)> = Vec::new();
+            if let Some(old) = p.heap.old.as_ref() {
+                ranges.push(("old generation", old.start() as usize, old.end() as usize));
+            }
+            for (a, b) in p.heap.frags.ranges() {
+                ranges.push(("attached fragment", a, b));
+            }
+            for (a, b) in p.heap.overflow.ranges() {
+                ranges.push(("overflow", a, b));
+            }
+            for f in &p.heap.survivors {
+                for (a, b) in f.ranges() {
+                    ranges.push(("survivor fragment", a, b));
+                }
+            }
+            let mut msgs = Vec::new();
+            let mut mso: Vec<*mut u64> = p.heap.mso.iter().chain(p.heap.old_mso.iter()).copied().collect();
+            for f in [&p.heap.frags, &p.heap.overflow].into_iter().chain(p.heap.survivors.iter()) {
+                mso.extend(f.mso_objects());
+            }
+            p.mbox.visit_messages(|m| {
+                msgs.extend(m.frag.ranges());
+                mso.extend(m.frag.mso_objects());
+            });
+            for (a, b) in msgs {
+                ranges.push(("message fragment", a, b));
+            }
+            for (what, a, b) in &ranges {
+                assert!(a <= b, "{when}: {what} [{a:#x}, {b:#x})");
+                assert_eq!(apart(*a, *b), None, "{when}: {what} [{a:#x}, {b:#x})");
+            }
+            let mut rcs = 0;
+            for obj in mso {
+                if header_subtag(unsafe { *obj }) != abi::HDR_REFC_BIN {
+                    continue;
+                }
+                let rc = Eterm::make_boxed(obj).word(1) as usize;
+                let len = unsafe { *((rc + offset_of!(RcBinary, len)) as *const u64) } as usize;
+                let data = unsafe { *((rc + offset_of!(RcBinary, data)) as *const u64) } as usize;
+                assert_eq!(apart(rc, rc + size_of::<RcBinary>()), None, "{when}: RcBinary record {rc:#x}");
+                assert_eq!(apart(data, data + len), None, "{when}: payload [{data:#x}, +{len})");
+                rcs += 1;
+            }
+            rcs
+        }
+        let mut p = test_process();
+        check(&mut p, "at process creation");
+        let mut seen = 0;
+        let mut kept = Eterm::NIL;
+        for round in 0..8 {
+            for i in 0..4_000 {
+                let garbage = heap::make_list(&mut p, &[Eterm::small(i)]);
+                let _ = garbage;
+                if i % 100 == 0 {
+                    let b = heap::make_binary(&mut p, &[i as u8; 200]);
+                    kept = heap::make_list_with_tail(&mut p, &[b], kept);
+                }
+            }
+            for id in 0..4 {
+                p.mbox.push(
+                    OwnedTerm::build(|h| {
+                        let b = heap::make_binary(h, &[id as u8; 300]);
+                        heap::make_tuple(h, &[Eterm::small(id), b])
+                    }),
+                    false,
+                );
+            }
+            seen += check(&mut p, &format!("after allocation and messages, round {round}"));
+            p.roots.push(kept);
+            let major = round % 3 == 2;
+            collect(&mut p, 0, major);
+            seen += check(&mut p, &format!("after a collection (major: {major}), round {round}"));
+            kept = p.roots.pop().unwrap();
+        }
+        // allocation past the young block goes to the overflow fragment
+        let free = (p.ctx.heap_limit() as usize - p.ctx.heap_top() as usize) / 8;
+        let big = heap::make_tuple(&mut p, &vec![Eterm::small(7); free + 64]);
+        assert!(p.heap.overflow.used_words() > 0, "the tuple went to the overflow fragment");
+        check(&mut p, "with an overflow fragment");
+        p.roots.push(kept);
+        p.roots.push(big);
+        let words = p.heap.young.words();
+        collect(&mut p, 1 << 20, false);
+        assert!(p.heap.young.words() > words, "the collection grew the young block");
+        seen += check(&mut p, "after a growing collection");
+        assert!(seen > 0, "no refc binary was checked");
+    }
+
     #[test]
     fn fullsweep_after_promotion_fits_old_data_in_one_pass() {
         // A long-lived list promoted to the old generation, then a fullsweep: its to-space

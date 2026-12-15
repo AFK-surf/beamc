@@ -100,6 +100,8 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     -- the selected program's functions fit the x-entry's argument registers (main's strict
     -- checker, `CertBridge.nparams_le_cArgs_of_strict`)
     (paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn → fn.nparams.val ≤ Arch.x86.cArgs.length)
+    -- every safepoint row names its function's saved-CSR mask (R-GC-CSR (c), cert reason 71)
+    (csrRows : ProgOfImageX86.CsrMaskRows st.mach)
     (limit16 : ∀ {x : X86St} {args process proc} {lo top : BitVec 64},
       BootEnteredCore Arch.x86 Sim.F0.AbiWitness.abiReal literals (x.r Arch.x86.ctxReg)
         (x.r Arch.x86.heapReg) (x.r Arch.x86.spReg) x.mem args process proc lo top →
@@ -122,7 +124,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
   have progOf := ProgOfImageX86.instX86_progOfImage (W := World) (bootRet := bootRet)
     (literals := literals) ht (certified_layout_same _ _ _ _ hv) hsmaps
     hatoms hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
-    (ExportsX86Cert.xentries_of_certified hv) hP hW rfl
+    (ExportsX86Cert.xentries_of_certified hv) hP hW csrRows frameFits rfl
   obtain ⟨⟨pad, hpad⟩, -, hent, -, extra, hrel, hextra, -, -⟩ := agrees
   have exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
       machFuncOfExport st.mach m f a = some g ∧

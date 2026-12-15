@@ -559,6 +559,86 @@ def WalkedRows (prog : mach.PhysMachProgram) (out : encode.CompiledProgram)
       sp.val < f.safepoints.val.length ∧
       ∃ pc, retOf (retsRow rets g) sp.val = some pc ∧ stackMapOf out pc ≠ none
 
+/-! ## The saved-CSR mask of a row (R-GC-CSR (c)) -/
+
+/-- A `SavedCsrMask` root. -/
+def isCsrMask (r : abi.StackMapRoot) : Bool :=
+  match r.loc_kind with
+  | .SavedCsrMask => true
+  | _ => false
+
+/-- `CsrMaskRows` at one function. -/
+def CsrMaskRowsAt (f : mach.PhysMachFunction) : Prop :=
+  (∀ s (hs : s < f.safepoints.val.length),
+    (f.safepoints.val[s].roots.val.filter isCsrMask).map (·.reg_or_slot.val) =
+      if f.saved_csr_mask.val ≠ 0 then [(f.saved_csr_mask.val : Int)] else []) ∧
+  (f.saved_csr_mask.val ≠ 0 → f.frame_size.val ≠ 0)
+
+/-- **R-GC-CSR (c)** (`mach_verify` cert reason 71, owner L1): every safepoint row of a function
+names the function's saved-CSR mask (one `SavedCsrMask` root with it, none when it is 0), and a
+function that saves a CSR has a frame. -/
+def CsrMaskRows (mp : mach.PhysMachProgram) : Prop :=
+  ∀ (g : Nat) (f : mach.PhysMachFunction), mp.functions.val[g]? = some f → CsrMaskRowsAt f
+
+/-- The OR over the mask values of the `SavedCsrMask` roots. -/
+def orMask (acc : Nat) (v : Int) : Nat := if 0 ≤ v ∧ v ≤ 255 then acc ||| v.toNat else acc
+
+/-- `rowCsrMask`'s step. -/
+def csrStep (acc : Nat) (r : abi.StackMapRoot) : Nat :=
+  if isCsrMask r then orMask acc r.reg_or_slot.val else acc
+
+theorem rowCsrMask_eq (e : abi.StackMapEntry) : rowCsrMask e = e.roots.val.foldl csrStep 0 := by
+  unfold rowCsrMask
+  congr 1
+  funext acc r
+  unfold csrStep isCsrMask orMask
+  cases r.loc_kind <;> rfl
+
+theorem foldl_csrStep (l : List abi.StackMapRoot) (a : Nat) :
+    l.foldl csrStep a = ((l.filter isCsrMask).map (·.reg_or_slot.val)).foldl orMask a := by
+  induction l generalizing a with
+  | nil => rfl
+  | cons r l ih =>
+    rw [List.foldl_cons, List.filter_cons]
+    by_cases hr : isCsrMask r = true
+    · rw [if_pos hr, List.map_cons, List.foldl_cons, ih]
+      simp only [csrStep, hr, if_true]
+    · rw [if_neg hr, ih]
+      simp only [csrStep, hr]; rfl
+
+theorem orMask_comm (z : Nat) (x y : Int) : orMask (orMask z x) y = orMask (orMask z y) x := by
+  unfold orMask
+  split_ifs <;> simp only [Nat.or_assoc, Nat.or_comm x.toNat]
+
+theorem foldl_csrStep_perm {l l' : List abi.StackMapRoot} (h : l.Perm l') (a : Nat) :
+    l.foldl csrStep a = l'.foldl csrStep a := by
+  refine h.foldl_eq' (fun x _ y _ z => ?_) a
+  unfold csrStep
+  by_cases hx : isCsrMask x = true <;> by_cases hy : isCsrMask y = true <;>
+    simp only [hx, hy, if_true, if_false, Bool.false_eq_true] <;> exact orMask_comm z _ _
+
+theorem savedCsrs_zero (csrs : List Nat) : savedCsrs csrs 0 = [] := by
+  induction csrs with
+  | nil => rfl
+  | cons r rs ih => simp [savedCsrs, ih]
+
+/-- **The `csrMask` field of `ProgOfImage`** at a kept row: the object's row is the safepoint's up
+to order (P-B2), whose mask is the function's (`CsrMaskRows`). -/
+theorem csrMask_of_row {f : mach.PhysMachFunction} {e : abi.StackMapEntry} {s : Nat}
+    (hs : s < f.safepoints.val.length) (hperm : e.roots.val.Perm f.safepoints.val[s].roots.val)
+    (hc : CsrMaskRowsAt f) :
+    rowCsrMask e = f.saved_csr_mask.val := by
+  rw [rowCsrMask_eq, foldl_csrStep_perm hperm, foldl_csrStep, hc.1 s hs]
+  have hlt : f.saved_csr_mask.val < 256 := by
+    have := f.saved_csr_mask.hBounds
+    simp only [UScalarTy.U8_numBits_eq] at this; omega
+  by_cases h0 : f.saved_csr_mask.val = 0
+  · simp [h0]
+  · rw [if_pos h0]
+    simp only [List.foldl_cons, List.foldl_nil, orMask]
+    rw [if_pos ⟨by omega, by omega⟩]
+    simp
+
 /-- **`ProgOfImage` at `instX86`** (x86-64, narrow build): when `verify_encoded_layout` accepts
 `out` for the selected program and the written object agrees with the finished program
 (`DriverAgrees`), the program of the x86-64 instance is one the object describes. Named
@@ -575,6 +655,9 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     (hw : VerifyLocalX86.NarrowWit st.mach w)
     (hxd : XEntriesDistinct out st.mach.functions.val.length)
     (hP : EncodedRowsSound) (hW : WalkedRows st.mach out rets)
+    (hcsr : CsrMaskRows st.mach)
+    (hfits : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog.FrameFits
+      Arch.x86)
     (hbif : bifOfKey = directBifKey obj) :
     ProgOfImage Arch.x86 obj literals bootRet
       (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog
@@ -591,7 +674,8 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       VerifyLocalX86.encAddr out addrs g k := fun g k => by
     rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (encAddr_lt out addrs g k)
   refine
-    { table := ?_, stackRoots := ?_, frameSize := ?_, walked := ?_, atomName := ?_, literals := rfl,
+    { table := ?_, stackRoots := ?_, frameSize := ?_, csrMask := ?_, walked := ?_, atomName := ?_,
+      literals := rfl,
       entryRet := rfl, funcCount := ?_, funcAt := ?_, modAtom := ?_, bifOfKey := hbif,
       xret := ?_ }
   · rw [hent]; rfl
@@ -629,6 +713,28 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
       cases he''
       show e.frame_size.val = ((st.mach.functions.val[g]?).map (·.frame_size.val)).getD 0
       simp [hf, hfr]
+  · intro g k e hsc he
+    obtain ⟨f, op, sp, hf, hop, hsp, hne, -, -⟩ := safepointCall_op (W := W) hsc
+    obtain ⟨hlt, hret⟩ := hrets g f k op sp hf hop hsp hne
+    have he' : stackMapOf out (VerifyLocalX86.encAddr out addrs g (k + 1)) = some e := by
+      rw [← hsm', ← hto]; exact he
+    have hB := hP st.mach out w reds addrs rets h g f hf sp.val _ hlt hret
+    cases hk : keptOf (retsRow rets g) sp.val with
+    | false => rw [hB.2 hk] at he'; cases he'
+    | true =>
+      obtain ⟨e', he'', -, hperm⟩ := hB.1 hk
+      rw [he'] at he''
+      cases he''
+      have hm := csrMask_of_row hlt hperm (hcsr g f hf)
+      have hsaved : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog.saved
+          Arch.x86 g = savedCsrs Arch.x86.csrs f.saved_csr_mask.val := by
+        simp [Prog.saved, instX86, hf]
+      refine ⟨by rw [hm, hsaved], fun hne' => ?_⟩
+      have hm0 : f.saved_csr_mask.val ≠ 0 := fun h0 => hne' (by rw [hsaved, h0, savedCsrs_zero])
+      have hfr := (hcsr g f hf).2 hm0
+      rcases hfits g with h0 | h
+      · exact absurd (by simpa [instX86, hf] using h0) hfr
+      · exact h.1
   · intro g k hsc hnb
     obtain ⟨f, op, sp, hf, hop, hsp, hne, -, hneed⟩ := safepointCall_op (W := W) hsc
     obtain ⟨hlt, hret⟩ := hrets g f k op sp hf hop hsp hne

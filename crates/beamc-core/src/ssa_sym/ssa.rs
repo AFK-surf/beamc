@@ -246,6 +246,10 @@ pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) 
             }
         }
         SsaInstr::ConstNil { dst } => {
+            // `NilC` is a `Term`-lane node: the binding keeps `laneOf s = val_types[dst]`.
+            if vt(f, dst) != ValType::Term {
+                return other(Kind::Unsupported);
+            }
             let n = ar.intern(Node::NilC);
             pure(*dst, n)
         }
@@ -262,6 +266,10 @@ pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) 
             }
         }
         SsaInstr::ConstLiteral { dst, lit } => {
+            // `LitC` is a `Term`-lane node (as `ConstNil`).
+            if vt(f, dst) != ValType::Term {
+                return other(Kind::Unsupported);
+            }
             let n = ar.intern(Node::LitC(*lit));
             pure(*dst, n)
         }
@@ -451,8 +459,9 @@ pub fn instr_sym(ar: &mut Arena, f: &SsaFunction, ins: &SsaInstr, args: &[u32]) 
             r
         }
         SsaInstr::MakeCons { dst, head, tail } => {
-            // Head and tail `Term`s (a cons holds terms at every depth: rule 8 `denoteTyped`).
-            if vt(f, head) != ValType::Term || vt(f, tail) != ValType::Term {
+            // Head and tail `Term`s (a cons holds terms at every depth: rule 8 `denoteTyped`);
+            // the result is a `Term` too (`OP_MAKE_CONS`'s lane).
+            if vt(f, head) != ValType::Term || vt(f, tail) != ValType::Term || vt(f, dst) != ValType::Term {
                 return other(Kind::Unsupported);
             }
             let s = ar.intern(Node::Op(OP_MAKE_CONS, arg(args, 0), arg(args, 1)));
@@ -681,6 +690,13 @@ mod op_code_tests {
         assert!(matches!(instr_sym(&mut ar, &f, &cons(0, 1), &[a, b]).kind, Kind::Unsupported));
         assert!(matches!(instr_sym(&mut ar, &f, &tuple(alloc::vec![ValId(0)]), &[a]).kind, Kind::Pure));
         assert!(matches!(instr_sym(&mut ar, &f, &tuple(alloc::vec![ValId(0), ValId(1)]), &[a, b]).kind, Kind::Unsupported));
+        // A non-`Term` destination (`ValId(1)` is `I64`) is refused for a cons, `[]` and a literal.
+        let cons_to_i64 = SsaInstr::MakeCons { dst: ValId(1), head: ValId(0), tail: ValId(0) };
+        assert!(matches!(instr_sym(&mut ar, &f, &cons_to_i64, &[a, a]).kind, Kind::Unsupported));
+        assert!(matches!(instr_sym(&mut ar, &f, &SsaInstr::ConstNil { dst: ValId(2) }, &[]).kind, Kind::Pure));
+        assert!(matches!(instr_sym(&mut ar, &f, &SsaInstr::ConstNil { dst: ValId(1) }, &[]).kind, Kind::Unsupported));
+        assert!(matches!(instr_sym(&mut ar, &f, &SsaInstr::ConstLiteral { dst: ValId(2), lit: 0 }, &[]).kind, Kind::Pure));
+        assert!(matches!(instr_sym(&mut ar, &f, &SsaInstr::ConstLiteral { dst: ValId(1), lit: 0 }, &[]).kind, Kind::Unsupported));
     }
 
     /// The same test on the same operand: a `Bool` result and a `Term` result (the atom

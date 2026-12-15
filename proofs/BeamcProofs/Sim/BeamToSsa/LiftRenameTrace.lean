@@ -474,17 +474,27 @@ theorem execute_renamed {names : ModuleNames} {runtime : Runtime World}
   | reference ins => exact reference_step compatible unique site
   | missingClosure => rfl
   | trim op =>
-    have commute : op.regs (regs (forward names) s.frame.regs) =
-        regs (forward names) (op.regs s.frame.regs) := by
+    have commute : ∀ r : RegFile, op.regs (regs (forward names) r) = regs (forward names) (op.regs r) := by
+      intro r
       funext slot
       simp only [SourceTrim.regs, regs]
       split
       · split <;> rfl
       · rfl
-    show TracedStep.next [] ((stateWith (forward names) worldMap s).advance.withRegs
-        (op.regs (regs (forward names) s.frame.regs))) =
-      outcomeWith (forward names) worldMap (.next [] (s.advance.withRegs (op.regs s.frame.regs)))
-    rw [commute]
+    have shifted : ∀ f : Frame, op.shift (frame (forward names) f) = frame (forward names) (op.shift f) := by
+      intro f
+      obtain ⟨point, rs, handlers, caught⟩ := f
+      cases caught with
+      | none => simp only [SourceTrim.shift, frame, Option.map_none, commute]
+      | some pair =>
+        obtain ⟨handler, e⟩ := pair
+        simp only [SourceTrim.shift, frame, Option.map_some, commute]
+    show TracedStep.next [] { (stateWith (forward names) worldMap s).advance with
+        frame := op.shift (stateWith (forward names) worldMap s).advance.frame } =
+      outcomeWith (forward names) worldMap (.next [] { s.advance with frame := op.shift s.advance.frame })
+    have advanced : (stateWith (forward names) worldMap s).advance.frame =
+        frame (forward names) s.advance.frame := rfl
+    rw [advanced, shifted]
     rfl
   | tailClosure fn args =>
     exact reference_closure compatible unique site.literals site.operation

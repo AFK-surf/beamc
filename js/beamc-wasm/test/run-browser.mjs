@@ -1,6 +1,6 @@
 // Runs the suite in real browsers through Playwright, on the main thread and in a Worker.
 // node test/run-browser.mjs SUITE.wasm --browser chromium|webkit|firefox [--playwright DIR]
-//   [--executable PATH] [--only NAME]... [--bench] [--timeout SECONDS]
+//   [--executable PATH] [--only NAME]... [--skip NAME]... [--bench] [--timeout SECONDS]
 // DIR is a playwright-core package directory; its matching browser builds must be
 // installed already (this script never installs browsers).
 import { createServer } from 'node:http';
@@ -18,6 +18,7 @@ const browserName = option('browser')[0] ?? 'chromium';
 const playwrightDir = option('playwright')[0] ?? process.env.PLAYWRIGHT_CORE;
 const executablePath = option('executable')[0];
 const only = option('only');
+const skip = option('skip');
 const bench = args.includes('--bench');
 
 const scratch = mkdtempSync(join(tmpdir(), 'beamc-wasm-browser-'));
@@ -70,7 +71,8 @@ try {
   page.on('console', message => {
     if (message.text().startsWith('[suite] ')) console.error(`[${browserName}] ${message.text().slice(8)}`);
   });
-  const query = [...only.map(name => `only=${encodeURIComponent(name)}`), ...(bench ? ['bench'] : [])].join('&');
+  const query = [...only.map(name => `only=${encodeURIComponent(name)}`),
+    ...skip.map(name => `skip=${encodeURIComponent(name)}`), ...(bench ? ['bench'] : [])].join('&');
   await page.goto(`${origin}/${query ? `?${query}` : ''}`);
   await page.waitForFunction(() => globalThis.__suite !== undefined);
   // Fail with the progress so far rather than hang the caller.

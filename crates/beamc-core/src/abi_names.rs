@@ -69,6 +69,17 @@ pub const ERL_INIT_UNCONDITIONAL: usize = 4;
 /// Older descriptors omit the debug and control families.
 pub const PROGRAM_DESC_FLAG_BIF_FAMILIES: u64 = 1 << 50;
 
+/// The calls `resolve_call` sends to the program's own export before the BIF index while the
+/// OTP boot's `on_load` gate is enabled: `init` and `code` define them in Erlang, and the boot
+/// must run that definition, not a runtime builtin of the same name. One list for the runtime's
+/// check and the proofs' model of it (P1, override names).
+pub const BOOT_EXPORT_FIRST: &[(&str, &str, u8)] = &[
+    ("init", "get_argument", 1),
+    ("init", "get_arguments", 0),
+    ("init", "get_plain_arguments", 0),
+    ("code", "get_mode", 0),
+];
+
 pub mod bif_family;
 pub mod tables;
 pub mod desc_mode;

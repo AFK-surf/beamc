@@ -23,8 +23,10 @@ async function run(where, request, env) {
     return { ok: true, results: [], bench: rows.map(row => ({ where, ...row })) };
   }
   const only = params.getAll('only');
+  const skip = params.getAll('skip');
   return runSuite({
     module, adapter: platformAdapter(), vectors: vectors.vectors, only: only.length ? only : undefined,
+    skip: skip.length ? skip : undefined,
     platform: {
       name: `workerd (${where})`, compilesAtRuntime: false, servers: JSON.parse(env.NET), tcp: workersTcp(), ws: platformWs, alpn: false, addressPolicy: false, closesDuringTls: false,
     },

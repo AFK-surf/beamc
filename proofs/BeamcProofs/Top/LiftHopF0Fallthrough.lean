@@ -492,55 +492,6 @@ theorem FramePlacement.stop_fetch {core : ssa.SsaProgram} [ProgOf core] {s t : F
   · simp [LiftSsaExt.termBlock, LiftSsaExt.term, CoreToFullSsa.term, CoreToFullSsa.edge, finalDestRow, params,
       arity] at translated
 
-/-- **No placement on or past an open block end, when no instruction falls into a label.** If the
-instruction before every label is `func_info`, `return` or `call_ext_only` (`F0NoFallthrough`), the
-emitter closes each block before an inner label; and the last block, ending at the function end,
-cannot stay open there (the emitter refuses to fall off the function). -/
-theorem FramePlacement.not_at_stop {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
-    (site : FramePlacement core s t) {info : ssa.program.FuncInfo} {stop : Usize}
-    (stopAt : site.state.bend.val[site.block.val]? = some stop) (past : stop.val ≤ site.bytecode.val)
-    (ends : LiftF0Split.EndsAtLabels site.lifted.input.m.code info site.state.bend)
-    (sameLen : site.state.bstart.val.length = site.state.bend.val.length)
-    (ordered : LiftF0Split.StartsBeforeEnds site.state.bstart site.state.bend)
-    (labels : LiftSplitLabels.AtLabels site.lifted.input.m.code site.state.bstart)
-    (noFall : ∀ k, LiftF0Split.opAt site.lifted.input.m.code (k + 1) = some beam.opcodes.OP_LABEL →
-      ∃ ins, site.lifted.input.m.code.val[k]? = some ins ∧
-        (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16)) :
-    False := by
-  obtain ⟨next, blockIn, blockOut, start, finish, path, run, width, suffix, started, walked, rest, last⟩ :=
-    site.emission
-  obtain ⟨number, label, regs, hstack, numberAt, labelAt, startIndex, startShape, _⟩ :=
-    block_start_shape started
-  have open' : site.state.cur ≠ none := by rw [site.active]; exact Option.some_ne_none _
-  have range := LiftHandlerEntry.open_dispatches walked open'
-  have startsEq : site.state.bstart = blockIn.bstart := by
-    rw [(LiftEmissionEffects.emission_frame walked).starts, startShape]
-  have labelHere : site.state.bstart.val[site.block.val]? = some label := by rw [startsEq]; exact labelAt
-  have labelBelow : label.val < stop.val := ordered _ _ _ labelHere stopAt
-  rcases ends site.block.val stop stopAt with ⟨isLast, -⟩ | ⟨isLabel, -⟩
-  · -- the last block cannot be open at the function end
-    have finishEq := LiftCfgSim.EmissionSteps.at_end rest stopAt past
-    subst finishEq
-    obtain ⟨dest, _, _, destV, room, _⟩ := block_end_jump stopAt site.active past last rfl
-    omega
-  obtain ⟨ins, insAt, term⟩ := noFall (stop.val - 1) (by rw [show stop.val - 1 + 1 = stop.val by omega]; exact isLabel)
-  by_cases atLabel : stop.val - 1 = label.val
-  · obtain ⟨ins', at', op'⟩ := labels label (List.mem_of_getElem? labelHere)
-    rw [← atLabel, insAt] at at'
-    obtain rfl := Option.some.inj at'
-    rw [op'] at term
-    unfold beam.opcodes.OP_LABEL at term
-    revert term; decide
-  · have k : ∃ k : Usize, k.val = stop.val - 1 :=
-      have hb : stop.val - 1 < 2 ^ UScalarTy.Usize.numBits := by have := stop.hBounds; omega
-      ⟨UScalar.ofNatCore (stop.val - 1) hb, UScalar.ofNatCore_val_eq hb⟩
-    obtain ⟨k, kv⟩ := k
-    obtain ⟨ins', at', nonterm⟩ := range k (by rw [kv, startIndex]; omega)
-      (by change k.val < site.bytecode.val; rw [kv]; omega)
-    rw [kv, insAt] at at'
-    obtain rfl := Option.some.inj at'
-    rcases term with h | h | h <;> (rw [h] at nonterm; revert nonterm; decide)
-
 /-- The split tables at a placement: block ends are inner labels or (last block) the function end,
 there are as many starts as ends, each block starts before it ends, and every start is a label. -/
 theorem FramePlacement.split_tables {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
@@ -563,19 +514,6 @@ theorem FramePlacement.split_tables {core : ssa.SsaProgram} [ProgOf core] {s t :
   · rw [starts, ends, sameStarts, sameEnds]; exact sameLen
   · rw [starts, ends, sameStarts, sameEnds]; exact ordered
   · rw [starts, sameStarts]; exact atLabels
-
-/-- Under `F0NoFallthrough`'s module form, a placement stands strictly inside its block. -/
-theorem FramePlacement.before_stop {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
-    (site : FramePlacement core s t) {stop : Usize}
-    (stopAt : site.state.bend.val[site.block.val]? = some stop)
-    (noFall : ∀ k, LiftF0Split.opAt site.lifted.input.m.code (k + 1) = some beam.opcodes.OP_LABEL →
-      ∃ ins, site.lifted.input.m.code.val[k]? = some ins ∧
-        (ins.opcode = 2#u16 ∨ ins.opcode = 19#u16 ∨ ins.opcode = 78#u16)) :
-    site.bytecode < stop := by
-  show site.bytecode.val < stop.val
-  by_contra notBelow
-  obtain ⟨info, ends, sameLen, ordered, labels⟩ := site.split_tables
-  exact site.not_at_stop stopAt (by omega) ends sameLen ordered labels noFall
 
 /-- **Named input `EDGE-ARGS-DEFINED` (C3 ruling 12-12; real fix G4-bsmatch: `RegistersAgree`
 "mapped ⇒ defined on the source side").** At a placement, every value the lifter maps a register to

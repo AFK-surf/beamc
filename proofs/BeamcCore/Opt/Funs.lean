@@ -50,7 +50,7 @@ def core.option.Option.Insts.CoreCloneClone {T : Type _} (cloneCloneInst :
 }
 
 /-- Trait implementation: [alloc::string::{impl core::cmp::PartialEq<str> for alloc::string::String}]
-    Source: '/rustc/library/alloc/src/string.rs'; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2813:0-2813:24
+    Source: '/rustc/library/alloc/src/string.rs'; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs'
     Name pattern: [core::cmp::PartialEq<alloc::string::String, str>] -/
 @[reducible, rust_trait_impl
   "core::cmp::PartialEq<alloc::string::String, str>"]

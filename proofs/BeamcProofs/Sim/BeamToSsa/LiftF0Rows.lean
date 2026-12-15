@@ -449,10 +449,10 @@ theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgC
     (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).1 ins inside
   unfold BeamcProofs.SsaSym.F0Row
   cases ins <;> simp only [F0Emit] at row
-  · exact .inl ⟨_, _, rfl⟩
-  · exact .inr (.inl ⟨_, _, rfl⟩)
-  · exact .inr (.inr (.inl ⟨_, rfl⟩))
-  · exact .inr (.inr (.inr rfl))
-  · exact .inr (.inr (.inr rfl))
+  all_goals first
+    | exact .inl ⟨_, _, rfl⟩
+    | exact .inr (.inl ⟨_, _, rfl⟩)
+    | exact .inr (.inr (.inl ⟨_, rfl⟩))
+    | exact .inr (.inr (.inr rfl))
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

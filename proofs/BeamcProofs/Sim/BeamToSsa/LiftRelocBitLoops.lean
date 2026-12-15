@@ -18,6 +18,13 @@ private theorem unsigned_operand_eq (state moved : FnLift) {input shiftedInput :
     FnLift.uarg state input arg index = FnLift.uarg moved shiftedInput arg index := by
   cases arg <;> simp only [FnLift.uarg, FnLift.err, sameCode]
 
+private theorem unsigned32_operand_eq (state moved : FnLift) {input shiftedInput : LiftInput}
+    (sameCode : input.m = shiftedInput.m) (arg : beam.BeamArg) (index : Usize) :
+    FnLift.uarg32 state input arg index = FnLift.uarg32 moved shiftedInput arg index := by
+  unfold FnLift.uarg32
+  rw [unsigned_operand_eq state moved sameCode arg index]
+  simp only [FnLift.err, sameCode]
+
 /-- Whether a size operand is the literal `all` / `undefined` reads only the module's atom
 table: it does not depend on the lift state, and relocation keeps the module. -/
 private theorem default_size_flag_eq {input shiftedInput : LiftInput} (sameCode : input.m = shiftedInput.m)
@@ -572,6 +579,12 @@ private theorem checked_unsigned_relocates {base delta : U32} {input shiftedInpu
       (fun s => checkedStep (FnLift.uarg s shiftedInput arg index) s) :=
   checked_eq_relocates (fun {_ _} _ => unsigned_operand_eq _ _ sameCode arg index)
 
+private theorem checked_unsigned32_relocates {base delta : U32} {input shiftedInput : LiftInput}
+    (sameCode : input.m = shiftedInput.m) (arg : beam.BeamArg) (index : Usize) :
+    RelocatingStep base delta (fun s => checkedStep (FnLift.uarg32 s input arg index) s)
+      (fun s => checkedStep (FnLift.uarg32 s shiftedInput arg index) s) :=
+  checked_eq_relocates (fun {_ _} _ => unsigned32_operand_eq _ _ sameCode arg index)
+
 private theorem test_command_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (op : ssa.PrimOp) (args : SegmentArgs) (label : U32) (index : Usize) :
     RelocatingStep base delta (fun s => FnLift.test s input op args label index)
@@ -622,8 +635,8 @@ private def runEnsure (state : FnLift) (input : LiftInput) (entries : Slice beam
   let size ← offsetArg entries k 1#usize
   if atLeast then do
     let unitArg ← offsetArg entries k 2#usize
-    continueLift (checkedStep (FnLift.uarg state input unitArg index) state) fun unit ready =>
-      ensureBits ready input size (some (UScalar.cast .U32 unit)) ctx label index next
+    continueLift (checkedStep (FnLift.uarg32 state input unitArg index) state) fun unit ready =>
+      ensureBits ready input size (some unit) ctx label index next
   else
     ensureBits state input size none ctx label index next
 
@@ -638,8 +651,8 @@ private theorem run_ensure_relocates {base delta : U32} {input shiftedInput : Li
   cases atLeast
   · exact ensure_bits_relocates sameCode size none ctx label index rest
   · apply relocating_bind; intro unitArg
-    apply relocating_continue (checked_unsigned_relocates sameCode unitArg index); intro unit
-    exact ensure_bits_relocates sameCode size (some (UScalar.cast .U32 unit)) ctx label index rest
+    apply relocating_continue (checked_unsigned32_relocates sameCode unitArg index); intro unit
+    exact ensure_bits_relocates sameCode size (some unit) ctx label index rest
 
 private def commandWrite (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (k slot : Usize)
     (op : ssa.PrimOp) (args : SegmentArgs) (index : Usize) (next : FnLift → LiftResult α) : LiftResult α := do
@@ -680,8 +693,8 @@ private def runGet (state : FnLift) (input : LiftInput) (entries : Slice beam.Be
     let readArg ← Slice.index_usize entries sizeSlot
     continueLift (FnLift.read state input readArg index) fun size ready => do
       let unitArg ← offsetArg entries k 4#usize
-      continueLift (checkedStep (FnLift.uarg ready input unitArg index) ready) fun unit ready =>
-        commandWrite ready input entries k 5#usize (.BsGet kind (UScalar.cast .U32 unit) (flags ||| sizeFlag))
+      continueLift (checkedStep (FnLift.uarg32 ready input unitArg index) ready) fun unit ready =>
+        commandWrite ready input entries k 5#usize (.BsGet kind unit (flags ||| sizeFlag))
           (twoValues ctx size) index next
 
 private theorem run_get_relocates {base delta : U32} {input shiftedInput : LiftInput}
@@ -703,9 +716,9 @@ private theorem run_get_relocates {base delta : U32} {input shiftedInput : LiftI
         relocating_bind (Slice.index_usize entries sizeSlot) fun readArg =>
           relocating_continue (relocating_read sameContext prepared readArg index) fun size =>
             relocating_bind (offsetArg entries k 4#usize) fun unitArg =>
-              relocating_continue (checked_unsigned_relocates sameCode unitArg index) fun unit =>
+              relocating_continue (checked_unsigned32_relocates sameCode unitArg index) fun unit =>
                 command_write_relocates entries k 5#usize
-                  (.BsGet kind (UScalar.cast .U32 unit) (flags ||| sizeFlag))
+                  (.BsGet kind unit (flags ||| sizeFlag))
                   (twoValues ctx size) index rest)
 
 private def runEqual (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (k : Usize)

@@ -837,6 +837,13 @@ theorem lower_line_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (a : Beam
     (lowerInstruction ctx pc ins).isSome := by
   simp [lowerInstruction, op, args, lowerSingle]
 
+theorem lower_test_heap_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (heap : BeamArg) (live : U64)
+    (op : ins.opcode.val = 16) (args : ins.args.val = [heap, .Unsigned live])
+    (need : (heapNeed heap).isSome) :
+    (lowerInstruction ctx pc ins).isSome := by
+  obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp need
+  simp [lowerInstruction, op, args, lowerSingle, hw]
+
 theorem lower_move_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (src dst : BeamArg)
     (op : ins.opcode.val = 64) (args : ins.args.val = [src, dst])
     (hsrc : (ctx.src src).isSome) (hdst : (register dst).isSome) :

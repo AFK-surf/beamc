@@ -3998,6 +3998,16 @@ impl FnLift {
         }
     }
 
+    /// A non-negative operand that fits in 32 bits (a `bs_match` unit). A wider one is rejected, not
+    /// truncated: the reference semantics reads the whole value.
+    fn uarg32(&self, input: LiftInput<'_>, a: &BeamArg, at: usize) -> Result<u32, CompileError> {
+        let v = self.uarg(input, a, at)?;
+        if v > u32::MAX as u64 {
+            return Err(self.err(input, "bs_match unit does not fit in 32 bits", at));
+        }
+        Ok(v as u32)
+    }
+
     fn init_y_nil(&mut self, n: u32) {
         let mut y = 0;
         while y < n && y < self.lay.ny {
@@ -4206,7 +4216,7 @@ impl FnLift {
         if name == "ensure_at_least" || name == "ensure_exactly" {
             let size = &l[k + 1];
             let unit = if name == "ensure_at_least" {
-                Some(self.uarg(input, &l[k + 2], idx)? as u32)
+                Some(self.uarg32(input, &l[k + 2], idx)?)
             } else {
                 None
             };
@@ -4236,7 +4246,7 @@ impl FnLift {
             };
             let flags = self.bs_flags(input, &l[k + 2], idx)? | self.bs_default_size_flag(input, &l[k + 3]);
             let sz = self.read(input, &l[k + 3], idx)?;
-            let unit = self.uarg(input, &l[k + 4], idx)? as u32;
+            let unit = self.uarg32(input, &l[k + 4], idx)?;
             let d = self.prim1(
                 PrimOp::BsGet { kind, unit, flags },
                 alloc::vec![ctx_v, sz],

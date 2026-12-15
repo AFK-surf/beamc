@@ -30,7 +30,7 @@ namespace BeamcCore.Mach
 open beamc_core BeamcCore.Opt BeamcCore.LowerRt
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::ALL]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.ALL
   : Slice abi_names.native_thunk.NativeThunk :=
@@ -64,7 +64,7 @@ def abi_names.native_thunk.NativeThunk.ALL
       ])
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::FIRST_FUNC_ID]
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 @[global_simps, irreducible]
 def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   do
@@ -74,7 +74,7 @@ def abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID : Result Std.U32 :=
   core.num.U32.MAX - i2
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::func_id]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 def abi_names.native_thunk.NativeThunk.func_id
   (self : abi_names.native_thunk.NativeThunk) : Result Std.U32 := do
   let self1 := read_discriminant self
@@ -38892,13 +38892,13 @@ def abi_names.direct_bif.mfa_names_match
   else ok false
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#25]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_25
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#24]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_24
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -38963,7 +38963,7 @@ def abi_names.direct_bif.lookup_3.find_24
                     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#23]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_23
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -38980,7 +38980,7 @@ def abi_names.direct_bif.lookup_3.find_23
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#22]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_22
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39003,13 +39003,13 @@ def abi_names.direct_bif.lookup_3.find_22
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#21]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_21
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#20]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_20
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39032,7 +39032,7 @@ def abi_names.direct_bif.lookup_3.find_20
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#19]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_19
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39043,7 +39043,7 @@ def abi_names.direct_bif.lookup_3.find_19
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#18]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_18
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39060,13 +39060,13 @@ def abi_names.direct_bif.lookup_3.find_18
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#17]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_17
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#16]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_16
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39083,7 +39083,7 @@ def abi_names.direct_bif.lookup_3.find_16
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#15]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_15
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39094,7 +39094,7 @@ def abi_names.direct_bif.lookup_3.find_15
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#14]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_14
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39105,7 +39105,7 @@ def abi_names.direct_bif.lookup_3.find_14
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#13]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_13
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39116,7 +39116,7 @@ def abi_names.direct_bif.lookup_3.find_13
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#12]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_12
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39127,7 +39127,7 @@ def abi_names.direct_bif.lookup_3.find_12
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#11]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_11
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39150,7 +39150,7 @@ def abi_names.direct_bif.lookup_3.find_11
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#10]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_10
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39167,7 +39167,7 @@ def abi_names.direct_bif.lookup_3.find_10
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#9]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_9
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39184,7 +39184,7 @@ def abi_names.direct_bif.lookup_3.find_9
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#8]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_8
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39201,7 +39201,7 @@ def abi_names.direct_bif.lookup_3.find_8
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#7]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_7
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39224,7 +39224,7 @@ def abi_names.direct_bif.lookup_3.find_7
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#6]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_6
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39247,7 +39247,7 @@ def abi_names.direct_bif.lookup_3.find_6
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#5]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_5
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39276,13 +39276,13 @@ def abi_names.direct_bif.lookup_3.find_5
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#4]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_4
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#3]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_3
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39299,19 +39299,19 @@ def abi_names.direct_bif.lookup_3.find_3
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#2]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_2
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find#1]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find_1
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3::find]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3.find
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39322,7 +39322,7 @@ def abi_names.direct_bif.lookup_3.find
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_3]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_3
   (module : Str) (function : Str) : Result (Option Std.U16) := do
   let o ← abi_names.direct_bif.lookup_3.find module function
@@ -39463,7 +39463,7 @@ def abi_names.direct_bif.lookup_3
   | some _ => ok o
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#25]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_25
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39474,7 +39474,7 @@ def abi_names.direct_bif.lookup_2.find_25
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#24]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_24
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39485,7 +39485,7 @@ def abi_names.direct_bif.lookup_2.find_24
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#23]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_23
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39508,7 +39508,7 @@ def abi_names.direct_bif.lookup_2.find_23
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#22]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_22
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39537,7 +39537,7 @@ def abi_names.direct_bif.lookup_2.find_22
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#21]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_21
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39566,7 +39566,7 @@ def abi_names.direct_bif.lookup_2.find_21
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#20]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_20
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39589,7 +39589,7 @@ def abi_names.direct_bif.lookup_2.find_20
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#19]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_19
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39624,7 +39624,7 @@ def abi_names.direct_bif.lookup_2.find_19
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#18]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_18
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39653,7 +39653,7 @@ def abi_names.direct_bif.lookup_2.find_18
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#17]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_17
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39688,7 +39688,7 @@ def abi_names.direct_bif.lookup_2.find_17
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#16]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_16
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39723,7 +39723,7 @@ def abi_names.direct_bif.lookup_2.find_16
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#15]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_15
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39770,7 +39770,7 @@ def abi_names.direct_bif.lookup_2.find_15
               else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#14]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_14
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39781,13 +39781,13 @@ def abi_names.direct_bif.lookup_2.find_14
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#13]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_13
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#12]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_12
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39834,7 +39834,7 @@ def abi_names.direct_bif.lookup_2.find_12
               else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#11]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_11
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39869,7 +39869,7 @@ def abi_names.direct_bif.lookup_2.find_11
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#10]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_10
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39910,7 +39910,7 @@ def abi_names.direct_bif.lookup_2.find_10
             else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#9]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_9
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39945,7 +39945,7 @@ def abi_names.direct_bif.lookup_2.find_9
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#8]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_8
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -39992,7 +39992,7 @@ def abi_names.direct_bif.lookup_2.find_8
               else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#7]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_7
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40033,7 +40033,7 @@ def abi_names.direct_bif.lookup_2.find_7
             else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#6]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_6
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40062,7 +40062,7 @@ def abi_names.direct_bif.lookup_2.find_6
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#5]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_5
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40097,7 +40097,7 @@ def abi_names.direct_bif.lookup_2.find_5
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#4]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_4
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40120,7 +40120,7 @@ def abi_names.direct_bif.lookup_2.find_4
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#3]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_3
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40143,7 +40143,7 @@ def abi_names.direct_bif.lookup_2.find_3
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#2]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_2
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40214,7 +40214,7 @@ def abi_names.direct_bif.lookup_2.find_2
                       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find#1]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find_1
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40273,7 +40273,7 @@ def abi_names.direct_bif.lookup_2.find_1
                   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2::find]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2.find
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40290,7 +40290,7 @@ def abi_names.direct_bif.lookup_2.find
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_2]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_2
   (module : Str) (function : Str) : Result (Option Std.U16) := do
   let o ← abi_names.direct_bif.lookup_2.find module function
@@ -40431,7 +40431,7 @@ def abi_names.direct_bif.lookup_2
   | some _ => ok o
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#25]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_25
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40478,13 +40478,13 @@ def abi_names.direct_bif.lookup_1.find_25
               else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#24]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_24
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#23]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_23
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40513,7 +40513,7 @@ def abi_names.direct_bif.lookup_1.find_23
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#22]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_22
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40548,7 +40548,7 @@ def abi_names.direct_bif.lookup_1.find_22
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#21]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_21
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40589,7 +40589,7 @@ def abi_names.direct_bif.lookup_1.find_21
             else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#20]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_20
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40624,7 +40624,7 @@ def abi_names.direct_bif.lookup_1.find_20
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#19]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_19
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40659,7 +40659,7 @@ def abi_names.direct_bif.lookup_1.find_19
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#18]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_18
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40694,7 +40694,7 @@ def abi_names.direct_bif.lookup_1.find_18
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#17]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_17
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40741,7 +40741,7 @@ def abi_names.direct_bif.lookup_1.find_17
               else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#16]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_16
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40776,7 +40776,7 @@ def abi_names.direct_bif.lookup_1.find_16
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#15]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_15
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40805,7 +40805,7 @@ def abi_names.direct_bif.lookup_1.find_15
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#14]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_14
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40870,7 +40870,7 @@ def abi_names.direct_bif.lookup_1.find_14
                     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#13]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_13
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40935,7 +40935,7 @@ def abi_names.direct_bif.lookup_1.find_13
                     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#12]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_12
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40958,7 +40958,7 @@ def abi_names.direct_bif.lookup_1.find_12
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#11]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_11
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -40987,7 +40987,7 @@ def abi_names.direct_bif.lookup_1.find_11
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#10]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_10
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41016,7 +41016,7 @@ def abi_names.direct_bif.lookup_1.find_10
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#9]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_9
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41051,7 +41051,7 @@ def abi_names.direct_bif.lookup_1.find_9
           else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#8]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_8
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41074,7 +41074,7 @@ def abi_names.direct_bif.lookup_1.find_8
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#7]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_7
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41097,7 +41097,7 @@ def abi_names.direct_bif.lookup_1.find_7
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#6]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_6
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41126,7 +41126,7 @@ def abi_names.direct_bif.lookup_1.find_6
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#5]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_5
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41149,7 +41149,7 @@ def abi_names.direct_bif.lookup_1.find_5
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#4]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_4
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41208,7 +41208,7 @@ def abi_names.direct_bif.lookup_1.find_4
                   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#3]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_3
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41231,7 +41231,7 @@ def abi_names.direct_bif.lookup_1.find_3
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#2]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_2
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41242,7 +41242,7 @@ def abi_names.direct_bif.lookup_1.find_2
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find#1]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find_1
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41265,7 +41265,7 @@ def abi_names.direct_bif.lookup_1.find_1
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1::find]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1.find
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41312,7 +41312,7 @@ def abi_names.direct_bif.lookup_1.find
               else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_1]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_1
   (module : Str) (function : Str) : Result (Option Std.U16) := do
   let o ← abi_names.direct_bif.lookup_1.find module function
@@ -41453,7 +41453,7 @@ def abi_names.direct_bif.lookup_1
   | some _ => ok o
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#25]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_25
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41464,7 +41464,7 @@ def abi_names.direct_bif.lookup_0.find_25
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#24]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_24
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41475,7 +41475,7 @@ def abi_names.direct_bif.lookup_0.find_24
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#23]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_23
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41498,13 +41498,13 @@ def abi_names.direct_bif.lookup_0.find_23
       else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#22]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_22
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#21]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_21
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41521,7 +41521,7 @@ def abi_names.direct_bif.lookup_0.find_21
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#20]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_20
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41532,7 +41532,7 @@ def abi_names.direct_bif.lookup_0.find_20
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#19]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_19
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41543,7 +41543,7 @@ def abi_names.direct_bif.lookup_0.find_19
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#18]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_18
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41554,31 +41554,31 @@ def abi_names.direct_bif.lookup_0.find_18
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#17]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_17
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#16]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_16
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#15]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_15
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#14]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_14
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#13]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_13
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41589,7 +41589,7 @@ def abi_names.direct_bif.lookup_0.find_13
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#12]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_12
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41600,37 +41600,37 @@ def abi_names.direct_bif.lookup_0.find_12
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#11]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_11
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#10]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_10
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#9]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_9
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#8]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_8
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#7]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_7
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#6]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_6
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41641,19 +41641,19 @@ def abi_names.direct_bif.lookup_0.find_6
   else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#5]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_5
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#4]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_4
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#3]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_3
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41682,19 +41682,19 @@ def abi_names.direct_bif.lookup_0.find_3
         else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#2]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_2
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find#1]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find_1
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0::find]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0.find
   (_module : Str) (_function : Str) : Result (Option Std.U16) := do
   let b ←
@@ -41711,7 +41711,7 @@ def abi_names.direct_bif.lookup_0.find
     else ok none
 
 /-- [beamc_core::abi_names::direct_bif::lookup_0]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup_0
   (module : Str) (function : Str) : Result (Option Std.U16) := do
   let o ← abi_names.direct_bif.lookup_0.find module function
@@ -41852,7 +41852,7 @@ def abi_names.direct_bif.lookup_0
   | some _ => ok o
 
 /-- [beamc_core::abi_names::direct_bif::lookup]:
-    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs', lines 503:0-503:32 -/
+    Source: 'crates/beamc-core/src/abi_names/direct_bif.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/direct_bif.rs' -/
 def abi_names.direct_bif.lookup
   (module : Str) (function : Str) (arity : Std.Usize) :
   Result (Option Std.U16)
@@ -77240,7 +77240,7 @@ def mach.sel_term
     mach.inline_bif.sel_tail_bif s mod_atom fun_atom s1
 
 /-- [beamc_core::abi_names::native_thunk::{beamc_core::abi_names::native_thunk::NativeThunk}::is_reserved]:
-    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs', lines 102:0-102:32 -/
+    Source: 'crates/beamc-core/src/abi_names/native_thunk.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/abi_names/native_thunk.rs' -/
 def abi_names.native_thunk.NativeThunk.is_reserved
   (func : Std.U32) : Result Bool := do
   let i ← abi_names.native_thunk.NativeThunk.FIRST_FUNC_ID
@@ -85525,7 +85525,7 @@ def mach.saved_csr_mask_for_locs
   mach.saved_csr_mask_for_locs_loop t locs 0#u8 0#usize
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::from_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2447:0-2505:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs' -/
 def mach.Sel.from_parts
   (inputs : mach.SelectionInputs) (state : mach.SelectionState) :
   Result mach.Sel
@@ -85574,7 +85574,7 @@ def mach.Sel.from_parts
     }
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_parts]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2447:0-2505:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs' -/
 def mach.Sel.into_parts
   (self : mach.Sel) :
   Result (mach.SelectionInputs × mach.SelectionState)
@@ -85620,7 +85620,7 @@ def mach.Sel.into_parts
     })
 
 /-- [beamc_core::mach::{beamc_core::mach::Sel<'a>}::into_state]:
-    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs', lines 2447:0-2505:1 -/
+    Source: 'crates/beamc-core/src/mach.rs'; this code is generated from a macro invocation at: 'crates/beamc-core/src/mach.rs' -/
 def mach.Sel.into_state (self : mach.Sel) : Result mach.SelectionState := do
   ok
     {

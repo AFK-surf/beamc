@@ -10,8 +10,9 @@ env:   HEADLINE_PROOFS=1  build the proofs here and check them (needs `lake` and
                           it built). Used only when its `tree` is this checkout's tree and its
                           `closure_sha256` is the pinned one; anything else counts as unproved
                           and `pending`. HEADLINE_PROVED_JSON=pending: the runner has none yet.
-       BEAMC_TREE=<tree sha>  this checkout's tree when it is not a git work tree (in a git work
-                          tree git's answer is used; a different BEAMC_TREE makes it pending).
+       HEADLINE_TREE=<tree sha>  this checkout's tree when it is not a git work tree (in a git work
+                          tree git's answer is used; a different HEADLINE_TREE makes it pending).
+                          BEAMC_TREE, its old name, is still read (run.sh moves it to HEADLINE_TREE).
 
 The rows come from `proofs/BeamcProofs/Top/General.stages.tsv`, maintained with the statements
 (columns: stage, lemma, statement, rust, obligation). A row is proved only when, at this commit,
@@ -57,7 +58,7 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.']*")
 STMT = MODULE + ".Stmt."
 HEADLINE = (MODULE + ".endToEnd_all", STMT + "endToEnd")
 CLEAN = {"propext", "Classical.choice", "Quot.sound"}
-CLOSURE_SHA256 = "6763926236e2158c5e38fa48eb05b39c46a722004073ebc56c31318652c4ca14"  # 2608 constants, gate pin for train 2be5806b7e on main 5a8c93c5
+CLOSURE_SHA256 = "c5acc45b51eed82323a25b09eb73f75c46dbf6e1774063a86124801c00e8e1d7"  # 2617 constants, gate pin for train 9d016c52db on main 9c343789
 CLOSURE_LEAN = r"""open Lean in
 #eval show CoreM Unit from do
   let env ← getEnv
@@ -142,13 +143,13 @@ def extracted_modules(repo):
 
 
 def tree_of(repo):
-    """The checkout's tree from git; BEAMC_TREE only when git has none (a synced copy).
+    """The checkout's tree from git; HEADLINE_TREE only when git has none (a synced copy).
     Both present and different: None, so nothing is matched against it."""
     p = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True)
     git = p.stdout.strip() if p.returncode == 0 else None
-    env = os.environ.get("BEAMC_TREE") or None
+    env = os.environ.get("HEADLINE_TREE") or os.environ.get("BEAMC_TREE") or None
     if git and env and git != env:
-        EXTRA["tree_conflict"] = f"BEAMC_TREE {env} differs from the checkout's tree {git}"
+        EXTRA["tree_conflict"] = f"HEADLINE_TREE {env} differs from the checkout's tree {git}"
         return None
     return git or env
 

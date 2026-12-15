@@ -6,6 +6,7 @@ pub mod backend_cache;
 mod cabi_scan;
 pub mod cache_gc;
 pub mod cas;
+pub mod certified_inputs;
 pub mod incremental;
 pub mod link;
 pub mod target;

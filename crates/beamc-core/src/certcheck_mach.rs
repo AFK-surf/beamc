@@ -1968,6 +1968,8 @@ mod path_check {
         heap: u32,
         /// The heap-top register's word when the last epoch began (`NONE`: unknown).
         heap0: u32,
+        /// Result nodes of the paired tgt barriers, by tgt step (`paired_results`).
+        bar_res: Vec<(u32, Vec<u32>)>,
     }
 
     fn loc_node(ar: &mut Arena, l: &MachLoc) -> Option<(u32, u8)> {
@@ -2427,13 +2429,19 @@ mod path_check {
             mem: Vec::new(),
             heap: NONE,
             heap0: NONE,
+            bar_res: Vec::new(),
         };
         ps.env.resize(f.val_types.len(), NONE);
         ps.readable.resize(f.val_types.len(), false);
         mark_readable(f, k, &mut ps.readable);
         // Start facts: a fixnum fact on a value is the tag-test literal on its word.
         start_facts(ar, &c.inv[ci].facts, &mut ps.lits);
-        // 1. The whole tgt walk: barriers get shared fresh results, literals are recorded.
+        // Barrier results: `Val(dst)` of the src row each tgt barrier is paired with.
+        match paired_results(ar, f, pc, px) {
+            Some(r) => ps.bar_res = r,
+            None => return CC_SYNC,
+        }
+        // 1. The whole tgt walk: barriers get shared results, literals are recorded.
         let mut cur = Cursor { step: 0, choice: 0 };
         let mut end: Option<SegEnd> = None;
         let mut running = true;
@@ -2588,6 +2596,105 @@ mod path_check {
         lits.push(l, true);
     }
 
+    /// The result nodes of each paired tgt barrier: for pair `(ts, ss)` whose src row (step `ss`
+    /// of the certificate's src path) is a barrier row with results (not `Send`, whose value is
+    /// its message), the row's defs as `Val(dst)`: a barrier result denotes the returned value's
+    /// representation in the current heap, like any `Val`, so it survives a GC as a root (the
+    /// `Val` rule) instead of a fresh word that the GC would refresh. Others (a tail call's
+    /// result, an unpaired barrier) keep fresh results. Relies on each `dst` being defined once
+    /// on the path (SSA, a cut path never re-enters a block): a `dst` named twice is refused
+    /// (`None`, fail closed).
+    fn paired_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, px: &crate::certfmt::PathExt) -> Option<Vec<(u32, Vec<u32>)>> {
+        let mut out: Vec<(u32, Vec<u32>)> = Vec::new();
+        let mut seen: Vec<u32> = Vec::new();
+        let mut ok = true;
+        let mut i = 0;
+        while i < px.pairs.len() && ok {
+            let (ts, ss) = px.pairs[i];
+            match pair_results(ar, f, pc, ss, &mut seen) {
+                Ok(Some(vs)) => out.push((ts, vs)),
+                Ok(None) => {}
+                Err(()) => ok = false,
+            }
+            i += 1;
+        }
+        if ok {
+            Some(out)
+        } else {
+            None
+        }
+    }
+
+    /// The `Val(dst)` results of the barrier row at src step `ss` (`None`: not a barrier row, or
+    /// `Send`, whose result is the message); `Err` when a `dst` is already in `seen`.
+    fn pair_results(ar: &mut Arena, f: &SsaFunction, pc: &crate::certfmt::PathCert, ss: u32, seen: &mut Vec<u32>) -> Result<Option<Vec<u32>>, ()> {
+        let (b, k) = match src_row_at(f, pc, ss) {
+            Some(x) => x,
+            None => return Ok(None),
+        };
+        let row = &f.blocks[b].instrs[k];
+        let send = matches!(row, SsaInstr::Send { .. });
+        if send || barrier_key(row).is_none() {
+            return Ok(None);
+        }
+        let mut defs: Vec<ValId> = Vec::new();
+        crate::ssa::verify::instr_defs(row, &mut defs);
+        let mut vs: Vec<u32> = Vec::new();
+        let mut dup = false;
+        let mut d = 0;
+        while d < defs.len() && !dup {
+            if contains_u32(seen, defs[d].0) {
+                dup = true;
+            } else {
+                seen.push(defs[d].0);
+                vs.push(ar.val(defs[d].0));
+            }
+            d += 1;
+        }
+        if dup {
+            Err(())
+        } else {
+            Ok(Some(vs))
+        }
+    }
+
+    fn contains_u32(xs: &[u32], x: u32) -> bool {
+        let mut found = false;
+        let mut i = 0;
+        while i < xs.len() && !found {
+            found = xs[i] == x;
+            i += 1;
+        }
+        found
+    }
+
+    /// The instruction at src step `ss` of the certificate's src path (`src_walk`'s numbering:
+    /// one step per row, then one for the terminator); `None` for a terminator or past the path.
+    fn src_row_at(f: &SsaFunction, pc: &crate::certfmt::PathCert, ss: u32) -> Option<(usize, usize)> {
+        let mut step: u32 = 0;
+        let mut out = None;
+        let mut bad = false;
+        let mut bi = 0;
+        while bi < pc.f_blocks.len() && out.is_none() && !bad {
+            let b = pc.f_blocks[bi] as usize;
+            if b >= f.blocks.len() {
+                bad = true;
+            } else {
+                let n = f.blocks[b].instrs.len();
+                if ss >= step && ((ss - step) as usize) < n {
+                    out = Some((b, (ss - step) as usize));
+                }
+                step = step.saturating_add(n as u32).saturating_add(1);
+            }
+            bi += 1;
+        }
+        if bad {
+            None
+        } else {
+            out
+        }
+    }
+
     /// One tgt event: literals recorded, barriers given shared fresh results. Returns the code
     /// and the segment end when the walk ended.
     fn tgt_event(ar: &mut Arena, seg: &Segment, st: &mut MState, ps: &mut P, cur: &mut Cursor, ev: Ev) -> (u8, Option<SegEnd>) {
@@ -2612,9 +2719,21 @@ mod path_check {
             Ev::Barrier { step, op, imm, args } => {
                 let nres = result_count(&seg.steps[step as usize].writes);
                 let mut res: Vec<u32> = Vec::new();
+                let mut vals: Vec<u32> = Vec::new();
+                let mut j = 0;
+                while j < ps.bar_res.len() {
+                    if ps.bar_res[j].0 == step {
+                        vals = ps.bar_res[j].1.clone();
+                    }
+                    j += 1;
+                }
                 let mut r = 0;
                 while r < nres {
-                    res.push(ar.fresh());
+                    if vals.len() == nres {
+                        res.push(vals[r]);
+                    } else {
+                        res.push(ar.fresh());
+                    }
                     r += 1;
                 }
                 if finish_barrier(ar, seg, st, step, &res, cur) {
@@ -4235,6 +4354,7 @@ mod path_check {
                 mem: Vec::new(),
                 heap: NONE,
                 heap0: NONE,
+                bar_res: Vec::new(),
             };
             ps.env[0] = ar.val(0);
             ps.env[1] = ar.val(1);
@@ -4590,6 +4710,32 @@ mod path_check {
             let r1 = ar6.intern(in_reg(1));
             seg6.ends = alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r1] })];
             assert_eq!(check_mach(&mut ar6, &f, &[seg6], &bif_cert(), &bif_abi()), CC_END);
+        }
+
+        /// `bif_seg` with a GC (`r0` its only root) between the barrier and the return.
+        fn bif_gc_seg(ar: &mut Arena) -> Segment {
+            let mut s = bif_seg(ar, 0, 1, 0);
+            let r0 = ar.intern(in_reg(0));
+            s.steps[0].next = 1;
+            s.steps.insert(1, st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0)], kept: Vec::new(), room: 0 }, Vec::new(), 2));
+            s.ends = alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] })];
+            s
+        }
+
+        #[test]
+        fn barrier_result_survives_a_gc_as_its_value() {
+            // `y = abs(x)`, a GC with `y` live in `r0`, `return y`: the result is `Val(y)`, which
+            // the GC keeps (the returned value's representation in the moved heap).
+            let f = bif_fn(0, 1, false);
+            let mut ar = Arena::new();
+            let seg = bif_gc_seg(&mut ar);
+            assert_eq!(check_mach(&mut ar, &f, &[seg], &bif_cert(), &bif_abi()), VALID);
+            // The same row paired twice would name `y` twice: refused.
+            let mut c = bif_cert();
+            c.paths[0].pairs = alloc::vec![(0, 0), (0, 0)];
+            let mut ar2 = Arena::new();
+            let seg2 = bif_gc_seg(&mut ar2);
+            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &bif_abi()), CC_SYNC);
         }
 
         #[test]

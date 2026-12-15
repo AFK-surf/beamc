@@ -2756,7 +2756,13 @@ fn b_unregister(_: &mut Process, a: &[Eterm]) -> BifResult {
         Err(Exc::badarg())
     }
 }
+/// `erlang:whereis/1`: `badarg` for a name that is not an atom, as in OTP 29 (`whereis_1`,
+/// `erts/emulator/beam/register.c`). The registry is keyed by atom index, so another term must
+/// not be looked up by its bits.
 fn b_whereis(_: &mut Process, a: &[Eterm]) -> BifResult {
+    if !a[0].is_atom() {
+        return Err(Exc::badarg());
+    }
     Ok(scheduler::whereis(a[0]).unwrap_or(Eterm::UNDEFINED))
 }
 fn b_registered(p: &mut Process, _: &[Eterm]) -> BifResult {
@@ -4910,9 +4916,9 @@ mod tests {
         }
     }
 
-    /// R-RT-BIF-GATE: a gated index admits exactly `F0_BUILTINS` among the registered BIFs
+    /// R-RT-BIF-GATE: a gated index admits exactly `ADMITTED` among the registered BIFs
     /// (the rest run `gated_bif`, their MFAs kept); an ungated one is the registry as it is.
-    /// The core direct-call slots admitted are exactly `F0_BUILTINS` among them.
+    /// The core direct-call slots admitted are exactly `ADMITTED` among them.
     #[test]
     fn a_certified_index_admits_exactly_f0_builtins() {
         let families: Vec<&'static BifFamily> =
@@ -4920,7 +4926,10 @@ mod tests {
         let plain = BifIndex::build(&families, false);
         let gated = BifIndex::build(&families, true);
         assert_eq!(plain.entries.len(), gated.entries.len());
-        let f0 = beamc_core::mach_verify::linear::table::F0_BUILTINS;
+        let f0: Vec<(&str, &str, usize)> = beamc_core::mach_verify::linear::table::ADMITTED
+            .iter()
+            .map(|e| (e.module, e.function, e.arity))
+            .collect();
         let mut admitted = Vec::new();
         for (p, g) in plain.entries.iter().zip(gated.entries.iter()) {
             assert_eq!((p.module, p.name, p.arity), (g.module, g.name, g.arity));
@@ -5040,6 +5049,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn whereis_and_unregister_of_a_non_atom_are_badarg() {
+        let guard = crate::scheduler::TestProcGuard::register(990_903);
+        let p = unsafe { guard.cell.proc_mut() };
+        let name = crate::atom::atom("rc_whereis_badarg_probe");
+        // A small integer whose bits read as the registered atom's index (`atom_id`).
+        let alias = Eterm::small(i64::from(name.atom_id()) << (abi::IMMED2_SHIFT - abi::SMALL_SHIFT));
+        assert_eq!(alias.atom_id(), name.atom_id());
+        assert_eq!(b_register(p, &[name, p.pid()]), Ok(Eterm::TRUE));
+        assert_eq!(b_whereis(p, &[name]), Ok(p.pid()));
+        for term in [alias, Eterm::small(0), Eterm::NIL, p.pid()] {
+            assert_eq!(b_whereis(p, &[term]), Err(Exc::badarg()), "{term:?}");
+            // The NIF API (`enif_whereis_pid` / `enif_whereis_port`) asks the registry directly.
+            assert_eq!(scheduler::whereis(term), None, "{term:?}");
+            assert_eq!(b_unregister(p, &[term]), Err(Exc::badarg()), "{term:?}");
+        }
+        assert_eq!(b_whereis(p, &[name]), Ok(p.pid()), "a non-atom unregistered nothing");
+        assert_eq!(b_unregister(p, &[name]), Ok(Eterm::TRUE));
     }
 
     #[test]

@@ -18,7 +18,7 @@ variable {direct : ssa.FuncId → Nat → Prop}
 
 /-- The rows the lifter emits for the F0 fragment. -/
 def F0Emit : ssa.SsaInstr → Prop
-  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ => True
+  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment. A jump never enters
