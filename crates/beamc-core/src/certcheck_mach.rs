@@ -4164,6 +4164,55 @@ mod path_check {
         }
     }
 
+    /// A row whose failure edge enters a handler landing and is not a BIF call (U1 relates
+    /// those). A helper, so that `src_row`'s continuation is not split on the `&&`.
+    fn handler_edge_unrelated(f: &SsaFunction, ins: &SsaInstr) -> bool {
+        edge_into_handler(f, ins) && !is_call_bif(ins)
+    }
+
+    /// An effect row taken with no exception edge to leave by. A helper, so that `src_row`'s
+    /// continuation is not split on the `&&`.
+    fn takes_without_edge(takes: bool, handler: u32) -> bool {
+        takes && handler == NONE
+    }
+
+    /// `exc_decide`'s outcome: the call raised and the row leaves for its handler landing.
+    const EXC_RAISED: u8 = 255;
+
+    /// U1, a BIF call with an exception edge into `handler` (`NONE`: no edge, nothing to decide).
+    /// The target's exception check (`exc_check`: `CmpRI r, THE_NON_VALUE; Jcc Eq h`) is a branch
+    /// on exactly `SetCC(Eq, r, THE_NON_VALUE)` of the barrier's result word `r`. The call raised
+    /// iff that holds: one decision, justified like a fallible row's. `VALID`: not raised (the
+    /// row goes on), `EXC_RAISED`: taken, else the reject code.
+    fn exc_decide(ar: &mut Arena, ps: &mut P, px: &crate::certfmt::PathExt, res: &[u32], handler: u32, takes: bool, work: &mut u64) -> u8 {
+        if handler == NONE {
+            return VALID;
+        }
+        if res.len() != 1 {
+            return CC_SYNC;
+        }
+        let nv = ar.imm(crate::abi::TERM_THE_NON_VALUE);
+        let raised = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Eq), res[0], nv));
+        if ar.overflow {
+            return REJECT_SIZE;
+        }
+        let dc = match next_dec(ps, px) {
+            Some(x) => x,
+            None => return CC_DECIDE,
+        };
+        let justified = justifies(ar, ps, px, dc, raised, takes, work);
+        if ar.overflow {
+            return REJECT_SIZE;
+        }
+        if !justified {
+            return CC_DECIDE;
+        }
+        if takes {
+            return EXC_RAISED;
+        }
+        VALID
+    }
+
     /// Is `ins` a `CallBif` row? (A helper, so that `src_row`'s continuation is not split.)
     fn is_call_bif(ins: &SsaInstr) -> bool {
         matches!(ins, SsaInstr::CallBif { .. })
@@ -4223,7 +4272,7 @@ mod path_check {
         // it does not jump to a failure block: not related on this side, as `tgt_cover` refuses
         // a target barrier with a handler (`CC_COVER`). A BIF call's handler edge is (U1, below:
         // the target's exception check is a plain branch into the handler).
-        if edge_into_handler(f, ins) && !is_call_bif(ins) {
+        if handler_edge_unrelated(f, ins) {
             return RowOut::Bad(CC_UNDEF);
         }
         let s = instr_sym(ar, f, ins, &args);
@@ -4274,7 +4323,7 @@ mod path_check {
             _ => {
                 // An effect: the next tgt barrier, by the certificate's pair.
                 let handler = exit_block(&s.exit);
-                if takes && handler == NONE {
+                if takes_without_edge(takes, handler) {
                     // Exception edges are not related on this side yet (uncovered).
                     return RowOut::Bad(CC_END);
                 }
@@ -4307,34 +4356,14 @@ mod path_check {
                     ps.env[dst.0 as usize] = v;
                     return RowOut::Next;
                 }
-                if handler != NONE {
-                    // U1, a BIF call with an exception edge: the target's exception check
-                    // (`exc_check`: `CmpRI r, THE_NON_VALUE; Jcc Eq h`) is a branch on exactly
-                    // `SetCC(Eq, r, THE_NON_VALUE)` of the barrier's result word `r`. The call
-                    // raised iff that holds: one decision, justified like a fallible row's; taken,
-                    // the row leaves for the handler landing.
-                    if res.len() != 1 {
-                        return RowOut::Bad(CC_SYNC);
-                    }
-                    let nv = ar.imm(crate::abi::TERM_THE_NON_VALUE);
-                    let raised = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Eq), res[0], nv));
-                    if ar.overflow {
-                        return RowOut::Bad(REJECT_SIZE);
-                    }
-                    let dc = match next_dec(ps, px) {
-                        Some(x) => x,
-                        None => return RowOut::Bad(CC_DECIDE),
-                    };
-                    let justified = justifies(ar, ps, px, dc, raised, takes, work);
-                    if ar.overflow {
-                        return RowOut::Bad(REJECT_SIZE);
-                    }
-                    if !justified {
-                        return RowOut::Bad(CC_DECIDE);
-                    }
-                    if takes {
-                        return RowOut::Left(handler, Vec::new());
-                    }
+                // U1: a BIF call with an exception edge decides whether it raised (a helper, so
+                // that `src_row`'s continuation is not duplicated per outcome).
+                let ex = exc_decide(ar, ps, px, &res, handler, takes, work);
+                if ex == EXC_RAISED {
+                    return RowOut::Left(handler, Vec::new());
+                }
+                if ex != VALID {
+                    return RowOut::Bad(ex);
                 }
                 let mut d = 0;
                 while d < s.defs.len() {
