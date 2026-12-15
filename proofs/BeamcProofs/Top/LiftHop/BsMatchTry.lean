@@ -16,16 +16,18 @@ open Aeneas Aeneas.Std Result beamc_core BeamcCore.Opt
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
-/-- **What `exc_edge` keeps.** -/
+/-- **What `exc_edge` keeps.** Every field but the rows and the value types (`exc_edge_row` says how
+the rows grow). -/
 theorem exc_edge_frame {state after : FnLift} {input : LiftInput} {index : Usize} {e : Option ssa.BlockId}
     (run : FnLift.exc_edge state input index = ok (.Ok e, after))
     (fits : state.blocks.val.length < 2 ^ 32) :
-    after.regs = state.regs ∧ after.new_lits = state.new_lits ∧ state.val_types.val <+: after.val_types.val := by
+    after.regs = state.regs ∧ after.new_lits = state.new_lits ∧ state.val_types.val <+: after.val_types.val ∧
+      after = { state with val_types := after.val_types, blocks := after.blocks } := by
   unfold FnLift.exc_edge at run
   simp only [alloc.vec.Vec.is_empty, bind_ok] at run
   split at run
   · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
-    exact ⟨rfl, rfl, List.prefix_rfl⟩
+    exact ⟨rfl, rfl, List.prefix_rfl, rfl⟩
   obtain ⟨last, minusOne, run⟩ := (bind_eq_ok _ _ _).mp run
   obtain ⟨⟨y, lab, isCatch⟩, indexed, run⟩ := (bind_eq_ok _ _ _).mp run
   simp only [uncurry_apply_pair] at run
@@ -62,7 +64,7 @@ theorem exc_edge_frame {state after : FnLift} {input : LiftInput} {index : Usize
           obtain ⟨⟨openRow, back⟩, opened, emitted⟩ := (bind_eq_ok _ _ _).mp emitted
           obtain ⟨pushedInstrs, pushed, emitted⟩ := (bind_eq_ok _ _ _).mp emitted
           obtain rfl := Result.ok_injective emitted
-          refine ⟨?_, ?_, ?_⟩
+          refine ⟨?_, ?_, ?_, ?_⟩
           · have h1 := congrArg FnLift.regs namedShape
             have h2 := congrArg FnLift.regs freshShape
             exact h1.trans h2
@@ -77,6 +79,7 @@ theorem exc_edge_frame {state after : FnLift} {input : LiftInput} {index : Usize
               exact h3
             rw [this]
             exact List.prefix_append _ _
+          · rw [namedShape, freshShape]
   · -- try: a trampoline
     obtain ⟨⟨made, made'⟩, jump, run⟩ := (bind_eq_ok _ _ _).mp run
     cases made with
@@ -87,13 +90,14 @@ theorem exc_edge_frame {state after : FnLift} {input : LiftInput} {index : Usize
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
       obtain ⟨_, _, _, _, _, _, _, _, shape, _⟩ :=
         BeamcProofs.Sim.BeamToSsa.LiftMixed.trampoline_shape jump fits
-      refine ⟨?_, ?_, ?_⟩
+      refine ⟨?_, ?_, ?_, ?_⟩
       · have h := congrArg FnLift.regs shape
         exact h
       · have h := congrArg FnLift.new_lits shape
         exact h
       · have h := congrArg FnLift.val_types shape
         rw [show made'.val_types = state.val_types from h]
+      · rw [shape]
 
 end BeamcProofs.Sim.BeamToSsa.LiftExcEdge
 
@@ -405,5 +409,100 @@ theorem skip_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {progr
   | reference => cases lowered
   | extended =>
     exact LiftSsaExt.bs_skip_integer_caught target lowered
+
+open BeamcProofs.Top.LiftReadPrefix in
+/-- **A read, the handler edge, then a result primitive with that edge, then a write** (`integer`,
+`binary` in a `try`). As `read_prim_row`: `exc_edge` only appends rows (and for a `catch` one value)
+and keeps the cursor, so the primitive lands on the read's row; the target fetches, at `ready`, the
+lowering of that row with its edge renumbered by the compactor (`fetch_edge_prim`). -/
+theorem MatchPiecePlacement.read_edge_prim_row {World : Type} {runtime : Runtime World} {core : ssa.SsaProgram}
+    [ProgOf core] {s t : State World} (piece : MatchPiecePlacement core s.frame t.frame)
+    {program : LiftSsaExt.Program} {external : Exports}
+    (projected : LiftSsaExt.program core external = some program)
+    (unique : (core.functions.val.map (fun f => f.id.val)).Nodup)
+    (fits : piece.site.lifted.emitted.blocks.val.length < ssa.verify.NONE.val)
+    {arg dstArg : beam.BeamArg} {v dst : ssa.ValId} {readState afterExc afterPrim next : FnLift}
+    {op : ssa.PrimOp} {raw : ssa.BlockId}
+    (readRun : FnLift.read piece.state piece.site.lifted.input arg piece.site.bytecode = ok (.Ok v, readState))
+    (excRun : FnLift.exc_edge readState piece.site.lifted.input piece.site.bytecode = ok (.Ok (some raw), afterExc))
+    (primRun : FnLift.prim1 afterExc op (LiftLiteral.twoValues piece.context v) .Term (some raw) = ok (dst, afterPrim))
+    (writeRun : FnLift.write afterPrim piece.site.lifted.input dstArg dst piece.site.bytecode = ok (.Ok (), next))
+    (later : ∀ row, next.blocks.val[piece.current.val]? = some row → row.instrs.val <+: piece.original.instrs.val)
+    {src : FullBeam.Src} {x : FullVal}
+    (decoded : piece.site.context.src arg = some src) (value : src.read s.frame.regs = some x)
+    (inRange : ArgInRange piece.state arg)
+    (linked : ImmediatesLinked core piece.site.context piece.site.lifted.input piece.site.lifted.emitted)
+    (litsKept : readState.new_lits.val <+: piece.site.lifted.emitted.new_lits.val)
+    (typesKept : ∀ (id : ssa.ValId) (ty : ssa.ValType), readState.val_types.val[id.val]? = some ty →
+      piece.site.fn.val_types.val[id.val]? = some ty)
+    (blocksFit : readState.blocks.val.length < 2 ^ 32)
+    (valuesFit : afterExc.val_types.val.length < 2 ^ 32)
+    (rawReached : LiftReachability.Reachable piece.site.lifted.emitted.blocks raw.val)
+    (rawAt : ∃ r, piece.site.lifted.emitted.blocks.val[raw.val]? = some r) :
+    ∃ (ready : State World) (events : Trace) (readRow nextRow : ssa.SsaBlock) (dsts : alloc.vec.Vec ssa.ValId)
+      (dense : ssa.BlockId) (body : LiftSsaExt.Block),
+      LiftBranchTrace.Prefix runtime program t ready events ∧ RowReadDone piece.toRowSite readState readRow ready ∧
+      (CoreToFullSsa.operand piece.site.entry.params.val v).read ready.frame.regs = some x ∧
+      ReadGrows piece.site.entry.params.val piece.state readState v t ready ∧
+      next.cur = some piece.current ∧ next.blocks.val[piece.current.val]? = some nextRow ∧
+      nextRow.instrs.val.length = readRow.instrs.val.length + 1 ∧
+      piece.prefixRow.instrs.val <+: nextRow.instrs.val ∧
+      dsts.val = [dst] ∧
+      dense.val = LiftNumbering.reachableRank piece.site.visited.val raw.val ∧
+      program.lowerInstr (.ofProgram core) piece.site.fn piece.site.base piece.site.entry.params.val
+        (.Prim dsts op (LiftLiteral.twoValues piece.context v) (some dense)) (CoreToFullSsa.programLink core) =
+        some body ∧
+      program.fetch ready.frame.point = some body ∧
+      afterPrim = { readState with val_types := afterPrim.val_types, blocks := afterPrim.blocks } ∧
+      readState.val_types.val.length ≤ dst.val ∧
+      piece.state.val_types.val.length ≤ readState.val_types.val.length := by
+  have mono := read_mono readRun piece.active
+  obtain ⟨readRow, rowAt, readGrows⟩ := mono.row _ piece.prefixAt
+  have activeRead : readState.cur = some piece.current := mono.fields.2.2.1.trans piece.active
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, excCur, _, _, excBlocks, _⟩ := LiftExcEdge.exc_edge_row excRun blocksFit
+  obtain ⟨_, _, typesPrefix, excShape⟩ := LiftExcEdge.exc_edge_frame excRun blocksFit
+  have rowIn := (List.getElem?_eq_some_iff.mp rowAt).1
+  have rowAtExc : afterExc.blocks.val[piece.current.val]? = some readRow := by
+    rw [excBlocks, List.getElem?_append_left rowIn]
+    exact rowAt
+  have activeExc : afterExc.cur = some piece.current := excCur.trans activeRead
+  obtain ⟨nextRow, dsts, afterEq, _, dstFresh, primRowAt, dstsVal, body⟩ :=
+    prim1_shape primRun valuesFit activeExc rowAtExc
+  obtain ⟨sameBlocks, sameCur⟩ := write_fields writeRun
+  have activeAfter : afterPrim.cur = some piece.current := by rw [afterEq]; exact activeExc
+  have nextAt : next.blocks.val[piece.current.val]? = some nextRow := by rw [sameBlocks]; exact primRowAt
+  have readLater : readRow.instrs.val <+: piece.original.instrs.val := by
+    have whole := later nextRow nextAt
+    rw [body] at whole
+    exact (List.prefix_append _ _).trans whole
+  obtain ⟨ready, events, prefixRun, done, operandRead, kept⟩ := read_step_row (World := World) (runtime := runtime)
+    piece.toRowSite projected unique fits (RowReadDone.start piece.toRowSite) readRun decoded value inRange linked
+    litsKept rowAt readLater typesKept piece.site.lifted.fits.2
+    (show piece.state.val_types.val.length < 2 ^ 32 by
+      have := mono.types.length_le
+      have := typesPrefix.length_le
+      have := valuesFit
+      omega)
+  have inOriginal : piece.original.instrs.val[piece.prefixRow.instrs.val.length +
+      (readRow.instrs.val.length - piece.prefixRow.instrs.val.length)]? =
+      some (.Prim dsts op (LiftLiteral.twoValues piece.context v) (some raw)) := by
+    have longer := readGrows.length_le
+    obtain ⟨suffix, whole⟩ := later nextRow nextAt
+    rw [show piece.prefixRow.instrs.val.length + (readRow.instrs.val.length - piece.prefixRow.instrs.val.length) =
+      readRow.instrs.val.length by omega, ← whole, body, List.append_assoc,
+      List.getElem?_append_right (by omega)]
+    simp
+  obtain ⟨dense, lowered, rank, translated, fetched⟩ := piece.fetch_edge_prim projected
+    (LiftSsaExt.module_function_at_of_callee unique piece.site.linked) fits inOriginal rawReached rawAt
+  have point : ready.frame.point = { t.frame.point with pc := t.frame.point.pc +
+      (readRow.instrs.val.length - piece.prefixRow.instrs.val.length) } := done.point
+  refine ⟨ready, events, readRow, nextRow, dsts, dense, lowered, prefixRun, done, operandRead, kept,
+    by rw [sameCur]; exact activeAfter, nextAt, by rw [body]; simp,
+    readGrows.trans (by rw [body]; exact List.prefix_append _ _), dstsVal, rank, translated,
+    by rw [point]; exact fetched, ?_, ?_, mono.types.length_le⟩
+  · calc afterPrim = _ := afterEq
+      _ = _ := by rw [excShape]
+  · rw [dstFresh]
+    exact typesPrefix.length_le
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
