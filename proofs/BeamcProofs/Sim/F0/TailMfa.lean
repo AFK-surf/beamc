@@ -384,7 +384,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
         rw [regs5, spR, cr.stackTop, funcR]; exact envS.room,
       heap := by show (m5.regs _).toNat ≤ _; rw [regs5]; exact sepR.1,
       stackYoung := sepR.2.1,
-      ctxw := sepR.2.2,
+      ctxw := sepR.2.2.1,
       ent := by
         show sr.entered = true ∨ prog.frameSize sr.func = 0
         rw [cr.entered, funcR]; exact rel.entered }

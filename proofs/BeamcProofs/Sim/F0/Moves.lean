@@ -861,7 +861,7 @@ theorem machRel_moveEnv {arch : Arch} {abi : Abi} {prog : Prog} {cert : MachRel.
     omega
   heap := rel.sep.1
   stackYoung := rel.sep.2.1
-  ctxw := rel.sep.2.2
+  ctxw := rel.sep.2.2.1
   ent := rel.entered
 
 /-- A word of the live stack above the frame's slot area is untouched by the moves. -/

@@ -194,7 +194,7 @@ theorem raise_top (runtime : Runtime W) (code : Program)
       exact (machRel_moveEnv rel).room,
     heap := sepR.1,
     stackYoung := sepR.2.1,
-    ctxw := sepR.2.2,
+    ctxw := sepR.2.2.1,
     ent := by rw [quiet.entered, quiet.func]; exact rel.entered }
   have funcR : sr.func = s.func := quiet.func
   have hopsR : prog.funcs[sr.func]? = some ops := by rw [funcR]; exact hops
