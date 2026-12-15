@@ -33,7 +33,8 @@ the only one the return register (`ctx` exception words) represents in the ghost
 represents nothing there constrains nothing; the `MachEv` side then has no end, which is the second
 hop's to rule out, not this premise's. Exits compare class and reason only, as the conclusion does
 since #1199 (`STRIP`). A pending exit at the landing (`MachEv.Ends.pendingAtReturn`) is out of this
-premise's scope (`SCOPE-LANDING-PENDING`, lead ruling 12-11 10:46 item 4).
+premise's scope (`SCOPE-LANDING-PENDING`, lead ruling 12-15 23:20: route (a), a kill at the
+boot frame's return landing, closes it with the PR that lifts `NO-EXIT-SIGNAL`).
 
 What is trusted is unchanged (`TCB`): `META-RT` already said these things in prose; this makes
 them a premise the proof can use and a reader can check (`PREMISES` 7 → 8).
