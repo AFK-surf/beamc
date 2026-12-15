@@ -83,22 +83,32 @@ theorem after_header (header : Bool) (rest : List ssa.SsaInstr)
       have := plain ins rfl
       cases ins <;> simp_all [LiftCompaction.headerInstructions, List.dropWhile_cons]
 
-/-- The active source handler is the row on top of the placement's handler stack. -/
-theorem FramePlacement.top_handler {s t : Frame} (site : FramePlacement core s t)
+/-- The active source handler is the row on top of the lifter's handler stack, under any handler
+relation (`FrameHandlersAgree`). -/
+theorem top_handler_of {ctx : Frontend.Context} {st : FnLift} {s t : Frame}
+    (agree : FrameHandlersAgree ctx st s t)
     {handler : Handler} {outer : List Handler} (active : s.handlers = handler :: outer)
     (uncaught : s.caught = none) {y lab : U32} {isCatch : Bool}
-    (top : site.state.hstack.val.getLast? = some (y, lab, isCatch)) :
-    HandlerRow site.context handler (y, lab, isCatch) := by
-  have paired : List.Forall₂ (HandlerRow site.context) s.handlers site.state.hstack.val.reverse := by
-    simpa [uncaught] using site.handlers.1
-  have topRev : site.state.hstack.val.reverse.head? = some (y, lab, isCatch) := by simpa using top
+    (top : st.hstack.val.getLast? = some (y, lab, isCatch)) :
+    HandlerRow ctx handler (y, lab, isCatch) := by
+  have paired : List.Forall₂ (HandlerRow ctx) s.handlers st.hstack.val.reverse := by
+    simpa [uncaught] using agree.1
+  have topRev : st.hstack.val.reverse.head? = some (y, lab, isCatch) := by simpa using top
   rw [active] at paired
-  cases rows : site.state.hstack.val.reverse with
+  cases rows : st.hstack.val.reverse with
   | nil => rw [rows] at topRev; cases topRev
   | cons row rest =>
     rw [rows] at paired topRev
     obtain rfl := Option.some.inj topRev
     exact (List.forall₂_cons.mp paired).1
+
+/-- The active source handler is the row on top of the placement's handler stack. -/
+theorem FramePlacement.top_handler {s t : Frame} (site : FramePlacement core s t)
+    {handler : Handler} {outer : List Handler} (active : s.handlers = handler :: outer)
+    (uncaught : s.caught = none) {y lab : U32} {isCatch : Bool}
+    (top : site.state.hstack.val.getLast? = some (y, lab, isCatch)) :
+    HandlerRow site.context handler (y, lab, isCatch) :=
+  top_handler_of site.handlers active uncaught top
 
 /-- Every row of a placement's handler stack was pushed by a `try` / `catch` of the module. -/
 theorem FramePlacement.stack_pushed {s t : Frame} (site : FramePlacement core s t) :
@@ -652,6 +662,80 @@ theorem exc_edge_rows {state exc : FnLift} {input : LiftInput} {index : Usize} {
   obtain ⟨_, _, grownRows, _⟩ := (LiftEmissionGrowth.Worker.exc_edge state input index start _ run).1
   exact grownRows.length_le
 
+/-- **EXC-EDGE-LANDING, any cursor row and handler relation.** As `exc_edge_landing`, for an
+`exc_edge` run with the cursor on any existing row `current` and a source frame related to the
+placement's handler stack by `agree` (a multi-piece instruction's later pieces). -/
+theorem exc_edge_landing_at {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    {s t : Frame} (site : BeamcProofs.Sim.BeamToSsa.LiftMixed.FramePlacement core s t)
+    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
+      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
+    {state exc after : FnLift} {index blk idx : Usize} {raw : U32}
+    (run : FnLift.exc_edge state site.lifted.input index = ok (.Ok (some raw), exc))
+    (grownState : LiftEmissionGrowth.Grows site.state state)
+    (hstack : state.hstack = site.state.hstack) (labels : state.label_block = site.state.label_block)
+    {current : U32} (cur : state.cur = some current) (currentIn : current.val < state.blocks.val.length)
+    (grown : LiftEmissionGrowth.Grows exc after) (emission : site.lifted.emitsIn blk idx after)
+    (reached : LiftReachability.Reachable site.lifted.emitted.blocks raw.val)
+    {src tgt : Frame} (agree : FrameHandlersAgree site.context site.state src tgt)
+    {handler : Handler} {outer : List Handler} (active : src.handlers = handler :: outer)
+    (uncaught : src.caught = none) :
+    ∃ (dense : U32) (target : LiftSsaExt.ExceptionTarget),
+      dense.val = LiftNumbering.reachableRank site.visited.val raw.val ∧
+      LiftSsaExt.exceptionTarget site.fn site.base dense = some target ∧ handler.kind = target.kind ∧
+      ∃ r, site.lifted.emitted.blocks.val[raw.val]? = some r := by
+  have rowsFit := site.lifted.rows
+  have none32 : ssa.verify.NONE.val < 2 ^ 32 := by with_unfolding_all decide
+  have excToEmitted := (grown.rows.trans (site.lifted.emitsIn_retained emission)).length_le
+  have stateToExc := exc_edge_rows run
+  have fits : state.blocks.val.length < 2 ^ 32 := by omega
+  obtain ⟨y, lab, isCatch, b, dst, args, row, top, labelled, dstAt, present, rawEq, excCur, excOf, _,
+    excBlocks, rowTerm, catchRow, tryRow⟩ := LiftExcEdge.exc_edge_row run fits
+  -- the row is final
+  have siteRows : site.lifted.start.blocks.val.length ≤ site.state.blocks.val.length := by
+    obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, walked, _, _⟩ := _root_.id site.emission
+    have startRows := (LiftEmissionGrowth.block_start_fields started).2.2.1
+    have walkRows := (LiftEmissionGrowth.emission_steps_grow walked).rows.length_le
+    have pathRows := (LiftEmissionGrowth.function_steps_grow path).2.2.length_le
+    dsimp only at pathRows walkRows
+    rw [startRows] at walkRows
+    try simp only at walkRows
+    omega
+  have stateRows := grownState.rows.length_le
+  have away : exc.cur ≠ some raw := by
+    rw [excCur, cur]
+    intro h
+    have e := congrArg UScalar.val (Option.some.inj h)
+    omega
+  have inside : raw.val < exc.blocks.val.length := by
+    rw [excBlocks]; simp; omega
+  have rowFinal : site.lifted.emitted.blocks.val[raw.val]? = some row := by
+    rw [LiftMixed.fresh_row_final site.lifted grown emission away inside (by omega) (by omega), excBlocks]
+    rw [List.getElem?_append_right (by omega), show raw.val - state.blocks.val.length = 0 by omega]
+    rfl
+  -- the active handler is the stack top
+  have handlerRow := top_handler_of agree active uncaught (y := y) (lab := lab) (isCatch := isCatch)
+    (by rw [← hstack]; exact top)
+  have kindEq := handlerRow.2.2
+  cases isCatch with
+  | true =>
+    obtain ⟨d, instrs⟩ := catchRow rfl
+    obtain ⟨dense, rank, target⟩ := site.catch_target rowFinal reached instrs
+    exact ⟨dense, _, rank, target, by rw [kindEq]; rfl, row, rowFinal⟩
+  | false =>
+    have empty := tryRow rfl
+    have pushedRows := site.stack_pushed
+    have pushed : LiftHandlerOrigin.Pushed site.lifted.input.m lab false := by
+      have mem : (y, lab, false) ∈ site.state.hstack.val := by
+        rw [← hstack]; exact List.mem_of_getLast? top
+      exact pushedRows _ mem
+    have numbered : site.state.ssa_of.val[b.val]? = some dst := by rw [← grownState.numbers]; exact dstAt
+    obtain ⟨land, d, rest, landAt, landInstrs⟩ :=
+      try_label_row setting codeFits site fiEnd labelled labels pushed numbered present
+    obtain ⟨dense, rank, target⟩ := site.try_target rowFinal reached empty rowTerm landAt landInstrs
+    exact ⟨dense, _, rank, target, by rw [kindEq]; rfl, row, rowFinal⟩
+
 /-- **EXC-EDGE-LANDING.** At a placed site, an exception edge that `exc_edge` produced under the
 site's handler stack (on a state grown from the site's, its cursor still the site's row, which the
 rest of the dispatch grows into a live cursor) names a compacted row that `exceptionTarget` reads as
@@ -675,59 +759,12 @@ theorem exc_edge_landing {World : Type} {runtime : Runtime World} {core : BeamcC
       dense.val = LiftNumbering.reachableRank site.visited.val raw.val ∧
       LiftSsaExt.exceptionTarget site.fn site.base dense = some target ∧ handler.kind = target.kind ∧
       ∃ r, site.lifted.emitted.blocks.val[raw.val]? = some r := by
-  have rowsFit := site.lifted.rows
-  have none32 : ssa.verify.NONE.val < 2 ^ 32 := by with_unfolding_all decide
-  have excToEmitted := (grown.rows.trans (site.lifted.emitsIn_retained emission)).length_le
-  have stateToExc := exc_edge_rows run
-  have fits : state.blocks.val.length < 2 ^ 32 := by omega
-  obtain ⟨y, lab, isCatch, b, dst, args, row, top, labelled, dstAt, present, rawEq, excCur, excOf, _,
-    excBlocks, rowTerm, catchRow, tryRow⟩ := LiftExcEdge.exc_edge_row run fits
-  -- the row is final
-  have siteRows : site.lifted.start.blocks.val.length ≤ site.state.blocks.val.length := by
-    obtain ⟨_, blockIn, _, start, _, path, _, _, _, started, walked, _, _⟩ := _root_.id site.emission
-    have startRows := (LiftEmissionGrowth.block_start_fields started).2.2.1
-    have walkRows := (LiftEmissionGrowth.emission_steps_grow walked).rows.length_le
-    have pathRows := (LiftEmissionGrowth.function_steps_grow path).2.2.length_le
-    dsimp only at pathRows walkRows
-    rw [startRows] at walkRows
-    try simp only at walkRows
-    omega
   have stateRows := grownState.rows.length_le
   have currentIn : site.current.val < state.blocks.val.length := by
     have := (List.getElem?_eq_some_iff.mp site.prefixAt).1
     omega
-  have away : exc.cur ≠ some raw := by
-    rw [excCur, cur]
-    intro h
-    have e := congrArg UScalar.val (Option.some.inj h)
-    omega
-  have inside : raw.val < exc.blocks.val.length := by
-    rw [excBlocks]; simp; omega
-  have rowFinal : site.lifted.emitted.blocks.val[raw.val]? = some row := by
-    rw [LiftMixed.fresh_row_final site.lifted grown emission away inside (by omega) (by omega), excBlocks]
-    rw [List.getElem?_append_right (by omega), show raw.val - state.blocks.val.length = 0 by omega]
-    rfl
-  -- the active handler is the stack top
-  have handlerRow := site.top_handler active uncaught (y := y) (lab := lab) (isCatch := isCatch)
-    (by rw [← hstack]; exact top)
-  have kindEq := handlerRow.2.2
-  cases isCatch with
-  | true =>
-    obtain ⟨d, instrs⟩ := catchRow rfl
-    obtain ⟨dense, rank, target⟩ := site.catch_target rowFinal reached instrs
-    exact ⟨dense, _, rank, target, by rw [kindEq]; rfl, row, rowFinal⟩
-  | false =>
-    have empty := tryRow rfl
-    have pushedRows := site.stack_pushed
-    have pushed : LiftHandlerOrigin.Pushed site.lifted.input.m lab false := by
-      have mem : (y, lab, false) ∈ site.state.hstack.val := by
-        rw [← hstack]; exact List.mem_of_getLast? top
-      exact pushedRows _ mem
-    have numbered : site.state.ssa_of.val[b.val]? = some dst := by rw [← grownState.numbers]; exact dstAt
-    obtain ⟨land, d, rest, landAt, landInstrs⟩ :=
-      try_label_row setting codeFits site fiEnd labelled labels pushed numbered present
-    obtain ⟨dense, rank, target⟩ := site.try_target rowFinal reached empty rowTerm landAt landInstrs
-    exact ⟨dense, _, rank, target, by rw [kindEq]; rfl, row, rowFinal⟩
+  exact exc_edge_landing_at setting codeFits site fiEnd run grownState hstack labels cur currentIn grown emission
+    reached site.handlers active uncaught
 
 end BeamcProofs.Top.LiftHopGeneric
 
