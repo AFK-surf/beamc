@@ -1,0 +1,40 @@
+import BeamcProofs.RouteB.Checker.WordRule
+
+/-! # The run invariant `Ok` of the src/tgt path walk (CUT-SWITCH rules 8 / 9 / 6)
+
+B3's definition (12-15 04:58, owner B3; lands with the `JustifiesFails` PR). Held here so that
+rule 8 (`OkStep`, P2), rule 9 (`justifies`, B3) and rule 6 (`pair_barrier_ok`, P1) state their
+preservation lemmas against one definition until then.
+
+For every target literal the walk has recorded (`lit_ep_of q step`): a coherent valuation ρ of the
+word arena (`PathVal`) in the literal's epoch, the value layer's meaning of the value nodes
+(`ValSem`), the path literals and this literal true and live, and every literal an arena node
+(P2/B3 12-15 04:59: so that src nodes interned later are never one of them). The walk state is read
+only through `lits` and `lit_at` (`OkLits`). -/
+
+namespace BeamcProofs.RouteB.Cut.Word
+
+open Aeneas Aeneas.Std Result
+open BeamcCore.CertCheck
+open BeamcProofs.RouteB.Checker.MachInv (wArena PathVal)
+
+def Ok (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env)
+    (a : BeamcCore.Opt.ssa_sym.sym.Arena) (q : certcheck_mach.path_check.P) : Prop :=
+  ∀ step lit pol ep, certcheck_mach.path_check.lit_ep_of q step = ok (some (lit, pol, ep)) →
+    ∃ (Ew : BeamcProofs.SsaSym.W.WEnv) (ρ : Nat → BitVec 64),
+      PathVal (wArena a) Ew ρ ∧ Ew.epoch = ep.val ∧ ValSem f V a Ew ∧
+      LitsTrue ρ q.lits ∧ LitsLive Ew a q.lits ∧ LitTrue ρ lit.val pol ∧ LiveSub Ew a lit ∧
+      lit.val < a.nodes.val.length ∧ ∀ p ∈ q.lits.v.val, p.1.val < a.nodes.val.length
+
+/-- `Ok` reads the walk state only through `lits` and `lit_at`. -/
+theorem Ok.lits {f V a} {q q' : certcheck_mach.path_check.P} (hl : q'.lits = q.lits)
+    (ha : q'.lit_at = q.lit_at) (h : Ok f V a q) : Ok f V a q' := by
+  intro step lit pol ep e
+  have same : certcheck_mach.path_check.lit_ep_of q' step = certcheck_mach.path_check.lit_ep_of q step := by
+    simp only [certcheck_mach.path_check.lit_ep_of, certcheck_mach.path_check.lit_ep_of_loop,
+      certcheck_mach.path_check.lit_ep_of_loop.body, ha]
+  rw [same] at e
+  rw [hl]
+  exact h step lit pol ep e
+
+end BeamcProofs.RouteB.Cut.Word
