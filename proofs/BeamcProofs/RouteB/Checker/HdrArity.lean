@@ -830,7 +830,8 @@ theorem ofNat64_inj {a b : Nat} (ha : a < 2 ^ 64) (hb : b < 2 ^ 64) :
   constructor
   · intro e
     have := congrArg BitVec.toNat e
-    simpa [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] using this
+    simp only [BitVec.toNat_ofNat] at this
+    rwa [Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb] at this
   · intro e; rw [e]
 
 /-- A `Load` at `w - 2` of a tuple's word reads its header. -/
@@ -858,12 +859,13 @@ theorem boxed_header_load (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E)
     rw [ha1, ← BitVec.sub_eq_add_neg]; exact hs
   exact load_view hp hva hx hep.symm hs'
 
-theorem boxedKind_lt {st : Nat} {v : FullVal} (h : BoxedKind st v) : st < 64 := by
+theorem boxedKind_lt {st : Nat} {v : FullVal} (h : BeamcProofs.Sim.ReprRules.TypeShape.BoxedKind st v) : st < 64 := by
   rcases h with ⟨e, -⟩ | ⟨e, -⟩ | ⟨e | e, -⟩ | ⟨e | e | e, -⟩ <;> subst e <;> decide
 
 theorem word_mod4_of {w : BitVec 64} {v : FullVal} {h : HeapView} (r : FullRepr h w v)
     (hw : w &&& 3#64 = 2#64) :
-    ∃ st ar, ar < 2 ^ 58 ∧ h.stable (w - 2#64).toNat = some (makeHeader st ar) ∧ BoxedKind st v := by
+    ∃ st ar, ar < 2 ^ 58 ∧ h.stable (w - 2#64).toNat = some (makeHeader st ar) ∧
+      BeamcProofs.Sim.ReprRules.TypeShape.BoxedKind st v := by
   have h3 : w.toNat % 4 = 2 := by
     have := congrArg BitVec.toNat hw
     simp only [BitVec.toNat_and] at this
@@ -885,10 +887,12 @@ theorem tuple_mod4 {w : BitVec 64} {es : List FullVal} {h : HeapView} (r : FullR
   subst hw
   apply BitVec.eq_of_toNat_eq
   simp only [BitVec.toNat_and, BitVec.toNat_ofNat]
-  have e3 : (3 : Nat) = 2 ^ 2 - 1 := rfl
-  rw [show (3#64 : BitVec 64).toNat = 3 from rfl, e3, Nat.and_two_pow_sub_one_eq_mod]
   have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
   rw [h64] at hp64 ⊢
+  rw [Nat.mod_eq_of_lt (by omega : p + 2 < 18446744073709551616),
+    Nat.mod_eq_of_lt (by norm_num : (3 : Nat) < 18446744073709551616),
+    Nat.mod_eq_of_lt (by norm_num : (2 : Nat) < 18446744073709551616),
+    show (3 : Nat) = 2 ^ 2 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
   omega
 
 theorem tagged_nontuple {a t : Nat} {v : FullVal} {b : Bool}
