@@ -382,7 +382,7 @@ fn link(p: &mut Prod, first: &mut u32, prev: u32, i: u32) {
 }
 
 fn sp_node(ar: &mut Arena, delta: i64) -> u32 {
-    let base = ar.intern_ck(Node::SpEntry);
+    let base = ar.intern(Node::SpEntry);
     if delta == 0 {
         base
     } else {
@@ -394,11 +394,11 @@ fn sp_node(ar: &mut Arena, delta: i64) -> u32 {
 /// The node read from register `r` (the pinned `ctx` register is `Ctx`, `sp` the frame's).
 fn reg(p: &Prod, ar: &mut Arena, r: u8, sp: i64) -> u32 {
     if r == p.ri.ctx {
-        ar.intern_ck(Node::Ctx)
+        ar.intern(Node::Ctx)
     } else if r == p.ri.sp {
         sp_node(ar, sp)
     } else {
-        ar.intern_ck(in_reg(r as u32))
+        ar.intern(in_reg(r as u32))
     }
 }
 
@@ -450,11 +450,11 @@ fn four<T>(a: T, b: T, c: T, d: T) -> Vec<T> {
 /// The flags an ALU op leaves (`NONE`: unknown).
 fn flags_of(ar: &mut Arena, op: AluOp, a: u32, b: u32, res: u32) -> u32 {
     match op {
-        AluOp::Add => ar.intern_ck(Node::Add(a, b)),
-        AluOp::Sub => ar.intern_ck(Node::Sub(a, b)),
+        AluOp::Add => ar.intern(Node::Add(a, b)),
+        AluOp::Sub => ar.intern(Node::Sub(a, b)),
         AluOp::And | AluOp::Or | AluOp::Xor => {
             let z = ar.imm(0);
-            ar.intern_ck(Node::Sub(res, z))
+            ar.intern(Node::Sub(res, z))
         }
         AluOp::Mul => NONE,
     }
@@ -463,10 +463,10 @@ fn flags_of(ar: &mut Arena, op: AluOp, a: u32, b: u32, res: u32) -> u32 {
 
 /// The word of `ctx.x_regs[i]`.
 fn xreg_word(ar: &mut Arena, i: usize) -> u32 {
-    let c = ar.intern_ck(Node::Ctx);
+    let c = ar.intern(Node::Ctx);
     let k = ar.imm((CTX_OFF_X_REGS + 8 * i as i32) as u32 as u64);
     let a = ar.add(c, k, false);
-    ar.intern_ck(in_mem(a, 8))
+    ar.intern(in_mem(a, 8))
 }
 
 fn xreg_words(ar: &mut Arena, n: u32) -> Result<Vec<u32>, u16> {
@@ -1103,7 +1103,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         }
         MachOp::Load { dst, base, off } => {
             let a = addr(p, ar, *base, *off, s);
-            let v = ar.intern_ck(in_mem(a, 8));
+            let v = ar.intern(in_mem(a, 8));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
         }
         MachOp::Store { src, base, off } => {
@@ -1147,12 +1147,12 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         MachOp::RorRI { dst, amt } => {
             let a = reg(p, ar, *dst, s);
             let k = ar.imm(*amt as i64 as u64);
-            let r = ar.intern_ck(Node::Opaque(0x0E00_0001, a, k));
+            let r = ar.intern(Node::Opaque(0x0E00_0001, a, k));
             Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, flags_none())))
         }
         MachOp::Bswap { dst, wide } => {
             let a = reg(p, ar, *dst, s);
-            let r = ar.intern_ck(Node::Opaque(0x0E00_0002 + *wide as u32, a, NONE));
+            let r = ar.intern(Node::Opaque(0x0E00_0002 + *wide as u32, a, NONE));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
         }
         MachOp::LoadIdx { dst, base, index, size } => {
@@ -1160,30 +1160,30 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let b = reg(p, ar, *base, s);
             let x = reg(p, ar, *index, s);
             let a = ar.add(b, x, false);
-            let r = ar.intern_ck(in_mem(a, *size));
+            let r = ar.intern(in_mem(a, *size));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
         }
         MachOp::CmpRR { a, b } => {
             let x = reg(p, ar, *a, s);
             let y = reg(p, ar, *b, s);
-            let fl = ar.intern_ck(Node::Sub(x, y));
+            let fl = ar.intern(Node::Sub(x, y));
             Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Flags, val: fl })))
         }
         MachOp::CmpRI { a, imm } => {
             let x = reg(p, ar, *a, s);
             let y = ar.imm(*imm as i64 as u64);
-            let fl = ar.intern_ck(Node::Sub(x, y));
+            let fl = ar.intern(Node::Sub(x, y));
             Ok(Op::Step(StepKind::Float, one(Write { loc: Loc::Flags, val: fl })))
         }
         MachOp::SetCC { cond, dst } => {
-            let f = ar.intern_ck(in_flags());
-            let c = ar.intern_ck(Node::SetCC(cond_code(*cond), f, f));
+            let f = ar.intern(in_flags());
+            let c = ar.intern(Node::SetCC(cond_code(*cond), f, f));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, c)?)))
         }
         MachOp::DivRem { rem } => {
             let a = reg(p, ar, p.ri.s0, s);
             let b = reg(p, ar, p.ri.s1, s);
-            let r = ar.intern_ck(Node::Opaque(0x0E00_0020 + *rem as u32, a, b));
+            let r = ar.intern(Node::Opaque(0x0E00_0020 + *rem as u32, a, b));
             // The x86 expansion pushes `rax` and `rdx` (`MState.divRem`): two words below SP.
             let m8 = sp_node(ar, s - 8);
             let m16 = sp_node(ar, s - 16);
@@ -1199,18 +1199,18 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 SymRef::XEntry(n) => Node::XEntry(*n),
                 SymRef::XRet => Node::XRet,
             };
-            let v = ar.intern_ck(n);
+            let v = ar.intern(n);
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
         }
         MachOp::PrimDesc { dst, local } => {
-            let v = ar.intern_ck(Node::PrimDesc(*local));
+            let v = ar.intern(Node::PrimDesc(*local));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, v)?)))
         }
         // T2.
         MachOp::FloatBin { op: fop, dst, lhs, rhs } => {
             let a = reg(p, ar, *lhs, s);
             let b = reg(p, ar, *rhs, s);
-            let r = ar.intern_ck(Node::Opaque(0x0E00_0100 + *fop as u32, a, b));
+            let r = ar.intern(Node::Opaque(0x0E00_0100 + *fop as u32, a, b));
             Ok(Op::Step(StepKind::Float, one(reg_write(p, *dst, r)?)))
         }
         MachOp::FloatSqrt { dst, src } => float_un(p, ar, 0x0E00_0200, *dst, *src, s),
@@ -1218,7 +1218,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             // The x86 expansion loads the sign mask into the scratch FP register `fs1`
             // (`MState.fnegScratch`).
             let a = reg(p, ar, *src, s);
-            let r = ar.intern_ck(Node::Opaque(0x0E00_0201, a, NONE));
+            let r = ar.intern(Node::Opaque(0x0E00_0201, a, NONE));
             let fs1 = p.ri.fs1 as u32;
             Ok(Op::Step(StepKind::Float, two(reg_write(p, *dst, r)?, Write { loc: Loc::Reg(fs1), val: NONE })))
         }
@@ -1239,7 +1239,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             while w + 8 <= f {
                 let a = sp_node(ar, s - f + w);
                 let k = (w - (f - 8 * n)) / 8;
-                let v = if n > 0 && w >= f - 8 * n && k < n { ar.intern_ck(in_reg(saved[k as usize])) } else { NONE };
+                let v = if n > 0 && w >= f - 8 * n && k < n { ar.intern(in_reg(saved[k as usize])) } else { NONE };
                 ws.push(Write { loc: Loc::Mem { addr: a, width: 8 }, val: v });
                 w += 8;
             }
@@ -1256,7 +1256,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let mut k: i64 = 0;
             while k < n {
                 let a = sp_node(ar, s + f - 8 * n + 8 * k);
-                let v = ar.intern_ck(in_mem(a, 8));
+                let v = ar.intern(in_mem(a, 8));
                 ws.push(Write { loc: Loc::Reg(saved[k as usize]), val: v });
                 k += 1;
             }
@@ -1296,7 +1296,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 let b = push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws)?;
                 link(p, first, *prev, b);
                 *prev = b;
-                let v = ar.intern_ck(in_reg(r0));
+                let v = ar.intern(in_reg(r0));
                 let e = push_end(p, SegEnd::Return { vals: one(v) })?;
                 link(p, first, *prev, e);
                 return Ok(Op::Done);
@@ -1376,8 +1376,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         // T9.
         MachOp::CallRt { sym: RtSym::Raise, .. } => {
             // C ABI (ctx, class, reason): the exception leaves the function.
-            let class = ar.intern_ck(in_reg(p.ri.args[1] as u32));
-            let reason = ar.intern_ck(in_reg(p.ri.args[2] as u32));
+            let class = ar.intern(in_reg(p.ri.args[1] as u32));
+            let reason = ar.intern(in_reg(p.ri.args[2] as u32));
             let e = push_end(p, SegEnd::Raise { class, reason })?;
             link(p, first, *prev, e);
             Ok(Op::Done)
@@ -1405,7 +1405,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let b = reg(p, ar, p.ri.args[2], s);
             let cret = p.ri.cret as u32;
             let mut ws = call_clobbers(p, ar, &[cret]);
-            ws[0].val = ar.intern_ck(term_cmp_seg(exact, a, b));
+            ws[0].val = ar.intern(term_cmp_seg(exact, a, b));
             Ok(Op::Step(StepKind::Float, ws))
         }
         MachOp::CallRt { .. } => Err(ERR_CALLRT),
@@ -1415,7 +1415,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
 
 fn float_un(p: &Prod, ar: &mut Arena, code: u32, dst: u8, src: u8, s: i64) -> Result<Op, u16> {
     let a = reg(p, ar, src, s);
-    let r = ar.intern_ck(Node::Opaque(code, a, NONE));
+    let r = ar.intern(Node::Opaque(code, a, NONE));
     Ok(Op::Step(StepKind::Float, one(reg_write(p, dst, r)?)))
 }
 
@@ -1562,8 +1562,8 @@ fn jcc(p: &mut Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64, 
         return Ok(Op::Goto(pos + 1));
     }
     let exc = exc_check(p, mf, pos, cond);
-    let f = ar.intern_ck(in_flags());
-    let c = ar.intern_ck(Node::SetCC(cond_code(cond), f, f));
+    let f = ar.intern(in_flags());
+    let c = ar.intern(Node::SetCC(cond_code(cond), f, f));
     let b = push_step(p, StepKind::Branch { cond: c, then_step: NONE, else_step: NONE }, Vec::new())?;
     if exc {
         p.exc_branches.push(b);
@@ -1841,8 +1841,8 @@ mod tests {
         let enter = &out.segs[0].steps[0];
         // Flags plus four frame words; the slots at SpEntry - 16 / - 8 hold rbx / rbp.
         assert_eq!(enter.writes.len(), 5);
-        let rbx = ar.intern_ck(in_reg(3));
-        let rbp = ar.intern_ck(in_reg(5));
+        let rbx = ar.intern(in_reg(3));
+        let rbp = ar.intern(in_reg(5));
         assert_eq!(enter.writes[3].val, rbx);
         assert_eq!(enter.writes[4].val, rbp);
         assert_eq!(enter.writes[1].val, NONE);

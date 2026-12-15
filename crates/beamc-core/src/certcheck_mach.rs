@@ -503,9 +503,9 @@ pub fn mem_read(ar: &mut Arena, st: &MState, addr: u32, width: u8) -> u32 {
     }
     let e = ar.imm(st.epoch as u64);
     if width == 8 {
-        ar.intern_ck(Node::Load(addr, st.epoch))
+        ar.intern(Node::Load(addr, st.epoch))
     } else {
-        ar.intern_ck(Node::Opaque(OPQ_LOAD_NARROW + width as u32, addr, e))
+        ar.intern(Node::Opaque(OPQ_LOAD_NARROW + width as u32, addr, e))
     }
 }
 
@@ -686,14 +686,14 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
             if fa {
                 let fl = m(memo, a);
                 match ar.get(fl) {
-                    Node::Sub(p, q) => ar.intern_ck(Node::SetCC(c, p, q)),
+                    Node::Sub(p, q) => ar.intern(Node::SetCC(c, p, q)),
                     _ => {
                         let ci = ar.imm(c as u64);
-                        ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, ci, fl))
+                        ar.intern(Node::Opaque(OPQ_FLAGS_COND, ci, fl))
                     }
                 }
             } else {
-                ar.intern_ck(Node::SetCC(c, m(memo, a), m(memo, b)))
+                ar.intern(Node::SetCC(c, m(memo, a), m(memo, b)))
             }
         }
         // Value-side operations are not machine nodes (`MachTree`): never rebuilt.
@@ -707,8 +707,8 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
         Node::Or(a, b) => ar.alu(AluOp::Or, m(memo, a), m(memo, b)),
         Node::Xor(a, b) => ar.alu(AluOp::Xor, m(memo, a), m(memo, b)),
         Node::Mul(a, b) => ar.alu(AluOp::Mul, m(memo, a), m(memo, b)),
-        Node::Shift(s, a, k) => ar.intern_ck(Node::Shift(s, m(memo, a), k)),
-        Node::Load(a, e) => ar.intern_ck(Node::Load(m(memo, a), e)),
+        Node::Shift(s, a, k) => ar.intern(Node::Shift(s, m(memo, a), k)),
+        Node::Load(a, e) => ar.intern(Node::Load(m(memo, a), e)),
         Node::Opaque(o, a, b) => {
             if term_cmp_seg_of(n).is_some() {
                 // The current memory: this epoch's entry memory and its writes so far.
@@ -717,10 +717,10 @@ fn rebuild(ar: &mut Arena, st: &mut MState, memo: &[(u32, u32)], x: u32) -> u32 
                     NONE
                 } else {
                     let k = OPQ_TERM_CMP + 2 * (st.epoch * TERM_CMP_WRITES + n) + (o - OPQ_TERM_CMP_SEG);
-                    ar.intern_ck(Node::Opaque(k, m(memo, a), m(memo, b)))
+                    ar.intern(Node::Opaque(k, m(memo, a), m(memo, b)))
                 }
             } else {
-                ar.intern_ck(Node::Opaque(o, m(memo, a), m(memo, b)))
+                ar.intern(Node::Opaque(o, m(memo, a), m(memo, b)))
             }
         }
         _ => x,
@@ -737,7 +737,7 @@ fn subst_flags(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
             if x == NONE || y == NONE {
                 NONE
             } else {
-                ar.intern_ck(Node::Sub(x, y))
+                ar.intern(Node::Sub(x, y))
             }
         }
         Node::Add(a, b) => {
@@ -746,7 +746,7 @@ fn subst_flags(ar: &mut Arena, st: &mut MState, n: u32) -> u32 {
             if x == NONE || y == NONE {
                 NONE
             } else {
-                ar.intern_ck(Node::Add(x, y))
+                ar.intern(Node::Add(x, y))
             }
         }
         _ => subst(ar, st, n),
@@ -1443,8 +1443,8 @@ mod tests {
             let mut ar = Arena::new();
             let a = ar.fresh();
             let b = ar.fresh();
-            let s = ar.intern_ck(Node::Add(a, b));
-            let _ = ar.intern_ck(Node::Op(3, s, NONE));
+            let s = ar.intern(Node::Add(a, b));
+            let _ = ar.intern(Node::Op(3, s, NONE));
             (ar, a)
         }
         let (ar, _) = built();
@@ -1471,12 +1471,12 @@ mod tests {
     #[test]
     fn read_then_write_and_flags_compare() {
         let mut ar = Arena::new();
-        let r0 = ar.intern_ck(in_reg(0));
-        let r1 = ar.intern_ck(in_reg(1));
-        let sum = ar.intern_ck(Node::Add(r0, r1));
-        let cmp = ar.intern_ck(Node::Sub(r0, r1));
-        let fl = ar.intern_ck(in_flags());
-        let cond = ar.intern_ck(Node::SetCC(2, fl, fl));
+        let r0 = ar.intern(in_reg(0));
+        let r1 = ar.intern(in_reg(1));
+        let sum = ar.intern(Node::Add(r0, r1));
+        let cmp = ar.intern(Node::Sub(r0, r1));
+        let fl = ar.intern(in_flags());
+        let cond = ar.intern(Node::SetCC(2, fl, fl));
         // swap r0/r1 in one step (read-then-write), then r2 = r0 + r1, flags = cmp r0 r1, branch.
         let s = Segment {
             steps: alloc::vec![
@@ -1495,7 +1495,7 @@ mod tests {
         reg_set(&mut st, 1, b);
         let mut cur = Cursor { step: 0, choice: 0 };
         let ev = next_event(&mut ar, &s, &mut st, &[0], &mut cur);
-        let want = ar.intern_ck(Node::SetCC(2, b, a));
+        let want = ar.intern(Node::SetCC(2, b, a));
         assert_eq!(ev, Ev::Branch { step: 2, cond: want, taken: true });
         let ev2 = next_event(&mut ar, &s, &mut st, &[0], &mut cur);
         let sum2 = ar.add(b, a, false);
@@ -1503,7 +1503,7 @@ mod tests {
     }
 
     fn r2(ar: &mut Arena) -> u32 {
-        ar.intern_ck(in_reg(2))
+        ar.intern(in_reg(2))
     }
     /// A term comparison reads the current memory: the result is `TermCmp(exact, a, b, e, n)`
     /// with `n` the writes of the epoch so far; no epoch boundary, so reads before and after it
@@ -1513,18 +1513,18 @@ mod tests {
         use crate::opt_verify::seg::check_segment;
         use crate::ssa_sym::sym::cond_code;
         let mut ar = Arena::new();
-        let r1 = ar.intern_ck(in_reg(1));
-        let r2n = ar.intern_ck(in_reg(2));
-        let sp = ar.intern_ck(Node::SpEntry);
+        let r1 = ar.intern(in_reg(1));
+        let r2n = ar.intern(in_reg(2));
+        let sp = ar.intern(Node::SpEntry);
         let k = ar.imm((-8i64) as u64);
         let slot = ar.add(sp, k, false);
-        let tc = ar.intern_ck(term_cmp_seg(0, r1, r2n));
-        let r0 = ar.intern_ck(in_reg(0));
+        let tc = ar.intern(term_cmp_seg(0, r1, r2n));
+        let r0 = ar.intern(in_reg(0));
         let z = ar.imm(0);
-        let cmp = ar.intern_ck(Node::Sub(r0, z));
-        let fl = ar.intern_ck(in_flags());
-        let lt = ar.intern_ck(Node::SetCC(cond_code(crate::mach::Cond::Lt), fl, fl));
-        let rd = ar.intern_ck(in_mem(slot, 8));
+        let cmp = ar.intern(Node::Sub(r0, z));
+        let fl = ar.intern(in_flags());
+        let lt = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Lt), fl, fl));
+        let rd = ar.intern(in_mem(slot, 8));
         let s = Segment {
             steps: alloc::vec![
                 step(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: slot, width: 8 }, val: r1 }], 1),
@@ -1546,7 +1546,7 @@ mod tests {
         let ev = next_event(&mut ar, &s, &mut st, &[0], &mut cur);
         assert_eq!(st.epoch, 0);
         // One write (the slot) before the comparison: `n = 1`.
-        let t = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2, a, b));
+        let t = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2, a, b));
         assert_eq!(term_cmp_of(ar.get(t)), Some((0, a, b, 0, 1)));
         assert_eq!(reg_get(&mut ar, &mut st, 0), t);
         // The slot written before the comparison keeps its value.
@@ -1554,18 +1554,18 @@ mod tests {
         // A slot never written: the epoch's entry memory, the same node as before the call.
         let k16 = ar.imm((-16i64) as u64);
         let other = ar.add(sp, k16, false);
-        let ld = ar.intern_ck(Node::Load(other, 0));
+        let ld = ar.intern(Node::Load(other, 0));
         assert_eq!(mem_read(&mut ar, &st, other, 8), ld);
         // A later write to the slot: the read takes the new value (the list is appended to).
         let slot2 = ar.add(sp, k, false);
         let ws = alloc::vec![Write { loc: Loc::Mem { addr: slot2, width: 8 }, val: r2n }];
         assert!(apply_writes(&mut ar, &mut st, &ws));
         assert_eq!(mem_read(&mut ar, &st, slot2, 8), b);
-        let want = ar.intern_ck(Node::SetCC(cond_code(crate::mach::Cond::Lt), t, z));
+        let want = ar.intern(Node::SetCC(cond_code(crate::mach::Cond::Lt), t, z));
         assert_eq!(ev, Ev::Branch { step: 3, cond: want, taken: true });
         // The segment form anywhere but a register write's value is not a machine tree.
         let one = ar.imm(1);
-        let nested = ar.intern_ck(Node::Add(tc, one));
+        let nested = ar.intern(Node::Add(tc, one));
         let bad = Segment {
             steps: alloc::vec![
                 step(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(0), val: nested }], 1),
@@ -1599,10 +1599,10 @@ mod tests {
         use crate::ssa_sym::sym::cond_code;
         let mut ar = Arena::new();
         let v = ar.val(2);
-        let l = ar.intern_ck(Node::Literal(7));
+        let l = ar.intern(Node::Literal(7));
         let eq = cond_code(crate::mach::Cond::Eq);
         // Equal words: `=:=` and `==` hold; a literal that they differ decides nothing.
-        let same = ar.intern_ck(Node::SetCC(eq, v, l));
+        let same = ar.intern(Node::SetCC(eq, v, l));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, same, true, true));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 2, v, l, same, true, true));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 1, v, l, same, true, false));
@@ -1613,13 +1613,13 @@ mod tests {
         let x = ar.alu(AluOp::Xor, l, v);
         let t = ar.alu(AluOp::And, three, x);
         let ne = cond_code(crate::mach::Cond::Ne);
-        let tags_ne = ar.intern_ck(Node::SetCC(ne, t, zero));
+        let tags_ne = ar.intern(Node::SetCC(ne, t, zero));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, tags_ne, true, false));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP + 1, v, l, tags_ne, true, true));
         assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP + 2, v, l, tags_ne, true, false));
         // An immediate is not a literal-pool term (for `=:=`); against another value, no.
         let ta = ar.alu(AluOp::And, v, three);
-        let imm = ar.intern_ck(Node::SetCC(eq, ta, three));
+        let imm = ar.intern(Node::SetCC(eq, ta, three));
         assert!(path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, l, imm, true, false));
         let w = ar.val(3);
         assert!(!path_check::term_eq_fast_rule(&mut ar, OP_CMP, v, w, imm, true, false));
@@ -1633,13 +1633,13 @@ mod tests {
         let a = ar.val(1);
         let b = ar.val(2);
         let z = ar.imm(0);
-        let t0 = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * 3, a, b));
-        let t1 = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * 3 + 1, a, b));
+        let t0 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * 3, a, b));
+        let t1 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * 3 + 1, a, b));
         let lt = cond_code(crate::mach::Cond::Lt);
         let eq = cond_code(crate::mach::Cond::Eq);
-        let l_lt = ar.intern_ck(Node::SetCC(lt, t0, z));
-        let l_eq0 = ar.intern_ck(Node::SetCC(eq, t0, z));
-        let l_eq1 = ar.intern_ck(Node::SetCC(eq, t1, z));
+        let l_lt = ar.intern(Node::SetCC(lt, t0, z));
+        let l_eq0 = ar.intern(Node::SetCC(eq, t0, z));
+        let l_eq1 = ar.intern(Node::SetCC(eq, t1, z));
         // `<` holds when the literal holds; `>=` when it does not.
         assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 0));
         assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 5, a, b, l_lt, true, false, 0));
@@ -1653,14 +1653,14 @@ mod tests {
         assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 1, a, b, l_eq1, true, false, 0));
         // The sign test against 0 only; another kind of node, no.
         let one = ar.imm(1);
-        let l_one = ar.intern_ck(Node::SetCC(lt, t0, one));
+        let l_one = ar.intern(Node::SetCC(lt, t0, one));
         assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_one, true, true, 0));
-        let l_word = ar.intern_ck(Node::SetCC(lt, a, b));
+        let l_word = ar.intern(Node::SetCC(lt, a, b));
         assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_word, true, true, 0));
         // A comparison of an earlier epoch than the literal's: refused (NODE-ID 2).
         assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_lt, true, true, 1));
-        let t_e1 = ar.intern_ck(Node::Opaque(OPQ_TERM_CMP + 2 * (TERM_CMP_WRITES + 3), a, b));
-        let l_e1 = ar.intern_ck(Node::SetCC(lt, t_e1, z));
+        let t_e1 = ar.intern(Node::Opaque(OPQ_TERM_CMP + 2 * (TERM_CMP_WRITES + 3), a, b));
+        let l_e1 = ar.intern(Node::SetCC(lt, t_e1, z));
         assert!(path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 1));
         assert!(!path_check::term_cmp_rule(&mut ar, OP_CMP + 4, a, b, l_e1, true, true, 0));
     }
@@ -1673,23 +1673,23 @@ mod tests {
         let b = ar.val(1);
         let ka = ar.imm((i64::MAX - 2) as u64);
         let kb = ar.imm(i64::MAX as u64);
-        let a1 = ar.intern_ck(Node::Add(b, ka));
-        let a2 = ar.intern_ck(Node::Add(b, kb));
+        let a1 = ar.intern(Node::Add(b, ka));
+        let a2 = ar.intern(Node::Add(b, kb));
         assert!(!disjoint(&ar, a1, 8, a2, 8));
         assert!(!disjoint(&ar, a2, 8, a1, 8));
         // [b - 8, +8) and [b, +8) are disjoint; [b - 4, +8) and [b, +8) are not.
         let k8 = ar.imm(8);
         let k4 = ar.imm(4);
-        let m8 = ar.intern_ck(Node::Sub(b, k8));
-        let m4 = ar.intern_ck(Node::Sub(b, k4));
+        let m8 = ar.intern(Node::Sub(b, k8));
+        let m4 = ar.intern(Node::Sub(b, k4));
         let z = ar.imm(0);
-        let b0 = ar.intern_ck(Node::Add(b, z));
+        let b0 = ar.intern(Node::Add(b, z));
         assert!(disjoint(&ar, m8, 8, b0, 8));
         assert!(!disjoint(&ar, m4, 8, b0, 8));
         // Sub of i64::MIN wraps to the same address as Add of it.
         let kmin = ar.imm(i64::MIN as u64);
-        let s = ar.intern_ck(Node::Sub(b, kmin));
-        let t = ar.intern_ck(Node::Add(b, kmin));
+        let s = ar.intern(Node::Sub(b, kmin));
+        let t = ar.intern(Node::Add(b, kmin));
         assert!(!disjoint(&ar, s, 8, t, 8));
     }
 
@@ -1712,13 +1712,13 @@ mod tests {
     #[test]
     fn memory_versioned_and_aliasing_rejects() {
         let mut ar = Arena::new();
-        let sp = ar.intern_ck(Node::SpEntry);
-        let ctx = ar.intern_ck(Node::Ctx);
+        let sp = ar.intern(Node::SpEntry);
+        let ctx = ar.intern(Node::Ctx);
         let k8 = ar.imm(8);
         let k16 = ar.imm(16);
-        let s8 = ar.intern_ck(Node::Add(sp, k8));
-        let s16 = ar.intern_ck(Node::Add(sp, k16));
-        let c8 = ar.intern_ck(Node::Add(ctx, k8));
+        let s8 = ar.intern(Node::Add(sp, k8));
+        let s16 = ar.intern(Node::Add(sp, k16));
+        let c8 = ar.intern(Node::Add(ctx, k8));
         let x = ar.val(1);
         let y = ar.val(2);
         let mut st = MState::new();
@@ -1730,19 +1730,19 @@ mod tests {
         // with no write at another base, a ctx read is the entry memory's.
         let mut st3 = MState::new();
         st3.mem.push((c8, 8, x));
-        let c16 = ar.intern_ck(Node::Add(ctx, k16));
+        let c16 = ar.intern(Node::Add(ctx, k16));
         let l = mem_read(&mut ar, &st3, c16, 8);
         assert_eq!(ar.get(l), Node::Load(c16, 0));
         // an unknown base may alias the frame: reject.
         let h = ar.val(3);
-        let h8 = ar.intern_ck(Node::Add(h, k8));
+        let h8 = ar.intern(Node::Add(h, k8));
         st.mem.push((h8, 8, x));
         assert_eq!(mem_read(&mut ar, &st, s8, 8), NONE);
         // overlapping width at the same base: reject.
         let mut st2 = MState::new();
         st2.mem.push((s8, 8, x));
         let k12 = ar.imm(12);
-        let s12 = ar.intern_ck(Node::Add(sp, k12));
+        let s12 = ar.intern(Node::Add(sp, k12));
         assert_eq!(mem_read(&mut ar, &st2, s12, 8), NONE);
     }
 
@@ -1757,39 +1757,39 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Unreachable)],
         };
         let mut ar = Arena::new();
-        let sp = ar.intern_ck(Node::SpEntry);
+        let sp = ar.intern(Node::SpEntry);
         let k = ar.imm(8);
-        let a = ar.intern_ck(Node::Add(sp, k));
-        let rd = ar.intern_ck(in_mem(a, 8));
-        let r1 = ar.intern_ck(in_reg(1));
-        let sum = ar.intern_ck(Node::Add(rd, r1));
+        let a = ar.intern(Node::Add(sp, k));
+        let rd = ar.intern(in_mem(a, 8));
+        let r1 = ar.intern(in_reg(1));
+        let sum = ar.intern(Node::Add(rd, r1));
         assert!(check_segment(&ar, &seg(sum)));
         // A src value constant is not a machine word.
-        let atom = ar.intern_ck(Node::AtomC(3));
+        let atom = ar.intern(Node::AtomC(3));
         assert!(!check_segment(&ar, &seg(atom)));
         let v = ar.val(0);
         assert!(!check_segment(&ar, &seg(v)));
         // A value-side operation, a raw `Load`, a checker-only `Opaque`, a bad shift code.
-        let op = ar.intern_ck(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, r1, r1));
+        let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_ADD_TERM, r1, r1));
         assert!(!check_segment(&ar, &seg(op)));
-        let ld = ar.intern_ck(Node::Load(a, 0));
+        let ld = ar.intern(Node::Load(a, 0));
         assert!(!check_segment(&ar, &seg(ld)));
-        let fc = ar.intern_ck(Node::Opaque(OPQ_FLAGS_COND, r1, r1));
+        let fc = ar.intern(Node::Opaque(OPQ_FLAGS_COND, r1, r1));
         assert!(!check_segment(&ar, &seg(fc)));
-        let sh = ar.intern_ck(Node::Shift(7, r1, 3));
+        let sh = ar.intern(Node::Shift(7, r1, 3));
         assert!(!check_segment(&ar, &seg(sh)));
         // Memory reads of width 1, 2, 4, 8 only.
-        let rd3 = ar.intern_ck(in_mem(a, 3));
+        let rd3 = ar.intern(in_mem(a, 3));
         assert!(!check_segment(&ar, &seg(rd3)));
-        let rd4 = ar.intern_ck(in_mem(a, 4));
+        let rd4 = ar.intern(in_mem(a, 4));
         assert!(check_segment(&ar, &seg(rd4)));
         // The flags leaf: as both operands of a `SetCC` only.
-        let fl = ar.intern_ck(in_flags());
-        let br = ar.intern_ck(Node::SetCC(0, fl, fl));
+        let fl = ar.intern(in_flags());
+        let br = ar.intern(Node::SetCC(0, fl, fl));
         assert!(check_segment(&ar, &seg(br)));
-        let half = ar.intern_ck(Node::SetCC(0, fl, r1));
+        let half = ar.intern(Node::SetCC(0, fl, r1));
         assert!(!check_segment(&ar, &seg(half)));
-        let addf = ar.intern_ck(Node::Add(fl, r1));
+        let addf = ar.intern(Node::Add(fl, r1));
         assert!(!check_segment(&ar, &seg(addf)));
         // Nested under an end too.
         let mut s2 = seg(sum);
@@ -1811,12 +1811,12 @@ mod tests {
             ends: alloc::vec![(1, SegEnd::Unreachable)],
         };
         let mut ar = Arena::new();
-        let r0 = ar.intern_ck(in_reg(0));
-        let r1 = ar.intern_ck(in_reg(1));
+        let r0 = ar.intern(in_reg(0));
+        let r1 = ar.intern(in_reg(1));
         assert!(check_segment(&ar, &seg(NONE)));
-        let d = ar.intern_ck(Node::Sub(r0, r1));
+        let d = ar.intern(Node::Sub(r0, r1));
         assert!(check_segment(&ar, &seg(d)));
-        let s = ar.intern_ck(Node::Add(r0, r1));
+        let s = ar.intern(Node::Add(r0, r1));
         assert!(check_segment(&ar, &seg(s)));
         let fresh = ar.fresh();
         assert!(!check_segment(&ar, &seg(fresh)));
@@ -1843,13 +1843,13 @@ mod tests {
         assert!(apply_gc(&mut ar, &mut st, &[], &[], 16));
         let h = reg_get(&mut ar, &mut st, 13);
         assert_eq!(st.heap0, h);
-        let sp = ar.intern_ck(Node::SpEntry);
+        let sp = ar.intern(Node::SpEntry);
         let km8 = ar.imm((-8i64) as u64);
-        let slot = ar.intern_ck(Node::Add(sp, km8));
+        let slot = ar.intern(Node::Add(sp, km8));
         let k8 = ar.imm(8);
-        let inside = ar.intern_ck(Node::Add(h, k8));
+        let inside = ar.intern(Node::Add(h, k8));
         let k16 = ar.imm(16);
-        let past = ar.intern_ck(Node::Add(h, k16));
+        let past = ar.intern(Node::Add(h, k16));
         assert_eq!(region_of(&ar, &st, inside, 8), RG_HEAP);
         assert!(disjoint_in(&ar, &st, inside, 8, slot, 8));
         // Base `heap0` but `k + width > room`: not in the region, the read is an alias.
@@ -1874,8 +1874,8 @@ mod tests {
         let t = ar.val(2);
         let two = ar.imm(crate::abi::TAG_PRIMARY_BOXED);
         for and in [Node::And(t, m3), Node::And(m3, t)] {
-            let a = ar.intern_ck(and);
-            let eq = ar.intern_ck(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), a, two));
+            let a = ar.intern(and);
+            let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), a, two));
             st.tags = Vec::new();
             branch_facts(&mut ar, &mut st, eq, true);
             assert_eq!(st.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
@@ -1885,15 +1885,15 @@ mod tests {
     #[test]
     fn regions_separate_stack_ctx_and_term_objects() {
         let mut ar = Arena::new();
-        let sp = ar.intern_ck(Node::SpEntry);
+        let sp = ar.intern(Node::SpEntry);
         let km16 = ar.imm((-16i64) as u64);
-        let s_16 = ar.intern_ck(Node::Add(sp, km16));
+        let s_16 = ar.intern(Node::Add(sp, km16));
         let x = ar.val(1);
         let t = ar.val(2);
         let k6 = ar.imm(6);
-        let field0 = ar.intern_ck(Node::Add(t, k6));
+        let field0 = ar.intern(Node::Add(t, k6));
         let k8 = ar.imm(8);
-        let off8 = ar.intern_ck(Node::Add(t, k8));
+        let off8 = ar.intern(Node::Add(t, k8));
         let mut st = MState::new();
         st.stack_lo = 64;
         st.stack_hi = 16;
@@ -1913,18 +1913,18 @@ mod tests {
         assert_eq!(mem_read(&mut ar, &st0, field0, 8), NONE);
         // Outside the declared stack bounds: may alias.
         let km128 = ar.imm((-128i64) as u64);
-        let s_128 = ar.intern_ck(Node::Add(sp, km128));
+        let s_128 = ar.intern(Node::Add(sp, km128));
         let mut st2 = st.clone();
         st2.mem = Vec::new();
         st2.mem.push((s_128, 8, x));
         assert_eq!(mem_read(&mut ar, &st2, field0, 8), NONE);
         // A process-context word: a `CtxReal` field is apart from a term's object; `pid` is not
         // one of them.
-        let ctx = ar.intern_ck(Node::Ctx);
+        let ctx = ar.intern(Node::Ctx);
         let kx = ar.imm(crate::abi::CTX_OFF_X_REGS as u64);
-        let x0 = ar.intern_ck(Node::Add(ctx, kx));
+        let x0 = ar.intern(Node::Add(ctx, kx));
         let kp = ar.imm(crate::abi::CTX_OFF_PID as u64);
-        let pid = ar.intern_ck(Node::Add(ctx, kp));
+        let pid = ar.intern(Node::Add(ctx, kp));
         let mut st3 = st.clone();
         st3.mem = alloc::vec![(x0, 8, x)];
         let l3 = mem_read(&mut ar, &st3, field0, 8);
@@ -1935,7 +1935,7 @@ mod tests {
         // Past the established object size, or a term whose tag the path did not show: may
         // alias.
         let k14 = ar.imm(14);
-        let field1 = ar.intern_ck(Node::Add(t, k14));
+        let field1 = ar.intern(Node::Add(t, k14));
         assert_eq!(mem_read(&mut ar, &st, field1, 8), NONE);
         let mut st5 = st.clone();
         st5.tags = Vec::new();
@@ -1943,7 +1943,7 @@ mod tests {
         // A fresh node: a term only as a barrier result, a cons cell only with its list tag.
         let r = ar.fresh();
         let km1 = ar.imm(u64::MAX);
-        let head = ar.intern_ck(Node::Add(r, km1));
+        let head = ar.intern(Node::Add(r, km1));
         st.tags.push((r, crate::abi::TAG_PRIMARY_LIST));
         assert_eq!(mem_read(&mut ar, &st, head, 8), NONE);
         st.terms.push(r);
@@ -1954,14 +1954,14 @@ mod tests {
         let k3 = ar.imm(3);
         let tg = ar.alu(crate::mach::AluOp::And, t, k3);
         let two = ar.imm(2);
-        let ne = ar.intern_ck(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Ne), tg, two));
+        let ne = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Ne), tg, two));
         branch_facts(&mut ar, &mut st6, ne, false);
         assert_eq!(st6.tags, alloc::vec![(t, crate::abi::TAG_PRIMARY_BOXED)]);
         let km2 = ar.imm((-2i64) as u64);
-        let ha = ar.intern_ck(Node::Add(t, km2));
-        let hl = ar.intern_ck(Node::Load(ha, 0));
+        let ha = ar.intern(Node::Add(t, km2));
+        let hl = ar.intern(Node::Load(ha, 0));
         let hdr = ar.imm(crate::abi::make_header(crate::abi::HDR_TUPLE, 2));
-        let eq = ar.intern_ck(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
+        let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
         branch_facts(&mut ar, &mut st6, eq, true);
         assert_eq!(st6.sizes, alloc::vec![(t, 3)]);
     }
@@ -2014,7 +2014,7 @@ mod tests {
     #[test]
     fn barrier_carries_frame_slot_roots() {
         let mut ar = Arena::new();
-        let sp = ar.intern_ck(Node::SpEntry);
+        let sp = ar.intern(Node::SpEntry);
         let k8 = ar.imm((-8i64) as u64);
         let k16 = ar.imm((-16i64) as u64);
         let k24 = ar.imm((-24i64) as u64);
@@ -2023,7 +2023,7 @@ mod tests {
         let loaded = ar.add(sp, k24, false);
         let v = ar.val(5);
         let w = ar.val(6);
-        let r0 = ar.intern_ck(in_reg(0));
+        let r0 = ar.intern(in_reg(0));
         let s = Segment {
             steps: alloc::vec![
                 step(
@@ -2055,7 +2055,7 @@ mod tests {
         assert_eq!(st.epoch, 1);
         assert_eq!(st.mem, alloc::vec![(root, 8, v)]);
         assert_eq!(mem_read(&mut ar, &st, root, 8), v);
-        let fresh_other = ar.intern_ck(Node::Load(other, 1));
+        let fresh_other = ar.intern(Node::Load(other, 1));
         assert_eq!(mem_read(&mut ar, &st, other, 8), fresh_other);
         // A root whose address cannot be resolved is refused.
         let bad = Segment {
@@ -2086,13 +2086,13 @@ mod tests {
     #[test]
     fn nif_bitmap_regions_are_apart_and_read_only() {
         let mut ar = Arena::new();
-        let ctx = ar.intern_ck(Node::Ctx);
+        let ctx = ar.intern(Node::Ctx);
         let kp = ar.imm(crate::abi_names::nif::NIF_MODULES_PTR as u64);
         let pa = ar.add(ctx, kp, false);
-        let ptr = ar.intern_ck(Node::Load(pa, 3));
+        let ptr = ar.intern(Node::Load(pa, 3));
         let k8 = ar.imm(8);
         let word = ar.add(ptr, k8, false);
-        let sp = ar.intern_ck(Node::SpEntry);
+        let sp = ar.intern(Node::SpEntry);
         let km = ar.imm((-88i64) as u64);
         let slot = ar.add(sp, km, false);
         let mut st = MState::new();
@@ -2118,12 +2118,12 @@ mod tests {
         let mut ar = Arena::new();
         let v = ar.val(5);
         let k8 = ar.imm(8);
-        let interior = ar.intern_ck(Node::Add(v, k8));
-        let sp = ar.intern_ck(Node::SpEntry);
-        let slot = ar.intern_ck(Node::Add(sp, k8));
-        let old = ar.intern_ck(Node::Load(slot, 0));
-        let cur = ar.intern_ck(Node::Load(slot, 1));
-        let opq = ar.intern_ck(Node::Opaque(1, sp, NONE));
+        let interior = ar.intern(Node::Add(v, k8));
+        let sp = ar.intern(Node::SpEntry);
+        let slot = ar.intern(Node::Add(sp, k8));
+        let old = ar.intern(Node::Load(slot, 0));
+        let cur = ar.intern(Node::Load(slot, 1));
+        let opq = ar.intern(Node::Opaque(1, sp, NONE));
         assert!(!gc_stable(&ar, v, 1));
         assert!(!gc_stable(&ar, interior, 1));
         assert!(gc_stable(&ar, slot, 1));
@@ -2131,13 +2131,13 @@ mod tests {
         assert!(!gc_stable(&ar, cur, 1));
         assert!(!gc_stable(&ar, opq, 1));
         // An earlier-epoch load through an address that depends on a value is not stable.
-        let field = ar.intern_ck(Node::Load(interior, 0));
+        let field = ar.intern(Node::Load(interior, 0));
         assert!(!gc_stable(&ar, field, 1));
         let km2 = ar.imm((-2i64) as u64);
-        let hdr_addr = ar.intern_ck(Node::Add(v, km2));
-        let hdr = ar.intern_ck(Node::Load(hdr_addr, 0));
+        let hdr_addr = ar.intern(Node::Add(v, km2));
+        let hdr = ar.intern(Node::Load(hdr_addr, 0));
         assert!(!gc_stable(&ar, hdr, 1));
-        let frame_word = ar.intern_ck(Node::Load(slot, 0));
+        let frame_word = ar.intern(Node::Load(slot, 0));
         assert!(gc_stable(&ar, frame_word, 1));
         // A kept register holding an interior pointer fails the GC step.
         let mut st = MState::new();
@@ -2155,7 +2155,7 @@ mod tests {
     fn gc_keeps_value_roots_only() {
         let mut ar = Arena::new();
         let v = ar.val(5);
-        let w = ar.intern_ck(Node::Load(v, 0));
+        let w = ar.intern(Node::Load(v, 0));
         let mut st = MState::new();
         reg_set(&mut st, 0, v);
         reg_set(&mut st, 1, w);
@@ -2175,9 +2175,9 @@ mod tests {
         let mut ar = Arena::new();
         let v = ar.val(1);
         let k8 = ar.imm(8);
-        let interior = ar.intern_ck(Node::Add(v, k8));
-        let sp = ar.intern_ck(Node::SpEntry);
-        let slot = ar.intern_ck(Node::Add(sp, k8));
+        let interior = ar.intern(Node::Add(v, k8));
+        let sp = ar.intern(Node::SpEntry);
+        let slot = ar.intern(Node::Add(sp, k8));
         let s = Segment {
             steps: alloc::vec![
                 step(StepKind::Barrier { op: 1, imm: alloc::vec![0], args: Vec::new(), roots: alloc::vec![Loc::Reg(13)] }, alloc::vec![Write { loc: Loc::Reg(0), val: 0 }], 1),
@@ -2203,7 +2203,7 @@ mod tests {
     #[test]
     fn barrier_rebinds_results_and_opens_epoch() {
         let mut ar = Arena::new();
-        let r0 = ar.intern_ck(in_reg(0));
+        let r0 = ar.intern(in_reg(0));
         let s = Segment {
             steps: alloc::vec![
                 step(StepKind::Barrier { op: 7, imm: alloc::vec![1], args: alloc::vec![r0], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: 0 }, Write { loc: Loc::Reg(3), val: NONE }], 1),
@@ -2456,12 +2456,12 @@ mod path_check {
         match l {
             MachLoc::Reg(_) => None,
             MachLoc::Slot(off) => {
-                let sp = ar.intern_ck(Node::SpEntry);
+                let sp = ar.intern(Node::SpEntry);
                 let k = ar.imm(*off as i64 as u64);
                 Some((ar.add(sp, k, false), 8))
             }
             MachLoc::CtxWord(off) => {
-                let c = ar.intern_ck(Node::Ctx);
+                let c = ar.intern(Node::Ctx);
                 let k = ar.imm(*off as u64);
                 Some((ar.add(c, k, false), 8))
             }
@@ -2515,7 +2515,7 @@ mod path_check {
     fn meaning_node(ar: &mut Arena, f: &SsaFunction, mng: &LocMeaning) -> u32 {
         match mng {
             LocMeaning::Val { e, .. } => val_expr(ar, f, e),
-            LocMeaning::EntryWord { reg } => ar.intern_ck(Node::Csr(*reg as u8)),
+            LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
         }
     }
 
@@ -3077,7 +3077,7 @@ mod path_check {
         let x = ar.val(u);
         let fif = ar.imm(15);
         let t = ar.alu(crate::mach::AluOp::And, x, fif);
-        let l = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), t, fif));
+        let l = ar.intern(Node::SetCC(cond_code(Cond::Eq), t, fif));
         lits.push(l, true);
     }
 
@@ -3395,7 +3395,7 @@ mod path_check {
                     wexpand(ar, &ps.lits, v, epoch, work)
                 }
             }
-            LocMeaning::EntryWord { reg } => ar.intern_ck(Node::Csr(*reg as u8)),
+            LocMeaning::EntryWord { reg } => ar.intern(Node::Csr(*reg as u8)),
         }
     }
 
@@ -3647,12 +3647,12 @@ mod path_check {
         if a == NONE || b == NONE {
             return false;
         }
-        let x = ar.intern_ck(Node::SetCC(c, a, b));
+        let x = ar.intern(Node::SetCC(c, a, b));
         let nc = negate(c);
         if lit == x && pol == holds {
             true
         } else if nc != 255 {
-            let y = ar.intern_ck(Node::SetCC(nc, a, b));
+            let y = ar.intern(Node::SetCC(nc, a, b));
             lit == y && pol != holds
         } else {
             false
@@ -4553,8 +4553,8 @@ mod path_check {
     /// a match on an enum place inside a loop body).
     fn switch_key_node(ar: &mut Arena, key: crate::ssa::SwitchKey) -> u32 {
         match key {
-            crate::ssa::SwitchKey::Atom(x) => ar.intern_ck(Node::AtomC(x)),
-            crate::ssa::SwitchKey::Small(x) => ar.intern_ck(Node::Int(x)),
+            crate::ssa::SwitchKey::Atom(x) => ar.intern(Node::AtomC(x)),
+            crate::ssa::SwitchKey::Small(x) => ar.intern(Node::Int(x)),
         }
     }
 
@@ -4582,7 +4582,7 @@ mod path_check {
         while ok && j < last {
             let k = switch_key_node(ar, cases[j].key);
             // `val =:= key` (`Cmp(EqExact)`, `OP_CMP + 0`, as `instr_sym` builds it).
-            let cond = ar.intern_ck(Node::Op(OP_CMP, v, k));
+            let cond = ar.intern(Node::Op(OP_CMP, v, k));
             match next_dec(ps, px) {
                 Some(d) => {
                     if !justifies(ar, ps, px, d, cond, j == a, work) {
@@ -4946,11 +4946,11 @@ mod path_check {
 
         /// `cmp r0, r1; jl L1; ret r0; L1: ret r1` as one segment.
         fn max_seg(ar: &mut Arena, swap_returns: bool) -> Segment {
-            let r0 = ar.intern_ck(in_reg(0));
-            let r1 = ar.intern_ck(in_reg(1));
-            let cmp = ar.intern_ck(Node::Sub(r0, r1));
-            let fl = ar.intern_ck(in_flags());
-            let cond = ar.intern_ck(Node::SetCC(cond_code(Cond::Lt), fl, fl));
+            let r0 = ar.intern(in_reg(0));
+            let r1 = ar.intern(in_reg(1));
+            let cmp = ar.intern(Node::Sub(r0, r1));
+            let fl = ar.intern(in_flags());
+            let cond = ar.intern(Node::SetCC(cond_code(Cond::Lt), fl, fl));
             let (x, y) = if swap_returns { (r0, r1) } else { (r1, r0) };
             Segment {
                 steps: alloc::vec![
@@ -5013,14 +5013,14 @@ mod path_check {
             let b2 = SsaBlock { id: BlockId(2), params: Vec::new(), instrs: Vec::new(), term: SsaTerm::Return(alloc::vec![ValId(0)]) };
             let f = func(alloc::vec![b0, b1, b2], alloc::vec![ValType::Term, ValType::Term, ValType::Term, ValType::Bool]);
             let seg = |ar: &mut Arena, gc: bool| {
-                let r0 = ar.intern_ck(in_reg(0));
+                let r0 = ar.intern(in_reg(0));
                 let k6 = ar.imm(6);
                 let fa = ar.add(r0, k6, false);
-                let fw = ar.intern_ck(in_mem(fa, 8));
+                let fw = ar.intern(in_mem(fa, 8));
                 let ka = ar.imm(atom);
-                let cmp = ar.intern_ck(Node::Sub(fw, ka));
-                let fl = ar.intern_ck(in_flags());
-                let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+                let cmp = ar.intern(Node::Sub(fw, ka));
+                let fl = ar.intern(in_flags());
+                let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
                 let g = |next: u32| st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0)], kept: Vec::new(), room: 0 }, Vec::new(), next);
                 let tail = |next: u32| if gc { g(next) } else { st(StepKind::Stutter, Vec::new(), next) };
                 Segment {
@@ -5067,25 +5067,25 @@ mod path_check {
             let v = ar.val(0);
             let k15 = ar.imm(15);
             let tag = ar.alu(crate::mach::AluOp::And, v, k15);
-            let tag_test = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), tag, k15));
+            let tag_test = ar.intern(Node::SetCC(cond_code(Cond::Eq), tag, k15));
             let hi = ar.imm(!0xFu64);
             let ptr = ar.alu(crate::mach::AluOp::And, v, hi);
             let k48 = ar.imm(48);
-            let ptr_test = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), ptr, k48));
-            let raw = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), v, k48));
-            let sp = ar.intern_ck(Node::SpEntry);
-            let old = ar.intern_ck(Node::Load(sp, 0));
-            let old_cmp = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), old, k48));
-            let cur = ar.intern_ck(Node::Load(sp, 1));
-            let cur_cmp = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), cur, k48));
-            let ordered = ar.intern_ck(Node::SetCC(cond_code(Cond::Ult), tag, k15));
+            let ptr_test = ar.intern(Node::SetCC(cond_code(Cond::Eq), ptr, k48));
+            let raw = ar.intern(Node::SetCC(cond_code(Cond::Eq), v, k48));
+            let sp = ar.intern(Node::SpEntry);
+            let old = ar.intern(Node::Load(sp, 0));
+            let old_cmp = ar.intern(Node::SetCC(cond_code(Cond::Eq), old, k48));
+            let cur = ar.intern(Node::Load(sp, 1));
+            let cur_cmp = ar.intern(Node::SetCC(cond_code(Cond::Eq), cur, k48));
+            let ordered = ar.intern(Node::SetCC(cond_code(Cond::Ult), tag, k15));
             // Pointer arithmetic whose low bits happen to be 11 (B's counterexample).
             let k1 = ar.imm(1);
-            let bumped = ar.intern_ck(Node::Add(v, k1));
+            let bumped = ar.intern(Node::Add(v, k1));
             let all = ar.imm(!0u64);
-            let masked_ptr = ar.intern_ck(Node::And(bumped, all));
+            let masked_ptr = ar.intern(Node::And(bumped, all));
             let k_addr = ar.imm(0x1000 | 3);
-            let ptr_eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), masked_ptr, k_addr));
+            let ptr_eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), masked_ptr, k_addr));
             let mut lits = Lits::new();
             for n in [tag_test, ptr_test, raw, old_cmp, cur_cmp, ordered, ptr_eq] {
                 lits.push(n, true);
@@ -5104,10 +5104,10 @@ mod path_check {
             let x = ar.val(0);
             let y = ar.val(1);
             let zero = ar.imm(0);
-            let xx = ar.intern_ck(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, x));
-            let xy = ar.intern_ck(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
-            let wxy = ar.intern_ck(Node::Sub(x, y));
-            let c0 = ar.intern_ck(Node::I64C(0));
+            let xx = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, x));
+            let xy = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
+            let wxy = ar.intern(Node::Sub(x, y));
+            let c0 = ar.intern(Node::I64C(0));
             assert!(!value_leaves_kept(&ar, xx, c0, zero, zero));
             assert!(value_leaves_kept(&ar, xy, c0, wxy, zero));
             // A value read by neither word is missing.
@@ -5121,12 +5121,12 @@ mod path_check {
             let mut ar = Arena::new();
             let x = ar.val(0);
             let y = ar.val(1);
-            let op = ar.intern_ck(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
-            let w = ar.intern_ck(Node::Add(op, x));
+            let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
+            let w = ar.intern(Node::Add(op, x));
             let mut out: Vec<u32> = Vec::new();
             assert!(collect_nodes(&ar, w, NONE, false, &mut out));
             assert!(contains_u32(&out, op) && contains_u32(&out, x) && !contains_u32(&out, y));
-            let fails = ar.intern_ck(Node::Fails(crate::ssa_sym::ssa::OP_SUB_I64, y, y));
+            let fails = ar.intern(Node::Fails(crate::ssa_sym::ssa::OP_SUB_I64, y, y));
             let mut out2: Vec<u32> = Vec::new();
             assert!(collect_nodes(&ar, fails, NONE, false, &mut out2));
             assert!(!contains_u32(&out2, y));
@@ -5140,8 +5140,8 @@ mod path_check {
             let a = ar.val(0);
             let imm = ar.imm(0x1003);
             let ptr = ar.imm(0x1002);
-            let lit_imm = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), a, imm));
-            let lit_ptr = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), a, ptr));
+            let lit_imm = ar.intern(Node::SetCC(cond_code(Cond::Eq), a, imm));
+            let lit_ptr = ar.intern(Node::SetCC(cond_code(Cond::Eq), a, ptr));
             assert!(exact_eq_imm_rule(&mut ar, OP_CMP, a, imm, lit_imm, true, true));
             assert!(!exact_eq_imm_rule(&mut ar, OP_CMP, a, ptr, lit_ptr, true, true));
             assert!(!exact_eq_imm_rule(&mut ar, OP_CMP, a, ptr, lit_ptr, false, false));
@@ -5154,9 +5154,9 @@ mod path_check {
             let mut ar = Arena::new();
             let v = ar.val(0);
             let k3 = ar.imm(3);
-            let m = ar.intern_ck(Node::And(v, k3));
-            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), m, k3));
-            let ne = ar.intern_ck(Node::SetCC(cond_code(Cond::Ne), m, k3));
+            let m = ar.intern(Node::And(v, k3));
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), m, k3));
+            let ne = ar.intern(Node::SetCC(cond_code(Cond::Ne), m, k3));
             let mut lits = Lits::new();
             lits.push(eq, false);
             lits.push(ne, false);
@@ -5174,8 +5174,8 @@ mod path_check {
             let mut ar = Arena::new();
             let v = ar.val(0);
             let k3 = ar.imm(3);
-            let m = ar.intern_ck(Node::And(v, k3));
-            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), m, k3));
+            let m = ar.intern(Node::And(v, k3));
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), m, k3));
             let ps = P {
                 env: alloc::vec![NONE; f.val_types.len()],
                 readable: alloc::vec![true; f.val_types.len()],
@@ -5269,9 +5269,9 @@ mod path_check {
         /// `mov rsi, class; mov rdx, r0; call raise`: the runtime raise with `(class, reason)`.
         fn raise_seg(ar: &mut Arena, class: u64, reason_reg: u32) -> Segment {
             let k = ar.imm(class);
-            let r0 = ar.intern_ck(in_reg(reason_reg));
-            let c = ar.intern_ck(in_reg(6));
-            let r = ar.intern_ck(in_reg(2));
+            let r0 = ar.intern(in_reg(reason_reg));
+            let c = ar.intern(in_reg(6));
+            let r = ar.intern(in_reg(2));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(6), val: k }], 1),
@@ -5368,13 +5368,13 @@ mod path_check {
 
         /// `and t, r0, 63; cmp t, 0x0B; jne L; ret r0; L: ud2`.
         fn atom_test_seg(ar: &mut Arena) -> Segment {
-            let r0 = ar.intern_ck(in_reg(0));
+            let r0 = ar.intern(in_reg(0));
             let m = ar.imm(0x3F);
-            let t = ar.intern_ck(Node::And(r0, m));
+            let t = ar.intern(Node::And(r0, m));
             let tag = ar.imm(0x0B);
-            let cmp = ar.intern_ck(Node::Sub(t, tag));
-            let fl = ar.intern_ck(in_flags());
-            let cond = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let cmp = ar.intern(Node::Sub(t, tag));
+            let fl = ar.intern(in_flags());
+            let cond = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: cmp }], 1),
@@ -5427,13 +5427,13 @@ mod path_check {
 
         /// `cmp r0, k1; je L1; cmp r0, k2; je L2; ret r0` (each arm returns r0).
         fn switch_seg(ar: &mut Arena, k1: u64, k2: u64) -> Segment {
-            let r0 = ar.intern_ck(in_reg(0));
-            let fl = ar.intern_ck(in_flags());
-            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let r0 = ar.intern(in_reg(0));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             let a = ar.imm(k1);
             let b = ar.imm(k2);
-            let c1 = ar.intern_ck(Node::Sub(r0, a));
-            let c2 = ar.intern_ck(Node::Sub(r0, b));
+            let c1 = ar.intern(Node::Sub(r0, a));
+            let c2 = ar.intern(Node::Sub(r0, b));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
@@ -5519,8 +5519,8 @@ mod path_check {
 
         /// The target: one `B_CALL_BIF (m, n)` barrier on `arg_reg`, its result in r0, then `ret r0`.
         fn bif_seg(ar: &mut Arena, m: u64, n: u64, arg_reg: u32) -> Segment {
-            let a = ar.intern_ck(in_reg(arg_reg));
-            let r0 = ar.intern_ck(in_reg(0));
+            let a = ar.intern(in_reg(arg_reg));
+            let r0 = ar.intern(in_reg(0));
             let placeholder = ar.imm(0);
             let mut bar = st(
                 StepKind::Barrier { op: B_CALL_BIF, imm: alloc::vec![m, n], args: alloc::vec![a], roots: Vec::new() },
@@ -5586,7 +5586,7 @@ mod path_check {
         /// `bif_seg` with a GC (`r0` its only root) between the barrier and the return.
         fn bif_gc_seg(ar: &mut Arena) -> Segment {
             let mut s = bif_seg(ar, 0, 1, 0);
-            let r0 = ar.intern_ck(in_reg(0));
+            let r0 = ar.intern(in_reg(0));
             s.steps[0].next = 1;
             s.steps.insert(1, st(StepKind::Gc { sp: 0, roots: alloc::vec![Loc::Reg(0)], kept: Vec::new(), room: 0 }, Vec::new(), 2));
             s.ends = alloc::vec![(2, SegEnd::Return { vals: alloc::vec![r0] })];
@@ -5659,9 +5659,9 @@ mod path_check {
             let term = |u| LocMeaning::Val { lane: crate::certfmt::LANE_TERM, e: ValExpr::Val(u) };
             // The target returns the message register (`ret_reg`), not the runtime's result.
             let seg = |ar: &mut Arena, op: u32, a: u32, b: u32, ret_reg: u32| {
-                let pa = ar.intern_ck(in_reg(a));
-                let pb = ar.intern_ck(in_reg(b));
-                let r0 = ar.intern_ck(in_reg(ret_reg));
+                let pa = ar.intern(in_reg(a));
+                let pb = ar.intern(in_reg(b));
+                let r0 = ar.intern(in_reg(ret_reg));
                 let placeholder = ar.imm(0);
                 Segment {
                     steps: alloc::vec![
@@ -5708,12 +5708,12 @@ mod path_check {
         }
 
         fn tuple_seg_at(ar: &mut Arena, base: u32, fields: &[(u64, u32)], header: u64, bump: u64) -> Segment {
-            let h = ar.intern_ck(in_reg(base));
+            let h = ar.intern(in_reg(base));
             let mut steps = Vec::new();
             for &(off, r) in fields {
                 let k = ar.imm(off);
                 let a = ar.add(h, k, false);
-                let v = ar.intern_ck(in_reg(r));
+                let v = ar.intern(in_reg(r));
                 let next = steps.len() as u32 + 1;
                 steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Mem { addr: a, width: 8 }, val: v }], next));
             }
@@ -5728,7 +5728,7 @@ mod path_check {
             steps.push(st(StepKind::Float, alloc::vec![Write { loc: Loc::Reg(13), val: top }, Write { loc: Loc::Reg(0), val: ptr }], next));
             let end = steps.len() as u32;
             steps.push(st(StepKind::End, Vec::new(), NONE));
-            let r0 = ar.intern_ck(in_reg(0));
+            let r0 = ar.intern(in_reg(0));
             Segment { steps, ends: alloc::vec![(end, SegEnd::Return { vals: alloc::vec![r0] })] }
         }
 
@@ -5767,20 +5767,20 @@ mod path_check {
         /// `and t, r0, 3; cmp t, 2; jne L; mov h, [r0-2]; and h, 60; cmp h, sub; jne L; ret r0;
         /// L: ud2`.
         fn boxed_test_seg(ar: &mut Arena, sub: u64) -> Segment {
-            let r0 = ar.intern_ck(in_reg(0));
+            let r0 = ar.intern(in_reg(0));
             let k3 = ar.imm(3);
-            let t = ar.intern_ck(Node::And(r0, k3));
+            let t = ar.intern(Node::And(r0, k3));
             let two = ar.imm(2);
-            let c1 = ar.intern_ck(Node::Sub(t, two));
+            let c1 = ar.intern(Node::Sub(t, two));
             let km2 = ar.imm((-2i64) as u64);
-            let ha = ar.intern_ck(Node::Add(r0, km2));
-            let h = ar.intern_ck(in_mem(ha, 8));
+            let ha = ar.intern(Node::Add(r0, km2));
+            let h = ar.intern(in_mem(ha, 8));
             let k60 = ar.imm(60);
-            let hs = ar.intern_ck(Node::And(h, k60));
+            let hs = ar.intern(Node::And(h, k60));
             let sw = ar.imm(sub);
-            let c2 = ar.intern_ck(Node::Sub(hs, sw));
-            let fl = ar.intern_ck(in_flags());
-            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let c2 = ar.intern(Node::Sub(hs, sw));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
@@ -5860,15 +5860,15 @@ mod path_check {
             let mut ar = Arena::new();
             let w = ar.val(0);
             let m2 = ar.imm((-2i64) as u64);
-            let a = ar.intern_ck(Node::Add(w, m2));
+            let a = ar.intern(Node::Add(w, m2));
             let mask = ar.imm(crate::abi::HDR_SUBTAG_MASK);
             let tup = ar.imm(crate::abi::HDR_TUPLE);
-            let h1 = ar.intern_ck(Node::Load(a, 1));
+            let h1 = ar.intern(Node::Load(a, 1));
             let p1 = ar.alu(crate::mach::AluOp::And, h1, mask);
-            let cur = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), p1, tup));
-            let h0 = ar.intern_ck(Node::Load(a, 0));
+            let cur = ar.intern(Node::SetCC(cond_code(Cond::Eq), p1, tup));
+            let h0 = ar.intern(Node::Load(a, 0));
             let p0 = ar.alu(crate::mach::AluOp::And, h0, mask);
-            let old = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), p0, tup));
+            let old = ar.intern(Node::SetCC(cond_code(Cond::Eq), p0, tup));
             assert!(header_subtag_of(&mut ar, cur, w, 1).is_some());
             assert!(header_subtag_of(&mut ar, old, w, 1).is_none());
         }
@@ -5887,15 +5887,15 @@ mod path_check {
 
         /// `cmp [r0 - 2], k` (`shr` by 6 first when `shifted`); `je ret; ud2`.
         fn arity_seg(ar: &mut Arena, k: u64, shifted: bool) -> Segment {
-            let r0 = ar.intern_ck(in_reg(0));
+            let r0 = ar.intern(in_reg(0));
             let km2 = ar.imm((-2i64) as u64);
-            let ha = ar.intern_ck(Node::Add(r0, km2));
-            let h0 = ar.intern_ck(in_mem(ha, 8));
-            let h = if shifted { ar.intern_ck(Node::Shift(shift_code(crate::mach::ShiftOp::Shr), h0, 6)) } else { h0 };
+            let ha = ar.intern(Node::Add(r0, km2));
+            let h0 = ar.intern(in_mem(ha, 8));
+            let h = if shifted { ar.intern(Node::Shift(shift_code(crate::mach::ShiftOp::Shr), h0, 6)) } else { h0 };
             let kk = ar.imm(k);
-            let c = ar.intern_ck(Node::Sub(h, kk));
-            let fl = ar.intern_ck(in_flags());
-            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let c = ar.intern(Node::Sub(h, kk));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c }], 1),
@@ -5945,23 +5945,23 @@ mod path_check {
 
         /// `IsTaggedTuple`: `r0 & 3 == 2`, `[r0 - 2] == hdr`, `[r0 + 6] == atom`, each `jne ud2`.
         fn tagged_seg(ar: &mut Arena, hdr: u64, atom: u64) -> Segment {
-            let r0 = ar.intern_ck(in_reg(0));
+            let r0 = ar.intern(in_reg(0));
             let k3 = ar.imm(3);
-            let t = ar.intern_ck(Node::And(r0, k3));
+            let t = ar.intern(Node::And(r0, k3));
             let two = ar.imm(2);
-            let c1 = ar.intern_ck(Node::Sub(t, two));
+            let c1 = ar.intern(Node::Sub(t, two));
             let km2 = ar.imm((-2i64) as u64);
-            let ha = ar.intern_ck(Node::Add(r0, km2));
-            let h = ar.intern_ck(in_mem(ha, 8));
+            let ha = ar.intern(Node::Add(r0, km2));
+            let h = ar.intern(in_mem(ha, 8));
             let kh = ar.imm(hdr);
-            let c2 = ar.intern_ck(Node::Sub(h, kh));
+            let c2 = ar.intern(Node::Sub(h, kh));
             let k6 = ar.imm(6);
-            let fa = ar.intern_ck(Node::Add(r0, k6));
-            let fw = ar.intern_ck(in_mem(fa, 8));
+            let fa = ar.intern(Node::Add(r0, k6));
+            let fw = ar.intern(in_mem(fa, 8));
             let ka = ar.imm(atom);
-            let c3 = ar.intern_ck(Node::Sub(fw, ka));
-            let fl = ar.intern_ck(in_flags());
-            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let c3 = ar.intern(Node::Sub(fw, ka));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
@@ -6034,15 +6034,15 @@ mod path_check {
 
         /// `is_list`: `cmp r0, NIL; je yes; t = r0 & 3; cmp t, 1; je yes; ud2`.
         fn list_test_seg(ar: &mut Arena) -> Segment {
-            let r0 = ar.intern_ck(in_reg(0));
+            let r0 = ar.intern(in_reg(0));
             let nil = ar.imm(crate::abi::TERM_NIL);
-            let c1 = ar.intern_ck(Node::Sub(r0, nil));
+            let c1 = ar.intern(Node::Sub(r0, nil));
             let k3 = ar.imm(3);
-            let t = ar.intern_ck(Node::And(r0, k3));
+            let t = ar.intern(Node::And(r0, k3));
             let one = ar.imm(1);
-            let c2 = ar.intern_ck(Node::Sub(t, one));
-            let fl = ar.intern_ck(in_flags());
-            let eq = ar.intern_ck(Node::SetCC(cond_code(Cond::Eq), fl, fl));
+            let c2 = ar.intern(Node::Sub(t, one));
+            let fl = ar.intern(in_flags());
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), fl, fl));
             Segment {
                 steps: alloc::vec![
                     st(StepKind::Float, alloc::vec![Write { loc: Loc::Flags, val: c1 }], 1),
