@@ -183,4 +183,20 @@ theorem sub_bwd_const {a k : BitVec 64} {lo hi : Int} (hr : lo ≤ (a - k).toInt
   have e : a - k + k = a := by bv_decide
   rwa [e] at this
 
+/-! ## `AX_MASK` / `AX_AND_ALL` (RULES.md §DERIVE rows) -/
+
+/-- `AX_MASK`: `x & m = v`, `m' ⊆ m` ⇒ `x & m' = v & m'`. -/
+theorem mask_sub {x m m' v : BitVec 64} (h : x &&& m = v) (hs : m' &&& m = m') :
+    x &&& m' = v &&& m' := by
+  bv_decide
+
+/-- `AX_MASK`: two mask facts disagreeing on `m ∩ m'` close the path. -/
+theorem mask_clash {x m m' v v' : BitVec 64} (h : x &&& m = v) (h' : x &&& m' = v')
+    (hd : v &&& m' ≠ v' &&& m) : False := by
+  bv_decide
+
+/-- `AX_AND_ALL`: `(x & y) & m = m` ⇒ `x & m = m`. -/
+theorem and_and_all {x y m : BitVec 64} (h : (x &&& y) &&& m = m) : x &&& m = m := by
+  bv_decide
+
 end BeamcProofs.RouteB.Derive
