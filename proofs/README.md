@@ -149,7 +149,7 @@ only.
 - `model.LoadsImage obj …`, seven trusted clauses about the runtime / loader (each a TCB / META row): `coherent` (TCB-ORACLE), `interned` (META-RT), `booting` (META-LOAD: G1 entry state, boot frame, `entered_args`), `marks` (META-RT), `loads` (META-LOAD: the object's atom table), `bifTable` (R-RT-BIFTABLE), `thunkReturn` (THUNK-RETURN, META-RT).
 - `SafeFrom (sourceStep …) start` (inside `EndToEndRefines`): the refinement is promised only for source entries from which the reference semantics never gets stuck. Where the source BEAM program has no defined behaviour (the reference step is stuck: e.g. an operation outside the modelled fragment, or a case the reference semantics leaves undefined), the statement says nothing about that call (CONCLUSION_ANTECEDENTS; non-emptiness: `F0Safe.f0Module_safeFrom`).
 - linux-x86_64 only (AArch64: by refusal, item 3).
-- only programs the narrow certified build accepts (item 2); a hello with literal tables is refused today.
+- only programs the narrow certified build accepts (item 2); a module with a literal table is accepted when its code reads no literal (literal-reading opcodes are outside the narrow fragment).
 
 Reservations, each with its row:
 
@@ -159,7 +159,7 @@ Reservations, each with its row:
    certified build accepts is a measured number (headline reading (b)), not part of the theorem.
    Open: FAILSTOP-SCOPE.
 2. **Narrow fragment only.** The certified build accepts only programs inside the narrow fragment
-   (SCOPE_REJECT `NARROW`: F0 opcodes, no closures / MakeFun, empty literal tables, no fallback
+   (SCOPE_REJECT `NARROW`: F0 opcodes, no closures / MakeFun, no literal-reading instruction, no fallback
    apply, no caught send, linux-x86_64, … with the widening list); anything else is refused
    (fail-closed), so the statement is vacuous there.
 3. **AArch64 half by refusal.** The AArch64 conjunct holds because the certified build refuses

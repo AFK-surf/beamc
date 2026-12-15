@@ -152,7 +152,7 @@ theorem callsDirect_of_narrow {beam : BeamcCore.Lift.beam.BeamProgram} {core : B
   rw [mEq] at tables
   obtain ⟨e, atE, arity⟩ := tables.callArity ins mem op78 n i shape
   obtain ⟨modules, _⟩ := Narrow.check_narrow_ok narrow
-  have small := (Narrow.narrow_instr_true ((modules m mMem).2.1 ins mem)).arity op n i shape
+  have small := (Narrow.narrow_instr_true ((modules m mMem).1 ins mem)).arity op n i shape
   -- the import index
   have castI : (UScalar.cast .Usize i).val = i.val := by
     have inside := (List.getElem?_eq_some_iff.mp atE).1
@@ -258,7 +258,7 @@ theorem rows_of_lift {beam : BeamcCore.Lift.beam.BeamProgram} {core : BeamcCore.
   exact LiftF0Rows.lift_function_f0
     (direct := fun c n => ImportedDirect beam plan c n ∨ LocalDirect core f.mod_atom.val c n)
     (LiftFuncRows.f0Function_of_ranges prepares
-      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).2.1 ins insMem))
+      (fun m mem ins insMem => Narrow.narrow_instr_true ((modules m mem).1 ins insMem))
       (fun m mem => (ranges m mem).1) few _)
     (fun info _ mc atInfo atModule atMc => by
       rw [infoFAt] at atInfo

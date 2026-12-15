@@ -31616,23 +31616,19 @@ def ssa.program.first_wide_module_loop0.body
     let bm ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
         beam.BeamModule) v i
-    let i2 := alloc.vec.Vec.len bm.literals
-    let bad1 ← if i2 != 0#usize
+    let i2 := alloc.vec.Vec.len bm.code
+    let i3 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+    let bad1 ← if i2 > i3
                  then ok i
                  else ok bad
-    let i3 := alloc.vec.Vec.len bm.code
-    let i4 ← lift (UScalar.cast .Usize core.num.U32.MAX)
-    let bad2 ← if i3 > i4
-                 then ok i
-                 else ok bad1
-    let bad3 ←
-      ssa.program.first_wide_module_loop0_loop0 v bad2 i bm.code 0#usize
-    let i5 := alloc.vec.Vec.len v
-    if bad3 < i5
-    then let i6 := alloc.vec.Vec.len v
-         ok (cont (bad3, i6))
-    else let i6 ← i + 1#usize
-         ok (cont (bad3, i6))
+    let bad2 ←
+      ssa.program.first_wide_module_loop0_loop0 v bad1 i bm.code 0#usize
+    let i4 := alloc.vec.Vec.len v
+    if bad2 < i4
+    then let i5 := alloc.vec.Vec.len v
+         ok (cont (bad2, i5))
+    else let i5 ← i + 1#usize
+         ok (cont (bad2, i5))
   else ok (done bad)
 
 /-- [beamc_core::ssa::program::first_wide_module]: loop 0:
@@ -32736,6 +32732,63 @@ def ssa.program.record_free_loop
 def ssa.program.record_free (t : beam.etf.EtfTerm) : Result Bool := do
   ssa.program.record_free_loop t true 0#usize
 
+/-- [beamc_core::ssa::program::literal_shapes]: loop body 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop_body]
+def ssa.program.literal_shapes_loop.body
+  (t : beam.etf.EtfTerm) (ok1 : Bool) (i : Std.Usize) :
+  Result (ControlFlow (Bool × Std.Usize) Bool)
+  := do
+  let i1 := alloc.vec.Vec.len t.nodes
+  if i < i1
+  then
+    let en ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+        beam.etf.EtfNode) t.nodes i
+    let b ←
+      match en with
+      | beam.etf.EtfNode.Int _ => ok true
+      | beam.etf.EtfNode.BigInt _ _ => ok true
+      | beam.etf.EtfNode.Atom _ => ok true
+      | beam.etf.EtfNode.Nil => ok true
+      | beam.etf.EtfNode.FloatBits _ => ok true
+      | beam.etf.EtfNode.Tuple _ => ok true
+      | beam.etf.EtfNode.Cons _ _ => ok true
+      | beam.etf.EtfNode.Binary bytes bit_size =>
+        do
+        let i2 := alloc.vec.Vec.len bytes
+        let i3 ← lift (UScalar.cast .U64 i2)
+        let i4 ← i3 * 8#u64
+        ok (bit_size <= i4)
+      | beam.etf.EtfNode.Map keys values =>
+        let i2 := alloc.vec.Vec.len keys
+        let i3 := alloc.vec.Vec.len values
+        ok (i2 = i3)
+      | beam.etf.EtfNode.Export module function _ =>
+        do
+        let i2 ← lift (UScalar.cast .Usize module)
+        let i3 ← lift (UScalar.cast .Usize function)
+        ok ((i2 < i) && (i3 < i))
+      | beam.etf.EtfNode.NativeRecord _ _ _ _ _ => ok true
+    let i2 ← i + 1#usize
+    ok (cont (ok1 && b, i2))
+  else ok (done ok1)
+
+/-- [beamc_core::ssa::program::literal_shapes]: loop 0:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[rust_loop]
+def ssa.program.literal_shapes_loop
+  (t : beam.etf.EtfTerm) (ok1 : Bool) (i : Std.Usize) : Result Bool := do
+  loop
+    (fun (ok2, i1) => ssa.program.literal_shapes_loop.body t ok2 i1)
+    (ok1, i)
+
+/-- [beamc_core::ssa::program::literal_shapes]:
+    Source: 'crates/beamc-core/src/ssa/program.rs' -/
+@[reducible]
+def ssa.program.literal_shapes (t : beam.etf.EtfTerm) : Result Bool := do
+  ssa.program.literal_shapes_loop t true 0#usize
+
 /-- [beamc_core::ssa::program::module_literals_keys_narrow]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
 @[rust_loop_body]
@@ -32754,7 +32807,12 @@ def ssa.program.module_literals_keys_narrow_loop0.body
     let r ← beam.etf.decode_etf s
     let b ←
       match r with
-      | core.result.Result.Ok t => ssa.program.record_free t
+      | core.result.Result.Ok t =>
+        do
+        let b1 ← ssa.program.record_free t
+        if b1
+        then ssa.program.literal_shapes t
+        else ok false
       | core.result.Result.Err _ => ok true
     let l1 ← l + 1#usize
     ok (cont (ok1 && b, l1))
