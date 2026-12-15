@@ -1091,6 +1091,17 @@ def main(obligations_file):
                  "what closes it]; %r is not a TCB or META_REMOVABLE id" % (row[0], row[1] if len(row) > 1 else None))
     print("TCB-UNTESTED (trusted clauses no executable differential checks; not in OPEN TOTAL): %d"
           % len(TCB_UNTESTED))
+    for row in HELLO_VACUOUS:
+        if len(row) != 5 or not all(isinstance(x, str) and x for x in row):
+            fail("HELLO_VACUOUS %s: rows are [id, what fails for hello88, owner, closes, evidence]" % (row[0],))
+    untested_ids = [r[0] for r in TCB_UNTESTED]
+    for i, _ in HELLO_VACUOUS_EXCLUDED:
+        if i not in untested_ids:
+            fail("HELLO_VACUOUS_EXCLUDED %s is not a TCB_UNTESTED id" % i)
+    hv_untested = [i for i in untested_ids if i not in {i for i, _ in HELLO_VACUOUS_EXCLUDED}]
+    print("HELLO-VACUOUS (rows false for hello88's real run or making the headline vacuous for it; lead 12-15: "
+          "the milestone needs b1 = yes and 0): %d   (%s; + %d TCB-UNTESTED, fail closed)"
+          % (len(HELLO_VACUOUS) + len(hv_untested), " ".join(r[0] for r in HELLO_VACUOUS), len(hv_untested)))
     print("SCOPE (statements of what the conclusion leaves out by choice; not in OPEN TOTAL): %d   (%s)"
           % (len(SCOPE_STATEMENTS), " ".join(x.split(" ", 1)[0] for x in SCOPE_STATEMENTS)))
     rt_fields = runtrace_fields(root)

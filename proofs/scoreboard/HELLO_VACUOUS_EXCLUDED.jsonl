@@ -1,0 +1,5 @@
+# TCB_UNTESTED rows not counted in hello-vacuous: a probe on hello88 decided they hold, or they say nothing a hello88
+# run can falsify. Each entry: [TCB_UNTESTED id, why it is not counted]. Read by top_obligations.py and headline combine.py.
+#kind list tuple
+["U-ISA-A64-SILICON", "AArch64 only; hello's certified target is linux-x86_64 (TARGET-X86-ONLY)"]
+["U-LEAN-RECHECK", "a trust in the Lean kernel's check of the proofs, not a claim about a run of hello88"]

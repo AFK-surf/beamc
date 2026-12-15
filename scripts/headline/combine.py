@@ -6,7 +6,7 @@ usage: combine.py <raw.json> <functions.tsv> <truth.json> <proved.json> <provena
   writes headline.json on stdout and the one-line summary (<= 140 characters) to <summary.txt>.
 
 The summary leads with the theorem and reading (b) (proofs/README, readings):
-  `thm proved|pending|unproved|unchecked · b1 yes|no · b2 N/M · b3 <n>@<MFA>`
+  `thm proved|pending|unproved|unchecked · b1 yes|no · b2 N/M · b3 <n>@<MFA> · hv N`
 - b1: does the certified build (`compile_program_certified`) make a binary of hello88
   (hello88.txt, `b2-census`'s `#b1`);
 - b2: the functions of hello88 (module_info excluded) the certified build refuses neither for
@@ -304,8 +304,42 @@ else:
     if not sha.startswith(b3["beamc_sha"]):
         b3_s += " ({})".format(b3["beamc_sha"][:8])
 
+# hello-vacuous (lead 12-15): the registered rows false for hello88's real run or making the
+# headline vacuous for it, counted from proofs/scoreboard/HELLO_VACUOUS.jsonl (one JSON array of 5
+# fields per row; `#` lines are comments). A malformed row is not counted around: not measured.
+hv_p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "proofs", "scoreboard", "HELLO_VACUOUS.jsonl")
+hello_vacuous = None
+if os.path.exists(hv_p):
+    hv_ids = []
+    for i, line in enumerate(open(hv_p), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            row = None
+        if not (isinstance(row, list) and len(row) == 5 and all(isinstance(x, str) for x in row)):
+            sys.exit(f"combine: HELLO_VACUOUS.jsonl line {i} is not a 5-string JSON array")
+        hv_ids.append(row[0])
+    # Fail closed (lead 12-15 12:27): every TCB_UNTESTED row counts unless HELLO_VACUOUS_EXCLUDED lists it.
+    sb = os.path.dirname(hv_p)
+    def sb_rows(name):
+        rows = []
+        for line in open(os.path.join(sb, name)):
+            if line.strip() and not line.startswith("#"):
+                rows.append(json.loads(line))
+        return rows
+    excluded = {r[0] for r in sb_rows("HELLO_VACUOUS_EXCLUDED.jsonl")}
+    hv_ids += [r[0] for r in sb_rows("TCB_UNTESTED.jsonl") if r[0] not in excluded and r[0] not in hv_ids]
+    hello_vacuous = {"count": len(hv_ids), "ids": hv_ids,
+                     "definition": "rows of proofs/scoreboard/HELLO_VACUOUS.jsonl plus TCB_UNTESTED rows not in HELLO_VACUOUS_EXCLUDED: false for hello88's real run (or undecided, fail closed), "
+                                   "or making the headline vacuous for it; hello is verified-compiled when b1 = yes "
+                                   "and this count = 0"}
+hv_s = str(hello_vacuous["count"]) if hello_vacuous else "n/a"
+
 out = {
     "reading_b": reading_b,
+    "hello_vacuous": hello_vacuous,
     "headline": headline,
     "otp_whole": otp_whole,
     "truth": truth,
@@ -377,8 +411,8 @@ def si(n):
 # The theorem and reading (b) lead; the per-module count (the single-module world) follows.
 thm = "proved" if counted else "unproved" if proved["checked"] else "pending" if proved.get("pending") else "unchecked"
 def summary_with(b3_text):
-    return "thm {} · b1 {} · b2 {}/{} · {} | 1-mod {}/{} ({} fn) · prog {}/{} · mut esc {}/{}, {}/{}".format(
-        thm, "yes" if reading_b["b1"]["binary"] else "no", b2_counts["b2"], b2_counts["functions"], b3_text,
+    return "thm {} · b1 {} · b2 {}/{} · {} · hv {} | 1-mod {}/{} ({} fn) · prog {}/{} · mut esc {}/{}, {}/{}".format(
+        thm, "yes" if reading_b["b1"]["binary"] else "no", b2_counts["b2"], b2_counts["functions"], b3_text, hv_s,
         pm["compiled"], pm["total"], pm["functions_compiled"],
         programs["passed"], programs["total"],
         mut["selection"]["escapes"], si(mut["selection"]["result"]["mutants"]),
