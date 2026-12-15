@@ -37,7 +37,7 @@ theorem guardAhead_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p :
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch AbiWitness.abiReal prog runtime s0 fc process args)
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∀ k trace m',
@@ -127,7 +127,7 @@ theorem guardAhead_of_call {arch : Arch} {prog : Prog} {cert : Cert} {p : ssa.Ss
     (xretNe : prog.xret ≠ 0)
     {call : BeamcProofs.Opt.FullPassSound.ExportedCall} {point : Point} {process : Process W}
     (entered : call.entry code = some point)
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code) (State.initial point process call.args))
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0)
     (entryLink : ∃ fc, cert.funcs s0.func = some fc ∧ point = ⟨fc.modAtom, fc.base⟩ ∧

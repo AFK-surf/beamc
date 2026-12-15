@@ -109,7 +109,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
         (ctxWord Sim.F0.AbiWitness.abiReal (bootView (W := World) (x.r Arch.x86.heapReg) x.mem proc
           lo top) .stackLimit).toNat)
     -- `F0-ONE-PROCESS` (named premise, false for hello): no signal ever reaches the process
-    (one : model.runtime.OneProcess)
+    (arr : model.runtime.ArrivalsOk (BeamcProofs.Sim.MachEv.linkF0Adm model.link.names))
     (ahead : ∀ call process s0 (lowered : FullSsa.Program) point,
       Opt.Extracted.CoreToFullSsa.programExt (loweredProgram st.optimized st.low)
         (linkExternal model.link) = some lowered →
@@ -151,7 +151,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (relocs := (Image.ofProgram final).relocs) (qtext := obj.text)
     (instX86_instanceOf (instX86Layout_of_finish hfin hv hfun xretNotEntry xretNe frameFits))
     rfl rfl progOf boots (codeQuietX86_of marks.quiet) hcode D P F (ThunkReturnX86.of_prefix hextra hlen th)
-    (fun _ _ _ _ _ h => (Runtime.Fetches.of_oneProcess one h).2.1) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
+    (fun _ _ _ _ _ h => Runtime.Fetches.exit_none arr.noExit h) leaSym (returnLandingX86_shorter (returnLandingX86_of marks.landing rfl) hcode)
     noSite exports limit16 (fun _ core => x86BootState_bins core) ahead
   rw [hpad] at inner
   have outer := PrefixX86.nativeMachEvConcl_prefix (relocs := (Image.ofProgram final).relocs)

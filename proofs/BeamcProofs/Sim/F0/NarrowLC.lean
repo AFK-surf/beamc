@@ -39,7 +39,7 @@ theorem machSim_narrow_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog runtime s0 fc process args)
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -82,7 +82,7 @@ theorem machSim_narrow_live_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : C
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog runtime s0 fc process args)
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
@@ -109,7 +109,7 @@ theorem machSim_narrow_live_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : C
   obtain ⟨hop, start, wk, inFlight, dead⟩ :=
     f0_hop_live_wkT (runtime := runtime)
       (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) traces
-      (frameEnterTotal_of real chk.fits) init hfc boot one.arrivalsOk safe
+      (frameEnterTotal_of real chk.fits) init hfc boot one safe
   refine ⟨hop.reachFrom s0, RankedSimulationRel.reachFrom_start start, fun related => ?_,
     fun related => dead (RankedSimulationRel.reachFrom_related related)⟩
   obtain ⟨g, w, c⟩ := wk (RankedSimulationRel.reachFrom_related related)

@@ -87,7 +87,7 @@ theorem machSimAtBoot_of_live {st : Stages} {i : MachEvInst} {runtime : Runtime 
           BootOk i.arch i.abi i.prog runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩)
     (live : ∀ {s0 : MachEv.State W} {f : Nat}, Init i.arch i.abi i.prog f s0 → ∀ {fc : FuncCert},
       cert.funcs s0.func = some fc → ∀ {process : Process W} {args : List FullVal},
-      BootOk i.arch i.abi i.prog runtime s0 fc process args → runtime.OneProcess →
+      BootOk i.arch i.abi i.prog runtime s0 fc process args → runtime.ArrivalsOk i.prog.f0Adm →
       SafeFrom (FullSsa.step runtime lowered) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
       ∃ hop : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl W) runtime)
           (Ends i.arch i.abi i.prog (i.tbl W))

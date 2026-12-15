@@ -34,7 +34,7 @@ theorem machSim_narrow_live_lcl {arch : Arch} {abi : Abi} {prog : Prog} {cert : 
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog runtime s0 fc process args)
-    (one : runtime.OneProcess)
+    (one : runtime.ArrivalsOk prog.f0Adm)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∃ hop : RankedSimulationRel
