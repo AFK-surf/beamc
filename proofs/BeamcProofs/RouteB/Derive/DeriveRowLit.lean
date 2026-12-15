@@ -188,4 +188,45 @@ theorem row_lit_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Aren
         ok_inj h; subst h; exact ⟨⟨hd, hx, hr⟩, rfl, rfl⟩
   all_goals (ok_inj h; subst h; exact ⟨⟨hd, hx, hr⟩, rfl, rfl⟩)
 
+/-- **`AX_SEED`**: `row_seed` (every literal of `Γ` through `row_lit`) keeps the invariants. -/
+theorem row_seed_ok {ρ : Nat → BitVec 64} {ar : BeamcCore.Opt.ssa_sym.sym.Arena}
+    {g : certcheck_derive.Gamma} {st st' : certcheck_derive.St}
+    (hw : WordSem ρ ar) (hs : SetSem ρ ar)
+    (hlits : ∀ p ∈ g.lits.v.val, ρ p.1.val = boolWord p.2)
+    (hI : LitInv ρ st) (h : certcheck_derive.row_seed ar g st = ok st') :
+    LitInv ρ st' ∧ st'.vals = st.vals ∧ st'.bottom = st.bottom := by
+  unfold certcheck_derive.row_seed certcheck_derive.row_seed_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (q : certcheck_derive.St × Usize) => LitInv ρ q.1 ∧ q.1.vals = st.vals ∧ q.1.bottom = st.bottom)
+    (fun (r : certcheck_derive.St) => LitInv ρ r ∧ r.vals = st.vals ∧ r.bottom = st.bottom) ?_ ?_ _ _
+    ⟨hI, rfl, rfl⟩ h
+  · rintro ⟨s1, j⟩ ⟨s2, j2⟩ ⟨I1, v1, b1⟩ hb
+    unfold certcheck_derive.row_seed_loop.body at hb
+    dsimp only at hb ⊢
+    split at hb
+    · split at hb
+      · ok_inj hb
+      split at hb
+      · ok_inj hb
+      obtain ⟨i2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨s3, hs3, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨i3, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      ok_inj hb; obtain ⟨rfl, rfl⟩ := hb
+      obtain ⟨I3, v3, b3⟩ := row_lit_ok hw hs hlits I1 hs3
+      exact ⟨I3, v3.trans v1, b3.trans b1⟩
+    · ok_inj hb
+  · rintro ⟨s1, j⟩ r inv hb
+    unfold certcheck_derive.row_seed_loop.body at hb
+    dsimp only at hb ⊢
+    split at hb
+    · split at hb
+      · ok_inj hb; subst hb; exact inv
+      split at hb
+      · ok_inj hb; subst hb; exact inv
+      obtain ⟨i2, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨s3, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      obtain ⟨i3, -, hb⟩ := (bind_eq_ok _ _ _).mp hb
+      ok_inj hb
+    · ok_inj hb; subst hb; exact inv
+
 end BeamcProofs.RouteB.Derive
