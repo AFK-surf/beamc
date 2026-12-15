@@ -32,11 +32,13 @@ def F0Emit (direct : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
   | _ => False
 
 /-- The terminators the lifter emits for the F0 fragment: every terminator but a closure tail
-call; a direct tail call meets `direct` (callee, argument count). A caller that needs nothing of
-direct tail calls takes `fun _ _ => True`. -/
+call; a direct tail call meets `direct` (callee, argument count), and a raise is an `error`
+(`abi::EXC_ERROR`, the class `func_info` raises). A caller that needs nothing of direct tail calls
+takes `fun _ _ => True`. -/
 def F0TermOut (direct : ssa.FuncId → Nat → Prop) : ssa.SsaTerm → Prop
   | .TailCallDirect c args => direct c args.val.length
   | .TailCallFun _ _ => False
+  | .Raise cls _ => cls.val = 2
   | _ => True
 
 /-- Every row of the lifter's output before compaction has the F0 shape. -/
@@ -124,7 +126,7 @@ theorem remap_term_out {t moved : ssa.SsaTerm} {map : Slice U32}
   | _ =>
     simp only [ssa.verify.remap_term] at run
     obtain rfl := Result.ok_injective run
-    trivial
+    exact allowed
 
 theorem header_f0 {flag : Bool} {instrs : List ssa.SsaInstr} (rows : ∀ ins ∈ instrs, F0Emit direct ins) :
     ∀ ins ∈ headerInstructions flag instrs, F0Emit direct ins := by

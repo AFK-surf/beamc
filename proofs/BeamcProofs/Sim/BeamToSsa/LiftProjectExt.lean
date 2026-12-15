@@ -4,6 +4,8 @@ import BeamcProofs.Sim.BeamToSsa.LiftF0Compact
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtCode
 import BeamcProofs.Opt.Extracted.CoreToFullSsaModuleLayout
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtAgree
+import BeamcProofs.Opt.Extracted.CoreToFullSsaF0
+import BeamcProofs.Ssa.VerifyWF
 
 /-! # The lift's extended rows project to `programExt`
 
@@ -16,7 +18,7 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
 open Spec FullMachine
 open Aeneas.Std BeamcCore.Opt BeamcProofs.Opt.Extracted
 
-open private primitiveBlock function_width mapM_at moduleCode extendedProgram from
+open private primitiveBlock function_width mapM_at moduleCode extendedProgram continuation_none from
   BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout placeFunctions)
 open BeamcProofs.Opt.FullPassSound.Gvn (instructionCount)
@@ -390,5 +392,97 @@ theorem program_lower {direct : ssa.FuncId → Nat → Prop} {core : ssa.SsaProg
         rw [Nat.zero_add, rowEq] at this
         rw [this]
         rfl
+
+/-! ## The lift links a narrow program -/
+
+/-- An instruction of the narrow fragment has a lift row: a reference row where the reference
+translation takes it (`RefInstr`), and a guard primitive's test or comparison row otherwise. -/
+theorem instr_some_f0 {direct : ssa.FuncId → Nat → Prop} {names : CoreToFullSsa.ExtCtx}
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : CoreToFullSsa.Link}
+    {i : ssa.SsaInstr} (shape : LiftF0Compact.F0Emit direct i)
+    (ref : (∀ dsts op args, i ≠ .Prim dsts op args none) → CoreToFullSsa.RefInstr link f i)
+    (typed : ∀ dsts op args, i = .Prim dsts op args none → CoreToFullSsa.boolRep f dsts.val = some false) :
+    ∃ row, LiftSsaExt.instr names f base entry i link = some row := by
+  unfold LiftSsaExt.instr
+  rw [callEdge_f0 shape]
+  simp only
+  cases hi : CoreToFullSsa.instr f base entry i link with
+  | some b => cases b <;> exact ⟨_, rfl⟩
+  | none =>
+    simp only
+    cases i
+    all_goals try (simp only [LiftF0Compact.F0Emit] at shape; done)
+    all_goals try (exact absurd hi (Option.isSome_iff_ne_none.mp
+      (CoreToFullSsa.instr_isSome (ref (by intro d o a h; cases h)))))
+    case Prim dsts op args fail =>
+      cases fail with
+      | some _ => simp only [LiftF0Compact.F0Emit] at shape
+      | none =>
+        have bool := typed dsts op args rfl
+        have guard := shape.2
+        cases op <;> simp only [LiftF0Compact.GuardPrim] at guard
+        all_goals try (cases ‹ssa.TypeTest›)
+        all_goals first
+          | (exact absurd hi (Option.isSome_iff_ne_none.mp rfl))
+          | (simp only [CoreToFullSsa.testPrim, bool, continuation_none, LiftSsaExt.primitiveWithOperands,
+              LiftSsaExt.prim, CoreToFullSsa.prim, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+             exact ⟨_, rfl⟩)
+
+private theorem edge_some {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {t : ssa.BlockId}
+    {args : List ssa.ValId} (ok : BeamcProofs.Ssa.EdgeOK f t args) :
+    ∃ e, CoreToFullSsa.edge f base entry t args = some e := by
+  obtain ⟨inside, arity, _⟩ := ok
+  simp [CoreToFullSsa.edge, List.getElem?_eq_getElem inside, arity]
+
+private theorem termBlock_of_term {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {t : ssa.SsaTerm}
+    (notSwitch : ∀ v k cs d a, t ≠ .Switch v k cs d a) (h : (LiftSsaExt.term f base entry t link).isSome) :
+    ∃ row, LiftSsaExt.termBlock f base entry t link = some row := by
+  obtain ⟨tail, ht⟩ := Option.isSome_iff_exists.mp h
+  cases t
+  case Switch => exact absurd rfl (notSwitch _ _ _ _ _)
+  all_goals exact ⟨_, by simp only [LiftSsaExt.termBlock, ht, Option.map_some]⟩
+
+private theorem term_of_reference {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
+    {link : CoreToFullSsa.Link} {t : ssa.SsaTerm} (ok : CoreToFullSsa.RefTerm link f t) :
+    (LiftSsaExt.term f base entry t link).isSome := by
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp
+    (CoreToFullSsa.term_isSome (base := base) (entry := entry) (localEntry := fun _ => none) ok)
+  rw [LiftSsaExt.term_reference hx]
+  rfl
+
+/-- A terminator of the narrow fragment that passes the verifier's edge checks (`TermOK`) has a lift
+row; a direct tail call needs a callee the translation links (`DirectTailOk`). -/
+theorem term_some_f0 {direct : ssa.FuncId → Nat → Prop} {f : ssa.SsaFunction} {base : Nat}
+    {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {t : ssa.SsaTerm}
+    (out : LiftF0Compact.F0TermOut direct t) (edges : BeamcProofs.Ssa.TermOK f t)
+    (tails : ∀ c args, t = .TailCallDirect c args → CoreToFullSsa.DirectTailOk link f c args.val) :
+    ∃ row, LiftSsaExt.termBlock f base entry t link = some row := by
+  cases t
+  case Switch value kind cases target args =>
+    obtain ⟨arms, fallback⟩ := edges
+    obtain ⟨e, he⟩ := edge_some (base := base) (entry := entry) fallback
+    obtain ⟨lowered, hl⟩ := CoreToFullSsa.mapM_isSome (xs := cases.val)
+      (g := fun c => (CoreToFullSsa.edge f base entry c.target c.args.val).map (LiftSsaExt.switchKey c.key, ·))
+      (fun c member => by
+        obtain ⟨e', he'⟩ := edge_some (base := base) (entry := entry) (arms c member)
+        simp [he'])
+    exact ⟨_, by simp only [LiftSsaExt.termBlock, hl, he, Option.bind_eq_bind, Option.bind_some,
+      Option.pure_def]⟩
+  case TailCallFun => exact out.elim
+  all_goals apply termBlock_of_term (by intro _ _ _ _ _ h; cases h)
+  case Raise cls reason =>
+    simp only [LiftF0Compact.F0TermOut] at out
+    simp [LiftSsaExt.term, CoreToFullSsa.exceptionClass, out]
+  case Jump target args =>
+    obtain ⟨inside, arity, _⟩ := edges
+    exact term_of_reference ⟨_, List.getElem?_eq_getElem inside, arity⟩
+  case Branch cond yes ys no ns =>
+    obtain ⟨_, yesOk, noOk⟩ := edges
+    obtain ⟨e1, h1⟩ := edge_some (base := base) (entry := entry) yesOk
+    obtain ⟨e2, h2⟩ := edge_some (base := base) (entry := entry) noOk
+    simp [LiftSsaExt.term, CoreToFullSsa.term, h1, h2]
+  case TailCallDirect c args => exact term_of_reference (tails c args rfl)
+  all_goals exact term_of_reference trivial
 
 end BeamcProofs.Sim.BeamToSsa.LiftVertical

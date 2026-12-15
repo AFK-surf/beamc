@@ -1256,6 +1256,17 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
         SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
         }
+        SsaInstr::Prim {
+            dsts, fail: None, ..
+        } => {
+            // A guard primitive writes one raw Boolean (`FnLift::test` makes it with
+            // `new_val(Bool)`).
+            if dsts.len() == 1 && (dsts[0].0 as usize) < val_types.len() {
+                !matches!(val_types[dsts[0].0 as usize], ValType::Bool)
+            } else {
+                true
+            }
+        }
         _ => false,
     }
 }
@@ -1885,7 +1896,8 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 ///   tail call (`TailCallDirect`): every `call_ext_only` resolved to a builtin (`TailCallBif`);
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
 /// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
-/// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
+/// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`), and
+///   every `Prim` without a failure edge writes one `Bool` value (`FnLift::test`);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
 ///   module exports a closed-world override name;
 /// - no module's atom table names an atom twice (`U1`);
@@ -1919,7 +1931,7 @@ pub fn check_narrow(
     }
     let f = first_refused_function(lifted);
     if f < lifted.functions.len() {
-        return Err(lerr("fallback apply, apply builtin, caught send or non-Term constant in the certified build"));
+        return Err(lerr("fallback apply, apply builtin, caught send, non-Term constant or non-Bool guard in the certified build"));
     }
     let t = first_untabled_module(prog);
     if t < prog.modules.len() {
