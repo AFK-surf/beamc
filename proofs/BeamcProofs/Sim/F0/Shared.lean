@@ -52,18 +52,27 @@ structure PreCheck (arch : Arch) (abi : Abi) (prog : Prog) (s0 u : MachEv.State 
   sp : u.m.regs arch.spReg = s0.m.regs arch.spReg
   ctx : u.m.regs arch.ctxReg = u.proc.ctxAddr
   args : ∀ r ∈ arch.cArgs, u.m.regs r = s0.m.regs r
+  /-- The x registers (the entry's parameters past `cArgs`) are as at the boot. -/
+  xwords : ∀ i, i < abi.xMax → xWord abi u i = xWord abi s0 i
   ra : raOf arch u.m = prog.entryRet
   repr : ∀ w v, FullRepr (heapView arch prog s0) w v → FullRepr (heapView arch prog u) w v
   world : u.proc.world = s0.proc.world
   mailbox : u.proc.mailbox = s0.proc.mailbox
   pending : u.proc.pendingExit = none
   sep : Separated arch abi u
+  xplace : XExtraPlaced abi u
   aligned : ((u.m.regs arch.spReg).toNat + arch.raPush) % 16 = 0
   lo : u.stackLo.toNat ≤ (u.m.regs arch.spReg).toNat
   hi : (u.m.regs arch.spReg).toNat + arch.raPush ≤ u.stackTop.toNat
   limitLo : u.stackLo.toNat + abi.stackGuard + 16 ≤ (ctxWord abi u .stackLimit).toNat
   limitHi : (ctxWord abi u .stackLimit).toNat ≤ (u.m.regs arch.spReg).toNat
   bigLo : 2 ^ 31 + 64 ≤ u.stackLo.toNat
+
+/-- The boot state's `x_extra` placement. -/
+theorem _root_.BeamcProofs.Sim.MachEv.Init.xplace {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat}
+    {s : MachEv.State W} (init : MachEv.Init arch abi prog f s) : XExtraPlaced abi s := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, x⟩ := init
+  exact x.placed
 
 /-- `PreCheck` and the frame fits above `stackLo`. -/
 structure PreFrame (arch : Arch) (abi : Abi) (prog : Prog) (s0 u : MachEv.State W) : Prop

@@ -696,12 +696,12 @@ theorem redsA : RedsRowOk Arch.a64 abiS (progS er) 0 fcA 0 opsA [] 0 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
-  movesOk op h := absurd h List.not_mem_nil
+  movesOk := .nil
   shape := .inl ⟨rfl, fun id l' h => by simp [fcA] at h⟩
 
 theorem jumpA : JumpRowOk Arch.a64 abiS (progS er) 0 fcA 1 [] [] 2 true where
   ops := ⟨opsA, 0, [], 0, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
-    fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
+    .nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
     fun h => absurd h (by er_decide), fun id l' h => by simp [fcA] at h⟩
 
 theorem silentA : SilentRowOk fcA 2 (.ConstSmall 1#u32 42#i64) where
@@ -724,7 +724,7 @@ theorem returnA : ReturnRowOk Arch.a64 abiS (progS er) 0 fcA 3 1#u32 where
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
-    by simp [MoveOk, IsGpr, pinned, Arch.a64],
+    MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.a64]),
     rfl, by er_decide, .inl ⟨rfl, rfl⟩, rfl⟩
 
 -- `module_info/0`
@@ -733,7 +733,7 @@ theorem redsB : RedsRowOk Arch.a64 abiS (progS er) 1 fcB 4 opsB [] 1 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
-  movesOk op h := absurd h List.not_mem_nil
+  movesOk := .nil
   shape := .inr ⟨27#u8, 1#i32, 5#u32, 6#u32, 12, by unfold IsGpr; decide, by er_decide, rfl, rfl, rfl,
     rfl, rfl, fun id l' h => by simp [fcB] at h⟩
 
@@ -752,16 +752,16 @@ theorem coldB : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
         fun i h => by
           obtain rfl : i = 0 := by simp at h; omega
           rfl,
-        by simp [MoveOk, IsGpr, pinned, Arch.a64],
+        MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.a64]),
         rfl, rfl, callYieldB,
-        fun i h => absurd h (Nat.not_lt_zero _), fun op h => absurd h List.not_mem_nil,
+        fun i h => absurd h (Nat.not_lt_zero _), .nil,
         rfl, rfl, rfl, rfl, fun id l' h => by simp [fcB] at h⟩
       roots := rootsInFrameS 1
       raFrame := fun r _ => by er_decide }
 
 theorem jumpB : JumpRowOk Arch.a64 abiS (progS er) 1 fcB 5 [] [] 6 true where
   ops := ⟨opsB, 4, [], 4, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
-    fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
+    .nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
     fun h => absurd h (by er_decide), fun id l' h => by simp [fcB] at h⟩
 
 theorem silentB : SilentRowOk fcB 6 (.ConstAtom 1#u32 31#u32) where
@@ -788,7 +788,7 @@ theorem tailB : TailMfaRowOk Arch.a64 abiS (progS er) (tblS W) 1 fcB 7 25 34 [1#
     fun i h => by
       have : i < 3 := by simpa [movesB] using h
       interval_cases i <;> rfl,
-    by simp [movesB, MoveOk, IsGpr, pinned, Arch.a64, AddrOk, XOff, abiS, abiReal],
+    MovesOk.of_all (by simp [movesB, MoveOk, IsGpr, pinned, Arch.a64, AddrOk, XOff, abiS, abiReal]),
     rfl, rfl, rfl, by er_decide, by unfold IsGpr; decide, rfl, rfl, rfl,
     .inr ⟨by er_decide, 16#u32, rfl, rfl, rfl⟩, rfl, rfl, by er_decide, by er_decide,
     fun i a h => by
@@ -800,7 +800,7 @@ theorem tailB : TailMfaRowOk Arch.a64 abiS (progS er) (tblS W) 1 fcB 7 25 34 [1#
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
-    by simp [MoveOk, IsGpr, pinned, Arch.a64],
+    MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.a64]),
     by er_decide,
     .inr ⟨by er_decide, 16#u32, rfl, rfl, rfl⟩, rfl, callMfaB⟩
   roots := rootsInFrameS 1
@@ -812,7 +812,7 @@ theorem redsC : RedsRowOk Arch.a64 abiS (progS er) 2 fcC 8 opsC [] 1 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
-  movesOk op h := absurd h List.not_mem_nil
+  movesOk := .nil
   shape := .inr ⟨27#u8, 1#i32, 5#u32, 6#u32, 13, by unfold IsGpr; decide, by er_decide, rfl, rfl, rfl,
     rfl, rfl, fun id l' h => by
       simp only [fcC] at h
@@ -839,14 +839,14 @@ theorem coldC : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
         fun i h => by
           have : i < 2 := by simpa using h
           interval_cases i <;> rfl,
-        by simp [MoveOk, IsGpr, pinned, Arch.a64, AddrOk, SlotIn, saveBytes, Prog.saved,
-          savedCsrs, progS]; decide,
+        MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.a64, AddrOk, SlotIn, saveBytes, Prog.saved,
+          savedCsrs, progS]; decide),
         rfl, rfl, callYieldC,
         fun i h => by
           obtain rfl : i = 0 := by simp at h; omega
           rfl,
-        by simp [MoveOk, IsGpr, pinned, Arch.a64, AddrOk, SlotIn, saveBytes, Prog.saved,
-          savedCsrs, progS]; decide,
+        MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.a64, AddrOk, SlotIn, saveBytes, Prog.saved,
+          savedCsrs, progS]; decide),
         rfl, rfl, rfl, rfl, fun id l' h => by
           simp only [fcC] at h
           split_ifs at h with h1 h2 h3
@@ -865,7 +865,7 @@ theorem coldC : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat),
 
 theorem jumpC : JumpRowOk Arch.a64 abiS (progS er) 2 fcC 9 [1#u32] [0#u32] 10 true where
   ops := ⟨opsC, 4, [], 4, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
-    fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
+    .nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
     fun h => absurd h (by er_decide), fun id l' h => by
       simp only [fcC] at h
       split_ifs at h with h1 h2 h3
@@ -900,7 +900,7 @@ theorem tailC : TailMfaRowOk Arch.a64 abiS (progS er) (tblS W) 2 fcC 11 25 34 [3
     fun i h => by
       have : i < 4 := by simpa [movesC] using h
       interval_cases i <;> rfl,
-    by simp [movesC, MoveOk, IsGpr, pinned, Arch.a64, AddrOk, XOff, abiS, abiReal, progS]; decide,
+    MovesOk.of_all (by simp [movesC, MoveOk, IsGpr, pinned, Arch.a64, AddrOk, XOff, abiS, abiReal, progS]; decide),
     rfl, rfl, rfl, by er_decide, by unfold IsGpr; decide, rfl, rfl, rfl,
     .inr ⟨by er_decide, 32#u32, rfl, rfl, rfl⟩, rfl, rfl, by er_decide, by er_decide,
     fun i a h => by
@@ -916,7 +916,7 @@ theorem tailC : TailMfaRowOk Arch.a64 abiS (progS er) (tblS W) 2 fcC 11 25 34 [3
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
-    by simp [MoveOk, IsGpr, pinned, Arch.a64],
+    MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.a64]),
     by er_decide,
     .inr ⟨by er_decide, 32#u32, rfl, rfl, rfl⟩, rfl, callMfaC⟩
   roots := rootsInFrameS 2
@@ -971,17 +971,17 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.a64 abiS
   · exact ⟨opsA, [], rfl, .inl ⟨by simp [abiS, abiReal, progS]; decide,
       { funcs := rfl
         frame := .inl ⟨rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
-        movesOk := fun op h => absurd h List.not_mem_nil
+        movesOk := .nil
         locs := fun j id l h => by simp [fcA] at h }⟩⟩
   · exact ⟨opsB, [], rfl, .inl ⟨by simp [abiS, abiReal, progS]; decide,
       { funcs := rfl
         frame := .inr ⟨by er_decide, ⟨16#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
-        movesOk := fun op h => absurd h List.not_mem_nil
+        movesOk := .nil
         locs := fun j id l h => by simp [fcB] at h }⟩⟩
   · exact ⟨opsC, [], rfl, .inl ⟨by simp [abiS, abiReal, progS]; decide,
       { funcs := rfl
         frame := .inr ⟨by er_decide, ⟨32#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
-        movesOk := fun op h => absurd h List.not_mem_nil
+        movesOk := .nil
         locs := fun j id l hj hl => by
           match j, hj with
           | 0, hj =>
@@ -989,7 +989,7 @@ theorem entriesS : ∀ g fc, certS.funcs g = some fc → EntryCert Arch.a64 abiS
             subst hj
             simp [fcC] at hl
             subst hl
-            exact ⟨0, rfl, trivial, by er_decide⟩
+            exact ⟨by simp [Arch.a64], trivial, by rw [argSrc_reg (r := 0) rfl]; er_decide⟩
           | j + 1, hj => simp [fcC] at hj }⟩⟩
 
 /-- **The premises of the hop hold for the whole F0 run** (AArch64). The three heap facts are

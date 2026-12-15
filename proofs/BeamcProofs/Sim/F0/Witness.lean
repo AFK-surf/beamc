@@ -406,7 +406,7 @@ theorem redsOk0 : RedsRowOk Arch.x86 abi0 prog0 0 fc0 4 ops0 [] 1 where
   funcs := rfl
   start := rfl
   laid i h := absurd h (Nat.not_lt_zero _)
-  movesOk op h := absurd h List.not_mem_nil
+  movesOk := .nil
   shape := .inr ⟨14#u8, 1#i32, 5#u32, 6#u32, 13, by unfold IsGpr; decide, by decide, rfl, rfl, rfl, rfl, rfl,
     fun id l' h => by simp [fc0] at h⟩
 
@@ -444,16 +444,16 @@ theorem coldOk0 : ∀ (reds : Std.U8) (imm : Std.I32) (cold : Std.U32) (kc : Nat
         fun i h => by
           obtain rfl : i = 0 := by simp at h; omega
           rfl,
-        by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide,
+        MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide),
         rfl, rfl, callCertYield,
-        fun i h => absurd h (Nat.not_lt_zero _), fun op h => absurd h List.not_mem_nil,
+        fun i h => absurd h (Nat.not_lt_zero _), .nil,
         rfl, rfl, rfl, rfl, fun id l' h => by simp [fc0] at h⟩
       roots := rootsInFrame0
       raFrame := fun r h => by simp [Arch.x86] at h }
 
 theorem jumpOk5 : JumpRowOk Arch.x86 abi0 prog0 0 fc0 5 [] [] 6 true where
   ops := ⟨ops0, 4, [], 4, rfl, rfl, fun i h => absurd h (Nat.not_lt_zero _),
-    fun op h => absurd h List.not_mem_nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
+    .nil, .inl rfl, rfl, fun _ => ⟨rfl, rfl⟩,
     fun h => absurd h (by decide), fun id l' h => by simp [fc0] at h⟩
 
 theorem silentOk6 : SilentRowOk fc0 6 (.ConstAtom 1#u32 31#u32) where
@@ -480,7 +480,7 @@ theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 (tbl0 W) 0 fc0 7 25 34 [1#u32
     fun i h => by
       have : i < 3 := by simpa [moves0] using h
       interval_cases i <;> rfl,
-    by simp [moves0, MoveOk, IsGpr, pinned, Arch.x86, AddrOk, XOff, abi0, abiReal]  <;> decide,
+    MovesOk.of_all (by simp [moves0, MoveOk, IsGpr, pinned, Arch.x86, AddrOk, XOff, abi0, abiReal]  <;> decide),
     rfl, rfl, rfl, by decide, by unfold IsGpr; decide, rfl, rfl, rfl,
     .inr ⟨by decide, 8#u32, rfl, rfl, rfl⟩, rfl, rfl, by decide, rfl,
     fun i a h => by
@@ -492,7 +492,7 @@ theorem tailOk7 : TailMfaRowOk Arch.x86 abi0 prog0 (tbl0 W) 0 fc0 7 25 34 [1#u32
     fun i h => by
       obtain rfl : i = 0 := by simp at h; omega
       rfl,
-    by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide,
+    MovesOk.of_all (by simp [MoveOk, IsGpr, pinned, Arch.x86]  <;> decide),
     by decide,
     .inr ⟨by decide, 8#u32, rfl, rfl, rfl⟩, rfl, callCertMfa⟩
   roots := rootsInFrame0
@@ -523,7 +523,7 @@ theorem rows0 : F0Rows Arch.x86 abi0 prog0 (tbl0 W) unpack0 code0 cert0 := by
 theorem entryOk0 : EntryBodyOk Arch.x86 abi0 prog0 0 fc0 ops0 [] 0 where
   funcs := rfl
   frame := .inr ⟨by decide, ⟨8#u32, rfl, rfl⟩, rfl, fun i h => absurd h (Nat.not_lt_zero _)⟩
-  movesOk op h := absurd h List.not_mem_nil
+  movesOk := .nil
   locs j id l h := by simp [fc0] at h
 
 theorem entries0 : ∀ g fc, cert0.funcs g = some fc → EntryCert Arch.x86 abi0 prog0 (tbl0 W) g fc := by
@@ -559,9 +559,13 @@ def ctx0 : BitVec 64 := 0x10000000000
 def young0 : BitVec 64 := 0x20000000000
 def lim0 : BitVec 64 := 4294985920
 
+/-- `ctx.x_extra`: the overflow x registers at the bottom of the stack reservation, `8 · 240` bytes
+below `stackLo` (`XExtraSep`). -/
+def xe0 : BitVec 64 := 0x100000000 - 1920
+
 def mem0 : Memory :=
-  ((Memory.write64 (fun _ => 0) sp0 7).write64 (ctx0 + BitVec.ofNat 64 16) lim0).write64
-    (ctx0 + BitVec.ofNat 64 8) young0
+  ((Memory.write64 (Memory.write64 (fun _ => 0) (ctx0 + BitVec.ofNat 64 232) xe0) sp0 7).write64
+    (ctx0 + BitVec.ofNat 64 16) lim0).write64 (ctx0 + BitVec.ofNat 64 8) young0
 
 def regs0 (r : Nat) : BitVec 64 :=
   if r = 4 then sp0 else if r = 15 then ctx0 else if r = 13 then young0 else 0
@@ -576,7 +580,6 @@ def proc0 : Proc Unit where
   cursor := 0
   dict := []
   peers := []
-  xExtra := []
   pendingExit := none
   liveX := 0
   world := ()
@@ -610,7 +613,7 @@ theorem read_ra : mem0.read64 sp0 = 7 := by
       (apart_of_sep (by decide) (by decide) (by decide))]
   exact Memory.read64_write64_same _ _ _
 
-theorem off_le {f : CtxField} (hf : CtxReal abi0 f) : abi0.ctxOff f ≤ 224 := by
+theorem off_le {f : CtxField} (hf : CtxReal abi0 f) : abi0.ctxOff f ≤ 232 := by
   cases f <;> simp_all [abi0, abiReal, CtxReal] <;> omega
 
 theorem sep0 : Separated Arch.x86 abi0 s0 := by
@@ -636,6 +639,36 @@ theorem sep0 : Separated Arch.x86 abi0 s0 := by
     have : (sp0 + 8).toNat = 4296015872 := by decide
     omega
 
+theorem read_xe : mem0.read64 (ctx0 + BitVec.ofNat 64 232) = xe0 := by
+  unfold mem0
+  rw [read64_write64_apart _ (ctx0 + BitVec.ofNat 64 232) (ctx0 + BitVec.ofNat 64 8) _
+      (apart_of_sep (by decide) (by decide) (by decide)),
+    read64_write64_apart _ (ctx0 + BitVec.ofNat 64 232) (ctx0 + BitVec.ofNat 64 16) _
+      (apart_of_sep (by decide) (by decide) (by decide)),
+    read64_write64_apart _ (ctx0 + BitVec.ofNat 64 232) sp0 _
+      (apart_of_sep (by decide) (by decide) (by decide))]
+  exact Memory.read64_write64_same _ _ _
+
+/-- The overflow buffer sits right below `stackLo`, apart from the young generation and `ctx`. -/
+theorem xsep0 : XExtraSep abi0 prog0 s0 := by
+  refine ⟨?_, .inl (by decide), ?_, fun _ _ h => by simp [s0, proc0, prog0] at h,
+    fun _ _ h => by simp [s0, proc0] at h⟩
+  · show (mem0.read64 (ctx0 + BitVec.ofNat 64 232)).toNat + 8 * (256 - 16) =
+      (0x100000000 : BitVec 64).toNat
+    rw [read_xe]; decide
+  · intro f hf
+    right
+    have hle := off_le hf
+    show (0x100000000 : BitVec 64).toNat ≤ (ctx0 + BitVec.ofNat 64 (abi0.ctxOff f)).toNat
+    have e : (ctx0 + BitVec.ofNat 64 (abi0.ctxOff f)).toNat = 0x10000000000 + abi0.ctxOff f := by
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat,
+        Nat.mod_eq_of_lt (show abi0.ctxOff f < 2 ^ 64 by omega),
+        show ctx0.toNat = 0x10000000000 by decide]
+      exact Nat.mod_eq_of_lt (by omega)
+    rw [e]
+    have : (0x100000000 : BitVec 64).toNat = 0x100000000 := by decide
+    omega
+
 /-- The boot state has no heap outside the young generation and `prog0` no constant area, so the
 old words are in memory and separated vacuously. -/
 theorem off0 : OffInMem prog0 s0 ∧ OffSeparated abi0 prog0 s0 :=
@@ -650,7 +683,7 @@ theorem init0 :
     Init Arch.x86 abi0 prog0 0 s0 ∧ BootOk Arch.x86 abi0 prog0 s0 fc0 process0 [] ∧
       cert0.funcs s0.func = some fc0 := by
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, by decide, by decide, by decide, by decide,
-    ?_, ?_, sep0, off0.1, off0.2, bins0.1, bins0.2⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
+    ?_, ?_, sep0, off0.1, off0.2, bins0.1, bins0.2, xsep0⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
     List.Forall₂.nil⟩, rfl⟩
   · show mem0.read64 sp0 = 7
     exact read_ra

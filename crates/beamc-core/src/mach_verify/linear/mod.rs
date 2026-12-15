@@ -25,7 +25,7 @@ pub mod table;
 mod tests;
 
 use crate::lower_rt::{compute_liveness, LowFunction, LowProgram};
-use crate::mach::{reg_info, validate_regalloc_w, MachOp, PhysMachFunction};
+use crate::mach::{validate_regalloc_w, MachOp, PhysMachFunction};
 use crate::Target;
 use matcher::{fail, uncovered_reason, Fail, Mx, NONE};
 
@@ -250,7 +250,6 @@ pub fn linear_check_cert(
 ) -> LinearVerdict {
     let low = &prog.functions[fi];
     let f = &low.ssa;
-    let nargs = reg_info(target).args.len();
     if mf.id != f.id
         || mf.mod_atom != f.mod_atom
         || mf.fun_atom != f.fun_atom
@@ -272,7 +271,7 @@ pub fn linear_check_cert(
     if match_ctx[fi] != 0 {
         return LinearVerdict::Uncovered("match-context parameters");
     }
-    if let Some(why) = uncovered_reason(f, &prog.atom_table, &prog.functions, match_ctx, nargs) {
+    if let Some(why) = uncovered_reason(f, &prog.atom_table, &prog.functions, match_ctx) {
         return LinearVerdict::Uncovered(why);
     }
     // Frame: fits the saved callee-saved registers (and the AArch64 link register).

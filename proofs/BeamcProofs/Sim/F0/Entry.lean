@@ -104,10 +104,9 @@ structure EntryBodyOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : Fu
     (prog.frameSize g ≠ 0 ∧ (∃ fr : Std.U32, fr.val = prog.frameSize g ∧
       ops[q]? = some (.FrameEnter fr)) ∧ fc.opAt fc.base = some (q + 1 + moves.length) ∧
       ∀ i (h : i < moves.length), ops[q + 1 + i]? = some moves[i])
-  movesOk : ∀ op ∈ moves, MoveOk arch abi prog g op
-  locs : ∀ (j : Nat) id l, fc.entry[j]? = some id → fc.loc fc.base id = some l → ∃ r,
-    arch.cArgs[j]? = some r ∧ SrcOk arch abi prog g (Src.ofVLoc l) ∧
-    movesSrc arch moves (Src.ofVLoc l) = .reg r
+  movesOk : MovesOk arch abi prog g moves
+  locs : ∀ (j : Nat) id l, fc.entry[j]? = some id → fc.loc fc.base id = some l → j < arch.cArgs.length + abi.xMax ∧
+    SrcOk arch abi prog g (Src.ofVLoc l) ∧ movesSrc arch moves (Src.ofVLoc l) = argSrc arch abi j
 
 /-- The frame step of the entry template from `u`: nothing (zero frame), or `FrameEnter` to any
 post-state the relation allows. -/
@@ -135,6 +134,87 @@ theorem enterStep_step {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W
 variable {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
   {s0 u : MachEv.State W} {fc : FuncCert}
 
+/-- The `x_extra` fields of `MoveEnv` after the frame is entered: the `x_extra` pointer word lies
+outside the stack, so the entry's stack writes keep it (`PreCheck.xplace`). -/
+theorem moveEnvX_of_pre {s0 u : MachEv.State W} (pre : PreCheck arch abi prog s0 u) {m' : MState}
+    {ent : Bool} (lo' : u.stackLo.toNat ≤ (m'.regs arch.spReg).toNat)
+    (hi : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat)
+    (mem' : ∀ a : BitVec 64, a.toNat + 8 ≤ 2 ^ 64 →
+      (a.toNat + 8 ≤ (m'.regs arch.spReg).toNat ∨ (u.m.regs arch.spReg).toNat ≤ a.toNat) →
+      m'.mem.read64 a = u.m.mem.read64 a) :
+    let s : MachEv.State W := { u with m := m', entered := ent }
+    (ctxWord abi s .xExtra).toNat + 8 * xExtraCap abi = s.stackLo.toNat ∧
+    (∀ f, CtxReal abi f → (ctxA abi s f).toNat + 8 ≤ (ctxWord abi s .xExtra).toNat ∨
+      s.stackLo.toNat ≤ (ctxA abi s f).toNat) ∧
+    (s.stackTop.toNat ≤ s.proc.youngLo.toNat ∨
+      (ctxWord abi u .heapLimit).toNat ≤ (ctxWord abi s .xExtra).toNat) := by
+  intro s
+  have xE : ctxWord abi s .xExtra = ctxWord abi u .xExtra := by
+    obtain ⟨fit, -, outside⟩ := pre.sep.2.2 .xExtra (ctxReal_of_notX (fun _ h => by cases h))
+    show m'.mem.read64 (ctxA abi u .xExtra) = u.m.mem.read64 (ctxA abi u .xExtra)
+    apply mem' _ fit
+    rcases outside with h | h
+    · exact .inl (by show (ctxA abi u .xExtra).toNat + 8 ≤ _; unfold ctxA; omega)
+    · exact .inr (by show _ ≤ (ctxA abi u .xExtra).toNat; unfold ctxA; omega)
+  obtain ⟨xp, xy, xc⟩ := pre.xplace
+  exact ⟨by rw [xE]; exact xp, fun f hf => by rw [xE]; exact xc f hf, by rw [xE]; exact xy⟩
+
+/-- The entry's arguments survive the frame step: the argument registers are not SP, and the
+x registers (`ctx` words, the `x_extra` buffer below `stackLo`) lie outside the new frame. -/
+theorem argWord_after (archOk : ArchOk arch) {s0 u : MachEv.State W}
+    (pre : PreCheck arch abi prog s0 u) {m' : MState} {ent : Bool}
+    (lo' : u.stackLo.toNat ≤ (m'.regs arch.spReg).toNat)
+    (hi : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat)
+    (regs' : ∀ r, r ≠ arch.spReg → m'.regs r = u.m.regs r)
+    (mem' : ∀ a : BitVec 64, a.toNat + 8 ≤ 2 ^ 64 →
+      (a.toNat + 8 ≤ (m'.regs arch.spReg).toNat ∨ (u.m.regs arch.spReg).toNat ≤ a.toNat) →
+      m'.mem.read64 a = u.m.mem.read64 a)
+    {j : Nat} (hj : j < arch.cArgs.length + abi.xMax) :
+    argWord arch abi ({ u with m := m', entered := ent } : MachEv.State W) j =
+      argWord arch abi s0 j := by
+  have ctxW : ∀ f, CtxReal abi f →
+      ctxWord abi ({ u with m := m', entered := ent } : MachEv.State W) f = ctxWord abi u f := by
+    intro f hf
+    obtain ⟨fit, -, outside⟩ := pre.sep.2.2 f hf
+    show m'.mem.read64 (ctxA abi u f) = u.m.mem.read64 (ctxA abi u f)
+    apply mem' _ fit
+    rcases outside with h | h
+    · exact .inl (by show (ctxA abi u f).toNat + 8 ≤ _; unfold ctxA; omega)
+    · exact .inr (by show _ ≤ (ctxA abi u f).toNat; unfold ctxA; omega)
+  unfold argWord
+  cases h : arch.cArgs[j]? with
+  | some r =>
+    simp only
+    have rArg : r ∈ arch.cArgs := List.mem_of_getElem? h
+    rw [show ({ u with m := m', entered := ent } : MachEv.State W).m.regs r = m'.regs r from rfl,
+      regs' r (fun e => archOk.args_sp (e ▸ rArg)), pre.args r rArg]
+  | none =>
+    simp only
+    have hge : arch.cArgs.length ≤ j := by
+      by_contra hc
+      rw [List.getElem?_eq_getElem (by omega)] at h; cases h
+    rw [← pre.xwords _ (by omega)]
+    unfold xWord
+    split
+    · rename_i hx
+      exact ctxW _ hx
+    · rename_i hx
+      have xE := ctxW .xExtra trivial
+      unfold xExtraWord
+      rw [xE]
+      obtain ⟨pin, -, -⟩ := pre.xplace
+      have lt := u.stackLo.isLt
+      have xm := abi.xRegs_le
+      have hk : 8 * (j - arch.cArgs.length - abi.xRegs) + 8 ≤ 8 * xExtraCap abi := by
+        simp only [xExtraCap]; omega
+      have ea : (ctxWord abi u .xExtra + BitVec.ofNat 64 (8 * (j - arch.cArgs.length - abi.xRegs))).toNat =
+          (ctxWord abi u .xExtra).toNat + 8 * (j - arch.cArgs.length - abi.xRegs) := by
+        rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := 8 * _) (by omega),
+          Nat.mod_eq_of_lt (by omega)]
+      show m'.mem.read64 _ = u.m.mem.read64 _
+      apply mem' _ (by rw [ea]; omega)
+      left; rw [ea]; omega
+
 /-- **After the frame step.** The moves to the first row's boundary and `MachRel` there, from
 what the frame step leaves: SP lowered by the frame (or not), the other registers, the words
 outside the new frame and the heap view kept, and the return address where `MachRel` looks. -/
@@ -142,13 +222,12 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
     (pre : PreFrame arch abi prog s0 u)
     (hfc : cert.funcs u.func = some fc) {ops moves : List mach.MachOp}
-    (hops : prog.funcs[u.func]? = some ops) (movesOk : ∀ op ∈ moves, MoveOk arch abi prog u.func op)
-    (locs : ∀ (j : Nat) id l, fc.entry[j]? = some id → fc.loc fc.base id = some l → ∃ r,
-      arch.cArgs[j]? = some r ∧ SrcOk arch abi prog u.func (Src.ofVLoc l) ∧
-      movesSrc arch moves (Src.ofVLoc l) = .reg r)
+    (hops : prog.funcs[u.func]? = some ops) (movesOk : MovesOk arch abi prog u.func moves)
+    (locs : ∀ (j : Nat) id l, fc.entry[j]? = some id → fc.loc fc.base id = some l → j < arch.cArgs.length + abi.xMax ∧
+      SrcOk arch abi prog u.func (Src.ofVLoc l) ∧ movesSrc arch moves (Src.ofVLoc l) = argSrc arch abi j)
     (process : Process W) (args : List FullVal) (count : args.length = fc.entry.length)
-    (argsRepr : ∀ (j : Nat) id r v, fc.entry[j]? = some id → arch.cArgs[j]? = some r → args[j]? = some v →
-      ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (s0.m.regs r) v)
+    (argsRepr : ∀ (j : Nat) id v, fc.entry[j]? = some id → args[j]? = some v →
+      ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (argWord arch abi s0 j) v)
     (typed0 : SsaSym.RegsTyped fc.fn fc.entry (fun n => args[n]?))
     (world0 : s0.proc.world = process.world)
     (mail0 : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
@@ -182,6 +261,8 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
   have loU := pre.lo
   have topLt := u.stackTop.isLt
   obtain ⟨sep1, sep2, sep3⟩ := pre.sep
+  have env1lo : u.stackLo.toNat ≤ (m'.regs arch.spReg).toNat := by omega
+  have hiU' : (u.m.regs arch.spReg).toNat ≤ u.stackTop.toNat := by omega
   have env1 : MoveEnv arch abi prog ({ u with m := m', entered := ent } : MachEv.State W)
       (ctxWord abi u .heapLimit).toNat := {
     ctx := by
@@ -192,7 +273,10 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
     heap := by show (m'.regs arch.heapReg).toNat ≤ _; rw [regs' _ archOk.heap_sp]; exact sep1,
     stackYoung := sep2,
     ctxw := sep3,
-    ent := ent' }
+    ent := ent',
+    xpin := (moveEnvX_of_pre pre.toPreCheck env1lo hiU' mem').1,
+    xctx := (moveEnvX_of_pre pre.toPreCheck env1lo hiU' mem').2.1,
+    xyoung := (moveEnvX_of_pre pre.toPreCheck env1lo hiU' mem').2.2 }
   obtain ⟨m2, run2, pc2, env2, keep2, view2, untouched2, words2⟩ :=
     moves_run (tbl := tbl) (runtime := runtime) archOk abiOk hv pok moves
       ({ u with m := m', entered := ent } : MachEv.State W) pre.running hops laid movesOk env1
@@ -256,6 +340,10 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
         · intro f hf
           obtain ⟨f1, f2, f3⟩ := sep3 f hf
           exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
+      xplace := by
+        have h := pre.xplace
+        simp only [XExtraPlaced, ctxKept .xExtra (fun _ h => by cases h), hlKept] at h ⊢
+        exact h
       plain := ⟨rfl, rfl⟩
       world := by show u.proc.world = _; rw [pre.world]; exact world0
       mailbox := by
@@ -276,17 +364,19 @@ theorem entry_after {tbl : AbiTable W} {runtime : Runtime W}
     simp only [hidx] at read
     obtain ⟨inside, atJ, -⟩ := List.idxOf?_eq_some_iff.mp hidx
     have hentry : fc.entry[j]? = some id := List.getElem?_eq_some_iff.mpr ⟨inside, atJ⟩
-    obtain ⟨r, hr, srcOk, hsrc⟩ := locs j id l hentry hl
-    obtain ⟨ty, hty, lane⟩ := argsRepr j id r x hentry hr read
-    have rArg : r ∈ arch.cArgs := List.mem_of_getElem? hr
-    have rNe : r ≠ arch.spReg := fun e => archOk.args_sp (e ▸ rArg)
+    obtain ⟨hjb, srcOk, hsrc⟩ := locs j id l hentry hl
+    obtain ⟨ty, hty, lane⟩ := argsRepr j id x hentry read
     have word : vlocWord arch ({ u with m := m2, entered := ent } : MachEv.State W) l =
-        s0.m.regs r := by
+        argWord arch abi s0 j := by
       rw [← srcWord_ofVLoc]
       show srcWord arch m2 _ = _
-      rw [words2 _ srcOk (by rw [hsrc]; simp), hsrc]
-      show m'.regs r = _
-      rw [regs' r rNe, pre.args r rArg]
+      rw [words2 _ srcOk (by rw [hsrc]; exact argSrc_ne_none _ _ _), hsrc]
+      rw [show srcWord arch m' (argSrc arch abi j) =
+          argWord arch abi ({ u with m := m', entered := ent } : MachEv.State W) j from
+        srcWord_argSrc abiOk (s := ({ u with m := m', entered := ent } : MachEv.State W))
+          (by show m'.regs arch.ctxReg = u.proc.ctxAddr
+              rw [regs' _ (Ne.symm archOk.sp_ctx)]; exact pre.ctx) j]
+      exact argWord_after archOk pre.toPreCheck env1lo hiU' regs' mem' hjb
     refine ⟨ty, hty, ?_⟩
     rw [word]
     cases ty with
@@ -302,8 +392,8 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
     (hfc : cert.funcs u.func = some fc) {ops moves : List mach.MachOp}
     (ok : EntryBodyOk arch abi prog u.func fc ops moves u.m.pc)
     (process : Process W) (args : List FullVal) (count : args.length = fc.entry.length)
-    (argsRepr : ∀ (j : Nat) id r v, fc.entry[j]? = some id → arch.cArgs[j]? = some r → args[j]? = some v →
-      ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (s0.m.regs r) v)
+    (argsRepr : ∀ (j : Nat) id v, fc.entry[j]? = some id → args[j]? = some v →
+      ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (argWord arch abi s0 j) v)
     (typed0 : SsaSym.RegsTyped fc.fn fc.entry (fun n => args[n]?))
     (world0 : s0.proc.world = process.world)
     (mail0 : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
@@ -333,7 +423,8 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
         (ctxWord abi u .heapLimit).toNat :=
       { ctx := pre.ctx, lo := pre.lo,
         room := by show (u.m.regs arch.spReg).toNat + prog.frameSize u.func ≤ u.stackTop.toNat; omega,
-        heap := pre.sep.1, stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2, ent := .inr hf }
+        heap := pre.sep.1, stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2, ent := .inr hf,
+        xpin := pre.xplace.1, xctx := pre.xplace.2.2, xyoung := pre.xplace.2.1 }
     have eB : entrySpAt ({ u with m := m2, entered := u.entered } : MachEv.State W)
         (s0.m.regs arch.spReg) 0 = u.m.regs arch.spReg := by
       simp only [entrySpAt, pre.frames, List.getElem?_nil, Option.map_none, Option.getD_none, spS0]
@@ -399,7 +490,10 @@ theorem entry_body {tbl : AbiTable W} {runtime : Runtime W}
           show (m'.regs arch.spReg).toNat + prog.frameSize u.func ≤ u.stackTop.toNat
           rw [spNat]; omega,
         heap := by show (m'.regs _).toNat ≤ _; rw [pregs _ archOk.heap_sp]; exact pre.sep.1,
-        stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2, ent := .inl rfl }
+        stackYoung := pre.sep.2.1, ctxw := pre.sep.2.2, ent := .inl rfl,
+        xpin := (moveEnvX_of_pre pre.toPreCheck (by rw [spNat]; omega) (by omega) mem').1,
+        xctx := (moveEnvX_of_pre pre.toPreCheck (by rw [spNat]; omega) (by omega) mem').2.1,
+        xyoung := (moveEnvX_of_pre pre.toPreCheck (by rw [spNat]; omega) (by omega) mem').2.2 }
     have eB : entrySpAt ({ u with m := m2, entered := true } : MachEv.State W)
         (s0.m.regs arch.spReg) 0 = u.m.regs arch.spReg := by
       simp only [entrySpAt, pre.frames, List.getElem?_nil, Option.map_none, Option.getD_none, spS0]

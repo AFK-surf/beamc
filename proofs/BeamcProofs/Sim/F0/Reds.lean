@@ -65,7 +65,7 @@ structure RedsRowOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : Func
   funcs : prog.funcs[g]? = some ops
   start : fc.opAt pc = some k
   laid : ∀ i (h : i < moves.length), ops[k + i]? = some moves[i]
-  movesOk : ∀ op ∈ moves, MoveOk arch abi prog g op
+  movesOk : MovesOk arch abi prog g moves
   shape : (fc.opAt (pc + 1) = some (k + moves.length) ∧
       MovesLocs arch abi prog g fc pc (pc + 1) moves (fun _ => False)) ∨
     ∃ (reds : Std.U8) (imm : Std.I32) (cold back : Std.U32) (kc : Nat),
@@ -280,6 +280,9 @@ theorem reds_full (runtime : Runtime W) (code : Program) {tbl : AbiTable W}
           rw [mem2, regs2 _ (pinNe _ spP)]; rfl
         | ctxw o =>
           show m2.mem.read64 (m2.regs arch.ctxReg + o) = _
+          rw [mem2, regs2 _ (pinNe _ ctxP)]; rfl
+        | xw o =>
+          show m2.mem.read64 (m2.mem.read64 (m2.regs arch.ctxReg + xExtraOffW) + o) = _
           rw [mem2, regs2 _ (pinNe _ ctxP)]; rfl
         | imm w => rfl
         | none => rfl

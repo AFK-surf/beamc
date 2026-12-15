@@ -97,6 +97,8 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     (hownOff : ∀ a, owned a → ∀ w, ((ms.proc.off w).orElse fun _ => prog.literals w).isSome →
       ¬ (w ≤ a.toNat ∧ a.toNat < w + 8))
     (hownBins : ∀ a, owned a → ¬ BinsByte ms a)
+    (hownBuf : ∀ a, owned a → ¬ ((ctxWord abi ms .xExtra).toNat ≤ a.toNat ∧
+      a.toNat < (ctxWord abi ms .xExtra).toNat + 8 * xExtraCap abi))
     (sp : t'.r 4 = s.r 4) (keep : ∀ r ∈ x86GrowKept, t'.r r = s.r r)
     (mem : ∀ a, t'.mem a ≠ s.mem a →
       (∃ k < 8, a = s.r 4 - 8 + BitVec.ofNat 64 k) ∨ InWord (ctxAt abi ms .stackLimit) a ∨
@@ -141,6 +143,20 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   have heapLim : ctxWord abi { ms with m := x86GrowM ms.m t' } .heapLimit =
       ctxWord abi ms .heapLimit :=
     ctxWordKeep .heapLimit trivial (by decide) (by decide)
+  have xPtr : ctxWord abi { ms with m := x86GrowM ms.m t' } .xExtra = ctxWord abi ms .xExtra :=
+    ctxWordKeep .xExtra trivial (by decide) (by decide)
+  -- Overflow x-register bytes did not change (the buffer lies below `stackLo`, apart from `ctx`).
+  have bufKeep : XExtraPlaced abi ms → ∀ a : BitVec 64, (ctxWord abi ms .xExtra).toNat ≤ a.toNat →
+      a.toNat < (ctxWord abi ms .xExtra).toNat + 8 * xExtraCap abi → t'.mem a = ms.m.mem a := by
+    intro hpl a h1 h2
+    obtain ⟨pin, -, hc⟩ := hpl
+    rw [← hm]
+    by_contra hne
+    rcases mem a hne with ⟨k, hk, ha⟩ | hw | hw | ho
+    · have := slot a k hk ha; omega
+    · have := hc .stackLimit trivial; simp only [ctxAt, InWord] at *; omega
+    · have := hc .savedSp trivial; simp only [ctxAt, InWord] at *; omega
+    · exact hownBuf a ho ⟨h1, h2⟩
   -- Young-generation bytes did not change.
   have youngKeep : ∀ a : BitVec 64, ms.proc.youngLo.toNat ≤ a.toNat →
       a.toNat < (ms.m.regs 13).toNat → t'.mem a = ms.m.mem a := by
@@ -186,7 +202,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
   simp only [RowSat, abiTable]
   refine ⟨⟨rfl, trivial, trivial, trivial, ?_⟩, hrun, trivial, trivial, henv, rfl, rfl, rfl, trivial,
     keepReg 15 (by decide), fun r hr' => keepReg r (hsubK r hr'), ?_, ?_, ?_, ms.proc.world, ?_, ?_,
-    trivial, ?_, ?_, ?_⟩
+    trivial, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · show t'.r 4 = ms.m.regs 4
     rw [sp, h4]
   · intro f hf hw
@@ -211,7 +227,7 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     · exact (hown b ho).1 ⟨by omega, by omega⟩
   · rw [if_neg Bool.false_ne_true]
     exact ⟨fun r hr' => keepReg r (hsubC r hr'), trivial,
-      ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, trivial, List.take_length⟩
+      ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, List.take_length⟩
   · exact ⟨rfl, rfl, frame, hop, lower', guard⟩
   · rw [if_pos trivial]
     refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_⟩
@@ -268,6 +284,51 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
       exact ⟨not_limitByte nwl fun h => by omega,
         not_binsByte bsep fun a len ⟨_, _, _, hc⟩ h1 h2 => by have := hc .savedSp trivial; omega⟩
     · exact ⟨not_limitByte nwl fun h => (hown b ho).2.2 .heapLimit trivial h, hownBins b ho⟩
+  · -- The overflow x registers: the thunk writes none of them.
+    intro hpl j hj _
+    left
+    have pin := hpl.1
+    have hsl := ms.stackLo.isLt
+    have e : (ctxWord abi ms .xExtra + BitVec.ofNat 64 (8 * j)).toNat =
+        (ctxWord abi ms .xExtra).toNat + 8 * j := by
+      rw [BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (a := 8 * j) (by omega),
+        Nat.mod_eq_of_lt (by omega)]
+    unfold xExtraWord
+    rw [xPtr]
+    exact read64_keep (by rw [e]; omega)
+      (fun a h1 h2 => bufKeep hpl a (by rw [e] at h1; omega) (by rw [e] at h2; omega))
+  · -- `XExtraSep`: the pointer, `heap_limit`, `proc` and the binary headers are unchanged.
+    rintro ⟨⟨pin, young, ctxs, offs, bins⟩, bsep⟩
+    have hdr : ∀ rc bs, ms.proc.bins rc = some bs →
+        Memory.words t'.mem (rc + 32) = Memory.words ms.m.mem (rc + 32) := by
+      intro rc bs hb
+      obtain ⟨nw, -, hst, hc⟩ := (bsep rc bs hb).1
+      unfold Memory.words
+      by_cases ha : (rc + 32) % 8 = 0 ∧ rc + 32 < 2 ^ 64
+      · rw [if_pos ha, if_pos ha]
+        have hto : (BitVec.ofNat 64 (rc + 32)).toNat = rc + 32 := by
+          rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt ha.2
+        rw [read64_keep (m := ms.m.mem) (m' := t'.mem) (by rw [hto]; omega) (fun b h1 h2 => ?_)]
+        rw [hto] at h1 h2
+        rw [← hm]
+        by_contra hne
+        rcases mem b hne with ⟨k, hk, hb'⟩ | hw | hw | ho
+        · have := slot b k hk hb'; omega
+        · have := hc .stackLimit trivial; simp only [ctxAt, InWord] at *; omega
+        · have := hc .savedSp trivial; simp only [ctxAt, InWord] at *; omega
+        · exact hownBins b ho ⟨rc, bs, hb, .inl ⟨by omega, by omega⟩⟩
+      · rw [if_neg ha, if_neg ha]
+    refine ⟨by rw [xPtr]; exact pin, by rw [xPtr, heapLim]; exact young,
+      fun f hf => by rw [xPtr]; exact ctxs f hf, fun a x hx => by rw [xPtr]; exact offs a x hx,
+      fun rc bs hb => ?_⟩
+    obtain ⟨r1, r2⟩ := bins rc bs hb
+    refine ⟨by rw [xPtr]; exact r1, fun d hd => ?_⟩
+    rw [xPtr]
+    exact r2 d ((hdr rc bs hb).symm.trans hd)
+  · -- `XExtraPlaced`: the pointer, `heap_limit` and `ctx` are unchanged.
+    rintro ⟨pin, young, ctxs⟩
+    exact ⟨by rw [xPtr]; exact pin, by rw [xPtr, heapLim]; exact young,
+      fun f hf => by rw [xPtr]; exact ctxs f hf⟩
 
 /-- **`GrowStack` refines `MachEvStep.rtCall` with the `.grow` row** (x86-64): from the site
 bytes and the stub bytes (`ENC-STUB-BYTES`), the ISA reaches the thunk; for any return of the
@@ -294,7 +355,9 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
       ∀ f, CtxReal abi f → ¬ InWord (ctxAt abi ms f) a)
     (hownOff : ∀ a, owned a → ∀ w, ((ms.proc.off w).orElse fun _ => prog.literals w).isSome →
       ¬ (w ≤ a.toNat ∧ a.toNat < w + 8))
-    (hownBins : ∀ a, owned a → ¬ BinsByte ms a) :
+    (hownBins : ∀ a, owned a → ¬ BinsByte ms a)
+    (hownBuf : ∀ a, owned a → ¬ ((ctxWord abi ms .xExtra).toNat ≤ a.toNat ∧
+      a.toNat < (ctxWord abi ms .xExtra).toNat + 8 * xExtraCap abi)) :
     ∃ t off, Star (x86LTSR code relocs) s [] t ∧ t.pc = externPc off ∧
       RelocAtX86 relocs off "beamrt_grow_stack_thunk" ∧
       ∀ t', X86GrowThunk ms.proc.ctxAddr (abi.ctxOff .stackLimit) (abi.ctxOff .savedSp) frame.val
@@ -321,7 +384,7 @@ theorem x86_growStack_machEv {abi : Abi} {prog : Prog} {runtime : Runtime W}
     simp only [ctxAt] at h1 h2 hs
     omega
   refine ⟨rpc, .rtCall hrun (by simp [AbiTable.calleeAt, hop]) ?_
-    (x86_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hslot htop hapart hown hownOff hownBins rsp
+    (x86_growStack_rowSat ms s t' frame owned hrun hop hr henv hsep hslot htop hapart hown hownOff hownBins hownBuf rsp
       rkeep rmem (by rw [← tlim]; exact rlower) rguard), x86GrowM_rel ms.m t'⟩
   simp only [CallSiteOk, abiTable, Arch.x86]
   exact ⟨by omega, htop, halign, hctx, trivial, fun h => by simp at h⟩

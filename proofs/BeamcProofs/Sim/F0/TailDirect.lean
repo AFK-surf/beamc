@@ -123,9 +123,8 @@ mailbox and the world; `MachRel`'s header, "Left to the top theorem's premises")
 structure BootOk (arch : Arch) (abi : Abi) (prog : Prog) (s0 : MachEv.State W) (fc : FuncCert)
     (process : Process W) (args : List FullVal) : Prop where
   count : args.length = fc.entry.length
-  argsRepr : ∀ (j : Nat) id r v, fc.entry[j]? = some id → arch.cArgs[j]? = some r →
-    args[j]? = some v →
-    ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (s0.m.regs r) v
+  argsRepr : ∀ (j : Nat) id v, fc.entry[j]? = some id → args[j]? = some v →
+    ∃ ty, SsaSym.TyIs fc.fn id ty ∧ LaneRepr (heapView arch prog s0) ty (argWord arch abi s0 j) v
   typed : SsaSym.RegsTyped fc.fn fc.entry (fun n => args[n]?)
   world : s0.proc.world = process.world
   mailbox : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
@@ -151,7 +150,8 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
     (hEnter : ∀ (u : MachEv.State W) (fr : Std.U32), prog.frameSize u.func ≠ 0 →
       fr.val = prog.frameSize u.func →
       ∃ m', FrameEnterPost arch (prog.saved arch u.func) fr.val u.m m')
-    {u0 : MachEv.State W} {g : Nat} (init : EntryInit arch abi prog g u0) {fc : FuncCert}
+    {u0 : MachEv.State W} {g : Nat} (init : EntryInit arch abi prog g u0)
+    (xp : XExtraPlaced abi u0) {fc : FuncCert}
     (hfc : cert.funcs u0.func = some fc) {process : Process W} {args : List FullVal}
     (boot : BootOk arch abi prog u0 fc process args) (hsp : u0.m.regs arch.spReg = bootSp)
     {t : FullMachine.State W} {trc : Trace}
@@ -208,11 +208,11 @@ theorem entry_done (ok : HopCore W arch abi prog cert p code thunkOf unpack expo
   rcases entry with ⟨leaf, bok⟩ | ⟨probe, bok⟩
   · -- The stack check elided.
     have pc0 : u0.m.pc = 0 := init.2.1
-    rcases body u0 (preFrame_leaf init leaf (by have := ok.archOk.raPush_le; omega)) (by rw [pc0]; exact bok) with c | ⟨b, h⟩
+    rcases body u0 (preFrame_leaf init xp leaf (by have := ok.archOk.raPush_le; omega)) (by rw [pc0]; exact bok) with c | ⟨b, h⟩
     · exact .inl c
     · exact .inr ⟨0, Flight.mono h (rlt_left (by decide))⟩
   · -- The probe, and `cold_grow` for every grow post-state.
-    rcases entry_probe runtime ok.archOk ok.pok init hops probe with
+    rcases entry_probe runtime ok.archOk ok.pok init xp hops probe with
       ⟨m5, run, pc5, pre⟩ | ⟨mg, run, callee, site, post⟩
     · rcases body _ pre (by show EntryBodyOk _ _ _ _ _ _ _ m5.pc; rw [pc5]; exact bok) with
         c | ⟨b, h⟩
@@ -455,32 +455,47 @@ theorem flight_tailDirect (ok : HopCore W arch abi prog cert p code thunkOf unpa
         (memT.trans mem2)).trans view1
     have boot : BootOk arch abi prog u fc' process' vals := by
       refine ⟨hlen.trans count, ?_, regsTyped_args typedRegs reads types count, rel.world, ?_⟩
-      · intro j id r v hid hr hv
+      · intro j id v hid hv
         have hj : j < args.length := by
           have := (List.getElem?_eq_some_iff.1 hv).1; omega
         obtain ⟨a, ha⟩ : ∃ a, args[j]? = some a := ⟨_, List.getElem?_eq_getElem hj⟩
-        obtain ⟨r', l, hr', hl, hsrc⟩ := argLocs j a ha
-        obtain rfl : r = r' := Option.some.inj (hr.symm.trans hr')
+        obtain ⟨l, hjb, hl, hsrc⟩ := argLocs j a ha
         have defined := mapM_some_get _ _ reads (by rw [List.getElem?_map, ha]; rfl) hv
         obtain ⟨ty, hty, lane⟩ := valsRel a v l defined hl
         obtain ⟨ty', hty1, hty2⟩ := types j a id ha hid
         obtain rfl : ty = ty' :=
           Option.some.inj ((show _ = _ from hty).symm.trans (show _ = _ from hty1))
         refine ⟨ty, hty2, ?_⟩
-        have rIn : r ∈ arch.cArgs := List.mem_of_getElem? hr
-        have w1 : m1.regs r = vlocWord arch s l := by
-          have := words1 (.reg r) trivial (by rw [hsrc]; exact ofVLoc_ne_none l)
-          rw [hsrc, srcWord_ofVLoc] at this
-          exact this
-        have ru : m'.regs r = m1.regs r :=
-          (keepT r (archOk.args_havoc r rIn)).trans
-            (notLr r (fun h => archOk.args_sp (h ▸ rIn)) (archOk.args_csr r rIn)
-              (archOk.args_ra r rIn))
-        show LaneRepr (heapView arch prog u) ty (m'.regs r) v
-        rw [viewU, ru, w1]
+        have w1 : srcWord arch m1 (argSrc arch abi j) = vlocWord arch s l := by
+          rw [words1 _ (argSrc_ok ok.abiOk hjb) (by rw [hsrc]; exact ofVLoc_ne_none l), hsrc,
+            srcWord_ofVLoc]
+        have srcU : srcWord arch m' (argSrc arch abi j) = srcWord arch m1 (argSrc arch abi j) := by
+          unfold argSrc
+          cases hr : arch.cArgs[j]? with
+          | some r =>
+            have rIn : r ∈ arch.cArgs := List.mem_of_getElem? hr
+            exact (keepT r (archOk.args_havoc r rIn)).trans
+              (notLr r (fun h => archOk.args_sp (h ▸ rIn)) (archOk.args_csr r rIn)
+                (archOk.args_ra r rIn))
+          | none =>
+            have cm : m'.regs arch.ctxReg = m1.regs arch.ctxReg :=
+              (keepT _ archOk.havoc_keep.2.1).trans
+                (notLr _ (Ne.symm archOk.sp_ctx) archOk.ctx_csr ctxNotRa)
+            simp only
+            split <;> simp only [srcWord, cm, memT, mem2]
+        have ctxUs : u.m.regs arch.ctxReg = u.proc.ctxAddr := by
+          show m'.regs arch.ctxReg = s.proc.ctxAddr
+          rw [ctxU]; exact rel.ctx.1
+        show LaneRepr (heapView arch prog u) ty (argWord arch abi u j) v
+        rw [← srcWord_argSrc ok.abiOk ctxUs j, show u.m = m' from rfl, srcU, w1, viewU]
         exact lane
       · rw [viewU]; exact rel.mailbox
-    exact entry_done ok at_.kept hHalt hEnter init hfcU boot spU step htr safe0
+    have xp : XExtraPlaced abi u := by
+      have h := rel.xplace
+      simp only [XExtraPlaced, ctxWU .xExtra (by intro i h; cases h),
+        ctxWU .heapLimit (by intro i h; cases h)] at h ⊢
+      exact h
+    exact entry_done ok at_.kept hHalt hEnter init xp hfcU boot spU step htr safe0
   have live : (∃ m', TailPost arch m2 (prog.consts f.val) m') ∨ stop sx :=
     .inl ⟨{ m2 with
         pc := 0, env := prog.consts f.val, flags := none, mulOverflow := none, xflags := none },

@@ -94,13 +94,14 @@ theorem narrow_stepWritesKeep {arch : Arch} {abi : Abi} {prog : Prog} {cert : Ce
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
     ∀ u k tr', RelSeg (MachEvStep arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf)
         runtime) s0 k tr' u →
-      OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u := by
-  intro u k tr' path os bs
+      OffSeparated abi prog u → BinsSeparated abi u → XExtraSep abi prog u →
+        StepWritesKeep arch abi prog u := by
+  intro u k tr' path os bs xs
   obtain ⟨hop, start, wk⟩ := machSim_narrow_wk (runtime := runtime) archOk abiOk real
     xretNotEntry chk xretNe linked init hfc boot safe
   obtain ⟨_, _, _, _, _, related, _⟩ := hop.replay path start
   have sep0 : Separated arch abi s0 := init.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-  exact (wk related).2.1.1 (ctxApart_relSeg path sep0.ctxApart) os bs
+  exact (wk related).2.1.1 (ctxApart_relSeg path sep0.ctxApart) os bs xs
 
 /-- **The store shape on every reachable state** of the certified narrow build: a `Store` at the
 state's op writes a frame slot below the save area (base SP, `SlotIn`) or a `ctx` x register, and

@@ -45,38 +45,53 @@ def AddrOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (b : Std.U8) (off :
   (b.val = arch.spReg ∧ SlotIn arch prog g (off.bv.signExtend 64)) ∨
   (b.val = arch.ctxReg ∧ XOff abi (off.bv.signExtend 64))
 
+/-- A byte offset of an `x_extra` word: 8-aligned and below `8 · xExtraCap`. -/
+def XeOff (abi : Abi) (o : BitVec 64) : Prop :=
+  o.toNat % 8 = 0 ∧ o.toNat + 8 ≤ 8 * xExtraCap abi
+
 /-- **The store at the state's op, if any, writes a frame slot or a `ctx` x register**
-(`AddrOk`), and the op is no `DivRem`: so it writes no return-address slot, given the frame
-link (`SP + frameSize` is the entry SP). -/
+(`AddrOk`), or an `x_extra` word through a base holding the buffer's address (which ends at
+`stackLo`, `XExtraSep`'s pin), and the op is no `DivRem`: so it writes no return-address slot,
+given the frame link (`SP + frameSize` is the entry SP). -/
 def StoreShapeAt (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) : Prop :=
   (∀ r b off, prog.opAt s.func s.m.pc = some (.Store r b off) →
-      AddrOk arch abi prog s.func b off ∧ (s.entered = true ∨ prog.frameSize s.func = 0)) ∧
+      (AddrOk arch abi prog s.func b off ∧ (s.entered = true ∨ prog.frameSize s.func = 0)) ∨
+      (b.val ≠ arch.spReg ∧ b.val ≠ arch.ctxReg ∧ s.m.regs b.val = ctxWord abi s .xExtra ∧
+        XeOff abi (off.bv.signExtend 64) ∧
+        (ctxWord abi s .xExtra).toNat + 8 * xExtraCap abi = s.stackLo.toNat)) ∧
     ∀ rem, prog.opAt s.func s.m.pc ≠ some (.DivRem rem)
 
 /-- **What the state's next edge writes may be written** when the state is separated
 (`StepWritesKeep`, MACHEV-OFF-IN-MEM's premise; `w` of `MachEv.reach_mem`). Carried by every
 in-flight state of a template (`Det`, `MFlight`). -/
 def WKAt (arch : Arch) (abi : Abi) (prog : Prog) (s : MachEv.State W) : Prop :=
-  (CtxApart abi s → OffSeparated abi prog s → BinsSeparated abi s →
+  (CtxApart abi s → OffSeparated abi prog s → BinsSeparated abi s → XExtraSep abi prog s →
       StepWritesKeep arch abi prog s) ∧
     StoreShapeAt arch abi prog s
 
-/-- An op that writes nothing an edge from it may not: no `Store`, no `DivRem`, no call, and no
+/-- An op that writes nothing an edge from it may not: no `Store`, no `DivRem`, no call, no
+indirect tail jump (an x-entry stub may shift arguments into the `ctx` x registers), and no
 nonzero `FrameEnter`. -/
 def Quiet (op : mach.MachOp) : Prop :=
   (∀ r b off, op ≠ .Store r b off) ∧ (∀ rem, op ≠ .DivRem rem) ∧ (∀ f sp, op ≠ .CallFunc f sp) ∧
-    (∀ r sp, op ≠ .CallInd r sp) ∧ ∀ fr, op = .FrameEnter fr → fr.val = 0
+    (∀ r sp, op ≠ .CallInd r sp) ∧ (∀ fr, op = .FrameEnter fr → fr.val = 0) ∧
+    ∀ r, op ≠ .TailJmpInd r
 
-/-- **`WKAt` at a quiet op.** -/
-theorem wkAt_of_op {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
-    {op : mach.MachOp} (hop : prog.opAt s.func s.m.pc = some op) (q : Quiet op) :
+/-- **`WKAt` at an op that writes nothing**, given that an indirect tail jump there enters no
+function (`nx`). -/
+theorem wkAt_of_op' {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {op : mach.MachOp} (hop : prog.opAt s.func s.m.pc = some op)
+    (q1 : ∀ r b off, op ≠ .Store r b off) (q2 : ∀ rem, op ≠ .DivRem rem)
+    (q3 : ∀ f sp, op ≠ .CallFunc f sp) (q4 : ∀ r sp, op ≠ .CallInd r sp)
+    (q5 : ∀ fr, op = .FrameEnter fr → fr.val = 0)
+    (nx : ∀ r, op = .TailJmpInd r → s.outcome = .running → prog.funcAt (s.m.regs r.val) = none) :
     WKAt arch abi prog s := by
-  obtain ⟨q1, q2, q3, q4, q5⟩ := q
-  refine ⟨fun _ _ _ => ?_, fun r b off h => ?_, fun rem h => ?_⟩
+  refine ⟨fun _ _ _ _ => ?_, fun r b off h => ?_, fun rem h => ?_⟩
   rotate_left
   · rw [hop] at h; cases h; exact absurd rfl (q1 r b off)
   · rw [hop] at h; cases h; exact absurd rfl (q2 rem)
-  refine ⟨⟨fun r b off h => ?_, fun rem h _ => ?_⟩, fun h _ => ?_, fun fr h p hp => ?_⟩
+  refine ⟨⟨fun r b off h => ?_, fun rem h _ => ?_⟩, fun h _ => ?_, fun fr h p hp => ?_,
+    fun f ⟨running, hx⟩ j _ => ?_⟩
   · rw [hop] at h; cases h; exact absurd rfl (q1 r b off)
   · rw [hop] at h; cases h; exact absurd rfl (q2 rem)
   · rcases h with ⟨f, sp, h⟩ | ⟨r, sp, h⟩
@@ -85,6 +100,24 @@ theorem wkAt_of_op {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
   · rw [hop] at h; cases h
     have := q5 fr rfl
     omega
+  · rcases hx with ⟨r, sp, h, _⟩ | ⟨r, h, hf⟩
+    · rw [hop] at h; cases h; exact absurd rfl (q4 r sp)
+    · rw [hop] at h; cases h; rw [nx r rfl running] at hf; cases hf
+
+/-- **`WKAt` at a quiet op.** -/
+theorem wkAt_of_op {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {op : mach.MachOp} (hop : prog.opAt s.func s.m.pc = some op) (q : Quiet op) :
+    WKAt arch abi prog s :=
+  let ⟨q1, q2, q3, q4, q5, q6⟩ := q
+  wkAt_of_op' hop q1 q2 q3 q4 q5 fun r h => absurd h (q6 r)
+
+/-- **`WKAt` at a tail jump to `beamc_xret`**, which is no function's x-entry. -/
+theorem wkAt_of_xret {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
+    {r : Std.U8} (hop : prog.opAt s.func s.m.pc = some (.TailJmpInd r))
+    (hx : s.m.regs r.val = prog.xret) (xret : prog.funcAt prog.xret = none) :
+    WKAt arch abi prog s :=
+  wkAt_of_op' hop (by simp) (by simp) (by simp) (by simp) (by simp)
+    fun r' h _ => by cases h; rw [hx]; exact xret
 
 /-- `WKAt` at a quiet op of the function's code. -/
 theorem wkAt_ops {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
@@ -302,7 +335,7 @@ theorem step_frameNop {s : MachEv.State W} {frame : Std.U32} (running : s.outcom
     rcases hop with hop | hop <;> simp only [AbiTable.calleeAt, hop]
   have wk : WKAt arch abi prog s := by
     rcases hop with hop | hop
-    · exact wkAt_of_op hop ⟨by simp, by simp, by simp, by simp, fun fr h => by cases h; exact z⟩
+    · exact wkAt_of_op hop ⟨by simp, by simp, by simp, by simp, fun fr h => by cases h; exact z, by simp⟩
     · exact wkAt_of_op hop (by simp [Quiet])
   have ch : ChainHereF arch prog tbl s := by
     rcases hop with hop | hop <;> exact chainHereF_of_op hop (by simp) none
@@ -358,7 +391,7 @@ theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outco
   have none : tbl.calleeAt prog s.func s.m.pc = none := by
     simp only [AbiTable.calleeAt, hop]
   refine ⟨fun tr' s'' e => ?_, fun out fin e => ?_, fun _ => ⟨(fun r' n h => by rw [hop] at h; cases h),
-    (fun r' h => by rw [hop] at h; cases h; exact hx)⟩, wkAt_of_op hop (by simp [Quiet]),
+    (fun r' h => by rw [hop] at h; cases h; exact hx)⟩, wkAt_of_xret hop hx pok.xret,
     fun _ => chainHereF_of_op hop (by simp) none⟩
   · cases e with
     | localOp _ hops' h' => exact (opAt_nonLocal hops' h' hop trivial).elim
