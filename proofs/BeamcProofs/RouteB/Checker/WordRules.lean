@@ -13,6 +13,22 @@ open BeamcProofs.SsaSym.W BeamcProofs.Sim BeamcProofs.Spec
 open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf decodeLeaf PathVal)
 open BeamcProofs.Ssa (bind_eq_ok)
 
+/-- `word_rule`'s `value_leaves_kept` gate (V1b #1665) around a rule body `X`. -/
+def VK (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena) (a b wa wb : Std.U32) (work2 : Std.U64)
+    (X : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)) :
+    Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64) := do
+  let b1 ← certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb
+  if b1 then X else ok (false, ar2, work2)
+
+theorem vk_ok {ar2 A : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb : Std.U32} {w2 W : Std.U64}
+    {X : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
+    (h : VK ar2 a b wa wb w2 X = ok (true, A, W)) : X = ok (true, A, W) := by
+  unfold VK at h
+  obtain ⟨vk, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases vk
+  · simp at h
+  · simpa using h
+
 theorem codes18 :
     ((18#u16 = 1#u16) = False) ∧ ((18#u16 = 6#u16) = False) ∧ ((18#u16 = 11#u16) = False) ∧
     ((18#u16 = 20#u16) = False) ∧ ((18#u16 = 23#u16) = False) ∧ ((18#u16 = 26#u16) = False) ∧
@@ -185,22 +201,22 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
       (work2 : Std.U64),
       (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else if (b : Std.U32).val = (ssa_sym.sym.NONE : Std.U32).val then
-         (do
+         (VK ar2 a b wa wb work2 (do
           let i ← lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
           if op' = i then
             do
               let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
               ok (b1, ar3, work2)
-          else ok (false, ar2, work2))
+          else ok (false, ar2, work2)))
        else if wb = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else
-         (do
+         (VK ar2 a b wa wb work2 (do
           let i ← lift (ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16)
           if op' = i then
             do
               let (b1, ar3) ← certcheck_word.is_small ar2 pre wa
               ok (b1, ar3, work2)
-          else ok (false, ar2, work2)) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+          else ok (false, ar2, work2))) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
         = ok (true, ar', work') →
       wa ≠ ssa_sym.sym.NONE ∧ op' = ssa_sym.ssa.OP_UNBOX_I64 ||| 32768#u16 ∧
         certcheck_word.is_small ar2 pre wa = ok (true, ar') := by
@@ -209,10 +225,10 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
     · ok_inj h; exact h.1.elim
     rename_i hwa
     split at h
-    · exact ⟨hwa, unbox_tail h⟩
+    · exact ⟨hwa, unbox_tail (vk_ok h)⟩
     split at h
     · ok_inj h; exact h.1.elim
-    · exact ⟨hwa, unbox_tail h⟩
+    · exact ⟨hwa, unbox_tail (vk_ok h)⟩
   cases n with
   | Op op a b =>
     simp only at h
@@ -439,11 +455,11 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have hfr := Wexpand.wexpandFrameThm
-  have common : ∀ (op' : Std.U16) (b : Std.U32) (wa wb : Std.U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
+  have common : ∀ (op' : Std.U16) (a b : Std.U32) (wa wb : Std.U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
       (work2 : Std.U64),
       (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else if (b : Std.U32).val = (ssa_sym.sym.NONE : Std.U32).val then
-         (do
+         (VK ar2 a b wa wb work2 (do
           let i ← lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
           let i1 ← lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
           if op' = i then
@@ -454,10 +470,10 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
             do
               let (b1, ar3) ← certcheck_word.no_ovf ar2 pre wa wb (decide (op' = i1))
               ok (b1, ar3, work2)
-          else ok (false, ar2, work2))
+          else ok (false, ar2, work2)))
        else if wb = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else
-         (do
+         (VK ar2 a b wa wb work2 (do
           let i ← lift (ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16)
           let i1 ← lift (ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16)
           if op' = i then
@@ -468,23 +484,23 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
             do
               let (b1, ar3) ← certcheck_word.no_ovf ar2 pre wa wb (decide (op' = i1))
               ok (b1, ar3, work2)
-          else ok (false, ar2, work2)) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+          else ok (false, ar2, work2))) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
         = ok (true, ar', work') →
       wa ≠ ssa_sym.sym.NONE ∧ (b.val ≠ (ssa_sym.sym.NONE : Std.U32).val → wb ≠ ssa_sym.sym.NONE) ∧
         (op' = ssa_sym.ssa.OP_ADD_I64 ||| 32768#u16 ∨ op' = ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16) ∧
         certcheck_word.no_ovf ar2 pre wa wb (decide (op' = ssa_sym.ssa.OP_SUB_I64 ||| 32768#u16))
           = ok (true, ar') := by
-    intro op' b wa wb ar2 work2 h
+    intro op' a b wa wb ar2 work2 h
     split at h
     · ok_inj h; exact h.1.elim
     rename_i hwa
     split at h
     · rename_i hb
-      exact ⟨hwa, fun e => absurd hb e, arith_tail h⟩
+      exact ⟨hwa, fun e => absurd hb e, arith_tail (vk_ok h)⟩
     split at h
     · ok_inj h; exact h.1.elim
     · rename_i hwb
-      exact ⟨hwa, fun _ => hwb, arith_tail h⟩
+      exact ⟨hwa, fun _ => hwb, arith_tail (vk_ok h)⟩
   cases n with
   | Op op a b =>
     simp only at h
@@ -492,7 +508,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
     · simp at h
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
-      obtain ⟨-, -, hop, hs⟩ := common op b wa wb ar2 work2 h
+      obtain ⟨-, -, hop, hs⟩ := common op a b wa wb ar2 work2 h
       exfalso
       have hbig : 300 ≤ op.val := by
         rcases hop with e | e <;> rw [e] <;> simp only [c_add_hi, c_sub_hi] <;> omega
@@ -710,21 +726,21 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have hfr := Wexpand.wexpandFrameThm
-  have common : ∀ (op' : Std.U16) (b : Std.U32) (wa wb : Std.U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
+  have common : ∀ (op' : Std.U16) (a b : Std.U32) (wa wb : Std.U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
       (work2 : Std.U64),
       (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else if (b != ssa_sym.sym.NONE) = true then
          (if wb = ssa_sym.sym.NONE then ok (false, ar2, work2)
-          else do
+          else VK ar2 a b wa wb work2 (do
             let (b1, ar3) ← certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds
-            ok (b1, ar3, work2))
-       else do
+            ok (b1, ar3, work2)))
+       else VK ar2 a b wa wb work2 (do
          let (b1, ar3) ← certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds
-         ok (b1, ar3, work2) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+         ok (b1, ar3, work2)) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
         = ok (true, ar', work') →
       wa ≠ ssa_sym.sym.NONE ∧
         certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds = ok (true, ar') := by
-    intro op' b wa wb ar2 work2 h
+    intro op' a b wa wb ar2 work2 h
     have fin : (do
           let (b1, ar3) ← certcheck_mach.path_check.term_order_rule ar2 pre op' wa wb lit pol holds
           ok (b1, ar3, work2) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
@@ -742,14 +758,14 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
     split at h
     · split at h
       · ok_inj h; exact h.1.elim
-      · exact ⟨hwa, fin h⟩
-    · exact ⟨hwa, fin h⟩
+      · exact ⟨hwa, fin (vk_ok h)⟩
+    · exact ⟨hwa, fin (vk_ok h)⟩
   cases n with
   | Op op a b =>
     simp only at h
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨hwa0, hto⟩ := common op b wa wb ar2 work2 h
+    obtain ⟨hwa0, hto⟩ := common op a b wa wb ar2 work2 h
     obtain ⟨hwbn, ar3, ar4, h', hcase, hs1, hs2, hls⟩ := term_order_spec hto
     have hb2 := second_opnd hwb
     have hbne : b ≠ ssa_sym.sym.NONE := by
@@ -992,11 +1008,11 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
   have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
   have hfr := Wexpand.wexpandFrameThm
-  have common : ∀ (op' : Std.U16) (b : Std.U32) (wa wb : Std.U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
+  have common : ∀ (op' : Std.U16) (a b : Std.U32) (wa wb : Std.U32) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
       (work2 : Std.U64),
       (if wa = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else if (b : Std.U32).val = (ssa_sym.sym.NONE : Std.U32).val then
-         (do
+         (VK ar2 a b wa wb work2 (do
           let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
           let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
           if op' = i then
@@ -1027,10 +1043,10 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
                       ok (b3, ar7, work2)
                   else ok (false, ar4, work2)
               else ok (false, ar3, work2)
-          else ok (false, ar2, work2))
+          else ok (false, ar2, work2)))
        else if wb = ssa_sym.sym.NONE then ok (false, ar2, work2)
        else
-         (do
+         (VK ar2 a b wa wb work2 (do
           let i ← lift (ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16)
           let i1 ← lift (ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16)
           if op' = i then
@@ -1061,7 +1077,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
                       ok (b3, ar7, work2)
                   else ok (false, ar4, work2)
               else ok (false, ar3, work2)
-          else ok (false, ar2, work2)) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
+          else ok (false, ar2, work2))) : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64))
         = ok (true, ar', work') →
       wa ≠ ssa_sym.sym.NONE ∧ (b.val ≠ (ssa_sym.sym.NONE : Std.U32).val → wb ≠ ssa_sym.sym.NONE) ∧
         (op' = ssa_sym.ssa.OP_ADD_TERM ||| 32768#u16 ∨ op' = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16) ∧
@@ -1072,17 +1088,17 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
           ssa_sym.sym.Arena.add ar5 wb fif true = ok (b15, ar6) ∧
           certcheck_word.no_ovf ar6 pre wa b15 (decide (op' = ssa_sym.ssa.OP_SUB_TERM ||| 32768#u16))
             = ok (true, ar') := by
-    intro op' b wa wb ar2 work2 h
+    intro op' a b wa wb ar2 work2 h
     split at h
     · ok_inj h; exact h.1.elim
     rename_i hwa
     split at h
     · rename_i hb
-      exact ⟨hwa, fun e => absurd hb e, term_add_tail h⟩
+      exact ⟨hwa, fun e => absurd hb e, term_add_tail (vk_ok h)⟩
     split at h
     · ok_inj h; exact h.1.elim
     · rename_i hwb
-      exact ⟨hwa, fun _ => hwb, term_add_tail h⟩
+      exact ⟨hwa, fun _ => hwb, term_add_tail (vk_ok h)⟩
   cases n with
   | Op op a b =>
     simp only at h
@@ -1091,7 +1107,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨-, -, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
-        common op b wa wb ar2 work2 h
+        common op a b wa wb ar2 work2 h
       exfalso
       have hbig : 300 ≤ op.val := by
         rcases hop with e | e <;> rw [e] <;> simp only [c_addt_hi, c_subt_hi] <;> omega

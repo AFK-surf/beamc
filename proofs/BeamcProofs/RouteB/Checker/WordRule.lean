@@ -50,6 +50,14 @@ open BeamcProofs.SsaSym.W BeamcProofs.Sim
 open BeamcProofs.RouteB.Checker.MachInv (wArena ofExtractedLeaf decodeLeaf PathVal)
 open BeamcProofs.Ssa (bind_eq_ok)
 
+/-- Past `word_rule`'s `value_leaves_kept` check (V1b #1665): its `false` branch rejects; on `true`
+`h` is the rest of the rule. -/
+macro "vlk " h:ident : tactic =>
+  `(tactic| (obtain ⟨vk, -, $h:ident⟩ := (bind_eq_ok _ _ _).mp $h:ident
+             cases vk
+             all_goals (try (simp at $h:ident; done))
+             all_goals (try (simp only [↓reduceIte] at $h:ident))))
+
 /-! ## Vocabulary -/
 
 theorem wArena_get (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (i : Nat) :
@@ -604,7 +612,8 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       by_cases hwbn : wb = ssa_sym.sym.NONE
       · rw [if_pos hwbn] at h; simp at h
       rw [if_neg hwbn] at h
-      first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
+      vlk h
+      try (first | rw [if_pos rfl] at h | rw [if_pos trivial] at h)
       by_cases ho : op = ssa_sym.ssa.OP_EQ_I64
       · rw [if_pos ho] at h
         peel_bind h as i with hi
@@ -626,7 +635,8 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
         exact go 2#u8 .Lt (by decide) rfl (.inr ⟨by rw [ho6, c6]; rfl, rfl⟩) hls (.inr hwbn)
       rw [if_neg ho6] at h; simp at h
     · rw [if_neg hbn] at h
-      first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
+      vlk h
+      try (first | rw [if_pos rfl] at h | rw [if_pos trivial] at h)
       by_cases ho : op = ssa_sym.ssa.OP_EQ_I64
       · rw [if_pos ho] at h
         peel_bind h as i with hi
@@ -665,10 +675,12 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       by_cases hwbn : wb = ssa_sym.sym.NONE
       · rw [if_pos hwbn] at h; simp at h
       rw [if_neg hwbn] at h
-      first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
+      vlk h
+      try (first | rw [if_pos rfl] at h | rw [if_pos trivial] at h)
       rw [if_neg n5, if_neg n6] at h; simp at h
     · rw [if_neg hbn] at h
-      first | rw [if_pos rfl] at h | rw [if_pos trivial] at h
+      vlk h
+      try (first | rw [if_pos rfl] at h | rw [if_pos trivial] at h)
       rw [if_neg n5, if_neg n6] at h; simp at h
   | _ => simp at h
 
@@ -721,13 +733,31 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
     simp only at h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp at h
+    change (ite _ _ _) = _ at h
+    split at h
+    · simp at h
+    split at h
+    · split at h
+      · simp at h
+      vlk h
+      simp at h
+    · vlk h
+      simp at h
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
-    simp at h
+    change (ite _ _ _) = _ at h
+    split at h
+    · simp at h
+    split at h
+    · split at h
+      · simp at h
+      vlk h
+      simp at h
+    · vlk h
+      simp at h
   | _ => simp at h
 
 /-- **The dispatch**: `RuleSound` for every code, from the nine rule lemmas. -/
