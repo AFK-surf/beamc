@@ -199,4 +199,45 @@ theorem mask_clash {x m m' v v' : BitVec 64} (h : x &&& m = v) (h' : x &&& m' = 
 theorem and_and_all {x y m : BitVec 64} (h : (x &&& y) &&& m = m) : x &&& m = m := by
   bv_decide
 
+/-! ## Shifts by a `Nat` amount `k < 64` (as the extracted `<<<` / `>>>` / `sshiftRight` take it) -/
+
+/-- `low_mask k`: the `k` low bits set. -/
+def lowMaskN (k : Nat) : BitVec 64 := if k = 0 then 0 else (~~~0#64) >>> (64 - k)
+
+private theorem ofNat_toNat {k : Nat} (hk : k < 64) : (BitVec.ofNat 64 k).toNat = k := by
+  rw [BitVec.toNat_ofNat]; omega
+
+theorem fwd_shl_n {zx ox x : BitVec 64} {k : Nat} (hk : k < 64) (hx : KB zx ox x) :
+    KB ((zx <<< k) ||| lowMaskN k) (ox <<< k) (x <<< k) := by
+  have hs : BitVec.ofNat 64 k < 64#64 := by
+    rw [BitVec.lt_def, ofNat_toNat hk]; simp; omega
+  have h := fwd_shl hs hx
+  have lm : lowMask (BitVec.ofNat 64 k) = lowMaskN k := by
+    unfold lowMask lowMaskN
+    by_cases h0 : k = 0
+    · subst h0; simp
+    · have : BitVec.ofNat 64 k ≠ 0 := by
+        intro e; apply h0; have := congrArg BitVec.toNat e; rw [ofNat_toNat hk] at this; simpa using this
+      rw [if_neg this, if_neg h0, BitVec.ushiftRight_eq']
+      congr 1
+      rw [BitVec.toNat_sub, ofNat_toNat hk]; simp; omega
+  simp only [BitVec.shiftLeft_eq', ofNat_toNat hk, lm] at h
+  exact h
+
+theorem fwd_shr_n {zx ox x : BitVec 64} {k : Nat} (hk : k < 64) (hx : KB zx ox x) :
+    KB ((zx >>> k) ||| ~~~((~~~0#64) >>> k)) (ox >>> k) (x >>> k) := by
+  have hs : BitVec.ofNat 64 k < 64#64 := by
+    rw [BitVec.lt_def, ofNat_toNat hk]; simp; omega
+  have h := fwd_shr hs hx
+  simp only [BitVec.ushiftRight_eq', ofNat_toNat hk] at h
+  exact h
+
+theorem fwd_sar_n {zx ox x : BitVec 64} {k : Nat} (hk : k < 64) (hx : KB zx ox x) :
+    KB (zx.sshiftRight k) (ox.sshiftRight k) (x.sshiftRight k) := by
+  have hs : BitVec.ofNat 64 k < 64#64 := by
+    rw [BitVec.lt_def, ofNat_toNat hk]; simp; omega
+  have h := fwd_sar hs hx
+  simp only [BitVec.sshiftRight', ofNat_toNat hk] at h
+  exact h
+
 end BeamcProofs.RouteB.Derive
