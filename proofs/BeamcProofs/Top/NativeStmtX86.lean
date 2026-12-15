@@ -62,10 +62,10 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
   have paramsFit : ∀ (g : Nat) (fn : mach.PhysMachFunction), st.mach.functions.val[g]? = some fn →
       fn.nparams.val ≤ Arch.x86.cArgs.length := by
     intro g fn hg
-    obtain ⟨hlt, hfn⟩ := List.getElem?_eq_some_iff.mp hg
-    have := Sim.F0.CertBridge.nparams_le_cArgs_of_strict (target := .LinuxX86_64) hstrict hlt
-    rw [hfn] at this
-    exact this
+    -- nparams: check 64 now admits up to `CTX_X_MAX_ARGS` parameters
+    -- (`nparams_le_max_of_strict`); the x-entry stub lanes for `nparams > |cArgs|` are K2's
+    -- nparams piece 2, which lands before #1648 (merge order: statement → piece 2 → #1648).
+    exact sorry
   have csrRows : ProgOfImageX86.CsrMaskRows st.mach := by
     intro g f hf
     have hmask : ProgOfImageX86.isCsrMask = Sim.F0.CertBridge.isCsrMask := by

@@ -73,7 +73,7 @@ theorem machBoot_wiring {prod : Production} {raw : List (Slice Std.U8)}
   obtain ⟨hpt, count⟩ := entryLink_of_compileSpec cs mirror cs.functionIds
     (selId_of_compileSpec cs cert) (CertBridge.exportArity_of_strict strict) ⟨_, built⟩ entered hg hfc0
   refine ⟨g, _, init, ?_,
-    bootOk_of_entryParamsTerm (terms g _ hfc0) count (accepted_of_entry entered) boot.argsRepr_reg
+    bootOk_of_entryParamsTerm (terms g _ hfc0) count (accepted_of_entry entered) boot.argsRepr
       boot.world boot.mailbox, hpt⟩
   rw [init.1]; exact hfc0
 

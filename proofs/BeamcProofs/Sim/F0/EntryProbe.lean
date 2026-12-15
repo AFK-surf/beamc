@@ -28,6 +28,7 @@ variable {arch : Arch} {abi : Abi} {prog : Prog}
 
 /-- The boot state, as far as `PreFrame` goes, but for the frame bound. -/
 theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
+    (xp : XExtraPlaced abi s0)
     (fit : s0.stackLo.toNat + prog.frameSize s0.func + arch.raPush ≤ (s0.m.regs arch.spReg).toNat) :
     PreFrame arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
@@ -35,18 +36,19 @@ theorem preFrame_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch 
   exact
     { func := rfl, frames := frames, running := running, notEntered := entered,
       stackTop := rfl, stackLo := rfl,
-      env := (by rw [hf]; exact env), sp := rfl, ctx := ctx, args := fun _ _ => rfl, ra := ra,
+      env := (by rw [hf]; exact env), sp := rfl, ctx := ctx, args := fun _ _ => rfl, xwords := fun _ _ => rfl, ra := ra,
       repr := fun _ _ h => h, world := rfl, mailbox := rfl, pending := pending, sep := sep,
-      aligned := aligned, lo := lo, hi := hi,
+      xplace := xp, aligned := aligned, lo := lo, hi := hi,
       limitLo := limLo, limitHi := limHi, bigLo := big, fits := fit }
 
 /-- **Leaf entry**: the stack check is elided because the frame is within the guard. -/
 theorem preFrame_leaf {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
+    (xp : XExtraPlaced abi s0)
     (leaf : prog.frameSize s0.func ≤ abi.stackGuard) (ra16 : arch.raPush ≤ 16) :
     PreFrame arch abi prog s0 s0 := by
   have init' := init
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, limLo, limHi, -⟩ := init'
-  exact preFrame_of_init init (by omega)
+  exact preFrame_of_init init xp (by omega)
 
 /-- **The certificate of the stack check** of function `g`: the probe at ops 0–4, the cold
 fragment at `kc` (`Label`, `GrowStack g'` with `g' ≥ FRAME`, `Jmp back`).
@@ -97,6 +99,9 @@ theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
       args := fun r hr => by
         show m'.regs r = _
         rw [regs' r (fun e => hxa (e ▸ hr)) (fun e => hya (e ▸ hr))]; exact pre.args r hr,
+      xwords := fun i hi => by
+        rw [← pre.xwords i hi]
+        simp only [xWord, xExtraWord, ctxWord, mem'],
       ra := by
         have ra := pre.ra
         unfold raOf at ra ⊢
@@ -111,6 +116,10 @@ theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
       world := pre.world, mailbox := pre.mailbox, pending := pre.pending,
       sep := ⟨by show (m'.regs _).toNat ≤ _; rw [keep _ heapP, ctxE]; exact s1,
         by rw [ctxE]; exact s2, fun f => by rw [ctxE]; exact s3 f⟩,
+      xplace := by
+        have h := pre.xplace
+        simp only [XExtraPlaced, ctxE] at h ⊢
+        exact h,
       aligned := by show ((m'.regs _).toNat + _) % 16 = 0; rw [spE]; exact pre.aligned,
       lo := by show _ ≤ (m'.regs _).toNat; rw [spE]; exact pre.lo,
       hi := by show (m'.regs _).toNat + _ ≤ _; rw [spE]; exact pre.hi,
@@ -119,16 +128,17 @@ theorem preCheck_scratch {s0 : MachEv.State W} {u : MachEv.State W}
       bigLo := pre.bigLo }
 
 /-- The boot state, before the stack check. -/
-theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0) :
+theorem preCheck_of_init {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
+    (xp : XExtraPlaced abi s0) :
     PreCheck arch abi prog s0 s0 := by
   obtain ⟨hf, -, frames, running, entered, ra, env, ctx, pending, big, lo, hi, aligned, limLo,
     limHi, sep⟩ := init
   exact
     { func := rfl, frames := frames, running := running, notEntered := entered,
       stackTop := rfl, stackLo := rfl,
-      env := (by rw [hf]; exact env), sp := rfl, ctx := ctx, args := fun _ _ => rfl, ra := ra,
+      env := (by rw [hf]; exact env), sp := rfl, ctx := ctx, args := fun _ _ => rfl, xwords := fun _ _ => rfl, ra := ra,
       repr := fun _ _ h => h, world := rfl, mailbox := rfl, pending := pending, sep := sep,
-      aligned := aligned, lo := lo, hi := hi,
+      xplace := xp, aligned := aligned, lo := lo, hi := hi,
       limitLo := limLo, limitHi := limHi, bigLo := big }
 
 /-- **The stack check of `entry`.** From the boot state at op 0: if the check passes, the run
@@ -138,6 +148,7 @@ theorem entry_probe (runtime : Runtime W)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (pok : ProgOk prog) {s0 : MachEv.State W} {f : Nat} (init : EntryInit arch abi prog f s0)
+    (xp : XExtraPlaced abi s0)
     {ops : List mach.MachOp} (hops : prog.funcs[s0.func]? = some ops)
     (ok : ProbeOk arch abi prog (abiTable (W := W) arch thunkOf unpack exportOf) s0.func ops) :
     let tbl := abiTable (W := W) arch thunkOf unpack exportOf
@@ -154,7 +165,7 @@ theorem entry_probe (runtime : Runtime W)
     h2, h3, h4, hcold, hg, hjmp, hback, hn, hnn, hnn31, hoff, hgs, g0, g1, p0, p1, a0, a1, d01⟩ :=
     ok.shape
   have pc0 := init.2.1
-  have pre0 := preCheck_of_init init
+  have pre0 := preCheck_of_init init xp
   have spP : arch.spReg ∈ pinned arch := by simp [pinned]
   have ctxP : arch.ctxReg ∈ pinned arch := by simp [pinned]
   have sp0 : s0r.val ≠ arch.spReg := fun e => p0 (e ▸ spP)
@@ -317,6 +328,10 @@ theorem entry_probe (runtime : Runtime W)
             rw [gr.ctxReg, gr.ctxAddr]; exact checkG.ctx,
           args := fun r hr => by
             show sr.m.regs r = _; rw [gr.kept r (archOk.args_grow r hr)]; exact checkG.args r hr,
+          xwords := fun i hi => by
+            rw [← checkG.xwords i hi]
+            exact rowSat_xWord_keep sat (by simp [tbl, abiTable]) (fun _ => by simp [tbl, abiTable])
+              (fun _ => by simp [tbl, abiTable]) checkG.xplace i hi,
           ra := by
             have ra := checkG.ra
             unfold raOf at ra ⊢
@@ -346,6 +361,7 @@ theorem entry_probe (runtime : Runtime W)
           mailbox := by rw [gr.mailbox],
           pending := by rw [gr.pending]; exact checkG.pending,
           sep := gr.sep checkG.sep,
+          xplace := gr.xplace checkG.xplace,
           aligned := by show ((sr.m.regs _).toNat + _) % 16 = 0; rw [spU]; exact pre0.aligned,
           lo := by show sr.stackLo.toNat ≤ (sr.m.regs _).toNat; rw [spU, stLo]; exact pre0.lo,
           hi := by show (sr.m.regs _).toNat + _ ≤ sr.stackTop.toNat; rw [spU, stTop]; exact pre0.hi,

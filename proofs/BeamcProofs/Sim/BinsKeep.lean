@@ -195,15 +195,18 @@ theorem relSeg_mem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     {runtime : Runtime W} {a c : State W} {n : Nat} {tr : Trace}
     (seg : RelSeg (MachEvStep arch abi prog tbl runtime) a n tr c)
     (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) a k tr' u →
-      OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u)
-    (ho : OffInMem prog a ∧ OffSeparated abi prog a) (hb : BinsInMem a ∧ BinsSeparated abi a) :
-    (OffInMem prog c ∧ OffSeparated abi prog c) ∧ (BinsInMem c ∧ BinsSeparated abi c) := by
+      OffSeparated abi prog u → BinsSeparated abi u → XExtraSep abi prog u →
+        StepWritesKeep arch abi prog u)
+    (ho : OffInMem prog a ∧ OffSeparated abi prog a) (hb : BinsInMem a ∧ BinsSeparated abi a)
+    (hx : XExtraSep abi prog a) :
+    ((OffInMem prog c ∧ OffSeparated abi prog c) ∧ (BinsInMem c ∧ BinsSeparated abi c)) ∧
+      XExtraSep abi prog c := by
   induction seg with
-  | nil => exact ⟨ho, hb⟩
+  | nil => exact ⟨⟨ho, hb⟩, hx⟩
   | cons e rest ih =>
-    have k0 := w _ 0 [] (.nil _) ho.2 hb.2
+    have k0 := w _ 0 [] (.nil _) ho.2 hb.2 hx
     exact ih (fun u k tr' r => w u (k + 1) _ (.cons e r))
-      (machEvStep_off e k0 ho) (machEvStep_bins e k0 hb)
+      (machEvStep_off e k0 ho) (machEvStep_bins e k0 hb) (machEvStep_xsep e k0 hb.2 hx)
 
 /-- **From boot, the heap outside the young generation and the off-heap binaries stay in memory
 and separated** (`OffInMem`, `OffSeparated`, `BinsInMem`, `BinsSeparated`), for a run whose every
@@ -216,10 +219,11 @@ theorem reach_mem {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}
     (init : Init arch abi prog f s0)
     (seg : RelSeg (MachEvStep arch abi prog tbl runtime) s0 n tr c)
     (w : ∀ u k tr', RelSeg (MachEvStep arch abi prog tbl runtime) s0 k tr' u →
-      OffSeparated abi prog u → BinsSeparated abi u → StepWritesKeep arch abi prog u) :
+      OffSeparated abi prog u → BinsSeparated abi u → XExtraSep abi prog u →
+        StepWritesKeep arch abi prog u) :
     (OffInMem prog c ∧ OffSeparated abi prog c) ∧ (BinsInMem c ∧ BinsSeparated abi c) := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp, -⟩ := init
-  exact relSeg_mem seg w ⟨om, os⟩ ⟨bm, bsp⟩
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, om, os, bm, bsp, hx⟩ := init
+  exact (relSeg_mem seg w ⟨om, os⟩ ⟨bm, bsp⟩ hx).1
 
 end MachEv
 

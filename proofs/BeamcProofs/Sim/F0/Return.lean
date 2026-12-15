@@ -65,7 +65,7 @@ structure ReturnRowOk (arch : Arch) (abi : Abi) (prog : Prog) (g : Nat) (fc : Fu
   /-- `Moves; FrameExit FRAME (iff FRAME != 0); Ret`, with `R(0)` moved from `v`'s location. -/
   ops : ∃ ops k moves l kRet, prog.funcs[g]? = some ops ∧ fc.opAt pc = some k ∧
     (∀ i (h : i < moves.length), ops[k + i]? = some moves[i]) ∧
-    (∀ op ∈ moves, MoveOk arch abi prog g op) ∧
+    (MovesOk arch abi prog g moves) ∧
     fc.loc pc v = some l ∧ movesSrc arch moves (.reg arch.retReg) = Src.ofVLoc l ∧
     ExitOps prog g ops (k + moves.length) kRet ∧ ops[kRet]? = some .Ret
 
