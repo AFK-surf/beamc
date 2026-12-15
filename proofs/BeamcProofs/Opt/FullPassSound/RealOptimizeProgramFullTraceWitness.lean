@@ -65,6 +65,7 @@ def witnessEmptyPlan : witness.ProgramWitness where
   value_facts := alloc.vec.Vec.new _
   sroa_returns := alloc.vec.Vec.new _
   noescape_params := alloc.vec.Vec.new _
+  cut_certs := alloc.vec.Vec.new _
 
 private theorem usize_add_zero (k : Usize) : (0#usize + k : Aeneas.Std.Result Usize) = ok k := by
   have h := UScalar.add_spec (x := 0#usize) (y := k) (by scalar_tac)
