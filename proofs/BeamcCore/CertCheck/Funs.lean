@@ -18611,15 +18611,21 @@ def ssa_sym.sym.Arena.kids_below
   let ok_a ←
     if a = ssa_sym.sym.NONE
     then ok true
-    else do
-         let i1 ← lift (UScalar.cast .U64 a)
-         ok (i1 < len)
+    else
+      do
+      let i1 ← lift (UScalar.cast .U64 a)
+      if i1 < len
+      then ok true
+      else ok false
   let ok_b ←
     if b = ssa_sym.sym.NONE
     then ok true
-    else do
-         let i1 ← lift (UScalar.cast .U64 b)
-         ok (i1 < len)
+    else
+      do
+      let i1 ← lift (UScalar.cast .U64 b)
+      if i1 < len
+      then ok true
+      else ok false
   if ok_a
   then ok ok_b
   else ok false
@@ -21962,8 +21968,12 @@ def certcheck_derive.row_cmp_loop.body
       else
         do
         let o ← certcheck_derive.known dta
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 o (some t)
+        let b1 ←
+          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+            core.cmp.PartialEqU64 o (some t)
+        if b1
+        then ok true
+        else ok false
     let b1 ← certcheck_derive.mask_is db 3#u64 t
     let b_is ←
       if b1
@@ -21971,8 +21981,12 @@ def certcheck_derive.row_cmp_loop.body
       else
         do
         let o ← certcheck_derive.known dtb
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq
-          core.cmp.PartialEqU64 o (some t)
+        let b2 ←
+          core.option.Option.Insts.CoreCmpPartialEqOption.eq
+            core.cmp.PartialEqU64 o (some t)
+        if b2
+        then ok true
+        else ok false
     let b2 ← certcheck_derive.mask_not da 3#u64 t
     let a_not ← if b2
                   then ok true
@@ -22045,6 +22059,9 @@ def certcheck_derive.row_cmp
         then ok (ar, { st with bad := true }, work)
         else
           let c ← op - ssa_sym.ssa.OP_CMP
+          let holds ← if s.k != 0#u64
+                        then ok true
+                        else ok false
           let (wa, ar1, work1) ← certcheck_derive.word ar g x work
           let (wb, ar2, work2) ← certcheck_derive.word ar1 g y work1
           if wa = ssa_sym.sym.NONE
@@ -22058,30 +22075,48 @@ def certcheck_derive.row_cmp
               then
                 let da ← certcheck_derive.dom_of ar2 st wa
                 let db ← certcheck_derive.dom_of ar2 st wb
-                let eq_op ← if c = 0#u16
+                let (work3, eq_op) ←
+                  if c = 0#u16
+                  then ok (work2, true)
+                  else
+                    do
+                    let b1 ← if c = 2#u16
+                               then ok true
+                               else ok false
+                    ok (work2, b1)
+                let equal ← if eq_op = holds
                               then ok true
-                              else ok (c = 2#u16)
+                              else ok false
+                let exact_cmp ← if c <= 1#u16
+                                  then ok true
+                                  else ok false
+                let arith_op ←
+                  if c = 2#u16
+                  then ok true
+                  else if c = 3#u16
+                       then ok true
+                       else ok false
                 if s.row = certcheck_derive.AX_WEQ
                 then
                   let ok1 ←
                     if c <= 3#u16
                     then
-                      if eq_op = (s.k != 0#u64)
+                      if equal
                       then certcheck_derive.words_eq ar2 st wa wb
                       else ok false
                     else ok false
                   if ok1
                   then
-                    let st1 ← certcheck_derive.conclude st s.a (s.k != 0#u64)
-                    ok (ar2, st1, work2)
-                  else ok (ar2, { st with bad := true }, work2)
+                    let st1 ← certcheck_derive.conclude st s.a holds
+                    ok (ar2, st1, work3)
+                  else ok (ar2, { st with bad := true }, work3)
                 else
                   if s.row = certcheck_derive.AX_IMM_NE
                   then
                     let ok1 ←
-                      if c <= 1#u16
+                      if exact_cmp
                       then
-                        if eq_op = (s.k != 0#u64)
+                        if equal
                         then ok false
                         else
                           do
@@ -22096,10 +22131,9 @@ def certcheck_derive.row_cmp
                       else ok false
                     if ok1
                     then
-                      let st1 ←
-                        certcheck_derive.conclude st s.a (s.k != 0#u64)
-                      ok (ar2, st1, work2)
-                    else ok (ar2, { st with bad := true }, work2)
+                      let st1 ← certcheck_derive.conclude st s.a holds
+                      ok (ar2, st1, work3)
+                    else ok (ar2, { st with bad := true }, work3)
                   else
                     if s.row = certcheck_derive.AX_TAG_NE
                     then
@@ -22112,25 +22146,23 @@ def certcheck_derive.row_cmp
                         certcheck_derive.row_cmp_loop st da db ta tb dta dtb
                           false 0#u64
                       let ok2 ←
-                        if c <= 1#u16
-                        then
-                          if eq_op = (s.k != 0#u64)
-                          then ok false
-                          else ok ok1
+                        if exact_cmp
+                        then if equal
+                             then ok false
+                             else ok ok1
                         else ok false
                       if ok2
                       then
-                        let st1 ←
-                          certcheck_derive.conclude st s.a (s.k != 0#u64)
-                        ok (ar5, st1, work2)
-                      else ok (ar5, { st with bad := true }, work2)
+                        let st1 ← certcheck_derive.conclude st s.a holds
+                        ok (ar5, st1, work3)
+                      else ok (ar5, { st with bad := true }, work3)
                     else
                       let ok1 ←
                         if s.row = certcheck_derive.AX_IMM_ARITH
                         then
-                          if c = 2#u16
+                          if arith_op
                           then
-                            if eq_op = (s.k != 0#u64)
+                            if equal
                             then ok false
                             else
                               do
@@ -22143,28 +22175,17 @@ def certcheck_derive.row_cmp
                                 then certcheck_derive.mask_is db 3#u64 3#u64
                                 else ok false
                               else ok false
-                          else
-                            if c = 3#u16
-                            then
-                              if eq_op = (s.k != 0#u64)
-                              then ok false
-                              else
-                                do
-                                let b1 ←
-                                  certcheck_derive.words_ne ar2 st wa wb
-                                if b1
-                                then
-                                  let b2 ←
-                                    certcheck_derive.mask_is da 3#u64 3#u64
-                                  if b2
-                                  then certcheck_derive.mask_is db 3#u64 3#u64
-                                  else ok false
-                                else ok false
-                            else ok false
+                          else ok false
                         else
                           if s.row = certcheck_derive.AX_SMALL_ORD
                           then
                             do
+                            let lt ← if c = 4#u16
+                                       then ok true
+                                       else ok false
+                            let ge ← if c = 5#u16
+                                       then ok true
+                                       else ok false
                             let b1 ←
                               certcheck_derive.mask_is da 15#u64 15#u64
                             let small ←
@@ -22172,19 +22193,21 @@ def certcheck_derive.row_cmp
                               then certcheck_derive.mask_is db 15#u64 15#u64
                               else ok false
                             let want_lt ←
-                              if c = 4#u16
-                              then ok (s.k != 0#u64)
-                              else ok (¬ (s.k != 0#u64))
+                              if lt
+                              then ok holds
+                              else if holds
+                                   then ok false
+                                   else ok true
                             let ok2 ←
                               if want_lt
                               then certcheck_derive.slt_known ar2 st wa wb
                               else certcheck_derive.sge_known ar2 st wa wb
-                            if c = 4#u16
+                            if lt
                             then if small
                                  then ok ok2
                                  else ok false
                             else
-                              if c = 5#u16
+                              if ge
                               then if small
                                    then ok ok2
                                    else ok false
@@ -22196,8 +22219,9 @@ def certcheck_derive.row_cmp
                               then certcheck_derive.find_term_cmp ar2 g wa wb
                               else ok s.b
                             let shape ←
-                              if tb != ssa_sym.sym.NONE
-                              then
+                              if tb = ssa_sym.sym.NONE
+                              then ok false
+                              else
                                 do
                                 let n1 ← ssa_sym.sym.Arena.get ar2 tb
                                 let o ← certcheck_word.term_cmp_of n1
@@ -22205,59 +22229,82 @@ def certcheck_derive.row_cmp
                                 | none => ok false
                                 | some t =>
                                   let (xe, a, b1, ye, _) := t
-                                  let i1 ←
-                                    if c <= 1#u16
+                                  let xe_want ←
+                                    if exact_cmp
                                     then ok 1#u32
                                     else ok 0#u32
-                                  if xe = i1
+                                  if xe = xe_want
                                   then
                                     if a = wa
                                     then
                                       if b1 = wb
-                                      then ok (ye = g.epoch)
+                                      then
+                                        if ye = g.epoch
+                                        then ok true
+                                        else ok false
                                       else ok false
                                     else ok false
                                   else ok false
-                              else ok false
                             let dt ← certcheck_derive.dom_of ar2 st tb
                             let o ← certcheck_derive.known dt
-                            let zero_is ←
+                            let b1 ←
                               core.option.Option.Insts.CoreCmpPartialEqOption.eq
                                 core.cmp.PartialEqU64 o (some 0#u64)
+                            let ok2 ← if b1
+                                        then ok true
+                                        else ok false
                             let zero_ne ←
                               certcheck_derive.word_ne st tb dt 0#u64
                             if shape
                             then
                               if c = 4#u16
                               then
+                                let ok3 ←
+                                  if dt.shi < 0#i64
+                                  then ok true
+                                  else ok false
+                                let ok4 ←
+                                  if dt.slo >= 0#i64
+                                  then ok true
+                                  else ok false
                                 let want_lt ←
                                   if c = 4#u16
-                                  then ok (s.k != 0#u64)
-                                  else ok (¬ (s.k != 0#u64))
+                                  then ok holds
+                                  else if holds
+                                       then ok false
+                                       else ok true
                                 if want_lt
-                                then ok (dt.shi < 0#i64)
-                                else ok (dt.slo >= 0#i64)
+                                then ok ok3
+                                else ok ok4
                               else
                                 if c = 5#u16
                                 then
+                                  let ok3 ←
+                                    if dt.shi < 0#i64
+                                    then ok true
+                                    else ok false
+                                  let ok4 ←
+                                    if dt.slo >= 0#i64
+                                    then ok true
+                                    else ok false
                                   let want_lt ←
                                     if c = 4#u16
-                                    then ok (s.k != 0#u64)
-                                    else ok (¬ (s.k != 0#u64))
+                                    then ok holds
+                                    else if holds
+                                         then ok false
+                                         else ok true
                                   if want_lt
-                                  then ok (dt.shi < 0#i64)
-                                  else ok (dt.slo >= 0#i64)
-                                else
-                                  if eq_op = (s.k != 0#u64)
-                                  then ok zero_is
-                                  else ok zero_ne
+                                  then ok ok3
+                                  else ok ok4
+                                else if equal
+                                     then ok ok2
+                                     else ok zero_ne
                             else ok false
                       if ok1
                       then
-                        let st1 ←
-                          certcheck_derive.conclude st s.a (s.k != 0#u64)
-                        ok (ar2, st1, work2)
-                      else ok (ar2, { st with bad := true }, work2)
+                        let st1 ← certcheck_derive.conclude st s.a holds
+                        ok (ar2, st1, work3)
+                      else ok (ar2, { st with bad := true }, work3)
               else ok (ar2, { st with bad := true }, work2)
   | BeamcCore.Opt.ssa_sym.sym.Node.Fails _ _ _ => ok (ar, { st with bad := true }, work)
   | BeamcCore.Opt.ssa_sym.sym.Node.Imm _ => ok (ar, { st with bad := true }, work)
@@ -22495,15 +22542,15 @@ def certcheck_derive.pick_loop
 /-- [beamc_core::certcheck_derive::pick]:
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
 def certcheck_derive.pick
-  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (g : certcheck_derive.Gamma) (given : Std.U32)
+  (ar : BeamcCore.Opt.ssa_sym.sym.Arena) (g : certcheck_derive.Gamma) (hint : Std.U32)
   (w : Std.U32) (off : Std.I64) :
   Result Std.U32
   := do
-  if given != ssa_sym.sym.NONE
+  if hint != ssa_sym.sym.NONE
   then
-    let b ← certcheck_derive.load_at ar g given w off
+    let b ← certcheck_derive.load_at ar g hint w off
     if b
-    then ok given
+    then ok hint
     else ok ssa_sym.sym.NONE
   else
     let todo ← certcheck_derive.lit_operands ar g (alloc.vec.Vec.new Std.U32)
@@ -25407,7 +25454,10 @@ def certcheck_derive.const_cond
                 else
                   if c = certcheck_derive.C_UGT
                   then ok (a > b)
-                  else ok (a >= b)
+                  else
+                    if c = certcheck_derive.C_UGE
+                    then ok (a >= b)
+                    else ok true
 
 /-- [beamc_core::certcheck_derive::negate]:
     Source: 'crates/beamc-core/src/certcheck_derive.rs' -/
@@ -25565,25 +25615,28 @@ def certcheck_derive.row_lit
       if c1 = 255#u8
       then ok { st with bad := true }
       else
-        let o ← ssa_sym.sym.Arena.imm_of ar x
-        let o1 ← ssa_sym.sym.Arena.imm_of ar y
-        match o with
-        | none =>
-          match o1 with
+        if c1 > certcheck_derive.C_UGE
+        then ok st
+        else
+          let o ← ssa_sym.sym.Arena.imm_of ar x
+          let o1 ← ssa_sym.sym.Arena.imm_of ar y
+          match o with
           | none =>
-            let v ← alloc.vec.Vec.push st.rel (c1, x, y)
-            ok { st with rel := v }
-          | some k => certcheck_derive.constrain ar st x c1 k
-        | some k =>
-          match o1 with
-          | none =>
-            let i4 ← certcheck_derive.swap c1
-            certcheck_derive.constrain ar st y i4 k
-          | some ky =>
-            let b ← certcheck_derive.const_cond c1 k ky
-            if b
-            then ok st
-            else ok { st with bottom := true }
+            match o1 with
+            | none =>
+              let v ← alloc.vec.Vec.push st.rel (c1, x, y)
+              ok { st with rel := v }
+            | some k => certcheck_derive.constrain ar st x c1 k
+          | some k =>
+            match o1 with
+            | none =>
+              let i4 ← certcheck_derive.swap c1
+              certcheck_derive.constrain ar st y i4 k
+            | some ky =>
+              let b ← certcheck_derive.const_cond c1 k ky
+              if b
+              then ok st
+              else ok { st with bottom := true }
     | BeamcCore.Opt.ssa_sym.sym.Node.Literal _ => ok { st with bad := true }
     | BeamcCore.Opt.ssa_sym.sym.Node.XEntry _ => ok { st with bad := true }
     | BeamcCore.Opt.ssa_sym.sym.Node.XRet => ok { st with bad := true }

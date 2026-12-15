@@ -1294,6 +1294,7 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
         MachOp::CallRt { sym: RtSym::Yield | RtSym::GcAlloc | RtSym::GrowStack, safepoint } => {
             // A collecting call (`Yield`, `GcAlloc`) needs its safepoint's root set: the argument
             // registers are not machine roots.
+            #[allow(clippy::match_like_matches_macro)] // An explicit `match` (no macro) for the extraction.
             let collects = match op {
                 MachOp::CallRt { sym: RtSym::Yield, .. } | MachOp::CallRt { sym: RtSym::GcAlloc, .. } => true,
                 _ => false,
