@@ -198,14 +198,13 @@ theorem opt_ne_false_u64 {o : Option U64} {x : U64}
   subst hbt
   cases o with
   | none =>
-    simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
-      core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
     exfalso
-    revert hb
-    first
-      | (unfold BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq; simp)
-      | (unfold BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq; decide)
-      | (simp [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq]; decide)
+    have e : (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU64).eq none (some x)
+        = ok false := by
+      first | rfl | decide | (simp [core.option.Option.Insts.CoreCmpPartialEqOption,
+        core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+        BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq]; rfl)
+    rw [e] at hb; ok_inj hb
   | some y =>
     simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
       core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
@@ -229,12 +228,12 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
     ar1 = ar ∧ HdrNode ρ T w p := by
   unfold certcheck_mach.path_check.header_subtag_of at h
   obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
-  cases n <;> try (dsimp only at h; ok_inj h)
+  cases n <;> try (dsimp only at h; ok_inj h; exact h.1.elim)
   case SetCC c p0 q0 =>
     try dsimp only at h
     obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
     have hg1 := BeamcProofs.CertCheck.ArenaOk.get_ok hn1
-    cases n1 <;> try (dsimp only at h; ok_inj h)
+    cases n1 <;> try (dsimp only at h; ok_inj h; exact h.1.elim)
     case And a b =>
       try dsimp only at h
       obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -246,16 +245,15 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
         · ok_inj hxm; exact .inr ⟨hxm.1.symm, hxm.2.symm⟩
       obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
-      split at h
-      · ok_inj h
-      rename_i hb2f
-      have hb2' : b2 = false := by simpa using hb2f
-      subst hb2'
+      cases b2
+      swap
+      · simp only [↓reduceIte] at h; ok_inj h; exact h.1.elim
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
       have hm60 := opt_ne_false_u64 hb2
       subst hm60
       obtain ⟨n2, hn2, h⟩ := (bind_eq_ok _ _ _).mp h
       have hg2 := BeamcProofs.CertCheck.ArenaOk.get_ok hn2
-      cases n2 <;> try (dsimp only at h; ok_inj h)
+      cases n2 <;> try (dsimp only at h; ok_inj h; exact h.1.elim)
       case Load a1 e =>
         try dsimp only at h
         obtain ⟨p1, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -277,7 +275,7 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
           rcases hxm' with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
           · rw [hmv]
           · rw [hmv, BitVec.and_comm]
-        · ok_inj h
+        · ok_inj h; exact h.1.elim
 
 set_option maxHeartbeats 2000000 in
 /-- `header_subtag_of` does not change the arena. -/
