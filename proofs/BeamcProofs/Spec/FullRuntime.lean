@@ -217,8 +217,8 @@ theorem Runtime.Fetches.trans {runtime : Runtime World} {pid : EntityId} {w₀ w
     have := Runtime.Fetches.fetch (runtime := runtime) (pid := pid) hf (ih h₂ rfl)
     simpa [hfe, List.append_assoc] using this
 
-/-- **`FETCH-LOCAL`** (SIGNAL-FETCH-COMMUTE, message half; per admitted row: R2b-a's `fetch_local`
-column): a BIF request of an admitted MFA answers the same, with the same trace, whether or not
+/-- **`FETCH-LOCAL`** (SIGNAL-FETCH-COMMUTE, message half; per admitted row: R2b-a's column
+`beamc_core::mach_verify::linear::table::Admitted::fetch_local`, gate column pending K2's #1713): a BIF request of an admitted MFA answers the same, with the same trace, whether or not
 process `pid`'s inbound queue was drained before it, and draining afterwards catches up. The
 machine fetches at rows the source does not (Yield), so the two sides call the BIF on worlds a
 drain apart. False for BIFs that read their own queue (`process_info(self(), messages)`,

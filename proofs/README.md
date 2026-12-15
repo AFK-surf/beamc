@@ -211,7 +211,8 @@ Reservations, each with its row:
    named premises remain: **`NO-EXIT-SIGNAL`** (no fetch ever delivers an exit; **FALSE for hello**:
    hello88 handled 54 exit signals, 12 of which set a pending exit, SF 12-15) and **`FETCH-LOCAL`**
    (each admitted BIF answers the same whether or not this process's inbound queue was drained
-   first; a per-row clause, R2b-a's `fetch_local` column, true for the five admitted builtins and
+   first; a per-row clause, R2b-a's column
+   `beamc_core::mach_verify::linear::table::Admitted::fetch_local` (gate column pending K2's #1713), true for the five admitted builtins and
    false for e.g. `process_info(self(), messages)`, which is not admitted). Until the exit half
    (ENV-END v4, Front C, 12-17) replaces `NO-EXIT-SIGNAL`, the theorem is vacuous for any program in
    whose run an exit signal reaches the process. (Before F2 step 4 the stronger one-process

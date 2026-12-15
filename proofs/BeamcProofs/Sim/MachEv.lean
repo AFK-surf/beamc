@@ -1096,7 +1096,8 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     | _ => unmodeledRow
 
 /-- The BIF requests a program's rows admit (`F0Builtin` by the linked atom names): the
-admission set `FETCH-LOCAL` is stated over (R2b-a's `fetch_local` column). -/
+admission set `FETCH-LOCAL` is stated over (R2b-a's column
+`beamc_core::mach_verify::linear::table::Admitted::fetch_local`, pending K2's #1713). -/
 def Prog.f0Adm (prog : Prog) : Nat → Nat → Nat → Prop :=
   fun m f a => F0Builtin (prog.atomName m) (prog.atomName f) a
 
