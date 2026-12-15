@@ -241,7 +241,7 @@ theorem u64_add1 {i r : U64} (h : i + 1#u64 = ok r) : r.val = i.val + 1 := by
   have e := UScalar.add_equiv i 1#u64; rw [h] at e; simp at e; exact e.2.1
 
 theorem u64_sub1 {i r : U64} (h : i - 1#u64 = ok r) : r.val = i.val - 1 := by
-  have e := UScalar.sub_equiv i 1#u64; rw [h] at e; simp at e; exact e.2.1
+  have e := UScalar.sub_equiv i 1#u64; rw [h] at e; simp at e; omega
 
 set_option maxHeartbeats 4000000 in
 /-- `reduce`'s loop: excluded points move the ends inward, keeping the word inside. -/
