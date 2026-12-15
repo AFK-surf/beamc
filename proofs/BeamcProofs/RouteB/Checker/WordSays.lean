@@ -241,8 +241,9 @@ theorem base_off_m2 (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows ar T
       have hcv := congrArg IScalar.val hc
       rw [hcast_i64_val'] at hcv
       have hcb : c.bv = -2#64 := BitVec.eq_of_toInt_eq (by rw [hcv]; rfl)
-      rw [hp.add _ _ _ (word_node hgn hg rfl), hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64, hcb]
-      simp only [u]; rw [BitVec.sub_eq_add_neg]
+      rw [hp.add _ _ _ (word_node hgn hg rfl)]
+      simp only [u]
+      rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64, hcb, BitVec.sub_eq_add_neg]
   case Sub b k =>
     dsimp only at h
     obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -263,8 +264,9 @@ theorem base_off_m2 (hp : PathVal (wArena T) E ρ) {ar : Arena} (hg : Grows ar T
         rw [IScalar.val, h2]; rfl
       rw [hcast_i64_val'] at hcv2
       have hcb : c.bv = 2#64 := BitVec.eq_of_toInt_eq (by rw [hcv2]; rfl)
-      rw [hp.sub _ _ _ (word_node hgn hg rfl), hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64, hcb]
+      rw [hp.sub _ _ _ (word_node hgn hg rfl)]
       simp only [u]
+      rw [hp.imm _ _ (word_node hgk hg rfl), ofNat_val_u64, hcb]
 
 end Says
 
