@@ -707,9 +707,12 @@ theorem moveOk_store_wordKeeps {arch : Arch} {abi : Abi} {prog : Prog} {s : Mach
   · rw [hb, env.ctx, xoff_word abiOk ho]
     have hf : CtxReal abi (.xReg i) := hi
     have hl : CtxReal abi .heapLimit := trivial
-    refine wordKeeps_ctx hs os bsep hf ?_
-    have ap := abiOk.apart (.xReg i) .heapLimit (by intro h; cases h) hf hl
-    exact ctx_apart (abiOk.small _ hf) (abiOk.small _ hl) ap (hs _ hf).1 (hs _ hl).1
+    have hx : CtxReal abi .xExtra := trivial
+    refine wordKeeps_ctx hs os bsep hf ?_ ?_
+    · have ap := abiOk.apart (.xReg i) .heapLimit (by intro h; cases h) hf hl
+      exact ctx_apart (abiOk.small _ hf) (abiOk.small _ hl) ap (hs _ hf).1 (hs _ hl).1
+    · have ap := abiOk.apart (.xReg i) .xExtra (by intro h; cases h) hf hx
+      exact ctx_apart (abiOk.small _ hf) (abiOk.small _ hx) ap (hs _ hf).1 (hs _ hx).1
 
 /-- **The local-store clause of `StepWritesKeep` at a covered move**: when the op at the current
 pc is a `MoveOk` move, `LocalWritesKeep` holds (a covered move is never `DivRem`). -/
@@ -737,16 +740,21 @@ theorem wkAt_moveOk {arch : Arch} {abi : Abi} {prog : Prog} {s : MachEv.State W}
   have ni : ∀ r sp, op ≠ .CallInd r sp := by intro r sp h; subst h; exact absurd ok (by simp [MoveOk])
   have ne : ∀ fr, op ≠ .FrameEnter fr := by intro fr h; subst h; exact absurd ok (by simp [MoveOk])
   have nd : ∀ rem, op ≠ .DivRem rem := by intro rem h; subst h; exact absurd ok (by simp [MoveOk])
+  have nt : ∀ r, op ≠ .TailJmpInd r := by intro r h; subst h; exact absurd ok (by simp [MoveOk])
   refine ⟨fun hs os bs => ?_, fun r b off h => ?_, fun rem h => ?_⟩
   rotate_left
   · rw [hop] at h; cases h
     exact ⟨(show IsGpr r ∧ IsGpr b ∧ AddrOk arch abi prog s.func b off from ok).2.2, env.ent⟩
   · rw [hop] at h; cases h; exact absurd rfl (nd rem)
-  refine ⟨moveOk_localWritesKeep abiOk env hs os bs hop ok, fun h _ => ?_, fun fr h => ?_⟩
+  refine ⟨moveOk_localWritesKeep abiOk env hs os bs hop ok, fun h _ => ?_, fun fr h => ?_,
+    fun f ⟨_, hx⟩ j _ => ?_⟩
   · rcases h with ⟨f, sp, h⟩ | ⟨r, sp, h⟩
     · rw [hop] at h; cases h; exact absurd rfl (nl f sp)
     · rw [hop] at h; cases h; exact absurd rfl (ni r sp)
   · rw [hop] at h; cases h; exact absurd rfl (ne fr)
+  · rcases hx with ⟨r, sp, h, -⟩ | ⟨r, h, -⟩
+    · rw [hop] at h; cases h; exact absurd rfl (ni r sp)
+    · rw [hop] at h; cases h; exact absurd rfl (nt r)
 
 /-- **A `Moves` run.** Covered moves laid out from the current op run as local `MachEv` steps
 with no events. Only the machine part changes; the pinned registers, the constants and the heap

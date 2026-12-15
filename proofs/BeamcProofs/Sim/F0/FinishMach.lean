@@ -562,11 +562,14 @@ theorem wkAt_of_callee (archOk : ArchOk arch) {s : MachEv.State W} {c : Callee}
     intro r sp h; subst h; rcases hk with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
   have nfe : ∀ fr, op ≠ .FrameEnter fr := by
     intro fr h; subst h; rcases hk with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
+  have nti : ∀ r, op ≠ .TailJmpInd r := by
+    intro r h; subst h; rcases hk with ⟨_, _, h⟩ | ⟨_, h⟩ | ⟨_, _, h⟩ <;> cases h
   refine ⟨fun hs os bs => ?_, fun r b off h => ?_, fun rem h => ?_⟩
   rotate_left
   · rw [hop] at h; cases h; exact absurd rfl (nst r b off)
   · rw [hop] at h; cases h; exact absurd rfl (ndv rem)
-  refine ⟨⟨fun r b off h => ?_, fun rem h _ => ?_⟩, fun h hnone => ?_, fun fr h => ?_⟩
+  refine ⟨⟨fun r b off h => ?_, fun rem h _ => ?_⟩, fun h hnone => ?_, fun fr h => ?_,
+    fun f ⟨_, hx⟩ j _ => ?_⟩
   · rw [hop] at h; cases h; exact absurd rfl (nst r b off)
   · rw [hop] at h; cases h; exact absurd rfl (ndv rem)
   · have ra8 : arch.raPush = 8 := by
@@ -580,6 +583,9 @@ theorem wkAt_of_callee (archOk : ArchOk arch) {s : MachEv.State W} {c : Callee}
         BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
     exact wordKeeps_stack hs os bs (by rw [e]; omega) (by rw [e]; omega)
   · rw [hop] at h; cases h; exact absurd rfl (nfe fr)
+  · rcases hx with ⟨r, sp, h, -⟩ | ⟨r, h, -⟩
+    · rw [hop] at h; cases h; exact absurd rfl (nci r sp)
+    · rw [hop] at h; cases h; exact absurd rfl (nti r)
 
 /-- **`WKAt` at a nonzero `FrameEnter`** whose frame fits below SP (`room`, the edge's premise) with
 SP in the process stack. -/
@@ -591,7 +597,10 @@ theorem wkAt_enter {u : MachEv.State W} {fr : Std.U32}
   rotate_left
   · rw [hop] at h; cases h
   · rw [hop] at h; cases h
-  refine ⟨⟨fun r b off h => ?_, fun rem h _ => ?_⟩, fun h _ => ?_, fun fr' h p hp => ?_⟩
+  refine ⟨⟨fun r b off h => ?_, fun rem h _ => ?_⟩, fun h _ => ?_, fun fr' h p hp => ?_,
+    fun f ⟨_, hx⟩ j _ => ?_⟩
+  rotate_right
+  · rcases hx with ⟨r, sp, h, -⟩ | ⟨r, h, -⟩ <;> rw [hop] at h <;> cases h
   · rw [hop] at h; cases h
   · rw [hop] at h; cases h
   · rcases h with ⟨f, sp, h⟩ | ⟨r, sp, h⟩ <;> rw [hop] at h <;> cases h
@@ -620,7 +629,8 @@ theorem wkAt_of_stopped {s : MachEv.State W} {tr : Trace} {s' : MachEv.State W}
   | tailFunc running => exact (stopped running).elim
   | tailInd running => exact (stopped running).elim
   | xret running => exact (stopped running).elim
-  | xretTop _ hop => exact ⟨wkAt_of_op hop (by simp [Quiet]),
+  | xretTop _ hop => exact ⟨wkAt_of_op' hop (by simp) (by simp) (by simp) (by simp) (by simp)
+      (fun _ _ hr => by simp at hr),
       chainHereF_of_op hop (by simp) (calleeAt_of_op hop (by simp) (by simp) (by simp))⟩
   | frameNop running => exact (stopped running).elim
   | frameEnter running => exact (stopped running).elim
