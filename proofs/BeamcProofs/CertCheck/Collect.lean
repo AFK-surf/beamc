@@ -384,4 +384,20 @@ theorem cohCollect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEnv}
   · exact ⟨R'.mem, memEnv,
       (applyWrites_fixed _ _ _ (fun e he => (mem e he).2)).symm⟩
 
+/-- **Literals across a collection** (P1 12-15 00:19 / 01:31): a literal the filter keeps (its
+subgraph GC-stable, or a tag test of an immediate: its value nodes keep their words under `fv`)
+stays true under the re-evaluated valuation. -/
+theorem litsTrue_collect {ar ar' : Arena} {E E0 : WEnv} {ρ : Nat → BitVec 64}
+    {φ : Nat → FlagState} {fv : Nat → BitVec 64} {pre : certcheck_word.Lits}
+    (pr : ar.nodes.val <+: ar'.nodes.val) (wf : Arena.WF (wArena ar'))
+    (pv : PathVal (wArena ar) E ρ) (fl : FlagsVal (wArena ar) ρ φ) (ag : EnvAgree (wArena ar) E E0)
+    (hfv : ∀ i w, (wArena ar)[i]? = some w → isValueNode w = false → fv i = ρ i)
+    (kept : ∀ p ∈ pre.v.val, StableFv (wArena ar) fv ρ p.1.val)
+    (h : LitsTrue ρ pre) : LitsTrue (collectVal (wArena ar') E0 ρ φ fv) pre := by
+  intro p hp
+  unfold LitTrue
+  show ρx (wArena ar') 0 E0 ρ φ fv φ p.1.val = _
+  rw [stableFv_eval (wArena_prefix pr) wf pv fl ag hfv (fun _ => rfl) _ (kept p hp)]
+  exact h p hp
+
 end BeamcProofs.CertCheck.Collect
