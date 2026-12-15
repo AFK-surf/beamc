@@ -70,4 +70,11 @@ theorem f0_stackExit_absent {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
     {s : MachEv.State W} {trace : Trace} : ¬ MachEv.StackExit arch abi prog tbl s trace :=
   stackExit_absent (f0_noGrowStack funcs)
 
+/-- No state with no pending exit is `MachEv.Killed`. -/
+theorem killed_absent {W : Type} {arch : MachEv.Arch} {abi : MachEv.Abi}
+    {prog : MachEv.Prog} {tbl : MachEv.AbiTable W} {s : MachEv.State W} {trace : Trace}
+    (noExit : s.proc.pendingExit = none) : ¬ MachEv.Killed arch abi prog tbl s trace := by
+  rintro ⟨-, -, -, -, -, r, hr, -⟩
+  rw [noExit] at hr; cases hr
+
 end BeamcProofs.Sim.F0

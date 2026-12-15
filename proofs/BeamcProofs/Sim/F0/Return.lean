@@ -182,6 +182,5 @@ theorem ends_returned_unique {tbl : AbiTable W} (functional : FullReprFunctional
     rw [out] at hw
     cases hw
     exact (notNonValue _ _ repr).elim
-  | exited hr _ _ _ _ => rw [out] at hr; cases hr
 
 end BeamcProofs.Sim.F0

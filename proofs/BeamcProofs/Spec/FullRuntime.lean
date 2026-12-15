@@ -135,6 +135,18 @@ structure Runtime (World : Type) where
   this request, with the world (other processes, links, monitors, timers) moving on. The default
   (nothing ever arrives) is the runtime of a run with one process (`Runtime.OneProcess`). -/
   fetch : World → EntityId → Fetched × World := fun w _ => ({}, w)
+  /-- R-RT-FETCH (`TCB-ORACLE`), ENV-END v4: the exit pending for process `pid` in world `w`
+  (`Process.pending_exit`). For a compiled process only an exit that `fetch` returned sets it
+  (`kill_with` from `handle_exit`; the Rust-native `ProcessHandle::exit` is not reachable from
+  compiled code; one exception:
+  `stack_exhausted` writes `system_limit` there as it ends the process, `exports.rs:978`, which is
+  the `stackExhausted` end and never observable before it), the first one wins
+  (`handle_exit` → `kill_with`), and the exit channel of `fetch` carries a signal only when OTP
+  really kills on it: the process does not trap exits and the reason is not `normal`, or the reason
+  is `kill` (a normal-reason signal to a non-trapping process is dropped; a trapped one becomes an
+  `{'EXIT', From, Reason}` message on the message channel). The one statement-level copy of the
+  pending exit: `EnvEndScope` reads it for the `killed` end. Default: none. -/
+  pendingExit : World → EntityId → Option FullVal := fun _ _ => none
 
 /-- A BIF call on the world. A table MFA (`pureBif`) is a value: its outcome is
 `inlineBifOutcome`, the world is unchanged and no event is emitted. Every other call asks the
@@ -164,7 +176,7 @@ inductive Runtime.Fetches (runtime : Runtime World) (pid : EntityId) :
 takes it as a premise since F2 step 5 (`ArrivalsOk` replaced it, `OneProcess.arrivalsOk`); the
 witnesses whose runs have no arrival (F0, objF0) build their premise from it. -/
 def Runtime.OneProcess (runtime : Runtime World) : Prop :=
-  ∀ w pid, runtime.fetch w pid = ({}, w)
+  (∀ w pid, runtime.fetch w pid = ({}, w)) ∧ ∀ w pid, runtime.pendingExit w pid = none
 
 theorem Runtime.Fetches.of_oneProcess {runtime : Runtime World} (one : runtime.OneProcess)
     {pid : EntityId} {w w' : World} {msgs : List (Bool × FullVal)} {exit : Option FullVal}
@@ -172,19 +184,26 @@ theorem Runtime.Fetches.of_oneProcess {runtime : Runtime World} (one : runtime.O
   induction h with
   | done => exact ⟨rfl, rfl, rfl⟩
   | fetch hf _ ih =>
-    rw [one] at hf
+    rw [one.1] at hf
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj hf
     obtain ⟨rfl, rfl, rfl⟩ := ih
     exact ⟨rfl, rfl, rfl⟩
 
 /-- **`NO-EXIT-SIGNAL`** (the message half of SIGNAL-FETCH-COMMUTE, F2 step 5; replaces
-`F0-ONE-PROCESS` for messages): no fetch ever delivers an exit. Messages may arrive. The exit half
-(ENV-END v4) removes it. -/
+`F0-ONE-PROCESS` for messages): no fetch ever delivers an exit, so the runtime holds no pending exit
+for any process (`pendingExit`, ENV-END v4). Messages may arrive. Under it the `killed` end of
+`EnvEndScope` is empty (`Runtime.NoExitSignal.no_pending`); the per-row relaxation of THUNK-RETURN
+(ENV-END v4 P1-2) removes it from the headline. -/
 def Runtime.NoExitSignal (runtime : Runtime World) : Prop :=
-  ∀ w pid, (runtime.fetch w pid).1.exit = none
+  (∀ w pid, (runtime.fetch w pid).1.exit = none) ∧ ∀ w pid, runtime.pendingExit w pid = none
 
 theorem Runtime.OneProcess.noExitSignal {runtime : Runtime World} (one : runtime.OneProcess) :
-    runtime.NoExitSignal := fun w pid => by rw [one]
+    runtime.NoExitSignal := ⟨fun w pid => by rw [one.1], one.2⟩
+
+/-- Under `NO-EXIT-SIGNAL` no process has a pending exit: the `killed` end is empty. -/
+theorem Runtime.NoExitSignal.no_pending {runtime : Runtime World} (no : runtime.NoExitSignal)
+    (w : World) (pid : EntityId) : (runtime.pendingExit w pid).isSome = false := by
+  rw [no.2 w pid]; rfl
 
 theorem Runtime.Fetches.exit_none {runtime : Runtime World} (no : runtime.NoExitSignal)
     {pid : EntityId} {w w' : World} {msgs : List (Bool × FullVal)} {exit : Option FullVal}
@@ -192,7 +211,7 @@ theorem Runtime.Fetches.exit_none {runtime : Runtime World} (no : runtime.NoExit
   induction h with
   | done => rfl
   | @fetch w w₁ w' f msgs exit hf _ ih =>
-    have e := no w pid
+    have e := no.1 w pid
     rw [hf] at e
     simp only at e
     rw [e, ih]; rfl
@@ -286,7 +305,7 @@ def Runtime.arrivalWitness : Runtime Bool where
 /-- `ArrivalsOk` holds of a runtime that delivers messages, for every admission set. -/
 theorem Runtime.arrivalWitness_arrivalsOk {admitted : Nat → Nat → Nat → Prop} :
     Runtime.arrivalWitness.ArrivalsOk admitted where
-  noExit w _ := by cases w <;> rfl
+  noExit := ⟨fun w _ => by cases w <;> rfl, fun _ _ => rfl⟩
   fetchLocal := by
     intro pid w w' msgs callerMod modAtom funAtom args _ _
     unfold Runtime.bifStep
@@ -296,7 +315,7 @@ theorem Runtime.arrivalWitness_arrivalsOk {admitted : Nat → Nat → Nat → Pr
 it replaced. -/
 theorem Runtime.arrivalWitness_not_oneProcess (pid : EntityId) :
     ¬ Runtime.arrivalWitness.OneProcess := fun one => by
-  have h := congrArg (fun r => r.1.messages) (one true pid)
+  have h := congrArg (fun r => r.1.messages) (one.1 true pid)
   simp [Runtime.arrivalWitness] at h
 
 /-- A BIF call of a process: `bifStep` on its world. -/

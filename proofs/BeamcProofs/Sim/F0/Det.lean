@@ -241,7 +241,6 @@ theorem step_local {s : MachEv.State W} {ops : List mach.MachOp} (running : s.ou
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- A nonzero `FrameExit` has one post-state. -/
 theorem frameExitPost_det {saved : List Nat} {frame : Nat} {m m1 m2 : MState}
@@ -291,7 +290,6 @@ theorem step_frameExit {s : MachEv.State W} {frame : Std.U32} (running : s.outco
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- A zero `FrameEnter` / `FrameExit` is the only step. -/
 theorem step_frameNop {s : MachEv.State W} {frame : Std.U32} (running : s.outcome = .running)
@@ -324,7 +322,6 @@ theorem step_frameNop {s : MachEv.State W} {frame : Std.U32} (running : s.outcom
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- **A top-level `Ret` is the only step.** -/
 theorem step_retTop {s : MachEv.State W} (running : s.outcome = .running)
@@ -348,7 +345,6 @@ theorem step_retTop {s : MachEv.State W} (running : s.outcome = .running)
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- **A top-level tail jump to `beamc_xret` is the only step.** -/
 theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outcome = .running)
@@ -376,7 +372,6 @@ theorem step_xretTop (pok : ProgOk prog) {s : MachEv.State W} (running : s.outco
     | returned ho => rw [running] at ho; cases ho
     | uncaught ho => rw [running] at ho; cases ho
     | nonValueNormal ho => rw [running] at ho; cases ho
-    | exited _ hc => rw [none] at hc; cases hc
 
 /-- A local step is the only step, under `ProgOk`. -/
 theorem step_local' (pok : ProgOk prog) {s : MachEv.State W} {ops : List mach.MachOp}

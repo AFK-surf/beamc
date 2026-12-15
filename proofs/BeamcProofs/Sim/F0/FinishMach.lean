@@ -11,7 +11,7 @@ The `MachEv` side of `Flight` (`Refine/TemplateFlight.lean`), from what the temp
 * `MFlight.atEnter`: a nonzero `FrameEnter`, for every post-state (`step_enter`);
 * `MFlight.terminal`: a state that has stopped running, whose ends the source matches;
 * `pendingExit` is kept by every step of the concrete table (`step_pendingExit`): the table admits
-  no exit signal, so no runtime call ends in `Ends.exited` from a boundary.
+  no exit signal, so no runtime call ends in `MachEv.Killed` from a boundary.
 -/
 import BeamcProofs.Refine.TemplateFlight
 import BeamcProofs.Sim.F0.Moves
@@ -52,9 +52,6 @@ theorem noEnd_running {s : MachEv.State W} (running : s.outcome = .running)
   | returned ho => rw [running] at ho; cases ho
   | uncaught ho => rw [running] at ho; cases ho
   | nonValueNormal ho => rw [running] at ho; cases ho
-  | exited _ _ _ _ hex =>
-    obtain ⟨r, hr, -⟩ := hex
-    rw [noExit] at hr; cases hr
 
 theorem calleeAt_of_op {s : MachEv.State W} {op : mach.MachOp}
     (hop : prog.opAt s.func s.m.pc = some op)

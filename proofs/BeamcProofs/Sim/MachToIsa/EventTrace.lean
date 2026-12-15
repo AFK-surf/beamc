@@ -14,6 +14,15 @@ structure BifCall where
   funAtom : Nat
   args : List FullVal
 
+/-- How the environment or a resource ends a process (ENV-END): no payload, the reason the
+runtime records is not in the conclusion (v4 P2-1). -/
+inductive EnvEnd
+  /-- The stack reservation cannot fit the frame at a grow call (R-GROW, STACK-EXIT). -/
+  | stackExhausted
+  /-- An exit signal the runtime fetched for this process ends it (R-RT-FETCH, ENV-END v4). -/
+  | killed
+  deriving DecidableEq
+
 structure EventABI (S World : Type) where
   definingModule : S → Nat
   bifAt : S → Option BifCall
@@ -32,16 +41,27 @@ structure EventABI (S World : Type) where
   such a state: that `failStopAt` marks exactly the runtime's fail-stop exits is trusted
   (`META-RT`); its open parts are the `FAILSTOP-*` rows of `top-obligations.sh`. -/
   failStopAt : S → Prop
-  /-- States at a call to the runtime's stack-growth thunk at which the process's stack reservation
-  is exhausted (requester's ruling 12-14 15:13, R-GROW): beamrt ends **that process** with
-  `system_limit` and the instance runs on (`exports.rs` `stack_exhausted`). Like `failStopAt`, it
-  is a place where a run may stop with the events emitted so far; unlike it, only this process
-  ends. That it holds only at a relocated call to the grow thunk is `MarksRuntime`'s Q5
-  (`StackExitScope`, `Top/MarksRuntime.lean`, both targets); that it holds when the reservation
-  cannot fit the frame is to be trusted in THUNK-RETURN's grow clause (K2, follow-up PR; until
-  then `GrowStack` is refused by the certified build). A stack exhaustion is neither an `exitAt`
-  nor a `failStopAt` (`META-RT`). Default: never. -/
-  stackExitAt : S → Prop := fun _ => False
+  /-- **ENV-END.** States at which the environment or a resource ends **this process** (not the
+  program; the instance runs on), read with the world the state is reached in. Like `failStopAt`,
+  a run may stop there with the events emitted so far, and the theorem says nothing after it; the
+  source has no such end. Two kinds (`EnvEnd`):
+  * `stackExhausted` (STACK-EXIT, requester's ruling 12-14 15:13, R-GROW): at a call to the
+    stack-growth thunk whose reservation cannot fit the frame, beamrt ends the process with
+    `system_limit` (`exports.rs` `stack_exhausted`). Only at a relocated call to the grow thunk
+    (`MarksRuntime` Q5 `EnvEndScope`); the exhaustion condition is THUNK-RETURN's grow clause (K2).
+  * `killed` (ENV-END v4, R-RT-FETCH): at a runtime call whose row may exit (`mayExitSym`)
+    while the runtime holds a pending exit for this process (`Runtime.pendingExit w (self s)`,
+    set only by a fetched exit signal that OTP would kill on): beamrt ends the process
+    (`exit_helper`). Both are necessary conditions read off the image and the oracle
+    (`EnvEndScope`); that the runtime really ends the process at a marked state is THUNK-RETURN's
+    exit clause. Every observable event emitted before it, including those between the fetch and
+    the end, stays in `prefixes`: a prefix of a source run's trace, in the same order.
+  Neither kind is an `exitAt` (the model must not mark a kill or an exhaustion as `exitAt`) nor a
+  `failStopAt` (`META-RT`). Default: never. -/
+  envEndAt : S → World → EnvEnd → Prop := fun _ _ _ => False
+  /-- The process a state runs (its pid), at which `EnvEndScope` reads the runtime's pending exit.
+  Faithful to beamrt's `ProcessCtx` of the running process (`META-RT`). -/
+  self : S → EntityId := fun _ => ⟨0, 0, 0, 0⟩
 
 structure EventState (S World : Type) where
   cpu : S

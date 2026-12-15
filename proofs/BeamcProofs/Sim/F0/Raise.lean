@@ -349,7 +349,6 @@ theorem ends_uncaught_unique {tbl : AbiTable W} (noClassZero : abi.excClassOf 0 
     obtain ⟨hc, hr, -⟩ := exc
     refine ⟨_, rfl, rfl, Option.some.inj (hc.symm.trans hcls), functional _ _ _ _ hr repr⟩
   | nonValueNormal _ _ h0 => rw [h0, noClassZero] at hcls; cases hcls
-  | exited hr _ _ _ _ => rw [out] at hr; cases hr
 
 /-- **The `normal` fallback end is unique**: a returned `THE_NON_VALUE` with no pending exit and
 class word `0` ends only with `exit(normal)` (`MachEv.Ends.nonValueNormal`). -/
@@ -366,6 +365,5 @@ theorem ends_nonValueNormal_unique {tbl : AbiTable W} (notNonValue : FullReprNot
     exact (notNonValue _ _ hr).elim
   | uncaught _ _ hc _ => exact (hc h0).elim
   | nonValueNormal => exact ⟨rfl, rfl⟩
-  | exited hr _ _ _ _ => rw [out] at hr; cases hr
 
 end BeamcProofs.Sim.F0
