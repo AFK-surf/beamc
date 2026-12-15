@@ -20,7 +20,7 @@ young generation `[youngLo, heap reg)` and the live stack, plus `proc.bins`. `Fu
 **The runtime contract is a table** (`AbiTable`): one `AbiRow` per callee (`Callee`: an `RtSym`, a
 native thunk, or `grow`), each row one `R-RT-*` row of `proofs/README.md`. There is a single
 runtime-call edge, `rtCall`, whose premise is "this step satisfies its row" (`RowSat`) at a call
-site satisfying `CallSiteOk`; `exited` and `Halts` need `CallSiteOk` and the row's `mayExit` /
+site satisfying `CallSiteOk`; `Killed` and `Halts` need `CallSiteOk` and the row's `mayExit` /
 `mayExhaust`. `AbiTable.WellFormed` is a decidable per-row condition. The semantic effect of a row
 is named by a `RowSem` and interpreted once (`RowSem.holds`) against the same `Runtime W` FullSsa
 uses. The concrete table is `abiTable`; rows outside F0 are `unmodeled` (no behaviour) until their
@@ -654,7 +654,7 @@ inductive RowSem where
   /-- `CallRt RecvPeek` (`recv_peek_impl`, `exports.rs`): fetch the signal queue (arrivals, the
   row's `signals`), then peek: the scan's next message is remembered (`loop_rec`) and returned,
   or `THE_NON_VALUE` with the peeked message forgotten. A pending exit goes to `exit_helper`
-  (the `exited` edge, `mayExit`). -/
+  (the `Killed` end, `mayExit`). -/
   | recvPeek
   /-- `CallFunc RecvNext` (`recv_next_impl`): advance past the peeked message; returns `0`. -/
   | recvNext
@@ -782,7 +782,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
   | .recvPeek, s, tr, w₁, s' =>
     -- Arrivals first (`fetch_signals`: on the priority hint, and again when the scan finds
     -- nothing; `Runtime.Fetches`), each kept message on its lane, then the peek over the grown
-    -- queue. Nothing to peek with an exit pending goes to `exit_helper` (the `exited` edge): no
+    -- queue. Nothing to peek with an exit pending goes to `exit_helper` (the `Killed` end): no
     -- successor here.
     ∃ msgs exit ws, runtime.Fetches s.proc.pid s.proc.world msgs exit w₁ ∧
       List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2) ws
@@ -814,7 +814,7 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
           (FullMachine.timeoutValue runtime tv = some duration ∨ FullMachine.timeoutValue runtime tv = none)) ∨
         (¬ ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv) ∧ duration = none) ∧
     -- `recv_wait_body` starts with `fetch_signals` (`Runtime.Fetches`, each kept message on its
-    -- lane); an exit pending after it goes to `exit_helper` (the `exited` edge): no successor
+    -- lane); an exit pending after it goes to `exit_helper` (the `Killed` end): no successor
     -- here. A poll back at the call site (`.blocked`, or arrivals ignored) re-enters this row from
     -- the fetch.
     ∃ msgs exit wF ws, runtime.Fetches s.proc.pid s.proc.world msgs exit wF ∧
@@ -1306,7 +1306,7 @@ variable {W : Type}
 /-- **A running state off the runtime calls takes a `MachEv` step** (lead ruling 12-12 09:29):
 at a running state whose op is no runtime call (`tbl.calleeAt prog s.func s.m.pc = none`; the
 runtime calls, `CallRt`, `GrowStack` and a `CallFunc` to a native thunk, step by their rows or
-end by `Ends.exited`), some edge leaves it. The source side's progress (the SSA → `MachEv` hop);
+end by `Killed`), some edge leaves it. The source side's progress (the SSA → `MachEv` hop);
 the first hop builds the native block of that edge. No edge off the runtime calls reads the
 runtime, so the fact is stated for every runtime (`MachEvStep.retarget`). -/
 def CanStep (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : State W) : Prop :=
@@ -1387,11 +1387,12 @@ theorem MachEv.canStep_of_stopped {W : Type} {arch : MachEv.Arch} {abi : MachEv.
   `exit_reason_at_exit`, its final `unwrap_or_else`). Compiled code is not expected to reach it
   (OPEN `MACHEV-NONVALUE-NORMAL`, V2 second hop); the constructor keeps `MachEv` as total as the
   runtime.
-* `exited`: at a runtime call whose row `mayExit`, under `CallSiteOk`: the pending exit. A
-  `GrowStack` whose stack reservation is exhausted is `MachEv.StackExit` (the process exits with
-  `system_limit`, the instance continues), a separate resource terminal with no source
-  counterpart (lead ruling 12-10 15:10). Exits caused by signals arriving during the call
-  come with the non-message signal design (Front C, after 12-11 00:00) as a further constructor.
+
+A process the runtime ends at a runtime call is not an `Ends`: a `GrowStack` whose stack
+reservation is exhausted is `MachEv.StackExit` (`system_limit`, lead ruling 12-10 15:10), and a
+pending exit at a call whose row `mayExit` is `MachEv.Killed` (ENV-END v4 P1-3): both are ends the
+environment or a resource causes, with no source counterpart, so the conclusion lists them apart
+(`EventABI.envEndAt`) and `terminal` asks no source run to match them.
 
 Ordinary ops and `Trap` never end a run: a `fault` state has no edge and no end (stuck). -/
 inductive MachEv.Ends {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
@@ -1408,10 +1409,6 @@ inductive MachEv.Ends {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog :
       MachEv.ctxWord abi s .excClass = 0 →
       MachEv.Ends arch abi prog tbl s [.evExit (MachEv.exitOf MachEv.normalReason)]
         (.exited (MachEv.exitOf MachEv.normalReason))
-  | exited {s c e} : s.outcome = .running → tbl.calleeAt prog s.func s.m.pc = some c →
-      MachEv.CallSiteOk arch abi prog (tbl.row c) c s → (tbl.row c).mayExit = true →
-      (∃ r, s.proc.pendingExit = some r ∧ e = MachEv.exitOf r) →
-      MachEv.Ends arch abi prog tbl s [.evExit e] (.exited e)
 
 /-- An instance-level fail-stop (OOM, panic): only at a runtime call whose row `mayExhaust`,
 under `CallSiteOk`. Not an `Ends`: it is the permitted non-progress of `BackendSim.progress`. -/
@@ -1434,5 +1431,19 @@ def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : 
       (MachEv.ctxWord abi s .stackLimit).toNat < s.stackLo.toNat + abi.stackGuard + 16 +
         (frame.val + 15) / 16 * 16) ∧
     trace = [.evExit abi.growExit]
+
+/-- **The kill by a fetched exit signal** (ENV-END v4 P1-3, R-RT-FETCH): at a runtime call whose
+row `mayExit`, under `CallSiteOk`, with an exit pending for the process (`pendingExit`, set only by
+a fetched exit OTP kills on), the runtime ends the process (`exit_helper`) and the instance
+continues. The exit comes from the environment, not the program, so this terminal has no
+`FullSsa` counterpart: it is the `killed` branch of `EventABI.envEndAt` at the top level, covered
+by `prefixes` only. Not an `Ends` (it was `Ends.exited` before ENV-END), not a `Halts`. Empty on
+every state with no pending exit (`killed_absent`), so under `NO-EXIT-SIGNAL` no related state of
+the F0 hops is killed. -/
+def MachEv.Killed {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
+    (tbl : MachEv.AbiTable W) (s : MachEv.State W) (trace : Trace) : Prop :=
+  s.outcome = .running ∧ ∃ c, tbl.calleeAt prog s.func s.m.pc = some c ∧
+    MachEv.CallSiteOk arch abi prog (tbl.row c) c s ∧ (tbl.row c).mayExit = true ∧
+    ∃ r, s.proc.pendingExit = some r ∧ trace = [.evExit (MachEv.exitOf r)]
 
 end BeamcProofs.Sim

@@ -715,7 +715,6 @@ theorem tail_raised_ends (noClassZero : abi.excClassOf 0 = none)
       final.strip = (Final.exited e).strip := by
   cases given with
   | pendingAtReturn _ hp => rw [noExit] at hp; cases hp
-  | exited ho => exact (stopped ho).elim
   | uncaught out _ _ hexc =>
     obtain ⟨exc, rfl, rfl, hc, hr⟩ :=
       ends_uncaught_unique noClassZero functional out noExit hexc.1 hexc.2.1 notNonValue other
@@ -740,9 +739,6 @@ theorem stopped_of_ends {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable 
   | returned ho => rw [ho]; simp
   | uncaught ho => rw [ho]; simp
   | nonValueNormal ho => rw [ho]; simp
-  | exited _ _ _ _ hex =>
-    obtain ⟨r, hr, -⟩ := hex
-    rw [noExit] at hr; cases hr
 
 /-- The ends of a state that returns a value. -/
 theorem returned_ends {arch : Arch} {abi : Abi} {prog : Prog} {tbl : AbiTable W}

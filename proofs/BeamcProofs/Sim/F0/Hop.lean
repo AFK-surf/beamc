@@ -355,7 +355,9 @@ theorem f0_simulates {T : Type} {edge : T → Trace → T → Prop} {ends : T �
 /-! ## Row 22: progress -/
 
 /-- The permitted middle terminals: an instance-level fail-stop at a runtime call, or the
-stack-reservation exit. -/
+stack-reservation exit. The kill by a fetched exit (`MachEv.Killed`) is not among them: every state
+the F0 hops relate has no pending exit (`MachRel.noExit`, under `NO-EXIT-SIGNAL`), so none is
+killed (`killed_absent`); it joins when ENV-END v4 P1-2 lifts `NO-EXIT-SIGNAL`. -/
 def MidStop (arch : Arch) (abi : Abi) (prog : Prog) (tbl : AbiTable W) (s : MachEv.State W) :
     Prop :=
   Halts arch abi prog tbl s ∨ ∃ trace, StackExit arch abi prog tbl s trace
@@ -483,7 +485,6 @@ theorem landingVal_of_ends {tbl : AbiTable W} {s : MachEv.State W} {last : Trace
     rw [hout] at out
     cases out
     exact ⟨fun hn => (hn rfl).elim, fun _ hne => (hne hc).elim⟩
-  | exited hout => rw [hout] at out; cases out
 
 /-- The permitted middle terminals are running states. -/
 theorem midStop_running {tbl : AbiTable W} {s : MachEv.State W}

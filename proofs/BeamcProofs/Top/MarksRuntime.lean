@@ -40,6 +40,7 @@ them a premise the proof can use and a reader can check (`PREMISES` 7 → 8).
 -/
 import BeamcProofs.Top.Pipeline
 import BeamcProofs.Sim.MachEv
+import BeamcProofs.Top.CalleeSym
 
 namespace BeamcProofs.Top
 
@@ -152,17 +153,40 @@ def FailStopScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
 the grow clause. -/
 def growSym : String := "beamrt_grow_stack_thunk"
 
-/-- **Q5 (STACK-EXIT).** A stack exhaustion (`EventABI.stackExitAt`: beamrt ends that process with
-`system_limit`, the instance runs on; requester's ruling 12-14 15:13) is marked only at the target
-of a relocated call to the grow thunk. Read off the image's relocations, not trusted; that the
-reservation is exhausted there is THUNK-RETURN's grow clause (K2, follow-up PR). It narrows where,
-not when (`FAILSTOP-SCOPE`). -/
-def StackExitScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
-    (reloc : Nat → String → Prop) : Prop :=
-  ∀ s, abi.stackExitAt s → ∃ off, V.pc s = externPc off ∧ reloc off growSym
+/-- **Q5 (ENV-END).** The environment or a resource ends this process (`EventABI.envEndAt`, the
+instance runs on) only at the target of a relocated call to a runtime thunk that may end it:
+* `stackExhausted` (STACK-EXIT, requester's ruling 12-14 15:13): the grow thunk; that the
+  reservation is exhausted there is THUNK-RETURN's grow clause (K2).
+* `killed` (ENV-END v4): a thunk whose `abiTable` row `mayExit` (`mayExitSym`), in a world where the
+  runtime holds a pending exit for this process (`runtime.pendingExit w (abi.self s)`: set only by
+  a fetched exit signal OTP kills on, R-RT-FETCH). So a kill happens only where the machine really
+  fetched an exit, never at a point the model picks. Under `NO-EXIT-SIGNAL` this branch is empty
+  (`envEndScope_not_killed`). That the runtime really ends the process at a marked state is
+  THUNK-RETURN's exit clause (ENV-END v4 P1-2).
+Necessary conditions only, read off the image's relocations and the oracle, not trusted. It
+narrows where, not when (`FAILSTOP-SCOPE`). -/
+def EnvEndScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
+    (runtime : Runtime World) (reloc : Nat → String → Prop) : Prop :=
+  ∀ s w e, abi.envEndAt s w e → ∃ off, V.pc s = externPc off ∧
+    match e with
+    | .stackExhausted => reloc off growSym
+    | .killed => ∃ sym, reloc off sym ∧ OpFactsX86Cert.mayExitSym sym ∧
+        (runtime.pendingExit w (abi.self s)).isSome
+
+/-- **ENV-END equivalence** (v4 §2): with no exit signal (`NO-EXIT-SIGNAL`, a conjunct of the
+headline's `ArrivalsOk`), a scoped model never marks a kill: the conclusion's `envEndAt` branch is
+exactly #1630's stack exhaustion. -/
+theorem envEndScope_not_killed {St World : Type} {V : IsaView St} {abi : EventABI St World}
+    {runtime : Runtime World} {reloc : Nat → String → Prop}
+    (scope : EnvEndScope V abi runtime reloc) (no : runtime.NoExitSignal) (s : St) (w : World) :
+    ¬ abi.envEndAt s w .killed := by
+  intro h
+  obtain ⟨_, _, _, _, _, hp⟩ := scope s w .killed h
+  rw [no.no_pending] at hp
+  cases hp
 
 /-- **The model's ABI marks the runtime as beamrt does** (explicit premise of the top theorems,
-`META-RT`): Q1, Q2, Q4 and Q5 above for the target `V`, the image's text length and relocations, the
+`META-RT`): Q1, Q2, Q4 and Q5 (ENV-END) above for the target `V`, the image's text length and relocations, the
 boot frame's landing `ret`, the real `ctx` layout `mabi` and the image's constant area. -/
 structure NativeModel.MarksRuntime {St World : Type} (model : NativeModel St World) (V : IsaView St)
     (reloc : Nat → String → Prop) (arch : Arch) (mabi : Abi) (literals : Mem)
@@ -170,6 +194,6 @@ structure NativeModel.MarksRuntime {St World : Type} (model : NativeModel St Wor
   quiet : CodeQuiet V model.abi textLength
   landing : ReturnLanding V model.abi arch mabi literals textLength ret
   failStopScope : FailStopScope V model.abi reloc
-  stackExitScope : StackExitScope V model.abi reloc
+  envEndScope : EnvEndScope V model.abi model.runtime reloc
 
 end BeamcProofs.Top

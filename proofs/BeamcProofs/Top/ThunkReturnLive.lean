@@ -1589,11 +1589,11 @@ theorem loadsImage_live :
       fun _ _ _ _ _ h _ => h.elim⟩
     interned := runtimeLive_agrees
     booting := ⟨⟨exportBootF0, rfl⟩, by rw [bootRetBV_toNat]; exact text_below_landing⟩
-    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live, fun _ h => False.elim h⟩
+    marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live, fun _ _ _ h => False.elim h⟩
     loads := rfl
     bifTable := linkF0_bifTable
     thunkReturn := thunkReturn_live
-    arrivals := Runtime.OneProcess.arrivalsOk (fun _ _ => rfl) }
+    arrivals := Runtime.OneProcess.arrivalsOk ⟨fun _ _ => rfl, fun _ _ => rfl⟩ }
 
 /-- The joint witness and its three non-degenerate runtime transitions, in one statement. -/
 theorem loadsImage_live_nondegenerate :
