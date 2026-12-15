@@ -28,6 +28,7 @@ open BeamcProofs.CertCheck.EvalStable
 open BeamcProofs.CertCheck.Coh
 open BeamcProofs.Sim (shiftVal cmpCond boolWord)
 open BeamcProofs.CertCheck.SubstMemo (KidsDone memo_get_mem RebuildSound)
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 
 local macro "okc " h:ident : tactic =>
   `(tactic| first
@@ -72,7 +73,7 @@ theorem kid_good {R : Reads} {ar ar1 : Arena} {st st1 : MState} {memo : Slice (U
 /-- A `Good` child that is not the flags leaf: its result's word is the child's word. -/
 theorem good_word {R : Reads} {ar : Arena} {st : MState} {x r : U32} (g : Good R ar st x r)
     (mt : MachTree (wArena ar) x.val) (nf : isFlagsLeaf ((wArena ar)[x.val]?) = false)
-    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ) :
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ) :
     ρ r.val = evalC (wArena ar) E ρ R x.val := by
   have := g.2 mt E ρ φ hc
   unfold GoodV at this
@@ -82,7 +83,7 @@ theorem good_word {R : Reads} {ar : Arena} {st : MState} {x r : U32} (g : Good R
 /-- A `Good` flags leaf: its result is the flags node whose φ is the machine's flag state. -/
 theorem good_flags {R : Reads} {ar : Arena} {st : MState} {x r : U32} (g : Good R ar st x r)
     (mt : MachTree (wArena ar) x.val) (fl : isFlagsLeaf ((wArena ar)[x.val]?) = true)
-    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ) :
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ) :
     R.flagState.Equiv (φ r.val) := by
   have := g.2 mt E ρ φ hc
   unfold GoodV at this
@@ -124,12 +125,12 @@ theorem binop_good {R : Reads} {ar ar1 : Arena} {st : MState} {memo : Slice (U32
       evalNode A E ρ R g top.val (some w) = f (g a.val) (g b.val))
     (hia : certcheck_mach.m memo a = ok i) (hib : certcheck_mach.m memo b = ok i1)
     (hs : Step (ar, st) (ar1, st))
-    (hval : ∀ E ρ φ, Coh R ar1 st E ρ φ → allowedW w = true →
+    (hval : ∀ {Zn} E ρ φ, Coh Zn R ar1 st E ρ φ → allowedW w = true →
       ρ x1.val = f (ρ i.val) (ρ i1.val)) :
     Good R ar1 st top x1 := by
   have hn' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn
   have hlt : top.val < ar.nodes.val.length := (List.getElem?_eq_some_iff.mp hn').1
-  refine ⟨lt_of_lt_of_le hlt hs.1.1.length_le, fun mt E ρ φ hcoh => ?_⟩
+  refine ⟨lt_of_lt_of_le hlt hs.1.1.length_le, fun mt {_} E ρ φ hcoh => ?_⟩
   have hw1 : (wArena ar1)[top.val]? = some w := by rw [wArena_getElem?_of_lt hs.1.1 hlt, hw]
   unfold GoodV
   rw [hw1, if_neg (by rw [hnf]; simp)]
@@ -247,11 +248,11 @@ theorem unop_good {R : Reads} {ar ar1 : Arena} {st : MState} {memo : Slice (U32 
       allowedW w = true → evalNode A E ρ R g top.val (some w) = f (g a.val))
     (hia : certcheck_mach.m memo a = ok i)
     (hs : Step (ar, st) (ar1, st))
-    (hval : ∀ E ρ φ, Coh R ar1 st E ρ φ → allowedW w = true → ρ x1.val = f (ρ i.val)) :
+    (hval : ∀ {Zn} E ρ φ, Coh Zn R ar1 st E ρ φ → allowedW w = true → ρ x1.val = f (ρ i.val)) :
     Good R ar1 st top x1 := by
   have hn' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn
   have hlt : top.val < ar.nodes.val.length := (List.getElem?_eq_some_iff.mp hn').1
-  refine ⟨lt_of_lt_of_le hlt hs.1.1.length_le, fun mt E ρ φ hcoh => ?_⟩
+  refine ⟨lt_of_lt_of_le hlt hs.1.1.length_le, fun mt {_} E ρ φ hcoh => ?_⟩
   have hw1 : (wArena ar1)[top.val]? = some w := by rw [wArena_getElem?_of_lt hs.1.1 hlt, hw]
   unfold GoodV
   rw [hw1, if_neg (by rw [hnf]; simp)]
@@ -284,7 +285,7 @@ theorem same_good {R : Reads} {ar : Arena} {st : MState} {top : U32} {w : WNode}
     (hev : ∀ (A : WArena) (E : WEnv) (ρ : Nat → BitVec 64) (g : Nat → BitVec 64),
       evalNode A E ρ R g top.val (some w) = ρ top.val) :
     Good R ar st top top := by
-  refine ⟨hlt, fun _ E ρ φ _ => ?_⟩
+  refine ⟨hlt, fun _ {_} E ρ φ _ => ?_⟩
   unfold GoodV
   rw [hw, if_neg (by rw [hnf]; simp)]
   unfold evalC
@@ -403,7 +404,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
     cases l with
     | Reg rg =>
       obtain ⟨hs, hold⟩ := reg_get_holds h
-      refine ⟨hs, fun _ _ _ => ⟨lt_of_lt_of_le hlt hs.1.1.length_le, fun _ E ρ φ hc => ?_⟩⟩
+      refine ⟨hs, fun _ _ _ => ⟨lt_of_lt_of_le hlt hs.1.1.length_le, fun _ {_} E ρ φ hc => ?_⟩⟩
       have hw : (wArena ar')[top.val]? = some (.InReg ⟨BitVec.ofNat 32 rg.val⟩) := by
         rw [wArena_getElem?_of_lt hs.1.1 hlt, hwl]; rfl
       unfold GoodV
@@ -424,13 +425,13 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         obtain ⟨pre, ovf, -⟩ := fresh_grow hf
         have hs : Step (ar, st) (ar1, { st with flags := x1 }) :=
           ⟨⟨pre, ovf⟩, fun _ _ h => h, fun hne => absurd hnone hne, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩⟩
-        refine ⟨hs, fun hr _ _ => ⟨lt_of_lt_of_le hlt pre.length_le, fun _ E ρ φ hc => ?_⟩⟩
+        refine ⟨hs, fun hr _ _ => ⟨lt_of_lt_of_le hlt pre.length_le, fun _ {_} E ρ φ hc => ?_⟩⟩
         unfold GoodV
         rw [wArena_getElem?_of_lt pre hlt, hw0, if_pos (show isFlagsLeaf (some WNode.InFlags) = true from rfl)]
         exact hc.hm.flags (fun e => hr (UScalar.eq_of_val_eq (by rw [e, none_val])))
       · rename_i hsome
         okc h
-        refine ⟨step_refl _, fun hr _ _ => ⟨hlt, fun _ E ρ φ hc => ?_⟩⟩
+        refine ⟨step_refl _, fun hr _ _ => ⟨hlt, fun _ {_} E ρ φ hc => ?_⟩⟩
         unfold GoodV
         rw [hw0, if_pos (show isFlagsLeaf (some WNode.InFlags) = true from rfl)]
         exact hc.hm.flags (fun e => hr (UScalar.eq_of_val_eq (by rw [e, none_val])))
@@ -549,7 +550,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         obtain ⟨op, hop⟩ := hal
         simp only [evalNode, ofExtracted, hop]
         rfl
-      · intro E ρ φ hc hal
+      · intro _ E ρ φ hc hal
         simp only [allowedW, ofExtracted, Option.isSome_iff_exists] at hal
         obtain ⟨op, hop⟩ := hal
         obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hint
@@ -644,13 +645,13 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
         obtain ⟨n3, hn3, h⟩ := (bind_eq_ok _ _ _).mp h
         have hn3' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn3
         -- what both sub-branches share: the flags leaf `a` gives φ fl, the node is a flags SetCC
-        have common : ∀ ar1 : Arena, Grows ar ar1 → ∀ E ρ φ, Coh R ar1 st E ρ φ →
+        have common : ∀ ar1 : Arena, Grows ar ar1 → ∀ {Zn} E ρ φ, Coh Zn R ar1 st E ρ φ →
             MachTree (wArena ar1) top.val → (∀ p ∈ memo.val, Good R ar st p.1 p.2) →
             KidsDone ar memo top →
             ∃ cond, condOfCode c.val = some cond ∧ c.val ≤ 11 ∧ R.flagState.Equiv (φ fl.val) ∧
               evalC (wArena ar1) E ρ R top.val = optWord (R.condition cond) ∧
               cond ≠ .MulOvf := by
-          intro ar1 g E ρ φ hc mt hgood kd
+          intro ar1 g _ E ρ φ hc mt hgood kd
           have hw1 : (wArena ar1)[top.val]? = some (.SetCC c a b) := by
             rw [wArena_getElem?_of_lt g.1 hlt, hw]; rfl
           obtain ⟨w', hw', hal, -, hklt, hkmt⟩ := machTree_inv mt
@@ -684,7 +685,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
           okv h
           have g := intern_grows hint
           refine ⟨step_of_grows g, fun _ hgood kd => ⟨lt_of_lt_of_le hlt g.1.length_le,
-            fun mt E ρ φ hc => ?_⟩⟩
+            fun mt {_} E ρ φ hc => ?_⟩⟩
           obtain ⟨cond, hcond, hc11, hflag, hev, hne⟩ := common ar1 g E ρ φ hc mt hgood kd
           unfold GoodV
           rw [wArena_getElem?_of_lt g.1 hlt, hw, if_neg (by simp [isFlagsLeaf, ofExtracted]), hev,
@@ -715,7 +716,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
                have g2 := intern_grows hint
                have g : Grows ar ar2 := ⟨g1.1.trans g2.1, fun h => g2.2 (g1.2 h)⟩
                refine ⟨step_of_grows g, fun _ hgood kd => ⟨lt_of_lt_of_le hlt g.1.length_le,
-                 fun mt E ρ φ hc => ?_⟩⟩
+                 fun mt {_} E ρ φ hc => ?_⟩⟩
                obtain ⟨cond, hcond, hc11, hflag, hev, hne⟩ := common ar2 g E ρ φ hc mt hgood kd
                unfold GoodV
                rw [wArena_getElem?_of_lt g.1 hlt, hw,
@@ -772,7 +773,7 @@ theorem rebuild_sound (R : Reads) (memOK : MemLeafOK R) : RebuildSound (Good R) 
           obtain ⟨r0, hr0⟩ := (cond_ok hc11 hcond).2 (g' a.val) (g' b.val)
           simp only [evalNode, ofExtracted, hcond, u, nfa, nfb]
           simp [hr0]
-        · intro E ρ φ hc hal
+        · intro _ E ρ φ hc hal
           have hc11 : c.val ≤ 11 := by simpa [allowedW, ofExtracted] using hal
           obtain ⟨cond, hcond⟩ := cond_some hc11
           obtain ⟨-, -, hnode⟩ := BeamcProofs.CertCheck.ArenaFacts.intern_ok hint

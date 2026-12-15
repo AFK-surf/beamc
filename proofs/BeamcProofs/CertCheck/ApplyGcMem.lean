@@ -24,6 +24,7 @@ open BeamcProofs.CertCheck.Walk
 open BeamcProofs.CertCheck.ApplyGc (Stable.up isValue_of)
 open BeamcProofs.CertCheck.GcStable (gc_stable_sound)
 open BeamcProofs.CertCheck.AddSound (Grows grows_refl intern_grows imm_grows)
+variable {Zn : BeamcProofs.CertCheck.Region.Zones}
 
 abbrev Loc := opt_verify.seg.Loc
 
@@ -36,8 +37,8 @@ variable {lits : certcheck_word.Lits}
 
 /-- **A move with fresh bookkeeping keeps `CohAt`.** -/
 theorem cohAt_sstep (R : Reads) {ar ar' : Arena} {st st' : MState}
-    (ss : SStep (ar, st) (ar', st')) (c : CohAt R lits (ar, st)) (fa : Facts ar') :
-    CohAt R lits (ar', st') := by
+    (ss : SStep (ar, st) (ar', st')) (c : CohAt Zn R lits (ar, st)) (fa : Facts ar') :
+    CohAt Zn R lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
   obtain ⟨ba', -⟩ := ss.2 ba no
@@ -67,20 +68,20 @@ theorem mem_read_grows {ar ar1 : Arena} {st : MState} {a : U32} {w : U8} {x : U3
 
 theorem chain_grows (R : Reads) {ar ar1 : Arena} {st : MState} (g : Grows ar ar1) :
     Chain R lits (ar, st) (ar1, st) :=
-  ⟨BeamcProofs.CertCheck.Rebuild.step_of_grows g, fun fa c =>
+  ⟨BeamcProofs.CertCheck.Rebuild.step_of_grows g, fun fa {_} c =>
     cohAt_sstep R (sstep_same (BeamcProofs.CertCheck.Rebuild.step_of_grows g) rfl) c fa⟩
 
 /-- **Arena growth with the state fixed keeps `CohAt`** (`paired_results` and the like). -/
-theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt R lits (ar, st))
-    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') : CohAt R lits (ar', st) :=
+theorem cohAt_grow (R : Reads) {ar ar' : Arena} {st : MState} (c : CohAt Zn R lits (ar, st))
+    (g : Grow (ar, st) (ar', st)) (fa : Facts ar') : CohAt Zn R lits (ar', st) :=
   (chain_grows (lits := lits) R (st := st) (ar := ar) (ar1 := ar') g).2 fa c
 
 /-- **The same with the environment named**: an extension of `E` that keeps the value nodes and
 the CSR words `E` has on the old nodes (`Extend.Ex`). -/
 theorem cohGrow_env (R : Reads) {ar ar' : Arena} {st : MState} {E : WEnv}
-    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh R ar st E ρ φ)
+    {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (hc : Coh Zn R ar st E ρ φ)
     (opq : BeamcProofs.CertCheck.Extend.OpqFree E) (ia : InArena (ar, st)) (g : Grow (ar, st) (ar', st)) (fa : Facts ar') :
-    ∃ E' ρ' φ', Coh R ar' st E' ρ' φ' ∧ BeamcProofs.CertCheck.Extend.OpqFree E' ∧
+    ∃ E' ρ' φ', Coh Zn R ar' st E' ρ' φ' ∧ BeamcProofs.CertCheck.Extend.OpqFree E' ∧
       E'.memAt = E.memAt ∧
       (∀ x, x < ar.nodes.val.length → ρ' x = ρ x) ∧ (∀ i, E.live i → E'.live i) ∧
       (∀ i, i < ar.nodes.val.length → E'.valNode i = E.valNode i) ∧
@@ -100,7 +101,7 @@ a value node, or such a `kept` slot holding a GC-stable word. -/
 def CarryOK (R : Reads) (ar : Arena) (st : MState) (roots kept : Slice Loc)
     (e : U32 × U8 × U32) : Prop :=
   Stable (wArena ar) e.1.val ∧
-    (e.2.1 = 8#u8 → ∀ E ρ φ, Coh R ar st E ρ φ → R.mem.read64 (ρ e.1.val) = ρ e.2.2.val) ∧
+    (e.2.1 = 8#u8 → ∀ {Zn} E ρ φ, Coh Zn R ar st E ρ φ → R.mem.read64 (ρ e.1.val) = ρ e.2.2.val) ∧
     ((∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ roots.val ∧ Good R ar st ad e.1 ∧
         ∃ w, (wArena ar)[e.2.2.val]? = some w ∧ BeamcProofs.SsaSym.W.isValueNode w = true) ∨
       (∃ ad, opt_verify.seg.Loc.Mem ad e.2.1 ∈ kept.val ∧ Good R ar st ad e.1 ∧
@@ -111,10 +112,10 @@ theorem CarryOK.mono {R : Reads} {ar ar' : Arena} {st st' : MState} {roots kept 
     (h : CarryOK R ar st roots kept e) : CarryOK R ar' st' roots kept e := by
   have preW := wArena_prefix hs.1.1
   obtain ⟨ha, hm8, ⟨ad, hm, hg, w, hw, hv⟩ | ⟨ad, hm, hg, hsv⟩⟩ := h
-  · exact ⟨Stable.up preW ha, fun h8 E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc),
+  · exact ⟨Stable.up preW ha, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc),
       .inl ⟨ad, hm, good_mono R ar st ar' st' ad e.1 hs hg, w,
         BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hw, hv⟩⟩
-  · exact ⟨Stable.up preW ha, fun h8 E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc),
+  · exact ⟨Stable.up preW ha, fun h8 {_} E ρ φ hc => hm8 h8 E ρ φ (Coh.back hs hc),
       .inr ⟨ad, hm, good_mono R ar st ar' st' ad e.1 hs hg, Stable.up preW hsv⟩⟩
 
 set_option maxHeartbeats 3000000 in
@@ -122,8 +123,8 @@ set_option maxHeartbeats 3000000 in
 theorem mem_read_word (R : Reads) {ar ar1 : Arena} {st : MState} {a : U32} {wd : U8} {x1 : U32}
     (h : certcheck_mach.mem_read ar st a wd = ok (x1, ar1)) (hne : x1 ≠ ssa_sym.sym.NONE)
     (h8 : wd = 8#u8) :
-    ∀ E ρ φ, Coh R ar1 st E ρ φ → R.mem.read64 (ρ a.val) = ρ x1.val := by
-  intro E ρ φ hc
+    ∀ {Zn} E ρ φ, Coh Zn R ar1 st E ρ φ → R.mem.read64 (ρ a.val) = ρ x1.val := by
+  intro _ E ρ φ hc
   have g := mem_read_grows h
   unfold certcheck_mach.mem_read at h
   obtain ⟨out, dn, hloop, h⟩ := BeamcProofs.CertCheck.Rebuild.bind2 h
