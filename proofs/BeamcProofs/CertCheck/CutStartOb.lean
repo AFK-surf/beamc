@@ -25,15 +25,18 @@ open BeamcProofs.SsaSym (EnvTyped)
 
 /-- **`CohAtE` across arena growth with the state fixed**, the value nodes' meanings and the CSR
 words kept. -/
-theorem cohAtE_grow (R : Reads) {lits : certcheck_word.Lits} {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
+theorem cohAtE_grow {Zn : BeamcProofs.CertCheck.Region.Zones} (R : Reads) {lits : certcheck_word.Lits}
+    {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     {st : certcheck_mach.MState} {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
-    (c : CohAtE R lits (ar, st) E ρ φ) (g : Grow (ar, st) (ar', st)) (fa : Facts ar') :
-    ∃ E' ρ' φ', CohAtE R lits (ar', st) E' ρ' φ' ∧
-      (∀ i, i < ar.nodes.val.length → E'.valNode i = E.valNode i) ∧
+    (c : CohAtE Zn R lits (ar, st) E ρ φ) (g : Grow (ar, st) (ar', st)) (fa : Facts ar')
+    (hlb : ∀ i, E.live i → i < ar.nodes.val.length) :
+    ∃ E' ρ' φ', CohAtE Zn R lits (ar', st) E' ρ' φ' ∧ E'.live = E.live ∧
+      E'.valNode = E.valNode ∧
       (∀ k v, E.csr k = some v → E'.csr k = some v) := by
   obtain ⟨b, bm, rb, lb, hc, opq, cov, lt, lrl⟩ := c
-  obtain ⟨E', ρ', φ', hc', opq', -, hρ, hlive, hval, hcsr⟩ :=
-    BeamcProofs.CertCheck.CohGrow.cohGrow_env R hc opq ⟨b, bm, rb⟩ g fa
+  obtain ⟨E', ρ', φ', hc', opq', -, hρ, hl, hval, hcsr⟩ :=
+    BeamcProofs.CertCheck.CohGrow.cohGrow_dead R hc opq ⟨b, bm, rb⟩ g fa hlb
+  have hlive : ∀ i, E.live i → E'.live i := fun i h => by rw [hl]; exact h
   have hlen : ar.nodes.val.length ≤ ar'.nodes.val.length := g.1.length_le
   have gs : BeamcProofs.CertCheck.AddSound.Grows ar ar' := ⟨g.1, g.2⟩
   refine ⟨E', ρ', φ', ⟨⟨b.1, fun r x h => lt_of_lt_of_le (b.2.1 r x h) hlen, ?_⟩,
@@ -42,7 +45,7 @@ theorem cohAtE_grow (R : Reads) {lits : certcheck_word.Lits} {ar ar' : BeamcCore
     fun p hp => lt_of_lt_of_le (lb p hp) hlen, hc', opq',
     fun x hx => ((cov x hx).mono gs).monoL hlive,
     LitsTrue.extend lt lb hρ,
-    fun p hp => ((lrl p hp).mono gs).monoL hlive⟩, hval, hcsr⟩
+    fun p hp => ((lrl p hp).mono gs).monoL hlive⟩, hl, hval, hcsr⟩
   rcases b.2.2 with h | h
   · exact .inl h
   · exact .inr (lt_of_lt_of_le h hlen)
@@ -189,8 +192,9 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σ
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {psT : certcheck_mach.path_check.P}
     {lits : certcheck_word.Lits} (hci : ci.val = c) (ht : TgtAt X pi ci ar0 w0 0 y psT lits)
     (fa : Facts y.1) :
-    ∃ (Ew : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState),
-      CohAtE (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
+    ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : WEnv) (ρ : Nat → BitVec 64)
+      (φ : Nat → FlagState),
+      CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
       Ew.csr = (fun r => some (entryCsr r)) := by
   unfold TgtAt at ht
   obtain ⟨_, _, _, w1, ar3, st, env, rd, ar4, br, bf, hsr, hpr, _, hw⟩ := ht
@@ -200,9 +204,10 @@ theorem inv0_tgt {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σ
     facts_back' (a := (ar3, st)) (b := (ar4, st)) ⟨g.1, g.2⟩ fa
   obtain ⟨-, -, -, -, -, -, -, hstart⟩ := hC
   subst hci
-  obtain ⟨Es, Ew, ρ, φ, hco, -, -, -, -, -, hcsr⟩ := hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
-  obtain ⟨E', ρ', φ', hco', -, hcsr'⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa
-  refine ⟨E', ρ', φ', hco', ?_⟩
+  obtain ⟨Zn, Es, Ew, ρ, φ, hco, -, -, -, -, -, hcsr, hlb, -⟩ :=
+    hstart ar0 w0 w1 ar3 st env rd lits hsr fa3
+  obtain ⟨E', ρ', φ', hco', -, -, hcsr'⟩ := cohAtE_grow _ hco ⟨g.1, g.2⟩ fa hlb
+  refine ⟨Zn, E', ρ', φ', hco', ?_⟩
   funext r
   exact hcsr' r (entryCsr r) (by rw [hcsr])
 
@@ -265,7 +270,7 @@ theorem inv0_src {X : CutCtx World} {entryCsr : Nat → BitVec 64} {c : Nat} {σ
     st4, heap, st5, heap0, st0, hsr, hpr, hbf, hloop, hmem, hh1, hst0, hh2, rfl⟩ := hs
   subst hci
   obtain ⟨-, hmod, hpcσ, -, -, hreach, hsafe, hstart⟩ := hC
-  obtain ⟨Es, Ew, ρ, φ, -, henv, htyped, hlit, hnames, -, -⟩ :=
+  obtain ⟨-, Es, Ew, ρ, φ, -, henv, htyped, hlit, hnames, -, -⟩ :=
     hstart ar0 w0 w1 ar3 st env rd lits hsr (startFacts w1 ar3 st env rd lits hsr)
   obtain ⟨n, stp, e, -, hw⟩ := path_loop2_walk hloop
   obtain ⟨kenv, krd, knp⟩ := WalkRun.keep hw

@@ -133,8 +133,9 @@ def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (π : Nat �
   ∀ pi ci ar0 w0 tr, ci.val = c → Accepted X pi ci ar0 w0 → PathTrace X pi ci tr →
     i < tr.length → (∀ j < i, choiceAt tr j = π j) →
     ∀ y psT lits, TgtAt X pi ci ar0 w0 i y psT lits → y.2.2.2.2 = true →
-      (∃ (Ew : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState),
-        CohAtE (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
+      (∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Ew : WEnv) (ρ : Nat → BitVec 64)
+        (φ : Nat → FlagState),
+        CohAtE Zn (Reads.ofState σt.m) lits (y.1, y.2.1) Ew ρ φ ∧
         Ew.csr = (fun r => some (entryCsr r)) ∧
         ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
           ∃ b k arS psS, ∃ (Es : Env),

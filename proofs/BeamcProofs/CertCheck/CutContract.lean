@@ -85,17 +85,17 @@ def StartRun (f : BeamcCore.Opt.ssa.SsaFunction) (cert : certfmt.Cert) (abi : ce
       { v := alloc.vec.Vec.new (Std.U32 × Bool) } = Result.ok (ar, lits)
 
 /-- V2's `CohAt` with its valuation named (so the src side can be tied to it). -/
-def CohAtE (R : Reads) (lits : certcheck_word.Lits) (a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState) (E : WEnv)
+def CohAtE (Zn : BeamcProofs.CertCheck.Region.Zones) (R : Reads) (lits : certcheck_word.Lits) (a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState) (E : WEnv)
     (ρ : Nat → BitVec 64) (φ : Nat → FlagState) : Prop :=
   Below a ∧ BelowM a ∧ BeamcProofs.CertCheck.Region.RegionBelow a.2 a.1.nodes.val.length ∧
     (∀ p ∈ lits.v.val, p.1.val < a.1.nodes.val.length) ∧
-    Coh R a.1 a.2 E ρ φ ∧ BeamcProofs.CertCheck.Extend.OpqFree E ∧
+    Coh Zn R a.1 a.2 E ρ φ ∧ BeamcProofs.CertCheck.Extend.OpqFree E ∧
     BeamcProofs.CertCheck.LiveWalk.Cov E.live a.1 a.2 ∧ BeamcProofs.RouteB.Checker.MachInv.LitsTrue ρ lits ∧
     BeamcProofs.CertCheck.LiveWalk.LitsRL E.live a.1 lits
 
-theorem CohAtE.cohAt {R : Reads} {lits : certcheck_word.Lits} {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState}
-    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (h : CohAtE R lits a E ρ φ) :
-    CohAt R lits a :=
+theorem CohAtE.cohAt {Zn : BeamcProofs.CertCheck.Region.Zones} {R : Reads} {lits : certcheck_word.Lits} {a : BeamcCore.Opt.ssa_sym.sym.Arena × certcheck_mach.MState}
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState} (h : CohAtE Zn R lits a E ρ φ) :
+    CohAt Zn R lits a :=
   let ⟨b, bm, rb, lb, hc, opq, cov, lt, lrl⟩ := h
   ⟨b, bm, rb, lb, E, ρ, φ, hc, opq, cov, lt, lrl⟩
 
@@ -143,12 +143,16 @@ def CutContract (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (σs
   -- every preamble run starts a coherent walk on both sides
   ∀ ar0 work work1 ar st env rd lits, StartRun X.f X.cert X.abi c ar0 work work1 ar st env rd lits →
     Facts ar →
-    ∃ (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64) (φ : Nat → FlagState),
-      CohAtE (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧
+    ∃ (Zn : BeamcProofs.CertCheck.Region.Zones) (Es : Env) (Ew : WEnv) (ρ : Nat → BitVec 64)
+      (φ : Nat → FlagState),
+      CohAtE Zn (Reads.ofState σt.m) lits (ar, st) Ew ρ φ ∧
       (∀ ps : certcheck_mach.path_check.P, ps.env = env → ps.readable = rd →
         BeamcProofs.SsaSym.Ext.EnvDenote (absArena ar) Es X.f X.entry ps σs.frame.regs
           (cutBlock X c, 0)) ∧
       EnvTyped X.f Es ∧ Es.literal = X.link.literal ∧ Es.names = X.names.names ∧
-      ValLink ar ar Ew Es ∧ Ew.csr = fun i => some (entryCsr i)
+      ValLink ar ar Ew Es ∧ Ew.csr = (fun i => some (entryCsr i)) ∧
+      -- the run's value meanings only grow (P1 12-15 19:07): nothing beyond the preamble yet
+      (∀ i, Ew.live i → i < ar.nodes.val.length) ∧
+      (∀ i, ar.nodes.val.length ≤ i → Ew.valNode i = none)
 
 end BeamcProofs.CertCheck.CutWalk
