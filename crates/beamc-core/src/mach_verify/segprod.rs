@@ -614,6 +614,31 @@ fn has_u32(v: &[u32], x: u32) -> bool {
     found
 }
 
+/// The safepoint of the call op at `pos` (`CallFunc` / `CallInd` / `CallRt`); `NONE` otherwise
+/// (`gc_roots` then takes the argument registers).
+fn call_safepoint(mf: &PhysMachFunction, pos: usize) -> u32 {
+    if pos >= mf.ops.len() {
+        return NONE;
+    }
+    match &mf.ops[pos] {
+        MachOp::CallFunc { safepoint, .. } => *safepoint,
+        MachOp::CallInd { safepoint, .. } => *safepoint,
+        MachOp::CallRt { safepoint, .. } => *safepoint,
+        _ => NONE,
+    }
+}
+
+/// The GC roots a call at `pos` may collect under (`Barrier.roots`): its safepoint's, or none
+/// when the call has no safepoint (the checker then keeps only GC-stable words, fail-closed).
+fn call_roots(p: &Prod, mf: &PhysMachFunction, ar: &mut Arena, pos: usize, s: i64) -> Vec<Loc> {
+    let sp = call_safepoint(mf, pos);
+    if sp == NONE {
+        Vec::new()
+    } else {
+        gc_roots(p, mf, ar, sp, s)
+    }
+}
+
 /// A call's writes: `rets` take the barrier's results, every other caller-saved allocatable
 /// register and the flags are clobbered.
 fn call_clobbers(p: &Prod, ar: &mut Arena, rets: &[u32]) -> Vec<Write> {
@@ -1267,7 +1292,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
                 let args = xreg_words(ar, n)?;
                 let r0 = p.ri.rets[0] as u32;
                 let ws = call_clobbers(p, ar, &[r0]);
-                let b = push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws)?;
+                let roots = call_roots(p, mf, ar, pos, s);
+                let b = push_step(p, StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws)?;
                 link(p, first, *prev, b);
                 *prev = b;
                 let v = ar.intern(in_reg(r0));
@@ -1295,7 +1321,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let args = xreg_words(ar, n)?;
             let r0 = p.ri.rets[0] as u32;
             let ws = call_clobbers(p, ar, &[r0]);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws))
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
         }
         MachOp::CallFunc { func, .. } if *func >= 0xFFFF_FF00 => Err(ERR_NATIVE_THUNK),
         // T7.
@@ -1307,7 +1334,8 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let args = arg_words(p, ar, np, s)?;
             let rets = ret_regs(p, nr)?;
             let ws = call_clobbers(p, ar, &rets);
-            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm: one(*func as u64), args }, ws))
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: B_CALL_DIRECT, imm: one(*func as u64), args, roots }, ws))
         }
         // T4.
         MachOp::Jmp { label } => {
@@ -1360,11 +1388,12 @@ fn one_op(p: &mut Prod, mf: &PhysMachFunction, sigs: &[(u32, u32)], atoms: &[Str
             let msg = reg(p, ar, p.ri.args[2], s);
             let cret = p.ri.cret as u32;
             let ws = call_clobbers(p, ar, &[cret]);
-            Ok(Op::Step(StepKind::Barrier { op: B_SEND, imm: Vec::new(), args: two(pid, msg) }, ws))
+            let roots = call_roots(p, mf, ar, pos, s);
+            Ok(Op::Step(StepKind::Barrier { op: B_SEND, imm: Vec::new(), args: two(pid, msg), roots }, ws))
         }
         // T13: `beamrt_bif_cmp(ctx, a, b, exact)`: `cret`'s sign is the term order of `a` and
         // `b` (`exact`: `=:=`); no collection, no heap write (R-RT-BifCmp). One `Float` step:
-        // `cret` the comparison (the checker starts its memory-keeping epoch), the other
+        // `cret` the comparison in the current memory (`TermCmp`, no epoch boundary), the other
         // caller-saved registers and the flags clobbered.
         MachOp::CallRt { sym: RtSym::BifCmp, .. } => {
             let exact = match const_before(mf, pos, p.ri.args[3]) {
@@ -1408,7 +1437,8 @@ fn call_bif_direct(p: &Prod, mf: &PhysMachFunction, atoms: &[String], ar: &mut A
     }
     let cret = p.ri.cret as u32;
     let ws = call_clobbers(p, ar, &[cret]);
-    Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args }, ws))
+    let roots = call_roots(p, mf, ar, pos, s);
+    Ok(Op::Step(StepKind::Barrier { op: B_CALL_BIF, imm: two(m as u64, f as u64), args, roots }, ws))
 }
 
 /// The direct-BIF key `key`'s `(module atom, function atom, arity)`: the module atom from the
