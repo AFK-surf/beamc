@@ -321,13 +321,6 @@ def HdrWords (T : Arena) (E : WEnv) (ρ : Nat → BitVec 64) (op : U16) (w b lit
         ρ x.val ≠ BitVec.ofNat 64 ((p1.val % 2 ^ 64).toNat % 2 ^ 32 * 64 + 11)))) ∧
   (op.val ≠ 10 → op.val ≠ 112 → op.val ≠ 11 → False)
 
-local macro "nope" h:ident : tactic =>
-  `(tactic| (first
-    | (ok_inj $h:ident; exact $h:ident.1.elim)
-    | (ok_inj $h:ident; exact $h:ident.elim)
-    | (ok_inj $h:ident; simp_all)
-    | (simp at $h:ident; done)))
-
 theorem i64_nonneg {n : I64} (h : ¬ n < 0#i64) : 0 ≤ n.val := by
   by_contra hc; exact h (by scalar_tac)
 
@@ -392,7 +385,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
   unfold certcheck_mach.path_check.hdr_arity_rule at h
   obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases o with
-  | none => nope h
+  | none => (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
   | some pr =>
   obtain ⟨x, k⟩ := pr
   obtain ⟨⟨kn, ar1⟩, hkn, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -433,14 +426,14 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     have hopv : op.val = 10 := by rw [hop, c10]
     obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
     have hnb := BeamcProofs.CertCheck.ArenaOk.get_ok hn
-    cases n <;> try (dsimp only at h; nope h)
+    cases n <;> try (dsimp only at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done)))
     case Int n1 =>
     dsimp only at h
     split at h
-    · nope h
+    · (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
     rename_i hneg
     split at h
-    · nope h
+    · (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
     rename_i hbig
     have h0 := i64_nonneg hneg
     have h1 := i64_lt30 hbig
@@ -479,7 +472,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             subst hc
             obtain ⟨b2, hb2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
             by_cases hb2t : b2 = true
-            · subst hb2t
+            · rw [hb2t] at hsh hb2
               rw [if_pos rfl] at hsh
               obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
               (try simp only [lift] at hi2); (try ok_inj hi2)
@@ -524,7 +517,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
     · exact fin _ h rfl
     · split at h
       · exact fin _ h rfl
-      · nope h
+      · (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
   · rw [if_neg hop] at h
     have hop10 := hop
     have hopn10 : op.val ≠ 10 := fun e => hop10 (UScalar.eq_of_val_eq (by rw [e, c10]))
@@ -559,10 +552,10 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                 first | (rw [hi1, hz]; rfl) | (rw [← hi1, hz]; rfl)
               rw [ofNat_val_u64]
               exact hz'
-            · nope h
-          · nope h
-        · nope h
-      · nope h
+            · (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+          · (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+        · (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+      · (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
     · rw [if_neg hop] at h
       have hop112 := hop
       have hopn112 : op.val ≠ 112 := fun e => hop112 (UScalar.eq_of_val_eq (by rw [e]; rfl))
@@ -572,7 +565,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
         have hopv : op.val = 11 := by rw [hop, c11]
         obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
         have hnb := BeamcProofs.CertCheck.ArenaOk.get_ok hn
-        cases n <;> try (dsimp only at h; nope h)
+        cases n <;> try (dsimp only at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done)))
         case Int p1 =>
         dsimp only at h
         obtain ⟨p2, hp2, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -591,13 +584,13 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           have : (4294967295#u64 : U64).val = 2 ^ 32 - 1 := rfl
           rw [this, Nat.and_two_pow_sub_one_eq_mod]
         by_cases ha0 : arity = 0#u64
-        · rw [if_pos ha0] at h; nope h
+        · rw [if_pos ha0] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
         rw [if_neg ha0] at h
         by_cases ha1 : arity ≥ 16777216#u64
-        · rw [if_pos ha1] at h; nope h
+        · rw [if_pos ha1] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
         rw [if_neg ha1] at h
         by_cases ha2 : atom ≥ 16777216#u64
-        · rw [if_pos ha2] at h; nope h
+        · rw [if_pos ha2] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
         rw [if_neg ha2] at h
         have ha0' : 0 < arity.val := by
           by_contra hc; exact ha0 (UScalar.eq_of_val_eq (by simp; omega))
@@ -717,7 +710,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
             obtain ⟨⟨b3, ar5⟩, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
             change (if _ then _ else _) = _ at h
             by_cases hb3t : b3 = true
-            · subst hb3t
+            · rw [hb3t] at h hb3
               rw [if_pos rfl] at h
               ok_inj h
               obtain ⟨-, rfl⟩ := h
@@ -737,7 +730,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                   obtain ⟨⟨b4, ar6⟩, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
                   change (if _ then _ else _) = _ at h
                   by_cases hb4t : b4 = true
-                  · subst hb4t
+                  · rw [hb4t] at h hb4
                     rw [if_pos rfl] at h
                     ok_inj h
                     obtain ⟨-, rfl⟩ := h
@@ -751,7 +744,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                     obtain ⟨⟨b5, ar7⟩, hb5, h⟩ := (bind_eq_ok _ _ _).mp h
                     change (if _ then _ else _) = _ at h
                     by_cases hb5t : b5 = true
-                    · subst hb5t
+                    · rw [hb5t] at h hb5
                       rw [if_pos rfl] at h
                       have g67 := preg' _ _ hb5
                       by_cases hft : field = true
@@ -761,14 +754,14 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                         obtain ⟨-, lbox⟩ := bps hbpt (g4'.trans hg)
                         exact ⟨g4', fun _ hL => lbox hL, fun e => absurd e (by decide),
                           fun _ => .inr (.inr ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
-                      · rw [if_neg hft] at h; nope h
-                    · rw [if_neg hb5t] at h; nope h
+                      · rw [if_neg hft] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+                    · rw [if_neg hb5t] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
                 · rw [if_neg hht] at h
                   rw [if_pos hbpt] at h
                   obtain ⟨⟨b4, ar6⟩, hb4, h⟩ := (bind_eq_ok _ _ _).mp h
                   change (if _ then _ else _) = _ at h
                   by_cases hb4t : b4 = true
-                  · subst hb4t
+                  · rw [hb4t] at h hb4
                     rw [if_pos rfl] at h
                     have g56 := preg' _ _ hb4
                     by_cases hft : field = true
@@ -777,16 +770,16 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                       obtain ⟨-, lbox⟩ := bps hbpt (g4'.trans hg)
                       exact ⟨g4', fun _ hL => lbox hL, fun e => absurd e (by decide),
                         fun _ => .inr (.inr ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
-                    · rw [if_neg hft] at h; nope h
-                  · rw [if_neg hb4t] at h; nope h
-              · rw [if_neg hbpt] at h; nope h
+                    · rw [if_neg hft] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+                  · rw [if_neg hb4t] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+              · rw [if_neg hbpt] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
           · rw [if_pos rfl] at h
             by_cases hbpt : bp = true
             · rw [if_pos hbpt] at h
               obtain ⟨⟨b3, ar5⟩, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
               change (if _ then _ else _) = _ at h
               by_cases hb3t : b3 = true
-              · subst hb3t
+              · rw [hb3t] at h hb3
                 rw [if_pos rfl] at h
                 have g45 := preg _ hb3
                 by_cases hft : field = true
@@ -797,9 +790,9 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                   have g5T : Grows ar5 T := (lit_says_grows h).trans hg
                   exact ⟨g4', fun _ hL => lbox hL, fun _ => ⟨hbox, prf' ar4 ar5 g5T hb3, x', la, hiff.mpr rfl⟩,
                     fun e => absurd e (by decide)⟩
-                · rw [if_neg hft] at h; nope h
-              · rw [if_neg hb3t] at h; nope h
-            · rw [if_neg hbpt] at h; nope h
+                · rw [if_neg hft] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+              · rw [if_neg hb3t] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+            · rw [if_neg hbpt] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
         obtain ⟨g4', live, ht, hf⟩ := main
         have g4T := g4'.trans hg
         have av : arity.val = (p1.val % 2 ^ 64).toNat / 2 ^ 32 := by rw [arv, p2v]
@@ -809,7 +802,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
           fun _ => ⟨p1, base g4T, by rw [← av]; exact ha0', by rw [← av]; exact ha1',
             by rw [← tv]; exact ha2', ht, hf⟩, fun _ _ e => absurd hopv e⟩
       · rw [if_neg hop] at h
-        nope h
+        (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
 
 end HdrArity
 
