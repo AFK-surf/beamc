@@ -103,6 +103,12 @@ structure _root_.BeamcProofs.Top.NativeModel.LoadsImage {St World : Type} (model
   object describes. On x86-64 `thunkRet` must be `ThunkReturnAllX86`; the AArch64 half's `True`
   holds only under TARGET-X86-ONLY and must be replaced when that refusal is lifted. -/
   thunkReturn : thunkRet
+  /-- **`F0-ONE-PROCESS`** (named premise; FALSE for hello, whose run has 47 processes): no signal
+  ever reaches the process, every `Runtime.fetch` (R-RT-FETCH) delivers nothing. Until it closes
+  (SIGNAL-FETCH-COMMUTE, OPEN `F0-ONE-PROCESS`), the headline is vacuous for any program in whose
+  run a second process appears, including a runtime system process signalling this one. It was
+  written into `MachEv.abiTable.signals` before F2 step 4. -/
+  oneProcess : model.runtime.OneProcess
 
 /-- `bifTable`'s one-way half over the link's own names (`OtpBifTableN`), the shape its consumers
 take (`env.otpBifTableN`). -/
