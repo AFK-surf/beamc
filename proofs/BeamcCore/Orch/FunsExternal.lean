@@ -58,6 +58,16 @@ def ssa.program.check_narrow (prog : BeamcCore.Lift.beam.BeamProgram)
   | .Ok u => ok (.Ok u)
   | .Err e => ok (.Err { stage := e.stage, message := e.message })
 
+/-- `ssa::program::fun_index_table` (Lift slice), the FunT index of each selected function
+(FUNINDEX-OF-IMAGE); `CompileError` converted as for `lift_program`. -/
+def ssa.program.fun_index_table (prog : BeamcCore.Lift.beam.BeamProgram)
+    (funcs : Slice (Std.U32 × Std.U32)) :
+    Result (core.result.Result (alloc.vec.Vec Std.U32) BeamcCore.Opt.CompileError) := do
+  let r ← BeamcCore.Lift.ssa.program.fun_index_table prog funcs
+  match r with
+  | .Ok t => ok (.Ok t)
+  | .Err e => ok (.Err { stage := e.stage, message := e.message })
+
 /-- `opt::wf::check_program` (Opt stages): the read-only IR contract check, the one optimizer
 entry the certified build still runs. -/
 def opt.wf.check_program := BeamcCore.Opt.opt.wf.check_program

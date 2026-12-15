@@ -662,6 +662,66 @@ impl LiftPlan<'_> {
     }
 }
 
+/// "No FunT entry" in `fun_index_of` / `fun_index_table`.
+pub const NO_FUN_INDEX: u32 = u32::MAX;
+
+/// **The FunT index of function `id` of module `mod_atom`** (`NO_FUN_INDEX` if none): the first
+/// module (program order) whose context has that atom, then that module's first FunT entry whose
+/// label `label_func` maps to `id`, its `index` (BEAM's `new_index`, the identity the runtime's
+/// `program::local_fun` gives a closure of `id`). The Lean `LiftFunIndex.funIndexOf plan`'s first
+/// component.
+pub fn fun_index_of(plan: &LiftPlan<'_>, mod_atom: u32, id: u32) -> u32 {
+    let n = if plan.prog.modules.len() < plan.ctx.mods.len() {
+        plan.prog.modules.len()
+    } else {
+        plan.ctx.mods.len()
+    };
+    let mut k = 0;
+    let mut seek = true;
+    while seek {
+        if k < n {
+            if plan.ctx.mods[k].mod_atom == mod_atom {
+                seek = false;
+            } else {
+                k += 1;
+            }
+        } else {
+            seek = false;
+        }
+    }
+    let mut index = NO_FUN_INDEX;
+    if k < n {
+        let funs = &plan.prog.modules[k].funs;
+        let label_func = &plan.ctx.mods[k].label_func;
+        let mut e = 0;
+        let mut found = false;
+        while e < funs.len() {
+            let label = funs[e].label as usize;
+            if !found && label < label_func.len() && label_func[label] == id {
+                index = funs[e].index;
+                found = true;
+            }
+            e += 1;
+        }
+    }
+    index
+}
+
+/// **The FunT index table of a program's functions**: `fun_index_of` of each `(module atom,
+/// FuncId)` of `funcs` (the selected functions, in order), on `prog`'s lift plan (`lift_prepare`,
+/// the plan `lift_program` lifts with). What `compile_program_with` checks the linked local fun
+/// rows' `new_index` against (`closure_rows::check_linked_indices`, FUNINDEX-OF-IMAGE).
+pub fn fun_index_table(prog: &BeamProgram, funcs: &[(u32, u32)]) -> Result<Vec<u32>, CompileError> {
+    let plan = lift_prepare(prog)?;
+    let mut out = Vec::with_capacity(funcs.len());
+    let mut g = 0;
+    while g < funcs.len() {
+        out.push(fun_index_of(&plan, funcs[g].0, funcs[g].1));
+        g += 1;
+    }
+    Ok(out)
+}
+
 pub fn lift_prepare(prog: &BeamProgram) -> Result<LiftPlan<'_>, CompileError> {
     lift_prepare_with_on_load(prog, false)
 }
