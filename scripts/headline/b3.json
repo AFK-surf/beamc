@@ -1,0 +1,13 @@
+{
+  "halted_at": "erlang:load_nif/2",
+  "functions_before": 2,
+  "functions": ["erl_init:start/2", "zlib:on_load/0"],
+  "caller": "zlib:on_load/0",
+  "via": "applyMfaPacked",
+  "admitted": ["erlang:get_module_info/1", "erlang:get_module_info/2", "erlang:display/1"],
+  "beamc_sha": "0e0dcec45eadada805a173dc3f3f308f9f407776",
+  "tree": "92fa39b6fc3236071c283b49525ed91cb16149b5",
+  "program": "hello88 (hello88.txt), entry init:boot/1, production build",
+  "method": "the production build of hello under gdb (Linux x86-64): every function entry in order and every applyMfaPacked target; the first target outside f0Builtins (`admitted`) is where the certified build's gate would halt, `functions_before` the functions entered before it. Measured off the train (gdb; tha is macOS); `beamc_sha` says on which commit",
+  "measured": "2026-12-14"
+}

@@ -2506,9 +2506,27 @@ theorem f0_builtin_ok {atoms : List String} {mi fi : Nat} {sm sf : String} {s1 s
         subst this
         simp [hsm, hsd, i1]
       · rw [if_neg (fun c => hsd (e3.mp c))] at h
-        have : b = false := by simpa using h.symm
-        subst this
-        simp [hsf, hsd]
+        have l4 : (toStr "halt").val = beamc_core.utf8Bytes "halt" := by
+          first | rfl | decide +kernel
+        obtain ⟨a6, ha6, h⟩ := bind_ok_iff.mp h
+        obtain ⟨c4, hc4, h⟩ := bind_ok_iff.mp h
+        have ea6 := Result.ok_injective ha6
+        subst ea6
+        try (rw [hc4] at h
+             obtain ⟨c4', hc4', h⟩ := bind_ok_iff.mp h
+             have ec := Result.ok_injective hc4'
+             subst ec)
+        have e4 := str_cmp_iff v3 l4 hc4
+        by_cases hsh : sf = "halt"
+        · rw [if_pos (e4.mpr hsh)] at h
+          have i2 : n = 2#usize ↔ n.val = 2 := ⟨fun e => by subst e; rfl, fun e => UScalar.eq_of_val_eq (by simpa using e)⟩
+          have : b = decide (n = 2#usize) := by simpa using h.symm
+          subst this
+          simp [hsm, hsh, i2]
+        · rw [if_neg (fun c => hsh (e4.mp c))] at h
+          have : b = false := by simpa using h.symm
+          subst this
+          simp [hsf, hsd, hsh]
   · rw [if_neg (fun c => hsm (e1.mp c))] at h
     have : b = false := by simpa using h.symm
     subst this

@@ -382,6 +382,7 @@ inductive opt_verify.seg.StepKind where
   Std.U32 →
   alloc.vec.Vec Std.U64 →
   alloc.vec.Vec Std.U32 →
+  alloc.vec.Vec opt_verify.seg.Loc →
   opt_verify.seg.StepKind
 | Gc :
   Std.U32 →

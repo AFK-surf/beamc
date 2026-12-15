@@ -154,6 +154,44 @@ def jumpDistanceB (fx : Fx) : Bool :=
       | none => true
     | none => true)
 
+/-! ## 71: the saved-CSR mask of the StackMap rows -/
+
+/-- The StackMap row a call names (`CallFunc` / `CallRt` / `CallInd`; `NONE`: none). -/
+def callSafepoint : mach.MachOp → Option Nat
+  | .CallFunc _ sp | .CallRt _ sp | .CallInd _ sp => some sp.val
+  | _ => none
+
+/-- `csr_mask_roots_ok`, the part a Lean statement reads (`q`, `kc`: the checker's first
+`FrameEnter` and `cold_grow` label, as for 61): with a nonzero mask every call naming a StackMap
+row is made with the frame up (`depthB`), so the save area the collector reads the callers' CSR
+roots from exists (`MachEv.youngerFrames` counts the current activation once `entered`).
+
+The other part of reason 71, each row's `SavedCsrMask` entry equal to the function's mask, is a
+fact of the emitted table for the runtime (the collector finds the save slots through the row's
+mask; `MachEv.frameLoc` uses `Prog.saved`, the function's mask): it is not part of this mirror
+(`Fx` does not carry the rows' entries) but proved of the extracted checker directly
+(`CertBridgeLocal.csr_mask_rows_ok`, `CertBridgeAssemble.csr_mask_rows_of_check`); `R-GC-CSR` (c)
+in `proofs/README.md` (runtime TCB) states that the runtime reads the row's mask. -/
+def csrMaskRootsB (fx : Fx) (q kc : Nat) : Bool :=
+  decide (fx.csrMask = 0) || (List.range fx.ops.length).all (fun k => match fx.ops[k]? with
+    | some op => match callSafepoint op with
+      | some sp => decide (sp = NONE) || depthB fx q kc k
+      | none => true
+    | none => true)
+
+/-- **71, what a call gives**: with a nonzero mask, a call naming a StackMap row runs with the frame
+up. -/
+theorem csrMaskRoots_depth {fx : Fx} {q kc : Nat} (h : csrMaskRootsB fx q kc = true)
+    (nz : fx.csrMask ≠ 0) {k : Nat} {op : mach.MachOp} (hk : fx.ops[k]? = some op) {sp : Nat}
+    (hsp : callSafepoint op = some sp) (named : sp ≠ NONE) : depthB fx q kc k = true := by
+  simp only [csrMaskRootsB, Bool.or_eq_true, decide_eq_true_eq,
+    List.all_eq_true, List.mem_range] at h
+  rcases h with z | h
+  · exact absurd z nz
+  have := h k (List.getElem?_eq_some_iff.mp hk).1
+  simp only [hk, hsp] at this
+  simpa [named] using this
+
 /-- `check_func_cert` after building `Fx`: `checkFunc`, then 61, 62, 63. -/
 def checkFuncLocal (fx : Fx) (atoms : List String) (fns : List ssa.SsaFunction) : Bool :=
   checkFunc fx atoms fns && frameDepthB fx (firstFrameEnter fx.ops) (growLabel fx) && pinnedSafeB fx && jumpDistanceB fx

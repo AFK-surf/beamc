@@ -10,11 +10,13 @@ open BeamcCore.Lift
 open BeamcCore.Lift.ssa.lift (FnLift LiftInput)
 open BeamcProofs.Ssa (bind_eq_ok)
 
-abbrev EffectTable := alloc.vec.Vec Usize × alloc.vec.Vec Usize × alloc.vec.Vec U32
+abbrev EffectTable := alloc.vec.Vec Usize × alloc.vec.Vec Usize × alloc.vec.Vec U32 × U32
 
-/-- The block bounds and the label table: written only by `split_blocks`, read
-by the handler analysis and by emission. -/
-def effectTable (state : FnLift) : EffectTable := (state.bstart, state.bend, state.label_block)
+/-- The block bounds and the label table, written only by `split_blocks` and read by the handler
+analysis and by emission, and the literal base, set in `lift_function`'s initial state (the
+prepared pool's length) and written by no pass. -/
+def effectTable (state : FnLift) : EffectTable :=
+  (state.bstart, state.bend, state.label_block, state.lit_base)
 
 def Preserves (action : Result α) (table : α → EffectTable) (before : EffectTable) : Prop :=
   ∀ value, action = ok value → table value = before
@@ -77,7 +79,7 @@ def stackLoopFields (out : (alloc.vec.Vec ssa.LitNode) × U32 × ssa.program.Fun
     (alloc.vec.Vec (Option ssa.ValId)) × (Option U32) × (alloc.vec.Vec (U32 × U32 × Bool))) :
     EffectTable :=
   match out with
-  | (_, _, _, _, _, _, starts, ends, labels, _, _, _, _, _, _, _, _, _, _) => (starts, ends, labels)
+  | (_, base, _, _, _, _, starts, ends, labels, _, _, _, _, _, _, _, _, _, _) => (starts, ends, labels, base)
 
 def flowTable (cursor : α → EffectTable) (done : β → EffectTable) :
     ControlFlow α β → EffectTable

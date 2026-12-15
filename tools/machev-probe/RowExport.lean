@@ -40,7 +40,7 @@ def sfRow (nm : String) (r : AbiRow) : String :=
     ", \"mayExhaust\": " ++ toString r.mayExhaust ++ ", \"resumes\": " ++ sfQ (sfRes r.resumes) ++
     ", \"sem\": " ++ sfQ (sfSem r.sem) ++ ", \"liveXAtArity3\": " ++ toString (r.liveX sfSample) ++ "}"
 
-def sfJson (rmw : Bool) : String :=
+def sfJson (rmw : Bool) (fr : String) : String :=
   let rows := [("rt.Yield", sfTbl.row (.rt .Yield)), ("rt.Raise", sfTbl.row (.rt .Raise)),
     ("thunk.bifDirect", sfTbl.row (.thunk .bifDirect)),
     ("thunk.applyMfaPacked", sfTbl.row (.thunk .applyMfaPacked)), ("grow", sfTbl.row .grow)]
@@ -51,7 +51,7 @@ def sfJson (rmw : Bool) : String :=
     "}, \"consts\": {\"theNonValue\": \"" ++ toString theNonValue.toNat ++ "\", \"termNil\": \"" ++ toString BeamcProofs.Spec.termNil.toNat ++ "\"}, \"abi\": {\"xRegs\": " ++ toString abiReal.xRegs ++ ", \"stackGuard\": " ++
     toString abiReal.stackGuard ++ ", \"ctxOff\": {" ++ String.intercalate ", " offs ++ "}}, \"rows\": {" ++
     String.intercalate ", " (rows.map (fun p => sfRow p.1 p.2)) ++ "}, \"machRootsMinusWrites\": " ++
-    toString rmw ++ "}"
+    toString rmw ++ ", \"fullRepr\": " ++ fr ++ "}"
 
 /-- Whether `machRoots` drops the `ctx` fields a row writes: its type has the `written` binder of
 the RELOCATED-WRITTEN-ROOTS fix. -/
@@ -59,6 +59,14 @@ def sfRootsMinusWrites : Lean.Meta.MetaM Bool := do
   let ci ← Lean.getConstInfo ``BeamcProofs.Sim.MachEv.machRoots
   return ci.type.getForallBinderNames.contains `written
 
+/-- The constructor names of an inductive (`FullRepr`, `RefinesVal`): which term shapes `FullRepr`
+covers, read by `check.py`'s C9 (a result word must be a `FullRepr` of the row's result). -/
+def sfCtors (n : Lean.Name) : Lean.Meta.MetaM String := do
+  let ci ← Lean.getConstInfoInduct n
+  return "[" ++ String.intercalate ", " (ci.ctors.map (fun c => sfQ c.getString!)) ++ "]"
+
 #eval show Lean.Meta.MetaM Unit from do
   let rmw ← sfRootsMinusWrites
-  IO.println (sfJson rmw)
+  let fr ← sfCtors ``BeamcProofs.Sim.FullRepr
+  let rv ← sfCtors ``BeamcProofs.Spec.RefinesVal
+  IO.println (sfJson rmw ("{\"fullRepr\": " ++ fr ++ ", \"refinesVal\": " ++ rv ++ "}"))

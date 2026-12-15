@@ -611,6 +611,20 @@ theorem frame_depth_ok_ok (h : mach_verify.cert.frame_depth_ok x = .ok true) :
   rw [List.getElem?_eq_getElem hp]
   exact hl p (Nat.zero_le _) hp
 
+/-- 61 with the checker's `q`, `kc` named (`first_frame_enter`, `grow_label`: shared with 71). -/
+theorem frame_depth_ok_ok' (h : mach_verify.cert.frame_depth_ok x = .ok true) :
+    ∃ q kc, mach_verify.cert.first_frame_enter (alloc.vec.Vec.deref x.mf.ops) = .ok q ∧
+      mach_verify.cert.grow_label x = .ok kc ∧ frameDepthB (absFx x arch) q.val kc.val = true := by
+  unfold mach_verify.cert.frame_depth_ok at h
+  obtain ⟨q, hq, h⟩ := bind_ok_iff.mp h
+  obtain ⟨kc, hkc, h⟩ := bind_ok_iff.mp h
+  have hl := (frame_depth_loop (x := x) (arch := arch) q kc 0#usize true h).2
+  refine ⟨q, kc, hq, hkc, ?_⟩
+  simp only [frameDepthB, List.all_eq_true, List.mem_range, absFx_ops]
+  intro p hp
+  rw [List.getElem?_eq_getElem hp]
+  exact hl p (Nat.zero_le _) hp
+
 theorem jump_distance_ok_absFx
     (h : mach_verify.cert.jump_distance_ok (alloc.vec.Vec.deref x.mf.ops)
       (alloc.vec.Vec.deref x.label_at) = .ok true) :
@@ -624,5 +638,276 @@ theorem jump_distance_ok_absFx
   intro p hp
   rw [List.getElem?_eq_getElem hp]
   exact hall p hp
+
+/-! ## 71: calls naming a StackMap row with a mask -/
+
+theorem no_safepoint_val : mach.NO_SAFEPOINT.val = NONE := by
+  unfold mach.NO_SAFEPOINT; first | rfl | (unfold core.num.U32.MAX; rfl) | decide
+
+theorem csr_mask_loop (q kc : U32) :
+    ∀ k ok1, mach_verify.cert.csr_mask_roots_ok_loop1 x.a x.f x.mf.id x.mf.mod_atom
+      x.mf.fun_atom x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask
+      x.mf.num_labels x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc
+      x.mf.regalloc_source x.mf.prims x.frame x.save x.label_at x.block_row x.cert ok1 q kc k
+        = .ok true →
+      ok1 = true ∧ ∀ p, k.val ≤ p → (hp : p < x.mf.ops.val.length) →
+        (match callSafepoint x.mf.ops.val[p] with
+          | some sp => decide (sp = NONE) || depthB (absFx x arch) q.val kc.val p
+          | none => true) = true := by
+  have H := loop_all_of x.mf.ops.val.length
+    (fun p => ∀ hp : p < x.mf.ops.val.length,
+      (match callSafepoint x.mf.ops.val[p] with
+        | some sp => decide (sp = NONE) || depthB (absFx x arch) q.val kc.val p
+        | none => true) = true)
+    (fun k ok1 => mach_verify.cert.csr_mask_roots_ok_loop1 x.a x.f x.mf.id x.mf.mod_atom
+      x.mf.fun_atom x.mf.arity x.mf.nparams x.mf.nrets x.mf.frame_size x.mf.saved_csr_mask
+      x.mf.num_labels x.mf.ops x.mf.jump_tables x.mf.safepoints x.mf.regalloc
+      x.mf.regalloc_source x.mf.prims x.frame x.save x.label_at x.block_row x.cert ok1 q kc k)
+    (by
+      intro j ok1 r hge h
+      unfold mach_verify.cert.csr_mask_roots_ok_loop1 at h
+      simp only [alloc.vec.Vec.len] at h
+      rw [if_neg (by scalar_tac)] at h
+      simpa using h.symm)
+    (by
+      intro k ok1 hlt h
+      unfold mach_verify.cert.csr_mask_roots_ok_loop1 at h
+      simp only [alloc.vec.Vec.len] at h
+      rw [if_pos (by scalar_tac)] at h
+      obtain ⟨mo, hmo, h⟩ := bind_ok_iff.mp h
+      obtain ⟨_, hmv⟩ := vec_index_ok hmo
+      obtain ⟨sp, hsp, h⟩ := bind_ok_iff.mp h
+      have hsp' : callSafepoint mo = some sp.val ∨
+          (callSafepoint mo = none ∧ sp = mach.NO_SAFEPOINT) := by
+        cases mo <;> simp_all [callSafepoint]
+      obtain ⟨o2, ho2, h⟩ := bind_ok_iff.mp h
+      obtain ⟨k1, hk1, h⟩ := bind_ok_iff.mp h
+      refine ⟨k1, o2, add_one_ok hk1, h, fun ht => ?_⟩
+      subst ht
+      by_cases hn : sp = mach.NO_SAFEPOINT
+      · rw [if_neg (by simp [hn])] at ho2
+        have := Result.ok_injective ho2
+        refine ⟨this, fun hp => ?_⟩
+        rw [← hmv]
+        rcases hsp' with e | ⟨e, -⟩ <;> rw [e]
+        simp [hn, no_safepoint_val]
+      · rw [if_pos (by simpa using hn)] at ho2
+        obtain ⟨b, hb, ho2⟩ := bind_ok_iff.mp ho2
+        have hb' : b = depthB (absFx x arch) q.val kc.val k.val := depth_ok (x := x) hb
+        cases b
+        · simp at ho2
+        · simp only [if_true] at ho2
+          have := Result.ok_injective ho2
+          refine ⟨this, fun hp => ?_⟩
+          rw [← hmv]
+          rcases hsp' with e | ⟨-, e⟩
+          · rw [e]; simp [← hb']
+          · exact absurd e hn)
+  intro k ok1 h
+  obtain ⟨h1, h2⟩ := H k ok1 h
+  exact ⟨h1, fun p hp hp' => h2 p hp hp' hp'⟩
+
+/-- **71 in the mirror**: an accepted function's calls naming a StackMap row run with the frame
+up when it saves CSRs, for the checker's `q`, `kc` (those of 61). -/
+theorem csr_mask_roots_ok_ok (h : mach_verify.cert.csr_mask_roots_ok x = .ok true) {q kc : U32}
+    (hq : mach_verify.cert.first_frame_enter (alloc.vec.Vec.deref x.mf.ops) = .ok q)
+    (hkc : mach_verify.cert.grow_label x = .ok kc) :
+    csrMaskRootsB (absFx x arch) q.val kc.val = true := by
+  unfold mach_verify.cert.csr_mask_roots_ok at h
+  obtain ⟨ok1, -, h⟩ := bind_ok_iff.mp h
+  simp only [csrMaskRootsB, Bool.or_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range,
+    absFx_ops]
+  by_cases hm : x.mf.saved_csr_mask = 0#u8
+  · exact .inl (by show x.mf.saved_csr_mask.val = 0; rw [hm]; rfl)
+  · right
+    rw [if_pos (by simpa using hm)] at h
+    obtain ⟨q', hq', h⟩ := bind_ok_iff.mp h
+    obtain ⟨kc', hkc', h⟩ := bind_ok_iff.mp h
+    rw [hq] at hq'; obtain rfl := Result.ok_injective hq'
+    rw [hkc] at hkc'; obtain rfl := Result.ok_injective hkc'
+    have hl := (csr_mask_loop (x := x) (arch := arch) q kc 0#usize ok1 h).2
+    intro p hp
+    rw [List.getElem?_eq_getElem hp]
+    exact hl p (Nat.zero_le _) hp
+
+/-! ## 71: the saved-CSR mask of every StackMap row -/
+
+/-- A `SavedCsrMask` root (`GcLocKind` has no `DecidableEq`). -/
+def isCsrMask (r : beamc_core.abi.StackMapRoot) : Bool :=
+  match r.loc_kind with
+  | .SavedCsrMask => true
+  | _ => false
+
+/-- A row's `SavedCsrMask` entries. -/
+def maskEntries (rs : List beamc_core.abi.StackMapRoot) : List beamc_core.abi.StackMapRoot :=
+  rs.filter isCsrMask
+
+theorem u8_hcast_i16 (m : U8) : (UScalar.hcast .I16 m).val = m.val := by
+  rw [UScalar.hcast_val_eq]
+  have := m.hBounds
+  show Int.bmod (m.val : Int) (2 ^ 16) = m.val
+  apply Int.bmod_eq_of_le <;> scalar_tac
+
+/-- `csr_mask_roots_ok`'s inner loop over one row from `j`: it counts the row's `SavedCsrMask`
+entries, and when it keeps `ok` every one of them carries `mask`. -/
+theorem mask_inner_loop {mask : U8} {rs : alloc.vec.Vec beamc_core.abi.StackMapRoot} :
+    ∀ k (j : Usize) (ok1 : Bool) (n : I32) (okF : Bool) (nF : I32), rs.val.length - j.val = k →
+      mach_verify.cert.csr_mask_roots_ok_loop0_loop0 mask ok1 rs n j = .ok (okF, nF) →
+      nF.val = n.val + (maskEntries (rs.val.drop j.val)).length ∧
+      (okF = true → ok1 = true ∧ ∀ r ∈ maskEntries (rs.val.drop j.val),
+        r.reg_or_slot.val = mask.val) := by
+  intro k
+  induction k with
+  | zero =>
+    intro j ok1 n okF nF hk h
+    unfold mach_verify.cert.csr_mask_roots_ok_loop0_loop0 at h
+    simp only [alloc.vec.Vec.len] at h
+    rw [if_neg (by scalar_tac)] at h
+    simp only [Result.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    have : rs.val.drop j.val = [] := List.drop_eq_nil_of_le (by omega)
+    simp [this, maskEntries]
+  | succ k ih =>
+    intro j ok1 n okF nF hk h
+    unfold mach_verify.cert.csr_mask_roots_ok_loop0_loop0 at h
+    simp only [alloc.vec.Vec.len] at h
+    rw [if_pos (by scalar_tac)] at h
+    obtain ⟨smr, hsmr, h⟩ := bind_ok_iff.mp h
+    obtain ⟨hj, hsv⟩ := vec_index_ok hsmr
+    obtain ⟨b, hb, h⟩ := bind_ok_iff.mp h
+    have hb' := gc_kind_eq_ok hb
+    obtain ⟨pr, hpr, h⟩ := bind_ok_iff.mp h
+    obtain ⟨j1, hj1, h⟩ := bind_ok_iff.mp h
+    have hj1v := add_one_ok hj1
+    obtain ⟨ok2, n1⟩ := pr
+    obtain ⟨hn, hok⟩ := ih j1 ok2 n1 okF nF (by omega) h
+    have drop_eq : rs.val.drop j.val = smr :: rs.val.drop j1.val := by
+      rw [hj1v, hsv]; exact List.drop_eq_getElem_cons hj
+    rw [drop_eq]
+    cases b with
+    | false =>
+      have hk' : smr.loc_kind ≠ .SavedCsrMask := by simpa using hb'
+      have hm : (match smr.loc_kind with | .SavedCsrMask => true | _ => false) = false := by
+        cases hlk : smr.loc_kind <;> simp_all
+      simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at hpr
+      obtain ⟨rfl, rfl⟩ := hpr
+      refine ⟨by simpa [maskEntries, isCsrMask, List.filter_cons, hm] using hn, fun hf => ?_⟩
+      obtain ⟨h1, h2⟩ := hok hf
+      exact ⟨h1, by simpa [maskEntries, isCsrMask, List.filter_cons, hm] using h2⟩
+    | true =>
+      have hk' : smr.loc_kind = .SavedCsrMask := by simpa using hb'
+      have hm : (match smr.loc_kind with | .SavedCsrMask => true | _ => false) = true := by
+        rw [hk']
+      simp only [↓reduceIte, lift, bind_ok] at hpr
+      obtain ⟨ok3, hok3, hpr⟩ := bind_ok_iff.mp hpr
+      obtain ⟨n2, hn2, hpr⟩ := bind_ok_iff.mp hpr
+      simp only [Result.ok.injEq, Prod.mk.injEq] at hpr
+      obtain ⟨rfl, rfl⟩ := hpr
+      have hn2v : n2.val = n.val + 1 := by
+        have plus := IScalar.add_equiv n 1#i32
+        rw [hn2] at plus
+        simp at plus
+        omega
+      have hok3' : ok3 = true → ok1 = true ∧ smr.reg_or_slot.val = mask.val := by
+        intro t
+        subst t
+        cases hc : (smr.reg_or_slot != UScalar.hcast .I16 mask) with
+        | true => simp [hc] at hok3
+        | false =>
+          have hne : smr.reg_or_slot = UScalar.hcast .I16 mask := by simpa using hc
+          simp only [hc, Bool.false_eq_true, ↓reduceIte] at hok3
+          obtain ⟨b1, -, hok3⟩ := bind_ok_iff.mp hok3
+          cases b1 with
+          | true => simp at hok3
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at hok3
+            exact ⟨hok3, by rw [hne, u8_hcast_i16]⟩
+      refine ⟨by simp [maskEntries, isCsrMask, List.filter_cons, hm] at hn ⊢; rw [hn, hn2v]; omega, fun hf => ?_⟩
+      obtain ⟨h1, h2⟩ := hok hf
+      obtain ⟨g1, g2⟩ := hok3' h1
+      refine ⟨g1, ?_⟩
+      simp only [maskEntries, isCsrMask, List.filter_cons, hm, ↓reduceIte, List.mem_cons] at h2 ⊢
+      rintro r (rfl | hr)
+      · exact g2
+      · exact h2 r hr
+
+/-- **71, every row carries the function's mask** (the half the collector reads, `R-GC-CSR` (c)):
+an accepted function's every StackMap row has exactly the `SavedCsrMask` entries `[mask]` when its
+saved-CSR mask is nonzero and none when it is zero. -/
+theorem csr_mask_rows_ok (h : mach_verify.cert.csr_mask_roots_ok x = .ok true) :
+    ∀ s (hs : s < x.mf.safepoints.val.length),
+      (maskEntries x.mf.safepoints.val[s].roots.val).map (·.reg_or_slot.val) =
+        (if x.mf.saved_csr_mask.val ≠ 0 then [(x.mf.saved_csr_mask.val : Int)] else []) := by
+  unfold mach_verify.cert.csr_mask_roots_ok at h
+  obtain ⟨ok1, h0, h⟩ := bind_ok_iff.mp h
+  have hok1 : ok1 = true := by
+    split at h
+    · -- the depth loop keeps `ok1` only if it was set
+      obtain ⟨q, -, h⟩ := bind_ok_iff.mp h
+      obtain ⟨kc, -, h⟩ := bind_ok_iff.mp h
+      exact (csr_mask_loop (x := x) (arch := Arch.x86) q kc 0#usize ok1 h).1
+    · simpa using h.symm
+  subst hok1
+  have H := loop_all_of x.mf.safepoints.val.length
+    (fun s => ∀ hs : s < x.mf.safepoints.val.length,
+      (maskEntries x.mf.safepoints.val[s].roots.val).length =
+          (if x.mf.saved_csr_mask.val ≠ 0 then 1 else 0) ∧
+        ∀ r ∈ maskEntries x.mf.safepoints.val[s].roots.val,
+          r.reg_or_slot.val = x.mf.saved_csr_mask.val)
+    (fun s ok1 => mach_verify.cert.csr_mask_roots_ok_loop0 x.mf.safepoints x.mf.saved_csr_mask s ok1)
+    (by
+      intro j ok1 r hge h
+      unfold mach_verify.cert.csr_mask_roots_ok_loop0 at h
+      simp only [alloc.vec.Vec.len] at h
+      rw [if_neg (by scalar_tac)] at h
+      simpa using h.symm)
+    (by
+      intro j ok1 hlt h
+      unfold mach_verify.cert.csr_mask_roots_ok_loop0 at h
+      simp only [alloc.vec.Vec.len] at h
+      rw [if_pos (by scalar_tac)] at h
+      obtain ⟨ms, hms, h⟩ := bind_ok_iff.mp h
+      obtain ⟨_, hmv⟩ := vec_index_ok hms
+      obtain ⟨pr, hpr, h⟩ := bind_ok_iff.mp h
+      obtain ⟨ok2, n⟩ := pr
+      obtain ⟨hcount, hall⟩ := mask_inner_loop _ 0#usize ok1 0#i32 ok2 n rfl hpr
+      obtain ⟨i1, hi1, h⟩ := bind_ok_iff.mp h
+      obtain ⟨ok3, hok3, h⟩ := bind_ok_iff.mp h
+      obtain ⟨j1, hj1, h⟩ := bind_ok_iff.mp h
+      refine ⟨j1, ok3, add_one_ok hj1, h, fun ht => ?_⟩
+      subst ht
+      have hi1v : i1.val = if x.mf.saved_csr_mask.val ≠ 0 then 1 else 0 := by
+        split at hi1 <;> rename_i hm <;> simp at hi1 <;> subst hi1 <;>
+          simp_all [UScalar.neq_to_neq_val]
+      cases hc : (n != i1) with
+      | true => simp [hc] at hok3
+      | false =>
+        have hne : n = i1 := by simpa using hc
+        simp only [hc, Bool.false_eq_true, ↓reduceIte, Result.ok.injEq] at hok3
+        subst hok3
+        obtain ⟨g1, g2⟩ := hall rfl
+        refine ⟨g1, fun hs => ?_⟩
+        rw [← hmv]
+        have d0 : (0#usize : Usize).val = 0 := rfl
+        rw [d0, List.drop_zero] at hcount g2
+        refine ⟨?_, g2⟩
+        have e1 : (n.val : Int) = ((maskEntries ms.roots.val).length : Int) := by
+          rw [hcount]; simp
+        have e2 : (n.val : Int) = i1.val := by rw [hne]
+        rw [hi1v] at e2
+        split
+        · rename_i hm; rw [if_pos hm] at e2; omega
+        · rename_i hm; rw [if_neg hm] at e2; omega)
+  obtain ⟨-, rows⟩ := H 0#usize true h0
+  intro s hs
+  obtain ⟨hlen, hall⟩ := rows s (Nat.zero_le _) hs hs
+  have hmap : (maskEntries x.mf.safepoints.val[s].roots.val).map (·.reg_or_slot.val) =
+      List.replicate (maskEntries x.mf.safepoints.val[s].roots.val).length
+        (x.mf.saved_csr_mask.val : Int) :=
+    List.eq_replicate_iff.mpr ⟨by simp, fun b hb => by
+      obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hb
+      exact hall r hr⟩
+  rw [hmap, hlen]
+  split <;> rfl
 
 end BeamcProofs.Sim.F0.CertBridge

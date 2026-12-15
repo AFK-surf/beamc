@@ -149,6 +149,7 @@ pub fn why_text(why: u16) -> &'static str {
         68 => "export arity",
         69 => "literal address",
         70 => "roots in frame",
+        71 => "saved csr mask root",
         _ => "unknown",
     }
 }
@@ -874,6 +875,54 @@ fn roots_in_frame(fx: &Fx) -> bool {
             j += 1;
         }
         s += 1;
+    }
+    ok
+}
+
+/// `SavedCsrMaskOk`: every StackMap row carries the function's saved-CSR mask exactly once when it
+/// saves CSRs (the collector walks to the callers' CSR roots through it, `MachEv.frameLoc`), and
+/// no mask otherwise; with a mask, every call naming a row is made with the frame up.
+fn csr_mask_roots_ok(fx: &Fx) -> bool {
+    let mask = fx.mf.saved_csr_mask;
+    let mut s = 0;
+    let mut ok = true;
+    while s < fx.mf.safepoints.len() {
+        let rs = &fx.mf.safepoints[s].roots;
+        let mut n = 0;
+        let mut j = 0;
+        while j < rs.len() {
+            if rs[j].loc_kind == crate::abi::GcLocKind::SavedCsrMask {
+                if rs[j].reg_or_slot != mask as i16 || rs[j].root_kind != crate::abi::GcRootKind::TaggedTerm {
+                    ok = false;
+                }
+                n += 1;
+            }
+            j += 1;
+        }
+        if n != if mask != 0 { 1 } else { 0 } {
+            ok = false;
+        }
+        s += 1;
+    }
+    // The collector reads and writes the callers' CSRs in this frame's save slots at every row
+    // carrying the mask (R-GC-CSR): each call naming a row runs with the frame up (`depth`),
+    // never before its `FrameEnter` or after its `FrameExit`.
+    if mask != 0 {
+        let q = first_frame_enter(&fx.mf.ops);
+        let kc = grow_label(fx);
+        let mut k = 0;
+        while k < fx.mf.ops.len() {
+            let sp = match fx.mf.ops[k] {
+                MachOp::CallFunc { safepoint, .. } => safepoint,
+                MachOp::CallRt { safepoint, .. } => safepoint,
+                MachOp::CallInd { safepoint, .. } => safepoint,
+                _ => crate::mach::NO_SAFEPOINT,
+            };
+            if sp != crate::mach::NO_SAFEPOINT && !depth(fx, q, kc, k) {
+                ok = false;
+            }
+            k += 1;
+        }
     }
     ok
 }
@@ -1729,6 +1778,11 @@ pub fn check_func_cert(
     // slot area (the collector's walk reads them below `stackTop`, `CurRootsInStack`).
     if !roots_in_frame(&fx) {
         return Err(CertReject { why: 70, row: 0 });
+    }
+    // `SavedCsrMask`: the collector finds the callers' CSR roots in this frame's save slots
+    // (`MachEv.frameLoc`) by the mask each StackMap row carries; it must be the function's.
+    if !csr_mask_roots_ok(&fx) {
+        return Err(CertReject { why: 71, row: 0 });
     }
     if !entry_cert(&fx) {
         return Err(CertReject { why: 56, row: 0 });

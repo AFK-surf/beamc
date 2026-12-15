@@ -29,6 +29,8 @@ open BeamcProofs.Sim.BeamToSsa.LiftEmissionGrowth (Post)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Compact (F0Emit F0TermOk RowsOk)
 open BeamcProofs.Sim.BeamToSsa.LiftF0Split (Boundaries EntryLabeled opAt)
 
+variable {direct : ssa.FuncId → Nat → Prop}
+
 /-- The shape of an F0 function in its module, as `scan_functions` and
 `validate_module` give it. -/
 structure F0Function (m : beam.BeamModule) (info : ssa.program.FuncInfo) : Prop where
@@ -113,11 +115,11 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     (blocksEmpty : ready.blocks.val = []) (numbersEmpty : ready.ssa_of.val = [])
     (bounds : Boundaries input.m.code ready.fi ready.bstart ready.bend ready.label_block)
     (labelsSmall : ready.label_block.val.length < 2 ^ 32) (fits : ready.fi.end.val + 2 < 2 ^ 32)
-    (code : ∀ ins ∈ input.m.code.val, F0Instr ins)
+    (code : ∀ ins ∈ input.m.code.val, F0Instr ins) (calls : CallsDirect direct input)
     (infoOnly : ∀ (i : Nat) ins, ready.fi.info_idx.val < i → i < ready.fi.end.val →
       input.m.code.val[i]? = some ins → ins.opcode ≠ 2#u16)
     (run : FnLift.lift_all ready input = ok (.Ok (), emitted)) :
-    ∃ avoid, avoid ≠ 0 ∧ RowsOk avoid emitted.blocks.val ∧ emitted.blocks.val.length < ssa.verify.NONE.val := by
+    ∃ avoid, avoid ≠ 0 ∧ RowsOk direct avoid emitted.blocks.val ∧ emitted.blocks.val.length < ssa.verify.NONE.val := by
   obtain ⟨start, entry, initialized, params, args, before, scheduled, total, allocated, arguments, installed,
     planned, jump, _, walk⟩ := LiftLiteral.lift_all_start_run run
   have tables := LiftStartTables.lift_all_start_tables allocated arguments installed planned jump
@@ -287,14 +289,14 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
         (found.trans first.symm) (by rw [found]; exact fun h => present (Option.some.inj h))
       omega
   -- the rows before the block loop
-  have rowsStart : Good avoid start.blocks.val.length start := by
-    have entryRows : RowsOk avoid (LiftLiteral.entryWithRegisters scheduled
+  have rowsStart : Good direct avoid start.blocks.val.length start := by
+    have entryRows : RowsOk direct avoid (LiftLiteral.entryWithRegisters scheduled
         (Slice.set (alloc.vec.Vec.deref scheduled.blocks) (UScalar.cast .Usize (UScalar.cast .U32
           (alloc.vec.Vec.len ready.blocks))) { picked with instrs := einstrs })
         regs' (some (UScalar.cast .U32 (alloc.vec.Vec.len ready.blocks)))).blocks.val := by
-      change RowsOk avoid (Slice.set _ _ _).val
+      change RowsOk direct avoid (Slice.set _ _ _).val
       rw [Slice.set_val_eq, BeamcProofs.Ssa.deref_val]
-      have blankRows : RowsOk avoid scheduled.blocks.val := by
+      have blankRows : RowsOk direct avoid scheduled.blocks.val := by
         intro k blk found
         obtain ⟨noInstrs, unreachable⟩ := schedBlank blk (List.mem_of_getElem? found)
         refine ⟨fun ins member => ?_, by rw [unreachable]; trivial⟩
@@ -302,10 +304,10 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
         cases member
       have pickedAt : scheduled.blocks.val[(UScalar.cast .Usize (UScalar.cast .U32
           (alloc.vec.Vec.len ready.blocks))).val]? = some picked := by
-        have direct : (alloc.vec.Vec.deref scheduled.blocks).val[(UScalar.cast .Usize (UScalar.cast .U32
+        have atPicked : (alloc.vec.Vec.deref scheduled.blocks).val[(UScalar.cast .Usize (UScalar.cast .U32
             (alloc.vec.Vec.len ready.blocks))).val]? = some picked := by
           rw [List.getElem?_eq_getElem pickInside, pickEq]
-        simpa only [BeamcProofs.Ssa.deref_val] using direct
+        simpa only [BeamcProofs.Ssa.deref_val] using atPicked
       refine rows_set_instrs blankRows pickedAt ?_ rfl
       intro ins member
       change ins ∈ einstrs.val at member
@@ -323,15 +325,15 @@ theorem lift_all_f0 {ready emitted : FnLift} {input : LiftInput}
     exact ⟨good.1.1, rfl⟩
   -- the block loop
   have loopFacts : ∀ cursor, LiftCfgSim.FunctionEmissionSteps input (start, 0#usize) cursor →
-      Good avoid start.blocks.val.length cursor.1 ∧ Frame start cursor.1 := by
+      Good direct avoid start.blocks.val.length cursor.1 ∧ Frame start cursor.1 := by
     intro cursor steps
     induction steps with
     | refl => exact ⟨rowsStart, Frame.refl _⟩
     | skip _ _ _ ih => exact ih
     | @emit state _ b _ _ _ lifted _ ih =>
       obtain ⟨good, frame⟩ := ih
-      have facts : BlockFacts avoid input state b := by
-        refine ⟨code, fun y found => ?_, fun k y pos found present => ?_, fun pos i p q ins atP atQ low high atIns => ?_⟩
+      have facts : BlockFacts direct avoid input state b := by
+        refine ⟨code, calls, fun y found => ?_, fun k y pos found present => ?_, fun pos i p q ins atP atQ low high atIns => ?_⟩
         · rw [frame.1] at found
           simp only [avoid, found, Option.getD_some]
         · rw [frame.1] at found
@@ -373,9 +375,12 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
     {fid : ssa.FuncId} {f : ssa.SsaFunction} {lits' : alloc.vec.Vec ssa.LitNode}
     (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
       F0Function m info)
+    (calls : ∀ info m mc, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
+      ctx.mods.val[info.module.val]? = some mc →
+      CallsDirect direct ⟨alloc.vec.Vec.deref ctx.atoms.names, ctx.extra, m, mc, lits⟩)
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, (∀ ins ∈ blk.instrs.val, F0Emit ins) ∧ LiftF0Compact.F0TermOut blk.term := by
-  obtain ⟨info, m, mc, atInfo, atModule, _, _, _, _, _, _, _, _, ready, emitted, prepared, emission,
+    ∀ blk ∈ f.blocks.val, (∀ ins ∈ blk.instrs.val, F0Emit ins) ∧ LiftF0Compact.F0TermOut direct blk.term := by
+  obtain ⟨info, m, mc, atInfo, atModule, atMc, _, _, _, _, _, _, _, ready, emitted, prepared, emission,
     compacted, _, _⟩ := LiftFunction.lift_function_emission lifted
   have f0 := shape info m atInfo atModule
   obtain ⟨labels, split, labelRun, splitRun, blocksEmpty, numbersEmpty, sameStarts, sameEnds, sameLabels,
@@ -404,7 +409,7 @@ theorem lift_function_f0 {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx} {
   change Boundaries m.code info ready.bstart ready.bend ready.label_block at bounds
   rw [← sameFi] at bounds
   obtain ⟨avoid, nonzero, rows, width⟩ := lift_all_f0 blocksEmpty numbersEmpty bounds labelsSmall
-    (by rw [sameFi]; exact f0.fits) f0.code
+    (by rw [sameFi]; exact f0.fits) f0.code (calls info m mc atInfo atModule atMc)
     (fun i ins after before atIns isInfo => by
       rw [sameFi] at after before
       have := f0.infoOnly i ins (by have := f0.order; omega) before atIns isInfo
@@ -419,7 +424,8 @@ theorem lift_function_f0_no_raise {prog : beam.BeamProgram} {ctx : ssa.program.P
       F0Function m info)
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
     ∀ blk ∈ f.blocks.val, ∀ cls reason, blk.term ≠ .Raise cls reason :=
-  fun blk member => (lift_function_f0 shape lifted blk member).2.not_raise
+  fun blk member => (lift_function_f0 (direct := fun _ _ => True) shape
+    (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).2.not_raise
 
 /-- The terminators of the lift of an F0 function: `Return`, `Jump`, `TailCallDirect`,
 `TailCallBif`, `TailCallApply` or `Unreachable`. -/
@@ -428,8 +434,8 @@ theorem lift_function_f0_terms {prog : beam.BeamProgram} {ctx : ssa.program.Prog
     (shape : ∀ info m, ctx.funcs.val[fid.val]? = some info → prog.modules.val[info.module.val]? = some m →
       F0Function m info)
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
-    ∀ blk ∈ f.blocks.val, LiftF0Compact.F0TermOut blk.term :=
-  fun blk member => (lift_function_f0 shape lifted blk member).2
+    ∀ blk ∈ f.blocks.val, LiftF0Compact.F0TermOut (fun _ _ => True) blk.term :=
+  fun blk member => (lift_function_f0 shape (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).2
 
 /-- (a) Every row of the lift of an F0 function is an F0 row. -/
 theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgCtx}
@@ -439,7 +445,8 @@ theorem lift_function_f0_rows {prog : beam.BeamProgram} {ctx : ssa.program.ProgC
     (lifted : lift_function prog ctx lits fid = ok (.Ok (f, lits'))) :
     ∀ blk ∈ f.blocks.val, ∀ ins ∈ blk.instrs.val, BeamcProofs.SsaSym.F0Row ins := by
   intro blk member ins inside
-  have row := (lift_function_f0 shape lifted blk member).1 ins inside
+  have row := (lift_function_f0 (direct := fun _ _ => True) shape
+    (fun _ _ _ _ _ _ => callsDirect_true _) lifted blk member).1 ins inside
   unfold BeamcProofs.SsaSym.F0Row
   cases ins <;> simp only [F0Emit] at row
   · exact .inl ⟨_, _, rfl⟩

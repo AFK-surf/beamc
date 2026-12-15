@@ -5,10 +5,12 @@ import BeamcProofs.Opt.Extracted.CoreToFullSsa
 **The reference translation on F0 rows** (C3, `REFERENCE-F0`). A program whose functions are
 nonempty and whose rows are the ones the lifter emits for the F0 fragment after compaction
 (constants typed `Term`, `line`, reduction checks; `Return`, an arity-correct `Jump`, a builtin
-or `apply` tail call, `Unreachable`), and the closure rows of the funs/apply package (`MakeFun`,
-a non-raising `CallFun` / `CallApply`, `TailCallFun`), is in the domain of `CoreToFullSsa.program`, for any
-`external`. Only `MakeFun` reads the program link (its callee's entry and capture count, the
-`RefInstr` condition); a direct tail call is excluded.
+or `apply` tail call, a direct tail call to a linked boxed callee, `Unreachable`), and the closure
+rows of the funs/apply package (`MakeFun`, a non-raising `CallFun` / `CallApply`, `TailCallFun`), is
+in the domain of `CoreToFullSsa.program`, for any `external`. Two rows read the program link:
+`MakeFun` (its callee's entry and capture count, the `RefInstr` condition) and a direct tail call,
+which lowers through `directCall … .tail` and needs the callee in `link.callee`, boxed, with the
+call's arity, and in the caller's module or exported under its own id (`DirectTailOk`).
 -/
 
 namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
@@ -16,7 +18,7 @@ namespace BeamcProofs.Opt.Extracted.CoreToFullSsa
 open Aeneas Aeneas.Std
 open BeamcCore.Opt
 open Spec FullMachine FullSsa
-open private smallValue valueType placeFunctions moduleLayout moduleCode from BeamcProofs.Opt.Extracted.CoreToFullSsa
+open private smallValue valueType placeFunctions moduleLayout moduleCode directCall from BeamcProofs.Opt.Extracted.CoreToFullSsa
 
 /-- An instruction the reference translation accepts under the link `link`. A closure creation
 names a function of the link whose closure entry captures exactly the free values given. -/
@@ -29,15 +31,23 @@ def RefInstr (link : Link) (f : ssa.SsaFunction) : ssa.SsaInstr → Prop
       fnEntry.signature.captures = free.val.length
   | _ => False
 
-/-- A terminator the reference translation accepts without the link. -/
-def RefTerm (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
+/-- A direct tail call of `f` the reference translation accepts under `link`: exactly when
+`directCall f.mod_atom.val _ link c args .tail` answers (a boxed linked callee of the call's arity,
+in the caller's module, or exported under its own id). -/
+def DirectTailOk (link : Link) (f : ssa.SsaFunction) (c : ssa.FuncId) (args : List ssa.ValId) : Prop :=
+  ∃ g pc, link.callee c = some (g, pc) ∧ g.conv = .Boxed ∧ g.param_types.val.length = args.length ∧
+    (g.mod_atom.val = f.mod_atom.val ∨ link.exportId g.mod_atom.val g.fun_atom.val args.length = some c)
+
+/-- A terminator the reference translation accepts under `link`. -/
+def RefTerm (link : Link) (f : ssa.SsaFunction) : ssa.SsaTerm → Prop
   | .Return _ | .TailCallBif _ _ _ | .TailCallApply _ _ _ | .TailCallFun _ _ | .Unreachable => True
   | .Jump t args => ∃ b, f.blocks.val[t.val]? = some b ∧ b.params.val.length = args.val.length
+  | .TailCallDirect c args => DirectTailOk link f c args.val
   | _ => False
 
 /-- A block of an F0 function the reference translation accepts. -/
 def RefBlock (link : Link) (f : ssa.SsaFunction) (b : ssa.SsaBlock) : Prop :=
-  (∀ ins ∈ b.instrs.val, RefInstr link f ins) ∧ RefTerm f b.term
+  (∀ ins ∈ b.instrs.val, RefInstr link f ins) ∧ RefTerm link f b.term
 
 /-- A function the reference translation accepts. -/
 def RefFunction (link : Link) (f : ssa.SsaFunction) : Prop :=
@@ -70,12 +80,19 @@ theorem instr_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
   all_goals simp [instr]
 
 theorem term_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
-    {localEntry : ssa.FuncId → Option Nat} {link : Link} {t : ssa.SsaTerm} (ok : RefTerm f t) :
+    {localEntry : ssa.FuncId → Option Nat} {link : Link} {t : ssa.SsaTerm} (ok : RefTerm link f t) :
     (term f base entry localEntry t link).isSome := by
   cases t <;> simp only [RefTerm] at ok
   case Jump target args =>
     obtain ⟨b, at', arity⟩ := ok
     simp [term, edge, at', arity]
+  case TailCallDirect c args =>
+    obtain ⟨g, pc, resolved, conv, arity, home⟩ := ok
+    rcases home with same | exported
+    · simp [term, directCall, resolved, conv, arity, same]
+    · by_cases same : g.mod_atom.val = f.mod_atom.val
+      · simp [term, directCall, resolved, conv, arity, same]
+      · simp [term, directCall, resolved, conv, arity, same, exported]
   all_goals simp [term]
 
 theorem block_isSome {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId}
@@ -115,7 +132,8 @@ theorem placeFunctions_mem {fs : List ssa.SsaFunction} :
     · exact List.mem_cons_of_mem _ (ih h)
 
 /-- **`REFERENCE-F0`, the translation part.** A program all of whose functions the reference
-translation accepts row by row is in the domain of `CoreToFullSsa.program`, whatever `external`. -/
+translation accepts row by row under the program's own link is in the domain of
+`CoreToFullSsa.program`, whatever `external`. -/
 theorem program_isSome {p : ssa.SsaProgram} (external : Exports)
     (ok : ∀ f ∈ p.functions.val, RefFunction (programLink p) f) : (program p external).isSome := by
   have modules : ∀ m ∈ (p.functions.val.map (·.mod_atom.val)).eraseDups,

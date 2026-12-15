@@ -152,6 +152,98 @@ private theorem functions_fit {program : BeamcCore.Opt.ssa.SsaProgram}
   simpa using (unique.subperm within).length_le
 
 set_option maxHeartbeats 3000000 in
+/-- **An export's function has the export's arity**, for any lifter output: the export rows keep
+the arity in the key's low byte and register the function from its `func_info`, and
+`validate_module` makes an export name a function entry of its arity. -/
+theorem export_arity_of_lift (labels : LabelsUniqueF0) {beam : BeamcCore.Lift.beam.BeamProgram}
+    {core : BeamcCore.Opt.ssa.SsaProgram} {plan : BeamcCore.Lift.ssa.program.LiftPlan}
+    (lifts : BeamcCore.Lift.ssa.program.lift_program beam = ok (.Ok core))
+    (prepares : BeamcCore.Lift.ssa.program.lift_prepare beam = ok (.Ok plan))
+    (decoded : ∀ m ∈ beam.modules.val, ∃ bytes d,
+      beamc_core.beam.decode_module bytes = ok (.Ok d) ∧ m = stripReflection d)
+    (few : beam.modules.val.length ≤ 2 ^ 32) (unique : (core.functions.val.map (·.id.val)).Nodup)
+    {m n a : Nat} {id : BeamcCore.Opt.ssa.FuncId} {info : BeamcCore.Opt.ssa.program.FuncInfo}
+    (hid : (Opt.Extracted.CoreToFullSsa.programLink core).exportId m n a = some id)
+    (infoAt : plan.ctx.funcs.val[id.val]? = some info) : info.arity.val = a := by
+  obtain ⟨plan', prepared, planProg, functionsRun, _, _, ⟨_, exportsRun, visibleRun⟩, _⟩ :=
+    LiftProgram.lift_program_tables lifts
+  have planEq : plan' = plan := by
+    have h := prepared
+    rw [prepares] at h
+    have e := Result.ok_injective h
+    injection e with e
+    exact e.symm
+  subst planEq
+  -- the linked export's production row, from an export `e` of module `k`
+  obtain ⟨r, key, f, mcA, rowAt, fAt, mcAAt, mcAtom, fAtom, keyLow⟩ :=
+    BeamcProofs.Sim.BeamToSsa.LiftVisibleExports.programLink_export_source_visible exportsRun visibleRun hid
+  simp only [BeamcProofs.Ssa.deref_val] at rowAt fAt mcAAt
+  rw [infoAt] at fAt
+  obtain rfl : info = f := Option.some.inj fAt
+  obtain ⟨shapedAll, rowsAll⟩ := PrepareExports.prepared_export_rows prepares
+  obtain ⟨k, mB, mcB, mBAt, mcBAt, e, eMem, labelAt, idNe, low⟩ := rowsAll (key, id) (List.mem_of_getElem? rowAt)
+  obtain ⟨mB', mB'At, sh⟩ := shapedAll k mcB mcBAt
+  rw [mBAt] at mB'At
+  obtain rfl : mB = mB' := Option.some.inj mB'At
+  obtain ⟨j, info', fj, wrap, modEq, shape⟩ := sh e.label.val id labelAt idNe
+  -- the row is `id`'s and the module is `k`
+  have lenEq := (LiftProgram.lift_program_functions_rows functionsRun).1
+  have fit := functions_fit unique
+  have jIn := (List.getElem?_eq_some_iff.mp fj).1
+  have jEq : j = id.val := by rw [← wrap, Nat.mod_eq_of_lt (by omega)]
+  subst jEq
+  rw [infoAt] at fj
+  obtain rfl : info = info' := Option.some.inj fj
+  have modFit := few
+  rw [← planProg] at modFit
+  have kIn := (List.getElem?_eq_some_iff.mp mBAt).1
+  have kv : info.module.val = k := by rw [modEq, Nat.mod_eq_of_lt (by omega)]
+  rw [kv, mcBAt] at mcAAt
+  obtain rfl : mcB = mcA := Option.some.inj mcAAt
+  -- the decoded module and its checks
+  obtain ⟨bytes, d, decodedRun, rfl⟩ := decoded _ (List.mem_of_getElem? mBAt)
+  have valid := Frontend.decode_module_validated decodedRun
+  have uniq : ∀ (i j : Usize) (l : U32), beamc_core.beam.validate.label_of d i = ok (some l) →
+      beamc_core.beam.validate.label_of d j = ok (some l) → i = j := by
+    obtain ⟨_, hc⟩ := Frontend.validate_module_code valid
+    obtain ⟨dv, hl, _⟩ := Frontend.check_code_instrs hc
+    exact labels d dv hl
+  obtain ⟨ins, x, w, ins1, a0, lab, insAt, op, arg1, atomAt, arg2, arityEq, nextAt, arg0, labNum, labV⟩ := shape
+  have insAt' : d.code.val[info.info_idx.val]? = some ins := insAt
+  have nextAt' : d.code.val[info.info_idx.val + 1]? = some ins1 := nextAt
+  -- the label after the `func_info`
+  obtain ⟨i1, l1, i1v, lab1⟩ := Frontend.validated_func_info_label valid insAt' op
+  obtain ⟨insL, u1, atL, opL, argL, l1Eq⟩ := label_of_some lab1
+  rw [i1v, nextAt'] at atL
+  obtain rfl : ins1 = insL := Option.some.inj atL
+  rw [arg0] at argL
+  obtain rfl : a0 = .Unsigned u1 := Option.some.inj argL
+  have labEq : lab = l1 := by
+    rw [l1Eq]
+    simp only [BeamcCore.Lift.ssa.program.label_num] at labNum
+    exact (Result.ok_injective labNum).symm
+  -- the export's `func_info` is this one
+  obtain ⟨i, ins', nn, j1, l2, at', _, argN, j1v, lab2, l2v, arityE, nameE⟩ :=
+    Frontend.validated_export_entry valid uniq eMem
+  have l2l1 : l2 = l1 := UScalar.eq_of_val_eq (by rw [l2v, ← labEq, labV])
+  subst l2l1
+  have j1i1 : j1 = i1 := uniq _ _ _ lab2 lab1
+  subst j1i1
+  have iIdx : i.val = info.info_idx.val := by omega
+  rw [iIdx, insAt'] at at'
+  obtain rfl : ins = ins' := Option.some.inj at'
+  rw [arg2] at argN
+  have wn : w = nn := by
+    have := Option.some.inj argN
+    injection this
+  subst wn
+  -- arity
+  have aEq : a = e.arity.val := by
+    rw [← keyLow, UScalar.cast_val_eq, low]
+    exact Nat.mod_eq_of_lt e.arity.hBounds
+  rw [arityEq, arityE, aEq]
+
+set_option maxHeartbeats 3000000 in
 /-- **`EXPORT-ENTRY-F0`**, from the atom-map and label-uniqueness inputs. -/
 theorem exportEntryF0_of (atomMap : AtomMapLinkedF0) (labels : LabelsUniqueF0) : ExportEntryF0 := by
   intro core _ real m n a spc id info unique hid infoAt sourceExport

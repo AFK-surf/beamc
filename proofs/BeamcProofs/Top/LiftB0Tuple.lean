@@ -333,8 +333,8 @@ theorem put_tuple2_site {runtime : Runtime World} {folded : LiftGuard.SourceProg
     rw [written, emittedRegs, liftSame, sameRegs]
   have aliasFree : dst.unaliased site.state := by
     cases dst with
-    | x i => exact .inl (by simpa [LiftB0Frame.Small] using dstSmall)
-    | y i => simp only [LiftFrame.Register.unaliased]; omega
+    | x i => simp only [LiftFrame.Register.unaliased, LiftB0Frame.Small] at dstSmall ⊢; omega
+    | y i => simp only [LiftFrame.Register.unaliased, LiftB0Frame.Small] at dstSmall ⊢; omega
   have sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1) := by
     rw [width, skipZero]; simpa using offset
   have targetPc : ready.advance.frame.point = { t.frame.point with pc := t.frame.point.pc +

@@ -15,6 +15,7 @@
 #        <out-dir>/functions-alone.tsv  the same rows from the census of each module alone (build side)
 #        <out-dir>/programs.json   the target-program unit: entry programs built, run and compared with erl
 #        <out-dir>/mutants.json    mutation escapes of the selection and lower_rt checkers (mutants.py)
+#        <out-dir>/b2.tsv          reading (b): b2-census over hello88 (one row per function, `#` lines)
 #        <out-dir>/summary.txt     the one-line summary, also the last line on stdout (<= 140 chars)
 # exit:  0 measured. Non-zero: not measured, and the last line on stdout and on stderr is
 #        `not measured: <reason>`; nothing is left in <out-dir> that could be taken for a number.
@@ -51,7 +52,7 @@ else
   [ -z "$(git status --porcelain --untracked-files=no | head -1)" ] || sha="$sha-dirty"
 fi
 mkdir -p "$out"
-rm -rf "$out"/alone; rm -f "$out"/{headline.json,headline.json.tmp,summary.txt,raw.json,functions.tsv,functions-alone.tsv,truth.json,proved.json,provenance.json,mutants.json,programs.json,mutants-selection.json,mutants-selection.tsv,mutants-lower_rt.log}
+rm -rf "$out"/alone; rm -f "$out"/{b2.tsv,headline.json,headline.json.tmp,summary.txt,raw.json,functions.tsv,functions-alone.tsv,truth.json,proved.json,provenance.json,mutants.json,programs.json,mutants-selection.json,mutants-selection.tsv,mutants-lower_rt.log}
 
 stage="census (headline bin)"
 FNS="$out/functions.tsv" cargo run --release -q -p beamc-bench --bin headline -- "${beams[@]}" > "$out/raw.json"
@@ -82,6 +83,19 @@ stage="target programs (programs.py)"
 python3 "$here/programs.py" "$root/target/release/beamc" "$root/target/runtime/libbeamrt.a" "$OTP" "$out/programs.json"
 stage="certified build (truth.py)"
 python3 "$here/truth.py" "$root/target/release/beamc" "$OTP" "$out/functions.tsv" "$out/truth.json"
+stage="reading (b): b2-census on hello88"
+# (b1) and (b2) of reading (b): the certified build over hello88 (hello88.txt), function by function.
+rm -rf "$out/hello88"; mkdir -p "$out/hello88"
+"$OTP/bin/erlc" -o "$out/hello88" "$here/programs/hello.erl"
+h88=()
+while read -r m; do
+  case "$m" in ''|'#'*) continue ;; esac
+  if [ "$m" = hello ]; then h88+=("$out/hello88/hello.beam"); continue; fi
+  f=("$OTP"/lib/*/ebin/"$m".beam)
+  [ ${#f[@]} -eq 1 ] || not_measured "hello88: ${#f[@]} files for module $m under $OTP/lib/*/ebin" 2
+  h88+=("${f[0]}")
+done < "$here/hello88.txt"
+cargo run --release -q -p beamc-bench --bin b2-census -- "${h88[@]}" > "$out/b2.tsv"
 stage="proofs (proved.py)"
 python3 "$here/proved.py" "$root" "$out/proved.json"
 stage="combine"
@@ -92,6 +106,7 @@ json.dump({"beamc_sha": sha, "otp_version": otp, "otp_root": root, "corpus_sha25
            "modules": 1321, "target": "x86_64-linux", "build": "certified (beamc --certified)"}, sys.stdout)
 EOF
 python3 "$here/combine.py" "$out/raw.json" "$out/functions.tsv" "$out/truth.json" "$out/proved.json" \
-  "$out/provenance.json" "$out/mutants.json" "$out/summary.txt" "$out/functions-alone.tsv" "$out/programs.json" > "$out/headline.json.tmp"
+  "$out/provenance.json" "$out/mutants.json" "$out/summary.txt" "$out/functions-alone.tsv" "$out/programs.json" \
+  "$out/b2.tsv" "$here/b3.json" > "$out/headline.json.tmp"
 mv "$out/headline.json.tmp" "$out/headline.json"
 cat "$out/summary.txt"

@@ -576,12 +576,87 @@ mod certified_build_tests {
         assert!(refused.message.contains("fallthrough"), "{refused:?}");
     }
 
+    /// `narrow_report` (reading (b2)'s attribution of `check_narrow`) is clear on f0, which
+    /// `check_narrow` accepts, and puts the fallthrough of the test above on the function it is in
+    /// (the one whose range holds the `line` before the label), not on the module.
+    #[test]
+    fn narrow_report_attributes_check_narrow() {
+        let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
+        let mut m = beam::decode_module(raw).expect("decodes");
+        let _ = beam::take_reflection_chunks(&mut m);
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let core_ssa = ssa::program::lift_program(&prog).expect("lifts");
+        let r = ssa::narrow_report(&prog, &core_ssa);
+        assert_eq!(r.module, alloc::vec![0u8]);
+        assert!(r.functions[0].len() > 1 && r.functions[0].iter().all(|f| f.1 == 0), "{:?}", r.functions);
+        assert!(r.lifted.iter().all(|b| !*b));
+        let mut wide = prog.clone();
+        let code = &mut wide.modules[0].code;
+        let k = (1..code.len())
+            .find(|&k| code[k].opcode == beam::opcodes::OP_LABEL && code[k - 1].opcode == 19)
+            .expect("a label after a return");
+        code[k - 1] = beam::BeamInstr { opcode: beam::opcodes::OP_LINE, args: alloc::vec![beam::BeamArg::Unsigned(0)] };
+        let r = ssa::narrow_report(&wide, &core_ssa);
+        assert_eq!(r.module, alloc::vec![0u8]);
+        let hit: alloc::vec::Vec<usize> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.0).collect();
+        assert_eq!(hit.len(), 1, "{:?}", r.functions);
+        assert!(hit[0] < k - 1, "the function holding instruction {} has its func_info before it", k - 1);
+        assert_eq!(r.functions[0].iter().find(|f| f.1 != 0).map(|f| f.1), Some(ssa::NARROW_FN_FALLTHROUGH));
+        assert!(ssa::program::check_narrow(&wide, &core_ssa, true).is_err());
+        // An x register at `MAX_REG` in a `move`: `registers_narrow`, on the function holding it.
+        let mut regs = prog.clone();
+        let code = &mut regs.modules[0].code;
+        let k = (0..code.len()).find(|&k| code[k].opcode == beam::opcodes::OP_MOVE).expect("a move");
+        let n = code[k].args.len();
+        code[k].args[n - 1] = beam::BeamArg::XReg(beam::MAX_REG);
+        assert!(ssa::program::check_narrow(&regs, &core_ssa, true).is_err());
+        let r = ssa::narrow_report(&regs, &core_ssa);
+        assert_eq!(r.module, alloc::vec![0u8]);
+        let hit: alloc::vec::Vec<u8> = r.functions[0].iter().filter(|f| f.1 != 0).map(|f| f.1).collect();
+        assert_eq!(hit.len(), 1, "{:?}", r.functions);
+        assert!(hit[0] & ssa::NARROW_FN_REGS != 0, "{:?}", r.functions);
+    }
+
     /// The F0 sample, decoded and stripped as `compile_program_with` sees it.
     fn f0_module() -> beam::BeamModule {
         let raw: &[u8] = include_bytes!("../../../tests/fixtures/f0/f0.beam");
         let mut m = beam::decode_module(raw).expect("decodes");
         let _ = beam::take_reflection_chunks(&mut m);
         m
+    }
+
+    /// A direct import must be the export row with its names, and no other row may carry them
+    /// (`direct_imports_exported`, fail closed).
+    #[test]
+    fn direct_imports_must_be_the_unique_export_of_their_name() {
+        use ssa::program::{direct_imports_exported, Callee, ModCtx};
+        use ssa::FuncId;
+        let m = f0_module();
+        let im = m.imports[0];
+        let mut atom_map = alloc::vec![0u32; m.atoms.len() + 1];
+        let mut a = 0;
+        while a < atom_map.len() {
+            atom_map[a] = a as u32 + 10;
+            a += 1;
+        }
+        let mut imports = alloc::vec![Callee::Apply { mod_atom: 0, fun_atom: 0 }; m.imports.len()];
+        imports[0] = Callee::Direct(FuncId(7));
+        let mods = alloc::vec![ModCtx {
+            mod_atom: 0,
+            atom_map,
+            lit_map: alloc::vec::Vec::new(),
+            label_func: alloc::vec::Vec::new(),
+            imports,
+        }];
+        let prog = beam::BeamProgram { modules: alloc::vec![m] };
+        let row = (im.mod_atom + 10, im.fun_atom + 10, im.arity, FuncId(7));
+        let other = (im.mod_atom + 10, im.fun_atom + 11, im.arity, FuncId(3));
+        assert!(direct_imports_exported(&prog, &mods, &[other, row]));
+        assert!(!direct_imports_exported(&prog, &mods, &[other]));
+        assert!(!direct_imports_exported(&prog, &mods, &[(row.0, row.1, row.2, FuncId(8))]));
+        assert!(!direct_imports_exported(&prog, &mods, &[row, (row.0, row.1, row.2, FuncId(3))]));
+        assert!(!direct_imports_exported(&prog, &mods, &[row, row]));
+        assert!(!direct_imports_exported(&prog, &mods, &[row, (1 << 28, 0, 0, FuncId(1))]));
     }
 
     /// The narrow certified build refuses, fail-closed, a module with a lambda (`FunT` entry).

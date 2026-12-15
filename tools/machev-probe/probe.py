@@ -1,7 +1,7 @@
 """gdb -q -batch -x probe.py --args <exe built with --keep-symbols>   (env PROBE_OUT, PROBE_ERR)
 External probe: breakpoints at the entries of the five MachEv rows and at each return address;
 one JSON line per call with the registers, ProcessCtx words and stack top before and after."""
-import gdb, json, os, struct, traceback
+import gdb, json, os, re, struct, traceback
 ERR = open(os.environ.get('PROBE_ERR', 'probe.err'), 'w')
 OUT = open(os.environ.get("PROBE_OUT", "events.jsonl"), "w")
 SYMS = {
@@ -12,9 +12,14 @@ SYMS = {
     "beamrt_call_bif_direct": "thunk.bifDirect",
     "beamrt_apply_mfa_packed_thunk": "thunk.applyMfaPacked",
     "beamrt_grow_stack_thunk": "grow",
+    # not a MachEv row (unmodeled): probed for C10 only, the collection on a failed heap check
+    "beamrt_gc_alloc_thunk": "rt.GcAlloc",
 }
+REGS_BY_NO = {0: "rax", 1: "rcx", 2: "rdx", 3: "rbx", 4: "rsp", 5: "rbp", 6: "rsi", 7: "rdi", 8: "r8", 9: "r9", 10: "r10", 11: "r11", 12: "r12", 13: "r13", 14: "r14", 15: "r15"}
 REGS = ["rax","rbx","rcx","rdx","rsi","rdi","rbp","rsp","r8","r9","r10","r11","r12","r13","r14","r15","rip"]
 CTX_BYTES = 0x68 + 8 * 16
+_ROWS = json.load(open(os.environ.get("PROBE_ROWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "rows.json"))))
+CTXOFF = _ROWS["abi"]["ctxOff"]
 STACK_BYTES = int(os.environ.get("PROBE_STACK", "512"))
 MASK = (1 << 64) - 1
 inf = None
@@ -45,6 +50,257 @@ def where(pc):
         symcache[pc] = s
     return symcache[pc]
 
+
+# C9: the term a result word stands for, decoded from the live heap at the return (gdb memory
+# reads), as the kinds of its nodes: each node one (kind, under_a_cell) pair. Kinds follow the
+# tagged-term layout of beamc_core::abi / proofs Spec/Value.lean (TAG_PRIMARY_* in the low 2
+# bits; immediates small 0xF/4, atom 0x0B/6, nil 0x1B, pid 0x03/6, port 0x07/6; headers makeHeader(subtag,
+# arity) = arity << 6 | subtag). check.py decides FullRepr on them with the constructor lists
+# RowExport.lean exports; kinds no constructor covers (map, fun, other headers, other
+# immediates) are their own names.
+DEC_LIMIT = int(os.environ.get("PROBE_DECODE_LIMIT", "20000"))
+HDR = {0x00: "tuple", 0x04: "resourcebin", 0x08: "bignum", 0x0C: "bignum", 0x10: "ref", 0x14: "fun",
+       0x18: "float", 0x1C: "export", 0x20: "refcbin", 0x24: "heapbin", 0x28: "subbin", 0x2C: "map",
+       0x30: "nativerecord", 0x34: "extpid", 0x38: "extport", 0x3C: "extref"}  # abi.rs HDR_*
+
+def rd64(a):
+    b = rd(a, 8)
+    return None if b is None else struct.unpack("<Q", b)[0]
+
+def decode(w):
+    """Kinds of the nodes of the term `w` stands for: {"kinds": [[kind, nested], ...] (deduplicated),
+    "truncated": more than DEC_LIMIT nodes or an unreadable word}."""
+    kinds, work, n, trunc = set(), [(w, False)], 0, False
+    while work:
+        w, nested = work.pop()
+        n += 1
+        if n > DEC_LIMIT:
+            trunc = True; break
+        t = w & 3
+        if t == 3:
+            k = ("small" if w & 0xF == 0xF else "nil" if w == 0x1B else
+                 "atom" if w & 0x3F == 0x0B else "pid" if w & 0x3F == 0x03 else
+                 "port" if w & 0x3F == 0x07 else "immediate?")
+            kinds.add((k, nested)); continue
+        if t == 0:
+            kinds.add(("header-word", nested)); continue
+        p = w - t
+        if t == 1:
+            hd, tl = rd64(p), rd64(p + 8)
+            if hd is None or tl is None:
+                trunc = True; continue
+            kinds.add(("cons", nested)); work += [(hd, True), (tl, True)]; continue
+        hw = rd64(p)
+        if hw is None:
+            trunc = True; continue
+        k = HDR.get(hw & 0x3F, "header?%#x" % (hw & 0x3F))
+        if k == "tuple":
+            kinds.add(("tuple", nested))
+            for i in range(hw >> 6):
+                e = rd64(p + 8 + 8 * i)
+                if e is None:
+                    trunc = True; break
+                work.append((e, True))
+        elif k == "subbin":
+            offw, orig = rd64(p + 16), rd64(p + 24)
+            rh = rd64(orig - 2) if orig is not None and orig & 3 == 2 else None
+            if offw is None or rh is None:
+                trunc = True; continue
+            root = HDR.get(rh & 0x3F)
+            # a match context (MATCH_CTX_FLAG, bit 62 of the offset word) or a non-binary root is
+            # not a sub-binary FullRepr's subBinary covers
+            kinds.add(("subbin" if root in ("heapbin", "refcbin") and not offw >> 62 & 1 else "subbin?", nested))
+        else:
+            kinds.add((k, nested))
+    return {"kinds": sorted([list(x) for x in kinds]), "truncated": trunc}
+
+RESULT_ROWS = {"thunk.bifDirect", "thunk.applyMfaPacked"}
+COLLECTING = {k for k, v in _ROWS["rows"].items() if v["collects"]} | {"rt.GcAlloc"}
+
+# C10 (R-GC-CSR): the value of a term, independent of where it lives: immediates by word,
+# binaries by bit size and bytes, cells and other boxes by their contents (iterative, bounded by
+# DEC_LIMIT nodes; None when truncated or unreadable). Compared before and after a collection.
+import hashlib
+
+def fingerprint(w):
+    h, work, n, opaque = hashlib.sha256(), [w], 0, [False]
+    while work:
+        w = work.pop()
+        n += 1
+        if n > DEC_LIMIT:
+            return None
+        t = w & 3
+        if t == 3 or t == 0:
+            h.update(b"I%x;" % w); continue
+        p = w - t
+        if t == 1:
+            hd, tl = rd64(p), rd64(p + 8)
+            if hd is None or tl is None:
+                return None
+            h.update(b"C"); work += [tl, hd]; continue
+        hw = rd64(p)
+        if hw is None:
+            return None
+        sub, ar = hw & 0x3F, hw >> 6
+        if sub == 0x00:
+            h.update(b"T%d" % ar)
+            es = [rd64(p + 8 + 8 * i) for i in range(ar)]
+            if any(e is None for e in es):
+                return None
+            work += reversed(es)
+        elif sub == 0x24:  # heap binary: bit size, then the data words
+            bits = rd64(p + 8)
+            if bits is None:
+                return None
+            data = rd(p + 16, (bits + 7) // 8) if bits else b""
+            if data is None:
+                return None
+            h.update(b"B%d:" % bits + data)
+        elif sub == 0x20:  # refc binary: byte size, RcBinary address (payload not read: same object)
+            sz, rc = rd64(p + 8), rd64(p + 16)
+            h.update(b"R%d:%x" % (sz or 0, rc or 0))
+        elif sub == 0x28:  # sub-binary: size, offset, original
+            sz, off, orig = rd64(p + 8), rd64(p + 16), rd64(p + 24)
+            if orig is None:
+                return None
+            h.update(b"S%d:%d" % (sz or 0, off or 0)); work.append(orig)
+        elif sub in (0x18, 0x08, 0x0C):  # float, bignum: raw words, no pointers
+            ws = rd(p, 8 * (1 + min(ar, 64)))
+            if ws is None:
+                return None
+            h.update(b"X" + ws)
+        else:
+            # maps, funs, exports, refs, resources, records, external ids: their payload holds
+            # pointers whose layout this decoder does not know, so only the kind and size are
+            # compared (marked: such a term is checked weakly)
+            h.update(b"O%x:%d" % (sub, ar)); opaque[0] = True
+    return h.hexdigest()[:16] + ("~" if opaque[0] else "")
+
+# The StackMap (sm.json from sm-dump, PROBE_SM) and the CSR save layout (rows.json `arch.csrs`;
+# the save slot of CSR index k in a frame of size F saving n CSRs is body SP + F - 8 * (n - i),
+# i = k's rank among the saved ones, MachEv `Arch.x86.csrSaveSlotOffset`).
+SM = None
+if os.environ.get("PROBE_SM"):
+    _smj = json.load(open(os.environ["PROBE_SM"]))
+    SM = {r[0]: r for r in _smj["rows"]}
+CODE_START = None
+
+def csr_caller_roots(ra, stk_at, base):
+    """Caller-frame CSR roots that a younger frame saved, at a call whose return address is `ra`
+    (`stk_at(off)` reads the stack word at SP + off, SP the call's SP after the push): a list of
+    (csr index, slot address, frame depth). The current activation's body SP is SP + 8."""
+    if SM is None or CODE_START is None:
+        return []
+    frames, pc, sp = [], ra - CODE_START, base
+    for _ in range(64):
+        r = SM.get(pc)
+        if r is None:
+            break
+        mask = next((sl for (lk, rk, sl) in r[2] if lk == 2), 0)
+        frames.append((r, sp, mask))
+        nra = stk_at(sp + r[1])
+        if nra is None:
+            break
+        pc, sp = nra - CODE_START, sp + r[1] + 8
+    out = []
+    for j in range(1, len(frames)):
+        for (lk, rk, k) in frames[j][0][2]:
+            if lk != 0:
+                continue
+            for i in range(j - 1, -1, -1):
+                r, bsp, mask = frames[i]
+                if mask >> k & 1:
+                    saved = [b for b in range(8) if mask >> b & 1]
+                    off = bsp + r[1] - 8 * (len(saved) - saved.index(k))
+                    out.append((k, off, j, bsp + r[1]))
+                    break
+    return out
+
+
+
+# C10, the restore: once the younger frame that saved the caller's CSR returns (its FrameExit
+# reloaded the register from the save slot), the register holds the slot's current word, which
+# stands for the same term as before the collection. One-shot breakpoints at that frame's return
+# address, matched by the SP the return lands on.
+CSR_REGS = [REGS_BY_NO[r] for r in _ROWS["arch"]["csrs"]]
+restores = {}
+restore_bps = {}
+
+class Restore(gdb.Breakpoint):
+    def __init__(self, addr):
+        super().__init__("*%d" % addr, internal=True)
+        self.addr = addr
+    def stop(self):
+        try:
+            fr = gdb.selected_frame()
+            rsp = int(fr.read_register("rsp")) & MASK
+            ctx = int(fr.read_register("r15")) & MASK
+            for key in [k for k in restores if k[0] == self.addr and k[1] == rsp and k[3] == ctx]:
+                csr, slot, fp, eid, w_pre, w_post = restores.pop(key)
+                reg = int(fr.read_register(CSR_REGS[csr])) & MASK
+                OUT.write(json.dumps({"c10restore": {"event": eid, "csr": csr, "reg": reg,
+                    "slot": rd64(slot), "fp_before": fp, "fp_reg": fingerprint(reg),
+                    "word_pre": w_pre, "word_post": w_post}}) + "\n")
+        except Exception:
+            ERR.write('restore %x\n' % self.addr + traceback.format_exc()); ERR.flush()
+        return False
+
+def purge_restores(rsp, ctx):
+    """Drop armed restores whose frame is already gone (an exception unwound it, or it left by
+    another path): their landing SP is at or below the SP of a call made now."""
+    for key in [k for k in restores if k[1] <= rsp and k[3] == ctx]:
+        restores.pop(key)
+        abandoned[0] += 1
+
+abandoned = [0]
+
+def arm_restore(eid, sp0, c, ctx, post_word):
+    ra_addr = sp0 + c["raoff"]
+    ra = rd64(ra_addr)
+    if ra is None:
+        return
+    key = (ra, (ra_addr + 8) & MASK, c["csr"], ctx)
+    if key in restores:
+        return
+    restores[key] = (c["csr"], sp0 + c["off"], c["fp"], eid, c["word"], post_word)
+    if ra not in restore_bps:
+        restore_bps[ra] = Restore(ra)
+
+
+# C10 stale roots: the collector must update a root it moved. Which region a collection evacuated
+# is read from the process (`from_ctx`: the ctx pointer is the `Process`), its young block
+# `[ptr, heap_top)` and its old block, by field name from the runtime's debug info (the probe
+# build carries it; without it nothing here is decided and C10 counts the roots undecided).
+# Whether a collection ran during a call: `beamrt::gc::collect` hits counted around it.
+gc_hits = {}
+
+class GcCount(gdb.Breakpoint):
+    """Collections per process: the first argument of the collector entries is the `Process`,
+    whose address is its ctx's (`from_ctx`)."""
+    def stop(self):
+        try:
+            p = int(gdb.selected_frame().read_register("rdi")) & MASK
+            gc_hits[p] = gc_hits.get(p, 0) + 1
+        except Exception:
+            pass
+        return False
+
+LAYOUT = json.load(open(os.environ["PROBE_LAYOUT"])) if os.environ.get("PROBE_LAYOUT") else None
+
+def heap_bounds(ctx):
+    """((young lo, heap top), (old lo, old hi) or None), from the Process at `ctx` with the offsets
+    layout.py read from the runtime's debug info; None without them."""
+    if LAYOUT is None:
+        return None
+    try:
+        yptr = rd64(ctx + LAYOUT["young_ptr"])
+        htop = rd64(ctx + CTXOFF["heapTop"])
+        tag, optr, owords = (rd64(ctx + LAYOUT[k]) for k in ("old_tag", "old_ptr", "old_words"))
+        old = (optr, optr + 8 * owords) if tag != 0 and optr else None
+        return ((yptr, htop), old)
+    except Exception:
+        return None
+
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
         super().__init__("*%d" % addr, internal=True)
@@ -61,6 +317,24 @@ class Ret(gdb.Breakpoint):
         for i, (eid, sym, r15, rsp, pre) in enumerate(lst):
             if r15 == s["regs"]["r15"] and rsp == s["regs"]["rsp"]:
                 del lst[i]
+                if pre.get("c10"):
+                    s["c10_collected"] = gc_hits.get(s["regs"]["r15"], 0) > pre.get("c10_gc", 0)
+                    s["c10_heap"] = heap_bounds(s["regs"]["r15"])
+                    sp_pre = s["regs"]["rsp"] - 8
+                    # the same slots after the collection (SP is 8 higher after the return)
+                    s["c10"] = [{"word": rd64(s["regs"]["rsp"] - 8 + c["off"]),
+                                 "fp": fingerprint(rd64(s["regs"]["rsp"] - 8 + c["off"]))} for c in pre["c10"]]
+                    for c, cq in zip(pre["c10"], s["c10"]):
+                        arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
+                if sym in RESULT_ROWS and s["ctx"]:
+                    # the words RowSem reads the result from (check.py picks which one applies)
+                    ctx = bytes.fromhex(s["ctx"])
+                    cand = {"rax": s["regs"]["rax"]}
+                    for f in ("x0", "excReason"):
+                        o = CTXOFF[f]
+                        cand[f] = struct.unpack_from("<Q", ctx, o)[0]
+                    s["decoded"] = {k: decode(v) for k, v in cand.items()}
+                    s["rax_sym"] = where(s["regs"]["rax"])
                 OUT.write(json.dumps({"id": eid, "callee": sym, "ra": self.addr, "site": where(self.addr), "pre": pre, "post": s}) + "\n")
                 break
         return False
@@ -91,6 +365,15 @@ class Entry(gdb.Breakpoint):
         if ra not in retbps:
             retbps[ra] = Ret(ra)
         s["sym"] = self.location
+        purge_restores(rsp, s["regs"]["r15"])
+        if self.callee in COLLECTING:
+            sp0 = rsp
+            roots = csr_caller_roots(ra, lambda o: rd64(sp0 + o), 8)
+            if roots:
+                s["c10_heap"] = heap_bounds(s["regs"]["r15"])
+                s["c10_gc"] = gc_hits.get(s["regs"]["r15"], 0)
+                s["c10"] = [{"csr": k, "off": off, "depth": j, "word": rd64(sp0 + off), "raoff": ra_off,
+                             "fp": fingerprint(rd64(sp0 + off))} for (k, off, j, ra_off) in roots]
         if any(p[2] == s["regs"]["r15"] and p[3] == rsp + 8 for p in pending.get(ra, [])):
             counter[0] -= 1
             return False  # same call reached a second entry symbol (thunk -> helper tail jump)
@@ -105,9 +388,27 @@ gdb.execute("handle SIGUSR1 SIGUSR2 SIGPIPE SIGALRM SIGSEGV SIGBUS nostop noprin
 gdb.execute("starti")
 inf = gdb.selected_inferior()
 code_start = int(gdb.parse_and_eval("(unsigned long)&beamc_code_start"))
+CODE_START = code_start
 OUT.write(json.dumps({"meta": {"code_start": code_start}}) + "\n")
-for name in SYMS:
-    Entry(name)
+_entries = [Entry(name) for name in SYMS]
+# every row's entry symbol must resolve (after `starti` the static executable's symbols are loaded:
+# a pending breakpoint means the symbol is gone; a row silently unprobed would read as clean)
+_missing = [b.location for b in _entries if b.pending or not b.locations]
+if _missing:
+    ERR.write("probe: entry symbols not found: %s\n" % ", ".join(_missing)); ERR.flush()
+# `beamrt::gc::collect` must be found: without it no collection is ever seen and C10's stale-root
+# rule never fires (a probe error, run.sh exits 2); the other entries only add hits
+try:
+    _bp = GcCount("beamrt::gc::collect", internal=True)
+    if _bp.pending or not _bp.locations:
+        ERR.write("C10: beamrt::gc::collect not found (breakpoint pending)\n"); ERR.flush()
+except Exception as e:
+    ERR.write("C10: no breakpoint on beamrt::gc::collect (%s)\n" % e); ERR.flush()
+for _gc in ("beamrt::gc::collect_at_call", "beamrt::gc::collect_wanted_at_call", "beamrt::gc::collect_at_suspend"):
+    try:
+        GcCount(_gc, internal=True)
+    except Exception:
+        pass
 while True:
     try:
         gdb.execute("continue")
@@ -116,6 +417,7 @@ while True:
     if not inf.is_valid() or inf.pid == 0 or not inf.threads():
         break
 # unmatched entries (no return seen: exit, restart, or process never resumed)
+OUT.write(json.dumps({"c10abandoned": abandoned[0] + len(restores)}) + "\n")
 for ra, lst in pending.items():
     for (eid, sym, r15, rsp, pre) in lst:
         OUT.write(json.dumps({"id": eid, "callee": sym, "ra": ra, "site": where(ra), "pre": pre, "post": None}) + "\n")

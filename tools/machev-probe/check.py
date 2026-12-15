@@ -7,7 +7,7 @@ rows.json: exported from Lean (`tools/machev-probe/RowExport.lean`: `abiTable Ar
 events.jsonl: from probe.py (pre / post snapshots around each call).
 
 Clauses checked (x86-64): see README.md (C1 resume, C2 ctx register, C3 CSRs / StackMap
-PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated on immediate roots).
+PhysReg roots, C4 regsKept, C5 ctx frame rule, C6 raise, C7 grow, C8 Relocated on immediate roots, C9 the result is a FullRepr).
 Every failure names the clause and shows the pre / post words.
 """
 import json, sys, struct, collections
@@ -19,11 +19,55 @@ def words(hexs):
     b = bytes.fromhex(hexs)
     return [struct.unpack_from("<Q", b, i)[0] for i in range(0, len(b) - 7, 8)]
 
+
+def c10_check(e, stats, add_fail):
+    """C10 on one event: each caller CSR root in a younger frame's save slot (see main)."""
+    c = e["callee"]
+    collected = e["post"].get("c10_collected")
+    hb, hb_post = e["pre"].get("c10_heap"), e["post"].get("c10_heap")
+    for cp, cq in zip(e["pre"].get("c10") or [], e["post"].get("c10") or []):
+        stats[(c, "c10-roots")] += 1
+        w0, w1 = cp["word"], cq["word"]
+        where = "caller root csr %d (frame %d, slot sp+%d)" % (cp["csr"], cp["depth"], cp["off"])
+        if cp["fp"] is not None and cq["fp"] is None:
+            add_fail("C10 R-GC-CSR", "%s: %#x readable before the collection, %#x not after" % (where, w0, w1 or 0))
+            continue
+        if cp["fp"] is None:
+            stats[(c, "c10-undecided")] += 1
+            continue
+        if cp["fp"] != cq["fp"]:
+            add_fail("C10 R-GC-CSR", "%s: %#x -> %#x, term changed" % (where, w0, w1))
+            continue
+        if w0 != w1:
+            stats[(c, "c10-moved")] += 1
+            if cp["fp"].endswith("~"):
+                stats[(c, "c10-moved-weak")] += 1
+            continue
+        # unchanged word: stale if a collection ran and the word points into what it evacuated
+        if collected and w0 & 3 in (1, 2):
+            if not hb:
+                stats[(c, "c10-undecided")] += 1
+                continue
+            (ylo, yhi), old = hb
+            old_post = hb_post[1] if hb_post else None
+            in_young = ylo <= w0 < yhi
+            in_old = old is not None and old != old_post and old[0] <= w0 < old[1]
+            if in_young or in_old:
+                add_fail("C10 R-GC-CSR", "%s: %#x still points into the %s block a collection evacuated (stale root)" %
+                         (where, w0, "young" if in_young else "old"))
+                continue
+            stats[(c, "c10-kept")] += 1
+
 def main():
     rows = json.load(open(sys.argv[1]))
     evs = [json.loads(l) for l in open(sys.argv[2])]
     meta = next((e["meta"] for e in evs if "meta" in e), {})
-    evs = [e for e in evs if "meta" not in e]
+    if not any("callee" in e for e in evs):
+        print("no event recorded: the probe did not run")
+        sys.exit(1)
+    restores = [e["c10restore"] for e in evs if "c10restore" in e]
+    abandoned = sum(e["c10abandoned"] for e in evs if "c10abandoned" in e)
+    evs = [e for e in evs if "meta" not in e and "c10restore" not in e and "c10abandoned" not in e]
     maxp = int(sys.argv[sys.argv.index("--max-print") + 1]) if "--max-print" in sys.argv else 5
     tnv = int(rows.get("consts", {}).get("theNonValue", "0"), 0) if rows.get("consts") else None
     nil = int(rows.get("consts", {}).get("termNil", "0"), 0) if rows.get("consts") else None
@@ -68,8 +112,41 @@ def main():
                 return model, real, False
             pc = struct.unpack_from("<Q", stk, off)[0] - base - code; sp = off + 8
         return model, real, False
+    # C9: which term shapes FullRepr covers, from its constructors as Lean has them (RowExport.lean
+    # `fullRepr` / `refinesVal`: constructor names). A `legacy` leaf is a `RefinesVal` constructor
+    # other than cons / tuple; cons cells and tuples are FullRepr's own constructors when it has
+    # them (then a cell's words represent any value, binaries included), otherwise only through
+    # `legacy`, whose cells hold RefinesVal values only (no binary inside); `binary` covers heap
+    # and refc binaries, `subBinary` sub-binaries over them. Any other kind (maps, funs, other
+    # headers or immediates) no constructor covers.
+    fr = rows.get("fullRepr")
+    def fr_allows(kind, nested, kinds):
+        frc, rvc = set(fr["fullRepr"]), set(fr["refinesVal"])
+        legacy_leaf = kind in rvc - {"cons", "tuple"} and "legacy" in frc
+        if kind in ("heapbin", "refcbin"):
+            ok = "binary" in frc
+        elif kind == "subbin":
+            ok = "subBinary" in frc
+        elif kind in ("cons", "tuple"):
+            ok = kind in frc or (kind in rvc and "legacy" in frc)
+        else:
+            return legacy_leaf
+        if not ok:
+            return False
+        if kind in ("heapbin", "refcbin", "subbin") and nested:
+            # a binary inside a cell: only when cells are FullRepr's own constructors
+            return "cons" in frc and "tuple" in frc
+        return True
     stats = collections.Counter(); fails = collections.defaultdict(list); noret = collections.Counter()
     for e in evs:
+        if e["callee"] not in R:
+            # a probed runtime call that is not a MachEv row (rt.GcAlloc): C10 only
+            stats[(e["callee"], "events")] += 1
+            if e["post"] is None:
+                noret[e["callee"]] += 1
+                continue
+            c10_check(e, stats, lambda cl, msg: fails[(e["callee"], cl)].append((e["id"], e.get("site", ""), msg)))
+            continue
         row = R[e["callee"]]
         stats[(e["callee"], "events")] += 1
         if e["post"] is None:
@@ -164,15 +241,72 @@ def main():
                 w0, w1 = cw(ca, f), cw(cb, f)
                 if (w0 & 3) == 3 and w0 != (tnv or -1) and w1 != w0:
                     fail("C8 Relocated(immediate root)", "%s %#x -> %#x (liveX %d)" % (f, w0, w1, lx))
+        # C9 the result is a FullRepr (RowSem bifDirect / applyMfa, MachEv.lean): bifDirect returned
+        # -> rax, raised (rax = theNonValue) -> excReason; applyMfa builtin returned (rax = xret) ->
+        # x0, raised (rax = 0) -> excReason, export (rax = a function's entry) -> no result.
+        dec = e["post"].get("decoded")
+        if dec is not None and fr is not None:
+            if row["sem"] == "bifDirect":
+                which = "excReason" if b[ret] == tnv else "rax"
+            elif row["sem"] == "applyMfa":
+                # identified positively: rax = the xret stub (`beamc_xret`) -> x0; rax = a compiled
+                # function's entry (`beam.*` / `beamx.*`, no offset) -> export, no result; anything else is
+                # counted unclassified (undecided), never read as x0
+                rs = e["post"].get("rax_sym", "").split(" in section")[0]
+                which = ("excReason" if b[ret] == 0 else "x0" if rs == "beamc_xret" else
+                         "export" if rs.startswith(("beam.", "beamx.")) and " + " not in rs else "unclassified")
+            else:
+                which = None
+            if which == "export":
+                which = None
+            elif which == "unclassified":
+                stats[(e["callee"], "c9-checked")] += 1
+                stats[(e["callee"], "c9-undecided")] += 1
+                which = None
+            if which is not None:
+                stats[(e["callee"], "c9-checked")] += 1
+                d = dec[which]
+                if d["truncated"]:
+                    stats[(e["callee"], "c9-undecided")] += 1
+                else:
+                    bad = [k for k in d["kinds"] if not fr_allows(k[0], k[1], d["kinds"])]
+                    if bad:
+                        fail("C9 result FullRepr", "%s %#x: %s not representable (FullRepr ctors %s)" %
+                             (which, b[ret] if which == "rax" else cw(cb, which),
+                              ", ".join("%s%s" % (k[0], " (inside a cell)" if k[1] else "") for k in bad),
+                              ",".join(fr["fullRepr"])))
+        # C10 R-GC-CSR (machRoots' frameLoc, MachEv): a caller frame's CSR root that a younger frame
+        # saved lives in that frame's save slot; a collection relocates it there. Per such root
+        # (the probe locates it with the StackMap): the term it stands for is the same after the
+        # collection (fingerprint: contents, not addresses). A word that did not move is counted
+        # as a non-moving witness, not a pass of the moving case.
+        c10_check(e, stats, fail)
         # C7
         if row["sem"] == "grow":
             if cw(cb, "stackLimit") > cw(ca, "stackLimit"):
                 fail("C7 grow", "stack_limit raised %#x -> %#x" % (cw(ca, "stackLimit"), cw(cb, "stackLimit")))
+    # C10, the restore: at the return of the younger frame that saved a caller's CSR root, the
+    # register holds the slot's word and stands for the same term as before the collection.
+    for r in restores:
+        stats[("c10-restore", "n")] += 1
+        # the slot's memory is read at the return: a frame that a tail call reused may have
+        # overwritten it by then, so the slot word is informational; the term is the check
+        if r["reg"] != r["slot"]:
+            stats[("c10-restore", "slot reused")] += 1
+        if r.get("word_post") is not None and r["word_post"] != r["word_pre"] and r["reg"] == r["word_pre"]:
+            fails[("rt.c10restore", "C10 R-GC-CSR restore")].append((r["event"], "", "csr %d: restored register %#x is the pre-collection word; the slot was relocated to %#x (stale restore)" % (r["csr"], r["reg"], r["word_post"])))
+        elif r["fp_before"] is None or r["fp_reg"] is None:
+            stats[("c10-restore", "undecided")] += 1
+        elif r["fp_before"] != r["fp_reg"]:
+            fails[("rt.c10restore", "C10 R-GC-CSR restore")].append((r["event"], "", "csr %d: restored register %#x stands for a different term" % (r["csr"], r["reg"])))
     print("# MachEv row check (v1): %d events" % len(evs))
-    for c in sorted(set(k[0] for k in stats)):
+    print("- C10 restores checked %d (undecided %d, slot reused by then %d, frames left another way %d)" % (stats[("c10-restore", "n")], stats[("c10-restore", "undecided")], stats[("c10-restore", "slot reused")], abandoned))
+    for c in sorted(set(k[0] for k in stats) - {"c10-restore"}):
         n = stats[(c, "events")]
         bad = sum(len(v) for k, v in fails.items() if k[0] == c and "v2" not in k[1])
-        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")]))
+        print("- %-22s events %6d  no-return %4d  hard-failures %d  csr-moved-as-root %d  c9-results %d (undecided %d)  c10-roots %d (moved %d, of them weak %d, kept outside the evacuated block %d, undecided %d)" % (c, n, noret[c], bad, stats[(c, "csr-moved-root")], stats[(c, "c9-checked")], stats[(c, "c9-undecided")], stats[(c, "c10-roots")], stats[(c, "c10-moved")], stats[(c, "c10-moved-weak")], stats[(c, "c10-kept")], stats[(c, "c10-undecided")]))
+    if fr is None:
+        print("C9 not checked: rows.json has no `fullRepr` (re-export it with RowExport.lean)")
     for (c, cl), lst in sorted(fails.items()):
         print("\n## %s / %s: %d" % (c, cl, len(lst)))
         for eid, site, msg in lst[:maxp]:

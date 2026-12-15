@@ -192,9 +192,7 @@ theorem block_entry_registers {state blockIn : FnLift} {start : FnLift × Usize}
     obtain ⟨argument, argumentAt⟩ : ∃ argument, arguments.val[k]? = some argument :=
       ⟨_, List.getElem?_eq_getElem inside⟩
     exact ⟨argument, bound k slot argument slotAt argumentAt, writes k parameter argument parameterAt argumentAt⟩
-  unfold LiftFrame.RegistersAgree
-  rw [layout, sameLayout]
-  constructor
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rw [layout, sameLayout]
   · intro i inside parameter found
     obtain ⟨argument, before, moved⟩ := through i parameter found
     rw [moved]
@@ -202,7 +200,20 @@ theorem block_entry_registers {state blockIn : FnLift} {start : FnLift × Usize}
   · intro i inside parameter found
     obtain ⟨argument, before, moved⟩ := through _ parameter found
     rw [moved]
-    exact current.2 i inside argument before
+    exact current.y_agree i inside argument before
+  · intro i inside parameter found
+    obtain ⟨argument, before, _⟩ := through i parameter found
+    exact current.x_defined i inside argument before
+  · intro i inside parameter found
+    obtain ⟨argument, before, _⟩ := through _ parameter found
+    exact current.y_defined i inside argument before
+  · intro i inside parameter found
+    obtain ⟨argument, before, moved⟩ := through _ parameter found
+    rw [moved]
+    exact current.f_agree i inside argument before
+  · intro i inside parameter found
+    obtain ⟨argument, before, _⟩ := through _ parameter found
+    exact current.f_defined i inside argument before
 
 /-- Within a production lift, the block parameter registers are those of the
 schedule start, which lists each block's registers without repetition. So the
@@ -448,5 +459,46 @@ theorem FramePlacement.edge_label {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamT
       exact site.handlers
     contextOrigin := site.contextOrigin }, label, instruction, ?_, atLabel.symm, labelPc, labelCode, labelOp⟩
   exact labelAt
+
+
+/-- **EDGE-ARGS-READ.** Every argument the lifter passes along an edge names a value the target
+frame holds: the lifter reads each argument from a mapped register (`lifted_edge_arguments`), the
+register lies in the X, Y or F bank (`RegistersSized`), and a mapped register's SSA name is
+defined in the target frame (`RegistersAgree.mapped_defined_x/_y/_f`). -/
+theorem FramePlacement.edge_args_read {core : ssa.SsaProgram} [ProgOf core] {s t : Frame}
+    (site : FramePlacement core s t) {dest index : Usize} {arguments : alloc.vec.Vec ssa.ValId}
+    (edge : FnLift.edge_args site.state site.lifted.input dest none index = ok (.Ok arguments)) :
+    ∀ a ∈ arguments.val, ((CoreToFullSsa.operand site.entry.params.val a).read t.regs).isSome := by
+  intro a member
+  obtain ⟨registers, _, width, bound⟩ := LiftCfgSim.lifted_edge_arguments edge
+  obtain ⟨k, atK⟩ := List.mem_iff_getElem?.mp member
+  have inside : k < registers.val.length := by
+    rw [← width]
+    exact (List.getElem?_eq_some_iff.mp atK).1
+  obtain ⟨register, registerAt⟩ : ∃ register, registers.val[k]? = some register :=
+    ⟨_, List.getElem?_eq_getElem inside⟩
+  have mapped := bound k register a registerAt atK
+  have below : register.val < site.state.lay.nx.val + site.state.lay.ny.val + site.state.lay.nf.val := by
+    rw [← site.registerWidth.1]
+    exact (List.getElem?_eq_some_iff.mp mapped).1
+  have held : ∃ value, t.regs (CoreToFullSsa.slot site.entry.params.val a) = some value := by
+    by_cases inX : register.val < site.state.lay.nx.val
+    · obtain ⟨value, _, read⟩ := site.registers.mapped_defined_x inX mapped
+      exact ⟨value, read⟩
+    by_cases inY : register.val < site.state.lay.nx.val + site.state.lay.ny.val
+    · have position : site.state.lay.nx.val + (register.val - site.state.lay.nx.val) = register.val := by
+        omega
+      obtain ⟨value, _, read⟩ := site.registers.mapped_defined_y (i := register.val - site.state.lay.nx.val)
+        (by omega) (by rw [position]; exact mapped)
+      exact ⟨value, read⟩
+    · have position : site.state.lay.nx.val + site.state.lay.ny.val +
+          (register.val - (site.state.lay.nx.val + site.state.lay.ny.val)) = register.val := by
+        omega
+      obtain ⟨value, _, read⟩ := site.registers.mapped_defined_f
+        (i := register.val - (site.state.lay.nx.val + site.state.lay.ny.val))
+        (by omega) (by rw [position]; exact mapped)
+      exact ⟨value, read⟩
+  obtain ⟨value, read⟩ := held
+  simp [CoreToFullSsa.operand, FullSsa.Operand.read, read]
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed

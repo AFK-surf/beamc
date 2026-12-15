@@ -495,6 +495,9 @@ fn static_entry(module: &str, any_library: bool) -> Option<usize> {
 /// libraries win; otherwise `Path` (with `.so` appended when missing) is
 /// `dlopen`ed.
 pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModule>, NifLoadError> {
+    if crate::certified::enabled() {
+        return load_certified(module, load_info);
+    }
     let stat = static_entry(module, false);
     if let Some(entry) = stat {
         return load_static(module, entry as *const ErlNifEntry, load_info);
@@ -529,6 +532,46 @@ pub fn load_nif(module: &str, path: &str, load_info: Term) -> Result<Arc<NifModu
         }
         load_nif_dynamic(module, &p, load_info)
     }
+}
+
+/// `erlang:load_nif/2` in a certified image: only a library beamrt carries loads (N-CLOSED);
+/// any other (a `dlopen`ed or statically linked library) ends the instance.
+fn load_certified(module: &str, load_info: Term) -> Result<Arc<NifModule>, NifLoadError> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(entry) = crate::net::builtin(module) {
+        return load_static(module, entry, load_info);
+    }
+    if let Some(entry) = builtin_library(module) {
+        return load_static(module, entry, load_info);
+    }
+    crate::fatal::gated("NIF library for", module, "", None)
+}
+
+/// The stand-in of a NIF function a certified image does not admit. Its callers end the
+/// instance on it first, naming the function ([`check_gated`]: `nif_bridge::call_nif_xregs_ref`
+/// and [`call_nif`]); should anything else call it, it ends the instance itself.
+pub(crate) unsafe extern "C" fn gated_nif(
+    _: *mut ErlNifEnv,
+    _: core::ffi::c_int,
+    _: *const ErlNifTerm,
+) -> ErlNifTerm {
+    crate::fatal::gated("NIF", "", "", None)
+}
+
+/// Ends the instance if `nif` is a function a certified image does not admit.
+#[inline]
+pub(crate) fn check_gated(nif: &NifExport) {
+    if nif.fptr as usize == gated_nif as *const () as usize {
+        gated_nif_call(nif);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn gated_nif_call(nif: &NifExport) -> ! {
+    let module = crate::atom::name(nif.module).unwrap_or("");
+    let name = crate::atom::name(nif.name).unwrap_or("");
+    crate::fatal::gated("NIF", module, name, Some(nif.arity))
 }
 
 /// Loads a statically registered NIF for `module`.
@@ -755,9 +798,17 @@ fn install(
             return Err(NifLoadError::Reload);
         }
     }
+    let gated = crate::certified::enabled();
     let exports: Vec<Arc<NifExport>> = funcs
         .into_iter()
         .map(|(name, arity, fptr, flags)| {
+            // A certified image runs no NIF function its admitted list does not hold: the
+            // call ends the instance instead (`call_nif_xregs_ref`, R-RT-BIF-GATE).
+            let fptr = if gated && !crate::certified::admitted(module, &name, arity as usize) {
+                gated_nif as NifFptr
+            } else {
+                fptr
+            };
             Arc::new(NifExport {
                 module: mod_atom,
                 name: atom::atom(&name),
@@ -1019,6 +1070,7 @@ fn invoke(env: &mut ErlNifEnv<'static>, fptr: NifFptr, args: &[Term], dirty: Opt
 
 /// Calls `nif` with `args` (which must stay valid for the call) on behalf of `caller`.
 pub fn call_nif(nif: &NifExport, args: &[Term], caller: Caller) -> NifCallResult {
+    check_gated(nif);
     let mut env = ErlNifEnv::boxed_for_process(nif.module_ptr, caller.pid, caller.ctx);
     let mut fptr = nif.fptr;
     let mut flags = nif.flags;

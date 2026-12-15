@@ -34,6 +34,11 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 /// memory is available again). OTP exits with 1 after writing a crash dump.
 pub const EXIT_OUT_OF_MEMORY: i32 = 75;
 
+/// Exit status of a certified image that reached a builtin or NIF its admitted list does not
+/// hold (R-RT-BIF-GATE, [`gated`]): `EX_CONFIG` of `<sysexits.h>` (the image, as configured,
+/// may not run this).
+pub const EXIT_GATED: i32 = 78;
+
 /// The thread that entered the exit first (the address of its [`MARK`]), 0 before.
 static ENTERED: AtomicUsize = AtomicUsize::new(0);
 
@@ -85,6 +90,43 @@ pub fn out_of_memory(bytes: usize) -> ! {
     // SAFETY: `_exit` ends the process at once; nothing runs after it.
     unsafe {
         libc::_exit(EXIT_OUT_OF_MEMORY)
+    }
+    #[cfg(target_arch = "wasm32")]
+    core::arch::wasm32::unreachable()
+}
+
+/// Ends the runtime instance: a certified image reached `what` (a builtin, a NIF, a NIF
+/// library or an on-load control call) that its admitted list (`F0_BUILTINS`, see
+/// `crate::certified`) does not hold, before running it (R-RT-BIF-GATE, a fail-stop state of
+/// the top theorems). `name` is `module:function/arity` or the library's name. Native
+/// `_exit(EXIT_GATED)`; Wasm records `FATAL_INTERNAL_ERROR` and traps (the certified build
+/// accepts only linux-x86_64). Allocates nothing.
+#[cold]
+#[inline(never)]
+pub fn gated(what: &str, module: &str, name: &str, arity: Option<u32>) -> ! {
+    if enter() {
+        #[cfg(target_arch = "wasm32")]
+        record(beamc_wasm_abi::FATAL_INTERNAL_ERROR, 0);
+        let mut line = Line::new();
+        line.push(b"beamrt: fail-stop: certified image: ");
+        line.push(what.as_bytes());
+        line.push(b" ");
+        line.push(module.as_bytes());
+        if !name.is_empty() {
+            line.push(b":");
+            line.push(name.as_bytes());
+        }
+        if let Some(arity) = arity {
+            line.push(b"/");
+            line.push_decimal(u64::from(arity));
+        }
+        line.push_end(b" is not admitted\n");
+        report(line.as_bytes());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    // SAFETY: `_exit` ends the process at once; nothing runs after it.
+    unsafe {
+        libc::_exit(EXIT_GATED)
     }
     #[cfg(target_arch = "wasm32")]
     core::arch::wasm32::unreachable()

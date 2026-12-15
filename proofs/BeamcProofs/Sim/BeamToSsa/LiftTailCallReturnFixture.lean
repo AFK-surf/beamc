@@ -51,7 +51,9 @@ theorem returnEmitted (plan : LiftPlan) (mc : ssa.program.ModCtx) :
       by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done),
       by first | rfl | with_unfolding_all decide,
       by exact ⟨rfl, by with_unfolding_all rfl, by with_unfolding_all rfl⟩,
-      by first | rfl | with_unfolding_all decide | with_unfolding_all rfl⟩
+      by first | rfl | with_unfolding_all decide | with_unfolding_all rfl,
+      by intro k node pushedAt; exfalso; have inside := (List.getElem?_eq_some_iff.mp pushedAt).1
+         exact absurd (Nat.lt_of_lt_of_le inside (Nat.le_of_eq (by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | rfl | (simp; done)))) (Nat.not_lt_zero k)⟩
   exact ⟨linked, rfl, rfl, 2#usize, calleeAfterInfo l, calleeEmitted plan mc,
     (returnCursor plan mc, 7#usize), (calleeEmitted plan mc, 8#usize), schedule, last, rfl, .refl,
     calleeStarted plan mc, .refl, calleeReturnSteps plan mc, calleeReturnDone plan mc⟩

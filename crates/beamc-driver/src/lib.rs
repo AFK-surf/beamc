@@ -3334,6 +3334,10 @@ pub fn append_entry_glue_with_bundle(
     if !bundle.is_empty() {
         magic |= beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_BUNDLE;
     }
+    // The only writer of the certified mark: a build that is not `--certified` never sets it.
+    if crate::pipeline::certified_build() {
+        magic |= beamc_core::abi_names::tables::PROGRAM_DESC_FLAG_CERTIFIED;
+    }
     let text_len = p.text.len() as u64;
     // Descriptor in relro.
     align_vec(&mut p.relro, 8, 0);
