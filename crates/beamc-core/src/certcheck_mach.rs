@@ -3774,21 +3774,14 @@ mod path_check {
     /// fails, and (`S` empty, or `w` is not boxed, or its header subtag is none of `S`).
     fn type_set_rule(ar: &mut Arena, l: &Lits, code: u16, w: u32, holds: bool, ep: u32) -> bool {
         use crate::abi::{TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        if code == 8 || code == 9 {
+            return binary_rule(ar, l, code == 8, w, holds, ep);
+        }
         let (imms, subs) = match type_shape(code) {
             Some(x) => x,
             None => return false,
         };
-        // Header subtag operands `And([w - 2], HDR_SUBTAG_MASK)` the literals compare.
-        let mut hdrs: Vec<u32> = Vec::new();
-        let mut i = 0;
-        while i < l.v.len() {
-            if let Some(p) = header_subtag_of(ar, l.v[i].0, w, ep) {
-                if !hdrs.contains(&p) {
-                    hdrs.push(p);
-                }
-            }
-            i += 1;
-        }
+        let hdrs = header_operands(ar, l, w, ep);
         let k3 = ar.imm(TAG_PRIMARY_MASK);
         let tag = ar.alu(crate::mach::AluOp::And, w, k3);
         let boxed = ar.imm(TAG_PRIMARY_BOXED);
@@ -3840,6 +3833,143 @@ mod path_check {
             imm_true || (is_boxed && sub_true)
         } else {
             imm_all_false && (subs.is_empty() || not_boxed || (is_boxed && sub_all_false))
+        }
+    }
+
+    /// The header subtag operands `And([w - 2], HDR_SUBTAG_MASK)` (epoch `ep`) the literals of
+    /// `l` compare.
+    fn header_operands(ar: &mut Arena, l: &Lits, w: u32, ep: u32) -> Vec<u32> {
+        let mut hdrs: Vec<u32> = Vec::new();
+        let mut i = 0;
+        while i < l.v.len() {
+            if let Some(p) = header_subtag_of(ar, l.v[i].0, w, ep) {
+                if !hdrs.contains(&p) {
+                    hdrs.push(p);
+                }
+            }
+            i += 1;
+        }
+        hdrs
+    }
+
+    /// Some literal of `l` says one of the header operands `hdrs` equals (`eq`) / differs from
+    /// (`!eq`) the subtag `sub`.
+    fn hdr_says(ar: &mut Arena, l: &Lits, hdrs: &[u32], sub: u64, eq: bool) -> bool {
+        let sv = ar.imm(sub);
+        let mut found = false;
+        let mut h = 0;
+        while h < hdrs.len() && !found {
+            found = if eq { says_eq(ar, l, hdrs[h], sv) } else { says_ne(ar, l, hdrs[h], sv) };
+            h += 1;
+        }
+        found
+    }
+
+    /// Some header operand of `hdrs` is said different from every subtag of `subs`.
+    fn hdr_none_of(ar: &mut Arena, l: &Lits, hdrs: &[u32], subs: &[u64]) -> bool {
+        let mut found = false;
+        let mut h = 0;
+        while h < hdrs.len() && !found {
+            let mut all_ne = true;
+            let mut t = 0;
+            while t < subs.len() {
+                let sv = ar.imm(subs[t]);
+                if !says_ne(ar, l, hdrs[h], sv) {
+                    all_ne = false;
+                }
+                t += 1;
+            }
+            found = all_ne;
+            h += 1;
+        }
+        found
+    }
+
+    /// Is `p` the masked payload word `And(x, mask)` (operands in either order) with `x` the
+    /// word `[w + off]` of epoch `ep`, shifted right by `shr` first when `shr != 0`
+    /// (`Shift(Shr, [w + off], shr)`)?
+    fn masked_word(ar: &Arena, p: u32, w: u32, off: i64, shr: u8, mask: u64, ep: u32) -> bool {
+        let (a, b) = match ar.get(p) {
+            Node::And(a, b) => (a, b),
+            _ => return false,
+        };
+        let x = if ar.imm_of(b) == Some(mask) {
+            a
+        } else if ar.imm_of(a) == Some(mask) {
+            b
+        } else {
+            return false;
+        };
+        if shr == 0 {
+            word_at(ar, x, w, off, ep)
+        } else {
+            match ar.get(x) {
+                Node::Shift(c, y, k) => c == shift_code(crate::mach::ShiftOp::Shr) && k == shr && word_at(ar, y, w, off, ep),
+                _ => false,
+            }
+        }
+    }
+
+    /// Some literal of `l` compares a masked payload word of `w` (`masked_word`) with 0 and says
+    /// it is 0 (`zero`) / not 0 (`!zero`).
+    #[allow(clippy::too_many_arguments)]
+    fn masked_word_says(ar: &mut Arena, l: &Lits, w: u32, off: i64, shr: u8, mask: u64, ep: u32, zero: bool) -> bool {
+        let z = ar.imm(0);
+        let mut found = false;
+        let mut i = 0;
+        while i < l.v.len() && !found {
+            if let Node::SetCC(_, p, q) = ar.get(l.v[i].0) {
+                let x = if q == z { p } else { q };
+                if (p == z || q == z) && masked_word(ar, x, w, off, shr, mask, ep) {
+                    found = if zero { says_eq(ar, l, x, z) } else { says_ne(ar, l, x, z) };
+                }
+            }
+            i += 1;
+        }
+        found
+    }
+
+    /// `W_TYPE_SET` for `is_binary` (`bytes`, code 8) / `is_bitstring` (code 9), the target's
+    /// `mach::type_guard::binary`: boxed, then the header subtag `h`: `REFC_BIN` is a binary;
+    /// `HEAP_BIN` is a bitstring whose bit size is the word `[w + 6]`; `SUB_BIN` is a match
+    /// context when bit `MATCH_CTX_FLAG_BIT` of `[w + 14]` is set (no bitstring), else a
+    /// bitstring of bit size `[w + 6]`; any other subtag is no bitstring. A binary is a
+    /// bitstring whose bit size is a multiple of 8 (`[w + 6] & 7 == 0`). RULES.md, R3 D5.
+    fn binary_rule(ar: &mut Arena, l: &Lits, bytes: bool, w: u32, holds: bool, ep: u32) -> bool {
+        use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN, TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
+        use crate::abi_names::term_layout::{MATCH_CTX_FLAG_BIT, SUB_BIN_OFFSET, SUB_BIN_SIZE};
+        // `[w + 8k - 2]` is payload word `k` (literal offsets: pinned by the asserts).
+        const SIZE_OFF: i64 = 6;
+        const FLAG_OFF: i64 = 14;
+        const _: () = assert!(SUB_BIN_SIZE as i64 * 8 - TAG_PRIMARY_BOXED as i64 == SIZE_OFF);
+        const _: () = assert!(SUB_BIN_OFFSET as i64 * 8 - TAG_PRIMARY_BOXED as i64 == FLAG_OFF);
+        const _: () = assert!(MATCH_CTX_FLAG_BIT == 62);
+        const _: () = assert!(crate::abi_names::term_layout::HEAP_BIN_DATA - 1 == SUB_BIN_SIZE);
+        let hdrs = header_operands(ar, l, w, ep);
+        let k3 = ar.imm(TAG_PRIMARY_MASK);
+        let tag = ar.alu(crate::mach::AluOp::And, w, k3);
+        let bx = ar.imm(TAG_PRIMARY_BOXED);
+        let is_boxed = says_eq(ar, l, tag, bx);
+        let not_boxed = says_ne(ar, l, tag, bx);
+        let refc = hdr_says(ar, l, &hdrs, HDR_REFC_BIN, true);
+        let heap = hdr_says(ar, l, &hdrs, HDR_HEAP_BIN, true);
+        let sub = hdr_says(ar, l, &hdrs, HDR_SUB_BIN, true);
+        let other = hdr_none_of(ar, l, &hdrs, &[HDR_REFC_BIN, HDR_HEAP_BIN, HDR_SUB_BIN]);
+        let flag_clear = masked_word_says(ar, l, w, FLAG_OFF, 62, 1, ep, true);
+        let flag_set = masked_word_says(ar, l, w, FLAG_OFF, 62, 1, ep, false);
+        let whole = masked_word_says(ar, l, w, SIZE_OFF, 0, 7, ep, true);
+        let odd = masked_word_says(ar, l, w, SIZE_OFF, 0, 7, ep, false);
+        let not_bits = not_boxed || (is_boxed && (other || (sub && flag_set)));
+        if holds {
+            if bytes {
+                is_boxed && (refc || (heap && whole) || (sub && flag_clear && whole))
+            } else {
+                is_boxed && (refc || heap || (sub && flag_clear))
+            }
+        } else if bytes {
+            not_bits || (is_boxed && (heap || sub) && odd)
+        } else {
+            not_bits
         }
     }
 
@@ -5758,7 +5888,7 @@ mod path_check {
             let mut ar6 = Arena::new();
             let seg6 = boxed_test_seg(&mut ar6, crate::abi::HDR_FUN);
             assert_eq!(check_mach(&mut ar6, &fu, &[seg6], &boxed_test_cert(), &one), CC_DECIDE);
-            // `is_binary` (match context, bit size) is not in the table.
+            // `is_binary` true needs the bit-size test after a heap-binary subtag.
             let h = atom_test_fn(crate::ssa::TypeTest::Binary);
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
@@ -5783,6 +5913,145 @@ mod path_check {
             let old = ar.intern(Node::SetCC(cond_code(Cond::Eq), p0, tup));
             assert!(header_subtag_of(&mut ar, cur, w, 1).is_some());
             assert!(header_subtag_of(&mut ar, old, w, 1).is_none());
+        }
+
+        /// A word of epoch `ep` at `[w + off]`.
+        fn bin_load(ar: &mut Arena, w: u32, off: i64, ep: u32) -> u32 {
+            let k = ar.imm(off as u64);
+            let a = ar.alu(crate::mach::AluOp::Add, w, k);
+            ar.intern(Node::Load(a, ep))
+        }
+
+        /// The literals the target's `is_binary` / `is_bitstring` chain takes about `w`
+        /// (`mach::type_guard::binary`), each read in epoch `ep`, `None` when not taken: `boxed`
+        /// (`w & 3 == 2`), header subtag compares `(sub, equal)`, `flag_clear`
+        /// (`([w + 14] >> 62) & 1 == 0`), `whole` (`[w + 6] & 7 == 0`).
+        fn bin_lits(ar: &mut Arena, w: u32, ep: u32, boxed: Option<bool>, hdr: &[(u64, bool)], flag_clear: Option<bool>, whole: Option<bool>) -> Lits {
+            use crate::mach::{AluOp, ShiftOp};
+            let eq = cond_code(Cond::Eq);
+            let mut l = Lits::new();
+            if let Some(b) = boxed {
+                let k3 = ar.imm(3);
+                let t = ar.alu(AluOp::And, w, k3);
+                let two = ar.imm(2);
+                l.push(ar.intern(Node::SetCC(eq, t, two)), b);
+            }
+            let mut i = 0;
+            while i < hdr.len() {
+                let h = bin_load(ar, w, -2, ep);
+                let m = ar.imm(crate::abi::HDR_SUBTAG_MASK);
+                let hs = ar.alu(AluOp::And, h, m);
+                let sv = ar.imm(hdr[i].0);
+                l.push(ar.intern(Node::SetCC(eq, hs, sv)), hdr[i].1);
+                i += 1;
+            }
+            let zero = ar.imm(0);
+            if let Some(c) = flag_clear {
+                let o = bin_load(ar, w, 14, ep);
+                let sh = ar.shift(ShiftOp::Shr, o, 62);
+                let one = ar.imm(1);
+                let f = ar.alu(AluOp::And, sh, one);
+                l.push(ar.intern(Node::SetCC(eq, f, zero)), c);
+            }
+            if let Some(c) = whole {
+                let z = bin_load(ar, w, 6, ep);
+                let seven = ar.imm(7);
+                let b = ar.alu(AluOp::And, z, seven);
+                l.push(ar.intern(Node::SetCC(eq, b, zero)), c);
+            }
+            l
+        }
+
+        /// R3 D5: `is_binary` (8) / `is_bitstring` (9) from the target's binary chain, one
+        /// case per header subtag, and the refusals.
+        #[test]
+        fn binary_rule_decides_each_subtag() {
+            use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN, HDR_TUPLE};
+            let (b, s) = (8u16, 9u16);
+            let mut ar = Arena::new();
+            let w = ar.val(0);
+            let rf = (HDR_REFC_BIN, true);
+            let (nrf, nhp, nsb) = ((HDR_REFC_BIN, false), (HDR_HEAP_BIN, false), (HDR_SUB_BIN, false));
+            // REFC: a binary (and a bitstring), no size test.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[rf], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, false, 1));
+            // HEAP: a bitstring; a binary iff the bit size is whole bytes.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, None);
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, Some(true));
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, (HDR_HEAP_BIN, true)], None, Some(false));
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            // SUB: flag clear and whole bytes is a binary; flag set is neither.
+            let sb = [nrf, nhp, (HDR_SUB_BIN, true)];
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(true), Some(true));
+            assert!(type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, true, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(false), None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+            // SUB with odd bits is not a binary, flag or not; it is a bitstring only with the flag
+            // literal: without it, bitstring true is refused.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, Some(false));
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            // Any other subtag: neither; it must be ruled out against all three.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, nhp, nsb], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[nrf, nhp], None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            let l = bin_lits(&mut ar, w, 1, Some(true), &[(HDR_TUPLE, true)], None, None);
+            assert!(!type_set_rule(&mut ar, &l, s, w, false, 1));
+            // Not boxed: neither.
+            let l = bin_lits(&mut ar, w, 1, Some(false), &[], None, None);
+            assert!(type_set_rule(&mut ar, &l, b, w, false, 1));
+            assert!(type_set_rule(&mut ar, &l, s, w, false, 1));
+            // No boxed literal: a REFC subtag decides nothing.
+            let l = bin_lits(&mut ar, w, 1, None, &[rf], None, None);
+            assert!(!type_set_rule(&mut ar, &l, b, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, s, w, true, 1));
+        }
+
+        /// R3 D5: every word the binary rule reads (header, flag, bit size) is a load of the
+        /// decision's own epoch.
+        #[test]
+        fn binary_rule_refuses_other_epoch_loads() {
+            use crate::abi::{HDR_HEAP_BIN, HDR_REFC_BIN, HDR_SUB_BIN};
+            let mut ar = Arena::new();
+            let w = ar.val(0);
+            let sb = [(HDR_REFC_BIN, false), (HDR_HEAP_BIN, false), (HDR_SUB_BIN, true)];
+            // All in epoch 1: decided in epoch 1, not in epoch 2.
+            let l = bin_lits(&mut ar, w, 1, Some(true), &sb, Some(true), Some(true));
+            assert!(type_set_rule(&mut ar, &l, 8, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 2));
+            // Header of epoch 1, flag / size of epoch 0.
+            let mut l = bin_lits(&mut ar, w, 1, Some(true), &sb, None, None);
+            let old = bin_lits(&mut ar, w, 0, None, &[], Some(true), Some(true));
+            let mut i = 0;
+            while i < old.v.len() {
+                l.push(old.v[i].0, old.v[i].1);
+                i += 1;
+            }
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 1));
+            assert!(!type_set_rule(&mut ar, &l, 9, w, true, 1));
+            // Flag / size of epoch 1, header of epoch 0.
+            let mut l = bin_lits(&mut ar, w, 0, Some(true), &sb, None, None);
+            let cur = bin_lits(&mut ar, w, 1, None, &[], Some(true), Some(true));
+            let mut i = 0;
+            while i < cur.v.len() {
+                l.push(cur.v[i].0, cur.v[i].1);
+                i += 1;
+            }
+            assert!(!type_set_rule(&mut ar, &l, 8, w, true, 1));
         }
 
         fn tuple_test_fn(op: crate::ssa::PrimOp) -> SsaFunction {
