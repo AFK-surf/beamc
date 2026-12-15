@@ -7,7 +7,9 @@ it: the normalized `.llbc`, the Aeneas binary (sha256) and version, the flags ex
 and the contents of `aeneas-normalize.sh` and of this file. The `.llbc` is normalized first:
 the embedded copies of the Rust source files are dropped, and every Charon source span
 (`{file_id, beg, end}`) keeps its file name but loses its line and column numbers (the generated
-Lean keeps `Source: '<file>'` and drops the line numbers likewise). Moving lines or editing code
+Lean keeps `Source: '<file>'` and drops the line numbers likewise), and the host Charon ran on
+(the target information, and the target triple each type layout is keyed by) is dropped, so a
+digest made on the tha machines (macOS) matches one made in CI (Linux). Moving lines or editing code
 outside the extracted call graph does not change the digest; changing an extracted item, or
 moving it to another file, does.
 
@@ -16,6 +18,9 @@ moving it to another file, does.
         slice); the output cache keys on the first, the manifest records the second
     extract-inputs.py update <manifest> <log> <slice...>
         replace the manifest rows of the given slices with the ones in <log>
+    extract-inputs.py write <manifest> <log> <slice...>
+        the same as update, after checking that every slice produced all its extraction runs
+        (`extract.sh --write-inputs`, the merge train's tail step)
     extract-inputs.py check <manifest> <log> <slice...>
         compare; on a difference, name each stale slice and how to regenerate it
     extract-inputs.py affected <base log> <head log> <base name> <slice...>
@@ -75,13 +80,39 @@ def short_runs(rows, slices):
     return {s: count.get(s, 0) for s in slices if count.get(s, 0) < EXPECTED_RUNS.get(s, 1)}
 
 
-def normalize(node, files):
+def span(node, files, spans):
+    """A `span` field's value: Charon hash-conses spans (`{"Value": [id, span]}` the first time,
+    `{"Deduplicated": id}` after, `{"Untagged": span}` unshared). Each is replaced by the
+    normalized span itself, so the digest does not depend on which of two spans that differ only
+    in their lines a later occurrence was deduplicated to (that choice is not the same on every
+    host)."""
+    if isinstance(node, dict) and len(node) == 1:
+        (tag, v), = node.items()
+        if tag == 'Value' and isinstance(v, list) and len(v) == 2 and isinstance(v[0], int):
+            spans[v[0]] = normalize(v[1], files, spans)
+            return spans[v[0]]
+        if tag == 'Deduplicated' and isinstance(v, int) and v in spans:
+            return spans[v]
+        if tag == 'Untagged':
+            return normalize(v, files, spans)
+    return normalize(node, files, spans)
+
+
+def normalize(node, files, spans=None):
+    if spans is None:
+        spans = {}
     if isinstance(node, dict):
         if set(node) == {'file_id', 'beg', 'end'}:  # a Charon RawSpan
             return {'file': files.get(node['file_id'], node['file_id'])}
-        return {k: normalize(v, files) for k, v in node.items()}
+        if isinstance(node.get('layout'), list):
+            # A type's layout is keyed by the host's target triple (aarch64-apple-darwin on tha,
+            # x86_64-unknown-linux-gnu in CI): the key goes, the layout itself stays.
+            node = {**node, 'layout': [{**e, 'key': 'host'} if isinstance(e, dict) and 'key' in e else e
+                                       for e in node['layout']]}
+        return {k: span(v, files, spans) if k == 'span' else normalize(v, files, spans)
+                for k, v in node.items()}
     if isinstance(node, list):
-        return [normalize(v, files) for v in node]
+        return [normalize(v, files, spans) for v in node]
     return node
 
 
@@ -102,6 +133,13 @@ def digests(llbc, aeneas, args):
         data = json.load(f)
     translated = data.get('translated', {})
     raw_files = translated.pop('files', [])
+    # The host Charon ran on (target triple, arch, OS, object format); the extracted models do not
+    # depend on it (CI's linux-models job regenerates slices on Linux byte for byte).
+    translated.pop('target_information', None)
+    # A map Charon writes in hash order, which differs between hosts: compared as a set.
+    if isinstance(translated.get('short_names'), list):
+        translated['short_names'] = sorted(translated['short_names'],
+                                           key=lambda e: json.dumps(e, sort_keys=True))
     files = {f['id']: json.dumps(f['name'], sort_keys=True) for f in raw_files}
     expect = os.environ.get('EXTRACT_EXPECT_SRC')
     if expect:
@@ -189,12 +227,20 @@ def main():
         regen = sorted({'opt' if s == 'opt-stages' else s for s in changed})
         print('regenerate (or --check) each: ' + ' '.join(f'--slice {s}' for s in regen))
         return 1
-    if cmd not in ('update', 'check') or len(sys.argv) < 4:
+    if cmd not in ('update', 'write', 'check') or len(sys.argv) < 4:
         sys.exit(__doc__)
     manifest_path, log, slices = sys.argv[2], sys.argv[3], expand(sys.argv[4:])
     manifest = json.load(open(manifest_path)) if os.path.exists(manifest_path) else {}
     new = read_log(log)
     mine = lambda rows: {k: v for k, v in rows.items() if k.split('/', 1)[0] in slices}
+    if cmd == 'write':
+        short = short_runs(mine(new), slices)
+        if short:
+            for s, n in sorted(short.items()):
+                print(f'extract-inputs: slice {s}: only {n} extraction run(s) recorded (Charon failed part-way?): '
+                      'not written', file=sys.stderr)
+            return 1
+        cmd = 'update'
     if cmd == 'update':
         merged = {k: v for k, v in manifest.items() if k.split('/', 1)[0] not in slices}
         merged.update(mine(new))
