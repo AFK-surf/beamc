@@ -1535,8 +1535,10 @@ def RowSem (lits : certcheck_word.Lits) (epoch : U32)
     (∀ p ∈ memo.val, Good T E V ρ ar p.1 p.2) → KidsDone ar memo top → Good T E V ρ ar' top r
 
 /-- **`AddLive`** (P1 12-15 01:29, (i)): `Arena::add` keeps its operands' value nodes live.
-`Arena::add` may cancel a term (`x - x`), dropping it from the result's subgraph; F-A's
-`SumVal.reval` (value-level cancellation) replaces this premise. -/
+**False as stated in the cancellation case** (B 12-15 01:49): `Arena::add x x true` is `Imm 0`,
+whose `LiveSub` is vacuous, while `x` may reach a dead value node. It is never to be discharged,
+only **replaced** by F-A's `SumVal.reval` (value-level cancellation, no operand words needed), and
+must not reach the headline; rows 1/2/3/4/19/20 are vacuous under it until then. -/
 def AddLive : Prop :=
   ∀ ar ar' a b neg r, ssa_sym.sym.Arena.add ar a b neg = ok (r, ar') → Grows ar' T →
     BeamcProofs.RouteB.Cut.Word.LiveSub E T r →
@@ -2217,7 +2219,9 @@ take, with their owners:
 * `RowSem IsLoadOp` (`TUPLE_GET`, `CONS_HEAD`, `CONS_TAIL`): `ViewAgreesYoung` / `ViewAgreesOld`
   (V2 / L1);
 * `NoOvfSem`: V2's `Walk.opaqueFlagsCond_add` / `_sub` (B3 discharges it);
-* `AddLive`: F-A's `SumVal.reval` (value-level cancellation of `Arena::add`, P1 12-15 01:29). -/
+* `AddLive`: **false as stated** (cancellation); to be **replaced** by F-A's `SumVal.reval`
+  (value-level cancellation of `Arena::add`, P1 12-15 01:29), never discharged, never in the
+  headline. -/
 def WexpandPremises : Prop :=
   ∀ (f : BeamcCore.Opt.ssa.SsaFunction) (V : BeamcProofs.SsaSym.Env) (E : WEnv)
     (ρ : Nat → BitVec 64) (T : Arena) (lits : certcheck_word.Lits) (ep : U32),
