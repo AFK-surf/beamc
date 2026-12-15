@@ -740,9 +740,9 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
     · split at h
       · simp at h
       vlk h
-      simp at h
+      all_goals simp at h
     · vlk h
-      simp at h
+      all_goals simp at h
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, -, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -755,9 +755,9 @@ theorem word_rule_unhandled {ar ps pre r cond holds lit pol ep work ar' work'}
     · split at h
       · simp at h
       vlk h
-      simp at h
+      all_goals simp at h
     · vlk h
-      simp at h
+      all_goals simp at h
   | _ => simp at h
 
 /-- **The dispatch**: `RuleSound` for every code, from the nine rule lemmas. -/
