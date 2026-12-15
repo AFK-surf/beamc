@@ -946,6 +946,7 @@ theorem gcRoots_loop2_grows {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {sp : Std.I6
   · rintro ⟨a1, r1, j1⟩ ⟨a2, r2, j2⟩ g step
     dsimp only at g ⊢
     unfold mach_verify.segprod.gc_roots_loop2.body at step
+    dsimp only at step
     split at step
     · obtain ⟨r, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨a3, r3⟩, hm, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -974,6 +975,7 @@ theorem gcRoots_loop2_grows {a b : BeamcCore.Opt.ssa_sym.sym.Arena} {sp : Std.I6
   · rintro ⟨a1, r1, j1⟩ ⟨o1, b1⟩ g step
     dsimp only at g ⊢
     unfold mach_verify.segprod.gc_roots_loop2.body at step
+    dsimp only at step
     split at step
     · obtain ⟨r, -, step⟩ := (bind_eq_ok _ _ _).mp step
       obtain ⟨⟨a3, r3⟩, -, step⟩ := (bind_eq_ok _ _ _).mp step
@@ -995,6 +997,7 @@ theorem gcRoots_grows {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.P
     simp only [Prod.mk.injEq] at e
     rw [← e.2]; exact Grows.refl _
   · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    dsimp only at h
     split at h
     · obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
       have e := Result.ok_injective h
