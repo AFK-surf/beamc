@@ -2,6 +2,8 @@ import BeamcProofs.CertCheck.SegprodData
 import BeamcProofs.CertCheck.AddReach
 import BeamcProofs.RouteB.Checker.MachStepEffect
 import BeamcProofs.CertCheck.Walk
+import BeamcProofs.Opt.EscapeLoop
+import BeamcProofs.RouteB.Checker.FrameStep
 
 /-!
 # E2, the data class: what the producer's nodes denote (V2, from LV's template)
@@ -2438,5 +2440,1045 @@ theorem e2_divRem_absurd {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.
     exact opq_write_absurd hmem
       (BeamcProofs.CertCheck.AddSound.intern_node hr ((g4.1.trans g5.1).trans pre)
         (ovf_of_grows g4 (ovf_of_grows g5 no))).1 (by omega) (by omega) sm swf
+
+/-! ## T5: `FrameEnter` / `FrameExit` (SP moves: `StepEffectPin`) -/
+
+/-- **`StepEffect` with SP / `ctx` left to `PinInv`** (FrameEnter / FrameExit, LV 12-15 10:29):
+the other registers as `StepEffect.regK`; SP is tracked by the producer's offset. -/
+structure StepEffectPin (A : WArena) (E : WEnv) (R R' : Reads) (ws : List SegWrite)
+    (spR ctxR : Nat) : Prop where
+  regW : ∀ r i, LastWrite ws (.Reg r) i → ∀ ρ, PathVal A E ρ → R'.reg r.val = evalW A E ρ R (i + 1) i
+  regK : ∀ r : U32, r.val ≠ spR → r.val ≠ ctxR → NoWrite ws (.Reg r) → R'.reg r.val = R.reg r.val
+  flagsW : ∀ i, LastWrite ws .Flags i → FlagsW A E R i R'
+  flagsK : NoWrite ws .Flags → R'.flagState = R.flagState
+  mem : ∀ ρ, PathVal A E ρ → ∃ vs : List (BitVec 64), vs.length = (memW ws).length ∧
+    (∀ k (hk : k < (memW ws).length) (hv : k < vs.length), ((memW ws)[k]).2.val ≠ noneIdx →
+      vs[k] = evalW A E ρ R (((memW ws)[k]).2.val + 1) ((memW ws)[k]).2.val) ∧
+    R'.mem = ((memW ws).zip vs).foldl
+      (fun m p => m.write64 (evalW A E ρ R (p.1.1.val + 1) p.1.1.val) p.2) R.mem
+
+theorem i64_add {x y z : I64} (h : x + y = ok z) : z.val = x.val + y.val ∧ z.bv = x.bv + y.bv := by
+  have := IScalar.add_equiv x y; rw [h] at this; simp at this; exact ⟨this.2.2.1, this.2.2.2⟩
+
+theorem i64_sub {x y z : I64} (h : x - y = ok z) : z.val = x.val - y.val ∧ z.bv = x.bv - y.bv := by
+  have := IScalar.sub_equiv x y; rw [h] at this; simp at this; exact ⟨this.2.2.1, this.2.2.2⟩
+
+theorem i64_mul {x y z : I64} (h : x * y = ok z) : z.val = x.val * y.val ∧ z.bv = x.bv * y.bv := by
+  have := IScalar.mul_equiv x y; rw [show (IScalar.mul x y) = x * y from rfl, h] at this
+  simp at this; exact ⟨this.2.2.1, this.2.2.2⟩
+
+theorem i64_bv_add_nat {x d : I64} {F : Nat} (h : d.val = x.val + (F : Int)) :
+    d.bv = x.bv + BitVec.ofNat 64 F := by
+  rw [← I64.BitVec_ofInt_val d, ← I64.BitVec_ofInt_val x, h, BitVec.ofInt_add, BitVec.ofInt_natCast]
+
+theorem hcast_i64_small {ty : UScalarTy} {x : UScalar ty} (h : x.val < 2 ^ 63) :
+    (UScalar.hcast .I64 x).val = (x.val : Int) := by
+  rw [UScalar.hcast_val_eq]
+  apply Int.bmod_eq_of_le <;> first | omega | (simp [IScalarTy.numBits]; omega) | simp [IScalarTy.numBits]
+
+theorem hcast_usize_val {k : I64} (h0 : 0 ≤ k.val) (hlt : k.val ≤ (Usize.max : Int)) :
+    (IScalar.hcast .Usize k).val = k.val.toNat := by
+  rw [IScalar.hcast_val_eq]
+  have e : Usize.max + 1 = 2 ^ UScalarTy.Usize.numBits := by
+    have := UScalar.rMax_eq_pow_numBits .Usize
+    rw [UScalar.rMax_eq_max, UScalar.max_USize_eq] at this
+    have hp : 0 < 2 ^ UScalarTy.Usize.numBits := Nat.two_pow_pos _
+    omega
+  have e' : ((Usize.max : Nat) : Int) + 1 = 2 ^ UScalarTy.Usize.numBits := by exact_mod_cast e
+  rw [Int.emod_eq_of_lt h0 (by rw [← e']; omega)]
+
+/-! ### `FrameExit`: the reload loop -/
+
+/-- One `FrameExit` reload entry: saved CSR `j` reads its slot `SpEntry + s + (frame - 8 (N - j))`
+in every later admissible arena. -/
+def ExitEntry (s : I64) (fr N : Nat) (saved : List U32) (ar : XA) (j : Nat)
+    (w : opt_verify.seg.Write) : Prop :=
+  ∃ hs : j < saved.length, w.loc = .Reg saved[j] ∧
+    ∀ (E : WEnv) (ρ : Nat → BitVec 64) (T : XA), CS E ρ T → ar.nodes.val <+: T.nodes.val →
+      ar.overflow = false → ∀ R : Reads,
+        Writes (wArena T) E R w.val (R.mem.read64 (E.spEntry + s.bv + BitVec.ofNat 64 (fr - 8 * (N - j))))
+
+theorem ExitEntry.mono {s : I64} {fr N : Nat} {saved : List U32} {ar ar' : XA} {j : Nat}
+    {w : opt_verify.seg.Write} (g : BeamcProofs.CertCheck.AddSound.Grows ar ar')
+    (h : ExitEntry s fr N saved ar j w) : ExitEntry s fr N saved ar' j w := by
+  obtain ⟨hs, hl, hw⟩ := h
+  exact ⟨hs, hl, fun E ρ T c pre no R => hw E ρ T c (g.1.trans pre) (ovf_of_grows g no) R⟩
+
+/-- The reload loop's invariant. -/
+def ExitInv (n s : I64) (fr : Nat) (saved : List U32) (ar0 : XA)
+    (x : XA × alloc.vec.Vec opt_verify.seg.Write × I64) : Prop :=
+  BeamcProofs.CertCheck.AddSound.Grows ar0 x.1 ∧ 0 ≤ x.2.2.val ∧ x.2.2.val ≤ n.val ∧
+  (x.2.1.val.length : Int) = 1 + x.2.2.val ∧
+  x.2.1.val[0]? = some { loc := .Flags, val := opt_verify.seg.NONE } ∧
+  ∀ j (hj : j + 1 < x.2.1.val.length), ExitEntry s fr saved.length saved x.1 j x.2.1.val[j + 1]
+
+set_option maxHeartbeats 3000000 in
+theorem exit_step {s f n : I64} {fr : Nat} {saved : alloc.vec.Vec U32} {ar0 : XA}
+    (hf : f.val = fr) (hn : n.val = saved.val.length) (h8 : 8 * saved.val.length ≤ fr)
+    (x x' : XA × alloc.vec.Vec opt_verify.seg.Write × I64) (inv : ExitInv n s fr saved.val ar0 x)
+    (step : mach_verify.segprod.one_op_loop2.body s f saved n x.1 x.2.1 x.2.2 = ok (.cont x')) :
+    ExitInv n s fr saved.val ar0 x' := by
+  obtain ⟨ar, ws, k⟩ := x
+  obtain ⟨g0, k0, kn, hlen, h0, hall⟩ := inv
+  dsimp only at g0 k0 kn hlen h0 hall step
+  unfold mach_verify.segprod.one_op_loop2.body at step
+  by_cases hk : k < n
+  swap
+  · rw [if_neg hk] at step; cases Result.ok_injective step
+  rw [if_pos hk] at step
+  have hkv : k.val < n.val := hk
+  obtain ⟨i, hi, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i1, hi1, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i4, hi4, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨⟨a, ar1⟩, ha, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨n1, hn1, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨⟨v, ar2⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i5, hi5, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i6, hi6, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨ws1, hws1, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨k1, hk1, step⟩ := (bind_eq_ok _ _ _).mp step
+  have e := Result.ok_injective step
+  simp only [ControlFlow.cont.injEq] at e
+  subst e
+  have vi := (i64_add hi).1
+  have vi1 := (i64_mul hi1).1
+  have vi2 := (i64_sub hi2).1
+  have vi3 := (i64_mul hi3).1
+  have vi4 := (i64_add hi4).1
+  have vk1 := (i64_add hk1).1
+  have l8 : (8#i64).val = 8 := by first | rfl | decide | simp
+  have l1 : (1#i64).val = 1 := by first | rfl | decide | simp
+  rw [l8] at vi1 vi3
+  rw [l1] at vk1
+  have ga := (sp_node_at ha).1
+  have gv := BeamcProofs.CertCheck.AddSound.intern_grows hv
+  have g2 : BeamcProofs.CertCheck.AddSound.Grows ar ar2 := grows_trans ga gv
+  have hmax : (saved.val.length : Int) ≤ (Usize.max : Int) := by exact_mod_cast saved.property
+  have hkN : (k.val.toNat : Int) = k.val := Int.toNat_of_nonneg k0
+  have e5 : i5.val = k.val.toNat := by
+    have e := (Result.ok_injective hi5).symm
+    subst e
+    exact hcast_usize_val k0 (by omega)
+  obtain ⟨hl5, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi6
+  have hw1 := BeamcProofs.Ssa.push_ok _ _ _ hws1
+  have hle : 8 * (saved.val.length - k.val.toNat) ≤ fr := by omega
+  have hkl : k.val.toNat ≤ saved.val.length := by omega
+  have hd : i4.val = s.val + ((fr - 8 * (saved.val.length - k.val.toNat) : Nat) : Int) := by
+    rw [Nat.cast_sub hle, Nat.cast_mul, Nat.cast_sub hkl, vi4, vi3, vi2, vi1, vi, hkN, hf, hn]
+    push_cast; ring
+  show ExitInv n s fr saved.val ar0 (ar2, ws1, k1)
+  unfold ExitInv
+  try dsimp only
+  rw [hw1]
+  refine ⟨grows_trans g0 g2, by omega, by omega, ?_, ?_, fun j hj => ?_⟩
+  · simp only [List.length_append, List.length_singleton]; push_cast; omega
+  · rw [List.getElem?_append_left (by omega)]; exact h0
+  · simp only [List.length_append, List.length_singleton] at hj
+    by_cases hjl : j + 1 < ws.val.length
+    · rw [List.getElem_append_left hjl]
+      exact (hall j hjl).mono g2
+    · have hjk : j = k.val.toNat := by omega
+      rw [List.getElem_append_right (by omega)]
+      have hz : j + 1 - ws.val.length = 0 := by omega
+      simp only [hz, List.getElem_singleton]
+      refine ⟨by omega, by simp [e5, hjk], fun E ρ T c pre no R => ?_⟩
+      rw [hjk]
+      obtain ⟨wf, sm, pv⟩ := c
+      have p1 : ar1.nodes.val <+: T.nodes.val := gv.1.trans pre
+      have no1 := ovf_of_grows gv no
+      obtain ⟨hat, hval⟩ := (sp_node_at ha).2 T wf p1 no1
+      have hnT := (BeamcProofs.CertCheck.AddSound.intern_node hv pre no).1
+      have hw := in_mem8_w hn1 hnT
+      have lt : a.val < v.val := wf _ _ hw
+      have hvl := (List.getElem?_eq_some_iff.mp hnT).1
+      have Wa : Writes (wArena T) E R a (E.spEntry + I64.bv i4) := by
+        have W := arith_writes (R := R) pv hat a rfl (ne_none_of_lt (Nat.lt_trans lt hvl) sm)
+        rw [hval E ρ pv sm] at W; exact W
+      have W := BeamcProofs.RouteB.Checker.MachStepEffect.Writes.inMem
+        (ne_none_of_lt hvl sm) hw lt (by right; right; right; rfl) Wa
+      have h8' : ((⟨BitVec.ofNat 8 8⟩ : U8) : Nat) = 8 := rfl
+      rw [h8'] at W
+      have eb := i64_bv_add_nat hd
+      show Writes _ _ _ v _
+      rw [add_assoc, ← eb]
+      simpa [BeamcProofs.Sim.Memory.readSized] using W
+
+/-- **The reload loop**: the flags clobber, then one reload per saved CSR. -/
+theorem exit_loop {s f n : I64} {fr : Nat} {saved : alloc.vec.Vec U32} {ar ar' : XA}
+    {ws0 ws : alloc.vec.Vec opt_verify.seg.Write}
+    (hf : f.val = fr) (hn : n.val = saved.val.length) (h8 : 8 * saved.val.length ≤ fr)
+    (h0 : ws0.val = [{ loc := .Flags, val := opt_verify.seg.NONE }])
+    (h : mach_verify.segprod.one_op_loop2 ar s f saved n ws0 0#i64 = ok (ar', ws)) :
+    BeamcProofs.CertCheck.AddSound.Grows ar ar' ∧ ws.val.length = 1 + saved.val.length ∧
+      ws.val[0]? = some { loc := .Flags, val := opt_verify.seg.NONE } ∧
+      ∀ j (hj : j + 1 < ws.val.length),
+        ExitEntry s fr saved.val.length saved.val ar' j ws.val[j + 1] := by
+  unfold mach_verify.segprod.one_op_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : XA × alloc.vec.Vec opt_verify.seg.Write × I64) =>
+      mach_verify.segprod.one_op_loop2.body s f saved n x.1 x.2.1 x.2.2)
+    (ExitInv n s fr saved.val ar)
+    (fun (y : XA × alloc.vec.Vec opt_verify.seg.Write) =>
+      BeamcProofs.CertCheck.AddSound.Grows ar y.1 ∧ y.2.val.length = 1 + saved.val.length ∧
+      y.2.val[0]? = some { loc := .Flags, val := opt_verify.seg.NONE } ∧
+      ∀ j (hj : j + 1 < y.2.val.length),
+        ExitEntry s fr saved.val.length saved.val y.1 j y.2.val[j + 1])
+    (fun x x' inv step => exit_step hf hn h8 x x' inv step) ?_ _ _ ?_ h
+  · rintro ⟨a, w, k⟩ ⟨a', w'⟩ ⟨g, k0, kn, hlen, hz, hall⟩ step
+    dsimp only at g k0 kn hlen hz hall step ⊢
+    unfold mach_verify.segprod.one_op_loop2.body at step
+    by_cases hk : k < n
+    · rw [if_pos hk] at step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rw [if_neg hk] at step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have hk' : ¬ k.val < n.val := hk
+      refine ⟨g, by omega, hz, hall⟩
+  · refine ⟨⟨List.prefix_refl _, id⟩, by simp, by simp [hn], by rw [h0]; simp, by rw [h0]; simp,
+      fun j hj => ?_⟩
+    simp only [h0, List.length_singleton] at hj
+    omega
+
+/-! ### `FrameExit` -/
+
+theorem one_op_frameExit {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {frame : U32} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FrameExit frame) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
+    ∃ f sv n ws0, lift (UScalar.hcast .I64 frame) = ok f ∧
+      mach_verify.segprod.saved_csrs mf = ok sv ∧
+      lift (UScalar.hcast .I64 (alloc.vec.Vec.len sv)) = ok n ∧
+      ws0.val = [{ loc := .Flags, val := opt_verify.seg.NONE }] ∧
+      mach_verify.segprod.one_op_loop2 ar sp f sv n ws0 0#i64 = ok (ar', ws) ∧
+      sp + f = ok sp' ∧ kind = .Float ∧ p' = p := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨f, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sv, hsv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨fw, hfw, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws0, hws0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar1, ws1⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sp1, hsp, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+  obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+  have efw : fw = { loc := .Flags, val := opt_verify.seg.NONE } := by
+    unfold mach_verify.segprod.flags_none at hfw; exact (Result.ok_injective hfw).symm
+  subst efw
+  exact ⟨f, sv, n, ws0, hf, hsv, hn, by rw [BeamcProofs.Ssa.push_ok _ _ _ hws0]; simp, hl, hsp,
+    rfl, rfl⟩
+
+set_option maxHeartbeats 3000000 in
+/-- **E2 `FrameExit`** (x86): the step reloads every saved CSR from its slot (the reloads are
+written with the slot words under `SpEntry + d`), keeps the other registers but SP, keeps the
+memory; SP moves by `frame` (`PinInv` at `d + frame`). The machine half: `FrameExitPost` for the
+function's saved CSRs, the frame holds them (`8 n ≤ frame`), `ctx` is neither saved nor SP. -/
+theorem e2_frameExit {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {frame : U32} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FrameExit frame) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : XA} (c : CS E ρ T) (pre : ar'.nodes.val <+: T.nodes.val)
+    (no : ar'.overflow = false) {m m' : BeamcProofs.Sim.MState}
+    (hsp : p.ri.sp.val = BeamcProofs.Sim.MachEv.Arch.x86.spReg)
+    (mach : ∀ sv, mach_verify.segprod.saved_csrs mf = ok sv →
+      BeamcProofs.Sim.MachEv.FrameExitPost BeamcProofs.Sim.MachEv.Arch.x86 (sv.val.map (·.val))
+        frame.val m m' ∧ 8 * sv.val.length ≤ frame.val ∧ p.ri.ctx.val ∉ sv.val.map (·.val) ∧
+        p.ri.ctx.val ≠ BeamcProofs.Sim.MachEv.Arch.x86.spReg)
+    (pin : PinInv p E m sp) :
+    kind = .Float ∧
+      StepEffectPin (wArena T) E (Reads.ofState m) (Reads.ofState m') ws.val p.ri.sp.val p.ri.ctx.val ∧
+      m'.pc = m.pc + 1 ∧ PinInv p' E m' sp' ∧ p' = p := by
+  obtain ⟨f, sv, n, ws0, hf, hsv, hn, h0, hl, hsp', rfl, rfl⟩ := one_op_frameExit h
+  obtain ⟨post, h8, hctx, hcsp⟩ := mach sv hsv
+  have hfv : f.val = (frame.val : Int) := by
+    have e := (Result.ok_injective hf).symm; subst e
+    exact hcast_i64_small (by have hfb : frame.val ≤ 4294967295 := (by scalar_tac); omega)
+  have hlen8 : sv.val.length < 2 ^ 63 := by
+    have : frame.val ≤ 4294967295 := by scalar_tac
+    omega
+  have hnv : n.val = (sv.val.length : Int) := by
+    have e := (Result.ok_injective hn).symm; subst e
+    exact hcast_i64_small (by simpa using hlen8)
+  obtain ⟨g, hlen, hz, hall⟩ := exit_loop hfv hnv h8 h0 hl
+  obtain ⟨rsp, rld, rmem, rfl8, -, rxf⟩ := BeamcProofs.RouteB.Checker.FrameStep.frameExit_regs post
+  have rkeep := post.2.2.2.1
+  have rpc : m'.pc = m.pc + 1 := post.2.2.2.2.2.1
+  have pv := c.2.2
+  have spv : m.regs BeamcProofs.Sim.MachEv.Arch.x86.spReg = E.spEntry + sp.bv := by
+    rw [← hsp]; exact pin.2
+  -- every write past the first is a reload of a saved CSR
+  have entry : ∀ k (hk : k < ws.val.length), 0 < k →
+      ∃ j, ∃ hj : j < sv.val.length, k = j + 1 ∧ ws.val[k].loc = .Reg sv.val[j] ∧
+        ∀ R : Reads, Writes (wArena T) E R ws.val[k].val
+          (R.mem.read64 (E.spEntry + sp.bv + BitVec.ofNat 64 (frame.val - 8 * (sv.val.length - j)))) := by
+    intro k hk hpos
+    obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
+    obtain ⟨hs, hloc, hw⟩ := hall j hk
+    exact ⟨j, hs, rfl, hloc, hw E ρ T c pre no⟩
+  have w0 : ∀ hk : 0 < ws.val.length, ws.val[0] = { loc := .Flags, val := opt_verify.seg.NONE } := by
+    intro hk; rw [List.getElem?_eq_getElem hk] at hz; exact Option.some.inj hz
+  have hpos : 0 < ws.val.length := by omega
+  refine ⟨rfl, ⟨?_, ?_, ?_, ?_, ?_⟩, rpc, ⟨?_, ?_⟩, rfl⟩
+  · -- regW
+    intro r i hw ρ' pv'
+    obtain ⟨k, hk, hl', hv, hne, -⟩ := hw
+    rcases Nat.eq_zero_or_pos k with rfl | kp
+    · rw [w0 hk] at hl'; cases hl'
+    obtain ⟨j, hj, rfl, hloc, W⟩ := entry k hk kp
+    rw [hloc] at hl'
+    cases hl'
+    rw [← hv, (W (Reads.ofState m)).eval pv']
+    have := rld j (by simpa using hj)
+    simp only [List.getElem_map] at this
+    simp only [BeamcProofs.RouteB.Checker.MachStepEffect.ofState_reg,
+      BeamcProofs.RouteB.Checker.MachStepEffect.ofState_mem]
+    rw [this, spv]
+    simp [BeamcProofs.Sim.MachEv.Arch.x86]
+  · -- regK
+    intro r hr1 hr2 hnw
+    have hns : r.val ∉ sv.val.map (·.val) := by
+      intro hm
+      obtain ⟨j, hj, hjv⟩ := List.mem_iff_getElem.mp hm
+      simp only [List.length_map] at hj
+      simp only [List.getElem_map] at hjv
+      obtain ⟨j', _, hjj, hloc, _⟩ := entry (j + 1) (by omega) (by omega)
+      have hjj' : j' = j := by omega
+      subst j'
+      have e : sv.val[j] = r := UScalar.eq_of_val_eq hjv
+      have hmem : ws.val[j + 1]'(by omega) ∈ ws.val := List.getElem_mem _
+      exact hnw _ hmem (by rw [hloc, e])
+    simp only [BeamcProofs.RouteB.Checker.MachStepEffect.ofState_reg]
+    exact rkeep r.val (by rw [← hsp]; exact hr1) hns
+      (by intro lr slot hlr; simp [BeamcProofs.Sim.MachEv.Arch.x86] at hlr)
+  · -- flagsW: the flags write is `NONE`
+    intro i hw
+    obtain ⟨k, hk, hl', hv, hne, -⟩ := hw
+    rcases Nat.eq_zero_or_pos k with rfl | kp
+    · rw [w0 hk] at hv; exact absurd (hv ▸ seg_none_val) hne
+    · obtain ⟨j, hj, rfl, hloc, -⟩ := entry k hk kp
+      rw [hloc] at hl'; cases hl'
+  · -- flagsK: the flags are written
+    intro hnw
+    exact absurd (by rw [w0 hpos]) (hnw _ (List.getElem_mem hpos))
+  · -- memory: no memory write
+    intro ρ' _
+    have hmw : memW ws.val = [] := by
+      unfold memW
+      rw [List.filterMap_eq_nil_iff]
+      intro w hw
+      obtain ⟨k, hk, rfl⟩ := List.mem_iff_getElem.mp hw
+      rcases Nat.eq_zero_or_pos k with rfl | kp
+      · rw [w0 hk]
+      · obtain ⟨j, hj, rfl, hloc, -⟩ := entry k hk kp
+        simp only [hloc]
+    refine ⟨[], by simp [hmw], by simp [hmw], ?_⟩
+    simp [hmw, rmem]
+  · -- ctx is kept
+    rw [rkeep p'.ri.ctx.val hcsp hctx
+      (by intro lr slot hlr; simp [BeamcProofs.Sim.MachEv.Arch.x86] at hlr)]
+    exact pin.1
+  · -- SP moves by `frame`
+    have e := (i64_add hsp').2
+    rw [hsp, rsp, spv, e, add_assoc]
+    congr 2
+    rw [← I64.BitVec_ofInt_val f, hfv, BitVec.ofInt_natCast]
+
+
+/-! ### `FrameEnter`: the frame-word loop -/
+
+theorem i64_div8 {x z : I64} (h : x / 8#i64 = ok z) (h0 : 0 ≤ x.val) : z.val = x.val / 8 := by
+  have hy : (8#i64).val ≠ 0 := by first | decide | simp
+  obtain ⟨z', hz', hv⟩ := IScalar.div_spec (x := x) hy (by
+    intro hc; have := hc.2; revert this; first | decide | simp)
+  rw [h] at hz'
+  cases Result.ok_injective hz'
+  rw [hv]
+  have l8 : (8#i64).val = 8 := by first | rfl | decide | simp
+  rw [l8]
+  first | exact Int.tdiv_eq_ediv_of_nonneg h0 | exact Int.tdiv_eq_ediv h0 (by omega) | omega
+
+/-- One `FrameEnter` word: word `i` of the new frame is a memory write at
+`SpEntry + (s - frame + 8 i)`, of `NONE` or, at saved CSR `j`'s slot, of that register. -/
+def EnterEntry (s : I64) (fr N : Nat) (saved : List U32) (ar : XA) (i : Nat)
+    (e : opt_verify.seg.Write) : Prop :=
+  (∃ a, e.loc = .Mem a 8#u8 ∧
+    ∀ (E : WEnv) (ρ : Nat → BitVec 64) (T : XA), CS E ρ T → ar.nodes.val <+: T.nodes.val →
+      ar.overflow = false → ∀ R : Reads,
+        Writes (wArena T) E R a (E.spEntry + BitVec.ofInt 64 (s.val - fr + 8 * i))) ∧
+  (e.val = opt_verify.seg.NONE ∨ ∃ j, ∃ hj : j < saved.length, j < N ∧ 8 * (N - j) ≤ fr ∧
+    8 * i = fr - 8 * (N - j) ∧
+    ∀ (E : WEnv) (ρ : Nat → BitVec 64) (T : XA), CS E ρ T → ar.nodes.val <+: T.nodes.val →
+      ar.overflow = false → ∀ R : Reads, Writes (wArena T) E R e.val (R.reg saved[j].val))
+
+theorem EnterEntry.mono {s : I64} {fr N : Nat} {saved : List U32} {ar ar' : XA} {i : Nat}
+    {e : opt_verify.seg.Write} (g : BeamcProofs.CertCheck.AddSound.Grows ar ar')
+    (h : EnterEntry s fr N saved ar i e) : EnterEntry s fr N saved ar' i e := by
+  obtain ⟨⟨a, hl, ha⟩, hv⟩ := h
+  refine ⟨⟨a, hl, fun E ρ T c pre no R => ha E ρ T c (g.1.trans pre) (ovf_of_grows g no) R⟩, ?_⟩
+  rcases hv with hv | ⟨j, hj, a1, a2, a3, hw⟩
+  · exact .inl hv
+  · exact .inr ⟨j, hj, a1, a2, a3, fun E ρ T c pre no R => hw E ρ T c (g.1.trans pre) (ovf_of_grows g no) R⟩
+
+/-- The frame-word loop's invariant. -/
+def EnterInv (f s : I64) (fr : Nat) (saved : List U32) (ar0 : XA)
+    (x : XA × alloc.vec.Vec opt_verify.seg.Write × I64) : Prop :=
+  BeamcProofs.CertCheck.AddSound.Grows ar0 x.1 ∧ 0 ≤ x.2.2.val ∧ x.2.2.val % 8 = 0 ∧
+  x.2.2.val ≤ f.val ∧ (x.2.1.val.length : Int) = 1 + x.2.2.val / 8 ∧
+  x.2.1.val[0]? = some { loc := .Flags, val := opt_verify.seg.NONE } ∧
+  ∀ i (hi : i + 1 < x.2.1.val.length), EnterEntry s fr saved.length saved x.1 i x.2.1.val[i + 1]
+
+/-- The word's value: `NONE`, or (inside the saved area) the saved CSR's register. -/
+theorem enter_val {w f i3 k n : I64} {saved : alloc.vec.Vec U32} {ar1 ar2 : XA} {v : U32}
+    (h : (if n > 0#i64 then do
+        let i6 ← f - i3
+        if w >= i6 then
+          if k < n then do
+            let i7 ← lift (IScalar.hcast .Usize k)
+            let i8 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) saved i7
+            let n1 ← certcheck_mach.in_reg i8
+            let (v1, ar3) ← ssa_sym.sym.Arena.intern ar1 n1
+            ok (ar3, v1)
+          else ok (ar1, opt_verify.seg.NONE)
+        else ok (ar1, opt_verify.seg.NONE)
+      else ok (ar1, opt_verify.seg.NONE)) = ok (ar2, v)) :
+    (ar2 = ar1 ∧ v = opt_verify.seg.NONE) ∨
+      ∃ i6 i7 i8 n1, f - i3 = ok i6 ∧ w.val ≥ i6.val ∧ k.val < n.val ∧ 0 < n.val ∧
+        lift (IScalar.hcast .Usize k) = ok i7 ∧
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) saved i7 = ok i8 ∧
+        certcheck_mach.in_reg i8 = ok n1 ∧ ssa_sym.sym.Arena.intern ar1 n1 = ok (v, ar2) := by
+  by_cases hn : n > 0#i64
+  · rw [if_pos hn] at h
+    obtain ⟨i6, hi6, h⟩ := (bind_eq_ok _ _ _).mp h
+    by_cases hw : w >= i6
+    · rw [if_pos hw] at h
+      by_cases hk : k < n
+      · rw [if_pos hk] at h
+        obtain ⟨i7, hi7, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨i8, hi8, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
+        obtain ⟨⟨v1, ar3⟩, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+        have e := Result.ok_injective h
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl⟩ := e
+        have hn' : (0#i64).val < n.val := hn
+        have l0 : (0#i64).val = 0 := by first | rfl | decide | simp
+        exact .inr ⟨i6, i7, i8, n1, hi6, hw, hk, by omega, hi7, hi8, hn1, hv1⟩
+      · rw [if_neg hk] at h
+        have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+        exact .inl ⟨e.1.symm, e.2.symm⟩
+    · rw [if_neg hw] at h
+      have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+      exact .inl ⟨e.1.symm, e.2.symm⟩
+  · rw [if_neg hn] at h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    exact .inl ⟨e.1.symm, e.2.symm⟩
+
+set_option maxHeartbeats 3000000 in
+theorem enter_step {s f n : I64} {fr : Nat} {saved : alloc.vec.Vec U32} {ar0 : XA}
+    (hf : f.val = fr) (hn : n.val = saved.val.length) (h8 : 8 * saved.val.length ≤ fr)
+    (al : fr % 8 = 0) (small : ∀ r ∈ saved.val, r.val < 65536)
+    (x x' : XA × alloc.vec.Vec opt_verify.seg.Write × I64) (inv : EnterInv f s fr saved.val ar0 x)
+    (step : mach_verify.segprod.one_op_loop1.body s f saved n x.1 x.2.1 x.2.2 = ok (.cont x')) :
+    EnterInv f s fr saved.val ar0 x' := by
+  obtain ⟨ar, ws, w⟩ := x
+  obtain ⟨g0, w0, wm, wf', hlen, h0, hall⟩ := inv
+  dsimp only at g0 w0 wm wf' hlen h0 hall step
+  unfold mach_verify.segprod.one_op_loop1.body at step
+  obtain ⟨i, hi, step⟩ := (bind_eq_ok _ _ _).mp step
+  by_cases hc : i <= f
+  swap
+  · rw [if_neg hc] at step; cases Result.ok_injective step
+  rw [if_pos hc] at step
+  have hcv : i.val ≤ f.val := hc
+  obtain ⟨i1, hi1, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i2, hi2, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨⟨a, ar1⟩, ha, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i3, hi3, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i4, hi4, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨i5, hi5, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨k, hk, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨⟨ar2, v⟩, hv, step⟩ := (bind_eq_ok _ _ _).mp step
+  obtain ⟨ws1, hws1, step⟩ := (bind_eq_ok _ _ _).mp step
+  have e := Result.ok_injective step
+  simp only [ControlFlow.cont.injEq] at e
+  subst e
+  have l8 : (8#i64).val = 8 := by first | rfl | decide | simp
+  have vi := (i64_add hi).1
+  have vi1 := (i64_sub hi1).1
+  have vi2 := (i64_add hi2).1
+  have vi3 := (i64_mul hi3).1
+  have vi4 := (i64_sub hi4).1
+  have vi5 := (i64_sub hi5).1
+  rw [l8] at vi vi3
+  have ga := (sp_node_at ha).1
+  -- the value's arena step
+  have gv : BeamcProofs.CertCheck.AddSound.Grows ar1 ar2 := by
+    rcases enter_val hv with ⟨rfl, -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, hv1⟩
+    · exact ⟨List.prefix_refl _, id⟩
+    · exact BeamcProofs.CertCheck.AddSound.intern_grows hv1
+  have g2 : BeamcProofs.CertCheck.AddSound.Grows ar ar2 := grows_trans ga gv
+  have hw1 := BeamcProofs.Ssa.push_ok _ _ _ hws1
+  show EnterInv f s fr saved.val ar0 (ar2, ws1, i)
+  unfold EnterInv
+  try dsimp only
+  rw [hw1]
+  have hwN : (w.val.toNat : Int) = w.val := Int.toNat_of_nonneg w0
+  have hidx : ws.val.length = 1 + w.val.toNat / 8 := by omega
+  refine ⟨grows_trans g0 g2, by omega, by omega, by omega, ?_, ?_, fun j hj => ?_⟩
+  · simp only [List.length_append, List.length_singleton]; push_cast; omega
+  · rw [List.getElem?_append_left (by omega)]; exact h0
+  · simp only [List.length_append, List.length_singleton] at hj
+    by_cases hjl : j + 1 < ws.val.length
+    · rw [List.getElem_append_left hjl]
+      exact (hall j hjl).mono g2
+    · have hjk : j = w.val.toNat / 8 := by omega
+      rw [List.getElem_append_right (by omega)]
+      have hz : j + 1 - ws.val.length = 0 := by omega
+      simp only [hz, List.getElem_singleton]
+      have h8j : (8 * j : Int) = w.val := by subst hjk; omega
+      refine ⟨⟨a, rfl, fun E ρ T c pre no R => ?_⟩, ?_⟩
+      · obtain ⟨wf, sm, pv⟩ := c
+        have p1 : ar1.nodes.val <+: T.nodes.val := gv.1.trans pre
+        have no1 := ovf_of_grows gv no
+        obtain ⟨hat, hval⟩ := (sp_node_at ha).2 T wf p1 no1
+        have hal := arith_lt hat
+        have W := arith_writes (R := R) pv hat a rfl
+          (ne_none_of_lt (by simpa [wArena] using hal) sm)
+        rw [hval E ρ pv sm, ← I64.BitVec_ofInt_val i2, vi2, vi1, hf] at W
+        have e : s.val - (fr : Int) + 8 * (j : Int) = s.val - fr + w.val := by omega
+        rw [e]; exact W
+      · rcases enter_val hv with ⟨-, hvn⟩ | ⟨i6, i7, i8, n1, hi6, hw6, hkn, hn0, hi7, hi8, hn1, hv1⟩
+        · exact .inl hvn
+        right
+        have vi6 := (i64_sub hi6).1
+        have hi5n : 0 ≤ i5.val := by omega
+        have vk := i64_div8 hk hi5n
+        have hkN : (k.val.toNat : Int) = k.val := Int.toNat_of_nonneg (by omega)
+        have hmax : (saved.val.length : Int) ≤ (Usize.max : Int) := by exact_mod_cast saved.property
+        have e7 : i7.val = k.val.toNat := by
+          have e := (Result.ok_injective hi7).symm
+          subst e
+          exact hcast_usize_val (by omega) (by omega)
+        obtain ⟨hl8, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi8
+        have hjs : k.val.toNat < saved.val.length := by omega
+        refine ⟨k.val.toNat, hjs, by omega, by omega, by omega, fun E ρ T c pre no R => ?_⟩
+        obtain ⟨wf, sm, pv⟩ := c
+        have hnode := (BeamcProofs.CertCheck.AddSound.intern_node hv1 pre no).1
+        have hsm : (saved.val[i7.val]).val < 65536 := small _ (List.getElem_mem _)
+        have hw := in_reg_w hn1 hsm hnode
+        have hlt : v.val < T.nodes.val.length := (List.getElem?_eq_some_iff.mp hnode).1
+        have wr := BeamcProofs.RouteB.Checker.MachStepEffect.Writes.inReg (E := E) (R := R)
+          (ne_none_of_lt hlt sm) hw
+        have hu : (⟨BitVec.ofNat 32 (saved.val[i7.val]).val⟩ : U32).val = (saved.val[i7.val]).val := by
+          show (BitVec.ofNat 32 _).toNat = _
+          rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+        rw [hu] at wr
+        have es : saved.val[i7.val] = saved.val[k.val.toNat] := by simp [e7]
+        rw [es] at wr
+        exact wr
+
+/-- **The frame-word loop**: the flags clobber, then one memory write per word of the frame. -/
+theorem enter_loop {s f n : I64} {fr : Nat} {saved : alloc.vec.Vec U32} {ar ar' : XA}
+    {ws0 ws : alloc.vec.Vec opt_verify.seg.Write}
+    (hf : f.val = fr) (hn : n.val = saved.val.length) (h8 : 8 * saved.val.length ≤ fr)
+    (al : fr % 8 = 0) (small : ∀ r ∈ saved.val, r.val < 65536)
+    (h0 : ws0.val = [{ loc := .Flags, val := opt_verify.seg.NONE }])
+    (h : mach_verify.segprod.one_op_loop1 ar s f ws0 saved n 0#i64 = ok (ar', ws)) :
+    BeamcProofs.CertCheck.AddSound.Grows ar ar' ∧ ws.val.length = 1 + fr / 8 ∧
+      ws.val[0]? = some { loc := .Flags, val := opt_verify.seg.NONE } ∧
+      ∀ i (hi : i + 1 < ws.val.length),
+        EnterEntry s fr saved.val.length saved.val ar' i ws.val[i + 1] := by
+  unfold mach_verify.segprod.one_op_loop1 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : XA × alloc.vec.Vec opt_verify.seg.Write × I64) =>
+      mach_verify.segprod.one_op_loop1.body s f saved n x.1 x.2.1 x.2.2)
+    (EnterInv f s fr saved.val ar)
+    (fun (y : XA × alloc.vec.Vec opt_verify.seg.Write) =>
+      BeamcProofs.CertCheck.AddSound.Grows ar y.1 ∧ y.2.val.length = 1 + fr / 8 ∧
+      y.2.val[0]? = some { loc := .Flags, val := opt_verify.seg.NONE } ∧
+      ∀ i (hi : i + 1 < y.2.val.length),
+        EnterEntry s fr saved.val.length saved.val y.1 i y.2.val[i + 1])
+    (fun x x' inv step => enter_step hf hn h8 al small x x' inv step) ?_ _ _ ?_ h
+  · rintro ⟨a, w, k⟩ ⟨a', w'⟩ ⟨g, k0, km, kf, hlen, hz, hall⟩ step
+    dsimp only at g k0 km kf hlen hz hall step ⊢
+    unfold mach_verify.segprod.one_op_loop1.body at step
+    obtain ⟨i, hi, step⟩ := (bind_eq_ok _ _ _).mp step
+    by_cases hc : i <= f
+    · rw [if_pos hc] at step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rw [if_neg hc] at step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have hc' : ¬ i.val ≤ f.val := hc
+      have vi := (i64_add hi).1
+      have l8 : (8#i64).val = 8 := by first | rfl | decide | simp
+      rw [l8] at vi
+      refine ⟨g, by omega, hz, hall⟩
+  · have l0 : (0#i64).val = 0 := by first | rfl | decide | simp
+    refine ⟨⟨List.prefix_refl _, id⟩, by simp [l0], by simp [l0], by simp [l0, hf], by rw [h0]; simp [l0],
+      by rw [h0]; simp, fun j hj => ?_⟩
+    simp only [h0, List.length_singleton] at hj
+    omega
+
+/-! ### `FrameEnter` -/
+
+theorem one_op_frameEnter {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {frame : U32} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FrameEnter frame) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
+    ∃ f sv n ws0, lift (UScalar.hcast .I64 frame) = ok f ∧ sp - f = ok sp' ∧
+      ws0.val = [{ loc := .Flags, val := opt_verify.seg.NONE }] ∧
+      mach_verify.segprod.saved_csrs mf = ok sv ∧
+      lift (UScalar.hcast .I64 (alloc.vec.Vec.len sv)) = ok n ∧
+      mach_verify.segprod.one_op_loop1 ar sp f ws0 sv n 0#i64 = ok (ar', ws) ∧
+      kind = .Float ∧ p' = p := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨f, hf, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sp1, hsp, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨fw, hfw, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ws0, hws0, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨sv, hsv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨ar1, ws1⟩, hl, h⟩ := (bind_eq_ok _ _ _).mp h
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+  obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+  have efw : fw = { loc := .Flags, val := opt_verify.seg.NONE } := by
+    unfold mach_verify.segprod.flags_none at hfw; exact (Result.ok_injective hfw).symm
+  subst efw
+  exact ⟨f, sv, n, ws0, hf, hsp, by rw [BeamcProofs.Ssa.push_ok _ _ _ hws0]; simp, hsv, hn, hl,
+    rfl, rfl⟩
+
+/-- The address a memory write names (`0` off memory). -/
+def memAddr (e : opt_verify.seg.Write) : U32 :=
+  match e.loc with
+  | .Mem a _ => a
+  | _ => 0#u32
+
+theorem memW_mems (l : List opt_verify.seg.Write) (h : ∀ e ∈ l, ∃ a, e.loc = .Mem a 8#u8) :
+    memW l = l.map (fun e => (memAddr e, e.val)) := by
+  induction l with
+  | nil => rfl
+  | cons e l ih =>
+    obtain ⟨a, ha⟩ := h e (by simp)
+    have ih' := ih (fun e' he' => h e' (by simp [he']))
+    unfold memW at ih' ⊢
+    simp only [List.filterMap_cons, List.map_cons, ha, ih', memAddr]
+
+theorem foldl_zip_maps {α β γ δ : Type} (l : List α) (F : α → β) (G : α → γ) (W : δ → β × γ → δ)
+    (d : δ) : ((l.map F).zip (l.map G)).foldl W d = l.foldl (fun d e => W d (F e, G e)) d := by
+  induction l generalizing d with
+  | nil => rfl
+  | cons e l ih => simp [ih]
+
+theorem foldl_congr_range {α M : Type} (rest : List α) (A : α → BitVec 64) (B : Nat → BitVec 64)
+    (W : M → BitVec 64 → M) (h : ∀ k (hk : k < rest.length), A rest[k] = B k) (d : M) :
+    rest.foldl (fun d e => W d (A e)) d = (List.range rest.length).foldl (fun d k => W d (B k)) d := by
+  have hm : rest.map A = (List.range rest.length).map B :=
+    List.ext_getElem (by simp) (fun k h1 h2 => by simp [h])
+  calc rest.foldl (fun d e => W d (A e)) d = (rest.map A).foldl W d := by simp [List.foldl_map]
+    _ = ((List.range rest.length).map B).foldl W d := by rw [hm]
+    _ = _ := by simp [List.foldl_map]
+
+theorem addr_eq (b : BitVec 64) (s : I64) (fr i : Nat) :
+    b + BitVec.ofInt 64 (s.val - fr + 8 * i) =
+      b + s.bv - BitVec.ofNat 64 fr + BitVec.ofNat 64 (8 * i) := by
+  have e : s.val - (fr : Int) + 8 * (i : Int) = s.val + (-(fr : Int)) + ((8 * i : Nat) : Int) := by
+    push_cast; ring
+  rw [e, BitVec.ofInt_add, BitVec.ofInt_add, BitVec.ofInt_neg, BitVec.ofInt_natCast,
+    BitVec.ofInt_natCast, I64.BitVec_ofInt_val]
+  simp only [sub_eq_add_neg, add_assoc]
+
+set_option maxHeartbeats 3000000 in
+/-- **E2 `FrameEnter`** (x86): the step writes every word of the new frame (`NONE`, or at saved
+CSR `j`'s slot that register), keeps every register but SP, clobbers the flags; SP moves down by
+`frame` (`PinInv` at `d - frame`). The machine half: `FrameEnterPost` for the function's saved
+CSRs, the frame holds them and is word-aligned, the saved CSRs are register numbers, `ctx` is not
+SP. -/
+theorem e2_frameEnter {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {frame : U32} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.FrameEnter frame) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : XA} (c : CS E ρ T) (pre : ar'.nodes.val <+: T.nodes.val)
+    (no : ar'.overflow = false) {m m' : BeamcProofs.Sim.MState}
+    (hsp : p.ri.sp.val = BeamcProofs.Sim.MachEv.Arch.x86.spReg)
+    (mach : ∀ sv, mach_verify.segprod.saved_csrs mf = ok sv →
+      BeamcProofs.Sim.MachEv.FrameEnterPost BeamcProofs.Sim.MachEv.Arch.x86 (sv.val.map (·.val))
+        frame.val m m' ∧ 8 * sv.val.length ≤ frame.val ∧ frame.val % 8 = 0 ∧
+        (∀ r ∈ sv.val, r.val < 65536) ∧ p.ri.ctx.val ≠ BeamcProofs.Sim.MachEv.Arch.x86.spReg)
+    (pin : PinInv p E m sp) :
+    kind = .Float ∧
+      StepEffectPin (wArena T) E (Reads.ofState m) (Reads.ofState m') ws.val p.ri.sp.val p.ri.ctx.val ∧
+      m'.pc = m.pc + 1 ∧ PinInv p' E m' sp' ∧ p' = p := by
+  obtain ⟨f, sv, n, ws0, hf, hsp', h0, hsv, hn, hl, rfl, rfl⟩ := one_op_frameEnter h
+  obtain ⟨post, h8, al, small, hcsp⟩ := mach sv hsv
+  have hfb : frame.val ≤ 4294967295 := by scalar_tac
+  have hfv : f.val = (frame.val : Int) := by
+    have e := (Result.ok_injective hf).symm; subst e
+    exact hcast_i64_small (by omega)
+  have hlen8 : sv.val.length < 2 ^ 63 := by omega
+  have hnv : n.val = (sv.val.length : Int) := by
+    have e := (Result.ok_injective hn).symm; subst e
+    exact hcast_i64_small (by simpa using hlen8)
+  obtain ⟨g, hlen, hz, hall⟩ := enter_loop hfv hnv h8 al small h0 hl
+  obtain ⟨rsp, rkeep, -, -, -⟩ := BeamcProofs.RouteB.Checker.FrameStep.frameEnter_regs post
+  have rpc : m'.pc = m.pc + 1 := post.2.2.2.2.2.1
+  have pv := c.2.2
+  have spv : m.regs BeamcProofs.Sim.MachEv.Arch.x86.spReg = E.spEntry + sp.bv := by
+    rw [← hsp]; exact pin.2
+  have fbv : I64.bv f = BitVec.ofNat 64 frame.val := by
+    have := I64.BitVec_ofInt_val f
+    rw [hfv, BitVec.ofInt_natCast] at this
+    exact this.symm
+  -- the writes: the flags clobber, then the frame's words
+  obtain ⟨x0, rest, hws⟩ : ∃ x0 rest, ws.val = x0 :: rest := by
+    cases e : ws.val with
+    | nil => rw [e] at hlen; simp at hlen
+    | cons x r => exact ⟨x, r, rfl⟩
+  have hx0 : x0 = { loc := .Flags, val := opt_verify.seg.NONE } := by
+    rw [hws] at hz; simpa using hz
+  subst hx0
+  have hrl : rest.length = frame.val / 8 := by rw [hws] at hlen; simp at hlen; omega
+  have ent : ∀ i (hi : i < rest.length), EnterEntry sp frame.val sv.val.length sv.val ar' i rest[i] := by
+    intro i hi
+    have := hall i (by rw [hws]; simp; omega)
+    simpa [hws] using this
+  have mems : ∀ e ∈ rest, ∃ a, e.loc = .Mem a 8#u8 := by
+    intro e he
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp he
+    obtain ⟨⟨a, ha, -⟩, -⟩ := ent i hi
+    exact ⟨a, ha⟩
+  have hmw : memW ws.val = rest.map (fun e => (memAddr e, e.val)) := by
+    rw [hws, ← memW_mems rest mems]
+    simp [memW]
+  -- the address of word `i` is `SP' + 8 i`
+  have addr : ∀ (ρ' : Nat → BitVec 64), PathVal (wArena T) E ρ' → ∀ i (hi : i < rest.length),
+      evalW (wArena T) E ρ' (Reads.ofState m) ((memAddr rest[i]).val + 1) (memAddr rest[i]).val =
+        m.regs BeamcProofs.Sim.MachEv.Arch.x86.spReg - BitVec.ofNat 64 frame.val +
+          BitVec.ofNat 64 (8 * i) := by
+    intro ρ' pv' i hi
+    obtain ⟨⟨a, ha, hw⟩, -⟩ := ent i hi
+    have hm : memAddr rest[i] = a := by simp [memAddr, ha]
+    rw [hm, (hw E ρ T c pre no (Reads.ofState m)).eval pv', addr_eq, spv]
+  have noReg : ∀ (r : U32) k (hk : k < ws.val.length), ws.val[k].loc ≠ .Reg r := by
+    intro r k hk hl'
+    rcases Nat.eq_zero_or_pos k with rfl | kp
+    · simp [hws] at hl'
+    · obtain ⟨i, rfl⟩ : ∃ i, k = i + 1 := ⟨k - 1, by omega⟩
+      obtain ⟨⟨a, ha, -⟩, -⟩ := ent i (by rw [hws] at hk; simpa using hk)
+      have : ws.val[i + 1] = rest[i]'(by rw [hws] at hk; simpa using hk) := by simp [hws]
+      rw [this, ha] at hl'; cases hl'
+  refine ⟨rfl, ⟨?_, ?_, ?_, ?_, ?_⟩, rpc, ⟨?_, ?_⟩, rfl⟩
+  · -- regW: no register write
+    intro r i hw
+    obtain ⟨k, hk, hl', -⟩ := hw
+    exact absurd hl' (noReg r k hk)
+  · -- regK
+    intro r hr1 _ _
+    simp only [BeamcProofs.RouteB.Checker.MachStepEffect.ofState_reg]
+    exact rkeep r.val (by rw [← hsp]; exact hr1)
+  · -- flagsW: the flags write is `NONE`
+    intro i hw
+    obtain ⟨k, hk, hl', hv, hne, -⟩ := hw
+    rcases Nat.eq_zero_or_pos k with rfl | kp
+    · simp only [hws, List.getElem_cons_zero] at hv
+      exact absurd (hv ▸ seg_none_val) hne
+    · obtain ⟨i, rfl⟩ : ∃ i, k = i + 1 := ⟨k - 1, by omega⟩
+      obtain ⟨⟨a, ha, -⟩, -⟩ := ent i (by rw [hws] at hk; simpa using hk)
+      have : ws.val[i + 1] = rest[i]'(by rw [hws] at hk; simpa using hk) := by simp [hws]
+      rw [this, ha] at hl'; cases hl'
+  · -- flagsK: the flags are written
+    intro hnw
+    exact (hnw { loc := .Flags, val := opt_verify.seg.NONE } (by rw [hws]; exact List.mem_cons_self) rfl).elim
+  · -- memory: every word of the frame, read back from the memory after the step
+    intro ρ' pv'
+    refine ⟨rest.map (fun e => m'.mem.read64
+        (evalW (wArena T) E ρ' (Reads.ofState m) ((memAddr e).val + 1) (memAddr e).val)),
+      by simp [hmw], ?_, ?_⟩
+    · intro k hk hv hne
+      simp only [hmw, List.getElem_map] at hne ⊢
+      have hk' : k < rest.length := by simpa [hmw] using hk
+      obtain ⟨-, hval⟩ := ent k hk'
+      rcases hval with hn' | ⟨j, hj, hjn, hjf, hkj, hw⟩
+      · exact absurd (by rw [hn']; exact seg_none_val) hne
+      rw [(hw E ρ T c pre no (Reads.ofState m)).eval pv', addr ρ' pv' k hk', hkj]
+      have sl := BeamcProofs.RouteB.Checker.FrameStep.frameEnter_slot post j (by simpa using hj)
+      simp only [List.getElem_map, List.length_map] at sl
+      simp only [BeamcProofs.Sim.MachEv.Arch.x86] at sl
+      simp only [BeamcProofs.RouteB.Checker.MachStepEffect.ofState_reg]
+      exact sl
+    · simp only [BeamcProofs.RouteB.Checker.MachStepEffect.ofState_mem]
+      rw [hmw, foldl_zip_maps]
+      have em := BeamcProofs.RouteB.Checker.FrameStep.frameEnter_mem post al (by omega)
+      simp only at em
+      have key := foldl_congr_range rest
+        (fun e => evalW (wArena T) E ρ' (Reads.ofState m) ((memAddr e).val + 1) (memAddr e).val)
+        (fun k => m.regs BeamcProofs.Sim.MachEv.Arch.x86.spReg - BitVec.ofNat 64 frame.val +
+          BitVec.ofNat 64 (8 * k))
+        (fun X a => X.write64 a (m'.mem.read64 a)) (fun k hk => addr ρ' pv' k hk) m.mem
+      rw [hrl] at key
+      exact em.symm.trans key.symm
+  · -- ctx is kept
+    rw [rkeep p'.ri.ctx.val hcsp]
+    exact pin.1
+  · -- SP moves down by `frame`
+    have e := (i64_sub hsp').2
+    rw [hsp, rsp, spv, e, fbv]
+    simp only [sub_eq_add_neg, add_assoc]
+
+/-! ## `gc_roots`: the producer facts the Gc step needs (`Slots8`, slot addresses are trees) -/
+
+/-- A root location `gc_roots` emits: a register, or an 8-byte stack slot whose address node is an
+`SpEntry`-offset arithmetic tree (`AT`, hence a machine tree) in every later arena. -/
+def RootOK (ar : XA) (l : opt_verify.seg.Loc) : Prop :=
+  (∃ r, l = .Reg r) ∨ ∃ a, ∃ d : I64, l = .Mem a 8#u8 ∧
+    ∀ T : XA, WFC T → ar.nodes.val <+: T.nodes.val → ar.overflow = false →
+      AT T a ∧ ∀ E ρ, PathVal (wArena T) E ρ → T.nodes.val.length ≤ 4294967295 →
+        ρ a.val = E.spEntry + d.bv
+
+theorem RootOK.mono {ar ar' : XA} {l : opt_verify.seg.Loc}
+    (g : BeamcProofs.CertCheck.AddSound.Grows ar ar') (h : RootOK ar l) : RootOK ar' l := by
+  rcases h with h | ⟨a, d, rfl, hw⟩
+  · exact .inl h
+  · exact .inr ⟨a, d, rfl, fun T wf pre no => hw T wf (g.1.trans pre) (ovf_of_grows g no)⟩
+
+/-- The argument-register loops (no safepoint): registers only. -/
+theorem gc_roots_regs {p : mach_verify.segprod.Prod} {r0 roots : alloc.vec.Vec opt_verify.seg.Loc}
+    {i : Usize}
+    (h0 : ∀ l ∈ r0.val, ∃ r, l = .Reg r)
+    (h : mach_verify.segprod.gc_roots_loop0 p r0 i = ok roots ∨
+      mach_verify.segprod.gc_roots_loop1 p r0 i = ok roots) :
+    ∀ l ∈ roots.val, ∃ r, l = .Reg r := by
+  have key : ∀ (x : alloc.vec.Vec opt_verify.seg.Loc × Usize)
+      (y : ControlFlow (alloc.vec.Vec opt_verify.seg.Loc × Usize) (alloc.vec.Vec opt_verify.seg.Loc)),
+      (∀ l ∈ x.1.val, ∃ r, l = .Reg r) →
+      (do
+        let i1 := alloc.vec.Vec.len p.ri.args
+        if x.2 < i1 then
+          let i2 ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U8) p.ri.args x.2
+          let i3 ← lift (UScalar.cast .U32 i2)
+          let roots1 ← alloc.vec.Vec.push x.1 (opt_verify.seg.Loc.Reg i3)
+          let i4 ← x.2 + 1#usize
+          ok (ControlFlow.cont (roots1, i4))
+        else ok (ControlFlow.done x.1)) = ok y →
+      match y with
+      | .cont x' => ∀ l ∈ x'.1.val, ∃ r, l = .Reg r
+      | .done z => ∀ l ∈ z.val, ∃ r, l = .Reg r := by
+    rintro ⟨rs, k⟩ y hx step
+    dsimp only at hx step
+    by_cases hk : k < alloc.vec.Vec.len p.ri.args
+    · rw [if_pos hk] at step
+      obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨rs1, hrs1, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i4, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+      dsimp only
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hrs1]
+      intro l hl
+      rcases List.mem_append.mp hl with hl | hl
+      · exact hx l hl
+      · simp at hl; exact ⟨_, hl⟩
+    · rw [if_neg hk] at step
+      cases Result.ok_injective step
+      exact hx
+  rcases h with h | h
+  · unfold mach_verify.segprod.gc_roots_loop0 at h
+    refine BeamcProofs.Opt.Escape.loop_success
+      (fun (x : alloc.vec.Vec opt_verify.seg.Loc × Usize) =>
+        mach_verify.segprod.gc_roots_loop0.body p x.1 x.2)
+      (fun x => ∀ l ∈ x.1.val, ∃ r, l = .Reg r) (fun z => ∀ l ∈ z.val, ∃ r, l = .Reg r)
+      (fun x x' hx st => key x (.cont x') hx st) (fun x z hx st => key x (.done z) hx st) _ _ h0 h
+  · unfold mach_verify.segprod.gc_roots_loop1 at h
+    refine BeamcProofs.Opt.Escape.loop_success
+      (fun (x : alloc.vec.Vec opt_verify.seg.Loc × Usize) =>
+        mach_verify.segprod.gc_roots_loop1.body p x.1 x.2)
+      (fun x => ∀ l ∈ x.1.val, ∃ r, l = .Reg r) (fun z => ∀ l ∈ z.val, ∃ r, l = .Reg r)
+      (fun x x' hx st => key x (.cont x') hx st) (fun x z hx st => key x (.done z) hx st) _ _ h0 h
+
+set_option maxHeartbeats 3000000 in
+/-- The safepoint loop: registers, and stack slots at `sp_node (sp + slot)`. -/
+theorem gc_roots_loop2_spec {sp : I64} {rs : alloc.vec.Vec beamc_core.abi.StackMapRoot}
+    {ar ar' : XA} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.gc_roots_loop2 ar sp (alloc.vec.Vec.new opt_verify.seg.Loc) rs 0#usize =
+      ok (roots, ar')) :
+    BeamcProofs.CertCheck.AddSound.Grows ar ar' ∧ ∀ l ∈ roots.val, RootOK ar' l := by
+  unfold mach_verify.segprod.gc_roots_loop2 at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : XA × alloc.vec.Vec opt_verify.seg.Loc × Usize) =>
+      mach_verify.segprod.gc_roots_loop2.body sp rs x.1 x.2.1 x.2.2)
+    (fun x => BeamcProofs.CertCheck.AddSound.Grows ar x.1 ∧ ∀ l ∈ x.2.1.val, RootOK x.1 l)
+    (fun y => BeamcProofs.CertCheck.AddSound.Grows ar y.2 ∧ ∀ l ∈ y.1.val, RootOK y.2 l)
+    ?_ ?_ _ _ ⟨⟨List.prefix_refl _, id⟩, by simp⟩ h
+  · rintro ⟨a0, r0, k⟩ x' ⟨g, hx⟩ step
+    dsimp only at g hx step
+    unfold mach_verify.segprod.gc_roots_loop2.body at step
+    by_cases hk : k < alloc.vec.Vec.len rs
+    swap
+    · rw [if_neg hk] at step; cases Result.ok_injective step
+    rw [if_pos hk] at step
+    obtain ⟨r, -, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨⟨ar1, roots1⟩, hm, step⟩ := (bind_eq_ok _ _ _).mp step
+    obtain ⟨i2, -, step⟩ := (bind_eq_ok _ _ _).mp step
+    cases Result.ok_injective step
+    dsimp only
+    -- the one root
+    have regPush : ∀ (x : U32) (v : alloc.vec.Vec opt_verify.seg.Loc),
+        alloc.vec.Vec.push r0 (opt_verify.seg.Loc.Reg x) = ok v → ∀ l ∈ v.val, RootOK a0 l := by
+      intro x v hv l hl
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hv] at hl
+      rcases List.mem_append.mp hl with hl | hl
+      · exact hx l hl
+      · simp at hl; exact .inl ⟨_, hl⟩
+    split at hm
+    · -- a register
+      obtain ⟨idx, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨v, hv, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have e := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      refine ⟨g, ?_⟩
+      by_cases h0 : idx >= 0#i64
+      · rw [if_pos h0] at hv
+        obtain ⟨i2, -, hv⟩ := (bind_eq_ok _ _ _).mp hv
+        obtain ⟨s, -, hv⟩ := (bind_eq_ok _ _ _).mp hv
+        by_cases h3 : i2 < Slice.len s
+        · rw [if_pos h3] at hv
+          obtain ⟨i4, -, hv⟩ := (bind_eq_ok _ _ _).mp hv
+          obtain ⟨i5, -, hv⟩ := (bind_eq_ok _ _ _).mp hv
+          obtain ⟨i6, -, hv⟩ := (bind_eq_ok _ _ _).mp hv
+          exact regPush _ _ hv
+        · rw [if_neg h3] at hv
+          exact regPush _ _ hv
+      · rw [if_neg h0] at hv
+        exact regPush _ _ hv
+    · -- a stack slot
+      obtain ⟨i2, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨i3, -, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨⟨a, ar2⟩, ha, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      obtain ⟨rs2, hrs2, hm⟩ := (bind_eq_ok _ _ _).mp hm
+      have e := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      obtain ⟨ga, hat⟩ := sp_node_at ha
+      refine ⟨grows_trans g ga, fun l hl => ?_⟩
+      rw [BeamcProofs.Ssa.push_ok _ _ _ hrs2] at hl
+      rcases List.mem_append.mp hl with hl | hl
+      · exact (hx l hl).mono ga
+      · simp at hl
+        subst hl
+        exact .inr ⟨a, i3, rfl, fun T wf pre no => hat T wf pre no⟩
+    · -- the saved-CSR mask: nothing
+      have e := Result.ok_injective hm
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      exact ⟨g, hx⟩
+  · rintro ⟨a0, r0, k⟩ ⟨roots', ar''⟩ ⟨g, hx⟩ step
+    dsimp only at g hx step ⊢
+    unfold mach_verify.segprod.gc_roots_loop2.body at step
+    by_cases hk : k < alloc.vec.Vec.len rs
+    · rw [if_pos hk] at step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨_, _⟩, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨_, _, step⟩ := (bind_eq_ok _ _ _).mp step
+      cases Result.ok_injective step
+    · rw [if_neg hk] at step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      exact ⟨g, hx⟩
+
+/-- **`gc_roots`**: the arena grows; every root is a register or an 8-byte stack slot at an
+`SpEntry`-offset tree (`RootOK`). -/
+theorem gc_roots_spec {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {safepoint : U32} {sp : I64} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.gc_roots p mf ar safepoint sp = ok (roots, ar')) :
+    BeamcProofs.CertCheck.AddSound.Grows ar ar' ∧ ∀ l ∈ roots.val, RootOK ar' l := by
+  unfold mach_verify.segprod.gc_roots at h
+  have nil : ∀ l ∈ (alloc.vec.Vec.new opt_verify.seg.Loc).val, ∃ r, l = .Reg r := by simp
+  by_cases hs : safepoint = opt_verify.seg.NONE
+  · rw [if_pos hs] at h
+    obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    exact ⟨⟨List.prefix_refl _, id⟩, fun l hl => .inl (gc_roots_regs nil (.inl hrs) l hl)⟩
+  rw [if_neg hs] at h
+  obtain ⟨i, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  by_cases hi : i >= alloc.vec.Vec.len mf.safepoints
+  · rw [if_pos hi] at h
+    obtain ⟨rs, hrs, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e
+    obtain ⟨rfl, rfl⟩ := e
+    exact ⟨⟨List.prefix_refl _, id⟩, fun l hl => .inl (gc_roots_regs nil (.inr hrs) l hl)⟩
+  rw [if_neg hi] at h
+  obtain ⟨i2, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨ms, -, h⟩ := (bind_eq_ok _ _ _).mp h
+  exact gc_roots_loop2_spec h
+
+/-- **`Slots8`'s producer half**: every memory root `gc_roots` emits is 8 bytes wide. -/
+theorem gc_roots_slots8 {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {safepoint : U32} {sp : I64} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.gc_roots p mf ar safepoint sp = ok (roots, ar')) :
+    ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val → w = 8#u8 := by
+  intro ad w hm
+  rcases (gc_roots_spec h).2 _ hm with ⟨r, hr⟩ | ⟨a, d, hr, -⟩
+  · cases hr
+  · cases hr; rfl
+
+/-- **Slot addresses are trees**: a memory root's address node is an `SpEntry`-offset arithmetic
+tree (`AT`, a machine tree) worth `SpEntry + d` in every later admissible arena. -/
+theorem gc_roots_at {p : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {ar ar' : XA} {safepoint : U32} {sp : I64} {roots : alloc.vec.Vec opt_verify.seg.Loc}
+    (h : mach_verify.segprod.gc_roots p mf ar safepoint sp = ok (roots, ar')) :
+    ∀ ad w, opt_verify.seg.Loc.Mem ad w ∈ roots.val → ∃ d : I64,
+      ∀ T : XA, WFC T → ar'.nodes.val <+: T.nodes.val → ar'.overflow = false →
+        AT T ad ∧ ∀ E ρ, PathVal (wArena T) E ρ → T.nodes.val.length ≤ 4294967295 →
+          ρ ad.val = E.spEntry + d.bv := by
+  intro ad w hm
+  rcases (gc_roots_spec h).2 _ hm with ⟨r, hr⟩ | ⟨a, d, hr, hw⟩
+  · cases hr
+  · cases hr; exact ⟨d, hw⟩
 
 end BeamcProofs.CertCheck.SegprodSound
