@@ -505,4 +505,63 @@ theorem MatchPiecePlacement.read_edge_prim_row {World : Type} {runtime : Runtime
   · rw [dstFresh]
     exact typesPrefix.length_le
 
+/-- **A failed read with the handler active.** As `failed_saved_raise`, with the target row a caught
+primitive: the source's raise enters its innermost handler (`handlerLanding`), the target takes the
+row's exception edge (`caught_primitive_step`), and the pair is a `PendingLanding` when the edge's
+kind is the handler's. -/
+theorem failed_caught_raise {World : Type} {runtime : Runtime World} {source : LiftGuard.SourceProgram}
+    {program : LiftSsaExt.Program} {core : ssa.SsaProgram} [ProgOf core] {s t ready : State World}
+    {P : Prim} {srcs : List FullBeam.Src} {dsts : List Nat} {values : List FullVal} {exc : Exception}
+    {beamProcess ssaProcess : Process World} {left right setupEvents : Trace}
+    {top : LiftSsaExt.Primitive} {ops : List FullSsa.Operand} {writes : List Nat}
+    {edge : LiftSsaExt.ExceptionTarget} {handler : Handler} {outer : List Handler}
+    (sourceAt : source.fetch s.frame.point = some (.reference (.exec P srcs dsts none)))
+    (read : srcs.mapM (FullBeam.Src.read s.frame.regs) = some values)
+    (eval : P.eval runtime s.currentModule s.process values = .failed exc beamProcess left)
+    (setup : LiftBranchTrace.Prefix runtime program t ready setupEvents)
+    (fetched : program.fetch ready.frame.point = some (.caughtPrimitive top ops writes edge))
+    (targetRead : ops.mapM (FullSsa.Operand.read ready.frame.regs) = some values)
+    (targetEval : top.eval runtime ready.currentModule ready.process values = .failed exc ssaProcess right)
+    (observe : eraseRuntimeEvents left = eraseRuntimeEvents right)
+    (processes : { beamProcess with reds := 0 } = { ssaProcess with reds := 0 })
+    (active : s.frame.handlers = handler :: outer) (targetClear : t.frame.handlers = [])
+    (kind : handler.kind = edge.kind)
+    (saved : List.Forall₂ (SavedFramesAgree core program) s.stack t.stack) :
+    ∀ tr s', LiftGuard.sourceStep runtime source s = .next tr s' →
+      ∃ raw t', ObservedSteps core runtime source program s t tr raw s' t' ∧
+        LocalSpan source (LiftSsaExt.step runtime program) s s' t raw t' ∧ StatesAgree core program s' t' ∧
+        SpanWidth none (LiftSsaExt.step runtime program) t raw t' := by
+  intro tr s' step
+  have original := step
+  have sourceStep : LiftGuard.sourceStep runtime source s =
+      (unwind beamProcess exc s.frame s.stack).prepend left := by
+    rw [LiftGuard.source_fetch_reference runtime source s sourceAt]
+    simp [FullBeam.exec, read, eval, State.raise]
+  have ran : unwind beamProcess exc s.frame s.stack =
+      .next [] ⟨LiftSsaExt.handlerLanding s.frame handler outer exc, s.stack, beamProcess⟩ := by
+    rw [unwind.eq_def]
+    simp only [active]
+    rfl
+  rw [sourceStep, ran] at step
+  simp only [TracedStep.prepend, TracedStep.next.injEq, List.append_nil] at step
+  obtain ⟨rfl, rfl⟩ := step
+  let arrived := ready.atPc edge.pc
+  let targetNext : State World :=
+    ⟨{ arrived.frame with caught := some (edge.handler, exc) }, ready.stack, ssaProcess⟩
+  have targetStep : LiftSsaExt.step runtime program ready = .next right targetNext := by
+    rw [LiftSsaExt.caught_primitive_step runtime program ready fetched targetRead targetEval]
+    simp only [LiftSsaExt.exceptionEdge, TracedStep.prepend, List.append_nil]
+    rfl
+  refine ⟨setupEvents ++ right, targetNext, .ordinary ?_ (setup.steps.append ?_) ?_,
+    .emitted (.before setup.steps setup.silent (.single targetStep)),
+    ⟨.inr (.inl ⟨handler, edge.handler, exc, rfl, rfl, kind, .inl rfl, rfl, ?_⟩), ?_, ?_⟩, trivial⟩
+  · simpa only [List.append_nil] using ProgramSimulation.Steps.next original (.refl _)
+  · simpa only [List.append_nil] using ProgramSimulation.Steps.next targetStep (.refl _)
+  · simp only [BeamcProofs.Opt.FullPassSound.eraseRuntimeEvents_append, setup.silent, List.nil_append, observe]
+  · exact setup.handlers.trans targetClear
+  · change List.Forall₂ _ s.stack ready.stack
+    rw [setup.stack]
+    exact saved
+  · exact processes
+
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
