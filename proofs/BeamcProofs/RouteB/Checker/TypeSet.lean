@@ -79,7 +79,7 @@ theorem masked_spec (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length �
     rw [this, BitVec.and_allOnes]
   · obtain ⟨⟨k, ar2⟩, hk, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨lhs1, ar3⟩, hal, h⟩ := (bind_eq_ok _ _ _).mp h
-    change ok (ar3, lhs1) = ok (ar1, lhs) at h
+    change ok (ar3, lhs1) = _ at h
     ok_inj h; obtain ⟨rfl, rfl⟩ := h
     obtain ⟨g1, hkv⟩ := imm_val hp hovT hk
     obtain ⟨g2', hav⟩ := BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) hal
