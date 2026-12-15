@@ -1793,4 +1793,305 @@ theorem e2_shift {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
   rw [BeamcProofs.RouteB.Checker.MachStepEffect.shift_post hop st]
   exact pin_shift hs hc pin
 
+/-! ## T3: `LeaSym` / `PrimDesc` -/
+
+/-- **`EnvSyms`**: the environment's symbol leaves are the machine's function constants
+(`env.syms` / `env.prims`), kept by boot and the call edges. -/
+def EnvSyms (E : WEnv) (m : BeamcProofs.Sim.MState) : Prop :=
+  (∀ n : U32, E.literal n.val = some (m.env.syms (.Literal n))) ∧
+  (∀ n : U32, E.xentry n.val = some (m.env.syms (.XEntry n))) ∧
+  E.xret = m.env.syms .XRet ∧
+  (∀ l : U32, E.primDesc l.val = some (m.env.prims l))
+
+/-- The node `LeaSym` interns for a symbol. -/
+def symNode : beamc_core.mach.SymRef → BeamcCore.Opt.ssa_sym.sym.Node
+  | .Literal n => .Literal n
+  | .XEntry n => .XEntry n
+  | .XRet => .XRet
+
+theorem one_op_leaSym {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst : U8} {sym : beamc_core.mach.SymRef} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LeaSym dst sym) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
+    ∃ v, ssa_sym.sym.Arena.intern ar (symNode sym) = ok (v, ar') ∧ dst ≠ p.ri.sp ∧
+      dst ≠ p.ri.ctx ∧ kind = .Float ∧ ws.val = [{ loc := .Reg (UScalar.cast .U32 dst), val := v }] ∧
+      p' = p ∧ sp' = sp := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have en : n = symNode sym := by
+    cases sym <;> exact (Result.ok_injective hn).symm
+  subst en
+  obtain ⟨⟨v, ar1⟩, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases r with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
+  | Ok w =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+    obtain ⟨hs, hc, rfl⟩ := BeamcProofs.CertCheck.SegprodData.reg_write_ok hw
+    exact ⟨v, hv, hs, hc, rfl, BeamcProofs.CertCheck.SegprodData.one_ok hv1, rfl, rfl⟩
+
+/-- A leaf without children (allowed, no flags child) written with `w`. -/
+theorem writes_leaf {A : WArena} {E : WEnv} {R : Reads} {x : U32} {n : WNode} {w : BitVec 64}
+    (hx : x.val ≠ noneIdx) (hn : A[x.val]? = some n) (hk : kidsW n = []) (hal : allowedW n = true)
+    (hd : DenoteW A E R x.val w) : Writes A E R x w :=
+  ⟨hx, .mk hn hal (by cases n <;> simp_all [flagsPlaced, kidsW]) (by rw [hk]; simp) (by rw [hk]; simp), hd⟩
+
+/-- **T3 `LeaSym dst sym`**: the function constant. -/
+theorem e2_leaSym {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst : U8} {sym : beamc_core.mach.SymRef} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LeaSym dst sym) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : XA} (c : CS E ρ T) (pre : ar'.nodes.val <+: T.nodes.val)
+    (no : ar'.overflow = false) {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState}
+    (hop : ops[m.pc]? = some (.LeaSym dst sym)) (st : BeamcProofs.Sim.MachStep ops m m')
+    (pin : PinInv p E m sp) (syms : EnvSyms E m) :
+    kind = .Float ∧ StepEffect (wArena T) E (Reads.ofState m) (Reads.ofState m') ws.val ∧
+      m'.pc = m.pc + 1 ∧ PinInv p' E m' sp' ∧ p' = p ∧ sp' = sp := by
+  obtain ⟨v, hv, hs, hc, rfl, hws, rfl, rfl⟩ := one_op_leaSym h
+  obtain ⟨wf, sm, pv⟩ := c
+  have hn := (BeamcProofs.CertCheck.AddSound.intern_node hv pre no).1
+  have hne := ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 sm
+  have W : Writes (wArena T) E (Reads.ofState m) v (m.env.syms sym) := by
+    obtain ⟨sl, sx, sr, -⟩ := syms
+    cases sym with
+    | Literal n =>
+      have hw : (wArena T)[v.val]? = some (.Literal n) := by
+        simpa [ofExtracted, symNode] using w_node hn (by simp [decodeLeaf, symNode])
+      exact writes_leaf hne hw rfl rfl (.literal hw (sl n))
+    | XEntry n =>
+      have hw : (wArena T)[v.val]? = some (.XEntry n) := by
+        simpa [ofExtracted, symNode] using w_node hn (by simp [decodeLeaf, symNode])
+      exact writes_leaf hne hw rfl rfl (.xentry hw (sx n))
+    | XRet =>
+      have hw : (wArena T)[v.val]? = some .XRet := by
+        simpa [ofExtracted, symNode] using w_node hn (by simp [decodeLeaf, symNode])
+      rw [← sr]
+      exact writes_leaf hne hw rfl rfl (.xret hw)
+  obtain ⟨eff, hpc⟩ := BeamcProofs.RouteB.Checker.MachStepEffect.leaSym_effect hop st
+    (r := UScalar.cast .U32 dst) (cast32_val dst) W
+  refine ⟨rfl, by rw [hws]; exact eff, hpc, ?_, rfl, rfl⟩
+  rw [BeamcProofs.RouteB.Checker.MachStepEffect.leaSym_post hop st]
+  exact pin_set hs hc pin
+
+theorem one_op_primDesc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst : U8} {l : U32} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.PrimDesc dst l) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
+    ∃ v, ssa_sym.sym.Arena.intern ar (.PrimDesc l) = ok (v, ar') ∧ dst ≠ p.ri.sp ∧
+      dst ≠ p.ri.ctx ∧ kind = .Float ∧ ws.val = [{ loc := .Reg (UScalar.cast .U32 dst), val := v }] ∧
+      p' = p ∧ sp' = sp := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨⟨v, ar1⟩, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨r, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases r with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
+  | Ok w =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+    obtain ⟨hs, hc, rfl⟩ := BeamcProofs.CertCheck.SegprodData.reg_write_ok hw
+    exact ⟨v, hv, hs, hc, rfl, BeamcProofs.CertCheck.SegprodData.one_ok hv1, rfl, rfl⟩
+
+/-- **T3 `PrimDesc dst l`**: the primitive descriptor. -/
+theorem e2_primDesc {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst : U8} {l : U32} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.PrimDesc dst l) pos sp start onPath first
+      prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : XA} (c : CS E ρ T) (pre : ar'.nodes.val <+: T.nodes.val)
+    (no : ar'.overflow = false) {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState}
+    (hop : ops[m.pc]? = some (.PrimDesc dst l)) (st : BeamcProofs.Sim.MachStep ops m m')
+    (pin : PinInv p E m sp) (syms : EnvSyms E m) :
+    kind = .Float ∧ StepEffect (wArena T) E (Reads.ofState m) (Reads.ofState m') ws.val ∧
+      m'.pc = m.pc + 1 ∧ PinInv p' E m' sp' ∧ p' = p ∧ sp' = sp := by
+  obtain ⟨v, hv, hs, hc, rfl, hws, rfl, rfl⟩ := one_op_primDesc h
+  obtain ⟨wf, sm, pv⟩ := c
+  have hn := (BeamcProofs.CertCheck.AddSound.intern_node hv pre no).1
+  have hne := ne_none_of_lt (List.getElem?_eq_some_iff.mp hn).1 sm
+  have hw : (wArena T)[v.val]? = some (.PrimDesc l) := by
+    simpa [ofExtracted] using w_node hn (by simp [decodeLeaf])
+  have W : Writes (wArena T) E (Reads.ofState m) v (m.env.prims l) :=
+    writes_leaf hne hw rfl rfl (.primDesc hw (syms.2.2.2 l))
+  obtain ⟨eff, hpc⟩ := BeamcProofs.RouteB.Checker.MachStepEffect.primDesc_effect hop st
+    (r := UScalar.cast .U32 dst) (cast32_val dst) W
+  refine ⟨rfl, by rw [hws]; exact eff, hpc, ?_, rfl, rfl⟩
+  rw [BeamcProofs.RouteB.Checker.MachStepEffect.primDesc_post hop st]
+  exact pin_set hs hc pin
+
+/-! ## T1b: `LoadIdx` -/
+
+/-- The `in_mem` leaf of any width decodes to `InMem`. -/
+theorem in_mem_w {T : XA} {x : Nat} {a : U32} {w : U8} {n : BeamcCore.Opt.ssa_sym.sym.Node}
+    (hin : certcheck_mach.in_mem a w = ok n) (h : T.nodes.val[x]? = some n) :
+    (wArena T)[x]? = some (.InMem a ⟨BitVec.ofNat 8 w.val⟩) := by
+  obtain ⟨c1, c2, c3, c4, c5⟩ := BeamcProofs.CertCheck.LeafDecode.consts
+  unfold certcheck_mach.in_mem at hin
+  obtain ⟨j, hj, hin⟩ := (bind_eq_ok _ _ _).mp hin
+  obtain ⟨k, hk, hin⟩ := (bind_eq_ok _ _ _).mp hin
+  have e := (Result.ok_injective hin).symm
+  subst e
+  rw [c3] at hk
+  have hjv : j.val = w.val := by
+    have e := (Result.ok_injective hj).symm
+    rw [e]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+  have kv := add_val32 hk
+  have l3 : (506462208#u32).val = 506462208 := rfl
+  have hw256 : w.val < 256 := by scalar_tac
+  have hkv : k.val = 506462208 + w.val := by rw [kv, hjv, l3]
+  rw [BeamcProofs.CertCheck.PathValBridge.w_of h]
+  simp only [ofExtractedLeaf, decodeLeaf, c5]
+  rw [if_neg (by simp [hkv]; omega), if_neg (by simp [hkv]; omega), if_pos (by simp [hkv]; omega)]
+  simp [hkv]
+
+theorem one_op_loadIdx {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst base index size : U8} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LoadIdx dst base index size) pos sp start
+      onPath first prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub')) :
+    ∃ b ar1 x ar2 a ar3 n r, mach_verify.segprod.reg p ar base sp = ok (b, ar1) ∧
+      mach_verify.segprod.reg p ar1 index sp = ok (x, ar2) ∧
+      ssa_sym.sym.Arena.add ar2 b x false = ok (a, ar3) ∧ certcheck_mach.in_mem a size = ok n ∧
+      ssa_sym.sym.Arena.intern ar3 n = ok (r, ar') ∧ dst ≠ p.ri.sp ∧ dst ≠ p.ri.ctx ∧
+      kind = .Float ∧ ws.val = [{ loc := .Reg (UScalar.cast .U32 dst), val := r }] ∧
+      p' = p ∧ sp' = sp := by
+  unfold mach_verify.segprod.one_op at h
+  obtain ⟨⟨b, ar1⟩, h1, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨x, ar2⟩, h2, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨a, ar3⟩, h3, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨n, h4, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨⟨r, ar4⟩, h5, h⟩ := (bind_eq_ok _ _ _).mp h
+  obtain ⟨rr, hw, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases rr with
+  | Err e =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨r1, hr1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have := Result.ok_injective h
+    simp only [Prod.mk.injEq] at this
+    obtain ⟨rfl, -⟩ := this
+    simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at hr1
+  | Ok w =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at h
+    obtain ⟨v1, hv1, h⟩ := (bind_eq_ok _ _ _).mp h
+    have e := Result.ok_injective h
+    simp only [Prod.mk.injEq, core.result.Result.Ok.injEq, mach_verify.segprod.Op.Step.injEq] at e
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl, -, -, -, -⟩ := e
+    obtain ⟨hs, hc, rfl⟩ := BeamcProofs.CertCheck.SegprodData.reg_write_ok hw
+    exact ⟨b, ar1, x, ar2, a, ar3, n, r, h1, h2, h3, h4, h5, hs, hc, rfl,
+      BeamcProofs.CertCheck.SegprodData.one_ok hv1, rfl, rfl⟩
+
+/-- The sum of two register nodes is written with the sum of the registers. -/
+theorem idx_writes {p : mach_verify.segprod.Prod} {ar ar1 ar2 ar3 : XA} {base index : U8} {sp : I64}
+    {b x a : U32} (h1 : mach_verify.segprod.reg p ar base sp = ok (b, ar1))
+    (h2 : mach_verify.segprod.reg p ar1 index sp = ok (x, ar2))
+    (h3 : ssa_sym.sym.Arena.add ar2 b x false = ok (a, ar3))
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : XA} (c : CS E ρ T) (pre : ar3.nodes.val <+: T.nodes.val)
+    (no : ar3.overflow = false) {m : BeamcProofs.Sim.MState} (pin : PinInv p E m sp) :
+    BeamcProofs.CertCheck.AddSound.Grows ar ar3 ∧
+      Writes (wArena T) E (Reads.ofState m) a (m.regs base.val + m.regs index.val) := by
+  have g1 := (reg_writes h1).1
+  have g2 := (reg_writes h2).1
+  have ga := BeamcProofs.CertCheck.AddSound.add_sound (ρ := fun _ => 0) h3
+  have ga' : BeamcProofs.CertCheck.AddSound.Grows ar2 ar3 := ⟨ga.1, ga.2.1⟩
+  refine ⟨grows_trans g1 (grows_trans g2 ga'), ?_⟩
+  obtain ⟨wf, sm, pv⟩ := c
+  have p2 : ar2.nodes.val <+: T.nodes.val := ga'.1.trans pre
+  have p1 : ar1.nodes.val <+: T.nodes.val := g2.1.trans p2
+  have no2 := ovf_of_grows ga' no
+  have no1 := ovf_of_grows g2 no2
+  have Wb := (reg_writes h1).2 T wf p1 no1 sm E ρ m pv pin
+  have Wx := (reg_writes h2).2 T wf p2 no2 sm E ρ m pv pin
+  have hr : ∀ t : U32, (Reaches (wArena ar2) b.val t.val ∨ Reaches (wArena ar2) x.val t.val) →
+      Later (CS E ρ) (EW E ρ (Reads.ofState m)) ar2 t := by
+    intro t ht T' c' pre' no'
+    rcases ht with ht | ht
+    · exact reg_reach_ew h1 c' (g2.1.trans pre') (ovf_of_grows g2 no') pin t
+        (Reaches.of_prefix (BeamcProofs.CertCheck.Coh.wArena_prefix pre') ht)
+    · exact reg_reach_ew h2 c' pre' no' pin t
+        (Reaches.of_prefix (BeamcProofs.CertCheck.Coh.wArena_prefix pre') ht)
+  have Wa : EW E ρ (Reads.ofState m) T a :=
+    (add_reach (ew_closed E ρ _) hr h3).2 T ⟨wf, sm, pv⟩ pre no
+  have hv := (BeamcProofs.CertCheck.AddSound.add_sound
+    (ρ := evalC (wArena T) E ρ (Reads.ofState m)) h3).2.2 T (sumVal_evalC pv wf sm) pre no
+  have eb := BeamcProofs.CertCheck.DenoteEval.denote_eval pv Wb.den Wb.tree
+  have ex := BeamcProofs.CertCheck.DenoteEval.denote_eval pv Wx.den Wx.tree
+  have : evalC (wArena T) E ρ (Reads.ofState m) a.val = m.regs base.val + m.regs index.val := by
+    rw [hv, ← eb, ← ex]
+    simp [BeamcProofs.CertCheck.AddSound.sgn]
+  unfold EW at Wa
+  rw [this] at Wa
+  exact Wa
+
+/-- **T1b `LoadIdx dst base index size`** (`size` ∈ {1, 2, 4, 8}): the zero-extended read at
+`base + index`. -/
+theorem e2_loadIdx {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst base index size : U8} {pos start : Usize} {sp sp' : I64}
+    {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.LoadIdx dst base index size) pos sp start
+      onPath first prev sub = ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    (hsz : size.val = 1 ∨ size.val = 2 ∨ size.val = 4 ∨ size.val = 8)
+    {E : WEnv} {ρ : Nat → BitVec 64} {T : XA} (c : CS E ρ T) (pre : ar'.nodes.val <+: T.nodes.val)
+    (no : ar'.overflow = false) {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState}
+    (hop : ops[m.pc]? = some (.LoadIdx dst base index size)) (st : BeamcProofs.Sim.MachStep ops m m')
+    (pin : PinInv p E m sp) :
+    kind = .Float ∧ StepEffect (wArena T) E (Reads.ofState m) (Reads.ofState m') ws.val ∧
+      m'.pc = m.pc + 1 ∧ PinInv p' E m' sp' ∧ p' = p ∧ sp' = sp := by
+  obtain ⟨b, ar1, x, ar2, a, ar3, n, r, h1, h2, h3, h4, h5, hs, hc, rfl, hws, rfl, rfl⟩ :=
+    one_op_loadIdx h
+  have g5 := BeamcProofs.CertCheck.AddSound.intern_grows h5
+  obtain ⟨wf, sm, pv⟩ := c
+  have Wa := (idx_writes h1 h2 h3 ⟨wf, sm, pv⟩ (g5.1.trans pre) (ovf_of_grows g5 no) pin).2
+  have hnode := (BeamcProofs.CertCheck.AddSound.intern_node h5 pre no).1
+  have hw := in_mem_w h4 hnode
+  have lt : a.val < r.val := wf _ _ hw
+  have hsz' : (⟨BitVec.ofNat 8 size.val⟩ : U8).val = size.val := by
+    show (BitVec.ofNat 8 size.val).toNat = size.val
+    rw [BitVec.toNat_ofNat]; exact Nat.mod_eq_of_lt (by scalar_tac)
+  have W := BeamcProofs.RouteB.Checker.MachStepEffect.Writes.inMem
+    (ne_none_of_lt (List.getElem?_eq_some_iff.mp hnode).1 sm) hw lt (by rw [hsz']; exact hsz) Wa
+  rw [hsz'] at W
+  obtain ⟨eff, hpc⟩ := BeamcProofs.RouteB.Checker.MachStepEffect.loadIdx_effect hop st
+    (r := UScalar.cast .U32 dst) (cast32_val dst) W
+  refine ⟨rfl, by rw [hws]; exact eff, hpc, ?_, rfl, rfl⟩
+  rw [BeamcProofs.RouteB.Checker.MachStepEffect.loadIdx_post hop st]
+  exact pin_set hs hc pin
+
 end BeamcProofs.CertCheck.SegprodSound
