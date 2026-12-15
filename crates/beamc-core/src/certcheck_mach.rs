@@ -826,6 +826,7 @@ pub fn apply_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], kept: &[Loc], ro
         r += 1;
     }
     st.flags = NONE;
+    gc_filter_facts(ar, st, &carry);
     new_epoch(st);
     st.mem = carry;
     if st.heap_reg != NONE && room > 0 {
@@ -1184,6 +1185,64 @@ pub fn barrier_gc(ar: &mut Arena, st: &mut MState, roots: &[Loc], ws: &[Write]) 
         }
         r += 1;
     }
+    let none: Vec<(u32, u8, u32)> = Vec::new();
+    gc_filter_facts(ar, st, &none);
+}
+
+/// The facts of `st.tags` / `st.terms` / `st.sizes` that survive a collection (after its register
+/// rule, before the epoch changes): only those about a GC-stable node or a root value the
+/// collection keeps (a node still held by a register, or by a carried memory word `carry`; the
+/// collector copies a root's object whole, so its tag and header arity stay). A fact about any
+/// other node may be about a value the collection freed, and is dropped.
+pub fn gc_filter_facts(ar: &Arena, st: &mut MState, carry: &[(u32, u8, u32)]) {
+    let epoch = st.epoch;
+    let mut tags: Vec<(u32, u64)> = Vec::new();
+    let mut i = 0;
+    while i < st.tags.len() {
+        if gc_keeps_node(ar, st, carry, st.tags[i].0, epoch) {
+            tags.push(st.tags[i]);
+        }
+        i += 1;
+    }
+    let mut terms: Vec<u32> = Vec::new();
+    let mut j = 0;
+    while j < st.terms.len() {
+        if gc_keeps_node(ar, st, carry, st.terms[j], epoch) {
+            terms.push(st.terms[j]);
+        }
+        j += 1;
+    }
+    let mut sizes: Vec<(u32, i64)> = Vec::new();
+    let mut k = 0;
+    while k < st.sizes.len() {
+        if gc_keeps_node(ar, st, carry, st.sizes[k].0, epoch) {
+            sizes.push(st.sizes[k]);
+        }
+        k += 1;
+    }
+    st.tags = tags;
+    st.terms = terms;
+    st.sizes = sizes;
+}
+
+/// Does node `x` survive the collection: GC-stable, or held by a register or a carried word?
+fn gc_keeps_node(ar: &Arena, st: &MState, carry: &[(u32, u8, u32)], x: u32, epoch: u32) -> bool {
+    let mut held = false;
+    let mut r = 0;
+    while r < st.regs.len() {
+        if st.regs[r].1 == x {
+            held = true;
+        }
+        r += 1;
+    }
+    let mut c = 0;
+    while c < carry.len() {
+        if carry[c].2 == x {
+            held = true;
+        }
+        c += 1;
+    }
+    held || gc_stable(ar, x, epoch)
 }
 
 /// Does `ws` write location `l`?
@@ -1755,6 +1814,46 @@ mod tests {
         let eq = ar.intern(Node::SetCC(crate::ssa_sym::sym::cond_code(crate::mach::Cond::Eq), hl, hdr));
         branch_facts(&mut ar, &mut st6, eq, true);
         assert_eq!(st6.sizes, alloc::vec![(t, 3)]);
+    }
+
+    /// A collection keeps the tag / term / size facts of root values and GC-stable words only: a fact
+    /// about a value no register or carried word holds any more is dropped (`apply_gc`).
+    #[test]
+    fn gc_drops_facts_of_dead_nodes() {
+        let mut ar = Arena::new();
+        let live = ar.val(1);
+        let dead = ar.val(2);
+        let mut st = MState::new();
+        reg_set(&mut st, 3, live);
+        st.tags.push((live, crate::abi::TAG_PRIMARY_BOXED));
+        st.tags.push((dead, crate::abi::TAG_PRIMARY_LIST));
+        st.terms.push(live);
+        st.terms.push(dead);
+        st.sizes.push((live, 3));
+        st.sizes.push((dead, 2));
+        assert!(apply_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[], 0));
+        assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
+        assert_eq!(st.terms, alloc::vec![live]);
+        assert_eq!(st.sizes, alloc::vec![(live, 3)]);
+    }
+
+    /// The same at a collecting barrier (`barrier_gc`): the root value keeps its tag, a value
+    /// only a clobbered register held loses it.
+    #[test]
+    fn barrier_gc_drops_facts_of_dead_nodes() {
+        let mut ar = Arena::new();
+        let live = ar.val(1);
+        let dead = ar.val(2);
+        let mut st = MState::new();
+        reg_set(&mut st, 3, live);
+        reg_set(&mut st, 4, dead);
+        st.tags.push((live, crate::abi::TAG_PRIMARY_BOXED));
+        st.tags.push((dead, crate::abi::TAG_PRIMARY_BOXED));
+        st.sizes.push((live, 3));
+        st.sizes.push((dead, 3));
+        barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[]);
+        assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
+        assert_eq!(st.sizes, alloc::vec![(live, 3)]);
     }
 
     /// A kept location's node must not depend on the heap the GC moves: an interior pointer
@@ -3185,7 +3284,7 @@ mod path_check {
     /// word that survives an epoch boundary still points at the same object (a GC that moves
     /// an object replaces every root holding it with a fresh node at the barrier, so the old
     /// pointer node never again matches a src value's current word).
-    fn header_subtag_of(ar: &mut Arena, lit: u32, w: u32) -> Option<u32> {
+    fn header_subtag_of(ar: &mut Arena, lit: u32, w: u32, ep: u32) -> Option<u32> {
         let p = match ar.get(lit) {
             Node::SetCC(_, p, _) => p,
             _ => return None,
@@ -3205,8 +3304,10 @@ mod path_check {
             return None;
         }
         match ar.get(x) {
-            Node::Load(a, _) => {
-                if base_off(ar, a) == (w, -2) {
+            // The header read of the literal's own epoch only (like `word_at`): a header read
+            // before a collection is about the old copy.
+            Node::Load(a, e) => {
+                if e == ep && base_off(ar, a) == (w, -2) {
                     Some(p)
                 } else {
                     None
@@ -3376,7 +3477,7 @@ mod path_check {
     /// the decision's own literal) and the type's row of `type_shape`. True: one immediate test
     /// holds, or `w` is boxed and its header subtag is one of `S`. False: every immediate test
     /// fails, and (`S` empty, or `w` is not boxed, or its header subtag is none of `S`).
-    fn type_set_rule(ar: &mut Arena, l: &Lits, code: u16, w: u32, holds: bool) -> bool {
+    fn type_set_rule(ar: &mut Arena, l: &Lits, code: u16, w: u32, holds: bool, ep: u32) -> bool {
         use crate::abi::{TAG_PRIMARY_BOXED, TAG_PRIMARY_MASK};
         let (imms, subs) = match type_shape(code) {
             Some(x) => x,
@@ -3386,7 +3487,7 @@ mod path_check {
         let mut hdrs: Vec<u32> = Vec::new();
         let mut i = 0;
         while i < l.v.len() {
-            if let Some(p) = header_subtag_of(ar, l.v[i].0, w) {
+            if let Some(p) = header_subtag_of(ar, l.v[i].0, w, ep) {
                 if !hdrs.contains(&p) {
                     hdrs.push(p);
                 }
@@ -3539,7 +3640,10 @@ mod path_check {
     /// The node operands of any node (value operations and word operations).
     fn push_word_operands(ar: &Arena, n: u32, out: &mut Vec<u32>) {
         match ar.get(n) {
-            Node::Op(_, a, b) | Node::Fails(_, a, b) | Node::SetCC(_, a, b) | Node::Opaque(_, a, b) => {
+            // A value node (`Op` / `Fails`) is a leaf on the word side (Lean `Live.Kid` stops at
+            // it): its operands are not read by the word.
+            Node::Op(_, _, _) | Node::Fails(_, _, _) => {}
+            Node::SetCC(_, a, b) | Node::Opaque(_, a, b) => {
                 node_list(ar, out, a);
                 node_list(ar, out, b);
             }
@@ -3614,7 +3718,7 @@ mod path_check {
                 i += 1;
             }
             all.push(lit, pol);
-            type_set_rule(ar, &all, op - OP_TYPE_TEST, wa, holds)
+            type_set_rule(ar, &all, op - OP_TYPE_TEST, wa, holds, ep)
         } else if rule == crate::certcheck_word::W_UNBOX && !holds {
             op == (OP_UNBOX_I64 | 0x8000) && is_small(ar, pre, wa)
         } else if rule == crate::certcheck_word::W_I64_ARITH && !holds {
@@ -4629,6 +4733,24 @@ mod path_check {
             assert!(!value_leaves_kept(&ar, xy, c0, x, zero));
         }
 
+        /// The word-side walk stops at a value node (`Op` / `Fails`), like Lean `Live.Kid`: a
+        /// value leaf under an `Op` inside a word is not read by the word.
+        #[test]
+        fn word_walk_stops_at_value_nodes() {
+            let mut ar = Arena::new();
+            let x = ar.val(0);
+            let y = ar.val(1);
+            let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
+            let w = ar.intern(Node::Add(op, x));
+            let mut out: Vec<u32> = Vec::new();
+            assert!(collect_nodes(&ar, w, NONE, false, &mut out));
+            assert!(contains_u32(&out, op) && contains_u32(&out, x) && !contains_u32(&out, y));
+            let fails = ar.intern(Node::Fails(crate::ssa_sym::ssa::OP_SUB_I64, y, y));
+            let mut out2: Vec<u32> = Vec::new();
+            assert!(collect_nodes(&ar, fails, NONE, false, &mut out2));
+            assert!(!contains_u32(&out2, y));
+        }
+
         /// `W_EXACT_EQ_IMM` relates `=:=` to word equality only against an immediate constant; a
         /// pointer-tagged constant is refused.
         #[test]
@@ -5283,6 +5405,26 @@ mod path_check {
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
             assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
+        }
+
+        /// `W_TYPE_SET` reads the header subtag only from a header load of the literal's own
+        /// epoch: a load taken before a collection (an older epoch) is about the old copy.
+        #[test]
+        fn type_set_refuses_an_old_epoch_header_load() {
+            let mut ar = Arena::new();
+            let w = ar.val(0);
+            let m2 = ar.imm((-2i64) as u64);
+            let a = ar.intern(Node::Add(w, m2));
+            let mask = ar.imm(crate::abi::HDR_SUBTAG_MASK);
+            let tup = ar.imm(crate::abi::HDR_TUPLE);
+            let h1 = ar.intern(Node::Load(a, 1));
+            let p1 = ar.alu(crate::mach::AluOp::And, h1, mask);
+            let cur = ar.intern(Node::SetCC(cond_code(Cond::Eq), p1, tup));
+            let h0 = ar.intern(Node::Load(a, 0));
+            let p0 = ar.alu(crate::mach::AluOp::And, h0, mask);
+            let old = ar.intern(Node::SetCC(cond_code(Cond::Eq), p0, tup));
+            assert!(header_subtag_of(&mut ar, cur, w, 1).is_some());
+            assert!(header_subtag_of(&mut ar, old, w, 1).is_none());
         }
 
         fn tuple_test_fn(op: crate::ssa::PrimOp) -> SsaFunction {
