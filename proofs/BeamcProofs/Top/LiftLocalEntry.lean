@@ -22,7 +22,8 @@ open BeamcProofs.Sim BeamcProofs.Sim.BeamToSsa
 open BeamcProofs.Top.LiftFunIndex (funIndexOf)
 
 /-- **Named input (G4-bsmatch #1719, `DecodeProj.funs_func_info_of_decoded`).** Every FunT entry
-of a decoded module names the entry label of a `func_info` of its arity. -/
+of a decoded module names the entry label of a `func_info` of its arity, and the validator keeps
+that arity at most 255 (`EntryTable`). -/
 def FunTDecodedF0 : Prop :=
   ∀ (bytes : Slice U8) (m : beamc_core.beam.BeamModule),
     beamc_core.beam.decode_module bytes = ok (.Ok m) →
@@ -31,7 +32,7 @@ def FunTDecodedF0 : Prop :=
       m.code.val[i.val]? = some ins ∧ ins.opcode = beamc_core.beam.opcodes.OP_FUNC_INFO ∧
       ins.args.val[2]? = some (.Unsigned n) ∧ i1.val = i.val + 1 ∧
       beamc_core.beam.validate.label_of m i1 = ok (some l) ∧ l.val = fe.label.val ∧
-      n.val = fe.arity.val
+      n.val = fe.arity.val ∧ n.val ≤ 255
 
 private theorem functions_fit' {program : BeamcCore.Opt.ssa.SsaProgram}
     (unique : (program.functions.val.map (fun f => f.id.val)).Nodup) :
@@ -71,7 +72,7 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
       Frontend.moduleContext real.link mod (moduleLiterals real.link real.beam.modules.val info.module.val) =
         some ctx ∧
       ctx.modAtom = m ∧ fe ∈ mod.funs.val ∧ fe.index.val = index ∧ fe.num_free.val = n ∧
-      info.arity.val = fe.arity.val ∧
+      info.arity.val = fe.arity.val ∧ info.arity.val ≤ 255 ∧
       (∀ spc, ctx.pc fe.label.val = some spc → ctx.offsets[info.info_idx.val + 1]? = some spc) ∧
       info.info_idx.val + 1 < mod.code.val.length ∧
       ∃ ins : beamc_core.beam.BeamInstr, mod.code.val[info.info_idx.val + 1]? = some ins ∧
@@ -118,7 +119,7 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
     obtain ⟨dv, hl, _⟩ := Frontend.check_code_instrs hc
     exact ⟨dv, hl, labels d dv hl⟩
   -- `fe`'s label is the entry label of a `func_info` of its arity
-  obtain ⟨i, ins, w, i1, l, insAt, op, arg2, next, labelOf, lv, wv⟩ := funsDecoded bytes d decodedRun fe feMem
+  obtain ⟨i, ins, w, i1, l, insAt, op, arg2, next, labelOf, lv, wv, wSmall⟩ := funsDecoded bytes d decodedRun fe feMem
   have labelsStrip : beamc_core.beam.validate.check_labels (stripReflection d) = ok (.Ok dv) := by
     rw [← labelsChecked]; rfl
   have labelOfStrip : beamc_core.beam.validate.label_of (stripReflection d) i1 = ok (some l) := by
@@ -198,7 +199,7 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
     rw [ha]
     exact ⟨_, rfl, rfl⟩
   refine ⟨stripReflection d, ctx, fe, by rw [kv]; exact mBAt, by rw [kv]; exact ctxRun,
-    ctxAtom.trans mcAtom, feMem, indexEq, freeEq, arity, ?_, ?_, _, nextAtD, opL⟩
+    ctxAtom.trans mcAtom, feMem, indexEq, freeEq, arity, by omega, ?_, ?_, _, nextAtD, opL⟩
   · intro spc pcAt
     obtain ⟨index', insT, atT, labT, offT⟩ := Frontend.resolved_pc_is_label pcAt
     rw [moduleContext_module ctxRun] at atT
@@ -215,5 +216,58 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
   · have bound := Frontend.label_of_none_past lab1
     change info.info_idx.val + 1 < d.code.val.length
     omega
+
+private theorem nodup_map_inj {α : Type} {f : α → Nat} :
+    ∀ {l : List α}, (l.map f).Nodup → ∀ {a b : α}, a ∈ l → b ∈ l → f a = f b → a = b
+  | [], _, _, _, ha, _, _ => by simp at ha
+  | x :: xs, nodup, a, b, ha, hb, same => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at nodup
+    obtain ⟨fresh, rest⟩ := nodup
+    rcases List.mem_cons.mp ha with rfl | ha' <;> rcases List.mem_cons.mp hb with rfl | hb'
+    · rfl
+    · exact (fresh ⟨b, hb', same.symm⟩).elim
+    · exact (fresh ⟨a, ha', same⟩).elim
+    · exact nodup_map_inj rest ha' hb' same
+
+/-- **The local-closure branch of `CALLEE-ENTRY-INDIRECT`, at one FunT index.** The target's
+closure table keyed by `funIndexOf` (`FUNINDEX-TOP`) resolves `(m, index)` to the entry `tpc` of a
+function `g` (`CoreToFullSsa.funs_some`); `g`'s plan row comes from the `func_info` of the FunT
+entry `fe` with that index (`funEntry_info`). The source resolves `(m, index)` in a module with atom
+`m` to the PC of a FunT entry with that index (`sourceAt`, `projectSource_fun`), which is `fe`
+(FunT indices are distinct, `TablesInBounds.funIdsUnique`), so both sides enter `g`'s entry label
+with `arity + free` values, `g`'s parameter count (`calleeEntry_of_label`). -/
+theorem calleeEntry_local (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0) (unique : UniqueIds)
+    {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    (ranges : ∀ m ∈ real.beam.modules.val, LiftFuncRows.FunctionRanges m)
+    (tables : ∀ k mod, real.beam.modules.val[k]? = some mod → Frontend.TablesInBounds mod)
+    {m index spc tpc arity free : Nat}
+    (targetHit : (Opt.Extracted.CoreToFullSsa.programLink core (some (funIndexOf real.plan))).funs m index =
+      some ⟨tpc, ⟨arity, free⟩⟩)
+    (sourceAt : ∀ (k : Nat) (mod : beamc_core.beam.BeamModule) (ctx : Frontend.Context),
+      real.beam.modules.val[k]? = some mod →
+      Frontend.moduleContext real.link mod (moduleLiterals real.link real.beam.modules.val k) = some ctx →
+      ctx.modAtom = m → ∃ fe ∈ mod.funs.val, fe.index.val = index ∧ ctx.pc fe.label.val = some spc ∧
+        arity = fe.arity.val - fe.num_free.val ∧ free = fe.num_free.val)
+    (args : List FullVal) (width : args.length = arity + free) :
+    LiftMixed.CalleeEntry core lifted ⟨⟨m, spc⟩, fun i => args[i]?, [], none⟩
+      ⟨⟨m, tpc⟩, fun i => args[i]?, [], none⟩ := by
+  obtain ⟨g, n, pc, -, gMod, keyed, nLe, -, calleeAt, entryEq⟩ :=
+    BeamcProofs.Opt.Extracted.CoreToFullSsa.funs_some targetHit
+  have calleeAt' : (Opt.Extracted.CoreToFullSsa.programLink core).callee g.id = some (g, pc) := calleeAt
+  simp only [LocalFunEntry.mk.injEq, FunSignature.mk.injEq] at entryEq
+  obtain ⟨rfl, rfl, rfl⟩ := entryEq
+  obtain ⟨gAt, -, -⟩ := programLink_callee_parts calleeAt'
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, info, infoAt, -, -⟩ := LiftMixed.real_linked_lift setting gAt
+  obtain ⟨mod, ctx, fe, modAt, ctxRun, ctxAtom, feMem, feIndex, feFree, infoArity, small, pcOf, -,
+    labelOp⟩ := funEntry_info labels funsDecoded real ranges (unique core real) keyed infoAt
+  obtain ⟨fe', fe'Mem, fe'Index, pcAt, arityEq, freeEq⟩ := sourceAt _ mod ctx modAt ctxRun ctxAtom
+  have inBounds := tables _ mod modAt
+  obtain rfl : fe' = fe :=
+    nodup_map_inj inBounds.funIdsUnique fe'Mem feMem (by rw [fe'Index, feIndex])
+  have fits := (inBounds.funs fe feMem).2.2
+  exact calleeEntry_of_label setting codeFits unique calleeAt' gMod infoAt modAt ctxRun
+    (ctxAtom.trans gMod.symm) (pcOf spc pcAt) labelOp rfl (by omega) args (by rw [width, infoArity]; omega)
 
 end BeamcProofs.Top.LiftHopGeneric
