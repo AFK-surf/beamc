@@ -26,16 +26,17 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 open Aeneas Aeneas.Std Result beamc_core
 open BeamcCore.Lift
 
-/-- The sources an F0 `move` reads: an x register, an atom, `[]`, or a small integer. -/
+/-- The sources an F0 `move` reads: an x register, an atom, `[]`, a small integer, or a module
+literal (`move {literal, i}`, the literal-move switch). -/
 def F0Src : beam.BeamArg → Prop
-  | .XReg _ | .Atom _ | .Nil => True
+  | .XReg _ | .Atom _ | .Nil | .LiteralRef _ => True
   | .LiteralInt v => ssa.program.small_fits v = ok true
   | _ => False
 
-/-- An operand of an F0 instruction: `u`, an atom, `[]`, an integer or an x register (no y or float
-register, no list: `compute_layout` counts only x registers). -/
+/-- An operand of an F0 instruction: `u`, an atom, `[]`, an integer, an x register, a label or a
+module literal (no y or float register, no list: `compute_layout` counts only x registers). -/
 def F0Arg : beam.BeamArg → Prop
-  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
+  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ | .LiteralRef _ => True
   | _ => False
 
 end BeamcProofs.Sim.BeamToSsa.LiftF0Rows

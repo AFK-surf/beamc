@@ -24,6 +24,7 @@ GC and encoding correctness of the certified build is carried by the hops `compo
 -/
 import BeamcProofs.Top.LowHop
 import BeamcProofs.Top.Narrow
+import BeamcProofs.Top.NarrowLiteralsTotal
 import BeamcProofs.Top
 import BeamcProofs.Top.OrchAtoms
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
@@ -466,6 +467,7 @@ theorem sourceProjects_all : Stmt.sourceProjects := by
   intro World isa model prod raw target witness st img run names plan prepared inFragment
   obtain ⟨_, _, _, compiled, _, _⟩ := run
   exact DecodeProj.CompileSpec.sourceProjects compiled names prepared inFragment
+    (Narrow.CompileSpec.moduleLiteralsTotal compiled model.link names)
 
 section Fields
 

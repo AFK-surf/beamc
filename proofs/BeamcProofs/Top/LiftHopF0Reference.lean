@@ -10,7 +10,8 @@ terminators (`LiftF0Rows.lift_function_f0`, under `F0Function`, E1); `verify_fun
 every function (`LiftProgram.lift_program_functions_rows`), so each function has an entry block and
 every `Jump` passes as many arguments as its target has parameters (`Ssa.verify_struct`); every direct
 tail call goes to a linked boxed callee the translation can call (`DirectTailsLinked`: in the caller's
-module, or an export under its own id; for the real output, `directTailsLinked_of_real`); and `ConstSmall` destinations are typed `Term` (`constTyped`).
+module, or an export under its own id; for the real output, `directTailsLinked_of_real`); and `ConstSmall` destinations are typed `Term` (`constTyped`); a module literal's `ConstLiteral`
+writes a `Term` of a literal the link resolves (`LiteralsLinked`).
 -/
 import BeamcProofs.Top.LiftHopF0
 import BeamcProofs.Sim.BeamToSsa.LiftF0Rows
@@ -52,6 +53,13 @@ def ConstTyped (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
   ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
     f.val_types.val[d.val]? = some .Term
 
+/-- Every module literal's constant (`ConstLiteral`, the lift of `move {literal, i}`) writes a
+`Term` value of a literal the program's link resolves. -/
+def LiteralsLinked (core : BeamcCore.Opt.ssa.SsaProgram) : Prop :=
+  ∀ f ∈ core.functions.val, ∀ b ∈ f.blocks.val, ∀ d id,
+    BeamcCore.Opt.ssa.SsaInstr.ConstLiteral d id ∈ b.instrs.val →
+    f.val_types.val[d.val]? = some .Term ∧ ((CoreToFullSsa.programLink core).literal id.val).isSome
+
 /-- The functions of the real program have the F0 shape `scan_functions` / `validate_module`
 give (`F0Function`, instantiated by E1). -/
 def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : Prop :=
@@ -61,7 +69,7 @@ def F0Functions {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core) : P
 /-- **`REFERENCE-F0`.** -/
 def ReferenceF0 : Prop :=
   ∀ (core : BeamcCore.Opt.ssa.SsaProgram) (real : RealLift core), F0Functions real →
-    DirectTailsLinked core → DirectCallsLinked core → ConstTyped core →
+    DirectTailsLinked core → DirectCallsLinked core → ConstTyped core → LiteralsLinked core →
     ∃ std, CoreToFullSsa.program core (linkExternal real.link) = some std
 
 theorem verify_code_of_function {f : BeamcCore.Opt.ssa.SsaFunction}
@@ -86,7 +94,9 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
       BeamcCore.Opt.ssa.SsaInstr.CallDirect dsts c args none ∈ b.instrs.val →
       CoreToFullSsa.DirectCallOk link f c args.val)
     (typed : ∀ b ∈ f.blocks.val, ∀ d n, BeamcCore.Opt.ssa.SsaInstr.ConstSmall d n ∈ b.instrs.val →
-      f.val_types.val[d.val]? = some .Term) :
+      f.val_types.val[d.val]? = some .Term)
+    (literals : ∀ b ∈ f.blocks.val, ∀ d id, BeamcCore.Opt.ssa.SsaInstr.ConstLiteral d id ∈ b.instrs.val →
+      f.val_types.val[d.val]? = some .Term ∧ (link.literal id.val).isSome) :
     CoreToFullSsa.RefFunction link f := by
   obtain ⟨⟨nonempty, _⟩, blocksOk⟩ := BeamcProofs.Ssa.verify_struct f verified
   refine ⟨List.ne_nil_of_length_pos nonempty, fun b member => ⟨?_, ?_⟩⟩
@@ -95,6 +105,7 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
     cases ins <;> try simp only [LiftF0Compact.F0Emit] at emit
     all_goals try simp only [CoreToFullSsa.RefInstr]
     case ConstSmall d n => exact typed b member d n inside
+    case ConstLiteral d id => exact literals b member d id inside
     case CallDirect dsts c args exc =>
       cases exc
       · exact ⟨emit.1, calls b member dsts c args inside⟩
@@ -114,7 +125,7 @@ theorem refFunction_of_rows {link : CoreToFullSsa.Link} {f : BeamcCore.Opt.ssa.S
 
 /-- **`REFERENCE-F0`, proved.** -/
 theorem referenceF0 : ReferenceF0 := by
-  intro core real shapes direct calls typed
+  intro core real shapes direct calls typed literals
   apply CoreToFullSsa.program_some
   intro f member
   obtain ⟨i, atI⟩ := List.getElem?_of_mem member
@@ -135,7 +146,7 @@ theorem referenceF0 : ReferenceF0 := by
     exact shapes _ info m atInfo atModule
   have rows := LiftF0Rows.lift_function_f0 shape (fun _ _ _ _ _ _ => LiftF0Rows.callsDirect_true _) run
   exact refFunction_of_rows (verify_code_of_function verified) rows (direct f member)
-    (calls f member) (typed f member)
+    (calls f member) (typed f member) (literals f member)
 
 end LiftHopGeneric
 

@@ -1126,22 +1126,22 @@ fn opcode_allowed(op: u16) -> bool {
     found
 }
 
-/// A `move` source of the narrow fragment (`LiftF0Emit.F0Src`): an x register, an atom, `[]`, or
-/// an integer that fits a small.
+/// A `move` source of the narrow fragment (`LiftAdmit.moveShape`): an x register, an atom, `[]`,
+/// an integer that fits a small, or a module literal (`move {literal, i}`, `LiftB0Literal`).
 fn narrow_src(a: &BeamArg) -> bool {
     match a {
-        BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil => true,
+        BeamArg::XReg(_) | BeamArg::Atom(_) | BeamArg::Nil | BeamArg::LiteralRef(_) => true,
         BeamArg::LiteralInt(v) => small_fits(*v),
         _ => false,
     }
 }
 
 /// An operand of a narrow instruction (`LiftF0Rows.F0Arg`): `u`, an atom, `[]`, an integer, an
-/// x register or a label. No y or float register and no list, so `compute_layout` counts only x
-/// registers. A label stands only where the opcode's operand kind spec has one: `validate_module`
-/// checks every operand against `OpInfo::spec` (`check_spec`), and among the narrow opcodes only
-/// `label` and the call target of `call` / `call_last` / `call_only` (the shapes `narrow_instr`
-/// checks) take a label.
+/// x register, a label or a module literal. No y or float register and no list, so
+/// `compute_layout` counts only x registers. A label or a literal stands only where the opcode's
+/// operand kind spec has one: `validate_module` checks every operand against `OpInfo::spec`
+/// (`check_spec`); among the narrow opcodes only `label` and the call target of `call` /
+/// `call_last` / `call_only` take a label, and only the source of `move` a literal.
 fn narrow_arg(a: &BeamArg) -> bool {
     matches!(
         a,
@@ -1151,6 +1151,7 @@ fn narrow_arg(a: &BeamArg) -> bool {
             | BeamArg::LiteralInt(_)
             | BeamArg::XReg(_)
             | BeamArg::Label(_)
+            | BeamArg::LiteralRef(_)
     )
 }
 
@@ -1208,9 +1209,8 @@ fn arity_below(a: &BeamArg) -> bool {
 }
 
 /// Index of the first module with an instruction outside the narrow fragment (`len` if none). A
-/// literal table is accepted: no narrow instruction reads a literal (`narrow_arg` has no
-/// `LiteralRef`), and every literal of it converts (`DECODE-LIT-TOTAL`: the lifter resolves its
-/// atoms, `module_literals_keys_narrow` its shapes).
+/// literal table is accepted: every literal of it converts (`DECODE-LIT-TOTAL`: the lifter resolves
+/// its atoms, `module_literals_keys_narrow` its shapes), so a `move {literal, i}` reads a value.
 #[allow(clippy::len_zero)] // `Vec::is_empty` is outside the Aeneas subset.
 fn first_wide_module(prog: &BeamProgram) -> usize {
     let mut bad = prog.modules.len();
@@ -1277,11 +1277,64 @@ fn refused_instr(lifted: &SsaProgram, val_types: &[ValType], ins: &SsaInstr) -> 
                 true
             }
         }
+        SsaInstr::ConstLiteral { dst, lit } => {
+            // A module literal's constant (`move {literal, i}`): a `Term` value of a pool node
+            // (`LiftHopF0Reference.LiteralsLinked`).
+            let d = dst.0 as usize;
+            if d < val_types.len() && (*lit as usize) < lifted.literals.len() {
+                !matches!(val_types[d], ValType::Term)
+            } else {
+                true
+            }
+        }
         SsaInstr::CallBif { mod_atom, fun_atom, exc, .. } => {
             caught_send(lifted, *mod_atom, *fun_atom, exc.is_some())
         }
         _ => false,
     }
+}
+
+/// Every id of `ids` names a pool node before node `k`.
+fn ids_below(ids: &[u32], k: usize) -> bool {
+    let mut all = true;
+    let mut j = 0;
+    while j < ids.len() {
+        if ids[j] as usize >= k {
+            all = false;
+        }
+        j += 1;
+    }
+    all
+}
+
+/// A pool node the reference translation converts once its children have
+/// (`CoreToFullSsa.literalNode`): every child an earlier node, a map with as many keys as values,
+/// a bitstring within its bytes, and no native record.
+fn pool_node_narrow(node: &LitNode, k: usize) -> bool {
+    match node {
+        LitNode::Tuple(ids) => ids_below(ids, k),
+        LitNode::Cons { head, tail } => (*head as usize) < k && (*tail as usize) < k,
+        LitNode::Map { keys, values } => {
+            keys.len() == values.len() && ids_below(keys, k) && ids_below(values, k)
+        }
+        LitNode::Binary { bytes, bit_size } => *bit_size <= (bytes.len() as u64) * 8,
+        LitNode::NativeRecord { .. } => false,
+        _ => true,
+    }
+}
+
+/// Index of the first pool node outside `pool_node_narrow` (`len` if none): the whole pool then
+/// converts, in order (`CoreToFullSsa.literalTable`).
+fn first_wide_pool_node(lifted: &SsaProgram) -> usize {
+    let mut bad = lifted.literals.len();
+    let mut k = 0;
+    while k < lifted.literals.len() {
+        if bad == lifted.literals.len() && !pool_node_narrow(&lifted.literals[k], k) {
+            bad = k;
+        }
+        k += 1;
+    }
+    bad
 }
 
 fn refused_block(lifted: &SsaProgram, val_types: &[ValType], b: &super::SsaBlock) -> bool {
@@ -1930,6 +1983,9 @@ fn first_untabled_module(prog: &BeamProgram) -> usize {
 /// - no `send` is caught (`CallBif erlang:'!'/2` with an exception edge);
 /// - no block ends in a builtin tail call of `erlang:apply/2` or `/3` (`apply_bif`);
 /// - every `ConstSmall` writes a `Term` value (`emit_constant` makes it with `new_val(Term)`);
+/// - every `ConstLiteral` writes a `Term` value of a pool node, and every pool node converts once
+///   its children have (`first_wide_pool_node`: children earlier, maps with as many keys as
+///   values, bitstrings within their bytes, no native record);
 /// - every function range passes `range_ok` (`F0-FUNCTION`), no module is named `erlang`, and no
 ///   module exports a closed-world override name;
 /// - no module's atom table names an atom twice (`U1`);
@@ -1977,6 +2033,10 @@ pub fn check_narrow(
     if n < prog.modules.len() {
         return Err(lerr("native record literal, select key outside small integers and atoms, is_tagged_tuple arity beyond u32, or a label naming a try landing in the certified build"));
     }
+    let p = first_wide_pool_node(lifted);
+    if p < lifted.literals.len() {
+        return Err(lerr("literal pool node naming a later node, a map with unequal key and value counts, a bitstring beyond its bytes or a native record in the certified build"));
+    }
     Ok(())
 }
 
@@ -1994,6 +2054,8 @@ pub struct NarrowReport {
     pub functions: Vec<Vec<(usize, u8)>>,
     /// Per lifted function: a refused call or constant (`refused_block`).
     pub lifted: Vec<bool>,
+    /// A literal pool node outside `pool_node_narrow` (`first_wide_pool_node`).
+    pub pool: bool,
 }
 
 /// More than `u32::MAX` instructions.
@@ -2109,7 +2171,8 @@ pub fn narrow_report(prog: &BeamProgram, lifted: &SsaProgram) -> NarrowReport {
         refused.push(found);
         f += 1;
     }
-    NarrowReport { module, functions, lifted: refused }
+    let pool = first_wide_pool_node(lifted) < lifted.literals.len();
+    NarrowReport { module, functions, lifted: refused, pool }
 }
 
 /// The sequential reference lifter: every function lifted in order against the pool grown
@@ -2544,5 +2607,47 @@ mod local_call_tests {
         assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::Unsigned(1), BeamArg::Label(7), BeamArg::Unsigned(0)])));
         // Apply stays outside (#1604).
         assert!(!narrow_instr(&ins(112, alloc::vec![BeamArg::Unsigned(3)])));
+    }
+}
+
+#[cfg(test)]
+mod literal_move_tests {
+    use super::*;
+    use crate::beam::BeamInstr;
+
+    /// The literal-move switch: `move {literal, i} → x` is in the narrow fragment; a literal into a
+    /// y register, and a literal operand of any other narrow opcode's shape, are refused.
+    #[test]
+    fn literal_move_in_the_narrow_fragment() {
+        let ins = |op: u16, args: Vec<BeamArg>| BeamInstr { opcode: op, args };
+        assert!(narrow_instr(&ins(64, alloc::vec![BeamArg::LiteralRef(0), BeamArg::XReg(3)])));
+        assert!(!narrow_instr(&ins(64, alloc::vec![BeamArg::LiteralRef(0), BeamArg::YReg(0)])));
+        assert!(!narrow_instr(&ins(64, alloc::vec![BeamArg::XReg(0), BeamArg::LiteralRef(0)])));
+        assert!(!narrow_instr(&ins(4, alloc::vec![BeamArg::LiteralRef(0), BeamArg::Label(7)])));
+    }
+
+    /// The pool check behind `ConstLiteral`: children name earlier nodes, maps pair keys with
+    /// values, bitstrings fit their bytes, no native record.
+    #[test]
+    fn pool_nodes_in_the_narrow_fragment() {
+        assert!(pool_node_narrow(&LitNode::Cons { head: 0, tail: 1 }, 2));
+        assert!(!pool_node_narrow(&LitNode::Cons { head: 0, tail: 2 }, 2));
+        assert!(pool_node_narrow(&LitNode::Tuple(alloc::vec![0, 1]), 2));
+        assert!(!pool_node_narrow(&LitNode::Tuple(alloc::vec![3]), 2));
+        assert!(pool_node_narrow(&LitNode::Map { keys: alloc::vec![0], values: alloc::vec![1] }, 2));
+        assert!(!pool_node_narrow(&LitNode::Map { keys: alloc::vec![0], values: alloc::vec![] }, 2));
+        assert!(pool_node_narrow(&LitNode::Binary { bytes: alloc::vec![0], bit_size: 8 }, 0));
+        assert!(!pool_node_narrow(&LitNode::Binary { bytes: alloc::vec![0], bit_size: 9 }, 0));
+        assert!(!pool_node_narrow(
+            &LitNode::NativeRecord {
+                mod_atom: 0,
+                name_atom: 0,
+                exported: true,
+                field_atoms: alloc::vec![],
+                values: alloc::vec![],
+            },
+            0
+        ));
+        assert!(pool_node_narrow(&LitNode::Small(1), 0));
     }
 }

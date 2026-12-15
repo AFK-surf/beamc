@@ -21,7 +21,7 @@ open scoped BeamcProofs.Sim.BeamToSsa.LiftF0Rows
 
 /-- An operand `compute_layout` reads only into the X area, if at all. -/
 def SimpleArg : beamc_core.beam.BeamArg → Prop
-  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ => True
+  | .Unsigned _ | .Atom _ | .Nil | .LiteralInt _ | .XReg _ | .Label _ | .LiteralRef _ => True
   | _ => False
 
 private theorem index_some {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}

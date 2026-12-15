@@ -606,6 +606,7 @@ mod certified_build_tests {
         assert_eq!(r.module, alloc::vec![0u8]);
         assert!(r.functions[0].len() > 1 && r.functions[0].iter().all(|f| f.1 == 0), "{:?}", r.functions);
         assert!(r.lifted.iter().all(|b| !*b));
+        assert!(!r.pool);
         let mut wide = prog.clone();
         let code = &mut wide.modules[0].code;
         let k = (1..code.len())
