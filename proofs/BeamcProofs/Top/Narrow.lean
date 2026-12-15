@@ -70,12 +70,12 @@ private theorem done_cont {α β : Type} {a : α} {b : β} :
 /-! ### The allowlist -/
 
 /-- An allowed opcode is F0 and, until the local-call switch adds them to `CERTIFIED_OPCODES`,
-neither `call_last` (5) nor `call_only` (6). -/
+neither `call` (4), `call_last` (5) nor `call_only` (6). -/
 theorem opcode_allowed_true_nonlocal {op : U16} (h : ssa.program.opcode_allowed op = ok true) :
-    op.val ∈ F0Opcodes ∧ op.val ≠ 5 ∧ op.val ≠ 6 := by
+    op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6 := by
   unfold ssa.program.opcode_allowed ssa.program.opcode_allowed_loop at h
-  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ F0Opcodes ∧ op.val ≠ 5 ∧ op.val ≠ 6) s.1 s.2)
-    (fun r => r = true → op.val ∈ F0Opcodes ∧ op.val ≠ 5 ∧ op.val ≠ 6) ?_ ?_ _ _ (by simp) h rfl
+  refine loop_success _ (fun s : Bool × Usize => (fun found _ => found = true → op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6) s.1 s.2)
+    (fun r => r = true → op.val ∈ F0Opcodes ∧ op.val ≠ 4 ∧ op.val ≠ 5 ∧ op.val ≠ 6) ?_ ?_ _ _ (by simp) h rfl
   · rintro ⟨found, k⟩ ⟨found', k'⟩ inv step
     try simp only at inv ⊢
     try dsimp only at step
@@ -210,10 +210,12 @@ theorem narrow_instr_true {ins : beam.BeamInstr} (h : ssa.program.narrow_instr i
       show (Slice.from ins.args.val ins.args.property).val = ins.args.val
       rw [Slice.from_val]
     rwa [dv] at this
-  obtain ⟨member, no5, no6⟩ := opcode_allowed_true_nonlocal ha
+  obtain ⟨member, no4, no5, no6⟩ := opcode_allowed_true_nonlocal ha
   have noLocal : (ins.opcode = 6#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) ∧
-      (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) :=
-    ⟨fun e => absurd (by rw [e]; rfl) no6, fun e => absurd (by rw [e]; rfl) no5⟩
+      (ins.opcode = 5#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l, .Unsigned 0#u64] ∧ a.val ≤ 255) ∧
+      (ins.opcode = 4#u16 → ∃ a l, ins.args.val = [.Unsigned a, .Label l] ∧ a.val ≤ 255) :=
+    ⟨fun e => absurd (by rw [e]; rfl) no6, fun e => absurd (by rw [e]; rfl) no5,
+      fun e => absurd (by rw [e]; rfl) no4⟩
   by_cases o78 : ins.opcode = 78#u16
   · simp only [o78, ↓reduceIte] at h
     by_cases two78 : alloc.vec.Vec.len ins.args = 2#usize

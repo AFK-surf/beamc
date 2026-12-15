@@ -864,17 +864,20 @@ theorem lower_call_ext_only_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) 
 position after a `func_info` of its arity. -/
 theorem lower_call_local_isSome (ctx : Context) (pc : Nat) (ins : BeamInstr) (n : U64) (lab : U32)
     (shape : ins.opcode.val = 5 ∧ (∃ z, ins.args.val = [.Unsigned n, .Label lab, .Unsigned z]) ∨
-      ins.opcode.val = 6 ∧ ins.args.val = [.Unsigned n, .Label lab])
+      ins.opcode.val = 6 ∧ ins.args.val = [.Unsigned n, .Label lab] ∨
+      ins.opcode.val = 4 ∧ ins.args.val = [.Unsigned n, .Label lab])
     {index : Nat} {info : BeamInstr} {x y : U32} {declared : U64}
     (nz : lab.val ≠ 0) (tgt : target ctx.module lab.val = some index) (inz : index ≠ 0)
     (infoAt : ctx.module.code.val[index - 1]? = some info)
     (iargs : info.args.val = [.Atom x, .Atom y, .Unsigned declared]) (iop : info.opcode.val = 2)
     (decl : declared.val = n.val) (off : index < ctx.offsets.size) (small : n.val ≤ 255) :
     (lowerInstruction ctx pc ins).isSome := by
-  have body : (callLocal ctx n (.Label lab) .tail).isSome := by
+  have body : ∀ mode, (callLocal ctx n (.Label lab) mode).isSome := by
+    intro mode
     simp [callLocal, nz, tgt, inz, infoAt, iargs, iop, decl, off, arguments, small]
-  rcases shape with ⟨op, z, args⟩ | ⟨op, args⟩
-  · simpa [lowerInstruction, op, args, lowerSingle] using body
-  · simpa [lowerInstruction, op, args, lowerSingle] using body
+  rcases shape with ⟨op, z, args⟩ | ⟨op, args⟩ | ⟨op, args⟩
+  · simpa [lowerInstruction, op, args, lowerSingle] using body .tail
+  · simpa [lowerInstruction, op, args, lowerSingle] using body .tail
+  · simpa [lowerInstruction, op, args, lowerSingle] using body (.keep 0)
 
 end BeamcProofs.Frontend

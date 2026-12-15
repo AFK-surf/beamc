@@ -53,7 +53,7 @@ theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : J
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
     rcases f0_lowered f0 lowered with ⟨op, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
+        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
     rotate_right
     · obtain ⟨rfl, -⟩ := List.cons.inj hl
       rw [image_gcSafepoint image] at family
@@ -69,6 +69,7 @@ theorem jump_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) (sites : J
     · cases h : LiftSourceNames.canonicalPrimitive real.names .move <;>
         simp [h, LiftIndirect.foldInstruction] at image <;> subst image <;>
         simp [instrFamily, primFamily_ne_jump] at family
+    · subst image; simp [LiftIndirect.foldInstruction, instrFamily] at family
     · subst image; simp [LiftIndirect.foldInstruction, instrFamily] at family
     · subst image; simp [LiftIndirect.foldInstruction, instrFamily] at family
   · exact ⟨some 0, .blockLabel label (pending runtime core real lifted folded s t setting allowed label)⟩
@@ -98,7 +99,7 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
     rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
+        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
     all_goals
       obtain ⟨rfl, -⟩ := List.cons.inj hl
       simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,
