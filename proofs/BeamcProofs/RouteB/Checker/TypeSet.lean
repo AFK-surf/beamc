@@ -1087,9 +1087,46 @@ theorem codes27 :
     ((27#u16 = 26#u16) = False) ∧ ((27#u16 = 28#u16) = False) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> exact eq_false (by decide)
 
-set_option maxHeartbeats 2000000 in
-theorem rule_sound_W_TYPE_SET_probe (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_TYPE_SET := by
+/-- The memory premises `W_TYPE_SET` reads under (named): the view agrees with the current
+epoch's memory (`ViewAgreesYoung` / `ViewAgreesOld`, V2 / L1), and the header loads the rule reads
+are of the current epoch (P1 12-15 01:56 (b): `word_at` / `header_subtag_of` accept only
+`Load(_, ep)`, V1b, fail-closed; derived from the extraction once it lands). -/
+def TypeSetEnv : Prop :=
+  ∀ (T : BeamcCore.Opt.ssa_sym.sym.Arena) (E : WEnv), T.overflow = false →
+    Wexpand.ViewAgreesAll E ∧
+    ∀ (x a1 e : Std.U32), (wArena T)[x.val]? = some (.Load a1 e) → e.val = E.epoch
+
+theorem opRow_mid {o : Nat} (ho : 22 ≤ o) (va : FullVal) (x : Option FullVal) :
+    BeamcProofs.SsaSym.opRow o va x = none := by
+  unfold BeamcProofs.SsaSym.opRow
+  split <;> first | omega | rfl
+
+theorem evalOpX_tt {names : List String} {o : Nat} (h1 : 100 ≤ o) (h2 : o < 200) {va : FullVal}
+    {x : Option FullVal} {v : FullVal} (h : BeamcProofs.SsaSym.evalOpX names o va x = some v) :
+    x = none ∧ ∃ b, BeamcProofs.SsaSym.typeTestVal (o - 100) va = some b ∧ v = .bool b := by
+  unfold BeamcProofs.SsaSym.evalOpX at h
+  rw [opRow_mid (by omega)] at h
+  dsimp only at h
+  unfold BeamcProofs.SsaSym.extEval at h
+  rw [if_pos ⟨h1, h2⟩] at h
+  cases x with
+  | some _ => simp at h
+  | none =>
+    refine ⟨rfl, ?_⟩
+    simp only at h
+    cases ht : BeamcProofs.SsaSym.typeTestVal (o - 100) va with
+    | none => rw [ht] at h; cases h
+    | some b => rw [ht] at h; simp only [Option.map_some, Option.some.injEq] at h; exact ⟨b, rfl, h.symm⟩
+
+set_option maxHeartbeats 4000000 in
+/-- **`W_TYPE_SET`**: a type test `Op(OP_TYPE_TEST + c, a)` is the literals' tag / mask and
+header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. -/
+theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (henv : TypeSetEnv) :
+    RuleSound certcheck_word.W_TYPE_SET := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
+  have hwx := Wexpand.wexpandSoundThm_of hprem
+  obtain ⟨small, -, -, -, -, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
+  obtain ⟨hview, hcur⟩ := henv ar' E hov
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n11, n18, n20, n23, n26, n28⟩ := codes27
   rw [c27] at h
@@ -1097,14 +1134,162 @@ theorem rule_sound_W_TYPE_SET_probe (hwx : WexpandSoundThm) : RuleSound certchec
   simp only [c1, c6, c11, c18, c20, c23, c26, c27, c28, n1, n6, n11, n18, n20, n23, n26, n28,
     if_false, ite_false, ↓reduceIte] at h
   obtain ⟨n, hn, h⟩ := (bind_eq_ok _ _ _).mp h
+  have hget := BeamcProofs.CertCheck.ArenaOk.get_ok hn
+  have hfr := Wexpand.wexpandFrameThm
+  have c100 : (ssa_sym.ssa.OP_TYPE_TEST : Std.U16).val = 100 := by unfold ssa_sym.ssa.OP_TYPE_TEST; rfl
   cases n with
   | Op op a b =>
     simp only at h
-    trace_state
-    sorry
+    obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
+    have hb2 := Word.second_opnd hwb
+    have g12 := Word.second_grows hb2
+    have p1 := hfr _ _ _ _ _ _ _ _ hwa
+    have fin : wa ≠ ssa_sym.sym.NONE → ∀ all2 (i1 : Std.U16),
+        (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) → i1.val + 100 = op.val → i1.val < 100 →
+        certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds = ok (true, ar') →
+        CondIs E cond.val holds := by
+      intro hwa0 all2 i1 hsub hi1 hi1l hts
+      have hlt2 : LitsTrue ρ all2 := fun p hp => by
+        rcases hsub p hp with hp | rfl
+        · exact hpre p hp
+        · exact hlit
+      have hll2 : LitsLive E ar' all2 := fun p hp => by
+        rcases hsub p hp with hp | rfl
+        · exact hpl p hp
+        · exact hll
+      obtain ⟨imms, subs, hshape, g2, hlive, htrue, hfalse⟩ :=
+        Wexpand.type_set_words hp small hov hlt2 hts (Wexpand.Grows.refl _)
+      have hget' := prefix_get (p1.1.trans (g12.1.trans g2.1)) hget
+      have h14 : op.val ≠ 14 := by omega
+      have hT := absArena_op hget' h14
+      obtain ⟨⟨t, v⟩, hv⟩ := Option.isSome_iff_exists.mp hsome
+      obtain ⟨ht, -, hden⟩ := vs.sem _ _ _ hv
+      have hd := hden (by rintro ⟨o, a', b', e⟩; rw [hget'] at e; cases e)
+      obtain ⟨va, hva, hcase⟩ := denote_op_some hT hd
+      have hev : BeamcProofs.SsaSym.evalOpX V.names op.val va none = some v := by
+        rcases hcase with ⟨-, he⟩ | ⟨-, vb, -, he⟩
+        · exact he
+        · exact absurd (evalOpX_tt (by omega) (by omega) he).1 (by simp)
+      obtain ⟨-, bb, htt, rfl⟩ := evalOpX_tt (by omega) (by omega) hev
+      obtain ⟨ins, out, hsig, hm⟩ := vs.typed cond.val op.val a.val b.val (.inl hT)
+      have hsig' : BeamcProofs.SsaSym.opSig op.val = some ([some .Term], .Bool) := by
+        unfold BeamcProofs.SsaSym.opSig; rw [if_pos ⟨by omega, by omega⟩]
+      rw [hsig'] at hsig
+      simp only [Option.some.injEq, Prod.mk.injEq] at hsig
+      obtain ⟨rfl, rfl⟩ := hsig
+      obtain ⟨fa, -⟩ := hm
+      have la := lane_of vs fa hva
+      have o2 := no_ovf_back g2.2 hov
+      have o1 := no_ovf_back g12.2 o2
+      have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
+      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g2.1) o1 (hlive hll2) va hva
+      rw [la] at ra
+      simp only [LaneRepr] at ra
+      have hcode : op.val - 100 = i1.val := by omega
+      rw [hcode] at htt
+      have hiff := BeamcProofs.Sim.ReprRules.TypeShape.typeShape_sound hshape ra htt
+      -- the header word read through the agreeing view
+      have hdr_eq : ∀ hdr, Wexpand.HdrNode ρ ar' wa hdr → ∀ hd,
+          E.view.stable (ρ wa.val - 2#64).toNat = some hd →
+          ρ hdr.val = BitVec.ofNat 64 hd.toNat &&& 60#64 :=
+        fun hdr hn hd hs => Wexpand.hdr_val hp hview hcur hn hs
+      have hcvt : ∀ (hd : UInt64) (s : Std.U64), (BitVec.ofNat 64 hd.toNat &&& 60#64 = s.bv ↔
+          (hd &&& 60).toNat = s.val) := by
+        intro hd s
+        rw [BeamcProofs.Sim.ReprRules.TypeShape.u64_and60]
+        constructor
+        · intro e
+          have := congrArg BitVec.toNat e
+          simpa [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hd.toNat_lt] using this
+        · intro e
+          apply BitVec.eq_of_toNat_eq
+          simpa [BitVec.toNat_and, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hd.toNat_lt] using e
+      have hbb : bb = holds := by
+        cases holds
+        · obtain ⟨hni, hns⟩ := hfalse rfl
+          cases e : bb
+          · rfl
+          · exfalso
+            rcases hiff.mp e with ⟨q, hq, hqe⟩ | ⟨h3, s, hs, hd, hst, hds⟩
+            · exact hni q hq hqe
+            · rcases hns with e0 | e0 | ⟨hdr, hn, hne⟩
+              · rw [e0] at hs; cases hs
+              · exact e0 h3
+              · simp only [Bool.false_eq_true, ↓reduceIte] at hne
+                exact hne s hs (by rw [hdr_eq hdr hn hd hst]; exact (hcvt hd s).mpr hds)
+        · rcases htrue rfl with ⟨q, hq, hqe⟩ | ⟨h3, hdr, hn, hsays⟩
+          · exact hiff.mpr (.inl ⟨q, hq, hqe⟩)
+          · simp only [↓reduceIte] at hsays
+            obtain ⟨s, hs, hse⟩ := hsays
+            obtain ⟨hd, hst⟩ := BeamcProofs.Sim.ReprRules.TypeShape.fullRepr_boxed_header ra h3
+            refine hiff.mpr (.inr ⟨h3, s, hs, hd, hst, ?_⟩)
+            exact (hcvt hd s).mp (by rw [← hdr_eq hdr hn hd hst]; exact hse)
+      subst hbb
+      simp only [BeamcProofs.SsaSym.valLane] at ht
+      subst ht
+      exact hv
+    change (if _ then _ else _) = _ at h
+    split at h
+    · ok_inj h; exact h.1.elim
+    rename_i hwa0
+    split at h
+    · split at h
+      · ok_inj h; exact h.1.elim
+      first
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop1_sub) h
+           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop2_sub) h
+           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop3_sub) h
+           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop0_sub) h
+           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+    · first
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop3_sub) h
+           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop1_sub) h
+           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop2_sub) h
+           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+        | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop0_sub) h
+           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
   | Fails op a b =>
     simp only at h
-    trace_state
-    sorry
+    obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
+    simp only [lift] at hop1; ok_inj hop1
+    obtain ⟨⟨wa, ar1, work1⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨ar2, work2, wb⟩, -, h⟩ := (bind_eq_ok _ _ _).mp h
+    -- `op | 0x8000` is no type-test code
+    have hbig : 200 ≤ op1.val := by
+      rw [← hop1, UScalar.val_or]
+      have : (32768#u16).val = 32768 := rfl
+      rw [this]
+      exact le_trans (by decide) (Nat.right_le_or)
+    have tail : ∀ (X : Result (Bool × Arena × Std.U64)),
+        (if op1 ≥ ssa_sym.ssa.OP_TYPE_TEST then do
+          let i ← ssa_sym.ssa.OP_TYPE_TEST + 100#u16
+          if op1 < i then X else ok (false, ar2, work2)
+        else ok (false, ar2, work2)) = ok (true, ar', work') → False := by
+      intro X hx
+      split at hx
+      · obtain ⟨i, hi, hx⟩ := (bind_eq_ok _ _ _).mp hx
+        have hiv : i.val = 200 := by
+          have := UScalar.add_equiv ssa_sym.ssa.OP_TYPE_TEST 100#u16
+          rw [hi] at this; simp only [c100] at this; omega
+        split at hx
+        · rename_i hlt
+          have := hlt; simp only [UScalar.lt_equiv, hiv] at this; omega
+        · ok_inj hx; exact hx.1.elim
+      · ok_inj hx; exact hx.1.elim
+    change (if _ then _ else _) = _ at h
+    split at h
+    · ok_inj h; exact h.1.elim
+    split at h
+    · split at h
+      · ok_inj h; exact h.1.elim
+      · exact (tail _ h).elim
+    · exact (tail _ h).elim
   | _ => simp at h
+
 end BeamcProofs.RouteB.Cut.Word
