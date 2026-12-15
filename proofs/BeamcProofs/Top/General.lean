@@ -56,7 +56,9 @@ of `certified_obligations` besides the driver's `Ok`.
 * `driverChecked` (`META-DRIVER`, A; E for `verify_object_tables`): when the driver returns an
   object, it is what the certified orchestration returns, as loaded (the driver runs
   `verify_object_tables` and fails closed). Today `EndToEndObligations.driver` asks this per
-  input; as a clause about the driver model it is one statement for all inputs. -/
+  input; as a clause about the driver model it is one statement for all inputs. `DriverAgrees`'s
+  literal-symbol conjunct (`obj.dataSyms = img.dataSyms`) is trusted (META-DRIVER):
+  `verify_object_tables` compares no literal symbol. -/
 structure FixedModel (prod : Production) (target : Target) : Prop where
   driverChecked : ∀ raw witness obj, prod.driver raw target witness = some obj →
     ∃ img, prod.compileProgram certifiedMode (prod.canonicalOrder raw) target witness = some img ∧
