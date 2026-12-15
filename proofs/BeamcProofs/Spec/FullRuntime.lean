@@ -91,6 +91,14 @@ inductive WaitOutcome where
   | blocked
   deriving Repr
 
+/-- What one drain of a process's inbound signal queue delivers (`scheduler::fetch_signals`,
+`scheduler.rs:3866`, through `handle_signal`): the messages it enqueues, with their lane
+(`true` = priority: `PrioMsg`, a priority `MonitorDown`), in arrival order, and the exit an exit
+or link signal sets (no messages follow a set exit: `handle_signal` drops them). -/
+structure Fetched where
+  messages : List (Bool × FullVal) := []
+  exit : Option FullVal := none
+
 structure Runtime (World : Type) where
   atoms : CallerSensitiveAtoms
   tryClauseAtom : Nat
@@ -120,6 +128,11 @@ structure Runtime (World : Type) where
   `on_load` still runs. The default (no NIF anywhere) is the runtime of a program without
   `-nifs` stubs, for which `nif_start` is inert. -/
   nifLoaded : World → Nat → Nat → Nat → Bool := fun _ _ _ _ => false
+  /-- R-RT-FETCH (`TCB-ORACLE`). One drain of process `pid`'s inbound signal queue
+  (`scheduler::fetch_signals`): every message and exit that reaches a process reaches it through
+  this request, with the world (other processes, links, monitors, timers) moving on. The default
+  (nothing ever arrives) is the runtime of a run with one process: `F0-ONE-PROCESS`. -/
+  fetch : World → EntityId → Fetched × World := fun w _ => ({}, w)
 
 /-- A BIF call on the world. A table MFA (`pureBif`) is a value: its outcome is
 `inlineBifOutcome`, the world is unchanged and no event is emitted. Every other call asks the
@@ -133,6 +146,36 @@ def Runtime.bifStep (runtime : Runtime World) (world : World)
     let request := BifRequest.at runtime.atoms callerMod modAtom funAtom args
     let (outcome, next) := runtime.invokeBif world request
     (outcome, next, [request.event outcome])
+
+/-- Zero or more fetches of process `pid`'s signals, each one a `Runtime.fetch` request with the
+world threaded through: the messages of every fetch in order, the first exit, and no messages
+after it (`handle_signal` drops them once an exit is pending). Which runtime calls fetch, and how
+often, is the runtime's choice; no arrival enters but through the oracle. -/
+inductive Runtime.Fetches (runtime : Runtime World) (pid : EntityId) :
+    World → List (Bool × FullVal) → Option FullVal → World → Prop
+  | done (w : World) : Runtime.Fetches runtime pid w [] none w
+  | fetch {w w₁ w' : World} {f : Fetched} {msgs : List (Bool × FullVal)} {exit : Option FullVal} :
+      runtime.fetch w pid = (f, w₁) → Runtime.Fetches runtime pid w₁ msgs exit w' →
+      Runtime.Fetches runtime pid w
+        (f.messages ++ if f.exit.isSome then [] else msgs) (f.exit.orElse fun _ => exit) w'
+
+/-- **`F0-ONE-PROCESS`** (named premise; false for hello, whose boot spawns processes): nothing
+ever reaches a process, i.e. the run has one process and no runtime system process signals it.
+Until SIGNAL-FETCH-COMMUTE (F2 step 5) closes, a theorem under this premise is vacuous for every
+program whose run has a second process. -/
+def Runtime.OneProcess (runtime : Runtime World) : Prop :=
+  ∀ w pid, runtime.fetch w pid = ({}, w)
+
+theorem Runtime.Fetches.of_oneProcess {runtime : Runtime World} (one : runtime.OneProcess)
+    {pid : EntityId} {w w' : World} {msgs : List (Bool × FullVal)} {exit : Option FullVal}
+    (h : runtime.Fetches pid w msgs exit w') : msgs = [] ∧ exit = none ∧ w' = w := by
+  induction h with
+  | done => exact ⟨rfl, rfl, rfl⟩
+  | fetch hf _ ih =>
+    rw [one] at hf
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hf
+    obtain ⟨rfl, rfl, rfl⟩ := ih
+    exact ⟨rfl, rfl, rfl⟩
 
 /-- A BIF call of a process: `bifStep` on its world. -/
 def Runtime.callBif (runtime : Runtime World) (process : Process World)

@@ -186,7 +186,7 @@ theorem x86FirstHopNative_bootEntered {mask : Nat → Nat} {sym : Callee → Str
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →

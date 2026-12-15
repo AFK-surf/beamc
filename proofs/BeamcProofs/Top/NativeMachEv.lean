@@ -127,6 +127,10 @@ def Stmt.nativeMachEv : Prop :=
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
+    -- F0-ONE-PROCESS (named premise; FALSE for hello, which runs 47 processes): no signal ever
+    -- reaches the process. Until SIGNAL-FETCH-COMMUTE closes it, the statement is vacuous for any
+    -- program in whose run a second process appears.
+    model.runtime.OneProcess →
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals
 

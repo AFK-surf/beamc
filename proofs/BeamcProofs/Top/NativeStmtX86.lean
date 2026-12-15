@@ -54,7 +54,8 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     (thunks : ∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch
-        (objRows Arch.x86 obj)) :
+        (objRows Arch.x86 obj))
+    (one : model.runtime.OneProcess) :
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   obtain ⟨eR, extra, e1, cs, -, final, hfin, rfl⟩ := run
@@ -177,7 +178,7 @@ theorem nativeMachEv_x86 {World : Type} {obj : Image}
     hxr.1 hxr.2
     (FrameFits.frameFits_of_compileSpec (P := (instX86 st (Image.ofProgram final) out w steps bootRet literals (directBifKey obj)).prog)
       cs certified_certifiedMode (fun _ => rfl) (fun _ => rfl)) D P F (by rw [etext, erelocs, hsites]; exact hLea)
-    noSite paramsFit csrRows (fun e => e.limitLo)
+    noSite paramsFit csrRows (fun e => e.limitLo) one
     (ahead_instX86 cs hv agrees hatoms loads bifTable)
 
 /-- **The x86-64 conjunct of `Stmt.nativeMachEv`**, exactly as the statement writes it. -/
@@ -201,11 +202,15 @@ theorem stmt_nativeMachEv_x86 :
     (∀ (prog : Prog) (tbl : AbiTable World), ProgOfImage Arch.x86 obj literals bootRet prog tbl →
       ThunkReturnX86 obj.text obj.relocs model.abi model.runtime (x86RedsBackend obj.text)
         obj.redsSites Sim.F0.AbiWitness.abiReal prog tbl OpFactsX86Cert.x86CalleeSym x86Scratch (objRows Arch.x86 obj)) →
+    -- F0-ONE-PROCESS (named premise; FALSE for hello, which runs 47 processes): no signal ever
+    -- reaches the process. Until SIGNAL-FETCH-COMMUTE closes it, the statement is vacuous for any
+    -- program in whose run a second process appears.
+    model.runtime.OneProcess →
     NativeMachEvConcl (x86LTSR obj.text obj.relocs) (x86RedsBackend obj.text) model .LinuxX86_64
       st img obj bootRet literals := by
   intro World obj model prod raw witness st img funs bootRet literals run agrees _coherent boots marks
-    loads bifTable thunks
-  exact nativeMachEv_x86 run agrees boots marks loads bifTable thunks
+    loads bifTable thunks one
+  exact nativeMachEv_x86 run agrees boots marks loads bifTable thunks one
 
 /-- **`Stmt.nativeMachEv`** (x86-64). -/
 theorem nativeMachEv_all : Stmt.nativeMachEv := stmt_nativeMachEv_x86

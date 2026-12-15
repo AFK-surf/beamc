@@ -91,6 +91,15 @@ def clearMarker (mb : MailboxW) (ref : EntityId) : MailboxW :=
 def words (mb : MailboxW) : List (BitVec 64) := mb.messages.map (·.word)
 
 /-- Everything but the words: what a collection keeps and arrivals extend. -/
+/-- The arrivals of a fetch: words `ws` enqueued in order, each on its lane in `lanes`. -/
+def arrive (mb : MailboxW) (ws : List (BitVec 64)) (lanes : List Bool) : MailboxW :=
+  (ws.zip lanes).foldl (fun mb p => mb.enqueue p.2 p.1) mb
+
+@[simp] theorem arrive_nil (mb : MailboxW) (lanes : List Bool) : mb.arrive [] lanes = mb := rfl
+
+@[simp] theorem arrive_nil_lanes (mb : MailboxW) (ws : List (BitVec 64)) : mb.arrive ws [] = mb := by
+  simp [arrive]
+
 def ctl (mb : MailboxW) :
     List (Nat × Bool) × Nat × Nat × Nat × Nat × Option (Nat × Bool) × List ReceiveMarker :=
   (mb.messages.map fun m => (m.id, m.priority), mb.nextMessage, mb.nextMarker, mb.priorityCursor,
