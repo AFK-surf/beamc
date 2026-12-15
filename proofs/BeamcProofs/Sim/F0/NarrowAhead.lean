@@ -36,7 +36,7 @@ theorem guardAhead_of_progChecked {arch : Arch} {prog : Prog} {cert : Cert} {p :
     (xretNe : prog.xret ≠ 0)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch AbiWitness.abiReal prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch AbiWitness.abiReal prog s0 fc process args)
+    (boot : BootOk arch AbiWitness.abiReal prog runtime s0 fc process args)
     (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
@@ -83,7 +83,8 @@ theorem regsTyped_of_entryParamsTerm {fc : FuncCert} {args : List FullVal}
 hold the call's arguments as `Term` lanes, the entry parameters are all `Term`
 (`EntryParamsTerm`), as many arguments as parameters, each accepted by a boxed entry, and the
 process's world and mailbox. -/
-theorem bootOk_of_entryParamsTerm {arch : Arch} {abi : Abi} {prog : Prog} {s0 : MachEv.State W}
+theorem bootOk_of_entryParamsTerm {arch : Arch} {abi : Abi} {prog : Prog} {runtime : Runtime W}
+    {s0 : MachEv.State W}
     {fc : FuncCert} {process : Process W} {args : List FullVal}
     (term : EntryParamsTerm fc) (count : args.length = fc.entry.length)
     (accepted : args.all (CallRep.accepts .term) = true)
@@ -92,13 +93,12 @@ theorem bootOk_of_entryParamsTerm {arch : Arch} {abi : Abi} {prog : Prog} {s0 : 
     (world : s0.proc.world = process.world)
     (mailbox : ArgsRepr (heapView arch prog s0) s0.proc.mailbox
       (process.mailbox.messages.map (·.value))) :
-    BootOk arch abi prog s0 fc process args where
+    BootOk arch abi prog runtime s0 fc process args where
   count := count
   argsRepr j id r v hid hr hv :=
     ⟨.Term, term id (List.mem_of_getElem? hid), argsRepr j r v hr hv⟩
   typed := regsTyped_of_entryParamsTerm term count accepted
-  world := world
-  mailbox := mailbox
+  ahead := ⟨[], by rw [← world]; exact .done _, by simpa using mailbox⟩
 
 /-- An exported call with an entry has arguments a boxed entry accepts. -/
 theorem accepted_of_entry {call : BeamcProofs.Opt.FullPassSound.ExportedCall}

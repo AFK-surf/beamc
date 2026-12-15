@@ -231,6 +231,22 @@ def Runtime.FetchLocal (runtime : Runtime World) (admitted : Nat → Nat → Nat
     let r' := runtime.bifStep w' callerMod modAtom funAtom args
     r'.1 = r.1 ∧ r'.2.2 = r.2.2 ∧ runtime.Fetches pid r.2.1 msgs none r'.2.1
 
+/-- The message half of SIGNAL-FETCH-COMMUTE for the admitted requests `admitted`: no exit signal
+arrives (`NO-EXIT-SIGNAL`, until the exit half), and the admitted BIFs commute with early fetches
+(`FETCH-LOCAL`). -/
+structure Runtime.ArrivalsOk (runtime : Runtime World) (admitted : Nat → Nat → Nat → Prop) : Prop where
+  noExit : runtime.NoExitSignal
+  fetchLocal : runtime.FetchLocal admitted
+
+/-- `F0-ONE-PROCESS` gives both, for any admission set. -/
+theorem Runtime.OneProcess.arrivalsOk {runtime : Runtime World} (one : runtime.OneProcess)
+    {admitted : Nat → Nat → Nat → Prop} : runtime.ArrivalsOk admitted where
+  noExit := one.noExitSignal
+  fetchLocal := by
+    intro pid w w' msgs callerMod modAtom funAtom args _ h
+    obtain ⟨rfl, -, rfl⟩ := Runtime.Fetches.of_oneProcess one h
+    exact ⟨rfl, rfl, .done _⟩
+
 /-- A BIF call of a process: `bifStep` on its world. -/
 def Runtime.callBif (runtime : Runtime World) (process : Process World)
     (callerMod modAtom funAtom : Nat) (args : List FullVal) :

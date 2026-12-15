@@ -405,7 +405,7 @@ structure At (arch : Arch) (abi : Abi) (prog : Prog) (cert : Cert) (bootSp : Bit
       MachEv.StoreKept abi prog m ∧ MachEv.RetKept arch prog m ∧
         ∀ tbl' : AbiTable W, ChainHereF arch prog tbl' m
   /-- `F0-ONE-PROCESS`: no signal reaches the process (named premise of the hop). -/
-  one : runtime.OneProcess
+  one : runtime.ArrivalsOk prog.f0Adm
 
 theorem At.top (h : At arch abi prog cert bootSp runtime code s t fc) : s.frames = [] :=
   frames_nil h.rel h.stk

@@ -227,8 +227,9 @@ theorem machRel_after {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {boo
           obtain ⟨f1, f2, f3⟩ := s3 f hf
           exact ⟨f1, by rw [hlKept]; exact f2, f3⟩
       plain := by rw [handlers', caught']; exact rel.plain
-      world := by rw [world']; exact rel.world
-      mailbox := by rw [view', mailbox']; exact rel.mailbox
+      ahead := by
+        obtain ⟨pending, hf, hm⟩ := rel.ahead
+        exact ⟨pending, by rw [world']; exact hf, by rw [view', mailbox']; exact hm⟩
       noExit := rel.noExit }
 
 /-- **A boundary after a runtime call.** `MachRel` at a new source state of the same frame, for a
@@ -249,9 +250,9 @@ theorem machRel_rebuild {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {b
     {t' : FullMachine.State W} (mod' : t'.frame.point.modAtom = t.frame.point.modAtom)
     (stack' : t'.stack = t.stack) (handlers' : t'.frame.handlers = t.frame.handlers)
     (caught' : t'.frame.caught = t.frame.caught)
-    (world' : p'.world = t'.process.world)
-    (mailbox' : ArgsRepr (heapView arch prog ({ s with m := m', proc := p' } : MachEv.State W))
-      p'.mailbox (t'.process.mailbox.messages.map (·.value)))
+    (ahead' : ∃ pending, runtime.Fetches p'.pid t'.process.world pending none p'.world ∧
+      ArgsRepr (heapView arch prog ({ s with m := m', proc := p' } : MachEv.State W))
+        p'.mailbox (t'.process.mailbox.messages.map (·.value) ++ pending.map (·.2)))
     (noExit' : p'.pendingExit = none)
     (op' : fc.opAt t'.frame.point.pc = some m'.pc)
     (vals' : ValsRel fc t'.frame.regs (fc.loc t'.frame.point.pc)
@@ -289,8 +290,7 @@ theorem machRel_rebuild {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert} {b
       entered := rel.entered
       sep := sep'
       plain := by rw [handlers', caught']; exact rel.plain
-      world := world'
-      mailbox := mailbox'
+      ahead := ahead'
       noExit := noExit' }
   intro d hd
   have d0 : d = 0 := by simpa [top] using hd

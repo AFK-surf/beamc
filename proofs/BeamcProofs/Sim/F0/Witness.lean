@@ -646,12 +646,12 @@ theorem bins0 : BinsInMem s0 ∧ BinsSeparated abi0 s0 :=
   ⟨fun _ _ h => by simp [s0, proc0] at h, fun _ _ h => by simp [s0, proc0] at h⟩
 
 /-- **A boot state** of `module_info/0` with no arguments: `MachEv.Init` and the boot facts. -/
-theorem init0 :
-    Init Arch.x86 abi0 prog0 0 s0 ∧ BootOk Arch.x86 abi0 prog0 s0 fc0 process0 [] ∧
+theorem init0 {runtime : Runtime Unit} :
+    Init Arch.x86 abi0 prog0 0 s0 ∧ BootOk Arch.x86 abi0 prog0 runtime s0 fc0 process0 [] ∧
       cert0.funcs s0.func = some fc0 := by
   refine ⟨⟨rfl, rfl, rfl, rfl, rfl, ?_, rfl, rfl, rfl, by decide, by decide, by decide, by decide,
-    ?_, ?_, sep0, off0.1, off0.2, bins0.1, bins0.2⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_, rfl,
-    List.Forall₂.nil⟩, rfl⟩
+    ?_, ?_, sep0, off0.1, off0.2, bins0.1, bins0.2⟩, ⟨rfl, fun j id r v h => by simp [fc0] at h, fun id x h => ?_,
+    ⟨[], .done _, List.Forall₂.nil⟩⟩, rfl⟩
   · show mem0.read64 sp0 = 7
     exact read_ra
   · show 0x100000000 + 18544 + 16 ≤ (mem0.read64 (ctx0 + BitVec.ofNat 64 16)).toNat
@@ -672,7 +672,7 @@ theorem f0_hop_module_info0 (hv : HeapViewWriteOutside) (functional : FullReprFu
         (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime code0)))),
       hop.related s0 (State.initial ⟨fc0.modAtom, fc0.base⟩ process0 []) [] ∧
       ∀ {m s owed}, hop.related m s owed → MachEv.Guard Arch.x86 abi0 prog0 (tbl0 Unit) m :=
-  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 one safe
+  f0_hop (hopOk0 hv functional notNonValue) (frameEnterTotal_x86 frameFits0) init0.1 init0.2.2 init0.2.1 one.arrivalsOk safe
 
 
 /-! ## The source is safe from its entry -/
@@ -794,6 +794,6 @@ theorem f0_hop_live_module_info0 (hv : HeapViewWriteOutside) (functional : FullR
         ∃ n trace s', Segment (resumeStep (FullSsa.step runtime code0)) s n trace s' ∧
           FullSsa.step runtime code0 s' = .stuck :=
   f0_hop_live (hopOk0 hv functional notNonValue) traces0 (frameEnterTotal_x86 frameFits0)
-    init0.1 init0.2.2 init0.2.1 one (safe0 runtime)
+    init0.1 init0.2.2 init0.2.1 one.arrivalsOk (safe0 runtime)
 
 end BeamcProofs.Sim.F0.Witness

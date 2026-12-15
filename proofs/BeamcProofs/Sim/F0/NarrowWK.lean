@@ -37,7 +37,7 @@ theorem machSim_narrow_wk {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
     (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
@@ -52,7 +52,7 @@ theorem machSim_narrow_wk {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
           WKAt arch abi prog m ∧
           ChainHereF arch prog (abiTable (W := W) arch thunkOf unpack exportOf) m :=
   f0_hopT_wk (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked)
-    (frameEnterTotal_of real chk.fits) init hfc boot one safe
+    (frameEnterTotal_of real chk.fits) init hfc boot one.arrivalsOk safe
 
 /-- Every `MachEv` edge keeps `CtxApart`: none moves `ctx` or the stack bounds (a runtime row by
 `RowSat`). -/
@@ -90,7 +90,7 @@ theorem narrow_stepWritesKeep {arch : Arch} {abi : Abi} {prog : Prog} {cert : Ce
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
     (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
@@ -119,7 +119,7 @@ theorem narrow_storeShape {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
     (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
@@ -146,7 +146,7 @@ theorem narrow_chainHere {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
     (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :

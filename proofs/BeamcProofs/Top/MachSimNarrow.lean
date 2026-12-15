@@ -311,7 +311,7 @@ theorem machSim_run {W : Type} {target : Target} {st : Stages} {img : Image} {i 
       lowered.exports m f n = .builtin)
     {s0 : MachEv.State W} {f : Nat} (init : Init i.arch i.abi i.prog f s0) {fc : FuncCert}
     (hfc : (certOf mirror (lowOf st)).funcs s0.func = some fc) {process : Process W}
-    {args : List FullVal} (boot : BootOk i.arch i.abi i.prog s0 fc process args)
+    {args : List FullVal} (boot : BootOk i.arch i.abi i.prog runtime s0 fc process args)
     (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime lowered)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :

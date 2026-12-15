@@ -48,7 +48,7 @@ theorem machBoot_wiring {prod : Production} {raw : List (Slice Std.U8)}
       ∀ call (process : Process W) s0, MachBoot i st call process s0 → ∀ point,
         call.entry lowered = some point →
         ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧
-          BootOk i.arch i.abi i.prog s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩ := by
+          BootOk i.arch i.abi i.prog runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩ := by
   obtain ⟨_, _, _, cs, _, _⟩ := run
   have cert := certified_certifiedMode
   have vals := inst.vals
@@ -84,10 +84,10 @@ theorem machSimAtBoot_of_live {st : Stages} {i : MachEvInst} {runtime : Runtime 
     (wiring : ∀ call (process : Process W) s0, MachBoot i st call process s0 → ∀ point,
         call.entry lowered = some point →
         ∃ f fc, Init i.arch i.abi i.prog f s0 ∧ cert.funcs s0.func = some fc ∧
-          BootOk i.arch i.abi i.prog s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩)
+          BootOk i.arch i.abi i.prog runtime s0 fc process call.args ∧ point = ⟨fc.modAtom, fc.base⟩)
     (live : ∀ {s0 : MachEv.State W} {f : Nat}, Init i.arch i.abi i.prog f s0 → ∀ {fc : FuncCert},
       cert.funcs s0.func = some fc → ∀ {process : Process W} {args : List FullVal},
-      BootOk i.arch i.abi i.prog s0 fc process args → runtime.OneProcess →
+      BootOk i.arch i.abi i.prog runtime s0 fc process args → runtime.OneProcess →
       SafeFrom (FullSsa.step runtime lowered) (State.initial ⟨fc.modAtom, fc.base⟩ process args) →
       ∃ hop : RankedSimulationRel (MachEvStep i.arch i.abi i.prog (i.tbl W) runtime)
           (Ends i.arch i.abi i.prog (i.tbl W))

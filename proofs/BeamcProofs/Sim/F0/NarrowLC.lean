@@ -38,7 +38,7 @@ theorem machSim_narrow_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : Cert}
     (linked : ∃ e, BeamcProofs.Opt.Extracted.CoreToFullSsa.programExt p e = some code)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
     (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
@@ -81,7 +81,7 @@ theorem machSim_narrow_live_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : C
     (traces : TraceReprTotal abi)
     {s0 : MachEv.State W} {f : Nat} (init : Init arch abi prog f s0) {fc : FuncCert}
     (hfc : cert.funcs s0.func = some fc) {process : Process W} {args : List FullVal}
-    (boot : BootOk arch abi prog s0 fc process args)
+    (boot : BootOk arch abi prog runtime s0 fc process args)
     (one : runtime.OneProcess)
     (safe : SafeFrom (FullSsa.step runtime code)
       (State.initial ⟨fc.modAtom, fc.base⟩ process args)) :
@@ -109,7 +109,7 @@ theorem machSim_narrow_live_lc {arch : Arch} {abi : Abi} {prog : Prog} {cert : C
   obtain ⟨hop, start, wk, inFlight, dead⟩ :=
     f0_hop_live_wkT (runtime := runtime)
       (hopOkT_of_checked archOk abiOk xretNotEntry chk xretNe linked) traces
-      (frameEnterTotal_of real chk.fits) init hfc boot one safe
+      (frameEnterTotal_of real chk.fits) init hfc boot one.arrivalsOk safe
   refine ⟨hop.reachFrom s0, RankedSimulationRel.reachFrom_start start, fun related => ?_,
     fun related => dead (RankedSimulationRel.reachFrom_related related)⟩
   obtain ⟨g, w, c⟩ := wk (RankedSimulationRel.reachFrom_related related)

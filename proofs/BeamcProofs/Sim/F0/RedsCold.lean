@@ -144,7 +144,7 @@ theorem slot_root_iff {lim : Nat} (env : MoveEnv arch abi prog s lim) (top : s.f
 /-- **`cold_yield`.** From the cold label (`RedsCold`), the run reaches the `Yield` call with
 `CallSiteOk`; for every step the row allows, the call emits `[.evYield]` and the run continues to
 the rejoin label, after which `MachRel` holds with the source's `RedsCheck` step. -/
-theorem reds_cold (runtime : Runtime W) (one : runtime.OneProcess) (code : Program)
+theorem reds_cold (runtime : Runtime W) (one : runtime.ArrivalsOk prog.f0Adm) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
@@ -216,9 +216,9 @@ theorem reds_cold (runtime : Runtime W) (one : runtime.OneProcess) (code : Progr
     chainHereF_of_rel rel top pin1 unt1, ?_⟩
   intro trY sy sat
   obtain ⟨cr, w₁, holds, hw⟩ :=
-    osBody_collect (fun _ _ _ _ _ h => Runtime.Fetches.of_oneProcess one h) rfl (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect (fun _ _ _ _ _ h => Runtime.Fetches.exit_none one.noExit h) rfl (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [] (fun _ => 0) .yield) sc trY sy from sat)
-  obtain ⟨htrY, hw₁⟩ := holds
+  obtain ⟨htrY, rfl⟩ := holds
   refine ⟨htrY, ?_⟩
   -- The values at the call.
   have envC : MoveEnv arch abi prog sc (ctxWord abi s .heapLimit).toNat :=
@@ -321,29 +321,35 @@ theorem reds_cold (runtime : Runtime W) (one : runtime.OneProcess) (code : Progr
       exact this)
     (by show m2.env = _; rw [env2, cr.env, funcY]; exact henv.symm)
     (by rw [hpoint]) hstack hhand hcaught
-    (by rw [hworld, ← rel.world, hw, hw₁])
     ?_ (by rw [cr.pending]; exact rel.noExit)
     (by rw [hpoint]; show fc.opAt (t.frame.point.pc + 1) = some ((m2.goto p).pc + 1)
         exact hnext)
     ?_ (by rw [hregs]; exact typed)
-  · -- The mailbox.
-    rw [viewF, hmail]
-    have mail0 := rel.mailbox
-    rw [show heapView arch prog s = heapView arch prog sc from viewC.symm] at mail0
-    obtain ⟨len, keep⟩ := cr.relocated.2.1
-    have lenEq : sy.proc.mailbox.length = sc.proc.mailbox.length := by
-      have := cr.mailDrop
-      have : sy.proc.mailbox.length ≤ sc.proc.mailbox.length := by
-        rw [← List.drop_eq_nil_iff]; exact this
-      omega
-    apply List.forall₂_iff_get.mpr
-    refine ⟨by rw [lenEq]; exact (List.forall₂_iff_get.mp mail0).1, fun i h1 h2 => ?_⟩
-    have h1' : i < sc.proc.mailbox.length := by rw [← lenEq]; exact h1
-    have repr := (List.forall₂_iff_get.mp mail0).2 i h1' h2
-    obtain ⟨w', hw', repr'⟩ := keep i _ _ (List.getElem?_eq_getElem h1') repr
-    rw [List.getElem?_eq_getElem h1] at hw'
-    cases hw'
-    exact repr'
+  · -- The arrivals ahead: the boundary's pending ones, then the Yield row's.
+    obtain ⟨pending, hfp, mail0⟩ := rel.ahead
+    obtain ⟨msgs, hfm, lenLe, argsNew⟩ := hw
+    refine ⟨pending ++ msgs, ?_, ?_⟩
+    · show runtime.Fetches sy.proc.pid t'.process.world (pending ++ msgs) none sy.proc.world
+      rw [hworld, cr.pid]
+      exact Runtime.Fetches.trans hfp hfm
+    · rw [viewF, hmail, List.map_append, ← List.append_assoc,
+        ← List.take_append_drop sc.proc.mailbox.length sy.proc.mailbox]
+      refine List.rel_append ?_ ?_
+      · rw [show heapView arch prog s = heapView arch prog sc from viewC.symm] at mail0
+        obtain ⟨-, keep⟩ := cr.relocated.2.1
+        have lenT : (sy.proc.mailbox.take sc.proc.mailbox.length).length =
+            sc.proc.mailbox.length := by
+          rw [List.length_take]; omega
+        apply List.forall₂_iff_get.mpr
+        refine ⟨by rw [lenT]; exact (List.forall₂_iff_get.mp mail0).1, fun i h1 h2 => ?_⟩
+        have h1' : i < sc.proc.mailbox.length := by rw [← lenT]; exact h1
+        have repr := (List.forall₂_iff_get.mp mail0).2 i h1' h2
+        obtain ⟨w', hw', repr'⟩ := keep i _ _ (List.getElem?_eq_getElem h1') repr
+        have hi : i < sy.proc.mailbox.length := by omega
+        rw [List.getElem?_eq_getElem hi] at hw'
+        cases hw'
+        simpa only [List.get_eq_getElem, List.getElem_take] using repr'
+      · exact argsNew
   · -- The values at the next row.
     rw [hregs, hpoint]
     intro id x l' read hl'
