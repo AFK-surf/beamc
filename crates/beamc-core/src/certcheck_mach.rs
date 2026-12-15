@@ -601,6 +601,45 @@ pub fn arena_facts_ok(ar: &Arena) -> bool {
     ok
 }
 
+/// No node at index `>= n0` is a source-value node (`Val`, the constants, `Op`, `Fails`): a
+/// target step interns machine-side nodes only, so the source vocabulary a walk compares
+/// against is exactly what existed before the step (LV). Checked after every target step of
+/// `check_mach_listed`'s target walk; a step that made one is refused (`REJECT_SIZE`).
+pub fn no_value_since(ar: &Arena, n0: usize) -> bool {
+    let mut ok = true;
+    let mut i = n0;
+    while i < ar.nodes.len() && ok {
+        match ar.nodes[i] {
+            Node::Val(_)
+            | Node::Int(_)
+            | Node::AtomC(_)
+            | Node::NilC
+            | Node::FloatC(_)
+            | Node::LitC(_)
+            | Node::I64C(_)
+            | Node::BoolC(_)
+            | Node::F64C(_)
+            | Node::Op(_, _, _)
+            | Node::Fails(_, _, _) => ok = false,
+            _ => {}
+        }
+        i += 1;
+    }
+    ok
+}
+
+/// A target step's verdict `c` after the `no_value_since` check from `n0` (`REJECT_SIZE` when
+/// the step made a source-value node).
+fn step_code(ar: &Arena, n0: usize, c: u8) -> u8 {
+    if c != crate::opt_verify::VALID {
+        c
+    } else if no_value_since(ar, n0) {
+        crate::opt_verify::VALID
+    } else {
+        crate::opt_verify::REJECT_SIZE
+    }
+}
+
 /// Operand nodes of a node (`NONE` where absent).
 fn children(n: Node) -> [u32; 3] {
     match n {
@@ -1447,6 +1486,29 @@ mod tests {
         let (mut far, _) = built();
         far.nodes.push(Node::Fresh(u32::MAX));
         assert!(!arena_facts_ok(&far));
+    }
+
+    /// `no_value_since`: machine-side nodes after `n0` pass; a source-value node after `n0`
+    /// fails; one before `n0` does not count.
+    #[test]
+    fn no_value_since_only_machine_nodes() {
+        fn built() -> (Arena, u32, usize) {
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let n0 = ar.nodes.len();
+            let a = ar.fresh();
+            let _ = ar.intern(Node::Add(a, v));
+            (ar, v, n0)
+        }
+        let (ar, v, n0) = built();
+        assert!(no_value_since(&ar, n0));
+        assert!(!no_value_since(&ar, 0));
+        for n in [Node::Val(7), Node::Int(1), Node::NilC, Node::BoolC(true), Node::Op(3, v, NONE), Node::Fails(3, v, NONE)] {
+            let (mut b, _, n0) = built();
+            let _ = b.intern(n);
+            assert!(!no_value_since(&b, n0));
+            assert!(no_value_since(&b, b.nodes.len()));
+        }
     }
 
     #[test]
@@ -2891,10 +2953,12 @@ mod path_check {
         let mut end: Option<SegEnd> = None;
         let mut running = true;
         while running && code == VALID {
+            let n0 = ar.nodes.len();
             let ev = next_event(ar, seg, &mut st, &pc.g_arms, &mut cur);
             *work += 1;
             let (c2, e2) = tgt_event(ar, seg, &mut st, &mut ps, &mut cur, ev);
-            code = c2;
+            // A target step makes no source-value node (LV): fail-closed.
+            code = step_code(ar, n0, c2);
             match e2 {
                 Some(e) => {
                     end = Some(e);
