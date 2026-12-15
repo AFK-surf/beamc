@@ -16,6 +16,7 @@
 //! in `docs/CORPUS_AUDIT.md` §1).
 
 pub mod fbip;
+pub mod cut_cert;
 pub mod escape;
 pub mod parallel;
 pub mod plan;
@@ -207,6 +208,7 @@ pub fn plan_with_pre(
         value_facts,
         sroa_returns,
         noescape_params,
+        cut_certs: Vec::new(),
     }
 }
 
