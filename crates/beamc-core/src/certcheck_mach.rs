@@ -120,21 +120,7 @@ pub fn term_cmp_seg_of(n: Node) -> Option<u32> {
     }
 }
 
-/// `(exact, a, b, epoch, writes)` of a resolved term comparison `n`, if it is one.
-pub fn term_cmp_of(n: Node) -> Option<(u32, u32, u32, u32, u32)> {
-    match n {
-        Node::Opaque(k, a, b) => {
-            if k >= OPQ_TERM_CMP && k - OPQ_TERM_CMP < 2 * TERM_CMP_EPOCHS * TERM_CMP_WRITES {
-                let x = k - OPQ_TERM_CMP;
-                let y = x / 2;
-                Some((x % 2, a, b, y / TERM_CMP_WRITES, y % TERM_CMP_WRITES))
-            } else {
-                None
-            }
-        }
-        _ => None,
-    }
-}
+pub use crate::certcheck_word::term_cmp_of;
 
 /// A read leaf, decoded (`in_reg` / `in_flags` / `in_mem`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2123,7 +2109,7 @@ pub use path_check::{barrier_key, bif_first, check_mach, check_mach_listed, inst
 mod path_check {
     use super::*;
     use crate::certcheck::{CC_DECIDE, CC_END, CC_ENTRY, CC_FORMAT, CC_RANK, CC_STRUCTURE, CC_SYNC, CC_UNDEF, CC_COVER, CC_UNLISTED, CC_WORK};
-    use crate::certcheck_word::{is_small, no_ovf, says_eq, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
+    use crate::certcheck_word::{is_small, no_ovf, says_eq, type_shape, value_leaves_kept, wexpand, Lits, W_EXACT_EQ_IMM, W_HDR_ARITY, W_I64_CMP, W_TERM_CMP, W_TERM_ORDER, W_TYPE_SET};
     use crate::certfmt::{Cert, ContractExt, Decision, LocMeaning, MachLoc, WordPremise, MAX_WORK_FACTOR};
     use crate::mach::Cond;
     use crate::opt_verify::cut::{failure_row, find_cut, CutCert, PathEnd, ValExpr};
@@ -3680,43 +3666,6 @@ mod path_check {
         }
     }
 
-    /// A row of `type_shape`: the immediate tests and the boxed subtags.
-    type TypeShape = (&'static [(u64, u64)], &'static [u64]);
-
-    /// **The type representation table** (`W_TYPE_SET`), one row per `type_test_code`: the
-    /// immediate tag tests `(mask, imm)` (`w & mask == imm`; `mask = u64::MAX`: `w == imm`) any of
-    /// which makes the value of the type, and the header subtags `S` of its boxed forms (`w`
-    /// boxed and `[w - 2] & HDR_SUBTAG_MASK ∈ S`). A value is of the type iff one immediate test
-    /// holds or it is boxed with a subtag in `S`. Shared with the Lean side (`typeShape`).
-    /// `Binary` / `Bitstring` (the match-context flag and bit size) are not in the table.
-    fn type_shape(code: u16) -> Option<TypeShape> {
-        use crate::abi::*;
-        // `false` and `true` differ in bit `IMMED2_SHIFT` only (atom ids 0 and 1). The bit is the
-        // literal `0x40` (a constant shift extracts as a panicking shift), pinned by the asserts.
-        const BOOLEAN_TEST: (u64, u64) = (!0x40, encode_atom(ATOM_FALSE));
-        const _: () = assert!(1u64 << IMMED2_SHIFT == 0x40);
-        const _: () = assert!(encode_atom(ATOM_TRUE) == encode_atom(ATOM_FALSE) | 0x40);
-        match code {
-            0 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG])),
-            1 => Some((&[], &[HDR_FLOAT])),
-            2 => Some((&[(TAG_SMALL_MASK, TAG_SMALL)], &[HDR_BIGNUM_POS, HDR_BIGNUM_NEG, HDR_FLOAT])),
-            3 => Some((&[(TAG_IMMED2_MASK, TAG_ATOM)], &[])),
-            4 => Some((&[(TAG_IMMED2_MASK, TAG_PID)], &[HDR_EXT_PID])),
-            5 => Some((&[], &[HDR_REF, HDR_EXT_REF, HDR_RESOURCE_BIN])),
-            6 => Some((&[(TAG_IMMED2_MASK, TAG_PORT)], &[HDR_EXT_PORT])),
-            7 => Some((&[(u64::MAX, TERM_NIL)], &[])),
-            10 => Some((&[(u64::MAX, TERM_NIL), (TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
-            11 => Some((&[(TAG_PRIMARY_MASK, TAG_PRIMARY_LIST)], &[])),
-            12 => Some((&[], &[HDR_TUPLE])),
-            13 => Some((&[], &[HDR_MAP])),
-            14 => Some((&[], &[HDR_FUN, HDR_EXPORT])),
-            // `false` / `true` (atom ids 0 and 1: their words differ only in bit `IMMED2_SHIFT`).
-            15 => Some((&[BOOLEAN_TEST], &[])),
-            16 => Some((&[], &[HDR_NATIVE_RECORD])),
-            _ => None,
-        }
-    }
-
     /// Some literal of `l` says `p != q` (`SetCC(Ne, p, q)` true or `SetCC(Eq, p, q)` false,
     /// either operand order).
     fn says_ne(ar: &Arena, l: &Lits, p: u32, q: u32) -> bool {
@@ -3935,101 +3884,6 @@ mod path_check {
             not_bits || (is_boxed && (heap || sub) && odd)
         } else {
             not_bits
-        }
-    }
-
-    /// Most nodes `value_leaves_kept` visits on either side (more: refused, fail-closed).
-    const LEAF_WALK_MAX: usize = 4096;
-
-    /// Do the words `wa` / `wb` still read every SSA value (`Val`) that the value operands `a` /
-    /// `b` read? Both sides are walked iteratively (work lists with dedup, bounded by
-    /// `LEAF_WALK_MAX`); `NONE` operands are skipped.
-    fn value_leaves_kept(ar: &Arena, a: u32, b: u32, wa: u32, wb: u32) -> bool {
-        let mut vals: Vec<u32> = Vec::new();
-        let mut words: Vec<u32> = Vec::new();
-        let ok1 = collect_nodes(ar, a, b, true, &mut vals);
-        let ok2 = collect_nodes(ar, wa, wb, false, &mut words);
-        if !ok1 || !ok2 {
-            return false;
-        }
-        let mut all = true;
-        let mut i = 0;
-        while i < vals.len() {
-            if is_val_leaf(ar, vals[i]) && !contains_u32(&words, vals[i]) {
-                all = false;
-            }
-            i += 1;
-        }
-        all
-    }
-
-    /// Is `n` a `Val` node?
-    fn is_val_leaf(ar: &Arena, n: u32) -> bool {
-        match ar.get(n) {
-            Node::Val(_) => true,
-            _ => false,
-        }
-    }
-
-    /// The nodes reachable from `r1` / `r2` (each skipped when `NONE`) through operand edges; with
-    /// `values`, through value operations only (`Op` / `Fails`), else through every word node's
-    /// operands. False when more than `LEAF_WALK_MAX` nodes are reached.
-    fn collect_nodes(ar: &Arena, r1: u32, r2: u32, values: bool, out: &mut Vec<u32>) -> bool {
-        node_list(ar, out, r1);
-        node_list(ar, out, r2);
-        let mut ok = true;
-        let mut i = 0;
-        while i < out.len() && ok {
-            if out.len() > LEAF_WALK_MAX {
-                ok = false;
-            } else {
-                push_operands(ar, out[i], values, out);
-            }
-            i += 1;
-        }
-        ok
-    }
-
-    /// Append `n` to `out` unless it is `NONE`, out of range or already listed.
-    fn node_list(ar: &Arena, out: &mut Vec<u32>, n: u32) {
-        if n != NONE && (n as usize) < ar.nodes.len() && !contains_u32(out, n) {
-            out.push(n);
-        }
-    }
-
-    /// Append the node operands of `n` (value operations only when `values`).
-    fn push_operands(ar: &Arena, n: u32, values: bool, out: &mut Vec<u32>) {
-        if values {
-            push_value_operands(ar, n, out);
-        } else {
-            push_word_operands(ar, n, out);
-        }
-    }
-
-    /// The operands of a value operation (`Op` / `Fails`).
-    fn push_value_operands(ar: &Arena, n: u32, out: &mut Vec<u32>) {
-        if let Node::Op(_, a, b) | Node::Fails(_, a, b) = ar.get(n) {
-            node_list(ar, out, a);
-            node_list(ar, out, b);
-        }
-    }
-
-    /// The node operands of any node (value operations and word operations).
-    fn push_word_operands(ar: &Arena, n: u32, out: &mut Vec<u32>) {
-        match ar.get(n) {
-            // A value node (`Op` / `Fails`) is a leaf on the word side (Lean `Live.Kid` stops at
-            // it): its operands are not read by the word.
-            Node::Op(_, _, _) | Node::Fails(_, _, _) => {}
-            Node::SetCC(_, a, b) | Node::Opaque(_, a, b) => {
-                node_list(ar, out, a);
-                node_list(ar, out, b);
-            }
-            Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) => {
-                node_list(ar, out, a);
-                node_list(ar, out, b);
-            }
-            Node::Shift(_, a, _) | Node::Load(a, _) => node_list(ar, out, a),
-            _ => {}
         }
     }
 
@@ -5131,11 +4985,11 @@ mod path_check {
             let op = ar.intern(Node::Op(crate::ssa_sym::ssa::OP_SUB_I64, x, y));
             let w = ar.intern(Node::Add(op, x));
             let mut out: Vec<u32> = Vec::new();
-            assert!(collect_nodes(&ar, w, NONE, false, &mut out));
+            assert!(crate::certcheck_word::collect_nodes(&ar, w, NONE, false, &mut out));
             assert!(contains_u32(&out, op) && contains_u32(&out, x) && !contains_u32(&out, y));
             let fails = ar.intern(Node::Fails(crate::ssa_sym::ssa::OP_SUB_I64, y, y));
             let mut out2: Vec<u32> = Vec::new();
-            assert!(collect_nodes(&ar, fails, NONE, false, &mut out2));
+            assert!(crate::certcheck_word::collect_nodes(&ar, fails, NONE, false, &mut out2));
             assert!(!contains_u32(&out2, y));
         }
 

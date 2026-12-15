@@ -434,6 +434,7 @@ pub mod abi_names;
 // the extracted call graph and its line-numbered comments stay as they are.
 pub mod certcheck;
 pub(crate) mod closure_rows;
+pub mod certcheck_derive;
 pub mod certcheck_mach;
 pub mod certcheck_word;
 pub mod certfmt;
