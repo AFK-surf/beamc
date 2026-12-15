@@ -104,22 +104,28 @@ def SrcStart (X : CutCtx World) (pi ci : Std.Usize) (ar0 : BeamcCore.Opt.ssa_sym
 /-- **The src walk of path `pi` at a row boundary**: after `src_walk`'s start `(arS0, psS0, wS0)`
 (the run's, from `path`), blocks `0 … bi-1` and rows `0 … k-1` of block `bi`, in state
 `(arS, psS)`. -/
-def SrcSync (X : CutCtx World) (pi : Std.Usize) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
+def SrcSync (X : CutCtx World) (pi : Std.Usize) (b0 : Nat) (arS0 : BeamcCore.Opt.ssa_sym.sym.Arena)
     (psS0 : certcheck_mach.path_check.P) (wS0 : Std.U64) (b k : Nat)
     (arS : BeamcCore.Opt.ssa_sym.sym.Arena) (psS : certcheck_mach.path_check.P) : Prop :=
   ∃ (hpc : pi.val < X.cert.cut.paths.val.length) (hpx : pi.val < X.cert.paths.val.length),
-  ∃ arB psB wB out bi wS kk, ∃ (sb : BeamcCore.Opt.ssa.SsaBlock), ∃ arm fr bu,
-    Relation.ReflTransGen
-      (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
-      (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
-      (arB, psB, wB, out, bi, true) ∧
-    bu.val = b ∧ bu.val = (X.cert.cut.paths.val[pi.val].f_blocks.val[bi.val]?.map (·.val)).getD 0 ∧
-    X.f.blocks.val[b]? = some sb ∧
-    X.cert.cut.paths.val[pi.val].f_arms.val[bi.val]? = some arm ∧
-    opt_verify.cut.failure_row sb arm = ok fr ∧
-    Relation.ReflTransGen
-      (ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)))
-      (arB, psB, wB, 0#usize, none) (arS, psS, wS, kk, none) ∧ kk.val = k
+    -- a path without src blocks: the src stays at row `0` of the start cut's block
+    (X.cert.cut.paths.val[pi.val].f_blocks.val = [] ∧ b = b0 ∧ k = 0 ∧ arS = arS0 ∧ psS = psS0) ∨
+    ∃ arB psB wB out bi,
+      Relation.ReflTransGen
+        (ContStep (walkBody X.f X.cert.paths.val[pi.val] X.cert.cut.paths.val[pi.val]))
+        (arS0, psS0, wS0, certcheck_mach.path_check.SrcOut.Bad certcheck.CC_END, 0#usize, true)
+        (arB, psB, wB, out, bi, true) ∧
+      (X.cert.cut.paths.val[pi.val].f_blocks.val[bi.val]?.map (·.val)) = some b ∧
+      -- at the block's start
+      ((k = 0 ∧ arS = arB ∧ psS = psB) ∨
+      -- or after its rows `0 … k-1`
+       ∃ wS kk, ∃ (sb : BeamcCore.Opt.ssa.SsaBlock), ∃ arm fr bu,
+        bu.val = b ∧ X.f.blocks.val[b]? = some sb ∧
+        X.cert.cut.paths.val[pi.val].f_arms.val[bi.val]? = some arm ∧
+        opt_verify.cut.failure_row sb arm = ok fr ∧
+        Relation.ReflTransGen
+          (ContStep (blkBody X.f X.cert.paths.val[pi.val] bu fr (alloc.vec.Vec.len sb.instrs)))
+          (arB, psB, wB, 0#usize, none) (arS, psS, wS, kk, none) ∧ kk.val = k)
 
 /-- **The cut walk invariant.** -/
 def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (π : Nat → Nat) (i : Nat)
@@ -132,7 +138,7 @@ def Inv (X : CutCtx World) (entryCsr : Nat → BitVec 64) (c : Nat) (π : Nat �
         Ew.csr = (fun r => some (entryCsr r)) ∧
         ∀ arS0 psS0 wS0, SrcStart X pi ci ar0 w0 arS0 psS0 wS0 →
           ∃ b k arS psS, ∃ (Es : Env),
-            SrcSync X pi arS0 psS0 wS0 b k arS psS ∧
+            SrcSync X pi (cutBlock X c) arS0 psS0 wS0 b k arS psS ∧
             psS.next_pair.val = psT.bars.val.length ∧
             σs.currentModule = X.m ∧ σs.frame.point.pc = blockPc X.f X.base b + k ∧
             BeamcProofs.SsaSym.Ext.EnvDenote (absArena arS) Es X.f X.entry psS σs.frame.regs (b, k) ∧
