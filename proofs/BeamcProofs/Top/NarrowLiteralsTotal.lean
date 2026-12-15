@@ -97,4 +97,68 @@ theorem CompileSpec.literalsTotal {raw : List (Slice Std.U8)} {target : BeamcCor
     recordFree shapes (fun k inside => (nodes k inside).imp fun _ found => found.1)
     _ _ rootInside rootInside
 
+/-- The reference literal table decodes when every chunk decodes. -/
+theorem literalValues_ok {link : Frontend.Linkage} :
+    ∀ {chunks : List (alloc.vec.Vec Std.U8)},
+      (∀ bytes ∈ chunks, ∃ r, beamc_core.beam.etf.decode_etf bytes.slice = ok r) →
+      ∃ values, Frontend.literalValues link chunks = ok values
+  | [], _ => ⟨[], rfl⟩
+  | entry :: rest, all => by
+    obtain ⟨r, hr⟩ := all entry List.mem_cons_self
+    obtain ⟨tail, ht⟩ := literalValues_ok (link := link) (chunks := rest)
+      (fun bytes mem => all bytes (List.mem_cons_of_mem _ mem))
+    simp only [Frontend.literalValues, hr, ht, bind_ok]
+    exact ⟨_, rfl⟩
+
+/-- **Every module literal converts, as the projection reads it** (the literal-move switch): in the
+certified build, entry `i` of module `k`'s reference literal table (`moduleLiterals`) is a value
+for every literal `i` of the module (`DECODE-LIT-TOTAL`, with every chunk decoded by
+`lift_prepare`). -/
+theorem CompileSpec.moduleLiteralsTotal {raw : List (Slice Std.U8)} {target : BeamcCore.Opt.Target}
+    {witness : BeamcCore.Opt.witness.ProgramWitness} {extra : Slice BeamcCore.Opt.ssa.FuncId}
+    {st : Stages} (compiled : CompileSpec certifiedMode raw target witness extra st)
+    (link : Frontend.Linkage) (linked : link.names = st.core.atom_table.val) :
+    ∀ k m, st.beam.modules.val[k]? = some m → ∀ i, i < m.literals.val.length →
+      ∃ v, (moduleLiterals link st.beam.modules.val k)[i]? = some (some v) := by
+  intro k m atM i hi
+  obtain ⟨plan, prepared, planProg, _, _, _⟩ := LiftProgram.lift_program_tables compiled.lifted
+  have preparedWith : BeamcCore.Lift.ssa.program.lift_prepare_with_on_load st.beam false =
+      ok (.Ok plan) := by
+    have h := prepared
+    rw [← planProg] at h
+    unfold BeamcCore.Lift.ssa.program.lift_prepare at h
+    rw [planProg] at h
+    exact h
+  have hk : k < st.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atM).1
+  obtain ⟨mc, atCtx⟩ := DecodeProj.prepared_contexts preparedWith k hk
+  -- every chunk decodes
+  have decodes : ∀ bytes ∈ m.literals.val, ∃ r, beamc_core.beam.etf.decode_etf bytes.slice = ok r := by
+    intro bytes mem
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem mem
+    obtain ⟨id, mapped⟩ := LiftLiteralArena.prepared_lit_map_complete preparedWith atM atCtx j hj
+    obtain ⟨m', bytes', term, _, atM', atBytes, dec, _⟩ :=
+      LiftLiteralArena.prepared_literal_content preparedWith atCtx mapped
+    rw [atM] at atM'
+    obtain rfl := Option.some.inj atM'
+    rw [List.getElem?_eq_getElem hj, Option.some.injEq] at atBytes
+    subst atBytes
+    have sliceEq : alloc.vec.Vec.deref m.literals.val[j] = m.literals.val[j].slice :=
+      Slice.ext _ _ (by simp [alloc.vec.Vec.deref, alloc.vec.Vec.val])
+    exact ⟨_, by rw [← sliceEq]; exact dec⟩
+  obtain ⟨values, hv⟩ := literalValues_ok (link := link) decodes
+  have exists_ : ∃ values, Frontend.literalValues link m.literals.val = ok values := ⟨values, hv⟩
+  have chosen : moduleLiterals link st.beam.modules.val k = values := by
+    unfold moduleLiterals
+    rw [atM]
+    simp only
+    rw [dif_pos exists_]
+    exact Result.ok_injective ((Classical.choose_spec exists_).symm.trans hv)
+  rw [chosen]
+  have lengths := Frontend.literalValues_length hv
+  have inside : i < values.length := by omega
+  have total := CompileSpec.literalsTotal compiled link linked m (List.mem_of_getElem? atM) values hv
+    values[i] (List.getElem_mem inside)
+  obtain ⟨v, hvSome⟩ := Option.isSome_iff_exists.mp total
+  exact ⟨v, by rw [List.getElem?_eq_getElem inside, hvSome]⟩
+
 end BeamcProofs.Top.Narrow

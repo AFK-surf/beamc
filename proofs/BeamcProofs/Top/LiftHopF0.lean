@@ -10,6 +10,7 @@ none of those instructions lowers to closes vacuously. `continuing_of_familiesF0
 import BeamcProofs.Top.LiftHopShared
 import BeamcProofs.Sim.BeamToSsa.LiftF0Emit
 import BeamcProofs.Sim.BeamToSsa.LiftVisibleExports
+import BeamcProofs.Sim.BeamToSsa.LiftLiteralValue
 
 namespace BeamcProofs.Top
 
@@ -90,6 +91,9 @@ structure F0TailBif {core : BeamcCore.Opt.ssa.SsaProgram} (real : RealLift core)
       real.link.builtin m n a = false
   /-- The callee of a direct tail call enters a function whose code fits `u32` (`F0CodeFits`). -/
   codeFits : F0CodeFits real
+  /-- No module literal holds a native record (the narrow check's literal scan): a placed
+  `move {literal, i}` reads the reference value of literal `i` (`LiftB0Literal.move_literal_ref`). -/
+  recordFree : BeamcProofs.Sim.BeamToSsa.LiftLiteralValue.RecordFreeLiterals real.beam
 
 /-- **`F0Only` at a placement (G3b, Front C).** Under the allowlist, the bytecode instruction at
 any frame placement of the real program is in the F0 fragment (the placement's module is one of

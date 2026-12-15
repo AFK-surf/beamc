@@ -19,7 +19,8 @@ variable {direct : ssa.FuncId → Nat → Prop}
 /-- The rows the lifter emits for the F0 fragment. A non-tail direct call (`call`, 4) has one
 result, no exception edge, and meets `direct` (callee, argument count) like a direct tail call. -/
 def F0Emit (direct : ssa.FuncId → Nat → Prop) : ssa.SsaInstr → Prop
-  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .Line _ | .RedsCheck _ | .HeapCheck _ => True
+  | .ConstSmall _ _ | .ConstAtom _ _ | .ConstNil _ | .ConstLiteral _ _ | .Line _ | .RedsCheck _
+  | .HeapCheck _ => True
   | .CallDirect dsts c args none => dsts.val.length = 1 ∧ direct c args.val.length
   | _ => False
 
