@@ -98,4 +98,14 @@ theorem cohAt_collect {R R' : Reads} {ar ar' : Arena} {st st' : MState} {E : WEn
     fun k a b hk => opq k a b hk, cov_collect pre live,
     litsTrue_collect pre wf hc.pv hc.fv ag hfv kept hlt, litsLive⟩
 
+/-- **`CohAt` at the walk's start**: before any collection every node is live, so the cover and
+the literals' cover hold for free; the literals are true and in the arena. -/
+theorem cohAt_start {R : Reads} {lits : certcheck_word.Lits} {ar : Arena} {st : MState}
+    {E : WEnv} {ρ : Nat → BitVec 64} {φ : Nat → FlagState}
+    (sia : InArena (ar, st)) (lb : ∀ p ∈ lits.v.val, p.1.val < ar.nodes.val.length)
+    (hc : Coh R ar st E ρ φ) (opq : OpqFree E) (all : ∀ i, E.live i) (hlt : LitsTrue ρ lits) :
+    CohAt R lits (ar, st) :=
+  ⟨sia.1, sia.2.1, sia.2.2, lb, E, ρ, φ, hc, opq,
+    fun _ _ _ _ _ _ _ y _ _ => all y, hlt, fun _ _ _ _ _ _ _ y _ _ => all y⟩
+
 end BeamcProofs.CertCheck.WalkGc
