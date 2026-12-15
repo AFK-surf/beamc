@@ -211,11 +211,13 @@ theorem in_reg_w {T : XA} {x : Nat} {i : U32} {n : BeamcCore.Opt.ssa_sym.sym.Nod
   rw [c2] at hk
   have jv := urem_val hj
   have kv := add_val32 hk
-  have hjv : j.val = i.val := by rw [jv]; simp only [UScalar.ofNat_val_eq]; omega
-  have hkv : k.val = 509607936 + i.val := by rw [kv, hjv]; simp
+  have l1 : (65536#u32).val = 65536 := rfl
+  have l2 : (509607936#u32).val = 509607936 := rfl
+  have hjv : j.val = i.val := by rw [jv, l1]; exact Nat.mod_eq_of_lt hi
+  have hkv : k.val = 509607936 + i.val := by rw [kv, hjv, l2]
   rw [BeamcProofs.CertCheck.PathValBridge.w_of h]
   simp only [ofExtractedLeaf, decodeLeaf, c5]
-  rw [if_neg (by simp [hkv]), if_pos (by simp [hkv]; omega)]
+  rw [if_neg (by simp [hkv]; omega), if_pos (by simp [hkv]; omega)]
   simp [hkv]
 
 /-- **The producer's invariant** (LV's pattern table §1): the context register is `E.ctx`, the stack
@@ -272,10 +274,54 @@ theorem reg_writes {p : mach_verify.segprod.Prod} {ar ar' : XA} {r : U8} {sp : I
       have hlt : v.val < T.nodes.val.length := (List.getElem?_eq_some_iff.mp hnode).1
       have wr := BeamcProofs.RouteB.Checker.MachStepEffect.Writes.inReg (E := E)
         (R := Reads.ofState m) (ne_none_of_lt hlt sm) hw
-      have hu : u ⟨BitVec.ofNat 32 i.val⟩ = r.val := by
+      simp only [BeamcProofs.RouteB.Checker.MachStepEffect.ofState_reg] at wr
+      have hu : (⟨BitVec.ofNat 32 i.val⟩ : U32).val = r.val := by
         show (BitVec.ofNat 32 i.val).toNat = r.val
         rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by scalar_tac), hiv]
-      rw [hu] at wr
-      simpa using wr
+      convert wr using 2
+      rw [← hu]
+
+/-! ## Per-op lemmas (T1a / T1b / T2 / T3) -/
+
+/-- A write of a register other than `sp` / `ctx` keeps the producer's invariant. -/
+theorem pin_set {p : mach_verify.segprod.Prod} {E : WEnv} {m : BeamcProofs.Sim.MState} {d : I64}
+    {r : U8} {w : BitVec 64} (hs : r ≠ p.ri.sp) (hc : r ≠ p.ri.ctx) (pin : PinInv p E m d) :
+    PinInv p E ((m.set r.val w).adv) d := by
+  have hs' : p.ri.sp.val ≠ r.val := fun e => hs (UScalar.eq_of_val_eq e.symm)
+  have hc' : p.ri.ctx.val ≠ r.val := fun e => hc (UScalar.eq_of_val_eq e.symm)
+  refine ⟨?_, ?_⟩
+  · show Function.update m.regs r.val w p.ri.ctx.val = E.ctx
+    rw [Function.update_of_ne hc']; exact pin.1
+  · show Function.update m.regs r.val w p.ri.sp.val = E.spEntry + d.bv
+    rw [Function.update_of_ne hs']; exact pin.2
+
+theorem cast32_val (r : U8) : (UScalar.cast .U32 r).val = r.val :=
+  UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+
+/-- **T1a `MovRR dst src`**: the producer's `Float` step is the machine step's effect, and the
+producer's invariant is kept. -/
+theorem e2_movRR {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    {sigs : Slice (U32 × U32)} {atoms : Slice String} {ar ar' : XA}
+    {dst src : U8} {pos start : Usize} {sp sp' : I64} {onPath onPath' : alloc.vec.Vec U32}
+    {first prev first' prev' : U32} {sub sub' : alloc.vec.Vec mach_verify.segprod.Task}
+    {kind : opt_verify.seg.StepKind} {ws : alloc.vec.Vec opt_verify.seg.Write}
+    (h : mach_verify.segprod.one_op p mf sigs atoms ar (.MovRR dst src) pos sp start onPath first prev sub =
+      ok (.Ok (.Step kind ws), p', ar', sp', onPath', first', prev', sub'))
+    {T : XA} (wf : WFC T) (pre : ar'.nodes.val <+: T.nodes.val) (no : ar'.overflow = false)
+    (sm : T.nodes.val.length ≤ 4294967295) {E : WEnv} {ρ : Nat → BitVec 64}
+    (pv : PathVal (wArena T) E ρ) {ops : List beamc_core.mach.MachOp} {m m' : BeamcProofs.Sim.MState}
+    (hop : ops[m.pc]? = some (.MovRR dst src)) (st : BeamcProofs.Sim.MachStep ops m m')
+    (pin : PinInv p E m sp) :
+    kind = .Float ∧ StepEffect (wArena T) E (Reads.ofState m) (Reads.ofState m') ws.val ∧
+      m'.pc = m.pc + 1 ∧ PinInv p' E m' sp' ∧ p' = p ∧ sp' = sp := by
+  obtain ⟨v, hreg, hs, hc, rfl, hws, rfl, rfl, -, -, -, -⟩ :=
+    BeamcProofs.CertCheck.SegprodData.one_op_movRR h
+  obtain ⟨-, wr⟩ := reg_writes hreg
+  have W := wr T wf pre no sm E ρ m pv pin
+  obtain ⟨eff, hpc⟩ := BeamcProofs.RouteB.Checker.MachStepEffect.movRR_effect hop st
+    (r := UScalar.cast .U32 dst) (cast32_val dst) W
+  refine ⟨rfl, by rw [hws]; exact eff, hpc, ?_, rfl, rfl⟩
+  rw [BeamcProofs.RouteB.Checker.MachStepEffect.movRR_post hop st]
+  exact pin_set hs hc pin
 
 end BeamcProofs.CertCheck.SegprodSound
