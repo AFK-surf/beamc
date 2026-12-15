@@ -26,6 +26,55 @@ theorem vk_false {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {W W' : Std.U64} {X : 
   obtain ⟨_, -, h⟩ := (bind_eq_ok _ _ _).mp h
   ok_inj h; exact h.1.elim
 
+theorem vk_true {ar2 A : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb : Std.U32} {w2 W : Std.U64}
+    {X : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
+    (h : VK ar2 a b wa wb w2 X = ok (true, A, W)) :
+    certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true := by
+  unfold VK at h
+  obtain ⟨vk, hv, h⟩ := (bind_eq_ok _ _ _).mp h
+  cases vk
+  · simp at h
+  · exact hv
+
+/-- The gate's result from the common shape of a rule (`b` absent / present). -/
+theorem vk_of3 {c1 c2 c3 : Prop} {d1 : Decidable c1} {d2 : Decidable c2} {d3 : Decidable c3}
+    {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb : Std.U32} {W W' : Std.U64}
+    {X1 X2 : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
+    (h : (if c1 then ok (false, A, W) else if c2 then VK A a b wa wb W X1
+      else if c3 then ok (false, A, W) else VK A a b wa wb W X2) = ok (true, A', W')) :
+    certcheck_mach.path_check.value_leaves_kept A a b wa wb = ok true := by
+  split at h
+  · ok_inj h; exact h.1.elim
+  split at h
+  · exact vk_true h
+  split at h
+  · ok_inj h; exact h.1.elim
+  · exact vk_true h
+
+theorem vk_of_to {c1 c2 c3 : Prop} {d1 : Decidable c1} {d2 : Decidable c2} {d3 : Decidable c3}
+    {A A' : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb : Std.U32} {W W' : Std.U64}
+    {X1 X2 : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
+    (h : (if c1 then ok (false, A, W) else if c2 then
+        (if c3 then ok (false, A, W) else VK A a b wa wb W X1)
+      else VK A a b wa wb W X2) = ok (true, A', W')) :
+    certcheck_mach.path_check.value_leaves_kept A a b wa wb = ok true := by
+  split at h
+  · ok_inj h; exact h.1.elim
+  split at h
+  · split at h
+    · ok_inj h; exact h.1.elim
+    · exact vk_true h
+  · exact vk_true h
+
+theorem wb_none {ar1 ar2 : BeamcCore.Opt.ssa_sym.sym.Arena} {lits : certcheck_word.Lits}
+    {b ep wb : Std.U32} {work1 : Std.U64}
+    (h : (b = ssa_sym.sym.NONE ∧ ar2 = ar1 ∧ wb = ssa_sym.sym.NONE) ∨
+      (b ≠ ssa_sym.sym.NONE ∧ ∃ w3, certcheck_word.wexpand ar1 lits b ep work1 = ok (wb, ar2, w3)))
+    (hb : b.val = BeamcProofs.SsaSym.NONE) : wb = ssa_sym.sym.NONE := by
+  rcases h with ⟨-, -, e⟩ | ⟨hne, -⟩
+  · exact e
+  · exact absurd (UScalar.eq_of_val_eq (by rw [hb, BeamcProofs.SsaSym.Ext.none_val])) hne
+
 theorem vk_ok {ar2 A : BeamcCore.Opt.ssa_sym.sym.Arena} {a b wa wb : Std.U32} {w2 W : Std.U64}
     {X : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena × Std.U64)}
     (h : VK ar2 a b wa wb w2 X = ok (true, A, W)) : X = ok (true, A, W) := by
@@ -191,7 +240,7 @@ set_option maxHeartbeats 2000000 in
 /-- **`W_UNBOX`** (`!holds` only): `Fails(UNBOX_I64, a)` is false when `is_small` reads `a`'s word
 as a small: the word represents a term (`TypedOps`), a small-tagged term is a fixnum, and
 `UNBOX_I64` of a fixnum does not fail. -/
-theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_UNBOX := by
+theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSound certcheck_word.W_UNBOX := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n11, n20, n23, n26, n27, n28⟩ := codes18
@@ -279,6 +328,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hwa0, hop, hs⟩ := common _ a b wa wb ar1 ar2 work2 h
+      have hvk := vk_of3 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
       have g12 := second_grows (second_opnd hwb)
       have g3 := Wexpand.is_small_grows hs
@@ -299,7 +349,7 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
       obtain ⟨rfl, rfl⟩ := hsig
       obtain ⟨fa, hbN⟩ := hm
       obtain ⟨va, hva, hcase⟩ := denoteFails_some hT hdf
-      rcases hcase with ⟨-, hfo⟩ | ⟨hbn, -⟩
+      rcases hcase with ⟨hb0, hfo⟩ | ⟨hbn, -⟩
       swap
       · exact absurd hbN hbn
       have la := term_lane_of vs fa hva
@@ -307,7 +357,9 @@ theorem rule_sound_W_UNBOX (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_
       have o1 := no_ovf_back g12.2 o2
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
       have ts := (Wexpand.is_small_sound hp hov hs).2 rfl (Wexpand.Grows.refl _) hwa0 hpre
-      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g3.1) o1 (ts.2 hpl) va hva
+      have lv := hvl E ar' ar2 a b wa wb hvk g3.1 hov (ts.2 hpl)
+        (fun e => absurd (wb_none (second_opnd hwb) hb0) e)
+      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g3.1) o1 lv.1 va hva
       rw [la] at ra
       simp only [LaneRepr] at ra
       obtain ⟨m, rfl, fx⟩ := Wexpand.fullRepr_tag15 ra (Wexpand.tag15_toNat ts.1)
@@ -460,7 +512,7 @@ set_option maxHeartbeats 2000000 in
 /-- **`W_I64_ARITH`** (`!holds` only): `Fails(ADD_I64 / SUB_I64, a, b)` is false when the flag
 literal says the word add / sub of the operands does not overflow (`NoOvfSem`, a named premise
 of `WexpandPremises`). -/
-theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
+theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) :
     RuleSound certcheck_word.W_I64_ARITH := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
   have hwx := Wexpand.wexpandSoundThm_of hprem
@@ -560,6 +612,7 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hwa0, hwb0, hop, hs⟩ := common _ a b wa wb ar2 work2 h
+      have hvk := vk_of3 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
       have hb2 := second_opnd hwb
       have g12 := second_grows hb2
@@ -602,10 +655,11 @@ theorem rule_sound_W_I64_ARITH (hprem : Wexpand.WexpandPremises) :
       have o2 := no_ovf_back g3.2 hov
       have o1 := no_ovf_back g12.2 o2
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
-      obtain ⟨-, -, -, -, novf, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
+      obtain ⟨-, -, -, -, novf⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
       obtain ⟨hno, hlv⟩ := novf _ _ _ _ _ hs (Wexpand.Grows.refl _) hpre
-      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g3.1) o1 (hlv hpl).1 va hva
-      have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn g3.1 o2 (hlv hpl).2 vb hvb
+      have lv := hvl E ar' ar2 a b wa wb hvk g3.1 hov (hlv hpl).1 (fun _ => (hlv hpl).2)
+      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g3.1) o1 lv.1 va hva
+      have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn g3.1 o2 lv.2 vb hvb
       rw [la] at ra; rw [lb] at rb
       simp only [LaneRepr] at ra rb
       subst ra; subst rb
@@ -745,7 +799,7 @@ theorem evalOpX_term_order (names : List String) (x y : Int) :
 set_option maxHeartbeats 2000000 in
 /-- **`W_TERM_ORDER`**: the term `<` / `>=` of two smalls is the signed word `Lt` the literal
 states (`rule_term_order`). -/
-theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_word.W_TERM_ORDER := by
+theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) (hvl : VlkLive) : RuleSound certcheck_word.W_TERM_ORDER := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
   obtain ⟨n1, n6, n11, n18, n23, n26, n27, n28⟩ := codes20
@@ -796,6 +850,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨hwa0, hto⟩ := common op a b wa wb ar2 work2 h
+    have hvk := vk_of_to h
     obtain ⟨hwbn, ar3, ar4, h', hcase, hs1, hs2, hls⟩ := term_order_spec hto
     have hb2 := second_opnd hwb
     have hbne : b ≠ ssa_sym.sym.NONE := by
@@ -845,8 +900,9 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
       LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
     have lvb : LiveSub E ar' wb :=
       LiveSub.kid hll hlitw rfl (by simp [BeamcProofs.CertCheck.EvalStable.kidsW])
-    have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans (g3.1.trans (g4.1.trans p5))) o1 lva va hva
-    have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn (g3.1.trans (g4.1.trans p5)) o2 lvb vb hvb
+    have lv := hvl E ar' ar2 a b wa wb hvk (g3.1.trans (g4.1.trans p5)) hov lva (fun _ => lvb)
+    have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans (g3.1.trans (g4.1.trans p5))) o1 lv.1 va hva
+    have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn (g3.1.trans (g4.1.trans p5)) o2 lv.2 vb hvb
     rw [la] at ra; rw [lb] at rb
     simp only [LaneRepr] at ra rb
     have ta := ((Wexpand.is_small_sound hp hov hs1).2 rfl
@@ -1025,7 +1081,7 @@ set_option maxHeartbeats 3000000 in
 /-- **`W_TERM_ADD`** (`!holds` only): `Fails(ADD_TERM / SUB_TERM, a, b)` is false when both words
 are smalls and the flag literal says the word add / sub of `a` and `b - 15` does not overflow
 (`small_add_noOvf`): the sum is a fixnum, so it fits. -/
-theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
+theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) :
     RuleSound certcheck_word.W_TERM_ADD := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl
   have hwx := Wexpand.wexpandSoundThm_of hprem
@@ -1173,6 +1229,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hwa0, hwb0, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
         common (op ||| 32768#u16) a b wa wb ar2 work2 h
+      have hvk := vk_of3 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
       have hb2 := second_opnd hwb
       have g12 := second_grows hb2
@@ -1228,15 +1285,16 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
       have ta := (Wexpand.is_small_sound hp hov hs1).2 rfl g37 hwa0 hpre
       have tb := (Wexpand.is_small_sound hp hov hs2).2 rfl (g5.trans (g6.trans g7)) hwbn hpre
-      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g27.1) o1 (ta.2 hpl) va hva
-      have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn g27.1 o2 (tb.2 hpl) vb hvb
+      have lv := hvl E ar' ar2 a b wa wb hvk g27.1 hov (ta.2 hpl) (fun _ => tb.2 hpl)
+      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g27.1) o1 lv.1 va hva
+      have rb := WX ar1 b work1 wb ar2 w3 hwbx hwbn g27.1 o2 lv.2 vb hvb
       rw [la] at ra; rw [lb] at rb
       simp only [LaneRepr] at ra rb
       obtain ⟨x, rfl, fx⟩ := Wexpand.fullRepr_tag15 ra (Wexpand.tag15_toNat ta.1)
       obtain ⟨y, rfl, fy⟩ := Wexpand.fullRepr_tag15 rb (Wexpand.tag15_toNat tb.1)
       have wa_eq := Wexpand.fullRepr_int_small ra fx
       have wb_eq := Wexpand.fullRepr_int_small rb fy
-      obtain ⟨small, -, -, -, novf, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
+      obtain ⟨small, -, -, -, novf⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
       have sv := BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small
       have hf15 := (Wexpand.imm_val hp hov hf).2 (g6.trans g7)
       have s15 := (BeamcProofs.CertCheck.AddSound.add_sound (ρ := ρ) h15).2.2 ar' sv g7.1

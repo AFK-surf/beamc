@@ -1166,11 +1166,11 @@ theorem evalOpX_tt {names : List String} {o : Nat} (h1 : 100 ≤ o) (h2 : o < 20
 set_option maxHeartbeats 4000000 in
 /-- **`W_TYPE_SET`**: a type test `Op(OP_TYPE_TEST + c, a)` is the literals' tag / mask and
 header-subtag verdict (`type_set_words`), by F-A's `typeShape_sound`. -/
-theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
+theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (hvl : VlkLive) :
     RuleSoundIf certcheck_word.W_TYPE_SET TypeSetRun := by
   intro ar ps pre cond lit holds pol ep work ar' work' f V E ρ h hov hp hep vs hpre hlits hlit hsome hll hpl hsl hrun
   have hwx := Wexpand.wexpandSoundThm_of hprem
-  obtain ⟨small, -, -, -, -, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
+  obtain ⟨small, -, -, -, -⟩ := hprem f V E ρ ar' pre ep hov hp hep vs hpre
   obtain ⟨⟨lo, top, hyo, hol⟩, hcur⟩ := hrun
   have hview := Wexpand.viewAgreesAll_of hyo hol
   obtain ⟨c1, c6, c11, c18, c20, c23, c26, c27, c28⟩ := W_codes
@@ -1191,11 +1191,12 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
     have hb2 := second_opnd hwb
     have g12 := second_grows hb2
     have p1 := hfr _ _ _ _ _ _ _ _ hwa
-    have fin : wa ≠ ssa_sym.sym.NONE → ∀ all2 (i1 : Std.U16),
+    have fin : wa ≠ ssa_sym.sym.NONE →
+        certcheck_mach.path_check.value_leaves_kept ar2 a b wa wb = ok true → ∀ all2 (i1 : Std.U16),
         (∀ p ∈ all2.v.val, p ∈ pre.v.val ∨ p = (lit, pol)) → i1.val + 100 = op.val → i1.val < 100 →
         certcheck_mach.path_check.type_set_rule ar2 all2 i1 wa holds = ok (true, ar') →
         CondIs E cond.val holds := by
-      intro hwa0 all2 i1 hsub hi1 hi1l hts
+      intro hwa0 hvk all2 i1 hsub hi1 hi1l hts
       have hlt2 : LitsTrue ρ all2 := fun p hp => by
         rcases hsub p hp with hp | rfl
         · exact hpre p hp
@@ -1224,12 +1225,14 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
       rw [hsig'] at hsig
       simp only [Option.some.injEq, Prod.mk.injEq] at hsig
       obtain ⟨rfl, rfl⟩ := hsig
-      obtain ⟨fa, -⟩ := hm
+      obtain ⟨fa, hbN⟩ := hm
       have la := lane_of vs fa hva
       have o2 := no_ovf_back g2.2 hov
       have o1 := no_ovf_back g12.2 o2
       have WX := hwx f V E ρ ar' ps.lits ep hov hp hep vs hlits
-      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g2.1) o1 (hlive hll2) va hva
+      have lv := hvl E ar' ar2 a b wa wb hvk g2.1 hov (hlive hll2)
+        (fun e => absurd (wb_none hb2 hbN) e)
+      have ra := WX ar a work wa ar1 work1 hwa hwa0 (g12.1.trans g2.1) o1 lv.1 va hva
       rw [la] at ra
       simp only [LaneRepr] at ra
       have hcode : op.val - 100 = i1.val := by omega
@@ -1285,22 +1288,22 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) :
       · ok_inj h; exact h.1.elim
       first
         | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop1_sub) (vk_ok h)
-           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+           exact fin hwa0 (vk_true h) all2 i1 hsub hi1 hi1l hts)
         | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop2_sub) (vk_ok h)
-           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+           exact fin hwa0 (vk_true h) all2 i1 hsub hi1 hi1l hts)
         | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop3_sub) (vk_ok h)
-           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+           exact fin hwa0 (vk_true h) all2 i1 hsub hi1 hi1l hts)
         | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop0_sub) (vk_ok h)
-           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+           exact fin hwa0 (vk_true h) all2 i1 hsub hi1 hi1l hts)
     · first
         | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop3_sub) (vk_ok h)
-           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+           exact fin hwa0 (vk_true h) all2 i1 hsub hi1 hi1l hts)
         | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop1_sub) (vk_ok h)
-           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+           exact fin hwa0 (vk_true h) all2 i1 hsub hi1 hi1l hts)
         | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop2_sub) (vk_ok h)
-           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+           exact fin hwa0 (vk_true h) all2 i1 hsub hi1 hi1l hts)
         | (obtain ⟨all2, i1, hsub, hi1, hi1l, hts⟩ := Wexpand.ts_tail (fun _ _ => Wexpand.word_rule_loop0_sub) (vk_ok h)
-           exact fin hwa0 all2 i1 hsub hi1 hi1l hts)
+           exact fin hwa0 (vk_true h) all2 i1 hsub hi1 hi1l hts)
   | Fails op a b =>
     simp only at h
     obtain ⟨op1, hop1, h⟩ := (bind_eq_ok _ _ _).mp h
