@@ -199,4 +199,134 @@ theorem src_block_loop_trace {f : BeamcCore.Opt.ssa.SsaFunction} {px : certfmt.P
   obtain ⟨rfl, rfl, rfl, rfl⟩ := e
   exact ⟨k, chain, hend⟩
 
+/-- **What a src block did before its tail** (`src_block` up to the `match res`): its rows from
+row `0` (`blkBody`'s trace), then either a row that left the block (a taken failure row), or the
+terminator (`src_term` at arm `arm - nfail`) with the step counter advanced. -/
+def BlockBody (f : BeamcCore.Opt.ssa.SsaFunction) (px : certfmt.PathExt)
+    (pc : opt_verify.cut.PathCert) (bi : Std.Usize) (ar : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (ps : certcheck_mach.path_check.P) (w : Std.U64) (b : Std.Usize)
+    (res : certcheck_mach.path_check.SrcOut) (ar2 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (ps2 : certcheck_mach.path_check.P) (w2 : Std.U64) : Prop :=
+  ∃ (hbi : bi.val < pc.f_blocks.val.length) (arm : Std.U32) (sb : BeamcCore.Opt.ssa.SsaBlock)
+    (fr : Std.U32) (nfail : Std.U32) (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena)
+    (ps1 : certcheck_mach.path_check.P) (w1 : Std.U64)
+    (left : Option certcheck_mach.path_check.SrcOut) (k1 : Std.Usize),
+    b.val = (pc.f_blocks.val[bi.val]).val ∧ pc.f_arms.val[bi.val]? = some arm ∧
+    f.blocks.val[b.val]? = some sb ∧
+    opt_verify.cut.failure_row sb arm = ok fr ∧
+    certcheck_mach.path_check.fail_rows (alloc.vec.Vec.deref sb.instrs) = ok nfail ∧
+    Relation.ReflTransGen (ContStep (blkBody f px b fr (alloc.vec.Vec.len sb.instrs)))
+      (ar, ps, w, 0#usize, none) (ar1, ps1, w1, k1, left) ∧
+    (alloc.vec.Vec.len sb.instrs ≤ k1 ∨ left ≠ none) ∧
+    ((left = some res ∧ ar2 = ar1 ∧ ps2 = ps1 ∧ w2 = w1) ∨
+     (left = none ∧ ¬ arm < nfail ∧ ∃ i2 ps3 st3,
+        arm - nfail = ok i2 ∧
+        certcheck_mach.path_check.src_term ar1 f px ps1 b i2 w1 = ok (res, ar2, ps3, w2) ∧
+        ps3.step + 1#u32 = ok st3 ∧ ps2 = { ps3 with step := st3 }))
+
+/-- **A src block that did not fail** (`src_block`'s result is not `Bad`): its body, then at an
+edge either the next listed block is the edge's target with its parameters bound (`more`), or the
+path's src blocks end there; an exit or raise ends the walk. -/
+theorem src_block_spec {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {f : BeamcCore.Opt.ssa.SsaFunction}
+    {px : certfmt.PathExt} {pc : opt_verify.cut.PathCert} {ps : certcheck_mach.path_check.P}
+    {bi : Std.Usize} {w : Std.U64} {o : certcheck_mach.path_check.SrcOut} {more : Bool}
+    {ar' : BeamcCore.Opt.ssa_sym.sym.Arena} {ps' : certcheck_mach.path_check.P} {w' : Std.U64}
+    (h : certcheck_mach.path_check.src_block ar f px pc ps bi w = ok ((o, more), ar', ps', w'))
+    (nb : ∀ x, o ≠ .Bad x) :
+    ∃ b ps2, BlockBody f px pc bi ar ps w b o ar' ps2 w' ∧
+      ((∃ t a, o = .Edge t a ∧
+          ((more = true ∧ ∃ (h1 : bi.val + 1 < pc.f_blocks.val.length),
+              pc.f_blocks.val[bi.val + 1] = t ∧
+              certcheck_mach.path_check.bind_params f ps2 t (alloc.vec.Vec.deref a) =
+                ok (true, ps')) ∨
+           (more = false ∧ pc.f_blocks.val.length ≤ bi.val + 1 ∧ ps' = ps2))) ∨
+       ((∃ t, o = .Exit t) ∨ (∃ c r, o = .Raise c r)) ∧ more = false ∧ ps' = ps2) := by
+  unfold certcheck_mach.path_check.src_block at h
+  peel_bind h as i with hi
+  obtain ⟨hbi, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi
+  peel_bind h as b with hb
+  have hbv := BeamcProofs.SsaSym.Ext.cast_usize_val hb
+  rw [ite_eq_iff] at h
+  rcases h with ⟨-, h⟩ | ⟨hlt, h⟩
+  · ok_inj h; exact absurd h.1.1.symm (nb _)
+  peel_bind h as arm with harm
+  obtain ⟨harml, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ harm
+  peel_bind h as sb with hsb
+  obtain ⟨hsbl, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  peel_bind h as fr with hfr
+  peel_bind h as nfail with hnf
+  peel_bind h as ⟨ar1, ps1, w1, left⟩ with hloop
+  obtain ⟨k1, chain, stop⟩ := src_block_loop_trace hloop
+  change (Std.bind _ _) = _ at h
+  peel_bind h as ⟨ar2, ps2, w2, res⟩ with hmid
+  have hres : ∀ x, res ≠ .Bad x := by
+    rintro x rfl
+    change ok _ = _ at h
+    ok_inj h
+    exact nb _ h.1.1.symm
+  have body : BlockBody f px pc bi ar ps w b res ar2 ps2 w2 := by
+    refine ⟨hbi, _, _, fr, nfail, ar1, ps1, w1, left, k1, hbv, List.getElem?_eq_getElem harml,
+      List.getElem?_eq_getElem hsbl, hfr, hnf, chain, stop, ?_⟩
+    cases left with
+    | some x =>
+      ok_inj hmid
+      exact .inl ⟨by rw [hmid.2.2.2], hmid.1.symm, hmid.2.1.symm, hmid.2.2.1.symm⟩
+    | none =>
+      change (ite _ _ _) = _ at hmid
+      rw [ite_eq_iff] at hmid
+      rcases hmid with ⟨hc, hmid⟩ | ⟨hc, hmid⟩
+      · exfalso
+        ok_inj hmid
+        exact hres _ hmid.2.2.2.symm
+      · refine .inr ⟨rfl, hc, ?_⟩
+        peel_bind hmid as i2 with hi2
+        peel_bind hmid as ⟨r, ar3, ps3, w3⟩ with hterm
+        peel_bind hmid as st3 with hst
+        ok_inj hmid
+        obtain ⟨rfl, rfl, rfl, rfl⟩ := hmid
+        exact ⟨i2, ps3, st3, hi2, hterm, hst, rfl⟩
+  cases res with
+  | Bad x => exact absurd rfl (hres x)
+  | Exit t =>
+    change ok _ = _ at h
+    ok_inj h
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := h
+    exact ⟨b, _, body, .inr ⟨.inl ⟨t, rfl⟩, rfl, rfl⟩⟩
+  | Raise c r =>
+    change ok _ = _ at h
+    ok_inj h
+    obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := h
+    exact ⟨b, _, body, .inr ⟨.inr ⟨c, r, rfl⟩, rfl, rfl⟩⟩
+  | Edge t a =>
+    change (Std.bind _ _) = _ at h
+    peel_bind h as i2 with hi2
+    have hi2v : i2.val = bi.val + 1 := by
+      have := UScalar.add_equiv bi 1#usize
+      rw [hi2] at this; simp at this; simpa using this.2.1
+    rw [ite_eq_iff] at h
+    rcases h with ⟨hlt2, h⟩ | ⟨hge, h⟩
+    · peel_bind h as i4 with hi4
+      obtain ⟨hi4l, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi4
+      rw [ite_eq_iff] at h
+      rcases h with ⟨-, h⟩ | ⟨heq, h⟩
+      · ok_inj h; exact absurd h.1.1.symm (nb _)
+      peel_bind h as ⟨b1, ps3⟩ with hbp
+      change (ite _ _ _) = _ at h
+      rw [ite_eq_iff] at h
+      rcases h with ⟨hb1, h⟩ | ⟨-, h⟩
+      · ok_inj h
+        obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := h
+        refine ⟨b, _, body, .inl ⟨t, a, rfl, .inl ⟨rfl, by rw [← hi2v]; exact hi4l, ?_, ?_⟩⟩⟩
+        · have e : pc.f_blocks.val[i2.val] = t := by
+            simp only [bne_iff_ne, ne_eq, beq_eq_false_iff_ne, not_not] at heq
+            exact heq
+          simpa [hi2v] using e
+        · rw [hb1] at hbp; exact hbp
+      · ok_inj h; exact absurd h.1.1.symm (nb _)
+    · ok_inj h
+      obtain ⟨⟨rfl, rfl⟩, rfl, rfl, rfl⟩ := h
+      exact ⟨b, _, body, .inl ⟨t, a, rfl, .inr ⟨rfl, by
+        have : ¬ i2 < alloc.vec.Vec.len pc.f_blocks := hge
+        scalar_tac, rfl⟩⟩⟩
+
 end BeamcProofs.CertCheck.CutWalk
