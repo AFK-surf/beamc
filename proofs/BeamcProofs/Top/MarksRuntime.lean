@@ -159,11 +159,14 @@ instance runs on) only at the target of a relocated call to a runtime thunk that
   reservation is exhausted there is THUNK-RETURN's grow clause (K2).
 * `killed` (ENV-END v4): a thunk whose `abiTable` row `mayExit` (`mayExitSym`), in a world where the
   runtime holds a pending exit for this process (`runtime.pendingExit w (abi.self s)`: set only by
-  a fetched exit signal OTP kills on, R-RT-FETCH). So a kill happens only where the machine really
-  fetched an exit, never at a point the model picks. Under `NO-EXIT-SIGNAL` this branch is empty
+  a fetched exit signal OTP kills on, R-RT-FETCH). Under `NO-EXIT-SIGNAL` this branch is empty
   (`envEndScope_not_killed`). That the runtime really ends the process at a marked state is
   THUNK-RETURN's exit clause (ENV-END v4 P1-2).
-Necessary conditions only, read off the image's relocations and the oracle, not trusted. It
+Necessary conditions only. The site is read off the image's relocations; the pending exit is the
+oracle's, whose faithfulness is trusted (`TCB-ORACLE`, R-RT-FETCH), and `abi.self` is the model's
+(`META-RT`). Nothing in Lean yet relates `Runtime.pendingExit` to `Runtime.fetch` or `abi.self` to
+the booted process (the machine's ghost `proc.pendingExit` is history-accurate, the two copies are
+not linked): that law is due with the PR that lifts `NO-EXIT-SIGNAL` (Fable 12-15 P2-1). It
 narrows where, not when (`FAILSTOP-SCOPE`). -/
 def EnvEndScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
     (runtime : Runtime World) (reloc : Nat → String → Prop) : Prop :=

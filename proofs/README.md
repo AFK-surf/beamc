@@ -212,7 +212,7 @@ Reservations, each with its row:
    Messages may reach the process: the machine fetches them (R-RT-FETCH) at rows the source has
    no counterpart for (Yield), so `MachRel.ahead` lets the machine be fetches ahead of the source
    (its world after the fetches, its mailbox the source's messages and then the pending ones). Two
-   named premises remain: **`NO-EXIT-SIGNAL`** (no fetch ever delivers an exit; **FALSE for hello**:
+   named premises remain: **`NO-EXIT-SIGNAL`** (no fetch ever delivers an exit, and since the exit half the runtime holds no pending exit for any process, `Runtime.pendingExit`; **FALSE for hello**:
    hello88 handled 54 exit signals, 12 of which set a pending exit, SF 12-15) and **`FETCH-LOCAL`**
    (each admitted BIF answers the same whether or not a process's inbound queue was drained
    first; trusted, TCB-ORACLE row `R-RT-FETCH-LOCAL` (untested: `U-RT-FETCH-LOCAL`), checked per admitted row in R2b-a's column

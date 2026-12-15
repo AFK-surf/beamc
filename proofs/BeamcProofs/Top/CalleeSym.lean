@@ -5,7 +5,8 @@ import BeamcProofs.Sim.MachEv
 # The linker symbols of the runtime callees, and which of them may end the process
 
 `x86CalleeSym` names each runtime callee's thunk as `thunk_symbol` (beamc-core
-`abi_names/native_thunk.rs`) does; the names are the same on every native target. Moved here from
+`abi_names/native_thunk.rs`) does; the names are the same on every native target (the `x86` in
+the identifiers is historical: the A64 premise reads the same names). Moved here from
 `NativeOpFactsX86Cert` (same constant names) so that `MarksRuntime` can state Q5's `killed` branch
 over them: `mayExitSym` is the set of thunk symbols whose `abiTable` row `mayExit` (K2's entry
 table `may_exit` column, the same source as the certified callee list; ENV-END v4 P2-3).
@@ -52,8 +53,9 @@ noncomputable def x86CalleeSym : Callee → String
 /-- Whether the runtime callee's row may end the process with a pending exit (`abiTable`'s `mayExit`
 column, `calleeMayExit_row`). -/
 def calleeMayExit : Callee → Bool
-  | .rt .Yield | .thunk .bifDirect | .thunk .applyMfaPacked | .grow | .rt .RecvPeek
+  | .rt .Yield | .thunk .bifDirect | .thunk .applyMfaPacked | .rt .RecvPeek
   | .rt .RecvWait => true
+  | .grow => false
   | .rt .Raise | .rt .Send => false
   | .thunk .recvNext | .rt .RecvRemove => false
   | _ => false

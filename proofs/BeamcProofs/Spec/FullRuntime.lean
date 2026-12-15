@@ -136,7 +136,11 @@ structure Runtime (World : Type) where
   (nothing ever arrives) is the runtime of a run with one process (`Runtime.OneProcess`). -/
   fetch : World → EntityId → Fetched × World := fun w _ => ({}, w)
   /-- R-RT-FETCH (`TCB-ORACLE`), ENV-END v4: the exit pending for process `pid` in world `w`
-  (`ProcessCtx.pending_exit`). Only an exit that `fetch` returned sets it, the first one wins
+  (`Process.pending_exit`). For a compiled process only an exit that `fetch` returned sets it
+  (`kill_with` from `handle_exit`; the Rust-native `ProcessHandle::exit` is not reachable from
+  compiled code; one exception:
+  `stack_exhausted` writes `system_limit` there as it ends the process, `exports.rs:978`, which is
+  the `stackExhausted` end and never observable before it), the first one wins
   (`handle_exit` → `kill_with`), and the exit channel of `fetch` carries a signal only when OTP
   really kills on it: the process does not trap exits and the reason is not `normal`, or the reason
   is `kill` (a normal-reason signal to a non-trapping process is dropped; a trapped one becomes an

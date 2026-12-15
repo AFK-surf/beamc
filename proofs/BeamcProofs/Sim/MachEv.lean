@@ -1058,7 +1058,7 @@ are the runtime's fetches (`Runtime.Fetches`, R-RT-FETCH).
 | `CallRt Raise` | R-RT-OSBODY, raise | no | no |
 | `CallFunc CallBifDirect` | R-RT-CallBifDirect | yes (`resolve_mfa_impl`) | yes (`:1384`) |
 | `CallFunc ApplyMfaPacked` | R-RT-XENTRY / ApplyMfa | yes (`collect_at_call`) | yes (`:1384`) |
-| `GrowStack` | R-GROW | no | yes (pending exit; `system_limit` is a `Halts`) |
+| `GrowStack` | R-GROW | no | no (`grow_stack_impl` never reads `pending_exit`; exhaustion is `MachEv.StackExit`) |
 | `CallRt Send` | R-RT-OSBODY, send | no | no |
 | `CallRt RecvPeek` | R-RT-MAILBOX, `loop_rec` | no | yes (`exit_helper`) |
 | `CallFunc RecvNext` | R-RT-MAILBOX, `loop_rec_end` | no | no |
@@ -1084,7 +1084,7 @@ def abiTable (arch : Arch) (thunkOf : Nat → Option ThunkKind)
     | .grow =>
       { regsKept := arch.growKeeps, collects := false,
         ctxWrites := fun f => decide (f = .stackLimit ∨ f = .savedSp),
-        writtenSlots := fun _ => [], liveX := fun _ => 0, mayExit := true, mayExhaust := true,
+        writtenSlots := fun _ => [], liveX := fun _ => 0, mayExit := false, mayExhaust := true,
         resumes := .next, sem := .grow }
     | .rt .Send => osBodyRow false false [.excClass, .excReason, .excTrace] (fun _ => 0) .send
     | .rt .RecvPeek => osBodyRow false true [] (fun _ => 0) .recvPeek
@@ -1397,6 +1397,10 @@ environment or a resource causes, with no source counterpart, so the conclusion 
 Ordinary ops and `Trap` never end a run: a `fault` state has no edge and no end (stuck). -/
 inductive MachEv.Ends {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : MachEv.Prog)
     (tbl : MachEv.AbiTable W) : MachEv.State W → Trace → Final → Prop where
+  /-- An exit pending at the top-level return (`scheduler.rs` `exit_reason_at_exit` takes it over
+  the returned value). It is a signal kill with **no source counterpart**: the source returned. It
+  is unreachable only under `NO-EXIT-SIGNAL` (`MachRel.noExit`), and must leave `Ends` before that
+  premise is lifted (`SCOPE-LANDING-PENDING`, Fable 12-15 P1-2). -/
   | pendingAtReturn {s w r} : s.outcome = .returned w → s.proc.pendingExit = some r →
       MachEv.Ends arch abi prog tbl s [.evExit (MachEv.exitOf r)] (.exited (MachEv.exitOf r))
   | returned {s w v} : s.outcome = .returned w → s.proc.pendingExit = none →
@@ -1435,7 +1439,11 @@ def MachEv.StackExit {W : Type} (arch : MachEv.Arch) (abi : MachEv.Abi) (prog : 
 /-- **The kill by a fetched exit signal** (ENV-END v4 P1-3, R-RT-FETCH): at a runtime call whose
 row `mayExit`, under `CallSiteOk`, with an exit pending for the process (`pendingExit`, set only by
 a fetched exit OTP kills on), the runtime ends the process (`exit_helper`) and the instance
-continues. The exit comes from the environment, not the program, so this terminal has no
+continues. The trace's reason is the runtime's and nothing reads it (the conclusion's `killed` end
+carries no reason, ENV-END v4 P2-1). Row-agnostic: it also holds at a `RecvPeek` that has a
+message to peek, where the row steps; harmless as a permitted stop, and the per-row exit clause of
+THUNK-RETURN (P1-2) says where the runtime really ends. The exit comes from the environment, not
+the program, so this terminal has no
 `FullSsa` counterpart: it is the `killed` branch of `EventABI.envEndAt` at the top level, covered
 by `prefixes` only. Not an `Ends` (it was `Ends.exited` before ENV-END), not a `Halts`. Empty on
 every state with no pending exit (`killed_absent`), so under `NO-EXIT-SIGNAL` no related state of

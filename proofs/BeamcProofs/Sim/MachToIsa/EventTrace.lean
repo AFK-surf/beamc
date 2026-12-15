@@ -49,7 +49,7 @@ structure EventABI (S World : Type) where
     stack-growth thunk whose reservation cannot fit the frame, beamrt ends the process with
     `system_limit` (`exports.rs` `stack_exhausted`). Only at a relocated call to the grow thunk
     (`MarksRuntime` Q5 `EnvEndScope`); the exhaustion condition is THUNK-RETURN's grow clause (K2).
-  * `killed` (ENV-END v4, R-RT-FETCH): at a runtime call whose row may exit (`mayExitThunkSyms`)
+  * `killed` (ENV-END v4, R-RT-FETCH): at a runtime call whose row may exit (`mayExitSym`)
     while the runtime holds a pending exit for this process (`Runtime.pendingExit w (self s)`,
     set only by a fetched exit signal that OTP would kill on): beamrt ends the process
     (`exit_helper`). Both are necessary conditions read off the image and the oracle
