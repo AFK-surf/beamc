@@ -26,8 +26,11 @@ means nothing; the checker rejects an overflowed arena).
 
 Status (Draft): the vocabulary, `RuleSound`, the dispatch `word_rule_sound_of` (every code; codes
 `word_rule` does not handle are vacuous), the literal lemma `lit_says_true`, and `W_I64_CMP`.
-`WexpandSoundThm` / `WexpandFrameThm` state `wexpand`'s soundness and frame (B3, next PR, 12-15
-12:00); the rule lemmas take them as hypotheses until then.
+`WexpandSoundThm` / `WexpandFrameThm` state `wexpand`'s soundness and frame. `WexpandRows` proves
+`WexpandFrameThm` outright and `WexpandSoundThm` from the named premises `WexpandPremises` (the
+`LitC` / `Fresh` / load rows, the `no_ovf` flag literal, the arena size bound); `WordRules` proves
+`W_UNBOX`, `W_I64_ARITH` and `W_TERM_ORDER` on top. `WexpandSound` asks `ar1.overflow = false` of
+the run it reads (a prefix alone does not carry overflow).
 
 Named obligation of `RuleSound`'s caller: `(E.valNode cond).isSome` (the src condition was evaluated
 on the run). `ValSem.sem` reads `valNode` one way only (defined ⇒ the value layer's meaning), so the
@@ -105,7 +108,7 @@ def WexpandSound (V : BeamcProofs.SsaSym.Env) (E : WEnv) (ρ : Nat → BitVec 64
     (ar1 : BeamcCore.Opt.ssa_sym.sym.Arena) (work1 : Std.U64),
     certcheck_word.wexpand ar0 lits n ep work = ok (wn, ar1, work1) →
     wn ≠ ssa_sym.sym.NONE →
-    ar1.nodes.val <+: ar'.nodes.val →
+    ar1.nodes.val <+: ar'.nodes.val → ar1.overflow = false →
     ∀ v, BeamcProofs.SsaSym.denote (BeamcProofs.SsaSym.Ext.absArena ar') V n.val = some v →
       LaneRepr E.view (BeamcProofs.SsaSym.valLane v) (ρ wn.val) v
 
@@ -220,6 +223,32 @@ theorem negPairs_sem {c nc : Nat} (hp : (c, nc) ∈ negPairs) {cond cond' : beam
    (try omega))
 
 /-! ### `lit_says` -/
+
+/-- `lit_says` keeps `overflow` set. -/
+theorem lit_says_sticky {ar ar1 : BeamcCore.Opt.ssa_sym.sym.Arena} {lit : Std.U32} {pol : Bool}
+    {c : Std.U8} {a b : Std.U32} {holds r : Bool}
+    (h : certcheck_mach.path_check.lit_says ar lit pol c a b holds = ok (r, ar1))
+    (ho : ar.overflow = true) : ar1.overflow = true := by
+  unfold certcheck_mach.path_check.lit_says at h
+  peel_bind h as ⟨x, arx⟩ with hx
+  peel_bind h as nc with hnc
+  have ox := (BeamcProofs.CertCheck.ArenaOk.intern_ok hx).2.2 ho
+  have tail : ∀ y ary, ssa_sym.sym.Arena.intern arx (.SetCC nc a b) = ok (y, ary) →
+      ary.overflow = true :=
+    fun y ary hy => (BeamcProofs.CertCheck.ArenaOk.intern_ok hy).2.2 ox
+  split at h
+  · split at h
+    · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ox
+    · split at h
+      · peel_bind h as ⟨y, ary⟩ with hy
+        change (ite _ _ _) = _ at h
+        split at h <;> (ok_inj h; obtain ⟨-, rfl⟩ := h; exact tail _ _ hy)
+      · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ox
+  · split at h
+    · peel_bind h as ⟨y, ary⟩ with hy
+      change (ite _ _ _) = _ at h
+      split at h <;> (ok_inj h; obtain ⟨-, rfl⟩ := h; exact tail _ _ hy)
+    · ok_inj h; obtain ⟨-, rfl⟩ := h; exact ox
 
 /-- What an accepted `lit_says` leaves in the arena: the literal is the `SetCC` of `a`, `b` under
 `c` with polarity `holds`, or under the negation of `c` with the other polarity. -/
@@ -390,7 +419,7 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     (hwa_ne : wa ≠ ssa_sym.sym.NONE)
     (hwb : b = ssa_sym.sym.NONE ∨ (b ≠ ssa_sym.sym.NONE ∧ wb ≠ ssa_sym.sym.NONE ∧
       ∃ work2, certcheck_word.wexpand ar1 ps.lits b ep work1 = ok (wb, ar2, work2)))
-    (h12 : ar1.nodes.val <+: ar2.nodes.val)
+    (h12 : ar1.nodes.val <+: ar2.nodes.val) (o12 : ar1.overflow = true → ar2.overflow = true)
     (hls : certcheck_mach.path_check.lit_says ar2 lit pol i wa wb holds = ok (true, ar'))
     (hov : ar'.overflow = false) (hp : PathVal (wArena ar') E ρ) (hep : E.epoch = ep.val)
     (vs : ValSem f V ar' E) (hlits : LitsTrue ρ ps.lits)
@@ -411,8 +440,16 @@ theorem i64cmp_core {ar ar1 ar2 ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
     obtain ⟨-, hwb_ne, work2, hwb⟩ := hwb.resolve_left hbne
     obtain ⟨x, y, rfl, rfl, hsem⟩ := hop _ _ _ he
     have hcmp := lit_says_true hls hov (List.prefix_refl _) hp hik hci hlit
-    have ra := WX ar a work wa ar1 work1 hwa hwa_ne (h12.trans p2') _ hva
-    have rb := WX ar1 b work1 wb ar2 work2 hwb hwb_ne p2' _ hvb
+    have ov2 : ar2.overflow = false := by
+      cases e : ar2.overflow
+      · rfl
+      · have := lit_says_sticky hls e; rw [hov] at this; cases this
+    have ov1 : ar1.overflow = false := by
+      cases e : ar1.overflow
+      · rfl
+      · have := o12 e; rw [ov2] at this; cases this
+    have ra := WX ar a work wa ar1 work1 hwa hwa_ne (h12.trans p2') ov1 _ hva
+    have rb := WX ar1 b work1 wb ar2 work2 hwb hwb_ne p2' ov2 _ hvb
     simp only [BeamcProofs.SsaSym.valLane, LaneRepr, BeamcProofs.Spec.FullVal.i64.injEq] at ra rb
     have hvv := hsem _ _ holds ra rb hcmp
     subst hvv
@@ -491,6 +528,10 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       rcases hwbS with ⟨-, rfl, -⟩ | ⟨-, w3, he⟩
       · exact List.prefix_refl _
       · exact (hfr _ _ _ _ _ _ _ _ he).1
+    have o12 : ar1.overflow = true → ar2.overflow = true := by
+      rcases hwbS with ⟨-, rfl, -⟩ | ⟨-, w3, he⟩
+      · exact id
+      · exact (hfr _ _ _ _ _ _ _ _ he).2
     change (ite _ _ _) = _ at h
     by_cases hwa0 : wa = ssa_sym.sym.NONE
     · rw [if_pos hwa0] at h; simp at h
@@ -512,11 +553,11 @@ theorem rule_sound_W_I64_CMP (hfr : WexpandFrameThm) (hwx : WexpandSoundThm) :
       · exact i64cmp_core hfr hwx (by omega) hik hci
           (fun va => by rw [ho]; cases va <;> rfl)
           (fun va vb v e => evalOp_eqI64 V.names va vb v (ho ▸ e))
-          hget hwa hwa_ne hwb' h12 hls hov hp hep vs hlits hlit hsome
+          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome
       · exact i64cmp_core hfr hwx (by omega) hik hci
           (fun va => by rw [ho]; cases va <;> rfl)
           (fun va vb v e => evalOp_ltI64 V.names va vb v (ho ▸ e))
-          hget hwa hwa_ne hwb' h12 hls hov hp hep vs hlits hlit hsome
+          hget hwa hwa_ne hwb' h12 o12 hls hov hp hep vs hlits hlit hsome
     -- the two copies of the rule body (`b` present / absent)
     by_cases hbn : (b != ssa_sym.sym.NONE) = true
     · rw [if_pos hbn] at h
