@@ -186,15 +186,15 @@ def Runtime.NoExitSignal (runtime : Runtime World) : Prop :=
   ∀ w pid, (runtime.fetch w pid).1.exit = none
 
 theorem Runtime.OneProcess.noExitSignal {runtime : Runtime World} (one : runtime.OneProcess) :
-    runtime.NoExitSignal := fun w pid => by rw [one]; rfl
+    runtime.NoExitSignal := fun w pid => by rw [one]
 
 theorem Runtime.Fetches.exit_none {runtime : Runtime World} (no : runtime.NoExitSignal)
     {pid : EntityId} {w w' : World} {msgs : List (Bool × FullVal)} {exit : Option FullVal}
     (h : runtime.Fetches pid w msgs exit w') : exit = none := by
   induction h with
   | done => rfl
-  | fetch hf _ ih =>
-    have e := no _ pid
+  | @fetch w w₁ w' f msgs exit hf _ ih =>
+    have e := no w pid
     rw [hf] at e
     simp only at e
     rw [e, ih]; rfl
