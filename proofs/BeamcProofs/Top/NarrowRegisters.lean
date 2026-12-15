@@ -414,7 +414,7 @@ theorem xNarrow_of_narrow {World : Type} {runtime : BeamcProofs.Spec.Runtime Wor
   obtain ⟨_, _, few, _⟩ := Narrow.check_narrow_ok narrow
   obtain ⟨plan, info, prepared, infoMem, atM, -, readyFi⟩ := site.lifted.origin _ setting.prog
   have narrowM := regs _ (List.mem_of_getElem? atM)
-  obtain ⟨mi, m', rows, f, hf, atM', moduleIs, scanned, startIs, infoIs, -, localName, operands⟩ :=
+  obtain ⟨mi, m', rows, f, hf, atM', moduleIs, scanned, startIs, infoIs, -, -, localName, operands⟩ :=
     BeamcProofs.Sim.BeamToSsa.LiftFuncRows.prepared_rows prepared info infoMem
   have miSmall : mi < real.beam.modules.val.length := (List.getElem?_eq_some_iff.mp atM').1
   have sameIndex : info.module.val = mi := by rw [moduleIs]; exact Nat.mod_eq_of_lt (by omega)
