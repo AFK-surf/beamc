@@ -156,7 +156,7 @@ theorem exec_lower_primitive {World : Type} (runtime : Runtime World) (p : LiftS
     LiftSsaExt.exec runtime p s (.primitive op args writes failure) =
       FullSsa.exec runtime code s (CoreToFullSsa.lowerPrimitive (CoreToFullSsa.toExt op) args writes failure) := by
   have generic := LiftSsaExt.exec_ext_primitive runtime p code s op (CoreToFullSsa.toExt op) args writes failure
-    (CoreToFullSsa.eval_toExt runtime)
+    (fun caller process values => CoreToFullSsa.eval_toExt runtime caller process op values)
   cases op with
   | reference op => exact LiftSsaExt.exec_reference_primitive runtime p code s op args writes failure
   | bsTestTail width => exact LiftSsaExt.exec_test_tail_primitive runtime p code s width args writes failure
