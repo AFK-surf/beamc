@@ -121,4 +121,20 @@ theorem goodL_mono (L : Nat → Prop) (ar : Arena) (st : MState) (ar' : Arena) (
     fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hi)
   exact reachL_down preW wf hrW (hg wf0 (MachTree.down preW hxW mt) (stateL_back hs sl))
 
+/-- **A non-value node whose machine-side children reach only `L` value nodes does too.** -/
+theorem reachL_node {L : Nat → Prop} {A : WArena} {x : Nat} {w : WNode} (hw : A[x]? = some w)
+    (nv : isValueNode w = false) (kids : ∀ k ∈ kidsW w, ReachL L A (u k)) : ReachL L A x := by
+  intro y hy hv
+  rcases Relation.ReflTransGen.cases_head hy with rfl | ⟨c, hk, hr⟩
+  · rw [hw] at hv; simp [nv] at hv
+  · obtain ⟨w', hw', -, k, hk', rfl⟩ := hk
+    rw [hw] at hw'
+    cases hw'
+    exact kids k hk' y hr hv
+
+/-- A leaf without machine-side children that is not a value node reaches no value node. -/
+theorem reachL_leaf {L : Nat → Prop} {A : WArena} {x : Nat} {w : WNode} (hw : A[x]? = some w)
+    (nv : isValueNode w = false) (nk : kidsW w = []) : ReachL L A x :=
+  reachL_node hw nv (by simp [nk])
+
 end BeamcProofs.CertCheck.LiveStep
