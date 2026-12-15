@@ -83,7 +83,7 @@ theorem masked_spec (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length �
     ok_inj h; obtain ⟨rfl, rfl⟩ := h
     obtain ⟨g1, hkv⟩ := imm_val hp hovT hk
     obtain ⟨g2', hav⟩ := BeamcProofs.CertCheck.AddSound.alu_sound (ρ := ρ) hal
-    have g2 : Grows ar2 ar1 := g2'
+    have g2 : Grows _ _ := g2'
     refine ⟨g1.trans g2, fun hg => ⟨?_, alu_and_live hovT hal hg⟩⟩
     rw [hav T (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small) hg.1
       (not_overflow_of_grows hg hovT), hkv (g2.trans hg), ofNat_val_u64]
@@ -156,7 +156,7 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
           ok_inj hiaf1; subst hiaf1
           by_cases hkj' : k < j.val
           · exact i2 e k hk hkj'
-          · have hkeq : k = j.val := by omega
+          · have hkeq : k = j.val := by dsimp only at hkj; omega
             subst hkeq
             obtain ⟨hne, hlv⟩ := says_ne_sound hp hg hl (hbn.trans (by rw [hbt]))
             refine ⟨?_, fun hL => hml (hlv hL).1⟩
@@ -181,6 +181,7 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
     · rename_i hj
       ok_inj step; subst step
       refine ⟨g0, fun hg => ⟨(inv hg).1, fun e k hk => (inv hg).2 e k hk ?_⟩⟩
+      show k < j.val
       simp only [Slice.len, not_lt] at hj
       have := hj; simp at this; omega
   · refine ⟨Grows.refl _, fun _ => ⟨fun e => ?_, fun _ k _ hk => ?_⟩⟩
@@ -199,9 +200,12 @@ theorem opt_ne_false_u64 {o : Option U64} {x : U64}
   | none =>
     simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
       core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
-    have := Result.ok_injective hb
-    revert this
-    first | decide | simp [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq] | rfl
+    exfalso
+    revert hb
+    first
+      | (unfold BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq; simp)
+      | (unfold BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq; decide)
+      | (simp [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq]; decide)
   | some y =>
     simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
       core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
@@ -211,7 +215,7 @@ theorem opt_ne_false_u64 {o : Option U64} {x : U64}
 
 /-- A header-subtag node of `w`: `Load(w - 2) & 60`. -/
 def HdrNode (ρ : Nat → BitVec 64) (T : Arena) (w p : U32) : Prop :=
-  ∃ x a1 e, (wArena T)[x.val]? = some (.Load a1 e) ∧ ρ a1.val = ρ w.val - 2#64 ∧
+  ∃ x a1 e : U32, (wArena T)[x.val]? = some (.Load a1 e) ∧ ρ a1.val = ρ w.val - 2#64 ∧
     ρ p.val = ρ x.val &&& 60#64
 
 theorem subtag_mask_bv : (abi.HDR_SUBTAG_MASK : U64).bv = 60#64 := by
@@ -227,12 +231,12 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
   obtain ⟨n, -, h⟩ := (bind_eq_ok _ _ _).mp h
   cases n <;> try (dsimp only at h; ok_inj h)
   case SetCC c p0 q0 =>
-    dsimp only at h
+    try dsimp only at h
     obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
     have hg1 := BeamcProofs.CertCheck.ArenaOk.get_ok hn1
     cases n1 <;> try (dsimp only at h; ok_inj h)
     case And a b =>
-      dsimp only at h
+      try dsimp only at h
       obtain ⟨o, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨b1, -, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨x, m⟩, hxm, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -253,7 +257,7 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
       have hg2 := BeamcProofs.CertCheck.ArenaOk.get_ok hn2
       cases n2 <;> try (dsimp only at h; ok_inj h)
       case Load a1 e =>
-        dsimp only at h
+        try dsimp only at h
         obtain ⟨p1, hp1, h⟩ := (bind_eq_ok _ _ _).mp h
         obtain ⟨b3, hb3, h⟩ := (bind_eq_ok _ _ _).mp h
         split at h
