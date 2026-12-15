@@ -128,11 +128,12 @@ theorem linked_lift_entry {core : ssa.SsaProgram}
     exact scheduledEntered b x found present
   subst context
   exact ⟨⟨⟨alloc.vec.Vec.deref plan.ctx.atoms.names, plan.ctx.extra, m, mc, lits⟩,
-    ready, emitted, installed, ⟨info, prepared'⟩, all, compact, start, effects,
-    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
-    fun prog' named' => by
+    ready, emitted, installed,
+    ⟨info, prepared', fun prog' named' => by
       obtain rfl := Option.some.inj (named'.symm.trans progNamed)
-      exact ⟨plan, info, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt, readyFi⟩,
+      exact ⟨plan, prepared, List.mem_of_getElem? infoAt, moduleAt, contextAt, readyFi⟩⟩,
+    all, compact, start, effects,
+    alloc.vec.Vec.len ready.bstart, schedule, named, slots, tables, numbers, types,
     ⟨values, by omega⟩, rows, rfl, startFresh, startEntered,
     LiftPushed.pushed_of_pool prepared' all (by show lits.val.length < 2 ^ 32; omega)
       (by show lits.val ++ emitted.new_lits.val <+: core.literals.val; rw [← pushed]; exact pooled)⟩,

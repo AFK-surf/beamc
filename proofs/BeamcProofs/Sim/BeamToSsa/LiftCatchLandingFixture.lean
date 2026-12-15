@@ -54,7 +54,7 @@ def linked : LiftMixed.LinkedLift core fn where
   ready := analyzed
   emitted := emitted
   installed := by simp [core, vec]
-  prepared := ⟨info, prepared⟩
+  preparedRow := ⟨info, prepared, fun _ named => nomatch named⟩
   liftAll := all_emit
   compaction := compacted
   start := scheduled
@@ -66,7 +66,6 @@ def linked : LiftMixed.LinkedLift core fn where
     with_unfolding_all decide
   startSlots := by with_unfolding_all decide
   startTables := rfl
-  origin := fun _ named => nomatch named
 
 theorem catch_emits : linked.emitsIn 2#usize 7#usize cursor := by
   have run : LiftCfgSim.EmissionSteps input 2#usize (cursor, 7#usize) (emitted, 10#usize) :=

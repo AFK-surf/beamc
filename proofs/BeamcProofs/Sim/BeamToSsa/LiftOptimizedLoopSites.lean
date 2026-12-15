@@ -88,11 +88,11 @@ theorem emitted_sites (plan : LiftPlan) (mc : ssa.program.ModCtx) (emptyLiterals
   have fallSchedule : LiftCfgSim.FunctionEmissionSteps l (scheduled l, 0#usize) (afterFall l, 3#usize) :=
     .emit jumpSchedule ⟨3#u32, rfl, by with_unfolding_all decide⟩ fell rfl
   let linked : LiftMixed.LinkedLift (core plan.ctx.atoms.names) function :=
-    ⟨l, analyzed l, emitted l, by simp [core, vec], ⟨_, analysis plan mc⟩, emitAll plan mc, compact,
+    ⟨l, analyzed l, emitted l, by simp [core, vec], ⟨_, analysis plan mc, fun _ h => nomatch h⟩, emitAll plan mc, compact,
       scheduled l, rfl, 4#usize, .emit fallSchedule ⟨4#u32, rfl, by with_unfolding_all decide⟩ back rfl,
       scheduledNamed l, scheduledSlots l, rfl,
       by dsimp only [LiftMixed.NumbersFit, scheduled]; with_unfolding_all decide,
-      by first | rfl | with_unfolding_all decide, (fun _ h => nomatch h),
+      by first | rfl | with_unfolding_all decide,
       by refine ⟨?_, ?_⟩ <;> first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (simp; done),
       by first | with_unfolding_all decide | exact of_decide_eq_true (by with_unfolding_all rfl) | (rw [LiftMixed.verify_none_val]; simp; done),
       by first | rfl | with_unfolding_all decide,

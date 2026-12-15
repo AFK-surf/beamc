@@ -364,6 +364,48 @@ theorem registered_function_row {m : beam.BeamModule} {moduleIndex start header 
         · rw [← BeamcProofs.Ssa.cast_usize headerName, List.getElem?_eq_getElem inside, atName]
         · simpa using check_function_count_ok countRun
 
+/-- **`check_function_end`'s projection** (`program.rs`): a passing check reads an instruction at
+`end`, a label or `int_code_end`. -/
+theorem check_function_end_ok {m : beam.BeamModule} {stop : Usize}
+    (run : BeamcCore.Lift.ssa.program.check_function_end m stop = ok (.Ok ())) :
+    ∃ ins, m.code.val[stop.val]? = some ins ∧
+      (ins.opcode = beam.opcodes.OP_LABEL ∨ ins.opcode = beam.opcodes.OP_INT_CODE_END) := by
+  unfold BeamcCore.Lift.ssa.program.check_function_end at run
+  obtain ⟨ins, readIns, run⟩ := (bind_eq_ok _ _ _).mp run
+  obtain ⟨inside, atIns⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ readIns
+  refine ⟨ins, by rw [List.getElem?_eq_getElem inside, atIns], ?_⟩
+  by_cases label : ins.opcode = beam.opcodes.OP_LABEL
+  · exact .inl label
+  · by_cases ending : ins.opcode = beam.opcodes.OP_INT_CODE_END
+    · exact .inr ending
+    · simp only [bne_iff_ne, ne_eq, label, ending, not_false_eq_true, ↓reduceIte] at run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      obtain ⟨_, _, run⟩ := (bind_eq_ok _ _ _).mp run
+      cases Result.ok_injective run
+
+/-- When the real module builder registers a function, its range end passed `check_function_end`. -/
+theorem registered_function_end {m : beam.BeamModule} {moduleIndex start header stop : Usize}
+    {modAtom : U32} {atoms labels updatedLabels : Slice U32}
+    {tables updated : BeamcCore.Lift.ssa.program.Tables}
+    (run : BeamcCore.Lift.ssa.program.register_function moduleIndex m modAtom atoms labels
+      tables (start, header, stop) = ok (.Ok (), updatedLabels, updated)) :
+    BeamcCore.Lift.ssa.program.check_function_end m stop = ok (.Ok ()) := by
+  unfold BeamcCore.Lift.ssa.program.register_function at run
+  simp only [lift, bind_ok] at run
+  obtain ⟨operands, _, run⟩ := (bind_eq_ok _ _ _).mp run
+  cases operands with
+  | Err _ =>
+    simp [core.result.Result.Insts.CoreOpsTry.branch,
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+  | Ok pair =>
+    simp only [core.result.Result.Insts.CoreOpsTry.branch, bind_ok] at run
+    obtain ⟨checked, checkRun, run⟩ := (bind_eq_ok _ _ _).mp run
+    cases checked with
+    | Err _ =>
+      simp [core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual] at run
+    | Ok _ => exact checkRun
+
 /-- A direct import can only come from the prepared export lookup, after
 the BIF-first (`resolves_to_bif`), closed-world override, and deferred on-load tests. -/
 theorem direct_import_origin {m : beam.BeamModule} {ctx : ssa.program.ModCtx}
