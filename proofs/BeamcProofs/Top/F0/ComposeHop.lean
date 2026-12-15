@@ -1,0 +1,394 @@
+/-
+# R10 (ii): the second hop of `f0:module_info()`, `GuardLC` on every related state
+
+`compose_hop_f0`: on the instance `iF0` of the F0 run (`ComposeWitness`), the live hop from the
+`MachBoot` state `sR` of `module_info/0` (`machSim_live_glc`), whose related states all satisfy
+`GuardLC` over the object's rows. No `CertifiedRun`: the hop's `Checked` comes from the Lean
+mirror of `check_func_cert` accepting a check context for each function of `stF0.mach`
+(`MirrorF0`), through the program-level reading `progChecked_of_run` and `checked_of_prog`.
+
+The guard is exercised, not only vacuous: `path_to_yield` reaches, from `sR` by `MachEvStep`
+(`FrameEnter`, the reductions `Sub`, the `Jcc Le` to the cold path, its `Label`, `MovRR`), the
+`CallRt Yield` of `module_info/0`, a collecting runtime call, and the replayed hop relates that
+state: there `GuardLC`'s call-site clause has a true antecedent, and its `ChainHere` walks the
+chain, whose base case reads the object's row at the boot landing (`entryNoRow_f0`).
+
+What F0 does not exercise: arguments (`module_info/0` has none), a non-empty mailbox, off-heap
+words and binaries (`proc0` has none), literals (`noLiterals`), and caller frames (the hop runs in
+the entry activation only: `RootsInStack` and the walk past its base case are vacuous). The named
+state is the `Yield` call, reached because `sR` has no reductions left (`r14 = 0`); the
+`apply_mfa_packed` call site of `module_info/0` is covered by the `∀` over related states, with
+no named state reaching it.
+-/
+import BeamcProofs.Top.F0.ComposeWitness
+import BeamcProofs.Top.F0.MirrorF0
+
+open Aeneas Aeneas.Std
+
+namespace BeamcProofs.Top.F0.ComposeHop
+
+open BeamcCore.Opt
+open BeamcProofs.Spec FullMachine FullSsa
+open BeamcProofs.Sim BeamcProofs.Sim.MachEv BeamcProofs.Sim.MachRel
+open BeamcProofs.Sim.F0 BeamcProofs.Sim.F0.Narrow BeamcProofs.Sim.F0.CertCheck
+open BeamcProofs.Top BeamcProofs.Top.General
+open BeamcProofs.Top.F0.RunData (objF0 imgF0 stF0)
+open BeamcProofs.Top.F0.ComposeWitness
+open BeamcProofs.Top.F0.MirrorF0
+open BeamcProofs.Sim.F0.WitnessStF0 (fnA fnB fnC opsA opsB opsC)
+open BeamcProofs.Opt.Extracted.CoreToFullSsa (programExt programLink blockPc)
+open BeamcProofs.Top.LoadsImageWitness (bootRetBV noLiterals)
+
+set_option maxRecDepth 100000
+
+/-! ## Each check context fits `iF0`'s program -/
+
+theorem fns_eq : fnsOf stF0 = [fnA, fnB, fnC] := by
+  rw [← lowOf_functions]; exact WitnessStF0.functions_eq
+
+theorem len3 : stF0.mach.functions.val.length = 3 := by decide
+
+theorem mfInR (g : Nat) (hg : g < stF0.mach.functions.val.length) :
+    BeamcProofs.Sim.F0.CertBridge.MfIn Arch.x86.csrs iF0.prog g stF0.mach.functions.val[g] :=
+  mfIn_of_fields instanceOf_f0.vals.funcs instanceOf_f0.vals.frameSize
+    instanceOf_f0.vals.savedCsrMask instanceOf_f0.vals.stackRoots hg
+
+/-- The label table of `ops`, from two `Bool` checks. -/
+theorem labelsOf_of {ops : List beamc_core.mach.MachOp} {labels : List Nat}
+    (hs : (List.range labels.length).all (fun l =>
+      decide (CertCheck.labelPos labels l = NONE) ||
+        (match ops[CertCheck.labelPos labels l]? with
+          | some (.Label l') => decide (l'.val = l)
+          | _ => false)) = true)
+    (hc : (List.range ops.length).all (fun q =>
+      match ops[q]? with
+      | some (.Label l) => decide (CertCheck.labelPos labels l.val = q)
+      | _ => true) = true) :
+    LabelsOf ops labels where
+  sound l q h hq := by
+    subst h
+    have hl : l < labels.length := by
+      by_contra hc'
+      apply hq
+      simp [CertCheck.labelPos, List.getElem?_eq_none (Nat.le_of_not_lt hc')]
+    have := List.all_eq_true.mp hs l (List.mem_range.mpr hl)
+    simp only [Bool.or_eq_true, decide_eq_true_eq] at this
+    rcases this with h1 | h1
+    · exact absurd h1 hq
+    · split at h1
+      · rename_i l' hop
+        exact ⟨l', by simpa using h1, hop⟩
+      · cases h1
+  complete l q h := by
+    have hq : q < ops.length := (List.getElem?_eq_some_iff.mp h).1
+    have := List.all_eq_true.mp hc q (List.mem_range.mpr hq)
+    rw [h] at this
+    simpa using this
+
+/-- A check context whose ops and StackMap rows are machine function `mf`'s reads `mf`'s rows. -/
+theorem rootsAfter_eq {fx : Fx} {mf : BeamcCore.Mach.mach.PhysMachFunction}
+    (hops : fx.ops = mf.ops.val)
+    (hsp : fx.safepoints = mf.safepoints.val.map
+      (fun s => s.roots.val.filterMap (BeamcProofs.Sim.F0.CertBridge.rootAbs Arch.x86.csrs)))
+    (k : Nat) : fx.rootsAfter k = BeamcProofs.Sim.F0.CertBridge.rootsAfterMf Arch.x86.csrs mf k := by
+  unfold Fx.rootsAfter BeamcProofs.Sim.F0.CertBridge.rootsAfterMf
+  rw [hops, hsp]
+  rfl
+
+/-- A check context fits `iF0`'s program as function `g` when it reads that machine function. -/
+theorem fitsR (g : Nat) (hg : g < stF0.mach.functions.val.length) (fx : Fx)
+    (hops : fx.ops = (stF0.mach.functions.val[g]).ops.val)
+    (hframe : (stF0.mach.functions.val[g]).frame_size.val = fx.frame)
+    (hsave : saveBytes Arch.x86 iF0.prog g = fx.save) (hlab : LabelsOf fx.ops fx.labels)
+    (harch : fx.arch = Arch.x86)
+    (hsp : fx.safepoints = (stF0.mach.functions.val[g]).safepoints.val.map
+      (fun s => s.roots.val.filterMap (BeamcProofs.Sim.F0.CertBridge.rootAbs Arch.x86.csrs)))
+    (hsmall : fx.ops.length + 3 ≤ NONE)
+    (hbr : ∀ b, b < fx.f.blocks.val.length → fx.blockRow[b]? = some (blockPc fx.f 0 b)) :
+    Fits fx iF0.prog g where
+  hops := by rw [(mfInR g hg).hops, hops]
+  frame := by rw [(mfInR g hg).frame, hframe]
+  save := by rw [harch]; exact hsave
+  labels := hlab
+  real := .inl harch
+  roots k rs h := (mfInR g hg).roots k rs (by rw [← rootsAfter_eq hops hsp]; exact h)
+  rootsFrom k rs h := by rw [hsp]; exact (mfInR g hg).rootsFrom k rs h
+  small := hsmall
+  blockRow := hbr
+
+theorem blockRow2 {fx : Fx} (hb : fx.f.blocks.val.length = 2)
+    (h : fx.blockRow[0]? = some (blockPc fx.f 0 0) ∧ fx.blockRow[1]? = some (blockPc fx.f 0 1)) :
+    ∀ b, b < fx.f.blocks.val.length → fx.blockRow[b]? = some (blockPc fx.f 0 b) := by
+  intro b hlt
+  rw [hb] at hlt
+  interval_cases b
+  exacts [h.1, h.2]
+
+theorem fitsA : Fits fxA iF0.prog 0 :=
+  fitsR 0 (by decide) fxA (by rfl) (by rfl) (by decide) (labelsOf_of (by decide) (by decide)) rfl
+    (by rfl) (by decide) (blockRow2 (by rfl) ⟨rfl, rfl⟩)
+
+theorem fitsB : Fits fxB iF0.prog 1 :=
+  fitsR 1 (by decide) fxB (by rfl) (by rfl) (by decide) (labelsOf_of (by decide) (by decide)) rfl
+    (by rfl) (by decide) (blockRow2 (by rfl) ⟨rfl, rfl⟩)
+
+theorem fitsC : Fits fxC iF0.prog 2 :=
+  fitsR 2 (by decide) fxC (by rfl) (by rfl) (by decide) (labelsOf_of (by decide) (by decide)) rfl
+    (by rfl) (by decide) (blockRow2 (by rfl) ⟨rfl, rfl⟩)
+
+/-- **The Bridge on F0, without the run**: every function of `stF0.mach` has a check context that
+fits `iF0`'s program and that the mirror accepts. -/
+theorem mirrorF0 : StrictMirror .LinuxX86_64 stF0 iF0 := by
+  intro g hg
+  rw [len3] at hg
+  interval_cases g
+  · exact ⟨fxA, rfl, fitsA, checkFunc_A, by rw [fns_eq]; rfl, by simp [fxA, fxR, vA]⟩
+  · exact ⟨fxB, rfl, fitsB, checkFunc_B, by rw [fns_eq]; rfl, by simp [fxB, fxR, vB]⟩
+  · exact ⟨fxC, rfl, fitsC, checkFunc_C, by rw [fns_eq]; rfl, by simp [fxC, fxR, vC]⟩
+
+/-! ## The program-level facts -/
+
+theorem idsF0 : Opt.FullPassSound.Gvn.FunctionIds (lowOf stF0) := by
+  intro j g h
+  rw [lowOf_functions, fns_eq] at h
+  have hj : j < 3 := by simpa using (List.getElem?_eq_some_iff.mp h).1
+  interval_cases j <;> simp at h <;> subst h <;> rfl
+
+theorem sameLenF0 : stF0.mach.functions.val.length = stF0.low.functions.val.length := by decide
+
+theorem selHeaderF0 : ∀ (g : Nat) (mf : BeamcCore.Mach.mach.PhysMachFunction)
+    (lf : BeamcCore.Mach.lower_rt.LowFunction),
+    stF0.mach.functions.val[g]? = some mf → stF0.low.functions.val[g]? = some lf →
+    mf.mod_atom = lf.ssa.mod_atom := by
+  intro g mf lf h1 h2
+  have hg : g < 3 := by have := (List.getElem?_eq_some_iff.mp h1).1; rw [len3] at this; exact this
+  obtain ⟨_, rfl⟩ := List.getElem?_eq_some_iff.mp h1
+  obtain ⟨_, rfl⟩ := List.getElem?_eq_some_iff.mp h2
+  interval_cases g <;> rfl
+
+theorem tailTargetsF0 : ∀ (g : Nat) (f : ssa.SsaFunction), (fnsOf stF0)[g]? = some f →
+    ∀ (row : Nat) (blk : ssa.SsaBlock) (id : ssa.FuncId) (args : alloc.vec.Vec ssa.ValId),
+    f.blocks.val[row]? = some blk → blk.term = .TailCallDirect id args →
+    id.val < (fnsOf stF0).length := by
+  intro g f hf row blk id args hrow hterm
+  rw [fns_eq] at hf
+  have hg : g < 3 := by simpa using (List.getElem?_eq_some_iff.mp hf).1
+  interval_cases g <;> simp at hf <;> subst hf <;> simp only [vA, vB, vC] at hrow <;>
+    (have hr : row < 2 := by simpa using (List.getElem?_eq_some_iff.mp hrow).1
+     interval_cases row <;> simp at hrow <;> subst hrow <;>
+      simp [jA0, jB0, jC0, WitnessStF0.blkA1, WitnessStF0.blkB1, WitnessStF0.blkC1] at hterm)
+
+theorem fnsSmallF0 : (fnsOf stF0).length ≤ 2 ^ 32 - 5 := by rw [fns_eq]; decide
+
+/-- An atom name of the table names one index. -/
+theorem getD_unique {l : List String} {s : String} (hs : s ≠ "") {k : Nat}
+    (h : ∀ m, m < l.length → l[m]? = some s → m = k) : ∀ m, l.getD m "" = s → m = k := by
+  intro m hm
+  by_cases hl : m < l.length
+  · exact h m hl (by rw [List.getElem?_eq_getElem hl]; simp [List.getD_eq_getElem?_getD,
+      List.getElem?_eq_getElem hl] at hm; rw [hm])
+  · simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega : l.length ≤ m)] at hm
+    exact absurd hm hs
+
+theorem not_getD {l : List String} {s : String} (hs : s ≠ "")
+    (h : ∀ m, m < l.length → l[m]? ≠ some s) : ∀ m, l.getD m "" ≠ s := by
+  intro m hm
+  by_cases hl : m < l.length
+  · exact h m hl (by rw [List.getElem?_eq_getElem hl]; simp [List.getD_eq_getElem?_getD,
+      List.getElem?_eq_getElem hl] at hm; rw [hm])
+  · simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega : l.length ≤ m)] at hm
+    exact absurd hm hs
+
+/-- The F0 builtins the program can name are builtins of `loweredLive`. -/
+theorem hexpF0 : ∀ m f n, F0Builtin (iF0.prog.atomName m) (iF0.prog.atomName f) n →
+    loweredLive.exports m f n = .builtin := by
+  intro m f n hb
+  change F0Builtin (objF0.atoms.getD m "") (objF0.atoms.getD f "") n at hb
+  have km := getD_unique (l := objF0.atoms) (s := "erlang") (k := 25) (by decide) (by decide)
+  have kf := getD_unique (l := objF0.atoms) (s := "get_module_info") (k := 34) (by decide)
+    (by decide)
+  have kd := not_getD (l := objF0.atoms) (s := "display") (by decide) (by decide)
+  have kh := not_getD (l := objF0.atoms) (s := "halt") (by decide) (by decide)
+  have kl := not_getD (l := objF0.atoms) (s := "load_nif") (by decide) (by decide)
+  simp only [F0Builtin, BeamcProofs.Spec.f0Builtins, List.mem_cons, List.not_mem_nil, or_false,
+    Prod.mk.injEq] at hb
+  rcases hb with ⟨hm, hf, rfl⟩ | ⟨hm, hf, rfl⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩ | ⟨-, hf, -⟩
+  · rw [km m hm, kf f hf]; exact gmiBuiltin
+  · rw [km m hm, kf f hf]; exact gmiBuiltin2
+  · exact absurd hf (kd f)
+  · exact absurd hf (kh f)
+  · exact absurd hf (kl f)
+
+/-- **`ProgChecked` on the F0 run**, from the mirror (no `CertifiedRun`). -/
+theorem progCheckedF0 :
+    ProgChecked (archOf .LinuxX86_64) iF0.prog (certOf mirrorF0 (lowOf stF0)) (lowOf stF0)
+      loweredLive stF0.mach.atom_table.val (fnsOf stF0) iF0.thunkOf iF0.unpack :=
+  progChecked_of_run instanceOf_f0.vals mirrorF0 idsF0 sameLenF0 selHeaderF0 tailTargetsF0
+    fnsSmallF0 hexpF0
+
+theorem checkedF0 (W : Type) :
+    Checked W iF0.arch iF0.abi iF0.prog (certOf mirrorF0 (lowOf stF0)) (lowOf stF0) loweredLive
+      iF0.thunkOf iF0.unpack iF0.exportOf :=
+  checked_of_prog loweredLive_eq progCheckedF0
+
+/-! ## The program facts of `machSim_live_glc` -/
+
+theorem noCmpF0 (W : Type) : ∀ g k, (iF0.tbl W).calleeAt iF0.prog g k ≠ some (.rt .BifCmp) := by
+  intro g k hc
+  unfold AbiTable.calleeAt at hc
+  split at hc
+  · rename_i s sp hop
+    obtain rfl : s = .BifCmp := by cases hc; rfl
+    have hop' : (iF0.prog.funcs[g]?).bind (·[k]?) = some (.CallRt .BifCmp sp) := hop
+    obtain ⟨ops, hops, hk⟩ := Option.bind_eq_some_iff.mp hop'
+    have m1 : ops ∈ [opsA, opsB, opsC] := List.mem_of_getElem? hops
+    have m2 := List.mem_of_getElem? hk
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at m1
+    rcases m1 with rfl | rfl | rfl <;> simp [opsA, opsB, opsC] at m2
+  · cases hc
+  · simp only [Option.map_eq_some_iff] at hc
+    obtain ⟨_, _, e⟩ := hc
+    cases e
+  · cases hc
+
+theorem inFrameF0 : ∀ g, RootsInFrame iF0.arch iF0.prog g := fun g =>
+  WitnessStF0.rootsInFrameS (er := bootRetBV) g
+
+theorem entryNoRowF0 : objRows iF0.arch objF0 bootRetBV.toNat = none := entryNoRow_f0
+
+/-! ## The boot of `module_info/0` in the certificate -/
+
+theorem hg1 : 1 < stF0.mach.functions.val.length := by decide
+
+theorem fx1_f : (fxOf mirrorF0 1 hg1).f = fnB := by
+  have h := (fxOf_spec mirrorF0 hg1).2.2.2.1
+  rw [fns_eq] at h
+  exact (Option.some.inj h).symm
+
+theorem baseB : baseOf (lowOf stF0) fnB = 4 := by
+  have row : (lowOf stF0).functions.val[1]? = some fnB := by rw [lowOf_functions, fns_eq]; rfl
+  have h := (baseOf_spec idsF0 row).2
+  change (fnB, _) ∈ [(fnA, 0), (fnB, 4), (fnC, 8)] at h
+  simp only [List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at h
+  rcases h with ⟨h1, -⟩ | ⟨-, h⟩ | ⟨h1, -⟩
+  · exact absurd (congrArg (fun f : ssa.SsaFunction => f.id.val) h1) (by decide)
+  · exact h
+  · exact absurd (congrArg (fun f : ssa.SsaFunction => f.id.val) h1) (by decide)
+
+/-- The certificate of `module_info/0`. -/
+noncomputable def fcR : FuncCert :=
+  toFuncCert (fxOf mirrorF0 1 hg1).f (fxOf mirrorF0 1 hg1).f.mod_atom.val
+    (baseOf (lowOf stF0) (fxOf mirrorF0 1 hg1).f) (entryOf (fxOf mirrorF0 1 hg1).f)
+    (fxOf mirrorF0 1 hg1).rows
+
+theorem hfcR : (certOf mirrorF0 (lowOf stF0)).funcs sR.func = some fcR :=
+  certOf_at mirrorF0 (lowOf stF0) hg1
+
+theorem fcR_point : (⟨fcR.modAtom, fcR.base⟩ : Point) = ⟨31, 4⟩ := by
+  simp only [fcR, toFuncCert, fx1_f, baseB]
+  rfl
+
+theorem fcR_entry : fcR.entry = [] := by
+  simp only [fcR, toFuncCert, fx1_f]
+  rfl
+
+theorem bootR : BootOk iF0.arch iF0.abi iF0.prog sR fcR processMI [] where
+  count := by rw [fcR_entry]; rfl
+  argsRepr _ _ _ _ _ _ hv := by simp at hv
+  typed id x h := by
+    simp [BeamcProofs.Opt.Extracted.CoreToFullSsa.operand, FullSsa.Operand.read, fcR_entry] at h
+  world := rfl
+  mailbox := by
+    show List.Forall₂ _ [] ((processMI.mailbox.messages).map (·.value))
+    exact List.Forall₂.nil
+
+/-! ## A related state at the runtime call of `module_info/0` -/
+
+section path
+open BeamcProofs.Sim.F0.WitnessStF0 (opsB)
+
+/-- From `sR` to `CallRt Yield` (op 15 of function 1): `FrameEnter 8`, the reductions `Sub` (the
+boot state has none left), the `Jcc Le` to the cold path, its `Label`, and `MovRR 7 15`. -/
+theorem path_to_yield (runtime : Runtime Unit) : ∃ s5 : MachEv.State Unit,
+    RelSeg (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime) sR 5 [] s5 ∧
+    s5.func = 1 ∧ s5.m.pc = 15 ∧ s5.outcome = .running := by
+  obtain ⟨m1, post⟩ := Sim.F0.frameEnterTotal_x86 (WitnessStF0.frameFitsS (er := bootRetBV)) 1 sR.m
+    (by decide)
+  have pc1 : m1.pc = 1 := post.2.2.2.2.2.1
+  have r14 : m1.regs 14 = 0 := by rw [post.2.1 14 (by decide)]; rfl
+  let s1 : MachEv.State Unit := { sR with m := m1, entered := true }
+  have st1 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime sR [] s1 :=
+    .frameEnter rfl opR (by decide) (by decide) post
+  let m2 := (m1.alu .Sub 14 (m1.regs 14) ((1#i32 : Std.I32).bv.signExtend 64)).adv
+  have st2 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime s1 [] { s1 with m := m2 } :=
+    .localOp rfl opsR (.aluRI (op := .Sub) (d := 14#u8) (imm := 1#i32) (by rw [pc1]; rfl) (by unfold IsGpr; decide))
+      (HeapLimitKept.of_mem rfl)
+  have pc2 : m2.pc = 2 := by simp [m2, MState.adv, pc1]
+  let m3 := m2.goto 13
+  have cond : m2.condition .Le = some true := by
+    simp only [m2, MState.condition, MState.adv, MState.alu, MState.set, MState.setFlags, aluFlags,
+      r14]
+    decide
+  have st3 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m2 } []
+      { s1 with m := m3 } :=
+    .localOp rfl opsR (.jccTaken (c := .Le) (l := 5#u32) (by rw [pc2]; rfl) cond rfl)
+      (HeapLimitKept.of_mem rfl)
+  let m4 := m3.adv
+  have st4 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m3 } []
+      { s1 with m := m4 } :=
+    .localOp rfl opsR (.label (l := 5#u32) rfl) (HeapLimitKept.of_mem rfl)
+  let m5 := (m4.set 7 (m4.regs 15)).adv
+  have st5 : MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime { s1 with m := m4 } []
+      { s1 with m := m5 } :=
+    .localOp rfl opsR (.movRR (d := 7#u8) (s := 15#u8) rfl (by unfold IsGpr; decide) (by unfold IsGpr; decide))
+      (HeapLimitKept.of_mem rfl)
+  exact ⟨{ s1 with m := m5 }, .cons st1 (.cons st2 (.cons st3 (.cons st4 (.cons st5 (.nil _))))),
+    rfl, rfl, rfl⟩
+
+/-- Op 15 of function 1 is a collecting runtime call: `CallRt Yield`. -/
+theorem callee15 : (iF0.tbl Unit).calleeAt iF0.prog 1 15 = some (.rt .Yield) := rfl
+
+theorem yield_collects : ((iF0.tbl Unit).row (.rt .Yield)).collects = true := rfl
+
+end path
+
+/-! ## The hop -/
+
+/-- **R10 (ii): the second hop of `f0:module_info()` on `iF0`, `GuardLC` on every related state.**
+From the `MachBoot` state `sR` (`machBoot_r`), related to the source's initial state at
+`⟨31, 4⟩`, the live hop of `machSim_live_glc`: every related state satisfies `GuardLC` over the
+object's rows, and a related state that neither steps, ends nor is a permitted middle stop has a
+stuck source. No `CertifiedRun`. -/
+theorem compose_hop_f0 (runtime : Runtime Unit) :
+    ∃ hop : RankedSimulationRel
+        (MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime)
+        (MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Unit))
+        (stepEdge (resumeStep (FullSsa.step runtime loweredLive)))
+        (EndsUpTo (stepEnds (resumeStep (FullSsa.step runtime loweredLive)))),
+      hop.related sR (State.initial ⟨31, 4⟩ processMI []) [] ∧
+      (∀ {m s owed}, hop.related m s owed →
+        GuardLC iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) (objRows iF0.arch objF0) m) ∧
+      (∀ {m s owed}, hop.related m s owed →
+        (¬ ∃ trace m', MachEvStep iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) runtime m trace m') →
+        (¬ ∃ last final, MachEv.Ends iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) m last final) →
+        ¬ MidStop iF0.arch iF0.abi iF0.prog (iF0.tbl Unit) m →
+        ∃ n trace s', Opt.FullPassSound.Segment (resumeStep (FullSsa.step runtime loweredLive))
+          s n trace s' ∧ FullSsa.step runtime loweredLive s' = .stuck) ∧
+      ∃ m s owed, hop.related m s owed ∧ m.outcome = .running ∧
+        (iF0.tbl Unit).calleeAt iF0.prog m.func m.m.pc = some (.rt .Yield) ∧
+        ((iF0.tbl Unit).row (.rt .Yield)).collects = true := by
+  have safe : SafeFrom (FullSsa.step runtime loweredLive)
+      (State.initial ⟨fcR.modAtom, fcR.base⟩ processMI []) := by
+    rw [fcR_point]; exact safeLive runtime
+  have h := machSim_live_glc (W := Unit) (runtime := runtime) instanceOf_f0
+    (by rw [tbl_eq]; exact progOfImage_r Unit) rfl entryNoRowF0 ⟨_, loweredLive_eq⟩ (noCmpF0 Unit)
+    inFrameF0 (safepointOf_machStackRoots instanceOf_f0) _ (checkedF0 Unit) sR 1 fcR processMI []
+    initR hfcR bootR safe
+  rw [fcR_point] at h
+  obtain ⟨hop, h0, hg, hd⟩ := h
+  obtain ⟨s5, path, hf, hpc, hrun⟩ := path_to_yield runtime
+  obtain ⟨_, _, x5, owed5, -, rel5, -⟩ := hop.replay path h0
+  exact ⟨hop, h0, hg, hd, s5, x5, owed5, rel5, hrun, by rw [hf, hpc]; exact callee15,
+    yield_collects⟩
+
+end BeamcProofs.Top.F0.ComposeHop
