@@ -240,11 +240,9 @@ private theorem pid_eq {names : List String} (hn : NamesDistinct names) {x y : E
     obtain ⟨d0, h⟩ := thenCompare_eq' h
     subst d0
     have hnode := atoms_eq hn hx
-    simp only [Option.some.injEq, Ordering.then_eq_eq] at h
-    obtain ⟨h1, h2, h3⟩ := h
-    have e1 : x.serial = y.serial := Nat.compare_eq_eq.mp h1
-    have e2 : x.id = y.id := Nat.compare_eq_eq.mp h2
-    have e3 : x.creation = y.creation := Nat.compare_eq_eq.mp h3
+    have hc : x.serial = y.serial ∧ x.id = y.id ∧ x.creation = y.creation := by
+      simp [Nat.compare_eq_eq] at h; exact h
+    obtain ⟨e1, e2, e3⟩ := hc
     cases x; cases y
     simp_all
 
