@@ -137,10 +137,6 @@ def bootHeap (arch : Arch) (literals : Mem) (s : State W) : HeapView where
     else (s.proc.off a).orElse fun _ => literals a
   bins := s.proc.bins
 
-/-- The word holding x register `i`: `ctx.x_regs[i]` below `abi.xRegs`, `x_extra` above. -/
-def xWord (abi : Abi) (s : State W) (i : Nat) : BitVec 64 :=
-  if i < abi.xRegs then ctxWord abi s (.xReg i) else (s.proc.xExtra[i - abi.xRegs]?).getD 0
-
 /-- At the entry, the byte range `[a, a + len)` does not wrap and lies apart from the young words
 `[youngLo, heap_limit)`, the stack `[stackLo, stackTop)` and every `ctx` word: `MachEv.RangeApart`
 on `bootView`, unfolded. -/
@@ -173,6 +169,11 @@ structure BootEnteredCore (arch : Arch) (abi : Abi) (literals : Mem) (ctxV heapV
     (ctxWord abi (bootView heapV mem proc stackLo stackTop) .stackLimit).toNat
   limitHi : (ctxWord abi (bootView heapV mem proc stackLo stackTop) .stackLimit).toNat ≤ spV.toNat
   sep : Separated arch abi (bootView heapV mem proc stackLo stackTop)
+  /-- The overflow x registers (`META-LOAD`, nparams item 3): `ctx.x_extra` is the bottom of the
+  stack reservation, `8 · xExtraCap` bytes below `stackLo`, apart from the young generation, `ctx`,
+  the old heap / constant area and the binaries (`process.rs:938-945`, `XExtraSep`). -/
+  xsep : ∀ prog : Prog, prog.literals = literals →
+    XExtraSep abi prog (bootView heapV mem proc stackLo stackTop)
   args : List.Forall₂
     (fun i v => FullRepr (bootHeap arch literals (bootView heapV mem proc stackLo stackTop))
       (xWord abi (bootView heapV mem proc stackLo stackTop) i) v)
