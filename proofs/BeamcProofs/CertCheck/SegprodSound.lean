@@ -22,6 +22,7 @@ open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.EvalStable
 open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.AddReach
+open BeamcProofs.CertCheck.LiveStep (Kid.lt)
 open BeamcProofs.RouteB.Checker.MachStepEffect (Writes)
 
 /-- The extracted arena. -/
@@ -323,5 +324,88 @@ theorem e2_movRR {p p' : mach_verify.segprod.Prod} {mf : BeamcCore.Mach.mach.Phy
   refine ⟨rfl, by rw [hws]; exact eff, hpc, ?_, rfl, rfl⟩
   rw [BeamcProofs.RouteB.Checker.MachStepEffect.movRR_post hop st]
   exact pin_set hs hc pin
+
+/-! ## The step's word valuation `evalC` (read leaves through `R`) -/
+
+section Eval
+
+variable {E : WEnv} {ρ : Nat → BitVec 64} {R : Reads}
+
+/-- A value node, `Op` or `Fails` is the base valuation's (`evalNode`'s default). -/
+theorem evalNode_value {A : WArena} {g : Nat → BitVec 64} {x : Nat} {w : WNode}
+    (h : isValueNode w = true) : evalNode A E ρ R g x (some w) = ρ x := by
+  cases w <;> simp_all [isValueNode, evalNode]
+
+/-- **Fuel above the index does not matter** in a well-formed arena. -/
+theorem evalW_fuel {A : WArena} (wf : BeamcProofs.SsaSym.W.Arena.WF A) :
+    ∀ x f, x < f → evalW A E ρ R f x = evalC A E ρ R x := by
+  intro x
+  induction x using Nat.strong_induction_on with
+  | _ x ih =>
+    intro f hf
+    obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
+    unfold evalC
+    simp only [evalW]
+    cases hw : A[x]? with
+    | none => rfl
+    | some w =>
+      by_cases nv : isValueNode w = true
+      · rw [evalNode_value nv, evalNode_value nv]
+      · have nv' : isValueNode w = false := by simpa using nv
+        apply evalNode_congr
+        · intro k hk
+          have hlt : k.val < x := Kid.lt wf ⟨w, hw, nv', k, hk, rfl⟩
+          rw [ih k.val hlt f' (by omega), ih k.val hlt x hlt]
+        · intro k _; rfl
+
+/-- The node's word from its children's (`evalC` unfolded once). -/
+theorem evalC_node {A : WArena} (wf : BeamcProofs.SsaSym.W.Arena.WF A) {x : Nat} {w : WNode}
+    (hw : A[x]? = some w) (nv : isValueNode w = false) :
+    evalC A E ρ R x = evalNode A E ρ R (fun j => evalC A E ρ R j) x (some w) := by
+  unfold evalC
+  simp only [evalW]
+  rw [hw]
+  apply evalNode_congr
+  · intro k hk
+    have hlt : k.val < x := Kid.lt wf ⟨w, hw, nv, k, hk, rfl⟩
+    exact evalW_fuel wf k.val x hlt
+  · intro k _; rfl
+
+/-- **`evalC` satisfies the sum equations** (with the coherent `ρ` for immediates). -/
+theorem sumVal_evalC {T : XA} (pv : PathVal (wArena T) E ρ)
+    (wf : BeamcProofs.SsaSym.W.Arena.WF (wArena T)) (sm : T.nodes.val.length ≤ 4294967295) :
+    BeamcProofs.CertCheck.AddSound.SumVal (evalC (wArena T) E ρ R) T where
+  imm i c h := by
+    have hw := w_imm h
+    rw [evalC_node wf hw (by simp [isValueNode])]
+    simp only [evalNode]
+    rw [pv.imm _ _ hw, BeamcProofs.CertCheck.PathValBridge.ofNat_val]
+  add i a b h := by
+    have hw := BeamcProofs.CertCheck.Rebuild.w_plain h (by simp [decodeLeaf])
+    rw [evalC_node wf hw (by simp [ofExtracted, isValueNode])]
+    simp [ofExtracted, evalNode, u]
+  sub i a b h := by
+    have hw := BeamcProofs.CertCheck.Rebuild.w_plain h (by simp [decodeLeaf])
+    rw [evalC_node wf hw (by simp [ofExtracted, isValueNode])]
+    simp [ofExtracted, evalNode, u]
+  small := sm
+  band i a b h := by
+    have hw := BeamcProofs.CertCheck.Rebuild.w_plain h (by simp [decodeLeaf])
+    rw [evalC_node wf hw (by simp [ofExtracted, isValueNode])]
+    simp [ofExtracted, evalNode, u]
+  bor i a b h := by
+    have hw := BeamcProofs.CertCheck.Rebuild.w_plain h (by simp [decodeLeaf])
+    rw [evalC_node wf hw (by simp [ofExtracted, isValueNode])]
+    simp [ofExtracted, evalNode, u]
+  bxor i a b h := by
+    have hw := BeamcProofs.CertCheck.Rebuild.w_plain h (by simp [decodeLeaf])
+    rw [evalC_node wf hw (by simp [ofExtracted, isValueNode])]
+    simp [ofExtracted, evalNode, u]
+  mul i a b h := by
+    have hw := BeamcProofs.CertCheck.Rebuild.w_plain h (by simp [decodeLeaf])
+    rw [evalC_node wf hw (by simp [ofExtracted, isValueNode])]
+    simp [ofExtracted, evalNode, u]
+
+end Eval
 
 end BeamcProofs.CertCheck.SegprodSound
