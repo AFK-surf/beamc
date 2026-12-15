@@ -1,10 +1,11 @@
 /-
-**What the eleven F0 opcodes lower to (C3, narrow closure; `test_heap` P2).** `f0_lowered` classifies
-`LiftGuard.lowerSource` on an F0 instruction: under the allowlist every module projects through the
-reference front end (`f0_extended_none`: the extended decoders never decode an F0 opcode), and each
-opcode lowers to exactly one reference instruction. One helper per opcode.
+**What the eleven admitted opcodes lower to (C3, narrow closure; `test_heap` P2).** Under the allowlist
+every module projects through the reference front end (`f0_extended_none`: the extended decoders
+never decode an admitted opcode), and each opcode lowers to exactly one admitted source kind
+(`lowers_all`, `LiftAdmit.Admitted.lowers`). One helper per opcode.
 -/
 import BeamcProofs.Top.LiftHopF0
+import BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds
 
 namespace BeamcProofs.Top.LiftHopGeneric
 
@@ -17,11 +18,11 @@ open private decodeTypeGuardKind from BeamcProofs.Sim.BeamToSsa.LiftGuard
 /-- The extended decoders (`.guard` / `.data` / `.select` / `.raise` / `.trim`) never decode an
 F0 opcode. -/
 theorem f0_extended_none {ctx : Frontend.Context} {ins : beamc_core.beam.BeamInstr}
-    (member : ins.opcode.val ∈ LiftF0Rows.F0Opcodes) :
+    (member : ins.opcode.val ∈ LiftAdmit.admittedSpecs.map LiftAdmit.OpSpec.opcode) :
     LiftGuard.decodeTypeGuard ctx ins = none ∧ LiftGuard.decodeData ctx ins = none ∧
       LiftGuard.decodeSelect ctx ins = none ∧ LiftGuard.decodeRaise ctx ins = none ∧
       LiftGuard.decodeTrim ins = none := by
-  simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
+  simp only [LiftAdmit.opcodes_eq, List.mem_cons, List.not_mem_nil, or_false] at member
   rcases member with h | h | h | h | h | h | h | h | h | h | h <;>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [LiftGuard.decodeTypeGuard, decodeTypeGuardKind, LiftGuard.decodeData, LiftGuard.decodeSelect,
@@ -35,7 +36,7 @@ theorem lowerSource_of_reference {ctx : Frontend.Context} {pc : Nat} {ins : beam
 
 /-- On an F0 opcode, `lowerSource` succeeds only through the reference lowering. -/
 theorem f0_lowered_reference {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
-    {l : List LiftGuard.SourceInstruction} (member : ins.opcode.val ∈ LiftF0Rows.F0Opcodes)
+    {l : List LiftGuard.SourceInstruction} (member : ins.opcode.val ∈ LiftAdmit.admittedSpecs.map LiftAdmit.OpSpec.opcode)
     (lowered : LiftGuard.lowerSource ctx pc ins = some l) :
     ∃ is, Frontend.lowerInstruction ctx pc ins = some is ∧ l = is.map .reference := by
   obtain ⟨g, d, sel, r, t⟩ := f0_extended_none (ctx := ctx) member
@@ -213,49 +214,88 @@ theorem lowered_call_nontail {ctx : Frontend.Context} {pc : Nat} {ins : beamc_co
     exact ⟨n, lab, spc, rfl, decoded, small, rfl⟩
   · simp at ref
 
-/-- **What an F0 instruction lowers to (C3's classification).** -/
-theorem f0_lowered {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
-    {l : List LiftGuard.SourceInstruction}
-    (f0 : LiftF0Rows.F0Instr ins) (lowered : LiftGuard.lowerSource ctx pc ins = some l) :
-    (ins.opcode.val ∈ [1, 3, 153] ∧ l = [.reference (.jump (pc + 1))]) ∨
-    (ins.opcode.val = 2 ∧ l = [.reference (.raise .error (.lit (.atom atomFunctionClause)) (.lit .nil))]) ∨
-    (ins.opcode.val = 19 ∧ ins.args.val = [] ∧ l = [.reference (.ret (.reg 0))]) ∨
-    (ins.opcode.val = 64 ∧ ∃ a b src dst, ins.args.val = [a, b] ∧ ctx.src a = some src ∧
-      Frontend.register b = some dst ∧ l = [.reference (.exec .move [src] [dst])]) ∨
-    (ins.opcode.val = 78 ∧ ∃ n i m f, ins.args.val = [.Unsigned n, .Unsigned i] ∧
-      ctx.import i.val = some (m, f, n.val) ∧ n.val ≤ 255 ∧
-      l = [.reference (.callExt m f ((List.range n.val).map FullBeam.Src.reg) .tail)]) ∨
-    ((ins.opcode.val = 5 ∨ ins.opcode.val = 6) ∧ ∃ (n : U64) (lab : U32) (spc : Nat),
-      (ins.args.val = [.Unsigned n, .Label lab] ∨ ∃ z, ins.args.val = [.Unsigned n, .Label lab, .Unsigned z]) ∧
-      LocalCallDecoded ctx n lab spc ∧ n.val ≤ 255 ∧
-      l = [.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) .tail)]) ∨
-    (ins.opcode.val = 4 ∧ ∃ (n : U64) (lab : U32) (spc : Nat), ins.args.val = [.Unsigned n, .Label lab] ∧
-      LocalCallDecoded ctx n lab spc ∧ n.val ≤ 255 ∧
-      l = [.reference (.callLocal spc ((List.range n.val).map FullBeam.Src.reg) (.keep 0))]) ∨
-    (ins.opcode.val = 16 ∧ ∃ heap live w, ins.args.val = [heap, .Unsigned live] ∧
-      Frontend.heapNeed heap = some w ∧ l = [.reference (.exec (.gcSafepoint w) [] [])]) := by
-  obtain ⟨is, ref, rfl⟩ := f0_lowered_reference f0.1 lowered
-  have member := f0.1
-  simp only [LiftF0Rows.F0Opcodes, List.mem_cons, List.not_mem_nil, or_false] at member
-  rcases member with h | h | h | h | h | h | h | h | h | h | h
-  · exact .inl ⟨by simp [h], by rw [lowered_label (.inl h) ref]; rfl⟩
-  · exact .inr (.inl ⟨h, by rw [lowered_func_info h ref]; rfl⟩)
-  · exact .inl ⟨by simp [h], by rw [lowered_label (.inr (.inl h)) ref]; rfl⟩
-  · obtain ⟨n, lab, spc, args, decoded, small, rfl⟩ := lowered_call_nontail h ref
-    exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨h, n, lab, spc, args, decoded, small, rfl⟩))))))
-  · obtain ⟨n, lab, spc, args, decoded, small, rfl⟩ := lowered_call_local (.inl h) ref
-    exact .inr (.inr (.inr (.inr (.inr (.inl ⟨.inl h, n, lab, spc, args, decoded, small, rfl⟩)))))
-  · obtain ⟨n, lab, spc, args, decoded, small, rfl⟩ := lowered_call_local (.inr h) ref
-    exact .inr (.inr (.inr (.inr (.inr (.inl ⟨.inr h, n, lab, spc, args, decoded, small, rfl⟩)))))
-  · obtain ⟨args, rfl⟩ := lowered_return h ref
-    exact .inr (.inr (.inl ⟨h, args, rfl⟩))
-  · obtain ⟨a, b, src, dst, args, hs, hd, rfl⟩ := lowered_move h ref
-    exact .inr (.inr (.inr (.inl ⟨h, a, b, src, dst, args, hs, hd, rfl⟩)))
-  · obtain ⟨n, i, m, f, args, hi, hn, rfl⟩ := lowered_call_ext_only h ref
-    exact .inr (.inr (.inr (.inr (.inl ⟨h, n, i, m, f, args, hi, hn, rfl⟩))))
-  · exact .inl ⟨by simp [h], by rw [lowered_label (.inr (.inr h)) ref]; rfl⟩
-  · obtain ⟨heap, live, w, args, need, rfl⟩ := lowered_test_heap h ref
-    exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨h, heap, live, w, args, need, rfl⟩))))))
+/-! ### The `lowers` field of the admission table -/
+
+/-- The `lowers` field: an instruction of `spec`'s opcode lowers to exactly one admitted source
+instruction. -/
+def LowersOk (spec : LiftAdmit.OpSpec) : Prop :=
+  ∀ (ctx : Frontend.Context) (pc : Nat) (ins : beamc_core.beam.BeamInstr) (l : List LiftGuard.SourceInstruction),
+    ins.opcode.val = spec.opcode → spec.shape ins → LiftGuard.lowerSource ctx pc ins = some l →
+    ∃ si, l = [si] ∧ LiftAdmitKinds.AdmittedSource si
+
+set_option hygiene false in
+/-- Open a `lowers` case at the reference lowering `ref` of `ins`, with `op` the opcode's value. -/
+local macro "lowers_start " mem:term : tactic => `(tactic| (
+  intro ctx pc ins l op _shape lowered
+  simp only [LiftAdmit.specLabel, LiftAdmit.specFuncInfo, LiftAdmit.specIntCodeEnd, LiftAdmit.specCall,
+    LiftAdmit.specCallLast, LiftAdmit.specCallOnly, LiftAdmit.specReturn, LiftAdmit.specMove,
+    LiftAdmit.specCallExtOnly, LiftAdmit.specLine, LiftAdmit.specTestHeap] at op
+  obtain ⟨is, ref, rfl⟩ := f0_lowered_reference
+    (List.mem_map.mpr ⟨_, $mem, op.symm⟩) lowered))
+
+theorem lowers_label : LowersOk LiftAdmit.specLabel := by
+  lowers_start LiftAdmit.mem_label
+  rw [lowered_label (.inl op) ref]; exact ⟨_, rfl, .jump _⟩
+
+theorem lowers_funcInfo : LowersOk LiftAdmit.specFuncInfo := by
+  lowers_start LiftAdmit.mem_funcInfo
+  rw [lowered_func_info op ref]; exact ⟨_, rfl, .raiseFunctionClause⟩
+
+theorem lowers_intCodeEnd : LowersOk LiftAdmit.specIntCodeEnd := by
+  lowers_start LiftAdmit.mem_intCodeEnd
+  rw [lowered_label (.inr (.inl op)) ref]; exact ⟨_, rfl, .jump _⟩
+
+theorem lowers_call : LowersOk LiftAdmit.specCall := by
+  lowers_start LiftAdmit.mem_call
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := lowered_call_nontail op ref
+  exact ⟨_, rfl, .callLocal _ _ _ (.inr rfl)⟩
+
+theorem lowers_callLast : LowersOk LiftAdmit.specCallLast := by
+  lowers_start LiftAdmit.mem_callLast
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := lowered_call_local (.inl op) ref
+  exact ⟨_, rfl, .callLocal _ _ _ (.inl rfl)⟩
+
+theorem lowers_callOnly : LowersOk LiftAdmit.specCallOnly := by
+  lowers_start LiftAdmit.mem_callOnly
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := lowered_call_local (.inr op) ref
+  exact ⟨_, rfl, .callLocal _ _ _ (.inl rfl)⟩
+
+theorem lowers_return : LowersOk LiftAdmit.specReturn := by
+  lowers_start LiftAdmit.mem_return
+  obtain ⟨_, rfl⟩ := lowered_return op ref
+  exact ⟨_, rfl, .ret 0⟩
+
+theorem lowers_move : LowersOk LiftAdmit.specMove := by
+  lowers_start LiftAdmit.mem_move
+  obtain ⟨_, _, _, _, _, _, _, rfl⟩ := lowered_move op ref
+  exact ⟨_, rfl, .exec _ _ _ _ .move .noFail⟩
+
+theorem lowers_callExtOnly : LowersOk LiftAdmit.specCallExtOnly := by
+  lowers_start LiftAdmit.mem_callExtOnly
+  obtain ⟨_, _, _, _, _, _, _, rfl⟩ := lowered_call_ext_only op ref
+  exact ⟨_, rfl, .callExtTail _ _ _⟩
+
+theorem lowers_line : LowersOk LiftAdmit.specLine := by
+  lowers_start LiftAdmit.mem_line
+  rw [lowered_label (.inr (.inr op)) ref]; exact ⟨_, rfl, .jump _⟩
+
+theorem lowers_testHeap : LowersOk LiftAdmit.specTestHeap := by
+  lowers_start LiftAdmit.mem_testHeap
+  obtain ⟨_, _, _, _, _, rfl⟩ := lowered_test_heap op ref
+  exact ⟨_, rfl, .exec _ _ _ _ (.gcSafepoint _) .noFail⟩
+
+/-- **The `lowers` field of every entry.** -/
+theorem lowers_all : ∀ spec ∈ LiftAdmit.admittedSpecs, LowersOk spec :=
+  LiftAdmit.forall_spec lowers_label lowers_funcInfo lowers_intCodeEnd lowers_call lowers_callLast
+    lowers_callOnly lowers_return lowers_move lowers_callExtOnly lowers_line lowers_testHeap
+
+/-- An admitted instruction lowers to exactly one admitted source instruction. -/
+theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmit.Admitted.lowers {ins : beamc_core.beam.BeamInstr} (h : LiftAdmit.Admitted ins)
+    {ctx : Frontend.Context} {pc : Nat} {l : List LiftGuard.SourceInstruction}
+    (lowered : LiftGuard.lowerSource ctx pc ins = some l) :
+    ∃ si, l = [si] ∧ LiftAdmitKinds.AdmittedSource si := by
+  obtain ⟨spec, mem, op, shape, _⟩ := h
+  exact lowers_all spec mem ctx pc ins l op shape lowered
 
 open FullMachine in
 /-- The source image of a GC safepoint is the safepoint itself: record resolution, closure-name

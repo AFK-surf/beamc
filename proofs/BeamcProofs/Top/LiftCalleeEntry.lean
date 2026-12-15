@@ -53,7 +53,7 @@ theorem calleeEntry_of_function (facts : EntryLiftF0) (unique : UniqueIds)
   obtain ⟨argsLen, argsWidth, regsEmpty⟩ := shape.setup entry initialized params args before scheduled total
     allocated arguments installed planned jump
   have placed := LiftSsaExt.module_function_at_of_callee (unique core real) calleeAt
-  have codeF0 : ∀ ins ∈ linked.input.m.code.val, LiftF0Rows.F0Instr ins :=
+  have codeF0 : ∀ ins ∈ linked.input.m.code.val, LiftAdmit.Admitted ins :=
     allowed _ (List.mem_of_getElem? modAt)
   have offsets := moduleContext_offsets ctxRun
   have spcEq : spc = info.info_idx.val + 1 := by
