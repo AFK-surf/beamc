@@ -322,7 +322,7 @@ def HdrWords (T : Arena) (E : WEnv) (ρ : Nat → BitVec 64) (op : U16) (w b lit
   (op.val ≠ 10 → op.val ≠ 112 → op.val ≠ 11 → False)
 
 local macro "nope" h:ident : tactic =>
-  `(tactic| first | (ok_inj $h:ident; exact $h:ident.1.elim) | (simp at $h:ident; done) | cases $h:ident)
+  `(tactic| first | (ok_inj $h:ident; exact $h:ident.1.elim) | (ok_inj $h:ident; exact $h:ident.elim) | (ok_inj $h:ident; simp_all) | (simp at $h:ident; done))
 
 theorem i64_nonneg {n : I64} (h : ¬ n < 0#i64) : 0 ≤ n.val := by
   by_contra hc; exact h (by scalar_tac)
@@ -479,7 +479,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
               subst hb2t
               obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
               (try simp only [lift] at hi2); (try ok_inj hi2)
-              have hsh2 := Result.ok.inj hsh
+              have hsh2 := Result.ok_injective hsh
               have hsh : k = i2 := of_decide_eq_true hsh2
               refine ⟨hh, 2#u8, hx2, rfl, hb2, ?_⟩
               rw [hsh, ← hi2, hcast_u64_nonneg h0 (by omega)]
