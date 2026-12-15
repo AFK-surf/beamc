@@ -67,9 +67,9 @@ theorem exact_eq_imm_words (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = f
     · rw [if_neg hbt] at himm
       split at himm
       · exact .inr himm
-      · ok_inj himm; cases himm
+      · ok_inj himm; try cases himm
   -- the literal: `wa == wb` is `hv`
-  have says : ∀ hv : Bool, certcheck_mach.path_check.lit_says ar lit pol 0#u8 wa wb hv = ok (true, ar') →
+  have saysh : ∀ hv : Bool, certcheck_mach.path_check.lit_says ar lit pol 0#u8 wa wb hv = ok (true, ar') →
       Grows ar ar' ∧ (ρ wa.val = ρ wb.val ↔ hv = true) ∧
       (BeamcProofs.RouteB.Cut.Word.LiveSub E T lit →
         BeamcProofs.RouteB.Cut.Word.LiveSub E T wa ∧ BeamcProofs.RouteB.Cut.Word.LiveSub E T wb) := by
@@ -96,7 +96,7 @@ theorem exact_eq_imm_words (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = f
       have e0 : i1 = 0#u8 := by simp only [ssa_sym.sym.cond_code] at hi1; ok_inj hi1; exact hi1.symm
       subst e0
       rw [if_pos h200] at h
-      obtain ⟨g', hiff, lv⟩ := says holds h
+      obtain ⟨g', hiff, lv⟩ := saysh holds h
       refine ⟨g', .inl hv200, immw ht (g'.trans hg), ?_, lv⟩
       rw [if_pos hv200]; exact hiff
     · rw [if_neg ht] at h; ok_inj h; exact h.1.elim
@@ -110,7 +110,7 @@ theorem exact_eq_imm_words (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = f
         have e0 : i1 = 0#u8 := by simp only [ssa_sym.sym.cond_code] at hi1; ok_inj hi1; exact hi1.symm
         subst e0
         rw [if_neg h200] at h
-        obtain ⟨g', hiff, lv⟩ := says _ h
+        obtain ⟨g', hiff, lv⟩ := saysh _ h
         refine ⟨g', .inr hv201, immw ht (g'.trans hg), ?_, lv⟩
         rw [if_neg (by omega), hiff]
         cases holds <;> simp
@@ -196,7 +196,8 @@ theorem rule_sound_W_EXACT_EQ_IMM (hprem : Wexpand.WexpandPremises) (hvl : VlkLi
       all_goals first
         | (rename_i hcond
            exact ⟨vk_true h, hdr_fin (vk_ok h), fun _ => by
-             first | exact UScalar.eq_of_val_eq hcond | simpa using hcond⟩)
+             first | exact UScalar.eq_of_val_eq hcond | simpa using hcond |
+               (by_contra hbn; apply hcond; simpa using hbn)⟩)
         | (split at h
            · ok_inj h; exact h.1.elim
            · rename_i hwbn
@@ -244,8 +245,8 @@ theorem rule_sound_W_EXACT_EQ_IMM (hprem : Wexpand.WexpandPremises) (hvl : VlkLi
       by_cases h2 : op.val = 200
       · rw [if_pos h2] at hiff ⊢; rw [hex, hiff]
       · rw [if_neg h2] at hiff ⊢
-        rw [← hiff]
-        cases hq : va.exactEq vb <;> simp_all
+        have hx := hex.trans hiff
+        cases holds <;> cases hq : va.exactEq vb <;> simp_all
     rw [hbb] at hv
     simp only [BeamcProofs.SsaSym.valLane] at ht
     subst ht
