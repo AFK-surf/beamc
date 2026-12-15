@@ -175,4 +175,59 @@ theorem projectModule_isSome {link : Linkage} {m : BeamModule} {literals : List 
     simp [same, sar]
   simp [projectModule, accepted, hctx, hps, hentries', hfuns, nodup]
 
+private theorem lookup_of_mapM {α : Type} {f : α → Option (Nat × LocalFunEntry)} :
+    ∀ {l : List α} {r : List (Nat × LocalFunEntry)}, l.mapM f = some r →
+      ∀ {i : Nat} {e : LocalFunEntry}, r.lookup i = some e → ∃ x ∈ l, f x = some (i, e)
+  | [], r, h, i, e, hl => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at h
+    subst h
+    simp at hl
+  | x :: xs, r, h, i, e, hl => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨y, hy, ys, hys, rfl⟩ := h
+    rw [List.lookup_cons] at hl
+    split at hl
+    · rename_i hi
+      obtain rfl := Option.some.inj hl
+      have : i = y.1 := by simpa using hi
+      subst this
+      exact ⟨x, List.mem_cons_self .., hy⟩
+    · obtain ⟨x', inside, hx'⟩ := lookup_of_mapM hys hl
+      exact ⟨x', List.mem_cons_of_mem _ inside, hx'⟩
+
+/-- **The projected closure table is the FunT** (`CALL-RESOLVES`, source side): an entry of the
+projected module's closure table is a FunT entry's, at its index, with signature
+`(arity - num_free, num_free)`. -/
+theorem projectModule_funs {link : Linkage} {m : BeamModule} {ls : List (Option FullVal)}
+    {program : FullBeam.Program} (h : projectModule link m ls = some program)
+    {a index : Nat} {e : LocalFunEntry} (found : program.funs a index = some e) :
+    atomId link m 0 = some a ∧ ∃ fe ∈ m.funs.val, fe.index.val = index ∧
+      e.signature = ⟨fe.arity.val - fe.num_free.val, fe.num_free.val⟩ := by
+  unfold projectModule at h
+  split at h
+  · cases h
+  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨ctx, hctx, pieces, _, entries, _, funs, hfuns, rest⟩ := h
+  split at rest
+  · cases rest
+  simp only [Option.pure_def, Option.some.injEq] at rest
+  subst rest
+  simp only at found
+  split at found
+  · rename_i atHere
+    have hm : ctx.module = m ∧ atomId link m 0 = some ctx.modAtom := by
+      unfold moduleContext at hctx
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at hctx
+      obtain ⟨_, atom, rfl⟩ := hctx
+      exact ⟨rfl, atom⟩
+    unfold localFunEntries at hfuns
+    obtain ⟨fe, inside, made⟩ := lookup_of_mapM hfuns found
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq,
+      Prod.mk.injEq] at made
+    obtain ⟨_, _, rfl, rfl⟩ := made
+    rw [hm.1] at inside
+    exact ⟨atHere ▸ hm.2, fe, inside, rfl, rfl⟩
+  · cases found
+
 end BeamcProofs.Frontend

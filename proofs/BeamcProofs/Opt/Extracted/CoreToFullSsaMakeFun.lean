@@ -53,6 +53,35 @@ theorem callee_findEntry {p : ssa.SsaProgram} {id : ssa.FuncId} {g : ssa.SsaFunc
         exact ⟨rfl, same, entry⟩
     · simp [same] at at'
 
+/-- **The closure table entry of a FunT index** (`CALL-RESOLVES`, closure half): with the FunT index
+table, the closure key `index` of function `id` has the entry of `id`, with signature
+`(params - n, n)`, where `id` is placed (`callee`). -/
+theorem funs_funIndex {p : ssa.SsaProgram} {table : FunIndexTable}
+    {id : ssa.FuncId} {g : ssa.SsaFunction} {index n : Nat}
+    (row : p.functions.val[id.val]? = some g) (same : g.id = id)
+    (key : table g.mod_atom.val id.val = some (index, n))
+    (unique : ∀ g' ∈ p.functions.val, g'.mod_atom.val = g.mod_atom.val →
+      (table g.mod_atom.val g'.id.val).map Prod.fst = some index → g'.id.val = id.val)
+    (boxed : g.conv = .Boxed) (fits : n ≤ g.param_types.val.length) :
+    ∃ pc, (programLink p (some table)).callee id = some (g, pc) ∧
+      (programLink p (some table)).funs g.mod_atom.val index =
+        some ⟨pc, ⟨g.param_types.val.length - n, n⟩⟩ := by
+  obtain ⟨pc, calleeAt⟩ := programLink_callee_of_function row same
+  have calleeAt' : callee p id = some (g, pc) := calleeAt
+  obtain ⟨-, -, entryAt⟩ := callee_findEntry calleeAt'
+  have member : g ∈ p.functions.val := List.mem_of_getElem? row
+  have chosen : closureFunction p (some table) g.mod_atom.val index = id.val := by
+    have keyG : (table g.mod_atom.val g.id.val).map Prod.fst = some index := by
+      rw [same, key]; rfl
+    have h := closureFunction_of_unique member rfl keyG
+      (fun g' inside sameMod hit => by rw [same]; exact unique g' inside sameMod hit)
+    rw [h, same]
+  have notBig : ¬ n > g.param_types.val.length := by omega
+  refine ⟨pc, calleeAt, ?_⟩
+  simp only [programLink, closureEntries, chosen, row, Option.bind_eq_bind, Option.bind_some,
+    same, ne_eq, not_true_eq_false, false_or, ↓reduceIte, key, notBig, boxed]
+  rw [entryAt]; rfl
+
 /-- **`MAKE-FUN-LINK`, reference half**: with the FunT index table, a `MakeFun` row of function `id`
 translates to the local closure of `id`'s FunT index, with the FunT's capture count. -/
 theorem instr_makeFun_funIndex {p : ssa.SsaProgram} {table : FunIndexTable}
@@ -68,25 +97,9 @@ theorem instr_makeFun_funIndex {p : ssa.SsaProgram} {table : FunIndexTable}
     instr f base entry (.MakeFun d id free) (programLink p (some table)) =
       some (.prim ⟨.makeFun (.local g.mod_atom.val index (g.param_types.val.length - n)),
         free.val.map (operand entry), [slot entry d], none⟩) := by
-  obtain ⟨pc, calleeAt⟩ := programLink_callee_of_function row same
-  have calleeAt' : callee p id = some (g, pc) := calleeAt
-  obtain ⟨-, -, entryAt⟩ := callee_findEntry calleeAt'
-  have member : g ∈ p.functions.val := List.mem_of_getElem? row
+  obtain ⟨pc, calleeLink, funsAt⟩ := funs_funIndex row same key unique boxed fits
   have keyEq : (programLink p (some table)).closureKey g.mod_atom.val id.val = index := by
     simp [Link.closureKey, programLink, key]
-  have chosen : closureFunction p (some table) g.mod_atom.val index = id.val := by
-    have keyG : (table g.mod_atom.val g.id.val).map Prod.fst = some index := by
-      rw [same, key]; rfl
-    have h := closureFunction_of_unique member rfl keyG
-      (fun g' inside sameMod hit => by rw [same]; exact unique g' inside sameMod hit)
-    rw [h, same]
-  have notBig : ¬ n > g.param_types.val.length := by omega
-  have funsAt : (programLink p (some table)).funs g.mod_atom.val index =
-      some ⟨pc, ⟨g.param_types.val.length - n, n⟩⟩ := by
-    simp only [programLink, closureEntries, chosen, row, Option.bind_eq_bind, Option.bind_some,
-      same, ne_eq, not_true_eq_false, false_or, ↓reduceIte, key, notBig, boxed]
-    rw [entryAt]; rfl
-  have calleeLink : (programLink p (some table)).callee id = some (g, pc) := calleeAt
   simp only [instr, calleeLink, keyEq, funsAt, Option.bind_eq_bind, Option.bind_some, captures,
     ↓reduceIte]
   rfl

@@ -62,4 +62,30 @@ theorem resolution_transfer {srcExports tgtExports : Exports} {srcFuns tgtFuns :
   | badFun _ => cases hOut
   | badArity _ => cases hOut
 
+/-- **A faulting call faults alike on the target**: the faults depend only on the callee's shape, the
+arity, and whether the export table names the key (`classify`). -/
+theorem resolution_transfer_fault {srcExports tgtExports : Exports} {srcFuns tgtFuns : FunEntries}
+    {values : List FullVal} {callee : LiftIndirect.Callee} {exc : Exception}
+    (source : LiftIndirect.Resolution srcExports srcFuns values callee (.fault exc))
+    (classes : ∀ m f a, classify tgtExports m f a = classify srcExports m f a) :
+    LiftIndirect.Resolution tgtExports tgtFuns values callee (.fault exc) := by
+  have undefined : ∀ m f a, srcExports m f a = .undefined → tgtExports m f a = .undefined := by
+    intro m f a found
+    have same := classes m f a
+    simp only [classify, found] at same
+    cases target : tgtExports m f a with
+    | function _ => rw [target] at same; cases same
+    | builtin => rw [target] at same; cases same
+    | undefined => rfl
+  generalize hOut : (LiftIndirect.Outcome.fault exc) = out at source
+  cases source with
+  | applyEntry _ => cases hOut
+  | localEntry _ => cases hOut
+  | exportEntry _ => cases hOut
+  | undefinedApply found => cases hOut; exact .undefinedApply (undefined _ _ _ found)
+  | undefinedClosure found => cases hOut; exact .undefinedClosure (undefined _ _ _ found)
+  | badApply shape => cases hOut; exact .badApply shape
+  | badFun shape => cases hOut; exact .badFun shape
+  | badArity mismatch => cases hOut; exact .badArity mismatch
+
 end BeamcProofs.Top.LiftB0Resolve
