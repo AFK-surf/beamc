@@ -1216,8 +1216,8 @@ pub fn barrier_collects(op: u32) -> bool {
     true
 }
 
-/// `finish_barrier`'s collection rule for barrier step `kind` writing `ws` (P1, rule (R)): if the
-/// barrier may collect, every register it does not write keeps its node only if that node
+/// `finish_barrier`'s collection rule for barrier step `kind` (P1, rule (R)): if the barrier may
+/// collect, every register keeps its node only if that node
 /// cannot be moved by the collection: at a root location, a value node (the collector relocates
 /// the root and the value's representation moves with it) or a GC-stable word; elsewhere, a
 /// GC-stable word (`gc_stable`). Any other register is bound to a fresh node. A frame slot among
@@ -1229,12 +1229,11 @@ pub fn barrier_gc_step(
     ar: &mut Arena,
     st: &mut MState,
     kind: &StepKind,
-    ws: &[Write],
 ) -> Option<Vec<(u32, u8, u32)>> {
     match kind {
         StepKind::Barrier { op, roots, .. } => {
             if barrier_collects(*op) {
-                barrier_gc(ar, st, roots, ws)
+                barrier_gc(ar, st, roots)
             } else if roots.is_empty() {
                 Some(Vec::new())
             } else {
@@ -1253,7 +1252,6 @@ pub fn barrier_gc(
     ar: &mut Arena,
     st: &mut MState,
     roots: &[Loc],
-    ws: &[Write],
 ) -> Option<Vec<(u32, u8, u32)>> {
     let epoch = st.epoch;
     let mut ok = true;
@@ -1282,17 +1280,17 @@ pub fn barrier_gc(
     }
     let mut r = 0;
     while r < st.regs.len() {
+        // Registers the barrier writes too: their old node must not keep facts (the filter
+        // below reads the registers), and the write binds them afterwards anyway.
         let l = Loc::Reg(st.regs[r].0);
-        if !written_at(ws, &l) {
-            let v = st.regs[r].1;
-            let keep = if loc_in(roots, &l) {
-                is_value_node(ar, v) || gc_stable(ar, v, epoch)
-            } else {
-                gc_stable(ar, v, epoch)
-            };
-            if !keep {
-                st.regs[r].1 = ar.fresh();
-            }
+        let v = st.regs[r].1;
+        let keep = if loc_in(roots, &l) {
+            is_value_node(ar, v) || gc_stable(ar, v, epoch)
+        } else {
+            gc_stable(ar, v, epoch)
+        };
+        if !keep {
+            st.regs[r].1 = ar.fresh();
         }
         r += 1;
     }
@@ -1374,24 +1372,6 @@ fn gc_keeps_node(ar: &Arena, st: &MState, carry: &[(u32, u8, u32)], x: u32, epoc
     held || gc_stable(ar, x, epoch)
 }
 
-/// Does `ws` write location `l`?
-fn written_at(ws: &[Write], l: &Loc) -> bool {
-    let mut found = false;
-    let mut i = 0;
-    while i < ws.len() {
-        if write_is_at(&ws[i], l) {
-            found = true;
-        }
-        i += 1;
-    }
-    found
-}
-
-/// Is `w` a write at location `l`? (A helper outside the loop of `written_at`, for Aeneas.)
-fn write_is_at(w: &Write, l: &Loc) -> bool {
-    w.loc == *l
-}
-
 /// Finish barrier step `step` after pairing: its writes take the shared result nodes `results`
 /// (one per non-clobber write, in order; clobbers become fresh on this side only), then a new
 /// epoch starts. `false` when the counts differ.
@@ -1414,16 +1394,19 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
         i += 1;
     }
     if ok && k == results.len() {
-        // A barrier that may collect: the registers it does not write keep their node only if
+        // A barrier that may collect: the registers keep their node only if
         // the collection cannot change their word (`barrier_gc`), before the epoch changes.
-        let carry = match barrier_gc_step(ar, st, &stp.kind, &ws) {
+        let carry = match barrier_gc_step(ar, st, &stp.kind) {
             Some(c) => c,
             None => return false,
         };
         // Barrier writes go to registers / flags (results are fresh shared nodes, no leaves);
         // memory written by the callee is covered by the new epoch, except the carried roots.
+        // The callee may change the flags (both ABIs clobber them): unknown after the call, as
+        // after a `Gc` step, whether or not the step lists a flags write.
         new_epoch(st);
         st.mem = carry;
+        st.flags = NONE;
         let mut t = 0;
         while t < results.len() {
             st.terms.push(results[t]);
@@ -1434,11 +1417,13 @@ pub fn finish_barrier(ar: &mut Arena, s: &Segment, st: &mut MState, step: u32, r
             let v = if ws[j].val == NONE { ar.fresh() } else { ws[j].val };
             match &ws[j].loc {
                 Loc::Reg(r) => reg_set(st, *r, v),
-                Loc::Flags => st.flags = v,
+                Loc::Flags => st.flags = NONE,
                 Loc::Mem { .. } => ok = false,
             }
             j += 1;
         }
+        // The new epoch starts with the registers as the call returns them (its writes bound).
+        st.epoch_regs = st.regs.clone();
         cur.step = stp.next;
         ok
     } else {
@@ -2044,7 +2029,7 @@ mod tests {
         st.tags.push((dead, crate::abi::TAG_PRIMARY_BOXED));
         st.sizes.push((live, 3));
         st.sizes.push((dead, 3));
-        let carry = barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)], &[]).expect("barrier_gc");
+        let carry = barrier_gc(&mut ar, &mut st, &[Loc::Reg(3)]).expect("barrier_gc");
         assert!(carry.is_empty());
         assert_eq!(st.tags, alloc::vec![(live, crate::abi::TAG_PRIMARY_BOXED)]);
         assert_eq!(st.sizes, alloc::vec![(live, 3)]);
@@ -2237,6 +2222,38 @@ mod tests {
         let ev2 = next_event(&mut ar, &s, &mut st, &[], &mut cur);
         assert_eq!(ev2, Ev::End { step: 1, end: SegEnd::Return { vals: alloc::vec![res] } });
         assert!(!finish_barrier(&mut ar, &s, &mut st, 0, &[], &mut Cursor { step: 0, choice: 0 }));
+    }
+
+    /// A collecting barrier that writes a register drops the facts of the node that register
+    /// held before the call (not a root, so the collection may move it), and the new epoch starts
+    /// from the registers as the call returns them.
+    #[test]
+    fn barrier_drops_facts_of_written_registers() {
+        let mut ar = Arena::new();
+        let r0 = ar.intern(in_reg(0));
+        let s = Segment {
+            steps: alloc::vec![
+                step(StepKind::Barrier { op: 7, imm: alloc::vec![1], args: alloc::vec![r0], roots: Vec::new() }, alloc::vec![Write { loc: Loc::Reg(0), val: 0 }], 1),
+                step(StepKind::End, alloc::vec![], NONE),
+            ],
+            ends: alloc::vec![(1, SegEnd::Return { vals: alloc::vec![r0] })],
+        };
+        let a = ar.val(1);
+        let mut st = MState::new();
+        reg_set(&mut st, 0, a);
+        st.tags.push((a, crate::abi::TAG_PRIMARY_BOXED));
+        st.sizes.push((a, 3));
+        st.terms.push(a);
+        let mut cur = Cursor { step: 0, choice: 0 };
+        let _ = next_event(&mut ar, &s, &mut st, &[], &mut cur);
+        let res = ar.fresh();
+        assert!(finish_barrier(&mut ar, &s, &mut st, 0, &[res], &mut cur));
+        assert!(st.tags.is_empty());
+        assert!(st.sizes.is_empty());
+        assert_eq!(st.terms, alloc::vec![res]);
+        assert_eq!(st.flags, NONE);
+        assert_eq!(st.epoch_regs, st.regs);
+        assert_eq!(st.regs, alloc::vec![(0, res)]);
     }
 }
 
