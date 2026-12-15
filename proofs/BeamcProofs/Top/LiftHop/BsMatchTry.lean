@@ -103,46 +103,57 @@ open Aeneas Aeneas.Std BeamcCore.Opt Spec FullMachine
 open BeamcProofs.Opt.Extracted
 open private primitiveBlock getInteger from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
-/-- A `bs_match` binary read with an exception edge into a handler (G4-bsmatch, in a `try`) is a
+/-- A `bs_match` binary read whose exception edge is a handler (G4-bsmatch, in a `try`) is a
 caught primitive. -/
 theorem bs_get_binary_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
-    {row : ssa.SsaBlock} {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId} {unit flags : U32}
-    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
-    (target : exceptionTarget f base edge = some handler) :
-    instr names f base entry (.Prim dsts (.BsGet .Binary unit flags) args (some edge)) link =
-      some (.caughtPrimitive (.reference (.bsGetBinary unit.val)) (args.val.map (CoreToFullSsa.operand entry))
-        (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
-  have next := continuation_some (base := base) found empty
-  simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, next,
-    primitiveBlock, target]
+    {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId} {unit flags : U32} {body : Block}
+    (target : exceptionTarget f base edge = some handler)
+    (lowered : instr names f base entry (.Prim dsts (.BsGet .Binary unit flags) args (some edge)) link = some body) :
+    body = .caughtPrimitive (.reference (.bsGetBinary unit.val)) (args.val.map (CoreToFullSsa.operand entry))
+      (dsts.val.map (CoreToFullSsa.slot entry)) handler := by
+  unfold instr at lowered
+  simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, primitiveBlock,
+    target] at lowered
+  first
+  | exact lowered.symm
+  | exact lowered.2.symm
+  | (obtain ⟨_, _, h⟩ := lowered; exact h.symm)
+  | (obtain ⟨_, h⟩ := lowered; exact h.symm)
 
-/-- A `bs_match` integer read with an exception edge into a handler is a caught primitive. -/
+/-- A `bs_match` integer read whose exception edge is a handler is a caught primitive. -/
 theorem bs_get_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
-    {row : ssa.SsaBlock} {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId} {unit flags : U32}
-    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
-    (target : exceptionTarget f base edge = some handler) :
-    instr names f base entry (.Prim dsts (.BsGet .Integer unit flags) args (some edge)) link =
-      some (.caughtPrimitive (.reference (.bsGetInteger unit.val (CoreToFullSsa.flagEndian flags)
-          (flags.val.testBit 2))) (args.val.map (CoreToFullSsa.operand entry))
-        (dsts.val.map (CoreToFullSsa.slot entry)) handler) := by
-  have next := continuation_some (base := base) found empty
-  simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, getInteger, next,
-    primitiveBlock, target]
+    {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId} {unit flags : U32} {body : Block}
+    (target : exceptionTarget f base edge = some handler)
+    (lowered : instr names f base entry (.Prim dsts (.BsGet .Integer unit flags) args (some edge)) link = some body) :
+    body = .caughtPrimitive (.reference (.bsGetInteger unit.val (CoreToFullSsa.flagEndian flags)
+      (flags.val.testBit 2))) (args.val.map (CoreToFullSsa.operand entry)) (dsts.val.map (CoreToFullSsa.slot entry)) handler := by
+  unfold instr at lowered
+  simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, getInteger, primitiveBlock,
+    target] at lowered
+  first
+  | exact lowered.symm
+  | exact lowered.2.symm
+  | (obtain ⟨_, _, h⟩ := lowered; exact h.symm)
+  | (obtain ⟨_, h⟩ := lowered; exact h.symm)
 
-/-- A `bs_match` integer skip with an exception edge into a handler is a caught primitive. -/
+/-- A `bs_match` integer skip whose exception edge is a handler is a caught primitive. -/
 theorem bs_skip_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
     {entry : List ssa.ValId} {link : CoreToFullSsa.Link} {edge : ssa.BlockId}
-    {row : ssa.SsaBlock} {handler : ExceptionTarget} {args : alloc.vec.Vec ssa.ValId} {unit flags : U32}
-    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
-    (target : exceptionTarget f base edge = some handler) :
-    instr names f base entry (.Prim (alloc.vec.Vec.new ssa.ValId) (.BsSkip .Integer unit flags) args (some edge))
-        link =
-      some (.caughtPrimitive (.bsSkipInteger unit.val) (args.val.map (CoreToFullSsa.operand entry)) [] handler) := by
-  have next := continuation_some (base := base) found empty
-  simp [instr, callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, next,
-    primitiveBlock, target]
+    {handler : ExceptionTarget} {args dsts : alloc.vec.Vec ssa.ValId} {unit flags : U32} {body : Block}
+    (target : exceptionTarget f base edge = some handler)
+    (lowered : instr names f base entry (.Prim dsts (.BsSkip .Integer unit flags) args (some edge)) link = some body) :
+    body = .caughtPrimitive (.bsSkipInteger unit.val) (args.val.map (CoreToFullSsa.operand entry))
+      (dsts.val.map (CoreToFullSsa.slot entry)) handler := by
+  unfold instr at lowered
+  simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, primitiveBlock,
+    target] at lowered
+  first
+  | exact lowered.symm
+  | exact lowered.2.symm
+  | (obtain ⟨_, _, h⟩ := lowered; exact h.symm)
+  | (obtain ⟨_, h⟩ := lowered; exact h.symm)
 
 end BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
@@ -352,9 +363,8 @@ theorem MatchPiecePlacement.caught_prim_step {World : Type} {runtime : Runtime W
 /-- A binary read row with an exception edge into a handler lowers to the caught `bsGetBinary`. -/
 theorem get_binary_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId}
-    {unit flags : U32} {edge : ssa.BlockId} {row : ssa.SsaBlock} {handler : LiftSsaExt.ExceptionTarget}
+    {unit flags : U32} {edge : ssa.BlockId} {handler : LiftSsaExt.ExceptionTarget}
     {body : LiftSsaExt.Block}
-    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
     (target : LiftSsaExt.exceptionTarget f base edge = some handler)
     (lowered : program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.BsGet .Binary unit flags) args (some edge))
       (CoreToFullSsa.programLink core) = some body) :
@@ -363,15 +373,13 @@ theorem get_binary_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program
   cases program with
   | reference => cases lowered
   | extended =>
-    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.bs_get_binary_caught found empty target] at lowered
-    exact (Option.some.inj lowered).symm
+    exact LiftSsaExt.bs_get_binary_caught target lowered
 
 /-- An integer read row with an exception edge into a handler lowers to the caught `bsGetInteger`. -/
 theorem get_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {dsts args : alloc.vec.Vec ssa.ValId}
-    {unit flags : U32} {edge : ssa.BlockId} {row : ssa.SsaBlock} {handler : LiftSsaExt.ExceptionTarget}
+    {unit flags : U32} {edge : ssa.BlockId} {handler : LiftSsaExt.ExceptionTarget}
     {body : LiftSsaExt.Block}
-    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
     (target : LiftSsaExt.exceptionTarget f base edge = some handler)
     (lowered : program.lowerInstr (.ofProgram core) f base entry (.Prim dsts (.BsGet .Integer unit flags) args (some edge))
       (CoreToFullSsa.programLink core) = some body) :
@@ -380,24 +388,22 @@ theorem get_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {progra
   cases program with
   | reference => cases lowered
   | extended =>
-    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.bs_get_integer_caught found empty target] at lowered
-    exact (Option.some.inj lowered).symm
+    exact LiftSsaExt.bs_get_integer_caught target lowered
 
 /-- An integer skip row with an exception edge into a handler lowers to the caught `bsSkipInteger`. -/
 theorem skip_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
     {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {args : alloc.vec.Vec ssa.ValId}
-    {unit flags : U32} {edge : ssa.BlockId} {row : ssa.SsaBlock} {handler : LiftSsaExt.ExceptionTarget}
+    {unit flags : U32} {edge : ssa.BlockId} {handler : LiftSsaExt.ExceptionTarget}
     {body : LiftSsaExt.Block}
-    (found : f.blocks.val[edge.val]? = some row) (empty : row.params.val = [])
     (target : LiftSsaExt.exceptionTarget f base edge = some handler)
     (lowered : program.lowerInstr (.ofProgram core) f base entry
       (.Prim (alloc.vec.Vec.new ssa.ValId) (.BsSkip .Integer unit flags) args (some edge))
       (CoreToFullSsa.programLink core) = some body) :
-    body = .caughtPrimitive (.bsSkipInteger unit.val) (args.val.map (CoreToFullSsa.operand entry)) [] handler := by
+    body = .caughtPrimitive (.bsSkipInteger unit.val) (args.val.map (CoreToFullSsa.operand entry))
+      ((alloc.vec.Vec.new ssa.ValId).val.map (CoreToFullSsa.slot entry)) handler := by
   cases program with
   | reference => cases lowered
   | extended =>
-    rw [LiftSsaExt.Program.lowerInstr, LiftSsaExt.bs_skip_integer_caught found empty target] at lowered
-    exact (Option.some.inj lowered).symm
+    exact LiftSsaExt.bs_skip_integer_caught target lowered
 
 end BeamcProofs.Sim.BeamToSsa.LiftMixed
