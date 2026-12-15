@@ -50,24 +50,24 @@ def phiOf (g : Nat → BitVec 64) (x : Nat) : FlagState :=
 
 /-- An opaque node's word when no uninterpreted operation applies: the narrow load, the flags
 condition. -/
-def opqVal (g : Nat → BitVec 64) (k a b : U32) : BitVec 64 :=
+def opqVal (g : Nat → BitVec 64) (dflt : BitVec 64) (k a b : U32) : BitVec 64 :=
   if 279773184 ≤ k.val ∧ k.val - 279773184 < 256 then
     match A[u b]? with
     | some (.Imm c) =>
       match E.memAt c.val with
       | some m => m.readSized (g (u a)) (k.val - 279773184)
-      | none => 0
-    | _ => 0
+      | none => dflt
+    | _ => dflt
   else if k.val = 61862 then
     match A[u a]? with
     | some (.Imm c) =>
       if c.val ≤ 11 then
         match condOfCode c.val with
         | some cond => optWord ((phiOf A n0 φ flv g (u b)).condition cond)
-        | none => 0
-      else 0
-    | _ => 0
-  else 0
+        | none => dflt
+      else dflt
+    | _ => dflt
+  else dflt
 
 /-- A node's word from its children's words `g`. -/
 def nodeVal (g : Nat → BitVec 64) (i : Nat) : Option WNode → BitVec 64
@@ -91,23 +91,23 @@ def nodeVal (g : Nat → BitVec 64) (i : Nat) : Option WNode → BitVec 64
   | some (.Shift s a k) =>
     match shiftOfCode s.val with
     | some op => shiftVal op (g (u a)) (k.val % 64)
-    | none => 0
+    | none => fv i
   | some (.Load a e) =>
     match E.memAt (u e) with
     | some m => m.read64 (g (u a))
-    | none => 0
+    | none => fv i
   | some (.SetCC c a b) =>
     match condOfCode c.val with
     | some cond =>
       match cmpCond cond (g (u a)) (g (u b)) with
       | some r => boolWord r
-      | none => 0
-    | none => 0
+      | none => fv i
+    | none => fv i
   | some (.Opaque k a b) =>
     match E.opaqueOp (u k) (g (u a)) (g (u b)) with
     | some w => w
-    | none => opqVal A n0 E φ flv g k a b
-  | _ => 0
+    | none => opqVal A n0 E φ flv g (fv i) k a b
+  | _ => fv i
 
 /-- The words with fuel: the old valuation below `n0`. -/
 def ext : Nat → Nat → BitVec 64
@@ -124,6 +124,7 @@ def φx : Nat → FlagState := phiOf A n0 φ flv (ρx A n0 E ρ φ fv flv)
 noncomputable def Ex : WEnv :=
   open Classical in
   { E with
+    live := fun i => E.live i ∨ n0 ≤ i
     valNode := fun i => if i < n0 then E.valNode i else
       some (.I64, .i64 (Int64.ofInt (ρx A n0 E ρ φ fv flv i).toInt))
     csr := fun k => some ((E.csr k).getD 0)
@@ -229,13 +230,17 @@ theorem extend_pathVal (wf : Arena.WF A) (fu : FreshUnique A) (opq : OpqFree E) 
     ?primDesc, ?add, ?sub, ?band, ?bor, ?bxor, ?mul, ?shift, ?load, ?setCC, ?opaqueOp,
     ?loadNarrow⟩
   case value =>
-    intro i hv
+    intro i hl hv
     by_cases hi : i < n0
-    · cases hw : A[i]? with
+    · have hl' : E.live i := by
+        rcases hl with hl | hl
+        · exact hl
+        · omega
+      cases hw : A[i]? with
       | none => rw [hw] at hv; simp at hv
       | some w =>
         rw [hw] at hv
-        obtain ⟨t, v, h1, h2⟩ := pv.value i (by rw [oldN hw hi]; exact hv)
+        obtain ⟨t, v, h1, h2⟩ := pv.value i hl' (by rw [oldN hw hi]; exact hv)
         refine ⟨t, v, ?_, ?_⟩
         · show (if i < n0 then E.valNode i else _) = _; rw [if_pos hi]; exact h1
         · rw [ρx_old hi]; exact h2
