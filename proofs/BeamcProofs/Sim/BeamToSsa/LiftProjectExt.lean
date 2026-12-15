@@ -2,6 +2,8 @@ import Batteries.Tactic.OpenPrivate
 import BeamcProofs.Sim.BeamToSsa.LiftVertical
 import BeamcProofs.Sim.BeamToSsa.LiftF0Compact
 import BeamcProofs.Opt.Extracted.CoreToFullSsaExtCode
+import BeamcProofs.Opt.Extracted.CoreToFullSsaModuleLayout
+import BeamcProofs.Opt.Extracted.CoreToFullSsaExtAgree
 
 /-! # The lift's extended rows project to `programExt`
 
@@ -14,7 +16,9 @@ namespace BeamcProofs.Sim.BeamToSsa.LiftVertical
 open Spec FullMachine
 open Aeneas.Std BeamcCore.Opt BeamcProofs.Opt.Extracted
 
-open private primitiveBlock function_width mapM_at from BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open private primitiveBlock function_width mapM_at moduleCode extendedProgram from
+  BeamcProofs.Sim.BeamToSsa.LiftSsaExt
+open BeamcProofs.Opt.Extracted.CoreToFullSsa.Internal (moduleLayout placeFunctions)
 open BeamcProofs.Opt.FullPassSound.Gvn (instructionCount)
 
 private theorem boxedFor_of_bool {f : ssa.SsaFunction} {d : List ssa.ValId}
@@ -221,5 +225,170 @@ theorem function_lower {direct : ssa.FuncId → Nat → Prop} {names : CoreToFul
     obtain rfl := Option.some.inj read
     have agree := term_lower (base + k) termRun
     rw [← agree.1, ext]
+
+theorem Lowered.append {A B : Array LiftSsaExt.Block} {A' B' : Array FullSsa.Block} {s : Nat}
+    (left : Lowered A A' s) (right : Lowered B B' (s + A.size)) : Lowered (A ++ B) (A' ++ B') s := by
+  obtain ⟨sa, la⟩ := left
+  obtain ⟨sb, lb⟩ := right
+  refine ⟨by simp [Array.size_append, sa, sb], fun k h h' => ?_⟩
+  simp only [Array.getElem_append]
+  by_cases lt : k < A.size
+  · have lt' : k < A'.size := sa ▸ lt
+    simp only [lt, lt', dite_true]
+    exact la k lt lt'
+  · have lt' : ¬ k < A'.size := sa ▸ lt
+    simp only [lt, lt', dite_false]
+    simp only [Array.size_append] at h h'
+    have step := lb (k - A.size) (by omega) (by omega)
+    rw [show s + A.size + (k - A.size) = s + k by omega] at step
+    simpa only [sa] using step
+
+/-- The lowered rows of a whole module code, read the way `project` reads them. -/
+theorem Lowered.project {rows : Array LiftSsaExt.Block} {code : Array FullSsa.Block}
+    (low : Lowered rows code 0) :
+    rows.mapIdx (fun pc b => (lowerBlock b pc).getD (.control (.ret (.param 0)))) = code := by
+  apply Array.ext
+  · simp [low.1]
+  · intro i h h'
+    simp only [Array.getElem_mapIdx]
+    have := low.2 i (by simpa using h) h'
+    rw [Nat.zero_add] at this
+    rw [this, Option.getD_some]
+
+private theorem fold_lower {direct : ssa.FuncId → Nat → Prop} {core : ssa.SsaProgram}
+    {link : CoreToFullSsa.Link} :
+    ∀ (fs : List ssa.SsaFunction) (pc : Nat) (ms : List (Array LiftSsaExt.Block))
+      (accA : Array LiftSsaExt.Block) (accB : Array FullSsa.Block),
+      (∀ f ∈ fs, NarrowRows direct f) → accA.size = pc → Lowered accA accB 0 →
+      (placeFunctions fs pc).mapM (fun (fb : ssa.SsaFunction × Nat) =>
+        LiftSsaExt.function (.ofProgram core) fb.1 fb.2 link) = some ms →
+      ∃ ms', (placeFunctions fs pc).mapM (fun (fb : ssa.SsaFunction × Nat) =>
+          CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2 link) = some ms' ∧
+        Lowered (ms.foldl (· ++ ·) accA) (ms'.foldl (· ++ ·) accB) 0
+  | [], pc, ms, accA, accB, _, _, low, run => by
+    simp only [placeFunctions, List.mapM_nil, Option.pure_def, Option.some.injEq] at run
+    subst run
+    exact ⟨[], rfl, low⟩
+  | f :: rest, pc, ms, accA, accB, narrow, size, low, run => by
+    simp only [placeFunctions, List.mapM_cons, Option.bind_eq_bind] at run
+    obtain ⟨rows, rowsRun, run⟩ := Option.bind_eq_some_iff.mp run
+    obtain ⟨tail, tailRun, run⟩ := Option.bind_eq_some_iff.mp run
+    simp only [Option.pure_def, Option.some.injEq] at run
+    subst run
+    obtain ⟨code, codeRun, lowered⟩ := function_lower (narrow f (List.mem_cons_self ..)) rowsRun
+    have width := function_width rowsRun
+    obtain ⟨codes, codesRun, folded⟩ := fold_lower rest _ tail (accA ++ rows) (accB ++ code)
+      (fun g member => narrow g (List.mem_cons_of_mem _ member))
+      (by rw [Array.size_append, size]; exact width)
+      (Lowered.append low (by rw [Nat.zero_add, size]; exact lowered)) tailRun
+    refine ⟨code :: codes, ?_, by simpa only [List.foldl_cons] using folded⟩
+    simp only [placeFunctions, List.mapM_cons, codeRun, codesRun, Option.bind_some, Option.pure_def,
+      Option.bind_eq_bind]
+
+private theorem module_lower {direct : ssa.FuncId → Nat → Prop} {core : ssa.SsaProgram}
+    (narrow : ∀ f ∈ core.functions.val, NarrowRows direct f) {m : Nat} {out : Nat × Array LiftSsaExt.Block}
+    (lifted : moduleCode core m = some out) :
+    ∃ code, CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core) m = some (out.1, code) ∧
+      Lowered out.2 code 0 := by
+  unfold moduleCode at lifted
+  obtain ⟨ms, run, h⟩ := Option.bind_eq_some_iff.mp lifted
+  simp only [Option.pure_def, Option.some.injEq] at h
+  subst h
+  change (placeFunctions (core.functions.val.filter (fun f => f.mod_atom.val == m)) 0).mapM
+    (fun (fb : ssa.SsaFunction × Nat) =>
+      LiftSsaExt.function (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core)) = some ms at run
+  obtain ⟨ms', run', low⟩ := fold_lower (core := core) (link := CoreToFullSsa.programLink core) _ 0 ms #[] #[]
+    (fun f member => narrow f (List.mem_filter.mp member).1) rfl ⟨rfl, fun k h => by simp at h⟩ run
+  refine ⟨ms'.foldl (· ++ ·) #[], ?_, low⟩
+  unfold CoreToFullSsa.moduleCodeExt
+  change (do
+    let members ← (placeFunctions (core.functions.val.filter (fun f => f.mod_atom.val == m)) 0).mapM
+      (fun (fb : ssa.SsaFunction × Nat) =>
+        CoreToFullSsa.functionExt (.ofProgram core) fb.1 fb.2 (CoreToFullSsa.programLink core))
+    pure (m, members.foldl (· ++ ·) #[])) = _
+  rw [run']
+  rfl
+
+private theorem modules_lower {direct : ssa.FuncId → Nat → Prop} {core : ssa.SsaProgram}
+    (narrow : ∀ f ∈ core.functions.val, NarrowRows direct f) :
+    ∀ (modules : List Nat) (rows : List (Nat × Array LiftSsaExt.Block)),
+      modules.mapM (moduleCode core) = some rows →
+      ∃ codes, modules.mapM (CoreToFullSsa.moduleCodeExt core (CoreToFullSsa.programLink core)) = some codes ∧
+        List.Forall₂ (fun (a : Nat × Array LiftSsaExt.Block) (b : Nat × Array FullSsa.Block) =>
+          a.1 = b.1 ∧ Lowered a.2 b.2 0) rows codes
+  | [], rows, run => by
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at run
+    subst run
+    exact ⟨[], rfl, .nil⟩
+  | m :: rest, rows, run => by
+    simp only [List.mapM_cons, Option.bind_eq_bind] at run
+    obtain ⟨out, outRun, run⟩ := Option.bind_eq_some_iff.mp run
+    obtain ⟨tail, tailRun, run⟩ := Option.bind_eq_some_iff.mp run
+    simp only [Option.pure_def, Option.some.injEq] at run
+    subst run
+    obtain ⟨code, codeRun, low⟩ := module_lower narrow outRun
+    obtain ⟨codes, codesRun, related⟩ := modules_lower narrow rest tail tailRun
+    refine ⟨(out.1, code) :: codes, ?_, .cons ⟨rfl, low⟩ related⟩
+    simp only [List.mapM_cons, codeRun, codesRun, Option.bind_some, Option.pure_def, Option.bind_eq_bind]
+
+private theorem lookup_lowered {rows : List (Nat × Array LiftSsaExt.Block)}
+    {codes : List (Nat × Array FullSsa.Block)}
+    (related : List.Forall₂ (fun (a : Nat × Array LiftSsaExt.Block) (b : Nat × Array FullSsa.Block) =>
+      a.1 = b.1 ∧ Lowered a.2 b.2 0) rows codes) (m : Nat) :
+    Lowered ((rows.lookup m).getD #[]) ((codes.lookup m).getD #[]) 0 := by
+  induction related with
+  | nil => exact ⟨rfl, fun k h => by simp at h⟩
+  | @cons a b _ _ head _ ih =>
+    obtain ⟨k, v⟩ := a
+    obtain ⟨k', v'⟩ := b
+    obtain ⟨key, low⟩ := head
+    simp only at key
+    subst key
+    simp only [List.lookup]
+    split
+    · exact low
+    · exact ih
+
+/-- **`LIFT-PROJECT` and representability on narrow programs.** Wherever the lift links a program
+whose functions have narrow rows, `programExt` translates it, the lift's rows project onto
+`programExt`'s, and every linked row lowers. -/
+theorem program_lower {direct : ssa.FuncId → Nat → Prop} {core : ssa.SsaProgram} {external : Exports}
+    {lifted : LiftSsaExt.Program}
+    (narrow : ∀ f ∈ core.functions.val, NarrowRows direct f)
+    (linked : LiftSsaExt.program core external = some lifted) :
+    ∃ input, CoreToFullSsa.programExt core external = some input ∧ project lifted = input ∧
+      Representable lifted := by
+  unfold LiftSsaExt.program at linked
+  split at linked
+  · rename_i old accepted
+    obtain rfl := Option.some.inj linked
+    exact ⟨old, CoreToFullSsa.programExt_of_program accepted, rfl, reference_representable old⟩
+  · unfold extendedProgram at linked
+    obtain ⟨rows, rowsRun, linked⟩ := Option.bind_eq_some_iff.mp linked
+    simp only [Option.pure_def, Option.some.injEq] at linked
+    subst linked
+    obtain ⟨codes, codesRun, related⟩ := modules_lower narrow _ rows rowsRun
+    cases hin : CoreToFullSsa.programExt core external with
+    | none =>
+      unfold CoreToFullSsa.programExt at hin
+      simp [codesRun] at hin
+    | some input =>
+      refine ⟨input, rfl, ?_, ?_⟩
+      · unfold CoreToFullSsa.programExt at hin
+        simp only [codesRun, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+          Option.some.injEq] at hin
+        subst hin
+        simp only [project]
+        congr 1
+        funext m
+        exact (lookup_lowered related m).project
+      · rintro ⟨m, pc⟩ row fetched
+        change ((rows.lookup m).getD #[])[pc]? = some row at fetched
+        obtain ⟨inside, rowEq⟩ := Array.getElem?_eq_some_iff.mp fetched
+        have low := lookup_lowered related m
+        have := low.2 pc inside (low.1 ▸ inside)
+        rw [Nat.zero_add, rowEq] at this
+        rw [this]
+        rfl
 
 end BeamcProofs.Sim.BeamToSsa.LiftVertical
