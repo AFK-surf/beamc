@@ -188,6 +188,17 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
     · cases e
     · simp at hk
 
+open BeamcCore.LowerRt in
+theorem eq_some_true_u64 {a b : Option U64} {r : Bool}
+    (h : BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq
+      core.cmp.PartialEqU64 a b = ok r)
+    (hr : r = true) : a = b := by
+  subst hr
+  cases a <;> cases b <;>
+    simp_all [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
+      core.cmp.PartialEqU64, read_discriminant, liftFun2] <;>
+    first | decide | (revert h; decide) | skip
+
 theorem opt_ne_false_u64 {o : Option U64} {x : U64}
     (h : core.cmp.PartialEq.ne.trait_default
       (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU64) o (some x) = ok false) :
@@ -196,21 +207,9 @@ theorem opt_ne_false_u64 {o : Option U64} {x : U64}
   obtain ⟨b, hb, h⟩ := (bind_eq_ok _ _ _).mp h
   have hbt : b = true := by cases b <;> simp_all
   subst hbt
-  cases o with
-  | none =>
-    exfalso
-    have e : (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU64).eq none (some x)
-        = ok false := by
-      first | rfl | decide | (simp [core.option.Option.Insts.CoreCmpPartialEqOption,
-        core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-        BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq]; rfl)
-    rw [e] at hb; ok_inj hb
-  | some y =>
-    simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
-      core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
-    simp [BeamcCore.LowerRt.core.option.Option.Insts.CoreCmpPartialEqOption.eq,
-      core.cmp.PartialEqU64, liftFun2] at hb
-    rw [hb]
+  simp only [core.option.Option.Insts.CoreCmpPartialEqOption,
+    core.option.Option.Insts.CoreCmpPartialEqOption.eq] at hb
+  exact eq_some_true_u64 hb rfl
 
 /-- A header-subtag node of `w`: `Load(w - 2) & 60`. -/
 def HdrNode (ρ : Nat → BitVec 64) (T : Arena) (w p : U32) : Prop :=
@@ -245,10 +244,11 @@ theorem header_subtag_of_sound (hp : PathVal (wArena T) E ρ) {ar ar1 : Arena} (
         · ok_inj hxm; exact .inr ⟨hxm.1.symm, hxm.2.symm⟩
       obtain ⟨o1, ho1, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨b2, hb2, h⟩ := (bind_eq_ok _ _ _).mp h
-      cases b2
-      swap
-      · simp only [↓reduceIte] at h; ok_inj h; exact h.1.elim
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      by_cases hb2v : b2 = true
+      · simp only [hb2v, ↓reduceIte] at h; ok_inj h; exact h.1.elim
+      simp only [hb2v, ↓reduceIte] at h
+      have hb2f : b2 = false := by simpa using hb2v
+      rw [hb2f] at hb2
       have hm60 := opt_ne_false_u64 hb2
       subst hm60
       obtain ⟨n2, hn2, h⟩ := (bind_eq_ok _ _ _).mp h
@@ -329,7 +329,8 @@ theorem ts_loop0 (hp : PathVal (wArena T) E ρ) {ar ar' : Arena} (hg : Grows ar 
       have e1 := header_subtag_of_frame ho
       subst e1
       obtain ⟨⟨ar2, hdrs1⟩, hm, step⟩ := (bind_eq_ok _ _ _).mp step
-      obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      obtain ⟨i3, -, step⟩ := (bind_eq_ok _ _ _).mp step
+      change ok (cont (ar2, hdrs1, i3)) = _ at step
       ok_inj step
       obtain ⟨rfl, rfl, -⟩ := step
       cases o with
@@ -505,7 +506,7 @@ theorem ts_loop2 (hp : PathVal (wArena T) E ρ) (hovT : T.overflow = false)
       obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
       simp at step
     · ok_inj step; subst step; exact ⟨g0, inv⟩
-  · exact ⟨Grows.refl _, fun _ => ⟨fun e => by cases e, fun e => by cases e⟩⟩
+  · refine ⟨Grows.refl _, fun _ => ⟨?_, ?_⟩⟩ <;> intro e <;> simp at e
 
 end TypeSet
 
