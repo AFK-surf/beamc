@@ -27,7 +27,7 @@ open BeamcProofs.RouteB.Checker.MachInv
 open BeamcProofs.SsaSym.W
 open BeamcProofs.CertCheck.EvalStable
 open BeamcProofs.CertCheck.Coh
-open BeamcProofs.CertCheck.Extend (OpqFree)
+open BeamcProofs.CertCheck.Extend (OpqFree NoNewVal)
 open BeamcProofs.CertCheck.Live
 open BeamcProofs.CertCheck.Collect
 open BeamcProofs.CertCheck.SubstState
@@ -347,7 +347,8 @@ heap region on the heap register path (`HeapPrem`) and 8-byte slots, `CohAt` hol
 theorem cohAt_applyGc (R R' : Reads) {ar arF : Arena} {st stF : MState}
     {roots kept : Slice Loc} {room : U32}
     (h : certcheck_mach.apply_gc ar st roots kept room = ok (true, arF, stF))
-    (c : CohAt Zn R lits (ar, st)) (fa : Facts arF) (sia : InArena (arF, stF))
+    (c : CohAt Zn R lits (ar, st)) (fa : Facts arF) (nnv : NoNewVal (wArena ar) (wArena arF))
+    (sia : InArena (arF, stF))
     {Zn' : BeamcProofs.CertCheck.Region.Zones}
     (prem : GcPrem Zn Zn' R R' lits ar st roots kept room arF stF) :
     CohAt Zn' R' lits (arF, stF) := by
@@ -358,15 +359,16 @@ theorem cohAt_applyGc (R R' : Reads) {ar arF : Arena} {st stF : MState}
   rcases fin with ⟨e1, e2⟩ | ⟨hne, hroom, i6, st4, hrg, -, rfl⟩
   · subst e1 e2
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (arF, st1)) ⟨g12.1, g12.2.1⟩ fa
-    exact cohAt_gcState R R' (ch.2 fa1 c) fa prem.1 hcar g12 hlen hreg hG hT her sia mach
+    exact cohAt_gcState R R' (ch.2 fa1 (nnv.left (wArena_prefix g12.1)) c) fa prem.1 hcar g12 hlen hreg hG hT her sia mach
   · have ss := sstep_regGet hrg
     have fa2 : Facts ar2 := facts_back' ss.1.1 fa
     have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st1)) ⟨g12.1, g12.2.1⟩ fa2
-    have c1 := ch.2 fa1 c
+    have nv2 := nnv.left (wArena_prefix ss.1.1.1)
+    have c1 := ch.2 fa1 (nv2.left (wArena_prefix g12.1)) c
     have ia2 := inArena_gcState (ep := ep) (er := er) (G := G) (Z := Z) ⟨c1.1, c1.2.1, c1.2.2.1⟩
       fa2.2.2.1 hcar g12.1 hlen hreg hT
     have c2 := cohAt_gcState R R' c1 fa2 prem.1 hcar g12 hlen hreg hG hT her ia2 mach
-    have c4 := cohAt_sstep R' ss c2 fa
+    have c4 := cohAt_sstep R' ss c2 fa (nnv.right (wArena_prefix (ch.1.1.1.trans g12.1)).length_le)
     exact cohAt_heapSet R' c4 sia (heap hne hroom i6 st4 hrg)
 
 /-- The collection only grows the arena (`StepPrem.gcG`, from acceptance alone). -/
