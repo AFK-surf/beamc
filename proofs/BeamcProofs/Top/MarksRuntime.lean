@@ -146,8 +146,23 @@ def FailStopScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
     (reloc : Nat → String → Prop) : Prop :=
   ∀ s, abi.failStopAt s → ∃ off sym, V.pc s = externPc off ∧ reloc off sym
 
+/-- The grow thunk's linker symbol, the same name on every target
+(`crates/beamc-core/src/abi_names/native_thunk.rs:8`, `GrowStack => beamrt_grow_stack_thunk`; as
+`applySym` / `yieldSym` in `ThunkReturnLive`). That `x86CalleeSym .grow` is this name is K2's, with
+the grow clause. -/
+def growSym : String := "beamrt_grow_stack_thunk"
+
+/-- **Q5 (STACK-EXIT).** A stack exhaustion (`EventABI.stackExitAt`: beamrt ends that process with
+`system_limit`, the instance runs on; requester's ruling 12-14 15:13) is marked only at the target
+of a relocated call to the grow thunk. Read off the image's relocations, not trusted; that the
+reservation is exhausted there is THUNK-RETURN's grow clause (K2, follow-up PR). It narrows where,
+not when (`FAILSTOP-SCOPE`). -/
+def StackExitScope {St World : Type} (V : IsaView St) (abi : EventABI St World)
+    (reloc : Nat → String → Prop) : Prop :=
+  ∀ s, abi.stackExitAt s → ∃ off, V.pc s = externPc off ∧ reloc off growSym
+
 /-- **The model's ABI marks the runtime as beamrt does** (explicit premise of the top theorems,
-`META-RT`): Q1, Q2 and Q4 above for the target `V`, the image's text length and relocations, the
+`META-RT`): Q1, Q2, Q4 and Q5 above for the target `V`, the image's text length and relocations, the
 boot frame's landing `ret`, the real `ctx` layout `mabi` and the image's constant area. -/
 structure NativeModel.MarksRuntime {St World : Type} (model : NativeModel St World) (V : IsaView St)
     (reloc : Nat → String → Prop) (arch : Arch) (mabi : Abi) (literals : Mem)
@@ -155,5 +170,6 @@ structure NativeModel.MarksRuntime {St World : Type} (model : NativeModel St Wor
   quiet : CodeQuiet V model.abi textLength
   landing : ReturnLanding V model.abi arch mabi literals textLength ret
   failStopScope : FailStopScope V model.abi reloc
+  stackExitScope : StackExitScope V model.abi reloc
 
 end BeamcProofs.Top
