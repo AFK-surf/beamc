@@ -848,7 +848,7 @@ theorem rule_sound_W_TERM_ORDER (hwx : WexpandSoundThm) : RuleSound certcheck_wo
     simp only [lift] at hop1; ok_inj hop1; subst hop1
     obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
     obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
-    obtain ⟨-, hto⟩ := common (op ||| 32768#u16) b wa wb ar2 work2 h
+    obtain ⟨-, hto⟩ := common (op ||| 32768#u16) a b wa wb ar2 work2 h
     obtain ⟨_, _, _, _, hcase, _⟩ := term_order_spec hto
     exfalso
     rcases hcase with ⟨e, -⟩ | ⟨e, -⟩
@@ -1136,7 +1136,7 @@ theorem rule_sound_W_TERM_ADD (hprem : Wexpand.WexpandPremises) :
       obtain ⟨⟨wa, ar1, work1⟩, hwa, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨⟨ar2, work2, wb⟩, hwb, h⟩ := (bind_eq_ok _ _ _).mp h
       obtain ⟨hwa0, hwb0, hop, ar3, ar4, fif, ar5, b15, ar6, hs1, hs2, hf, h15, hno⟩ :=
-        common (op ||| 32768#u16) b wa wb ar2 work2 h
+        common (op ||| 32768#u16) a b wa wb ar2 work2 h
       have p1 := hfr _ _ _ _ _ _ _ _ hwa
       have hb2 := second_opnd hwb
       have g12 := second_grows hb2
