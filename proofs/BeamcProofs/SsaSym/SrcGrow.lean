@@ -1,4 +1,4 @@
-import BeamcProofs.SsaSym.SrcWalk
+import BeamcProofs.SsaSym.Extracted
 
 /-! # How the src walk grows the arena (rule 8, for `OkStep`)
 
