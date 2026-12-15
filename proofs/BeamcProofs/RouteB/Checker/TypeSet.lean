@@ -118,8 +118,7 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
     (fun (r : Arena × Bool × Bool) => Grows ar r.1 ∧ (Grows r.1 T →
       (r.2.1 = true → ImmMatch ρ T E ⟨v⟩ imms w) ∧
       (r.2.2 = true → ∀ k (hk : k < imms.val.length), ImmMiss ρ T E ⟨v⟩ imms w k hk)))
-    ?_ ?_ _ _ ⟨Grows.refl _, fun _ => ⟨fun e => by cases e, fun _ k _ hk => by
-      simp at hk⟩⟩ h
+    ?_ ?_ _ _ ?_ h
   · rintro ⟨a1, it, iaf, j⟩ ⟨a2, it2, iaf2, j2⟩ ⟨g0, inv⟩ step
     unfold certcheck_mach.path_check.type_set_rule_loop1.body at step
     dsimp only at step
@@ -184,6 +183,9 @@ theorem ts_loop1 (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤ 
       refine ⟨g0, fun hg => ⟨(inv hg).1, fun e k hk => (inv hg).2 e k hk ?_⟩⟩
       simp only [Slice.len, not_lt] at hj
       have := hj; simp at this; omega
+  · refine ⟨Grows.refl _, fun _ => ⟨fun e => ?_, fun _ k _ hk => ?_⟩⟩
+    · cases e
+    · simp at hk
 
 theorem opt_ne_false_u64 {o : Option U64} {x : U64}
     (h : core.cmp.PartialEq.ne.trait_default
