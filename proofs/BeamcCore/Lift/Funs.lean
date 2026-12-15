@@ -31307,7 +31307,9 @@ def ssa.program.append_nodes
     Visibility: public -/
 @[global_simps, irreducible]
 def ssa.program.CERTIFIED_OPCODES : Array Std.U16 8#usize :=
-  Array.make 8#usize [ 1#u16, 2#u16, 3#u16, 16#u16, 19#u16, 64#u16, 78#u16, 153#u16 ]
+  Array.make 8#usize [
+    1#u16, 2#u16, 3#u16, 16#u16, 19#u16, 64#u16, 78#u16, 153#u16
+    ]
 
 /-- [beamc_core::ssa::program::opcode_allowed]: loop body 0:
     Source: 'crates/beamc-core/src/ssa/program.rs' -/
