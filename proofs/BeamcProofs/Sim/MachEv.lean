@@ -990,7 +990,7 @@ R-RT-XENTRY / ApplyMfaPacked, R-GROW. Every other callee has no entry (`unmodele
 | `CallRt Raise` | rtRaise | no | no | no |
 | `CallFunc CallBifDirect` | oracleValue | yes (`resolve_mfa_impl`) | no | yes (`:1384`) |
 | `CallFunc ApplyMfaPacked` | oracleXRet | yes (`collect_at_call`) | no | yes (`:1384`) |
-| `GrowStack` | rtGrow | no | no | yes (pending exit; `system_limit` is `StackExit`: the process ends, the instance continues) | -/
+| `GrowStack` | rtGrow | no | no | no (`grow_stack_impl` reads no pending exit; an exhausted reservation is `StackExit`: `system_limit`, the process ends, the instance continues) | -/
 def entryOf : Callee → Option RtEntry
   | .rt .Yield => some ⟨.rt .Yield, .rtYield, 0, true, [], true, true⟩
   | .rt .GcAlloc => some ⟨.rt .GcAlloc, .rtGcAlloc, 0, true, [], false, true⟩
@@ -998,7 +998,7 @@ def entryOf : Callee → Option RtEntry
   | .thunk .bifDirect => some ⟨.thunk .bifDirect, .oracleValue, fpWorld, true, excFields, false, true⟩
   | .thunk .applyMfaPacked =>
     some ⟨.thunk .applyMfaPacked, .oracleXRet, fpWorld, true, excFields, false, true⟩
-  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, true⟩
+  | .grow => some ⟨.grow, .rtGrow, 0, false, [.stackLimit, .savedSp], false, false⟩
   | _ => none
 
 /-- The table as a list (the mirror the Rust table is checked against row by row). -/

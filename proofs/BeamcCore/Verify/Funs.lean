@@ -31588,7 +31588,7 @@ def mach_verify.linear.table.RT_ENTRIES
         collects := false,
         ctx_writes := i3,
         suspends := false,
-        may_exit := true,
+        may_exit := false,
         admitted := false,
         fetch_local := true
       },
