@@ -5811,6 +5811,27 @@ mod path_check {
             assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
         }
 
+        /// `check_segment` refuses a `Gc` / barrier root or kept location `Reg(NONE)` (the
+        /// producer's out-of-range callee-saved index), fail-closed.
+        #[test]
+        fn segment_refuses_reg_none_roots() {
+            use crate::opt_verify::seg::check_segment;
+            let ar = Arena::new();
+            let gc = |roots: Vec<Loc>, kept: Vec<Loc>| Segment {
+                steps: alloc::vec![st(StepKind::Gc { sp: 0, roots, kept, room: 0 }, Vec::new(), 1), st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Unreachable)],
+            };
+            assert!(check_segment(&ar, &gc(alloc::vec![Loc::Reg(3)], alloc::vec![Loc::Reg(5)])));
+            assert!(!check_segment(&ar, &gc(alloc::vec![Loc::Reg(NONE)], Vec::new())));
+            assert!(!check_segment(&ar, &gc(Vec::new(), alloc::vec![Loc::Reg(NONE)])));
+            let bar = |roots: Vec<Loc>| Segment {
+                steps: alloc::vec![st(StepKind::Barrier { op: 0, imm: Vec::new(), args: Vec::new(), roots }, Vec::new(), 1), st(StepKind::End, Vec::new(), NONE)],
+                ends: alloc::vec![(1, SegEnd::Unreachable)],
+            };
+            assert!(check_segment(&ar, &bar(alloc::vec![Loc::Reg(3)])));
+            assert!(!check_segment(&ar, &bar(alloc::vec![Loc::Reg(NONE)])));
+        }
+
         /// The src walk starts at the start cut's src block: a certificate whose src path starts
         /// at another block (or stutters at another block) is refused, not walked from there.
         #[test]
