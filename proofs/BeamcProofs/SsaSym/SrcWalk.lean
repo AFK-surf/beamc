@@ -135,17 +135,35 @@ theorem baseRecipe_leaf {f : ssa.SsaFunction} {ins : ssa.SsaInstr} {d : ssa.ValI
   cases ins <;> simp only [baseRecipe, boxT] at hr <;> (repeat' split at hr) <;>
     simp_all [IsLeafNode] <;> (try (obtain ⟨-, rfl⟩ := hr; trivial))
 
+/-- Interning a leaf keeps the arena well-formed. -/
+theorem wf_intern {ar ar' : Arena} {n : Node} {i : Nat} (ir : InternR ar n ar' i) (leaf : IsLeafNode n)
+    (wf : ar.WF) : ar'.WF := by
+  rcases ir.shape with rfl | rfl
+  · exact wf
+  · intro j o a b hj
+    by_cases hlt : j < ar.length
+    · rw [List.getElem?_append_left hlt] at hj
+      exact wf j o a b hj
+    · exfalso
+      rw [List.getElem?_append_right (by omega)] at hj
+      cases h : j - ar.length with
+      | zero =>
+        simp only [h, List.getElem?_cons_zero, Option.some.injEq] at hj
+        rcases hj with rfl | rfl <;> exact leaf
+      | succ m => simp [h] at hj
+
 /-- What `const_node`'s loops keep: the arena grows, and a found symbol is the leaf of a constant
 row defining `u`. -/
 def CGood (f : ssa.SsaFunction) (u : U32) (ar0 ar1 : ssa_sym.sym.Arena) (out : U32) : Prop :=
   (ar0.overflow = true → ar1.overflow = true) ∧ (ar1.overflow = false → (absArena ar1).length < NONE →
     absArena ar0 <+: absArena ar1 ∧ (out.val ≠ NONE → out.val < (absArena ar1).length ∧
       ∃ blk ins nd, blk ∈ f.blocks.val ∧ ins ∈ blk.instrs.val ∧
-        baseRecipe f ins [] = .pure u (.leaf (absNode nd)) ∧ (absArena ar1)[out.val]? = some (absNode nd)))
+        baseRecipe f ins [] = .pure u (.leaf (absNode nd)) ∧ (absArena ar1)[out.val]? = some (absNode nd))) ∧
+  ((absArena ar0).WF → ar1.overflow = false → (absArena ar1).length < NONE → (absArena ar1).WF)
 
 theorem cgood_init (f : ssa.SsaFunction) (u : U32) (ar : ssa_sym.sym.Arena) :
     CGood f u ar ar BeamcCore.CertCheck.ssa_sym.sym.NONE :=
-  ⟨id, fun _ _ => ⟨List.prefix_refl _, fun ne => absurd none_val ne⟩⟩
+  ⟨id, fun _ _ => ⟨List.prefix_refl _, fun ne => absurd none_val ne⟩, fun w _ _ => w⟩
 
 theorem cgood_step {f : ssa.SsaFunction} {u : U32} {ar0 ar1 ar2 : ssa_sym.sym.Arena} {out out2 : U32}
     {blk : ssa.SsaBlock} {ins : ssa.SsaInstr} {s : Slice U32} {s1 : ssa_sym.ssa.InstrSym}
@@ -158,10 +176,14 @@ theorem cgood_step {f : ssa.SsaFunction} {u : U32} {ar0 ar1 ar2 : ssa_sym.sym.Ar
   rcases const_sym_pc (defines_const_true hdef) h with ⟨rfl, hd⟩ | ⟨d, nd, n, hi, hd, hr⟩
   · rw [pick.2 hd]
     exact good
-  · refine ⟨fun o => intern_ov hi (good.1 o), fun nov bound => ?_⟩
+  · refine ⟨fun o => intern_ov hi (good.1 o), fun nov bound => ?_, fun w nov bound => ?_⟩
+    rotate_left
+    · obtain ⟨nov1, ir⟩ := intern_full hi nov bound
+      have l1 := ir.pre.length_le
+      exact wf_intern ir (baseRecipe_leaf hr) (good.2.2 w nov1 (by omega))
     obtain ⟨nov1, ir⟩ := intern_full hi nov bound
     have l1 := ir.pre.length_le
-    obtain ⟨pre, -⟩ := good.2 nov1 (by omega)
+    obtain ⟨pre, -⟩ := good.2.1 nov1 (by omega)
     rw [pick.1 d n hd]
     refine ⟨pre.trans ir.pre, fun _ => ⟨(List.getElem?_eq_some_iff.mp ir.get).1, blk, ins, nd, mb, mi,
       ?_, ir.get⟩⟩
@@ -291,7 +313,7 @@ theorem const_node_sound {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {u i
     absArena ar <+: absArena ar' ∧ i.val < (absArena ar').length ∧
       denote (absArena ar') E i.val = regs (slot entry u) := by
   unfold BeamcCore.CertCheck.certcheck_mach.path_check.const_node at h
-  obtain ⟨pre, found⟩ := (const_outer _ _ _ _ _ (cgood_init f u ar) h).2 nov bound
+  obtain ⟨pre, found⟩ := (const_outer _ _ _ _ _ (cgood_init f u ar) h).2.1 nov bound
   obtain ⟨lt, blk, ins, nd, mb, mi, hr, get⟩ := found ne
   refine ⟨pre, lt, ?_⟩
   rw [denote_leaf E (baseRecipe_leaf hr) get]
@@ -405,7 +427,88 @@ theorem src_val_prefix {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
       split at h
       · exact (intern_spec h nov bound).pre
       · unfold BeamcCore.CertCheck.certcheck_mach.path_check.const_node at h
-        exact ((const_outer _ _ _ _ _ (cgood_init f u ar) h).2 nov bound).1
+        exact ((const_outer _ _ _ _ _ (cgood_init f u ar) h).2.1 nov bound).1
+
+theorem const_node_wf {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction} {u i : U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.const_node ar f u = ok (i, ar'))
+    (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    (absArena ar').WF := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.const_node at h
+  exact (const_outer _ _ _ _ _ (cgood_init f u ar) h).2.2 wf nov bound
+
+/-- `src_val` interns only leaves: it keeps the arena well-formed. -/
+theorem src_val_wf {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {u i : U32}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_val ar f ps u = ok (i, ar'))
+    (wf : (absArena ar).WF) (nov : ar'.overflow = false) (bound : (absArena ar').length < NONE) :
+    (absArena ar').WF := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_val at h
+  bindv h as iu with hiu
+  dsimp only at h
+  split at h
+  · cases (Prod.mk.inj (Result.ok_injective h)).2; exact wf
+  · bindv h as i2 with hi2
+    bindv h as i3 with hi3
+    split at h
+    · bindv h as i4 with hi4
+      bindv h as i5 with hi5
+      cases (Prod.mk.inj (Result.ok_injective h)).2; exact wf
+    · bindv h as i4 with hi4
+      bindv h as rb with hrb
+      split at h
+      · exact wf_intern (intern_spec h nov bound) (by simp [absNode, IsLeafNode]) wf
+      · exact const_node_wf h wf nov bound
+
+/-- `syms` keeps the arena well-formed. -/
+theorem syms_loop_wf {f : ssa.SsaFunction} {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P}
+    {vs : Slice ssa.ValId} (ar0 : ssa_sym.sym.Arena) (wf0 : (absArena ar0).WF) :
+    ∀ (ar : ssa_sym.sym.Arena) (out : alloc.vec.Vec U32) (i : Usize) (out' : alloc.vec.Vec U32)
+      (ar' : ssa_sym.sym.Arena),
+      (ar.overflow = false → (absArena ar).length < NONE → (absArena ar).WF) →
+      BeamcCore.CertCheck.certcheck_mach.path_check.syms_loop ar f ps vs out i = ok (out', ar') →
+      ar'.overflow = false → (absArena ar').length < NONE → (absArena ar').WF := by
+  intro ar out i out' ar' inv h
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (st : ssa_sym.sym.Arena × alloc.vec.Vec U32 × Usize) =>
+      st.1.overflow = false → (absArena st.1).length < NONE → (absArena st.1).WF)
+    (fun (r : alloc.vec.Vec U32 × ssa_sym.sym.Arena) =>
+      r.2.overflow = false → (absArena r.2).length < NONE → (absArena r.2).WF)
+    ?_ ?_ _ _ inv h
+  · rintro ⟨ar1, out1, i1⟩ x' inv1 step
+    simp only at inv1 ⊢
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms_loop.body at step
+    dsimp only at step
+    split at step
+    · bindv step as vi with hvi
+      bindv step as ⟨i2, ar2⟩ with hsv
+      bindv step as out2 with hpush
+      bindv step as i3 with hi3
+      have st := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq] at st
+      subst st
+      intro nov2 bound2
+      have nov1 : ar1.overflow = false := by
+        cases e : ar1.overflow
+        · rfl
+        · have := src_val_ov hsv e; rw [nov2] at this; cases this
+      have pre12 := src_val_prefix hsv nov2 bound2
+      exact src_val_wf hsv (inv1 nov1 (Nat.lt_of_le_of_lt pre12.length_le bound2)) nov2 bound2
+    · simp at step
+  · rintro ⟨ar1, out1, i1⟩ ⟨out2, ar2⟩ inv1 step
+    simp only at inv1 ⊢
+    unfold BeamcCore.CertCheck.certcheck_mach.path_check.syms_loop.body at step
+    dsimp only at step
+    split at step
+    · bindv step as vi with hvi
+      bindv step as ⟨i2, ar3⟩ with hsv
+      bindv step as out3 with hpush
+      bindv step as i3 with hi3
+      simp at step
+    · have st := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at st
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj st
+      exact inv1
 
 theorem envDenote_prefix {ar ar' : Arena} {E : Env} {f : ssa.SsaFunction} {entry : List ssa.ValId}
     {ps : BeamcCore.CertCheck.certcheck_mach.path_check.P} {regs : RegFile} {pos : Nat × Nat}
