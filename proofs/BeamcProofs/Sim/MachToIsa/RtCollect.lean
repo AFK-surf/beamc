@@ -75,10 +75,11 @@ structure RtCollectSem (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtim
         ms.proc.mailbox.length ≤ s'.proc.mailbox.length ∧
         s'.proc.pendingExit = (ms.proc.pendingExit.orElse fun _ => exit)
     else
-      s'.proc.world = w₁ ∧ s'.proc.mailbox = ms.proc.mailbox ∧
+      s'.proc.world = w₁ ∧ (row.sem.ownsMailbox = false → s'.proc.mailbox = ms.proc.mailbox) ∧
         s'.proc.pendingExit = ms.proc.pendingExit)
-  mboxCtl : s'.proc.mbox.ctl = ((s'.proc.mailbox.drop ms.proc.mailbox.length).foldl
-      (fun mb w => mb.enqueue false w) ms.proc.mbox).ctl
+  mboxCtl : s'.proc.pid = ms.proc.pid ∧ (row.sem.ownsMailbox = false →
+    s'.proc.mbox.ctl = ((s'.proc.mailbox.drop ms.proc.mailbox.length).foldl
+      (fun mb w => mb.enqueue false w) ms.proc.mbox).ctl)
   sep : Separated arch abi ms → Separated arch abi s'
   off : OffInMem prog ms ∧ OffSeparated abi prog ms → OffInMem prog s' ∧ OffSeparated abi prog s'
   bins : BinsInMem ms ∧ BinsSeparated abi ms → BinsInMem s' ∧ BinsSeparated abi s'
