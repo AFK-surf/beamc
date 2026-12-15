@@ -4019,12 +4019,12 @@ impl FnLift {
         }
     }
 
-    /// A non-negative operand that fits in 32 bits (a `bs_match` unit). A wider one is rejected, not
-    /// truncated: the reference semantics reads the whole value.
+    /// A non-negative operand that fits in 32 bits (a `bs_match` or `bs_create_bin` unit). A wider
+    /// one is rejected, not truncated: the reference semantics reads the whole value.
     fn uarg32(&self, input: LiftInput<'_>, a: &BeamArg, at: usize) -> Result<u32, CompileError> {
         let v = self.uarg(input, a, at)?;
         if v > u32::MAX as u64 {
-            return Err(self.err(input, "bs_match unit does not fit in 32 bits", at));
+            return Err(self.err(input, "binary unit does not fit in 32 bits", at));
         }
         Ok(v as u32)
     }
@@ -4268,15 +4268,17 @@ impl FnLift {
             let flags = self.bs_flags(input, &l[k + 2], idx)? | self.bs_default_size_flag(input, &l[k + 3]);
             let sz = self.read(input, &l[k + 3], idx)?;
             let unit = self.uarg32(input, &l[k + 4], idx)?;
+            let exc = self.exc_edge(input, idx)?;
             let d = self.prim1(
                 PrimOp::BsGet { kind, unit, flags },
                 alloc::vec![ctx_v, sz],
                 ValType::Term,
-                None,
+                exc,
             );
             self.write(input, &l[k + 5], d, idx)?;
         } else if name == "skip" {
             let sz = self.read(input, &l[k + 1], idx)?;
+            let exc = self.exc_edge(input, idx)?;
             self.prim0(
                 PrimOp::BsSkip {
                     kind: BsKind::Integer,
@@ -4284,10 +4286,11 @@ impl FnLift {
                     flags: self.bs_default_size_flag(input, &l[k + 1]),
                 },
                 alloc::vec![ctx_v, sz],
-                None,
+                exc,
             );
         } else if name == "get_tail" {
-            let d = self.prim1(PrimOp::BsGetTail, alloc::vec![ctx_v], ValType::Term, None);
+            let exc = self.exc_edge(input, idx)?;
+            let d = self.prim1(PrimOp::BsGetTail, alloc::vec![ctx_v], ValType::Term, exc);
             self.write(input, &l[k + 3], d, idx)?;
         } else {
             // "=:="
@@ -4318,7 +4321,7 @@ impl FnLift {
         }
         let (segments, args) = self.lift_bs_segments(input, l, idx)?;
         let fail = self.fail_edge(input, &a[0], idx)?;
-        let unit = uval(&a[3]) as u32;
+        let unit = self.uarg32(input, &a[3], idx)?;
         let d = self.new_val(ValType::Term);
         self.emit(bitstring_create_instr(d, args, fail, unit, segments));
         self.write(input, &a[4], d, idx)

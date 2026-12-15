@@ -10994,6 +10994,30 @@ def ssa.lift.FnLift.lift_bs_segments
     input.m input.mc input.lits entries idx segments (alloc.vec.Vec.new
     ssa.ValId) 0#usize
 
+/-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::uarg32]:
+    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
+def ssa.lift.FnLift.uarg32
+  (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
+  («at» : Std.Usize) :
+  Result (core.result.Result Std.U32 CompileError)
+  := do
+  let r ← ssa.lift.FnLift.uarg self input a «at»
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (UScalar.cast .U64 core.num.U32.MAX)
+    if val > i
+    then
+      let ce ←
+        ssa.lift.FnLift.err self input (toStr
+          "binary unit does not fit in 32 bits") «at»
+      ok (core.result.Result.Err ce)
+    else let i1 ← lift (UScalar.cast .U32 val)
+         ok (core.result.Result.Ok i1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      Std.U32 (core.convert.FromSame CompileError) residual
+
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::lift_bs_create]:
     Source: 'crates/beamc-core/src/ssa/lift.rs' -/
 def ssa.lift.FnLift.lift_bs_create
@@ -11031,15 +11055,22 @@ def ssa.lift.FnLift.lift_bs_create
         let ba2 ←
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
             beam.BeamArg) bi.args 3#usize
-        let i2 ← ssa.lift.uval ba2
-        let unit ← lift (UScalar.cast .U32 i2)
-        let (d, self3) ← ssa.lift.FnLift.new_val self2 ssa.ValType.Term
-        let si ← ssa.lift.bitstring_create_instr d args val1 unit segments
-        let self4 ← ssa.lift.FnLift.emit self3 si
-        let ba3 ←
-          alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
-            beam.BeamArg) bi.args 4#usize
-        ssa.lift.FnLift.write self4 input ba3 d idx
+        let r2 ← ssa.lift.FnLift.uarg32 self2 input ba2 idx
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          let (d, self3) ← ssa.lift.FnLift.new_val self2 ssa.ValType.Term
+          let si ← ssa.lift.bitstring_create_instr d args val1 val2 segments
+          let self4 ← ssa.lift.FnLift.emit self3 si
+          let ba3 ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              beam.BeamArg) bi.args 4#usize
+          ssa.lift.FnLift.write self4 input ba3 d idx
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r3 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              Unit (core.convert.FromSame CompileError) residual
+          ok (r3, self2)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r2 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11160,30 +11191,6 @@ def ssa.lift.FnLift.lift_bs_get_binary_all
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         Unit (core.convert.FromSame CompileError) residual
     ok (r1, self1)
-
-/-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::uarg32]:
-    Source: 'crates/beamc-core/src/ssa/lift.rs' -/
-def ssa.lift.FnLift.uarg32
-  (self : ssa.lift.FnLift) (input : ssa.lift.LiftInput) (a : beam.BeamArg)
-  («at» : Std.Usize) :
-  Result (core.result.Result Std.U32 CompileError)
-  := do
-  let r ← ssa.lift.FnLift.uarg self input a «at»
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let i ← lift (UScalar.cast .U64 core.num.U32.MAX)
-    if val > i
-    then
-      let ce ←
-        ssa.lift.FnLift.err self input (toStr
-          "bs_match unit does not fit in 32 bits") «at»
-      ok (core.result.Result.Err ce)
-    else let i1 ← lift (UScalar.cast .U32 val)
-         ok (core.result.Result.Ok i1)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-      Std.U32 (core.convert.FromSame CompileError) residual
 
 /-- [beamc_core::ssa::lift::{beamc_core::ssa::lift::FnLift}::prim0]:
     Source: 'crates/beamc-core/src/ssa/lift.rs' -/
@@ -11530,31 +11537,42 @@ def ssa.lift.FnLift.lift_bs_match_command
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let y ←
-                      lift (Std.Array.to_slice
-                        (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
-                        2#usize))
-                    let ret := alloc.slice.Slice.into_vec y
-                    let (d, self2) ←
-                      ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                        ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
-                        none
-                    let i6 ← k + 5#usize
-                    let ba5 ← Slice.index_usize l i6
-                    let (r4, self3) ←
-                      ssa.lift.FnLift.write self2 input ba5 d idx
+                    let (r4, self2) ←
+                      ssa.lift.FnLift.exc_edge self1 input idx
                     let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                     match cf4 with
-                    | core.ops.control_flow.ControlFlow.Continue _ =>
-                      let i7 ← val + 1#usize
-                      let i8 ← k + i7
-                      ok (core.result.Result.Ok i8, self3)
+                    | core.ops.control_flow.ControlFlow.Continue val4 =>
+                      let y ←
+                        lift (Std.Array.to_slice
+                          (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
+                          2#usize))
+                      let ret := alloc.slice.Slice.into_vec y
+                      let (d, self3) ←
+                        ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
+                          ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
+                          val4
+                      let i6 ← k + 5#usize
+                      let ba5 ← Slice.index_usize l i6
+                      let (r5, self4) ←
+                        ssa.lift.FnLift.write self3 input ba5 d idx
+                      let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                      match cf5 with
+                      | core.ops.control_flow.ControlFlow.Continue _ =>
+                        let i7 ← val + 1#usize
+                        let i8 ← k + i7
+                        ok (core.result.Result.Ok i8, self4)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r6 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            Std.Usize (core.convert.FromSame CompileError)
+                            residual
+                        ok (r6, self4)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r5 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           Std.Usize (core.convert.FromSame CompileError)
                           residual
-                      ok (r5, self3)
+                      ok (r5, self2)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     let r4 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11592,30 +11610,42 @@ def ssa.lift.FnLift.lift_bs_match_command
                   let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                   match cf3 with
                   | core.ops.control_flow.ControlFlow.Continue val3 =>
-                    let y ←
-                      lift (Std.Array.to_slice
-                        (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
-                        2#usize))
-                    let ret := alloc.slice.Slice.into_vec y
-                    let (d, self2) ←
-                      ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                        ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term none
-                    let i6 ← k + 5#usize
-                    let ba5 ← Slice.index_usize l i6
-                    let (r4, self3) ←
-                      ssa.lift.FnLift.write self2 input ba5 d idx
+                    let (r4, self2) ←
+                      ssa.lift.FnLift.exc_edge self1 input idx
                     let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                     match cf4 with
-                    | core.ops.control_flow.ControlFlow.Continue _ =>
-                      let i7 ← val + 1#usize
-                      let i8 ← k + i7
-                      ok (core.result.Result.Ok i8, self3)
+                    | core.ops.control_flow.ControlFlow.Continue val4 =>
+                      let y ←
+                        lift (Std.Array.to_slice
+                          (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
+                          2#usize))
+                      let ret := alloc.slice.Slice.into_vec y
+                      let (d, self3) ←
+                        ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
+                          ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term
+                          val4
+                      let i6 ← k + 5#usize
+                      let ba5 ← Slice.index_usize l i6
+                      let (r5, self4) ←
+                        ssa.lift.FnLift.write self3 input ba5 d idx
+                      let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r5
+                      match cf5 with
+                      | core.ops.control_flow.ControlFlow.Continue _ =>
+                        let i7 ← val + 1#usize
+                        let i8 ← k + i7
+                        ok (core.result.Result.Ok i8, self4)
+                      | core.ops.control_flow.ControlFlow.Break residual =>
+                        let r6 ←
+                          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                            Std.Usize (core.convert.FromSame CompileError)
+                            residual
+                        ok (r6, self4)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r5 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                           Std.Usize (core.convert.FromSame CompileError)
                           residual
-                      ok (r5, self3)
+                      ok (r5, self2)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     let r4 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11660,31 +11690,43 @@ def ssa.lift.FnLift.lift_bs_match_command
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let y ←
-                        lift (Std.Array.to_slice
-                          (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
-                          2#usize))
-                      let ret := alloc.slice.Slice.into_vec y
-                      let (d, self2) ←
-                        ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                          ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
-                          none
-                      let i6 ← k + 5#usize
-                      let ba5 ← Slice.index_usize l i6
-                      let (r4, self3) ←
-                        ssa.lift.FnLift.write self2 input ba5 d idx
+                      let (r4, self2) ←
+                        ssa.lift.FnLift.exc_edge self1 input idx
                       let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                       match cf4 with
-                      | core.ops.control_flow.ControlFlow.Continue _ =>
-                        let i7 ← val + 1#usize
-                        let i8 ← k + i7
-                        ok (core.result.Result.Ok i8, self3)
+                      | core.ops.control_flow.ControlFlow.Continue val4 =>
+                        let y ←
+                          lift (Std.Array.to_slice
+                            (Array.make 2#usize [ ctx_v, val2 ] : Array
+                            ssa.ValId 2#usize))
+                        let ret := alloc.slice.Slice.into_vec y
+                        let (d, self3) ←
+                          ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
+                            ssa.BsKind.Integer val3 flags) ret ssa.ValType.Term
+                            val4
+                        let i6 ← k + 5#usize
+                        let ba5 ← Slice.index_usize l i6
+                        let (r5, self4) ←
+                          ssa.lift.FnLift.write self3 input ba5 d idx
+                        let cf5 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r5
+                        match cf5 with
+                        | core.ops.control_flow.ControlFlow.Continue _ =>
+                          let i7 ← val + 1#usize
+                          let i8 ← k + i7
+                          ok (core.result.Result.Ok i8, self4)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r6 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              Std.Usize (core.convert.FromSame CompileError)
+                              residual
+                          ok (r6, self4)
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         let r5 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             Std.Usize (core.convert.FromSame CompileError)
                             residual
-                        ok (r5, self3)
+                        ok (r5, self2)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r4 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11724,31 +11766,43 @@ def ssa.lift.FnLift.lift_bs_match_command
                     let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r3
                     match cf3 with
                     | core.ops.control_flow.ControlFlow.Continue val3 =>
-                      let y ←
-                        lift (Std.Array.to_slice
-                          (Array.make 2#usize [ ctx_v, val2 ] : Array ssa.ValId
-                          2#usize))
-                      let ret := alloc.slice.Slice.into_vec y
-                      let (d, self2) ←
-                        ssa.lift.FnLift.prim1 self1 (ssa.PrimOp.BsGet
-                          ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term
-                          none
-                      let i6 ← k + 5#usize
-                      let ba5 ← Slice.index_usize l i6
-                      let (r4, self3) ←
-                        ssa.lift.FnLift.write self2 input ba5 d idx
+                      let (r4, self2) ←
+                        ssa.lift.FnLift.exc_edge self1 input idx
                       let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r4
                       match cf4 with
-                      | core.ops.control_flow.ControlFlow.Continue _ =>
-                        let i7 ← val + 1#usize
-                        let i8 ← k + i7
-                        ok (core.result.Result.Ok i8, self3)
+                      | core.ops.control_flow.ControlFlow.Continue val4 =>
+                        let y ←
+                          lift (Std.Array.to_slice
+                            (Array.make 2#usize [ ctx_v, val2 ] : Array
+                            ssa.ValId 2#usize))
+                        let ret := alloc.slice.Slice.into_vec y
+                        let (d, self3) ←
+                          ssa.lift.FnLift.prim1 self2 (ssa.PrimOp.BsGet
+                            ssa.BsKind.Binary val3 flags) ret ssa.ValType.Term
+                            val4
+                        let i6 ← k + 5#usize
+                        let ba5 ← Slice.index_usize l i6
+                        let (r5, self4) ←
+                          ssa.lift.FnLift.write self3 input ba5 d idx
+                        let cf5 ←
+                          core.result.Result.Insts.CoreOpsTry.branch r5
+                        match cf5 with
+                        | core.ops.control_flow.ControlFlow.Continue _ =>
+                          let i7 ← val + 1#usize
+                          let i8 ← k + i7
+                          ok (core.result.Result.Ok i8, self4)
+                        | core.ops.control_flow.ControlFlow.Break residual =>
+                          let r6 ←
+                            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                              Std.Usize (core.convert.FromSame CompileError)
+                              residual
+                          ok (r6, self4)
                       | core.ops.control_flow.ControlFlow.Break residual =>
                         let r5 ←
                           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                             Std.Usize (core.convert.FromSame CompileError)
                             residual
-                        ok (r5, self3)
+                        ok (r5, self2)
                     | core.ops.control_flow.ControlFlow.Break residual =>
                       let r4 ←
                         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11776,20 +11830,29 @@ def ssa.lift.FnLift.lift_bs_match_command
                 let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
                 match cf1 with
                 | core.ops.control_flow.ControlFlow.Continue val1 =>
-                  let ba2 ← Slice.index_usize l i2
-                  let i3 ←
-                    ssa.lift.FnLift.bs_default_size_flag self1 input ba2
-                  let y ←
-                    lift (Std.Array.to_slice
-                      (Array.make 2#usize [ ctx_v, val1 ] : Array ssa.ValId
-                      2#usize))
-                  let ret := alloc.slice.Slice.into_vec y
-                  let self2 ←
-                    ssa.lift.FnLift.prim0 self1 (ssa.PrimOp.BsSkip
-                      ssa.BsKind.Integer 1#u32 i3) ret none
-                  let i4 ← val + 1#usize
-                  let i5 ← k + i4
-                  ok (core.result.Result.Ok i5, self2)
+                  let (r2, self2) ← ssa.lift.FnLift.exc_edge self1 input idx
+                  let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                  match cf2 with
+                  | core.ops.control_flow.ControlFlow.Continue val2 =>
+                    let ba2 ← Slice.index_usize l i2
+                    let i3 ←
+                      ssa.lift.FnLift.bs_default_size_flag self2 input ba2
+                    let y ←
+                      lift (Std.Array.to_slice
+                        (Array.make 2#usize [ ctx_v, val1 ] : Array ssa.ValId
+                        2#usize))
+                    let ret := alloc.slice.Slice.into_vec y
+                    let self3 ←
+                      ssa.lift.FnLift.prim0 self2 (ssa.PrimOp.BsSkip
+                        ssa.BsKind.Integer 1#u32 i3) ret val2
+                    let i4 ← val + 1#usize
+                    let i5 ← k + i4
+                    ok (core.result.Result.Ok i5, self3)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r3 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        Std.Usize (core.convert.FromSame CompileError) residual
+                    ok (r3, self2)
                 | core.ops.control_flow.ControlFlow.Break residual =>
                   let r2 ←
                     core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
@@ -11800,28 +11863,38 @@ def ssa.lift.FnLift.lift_bs_match_command
                   Str.Insts.CoreCmpPartialEqStr.eq «name» (toStr "get_tail")
                 if b5
                 then
-                  let y ←
-                    lift (Std.Array.to_slice (Array.make 1#usize [ ctx_v ] :
-                      Array ssa.ValId 1#usize))
-                  let ret := alloc.slice.Slice.into_vec y
-                  let (d, self1) ←
-                    ssa.lift.FnLift.prim1 self ssa.PrimOp.BsGetTail ret
-                      ssa.ValType.Term none
-                  let i2 ← k + 3#usize
-                  let ba1 ← Slice.index_usize l i2
-                  let (r1, self2) ←
-                    ssa.lift.FnLift.write self1 input ba1 d idx
+                  let (r1, self1) ← ssa.lift.FnLift.exc_edge self input idx
                   let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r1
                   match cf1 with
-                  | core.ops.control_flow.ControlFlow.Continue _ =>
-                    let i3 ← val + 1#usize
-                    let i4 ← k + i3
-                    ok (core.result.Result.Ok i4, self2)
+                  | core.ops.control_flow.ControlFlow.Continue val1 =>
+                    let y ←
+                      lift (Std.Array.to_slice (Array.make 1#usize [ ctx_v ] :
+                        Array ssa.ValId 1#usize))
+                    let ret := alloc.slice.Slice.into_vec y
+                    let (d, self2) ←
+                      ssa.lift.FnLift.prim1 self1 ssa.PrimOp.BsGetTail ret
+                        ssa.ValType.Term val1
+                    let i2 ← k + 3#usize
+                    let ba1 ← Slice.index_usize l i2
+                    let (r2, self3) ←
+                      ssa.lift.FnLift.write self2 input ba1 d idx
+                    let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r2
+                    match cf2 with
+                    | core.ops.control_flow.ControlFlow.Continue _ =>
+                      let i3 ← val + 1#usize
+                      let i4 ← k + i3
+                      ok (core.result.Result.Ok i4, self3)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r3 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          Std.Usize (core.convert.FromSame CompileError)
+                          residual
+                      ok (r3, self3)
                   | core.ops.control_flow.ControlFlow.Break residual =>
                     let r2 ←
                       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
                         Std.Usize (core.convert.FromSame CompileError) residual
-                    ok (r2, self2)
+                    ok (r2, self1)
                 else
                   let i2 ← k + 2#usize
                   let ba1 ← Slice.index_usize l i2

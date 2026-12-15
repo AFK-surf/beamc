@@ -147,9 +147,8 @@ theorem liftHop_f0_closed
       wide := layoutWide
       arity := callArityBelow_of f0_plain
       importResolves := LiftF0Import.importResolvesF0
-      calleeEntry := fun _ _ _ real _ _ setting allowed narrowTail _ _ _ _ _ _ resolves values width =>
-        calleeEntry_f0 (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0)
-          (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds setting allowed
+      calleeEntry := fun _ _ _ _ _ _ setting _ narrowTail _ _ _ _ _ _ resolves values width =>
+        calleeEntry_real (exportEntryF0_of atomMapLinkedF0 BootExportNarrow.labelsUniqueF0) uniqueIds setting
           narrowTail.codeFits resolves values width
       localEntry := localCalleeEntryF0 (entryLiftF0_of f0_plain labelDefsF0 entryFitsF0 entryTypesF0) uniqueIds
         BootExportNarrow.labelsUniqueF0

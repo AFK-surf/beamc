@@ -496,17 +496,23 @@ private theorem segment_list_relocates {base delta : U32} {input shiftedInput : 
   exact segment_loop_relocated sameCode sameContext sameAtoms pool prepared paired
     (alloc.vec.Vec.with_capacity ssa.BsSegment capacity) run movedRun
 
+private theorem checked_unsigned32_relocates {base delta : U32} {input shiftedInput : LiftInput}
+    (sameCode : input.m = shiftedInput.m) (arg : beam.BeamArg) (index : Usize) :
+    RelocatingStep base delta (fun s => checkedStep (FnLift.uarg32 s input arg index) s)
+      (fun s => checkedStep (FnLift.uarg32 s shiftedInput arg index) s) :=
+  checked_eq_relocates (fun {_ _} _ => unsigned32_operand_eq _ _ sameCode arg index)
+
 private def finishCreate (state : FnLift) (input : LiftInput) (operands : alloc.vec.Vec beam.BeamArg)
     (segments : SegmentList) (args : SegmentArgs) (index : Usize) : LiftResult Unit := do
   let failure ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) operands 0#usize
   continueLift (FnLift.fail_edge state input failure index) fun edge ready => do
     let unitArg ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) operands 3#usize
-    let unit ← BeamcCore.Lift.ssa.lift.uval unitArg
-    let (dst, allocated) ← FnLift.new_val ready .Term
-    let ins ← ssa.lift.bitstring_create_instr dst args edge (UScalar.cast .U32 unit) segments
-    let next ← FnLift.emit allocated ins
-    let dest ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) operands 4#usize
-    FnLift.write next input dest dst index
+    continueLift (checkedStep (FnLift.uarg32 ready input unitArg index) ready) fun unit ready => do
+      let (dst, allocated) ← FnLift.new_val ready .Term
+      let ins ← ssa.lift.bitstring_create_instr dst args edge unit segments
+      let next ← FnLift.emit allocated ins
+      let dest ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice beam.BeamArg) operands 4#usize
+      FnLift.write next input dest dst index
 
 private theorem finish_create_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (operands : alloc.vec.Vec beam.BeamArg)
@@ -517,7 +523,7 @@ private theorem finish_create_relocates {base delta : U32} {input shiftedInput :
   apply relocating_bind; intro failure
   apply relocating_continue (relocating_fail sameCode failure index); intro edge
   apply relocating_bind; intro unitArg
-  apply relocating_bind; intro unit
+  apply relocating_continue (checked_unsigned32_relocates sameCode unitArg index); intro unit
   apply relocating_fresh (fresh := fun s => FnLift.new_val s .Term) new_value_relocated
   intro dst
   simp only [ssa.lift.bitstring_create_instr, ssa.lift.result_primitive, Std.bind_assoc]
@@ -543,7 +549,8 @@ private def createBitstring (state : FnLift) (input : LiftInput) (index : Usize)
 
 private theorem create_bitstring_eq (state : FnLift) (input : LiftInput) (index : Usize) :
     FnLift.lift_bs_create state input index = createBitstring state input index := by
-  simp only [FnLift.lift_bs_create, createBitstring, finishCreate, continueLift, lift, bind_ok]
+  simp only [FnLift.lift_bs_create, createBitstring, finishCreate, continueLift, checkedStep, Std.bind_assoc,
+    lift, bind_ok, uncurry_apply_pair]
   repeat' first
     | rfl
     | (apply bind_cont_congr; intro value)
@@ -578,12 +585,6 @@ private theorem checked_unsigned_relocates {base delta : U32} {input shiftedInpu
     RelocatingStep base delta (fun s => checkedStep (FnLift.uarg s input arg index) s)
       (fun s => checkedStep (FnLift.uarg s shiftedInput arg index) s) :=
   checked_eq_relocates (fun {_ _} _ => unsigned_operand_eq _ _ sameCode arg index)
-
-private theorem checked_unsigned32_relocates {base delta : U32} {input shiftedInput : LiftInput}
-    (sameCode : input.m = shiftedInput.m) (arg : beam.BeamArg) (index : Usize) :
-    RelocatingStep base delta (fun s => checkedStep (FnLift.uarg32 s input arg index) s)
-      (fun s => checkedStep (FnLift.uarg32 s shiftedInput arg index) s) :=
-  checked_eq_relocates (fun {_ _} _ => unsigned32_operand_eq _ _ sameCode arg index)
 
 private theorem test_command_relocates {base delta : U32} {input shiftedInput : LiftInput}
     (sameCode : input.m = shiftedInput.m) (op : ssa.PrimOp) (args : SegmentArgs) (label : U32) (index : Usize) :
@@ -655,18 +656,25 @@ private theorem run_ensure_relocates {base delta : U32} {input shiftedInput : Li
     exact ensure_bits_relocates sameCode size (some unit) ctx label index rest
 
 private def commandWrite (state : FnLift) (input : LiftInput) (entries : Slice beam.BeamArg) (k slot : Usize)
-    (op : ssa.PrimOp) (args : SegmentArgs) (index : Usize) (next : FnLift → LiftResult α) : LiftResult α := do
-  let (dst, ready) ← FnLift.prim1 state op args .Term none
-  let dest ← offsetArg entries k slot
-  continueLift (FnLift.write ready input dest dst index) (fun _ => next)
+    (op : ssa.PrimOp) (args : SegmentArgs) (index : Usize) (next : FnLift → LiftResult α) : LiftResult α :=
+  continueLift (FnLift.exc_edge state input index) fun edge state => do
+    let (dst, ready) ← FnLift.prim1 state op args .Term edge
+    let dest ← offsetArg entries k slot
+    continueLift (FnLift.write ready input dest dst index) (fun _ => next)
 
 private theorem command_write_relocates {base delta : U32} {input shiftedInput : LiftInput}
+    (sameCode : input.m = shiftedInput.m)
     (entries : Slice beam.BeamArg) (k slot : Usize) (op : ssa.PrimOp) (args : SegmentArgs) (index : Usize)
     {next movedNext : FnLift → LiftResult α} (rest : RelocatingStep base delta next movedNext) :
     RelocatingStep base delta (fun s => commandWrite s input entries k slot op args index next)
       (fun s => commandWrite s shiftedInput entries k slot op args index movedNext) := by
   unfold commandWrite
-  apply relocating_fresh (fresh := fun s => FnLift.prim1 s op args .Term none) prim1_relocated; intro dst
+  apply relocating_continue (left := fun s => FnLift.exc_edge s input index)
+    (right := fun s => FnLift.exc_edge s shiftedInput index)
+  · intro _ _ _ _ _ _ paired run movedRun
+    exact exception_edge_relocated paired sameCode run movedRun
+  intro edge
+  apply relocating_fresh (fresh := fun s => FnLift.prim1 s op args .Term edge) prim1_relocated; intro dst
   apply relocating_bind; intro dest
   exact relocating_continue (relocating_write dest dst index) (fun _ => rest)
 
@@ -717,7 +725,7 @@ private theorem run_get_relocates {base delta : U32} {input shiftedInput : LiftI
           relocating_continue (relocating_read sameContext prepared readArg index) fun size =>
             relocating_bind (offsetArg entries k 4#usize) fun unitArg =>
               relocating_continue (checked_unsigned32_relocates sameCode unitArg index) fun unit =>
-                command_write_relocates entries k 5#usize
+                command_write_relocates sameCode entries k 5#usize
                   (.BsGet kind unit (flags ||| sizeFlag))
                   (twoValues ctx size) index rest)
 
@@ -794,11 +802,12 @@ private def commandAction (kind : CommandKind) (state : FnLift) (input : LiftInp
   | .skip => do
     let sizeSlot ← k + 1#usize
     let sizeArg ← Slice.index_usize entries sizeSlot
-    continueLift (FnLift.read state input sizeArg index) fun size ready => do
-      let flagArg ← Slice.index_usize entries sizeSlot
-      let sizeFlag ← FnLift.bs_default_size_flag ready input flagArg
-      let after ← FnLift.prim0 ready (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) none
-      next after
+    continueLift (FnLift.read state input sizeArg index) fun size ready =>
+      continueLift (FnLift.exc_edge ready input index) fun edge ready => do
+        let flagArg ← Slice.index_usize entries sizeSlot
+        let sizeFlag ← FnLift.bs_default_size_flag ready input flagArg
+        let after ← FnLift.prim0 ready (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) edge
+        next after
   | .tail => commandWrite state input entries k 3#usize .BsGetTail (oneValue ctx) index next
   | .equal => runEqual state input entries k ctx label index next
 
@@ -819,13 +828,18 @@ private theorem command_action_relocates {base delta : U32} {input shiftedInput 
     apply relocating_bind; intro sizeSlot
     apply relocating_bind; intro sizeArg
     apply relocating_continue (relocating_read sameContext prepared sizeArg index); intro size
+    apply relocating_continue (left := fun s => FnLift.exc_edge s input index)
+      (right := fun s => FnLift.exc_edge s shiftedInput index)
+    · intro _ _ _ _ _ _ paired run movedRun
+      exact exception_edge_relocated paired sameCode run movedRun
+    intro edge
     apply relocating_bind; intro flagArg
     apply relocating_size_flag sameCode flagArg; intro sizeFlag
     exact relocating_state
-      (left := fun s => FnLift.prim0 s (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) none)
-      (right := fun s => FnLift.prim0 s (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) none)
+      (left := fun s => FnLift.prim0 s (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) edge)
+      (right := fun s => FnLift.prim0 s (.BsSkip .Integer 1#u32 sizeFlag) (twoValues ctx size) edge)
       prim0_relocated rest
-  | tail => exact command_write_relocates entries k 3#usize .BsGetTail (oneValue ctx) index rest
+  | tail => exact command_write_relocates sameCode entries k 3#usize .BsGetTail (oneValue ctx) index rest
   | equal => exact run_equal_relocates sameCode entries k ctx label index rest
 
 

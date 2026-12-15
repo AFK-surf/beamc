@@ -2286,8 +2286,9 @@ const OTP_MAX_PROCESSES: usize = 1 << 27;
 /// (`sys::memory::stack_address_space`) the next spawn ends the instance as on memory
 /// exhaustion (`docs/OTP29_CONFORMANCE.md`, "Per-process stack reservation"). An upper bound:
 /// heaps and the init process's larger stack share that space, and on a kernel with fewer
-/// address bits than the default the real limit is lower. Nothing enforces it: a spawn past it
-/// ends the instance. On Wasm a stack is a chain of chunks in linear memory, not a reservation,
+/// address bits than the default the real limit is lower. It is reported, not checked: a spawn
+/// from Erlang code reaches the limit when its stack cannot be reserved, and then raises
+/// `system_limit` and the instance runs on (`scheduler::spawn_stack`). On Wasm a stack is a chain of chunks in linear memory, not a reservation,
 /// so the stack size bounds nothing there; the value is OTP's largest, not a bound the target
 /// reaches (linear memory, at most 4 GiB, ends the instance much sooner).
 pub fn process_limit() -> usize {
@@ -2340,7 +2341,7 @@ pub(crate) fn spawn_remote(
     mut opts: SpawnOpts,
     leader: Eterm,
     setup: impl FnOnce(&mut Process),
-) -> Eterm {
+) -> Option<Eterm> {
     let [module, function, args] = *mfa.tuple_elems() else {
         unreachable!("a spawn request names {{Module, Function, Args}}");
     };
@@ -2384,20 +2385,19 @@ fn spawn_common(
         _ => return Err(Exc::badarg()),
     };
     let target = spawn_target(p, target_args, &mut opts)?;
+    // At the process limit (its stack cannot be reserved) the spawn raises `system_limit` and
+    // the instance runs on, as OTP's (`scheduler::spawn_stack`).
     if node != local_node {
-        return Ok(scheduler::spawn_compiled(
+        return scheduler::try_spawn_compiled(
             exit_noconnection_entry as *const () as usize,
             &[],
             opts,
             Some(p),
-        ));
+        )
+        .ok_or_else(Exc::system_limit);
     }
-    Ok(scheduler::spawn_compiled(
-        apply_entry as *const () as usize,
-        &[target],
-        opts,
-        Some(p),
-    ))
+    scheduler::try_spawn_compiled(apply_entry as *const () as usize, &[target], opts, Some(p))
+        .ok_or_else(Exc::system_limit)
 }
 
 fn fun_arity_of(f: Eterm) -> Option<u32> {
@@ -2580,6 +2580,7 @@ pub(crate) fn spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Eterm, Ex
         opts,
         p,
         on_success.then_some(tag),
+        on_error.then_some(tag),
     ))
 }
 
@@ -2660,6 +2661,7 @@ pub(crate) fn erlang_spawn_request(p: &mut Process, args: &[Eterm]) -> Result<Et
         opts,
         p,
         on_success.then_some(tag),
+        on_error.then_some(tag),
     ))
 }
 

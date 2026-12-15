@@ -230,6 +230,20 @@ pub fn stack_lo_supported(lo: usize) -> bool {
 /// Ends the instance ([`crate::fatal::stack_too_low`]) if the system maps a stack slab below
 /// [`MIN_STACK_LO`]; every stack of a slab starts at or above the slab's first usable address.
 pub fn alloc_stack(reserve: usize) -> Stack {
+    try_alloc_stack(reserve).unwrap_or_else(|| {
+        // What could not be mapped is a slab of the stack's class.
+        let class = reserve.max(64 * 1024).next_power_of_two();
+        crate::fatal::out_of_memory(class * stacks_per_slab(class))
+    })
+}
+
+/// [`alloc_stack`], or `None` when a new slab cannot be reserved (`sys::memory::reserve_stack_slab`):
+/// a spawn from Erlang code then raises `system_limit` (`scheduler::try_spawn_compiled`).
+pub fn try_alloc_stack(reserve: usize) -> Option<Stack> {
+    #[cfg(test)]
+    if REFUSE_STACKS.with(core::cell::Cell::get) {
+        return None;
+    }
     let reserve = reserve.max(64 * 1024).next_power_of_two();
     let mut pools = POOLS.lock().unwrap_or_else(|e| e.into_inner());
     let class = match pools.iter().position(|p| p.reserve == reserve) {
@@ -248,13 +262,14 @@ pub fn alloc_stack(reserve: usize) -> Stack {
         Some(s) => s,
         None => {
             let capacity = stacks_per_slab(reserve);
-            let (mut base, mut guard) = crate::sys::memory::reserve_stack_slab(reserve, capacity, 0);
+            let (mut base, mut guard) = crate::sys::memory::reserve_stack_slab(reserve, capacity, 0)?;
             if !stack_lo_supported(base + guard) {
                 // Systems that place anonymous mappings at random (OpenBSD) may, rarely, pick
                 // an address this low: map once more asking for one at the bound.
                 // SAFETY: the slab was just mapped and none of its stacks was handed out.
                 unsafe { crate::sys::memory::unmap_stack_slab(base, reserve * capacity) };
-                (base, guard) = crate::sys::memory::reserve_stack_slab(reserve, capacity, MIN_STACK_LO);
+                (base, guard) =
+                    crate::sys::memory::reserve_stack_slab(reserve, capacity, MIN_STACK_LO)?;
                 if !stack_lo_supported(base + guard) {
                     crate::fatal::stack_too_low(base + guard);
                 }
@@ -285,7 +300,15 @@ pub fn alloc_stack(reserve: usize) -> Stack {
     let slab = &mut pool.slabs[s.slab];
     slab.free -= 1;
     slab.touched = true;
-    s
+    Some(s)
+}
+
+// Makes `try_alloc_stack` fail on this thread, so a test reaches the refusal without filling the
+// address space. It is a scheduler thread, which other tests' processes share: a test sets it
+// and clears it without yielding in between.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REFUSE_STACKS: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
 
 /// Returns a stack to its pool. When a whole slab becomes free and enough warm stacks are

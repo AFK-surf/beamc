@@ -299,7 +299,7 @@ def ImportResolvesF0 : Prop :=
       FnLift.import site.state site.lifted.input (.Unsigned i) = ok (.Direct callee) ∧
       ImportResolvesExport core folded lifted m f n.val callee sourcePc targetPc)
 
-/-- **Named input (`CALLEE-ENTRY-F0`, L1; proved by `calleeEntry_f0`):** a call that enters an
+/-- **Named input (`CALLEE-ENTRY-F0`, L1; proved by `calleeEntry_real`):** a call that enters an
 export of the program both tables resolve alike (`ImportResolvesExport`) enters a callee entry:
 the target's synthetic entry row lands on the pending label of the source's entry. -/
 def CalleeEntryF0 : Prop :=

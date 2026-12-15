@@ -376,18 +376,32 @@ process when it is used up. Certified and other images behave alike.
   move to a larger mapping. Its size is an address-space budget: 64 MiB × 2^20 processes
   (OTP's default process limit) is 64 TiB, half of the 128 TiB of user address space on
   x86-64 Linux, leaving the other half for heaps; twice that would fill the address space at
-  the same process count. When reserving a new slab of stacks fails, the instance ends as on
-  memory exhaustion. So the process limit on native targets is set by the address space, and
+  the same process count. When reserving a new slab of stacks fails, the spawn that needed it
+  is refused (below). So the process limit on native targets is set by the address space, and
   `erlang:system_info(process_limit)` reports it: the stacks the address space holds, at most
   2^21 of 64 MiB in 128 TiB on x86-64 Linux, fewer with the heaps (`exports::process_limit`:
   the user address space less a soft `RLIMIT_AS`, or `RLIMIT_DATA` on OpenBSD, divided by
   `COMPILED_STACK_RESERVE`, at most OTP's largest `+P`, `1 bsl 27`). OTP 29.1.2 reports its
   `+P`, 1048576 by default. The address bits are each system's default; on a kernel with
   fewer (AArch64 Linux with 39-, 42- or 47-bit virtual addresses) the value is above the real
-  limit. Nothing enforces it: reaching the limit ends the instance, where OTP's `spawn` raises
-  `system_limit` at its process limit and the node runs on. On Wasm, where a stack is not a
-  reservation, it is `1 bsl 27`, OTP's largest, which is not a bound the target reaches: linear
-  memory, at most 4 GiB, ends the instance much sooner.
+  limit. That value is an upper bound and is not checked. A spawn from Erlang code reaches the
+  process limit when its stack cannot be reserved (the slab `mmap` fails: the address space is
+  used up, or on OpenBSD `RLIMIT_DATA`; under Linux `vm.overcommit_memory=2` the reservation
+  also counts against the commit limit, so there the refusal can also mean that limit is used
+  up). It is then refused as in OTP, and the instance runs on (`scheduler::spawn_stack`):
+  `spawn`, `spawn_link`, `spawn_monitor` and `spawn_opt` raise `error:system_limit`;
+  `spawn_request` returns its reference and replies `{Tag, Ref, error, system_limit}` unless told
+  not to reply on error; a remote node's spawn request is answered `system_limit`. Like OTP, a
+  refused local spawn logs the error report `Too many processes`; OTP also logs it for a remote
+  node's request (to the requester's group leader, `erl_create_process`), beamrt does not. At the
+  first refusal the address space has no room left for another stack slab (1 GiB for the 64 MiB
+  class), so a heap that needs a new mapping soon after can fail too, and that still ends the
+  instance. Any memory failure after the reservation (committing or touching stack pages, heap
+  allocation) still ends the instance, and so does a stack the runtime cannot reserve for a
+  process it starts itself (standard I/O, the init process, runtime helpers). On Wasm, where a
+  stack is not a reservation, nothing refuses a spawn and `process_limit` is `1 bsl 27`, OTP's
+  largest, which is not a bound the target reaches: linear memory, at most 4 GiB, ends the
+  instance much sooner.
 - **Wasm**: a process stack is a chain of chunks in linear memory, at most 64 MiB in all
   (`crates/beamrt/src/wasm_stack.rs` `MAX_STACK_BYTES`).
 
