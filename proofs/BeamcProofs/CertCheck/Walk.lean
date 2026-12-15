@@ -350,4 +350,123 @@ theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {con
   exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem⟩, hc.noOvf, hc.small, hc.mem8,
     facts E ρ φ hc⟩
 
+/-! ### Chains of substitutions -/
+
+/-- A move of the walk that keeps `CohAt` once its end arena has its facts. -/
+def Chain (R : Reads) (a b : Arena × MState) : Prop :=
+  Step a b ∧ (Facts b.1 → CohAt R a → CohAt R b)
+
+theorem chain_refl (R : Reads) (a : Arena × MState) : Chain R a a :=
+  ⟨step_refl a, fun _ c => c⟩
+
+theorem chain_trans {R : Reads} {a b c : Arena × MState} (h1 : Chain R a b) (h2 : Chain R b c) :
+    Chain R a c :=
+  ⟨step_trans _ _ _ h1.1 h2.1, fun fc ca => h2.2 fc (h1.2 (facts_back h2.1 fc) ca)⟩
+
+theorem chain_subst (R : Reads) {ar ar' : Arena} {st st' : MState} {n r : U32}
+    (h : certcheck_mach.subst ar st n = ok (r, ar', st')) : Chain R (ar, st) (ar', st') :=
+  ⟨(substS R h).1.1, fun fa c => cohAt_subst R h c fa⟩
+
+theorem chain_resolveAll (R : Reads) {ar : Arena} {st : MState} {xs : Slice U32}
+    {out : alloc.vec.Vec U32} {ar' : Arena} {st' : MState}
+    (h : certcheck_mach.resolve_all ar st xs = ok (out, ar', st')) :
+    Chain R (ar, st) (ar', st') := by
+  unfold certcheck_mach.resolve_all certcheck_mach.resolve_all_loop at h
+  refine BeamcProofs.Opt.Escape.loop_success
+    (fun (x : Arena × MState × alloc.vec.Vec U32 × Usize) =>
+      certcheck_mach.resolve_all_loop.body xs x.1 x.2.1 x.2.2.1 x.2.2.2)
+    (fun x => Chain R (ar, st) (x.1, x.2.1))
+    (fun y => Chain R (ar, st) (y.2.1, y.2.2)) ?_ ?_ _ _ (chain_refl R _) h
+  · rintro ⟨ar1, st1, out1, i⟩ ⟨ar2, st2, out2, i2⟩ c1 step
+    unfold certcheck_mach.resolve_all_loop.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨y, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, ar3, st3⟩, hs, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨o, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨j, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      have e := Result.ok_injective step
+      simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, -, -⟩ := e
+      exact chain_trans c1 (chain_subst R hs)
+    · exact absurd (Result.ok_injective step) (by simp)
+  · rintro ⟨ar1, st1, out1, i⟩ ⟨o, ar2, st2⟩ c1 step
+    unfold certcheck_mach.resolve_all_loop.body at step
+    dsimp only at step
+    split at step
+    · obtain ⟨y, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨⟨r, ar3, st3⟩, hs, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨o', -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      obtain ⟨j, -, step⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp step
+      exact absurd (Result.ok_injective step) (by simp)
+    · have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq, Prod.mk.injEq] at e
+      obtain ⟨-, rfl, rfl⟩ := e
+      exact c1
+
+theorem chain_of_eq {R : Reads} {a : Arena × MState} {ar' : Arena} {st' : MState} {α : Type}
+    {x y : α} (h : (ok (x, a.1, a.2) : Result (α × Arena × MState)) = ok (y, ar', st')) :
+    Chain R a (ar', st') := by
+  have e := Result.ok_injective h
+  simp only [Prod.mk.injEq] at e
+  obtain ⟨-, rfl, rfl⟩ := e
+  exact chain_refl R _
+
+set_option maxHeartbeats 2000000 in
+/-- **`resolve_end` is a chain of substitutions** (an end's operands). -/
+theorem chain_resolveEnd (R : Reads) {ar ar' : Arena} {st st' : MState}
+    {e : opt_verify.seg.SegEnd} {o : Option opt_verify.seg.SegEnd}
+    (h : certcheck_mach.resolve_end ar st e = ok (o, ar', st')) : Chain R (ar, st) (ar', st') := by
+  unfold certcheck_mach.resolve_end at h
+  cases e
+  case Edge blk args =>
+    obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have c1 := chain_resolveAll R hr
+    split at h <;> exact chain_trans c1 (chain_of_eq h)
+  case Return vals =>
+    obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨b, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have c1 := chain_resolveAll R hr
+    split at h <;> exact chain_trans c1 (chain_of_eq h)
+  case TailCall callee imm args =>
+    obtain ⟨⟨a, ar1, st1⟩, hr, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have c1 := chain_resolveAll R hr
+    obtain ⟨⟨ar2, st2, cl⟩, hm, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have c2 : Chain R (ar1, st1) (ar2, st2) := by
+      split at hm
+      · obtain ⟨_, -, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+        have e := Result.ok_injective hm
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -⟩ := e
+        exact chain_refl R _
+      · obtain ⟨_, -, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+        have e := Result.ok_injective hm
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -⟩ := e
+        exact chain_refl R _
+      · obtain ⟨⟨x, ar3, st3⟩, hs, hm⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp hm
+        have e := Result.ok_injective hm
+        simp only [Prod.mk.injEq] at e
+        obtain ⟨rfl, rfl, -⟩ := e
+        exact chain_subst R hs
+    have c12 := chain_trans c1 c2
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    split at h
+    · exact chain_trans c12 (chain_of_eq h)
+    split at h
+    · exact chain_trans c12 (chain_of_eq h)
+    obtain ⟨_, -, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    exact chain_trans c12 (chain_of_eq h)
+  case Raise cls reason =>
+    obtain ⟨⟨c, ar1, st1⟩, h1, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    obtain ⟨⟨r, ar2, st2⟩, h2, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+    have c12 := chain_trans (chain_subst R h1) (chain_subst R h2)
+    split at h
+    · exact chain_trans c12 (chain_of_eq h)
+    change (if r = ssa_sym.sym.NONE then _ else _) = ok (o, ar', st') at h
+    split at h <;> exact chain_trans c12 (chain_of_eq h)
+  case Unreachable => exact chain_of_eq h
+
 end BeamcProofs.CertCheck.Walk
