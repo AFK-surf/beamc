@@ -219,6 +219,20 @@ theorem folded_fetch_piece {World : Type} {runtime : Runtime World} {core : Beam
   rw [planProg] at atIndex
   exact ⟨m, List.mem_of_getElem? atIndex, ins, member, ctx, pc, pieces, piece, lowered, inside, rfl⟩
 
+/-- **On F0 programs every fetched instruction is an admitted source kind.** -/
+theorem f0_fetch_admitted {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
+    {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (allowed : F0Only real) {point : Point}
+    {instruction : LiftGuard.SourceInstruction} (fetched : folded.fetch point = some instruction) :
+    LiftAdmitKinds.AdmittedSource instruction := by
+  obtain ⟨m, inModules, ins, member, ctx, pc, pieces, piece, lowered, inside, image⟩ :=
+    folded_fetch_piece setting fetched
+  obtain ⟨si, rfl, adm⟩ := f0_admitted (allowed m inModules ins member) lowered
+  rw [List.mem_singleton] at inside
+  subst inside
+  rw [adm.sourceImage image]
+  exact adm
+
 /-- **On F0 programs every fetched instruction is one of the six F0 shapes.** -/
 theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core]
     {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
@@ -229,28 +243,8 @@ theorem f0_fetch {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.
     (∃ arg, instruction = .reference (.ret arg)) ∨
     (∃ op args dsts fail, instruction = .reference (.exec op args dsts fail)) ∨
     (∃ m f args, instruction = .reference (.callExt m f args .tail)) ∨
-    (∃ target args mode, instruction = .reference (.callLocal target args mode)) := by
-  obtain ⟨m, inModules, ins, member, ctx, pc, pieces, piece, lowered, inside, image⟩ :=
-    folded_fetch_piece setting fetched
-  have f0 := allowed m inModules ins member
-  rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
-  all_goals
-    subst hl
-    rw [List.mem_singleton] at inside
-    subst inside
-    simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,
-      LiftSourceNames.canonicalPrimitive, Option.map_some, Option.getD_some,
-      LiftIndirect.foldInstruction] at image
-    subst image
-  · exact .inl ⟨_, rfl⟩
-  · exact .inr (.inl ⟨_, _, _, rfl⟩)
-  · exact .inr (.inr (.inl ⟨_, rfl⟩))
-  · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
-  · exact .inr (.inr (.inr (.inr (.inl ⟨_, _, _, rfl⟩))))
-  · exact .inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
-  · exact .inr (.inr (.inr (.inr (.inr ⟨_, _, _, rfl⟩))))
-  · exact .inr (.inr (.inr (.inl ⟨_, _, _, _, rfl⟩)))
+    (∃ target args mode, instruction = .reference (.callLocal target args mode)) :=
+  (f0_fetch_admitted setting allowed fetched).fetchShape
 
 /-! ### No F0 shape suspends -/
 
@@ -318,6 +312,43 @@ theorem callExt_suspends {World : Type} (runtime : Runtime World) (exports : Ful
     · exact raise_suspends _ _
   · exact raise_suspends _ _
 
+/-- **`neverSuspends`**: no admitted source kind suspends. -/
+theorem _root_.BeamcProofs.Sim.BeamToSsa.LiftAdmitKinds.AdmittedSource.neverSuspends {World : Type}
+    (runtime : Runtime World) (p : FullBeam.Program) (s : State World) {ins : FullBeam.Instr}
+    (h : LiftAdmitKinds.AdmittedSource (.reference ins)) :
+    Suspends (FullBeam.exec runtime p s ins) = false := by
+  rcases h.fetchShape with ⟨pc, hi⟩ | ⟨cls, reason, trace, hi⟩ | ⟨arg, hi⟩ |
+      ⟨op, args, dsts, fail, hi⟩ | ⟨m, f, args, hi⟩ | ⟨target, args, mode, hi⟩ <;> cases hi
+  · exact jump_suspends _ _ _
+  · simp only [FullBeam.exec]
+    split
+    · exact raise_suspends _ _
+    · rfl
+  · simp only [FullBeam.exec]
+    split
+    · exact returnValues_suspends _ _
+    · rfl
+  · simp only [FullBeam.exec]
+    split
+    · rfl
+    · split
+      · rfl
+      · split <;> rfl
+      · rw [suspends_prepend]
+        split
+        · exact jump_suspends _ _ _
+        · exact raise_suspends _ _
+  · simp only [FullBeam.exec]
+    split
+    · exact callExt_suspends _ _ _ _ _ _ _
+    · rfl
+  · simp only [FullBeam.exec]
+    split
+    · unfold FullMachine.callLocal
+      rw [suspends_prepend]
+      rfl
+    · rfl
+
 /-- G6 (Front C): an F0 source never suspends. -/
 theorem neverBlocksF0 : NeverBlocksF0 := by
   intro World runtime core _ real lifted folded _ setting allowed s _ events s' blocked
@@ -334,49 +365,12 @@ theorem neverBlocksF0 : NeverBlocksF0 := by
     rw [stuck] at blocked
     cases blocked
   | some instruction =>
-    have never : ∀ ins, instruction = .reference ins →
-        Suspends (FullBeam.exec runtime folded.tables s ins) = false → False := by
-      intro ins hins quiet
-      subst hins
-      rw [LiftGuard.source_fetch_reference runtime folded s fetched] at blocked
-      rw [blocked] at quiet
-      cases quiet
-    rcases f0_fetch setting allowed fetched with ⟨pc, rfl⟩ | ⟨cls, reason, trace, rfl⟩ | ⟨arg, rfl⟩ |
-        ⟨op, args, dsts, fail, rfl⟩ | ⟨m, f, args, rfl⟩ | ⟨target, args, mode, rfl⟩
-    · exact never _ rfl (jump_suspends _ _ _)
-    · refine never _ rfl ?_
-      simp only [FullBeam.exec]
-      split
-      · exact raise_suspends _ _
-      · rfl
-    · refine never _ rfl ?_
-      simp only [FullBeam.exec]
-      split
-      · exact returnValues_suspends _ _
-      · rfl
-    · refine never _ rfl ?_
-      simp only [FullBeam.exec]
-      split
-      · rfl
-      · split
-        · rfl
-        · split <;> rfl
-        · rw [suspends_prepend]
-          split
-          · exact jump_suspends _ _ _
-          · exact raise_suspends _ _
-    · refine never _ rfl ?_
-      simp only [FullBeam.exec]
-      split
-      · exact callExt_suspends _ _ _ _ _ _ _
-      · rfl
-    · refine never _ rfl ?_
-      simp only [FullBeam.exec]
-      split
-      · unfold FullMachine.callLocal
-        rw [suspends_prepend]
-        rfl
-      · rfl
+    have adm := f0_fetch_admitted setting allowed fetched
+    obtain ⟨ins, rfl⟩ := adm.reference
+    have quiet := adm.neverSuspends runtime folded.tables s
+    rw [LiftGuard.source_fetch_reference runtime folded s fetched] at blocked
+    rw [blocked] at quiet
+    cases quiet
 
 
 /-- A frame placement keeps both sides in the same module. -/
@@ -406,11 +400,8 @@ theorem lowerSource_width_f0 {ctx : Frontend.Context} {pc : Nat} {ins : beamc_co
     unfold Frontend.instructionWidth
     split <;> omega
   rw [w]
-  rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
-  all_goals
-    subst hl
-    rfl
+  obtain ⟨_, rfl, -⟩ := f0_admitted f0 lowered
+  rfl
 
 theorem forall₂_imp_mem {α β : Type} {R S : α → β → Prop} {xs : List α} {ys : List β}
     (rel : List.Forall₂ R xs ys) (h : ∀ x ∈ xs, ∀ y, R x y → S x y) : List.Forall₂ S xs ys := by

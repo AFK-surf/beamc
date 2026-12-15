@@ -2,7 +2,7 @@ import BeamcProofs.Top.LiftHopF0Jump
 import BeamcProofs.Top.LiftF0Sites
 
 /-! **`FamilySitesF0 .try` (Front C).** On F0 the only `try`-family source instruction is the
-`function_clause` raise `func_info` lowers to (`f0_lowered`). A reachable state of a handler-free
+`function_clause` raise `func_info` lowers to (`AdmittedSource.notTry`). A reachable state of a handler-free
 F0 entry has no handler and no protected continuation (`f0Unhandled`), so that raise exits
 (`LiftF0Sites.raise_exits`): it never continues, and the family has no continuing site. -/
 
@@ -25,18 +25,14 @@ theorem try_f0 (placedOrLabel : F0PlacedOrLabel) (placed : F0Placed) : FamilySit
     obtain ⟨ins, first, rest, code, lowered, image⟩ :=
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
-    rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
-    all_goals
-      obtain ⟨rfl, -⟩ := List.cons.inj hl
-      simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,
-        LiftSourceNames.canonicalPrimitive, Option.map_some, Option.getD_some] at image
-      subst image
-    all_goals try (simp [LiftIndirect.foldInstruction, instrFamily, primFamily] at family; done)
-    -- the `function_clause` raise exits
+    obtain ⟨si, hl, adm⟩ := f0_admitted f0 lowered
+    obtain ⟨rfl, -⟩ := List.cons.inj hl
+    rw [adm.sourceImage image] at fetched family
+    -- the only `try`-family admitted kind is the `function_clause` raise, which exits
     have fetchedAt : folded.fetch s.frame.point =
         some (.reference (.raise .error (.lit (.atom atomFunctionClause)) (.lit .nil))) := by
-      simpa [LiftIndirect.foldInstruction] using fetched
+      rw [← adm.notTry family]
+      exact fetched
     have beam : LiftGuard.sourceStep runtime folded s = s.raise ⟨.error, .atom atomFunctionClause, .nil⟩ := by
       rw [LiftGuard.source_fetch_reference runtime folded s fetchedAt]
       simp [FullBeam.exec, FullBeam.Src.read]

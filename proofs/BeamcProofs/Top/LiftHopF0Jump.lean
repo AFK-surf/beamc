@@ -98,14 +98,10 @@ theorem f0_instruction_family (placedOrLabel : F0PlacedOrLabel) (placed : F0Plac
     obtain ⟨ins, first, rest, code, lowered, image⟩ :=
       bridge runtime core real lifted folded s t instruction setting allowed site fetched
     have f0 := placed runtime core real lifted folded s.frame t.frame ins setting allowed site code
-    rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
-        ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
-    all_goals
-      obtain ⟨rfl, -⟩ := List.cons.inj hl
-      simp only [SourceImage, LiftSourceNames.resolveRecords, LiftSourceNames.canonicalInstruction,
-        LiftSourceNames.canonicalPrimitive, Option.map_some, Option.getD_some] at image
-      subst image
-      simp [LiftIndirect.foldInstruction, instrFamily, primFamily]
+    obtain ⟨si, hl, adm⟩ := f0_admitted f0 lowered
+    obtain ⟨rfl, -⟩ := List.cons.inj hl
+    rw [adm.sourceImage image]
+    exact adm.family
   · rw [pending runtime core real lifted folded s t setting allowed label] at fetched
     cases fetched
     simp [instrFamily]

@@ -5,6 +5,7 @@ reference front end (`f0_extended_none`: the extended decoders never decode an F
 opcode lowers to exactly one reference instruction. One helper per opcode.
 -/
 import BeamcProofs.Top.LiftHopF0
+import BeamcProofs.Top.LiftAdmitSource
 
 namespace BeamcProofs.Top.LiftHopGeneric
 
@@ -256,6 +257,24 @@ theorem f0_lowered {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.Be
   · exact .inl ⟨by simp [h], by rw [lowered_label (.inr (.inr h)) ref]; rfl⟩
   · obtain ⟨heap, live, w, args, need, rfl⟩ := lowered_test_heap h ref
     exact .inr (.inr (.inr (.inr (.inr (.inr (.inr ⟨h, heap, live, w, args, need, rfl⟩))))))
+
+/-- **An F0 instruction lowers to one admitted source kind.** Bridge from the opcode-indexed
+`f0_lowered` to `AdmittedSource`; Level 0's `lowers_all` replaces it once `F0Instr` becomes
+`Admitted`. Consumers use only this and the `AdmittedSource` lemmas. -/
+theorem f0_admitted {ctx : Frontend.Context} {pc : Nat} {ins : beamc_core.beam.BeamInstr}
+    {l : List LiftGuard.SourceInstruction}
+    (f0 : LiftF0Rows.F0Instr ins) (lowered : LiftGuard.lowerSource ctx pc ins = some l) :
+    ∃ si, l = [si] ∧ LiftAdmitKinds.AdmittedSource si := by
+  rcases f0_lowered f0 lowered with ⟨_, hl⟩ | ⟨_, hl⟩ | ⟨_, _, hl⟩ | ⟨_, _, _, _, _, _, _, _, hl⟩ |
+      ⟨_, _, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, _, hl⟩ | ⟨_, _, _, _, _, _, hl⟩
+  · exact ⟨_, hl, .jump _⟩
+  · exact ⟨_, hl, .raiseFunctionClause⟩
+  · exact ⟨_, hl, .ret _⟩
+  · exact ⟨_, hl, .exec _ _ _ _ .move .noFail⟩
+  · exact ⟨_, hl, .callExtTail _ _ _⟩
+  · exact ⟨_, hl, .callLocal _ _ _ (.inl rfl)⟩
+  · exact ⟨_, hl, .callLocal _ _ _ (.inr rfl)⟩
+  · exact ⟨_, hl, .exec _ _ _ _ (.gcSafepoint _) .noFail⟩
 
 open FullMachine in
 /-- The source image of a GC safepoint is the safepoint itself: record resolution, closure-name
