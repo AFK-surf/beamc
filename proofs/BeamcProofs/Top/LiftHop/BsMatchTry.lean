@@ -119,11 +119,12 @@ theorem bs_get_binary_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction
   unfold instr at lowered
   simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, primitiveBlock,
     target] at lowered
-  first
-  | exact lowered.symm
-  | exact lowered.2.symm
-  | (obtain ⟨_, _, h⟩ := lowered; exact h.symm)
-  | (obtain ⟨_, h⟩ := lowered; exact h.symm)
+  split at lowered
+  · simp at lowered
+  · simp only [Option.some.injEq] at lowered
+    first
+    | exact lowered.symm
+    | exact lowered
 
 /-- A `bs_match` integer read whose exception edge is a handler is a caught primitive. -/
 theorem bs_get_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
@@ -136,11 +137,12 @@ theorem bs_get_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunctio
   unfold instr at lowered
   simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, getInteger, primitiveBlock,
     target] at lowered
-  first
-  | exact lowered.symm
-  | exact lowered.2.symm
-  | (obtain ⟨_, _, h⟩ := lowered; exact h.symm)
-  | (obtain ⟨_, h⟩ := lowered; exact h.symm)
+  split at lowered
+  · simp at lowered
+  · simp only [Option.some.injEq] at lowered
+    first
+    | exact lowered.symm
+    | exact lowered
 
 /-- A `bs_match` integer skip whose exception edge is a handler is a caught primitive. -/
 theorem bs_skip_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFunction} {base : Nat}
@@ -153,11 +155,12 @@ theorem bs_skip_integer_caught {names : CoreToFullSsa.ExtCtx} {f : ssa.SsaFuncti
   unfold instr at lowered
   simp [callEdge, CoreToFullSsa.instr, CoreToFullSsa.prim, prim, primitiveWithOperands, primitiveBlock,
     target] at lowered
-  first
-  | exact lowered.symm
-  | exact lowered.2.symm
-  | (obtain ⟨_, _, h⟩ := lowered; exact h.symm)
-  | (obtain ⟨_, h⟩ := lowered; exact h.symm)
+  split at lowered
+  · simp at lowered
+  · simp only [Option.some.injEq] at lowered
+    first
+    | exact lowered.symm
+    | exact lowered
 
 end BeamcProofs.Sim.BeamToSsa.LiftSsaExt
 
@@ -378,7 +381,7 @@ theorem get_binary_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program
   cases program with
   | reference => cases lowered
   | extended =>
-    exact LiftSsaExt.bs_get_binary_caught target lowered
+    exact LiftSsaExt.bs_get_binary_caught (link := CoreToFullSsa.programLink core) target lowered
 
 /-- An integer read row with an exception edge into a handler lowers to the caught `bsGetInteger`. -/
 theorem get_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
@@ -393,7 +396,7 @@ theorem get_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {progra
   cases program with
   | reference => cases lowered
   | extended =>
-    exact LiftSsaExt.bs_get_integer_caught target lowered
+    exact LiftSsaExt.bs_get_integer_caught (link := CoreToFullSsa.programLink core) target lowered
 
 /-- An integer skip row with an exception edge into a handler lowers to the caught `bsSkipInteger`. -/
 theorem skip_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {program : LiftSsaExt.Program}
@@ -409,7 +412,7 @@ theorem skip_integer_caught_lowered {core : ssa.SsaProgram} [ProgOf core] {progr
   cases program with
   | reference => cases lowered
   | extended =>
-    exact LiftSsaExt.bs_skip_integer_caught target lowered
+    exact LiftSsaExt.bs_skip_integer_caught (link := CoreToFullSsa.programLink core) target lowered
 
 open BeamcProofs.Top.LiftReadPrefix in
 /-- **A read, the handler edge, then a result primitive with that edge, then a write** (`integer`,
