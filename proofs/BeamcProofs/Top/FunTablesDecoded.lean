@@ -2,6 +2,7 @@ import BeamcProofs.Top.DecodeProj
 import BeamcProofs.Frontend.ConformanceUnique
 import BeamcProofs.Frontend.DecodeLiterals
 import BeamcProofs.Top.LiftHopF0ExportChecks
+import BeamcProofs.Lift.AtomTable
 
 /-!
 **`FUNT-TABLES-DECODED`.** A module `decode_module` returns has distinct lambda indices and distinct
@@ -116,6 +117,59 @@ theorem validate_funs {m : BeamModule} (h : beam.validate.validate_module m = ok
     · exact absurd h (from_residual_ne_ok _ _ _)
   · exact absurd h (from_residual_ne_ok _ _ _)
 
+open BeamcProofs.Lift.AtomTable (bind_ok_iff slice_index_ok vec_index_ok cast_u32_usize) in
+/-- **What `is_entry` against an entry-arity table means**: the label is the entry label after a
+`func_info` whose arity argument `n` is the given arity (`(UScalar.cast .U32 n).val = arity.val`). -/
+theorem entry_func_info_of_is_entry {m : BeamModule} {ea : alloc.vec.Vec Std.U32}
+    (table : EntryTable m ea.val) {label arity : Std.U32}
+    (ie : beam.validate.is_entry (alloc.vec.Vec.deref ea) label arity = ok true) :
+    ∃ (i : Usize) (ins : BeamInstr) (n : Std.U64) (i1 : Usize) (l : Std.U32),
+      m.code.val[i.val]? = some ins ∧ ins.opcode = beam.opcodes.OP_FUNC_INFO ∧
+      ins.args.val[2]? = some (.Unsigned n) ∧ i1.val = i.val + 1 ∧
+      beam.validate.label_of m i1 = ok (some l) ∧ l.val = label.val ∧
+      (UScalar.cast .U32 n).val = arity.val := by
+  unfold beam.validate.is_entry at ie
+  obtain ⟨li, hli, ie⟩ := (bind_ok_iff _ _ _).mp ie
+  dsimp only at ie
+  split at ie
+  · obtain ⟨i2, hi2, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i3, hi3, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨h3, i3eq⟩ := slice_index_ok hi3
+    obtain ⟨i4, hi4, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i5, hi5, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    obtain ⟨i6, hi6, ie⟩ := (bind_ok_iff _ _ _).mp ie
+    have eqv : i4 = i6 := by simpa using Result.ok_injective ie
+    have i2v : i2.val = label.val := by rw [← Result.ok_injective hi2]; exact cast_u32_usize _
+    have i4v : i4.val = i3.val := by
+      rw [← Result.ok_injective hi4]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have i5v : i5.val = arity.val := by
+      rw [← Result.ok_injective hi5]; exact UScalar.cast_val_mod_pow_of_inBounds_eq _ _ (by scalar_tac)
+    have sum := UScalar.add_equiv i5 1#u64
+    rw [hi6] at sum
+    simp at sum
+    have i6v : i6.val = i5.val + 1 := by omega
+    have vAt : ea.val[label.val]? = some i3 := by
+      have : (alloc.vec.Vec.deref ea).val[i2.val]? = some i3 := by
+        rw [i3eq]; exact List.getElem?_eq_getElem h3
+      simpa [i2v] using this
+    have i3v : i3.val = arity.val + 1 := by rw [← i4v, eqv, i6v, i5v]
+    have vne : i3 ≠ 0#u32 := by
+      intro z
+      have : i3.val = 0 := by rw [z]; rfl
+      omega
+    obtain ⟨i, ins, n, i1, l', insAt, op, arg2, next, lab, l'v, val, -⟩ := table label.val i3 vAt vne
+    obtain ⟨insIn, rfl⟩ := vec_index_ok insAt
+    have nextV := BeamcProofs.Lift.AtomTable.add_one_val next
+    have valSum := UScalar.add_equiv (UScalar.cast .U32 n) 1#u32
+    rw [val] at valSum
+    obtain ⟨_, cv, _⟩ := valSum
+    have one : (1#u32).val = 1 := rfl
+    refine ⟨i, m.code.val[i.val], n, i1, l', List.getElem?_eq_getElem insIn, op, ?_, nextV, lab, l'v,
+      by omega⟩
+    obtain ⟨arg2In, arg2Eq⟩ := vec_index_ok arg2
+    simpa using (List.getElem?_eq_getElem arg2In).trans (congrArg some arg2Eq.symm)
+  · simp at ie
+
 end BeamcProofs.Frontend
 
 namespace BeamcProofs.Top.DecodeProj
@@ -196,5 +250,17 @@ theorem funs_entry_of_decoded {bytes : Slice U8} {m : BeamModule}
       ea.val.length = (UScalar.cast .Usize m.label_count).val ∧
       ∀ fe ∈ m.funs.val, beam.validate.is_entry (alloc.vec.Vec.deref ea) fe.label fe.arity = ok true :=
   validate_funs (decode_module_validated decoded)
+
+/-- **Every FunT entry of a decoded module names the entry label of a `func_info` of its arity**
+(`funs_entry_of_decoded` through `entry_func_info_of_is_entry`). -/
+theorem funs_func_info_of_decoded {bytes : Slice U8} {m : BeamModule}
+    (decoded : beam.decode_module bytes = ok (.Ok m)) {fe : FunEntry} (mem : fe ∈ m.funs.val) :
+    ∃ (i : Usize) (ins : BeamInstr) (n : Std.U64) (i1 : Usize) (l : Std.U32),
+      m.code.val[i.val]? = some ins ∧ ins.opcode = beam.opcodes.OP_FUNC_INFO ∧
+      ins.args.val[2]? = some (.Unsigned n) ∧ i1.val = i.val + 1 ∧
+      beam.validate.label_of m i1 = ok (some l) ∧ l.val = fe.label.val ∧
+      (UScalar.cast .U32 n).val = fe.arity.val := by
+  obtain ⟨ea, table, _, entries⟩ := funs_entry_of_decoded decoded
+  exact entry_func_info_of_is_entry table (entries fe mem)
 
 end BeamcProofs.Top.DecodeProj
