@@ -117,7 +117,7 @@ theorem ev11 {names : List String} {va : FullVal} {x : Option FullVal} {v : Full
     | some b =>
       rw [hc] at h
       simp only [Option.map_some, Option.some.injEq] at h
-      exact ⟨w, b, rfl, rfl, h.symm⟩
+      exact ⟨w, b, rfl, hc, h.symm⟩
   · cases h
 
 theorem hdr_fin {R : Result (Bool × BeamcCore.Opt.ssa_sym.sym.Arena)}
@@ -285,12 +285,12 @@ theorem rule_sound_W_HDR_ARITY (hprem : Wexpand.WexpandPremises) (hvl : VlkLive)
         rw [hx] at h63
         have := congrArg BitVec.toNat h63
         simp only [BitVec.toNat_and, BitVec.toNat_ofNat] at this
-        have e63 : (63#64 : BitVec 64).toNat = 2 ^ 6 - 1 := rfl
-        rw [e63, Nat.and_two_pow_sub_one_eq_mod] at this
         have h64 : (2 : Nat) ^ 64 = 18446744073709551616 := by norm_num
-        rw [h64] at this
-        have : (arr * 64 + st) % 18446744073709551616 = arr * 64 + st :=
-          Nat.mod_eq_of_lt (by omega)
+        rw [h64] at this harr
+        rw [Nat.mod_eq_of_lt (by omega : arr * 64 + st < 18446744073709551616),
+          Nat.mod_eq_of_lt (by norm_num : (63 : Nat) < 18446744073709551616),
+          Nat.mod_eq_of_lt (by norm_num : (0 : Nat) < 18446744073709551616),
+          show (63 : Nat) = 2 ^ 6 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod] at this
         omega
       subst hst0
       rcases hk with ⟨-, es, rfl⟩ | ⟨e, -⟩ | ⟨e | e, -⟩ | ⟨e | e | e, -⟩ <;>
