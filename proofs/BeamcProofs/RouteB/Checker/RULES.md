@@ -105,3 +105,97 @@ Every word read is a `Load` of the literal's own epoch (`word_at` / `header_subt
 4. boxed, `SUB_BIN`, bit 62 of `[w + 14]` clear ⇒ `v = .bitstring s`, `s.length = [w + 6]` (`subBinary`: `extract off size`); bit 62 set ⇒ `v` is not `.bitstring _` (`subBinary` needs `off < 2^62`; no other constructor has a `SUB_BIN` header);
 5. any other subtag ⇒ `v` is not `.bitstring _`;
 so `TypeTest.check .bitstring v` / `.binary v` (`s.length % 8 = 0`) agree with the table. Premises: (a) as for every `W_TYPE_SET` row, the loads are of the current epoch; (b) **a match context's flag bit never clears in place**, in two parts (B, 09:01): **R-RT-MATCH-CTX-FLAG-STICKY** (runtime, TCB row): beamrt's writers of a `SUB_BIN` offset word are `heap.rs:2416` `make_sub_binary` (fresh object, flag clear), `prim.rs:588` `start_match` (sets the flag on the object it just made), `prim.rs:546` `mc_set` (writes `pos | MATCH_CTX_FLAG`); none clears the flag. **C-MATCH-CTX-POS-BOUND** (compiled code, a compiler invariant, not a permanent TCB entry: a candidate for a checker rule or lemma): compiled `match_segment.rs:107` `write_offset` writes a fresh object; `hot_path.rs:253` `heap_bs_advance` and `byte_scan.rs:684` `update_scan_context` add a bit count to the flagged word, with positions kept below `MATCH_CTX_FLAG` (`binary_part.rs:84`), so the add never carries into or out of bit 62. Compiled-code writes on the checked path are also in the checker's own memory model (a store before the load makes the load resolve to the stored node, so the rule does not match: fail-closed); both parts are about memory at the epoch's start. Only a match context (flag set) rewrites its size / offset words in place, and on a set flag the rule answers "no" whatever those words say; so a `SUB_BIN` with the flag clear is an immutable sub-binary (its size / offset words are `h.stable`, `FullRepr.subBinary`), and (b) is the only fact about mutation the proof needs (P1, 08:07).
+
+## DERIVE: rule 9 by derivation from a fact set (replaces the per-shape decision rules; R3 statement, 12-15)
+
+Ruling: main control approved mechanism 1 (Fable review `routeb-rules-review.md`) on the oracle measurement of 12-15 09:25 (hello88: 2428 → 2900 derive only → 3032 derive + fork, 0 lost; decisions unblocked: D3 396/456, D4 61/72, D6 73/88). This section replaces rule 9's one-literal shape matching (`justifies` → `word_rule` → `lit_says` per `W_*` code). The word-expansion rows (`wexpand`: `W_CONST`, `W_TUPLE_GET`, `W_CONS_GET`, `W_BOX_SMALL`, `W_SMALL_TAG_AND`, `W_TERM_SUB`, B3's `WexpandRows.lean`) are not decision rules and stay as they are: DERIVE consumes their output (the word of a value in epoch `e`).
+
+### 1. What the checker decides
+
+At a src decision `c` (a `Branch` condition, a fallible row's `Fails` predicate, a switch key compare) with required value `b`, the certificate gives `Decision::Derive { epoch, first, count }`: a derivation `px.steps[first .. first + count]`. The checker replays it over the fact set `Γ` and accepts iff the last step concludes `c = b`. The checker searches nothing except the closed word fragment (§4), which is a decision procedure, not a search over rules.
+
+### 2. The fact set Γ: four sources, two layers
+
+**Word layer, epoch `e`** (facts about `ρ_e`, NODE-ID 4; each a `(SetCC node, polarity)` read as `ρ_e(node) = boolWord(pol)`, Lean `LitTrue ρ_e`):
+1. **target literals of epoch `e`** on this path (`ps.lit_at` entries whose epoch is `e`; never a literal of another epoch: a word of epoch `e' ≠ e` may name a moved object);
+2. **start literals**: the literals the checker itself makes at the path start from verified data. **Today none**: certificate cut facts are refused (`check_mach_listed`, R3 `f4cf52df`: nothing checked them, `start_facts` read them as literals; latent, unreachable while producers emit no facts).
+
+**Value layer** (facts about values under the src environment `V`; epoch-free, a value does not move):
+3. **decided src conditions** of this path: `(cond, b)` for every earlier decision the checker accepted on the path (Lean: `CondIs E cond b`, the decision's own conclusion; `WordPremise::Decided` is this source, now in use);
+4. **verified type facts**: `facts.vals[f][v]` of `facts::check` on the stage input, **read by the checker directly, never through the certificate** (Route A's `facts_ok` compares certificate facts with the same result; here the certificate carries none). Lean: the soundness of `facts::check` (owner to be named, see §9).
+
+A derivation step may conclude a fact of either layer; a word-layer conclusion is a fact about `ρ_e` of the decision's epoch `e` only. **Bridging rows** (§3, group R) are the only rows that connect the layers: they relate a value `v` to its word `wexpand(v, e)` in the view of epoch `e` (`FullRepr` / `LaneRepr` under `E.view`, `PathVal`), and every memory word they read is a `Load` of epoch `e` (as `word_at` / `header_subtag_of` today).
+
+### 3. The axiom table
+
+Each row has a Rust id (`AX_*`, one `u16`) and a Lean theorem; **a row whose id has no Lean theorem in the table below is not enabled** (the checker rejects a step citing it). Mechanical check: `scripts/check-axiom-table.py` (new) reads the enabled ids from `certcheck_mach.rs` (`AX_ENABLED`) and this table, and fails when an enabled id has no row here, or its Lean name is not a `theorem` in `proofs/` (`git grep -w "theorem <name>"`); it runs with `check-aeneas-subset.sh` on every PR. Rows whose theorem is still owed are listed with `owed` and stay disabled until the theorem lands. **Every row is a fact about representations or about word arithmetic; no row mentions an instruction or a code shape.**
+
+Group W, words only (no values):
+| id | row | Lean | owner |
+|---|---|---|---|
+| `AX_LIT` | a literal of Γ_e: `ρ_e(SetCC(c, x, y)) = boolWord pol` ⇒ `cond_c(ρ x, ρ y) = pol` | `says_eq_sound` / `says_ne_sound` (`WordSays.lean`), `lit_says_spec` | B3 (exists) |
+| `AX_NEG` | `cond_c(x, y) = p` ⇔ `cond_{negate c}(x, y) = ¬p`; swapped operands (`Lt(x,y)` ⇔ `Gt(y,x)` …) | `negate_spec`, `negPairs_sem` (`WordRule.lean`) | B3 (exists) |
+| `AX_MASK` | `x & m = v`, `m' ⊆ m` ⇒ `x & m' = v & m'`; `x & m = v`, `x & m' = v'`, disagreeing on `m ∩ m'` ⇒ contradiction (closes the path) | `mask_sub`, `mask_clash` | owed, B3 |
+| `AX_AND_ALL` | `(x & y) & m = m` ⇒ `x & m = m` | `and_and_all` | owed, B3 |
+| `AX_EVAL` | constant folding of `And` / `Or` / `Xor` / `Add` / `Shift` of `Imm` nodes | `DenoteW` evaluation (`denoteW_imm` family) | B3 (exists) |
+
+Group R, representation (bridging; `w = wexpand(v, e)`, view of epoch `e`):
+| id | row | Lean | owner |
+|---|---|---|---|
+| `AX_TYPE(code)` | type test `code` of `v` ⇔ its row of `type_shape` (an immediate test, or boxed with header subtag in `S`) | `typeShape_sound` (`Sim/ReprRules/TypeShape.lean:313`) | B3 (exists) |
+| `AX_BINARY` | `is_binary` / `is_bitstring` rows (D5: REFC; HEAP + `[w+6]&7`; SUB + match-ctx flag + `[w+6]&7`) | F-A's 5 shape lemmas (`Sim/ReprRules/`, with `typeShape_sound`) | F-A (Draft 12:00) |
+| `AX_HDR` | `w` boxed: `[w−2] = make_header(HDR_TUPLE, n)` ⇔ `v` is a tuple of arity `n`; subtag / arity from the header and back (`hdr >> 6`). Without a boxed premise only the negative half: `[w−2] ≠ make_header(HDR_TUPLE, n)` ⇒ `v` is not a tuple of arity `n` (if `w` is not boxed, `v` is no tuple at all: `classify`) | `fullRepr_boxed_header`, `hdr_iff`, `classify` (`TypeShape.lean`) | B3 (exists) |
+| `AX_FIELD` | `v` a tuple, `w` its word: `wexpand(element i)` = `Load(w + 8i + 6, e)` | `W_TUPLE_GET` row of `wexpand_sound` (`WexpandRows.lean`) | B3 (exists) |
+| `AX_WEQ` | `ρ_e(wa) = ρ_e(wb)` ⇒ `va =:= vb` and `va == vb` (a word represents one value in a view) | `fullRepr_functional` | owed, V2 |
+| `AX_IMM_NE` | `wa & 3 = 3`, `ρ_e(wa) ≠ ρ_e(wb)` ⇒ `¬(va =:= vb)` | TAG-EXACT + immediate canonicity (registered, §"BifCmp") | owed, V2 / L1 |
+| `AX_TAG_NE` | primary tags of `wa`, `wb` differ ⇒ `¬(va =:= vb)` | TAG-EXACT | owed, V2 |
+| `AX_IMM_ARITH` | `wa & 3 = 3`, `wb & 3 = 3`, words differ ⇒ `¬(va == vb)` (floats and bignums are boxed) | `imm_ne_arith` | owed, B3 |
+| `AX_SMALL_ORD` | `wa & 15 = 15`, `wb & 15 = 15` ⇒ `va < vb` ⇔ `ρ wa <ₛ ρ wb` | `rule_term_order` (`Small.lean:93`) | B3 (exists) |
+| `AX_SMALL_ARITH` | both small, no overflow of the word add / sub ⇒ `¬Fails(ADD_TERM / SUB_TERM)` | `rule_term_add_noOvf` / `rule_term_sub_noOvf` (`Small.lean:204/211`) | B3 (exists) |
+| `AX_UNBOX` | `w` small ⇒ `¬Fails(UNBOX_I64)` | `rule_unbox` (`Small.lean:99`) | B3 (exists) |
+| `AX_I64` | I64 lane: `EQ_I64` / `LT_I64` ⇔ word compare; `ADD_I64` / `SUB_I64` fail ⇔ signed overflow | `rule_sound_W_I64_CMP`, `rule_sound_W_I64_ARITH` (cores) | B3 (exists) |
+| `AX_TERMCMP` | `TermCmp(exact, wa, wb, e, n)` sign ⇔ term order / `=:=` (R-RT-BifCmp) | `PathVal.termCmp` | owed, V2 |
+| `AX_LIT_TAG` | literal-pool term `n` (src `LitC n`, word `Literal n`): its primary tag is the tag of its value's kind (tuple / map / float / bignum / binary / fun / ref: boxed; cons: list; never immediate) | `classify` + LIT-NONIMM | owed, LV (T3) / B3 |
+
+Group V, values only:
+| id | row | Lean | owner |
+|---|---|---|---|
+| `AX_DECIDED` | `(cond, b)` ∈ source 3 ⇒ `cond = b` | `CondIs` (the decision's own conclusion) | B3 (trivial) |
+| `AX_FACT` | `facts::check` says `v : T` ⇒ type test `T` of `v` holds | `facts_check_sound` | owed, §9 |
+
+Every old decision code becomes rows: `W_TYPE_SET` = `AX_TYPE` (+ `AX_BINARY`); `W_HDR_ARITY` = `AX_HDR` + `AX_FIELD` (+ `AX_WEQ` for the field atom); `W_EXACT_EQ_IMM` = `AX_WEQ` + `AX_IMM_NE`; `W_TERM_ORDER` = `AX_SMALL_ORD`; `W_TERM_CMP` = `AX_TERMCMP` + `AX_SMALL_ORD` + `AX_WEQ` + `AX_IMM_NE` + `AX_TAG_NE` + `AX_LIT_TAG` (the `Literal` case); `W_TERM_ADD` = `AX_SMALL_ARITH`; `W_UNBOX` = `AX_UNBOX`; `W_I64_CMP` / `W_I64_ARITH` = `AX_I64`. No second path ("fallback") keeps the old `word_rule`; B3's nine `rule_sound_W_*` proofs are re-cut along these rows (the representation halves, e.g. `typeShape_sound`, carry over unchanged; the `lit_says` shape-matching halves go away).
+
+**Upper bound on the rows.** The table is indexed by: the word operations (`And` / `Or` / `Xor` / `Add` / `Shift` / compares: the fixed `Node` kinds), the term constructors of `FullRepr` (small, atom, nil, pid, port, ref, cons, tuple, float, bignum, binary (3 subtags), fun, export, map, native record: the `HDR_*` subtags plus the immediate tags, ≤ 16 + 4), the src type tests (`TypeTest`, 17 codes), the compare kinds (`OP_CMP + 0..5`, 6) and the src fallible primitives (`OP_*` with a `Fails` form: ADD/SUB_TERM, UNBOX, ADD/SUB_I64). So #rows ≤ |word ops| + |type tests| + |constructors| + |compare kinds| × |{WEQ, IMM_NE, TAG_NE, IMM_ARITH, SMALL_ORD, TERMCMP}| + |fallible prims| — about 60 at most, set by the term representation, the SSA instruction set and the ISA, not by any program. A new row is admitted only for a new constructor, type test, compare kind or fallible primitive, or a new runtime entry (TERMCMP-like), and only with its Lean theorem.
+
+### 4. The word fragment (no certificate)
+
+For one word node `x` and constants: the checker collects from Γ_e the facts `x ⋈ k` (`⋈` ∈ `=`, `≠`, `<ₛ ≤ₛ >ₛ ≥ₛ`, `<ᵤ ≤ᵤ >ᵤ ≥ᵤ`; either operand order) and `x & m ⋈ v` (through `AX_MASK`), and decides `x = k`, `x <ₛ k`, `x <ᵤ k`, `x & m = v` by: a signed interval `[slo, shi]`, an unsigned interval `[ulo, uhi]`, the set of excluded points; an excluded point at an interval end moves the end inward (bounded: at most |excluded| moves); an empty interval closes the path (`⊥`). It is complete for these forms and nothing else. Lean: `wordFrag_sound` (one theorem: if every collected fact is true of `ρ_e x`, the answer is true of `ρ_e x`), owner B3.
+
+### 5. Derivation format and replay
+
+`Step { row: u16, args: [u32; 3], k: u64 }`. The checker computes the step's conclusion from the row and its arguments (node ids, a constant), checks each premise the row needs is in Γ or concluded by an earlier step of the same derivation, and appends the conclusion. Conclusions are word facts `(SetCC(c, x, y), pol)` of epoch `e` (interned with the walk's own keys) or value facts `(cond node, b)`. A derivation is local to one decision (nothing it concludes outlives the decision, except the decision itself, which enters source 3). Length bound: `MAX_DERIVE_STEPS` per decision (a work budget, `MAX_WORK_FACTOR`; exceeding it rejects). Lean: `derive_sound`, by induction on the steps, from the rows' theorems (one theorem, written once), owner B3 / P1.
+
+### 6. The src fork (only where Γ decides nothing)
+
+When neither `c` nor `¬c` is derivable at a src `Branch` (a `Branch` only: no fork at a fallible row or a switch), the certificate may give `Decision::Fork { merge }`. The checker:
+1. walks **both** arms, each with its assumption (`c` resp. `¬c`) added to source 3, through **pure rows only** (no barrier, no `Gc`, no exit, no raise: the first event or exit refuses the fork), deciding every condition inside by derivation (no nested fork), up to `MAX_FORK_BLOCKS`;
+2. requires both arms to enter the same block `merge` with **the same block-parameter binding, node by node**, and the src environment (`ValId → node`) at `merge` equal to the one before the fork on every value the fork did not define (values an arm defines are not live at `merge`: they do not dominate it);
+3. continues along the certificate's arm; at `merge` it **cuts source 3 back to its state before the fork** (both assumptions and every fact derived from them are dropped); a path that ends or meets an event before `merge` is refused.
+Nodes the arms interned stay in the arena; after `merge` no location refers to them (the binding and environment are equal and contain none of them). Lean: `fork_sound`: both arms are checked and merge with equal bindings, so for whichever arm the source actually takes, the state after `merge` is the checked one; it stays inside the source walk (`Obligations.determined` is indexed by target choices, and a fork adds no target path). Owner: to be named (P1 / LV), see §9.
+
+### 7. NODE-ID self-check
+
+1. **A node means one thing.** No new node kind. Derived word facts are `SetCC` nodes interned with the walk's key (`cond`, operands), so a derived fact node equals the node the walk would build for the same compare; value facts reuse the src condition nodes (`Op` / `Fails`) as `instr_sym` builds them, whose keys already include the result lane (`OP_BOX_BOOL` stays distinct).
+2. **Moves end an epoch.** Γ_e holds only literals of epoch `e` (clause 4); every word a bridging row reads is `wexpand(v, e)` or a `Load` of epoch `e`; value-layer facts (sources 3, 4) are about values, which do not move. Nothing derived is carried across a boundary: derivations are per decision, and only `(cond, b)` (value layer) enters source 3.
+3. **Dead nodes are never read.** Rows read words through `wexpand` (which keeps every value leaf, `value_leaves_kept`) and live literals (`LiveSub` / `LitsLive`, as `RuleSound` today); a fork's arm-local nodes are unreachable after `merge` (§6.2).
+4. **Literals are facts about their epoch.** No new kept literal form at a boundary: the boundary filter (clause 4 (a)/(b)) is unchanged; DERIVE reads, it does not keep.
+
+### 8. Where each measured class lands
+- D3: `AX_HDR` (header ≠ hdr ⇒ `is_tagged_tuple` false, by cases on boxed), fork for the undecided header branch; the remaining 45 (true without a boxed literal) need source 4 (`ValFact::Tuple`).
+- D4 / U2: switch keys become word equalities (`AX_WEQ` / `AX_IMM_NE` on `Imm` key words) decided by the word fragment in any target order; U2 (TupleArity switch) additionally needs `src_switch` to read a TupleArity key as `AX_HDR`; measured after landing, no special case (P1 09:24).
+- D5: `AX_BINARY`. D6: `AX_WEQ` / `AX_IMM_NE` / `AX_IMM_ARITH` with two premises. D7: `AX_LIT_TAG` (and the inline immediate-tuple compare is a derivation from `AX_HDR` + `AX_FIELD` + `AX_WEQ`, not a row). S4: not here (src `CallBif` expansion by K2's entry rows), measured after landing.
+
+### 9. Owners to name (P1)
+- `facts_check_sound` (`AX_FACT`, source 4): the soundness of `facts::check` (Route A uses its result through `facts_ok`; is there a Lean statement already?).
+- `fork_sound` (§6).
+- `derive_sound` (§5), `wordFrag_sound` (§4), the owed rows of §3.
