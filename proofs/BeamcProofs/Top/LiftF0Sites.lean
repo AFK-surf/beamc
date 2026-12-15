@@ -388,7 +388,7 @@ theorem move_register_f0 (inputs : F0Inputs) (bridge : PlacementDecodesF0)
   rcases register_dst dstOk with ⟨d, rfl, small, rfl⟩ | ⟨d, rfl, _, rfl⟩ | ⟨d, isY, ty, rfl⟩
   · refine ⟨some 0, .placed site ?_⟩
     exact move_register_site (dst := .x d) site found opcode16 args dispatch fetched sourceRead srcRange
-      dstBelow (Or.inl small) stopAt within offset
+      dstBelow ⟨Or.inl small, by omega⟩ stopAt within offset
   · exfalso
     simp only [RegisterBelow, noY] at dstBelow
     omega
@@ -516,7 +516,7 @@ theorem move_constant_site {runtime : Runtime World} {source : LiftGuard.SourceP
   have sourcePc : site.context.offsets[next.val]? = some (s.frame.point.pc + 1) := by
     rw [width, skipZero]; simpa using offset
   have registers := LiftPrimDispatchSites.registers_write_fresh (value := value) (entry := site.entry.params.val)
-    (source := s.frame.regs) (target := t.frame.regs) (dst := .x d) dstRange (Or.inl small) layout writtenSite
+    (source := s.frame.regs) (target := t.frame.regs) (dst := .x d) dstRange ⟨Or.inl small, by omega⟩ layout writtenSite
     site.registerWidth bound (le_of_eq idEq.symm) site.registers
   have registerWidth := LiftPrimDispatchSites.registers_sized_write site.registerWidth layout (by rw [writtenSite, List.length_set])
   have handlers := LiftPrimDispatchSites.handlers_advance (sourceRegs := s.frame.regs.write d.val value)

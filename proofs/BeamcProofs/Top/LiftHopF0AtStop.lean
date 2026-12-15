@@ -39,8 +39,8 @@ theorem LiftCfgSim.EmissionSteps.le_stop {input : LiftInput} {block : Usize}
     have zero : skip.val = 0 := (LiftSkipFields.skip_closes dispatch).resolve_right open'
     have endsEq : before.1.bend = start.1.bend := by
       have bounds := LiftBoundsFields.emission_bounds prior
-      change (before.1.bstart, before.1.bend, before.1.label_block) =
-        (start.1.bstart, start.1.bend, start.1.label_block) at bounds
+      change (before.1.bstart, before.1.bend, before.1.label_block, before.1.lit_base) =
+        (start.1.bstart, start.1.bend, start.1.label_block, start.1.lit_base) at bounds
       exact congrArg (fun x => x.2.1) bounds
     have stopBefore : before.1.bend.val[block.val]? = some stop := by rw [endsEq]; exact stopAt
     have below := ih (body_open body)
@@ -74,8 +74,8 @@ theorem FramePlacement.le_stop {core : ssa.SsaProgram} [ProgOf core] {s t : Fram
   have labelBelow : label.val < stop.val := ordered _ _ _ labelHere stopAt
   have endsEq : start.1.bend = site.state.bend := by
     have bounds := LiftBoundsFields.emission_bounds walked
-    change (site.state.bstart, site.state.bend, site.state.label_block) =
-      (start.1.bstart, start.1.bend, start.1.label_block) at bounds
+    change (site.state.bstart, site.state.bend, site.state.label_block, site.state.lit_base) =
+      (start.1.bstart, start.1.bend, start.1.label_block, start.1.lit_base) at bounds
     exact (congrArg (fun x => x.2.1) bounds).symm
   exact LiftCfgSim.EmissionSteps.le_stop walked (by rw [endsEq]; exact stopAt)
     (by rw [startIndex]; omega) open'

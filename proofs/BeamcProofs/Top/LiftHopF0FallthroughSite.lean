@@ -1174,6 +1174,11 @@ def EdgeArgsRead : Prop :=
       ok (.Ok arguments) →
     ∀ a ∈ arguments.val, ((CoreToFullSsa.operand site.entry.params.val a).read t.regs).isSome
 
+/-- `EDGE-ARGS-READ` holds: `FramePlacement.edge_args_read` (the F bank of `RegistersAgree`). -/
+theorem edgeArgsRead : EdgeArgsRead := by
+  intro core _ s t site dest index arguments edge
+  exact site.edge_args_read edge
+
 /-- **Named sub-input `PLACEMENT-ENTERED` (Front C; to be discharged: an emitted block was entered by
 the handler analysis).** A placement's block has a recorded entry stack. -/
 def PlacementEntered : Prop :=
