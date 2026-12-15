@@ -156,21 +156,21 @@ theorem below_next {ar ar1 : Arena} {st st1 : MState} (ba : ar.overflow = false 
   fun no => (ss.2 (ba (ovf_of_grows ss.1.1 no)) no).1
 
 /-- The result of a substitution, as `RL` given the node's machine tree in every arena. -/
-theorem rl_of_subst {L : Nat → Prop} {ar : Arena} {n r : U32}
+theorem rl_of_subst {L : Nat → Prop} {ar0 ar : Arena} {n r : U32}
     (h : r ≠ ssa_sym.sym.NONE → ∀ T : Arena, Grows ar T → T.overflow = false →
       T.nodes.val.length ≤ 4294967295 → BeamcProofs.SsaSym.W.Arena.WF (wArena T) →
       MachTree (wArena T) n.val → ReachL L (wArena T) r.val)
-    (mt : ∀ A, MachTree A n.val) : RL L ar r.val := by
+    (mt : MachTree (wArena ar0) n.val) (g0 : ar0.nodes.val <+: ar.nodes.val) : RL L ar r.val := by
   by_cases hr : r = ssa_sym.sym.NONE
   · rw [hr]; exact rl_none
-  · exact fun T g no sm wf => h hr T g no sm wf (mt _)
+  · exact fun T g no sm wf => h hr T g no sm wf (MachTree.mono (wArena_prefix (g0.trans g.1)) mt)
 
 /-- **`subst_flags` keeps the cover**; its result reaches only `L` value nodes (on a machine
 tree). -/
 theorem cov_substFlags (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' : MState} {n v : U32}
     (ba : ar.overflow = false → Below (ar, st))
     (h : certcheck_mach.subst_flags ar st n = ok (v, ar', st')) (c : Cov L ar st)
-    (mt : ∀ A, MachTree A n.val) : Cov L ar' st' ∧ RL L ar' v.val := by
+    (mt : MachTree (wArena ar) n.val) : Cov L ar' st' ∧ RL L ar' v.val := by
   unfold certcheck_mach.subst_flags at h
   obtain ⟨n1, hn1, h⟩ := (bind_eq_ok _ _ _).mp h
   have hn1' := BeamcProofs.CertCheck.ArenaFacts.get_ok hn1
@@ -201,7 +201,8 @@ theorem cov_substFlags (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' :
     -- the operands are machine trees in every arena where `n` is
     have kmt : ∀ T : Arena, Grows ar T → MachTree (wArena T) a.val ∧ MachTree (wArena T) b.val := by
       intro T g
-      obtain ⟨w, hw, -, -, -, hkmt⟩ := BeamcProofs.CertCheck.Rebuild.machTree_inv (mt (wArena T))
+      obtain ⟨w, hw, -, -, -, hkmt⟩ := BeamcProofs.CertCheck.Rebuild.machTree_inv
+        (MachTree.mono (wArena_prefix g.1) mt)
       rw [BeamcProofs.CertCheck.Rebuild.w_plain (BeamcProofs.CertCheck.AddSound.prefix_getElem? g.1 hn)
         (hmk a b).1] at hw
       cases hw
@@ -237,13 +238,14 @@ theorem cov_substFlags (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' :
   | _ =>
     try dsimp only at h
     obtain ⟨c', r'⟩ := cov_subst R ba h c
-    exact ⟨c', rl_of_subst r' mt⟩
+    exact ⟨c', rl_of_subst r' mt (substS R h).1.1.1.1⟩
 
 /-- **`write_val`**: a clobber's `Fresh`, or a substitution's result. -/
 theorem cov_writeVal (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' : MState}
     {w : SegWrite} {v : U32} (ba : ar.overflow = false → Below (ar, st))
     (h : certcheck_mach.write_val ar st w = ok (v, ar', st')) (c : Cov L ar st)
-    (mt : w.val ≠ ssa_sym.sym.NONE → ∀ A, MachTree A w.val.val) : Cov L ar' st' ∧ RL L ar' v.val := by
+    (mt : w.val ≠ ssa_sym.sym.NONE → MachTree (wArena ar) w.val.val) :
+    Cov L ar' st' ∧ RL L ar' v.val := by
   have wv := BeamcProofs.CertCheck.ApplyWrites.writeVal R h
   refine ⟨cov_sstep ba wv.1 c, ?_⟩
   by_cases hn : w.val = ssa_sym.sym.NONE
@@ -256,18 +258,18 @@ theorem cov_writeVal (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' : M
     obtain ⟨b, -, h⟩ := (bind_eq_ok _ _ _).mp h
     split at h
     · exact (cov_substFlags R ba h c (mt hn)).2
-    · exact rl_of_subst (cov_subst R ba h c).2 (mt hn)
+    · exact rl_of_subst (cov_subst R ba h c).2 (mt hn) (substS R h).1.1.1.1
 
 /-- **`write_addr`**: a memory write's address is a substitution's result. -/
 theorem cov_writeAddr (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' : MState}
     {w : SegWrite} {a : U32} (ba : ar.overflow = false → Below (ar, st))
     (h : certcheck_mach.write_addr ar st w = ok (a, ar', st')) (c : Cov L ar st)
-    (mt : ∀ an wd, w.loc = .Mem an wd → ∀ A, MachTree A an.val) :
+    (mt : ∀ an wd, w.loc = .Mem an wd → MachTree (wArena ar) an.val) :
     Cov L ar' st' ∧ (∀ an wd, w.loc = .Mem an wd → RL L ar' a.val) := by
   refine ⟨cov_sstep ba (BeamcProofs.CertCheck.ApplyWrites.writeAddr R h).1 c, fun an wd hl => ?_⟩
   unfold certcheck_mach.write_addr at h
   rw [hl] at h
-  exact rl_of_subst (cov_subst R ba h c).2 (mt an wd hl)
+  exact rl_of_subst (cov_subst R ba h c).2 (mt an wd hl) (substS R h).1.1.1.1
 
 /-- A `memList` entry: a memory write's address and value. -/
 theorem mem_memList {ws : List SegWrite} {vs ads : List U32} {e : U32 × U8 × U32}
@@ -323,8 +325,9 @@ set_option maxHeartbeats 4000000 in
 theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws : Slice SegWrite}
     (ba : ar.overflow = false → Below (ar, st)) (c : Cov L ar st)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
-      ∀ A, MachTree A ws.val[k].val.val)
-    (mta : ∀ k (hk : k < ws.val.length) an wd, ws.val[k].loc = .Mem an wd → ∀ A, MachTree A an.val)
+      MachTree (wArena ar) ws.val[k].val.val)
+    (mta : ∀ k (hk : k < ws.val.length) an wd, ws.val[k].loc = .Mem an wd →
+      MachTree (wArena ar) an.val)
     {y : Arena × MState × alloc.vec.Vec U32 × alloc.vec.Vec U32 × Bool}
     (h : certcheck_mach.apply_writes_loop0 ar st ws (alloc.vec.Vec.new U32)
       (alloc.vec.Vec.new U32) true 0#usize = ok y) : CovPost0 L (ar, st) ws y := by
@@ -372,9 +375,11 @@ theorem cov_loop0 (R : Reads) {L : Nat → Prop} {ar : Arena} {st : MState} {ws 
         have bC : arC.overflow = false → Below (arC, stC) := below_next ba hs
         have ss1 := (BeamcProofs.CertCheck.ApplyWrites.writeVal R hv).1
         have ss2 := (BeamcProofs.CertCheck.ApplyWrites.writeAddr R ha).1
-        obtain ⟨c1, rv⟩ := cov_writeVal R bC hv hc (fun hn A => mtv i.val hiw hn A)
+        obtain ⟨c1, rv⟩ := cov_writeVal R bC hv hc
+          (fun hn => MachTree.mono (wArena_prefix hs.1.1.1) (mtv i.val hiw hn))
         obtain ⟨c2, ra⟩ := cov_writeAddr R (below_next bC ss1) ha c1
-          (fun an wd hl A => mta i.val hiw an wd hl A)
+          (fun an wd hl => MachTree.mono (wArena_prefix (hs.1.1.1.trans ss1.1.1.1))
+            (mta i.val hiw an wd hl))
         obtain ⟨⟨ar3, st3, ok2⟩, hok2, hb⟩ := (bind_eq_ok _ _ _).mp hb
         try dsimp only at hb
         obtain ⟨vals1, hv1, hb⟩ := (bind_eq_ok _ _ _).mp hb
@@ -424,8 +429,9 @@ theorem cov_applyWrites (R : Reads) {L : Nat → Prop} {ar ar' : Arena} {st st' 
     {ws : Slice SegWrite} (ba : ar.overflow = false → Below (ar, st))
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : Cov L ar st)
     (mtv : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
-      ∀ A, MachTree A ws.val[k].val.val)
-    (mta : ∀ k (hk : k < ws.val.length) an wd, ws.val[k].loc = .Mem an wd → ∀ A, MachTree A an.val) :
+      MachTree (wArena ar) ws.val[k].val.val)
+    (mta : ∀ k (hk : k < ws.val.length) an wd, ws.val[k].loc = .Mem an wd →
+      MachTree (wArena ar) an.val) :
     Cov L ar' st' := by
   unfold certcheck_mach.apply_writes at h
   obtain ⟨⟨ar1, st1, vals, addrs, ok1⟩, h0, h⟩ := (bind_eq_ok _ _ _).mp h

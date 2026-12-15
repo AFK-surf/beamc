@@ -296,9 +296,7 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
       MachTree (wArena ar) a.val ∧ isFlagsLeaf (wArena ar)[a.val]? = false)
     (nfr : ∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
       ∀ kk, (wArena ar)[ws.val[k].val.val]? ≠ some (.Fresh kk))
-    (mtvA : ∀ k (hk : k < ws.val.length), ws.val[k].val ≠ ssa_sym.sym.NONE →
-      ∀ A, MachTree A ws.val[k].val.val)
-    (mtaA : ∀ k (hk : k < ws.val.length) an wd, ws.val[k].loc = .Mem an wd → ∀ A, MachTree A an.val) :
+    :
     CohAt R' lits (ar', st') := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll⟩ := c
   obtain ⟨wf, fu, no, sm⟩ := fa
@@ -306,7 +304,8 @@ theorem cohAt_write (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slic
     segStep R R' hc ba bm rb h (eff E ρ φ hc) mtv nfv mta nfr wf fu opq no sm
   have g := applyWrites_grows R h
   exact ⟨sia.1, sia.2.1, sia.2.2, fun p hp => lt_of_lt_of_le (lb p hp) g.1.length_le, E', ρ', φ',
-    hc', opq', (BeamcProofs.CertCheck.LiveWalk.cov_applyWrites R (fun _ => ba) h cv mtvA mtaA).monoL hl,
+    hc', opq', (BeamcProofs.CertCheck.LiveWalk.cov_applyWrites R (fun _ => ba) h cv mtv
+      (fun k hk an wd hl => (mta k hk an wd hl).1)).monoL hl,
     lt.extend lb ρold, fun p hp => ((ll p hp).mono g).monoL hl⟩
 
 set_option maxHeartbeats 2000000 in
@@ -385,11 +384,11 @@ theorem cohAt_branch (R : Reads) {ar ar1 ar2 : Arena} {st st1 st2 : MState} {con
     (c0 : CohAt R lits (ar, st)) (fa : Facts ar1)
     (facts : ∀ E ρ φ, Coh R ar1 st1 E ρ φ →
       BeamcProofs.CertCheck.Region.RegionFactsE E ρ st2)
-    (mt : ∀ A, MachTree A cond.val) :
+    (mt : MachTree (wArena ar) cond.val) :
     CohAt R lits (ar2, st2) := by
   obtain ⟨ba, bm, rb, lb, E, ρ, φ, hc, opq, cv, lt, ll, rc⟩ := cohAt_substR R hs c0 fa
   have cv2 := BeamcProofs.CertCheck.LiveWalk.cov_branchFacts hb cv
-    (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt)
+    (BeamcProofs.CertCheck.LiveWalk.rl_of_subst rc mt (substS R hs).1.1.1.1)
   obtain ⟨rfl, t, z, rfl⟩ := branchFacts_shape hb
   refine ⟨ba, bm, ⟨rb.1, rb.2⟩, lb, E, ρ, φ, ?_, opq, cv2, lt, ll⟩
   exact ⟨hc.pv, hc.fv, ⟨hc.hm.regs, hc.hm.flags, hc.hm.mem⟩, hc.noOvf, hc.small, hc.mem8,
@@ -543,15 +542,28 @@ def SegWF (A : WArena) (ws : Slice SegWrite) : Prop :=
   (∀ k (hk : k < ws.val.length), ws.val[k].loc = .Flags → ws.val[k].val ≠ ssa_sym.sym.NONE →
     ∀ kk, A[ws.val[k].val.val]? ≠ some (.Fresh kk))
 
+/-- `SegWF` holds in a longer arena (its nodes are machine trees, so in the arena). -/
+theorem SegWF.mono {A A' : WArena} {ws : Slice SegWrite} (pre : A <+: A') (h : SegWF A ws) :
+    SegWF A' ws := by
+  obtain ⟨h1, h2, h3, h4⟩ := h
+  have lt : ∀ {x : Nat}, MachTree A x → A'[x]? = A[x]? := fun mt => by
+    obtain ⟨w, hw, -⟩ := BeamcProofs.CertCheck.Rebuild.machTree_inv mt
+    rw [BeamcProofs.CertCheck.AddSound.prefix_getElem? pre hw, hw]
+  refine ⟨fun k hk hn => MachTree.mono pre (h1 k hk hn), fun k hk hn hl => ?_,
+    fun k hk a wd hl => ⟨MachTree.mono pre (h3 k hk a wd hl).1, ?_⟩, fun k hk hl hn kk => ?_⟩
+  · rw [lt (h1 k hk hn)]; exact h2 k hk hn hl
+  · rw [lt (h3 k hk a wd hl).1]; exact (h3 k hk a wd hl).2
+  · rw [lt (h1 k hk hn)]; exact h4 k hk hl hn kk
+
 /-- A write step's `apply_writes`, accepted, from a `CohAt` state. -/
 theorem cohAt_write' (R R' : Reads) {ar ar' : Arena} {st st' : MState} {ws : Slice SegWrite}
     (h : certcheck_mach.apply_writes ar st ws = ok (true, ar', st')) (c : CohAt R lits (ar, st))
     (fa : Facts ar') (sia : InArena (ar', st'))
     (eff : ∀ A S E ρ φ, Coh R A S E ρ φ → StepEffect (wArena A) E R R' ws.val)
-    (swf : ∀ A, SegWF A ws) : CohAt R' lits (ar', st') := by
-  obtain ⟨m1, m2, m3, m4⟩ := swf (wArena ar)
+    (swf : SegWF (wArena ar) ws) : CohAt R' lits (ar', st') := by
+  obtain ⟨m1, m2, m3, m4⟩ := swf
   exact cohAt_write R R' h c fa sia (fun E ρ φ hc => eff _ _ E ρ φ hc) m1 m2 m3 m4
-    (fun k hk hn A => (swf A).1 k hk hn) (fun k hk an wd hl A => ((swf A).2.2.1 k hk an wd hl).1)
+
 
 set_option maxHeartbeats 4000000 in
 /-- **One iteration of the target walk keeps `CohAt`** (LV's `Obligations.step`). The step at the
@@ -568,12 +580,12 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
     (nobad : run' = false → ∀ k, ev' ≠ certcheck_mach.Ev.Bad k)
     (eff : ∀ A S E ρ φ, Coh R A S E ρ φ →
       StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val)
-    (swf : ∀ A, SegWF A (alloc.vec.Vec.deref stp.writes))
+    (swf : SegWF (wArena ar) (alloc.vec.Vec.deref stp.writes))
     (keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R)
     (failR : ∀ p, ev' = certcheck_mach.Ev.Fails cur.step p true → R' = R)
     (branch : ∀ A S E ρ φ, Coh R A S E ρ φ → BeamcProofs.CertCheck.Region.RegionFactsE E ρ st')
     (gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' lits (ar', st'))
-    (bmt : ∀ cond th el, stp.kind = .Branch cond th el → ∀ A, MachTree A cond.val) :
+    (bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena ar) cond.val) :
     CohAt R' lits (ar', st') := by
   unfold certcheck_mach.next_event_loop.body at h
   simp only [↓reduceIte, lift, bind_ok] at h
@@ -623,7 +635,8 @@ theorem cohAt_step (R R' : Reads) (s : opt_verify.seg.Segment) (choices : Slice 
           obtain rfl : b = true := by assumption
           have fa1 : Facts ar1 := facts_back' (a := (ar1, st1)) (b := (ar2, st2)) (applyWrites_grows R hw) fa
           have c1 := (chain_subst R hs).2 fa1 c
-          exact cohAt_write' R R' hw c1 fa sia eff swf
+          exact cohAt_write' R R' hw c1 fa sia eff
+            (SegWF.mono (wArena_prefix (substS R hs).1.1.1.1) swf)
         · (have e := Result.ok_injective h; simp only [ControlFlow.cont.injEq, Prod.mk.injEq] at e; exact absurd e.2.2.2.1.symm (nobad e.2.2.2.2.symm _))
     · obtain ⟨⟨b, ar1, st1⟩, hw, h⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
       change (if b = true then _ else _) = ok (ControlFlow.cont (ar', st', cur', ev', run')) at h

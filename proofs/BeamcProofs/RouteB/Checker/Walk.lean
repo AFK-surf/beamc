@@ -66,7 +66,7 @@ structure StepPrem (R R' : Reads) (lits : certcheck_word.Lits) (s : opt_verify.s
   eff : ∀ A S E ρ φ, Coh R A S E ρ φ →
     StepEffect (wArena A) E R R' (alloc.vec.Vec.deref stp.writes).val
   /-- The step's writes are well formed (`check_segment`). -/
-  swf : ∀ A, SegWF A (alloc.vec.Vec.deref stp.writes)
+  swf : SegWF (wArena x.1) (alloc.vec.Vec.deref stp.writes)
   /-- A step without writes keeps the reads. -/
   keep : (stp.kind ≠ .Stutter ∧ stp.kind ≠ .Join ∧ stp.kind ≠ .Float) → R' = R
   /-- A taken failure keeps the reads. -/
@@ -76,7 +76,7 @@ structure StepPrem (R R' : Reads) (lits : certcheck_word.Lits) (s : opt_verify.s
   /-- A collection: `Collect.cohCollect`. -/
   gc : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → CohAt R' lits (pair x')
   /-- A branch's condition is a machine tree (`check_segment`'s `mach_tree_ok`). -/
-  bmt : ∀ cond th el, stp.kind = .Branch cond th el → ∀ A, MachTree A cond.val
+  bmt : ∀ cond th el, stp.kind = .Branch cond th el → MachTree (wArena x.1) cond.val
   /-- A collection only grows the arena (`cohCollect`'s `pre`). -/
   gcG : ∀ k ro ke rm, stp.kind = .Gc k ro ke rm → Grow (pair x) (pair x')
 
