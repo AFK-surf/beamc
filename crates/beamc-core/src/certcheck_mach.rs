@@ -4052,14 +4052,21 @@ mod path_check {
     }
 
     /// Walk the src blocks of the path; returns the edge out of the last block, or its exit.
-    fn src_walk(ar: &mut Arena, f: &SsaFunction, cert: &Cert, _ci: usize, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, work: &mut u64) -> SrcOut {
-        let _ = cert;
-        if pc.f_blocks.len() != pc.f_arms.len() {
+    fn src_walk(ar: &mut Arena, f: &SsaFunction, cert: &Cert, ci: usize, px: &crate::certfmt::PathExt, pc: &crate::certfmt::PathCert, ps: &mut P, work: &mut u64) -> SrcOut {
+        if pc.f_blocks.len() != pc.f_arms.len() || ci >= cert.cut.cuts.len() {
+            return SrcOut::Bad(CC_FORMAT);
+        }
+        // The src walk starts at the start cut's src block (Route A's `path_ok` checks the same;
+        // the target side starts at `cuts[ci].0` by construction: `path_code` finds `ci` from
+        // `g_blocks[0]`).
+        let start = cert.cut.cuts[ci].1;
+        if !pc.f_blocks.is_empty() && pc.f_blocks[0] != start {
             return SrcOut::Bad(CC_FORMAT);
         }
         if pc.f_blocks.is_empty() {
-            // Stutter: the src stays at the start of its block.
+            // Stutter: the src stays at the start of its block, the start cut's src block.
             return match pc.end {
+                PathEnd::Block(b) if b != start => SrcOut::Bad(CC_FORMAT),
                 PathEnd::Block(b) => {
                     let params = block_params(ar, f, ps, b);
                     if ar.overflow {
@@ -5802,6 +5809,32 @@ mod path_check {
             let mut ar5 = Arena::new();
             let seg5 = boxed_test_seg(&mut ar5, crate::abi::HDR_HEAP_BIN);
             assert_eq!(check_mach(&mut ar5, &h, &[seg5], &boxed_test_cert(), &one), CC_DECIDE);
+        }
+
+        /// The src walk starts at the start cut's src block: a certificate whose src path starts
+        /// at another block (or stutters at another block) is refused, not walked from there.
+        #[test]
+        fn src_walk_starts_at_the_start_cut() {
+            let one = Abi { arg_locs: alloc::vec![MachLoc::Reg(0)], names: Vec::new(), heap_reg: NONE, stack_lo: 0, stack_hi: 0 };
+            let f = atom_test_fn(crate::ssa::TypeTest::Tuple);
+            let mut ar = Arena::new();
+            let seg = boxed_test_seg(&mut ar, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar, &f, core::slice::from_ref(&seg), &boxed_test_cert(), &one), VALID);
+            // A forged start: the src path begins at block 1 (the `then` block), not block 0.
+            let mut c = boxed_test_cert();
+            c.cut.paths[0].f_blocks = alloc::vec![1];
+            c.cut.paths[0].f_arms = alloc::vec![0];
+            let mut ar2 = Arena::new();
+            let seg2 = boxed_test_seg(&mut ar2, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar2, &f, &[seg2], &c, &one), CC_FORMAT);
+            // A forged stutter: no src block walked, but the path claims to end at block 1.
+            let mut c3 = boxed_test_cert();
+            c3.cut.paths[0].f_blocks = Vec::new();
+            c3.cut.paths[0].f_arms = Vec::new();
+            c3.cut.paths[0].end = PathEnd::Block(1);
+            let mut ar3 = Arena::new();
+            let seg3 = boxed_test_seg(&mut ar3, crate::abi::HDR_TUPLE);
+            assert_eq!(check_mach(&mut ar3, &f, &[seg3], &c3, &one), CC_FORMAT);
         }
 
         /// `W_TYPE_SET` reads the header subtag only from a header load of the literal's own
