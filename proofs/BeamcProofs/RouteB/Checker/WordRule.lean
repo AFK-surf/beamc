@@ -31,7 +31,10 @@ Status (Draft): the vocabulary, `RuleSound`, the dispatch `word_rule_sound_of` (
 `WexpandFrameThm` outright and `WexpandSoundThm` from the named premises `WexpandPremises` (the
 `LitC` / `Fresh` / load rows, the `no_ovf` flag literal, the arena size bound); `WordRules` proves
 `W_UNBOX`, `W_I64_ARITH` and `W_TERM_ORDER` on top. `WexpandSound` asks `ar1.overflow = false` of
-the run it reads (a prefix alone does not carry overflow).
+the run it reads (a prefix alone does not carry overflow). Liveness (P1 12-15 01:30, V2's
+`WEnv.live`): `PathVal.value` speaks only about live value nodes, so `RuleSound` takes the literal
+subgraphs it reads as live (`LiveSub … lit`, `LitsLive … pre`, `LitsLive … ps.lits`; V2 supplies it
+with `walk_coh`'s `LitsTrue`), and `WexpandSound` the word subgraph of the run's result.
 
 Named obligation of `RuleSound`'s caller: `(E.valNode cond).isSome` (the src condition was evaluated
 on the run). `ValSem.sem` reads `valNode` one way only (defined ⇒ the value layer's meaning), so the
