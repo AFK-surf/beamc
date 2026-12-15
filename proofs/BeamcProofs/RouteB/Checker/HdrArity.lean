@@ -21,7 +21,6 @@ open BeamcProofs.Ssa (bind_eq_ok)
 
 section HdrArity
 
-#check (1 : Nat)
 
 variable {T : Arena} {E : WEnv} {ρ : Nat → BitVec 64}
 
@@ -467,25 +466,26 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
       case Shift c hh i =>
         dsimp only at hsh
         split at hsh
-        · obtain ⟨i1, hi1, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
+        all_goals (try (first | (simp at hsh; done) | (ok_inj hsh; done)))
+        all_goals (
+          obtain ⟨i1, hi1, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
           simp only [ssa_sym.sym.shift_code] at hi1; ok_inj hi1; subst hi1
-          trace_state
-          split at hsh
-          · rename_i hc
-            subst hc
+          by_cases hc : c = 2#u8
+          · subst hc
+            rw [if_pos rfl] at hsh
             obtain ⟨b2, hb2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
-            by_cases hb2t : (b2 : Bool) = true
+            by_cases hb2t : b2 = true
             · rw [hb2t] at hsh hb2
               rw [if_pos rfl] at hsh
               obtain ⟨i2, hi2, hsh⟩ := (bind_eq_ok _ _ _).mp hsh
               (try simp only [lift] at hi2); (try ok_inj hi2)
               have hsh2 := Result.ok_injective hsh
               have hsh : k = i2 := of_decide_eq_true hsh2
-              refine ⟨hh, 2#u8, hx2, rfl, hb2, ?_⟩
-              rw [hsh, ← hi2, hcast_u64_nonneg h0 (by omega)]
-            · rw [if_neg hb2t] at hsh; first | (simp at hsh; done) | (ok_inj hsh; done) | cases hsh
-          · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
-        · first | (simp at hsh; done) | cases hsh | (ok_inj hsh; done)
+              refine ⟨hh, 2#u8, ?_, rfl, hb2, ?_⟩
+              · first | exact hx2 | simpa using hx2 | (rename_i h6; subst h6; exact hx2) | simp_all
+              · rw [hsh, ← hi2, hcast_u64_nonneg h0 (by omega)]
+            · rw [if_neg hb2t] at hsh; simp at hsh
+          · rw [if_neg hc] at hsh; simp at hsh)
     -- the literal: `x == kn` is `holds`
     have fin : ∀ (arB : Arena), certcheck_mach.path_check.lit_says ar4 lit pol 0#u8 x kn holds = ok (true, arB) →
         arB = ar' → Grows ar ar' ∧ HdrWords T E ρ op w b lit pre holds ep := by
@@ -775,7 +775,7 @@ theorem hdr_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.length ≤
                         fun _ => .inr (.inr ⟨x', la, fun e => absurd (hiff.mp e) (by decide)⟩)⟩
                     · rw [if_neg hft] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
                   · rw [if_neg hb4t] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
-              · rw [if_neg hbpt] at h; trace_state; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
+              · simp only [hbpt, Bool.false_eq_true, ite_false, if_false, ↓reduceIte] at h; (first | (ok_inj h; exact h.1.elim) | (ok_inj h; exact h.elim) | (ok_inj h; simp_all) | (simp at h; done))
           · rw [if_pos rfl] at h
             by_cases hbpt : bp = true
             · rw [if_pos hbpt] at h
