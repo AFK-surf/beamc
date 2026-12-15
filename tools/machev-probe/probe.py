@@ -1,7 +1,7 @@
 """gdb -q -batch -x probe.py --args <exe built with --keep-symbols>   (env PROBE_OUT, PROBE_ERR)
 External probe: breakpoints at the entries of the five MachEv rows and at each return address;
 one JSON line per call with the registers, ProcessCtx words and stack top before and after."""
-import gdb, json, os, re, struct, traceback
+import collections, gdb, json, os, re, struct, traceback
 ERR = open(os.environ.get('PROBE_ERR', 'probe.err'), 'w')
 OUT = open(os.environ.get("PROBE_OUT", "events.jsonl"), "w")
 SYMS = {
@@ -301,6 +301,45 @@ def heap_bounds(ctx):
     except Exception:
         return None
 
+# C11 / rt-rows (rt-row family §6): Process words and global counters at a result-row call's entry
+# and return (offsets from layout.py; global addresses from run.sh's PROBE_GLOBALS, nm of the
+# probed executable), and the signals this thread sent: calls of every `beamrt::scheduler::send*`
+# function that has a symbol of its own (`send`, `send_with`, `send_exit`, `send_exit_signal`,
+# `send_external`, ...: messages, exits, spawn replies), or of
+# `beamrt::mailbox::SignalQueue::push` where it is not inlined.
+GLOBALS = json.load(open(os.environ["PROBE_GLOBALS"])) if os.environ.get("PROBE_GLOBALS") else {}
+signals = collections.Counter()
+SIGNALS_ON = [False]
+
+class SigCount(gdb.Breakpoint):
+    def stop(self):
+        signals[gdb.selected_thread().num] += 1
+        return False
+
+def rtstate(ctx):
+    st = {"gc_hits": gc_hits.get(ctx, 0)}
+    if SIGNALS_ON[0]:
+        st["signals"] = signals[gdb.selected_thread().num]
+    if LAYOUT is not None and "gc_count" in LAYOUT:
+        for k in ("gc_count", "context_switches", "reductions", "mbox_len", "dict_len", "monitors_len"):
+            st[k] = rd64(ctx + LAYOUT[k])
+        b = rd(ctx + LAYOUT["trap_exit"], 1); st["trap_exit"] = b[0] if b else None
+        nb = rd(ctx + LAYOUT["name"], LAYOUT["name_bytes"]); st["name"] = nb.hex() if nb else None
+        pb = rd(ctx + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"]); st["pending_exit"] = pb.hex() if pb else None
+        st["young_ptr"] = rd64(ctx + LAYOUT["young_ptr"])
+    bias = CODE_START - GLOBALS["beamc_code_start"] if "beamc_code_start" in GLOBALS else None
+    if bias is not None:
+        for k in ("pterm_retired_gen", "ets_next_tid"):
+            if k in GLOBALS:
+                st[k] = rd64(GLOBALS[k] + bias)
+        if "atoms_table" in GLOBALS and LAYOUT is not None and "atoms_names_len" in LAYOUT:
+            st["atoms_dynamic"] = rd64(GLOBALS["atoms_table"] + bias + LAYOUT["atoms_names_len"])
+    return st
+
+def args_of(ctx_hex):
+    ctx = bytes.fromhex(ctx_hex)
+    return [decode(struct.unpack_from("<Q", ctx, CTXOFF["x%d" % i])[0]) for i in range(4)]
+
 class Ret(gdb.Breakpoint):
     def __init__(self, addr):
         super().__init__("*%d" % addr, internal=True)
@@ -326,6 +365,8 @@ class Ret(gdb.Breakpoint):
                                  "fp": fingerprint(rd64(s["regs"]["rsp"] - 8 + c["off"]))} for c in pre["c10"]]
                     for c, cq in zip(pre["c10"], s["c10"]):
                         arm_restore(eid, sp_pre, c, s["regs"]["r15"], cq["word"])
+                if sym in RESULT_ROWS:
+                    s["rt"] = rtstate(s["regs"]["r15"])
                 if sym in RESULT_ROWS and s["ctx"]:
                     # the words RowSem reads the result from (check.py picks which one applies)
                     ctx = bytes.fromhex(s["ctx"])
@@ -365,6 +406,10 @@ class Entry(gdb.Breakpoint):
         if ra not in retbps:
             retbps[ra] = Ret(ra)
         s["sym"] = self.location
+        if self.callee in RESULT_ROWS:
+            s["rt"] = rtstate(s["regs"]["r15"])
+            if s["ctx"]:
+                s["args"] = args_of(s["ctx"])
         purge_restores(rsp, s["regs"]["r15"])
         if self.callee in COLLECTING:
             sp0 = rsp
@@ -404,6 +449,24 @@ try:
         ERR.write("C10: beamrt::gc::collect not found (breakpoint pending)\n"); ERR.flush()
 except Exception as e:
     ERR.write("C10: no breakpoint on beamrt::gc::collect (%s)\n" % e); ERR.flush()
+SIGNAL_FUNS = []
+try:
+    # by linkage name from the symbol table (the probed program has no debug info)
+    import subprocess
+    _nm = subprocess.run(["nm", gdb.current_progspace().filename], capture_output=True, text=True).stdout
+    SIGNAL_FUNS = sorted({p[2] for p in (l.split() for l in _nm.splitlines())
+                          if len(p) == 3 and p[1] in "tT" and
+                          re.search(r"6beamrt9scheduler\d+send|11SignalQueue4push", p[2])})
+except Exception as e:
+    ERR.write("C11: listing the send functions failed (%s)\n" % e); ERR.flush()
+for _f in SIGNAL_FUNS:
+    try:
+        _sb = SigCount("'%s'" % _f, internal=True)
+        if not _sb.pending and _sb.locations:
+            SIGNALS_ON[0] = True
+    except Exception:
+        pass
+OUT.write(json.dumps({"meta_signals": SIGNAL_FUNS}) + "\n")
 for _gc in ("beamrt::gc::collect_at_call", "beamrt::gc::collect_wanted_at_call", "beamrt::gc::collect_at_suspend"):
     try:
         GcCount(_gc, internal=True)
