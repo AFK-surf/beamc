@@ -136,4 +136,86 @@ theorem flatten_reach (ar : BeamcCore.Opt.ssa_sym.sym.Arena) : ∀ (id : Std.U32
         · exact .inl h
         · simp at h; subst h; exact .inr .refl
 
+/-! ### The term lists of `Arena.rebuild` keep their elements (or `NONE`) -/
+
+/-- Every term is `NONE` or satisfies `P`. -/
+def AllP (P : Std.U32 → Prop) (l : List (Std.U32 × Bool)) : Prop :=
+  ∀ t ∈ l, t.1 = ssa_sym.sym.NONE ∨ P t.1
+
+theorem AllP.set {P : Std.U32 → Prop} {l : List (Std.U32 × Bool)} (h : AllP P l) (k : Nat)
+    {y : Std.U32 × Bool} (hy : y.1 = ssa_sym.sym.NONE ∨ P y.1) : AllP P (l.set k y) := by
+  intro t ht
+  rcases BeamcProofs.CertCheck.SubstMemo.mem_set_or ht with m | e
+  · exact h t m
+  · rw [e]; exact hy
+
+theorem AllP.idx {P : Std.U32 → Prop} {v : alloc.vec.Vec (Std.U32 × Bool)} (h : AllP P v.val)
+    {i : Std.Usize} {x : Std.U32 × Bool}
+    (hx : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i = ok x) :
+    x.1 = ssa_sym.sym.NONE ∨ P x.1 := by
+  obtain ⟨hi, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hx
+  exact h _ (List.getElem_mem hi)
+
+/-- Writing back through `index_mut`. -/
+theorem AllP.mut {P : Std.U32 → Prop} {v : alloc.vec.Vec (Std.U32 × Bool)} (h : AllP P v.val)
+    {i : Std.Usize} {p : (Std.U32 × Bool) × ((Std.U32 × Bool) → alloc.vec.Vec (Std.U32 × Bool))}
+    (hp : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Std.U32 × Bool)) v i = ok p)
+    {y : Std.U32 × Bool} (hy : y.1 = ssa_sym.sym.NONE ∨ P y.1) : AllP P (p.2 y).val := by
+  rw [(BeamcProofs.CertCheck.SubstMemo.vec_index_mut_ok hp).2 y]
+  exact h.set _ hy
+
+theorem cancel_inner_allP {P : Std.U32 → Prop} {i : Std.Usize}
+    {terms out : alloc.vec.Vec (Std.U32 × Bool)} {j : Std.Usize} {c : Bool}
+    (h : ssa_sym.sym.Arena.rebuild_loop0_loop0 terms i j c = ok out) (hp : AllP P terms.val) :
+    AllP P out.val := by
+  unfold ssa_sym.sym.Arena.rebuild_loop0_loop0 at h
+  refine BeamcProofs.Opt.Escape.loop_success _
+    (fun (x : alloc.vec.Vec (Std.U32 × Bool) × Std.Usize × Bool) => AllP P x.1.val)
+    (fun r => AllP P r.val) ?_ ?_ _ _ hp h
+  · rintro ⟨t, jj, cc⟩ x' hs step
+    unfold ssa_sym.sym.Arena.rebuild_loop0_loop0.body at step
+    try dsimp only at step
+    split at step
+    · split at step
+      · exact absurd (Result.ok_injective step) (by simp)
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨t1, c1⟩, ht1, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        have e := Result.ok_injective step
+        simp only [ControlFlow.cont.injEq] at e
+        subst e
+        show AllP P t1.val
+        split at ht1
+        · split at ht1
+          · obtain ⟨p1, hp1, ht1⟩ := (bind_eq_ok _ _ _).mp ht1
+            obtain ⟨p2, hp2, ht1⟩ := (bind_eq_ok _ _ _).mp ht1
+            have e := Result.ok_injective ht1
+            simp only [Prod.mk.injEq] at e
+            rw [← e.1]
+            exact (hs.mut hp1 (.inl rfl)).mut hp2 (.inl rfl)
+          · have e := Result.ok_injective ht1
+            simp only [Prod.mk.injEq] at e
+            rw [← e.1]; exact hs
+        · have e := Result.ok_injective ht1
+          simp only [Prod.mk.injEq] at e
+          rw [← e.1]; exact hs
+    · exact absurd (Result.ok_injective step) (by simp)
+  · rintro ⟨t, jj, cc⟩ r hs step
+    unfold ssa_sym.sym.Arena.rebuild_loop0_loop0.body at step
+    try dsimp only at step
+    split at step
+    · split at step
+      · have e := Result.ok_injective step
+        simp only [ControlFlow.done.injEq] at e
+        subst e; exact hs
+      · obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨⟨t1, c1⟩, ht1, step⟩ := (bind_eq_ok _ _ _).mp step
+        obtain ⟨_, -, step⟩ := (bind_eq_ok _ _ _).mp step
+        exact absurd (Result.ok_injective step) (by simp)
+    · have e := Result.ok_injective step
+      simp only [ControlFlow.done.injEq] at e
+      subst e; exact hs
+
 end BeamcProofs.CertCheck.AddReach
