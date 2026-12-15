@@ -566,7 +566,7 @@ private theorem decoded_member {rs : List (Slice Std.U8)} {ms : List beamc_core.
 /-- The run's own `RealLift` (`LIFT-REAL-NONEMPTY`, narrow build): its fields are the run's
 (`CompileSpec.decoded` / `lifted`, the fragment premise, the projection); `tailSites` is empty:
 `TailSitesExact` constrains only `call_fun` / `call_fun2` sites (C3 ruling 12-13) and the narrow
-build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not in `F0Opcodes`). Widening the
+build accepts none (`CompileSpec.f0Instr`, opcodes 75 / 178 are not admitted, `LiftAdmit.admittedSpecs`). Widening the
 narrow build past `call_fun` replaces `fun _ => false` with the lifter's decision. -/
 noncomputable def realLiftOfRun {prod : Production} {raw : List (Slice Std.U8)} {target : Target}
     {witness : BeamcCore.Opt.witness.ProgramWitness} {st : Stages} {img : Image}
@@ -594,7 +594,8 @@ noncomputable def realLiftOfRun {prod : Production} {raw : List (Slice Std.U8)} 
       obtain ⟨_, _, _, _, hm, _⟩ := lifted.origin _ hprog
       have mmem : lifted.input.m ∈ st.beam.modules.val := List.mem_of_getElem? hm
       have insMem : ins ∈ lifted.input.m.code.val := List.mem_of_getElem? at_
-      have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).1
+      have h := (Narrow.CompileSpec.f0Instr spec _ mmem ins insMem).opcode_mem
+      rw [LiftAdmit.opcodes_eq] at h
       rcases op with e | e <;> rw [e] at h <;> revert h <;> decide }
 
 /-- `realLiftOfRun`'s beam program is the run's. -/
