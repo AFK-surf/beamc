@@ -114,13 +114,14 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
   obtain ⟨i, ins, w, i1, l, insAt, op, arg2, next, labelOf, lv, wv, wSmall⟩ := funsDecoded bytes d decodedRun fe feMem
   have labelOfStrip : beamc_core.beam.validate.label_of (stripReflection d) i1 = ok (some l) := by
     rw [← labelOf]; rfl
+  have defsD := Frontend.check_labels_defs labelsChecked
   have kIn := (List.getElem?_eq_some_iff.mp mBAt).1
   have modFit := modules_fit real.projects
   rw [planProg] at modFit
   -- the lifted function of that `func_info` is `id`
   obtain ⟨callee, g, calleeAt, calleeNe, -, -, -, -, -⟩ :=
     LiftFunTEntry.funT_entry_function real.lifts real.prepares unique mBAt
-      mcBAt (by omega) (Frontend.check_labels_defs labelsChecked)
+      mcBAt (by omega) defsD
       (ranges _ (List.mem_of_getElem? mBAt)) insAt op arg2 next labelOfStrip (by rw [wv]; exact fe.arity.hBounds)
   have calleeId : callee.val = id.val := by
     rw [← lv, calleeAt] at feNamed
@@ -153,7 +154,7 @@ theorem funEntry_info (labels : LabelsUniqueF0) (funsDecoded : FunTDecodedF0)
     rw [l1Eq]
     simp only [BeamcCore.Lift.ssa.program.label_num] at labNum
     exact (Result.ok_injective labNum).symm
-  have l1l : l1 = l := UScalar.eq_of_val_eq (by rw [← labEq, labV])
+  have l1l : l = l1 := (UScalar.eq_of_val_eq (by rw [← labEq, labV]) : l1 = l).symm
   subst l1l
   have sameI : i1' = i1 := uniq _ _ _ lab1 labelOf
   subst sameI
