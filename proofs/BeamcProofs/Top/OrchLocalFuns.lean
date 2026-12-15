@@ -1194,10 +1194,11 @@ theorem rdLe32_fmt {r : List Std.U8} {p : Nat} {fmt : Std.U32}
 private theorem slice_eq_deref (tail : alloc.vec.Vec Std.U8) (hb : tail.val.length ≤ Usize.max) :
     Slice.from tail.val hb = alloc.vec.Vec.deref tail := rfl
 
-/-- `tailRowsOf` on the tail `table_rows` accepted. -/
-theorem tailRowsOf_eq (tail : alloc.vec.Vec Std.U8) (lf : Bool) (first rows : Std.Usize)
+/-- `tailRowsOfWith` on the tail `table_rows` accepted, for any row reader. -/
+theorem tailRowsOfWith_eq {α : Type} (read : List Std.U8 → Nat → Nat → List α)
+    (tail : alloc.vec.Vec Std.U8) (lf : Bool) (first rows : Std.Usize)
     (h : BeamcCore.Orch.closure_rows.table_rows (alloc.vec.Vec.deref tail) lf = ok (some (first, rows))) :
-    tailRowsOf tail.val lf = some (rowsOf tail.val first.val rows.val) := by
+    tailRowsOfWith read tail.val lf = some (read tail.val first.val rows.val) := by
   have hb : tail.val.length ≤ Usize.max := tail.property
   have h' : BeamcCore.Orch.closure_rows.table_rows (Slice.from tail.val hb) lf = ok (some (first, rows)) := by
     rw [slice_eq_deref]; exact h
@@ -1207,18 +1208,26 @@ theorem tailRowsOf_eq (tail : alloc.vec.Vec Std.U8) (lf : Bool) (first rows : St
     have e := Result.ok_injective (hp.choose_spec.symm.trans h')
     simp only [Option.some.injEq] at e
     exact e
-  unfold tailRowsOf
+  unfold tailRowsOfWith
   rw [dif_pos hb, dif_pos hp, hch]
 
+/-- `tailRowsOf` on the tail `table_rows` accepted. -/
+theorem tailRowsOf_eq (tail : alloc.vec.Vec Std.U8) (lf : Bool) (first rows : Std.Usize)
+    (h : BeamcCore.Orch.closure_rows.table_rows (alloc.vec.Vec.deref tail) lf = ok (some (first, rows))) :
+    tailRowsOf tail.val lf = some (rowsOf tail.val first.val rows.val) :=
+  tailRowsOfWith_eq rowsOf tail lf first rows h
+
 /-- **`IMAGE-FUNS`, read from the image**: the program `finish_checked` returns has local fun rows
-(`localFunRows`, read from its `.rodata`) that are the rows of the tail it linked: every Mach
-closure has its row, and in the certified build the rows are exactly the closures. -/
+(`localFunRowsWith`, read from its `.rodata` by any row reader) that are the rows of the tail it
+linked: every Mach closure has its row, and in the certified build the rows are exactly the
+closures. -/
 theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEnds E) (e0 e1 : E)
     (m : mach.PhysMachProgram) (target : Target) (c : Bool)
     (img : BeamcCore.Verify.encode.CompiledProgram)
     (h : BeamcCore.Orch.finish_checked ends e0 m target c = ok (.Ok img, e1)) :
     ∃ (tail : alloc.vec.Vec Std.U8) (first rows : Std.Usize),
-      localFunRows img = some (rowsOf tail.val first.val rows.val) ∧
+      (∀ {α : Type} (read : List Std.U8 → Nat → Nat → List α),
+        localFunRowsWith read img = some (read tail.val first.val rows.val)) ∧
       (∀ mod fid n, MachClosure m target mod fid n →
         tailFuns img.funcs.val (rowsOf tail.val first.val rows.val) mod fid = some n) ∧
       (c = true → ∀ mod fid n,
@@ -1277,10 +1286,11 @@ theorem finish_checked_localFunRows {E : Type} (ends : BeamcCore.Orch.PipelineEn
     rw [List.getElem?_drop, htail j, deref_val_orch]
   have hlf : decide (fmt.val % 8 = 1) = lf := by
     rw [hf2]; cases lf <;> simp
-  unfold localFunRows
+  intro α read
+  unfold localFunRowsWith
   rw [dif_pos hex, hch, hrd]
   dsimp only
   rw [if_pos hf1, hdrop, hlf]
-  exact tailRowsOf_eq tail lf first rows hrows
+  exact tailRowsOfWith_eq read tail lf first rows hrows
 
 end BeamcProofs.Top.Orch.LocalFuns

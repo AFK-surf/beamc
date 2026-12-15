@@ -658,7 +658,8 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     (hcsr : CsrMaskRows st.mach)
     (hfits : (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog.FrameFits
       Arch.x86)
-    (hbif : bifOfKey = directBifKey obj) :
+    (hbif : bifOfKey = directBifKey obj)
+    (hfi : ∀ g, programFunIndex final g = none) :
     ProgOfImage Arch.x86 obj literals bootRet
       (instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).prog
       ((instX86 st (Image.ofProgram final) out w addrs bootRet literals bifOfKey).tbl W) := by
@@ -677,7 +678,7 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     { table := ?_, stackRoots := ?_, frameSize := ?_, csrMask := ?_, walked := ?_, atomName := ?_,
       literals := rfl,
       entryRet := rfl, funcCount := ?_, funcAt := ?_, modAtom := ?_, bifOfKey := hbif,
-      xret := ?_ }
+      xret := ?_, funIndexAt := ?_ }
   · rw [hent]; rfl
   · intro g k e hsc he
     obtain ⟨f, op, sp, hf, hop, hsp, hne, hcs, -⟩ := safepointCall_op (W := W) hsc
@@ -778,5 +779,10 @@ theorem instX86_progOfImage {W : Type} {st : Stages} {out final : encode.Compile
     have hx : obj.xret = (CompiledTables.ofProgram out).xret := by
       rw [hxr.1]; simp only [Image.ofProgram, Image.ofCompiled, CompiledTables.ofProgram, hsyms]
     rw [hx, layout_xret h]; rfl
+  · -- the certified build links no local fun row (`programFunIndex_certified`)
+    intro g
+    rw [hxr.2.2.2]
+    show none = programFunIndex final g
+    rw [hfi g]
 
 end BeamcProofs.Top.ProgOfImageX86

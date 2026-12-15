@@ -110,5 +110,12 @@ structure ProgOfImage {W : Type} (arch : Arch) (obj : Image) (literals : Mem) (b
   bifOfKey : prog.bifOfKey = directBifKey obj
   /-- `beamc_xret`, where an `apply` the runtime ran returns to. -/
   xret : obj.xret.map (BitVec.ofNat 64) = some prog.xret
+  /-- The closure identity of each function is the object's (FUNINDEX-OF-IMAGE): the `new_index`
+  of its local fun row (`Image.funIndex`, `programFunIndex`), the FunT index `beamrt_make_fun`
+  interns its closures under (`program::local_fun`) and `RowSem.makeFun` / `applyFun` read
+  (`Prog.funIndexAt`). That this is the lift's FunT index (`LiftFunIndex.funIndexOf`) is the Rust
+  check `FUNINDEX-NEWINDEX-CHECK` (switch gate); the certified build links no row, so it is
+  `none` there (`ImageFuns.programFunIndex_certified`). -/
+  funIndexAt : ∀ g, prog.funIndexAt g = obj.funIndex g
 
 end BeamcProofs.Top

@@ -4,6 +4,7 @@ import BeamcProofs.Top.ProgOfImageInstX86
 import BeamcProofs.Top.CertifiedSame
 import BeamcProofs.Top.NativeMarksX86
 import BeamcProofs.Top.NativePrefixWireX86
+import BeamcProofs.Top.ImageFuns
 
 /-!
 # The x86-64 conclusion of a certified run at `instX86` (owner K2)
@@ -125,6 +126,7 @@ theorem nativeMachEvConcl_x86_certified {World : Type} {obj : Image}
     (literals := literals) ht (certified_layout_same _ _ _ _ hv) hsmaps
     hatoms hfun hsyms agrees (EncInX86.narrowWit_of_certified hv)
     (ExportsX86Cert.xentries_of_certified hv) hP hW csrRows frameFits rfl
+    (BeamcProofs.Top.ImageFuns.programFunIndex_certified hfin)
   obtain ⟨⟨pad, hpad⟩, -, hent, -, extra, hrel, hextra, -, -⟩ := agrees
   have exports : ∀ m f a e, obj.entries m f a = some e → ∃ g,
       machFuncOfExport st.mach m f a = some g ∧

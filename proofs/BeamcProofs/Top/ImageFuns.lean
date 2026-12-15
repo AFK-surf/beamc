@@ -45,12 +45,44 @@ theorem programFuns_certified {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} 
     programFuns out = fun _ _ => none := by
   obtain ⟨tail, first, rows, hrows, _, hiff, hno⟩ :=
     Orch.LocalFuns.finish_checked_localFunRows ends e0 e1 m target true out h
+  have hrows' : localFunRows out = some (rowsOf tail.val first.val rows.val) := hrows rowsOf
   funext mod fid
   unfold programFuns
-  rw [hrows]
+  rw [hrows']
   cases ht : tailFuns out.funcs.val (rowsOf tail.val first.val rows.val) mod fid with
   | none => simp [ht]
   | some n => exact absurd ((hiff rfl mod fid n).1 ht) (hno rfl mod fid n)
+
+/-- **The certified build's image has no closure identity** (FUNINDEX-OF-IMAGE on the narrow
+scope): every row `programFunIndex` could read is a local fun row at a function's x-entry, which
+would give that function a closure (`tailFuns`, the same rows read for their free counts), and the
+certified build accepts none. -/
+theorem programFunIndex_certified {E : Type} {ends : BeamcCore.Orch.PipelineEnds E} {e0 e1 : E}
+    {m : BeamcCore.Mach.mach.PhysMachProgram} {target : BeamcCore.Opt.Target}
+    {out : BeamcCore.Verify.encode.CompiledProgram}
+    (h : BeamcCore.Orch.finish_checked ends e0 m target true = ok (.Ok out, e1)) :
+    ∀ g, programFunIndex out g = none := by
+  obtain ⟨tail, first, rows, hrows, _, hiff, hno⟩ :=
+    Orch.LocalFuns.finish_checked_localFunRows ends e0 e1 m target true out h
+  intro g
+  unfold programFunIndex
+  rw [hrows indexRowsOf]
+  cases hcf : out.funcs.val[g]? with
+  | none => simp
+  | some cf =>
+    by_cases hx : cf.xentry.val = 0
+    · simp [hx]
+    · cases hk : (List.range rows.val).find?
+          (fun k => rdv tail.val (first.val + 28 * k) == cf.xentry.val) with
+      | none =>
+        simp [hx, indexRowsOf, List.find?_map, Function.comp_def, hk]
+      | some k =>
+        exfalso
+        have ht : tailFuns out.funcs.val (rowsOf tail.val first.val rows.val)
+            (rdv tail.val (first.val + 28 * k + 8)) g =
+            some (rdv tail.val (first.val + 28 * k + 4)) := by
+          simp [tailFuns, hcf, hx, rowsOf, List.find?_map, Function.comp_def, hk]
+        exact hno rfl _ g _ ((hiff rfl _ g _).1 ht)
 
 /-- A booted call of a model that boots with the object's table `obj.funs`, where that table is
 empty, is valid for every program. -/

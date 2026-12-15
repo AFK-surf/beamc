@@ -210,6 +210,13 @@ structure Image where
   loader reads (`LoadsImage.booting` boots with it, `META-LOAD`); `DriverAgrees` ties it to the
   compiled image. -/
   funs : FunSignatures := fun _ _ => none
+  /-- The object's closure identities (`IMAGE-DATA`, FUNINDEX-OF-IMAGE): for function `g` (by
+  `funcs` index), the `new_index` of the local fun row at `g`'s x-entry, the FunT index
+  `beamrt_make_fun` interns `g`'s closures under (`program::local_fun`, `fun_entry`); `none` when
+  no row has that x-entry. Read from the object's local fun rows (`programFunIndex`), never chosen
+  by a proof: `ProgOfImage.funIndexAt` binds `Prog.funIndexAt` to it and `DriverAgrees` ties it to
+  the compiled image. -/
+  funIndex : Nat → Option Nat := fun _ => none
   /-- The text offset of `beamc_xret` (`SYM_XRET`), the return trampoline of the boot frame and of
   x-entry calls; `none` if the object defines no such symbol. -/
   xret : Option Nat := none
@@ -306,17 +313,27 @@ def tailFuns (funcs : List BeamcCore.Verify.encode.CompiledFunc) (rows : List (N
     | none => none
     | some r => if r.2.2 = m then some r.2.1 else none
 
+/-- The `rows` local fun rows from byte `first` of `t`: `(xentry, new_index)` of each 28-byte
+`LocalFunEntry` (`new_index` at byte 20, `abi_names::tables::LocalFunEntry`). -/
+def indexRowsOf (t : List Std.U8) (first rows : Nat) : List (Nat × Nat) :=
+  (List.range rows).map fun r => (rdv t (first + 28 * r), rdv t (first + 28 * r + 20))
+
 /-- The local fun rows of the reflection tail `t` (`table_rows`' format, `lf` the format word's
-`LOCAL_FUNS` flag); `none` when `t` is not so shaped. A fixed reading: the extracted `table_rows`
-on `t`, then `rowsOf`. -/
-noncomputable def tailRowsOf (t : List Std.U8) (lf : Bool) : Option (List (Nat × Nat × Nat)) :=
+`LOCAL_FUNS` flag), each read by `read`; `none` when `t` is not so shaped. A fixed reading: the
+extracted `table_rows` on `t`, then `read`. -/
+noncomputable def tailRowsOfWith {α : Type} (read : List Std.U8 → Nat → Nat → List α)
+    (t : List Std.U8) (lf : Bool) : Option (List α) :=
   open Classical in
   if hb : t.length ≤ Usize.max then
     if hp : ∃ p : Std.Usize × Std.Usize,
         BeamcCore.Orch.closure_rows.table_rows (Slice.from t hb) lf = ok (some p) then
-      some (rowsOf t hp.choose.1.val hp.choose.2.val)
+      some (read t hp.choose.1.val hp.choose.2.val)
     else none
   else none
+
+/-- `tailRowsOfWith rowsOf`: `(xentry, num_free, mod_atom)` of each row. -/
+noncomputable abbrev tailRowsOf (t : List Std.U8) (lf : Bool) : Option (List (Nat × Nat × Nat)) :=
+  tailRowsOfWith rowsOf t lf
 
 /-- **The local fun rows of a compiled program's `.rodata`**, read as the runtime reads them: the
 export table at the `beamc_export_table` symbol (`meta::table`, as `CompiledTables.ofProgram`
@@ -324,8 +341,8 @@ reads the exports), its header's format word (`rdLe32` at `+ 4`: `REFLECTION` se
 displacement `fmt % 2^31 - fmt % 8` to the reflection tail, `LOCAL_FUNS` the low bit), the tail
 from there to the end of `.rodata`, and its rows (`tailRowsOf`). A fixed definition of `out`:
 no proof chooses how it is read. -/
-noncomputable def localFunRows (out : BeamcCore.Verify.encode.CompiledProgram) :
-    Option (List (Nat × Nat × Nat)) :=
+noncomputable def localFunRowsWith {α : Type} (read : List Std.U8 → Nat → Nat → List α)
+    (out : BeamcCore.Verify.encode.CompiledProgram) : Option (List α) :=
   open Classical in
   if h : ∃ ab : Std.Usize × Std.Usize,
       BeamcCore.Verify.encode.verify.meta.table out beamc_core.abi.SYM_EXPORT_TABLE = ok (.Ok ab) then
@@ -333,9 +350,15 @@ noncomputable def localFunRows (out : BeamcCore.Verify.encode.CompiledProgram) :
     | none => none
     | some fmt =>
       if fmt / 2 ^ 31 = 1 then
-        tailRowsOf (out.rodata.val.drop (h.choose.1.val + (fmt % 2 ^ 31 - fmt % 8))) (fmt % 8 = 1)
+        tailRowsOfWith read (out.rodata.val.drop (h.choose.1.val + (fmt % 2 ^ 31 - fmt % 8)))
+          (fmt % 8 = 1)
       else none
   else none
+
+/-- `localFunRowsWith rowsOf`: `(xentry, num_free, mod_atom)` of each linked row. -/
+noncomputable abbrev localFunRows (out : BeamcCore.Verify.encode.CompiledProgram) :
+    Option (List (Nat × Nat × Nat)) :=
+  localFunRowsWith rowsOf out
 
 /-- The local fun signature table of a compiled program (`IMAGE-DATA`, `Image.funs`): the closure
 of function `fid` of module `m` the runtime finds in the linked local fun rows (`localFunRows`,
@@ -347,10 +370,25 @@ noncomputable def programFuns (out : BeamcCore.Verify.encode.CompiledProgram) : 
     let cf ← out.funcs.val[fid]?
     pure ⟨cf.arity.val - n, n⟩
 
+/-- **The closure identities of a compiled program** (`IMAGE-DATA`, `Image.funIndex`,
+FUNINDEX-OF-IMAGE): for function `g`, the `new_index` of the first linked local fun row
+(`localFunRowsWith indexRowsOf`, read as `localFunRows` reads the rows) whose x-entry is `g`'s
+(`out.funcs`; `0` is no x-entry). The rows' x-entries strictly increase (`check_local_funs`), so
+the x-entry names the row in the table; the runtime's `program::local_fun` finds it by
+`(xentry, num_free)`, so a `MakeFun` call reaches it only when its `nfree` is the row's `num_free`
+(F0_HOP_PREMISES `FUNINDEX-OF-IMAGE`, `MAKE-FUN-LINK`'s nfree half). -/
+noncomputable def programFunIndex (out : BeamcCore.Verify.encode.CompiledProgram) (g : Nat) :
+    Option Nat := do
+  let rows ← localFunRowsWith indexRowsOf out
+  let cf ← out.funcs.val[g]?
+  if cf.xentry.val = 0 then none else
+  (rows.find? (fun r => r.1 == cf.xentry.val)).map (·.2)
+
 /-- **The certified run's image**: the validated `CompiledProgram` (`finish_checked`'s output)
 read as an `Image`. -/
 noncomputable def Image.ofProgram (out : BeamcCore.Verify.encode.CompiledProgram) : Image :=
-  { Image.ofCompiled (CompiledTables.ofProgram out) with funs := programFuns out }
+  { Image.ofCompiled (CompiledTables.ofProgram out) with
+    funs := programFuns out, funIndex := programFunIndex out }
 
 /-- The production functions that are not extracted yet, as explicit parameters of the
 top-level theorem. Each stands for one Rust function; that it *is* that function is a `META`

@@ -161,6 +161,7 @@ theorem progOfImage_f0 (W : Type) :
       rw [h1, h2]; rfl
   bifOfKey := rfl
   xret := rfl
+  funIndexAt _ := rfl
 
 /-- **R10 non-vacuity**: some program and runtime table satisfy `ProgOfImage` on `objF0`. -/
 theorem progOfImage_f0_nonempty (W : Type) :
