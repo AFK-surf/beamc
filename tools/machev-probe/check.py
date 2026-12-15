@@ -114,6 +114,20 @@ def admitted_builtins():
         sys.exit(2)
     return set(rows)
 
+def suspend_keys():
+    """NativeThunk keys of the RT_ENTRIES rows with `suspends: true`
+    (crates/beamc-core/src/mach_verify/linear/table.rs); None when the table has no RT_ENTRIES."""
+    import re
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/mach_verify/linear/table.rs")
+    src = open(p).read() if os.path.exists(p) else ""
+    if "RT_ENTRIES" not in src:
+        return None
+    rows = re.findall(r"RtEntry \{ key: NativeThunk::(\w+),(.*?)\}", src, re.S)
+    if not rows:
+        print("check.py: RT_ENTRIES present but no row read from %s" % p)
+        sys.exit(2)
+    return {k for k, body in rows if re.search(r"suspends: true", body)}
+
 def direct_bifs():
     """`call_bif_direct`'s BIF ids (crates/beamc-core/src/abi_names/direct_bif.rs)."""
     import os, re
@@ -136,7 +150,10 @@ def main():
         sys.exit(1)
     restores = [e["c10restore"] for e in evs if "c10restore" in e]
     abandoned = sum(e["c10abandoned"] for e in evs if "c10abandoned" in e)
+    evs_all = evs
     sigfuns = next((e["meta_signals"] for e in evs if "meta_signals" in e), None)
+    c12_sets = [e["c12"] for e in evs if "c12" in e]
+    c12_between = [e["c12between"] for e in evs if "c12between" in e]
     evs = [e for e in evs if "callee" in e]
     maxp = int(sys.argv[sys.argv.index("--max-print") + 1]) if "--max-print" in sys.argv else 5
     tnv = int(rows.get("consts", {}).get("theNonValue", "0"), 0) if rows.get("consts") else None
@@ -472,6 +489,67 @@ def main():
         print("\n## %s / %s: %d" % (c, cl, len(lst)))
         for eid, site, msg in lst[:maxp]:
             print("  #%d at %s: %s" % (eid, site, msg))
+    # C12 (exit signals as the environment's end): (a) every pending exit is set inside
+    # fetch_signals: a change of pending_exit between two fetches, or a consumed pending exit no
+    # fetch set, fails unless its caller is a scoped end (grow's system_limit: STACK-EXIT);
+    # (b) a killed compiled process's last runtime entry is a row that suspends (RT_ENTRIES
+    # `suspends: true`, read from table.rs; not checked while there is no RT_ENTRIES).
+    # A dispatch thunk's call suspends when its row or the builtin behind it does
+    # (call_suspends(t, b) = t.suspends || b.suspends, P1 12-15): an admitted builtin has the
+    # ADMITTED row (suspends: false), any other builtin (or one this check cannot name) has no row
+    # and counts as suspending.
+    susp = suspend_keys()
+    c12b = {"suspends": 0, "other": 0, "not_compiled": 0}
+    def builtin_of(c):
+        x = c.get("last_arg")
+        if x is None:
+            return None
+        if c["last_entry"] == "CallBifDirect":
+            return dbif.get((x & 0xFFFFFFFF) >> 20)
+        m, f, n = x & 0xFFFF, (x >> 16) & 0xFFFF, (x >> 32) & 0xFFFF
+        return "%s:%s/%d" % (atoms[m], atoms[f], n) if atoms and m < len(atoms) and f < len(atoms) else None
+    dispatch = ("CallBifDirect", "ApplyMfaPacked", "ApplyMfa", "ApplyFun")
+    for c in c12_sets:
+        if c.get("last_entry") is None:
+            c12b["not_compiled"] += 1
+        elif susp is None:
+            pass
+        elif c["last_entry"] in susp:
+            c12b["suspends"] += 1
+        elif c["last_entry"] in dispatch and builtin_of(c) not in admitted:
+            # the builtin has no row (or is not named): suspends
+            c12b["suspends"] += 1
+            stats[("c12", "builtin-suspends")] += 1
+        else:
+            c12b["other"] += 1
+            fails[("c12", "C12b killed outside a suspending entry")].append(
+                (0, "", "process %d: last runtime entry %s%s is not a suspends row (RT_ENTRIES: %s); taken in %s" %
+                 (c["pid"], c["last_entry"], " (" + str(builtin_of(c)) + ", admitted)" if c["last_entry"] in dispatch else "",
+                  ",".join(sorted(susp)), c.get("caller"))))
+    for b in c12_between:
+        bt = b.get("bt", "")
+        # STACK-EXIT: grow's own system_limit only (the pending reason is the atom system_limit,
+        # preassigned id 17: an immediate atom word in the PendingExit bytes)
+        sl = struct.pack("<Q", (17 << 6) | 0x0B).hex()
+        if ("grow_stack" in bt or "stack_exhausted" in bt) and sl in (b.get("pe") or ""):
+            stats[("c12", "stack-exit")] += 1
+            continue
+        frames = [l.split(" in ")[-1].split(" (")[0] for l in bt.splitlines() if l.startswith("#")][:6]
+        fails[("c12", "C12a pending exit set outside fetch_signals")].append(
+            (0, "", "process %d%s: %s" % (b["pid"], " consumed at " + b["consumed_at"] if b.get("consumed_at") else "", " <- ".join(frames))))
+    c12_meta = next((e["meta_c12"] for e in evs_all if "meta_c12" in e), None)
+    if c12_meta is None:
+        print("- C12 not armed (no meta_c12: the probe predates C12 or its layout lacks pending_exit / id)")
+    elif not c12_sets and not c12_between:
+        print("- C12: no exit observed (fetch_signals breakpoints: %d)" % c12_meta.get("fetch", 0))
+    if c12_sets or c12_between:
+        print("- C12 exits set in fetch_signals %d (callers %s); set elsewhere %d (stack-exit %d); killed compiled processes: last entry suspends %d (of them through a builtin without a row %d), other %d, not compiled %d%s" %
+              (len(c12_sets), dict(collections.Counter(c.get("caller") for c in c12_sets)), len(c12_between), stats[("c12", "stack-exit")],
+               c12b["suspends"], stats[("c12", "builtin-suspends")], c12b["other"], c12b["not_compiled"], "" if susp is not None else " (C12b not checked: no RT_ENTRIES in table.rs)"))
+    for k in sorted(k for k in fails if k[0] == "c12"):
+        print("## c12 / %s: %d" % (k[1], len(fails[k])))
+        for eid, site, msg in fails[k][:maxp]:
+            print("  %s" % msg)
     print("- C11 admitted builtins (ADMITTED): %d; signal functions probed: %s" %
           (len(admitted), ", ".join(sigfuns) if sigfuns else "none (signals unmeasured)"))
     hard = sum(len(v) for k, v in fails.items() if "v2" not in k[1])

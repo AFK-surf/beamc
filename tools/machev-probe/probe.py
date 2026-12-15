@@ -431,6 +431,105 @@ class Entry(gdb.Breakpoint):
         pending.setdefault(ra, []).append((eid, self.callee, s["regs"]["r15"], rsp + 8, s))
         return False
 
+# C12 (exit signals as the environment's end, lead 12-15 12:01): every pending exit is set inside
+# `beamrt::scheduler::fetch_signals` (the machine takes the exit signal there), and a killed
+# compiled process's last runtime entry is one of the rows that suspend. The probe records, per
+# process (`Process.id`): each fetch_signals call that sets pending_exit (with its caller), any
+# change of pending_exit between two fetches, every consumption of a pending exit
+# (mark_exit / exit_helper / die_now) and the last runtime entry its compiled code called.
+C12_ON = LAYOUT is not None and "pending_exit" in LAYOUT and "id" in LAYOUT
+c12_last_pe, c12_set_in_fetch, c12_last_entry = {}, {}, {}
+c12_last_arg = {}
+C12_NONE = []
+
+def c12_pid(p):
+    return rd64(p + LAYOUT["id"])
+
+def c12_pe(p):
+    b = rd(p + LAYOUT["pending_exit"], LAYOUT["pending_exit_bytes"])
+    return b.hex() if b else None
+
+def c12_caller():
+    try:
+        f = gdb.newest_frame().older()
+        return f.name() if f is not None and f.name() else "?"
+    except Exception:
+        return "?"
+
+def c12_bt():
+    try:
+        return gdb.execute("bt 20", to_string=True)
+    except Exception as e:
+        return "bt failed: %s" % e
+
+class C12Fin(gdb.FinishBreakpoint):
+    def __init__(self, p, pre, caller):
+        super().__init__(gdb.newest_frame(), internal=True)
+        self.p, self.pre, self.caller = p, pre, caller
+    def stop(self):
+        try:
+            pid, now = c12_pid(self.p), c12_pe(self.p)
+            c12_last_pe[pid] = now
+            if now != self.pre:
+                c12_set_in_fetch[pid] = now
+                OUT.write(json.dumps({"c12": {"pid": pid, "caller": self.caller,
+                                              "last_entry": c12_last_entry.get(pid),
+                                              "last_arg": c12_last_arg.get(pid)}}) + "\n")
+        except Exception:
+            ERR.write("c12 fin\n" + traceback.format_exc()); ERR.flush()
+        return False
+    def out_of_scope(self):
+        pass
+
+class C12Fetch(gdb.Breakpoint):
+    def stop(self):
+        try:
+            p = int(gdb.parse_and_eval("$rdi")); pid, pre = c12_pid(p), c12_pe(p)
+            if not C12_NONE:
+                C12_NONE.append(pre)  # the first fetch of the first process: nothing pending
+            if pid in c12_last_pe and pre != c12_last_pe[pid] and pre != C12_NONE[0]:
+                OUT.write(json.dumps({"c12between": {"pid": pid, "pe": pre, "bt": c12_bt()}}) + "\n")
+            C12Fin(p, pre, c12_caller())
+        except Exception:
+            ERR.write("c12 fetch\n" + traceback.format_exc()); ERR.flush()
+        return False
+
+class C12Consume(gdb.Breakpoint):
+    def stop(self):
+        try:
+            p = int(gdb.parse_and_eval("$rdi")); pid, v = c12_pid(p), c12_pe(p)
+            if C12_NONE and v != C12_NONE[0] and c12_set_in_fetch.get(pid) != v:
+                OUT.write(json.dumps({"c12between": {"pid": pid, "pe": v, "consumed_at": self.location, "bt": c12_bt()}}) + "\n")
+        except Exception:
+            ERR.write("c12 consume\n" + traceback.format_exc()); ERR.flush()
+        return False
+
+class C12Entry(gdb.Breakpoint):
+    def __init__(self, sym, key):
+        super().__init__("'%s'" % sym, internal=True)
+        self.key = key
+    def stop(self):
+        try:
+            pid = c12_pid(int(gdb.parse_and_eval("$r15")))
+            c12_last_entry[pid] = self.key
+            # the builtin behind a dispatch thunk (CallBifDirect: the BIF key, ApplyMfaPacked: the
+            # packed m/f/a), for check.py's combined suspends (thunk row or builtin row)
+            c12_last_arg[pid] = int(gdb.parse_and_eval("(unsigned long)$rsi")) if self.key in ("CallBifDirect", "ApplyMfaPacked") else None
+        except Exception:
+            pass
+        return False
+
+def c12_entry_keys():
+    """Runtime entry symbol -> NativeThunk key, from `native_thunks!` (abi_names/native_thunk.rs):
+    the thunk and its exported helper."""
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../crates/beamc-core/src/abi_names/native_thunk.rs")
+    out = {}
+    for m in re.finditer(r"^\s*(\w+) => (beamrt_\w+)(?:, \w+::(\w+))?;", open(src).read(), re.M):
+        out[m.group(2)] = m.group(1)
+        if m.group(3) and m.group(3).startswith("beamrt_"):
+            out[m.group(3)] = m.group(1)
+    return out
+
 gdb.execute("set pagination off")
 gdb.execute("set confirm off")
 gdb.execute("set breakpoint pending on")
@@ -473,6 +572,24 @@ for _f in SIGNAL_FUNS:
     except Exception:
         pass
 OUT.write(json.dumps({"meta_signals": SIGNAL_FUNS}) + "\n")
+if C12_ON:
+    try:
+        import subprocess
+        _nm = [l.split() for l in subprocess.run(["nm", gdb.current_progspace().filename], capture_output=True, text=True).stdout.splitlines()]
+        _names = {p[2] for p in _nm if len(p) == 3 and p[1] in "tT"}
+        _fetch = sorted(n for n in _names if re.search(r"6beamrt9scheduler13fetch_signals$", n))
+        if not _fetch:
+            ERR.write("C12: fetch_signals has no symbol of its own\n"); ERR.flush()
+        OUT.write(json.dumps({"meta_c12": {"fetch": len(_fetch)}}) + "\n")
+        for _n in _fetch:
+            C12Fetch("'%s'" % _n, internal=True)
+        for _n in sorted(n for n in _names if re.search(r"6beamrt9scheduler(9mark_exit|11exit_helper|7die_now)$", n)):
+            C12Consume("'%s'" % _n, internal=True)
+        for _sym, _key in sorted(c12_entry_keys().items()):
+            if _sym in _names:
+                C12Entry(_sym, _key)
+    except Exception as e:
+        ERR.write("C12: setup failed (%s)\n" % e); ERR.flush()
 for _gc in ("beamrt::gc::collect_at_call", "beamrt::gc::collect_wanted_at_call", "beamrt::gc::collect_at_suspend"):
     try:
         GcCount(_gc, internal=True)
