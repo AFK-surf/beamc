@@ -58084,6 +58084,23 @@ def opt_verify.same_exit_runs
   := do
   opt_verify.same_exit_runs_loop0 fx gx opt_verify.VALID 0#usize 0#usize
 
+/-- [beamc_core::ssa_sym::ssa::OP_BOX_BOOL]
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs'
+    Visibility: public -/
+@[global_simps, irreducible] def ssa_sym.ssa.OP_BOX_BOOL : Std.U16 := 30#u16
+
+/-- [beamc_core::ssa_sym::ssa::box_bool_if]:
+    Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
+def ssa_sym.ssa.box_bool_if
+  (ar : ssa_sym.sym.Arena) (t : Std.U32) (boxed : Bool) :
+  Result (Std.U32 × ssa_sym.sym.Arena)
+  := do
+  if boxed
+  then
+    ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op ssa_sym.ssa.OP_BOX_BOOL t
+      ssa_sym.sym.NONE)
+  else ok (t, ar)
+
 /-- [beamc_core::ssa_sym::ssa::arg]:
     Source: 'crates/beamc-core/src/ssa_sym/ssa.rs' -/
 def ssa_sym.ssa.arg
@@ -58482,9 +58499,17 @@ def ssa_sym.ssa.instr_sym
     else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
          ok (r, ar)
   | ssa.SsaInstr.ConstNil dst =>
-    let (n, ar1) ← ssa_sym.sym.Arena.intern ar ssa_sym.sym.Node.NilC
-    let r ← ssa_sym.ssa.pure dst n
-    ok (r, ar1)
+    let vt ← ssa_sym.ssa.vt f dst
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
+    if b
+    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+    else
+      let (n, ar1) ← ssa_sym.sym.Arena.intern ar ssa_sym.sym.Node.NilC
+      let r ← ssa_sym.ssa.pure dst n
+      ok (r, ar1)
   | ssa.SsaInstr.ConstFloatBits dst bits =>
     let ty ← ssa_sym.ssa.vt f dst
     let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq ty ssa.ValType.F64
@@ -58781,15 +58806,23 @@ def ssa_sym.ssa.instr_sym
       then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
            ok (r, ar)
       else
-        let (l, ar1) ← ssa_sym.ssa.list ar args
-        let i := alloc.vec.Vec.len elems
-        let i1 ← lift (UScalar.hcast .I64 i)
-        let (n, ar2) ← ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Int i1)
-        let (s, ar3) ←
-          ssa_sym.sym.Arena.intern ar2 (ssa_sym.sym.Node.Op
-            ssa_sym.ssa.OP_MAKE_TUPLE l n)
-        let r ← ssa_sym.ssa.pure dst s
-        ok (r, ar3)
+        let s := alloc.vec.Vec.deref elems
+        let b1 ← ssa_sym.ssa.all_of f s ssa.ValType.Term
+        if b1
+        then
+          let (l, ar1) ← ssa_sym.ssa.list ar args
+          let i := alloc.vec.Vec.len elems
+          let i1 ← lift (UScalar.hcast .I64 i)
+          let (n, ar2) ←
+            ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Int i1)
+          let (s1, ar3) ←
+            ssa_sym.sym.Arena.intern ar2 (ssa_sym.sym.Node.Op
+              ssa_sym.ssa.OP_MAKE_TUPLE l n)
+          let r ← ssa_sym.ssa.pure dst s1
+          ok (r, ar3)
+        else
+          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+          ok (r, ar)
   | ssa.SsaInstr.TupleGet dst tuple idx =>
     let vt ← ssa_sym.ssa.vt f tuple
     let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
@@ -58812,14 +58845,39 @@ def ssa_sym.ssa.instr_sym
            ok (r, ar)
     else let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
          ok (r, ar)
-  | ssa.SsaInstr.MakeCons dst _ _ =>
-    let i ← ssa_sym.ssa.arg args 0#usize
-    let i1 ← ssa_sym.ssa.arg args 1#usize
-    let (s, ar1) ←
-      ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op ssa_sym.ssa.OP_MAKE_CONS
-        i i1)
-    let r ← ssa_sym.ssa.pure dst s
-    ok (r, ar1)
+  | ssa.SsaInstr.MakeCons dst head tail =>
+    let vt ← ssa_sym.ssa.vt f head
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
+    if b
+    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+    else
+      let vt1 ← ssa_sym.ssa.vt f tail
+      let b1 ←
+        core.cmp.PartialEq.ne.trait_default
+          ssa.ValType.Insts.CoreCmpPartialEqValType vt1 ssa.ValType.Term
+      if b1
+      then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+           ok (r, ar)
+      else
+        let vt2 ← ssa_sym.ssa.vt f dst
+        let b2 ←
+          core.cmp.PartialEq.ne.trait_default
+            ssa.ValType.Insts.CoreCmpPartialEqValType vt2 ssa.ValType.Term
+        if b2
+        then
+          let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+          ok (r, ar)
+        else
+          let i ← ssa_sym.ssa.arg args 0#usize
+          let i1 ← ssa_sym.ssa.arg args 1#usize
+          let (s, ar1) ←
+            ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op
+              ssa_sym.ssa.OP_MAKE_CONS i i1)
+          let r ← ssa_sym.ssa.pure dst s
+          ok (r, ar1)
   | ssa.SsaInstr.ConsHead dst list =>
     let vt ← ssa_sym.ssa.vt f list
     let b ← ssa.ValType.Insts.CoreCmpPartialEqValType.eq vt ssa.ValType.Term
@@ -58902,9 +58960,17 @@ def ssa_sym.ssa.instr_sym
     let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Marker
     ok (r, ar)
   | ssa.SsaInstr.ConstLiteral dst lit =>
-    let (n, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.LitC lit)
-    let r ← ssa_sym.ssa.pure dst n
-    ok (r, ar1)
+    let vt ← ssa_sym.ssa.vt f dst
+    let b ←
+      core.cmp.PartialEq.ne.trait_default
+        ssa.ValType.Insts.CoreCmpPartialEqValType vt ssa.ValType.Term
+    if b
+    then let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
+         ok (r, ar)
+    else
+      let (n, ar1) ← ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.LitC lit)
+      let r ← ssa_sym.ssa.pure dst n
+      ok (r, ar1)
   | ssa.SsaInstr.MakeFun _ _ _ =>
     let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
     ok (r, ar)
@@ -58951,11 +59017,15 @@ def ssa_sym.ssa.instr_sym
                   let i2 ← ssa_sym.ssa.type_test_code t
                   let i3 ← ssa_sym.ssa.OP_TYPE_TEST + i2
                   let i4 ← ssa_sym.ssa.arg args 0#usize
-                  let (s1, ar1) ←
+                  let (t1, ar1) ←
                     ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op i3 i4
                       ssa_sym.sym.NONE)
+                  let b4 ←
+                    ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt
+                      ssa.ValType.Term
+                  let (s1, ar2) ← ssa_sym.ssa.box_bool_if ar1 t1 b4
                   let r ← ssa_sym.ssa.pure vi s1
-                  ok (r, ar1)
+                  ok (r, ar2)
                 else
                   let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                   ok (r, ar)
@@ -58970,11 +59040,15 @@ def ssa_sym.ssa.instr_sym
                   let (i3, ar1) ←
                     ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i2)
                   let i4 ← ssa_sym.ssa.arg args 0#usize
-                  let (s1, ar2) ←
+                  let (t, ar2) ←
                     ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
                       ssa_sym.ssa.OP_TEST_ARITY i4 i3)
+                  let b4 ←
+                    ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt
+                      ssa.ValType.Term
+                  let (s1, ar3) ← ssa_sym.ssa.box_bool_if ar2 t b4
                   let r ← ssa_sym.ssa.pure vi s1
-                  ok (r, ar2)
+                  ok (r, ar3)
                 else
                   let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                   ok (r, ar)
@@ -58990,11 +59064,15 @@ def ssa_sym.ssa.instr_sym
                   let (i7, ar1) ←
                     ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i6)
                   let i8 ← ssa_sym.ssa.arg args 0#usize
-                  let (s1, ar2) ←
+                  let (t, ar2) ←
                     ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
                       ssa_sym.ssa.OP_IS_TAGGED_TUPLE i8 i7)
+                  let b4 ←
+                    ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt
+                      ssa.ValType.Term
+                  let (s1, ar3) ← ssa_sym.ssa.box_bool_if ar2 t b4
                   let r ← ssa_sym.ssa.pure vi s1
-                  ok (r, ar2)
+                  ok (r, ar3)
                 else
                   let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                   ok (r, ar)
@@ -59012,10 +59090,14 @@ def ssa_sym.ssa.instr_sym
                   let i3 ← ssa_sym.ssa.OP_CMP + i2
                   let i4 ← ssa_sym.ssa.arg args 0#usize
                   let i5 ← ssa_sym.ssa.arg args 1#usize
-                  let (s1, ar1) ←
+                  let (t, ar1) ←
                     ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op i3 i4 i5)
+                  let b4 ←
+                    ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt
+                      ssa.ValType.Term
+                  let (s1, ar2) ← ssa_sym.ssa.box_bool_if ar1 t b4
                   let r ← ssa_sym.ssa.pure vi s1
-                  ok (r, ar1)
+                  ok (r, ar2)
                 else
                   let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                   ok (r, ar)
@@ -59173,11 +59255,15 @@ def ssa_sym.ssa.instr_sym
                 let i2 ← ssa_sym.ssa.type_test_code t
                 let i3 ← ssa_sym.ssa.OP_TYPE_TEST + i2
                 let i4 ← ssa_sym.ssa.arg args 0#usize
-                let (s1, ar1) ←
+                let (t1, ar1) ←
                   ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op i3 i4
                     ssa_sym.sym.NONE)
+                let b3 ←
+                  ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt
+                    ssa.ValType.Term
+                let (s1, ar2) ← ssa_sym.ssa.box_bool_if ar1 t1 b3
                 let r ← ssa_sym.ssa.pure vi s1
-                ok (r, ar1)
+                ok (r, ar2)
               else
                 let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                 ok (r, ar)
@@ -59192,11 +59278,15 @@ def ssa_sym.ssa.instr_sym
                 let (i3, ar1) ←
                   ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i2)
                 let i4 ← ssa_sym.ssa.arg args 0#usize
-                let (s1, ar2) ←
+                let (t, ar2) ←
                   ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
                     ssa_sym.ssa.OP_TEST_ARITY i4 i3)
+                let b3 ←
+                  ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt
+                    ssa.ValType.Term
+                let (s1, ar3) ← ssa_sym.ssa.box_bool_if ar2 t b3
                 let r ← ssa_sym.ssa.pure vi s1
-                ok (r, ar2)
+                ok (r, ar3)
               else
                 let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                 ok (r, ar)
@@ -59212,11 +59302,15 @@ def ssa_sym.ssa.instr_sym
                 let (i7, ar1) ←
                   ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Int i6)
                 let i8 ← ssa_sym.ssa.arg args 0#usize
-                let (s1, ar2) ←
+                let (t, ar2) ←
                   ssa_sym.sym.Arena.intern ar1 (ssa_sym.sym.Node.Op
                     ssa_sym.ssa.OP_IS_TAGGED_TUPLE i8 i7)
+                let b3 ←
+                  ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt
+                    ssa.ValType.Term
+                let (s1, ar3) ← ssa_sym.ssa.box_bool_if ar2 t b3
                 let r ← ssa_sym.ssa.pure vi s1
-                ok (r, ar2)
+                ok (r, ar3)
               else
                 let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                 ok (r, ar)
@@ -59234,10 +59328,14 @@ def ssa_sym.ssa.instr_sym
                 let i3 ← ssa_sym.ssa.OP_CMP + i2
                 let i4 ← ssa_sym.ssa.arg args 0#usize
                 let i5 ← ssa_sym.ssa.arg args 1#usize
-                let (s1, ar1) ←
+                let (t, ar1) ←
                   ssa_sym.sym.Arena.intern ar (ssa_sym.sym.Node.Op i3 i4 i5)
+                let b3 ←
+                  ssa.ValType.Insts.CoreCmpPartialEqValType.eq dt
+                    ssa.ValType.Term
+                let (s1, ar2) ← ssa_sym.ssa.box_bool_if ar1 t b3
                 let r ← ssa_sym.ssa.pure vi s1
-                ok (r, ar1)
+                ok (r, ar2)
               else
                 let r ← ssa_sym.ssa.other ssa_sym.ssa.Kind.Unsupported
                 ok (r, ar)
