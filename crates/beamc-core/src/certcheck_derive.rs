@@ -41,6 +41,14 @@ const SH_SHR: u8 = 2;
 // ---- row ids (the closed `match` of `apply_step`) ----
 /// W: seed the domain from literal `a` of `Γ.lits` (`SetCC` backward).
 pub const AX_LIT: u16 = 1;
+/// W: `AX_LIT` for every literal of `Γ.lits` (the epoch's literals), in order.
+pub const AX_SEED: u16 = 5;
+/// W + R: the domain's own propagation: forward and backward transfer over the word nodes
+/// reachable from `Γ.lits` and from the goal's operand words, to a fixed point (bounded: at most
+/// `SAT_ROUNDS_PER_NODE` rounds per node, else refused), then the inverse bridging rows
+/// (`AX_TYPE_INV`, `AX_HDR_INV`) for every true value fact.
+pub const AX_SATURATE: u16 = 6;
+const SAT_ROUNDS_PER_NODE: usize = 130;
 /// W: forward / backward transfer through word node `a` (its kind picks the operation).
 pub const AX_W_FWD: u16 = 2;
 pub const AX_W_BWD: u16 = 3;
@@ -83,6 +91,8 @@ pub struct Gamma {
     /// `Val` nodes not live in `epoch` (barrier results born after it): a word of one of them
     /// is not a word of `epoch`, so a row reading it does not apply.
     pub unborn: Vec<u32>,
+    /// The decision's own condition (a row's `a == NONE` names it).
+    pub goal: u32,
 }
 
 /// A derivation step.
@@ -178,8 +188,11 @@ fn has_val(v: &[(u32, bool)], cond: u32, b: bool) -> bool {
 }
 
 /// One step: the closed `match` on the row id.
-fn apply_step(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
+fn apply_step(ar: &mut Arena, g: &Gamma, st: &mut St, s0: Step, work: &mut u64) {
+    let s = Step { row: s0.row, a: if s0.a == NONE { g.goal } else { s0.a }, b: s0.b, c: s0.c, d: s0.d, k: s0.k };
     match s.row {
+        AX_SEED => row_seed(ar, g, st),
+        AX_SATURATE => row_saturate(ar, g, st, work),
         AX_LIT => row_lit(ar, g, st, s.a),
         AX_W_FWD => row_w_fwd(ar, st, s.a),
         AX_W_BWD => row_w_bwd(ar, st, s.a),
@@ -846,6 +859,167 @@ fn base_off(ar: &Arena, addr: u32) -> (u32, i64) {
     }
 }
 
+/// The memory word `[w + off]` of `Γ.epoch` a row reads: `given` when it is that load, else (a
+/// `NONE` argument) the first such load among the subterms of `Γ.lits` (`NONE`: none).
+fn pick(ar: &Arena, g: &Gamma, given: u32, w: u32, off: i64) -> u32 {
+    if given != NONE {
+        return if load_at(ar, g, given, w, off) { given } else { NONE };
+    }
+    let mut todo: Vec<u32> = Vec::new();
+    lit_operands(ar, g, &mut todo);
+    let mut found = NONE;
+    let mut i = 0;
+    while i < todo.len() && found == NONE && i < WALK_MAX {
+        let n = todo[i];
+        if load_at(ar, g, n, w, off) {
+            found = n;
+        } else {
+            push_word_kids(ar, n, &mut todo);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// The resolved term comparison `TermCmp(_, wa, wb, Γ.epoch, _)` among the subterms of `Γ.lits`.
+fn find_term_cmp(ar: &Arena, g: &Gamma, wa: u32, wb: u32) -> u32 {
+    let mut todo: Vec<u32> = Vec::new();
+    lit_operands(ar, g, &mut todo);
+    let mut found = NONE;
+    let mut i = 0;
+    while i < todo.len() && found == NONE && i < WALK_MAX {
+        let n = todo[i];
+        let hit = match crate::certcheck_word::term_cmp_of(ar.get(n)) {
+            Some((_, a, b, y, _)) => a == wa && b == wb && y == g.epoch,
+            None => false,
+        };
+        if hit {
+            found = n;
+        } else {
+            push_word_kids(ar, n, &mut todo);
+        }
+        i += 1;
+    }
+    found
+}
+
+/// Most nodes a search over the literals' subterms visits.
+const WALK_MAX: usize = 4096;
+
+/// The operands of every literal of `Γ.lits`.
+fn lit_operands(ar: &Arena, g: &Gamma, out: &mut Vec<u32>) {
+    let mut i = 0;
+    while i < g.lits.v.len() {
+        if let Node::SetCC(_, a, b) = ar.get(g.lits.v[i].0) {
+            list_push(out, a);
+            list_push(out, b);
+        }
+        i += 1;
+    }
+}
+
+fn list_push(out: &mut Vec<u32>, n: u32) {
+    if n != NONE && !listed(out, n) {
+        out.push(n);
+    }
+}
+
+/// The operands of a word node (not through value nodes).
+fn push_word_kids(ar: &Arena, n: u32, out: &mut Vec<u32>) {
+    match ar.get(n) {
+        Node::Add(a, b) | Node::Sub(a, b) | Node::And(a, b) | Node::Or(a, b) | Node::Xor(a, b) | Node::Mul(a, b) | Node::SetCC(_, a, b) => {
+            list_push(out, a);
+            list_push(out, b);
+        }
+        Node::Shift(_, a, _) | Node::Load(a, _) => list_push(out, a),
+        _ => {}
+    }
+}
+
+/// `AX_SEED`: `AX_LIT` for every literal of `Γ.lits`.
+fn row_seed(ar: &Arena, g: &Gamma, st: &mut St) {
+    let mut i = 0;
+    while i < g.lits.v.len() && !st.bad && !st.bottom {
+        row_lit(ar, g, st, i as u32);
+        i += 1;
+    }
+}
+
+/// Is `n` a word operation with a transfer rule?
+fn has_transfer(ar: &Arena, n: u32) -> bool {
+    match ar.get(n) {
+        Node::And(_, _) | Node::Or(_, _) | Node::Xor(_, _) | Node::Add(_, _) | Node::Sub(_, _) => true,
+        Node::Shift(s, _, _) => s == SH_SHL || s == SH_SHR || s == SH_SAR,
+        _ => false,
+    }
+}
+
+/// `AX_SATURATE`: the domain's propagation over the fixed node set (the literals' word subterms
+/// and the goal's operand words and their word subterms), to a fixed point within
+/// `SAT_ROUNDS_PER_NODE * |nodes|` rounds (else refused), then `AX_TYPE_INV` / `AX_HDR_INV` for
+/// every true value fact. Each transfer is charged to `work`.
+fn row_saturate(ar: &mut Arena, g: &Gamma, st: &mut St, work: &mut u64) {
+    let mut nodes: Vec<u32> = Vec::new();
+    lit_operands(ar, g, &mut nodes);
+    if g.goal != NONE {
+        let (x, y) = match ar.get(g.goal) {
+            Node::Op(_, x, y) | Node::Fails(_, x, y) => (x, y),
+            _ => (NONE, NONE),
+        };
+        let wx = word(ar, g, x, work);
+        let wy = word(ar, g, y, work);
+        list_push(&mut nodes, wx);
+        list_push(&mut nodes, wy);
+    }
+    let mut i = 0;
+    while i < nodes.len() && i < WALK_MAX {
+        let n = nodes[i];
+        push_word_kids(ar, n, &mut nodes);
+        i += 1;
+    }
+    let limit = SAT_ROUNDS_PER_NODE.saturating_mul(nodes.len()).saturating_add(1);
+    let mut rounds = 0;
+    let mut changed = true;
+    while changed && rounds < limit && !st.bad && !st.bottom {
+        let before = st.doms.clone();
+        let ex_before = st.ex.len();
+        let mut j = 0;
+        while j < nodes.len() && !st.bad && !st.bottom {
+            if has_transfer(ar, nodes[j]) {
+                *work = work.saturating_add(2);
+                row_w_fwd(ar, st, nodes[j]);
+                row_w_bwd(ar, st, nodes[j]);
+            }
+            j += 1;
+        }
+        changed = st.doms != before || st.ex.len() != ex_before;
+        rounds += 1;
+    }
+    if changed && !st.bottom {
+        // No fixed point within the bound: refused (fail-closed).
+        st.bad = true;
+        return;
+    }
+    // Inverse bridging for every true value fact (a fact a row cannot use is skipped).
+    let mut v = 0;
+    while v < st.vals.len() && !st.bad && !st.bottom {
+        let (c, b) = st.vals[v];
+        if b {
+            let s = Step { row: AX_TYPE_INV, a: c, b: NONE, c: NONE, d: NONE, k: 0 };
+            let was = st.bad;
+            match ar.get(c) {
+                Node::Op(op, _, _) if op >= OP_TYPE_TEST && op < OP_TYPE_TEST + 100 => row_type_inv(ar, g, st, s, work),
+                Node::Op(op, _, _) if op == OP_IS_TAGGED_TUPLE || op == OP_TEST_ARITY => row_hdr_inv(ar, g, st, Step { row: AX_HDR_INV, a: c, b: NONE, c: NONE, d: NONE, k: 0 }, work),
+                _ => {}
+            }
+            if st.bad && !was {
+                st.bad = false;
+            }
+        }
+        v += 1;
+    }
+}
+
 /// A value fact `(cond, b)` concluded; contradicting a known one is `⊥`.
 fn conclude(st: &mut St, cond: u32, b: bool) {
     if has_val(&st.vals, cond, !b) {
@@ -883,14 +1057,17 @@ fn row_type(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     let dw = dom_of(ar, st, w);
     let boxed = mask_is(dw, 3, 2);
     let not_boxed = mask_not(dw, 3, 2);
-    let hdr_ok = load_at(ar, g, s.b, w, -2);
-    let dh = if hdr_ok { dom_of(ar, st, s.b) } else { top() };
+    let hb = pick(ar, g, s.b, w, -2);
+    let hdr_ok = hb != NONE;
+    let dh = if hdr_ok { dom_of(ar, st, hb) } else { top() };
     let ok = if code == 8 || code == 9 {
         // `is_binary` / `is_bitstring` (D5).
-        let flag_ok = load_at(ar, g, s.c, w, 14);
-        let size_ok = load_at(ar, g, s.d, w, 6);
-        let df = if flag_ok { dom_of(ar, st, s.c) } else { top() };
-        let ds = if size_ok { dom_of(ar, st, s.d) } else { top() };
+        let fc = pick(ar, g, s.c, w, 14);
+        let sd = pick(ar, g, s.d, w, 6);
+        let flag_ok = fc != NONE;
+        let size_ok = sd != NONE;
+        let df = if flag_ok { dom_of(ar, st, fc) } else { top() };
+        let ds = if size_ok { dom_of(ar, st, sd) } else { top() };
         let m = HDR_SUBTAG_MASK;
         let refc = hdr_ok && mask_is(dh, m, HDR_REFC_BIN);
         let heap = hdr_ok && mask_is(dh, m, HDR_HEAP_BIN);
@@ -999,11 +1176,12 @@ fn row_type_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64)
         d.o = 2;
         d.z = 1;
         meet(ar, st, w, d);
-        if load_at(ar, g, s.b, w, -2) {
+        let hb = pick(ar, g, s.b, w, -2);
+        if hb != NONE {
             let mut h = top();
             h.o = subs[0] & HDR_SUBTAG_MASK;
             h.z = HDR_SUBTAG_MASK & !subs[0];
-            meet(ar, st, s.b, h);
+            meet(ar, st, hb, h);
         }
     } else {
         st.bad = true;
@@ -1023,12 +1201,13 @@ fn row_hdr(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     };
     let holds = s.k != 0;
     let w = word(ar, g, v, work);
-    if w == NONE || !load_at(ar, g, s.b, w, -2) {
+    let hb = if w == NONE { NONE } else { pick(ar, g, s.b, w, -2) };
+    if hb == NONE {
         st.bad = true;
         return;
     }
     let dw = dom_of(ar, st, w);
-    let dh = dom_of(ar, st, s.b);
+    let dh = dom_of(ar, st, hb);
     let ok = if op == OP_IS_TAGGED_TUPLE {
         let pk = match ar.get(p) {
             Node::Int(x) => x as u64,
@@ -1044,12 +1223,13 @@ fn row_hdr(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         }
         let hdr = make_header(HDR_TUPLE, arity);
         let at = encode_atom(atom as u32);
-        let f_ok = load_at(ar, g, s.c, w, 6);
-        let df = if f_ok { dom_of(ar, st, s.c) } else { top() };
+        let fc = pick(ar, g, s.c, w, 6);
+        let f_ok = fc != NONE;
+        let df = if f_ok { dom_of(ar, st, fc) } else { top() };
         let h_is = known(dh) == Some(hdr);
-        let h_not = word_ne(st, s.b, dh, hdr);
+        let h_not = word_ne(st, hb, dh, hdr);
         let f_is = f_ok && known(df) == Some(at);
-        let f_not = f_ok && word_ne(st, s.c, df, at);
+        let f_not = f_ok && word_ne(st, fc, df, at);
         if holds {
             mask_is(dw, 3, 2) && h_is && f_is
         } else {
@@ -1070,7 +1250,7 @@ fn row_hdr(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
         if holds {
             known(dh) == Some(hdr)
         } else {
-            word_ne(st, s.b, dh, hdr)
+            word_ne(st, hb, dh, hdr)
         }
     } else {
         false
@@ -1098,7 +1278,8 @@ fn row_hdr_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) 
         }
     };
     let w = word(ar, g, v, work);
-    if w == NONE || !load_at(ar, g, s.b, w, -2) {
+    let hb = if w == NONE { NONE } else { pick(ar, g, s.b, w, -2) };
+    if hb == NONE {
         st.bad = true;
         return;
     }
@@ -1119,12 +1300,13 @@ fn row_hdr_inv(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) 
         d.o = 2;
         d.z = 1;
         meet(ar, st, w, d);
-        meet(ar, st, s.b, exact(make_header(HDR_TUPLE, arity)));
-        if load_at(ar, g, s.c, w, 6) {
-            meet(ar, st, s.c, exact(encode_atom(atom as u32)));
+        meet(ar, st, hb, exact(make_header(HDR_TUPLE, arity)));
+        let fc = pick(ar, g, s.c, w, 6);
+        if fc != NONE {
+            meet(ar, st, fc, exact(encode_atom(atom as u32)));
         }
     } else if op == OP_TEST_ARITY && pk < 0x4000_0000 {
-        meet(ar, st, s.b, exact(make_header(HDR_TUPLE, pk)));
+        meet(ar, st, hb, exact(make_header(HDR_TUPLE, pk)));
     } else {
         st.bad = true;
     }
@@ -1233,13 +1415,14 @@ fn row_cmp(ar: &mut Arena, g: &Gamma, st: &mut St, s: Step, work: &mut u64) {
     } else {
         // `AX_TERMCMP`: the resolved runtime compare `s.b` = `TermCmp(exact, wa, wb, e, n)`,
         // of this epoch, against 0.
-        let shape = match crate::certcheck_word::term_cmp_of(ar.get(s.b)) {
+        let tb = if s.b == NONE { find_term_cmp(ar, g, wa, wb) } else { s.b };
+        let shape = tb != NONE && match crate::certcheck_word::term_cmp_of(ar.get(tb)) {
             Some((xe, a, b, ye, _)) => xe == (if exact_cmp { 1 } else { 0 }) && a == wa && b == wb && ye == g.epoch,
             None => false,
         };
-        let dt = dom_of(ar, st, s.b);
+        let dt = dom_of(ar, st, tb);
         let zero_is = known(dt) == Some(0);
-        let zero_ne = word_ne(st, s.b, dt, 0);
+        let zero_ne = word_ne(st, tb, dt, 0);
         if !shape {
             false
         } else if c == 4 || c == 5 {
@@ -1381,7 +1564,7 @@ mod tests {
         for &(n, p) in lits {
             l.push(n, p);
         }
-        Gamma { epoch: 0, lits: l, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new() }
+        Gamma { epoch: 0, lits: l, vals: Vec::new(), lit_kinds: Vec::new(), unborn: Vec::new(), goal: NONE }
     }
 
     fn st(row: u16, a: u32, b: u32, c: u32, d: u32, k: u64) -> Step {
@@ -1581,5 +1764,62 @@ mod tests {
         assert!(r3.bad);
         let r4 = derive_replay(&mut ar, &g2, &[st(999, 0, 0, 0, 0, 0)], &mut w);
         assert!(r4.bad);
+    }
+
+    /// The node-free form an oracle can write: `[AX_SEED, AX_SATURATE, row]` with the goal and
+    /// the loads found by the replay itself.
+    #[test]
+    fn seed_saturate_and_implicit_goal() {
+        use crate::abi::{make_header, HDR_REFC_BIN, HDR_SUBTAG_MASK, HDR_TUPLE};
+        let mut w = 0u64;
+        // D3: header != hdr ⇒ is_tagged_tuple false.
+        let mut ar = Arena::new();
+        let v = ar.val(6);
+        let h = load(&mut ar, v, -2);
+        let hk = ar.imm(make_header(HDR_TUPLE, 2));
+        let lit = ar.intern(Node::SetCC(C_NE, h, hk));
+        let p = ar.intern(Node::Int(((2u64 << 32) | 3) as i64));
+        let cond = ar.intern(Node::Op(OP_IS_TAGGED_TUPLE, v, p));
+        let mut g = gamma(&[(lit, true)]);
+        g.goal = cond;
+        let steps = [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0), st(AX_HDR, NONE, NONE, NONE, NONE, 0)];
+        assert!(concludes(&derive_replay(&mut ar, &g, &steps, &mut w), cond, false));
+        // D5 with the masks propagated by saturation: boxed and REFC ⇒ is_binary.
+        let mut ar2 = Arena::new();
+        let v2 = ar2.val(3);
+        let three = ar2.imm(3);
+        let two = ar2.imm(2);
+        let t = ar2.alu(AluOp::And, v2, three);
+        let bx = ar2.intern(Node::SetCC(C_EQ, t, two));
+        let h2 = load(&mut ar2, v2, -2);
+        let m = ar2.imm(HDR_SUBTAG_MASK);
+        let hs = ar2.alu(AluOp::And, h2, m);
+        let rf = ar2.imm(HDR_REFC_BIN);
+        let hl = ar2.intern(Node::SetCC(C_EQ, hs, rf));
+        let cond2 = ar2.intern(Node::Op(OP_TYPE_TEST + 8, v2, NONE));
+        let mut g2 = gamma(&[(bx, true), (hl, true)]);
+        g2.goal = cond2;
+        let steps2 = [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0), st(AX_TYPE, NONE, NONE, NONE, NONE, 1)];
+        assert!(concludes(&derive_replay(&mut ar2, &g2, &steps2, &mut w), cond2, true));
+        // Without saturation the masks stay on the `And` nodes: not decided.
+        let steps3 = [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_TYPE, NONE, NONE, NONE, NONE, 1)];
+        assert!(!concludes(&derive_replay(&mut ar2, &g2, &steps3, &mut w), cond2, true));
+        // A value fact bridges through saturation: decided `is_tuple(v)` gives boxed.
+        let mut ar3 = Arena::new();
+        let v3 = ar3.val(6);
+        let h3 = load(&mut ar3, v3, -2);
+        let f3 = load(&mut ar3, v3, 6);
+        let hk3 = ar3.imm(make_header(HDR_TUPLE, 2));
+        let ak3 = ar3.imm(crate::abi::encode_atom(3));
+        let l1 = ar3.intern(Node::SetCC(C_EQ, h3, hk3));
+        let l2 = ar3.intern(Node::SetCC(C_EQ, f3, ak3));
+        let is_tuple = ar3.intern(Node::Op(OP_TYPE_TEST + 12, v3, NONE));
+        let p3 = ar3.intern(Node::Int(((2u64 << 32) | 3) as i64));
+        let cond3 = ar3.intern(Node::Op(OP_IS_TAGGED_TUPLE, v3, p3));
+        let mut g3 = gamma(&[(l1, true), (l2, true)]);
+        g3.goal = cond3;
+        g3.vals.push((is_tuple, true));
+        let steps4 = [st(AX_SEED, 0, 0, 0, 0, 0), st(AX_SATURATE, 0, 0, 0, 0, 0), st(AX_HDR, NONE, NONE, NONE, NONE, 1)];
+        assert!(concludes(&derive_replay(&mut ar3, &g3, &steps4, &mut w), cond3, true));
     }
 }
