@@ -1226,9 +1226,20 @@ theorem exc_decide_shape {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCh
       · have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨-, -, rfl, -⟩ := e
         exact ⟨n, rfl⟩
       bindv h as ⟨j, ar3, w1⟩ with hj
-      (repeat' split at h) <;>
-        (have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨-, -, rfl, -⟩ := e
-         exact ⟨n, rfl⟩)
+      have fin : ∀ {a : U8} {b : ssa_sym.sym.Arena} {c : U64},
+          (ok (a, b, { ps with next_dec := n }, c) : Result _) = ok (ex, ar', ps', w') →
+          ∃ n', ps' = { ps with next_dec := n' } := fun e => by
+        have e := Result.ok_injective e; simp only [Prod.mk.injEq] at e
+        obtain ⟨-, -, rfl, -⟩ := e; exact ⟨n, rfl⟩
+      cases c3 : ar3.overflow
+      · replace h := iteB_f c3 h
+        cases cj : j
+        · exact fin (iteB_f cj h)
+        · replace h := iteB_t cj h
+          cases ct : takes
+          · exact fin (iteB_f ct h)
+          · exact fin (iteB_t ct h)
+      · exact fin (iteB_t c3 h)
     · replace h := iteB_t c2 h
       have e := Result.ok_injective h; simp only [Prod.mk.injEq] at e; obtain ⟨-, -, rfl, -⟩ := e
       exact ⟨ps.next_dec, rfl⟩
