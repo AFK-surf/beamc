@@ -622,10 +622,15 @@ def ReprKept (arch : Arch) (prog : Prog) (s s' : State W) : Prop :=
 
 /-! ## The ABI table -/
 
-/-- Where a row resumes: at the next op, or (hibernate) from a fresh stack at a function entry. -/
+/-- Where a row resumes: at the next op, (hibernate) from a fresh stack at a function entry, or
+(a blocking receive) either at the next op or, while the process stays blocked, back at its own
+call site to poll again (`poll`): the row's `holds` says which. A native process waiting for a
+message is a sequence of such edges, each matched by one re-poll of the resumed source
+(`Top/Resumable.lean`, the native hop). -/
 inductive Resume where
   | next
   | restart
+  | poll
 
 /-- The semantic effect of a row, interpreted once by `RowSem.holds`. Rows not written yet are
 `unmodeled`: they have no behaviour. -/
@@ -659,7 +664,9 @@ inductive RowSem where
   /-- `CallRt RecvWait` (`recv_wait_body`, `scheduler.rs:4461`), as `Spec.waitTimeout`: with an
   unexamined message `0` (scan again); timeout `0` resets the scan and returns `1`; else the
   runtime's `wait` (`Runtime.wait`): arrivals (scan again, `0`), a timeout (reset, `1`). Blocking
-  (`BLOCK`, a suspended process) has no `s'` here: it is the `blocked` outcome. -/
+  (`BLOCK`, a suspended process) returns to the call site (`Resume.poll`) with the scheduler event:
+  the process polls again when the scheduler resumes it, as the resumed source re-steps its
+  suspended state. -/
   | recvWait
   | unmodeled
 
@@ -783,28 +790,46 @@ def RowSem.holds (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W) :
       s'.m.regs arch.retReg = w ∧ FullRepr (heapView arch prog s) w v ∧
       tr = [.evRecv s.proc.pid v]
   | .recvWait, s, tr, w₁, s' =>
-    ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
-    match FullMachine.timeoutValue runtime tv with
-    | none => False
-    | some duration =>
-      if s.proc.mbox.peek.isSome then
-        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox ∧ s'.m.regs arch.retReg = 0
-      else if duration = some 0 then
-        tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+    -- The timeout (argument 1, `timeout_ms`): `THE_NON_VALUE` (a `receive` without `after`) and
+    -- `infinity` wait for ever; a timeout the source accepts waits that long; any other term
+    -- (the source raises `timeout_value` before reaching the call) any duration. A word that is
+    -- neither `THE_NON_VALUE` nor a term has no behaviour here (the runtime waits for ever;
+    -- unreachable: the argument is a `Term` value). Before the row enters `abiTable` (F2 step 4),
+    -- its first two branches get the `fetch_signals` prefix `recv_wait_body` starts with.
+    ∃ duration : Option Nat,
+      (arch.arg s.m 1 = theNonValue ∧ duration = none ∨
+        ∃ tv, FullRepr (heapView arch prog s) (arch.arg s.m 1) tv ∧
+          (FullMachine.timeoutValue runtime tv = some duration ∨ FullMachine.timeoutValue runtime tv = none)) ∧
+    -- `ignore_msgs` (argument 2, a clauseless `receive after T`): messages, old or new, do not
+    -- end the wait (`recv_wait_body`, `scheduler.rs:4470`).
+    let listens := arch.arg s.m 2 = 0
+    if listens ∧ s.proc.mbox.peek.isSome then
+      s'.m.pc = s.m.pc + 1 ∧
+      tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox ∧ s'.m.regs arch.retReg = 0
+    else if duration = some 0 then
+      s'.m.pc = s.m.pc + 1 ∧
+      tr = [] ∧ w₁ = s.proc.world ∧ s'.proc.mbox = s.proc.mbox.reset ∧
+        s'.m.regs arch.retReg = 1
+    else
+      ∃ outcome, runtime.wait s.proc.world s.proc.pid duration = (outcome, w₁) ∧
+      tr = [.evYield] ∧
+      match outcome with
+      | .arrived messages =>
+        ∃ ws, List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2)
+            ws messages ∧
+          s'.proc.mbox = (ws.zip messages).foldl (fun mb p => mb.enqueue p.2.1 p.1)
+            s.proc.mbox ∧
+          -- Listening: scan the arrivals (`0`); ignoring: wait again, back at the call site.
+          if listens then s'.m.pc = s.m.pc + 1 ∧ s'.m.regs arch.retReg = 0
+          else s'.m.pc = s.m.pc ∧ ∀ i, arch.arg s'.m i = arch.arg s.m i
+      | .timedOut => s'.m.pc = s.m.pc + 1 ∧ duration.isSome ∧ s'.proc.mbox = s.proc.mbox.reset ∧
           s'.m.regs arch.retReg = 1
-      else
-        ∃ outcome, runtime.wait s.proc.world s.proc.pid duration = (outcome, w₁) ∧
-        tr = [.evYield] ∧
-        match outcome with
-        | .arrived messages =>
-          ∃ ws, List.Forall₂ (fun w (m : Bool × FullVal) => FullRepr (heapView arch prog s') w m.2)
-              ws messages ∧
-            s'.proc.mbox = (ws.zip messages).foldl (fun mb p => mb.enqueue p.2.1 p.1)
-              s.proc.mbox ∧
-            s'.m.regs arch.retReg = 0
-        | .timedOut => duration.isSome ∧ s'.proc.mbox = s.proc.mbox.reset ∧
-            s'.m.regs arch.retReg = 1
-        | .blocked => False
+      -- Still blocked: back at the call site (`Resume.poll`) with the poll's arguments and the
+      -- mailbox as they were (the other registers, the reductions among them, as after any
+      -- call); the scheduler resumes the process there and the row polls again
+      -- (`Spec.waitTimeout`'s `.blocked [.evYield] next`, re-stepped by `resumeStep`).
+      | .blocked => s'.m.pc = s.m.pc ∧ (∀ i, arch.arg s'.m i = arch.arg s.m i) ∧
+          s'.proc.mbox = s.proc.mbox
   | .unmodeled, _, _, _, _ => False
 
 /-- The words of the stack written by a row. -/
@@ -823,6 +848,15 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
   (match row.resumes with
     | .next => s'.m.pc = k ∧ s'.func = s.func ∧ s'.frames = s.frames ∧ s'.entered = s.entered ∧
         s'.m.regs arch.spReg = s.m.regs arch.spReg
+    -- At the next op, or back at the call site to poll again (`holds` decides which, and keeps
+    -- the poll's arguments); the stack as after a row that resumes at the next op.
+    | .poll => (s'.m.pc = k ∨ s'.m.pc = s.m.pc) ∧
+        s'.func = s.func ∧ s'.frames = s.frames ∧ s'.entered = s.entered ∧
+        s'.m.regs arch.spReg = s.m.regs arch.spReg ∧
+        ∀ a, InStack arch s a → a % 8 = 0 → Written row s.m a ∨
+          s'.m.mem.read64 (BitVec.ofNat 64 a) = s.m.mem.read64 (BitVec.ofNat 64 a) ∨
+          (row.collects = true ∧
+            Loc.slot (BitVec.ofNat 64 a) ∈ machRoots arch abi prog s k (row.liveX s.m) row.ctxWrites)
     -- From a fresh stack (`R-RT-RESTART-SP`): the runtime re-enters through Rust frames
     -- (`apply_entry` → `call_xentry`) whose size rustc decides, so SP is not a fixed value; it
     -- guarantees exactly `Init`'s stack inequalities (`scheduler.rs:2572-2585`,
@@ -861,7 +895,9 @@ def RowSat (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
     s'.proc.xExtra = s.proc.xExtra ∧
     (row.sem.ownsMailbox = false →
       s'.proc.mailbox.take s.proc.mailbox.length = s.proc.mailbox)) ∧
-  -- The row's own effect, then signal arrival.
+  -- The row's own effect, then signal arrival. Not yet gated by `ownsMailbox`: a receive row
+  -- (`recvRemove` shrinks the mailbox, `recvWait` enqueues `Runtime.wait`'s arrivals) enters
+  -- `abiTable` (F2 step 4) with `mayExhaust = false` or with this branch gated.
   ∃ w₁, RowSem.holds arch abi prog runtime row.sem s tr w₁ s' ∧
     (if row.mayExhaust then
       ∃ msgs exit, signals w₁ msgs exit s'.proc.world ∧
@@ -1057,6 +1093,40 @@ theorem Init.entry {arch : Arch} {abi : Abi} {prog : Prog} {f : Nat} {s : State 
     (init : Init arch abi prog f s) : EntryInit arch abi prog f s := by
   obtain ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep, -, -, -, -⟩ := init
   exact ⟨a, b, c, d, e, g, h, i, j, k, l, m, n, o, p, sep⟩
+
+/-- **A blocked poll satisfies the receive-wait row** (a timeout the source accepts): with no
+unexamined message (or messages ignored), a timeout other than `0` and a `Runtime.wait` that blocks,
+the row's poll edge exists, back at the call site with the scheduler event and the world moved on,
+the arguments and the mailbox as they were: the machine counterpart of `Spec.waitTimeout`'s
+`.blocked [.evYield] next`, which `resumeStep` re-steps. -/
+theorem recvWait_blocked (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    {s : State W} {tv : FullVal} {duration : Option Nat} {w₁ : W}
+    (timeout : FullRepr (heapView arch prog s) (arch.arg s.m 1) tv)
+    (decoded : FullMachine.timeoutValue runtime tv = some duration)
+    (quiet : ¬ (arch.arg s.m 2 = 0 ∧ s.proc.mbox.peek.isSome = true)) (positive : duration ≠ some 0)
+    (blocks : runtime.wait s.proc.world s.proc.pid duration = (.blocked, w₁)) :
+    RowSem.holds arch abi prog runtime .recvWait s [.evYield] w₁
+      { s with m := { s.m with flags := none, mulOverflow := none, xflags := none } } := by
+  refine ⟨duration, .inr ⟨tv, timeout, .inl decoded⟩, ?_⟩
+  simp only [quiet, if_false, positive, ite_false]
+  first
+    | exact ⟨.blocked, blocks, rfl, rfl, fun _ => rfl, rfl⟩
+    | (refine ⟨.blocked, blocks, ?_⟩; simp [Arch.arg])
+
+/-- **A `receive` without `after` blocks too** (argument 1 `THE_NON_VALUE`, `timeout_ms` `-1`):
+with no unexamined message and a `Runtime.wait` with no deadline that blocks, the poll edge exists. -/
+theorem recvWait_blocked_forever (arch : Arch) (abi : Abi) (prog : Prog) (runtime : Runtime W)
+    {s : State W} {w₁ : W}
+    (noTimeout : arch.arg s.m 1 = theNonValue)
+    (quiet : ¬ (arch.arg s.m 2 = 0 ∧ s.proc.mbox.peek.isSome = true))
+    (blocks : runtime.wait s.proc.world s.proc.pid none = (.blocked, w₁)) :
+    RowSem.holds arch abi prog runtime .recvWait s [.evYield] w₁
+      { s with m := { s.m with flags := none, mulOverflow := none, xflags := none } } := by
+  refine ⟨none, .inl ⟨noTimeout, rfl⟩, ?_⟩
+  simp only [quiet, if_false, ite_false, reduceCtorEq]
+  first
+    | exact ⟨.blocked, blocks, rfl, rfl, fun _ => rfl, rfl⟩
+    | (refine ⟨.blocked, blocks, ?_⟩; simp [Arch.arg])
 
 end MachEv
 

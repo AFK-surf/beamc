@@ -116,6 +116,31 @@ theorem rtSite_planA64 {sym : Callee → String}
           refine ⟨henv, fun h => ?_, by show (s'.m.regs 31).toNat % 16 = 0; rw [sp']; exact hal⟩
           rw [hfunc, hpc', depth] at h
           rw [hent]; exact hent0 h
+      | poll =>
+        rw [hR] at hres hret
+        obtain ⟨hpcOr, hfunc, hframes, hent, hsp, -⟩ := hres
+        obtain ⟨vpc, regs'⟩ := hret
+        have sp' : s'.m.regs 31 = ms.m.regs 31 := hsp
+        have hdep : dep s'.func s'.m.pc = dep ms.func ms.m.pc := by
+          rcases hpcOr with e | e
+          · rw [hfunc, e, depth]
+          · rw [hfunc, e]
+        refine ⟨rfl, Or.inl ⟨hout, pending', ⟨⟨vpc, regs'⟩, ctx', ?_, ?_, hsep.1 rel.sep⟩, ?_, ?_,
+          allStart _ _, hvw⟩⟩
+        · show s'.stackLo.toNat ≤ (s'.m.regs 31).toNat
+          rw [sp', hlo]; exact rel.stackLo
+        · show (s'.m.regs 31).toNat ≤ s'.stackTop.toNat
+          rw [sp', htop]; exact rel.stackTop
+        · obtain ⟨b, lo, hi, ch, room, hsp0⟩ := top
+          refine ⟨b, by rw [hlo]; exact lo, by rw [htop]; exact hi, by rw [htop, hframes]; exact ch,
+            fun h => ?_, ?_⟩
+          · rw [hdep] at h
+            rw [hlo, hfunc, hframes]; exact room h
+          · rw [sp', hdep, hfunc, hframes]; exact hsp0
+        · obtain ⟨-, hent0, hal⟩ := facts
+          refine ⟨henv, fun h => ?_, by show (s'.m.regs 31).toNat % 16 = 0; rw [sp']; exact hal⟩
+          rw [hdep] at h
+          rw [hent]; exact hent0 h
       | restart =>
         rw [hR] at hret
         exact restartBlock tr s' v rs0 hR hvw pending' (hsep.1 rel.sep) hret
