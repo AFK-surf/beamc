@@ -3370,14 +3370,6 @@ mod path_check {
         }
     }
 
-    /// The tgt literal recorded at segment step `step`.
-    fn lit_of(ps: &P, step: u32) -> Option<(u32, bool)> {
-        match lit_ep_of(ps, step) {
-            Some((n, pol, _)) => Some((n, pol)),
-            None => None,
-        }
-    }
-
     /// The tgt literal recorded at segment step `step`, with the epoch it was taken in.
     fn lit_ep_of(ps: &P, step: u32) -> Option<(u32, bool, u32)> {
         let mut out = None;
@@ -3391,16 +3383,18 @@ mod path_check {
         out
     }
 
-    /// The premises a `FromTgtWord` names, as a literal set (each must exist on the path).
-    fn premises(ps: &P, px: &crate::certfmt::PathExt, first: u32, count: u32) -> Option<Lits> {
+    /// The premises a `FromTgtWord` names, as a literal set (each must exist on the path, taken
+    /// in the decision's epoch `ep`: a literal of an earlier epoch may be about words a
+    /// collection has since moved, NODE-ID 4).
+    fn premises(ps: &P, px: &crate::certfmt::PathExt, first: u32, count: u32, ep: u32) -> Option<Lits> {
         let mut l = Lits::new();
         let mut ok = (first as usize).saturating_add(count as usize) <= px.word_premises.len();
         let mut i = 0;
         while ok && i < count {
             match px.word_premises[(first + i) as usize] {
-                WordPremise::TgtLit { step, polarity } => match lit_of(ps, step) {
-                    Some((n, pol)) => {
-                        if pol == polarity {
+                WordPremise::TgtLit { step, polarity } => match lit_ep_of(ps, step) {
+                    Some((n, pol, lep)) => {
+                        if pol == polarity && lep == ep {
                             l.push(n, pol);
                         } else {
                             ok = false;
@@ -3433,7 +3427,7 @@ mod path_check {
                     Some(x) => x,
                     None => return false,
                 };
-                let pre = match premises(ps, px, first, count) {
+                let pre = match premises(ps, px, first, count, ep) {
                     Some(l) => l,
                     None => return false,
                 };
@@ -5082,6 +5076,44 @@ mod path_check {
             lits.push(ne, true);
             filter_lits(&ar, &mut lits, 1);
             assert_eq!(lits.v, alloc::vec![(ne, false), (eq, true)]);
+        }
+
+        /// A word premise must be a literal of the decision's epoch: one taken before a
+        /// collection is refused (NODE-ID 4).
+        #[test]
+        fn premises_are_of_the_decision_epoch() {
+            let f = max_fn();
+            let mut ar = Arena::new();
+            let v = ar.val(0);
+            let k3 = ar.imm(3);
+            let m = ar.intern(Node::And(v, k3));
+            let eq = ar.intern(Node::SetCC(cond_code(Cond::Eq), m, k3));
+            let ps = P {
+                env: alloc::vec![NONE; f.val_types.len()],
+                readable: alloc::vec![true; f.val_types.len()],
+                lits: Lits::new(),
+                lit_at: alloc::vec![(4, eq, true, 0), (9, eq, true, 1)],
+                bars: Vec::new(),
+                next_bar: 0,
+                next_pair: 0,
+                next_dec: 0,
+                step: 0,
+                epoch: 1,
+                bifs: Vec::new(),
+                mem: Vec::new(),
+                heap: NONE,
+                heap0: NONE,
+                bar_res: Vec::new(),
+            };
+            let mut x = px(Vec::new());
+            x.word_premises = alloc::vec![
+                WordPremise::TgtLit { step: 4, polarity: true },
+                WordPremise::TgtLit { step: 9, polarity: true },
+            ];
+            assert!(premises(&ps, &x, 0, 1, 0).is_some());
+            assert!(premises(&ps, &x, 0, 1, 1).is_none());
+            assert!(premises(&ps, &x, 1, 1, 1).is_some());
+            assert!(premises(&ps, &x, 0, 2, 1).is_none());
         }
 
         /// An arena that has overflowed (`MAX_NODES`) makes the src row walk refuse at the row,
