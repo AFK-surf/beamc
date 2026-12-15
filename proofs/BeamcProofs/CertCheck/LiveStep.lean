@@ -35,8 +35,8 @@ def StateL (L : Nat → Prop) (ar : Arena) (st : MState) : Prop :=
 machine tree, with the state reaching only `L` value nodes, so does the result. -/
 def GoodL (L : Nat → Prop) (ar : Arena) (st : MState) (x r : U32) : Prop :=
   x.val < ar.nodes.val.length ∧ r.val < ar.nodes.val.length ∧
-    (BeamcProofs.SsaSym.W.Arena.WF (wArena ar) → MachTree (wArena ar) x.val → StateL L ar st →
-      ReachL L (wArena ar) r.val)
+    (ar.overflow = false → BeamcProofs.SsaSym.W.Arena.WF (wArena ar) → MachTree (wArena ar) x.val →
+      StateL L ar st → ReachL L (wArena ar) r.val)
 
 /-- In a well-formed arena a machine-side child is an earlier node. -/
 theorem Kid.lt {A : WArena} (wf : BeamcProofs.SsaSym.W.Arena.WF A) {x c : Nat} (h : Kid A x c) :
@@ -116,10 +116,14 @@ theorem goodL_mono (L : Nat → Prop) (ar : Arena) (st : MState) (ar' : Arena) (
   have hxW : x.val < (wArena ar).length := by simpa [wArena] using hx
   have hrW : r.val < (wArena ar).length := by simpa [wArena] using hr
   refine ⟨lt_of_lt_of_le hx pre.length_le, lt_of_lt_of_le hr pre.length_le,
-    fun wf mt sl => ?_⟩
+    fun no wf mt sl => ?_⟩
+  have no0 : ar.overflow = false := by
+    cases ho : ar.overflow
+    · rfl
+    · have := hs.1.2 ho; rw [no] at this; cases this
   have wf0 : BeamcProofs.SsaSym.W.Arena.WF (wArena ar) :=
     fun i n hi => wf i n (BeamcProofs.CertCheck.AddSound.prefix_getElem? preW hi)
-  exact reachL_down preW wf hrW (hg wf0 (MachTree.down preW hxW mt) (stateL_back hs sl))
+  exact reachL_down preW wf hrW (hg no0 wf0 (MachTree.down preW hxW mt) (stateL_back hs sl))
 
 /-- **A non-value node whose machine-side children reach only `L` value nodes does too.** -/
 theorem reachL_node {L : Nat → Prop} {A : WArena} {x : Nat} {w : WNode} (hw : A[x]? = some w)
