@@ -17,7 +17,7 @@ private theorem relocating_float_read {base delta : U32} {input shiftedInput : L
   intro _ _ _ _ _ _ paired run movedRun
   exact read_unboxed_relocated paired sameContext prefixEq pool.baseEq (prepared _) run movedRun
 
-private def floatPrimWrite (state : FnLift) (input : LiftInput) (op : ssa.PrimOp)
+def floatPrimWrite (state : FnLift) (input : LiftInput) (op : ssa.PrimOp)
     (ty : ssa.ValType) (args : alloc.vec.Vec ssa.ValId) (edge : Option ssa.BlockId)
     (dest : Result beam.BeamArg) (index : Usize) : LiftResult Unit := do
   let (value, emitted) ← FnLift.prim1 state op args ty edge
@@ -35,7 +35,7 @@ private theorem float_prim_write_relocates {base delta : U32} {input shiftedInpu
   apply relocating_bind; intro destination
   exact write_operand_relocates destination value index
 
-private def checkedFloat (state : FnLift) (input : LiftInput) (op : ssa.PrimOp)
+def checkedFloat (state : FnLift) (input : LiftInput) (op : ssa.PrimOp)
     (args : Slice ssa.ValId) (dest : Result beam.BeamArg) (index : Usize) : LiftResult Unit :=
   continueLift (FnLift.exc_edge state input index) fun edge ready => do
     let operands ← lift args
@@ -55,23 +55,23 @@ private theorem checked_float_relocates {base delta : U32} {input shiftedInput :
   apply relocating_bind; intro operands
   exact float_prim_write_relocates op .F64 (alloc.slice.Slice.into_vec operands) edge dest index
 
-private def floatRegister (arg : beam.BeamArg) : Bool :=
+def floatRegister (arg : beam.BeamArg) : Bool :=
   match arg with
   | .FReg _ => true
   | _ => false
 
-private def floatRegisterFlag (arg : beam.BeamArg) : Result Bool :=
+def floatRegisterFlag (arg : beam.BeamArg) : Result Bool :=
   match arg with
   | .LiteralInt _ | .BigInt _ | .Atom _ | .XReg _ | .YReg _ => ok false
   | .FReg _ => ok true
   | .Label _ | .LiteralRef _ | .FloatBits _ | .List _ | .AllocList _ => ok false
   | .TypedReg _ _ _ | .Unsigned _ | .Nil | .Char _ => ok false
 
-private theorem float_register_flag_eq (arg : beam.BeamArg) :
+theorem float_register_flag_eq (arg : beam.BeamArg) :
     floatRegisterFlag arg = ok (floatRegister arg) := by
   cases arg <;> rfl
 
-private def moveFloatValue (state : FnLift) (input : LiftInput) (source dest : beam.BeamArg)
+def moveFloatValue (state : FnLift) (input : LiftInput) (source dest : beam.BeamArg)
     (index : Usize) (srcFloat dstFloat : Bool) : LiftResult Unit :=
   match srcFloat, dstFloat with
   | true, false =>
@@ -104,13 +104,13 @@ private theorem move_float_value_relocates {base delta : U32} {input shiftedInpu
     exact relocating_continue (relocating_float_read sameContext pool prepared source index)
       (fun value => write_operand_relocates dest value index)
 
-private def lowerFMove (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+def lowerFMove (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) : LiftResult Unit := do
   let source ← Slice.index_usize operands 0#usize
   let dest ← Slice.index_usize operands 1#usize
   moveFloatValue state input source dest index (floatRegister source) (floatRegister dest)
 
-private theorem lower_fmove_eq (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
+theorem lower_fmove_eq (state : FnLift) (input : LiftInput) (operands : Slice beam.BeamArg)
     (index : Usize) : FnLift.lift_float state input operands 96#u16 index =
       lowerFMove state input operands index := by
   unfold FnLift.lift_float
@@ -139,7 +139,7 @@ inductive BinaryFloatOpcode where
   | mul
   | div
 
-private def binaryFloatOp : BinaryFloatOpcode → ssa.FloatOp
+def binaryFloatOp : BinaryFloatOpcode → ssa.FloatOp
   | .add => .Add
   | .sub => .Sub
   | .mul => .Mul
@@ -161,7 +161,7 @@ def floatOpcode : FloatOpcode → U16
   | .binary .div => 101#u16
   | .negate => 102#u16
 
-private def floatBody (kind : FloatOpcode) (state : FnLift) (input : LiftInput)
+def floatBody (kind : FloatOpcode) (state : FnLift) (input : LiftInput)
     (operands : Slice beam.BeamArg) (index : Usize) : LiftResult Unit :=
   match kind with
   | .move => lowerFMove state input operands index
@@ -211,7 +211,7 @@ private theorem float_body_relocates {base delta : U32} {input shiftedInput : Li
     apply relocating_continue (relocating_float_read sameContext pool prepared rightArg index); intro right
     exact checked_float_relocates sameCode (.FloatArith (binaryFloatOp op)) _ _ index
 
-private theorem float_family_eq (kind : FloatOpcode) (state : FnLift) (input : LiftInput)
+theorem float_family_eq (kind : FloatOpcode) (state : FnLift) (input : LiftInput)
     (operands : Slice beam.BeamArg) (index : Usize) :
     FnLift.lift_float state input operands (floatOpcode kind) index =
       floatBody kind state input operands index := by
@@ -231,7 +231,7 @@ private theorem float_family_eq (kind : FloatOpcode) (state : FnLift) (input : L
       | (apply bind_cont_congr; intro value)
       | split
 
-private theorem float_dispatch_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
+theorem float_dispatch_parts {state after : FnLift} {input : LiftInput} {ins : beam.BeamInstr}
     {kind : FloatOpcode} {index block skip : Usize}
     (found : input.m.code.val[index.val]? = some ins) (opcode : ins.opcode = floatOpcode kind)
     (run : FnLift.lift_instr state input index block = ok (.Ok skip, after)) :

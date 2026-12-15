@@ -765,17 +765,17 @@ def ExcEdgeOp {core : BeamcCore.Opt.ssa.SsaProgram} [LiftMixed.ProgOf core] {s t
     site.original.instrs.val[j]? = some ins0 ∧ ssa.verify.instr_edge ins0 = ok (some raw) ∧
     k = j + (site.row.instrs.val.length - site.original.instrs.val.length)
 
-/-- **EXC-EDGE-LANDING, row form.** At a placed site whose row carries at `k` an instruction with
-an exception edge that came from `exc_edge` (`ExcEdgeOp`), the edge names a handler of the kind of
+/-- **EXC-EDGE-LANDING, row form, any edge-carrying row.** At a placed site whose row carries at `k` an
+instruction with an exception edge (a call or a primitive) that came from `exc_edge` (`ExcEdgeOp`), the edge names a handler of the kind of
 the source frame's active handler. -/
-theorem exc_edge_row_landing {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+theorem exc_edge_row_landing_of_edge {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
     [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
     (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
     {s t : Frame} (site : LiftMixed.FramePlacement core s t)
     (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
       ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
-    {k : Nat} (op : ExcEdgeOp site k) {ins ordinary : ssa.SsaInstr} {edge : ssa.BlockId}
-    (insAt : site.row.instrs.val[k]? = some ins) (call : CoreToFullSsa.callEdge ins = some (ordinary, edge))
+    {k : Nat} (op : ExcEdgeOp site k) {ins : ssa.SsaInstr} {edge : ssa.BlockId}
+    (insAt : site.row.instrs.val[k]? = some ins) (insEdge : ssa.verify.instr_edge ins = ok (some edge))
     {handler : Handler} {outer : List Handler} (active : s.handlers = handler :: outer)
     (uncaught : s.caught = none) :
     ∃ target, LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind := by
@@ -802,7 +802,6 @@ theorem exc_edge_row_landing {World : Type} {runtime : Runtime World} {core : Be
   have kPos : j + shift = k := by rw [kEq, width, mw]; omega
   rw [kPos, insAt] at kept
   obtain rfl := Option.some.inj kept
-  have insEdge := callEdge_edge call
   rcases remapped.1 with ⟨noEdge, _⟩ | ⟨old, new, oldEdge, newEdge, idsAt⟩
   · rw [ins0Edge] at noEdge; cases Result.ok_injective noEdge
   rw [ins0Edge] at oldEdge
@@ -815,6 +814,22 @@ theorem exc_edge_row_landing {World : Type} {runtime : Runtime World} {core : Be
   have : edge = dense := UScalar.eq_of_val_eq (by rw [e1, ← e2, dRank, rank])
   subst this
   exact ⟨target, found, kind⟩
+
+/-- **EXC-EDGE-LANDING, row form.** At a placed site whose row carries at `k` an instruction with
+an exception edge that came from `exc_edge` (`ExcEdgeOp`), the edge names a handler of the kind of
+the source frame's active handler. -/
+theorem exc_edge_row_landing {World : Type} {runtime : Runtime World} {core : BeamcCore.Opt.ssa.SsaProgram}
+    [LiftMixed.ProgOf core] {real : RealLift core} {lifted : LiftSsaExt.Program} {folded : LiftGuard.SourceProgram}
+    (setting : Setting runtime core real lifted folded) (codeFits : F0CodeFits real)
+    {s t : Frame} (site : LiftMixed.FramePlacement core s t)
+    (fiEnd : ∀ ins, site.lifted.input.m.code.val[site.lifted.ready.fi.end.val]? = some ins →
+      ins.opcode = beamc_core.beam.opcodes.OP_LABEL ∨ ins.opcode = beamc_core.beam.opcodes.OP_INT_CODE_END)
+    {k : Nat} (op : ExcEdgeOp site k) {ins ordinary : ssa.SsaInstr} {edge : ssa.BlockId}
+    (insAt : site.row.instrs.val[k]? = some ins) (call : CoreToFullSsa.callEdge ins = some (ordinary, edge))
+    {handler : Handler} {outer : List Handler} (active : s.handlers = handler :: outer)
+    (uncaught : s.caught = none) :
+    ∃ target, LiftSsaExt.exceptionTarget site.fn site.base edge = some target ∧ handler.kind = target.kind :=
+  exc_edge_row_landing_of_edge setting codeFits site fiEnd op insAt (callEdge_edge call) active uncaught
 
 /-- **`DirectCallCursor.landing` from `ExcEdgeOp`**: the field a direct-call cursor carries, for a
 call whose edge came from `exc_edge` (the call row at the placement's offset). -/

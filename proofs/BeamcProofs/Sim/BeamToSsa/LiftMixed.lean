@@ -3678,7 +3678,7 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
   | fallibleValues {op : Prim} {src : List FullBeam.Src} {dsts : List Nat} {fail : Option Nat}
       {ready : State World} {events : Trace} {top : LiftSsaExt.Primitive} {body : LiftSsaExt.Block}
       {operands : List FullSsa.Operand} {writes : List Nat}
-      {targetFail : Option Nat} {args results : List FullVal} {left right : Trace}
+      {args results : List FullVal} {left right : Trace}
       {beamProcess ssaProcess : Process World} {sourceRegs targetRegs : RegFile} :
       source.fetch s.frame.point = some (.reference (.exec op src dsts fail)) →
       src.mapM (FullBeam.Src.read s.frame.regs) = some args →
@@ -3686,7 +3686,8 @@ inductive LocalStepSite (runtime : Runtime World) (source : LiftGuard.SourceProg
       s.frame.regs.writeMany dsts results = some sourceRegs →
       LiftBranchTrace.Prefix runtime program t ready events →
       program.fetch ready.frame.point = some body →
-      LiftSsaExt.PrimitiveBlock top operands writes targetFail body →
+      ((∃ targetFail, LiftSsaExt.PrimitiveBlock top operands writes targetFail body) ∨
+        ∃ edge, body = .caughtPrimitive top operands writes edge) →
       operands.mapM (FullSsa.Operand.read ready.frame.regs) = some args →
       top.eval runtime ready.currentModule ready.process args = .values results ssaProcess right →
       eraseRuntimeEvents left = eraseRuntimeEvents right →
@@ -3829,6 +3830,47 @@ private theorem primitive_values_step {runtime : Runtime World} {program : LiftS
     simp only [read, evaluated, bound]
     rfl
 
+/-- `primitive_values_step` for a primitive under an installed exception edge: on success the
+edge is not taken. -/
+private theorem caught_primitive_values_step {runtime : Runtime World} {program : LiftSsaExt.Program}
+    {t : State World} {args : List FullSsa.Operand} {values : List FullVal} {op : LiftSsaExt.Primitive}
+    {writes : List Nat} {edge : LiftSsaExt.ExceptionTarget} {result : List FullVal} {regs : RegFile}
+    {process : Process World} {events : Trace}
+    (fetched : program.fetch t.frame.point = some (.caughtPrimitive op args writes edge))
+    (read : args.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (evaluated : op.eval runtime t.currentModule t.process values = .values result process events)
+    (bound : FullSsa.bindResults t.frame.regs writes result = some regs) :
+    LiftSsaExt.step runtime program t = .next events ({ t with process }.advance.withRegs regs) := by
+  rw [LiftSsaExt.step_of_fetch runtime program t fetched]
+  show (match args.mapM (FullSsa.Operand.read t.frame.regs) with
+    | none => TracedStep.stuck
+    | some values =>
+      match op.eval runtime t.currentModule t.process values with
+      | .malformed => .stuck
+      | .values defs process events =>
+        match FullSsa.bindResults t.frame.regs writes defs with
+        | none => .stuck
+        | some regs => .next events { t.advance.withRegs regs with process }
+      | .failed exception process events => TracedStep.prepend events _) = _
+  simp only [read, evaluated, bound]
+  rfl
+
+/-- A primitive row with or without an installed exception edge, on success. -/
+private theorem any_primitive_values_step {runtime : Runtime World} {program : LiftSsaExt.Program}
+    {t : State World} {args : List FullSsa.Operand} {values : List FullVal} {op : LiftSsaExt.Primitive}
+    {writes : List Nat} {result : List FullVal} {regs : RegFile}
+    {body : LiftSsaExt.Block} {process : Process World} {events : Trace}
+    (fetched : program.fetch t.frame.point = some body)
+    (shape : (∃ failure, LiftSsaExt.PrimitiveBlock op args writes failure body) ∨
+      ∃ edge, body = .caughtPrimitive op args writes edge)
+    (read : args.mapM (FullSsa.Operand.read t.frame.regs) = some values)
+    (evaluated : op.eval runtime t.currentModule t.process values = .values result process events)
+    (bound : FullSsa.bindResults t.frame.regs writes result = some regs) :
+    LiftSsaExt.step runtime program t = .next events ({ t with process }.advance.withRegs regs) := by
+  rcases shape with ⟨_, shape⟩ | ⟨_, rfl⟩
+  · exact primitive_values_step fetched shape read evaluated bound
+  · exact caught_primitive_values_step fetched read evaluated bound
+
 theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.SourceProgram}
     {core : ssa.SsaProgram} [BeamcProofs.Sim.BeamToSsa.LiftMixed.ProgOf core] {program : LiftSsaExt.Program} {s t s' : State World} {tr : Trace}
     {site : FramePlacement core s.frame t.frame} {width : Option Nat}
@@ -3951,7 +3993,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
     rw [ran] at step
     cases step
     exact ⟨_, next, observed, .emitted span, agrees, trivial⟩
-  | @fallibleValues op src dsts fail ready events top body operands writes targetFail args results left right
+  | @fallibleValues op src dsts fail ready events top body operands writes args results left right
       beamProcess ssaProcess sourceRegs targetRegs sourceAt sourceRead sourceEval sourceWrite setup
       targetAt shape targetRead targetEval observe processes bound destination =>
     have beamRun : LiftGuard.sourceStep runtime source s =
@@ -3960,7 +4002,7 @@ theorem LocalStepSite.simulate {runtime : Runtime World} {source : LiftGuard.Sou
       simp only [FullBeam.exec, sourceRead, sourceEval, sourceWrite]
     have ssaRun : LiftSsaExt.step runtime program ready =
         .next right ({ ready with process := ssaProcess }.advance.withRegs targetRegs) := by
-      exact primitive_values_step targetAt shape targetRead targetEval bound
+      exact any_primitive_values_step targetAt shape targetRead targetEval bound
     obtain ⟨rfl, rfl⟩ := TracedStep.next_deterministic step beamRun
     refine ⟨events ++ right, _, .ordinary
       (by simpa only [List.append_nil] using Steps.next beamRun (.refl _))
