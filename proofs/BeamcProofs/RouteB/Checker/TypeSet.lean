@@ -874,20 +874,20 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
           obtain ⟨be, hbe, h⟩ := (bind_eq_ok _ _ _).mp h
           have hbe' : be = true → subs.val = [] := by
             intro e; subst e
-            simp only [Slice.is_empty, Slice.len] at hbe
+            simp only [core.slice.Slice.is_empty, Slice.len] at hbe
             ok_inj hbe
             simpa using hbe
           by_cases hbt : be = true
           · simp only [hbt, ↓reduceIte, if_true, if_false] at h; ok_inj h
-            exact ⟨h.2, fun e => by cases e, fun _ => ⟨hiaf, .inl (hbe' hbt)⟩⟩
+            exact ⟨h.2, fun e => (by cases e), fun _ => ⟨hiaf, .inl (hbe' hbt)⟩⟩
           · simp only [hbt, ↓reduceIte, if_true, if_false] at h
             by_cases hnbt : nb = true
             · simp only [hnbt, ↓reduceIte, if_true, if_false] at h; ok_inj h
-              exact ⟨h.2, fun e => by cases e, fun _ => ⟨hiaf, .inr (.inl hnbt)⟩⟩
+              exact ⟨h.2, fun e => (by cases e), fun _ => ⟨hiaf, .inr (.inl hnbt)⟩⟩
             · simp only [hnbt, ↓reduceIte, if_true, if_false] at h
               by_cases hibt : ib = true
               · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h
-                exact ⟨h.2, fun e => by cases e, fun _ => ⟨hiaf, .inr (.inr ⟨hibt, h.1⟩)⟩⟩
+                exact ⟨h.2, fun e => (by cases e), fun _ => ⟨hiaf, .inr (.inr ⟨hibt, h.1⟩)⟩⟩
               · simp only [hibt, ↓reduceIte, if_true, if_false] at h; ok_inj h; exact h.1.elim
         · simp only [hiaf, ↓reduceIte, if_true, if_false] at h; ok_inj h; exact h.1.elim
       · simp only [↓reduceIte, if_true, if_false] at h
@@ -910,14 +910,16 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
     obtain ⟨g34, hbxv⟩ := imm_val hp hovT hbx
     obtain ⟨g45, l1⟩ := ts_loop1 hp small hovT hlv h1
     obtain ⟨g56, l2⟩ := ts_loop2 hp hovT hlv h2
-    have hgT : Grows ar6 T := by rw [e6]; exact hg
+    have hgT : Grows ar6 T := by first | exact hg | (rw [e6]; exact hg) | (rw [← e6]; exact hg)
     have g36T : Grows ar3 T := (g34.trans (g45.trans g56)).trans hgT
     have tagv : ρ tag.val = ρ w.val &&& 3#64 := by
       rw [htagv T (BeamcProofs.CertCheck.PathValBridge.SumVal.ofPathVal hp small) g36T.1
         (not_overflow_of_grows g36T hovT), hk3v (g23.trans g36T), ofNat_val_u64]
-      rfl
+      have m3 : (abi.TAG_PRIMARY_MASK : U64).bv = 3#64 := by unfold abi.TAG_PRIMARY_MASK; rfl
+      rw [m3]; rfl
     have bxv : ρ boxed.val = 2#64 := by
-      rw [hbxv ((g45.trans g56).trans hgT), ofNat_val_u64]; rfl
+      rw [hbxv ((g45.trans g56).trans hgT), ofNat_val_u64]
+      unfold abi.TAG_PRIMARY_BOXED; rfl
     have taglive : BeamcProofs.RouteB.Cut.Word.LiveSub E T tag →
         BeamcProofs.RouteB.Cut.Word.LiveSub E T w := alu_and_live hovT htag g36T
     obtain ⟨li1, li2⟩ := l1 (g56.trans hgT)
@@ -937,7 +939,7 @@ theorem type_set_words (hp : PathVal (wArena T) E ρ) (small : T.nodes.val.lengt
       obtain ⟨hne, hlv'⟩ := says_ne_sound hp hgT hlv (hnb.trans (by rw [e]))
       exact ⟨by rw [← tagv, ← bxv]; exact hne, fun hL => taglive (hlv' (hLL hL)).1⟩
     refine ⟨imms, subs, ho, ?_, ?_, ?_, ?_⟩
-    · rw [← e6, ← e1]; exact g12.trans (g23.trans (g34.trans (g45.trans g56)))
+    · rw [← e6]; exact g12.trans (g23.trans (g34.trans (g45.trans g56)))
     · intro hL
       cases holds
       · obtain ⟨hiaf, hrest⟩ := dfalse rfl
@@ -1004,10 +1006,12 @@ theorem hdr_val (hp : PathVal (wArena T) E ρ) (hva : ViewAgreesAll E)
   unfold Memory.words at hw
   split at hw
   · simp only [Option.some.injEq] at hw
-    rw [hh, hl, ha1, ← hw]
+    have hb : BitVec.ofNat 64 (ρ w.val - 2#64).toNat = ρ w.val - 2#64 :=
+      BitVec.eq_of_toNat_eq (by simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (BitVec.isLt _)])
+    rw [hh, hl, ha1, ← hw, hb]
     congr 1
     apply BitVec.eq_of_toNat_eq
-    simp [BitVec.toNat_ofNat]
+    simp [BitVec.toNat_ofNat, UInt64.toNat_ofNat, Nat.mod_eq_of_lt (BitVec.isLt _)]
   · cases hw
 
 /-- The `W_TYPE_SET` tail of `word_rule`, for any copy `L` of the literal-copy loop. -/
@@ -1036,9 +1040,10 @@ theorem ts_tail {L : certcheck_word.Lits → certcheck_word.Lits → Usize → R
   · ok_inj h; exact h.1.elim
   rename_i hge
   obtain ⟨i, hi, h⟩ := (bind_eq_ok _ _ _).mp h
-  have hiv : i.val = 200 := by
-    have := UScalar.add_equiv ssa_sym.ssa.OP_TYPE_TEST 100#u16
-    rw [hi] at this; simp only [c100] at this; omega
+  have e200 : (ssa_sym.ssa.OP_TYPE_TEST + 100#u16 : Result U16) = ok 200#u16 := by
+    unfold ssa_sym.ssa.OP_TYPE_TEST; rfl
+  rw [e200] at hi; ok_inj hi
+  have hiv : i.val = 200 := by rw [← hi]; rfl
   split at h
   swap
   · ok_inj h; exact h.1.elim
@@ -1054,12 +1059,14 @@ theorem ts_tail {L : certcheck_word.Lits → certcheck_word.Lits → Usize → R
   have hge' : 100 ≤ op.val := by have := hge; simp only [ge_iff_le, UScalar.le_equiv, c100] at this; omega
   have hlt' : op.val < 200 := by have := hlt; simp only [UScalar.lt_equiv, hiv] at this; omega
   have hi1v : i1.val = op.val - 100 := by
-    have := UScalar.sub_equiv op ssa_sym.ssa.OP_TYPE_TEST
-    rw [hi1] at this; simp only [c100] at this; omega
+    have hs := UScalar.sub_equiv op ssa_sym.ssa.OP_TYPE_TEST
+    rw [hi1] at hs
+    simp only [c100] at hs
+    first | omega | (simp at hs; omega) | (obtain ⟨-, hs⟩ := hs; omega)
   refine ⟨all2, i1, ?_, by omega, by omega, hts⟩
   simp only [certcheck_word.Lits.new] at hall
   ok_inj hall
-  have hsub := hL all all1 (by rw [← hall]; exact hall1) (by rw [← hall]; intro p hp; simp [alloc.vec.Vec.new] at hp)
+  have hsub := hL all all1 hall1 (by rw [← hall]; intro p hp; simp [alloc.vec.Vec.new] at hp)
   unfold certcheck_word.Lits.push at hall2
   obtain ⟨v, hv, hall2⟩ := (bind_eq_ok _ _ _).mp hall2
   ok_inj hall2
@@ -1276,9 +1283,10 @@ theorem rule_sound_W_TYPE_SET (hprem : Wexpand.WexpandPremises) (henv : TypeSetE
       intro X hx
       split at hx
       · obtain ⟨i, hi, hx⟩ := (bind_eq_ok _ _ _).mp hx
-        have hiv : i.val = 200 := by
-          have := UScalar.add_equiv ssa_sym.ssa.OP_TYPE_TEST 100#u16
-          rw [hi] at this; simp only [c100] at this; omega
+        have e200 : (ssa_sym.ssa.OP_TYPE_TEST + 100#u16 : Result U16) = ok 200#u16 := by
+          unfold ssa_sym.ssa.OP_TYPE_TEST; rfl
+        rw [e200] at hi; ok_inj hi
+        have hiv : i.val = 200 := by rw [← hi]; rfl
         split at hx
         · rename_i hlt
           have := hlt; simp only [UScalar.lt_equiv, hiv] at this; omega
