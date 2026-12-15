@@ -490,6 +490,11 @@ fn row_lit(ar: &Arena, g: &Gamma, st: &mut St, i: u32) {
         st.bad = true;
         return;
     }
+    // Codes past `C_UGE` (`Ovf` / `NoOvf` / `MulOvf` / `Unord` / `Ord`) are no word order:
+    // such a literal adds nothing (as `constrain` ignores them), in particular never ⊥.
+    if c > C_UGE {
+        return;
+    }
     match (ar.imm_of(x), ar.imm_of(y)) {
         (Some(kx), Some(ky)) => {
             if !const_cond(c, kx, ky) {
@@ -522,8 +527,11 @@ fn const_cond(c: u8, a: u64, b: u64) -> bool {
         a <= b
     } else if c == C_UGT {
         a > b
-    } else {
+    } else if c == C_UGE {
         a >= b
+    } else {
+        // Not a word order (`row_lit` returns before): never a contradiction.
+        true
     }
 }
 
@@ -1605,6 +1613,32 @@ mod tests {
         let k = ar.imm(off as u64);
         let a = ar.add(w, k, false);
         ar.intern(Node::Load(a, 0))
+    }
+
+    /// B3's counterexample: a true constant `Ovf` literal (`MAX - (-1)` overflows) is no ⊥, and no
+    /// other code past `C_UGE` on constants is either (true polarity: ignored; false: refused).
+    #[test]
+    fn non_order_constant_literal_is_not_bottom() {
+        use crate::ssa_sym::sym::cond_code;
+        let mut ar = Arena::new();
+        let mx = ar.imm(0x7FFF_FFFF_FFFF_FFFF);
+        let m1 = ar.imm(0xFFFF_FFFF_FFFF_FFFF);
+        let codes = [cond_code(Cond::Ovf), cond_code(Cond::NoOvf), cond_code(Cond::MulOvf), cond_code(Cond::Unord), cond_code(Cond::Ord)];
+        let v = ar.val(0);
+        let goal = ar.intern(Node::Op(OP_CMP, v, mx));
+        let mut w = 0u64;
+        for &c in codes.iter() {
+            assert!(c > C_UGE);
+            let lit = ar.intern(Node::SetCC(c, mx, m1));
+            for &pol in [true, false].iter() {
+                let g = gamma(&[(lit, pol)]);
+                let r = derive_replay(&mut ar, &g, &[st(AX_LIT, 0, 0, 0, 0, 0)], &mut w);
+                // Never ⊥; a negated non-order code has no `negate` and is refused (`bad`).
+                assert!(!r.bottom, "code {} pol {}", c, pol);
+                assert!(r.bad != pol, "code {} pol {}", c, pol);
+                assert!(!concludes(&r, goal, true) && !concludes(&r, goal, false));
+            }
+        }
     }
 
     /// D3: `is_tagged_tuple(v, 2, a)` is false when the header differs, without a boxed literal.
