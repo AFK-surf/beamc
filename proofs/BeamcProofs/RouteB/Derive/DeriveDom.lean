@@ -469,7 +469,7 @@ theorem reduce_gam {ρ : Nat → BitVec 64} {st : certcheck_derive.St} {n : U32}
       obtain ⟨z1, hz1, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hz1; ok_inj hz1; subst hz1
       obtain ⟨z2, hz2, h⟩ := (bind_eq_ok _ _ _).mp h; simp only [lift] at hz2; ok_inj hz2; subst hz2
       ok_inj h; subst h
-      have ex : x = i15.bv := BitVec.eq_of_toInt_eq (by show x.toInt = (IScalar.bv i15).toInt; rw [← i64_val]; subst heq; omega)
+      have ex : x = i15.bv := BitVec.eq_of_toInt_eq (by show x.toInt = (IScalar.bv i15).toInt; have := i64_val i15; subst heq; omega)
       have kx : KB (~~~(IScalar.hcast .U64 i15).bv) (IScalar.hcast .U64 i15).bv x := by
         rw [hcastU_bv, ex]; exact KB.exact _
       exact ⟨KB.meet hK kx, HP.1, HP.2, L3, L4⟩
