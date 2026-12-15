@@ -2193,6 +2193,69 @@ theorem boolean_branch_transfer (runtime : Runtime World) (program : Program) (t
   simpa only [List.append_nil, List.nil_append] using
     ProgramSimulation.Steps.next first (.next (second.trans jumpStep) (.refl next))
 
+/-- **A boolean test that updates the process, then its branch** (`boolean_branch_transfer` for a
+test such as `bsMatchBits` that advances a match context when it holds): the same two steps, the
+branch running on the process the test returned. -/
+theorem boolean_branch_transfer_process (runtime : Runtime World) (program : Program) (target : State World)
+    {op : Primitive} {operands : List FullSsa.Operand} {terms : List FullVal}
+    {dst : Nat} {yes no : FullSsa.Edge} {passes : Bool} {values : List (Nat × FullVal)}
+    {test : Block} {process' : Process World} (compareAt : program.fetch target.frame.point = some test)
+    (testShape : PrimitiveBlock op operands [dst] none test)
+    (branchAt : program.fetch target.advance.frame.point =
+      some (.reference (.control (.condBr (.param (dst + 1)) yes no))))
+    (readOperands : operands.mapM (FullSsa.Operand.read target.frame.regs) = some terms)
+    (evaluates : op.eval runtime target.currentModule target.process terms =
+      .values [.bool passes] process' [])
+    (readEdge : (if passes then yes else no).arguments.mapM (fun (slot, operand) =>
+      (operand.read (target.frame.regs.write dst (.bool passes))).map (slot, ·)) = some values) :
+    let taken := (if passes then yes else no).target
+    let afterWrites := ({ target with process := process' }.advance.withRegs (values.foldl (fun regs (slot, value) =>
+      regs.write slot value) (target.frame.regs.write dst (.bool passes))))
+    ∃ trace next, jump runtime afterWrites taken = .next trace next ∧
+      ProgramSimulation.Steps (step runtime program) target trace next ∧
+      ∃ compared, step runtime program target = .next [] compared ∧
+        step runtime program compared = .next trace next := by
+  dsimp only
+  let compared := { target with process := process' }.advance.withRegs (target.frame.regs.write dst (.bool passes))
+  have first : step runtime program target = .next [] compared := by
+    rw [step_of_fetch runtime program target compareAt]
+    cases testShape
+    case reference =>
+      change Spec.Prim.eval runtime target.currentModule target.process _ _ = _ at evaluates
+      simp [exec, FullSsa.exec, FullSsa.execPrim, readOperands, evaluates,
+        FullSsa.bindResults, compared, State.advance, State.withRegs, State.atPc]
+    case extended =>
+      simp [exec, execPrimitive, readOperands, evaluates,
+        FullSsa.bindResults, compared, State.advance, State.withRegs, State.atPc]
+  have nextCode : program.fetch compared.frame.point =
+      some (.reference (.control (.condBr (.param (dst + 1)) yes no))) := branchAt
+  have readBool : (FullSsa.Operand.param (dst + 1)).read compared.frame.regs = some (.bool passes) := by
+    simp [FullSsa.Operand.read, compared, State.withRegs, State.advance, State.atPc, RegFile.write]
+  let written := { target with process := process' }.advance.withRegs (values.foldl (fun regs (slot, value) =>
+    regs.write slot value) (target.frame.regs.write dst (.bool passes)))
+  let taken := (if passes then yes else no).target
+  have second : step runtime program compared = jump runtime written taken := by
+    rw [step_of_fetch runtime program compared nextCode]
+    simp only [exec, FullSsa.exec, FullSsa.execTerm, readBool, FullSsa.execEdge]
+    change (match (if passes then yes else no).arguments.mapM (fun (slot, operand) =>
+        (operand.read (target.frame.regs.write dst (.bool passes))).map (slot, ·)) with
+      | none => TracedStep.stuck
+      | some args =>
+        jump runtime (compared.withRegs (args.foldl (fun regs (slot, value) => regs.write slot value)
+          (target.frame.regs.write dst (.bool passes)))) taken) = _
+    rw [readEdge]
+    rfl
+  have continues : ∃ trace next, jump runtime written taken = .next trace next := by
+    unfold jump
+    split
+    · rcases charged : written.charge runtime 1 with ⟨trace, state⟩
+      exact ⟨trace, state.atPc taken, rfl⟩
+    · exact ⟨[], written.atPc taken, rfl⟩
+  obtain ⟨trace, next, jumpStep⟩ := continues
+  refine ⟨trace, next, jumpStep, ?_, compared, first, second.trans jumpStep⟩
+  simpa only [List.append_nil, List.nil_append] using
+    ProgramSimulation.Steps.next first (.next (second.trans jumpStep) (.refl next))
+
 /-- A boolean-producing primitive followed by its branch executes the
 edge selected by that exact boolean slot. -/
 theorem boolean_branch_steps (runtime : Runtime World) (tables : FullSsa.Program)
