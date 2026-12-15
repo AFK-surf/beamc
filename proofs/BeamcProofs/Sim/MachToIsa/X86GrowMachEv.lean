@@ -213,8 +213,8 @@ theorem x86_growStack_rowSat {abi : Abi} {prog : Prog} {runtime : Runtime W}
     exact ⟨fun r hr' => keepReg r (hsubC r hr'), trivial,
       ⟨fun w v h => by rw [hview]; exact h, fun _ _ h => h⟩, trivial, trivial, trivial, fun _ => List.take_length⟩
   · exact ⟨rfl, rfl, frame, hop, lower', guard⟩
-  · rw [if_pos trivial]
-    refine ⟨[], none, ⟨rfl, rfl, rfl⟩, by simp [ArgsRepr], le_refl _, ?_⟩
+  · rw [if_pos ⟨trivial, rfl⟩]
+    refine ⟨[], none, Spec.Runtime.Fetches.done _, by simp [ArgsRepr], le_refl _, by simp, ?_⟩
     cases ms.proc.pendingExit <;> rfl
   · intro ⟨h1, h2, h3⟩
     refine ⟨?_, ?_, fun f hf => ?_⟩

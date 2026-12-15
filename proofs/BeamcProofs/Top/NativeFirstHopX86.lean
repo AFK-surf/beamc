@@ -43,7 +43,7 @@ theorem x86RunningPlan {mask : Nat → Nat} {sym : Callee → String}
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (restart : ∀ (ms : State W) c tr s', RowSat Arch.x86 mabi prog runtime tbl.signals (tbl.row c) ms tr s' →
       (tbl.row c).resumes = .restart → TopRet mabi dep prog s' ∧ (s'.m.regs 4).toNat % 8 = 0)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
@@ -96,7 +96,7 @@ noncomputable def x86FirstHopNative {mask : Nat → Nat} {sym : Callee → Strin
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
@@ -139,7 +139,7 @@ theorem x86FirstHopNative_boot {mask : Nat → Nat} {sym : Callee → String}
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →
@@ -202,7 +202,7 @@ theorem x86FirstHopNative_live {mask : Nat → Nat} {sym : Callee → String}
     (F : X86OpFacts code relocs costs mabi prog ret mask tbl.thunkOf sym envOk symName xsym)
     {rows : Nat → Option (Nat × List FLoc)}
     (hthunk : ThunkReturnX86 code relocs abi runtime reds costs mabi prog tbl sym x86Scratch rows)
-    (noExit : ∀ w msgs e w', tbl.signals w msgs e w' → e = none)
+    (noExit : ∀ w pid msgs e w', tbl.signals runtime w pid msgs e w' → e = none)
     (leaSym : ∀ (t : EventState X86St W) (ms : State W) d sym, ms.outcome = .running →
       ms.proc.pendingExit = none → t.world = ms.proc.world → IsaMachEvRelX86 mabi prog ms t.cpu →
       TopRet mabi dep prog ms → TopFacts dep prog ms → Guard Arch.x86 mabi prog tbl ms →

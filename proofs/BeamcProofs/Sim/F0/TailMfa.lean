@@ -119,7 +119,7 @@ Mach state runs the moves to the `ApplyMfaPacked` call, where `CallSiteOk` holds
 the resolver's row allows, the call emits the builtin's trace (the source's, on the same
 request and world) and the run continues to an end with the source's result: `[.evReturn v]`
 through `beamc_xret`, or `[.evExit e]` through `cold_propagate`. -/
-theorem tail_mfa_top (runtime : Runtime W) (code : Program)
+theorem tail_mfa_top (runtime : Runtime W) (one : runtime.OneProcess) (code : Program)
     {thunkOf : Nat → Option ThunkKind} {unpack : BitVec 64 → Option (Nat × Nat × Nat)}
     {exportOf : Nat → Nat → Nat → Option (BitVec 64)}
     (archOk : ArchOk arch) (abiOk : AbiOk abi) (hv : HeapViewWriteOutside) (pok : ProgOk prog)
@@ -192,7 +192,7 @@ theorem tail_mfa_top (runtime : Runtime W) (code : Program)
   refine ⟨sc, run1, callee, siteOk, chainHereF_of_rel rel top keep1 untouched1, ?_⟩
   intro tr sr sat
   obtain ⟨cr, w₁, holds, hworld⟩ :=
-    osBody_collect (fun _ _ _ _ h => h) (show RowSat arch abi prog runtime tbl.signals
+    osBody_collect (fun _ _ _ _ _ h => Runtime.Fetches.of_oneProcess one h) rfl (show RowSat arch abi prog runtime tbl.signals
       (osBodyRow true true [.excClass, .excReason, .excTrace]
         (fun _ => 0)
         (.applyMfa unpack exportOf)) sc tr sr from sat)

@@ -835,13 +835,14 @@ theorem live_yield (prog : Prog) (tbl : AbiTable Unit)
       simp only [Arch.x86, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with rfl | rfl | rfl <;> exact reg' _ (by decide) (by decide)
   · -- the scheduler yields (`[evYield]`), no signal arrives, the world is unchanged
-    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, ⟨rfl, fun _ => by
-      change ms1.proc.mbox.ctl = ((ms1.proc.mailbox.drop ms1.proc.mailbox.length).foldl
-        (fun mb w => mb.enqueue false w) ms1.proc.mbox).ctl
-      rw [List.drop_length]; rfl⟩, ?_, ?_, ?_⟩
-    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
-      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
-        rw [List.drop_length]; exact List.Forall₂.nil
+    refine ⟨ms1.proc.world, ⟨rfl, rfl⟩, ?_, ⟨rfl, .inl rfl⟩, ?_, ?_, ?_⟩
+    · rw [if_pos ⟨rfl, rfl⟩]
+      refine ⟨[], none, Spec.Runtime.Fetches.done _, ?_, le_refl _, ?_, ?_⟩
+      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _
+        rw [List.drop_length, List.map_nil]; exact List.Forall₂.nil
+      · change ms1.proc.mbox.ctl =
+          (ms1.proc.mbox.arrive (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _).ctl
+        rw [List.drop_length]; rfl
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
     · intro hs
@@ -1199,10 +1200,7 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
       simp only [Option.map_some, Option.some.injEq] at this
       exact this.symm
     have hgmi := live.2.1
-    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, by decide, ?_⟩, ?_, ⟨rfl, fun _ => by
-      change ms1.proc.mbox.ctl = ((ms1.proc.mailbox.drop ms1.proc.mailbox.length).foldl
-        (fun mb w => mb.enqueue false w) ms1.proc.mbox).ctl
-      rw [List.drop_length]; rfl⟩, ?_, ?_, ?_⟩
+    refine ⟨ms1.proc.world, ⟨mfaMod (t.r 6), mfaFun (t.r 6), 1, ?_, by decide, ?_⟩, ?_, ⟨rfl, .inl rfl⟩, ?_, ?_, ?_⟩
     · change unpackMfa (ms1.m.regs 6) = _
       rw [← treg 6 (by decide) (by decide), unpackMfa_eq, hgmi.2.2]
     · rw [if_pos (by rw [hp.atomName, hp.atomName, hgmi.1, hgmi.2.1]; decide)]
@@ -1240,9 +1238,13 @@ theorem live_thunk (prog : Prog) (tbl : AbiTable Unit)
             simp only [writtenFields, ctxFold]
             rw [Memory.read64_write64_same]
             exact fullRepr_atom (by decide)
-    · refine ⟨[], none, ⟨rfl, rfl, Subsingleton.elim _ _⟩, ?_, le_refl _, ?_⟩
-      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) []
-        rw [List.drop_length]; exact List.Forall₂.nil
+    · rw [if_pos ⟨rfl, rfl⟩]
+      refine ⟨[], none, Spec.Runtime.Fetches.done _, ?_, le_refl _, ?_, ?_⟩
+      · change List.Forall₂ _ (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _
+        rw [List.drop_length, List.map_nil]; exact List.Forall₂.nil
+      · change ms1.proc.mbox.ctl =
+          (ms1.proc.mbox.arrive (ms1.proc.mailbox.drop ms1.proc.mailbox.length) _).ctl
+        rw [List.drop_length]; rfl
       · change ms1.proc.pendingExit = _
         cases ms1.proc.pendingExit <;> rfl
     · intro hs
@@ -1590,7 +1592,8 @@ theorem loadsImage_live :
     marks := ⟨codeQuiet_live, returnLanding_live, failStopScope_live⟩
     loads := rfl
     bifTable := linkF0_bifTable
-    thunkReturn := thunkReturn_live }
+    thunkReturn := thunkReturn_live
+    oneProcess := fun _ _ => rfl }
 
 /-- The joint witness and its three non-degenerate runtime transitions, in one statement. -/
 theorem loadsImage_live_nondegenerate :
