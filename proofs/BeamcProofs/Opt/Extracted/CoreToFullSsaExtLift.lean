@@ -72,6 +72,28 @@ theorem ofExt_toExt (p : LiftSsaExt.Primitive) : ofExt (toExt p) = p := by
 theorem toExt_ofExt (p : ExtPrim) : toExt (ofExt p) = p := by
   induction p <;> simp_all [toExt, ofExt, extCmp_cmpOfExt]
 
+/-- A lift primitive evaluates as its `FullSsa` extended primitive. -/
+theorem eval_toExt {World : Type} (runtime : Runtime World) (caller : Nat) (process : Process World) :
+    ∀ (p : LiftSsaExt.Primitive) (args : List FullVal),
+      (toExt p).eval runtime caller process args = p.eval runtime caller process args := by
+  intro p
+  induction p with
+  | boxBool inner ih =>
+    intro args
+    simp only [toExt, FullSsa.ExtPrim.eval, LiftSsaExt.Primitive.eval, ih]
+    cases LiftSsaExt.Primitive.eval runtime caller process inner args with
+    | values defs next events =>
+      rcases defs with _ | ⟨v, _ | ⟨w, rest⟩⟩ <;> (try cases v) <;> rfl
+    | _ => rfl
+  | comparison names kind =>
+    intro args
+    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> try rfl
+    cases kind <;> rfl
+  | reference | test | bsTestTail => intro args; rfl
+  | _ =>
+    intro args
+    rcases args with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩ <;> (try cases a) <;> (try cases b) <;> rfl
+
 /-- Both sides give the same primitive table. -/
 theorem liftPrim_eq (names : ExtCtx) (op : ssa.PrimOp) :
     LiftSsaExt.prim names op = (primExt names op).map ofExt := by
