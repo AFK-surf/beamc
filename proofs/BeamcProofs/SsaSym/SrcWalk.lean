@@ -3189,6 +3189,115 @@ theorem src_raise_sound {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.Val
     · simpa using lowered.symm
     · simpa [ArgsDenote] using ops'
 
+theorem clone_valid (v : alloc.vec.Vec ssa.ValId) :
+    alloc.vec.CloneVec.clone BeamcCore.CertCheck.ssa.ValId.Insts.CoreCloneClone v = ok v := by
+  obtain ⟨s, copied, same⟩ := (BeamcProofs.Ssa.spec_iff_ok _ _).mp
+    (Slice.clone_spec (s := v.slice) (clone := BeamcCore.CertCheck.ssa.ValId.Insts.CoreCloneClone.clone) (fun x _ => rfl))
+  subst s
+  unfold alloc.vec.CloneVec.clone
+  change Std.bind (Slice.clone BeamcCore.CertCheck.ssa.ValId.Insts.CoreCloneClone.clone v.slice) _ = _
+  rw [copied, Std.bind_ok]
+
+/-- `src_term` on a `TailCallBif` ending in `Exit ts`: the paired barrier of the call returned one
+result symbol `r`, and `ts` returns it. -/
+theorem src_term_bif {ar ar' : ssa_sym.sym.Arena} {f : ssa.SsaFunction}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {b : Usize} {arm : U32} {w w' : U64}
+    {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {blk : ssa.SsaBlock}
+    {ma fa : U32} {args : alloc.vec.Vec ssa.ValId}
+    (h : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
+    (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif ma fa args) :
+    ∃ ar1 imm, ∃ (res : alloc.vec.Vec U32) (r : U32), BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF, imm, args) w =
+        ok (some res, ar', ps', w') ∧ res.val = [r] ∧ absTermSym ts = .ret [r.val] := by
+  unfold BeamcCore.CertCheck.certcheck_mach.path_check.src_term at h
+  obtain ⟨sb, hsb, h1⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h
+  obtain ⟨lt, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hsb
+  have eb : f.blocks.val[b.val] = blk := by
+    rw [List.getElem?_eq_getElem lt] at hb; exact Option.some.inj hb
+  obtain ⟨uses, hu, h2⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h1
+  obtain ⟨⟨ops, ar1⟩, hs, h3⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h2
+  cases hov : ar1.overflow
+  case true => exact absurd (iteB_t hov h3) (fun e => by have e' := Result.ok_injective e; simp at e')
+  have h4 := iteB_f hov h3
+  obtain ⟨b1, hb1, h5⟩ := (BeamcProofs.Ssa.bind_eq_ok _ _ _).mp h4
+  cases hb1f : b1
+  case true => exact absurd (iteB_t hb1f h5) (fun e => by have e' := Result.ok_injective e; simp at e')
+  have h6 := iteB_f hb1f h5
+  rw [eb, hbif] at h6
+  bad_if (arm != 0#u32) as c1 in h6
+  bindv h6 as b2 with hb2
+  cases c2 : b2
+  · exact absurd (iteB_f c2 h6) (fun e => by have e' := Result.ok_injective e; simp at e')
+  replace h6 := iteB_t c2 h6
+  bindv h6 as i1 with hi1
+  bindv h6 as imm with himm
+  bindv h6 as i2 with hi2
+  bindv h6 as imm1 with himm1
+  bindv h6 as v with hv
+  rw [clone_valid] at hv
+  cases Result.ok_injective hv
+  bindv h6 as ⟨paired, ar2, ps1, w1⟩ with hpb
+  bad_if ar2.overflow as c3 in h6
+  cases paired with
+  | none => exact absurd h6 (fun e => by have e' := Result.ok_injective e; simp at e')
+  | some res =>
+    by_cases c4 : alloc.vec.Vec.len res = 1#usize
+    · replace h6 := iteP_t c4 h6
+      bindv h6 as i4 with hi4
+      bindv h6 as vs with hvs
+      have e := Result.ok_injective h6
+      simp only [Prod.mk.injEq, BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit.injEq] at e
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := e
+      obtain ⟨lt0, rfl⟩ := BeamcProofs.Ssa.vidx_ok _ _ _ hi4
+      have hlen : res.val.length = 1 := by
+        have := congrArg (fun x : Usize => x.val) c4
+        simpa [alloc.vec.Vec.len] using this
+      refine ⟨ar1, imm1, res, res.val[0], hpb, ?_, ?_⟩
+      · apply List.ext_getElem (by simp [hlen])
+        intro n h1 h2
+        have : n = 0 := by simp at h2; omega
+        subst this
+        simp
+      · have := BeamcProofs.Ssa.push_ok _ _ _ hvs
+        simp [absTermSym, this, alloc.vec.Vec.new]
+    · exact absurd (iteP_f c4 h6) (fun e => by have e' := Result.ok_injective e; simp at e')
+
+/-- **Rule 8, the tail BIF exit** (`TailCallBif`): the BIF's semantics is rule 6's
+(`Rule6.barrier_result_agree`, P1), taken here as `bifp` for the `.returned` outcome; the row
+charges one reduction, runs the BIF, and returns its value, which the paired result symbol
+denotes. -/
+theorem src_exit_bif (runtime : Runtime World) (code : Program)
+    {f : ssa.SsaFunction} {base : Nat} {entry : List ssa.ValId} {link : Link}
+    {px : BeamcCore.CertCheck.certfmt.PathExt} {b : Usize} {arm : U32}
+    {ar ar' : ssa_sym.sym.Arena} {ps ps' : BeamcCore.CertCheck.certcheck_mach.path_check.P} {w w' : U64}
+    {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym} {E : Env} {s : State World}
+    {blk : ssa.SsaBlock} {t : Term} {ma fa : U32} {args : alloc.vec.Vec ssa.ValId}
+    (hb : f.blocks.val[b.val]? = some blk) (hbif : blk.term = .TailCallBif ma fa args)
+    (lowered : termExt f base entry blk.term link = some t)
+    (term : BeamcCore.CertCheck.certcheck_mach.path_check.src_term ar f px ps b arm w = ok (BeamcCore.CertCheck.certcheck_mach.path_check.SrcOut.Exit ts, ar', ps', w'))
+    (hexp : ∀ vs, (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs →
+      code.exports ma.val fa.val vs.length = .builtin)
+    (bifp : ∀ ar1 imm (res : alloc.vec.Vec U32), BeamcCore.CertCheck.certcheck_mach.path_check.pair_barrier ar1 f px ps (BeamcCore.CertCheck.certcheck_mach.path_check.B_CALL_BIF, imm, args) w =
+        ok (some res, ar', ps', w') → (h1 : res.val.length = 1) →
+      ∃ vs v process trace,
+        (args.val.map (operand entry)).mapM (Operand.read s.frame.regs) = some vs ∧
+        runtime.callBif (s.charge runtime 1).2.process s.currentModule ma.val fa.val vs =
+          (.returned v, process, trace) ∧
+        denote (absArena ar') E (res.val[0]'(by omega)).val = some v) :
+    ∃ r v process trace, absTermSym ts = .ret [r] ∧ denote (absArena ar') E r = some v ∧
+      execTerm runtime code s t =
+        ((returnValue { (s.charge runtime 1).2 with process } v).prepend trace).prepend
+          (s.charge runtime 1).1 := by
+  rw [hbif] at lowered
+  simp only [termExt, BeamcProofs.Opt.Extracted.CoreToFullSsa.term, Option.some.injEq] at lowered
+  subst lowered
+  obtain ⟨ar1, imm, res, r, hpb, hres, hts⟩ := src_term_bif term hb hbif
+  obtain ⟨vs, v, process, trace, hrd, hcb, hd⟩ := bifp ar1 imm res hpb (by simp [hres])
+  refine ⟨r.val, v, process, trace, hts, by simpa [hres] using hd, ?_⟩
+  simp only [execTerm, hrd, callExt, invokeExport, hexp vs hrd]
+  rw [show s.charge runtime 1 = ((s.charge runtime 1).1, (s.charge runtime 1).2) from rfl]
+  simp only [show (s.charge runtime 1).2.currentModule = s.currentModule from rfl, hcb]
+  rfl
+
 theorem exit_shape {t : ssa.SsaTerm} {ops : Slice U32} {ts : BeamcCore.CertCheck.ssa_sym.ssa.TermSym}
     (h : BeamcCore.CertCheck.ssa_sym.ssa.term_sym t ops = ok ts)
     (hs : ((∃ x, ts = .Return x) ∨ (∃ c x, ts = .TailCall c x) ∨ ts = .Unreachable)) :
