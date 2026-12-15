@@ -385,10 +385,11 @@ theorem finishBarrier_grow {ar ar' : BeamcCore.Opt.ssa_sym.sym.Arena}
 theorem tgt_event_loop0_fields {ps : certcheck_mach.path_check.P} {step : Std.U32}
     {vals : alloc.vec.Vec Std.U32} {j : Std.Usize} {r}
     (h : certcheck_mach.path_check.tgt_event_loop0 ps step vals j = ok r) :
-    r.1 = ps.env ∧ r.2.1 = ps.readable := by
+    r.1 = ps.env ∧ r.2.1 = ps.readable ∧ r.2.2.2.2.2.2.1 = ps.next_pair := by
   unfold certcheck_mach.path_check.tgt_event_loop0 at h
   refine BeamcProofs.Opt.Escape.loop_success _ (fun _ => True)
-    (fun r => r.1 = ps.env ∧ r.2.1 = ps.readable) (fun _ _ _ _ => trivial) ?_ _ _ trivial h
+    (fun r => r.1 = ps.env ∧ r.2.1 = ps.readable ∧ r.2.2.2.2.2.2.1 = ps.next_pair)
+    (fun _ _ _ _ => trivial) ?_ _ _ trivial h
   rintro ⟨v, k⟩ y - step
   unfold certcheck_mach.path_check.tgt_event_loop0.body at step
   dsimp only at step
@@ -399,14 +400,15 @@ theorem tgt_event_loop0_fields {ps : certcheck_mach.path_check.P} {step : Std.U3
     peel_bind step
     peel_bind step
     simp at step
-  · ok_inj step; subst step; exact ⟨rfl, rfl⟩
+  · ok_inj step; subst step; exact ⟨rfl, rfl, rfl⟩
 
 /-- **`tgt_event` keeps the src environment and readable set.** -/
 theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.seg.Segment}
     {st : certcheck_mach.MState} {ps : certcheck_mach.path_check.P} {cur : certcheck_mach.Cursor}
     {ev : certcheck_mach.Ev} {r}
     (h : certcheck_mach.path_check.tgt_event ar seg st ps cur ev = ok r) :
-    r.2.2.2.1.env = ps.env ∧ r.2.2.2.1.readable = ps.readable := by
+    r.2.2.2.1.env = ps.env ∧ r.2.2.2.1.readable = ps.readable ∧
+      r.2.2.2.1.next_pair = ps.next_pair := by
   unfold certcheck_mach.path_check.tgt_event at h
   cases ev with
   | Barrier step op imm args =>
@@ -417,7 +419,7 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     peel_bind h as ⟨v, v1, l, v2, v3, i1, i2, i3, i4, i5, v4, v5, i6, i7, v6, vals⟩ with h0
     have k := tgt_event_loop0_fields h0
     simp only at k
-    obtain ⟨rfl, rfl⟩ := k
+    obtain ⟨rfl, rfl, rfl⟩ := k
     change (Std.bind _ _) = _ at h
     peel_bind h as ⟨ar1, res⟩
     change (Std.bind _ _) = _ at h
@@ -426,34 +428,35 @@ theorem tgt_event_keep {ar : BeamcCore.Opt.ssa_sym.sym.Arena} {seg : opt_verify.
     rw [ite_eq_iff] at h
     rcases h with ⟨-, h⟩ | ⟨-, h⟩
     · peel_bind h as v7
-      ok_inj h; subst h; exact ⟨rfl, rfl⟩
-    · ok_inj h; subst h; exact ⟨rfl, rfl⟩
+      ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+    · ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Branch step cond taken =>
     simp only at h
     peel_bind h as l
     peel_bind h as v
-    ok_inj h; subst h; exact ⟨rfl, rfl⟩
+    ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
   | Fails step fails failed =>
     simp only at h
     peel_bind h as l
     peel_bind h as v
     rw [ite_eq_iff] at h
-    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact ⟨rfl, rfl⟩)
-  | Gc _ => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl⟩
-  | End _ e => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl⟩
-  | Bad x => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl⟩
+    rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> (ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩)
+  | Gc _ => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+  | End _ e => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
+  | Bad x => simp only at h; ok_inj h; subst h; exact ⟨rfl, rfl, rfl⟩
 
 /-- **The tgt walk keeps the src environment and readable set** (the src walk starts from them). -/
 theorem WalkRun.keep {s : opt_verify.seg.Segment} {choices : Slice Std.U32}
     {x0 : BeamcProofs.RouteB.Checker.Walk.WState} {ps0 : certcheck_mach.path_check.P} {n : Nat}
     {y : BeamcProofs.RouteB.Checker.Walk.WState} {ps : certcheck_mach.path_check.P}
-    (h : WalkRun s choices x0 ps0 n y ps) : ps.env = ps0.env ∧ ps.readable = ps0.readable := by
+    (h : WalkRun s choices x0 ps0 n y ps) :
+    ps.env = ps0.env ∧ ps.readable = ps0.readable ∧ ps.next_pair = ps0.next_pair := by
   induction h with
-  | refl => exact ⟨rfl, rfl⟩
+  | refl => exact ⟨rfl, rfl, rfl⟩
   | iter _ _ ih => exact ih
   | event _ ht ih =>
     have k := tgt_event_keep ht
     simp only at k
-    exact ⟨k.1.trans ih.1, k.2.trans ih.2⟩
+    exact ⟨k.1.trans ih.1, k.2.1.trans ih.2.1, k.2.2.trans ih.2.2⟩
 
 end BeamcProofs.CertCheck.CutWalk
